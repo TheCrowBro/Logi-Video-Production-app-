@@ -2,9 +2,10 @@
 // speed in words a minute, takes rolled and cut from it in free run and in record run (which runs the log's clock),
 // ratings, pickups, ⚑ marks, lines edited on set (their marks stay on them), the settings kept on the device, the
 // licence (free in the trial, then with a licence), the quick start on the logs page, its tutorial, and a wide screen.
-// Its settings sit under three icons with twirl-downs; the reading line drags and has its own menu; a mouse wheel or a
-// trackpad scrolls it (unless switched off); ← → change the speed; the pointer and the buttons keep out of sight while
-// it runs, with the speed in a corner for a finger.
+// It is run by three buttons, Edit · Prompt · Controls; its controls sit under four tabs (Essentials, Look, Script,
+// Controls) with twirl-downs; the reading line drags and has its own menu; a mouse wheel or a trackpad scrolls it
+// (unless switched off); ← → change the speed; the pointer and the buttons keep out of sight while it runs, with the
+// speed in a corner for a finger. Edit, chapters, taught keys and the rest of Prompter v2: spec 160.
 const { chromium } = require('playwright');
 const { acceptTerms } = require('../helpers.cjs');
 const S = process.env.S;
@@ -28,7 +29,7 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   const now = page => page.evaluate(() => document.querySelector('.pr-line.now')?.textContent || '');
   const logOf = (page, pick = 'practice') => page.evaluate(p => import('./js/store.js').then(s => JSON.parse(JSON.stringify(p === 'practice' ? s.db.logs.find(l => l.practice) : s.db.logs.find(l => l.id === p)))), pick);
   const tc = () => import('./js/pages/tcnotes.js');
-  // A setting is under one of three icons, in one of its twirl-downs: choose the icon, open the twirl-down.
+  // A setting is under one of four tabs, in one of its twirl-downs: choose the tab, open the twirl-down.
   const settings = async (page, scope, tab, twirl) => {
     await page.locator(`${scope} .pr-tab[data-tab="${tab}"]`).click(); await sleep(120);
     if (twirl && !(await page.locator(`${scope} [data-twirl="${twirl}"]`).evaluate(d => d.open))) { await page.locator(`${scope} [data-twirl="${twirl}"] > summary`).click(); await sleep(150); }
@@ -41,33 +42,30 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   await page.locator('.tc-views button', { hasText: 'Prompter' }).click(); await sleep(600);
   const sum = await page.locator('.pr-sum').innerText();
   ok('the Prompter view says how much is read and how long it takes (the sample: 32 words of dialogue)', /32 words to read/.test(sum) && /about 0:1\d at 140 words a minute/.test(sum), sum);
-  ok('…with the settings for this screen under three icons, Script, Format and Other: Format the first time', JSON.stringify(await page.locator('.pr-setup .pr-tab').allInnerTexts()) === '["Script","Format","Other"]' && (await page.locator('.pr-setup .pr-tab.on').innerText()) === 'Format' && JSON.stringify(await page.locator('.pr-setup .pr-twirl .twirl-name').allInnerTexts()) === '["Text","Reading line","Rig"]');
-  ok('…each twirl-down saying what it is set to, the first one open', JSON.stringify(await page.locator('.pr-setup .pr-twirl .twirl-sub').allInnerTexts()) === '["about 25 letters a line · normal spacing · medium column","a third down · highlight bar · arrow · yellow","not mirrored · upright"]' && JSON.stringify(await page.locator('.pr-setup .pr-twirl').evaluateAll(ds => ds.map(d => d.open))) === '[true,false,false]', JSON.stringify(await page.locator('.pr-setup .pr-twirl .twirl-sub').allInnerTexts()));
-  await settings(page, '.pr-setup', 'script', 'show');
-  ok('…Script: how it shows (with the speakers to choose from), Import or replace, Jump to a scene, Find a line', JSON.stringify(await page.locator('.pr-setup .pr-twirl .twirl-name').allInnerTexts()) === '["How it shows","Import or replace","Jump to a scene","Find a line"]' && JSON.stringify(await page.locator('.pr-setup .pref[aria-label="Lines to read"] button').allInnerTexts()) === '["Everyone","ANA","TOM"]');
-  await settings(page, '.pr-setup', 'other');
-  ok('…Other: the countdown, the speed, scrolling and the keys', JSON.stringify(await page.locator('.pr-setup .pr-twirl .twirl-name').allInnerTexts()) === '["Countdown","Speed","Scrolling","Keys and clickers"]' && /← → and ↑ ↓ change the speed/.test(await page.locator('.pr-setup .pr-keys-help').textContent()));
-  await settings(page, '.pr-setup', 'script');
+  ok('…and no settings: those are in the prompter, under Controls', (await page.locator('.pr-pane .pr-tab, .pr-pane .pr-twirl').count()) === 0 && /Controls/.test(await page.locator('.pr-launch').innerText()));
   await page.screenshot({ path: S + '/prompter-view.png' });
   await page.locator('.pr-open').click(); await page.waitForSelector('.prompter');
   ok('Open the prompter puts it over the page, the page out of reach', (await page.evaluate(() => document.getElementById('app').inert)) && (await page.locator('.prompter[role=dialog]').count()) === 1);
   ok('it opens on the first line, at the reading line', /INT\. HARBOUR/.test(await now(page)) && (await pos(page)) > 0);
-  ok('its controls slide out as it opens, on the icon used last (Script)', (await page.locator('.prompter .pr-panel.open').count()) === 1 && (await page.locator('.pr-panel .pr-tab.on').innerText()) === 'Script' && (await page.locator('.pr-settings').getAttribute('aria-expanded')) === 'true');
+  ok('three buttons run it: Edit, Prompt and Controls, Prompt on', JSON.stringify(await page.locator('.pr-modes button').allInnerTexts()) === '["✎ Edit","▶ Prompt","☰ Controls"]' && (await page.locator('.pr-mode-prompt').getAttribute('aria-pressed')) === 'true', JSON.stringify(await page.locator('.pr-modes button').allInnerTexts()));
+  ok('its controls slide out as it opens, under four tabs, Essentials the first time', (await page.locator('.prompter .pr-panel.open').count()) === 1 && JSON.stringify(await page.locator('.pr-panel .pr-tab').allInnerTexts()) === '["Essentials","Look","Script","Controls"]' && (await page.locator('.pr-panel .pr-tab.on').innerText()) === 'Essentials' && (await page.locator('.pr-settings').getAttribute('aria-expanded')) === 'true');
+  ok('…Essentials always open at the top: speed, text size, pointer side, mirror, countdown and the looks; then its twirl-downs', (await page.locator('.pr-panel [data-section="essentials"] .pr-range').count()) === 2 && (await page.locator('.pr-panel [data-section="essentials"] .pr-look').count()) === 4 && JSON.stringify(await page.locator('.pr-panel .pr-twirl .twirl-name').allInnerTexts()) === '["Takes & timecode","Mirror & guide","Speed options","Text"]', JSON.stringify(await page.locator('.pr-panel .pr-twirl .twirl-name').allInnerTexts()));
+  ok('the top bar says how much there is to read and how long it takes', /32 words · 0:1\d at 140 wpm/.test(await page.locator('.pr-stat').textContent()), await page.locator('.pr-stat').textContent());
   // On an upright phone the script is lifted above the drawer, and a change to the reading line shows there too.
   await sleep(400);
   const lifted = () => page.evaluate(() => { const r = document.querySelector('.pr-marker').getBoundingClientRect(), t = document.querySelector('.pr-top').getBoundingClientRect(), p = document.querySelector('.pr-panel').getBoundingClientRect(); return { line: Math.round(r.top), end: Math.round(r.bottom), bar: Math.round(t.bottom), drawer: Math.round(p.top) }; });
   const l1 = await lifted();
   ok('on an upright phone the script is lifted above the drawer, the reading line in sight', l1.line >= l1.bar && l1.end <= l1.drawer, JSON.stringify(l1));
-  await settings(page, '.pr-panel', 'format', 'line');
-  await page.locator('.pr-panel .pref[aria-label="Where it sits"] button', { hasText: 'The middle' }).click(); await sleep(400);
+  await settings(page, '.pr-panel', 'essentials', 'guide');
+  await page.locator('.pr-panel [data-twirl="guide"] .seg button', { hasText: 'The middle' }).click(); await sleep(400);
   const l2 = await lifted();
   ok('…and moving the reading line shows there too', l2.line > l1.line + 10 && l2.end <= l2.drawer, JSON.stringify(l2));
-  await page.locator('.pr-panel .pref[aria-label="Where it sits"] button', { hasText: 'A third down' }).click(); await sleep(300);
+  await page.locator('.pr-panel [data-twirl="guide"] .seg button', { hasText: 'A third down' }).click(); await sleep(300);
   ok('the stage reads the script as a screenplay: names, directions dimmed, dialogue read', (await page.locator('.pr-line.r-cue').count()) === 3 && (await page.locator('.pr-line.r-say').count()) === 3 && (await page.locator('.pr-line.r-dir').count()) >= 4);
   await page.keyboard.press('PageDown'); await sleep(100);
-  ok('Page Down (a clicker’s next) goes to the next line read aloud, past the names and directions', /^Every batch starts before sunrise/.test(await now(page)), await now(page));
+  ok('Page Down (a clicker’s next) goes to the next paragraph read aloud, past the names and directions', /^Every batch starts before sunrise/.test(await now(page)), await now(page));
   await page.keyboard.press('PageDown'); await sleep(100); await page.keyboard.press('PageUp'); await sleep(100);
-  ok('Page Up goes back a line read aloud', /^Every batch/.test(await now(page)), await now(page));
+  ok('Page Up goes back a paragraph', /^Every batch/.test(await now(page)), await now(page));
 
   // The speed is words a minute: twice the speed scrolls about twice as far in the same time.
   const runFor = async ms => { await page.keyboard.press('Home'); await sleep(80); const a = await pos(page); await page.keyboard.press('Space'); await sleep(ms); await page.keyboard.press('Space'); await sleep(80); return (await pos(page)) - a; };
@@ -77,7 +75,7 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await sleep(100);
   const sped = await page.locator('.pr-wpm').innerText();
   await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft'); await sleep(100);
-  ok('← and → change the speed too, and no longer move a line (Page Up and Down do)', sped === '110 wpm' && (await page.locator('.pr-wpm').innerText()) === '100 wpm' && (await now(page)) === onLine, sped);
+  ok('← and → change the speed too, and do not move a line (Page Up and Down do)', sped === '110 wpm' && (await page.locator('.pr-wpm').innerText()) === '100 wpm' && (await now(page)) === onLine, sped);
   const slow = await runFor(1500);
   ok('prompting puts the controls away', (await page.locator('.prompter .pr-panel.open').count()) === 0 && (await page.locator('.pr-settings').getAttribute('aria-expanded')) === 'false');
   ok('…and the script goes back down to its reading line', await page.evaluate(() => !document.querySelector('.pr-stage').style.translate));
@@ -128,26 +126,28 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   ok('the line has its new words, on the stage too', /^Every single batch/.test(p2.text) && (await page.locator('.pr-line', { hasText: 'Every single batch' }).count()) === 1);
   ok('…a mark on words follows them, a mark on the line takes its new words, and the script is marked as changed', nw.para === every.id && p2.text.slice(nw.start, nw.end) === 'before sunrise' && nl.para === every.id && /^Every single batch/.test(nl.quote) && !!L.script.rev, JSON.stringify({ nw, q: nl.quote }));
 
-  // Settings for the screen: mirrored for a rig, kept on this device; bigger text.
+  // Controls for the screen: mirrored for a rig, kept on this device; bigger text; line spacing.
   await page.locator('.pr-settings').click(); await page.waitForSelector('.prompter .pr-panel.open');
-  ok('⚙ brings the controls back', (await page.locator('.pr-settings').getAttribute('aria-expanded')) === 'true');
-  ok('…on the icon left chosen, with its twirl-downs as they were left', (await page.locator('.pr-panel .pr-tab.on').innerText()) === 'Format' && (await page.locator('.pr-panel [data-twirl="line"]').evaluate(d => d.open)));
-  await settings(page, '.pr-panel', 'format', 'rig');
-  await page.locator('.pr-panel .pref[aria-label="Mirror"] button', { hasText: 'Mirrored' }).click(); await sleep(150);
+  ok('☰ Controls brings the controls back', (await page.locator('.pr-settings').getAttribute('aria-expanded')) === 'true');
+  ok('…on the tab left chosen, with its twirl-downs as they were left', (await page.locator('.pr-panel .pr-tab.on').innerText()) === 'Essentials' && (await page.locator('.pr-panel [data-twirl="guide"]').evaluate(d => d.open)));
+  await page.locator('.pr-panel [data-section="essentials"] input[data-fk="mirror:"]').check(); await sleep(150);
   const fs0 = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.pr-stage')).getPropertyValue('--pr-fs')));
-  await page.locator('.pr-panel .pr-set-size button[aria-label="Bigger text"]').click(); await sleep(150);
   await page.keyboard.press('Escape'); await sleep(350);
-  const fs1 = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.pr-stage')).getPropertyValue('--pr-fs')));
   ok('Escape puts the controls away, not the prompter', (await page.locator('.prompter .pr-panel.open').count()) === 0 && (await page.locator('.prompter').count()) === 1);
-  ok('mirrored turns the stage and not the buttons, and is kept on this device', (await page.evaluate(() => document.querySelector('.pr-stage').classList.contains('mirror') && getComputedStyle(document.querySelector('.pr-bottom')).transform === 'none')) && JSON.parse(await page.evaluate(() => localStorage.getItem('logi-prompter'))).mirror === true);
-  ok('bigger text is bigger', fs1 > fs0, `${fs0} → ${fs1}`);
+  await page.locator('.pr-size button[aria-label="Bigger text"]').click(); await sleep(150);
+  const fs1 = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.pr-stage')).getPropertyValue('--pr-fs')));
+  ok('mirrored turns the stage and not the buttons, and is kept on this device', (await page.evaluate(() => document.querySelector('.pr-stage').classList.contains('mirror') && getComputedStyle(document.querySelector('.pr-top')).transform === 'none')) && JSON.parse(await page.evaluate(() => localStorage.getItem('logi-prompter'))).mirror === true && (await page.locator('.pr-mirror-btn').getAttribute('aria-pressed')) === 'true');
+  ok('A+ on the floating bar makes the text bigger', fs1 > fs0, `${fs0} → ${fs1}`);
   await page.locator('.pr-settings').click(); await page.waitForSelector('.prompter .pr-panel.open');
-  await page.locator('.pr-panel .pref[aria-label="Line spacing"] button', { hasText: 'Loose' }).click(); await sleep(150); await page.keyboard.press('Escape'); await sleep(300);
-  ok('loose line spacing spreads the lines', (await page.evaluate(() => document.querySelector('.pr-col').style.lineHeight)) === '1.6');
+  await settings(page, '.pr-panel', 'essentials', 'text');
+  await page.locator('.pr-panel [data-twirl="text"] input[data-fk="spacing:"]').fill('1.6'); await sleep(150); await page.keyboard.press('Escape'); await sleep(300);
+  ok('wider line spacing spreads the lines', (await page.evaluate(() => document.querySelector('.pr-col').style.lineHeight)) === '1.6', await page.evaluate(() => document.querySelector('.pr-col').style.lineHeight));
   await page.screenshot({ path: S + '/prompter-mirrored.png' });
 
   // Its own walkthrough, over it.
-  await page.locator('.pr-help').click(); await page.waitForSelector('.tour-card h2');
+  await page.locator('.pr-help').click(); await page.waitForSelector('.sheet[aria-label="Shortcuts & help"]');
+  ok('? lists the shortcuts, with the tour under them', (await page.locator('.sheet .pr-keylist dt').count()) >= 12 && (await page.locator('.sheet button', { hasText: 'Take the tour' }).count()) === 1);
+  await page.locator('.sheet button', { hasText: 'Take the tour' }).click(); await page.waitForSelector('.tour-card h2');
   let spots = 0, cards = 0; const lit = {};
   for (let i = 0; i < 30; i++) {
     if (!(await page.locator('.tour-card h2').count())) break; cards++;
@@ -159,8 +159,8 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
     await page.locator('.tour-card .btn.primary').click(); if (label === 'Done') { await sleep(420); break; }
     await page.waitForFunction(w => document.querySelector('.tour-card .tour-step')?.innerText !== w, where, { timeout: 5000 }).catch(() => {}); await sleep(150);
   }
-  ok(`the prompter’s ? walks through it: ${cards} steps, ${spots} highlighted, and it is still open after`, cards >= 15 && spots >= 14 && (await page.locator('.tour').count()) === 0 && (await page.locator('.prompter').count()) === 1);
-  ok('…its steps open the controls (on the icon and twirl-down they point to) and put them away for the rest', lit['The controls'] === true && lit['Script, Format and Other'] === true && lit['Jump to a scene'] === true && lit['The countdown'] === true && lit['Scrolling'] === true && lit['The script, full screen'] === false && (await page.locator('.prompter .pr-panel.open').count()) === 0, JSON.stringify(lit));
+  ok(`the prompter’s tour walks through it: ${cards} steps, ${spots} highlighted, and it is still open after`, cards >= 15 && spots >= 14 && (await page.locator('.tour').count()) === 0 && (await page.locator('.prompter').count()) === 1);
+  ok('…its steps open the controls (on the icon and twirl-down they point to) and put them away for the rest', lit['The controls'] === true && lit['Four tabs, and a search'] === true && lit['Essentials'] === true && lit['Pedal / remote keys'] === true && lit['The script, full screen'] === false && (await page.locator('.prompter .pr-panel.open').count()) === 0, JSON.stringify(lit));
 
   // A take left rolling in free run ends with the prompter.
   await page.keyboard.press('r'); await sleep(400); await page.keyboard.press('Escape'); await sleep(300);
@@ -196,11 +196,12 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   // Record run with a sync: Roll and Cut in the prompter run the log's clock.
   const rid = await page.evaluate(async () => { const s = await import('./js/store.js'), d = await import('./js/docx.js'); const id = 'log-rec'; s.upsert('logs', { id, title: 'B cam, record run', created: '2026-11-25', rate: '25', mode: 'record', notes: [], take: 0, autoTakes: true, sync: { frames: 90000, ms: Date.now() - 5000, how: 'typed', rolling: false, dev: 'x' }, script: d.buildScript('Two hander', d.textToLines('PRESENTER: Welcome to the brewery.\n[Walk to the tanks]\nGUEST: Thanks for having me.\nPRESENTER: Let us start at five in the morning.')), scriptAt: Date.now() }); return id; });
   await page.evaluate(id => import('./js/pages/tcnotes.js').then(m => m.openLog(id, 'prompter')), rid); await sleep(500);
-  await settings(page, '.pr-setup', 'script', 'show');
-  ok('a plain script with “NAME:” lines has its speakers to choose from', JSON.stringify(await page.locator('.pr-prefs .pref[aria-label="Lines to read"] button').allInnerTexts()) === '["Everyone","PRESENTER","GUEST"]');
-  await page.locator('.pr-prefs .pref[aria-label="Lines to read"] button', { hasText: 'PRESENTER' }).click(); await sleep(300);
-  ok('choosing a speaker counts only their words, and is kept on the log', /12 words to read/.test(await page.locator('.pr-sum').innerText()) && (await logOf(page, rid)).prompt.focus === 'PRESENTER', await page.locator('.pr-sum').innerText());
   await page.locator('.pr-open').click(); await page.waitForSelector('.prompter'); await sleep(200);
+  await settings(page, '.pr-panel', 'script', 'show');
+  ok('a plain script with “NAME:” lines has its speakers to choose from', JSON.stringify(await page.locator('.pr-panel .pref[aria-label="Lines to read"] button').allInnerTexts()) === '["Everyone","PRESENTER","GUEST"]');
+  await page.locator('.pr-panel .pref[aria-label="Lines to read"] button', { hasText: 'PRESENTER' }).click(); await sleep(300);
+  ok('choosing a speaker counts only their words, and is kept on the log', /^12 words/.test(await page.locator('.pr-stat').textContent()) && (await logOf(page, rid)).prompt.focus === 'PRESENTER', await page.locator('.pr-stat').textContent());
+  await page.keyboard.press('Escape'); await sleep(250);
   ok('…on the stage the other speaker’s lines are dimmed cues, the bracketed line a direction', (await page.locator('.pr-line.r-other').count()) === 1 && (await page.locator('.pr-line.r-dir').count()) === 1 && (await page.locator('.pr-line .pr-who').count()) >= 2);
   await page.keyboard.press('r'); await sleep(1200);
   let R = await logOf(page, rid);
@@ -231,8 +232,8 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   await page.evaluate(() => import('./js/pages/tcnotes.js').then(m => m.openPracticeLog())); await sleep(600);
   await page.evaluate(() => import('./js/pages/tcnotes.js').then(m => m.showView('prompter'))); await sleep(500);
   await page.locator('.pr-open').click(); await page.waitForSelector('.prompter');
-  await page.locator('.pr-play').click(); await sleep(300);
-  ok('from the top, Play counts down first', (await page.evaluate(() => document.querySelector('.prompter').dataset.state)) === 'count' && (await page.locator('.pr-count').innerText()) === '3' && (await page.locator('.pr-play').innerText()) === '❚❚ Pause');
+  await page.locator('.pr-panel .pr-ctl-play').click(); await sleep(300);
+  ok('from the top, Play (in the controls, as it opens) counts down first, and the controls go', (await page.evaluate(() => document.querySelector('.prompter').dataset.state)) === 'count' && (await page.locator('.pr-count').innerText()) === '3' && (await page.locator('.pr-play').innerText()) === '❚❚ Pause' && (await page.locator('.prompter .pr-panel.open').count()) === 0);
   ok('…and the mouse pointer goes as soon as it starts', await page.evaluate(() => document.querySelector('.prompter').classList.contains('cursor-off')));
   await page.screenshot({ path: S + '/prompter-countdown.png' });
   await sleep(3300);
@@ -244,17 +245,18 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   await page.locator('.pr-live-btn[aria-label="Faster"]').click(); await sleep(250);
   ok('a tap on its + speeds it up without stopping it or bringing the buttons back', (await page.evaluate(() => document.querySelector('.prompter').dataset.state)) === 'running' && (await page.locator('.pr-live-val').innerText()) === '145 wpm' && (await page.evaluate(() => document.querySelector('.prompter').classList.contains('hud-off'))), await page.locator('.pr-live-val').innerText());
   await page.keyboard.press('Space'); await sleep(200); await page.locator('.pr-settings').click(); await page.waitForSelector('.prompter .pr-panel.open');
-  await settings(page, '.pr-panel', 'other', 'count');
-  await page.locator('.pr-panel .pr-count-switch button', { hasText: 'Off' }).click(); await sleep(150);
-  ok('the countdown switches off, its lengths put away', (await page.locator('.pr-panel .pr-count-len').count()) === 0 && JSON.parse(await page.evaluate(() => localStorage.getItem('logi-prompter'))).count === 0);
-  await page.keyboard.press('Home'); await page.locator('.pr-play').click(); await sleep(300);
+  await settings(page, '.pr-panel', 'essentials');
+  await page.locator('.pr-panel input[data-fk="count:"]').uncheck(); await sleep(150);
+  ok('the countdown switches off in Essentials', JSON.parse(await page.evaluate(() => localStorage.getItem('logi-prompter'))).count === 0);
+  await page.locator('.pr-panel .pr-ctl-top').click(); await page.locator('.pr-panel .pr-ctl-play').click(); await sleep(300);
   ok('…and Play from the top then runs straight away', (await page.evaluate(() => document.querySelector('.prompter').dataset.state)) === 'running' && (await page.locator('.pr-count').isHidden()));
   await page.keyboard.press('Space'); await sleep(200); await page.locator('.pr-settings').click(); await page.waitForSelector('.prompter .pr-panel.open');
-  await page.locator('.pr-panel .pr-count-switch button', { hasText: 'On' }).click(); await sleep(150);
-  ok('switched on again, it keeps its length', (await page.locator('.pr-panel .pr-count-len button.on').innerText()) === '3 s');
-  await page.locator('.pr-panel .pr-count-len button', { hasText: '10 s' }).click(); await sleep(150);
-  await page.keyboard.press('Home'); await page.locator('.pr-roll').click(); await sleep(300);
-  ok('a 10-second countdown counts from 10, and the controls go', (await page.locator('.pr-count').innerText()) === '10' && (await page.locator('.prompter .pr-panel.open').count()) === 0);
+  await page.locator('.pr-panel input[data-fk="count:"]').check(); await sleep(150);
+  ok('switched on again, it keeps its length', JSON.parse(await page.evaluate(() => localStorage.getItem('logi-prompter'))).count === 3 && /\(3 s\)/.test(await page.locator('.pr-panel [data-section="essentials"] .pr-check', { hasText: 'Countdown' }).innerText()));
+  await settings(page, '.pr-panel', 'essentials', 'speed');
+  await page.locator('.pr-panel input[data-fk="countLen:"]').fill('10'); await sleep(150);
+  await page.locator('.pr-panel .pr-ctl-top').click(); await sleep(100); await page.keyboard.press('Escape'); await sleep(300); await page.locator('.pr-roll').click(); await sleep(300);
+  ok('a 10-second countdown counts from 10 (Roll, with the controls put away)', (await page.locator('.pr-count').innerText()) === '10' && (await page.locator('.prompter .pr-panel.open').count()) === 0);
   ok('no errors in landscape', page.errors.length === 0, page.errors.join(' | '));
   await ctx.close();
 
@@ -313,9 +315,9 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   await page.locator('.pr-handle').click(); await page.waitForSelector('.sheet[aria-label="The reading line"]');
   await page.locator('.sheet .pr-line-reset').click(); await sleep(100);
   await page.keyboard.press('Escape'); await sleep(300);
-  const dotsPaused = await page.locator('.pr-dots').evaluate(e => Number(getComputedStyle(e).opacity));
+  const dotsPaused = await page.locator('.pr-handle .pr-dots').evaluate(e => Number(getComputedStyle(e).opacity));
   const hh = await page.locator('.pr-handle').boundingBox(); await page.mouse.move(hh.x + hh.width / 2, hh.y + hh.height / 2); await sleep(300);
-  const tip = { shown: await page.locator('.pr-tip').evaluate(e => Number(getComputedStyle(e).opacity)), text: await page.locator('.pr-tip').innerText() };
+  const tip = { shown: await page.locator('.pr-handle .pr-tip').evaluate(e => Number(getComputedStyle(e).opacity)), text: await page.locator('.pr-handle .pr-tip').innerText() };
   ok('while it is paused, a ⋮ beside the arrow marks its menu, and pointing at the arrow says how: drag, or right-click', dotsPaused > 0.5 && tip.shown === 1 && tip.text === 'Drag to move · Right-click for options', JSON.stringify({ dotsPaused, ...tip }));
   await page.mouse.move(640, 420); await sleep(200);
   // A line below the reading line whose top is in sight (in a wider font, a whole paragraph may not fit above the buttons).
@@ -341,22 +343,22 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   await page.keyboard.press('Space'); await sleep(150);
   ok('while it runs, the scroll holds while the wheel scrolls it, then carries on from there', r1 - r0 < 10 && r2 - r1 > 10, `${(r1 - r0).toFixed(1)} px while scrolling, then ${(r2 - r1).toFixed(1)} px`);
   await page.locator('.pr-settings').click(); await page.waitForSelector('.prompter .pr-panel.open');
-  await settings(page, '.pr-panel', 'other', 'scroll');
-  await page.locator('.pr-panel .pref[aria-label="Scroll with mouse or trackpad"] button', { hasText: 'Off' }).click(); await sleep(100);
+  await settings(page, '.pr-panel', 'controls', 'methods');
+  await page.locator('.pr-panel input[data-fk="wheel:"]').uncheck(); await sleep(100);
   await page.keyboard.press('Escape'); await sleep(400);
   const q0 = await pos(page);
   await page.mouse.move(640, 420); await page.mouse.wheel(0, 200); await sleep(400);
   await page.mouse.move(640, 520); await page.mouse.down(); await page.mouse.move(640, 320, { steps: 6 }); await page.mouse.up(); await sleep(250);
   ok('Scrolling off: the wheel and a mouse drag leave the script where it is, and it is kept', (await pos(page)) === q0 && JSON.parse(await page.evaluate(() => localStorage.getItem('logi-prompter'))).wheel === false && (await page.evaluate(() => document.querySelector('.prompter').dataset.state)) === 'paused', `${q0} → ${await pos(page)}`);
   await page.locator('.pr-settings').click(); await page.waitForSelector('.prompter .pr-panel.open');
-  await page.locator('.pr-panel .pref[aria-label="Scroll with mouse or trackpad"] button', { hasText: 'On' }).click(); await sleep(100);
+  await page.locator('.pr-panel input[data-fk="wheel:"]').check(); await sleep(100);
   await page.keyboard.press('Escape'); await sleep(400);
 
   // The mouse pointer while it runs: gone at once, back with a real move (not a nudge), gone again 2 seconds still.
   const cls = () => page.evaluate(() => document.querySelector('.prompter').className);
   await page.keyboard.press('Home'); await page.keyboard.press('Space'); await sleep(200);
   ok('as it starts, the mouse pointer goes at once (the buttons a little later)', /cursor-off/.test(await cls()) && !/hud-off/.test(await cls()), await cls());
-  const dotsGone = await page.waitForFunction(() => getComputedStyle(document.querySelector('.pr-dots')).opacity === '0', null, { timeout: 1500 }).then(() => true, () => false); // after its fade
+  const dotsGone = await page.waitForFunction(() => getComputedStyle(document.querySelector('.pr-handle .pr-dots')).opacity === '0', null, { timeout: 1500 }).then(() => true, () => false); // after its fade
   ok('…and the ⋮ beside the arrow is gone while it runs, so the talent never sees it', dotsGone);
   await page.mouse.move(402, 421); await sleep(30); await page.mouse.move(405, 423); await sleep(100);
   ok('…a nudge of the mouse leaves it out of sight', /cursor-off/.test(await cls()), await cls());
@@ -367,12 +369,13 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   await page.keyboard.press('Space'); await sleep(150);
   ok('paused, the pointer is back', !/cursor-off/.test(await cls()), await cls());
 
-  // Script: jump to a scene, find a line (typing there is not the prompter's keys), import or replace the script.
-  await page.locator('.pr-settings').click(); await page.waitForSelector('.prompter .pr-panel.open');
-  await settings(page, '.pr-panel', 'script', 'scenes');
-  ok('Jump to a scene lists the top of the script and its scene headings', JSON.stringify(await page.locator('.pr-panel [data-twirl="scenes"] .pr-jump-item').allInnerTexts()) === '["↑ The top of the script","INT. HARBOUR BREWING TAPROOM — MORNING","EXT. LOADING BAY — CONTINUOUS"]', JSON.stringify(await page.locator('.pr-panel [data-twirl="scenes"] .pr-jump-item').allInnerTexts()));
-  await page.locator('.pr-panel [data-twirl="scenes"] .pr-jump-item', { hasText: 'LOADING BAY' }).click(); await sleep(300);
+  // The outline (≡): the scene headings and the lines read, the one being read lit; a tap goes there.
+  await page.locator('.pr-outline-btn').click(); await page.waitForSelector('.sheet[aria-label="Outline"]');
+  ok('≡ shows the outline: the scene headings among the lines, the one being read lit', JSON.stringify(await page.locator('.sheet .pr-outline-item.is-head').allInnerTexts()) === '["INT. HARBOUR BREWING TAPROOM — MORNING","EXT. LOADING BAY — CONTINUOUS"]' && (await page.locator('.sheet .pr-outline-item.now').count()) === 1, JSON.stringify(await page.locator('.sheet .pr-outline-item.is-head').allInnerTexts()));
+  await page.locator('.sheet .pr-outline-item', { hasText: 'LOADING BAY' }).click(); await sleep(300);
   ok('…and one takes the prompter there', /^EXT\. LOADING BAY/.test(await now(page)), await now(page));
+  // Script: find a line (typing there is not the prompter's keys), import or replace the script.
+  await page.locator('.pr-settings').click(); await page.waitForSelector('.prompter .pr-panel.open');
   await settings(page, '.pr-panel', 'script', 'find');
   await page.locator('.pr-panel .pr-find').fill('six weeks'); await sleep(150);
   ok('Find a line finds a few words, marked in the line', (await page.locator('.pr-panel .pr-found .pr-jump-item').count()) === 1 && (await page.locator('.pr-panel .pr-found mark').innerText()) === 'six weeks');
@@ -381,13 +384,14 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   await page.locator('.pr-panel .pr-find').press('Backspace'); await sleep(150);
   await page.locator('.pr-panel .pr-found .pr-jump-item').click(); await sleep(300);
   ok('…and a tap goes to that line', /^That colour is six weeks/.test(await now(page)), await now(page));
-  await settings(page, '.pr-panel', 'script', 'replace');
+  if (!(await page.locator('.prompter .pr-panel.open').count())) { await page.locator('.pr-settings').click(); await page.waitForSelector('.prompter .pr-panel.open'); }
+  await settings(page, '.pr-panel', 'script', 'script');
   await page.locator('.pr-panel .pr-replace').click(); await page.waitForSelector('.sheet[aria-label="Replace script"]');
   ok('Import or replace opens the Add script sheet over the prompter', (await page.locator('.prompter').count()) === 1 && (await page.locator('.sheet .imp-word').count()) === 1);
   await page.locator('.sheet textarea').fill('HOST: Welcome to the brewery.\nHOST: This is where it all begins.');
   await page.locator('.sheet button', { hasText: 'Use pasted text' }).click(); await sleep(150);
   await page.locator('.sheet .btn.primary', { hasText: 'Replace script' }).click(); await sleep(700);
-  ok('…and the new script is on the stage from its top, the prompter still open', (await page.locator('.prompter').count()) === 1 && (await page.locator('.pr-line').count()) === 2 && /Welcome to the brewery/.test(await now(page)) && /2 lines/.test(await page.locator('.pr-panel [data-twirl="replace"] .twirl-sub').innerText()), await now(page));
+  ok('…and the new script is on the stage from its top, the prompter still open', (await page.locator('.prompter').count()) === 1 && (await page.locator('.pr-line').count()) === 2 && /Welcome to the brewery/.test(await now(page)) && /2 lines/.test(await page.locator('.pr-panel [data-twirl="script"]').innerText()), await now(page));
   ok('no errors on a wide screen', page.errors.length === 0, page.errors.join(' | '));
   await ctx.close();
   await browser.close();

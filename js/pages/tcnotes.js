@@ -649,7 +649,7 @@ function newLogFor(script) {
 
 // The Add script sheet. With no log (the quick start above) the script chosen gets a log of its own. Scripts already in
 // other logs come first: choosing one takes a copy, with the changes made to it there. view: where the log opens after.
-export function openImport(log, preset, { view = 'script' } = {}) {
+export function openImport(log, preset, { view = 'script', clean = null } = {}) {
   let pending = null;
   const preview = h('div', { class: 'import-preview' });
   const useBtn = h('button', { class: 'btn primary', disabled: true, onclick: () => {
@@ -661,6 +661,7 @@ export function openImport(log, preset, { view = 'script' } = {}) {
   } }, log && log.script ? 'Replace script' : 'Use this script');
   const sample = (name, texts) => h('div', { class: 'import-sample muted small' }, texts.slice(0, 4).map(t => h('div', null, t)), texts.length > 4 && h('div', null, '…'));
   const show = (name, lines) => {
+    if (clean) lines = clean(lines); // the prompter's import options (Markdown taken off, broken lines joined)
     pending = { name, lines }; useBtn.disabled = !lines.length;
     preview.replaceChildren(h('div', { class: 'small' }, h('b', null, name), ` — ${lines.length} lines`), sample(name, lines.map(l => l.text)));
   };
