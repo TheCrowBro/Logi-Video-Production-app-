@@ -99,6 +99,7 @@ export const settings = {
     const calStatus = [cs.provider && cs.provider !== 'apple' && `${cs.provider === 'google' ? 'Google' : 'Microsoft'} · ${calState.status}`, phoneLink() && `this phone · ${phoneState.status}`].filter(Boolean).join(', ') || (cs.feed ? 'live feed on' : 'not linked');
     const storageStatus = () => [`${db.bookings.length} bookings · ${db.gear.length} items`, c.adapter ? `${c.adapter.label} · ${c.paused ? 'paused' : c.status}` : 'this device only', !store.isPaid() ? 'backups with a licence' : backupHealth().level === 'ok' ? `copy ${backupHealth().when}` : backupHealth().level === 'empty' ? '' : '⚠ no recent copy'].filter(Boolean).join(' · ');
     const rate = billing().dayRate, nTemplates = projectTemplates().length;
+    const whatsNewAuto = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: LS.get('vdex-whats-new') !== 'off', onchange: e => LS.set('vdex-whats-new', e.target.checked ? null : 'off') }), 'Show what’s new by itself after a big update');
     root.append(
       h('div', { class: 'page-head' }, h('h1', null, 'Settings')),
       // Its own button above the fold-downs, so that nobody has to look for it (js/feedback.js, fetched on the first tap).
@@ -113,7 +114,10 @@ export const settings = {
           acceptance() && h('p', { class: 'small muted' }, `You agreed to the terms of service on this device on ${new Date(acceptance().at || Date.now()).toLocaleDateString()}.`),
           licenceSlot,
           panels[3].el,
+          // What's new (js/whats-new.js): every version's notes, and whether they open by themselves after a big update.
+          whatsNewAuto,
           h('div', { class: 'actions' },
+            h('button', { class: 'btn ghost', type: 'button', 'data-fk': 'whats-new', onclick: () => import('../whats-new.js').then(m => m.openWhatsNew({ onClose: () => { whatsNewAuto.querySelector('input').checked = LS.get('vdex-whats-new') !== 'off'; } }), e => { console.error(e); toast('Could not open the notes. Check the connection and try again.'); }) }, '📝 What’s new'),
             h('button', { class: 'btn ghost', onclick: () => startTour() }, '🧭 Take the tour'),
             h('a', { class: 'btn ghost', href: 'terms.html', target: '_blank', rel: 'noopener' }, 'Terms of service'),
             h('a', { class: 'btn ghost', href: 'privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy policy'),

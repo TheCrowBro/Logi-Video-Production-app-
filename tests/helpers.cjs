@@ -6,7 +6,10 @@ const TERMS_VERSION = /TERMS_VERSION = '([^']+)'/.exec(fs.readFileSync(path.join
 const record = JSON.stringify({ v: TERMS_VERSION, at: '2026-11-01T12:00:00.000Z' });
 exports.TERMS_VERSION = TERMS_VERSION;
 exports.TERMS_RECORD = record;
-exports.acceptTerms = () => ({ content: `try { localStorage.setItem('logi-terms', ${JSON.stringify(record)}); localStorage.setItem('logi-lock-setup', 'skip'); } catch (e) {}` });
+// What's new opens by itself after a big update (js/whats-new.js): a returning user has seen this version's notes.
+const VERSION = /VERSION = '([^']+)'/.exec(fs.readFileSync(path.join(__dirname, '..', 'js', 'version.js'), 'utf8'))[1];
+exports.VERSION = VERSION;
+exports.acceptTerms = () => ({ content: `try { localStorage.setItem('logi-terms', ${JSON.stringify(record)}); localStorage.setItem('logi-lock-setup', 'skip'); if (!localStorage.getItem('vdex-seen-version')) localStorage.setItem('vdex-seen-version', ${JSON.stringify(VERSION)}); } catch (e) {}` });
 // Picks a crew role in the open form (Crew, or hiring someone for a booking) the way a person does: the Role button
 // opens the menu of roles, the search box finds the role by its name, and a tap chooses it.
 exports.chooseRole = async (page, name) => {
