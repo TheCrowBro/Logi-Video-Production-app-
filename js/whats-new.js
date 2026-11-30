@@ -17,6 +17,27 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.6.0', date: '2026-11-30', big: true,
+    new: [
+      'The teleprompter is run by three buttons at its top: Edit, Prompt and Controls. Beside them: how many words there are and how long they take at your speed, the camera’s timecode, the shortcuts (?) and full screen.',
+      'Edit: the whole script as text, a line for each paragraph, to change on set. Start a line with § to make it a chapter. Lines you don’t change keep their notes and ⚑ marks.',
+      'Chapters: { and } jump between them, and ≡ on the prompter shows an outline of chapters, headings and lines to jump to.',
+      'Controls: everything about the screen under four tabs (Essentials, Look, Script, Controls), with a search, and ☆ to pin what you use to the top.',
+      'Looks: High contrast, Soft night, Paper and Broadcast, or your own background, text colour, font, weight, alignment, spacing and text effect.',
+      'The reading line: pointers on the left, the right or both sides, as an arrow, chevron, dot or bar, in any colour and size.',
+      'Teach a foot pedal, a clicker or a gamepad any action: tap Learn and press its button.',
+      'Speed presets on keys 1 to 5, a target time that sets the speed to finish in it, a smooth glide between speeds, a pause at each paragraph if you want one, and the time read and left on screen.',
+      'Voice commands while the script plays, after the word “prompter”: pause, faster, slower, next paragraph, previous paragraph, next chapter, back to top, bigger, smaller, mirror. Where voice-follow works: Chrome, Edge, Safari and the Android app.',
+      'Import options: take Markdown symbols off, and join lines a PDF broke mid-sentence.',
+    ],
+    changed: [
+      'The settings that were on a log’s Prompter view, and behind ⚙ in the prompter, are now in the prompter’s Controls (☰ Controls at its top). The Prompter view keeps Open the prompter, Prompt on a linked device, Second screen and the takes.',
+      'The prompter’s buttons are a floating bar: Roll, play, a paragraph back and on, ⚑, voice, the speed, the text size, the outline, mirror and Edit. They can be turned off in Controls.',
+      'Page Up and Page Down move a paragraph. F still marks the line; Shift F is full screen, M mirrors, E edits.',
+      'You can choose which ways of driving the prompter are on: keyboard, mouse wheel, the floating bar, pedals and gamepads, a phone remote, voice.',
+    ],
+  },
+  {
     version: '1.5.2', date: '2026-11-30', big: false,
     new: [
       'What’s new: these notes, in Settings → General → About & Licence. After a big update they open by themselves the first time Vdex starts; the setting there turns that off.',
