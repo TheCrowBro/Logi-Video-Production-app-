@@ -5,7 +5,8 @@
 //   ran. The setting beside the button (and in the sheet) turns that off: the notes stay in Settings.
 // - A small update opens nothing.
 // - A first start (the set-up walkthrough has not been seen) opens nothing: everything is new.
-// - A device that used Vdex before these notes existed (1.5.1 and before) counts as coming from 1.5.1.
+// - A device that used Vdex before these notes existed has seen none of them: it counts as coming from 1.4.0, so the
+//   notes of 1.5.0 on (the teleprompter and the repairs) open once on its first start of this version.
 // Every release adds its entry at the top (spec 152 checks that the current version has one): what is new, what
 // changed, what was fixed, in the words of someone using Vdex, not the code's. A release with new features, or a
 // change people should know of before they meet it, is big.
@@ -31,8 +32,8 @@ export const NOTES = [
     version: '1.5.0', date: '2026-11-26', big: true,
     new: [
       'A teleprompter in TC Notes: a log’s script full screen for the talent, white on black, at the speed you set, mirrored for a beam-splitter rig or upside down.',
-      'Scripts from Word, PDF, Final Draft, Fountain or a VIDEO | AUDIO table: drop or paste the file, or share it to Vdex. Bold and underlined words stay, to show what to stress.',
-      'Voice-follow: the script follows the talent’s voice instead of a set speed (off until you turn it on).',
+      'Scripts from PDF, Final Draft or a VIDEO | AUDIO table, as well as Word and Fountain: choose the file, share it to Vdex, drop it on the page on a computer, or paste the text. From Word and Final Draft, bold and underlined words stay, to show what to stress.',
+      'Voice-follow: the script follows the talent’s voice instead of a set speed (off until you turn it on), in Chrome, Edge, Safari and the Android app; not yet in the iPhone app or the desktop app.',
       'Takes from the prompter: Roll and Cut log each take with its length, rate it Good or No good, mark a line, or start a pickup from any line.',
       'Drive the prompter from a linked phone, or show it on a second screen with this device as its remote.',
       'Markers for the edit from a log’s notes and takes: DaVinci Resolve, Premiere Pro, Final Cut Pro and Avid.',
@@ -50,7 +51,7 @@ export const NOTES = [
         'Two devices no longer upload everything again at every sync.',
         'Vdex looks for changes when it comes to the front, when the connection returns and every five minutes, and tries a failed sync again.',
         'Erase all data with Vdex open in a second window really erases.',
-        'WebDAV passwords with accented letters work, and a wrong one is tried only once.',
+        'WebDAV passwords with accented letters work, and a wrong one is no longer sent twice each time.',
       ] },
       { area: 'Calendar', items: [
         'Overnight shoots and edit days end the next morning in every calendar.',
@@ -65,7 +66,7 @@ export const NOTES = [
       ] },
       { area: 'Quotes, invoices and payments', items: [
         'Lines from the booking, from hours logged or from the quote are no longer added twice, and a line you changed by hand stays as you left it.',
-        'Payments take cents; the subtotal, tax, total, balance and Pay buttons always agree.',
+        'Payments take cents, and on quotes and invoices made from now on the subtotal, tax, total, balance and Pay buttons always agree.',
         'A payment link sent under 1.4.0 in CA$, AU$, EUR or GBP asks for that currency, not US dollars.',
         'The PDF keeps line breaks and writes every listed currency.',
       ] },
@@ -91,11 +92,12 @@ export const NOTES = [
 
 const SEEN = 'vdex-seen-version'; // the version this device last started
 const AUTO = 'vdex-whats-new';    // 'off': the notes never open by themselves
-const BEFORE = '1.5.1';           // the last version that kept no SEEN: a device without one that has used Vdex came from it
+const BEFORE = '1.4.0';           // a device that has used Vdex but kept no SEEN has seen no notes: it counts as coming from 1.4.0
 const LS = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* ignore */ } } };
 
 export const autoOpen = () => LS.get(AUTO) !== 'off';
-export const setAutoOpen = on => LS.set(AUTO, on ? null : 'off');
+// Every box for the setting on screen (the sheet's and Settings') follows, so none shows the old state.
+export const setAutoOpen = on => { LS.set(AUTO, on ? null : 'off'); document.querySelectorAll('input[data-wn-auto]').forEach(i => { i.checked = on; }); };
 // -1, 0 or 1, by the numbers of the version (1.10.0 is after 1.9.2).
 export const compare = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; } return 0; };
 // The notes of the versions after `seen`, up to this one.
@@ -111,7 +113,7 @@ function release(n) {
     n.changed && n.changed.length ? [h('h4', null, 'Changed'), list(n.changed)] : null,
     fixed.length ? [h('h4', null, 'Fixed'), ...fixed.map(f => (typeof f === 'string' ? list([f]) : [h('p', { class: 'wn-area' }, h('b', null, f.area)), list(f.items)]))] : null);
 }
-const toggle = () => h('label', { class: 'check wn-auto' }, h('input', { type: 'checkbox', checked: autoOpen(), onchange: e => setAutoOpen(e.target.checked) }), 'Show what’s new by itself after a big update');
+const toggle = () => h('label', { class: 'check wn-auto' }, h('input', { type: 'checkbox', 'data-wn-auto': '', checked: autoOpen(), onchange: e => setAutoOpen(e.target.checked) }), 'Show what’s new by itself after a big update');
 
 // The sheet. since: the version this device ran before (the notes after it are shown, with a way to see the rest);
 // without it, every version's notes.
@@ -120,7 +122,7 @@ export function openWhatsNew({ since = null, onClose } = {}) {
   const draw = all => body.replaceChildren(...nodes(
     since && !all ? h('p', { class: 'small muted' }, missed.length > 1 ? `Vdex has been updated to ${VERSION}. Here is what came since ${since}.` : `Vdex has been updated to ${VERSION}.`) : null,
     ...(all ? NOTES : missed).map(release),
-    since && !all && missed.length < NOTES.length ? h('button', { class: 'btn ghost small wn-all', type: 'button', onclick: () => draw(true) }, 'Earlier versions') : null,
+    since && !all && missed.length < NOTES.length ? h('button', { class: 'btn ghost small wn-all', type: 'button', onclick: () => { draw(true); const first = body.querySelectorAll('.wn-release h3')[missed.length]; if (first) { first.tabIndex = -1; first.focus(); } } }, 'Earlier versions') : null, // (the focus goes to the first version it adds, not to the top of the page)
     toggle()));
   draw(!since);
   return sheet(since ? `What’s new in Vdex ${VERSION}` : 'What’s new in Vdex', body, { onClose });

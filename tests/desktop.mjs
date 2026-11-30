@@ -11,7 +11,7 @@ const win = await app.firstWindow({ timeout: 60000 });
 const bad = []; win.on('console', m => { if (m.type() === 'error' || /Content Security Policy|Refused to/.test(m.text())) bad.push(m.text()); }); win.on('pageerror', e => bad.push('pageerror: ' + e.message));
 await win.waitForLoadState('domcontentloaded');
 const { TERMS_RECORD } = createRequire(import.meta.url)('./helpers.cjs');
-await win.evaluate(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); }, TERMS_RECORD); // no tour, terms agreed, no PIN set-up (a PIN left in the profile still asks below)
+await win.evaluate(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); }, TERMS_RECORD); // no tour, terms agreed, no PIN set-up (a PIN left in the profile still asks below)
 await win.reload();
 // A PIN left in this computer's test profile asks first; one from before longer PINs is then offered a new one, once, and is kept.
 const pastLock = async () => { if (!(await win.locator('.lock').count())) return; await win.keyboard.type('2468'); await win.waitForSelector('.pin-offer, #rolodex .drum-btn', { timeout: 30000 }); if (await win.locator('.pin-offer').count()) await win.getByRole('button', { name: 'Keep my current PIN' }).click(); };
@@ -88,7 +88,7 @@ const browser = await chromium.launch();
 const inBrowser = {};
 try {
   const ctx = await browser.newContext();
-  await ctx.addInitScript(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); }, TERMS_RECORD);
+  await ctx.addInitScript(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); }, TERMS_RECORD);
   const tab = await ctx.newPage();
   const look = () => tab.evaluate(() => import('./js/licence.js').then(async m => { await m.initLicence(); const s = m.licenceState(), store = await import('./js/store.js'); return { bridge: !!window.vdexDesktop, mode: s && s.mode, trialLeft: s && s.trialLeft, canEdit: s && s.canEdit, paid: store.isPaid(), changed: store.update(d => { d.profile = { ...d.profile, name: 'Browser ' + Date.now() }; }) }; }));
   await tab.goto(base + '/'); await tab.waitForSelector('#rolodex .drum-btn', { timeout: 30000 });

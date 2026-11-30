@@ -434,6 +434,7 @@ html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] 
 /* What's new (js/whats-new.js): each version's notes */
 .wn-release { border-top: 1px solid var(--line); padding-top: 12px; } .wn-release:first-of-type { border-top: 0; padding-top: 0; }
 .wn-release h3 { margin: 0 0 4px; } .wn-release h4 { margin: 10px 0 4px; font-size: 1rem; } .wn-date { font-weight: 400; }
+.wn-body { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; } /* a long word (an email address at Extra large text) breaks rather than widening the sheet */
 .wn-list { margin: 0; padding-left: 1.3rem; display: grid; gap: 4px; } .wn-area { margin: 8px 0 2px; } .wn-all { justify-self: start; }
 
 /* Settings → Report a problem or send feedback (js/feedback.js): its own card above the fold-downs */
