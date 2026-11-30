@@ -10,7 +10,7 @@ import { byId, subscribe } from './store.js';
 import * as store from './store.js';
 import * as link from './link.js';
 import { haptic } from './a11y.js';
-import { P, ACTIONS, analyse, wordsIn, clock, quote, makeStage, setSetting, reload } from './prompter-stage.js';
+import { P, ACTIONS, PRESETS, analyse, wordsIn, clock, quote, makeStage, setSetting, reload } from './prompter-stage.js';
 import { nowTc, fmt, quoteOf, startTake, endTake, rateTake, openTake, markLine, editLine, openImport } from './pages/tcnotes.js';
 import { voiceSupported, voiceAgreed, agreeVoice, VOICE_NOTE, listen, voiceTrouble } from './prompter-voice.js';
 import { controlsPanel, lineMenuBody, SHORTCUTS, keyName } from './prompter-controls.js';
@@ -119,7 +119,7 @@ function ratingBox(box, logId, n) {
 }
 // Keeps Tab inside an overlay (a dialog of its own, like a sheet).
 function trapTab(e, root) {
-  const items = [...root.querySelectorAll('button:not([disabled]):not([hidden]), input, summary')].filter(el => el.offsetParent !== null && !el.closest('[inert]') && !el.closest('details:not([open]) > .twirl-body')); if (!items.length) return;
+  const items = [...root.querySelectorAll('button:not([disabled]), input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')].filter(el => el.offsetParent !== null && !el.closest('[inert], [hidden]') && !el.closest('details:not([open]) > .twirl-body')); if (!items.length) return;
   const i = items.indexOf(document.activeElement); e.preventDefault();
   items[(i + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus();
 }
@@ -133,19 +133,30 @@ function giveBackFocus(root) {
 // A key for an overlay, unless something is over it (a sheet, a walkthrough, the lock), it is a button's own press, or it
 // is typed into a box (Find a line): there only Escape is the overlay's.
 const typing = e => !!(e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]'));
-const keyFor = (e, root) => root.isConnected && !covered() && !document.querySelector('.sheet-back, .tour') && !(e.ctrlKey || e.metaKey || e.altKey) && !((e.key === ' ' || e.key === 'Enter') && e.target && e.target.closest && e.target.closest('button, summary')) && !(typing(e) && e.key !== 'Escape');
+// AltGr (Ctrl+Alt on Windows) and Option type { } [ ] on many keyboards: a symbol typed with them is still the key.
+const symbol = e => !e.metaKey && typeof e.key === 'string' && e.key.length === 1 && !/[\p{L}\p{N}\s]/u.test(e.key);
+const keyFor = (e, root) => root.isConnected && !covered() && !document.querySelector('.sheet-back, .tour') && !(e.metaKey || ((e.ctrlKey || e.altKey) && !symbol(e))) && !((e.key === ' ' || e.key === 'Enter') && e.target && e.target.closest && e.target.closest('button, summary')) && !(typing(e) && e.key !== 'Escape');
 
 /* ------------------------------- the prompter ------------------------------- */
 // Free during the trial, then with a licence. linksAllowed() is that same rule, and a page still running the build from
 // before the prompter (whose licence check does not know it yet) has it too, so the trial opens it there as well.
 const mayPrompt = () => store.linksAllowed() || store.requirePaid('prompter');
 let OPEN = null; // the prompter on screen: { logId, cmd, close }
+// A page still running an older version can fetch this prompter after an update, with the older styles.css: it would
+// show unstyled. It says so, and reloads (asking first if something is typed), as the update bar does.
+const stylesReady = () => { const t = h('div', { class: 'pr-modes', style: 'position:absolute;visibility:hidden' }); document.body.append(t); const ok = /flex/.test(getComputedStyle(t).display); /* placed absolutely, inline-flex reads as flex */ t.remove(); return ok; };
+function askReload() {
+  const { close } = sheet('Vdex was updated', h('div', { class: 'stack' },
+    h('p', null, 'The prompter has changed in this version. Reload Vdex to use it: nothing you have saved is lost.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => { close(); import('./update.js').then(m => m.reloadNow()); } }, '↻ Reload now'), h('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Later'))));
+}
 export const prompterOpen = () => !!OPEN;
 export function openPrompter(logId, { from = null, controls = true } = {}) {
   if (OPEN) return;
   const log = byId('logs', logId);
   if (!log || !log.script || !log.script.paras || !log.script.paras.length) return;
   if (!mayPrompt()) return; // free during the trial, then with a licence
+  if (!stylesReady()) { askReload(); return; }
   OPEN = run(logId, from || lastLine.get(logId) || null, controls);
 }
 export function closePrompter() { if (OPEN) OPEN.close(); }
@@ -216,7 +227,7 @@ function run(logId, from, controls = true) {
   }
   // The controls, sliding out over the prompter: open while it is set up (the stage behind shows each change as it
   // is made), away as soon as it prompts (Play, Roll, the countdown), and back with ☰ Controls. Escape puts them away too.
-  const prefs = controlsPanel(logId, k => { stage.refresh(); if (['follow', 'voiceCmds', 'wake', 'lang', 'useVoice'].includes(k)) { stage.cmd('follow', P.voice && P.follow); ear.check(stage.state()); } if (k === 'usePedal') pedals(); chrome(); drawHud(); }, {
+  const prefs = controlsPanel(logId, k => { stage.refresh(); if (['follow', 'voiceCmds', 'wake', 'lang', 'useVoice'].includes(k)) { stage.cmd('follow', !!(P.voice && P.follow && P.useVoice)); ear.check(stage.state()); } if (k === 'usePedal') pedals(); chrome(); drawHud(); }, {
     act: (n, a) => act(n, a), local: true,
     goto: id => { stage.cmd('goto', id); lastLine.set(logId, id); if (mode !== 'prompt') setMode('prompt'); },
     hint: 'Each change shows on the script behind. ▶ Play or ● Roll puts these away; ☰ Controls brings them back.' });
@@ -271,12 +282,26 @@ function run(logId, from, controls = true) {
     editBtn.classList.toggle('on', mode === 'edit'); editBtn.setAttribute('aria-pressed', String(mode === 'edit'));
     promptBtn.classList.toggle('on', mode === 'prompt'); promptBtn.setAttribute('aria-pressed', String(mode === 'prompt'));
   }
-  // Pedals and gamepads, while they are switched on.
+  // Pedals and gamepads: listened for while pedals are on, or while a key is being learnt.
   function pedals() {
-    if (P.usePedal && !pads && 'getGamepads' in navigator) pads = gamepads(code => { if (learning) { learnt(code); return; } if (!keyFor({ key: '' }, root)) return; const c = taught(code); if (c) act(...c); });
-    else if (!P.usePedal && pads) { pads.stop(); pads = null; }
+    const want = !!(P.usePedal || learning) && 'getGamepads' in navigator;
+    if (want && !pads) pads = gamepads(code => { if (learning) { learnt(code); return; } if (!P.usePedal || !keyFor({ key: '' }, root)) return; const c = taught(code); if (c) act(...c); });
+    else if (!want && pads) { pads.stop(); pads = null; }
   }
-  const learnt = code => { const a = learning; learning = null; setSetting('keys', { ...(P.keys || {}), [a]: code }); if (!P.usePedal) { setSetting('usePedal', true); pedals(); } tell(`${(ACTIONS.find(x => x[0] === a) || [, a])[1]}: ${keyName(code)}`); prefs.redraw(); };
+  const actionName = a => (ACTIONS.find(x => x[0] === a) || [, a])[1];
+  // Learn: until a key or button is pressed, or Escape, the hint stays and the action's row says so.
+  function learn(a) {
+    learning = a; root.dataset.learning = a; pedals(); prefs.redraw();
+    hint.textContent = `Press the key, pedal or gamepad button for ${actionName(a).toLowerCase()}… (Esc: cancel)`; hint.classList.add('shown'); clearTimeout(hintTimer);
+  }
+  function stopLearning(msg) { learning = null; delete root.dataset.learning; pedals(); prefs.redraw(); tell(msg); }
+  // A code taught to one action is taken from any other, so a pedal does one thing.
+  const learnt = code => {
+    const a = learning, keys = Object.fromEntries(Object.entries(P.keys || {}).filter(([x, c]) => c !== code && x !== a));
+    setSetting('keys', { ...keys, [a]: code });
+    if (!P.usePedal) setSetting('usePedal', true);
+    stopLearning(`${actionName(a)}: ${keyName(code)}`);
+  };
   // The outline: chapters, headings and the paragraphs read aloud, with the one being read lit; a tap goes there.
   function outline() {
     stage.cmd('pause');
@@ -309,7 +334,9 @@ function run(logId, from, controls = true) {
     if (name === 'outline') return outline();
     if (name === 'help') return help();
     if (name === 'tour') { stage.cmd('pause'); import('./tutorials.js').then(m => m.openTutorial('tcprompt')); return; }
-    if (name === 'learn') { learning = arg; tell(`Press the key, pedal or gamepad button for ${((ACTIONS.find(x => x[0] === arg) || [, arg])[1]).toLowerCase()}…`); return; }
+    if (name === 'learn') { if (arg) learn(arg); else if (learning) stopLearning('Not learnt'); return; }
+    if (name === 'learning') return learning;
+    if ((name === 'follow' && arg) || name === 'aim') { if (!P.useVoice) return; } // a remote's voice-follow: only where voice is allowed here (Control methods)
     if (name === 'padStatus') return pads ? pads.status() : '';
     if (name === 'import') { const l = byId('logs', logId); if (l) openImport(l, null, { view: 'prompter', clean }); return; }
     if (name === 'paste' || name === 'clear') { setMode('edit'); setTimeout(() => editor[name](), 0); return; }
@@ -411,7 +438,7 @@ function run(logId, from, controls = true) {
   const onKey = e => {
     if (learning && root.isConnected && !document.querySelector('.sheet-back, .tour')) {
       e.preventDefault(); e.stopPropagation();
-      if (e.key === 'Escape') { learning = null; tell('Not learnt'); prefs.redraw(); return; }
+      if (e.key === 'Escape') { stopLearning('Not learnt'); return; }
       if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
       learnt(e.code || e.key); return;
     }
@@ -420,13 +447,14 @@ function run(logId, from, controls = true) {
     if (e.key === 'Escape' && panel.classList.contains('open')) { e.preventDefault(); e.stopPropagation(); showPanel(false); return; } // the controls first, then the prompter
     if (promptKey(e, act)) { e.preventDefault(); e.stopPropagation(); }
   };
-  const onResize = () => { if (panel.classList.contains('open')) bars(); };
+  const onResize = () => bars();
   addEventListener('resize', onResize);
 
   /* the screen stays on, and the page goes full screen where it can (the whole page, so sheets still show over it) */
   let wake = null, ownFull = false;
   const keepAwake = async () => { try { if (!wake && 'wakeLock' in navigator && document.visibilityState === 'visible') { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch { wake = null; } };
-  const onVisible = () => { if (document.visibilityState === 'visible') keepAwake(); else stage.cmd('pause'); };
+  const onVisible = () => { if (document.visibilityState === 'visible') { keepAwake(); pedals(); } else { stage.cmd('pause'); if (editor) editor.flush(true); if (pads) { pads.stop(); pads = null; } } };
+  const onHide = () => { if (editor) editor.flush(true); }; // the page going away (a reload, the tab closed): what was typed is saved
 
   /* changes to the log from here, from the script, or from a linked device; a script replaced starts at its top */
   const unsub = subscribe(() => {
@@ -448,7 +476,7 @@ function run(logId, from, controls = true) {
     // there stays open for the log's own Cut.
     const l = byId('logs', logId); if (l && l.open && !(l.mode === 'record' && l.sync)) endTake(logId);
     clearInterval(iv); clearTimeout(hudTimer); clearTimeout(hintTimer); clearTimeout(liveTimer); ear.stop(); stage.destroy(); unsub(); if (pads) pads.stop();
-    window.removeEventListener('keydown', onKey, true); document.removeEventListener('visibilitychange', onVisible); removeEventListener('resize', onResize);
+    window.removeEventListener('keydown', onKey, true); document.removeEventListener('visibilitychange', onVisible); removeEventListener('resize', onResize); removeEventListener('pagehide', onHide); if (editor) editor.done();
     try { wake?.release(); } catch { /* gone already */ }
     if (ownFull && document.fullscreenElement === document.documentElement) document.exitFullscreen?.().catch(() => {});
     root.remove(); OPEN = null; settleApp();
@@ -458,7 +486,7 @@ function run(logId, from, controls = true) {
 
   window.logiMenu?.close(); window.logiSearch?.close();
   document.body.append(root); settleApp(); chrome();
-  window.addEventListener('keydown', onKey, true); document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener('keydown', onKey, true); document.addEventListener('visibilitychange', onVisible); addEventListener('pagehide', onHide);
   if (document.fullscreenEnabled && !document.fullscreenElement && document.documentElement.requestFullscreen) { ownFull = true; document.documentElement.requestFullscreen().catch(() => { ownFull = false; }); }
   keepAwake();
   const log = byId('logs', logId);
@@ -474,6 +502,18 @@ function run(logId, from, controls = true) {
 }
 
 /* ------------------------------- the remote ------------------------------- */
+// A command for the screen at the other end. One running an older Vdex (its state's settings carry no wpmStep) knows
+// wpm with a step and set, but not faster, slower, a preset or mirror as commands, nor chapters or a target time:
+// those become what it knows, or nothing. Returns [cmd, arg], or null.
+export function peerCommand(c, a, prefs) {
+  if (prefs && !('wpmStep' in prefs)) {
+    if (c === 'faster' || c === 'slower') return ['wpm', c === 'faster' ? 5 : -5];
+    if (c === 'preset') return PRESETS[a - 1] ? ['set', { key: 'wpm', value: PRESETS[a - 1] }] : null;
+    if (c === 'mirror') return ['set', { key: 'mirror', value: !prefs.mirror }];
+    if (c === 'chapter' || c === 'target') return null;
+  }
+  return [c, a];
+}
 // A remote for a prompter shown elsewhere. port: { kind ('link' or 'window'), name (where it is), send(cmd, arg),
 // closeScreen(), done() }. It hears the stage's state through state(s), and keys pressed in the second screen's
 // window through key(k). Takes and marks are done here, on this device's copy of the log.
@@ -482,6 +522,9 @@ function openRemote(logId, port) {
   if (REMOTE) REMOTE.close(true);
   let s = null, rate = null, hudLines = [], items = [];
   const log = () => byId('logs', logId);
+  const send = (c, a) => { const x = peerCommand(c, a, s && s.prefs); if (x) port.send(...x); };
+  // Voice-follow there only where that screen allows voice (Control methods): an older one has no such switch.
+  const theirVoice = () => !(s && s.prefs && s.prefs.useVoice === false);
   const lines = () => { const l = log(); return l && l.script ? analyse(l.script, focusOf(l), (s && s.prefs && s.prefs.dirs) || P.dirs) : []; };
   const at = () => { const a = hudLines; return s && s.line ? Math.max(0, a.findIndex(x => x.id === s.line)) : 0; };
   const status = h('div', { class: 'pr-rstatus', role: 'status' }, `Waiting for the prompter on ${port.name}…`);
@@ -495,7 +538,7 @@ function openRemote(logId, port) {
   const ear = earFor(() => hudLines, (id, frac) => port.send('aim', { id, frac }), msg => { setSetting('voice', false); port.send('follow', false); status.textContent = msg; draw(); });
   function setVoice(on) {
     if (on && !voiceAgreed()) { askVoice(() => setVoice(true)); return; }
-    setSetting('voice', on); port.send('follow', on); ear.check(s); draw(); setTimeout(() => refocus(), 0);
+    setSetting('voice', on); send('follow', on && theirVoice()); ear.check(s); draw(); setTimeout(() => refocus(), 0);
   }
   const rateBox = h('div', { class: 'pr-ratebox', hidden: true, role: 'group', 'aria-label': 'Rate the take' });
   const root = h('div', { class: 'prompter pr-remote', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Prompter remote', tabindex: '-1' },
@@ -541,15 +584,15 @@ function openRemote(logId, port) {
     if (keyOf() !== key) { key = keyOf(); drawList(); } else mark();
   }
   function act(name, arg) {
-    if (name === 'roll') { const r = rollOrCut(logId, hudLines, at(), (c, a) => port.send(c, a)); if (r.cut) rate = ratingBox(rateBox, logId, r.cut); else rateBox.hidden = true; draw(); return; }
+    if (name === 'roll') { const r = rollOrCut(logId, hudLines, at(), (c, a) => send(c, a)); if (r.cut) rate = ratingBox(rateBox, logId, r.cut); else rateBox.hidden = true; draw(); return; }
     if (name === 'flag') { flagLine(logId, hudLines, at()); return; }
     if (name === 'good' || name === 'ng') { if (rate && !rateBox.hidden) rate(name); return; }
     if (name === 'voice') { if (voiceSupported()) setVoice(!P.voice); return; }
     if (name === 'close') return close();
     if (name === 'import') { const l = log(); if (l) openImport(l, null, { view: 'prompter', clean }); return; }
     if (name === 'takesView' || name === 'remoteView' || name === 'padStatus') return name === 'padStatus' ? '' : [];
-    if (['full', 'edit', 'outline', 'help', 'tour', 'learn', 'paste', 'clear', 'save', 'chapterAdd'].includes(name)) return; // this screen's own
-    port.send(name, arg);
+    if (['full', 'edit', 'outline', 'help', 'tour', 'learn', 'learning', 'paste', 'clear', 'save', 'chapterAdd'].includes(name)) return; // this screen's own
+    send(name, arg);
   }
   const onKey = e => {
     if (!keyFor(e, root)) return;
@@ -575,7 +618,7 @@ function openRemote(logId, port) {
   document.body.append(root); settleApp();
   window.addEventListener('keydown', onKey, true);
   draw(); root.focus({ preventScroll: true });
-  REMOTE = { logId, port, close, state: st => { s = st; if (s.line) lastLine.set(logId, s.line); if (P.voice && voiceSupported() && voiceAgreed() && !s.follow) port.send('follow', true); ear.check(s); draw(); }, key: k => promptKey({ key: k }, act), lost: msg => { ear.stop(); status.textContent = msg; s = null; draw(); } };
+  REMOTE = { logId, port, close, state: st => { s = st; if (s.line) lastLine.set(logId, s.line); if (P.voice && voiceSupported() && voiceAgreed() && !s.follow && theirVoice()) send('follow', true); ear.check(s); draw(); }, key: (k, code, shiftKey) => promptKey({ key: k, code, shiftKey }, act), lost: msg => { ear.stop(); status.textContent = msg; s = null; draw(); } };
   return REMOTE;
 }
 
@@ -619,7 +662,7 @@ function promptInWindow(logId) {
     const m = e.data || {};
     if (m.t === 'ready') { up = true; const d = data(); if (d) bc.postMessage({ t: 'load', ...d, from: lastLine.get(logId) || null }); }
     else if (m.t === 'state') { if (REMOTE && REMOTE.port.bc === bc) REMOTE.state(m.s); }
-    else if (m.t === 'key') { if (REMOTE && REMOTE.port.bc === bc) REMOTE.key(m.key); }
+    else if (m.t === 'key') { if (REMOTE && REMOTE.port.bc === bc) REMOTE.key(m.key, m.code, m.shift); }
     else if (m.t === 'closed') { if (REMOTE && REMOTE.port.bc === bc) REMOTE.lost('The prompter window was closed.'); up = false; }
   };
   const unsub = subscribe(() => { if (up) { const d = data(); if (d) bc.postMessage({ t: 'update', ...d }); } });
@@ -672,16 +715,21 @@ function promptKey(e, act) {
   act(...c); return true;
 }
 // Gamepads and USB pedals that present as one: a button pressed (not held) is its taught action, or the one being
-// learnt. Polled while the prompter is open and pedals are on. onPress(code) for each press; returns { stop, status }.
+// learnt. Polled only while one is connected (the browser says so with gamepadconnected, after a first button press),
+// and stopped with the prompter, or with the page hidden. onPress(code) for each press; returns { stop, status, polling }.
 function gamepads(onPress) {
   let raf = 0, prev = {}, seen = '';
+  const pads = () => [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean);
   const poll = () => {
-    for (const g of (navigator.getGamepads ? navigator.getGamepads() : [])) {
-      if (!g) continue; seen = g.id;
-      g.buttons.forEach((b, i) => { const k = `${g.index}:${i}`, down = b.pressed || b.value > 0.5; if (down && !prev[k]) onPress(`Pad${i}`); prev[k] = down; });
-    }
+    raf = 0; const list = pads(); if (!list.length) return; // none left: wait for the next to connect
+    for (const g of list) { seen = g.id; g.buttons.forEach((b, i) => { const k = `${g.index}:${i}`, down = b.pressed || b.value > 0.5; if (down && !prev[k]) onPress(`Pad${i}`); prev[k] = down; }); }
     raf = requestAnimationFrame(poll);
   };
-  raf = requestAnimationFrame(poll);
-  return { stop: () => cancelAnimationFrame(raf), status: () => (seen ? `Gamepad: ${seen.replace(/\s*\(.*$/, '').slice(0, 40)}` : 'Gamepad: none detected (press a button on it).') };
+  const start = () => { if (!raf && pads().length) raf = requestAnimationFrame(poll); };
+  addEventListener('gamepadconnected', start); start();
+  return {
+    stop: () => { cancelAnimationFrame(raf); raf = 0; removeEventListener('gamepadconnected', start); },
+    polling: () => !!raf,
+    status: () => (seen ? `Gamepad: ${seen.replace(/\s*\(.*$/, '').slice(0, 40)}` : 'Gamepad: none detected (press a button on it).'),
+  };
 }

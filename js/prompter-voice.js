@@ -1,6 +1,6 @@
 // Voice-follow: the prompter keeps pace with the talent's voice instead of a set speed. The browser's own speech
-// recognition turns what the microphone hears into words (Chrome, Edge and the Android app send the sound to
-// Google's speech service to do it, Safari to Apple's); Vdex matches the last few words heard to the script near
+// recognition turns what the microphone hears into words (Chrome and the Android app send the sound to
+// Google's speech service to do it, Edge to Microsoft's, Safari to Apple's); Vdex matches the last few words heard to the script near
 // where the talent is, and aims the stage at that word. Nothing is recorded or kept by Vdex. It is off unless the
 // person turns it on, after a word about where the sound goes (once on each device), and it listens only while the
 // prompter runs. Loaded on first use.
@@ -13,7 +13,7 @@ export const voiceSupported = () => !isApp && !window.vdexDesktop && !!SR();
 const OK = 'logi-voice-ok';
 export const voiceAgreed = () => { try { return localStorage.getItem(OK) === '1'; } catch { return false; } };
 export const agreeVoice = () => { try { localStorage.setItem(OK, '1'); } catch { /* asked again next time */ } };
-export const VOICE_NOTE = 'Voice-follow listens through this device’s microphone while the prompter runs, and moves the script along as the talent reads it. To turn speech into words it uses the browser’s own speech recognition: Chrome, Edge and the Android app send the sound to Google’s speech service for that, and Safari to Apple’s. Vdex records nothing and keeps nothing; it only matches the words to the script. It stops when the prompter pauses or closes, and you can turn it off at any time with 🎙.';
+export const VOICE_NOTE = 'Voice-follow listens through this device’s microphone while the prompter runs, and moves the script along as the talent reads it. To turn speech into words it uses the browser’s own speech recognition: Chrome and the Android app send the sound to Google’s speech service for that, Edge to Microsoft’s, and Safari to Apple’s. Vdex records nothing and keeps nothing; it only matches the words to the script. It stops when the prompter pauses or closes, and you can turn it off at any time with 🎙.';
 
 /* the words of the script, and of what was heard, made comparable */
 const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];

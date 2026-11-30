@@ -60,6 +60,8 @@ const settings = async (page, scope, tab, twirl) => {
   ok('the take, its length and its rating reach the other device with the log', tb.length === 1 && tb[0].text === '▶ Take 1 (pickup)' && /^0:0\d$/.test(tb[0].dur) && tb[0].rate === 'good', JSON.stringify(tb));
   await A.locator('.pr-remote .pr-settings').click(); await A.waitForSelector('.sheet .pr-tabs');
   ok('the remote’s ⚙ has the other screen’s Controls, under the same four tabs', JSON.stringify(await A.locator('.sheet .pr-tab').allInnerTexts()) === '["Essentials","Look","Script","Controls"]' && (await A.locator('.sheet .pr-ctl-play').count()) === 0);
+  await settings(A, '.sheet', 'controls', 'methods');
+  ok('…without the Phone remote switch, which would lock this remote out', (await A.locator('.sheet input[data-fk="useRemote:"]').count()) === 0 && (await A.locator('.sheet input[data-fk="useKeys:"]').count()) === 1);
   await settings(A, '.sheet', 'essentials');
   await A.locator('.sheet input[data-fk="mirror:"]').check(); await sleep(500);
   ok('…which change the other screen’s (mirrored for its rig)', await B.evaluate(() => document.querySelector('.pr-stage').classList.contains('mirror')));
@@ -97,6 +99,10 @@ const settings = async (page, scope, tab, twirl) => {
   ok('R pressed in the window rolls a take on the log in the main window', (await takes(page)).length === 1 && (await state(win)) === 'running');
   await win.keyboard.press('r'); await sleep(500); await win.keyboard.press('n'); await sleep(300);
   ok('…R cuts, and N rates it', (await takes(page))[0].rate === 'ng');
+  // A pedal taught on this device (here, X for ⚑) works in the window too: it sends the key to this window, which marks the line.
+  await page.evaluate(() => { const p = JSON.parse(localStorage.getItem('logi-prompter') || '{}'); p.usePedal = true; p.keys = { flag: 'KeyX' }; localStorage.setItem('logi-prompter', JSON.stringify(p)); return import('./js/prompter-stage.js').then(m => m.reload()); }); // as Learn would have set it here
+  await sleep(300); await win.keyboard.press('x'); await sleep(500);
+  ok('a pedal key taught on this device works in the window: X marks the line', (await page.evaluate(() => import('./js/store.js').then(s => s.db.logs.find(l => l.practice).notes.filter(n => /^⚑/.test(n.text)).length))) === 1);
   await page.locator('.pr-remote .pr-settings').click(); await page.waitForSelector('.sheet .pr-tabs');
   await settings(page, '.sheet', 'essentials', 'text');
   await page.locator('.sheet input[data-fk="spacing:"]').fill('1.6'); await sleep(400);

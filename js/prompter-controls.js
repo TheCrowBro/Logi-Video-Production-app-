@@ -9,6 +9,7 @@
 import { h } from './util.js';
 import { byId, update } from './store.js';
 import { haptic } from './a11y.js';
+import { voiceSupported } from './prompter-voice.js';
 import { P, SIZES, MARKS, LOOKS, LINE_COLOURS, STRENGTHS, LINE_DEF, SIDES, SHAPES, ALIGNS, FONTS, EFFECTS, THEMES, PRESETS, LOOK_PRESETS, ACTIONS, DIRS, analyse, speakersOf, quote, clampSize, colourOf, setSetting } from './prompter-stage.js';
 
 const UI_KEY = 'logi-prompter-ui';
@@ -25,6 +26,7 @@ export const TABS = [
 export const LANGS = [['', 'This device’s language'], ['en-GB', 'English (UK)'], ['en-US', 'English (US)'], ['en-AU', 'English (Australia)'], ['en-CA', 'English (Canada)'], ['en-IE', 'English (Ireland)'], ['fr-FR', 'Français'], ['de-DE', 'Deutsch'], ['es-ES', 'Español'], ['it-IT', 'Italiano'], ['nl-NL', 'Nederlands'], ['pt-PT', 'Português']];
 const SWATCHES = ['#ffd166', '#ffffff', '#ff5a4e', '#5fd68a', '#5b8cff', '#c9a7ff', '#33d1c6'];
 const ACCENTS = ['#ffd166', '#5b8cff', '#5fd68a', '#c9a7ff', '#ff8fb1', '#33d1c6'];
+const COLOUR_NAMES = { '#ffd166': 'Yellow', '#ffffff': 'White', '#ff5a4e': 'Red', '#5fd68a': 'Green', '#5b8cff': 'Blue', '#c9a7ff': 'Lilac', '#33d1c6': 'Teal', '#ff8fb1': 'Pink' };
 export const SHORTCUTS = [['Space', 'Play / pause'], ['↑ ↓', 'Speed − / +'], ['← →', 'Speed − / + (as ↑ ↓)'], ['− +', 'Text size'], ['PgUp PgDn', 'Back / on a paragraph'], ['[ ]', 'Back / on a paragraph'], ['{ }', 'Previous / next chapter'], ['0', 'Outline'], ['1 – 5', 'Speed presets'], ['Home', 'Back to top'], ['R', 'Roll / cut a take'], ['F', 'Mark the line with the timecode'], ['G N', 'Rate the take just cut'], ['M', 'Mirror'], ['E', 'Edit the script'], ['Shift F', 'Full screen'], ['V', 'Voice on / off'], ['Esc', 'Put the controls away, then close']];
 export const setFocus = (logId, v) => update(d => { const l = d.logs.find(x => x.id === logId); if (!l) return; l.prompt = { ...(l.prompt || {}), focus: v }; l.updatedAt = Date.now(); });
 const focusOf = log => (log && log.prompt && log.prompt.focus) || '';
@@ -53,9 +55,9 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
   };
   const select = (label, key, opts) => row(label, h('select', { 'aria-label': label, 'data-fk': fk(key), onchange: e => change(key, e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: get()[key] === v }, l))));
   const colours = (label, key, list) => row(label, h('span', { class: 'pr-swatches' },
-    list.map(c => h('button', { type: 'button', class: 'pr-swatch-btn' + (colourOf(get()[key]).toLowerCase() === c ? ' on' : ''), style: `--c:${c}`, 'aria-label': c, 'aria-pressed': colourOf(get()[key]).toLowerCase() === c, 'data-fk': fk(key, c), onclick: () => change(key, c) })),
+    list.map(c => h('button', { type: 'button', class: 'pr-swatch-btn' + (colourOf(get()[key]).toLowerCase() === c ? ' on' : ''), style: `--c:${c}`, 'aria-label': `${label}: ${COLOUR_NAMES[c] || c}`, title: COLOUR_NAMES[c] || c, 'aria-pressed': colourOf(get()[key]).toLowerCase() === c, 'data-fk': fk(key, c), onclick: () => change(key, c) })),
     h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(colourOf(get()[key])) ? colourOf(get()[key]) : '#ffd166', 'aria-label': `${label}: any colour`, 'data-fk': fk(key, 'pick'), onchange: e => change(key, e.target.value) })));
-  const button = (label, onclick, cls = 'btn ghost') => h('button', { type: 'button', class: cls, onclick }, label);
+  const button = (label, onclick, cls = 'btn ghost') => h('button', { type: 'button', class: cls, onclick, 'data-fk': fk('btn', label) }, label); // data-fk: the focus stays on it when the panel is drawn again
 
   /* the sections, tab by tab; keywords help the search find what is inside one */
   const SECTIONS = [
@@ -120,8 +122,8 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
       toggle('Mouse wheel and trackpad scroll the script', 'wheel'),
       toggle('On-screen controls (the bar on the prompter)', 'useBar'),
       toggle('Pedal, gamepad & custom keys', 'usePedal'),
-      toggle('Phone remote', 'useRemote'),
-      toggle('Voice', 'useVoice'),
+      local && toggle('Phone remote', 'useRemote'), // not from a remote: switched off there, it could not switch it back on
+      voiceSupported() && toggle('Voice', 'useVoice'),
       h('p', { class: 'small muted' }, 'A finger always drags the script and a tap starts and stops it. Esc always puts the controls away.'),
     ] },
     { id: 'keys', tab: 'controls', icon: '🦶', title: 'Pedal / remote keys', local: true, keys: 'learn pedal clicker gamepad button bind binding reset', body: () => keysBody() },
@@ -146,7 +148,7 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
       row('Wake word', h('input', { type: 'text', value: p.wake, maxlength: 24, 'aria-label': 'Wake word', 'data-fk': fk('wake'), class: 'pr-text', onchange: e => change('wake', e.target.value.trim()) })),
       h('p', { class: 'small muted' }, `It listens only while the script plays. Say e.g. “${p.wake || ''}${p.wake ? ', ' : ''}pause”, “faster”, “slower”, “next paragraph”, “previous paragraph”, “next chapter”, “back to top”, “bigger”, “smaller”, “mirror”. The wake word stops the script itself from triggering commands; clear it to use bare commands. It uses the browser’s own speech recognition (Chrome, Edge or Safari).`),
     ] },
-  ].filter(s => local || !s.local);
+  ].filter(s => (local || !s.local) && (s.id !== 'voice' || voiceSupported())); // no Voice where the browser cannot listen
 
   const looks = () => LOOK_PRESETS.map(([id, label, v]) => h('button', { type: 'button', class: 'pr-look', 'data-fk': fk('look', id), onclick: () => { for (const [k, x] of Object.entries(v)) set(k, x); haptic(); draw(); onChange('look'); } },
     h('span', { class: 'pr-look-aa', style: `background:${v.bg};color:${v.fg};font-weight:${v.bold ? 700 : 400}` }, 'Aa'), h('span', null, label)));
@@ -204,7 +206,9 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
     const p = get(), k = p.keys || {};
     return [h('p', { class: 'small muted' }, 'Tap Learn, then press a pedal, clicker or gamepad button. The built-in keys still work; what you teach comes first. Turn on “Pedal, gamepad & custom keys” under Control methods for them to count.'),
       h('div', { class: 'pr-binds' }, ACTIONS.map(([a, l]) => h('div', { class: 'pr-bind' }, h('span', null, l), h('kbd', { class: 'pr-bind-key' }, keyName(k[a]) || '—'),
-        h('button', { type: 'button', class: 'btn ghost small', 'data-fk': fk('learn', a), onclick: () => act('learn', a) }, 'Learn'),
+        act('learning') === a
+          ? h('button', { type: 'button', class: 'btn primary small pr-learning', 'aria-label': `Listening for ${l}: press the key or button, or tap to cancel`, 'data-fk': fk('learn', a), onclick: () => act('learn', null) }, 'Press…')
+          : h('button', { type: 'button', class: 'btn ghost small', 'aria-label': `Learn a key for ${l}`, 'data-fk': fk('learn', a), onclick: () => act('learn', a) }, 'Learn'),
         h('button', { type: 'button', class: 'btn ghost small', 'aria-label': `Clear ${l}`, 'data-fk': fk('unbind', a), disabled: !k[a], onclick: () => { const n = { ...k }; delete n[a]; change('keys', n); } }, '✕')))),
       button('Reset bindings', () => change('keys', {}), 'btn ghost pr-binds-reset'),
       h('p', { class: 'small muted pr-pad-status' }, act('padStatus') || 'Gamepad: none detected (press a button on it).')];

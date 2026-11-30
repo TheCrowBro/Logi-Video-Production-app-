@@ -338,6 +338,14 @@ html[data-contrast=high] .tab:not([data-d="0"]) { opacity: .8; }
 @keyframes softIn { from { opacity: 0; } to { opacity: 1; } }
 html[data-motion=bar] *:not(.ring):not(.tab):not(.rolodex), html[data-motion=bar] *::before, html[data-motion=bar] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+/* A short landscape phone: the tabs as icons, their names kept for screen readers */
+@media (max-height: 420px) and (orientation: landscape) {
+  .pr-ctl { grid-template-columns: 44px minmax(0, 1fr); }
+  .pr-ctl .pr-tab { min-height: 40px; padding: 4px; }
+  .pr-ctl .pr-tab > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .pr-ctl-acts { display: none; }
+  .pr-panel-head { padding: 4px 0 2px; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 @media (forced-colors: active) { .tab, .btn, .chip, .card { border: 1px solid CanvasText; } }
 .cloud, .chip { min-width: var(--hit); justify-content: center; }
@@ -1106,7 +1114,7 @@ body:has(.prompter) .update-bar, body:has(.prompter) .licence-bar, body:has(.pro
 .pr-stage[data-effect=outline] .pr-col { -webkit-text-stroke: .03em color-mix(in srgb, var(--pr-bg) 85%, #000); paint-order: stroke fill; }
 .pr-stage[data-effect=shadow] .pr-col { text-shadow: 0 .05em .12em #000c; }
 .pr-stage[data-effect=glow] .pr-col { text-shadow: 0 0 .25em color-mix(in srgb, var(--pr-fgc) 55%, transparent); }
-.pr-line.r-head.chapter, .pr-line[data-chapter] { color: var(--pr-accent, #ffd166); font-size: .6em; border-top: 1px solid color-mix(in srgb, var(--pr-fgc) 20%, transparent); padding-top: .6em; }
+.pr-line[data-chapter] { color: var(--pr-fgc); font-size: .6em; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; border-top: 2px solid color-mix(in srgb, var(--pr-fgc) 35%, transparent); padding-top: .6em; opacity: 1; } /* the script's own text colour, so it reads on every look */
 .pr-stage[data-light=on] .pr-line.r-cue, .pr-stage[data-light=on] .pr-who { filter: brightness(.55); }
 .pr-stage[data-light=on] ~ .pr-count, .pr-stage[data-light=on] .pr-count { color: #000; background: #fffb; }
 .pr-count.ready { font-size: min(14vw, 14vh); }

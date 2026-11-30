@@ -20,7 +20,7 @@ export const NOTES = [
     version: '1.6.0', date: '2026-11-30', big: true,
     new: [
       'The teleprompter is run by three buttons at its top: Edit, Prompt and Controls. Beside them: how many words there are and how long they take at your speed, the camera’s timecode, the shortcuts (?) and full screen.',
-      'Edit: the whole script as text, a line for each paragraph, to change on set. Start a line with § to make it a chapter. Lines you don’t change keep their notes and ⚑ marks.',
+      'Edit: the whole script as text, a line for each paragraph, to change on set. Start a line with § to make it a chapter. Lines you don’t change, or only move, keep their notes and ⚑ marks; on a line you change, a note stays on its words wherever they still are, and keeps its quote if they are gone. It is saved when you go back to Prompt, and when the phone locks or you switch apps.',
       'Chapters: { and } jump between them, and ≡ on the prompter shows an outline of chapters, headings and lines to jump to.',
       'Controls: everything about the screen under four tabs (Essentials, Look, Script, Controls), with a search, and ☆ to pin what you use to the top.',
       'Looks: High contrast, Soft night, Paper and Broadcast, or your own background, text colour, font, weight, alignment, spacing and text effect.',
