@@ -40,7 +40,7 @@ export const PRESETS = [100, 120, 140, 160, 180]; // speed presets, keys 1 to 5
 // One-tap looks: colours, font, weight and dimming together.
 export const LOOK_PRESETS = [
   ['contrast', 'High contrast', { bg: '#000000', fg: '#ffffff', dim: 55, bold: true, font: 'system', effect: 'none', lineColour: 'yellow' }],
-  ['night', 'Soft night', { bg: '#121016', fg: '#e9dcc1', dim: 65, bold: false, font: 'system', effect: 'none', lineColour: '#c9a36b' }],
+  ['night', 'Soft night', { bg: '#121016', fg: '#e9dcc1', dim: 55, bold: false, font: 'system', effect: 'none', lineColour: '#c9a36b' }],
   ['paper', 'Paper', { bg: '#f6f1e4', fg: '#16140f', dim: 50, bold: false, font: 'georgia', effect: 'none', lineColour: '#c2410c' }],
   ['broadcast', 'Broadcast', { bg: '#0b1d47', fg: '#ffffff', dim: 50, bold: true, font: 'helvetica', effect: 'shadow', lineColour: '#ffcc00' }],
 ];

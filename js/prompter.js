@@ -26,10 +26,10 @@ const clean = lines => cleanLines(lines, { stripMd: P.stripMd, joinWrap: P.joinW
 // Voice, turned on with 🎙 or V (js/prompter-voice.js): the first time on a device, a word about where the sound goes,
 // and on only if the person says so. then() once agreed.
 function askVoice(then) {
-  const { close } = sheet('Voice', h('div', { class: 'stack' },
+  const { close } = sheet('Voice-follow', h('div', { class: 'stack' },
     h('p', null, VOICE_NOTE),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn primary', type: 'button', onclick: () => { agreeVoice(); close(); then(); } }, '🎙 Start listening'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { agreeVoice(); close(); then(); } }, '🎙 Turn on voice-follow'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Not now'))));
 }
 // Listening while voice is on and the stage runs (never while it stands still): for follow my speech, and for voice

@@ -212,7 +212,7 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
 
   /* the panel: tabs, the header, the search, and the sections */
   const rail = h('div', { class: 'pr-tabs', role: 'group', 'aria-label': 'Controls' });
-  const searchIn = h('input', { type: 'search', class: 'pr-search', placeholder: 'Search settings…', 'aria-label': 'Search settings', 'data-fk': 'search', oninput: e => { query = e.target.value; drawBody(); } });
+  const searchIn = h('input', { type: 'search', class: 'pr-search', placeholder: 'Search settings…', 'aria-label': 'Search settings', 'data-fk': 'search', oninput: e => { query = e.target.value; draw(); } }); // the tabs too: none is lit while searching
   const allBtn = (open, label, glyph) => h('button', { type: 'button', class: 'icon-btn pr-all', 'aria-label': label, title: label, onclick: () => { for (const s of shown()) u.open[s.id] = open; saveUi(u); drawBody(); } }, glyph);
   const head = h('div', { class: 'pr-ctl-head' },
     local && h('div', { class: 'pr-ctl-acts' }, h('button', { type: 'button', class: 'btn primary pr-ctl-play', onclick: () => act('toggle') }, '▶ Play'), button('⏮ Top', () => act('home'), 'btn ghost pr-ctl-top'), button('⛶ Full screen', () => act('full'), 'btn ghost pr-ctl-full')),
@@ -220,7 +220,7 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
   const body = h('div', { class: 'pr-tabbody' });
   const box = h('div', { class: 'pr-prefs pr-ctl' }, rail, h('div', { class: 'pr-ctl-main' }, head, hint && h('p', { class: 'small pr-panel-hint' }, hint), body));
 
-  const shown = () => { const q = norm(query.trim()); return q ? SECTIONS : SECTIONS.filter(s => s.tab === u.tab); };
+  const shown = () => { const q = norm(query.trim()); return q ? SECTIONS : SECTIONS.filter(s => s.tab === u.tab || (u.tab === 'essentials' && u.fav.includes(s.id))); }; // with the favourites pinned in Essentials
   const section = (s, p, forceOpen) => {
     const pinned = u.fav.includes(s.id);
     const d = h('details', { class: 'twirl pr-twirl', 'data-twirl': s.id, open: forceOpen || !!u.open[s.id] },
