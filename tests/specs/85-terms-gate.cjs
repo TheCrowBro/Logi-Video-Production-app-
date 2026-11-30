@@ -49,7 +49,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // --- someone who accepted an earlier version ---
   { const { ctx, page } = await newPage();
-    await ctx.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', JSON.stringify({ v: '2000-01-01', at: '2000-01-01T00:00:00.000Z' })); } });
+    await ctx.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', JSON.stringify({ v: '2000-01-01', at: '2000-01-01T00:00:00.000Z' })); } });
     await page.goto(BASE); await page.waitForSelector('.terms-gate');
     ok('when the terms change, everyone is asked again, and told why', /The terms have changed/.test(await page.locator('.terms-gate h1').innerText()) && /stays where it is/.test(await page.locator('.terms-gate').innerText()));
     const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }).catch(() => null), page.locator('.terms-gate button.terms-save').click()]);

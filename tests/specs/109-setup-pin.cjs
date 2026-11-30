@@ -15,7 +15,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // --- an existing user: terms agreed, tour seen, data on the device, no PIN yet ---
   { const ctx = await browser.newContext({ viewport: { width: 420, height: 900 } });
-    await ctx.addInitScript(t => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); } }, TERMS_RECORD);
+    await ctx.addInitScript(t => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); } }, TERMS_RECORD);
     const page = await ctx.newPage(); watch(page);
     await page.goto(BASE); await page.waitForSelector('.lock-setup'); await sleep(300);
     const text = await page.locator('.lock-setup').innerText();
@@ -83,7 +83,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // --- a short screen (a phone with its keyboard up): the card scrolls from its top, nothing is cut off ---
   { const ctx = await browser.newContext({ viewport: { width: 360, height: 520 } });
-    await ctx.addInitScript(t => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); } }, TERMS_RECORD);
+    await ctx.addInitScript(t => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); } }, TERMS_RECORD);
     const page = await ctx.newPage(); watch(page);
     await page.goto(BASE); await page.waitForSelector('.lock-setup'); await sleep(300);
     const fit = await page.evaluate(() => { const c = document.querySelector('.lock-setup'), card = document.querySelector('.lock-card'); const topBefore = card.getBoundingClientRect().top; c.scrollTop = 1e5; const save = document.querySelector('.lock-setup button[type=submit]').getBoundingClientRect(); return { taller: c.scrollHeight > c.clientHeight, topBefore: Math.round(topBefore), saveInView: save.bottom <= innerHeight && save.top >= 0 }; });
@@ -97,7 +97,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // --- two tabs at the set-up at once: the first PIN saved wins, the other tab goes to the lock screen for it ---
   { const ctx = await browser.newContext({ viewport: { width: 420, height: 900 } });
-    await ctx.addInitScript(t => { if (!localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); } }, TERMS_RECORD);
+    await ctx.addInitScript(t => { if (!localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); } }, TERMS_RECORD);
     const a = await ctx.newPage(), b = await ctx.newPage(); watch(a); watch(b);
     await a.goto(BASE); await a.waitForSelector('.lock-setup'); await b.goto(BASE); await b.waitForSelector('.lock-setup');
     await b.locator('.lock-setup .pin-input').nth(0).fill('135790');

@@ -16,7 +16,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // An existing user with data and a PIN, started fresh for each case: the specs' skip flag only until the data is in.
   const existing = async (pin = '246810') => {
     const ctx = await browser.newContext({ viewport: { width: 420, height: 900 } });
-    await ctx.addInitScript(t => { if (!localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); } }, TERMS_RECORD);
+    await ctx.addInitScript(t => { if (!localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); } }, TERMS_RECORD);
     const page = await ctx.newPage(); watch(page);
     await page.goto(BASE); await page.waitForSelector('#rolodex .drum-btn');
     await page.evaluate(() => import('./js/store.js').then(s => s.loadSample()));

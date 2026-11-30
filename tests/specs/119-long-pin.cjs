@@ -39,7 +39,7 @@ const PHONE = { width: 360, height: 740 };
   // An existing user with sample data and a PIN. old: the config as every version before longer PINs wrote it (no max).
   const existing = async ({ pin = OLD, old = true, viewport = PHONE, colorScheme = 'dark', patch = null } = {}) => {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, colorScheme });
-    await ctx.addInitScript(t => { if (!localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); } }, TERMS_RECORD);
+    await ctx.addInitScript(t => { if (!localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); } }, TERMS_RECORD);
     const page = await ctx.newPage(); watch(page);
     await page.goto(BASE); await app(page);
     await page.evaluate(() => import('./js/store.js').then(s => s.loadSample()));
@@ -96,7 +96,7 @@ const PHONE = { width: 360, height: 740 };
 
   // --- Settings → Security: the same rule for Set a PIN… and Change PIN… ---
   { const ctx = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 1 });
-    await ctx.addInitScript(t => { if (!localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); } }, TERMS_RECORD);
+    await ctx.addInitScript(t => { if (!localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); } }, TERMS_RECORD);
     const page = await ctx.newPage(); watch(page);
     await page.goto(BASE); await app(page);
     await page.evaluate(() => import('./js/store.js').then(s => s.loadSample()));

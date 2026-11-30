@@ -280,6 +280,10 @@ idle(() => { import('./pages/gear.js').then(m => m.serviceNudge()); import('./mo
 // Google's sign-in window has to open straight from a tap, so have its library ready before anyone taps "Sign in again".
 let provider = null; try { provider = localStorage.getItem('logi-provider'); } catch { /* blocked storage */ }
 if (provider === 'gdrive' || store.db.calSync?.provider === 'google') import('./providers.js').then(p => p.signIn.available('google') && p.loadGIS()).catch(() => {}); // service and overdue-invoice reminders, once the first paint is out of the way
-if (!tourSeen()) setTimeout(() => startTour(), 700); // first launch: the set-up walkthrough (your details, calendar, sample people)
+const firstStart = !tourSeen();
+if (firstStart) setTimeout(() => startTour(), 700); // first launch: the set-up walkthrough (your details, calendar, sample people)
+// What's new (js/whats-new.js): after a big update its notes open once by themselves, when nothing else is on screen;
+// a first start opens nothing.
+idle(() => import('./whats-new.js').then(m => m.afterStart({ first: firstStart })).catch(() => {}));
 initUpdates(); // service worker, offline copy, and the "new version" bar
 idle(() => store.loadLicence()); // the trial and licence (desktop app, website and Play app); read-only while it cannot be loaded
