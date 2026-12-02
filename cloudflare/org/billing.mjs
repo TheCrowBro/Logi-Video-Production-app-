@@ -307,7 +307,7 @@ export const calls = {
   checkout: (team, b) => once(team, b, bill => takeSession(team, bill, String(b.session))),
   // invoice.* and customer.subscription.*: Stripe is asked what the subscription is now.
   subscription: (team, b) => once(team, b, async bill => { if (!bill.subs[b.sub]) return { ignored: 'not-ours' }; await readSubs(team, bill, [b.sub]); return {}; }),
-  // charge.refunded in full, charge.dispute.created, charge.dispute.closed: a mark against the invoice that payment paid.
+  // charge.refunded in full, and a dispute's events (never an inquiry's): a mark against the invoice that payment paid.
   undo: (team, b) => once(team, b, async bill => {
     const sub = String(b.sub), inv = String(b.invoice);
     if (!bill.subs[sub]) return { ignored: 'not-ours' };
@@ -315,7 +315,7 @@ export const calls = {
     const u = bill.undone[inv] || { sub, until: Number(b.until) || bill.subs[sub].until || 0, refund: false, open: [], won: [], lost: [] };
     if (b.refund) u.refund = true;
     else {
-      // A dispute that has closed stays closed: a late or repeated "created" opens nothing again.
+      // A dispute that has closed stays closed: a late or repeated event of its open days opens nothing again.
       const d = String(b.dispute), closed = u.won.includes(d) || u.lost.includes(d);
       if (b.how === 'open') { if (!closed && !u.open.includes(d)) u.open.push(d); }
       else if (!closed && (b.how === 'won' || b.how === 'lost')) { u.open = u.open.filter(x => x !== d); u[b.how].push(d); }
@@ -394,7 +394,12 @@ async function teamOfSub(env, sub) {
   return null;
 }
 const SUB_EVENTS = ['invoice.paid', 'invoice.payment_succeeded', 'invoice.payment_failed', 'invoice.voided', 'invoice.marked_uncollectible', 'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted', 'customer.subscription.paused', 'customer.subscription.resumed'];
-const PAY_EVENTS = ['charge.refunded', 'charge.dispute.created', 'charge.dispute.closed'];
+const PAY_EVENTS = ['charge.refunded', 'charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.funds_withdrawn', 'charge.dispute.closed'];
+// What a dispute's own status says of the payment, whichever of its events carries it. An inquiry (Stripe's statuses
+// that begin `warning_`: the bank is only asking, and no money has moved) is not among them and changes nothing. If
+// it becomes a dispute, the same dispute comes again with `needs_response` (in charge.dispute.funds_withdrawn, when
+// the money is taken back, and in charge.dispute.updated), and is taken then.
+const DISPUTE = { __proto__: null, needs_response: 'open', under_review: 'open', lost: 'lost', won: 'won' };
 // POST /org/stripe-webhook. Taken in whatever ORG says, so no payment, refund or cancellation is lost while the
 // server is closed (§10.11). The signature is checked before any object is called. Answered 200 only once the team
 // has stored the event; an event that is not about a team of ours is answered 200 and left alone.
@@ -424,7 +429,7 @@ async function undone(env, ev, type, o) {
   const refund = type === 'charge.refunded', pi = idOf(o.payment_intent);
   if (refund && o.refunded !== true) return { ignored: 'part-refund' };
   if (!/^pi_[A-Za-z0-9_]{6,250}$/.test(pi)) return { ignored: 'no-payment' };
-  const what = refund ? { refund: true } : { dispute: String(o.id), how: type === 'charge.dispute.created' ? 'open' : o.status === 'lost' ? 'lost' : o.status === 'won' || o.status === 'warning_closed' ? 'won' : '' };
+  const what = refund ? { refund: true } : { dispute: String(o.id), how: DISPUTE[String(o.status)] || '' };
   if (!refund && (!/^d[pu]_[A-Za-z0-9]{6,250}$/.test(what.dispute) || !what.how)) return { ignored: 'no-dispute' };
   const list = await stripe(env, 'invoice_payments?payment[type]=payment_intent&payment[payment_intent]=' + encodeURIComponent(pi) + '&limit=10');
   let out = { ignored: 'not-ours' };

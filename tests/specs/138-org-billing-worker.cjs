@@ -88,8 +88,13 @@ function standIn(key) {
   S.atEnd = s => { s.atEnd = true; return { events: [ev('customer.subscription.updated', subOut(s), s.id)] }; };
   S.setQty = (s, q) => { s.qty = q; return { events: [ev('customer.subscription.updated', subOut(s), s.id)] }; };
   S.refund = (i, { part = false } = {}) => ({ events: [ev('charge.refunded', chargeOut(i, !part, part), part ? '' : i.sub, part ? null : { inv: i.id, refund: true })] }); // a part refund leads a team to nothing
-  S.dispute = i => { const d = id('du'); return { d, events: [ev('charge.dispute.created', { id: d, object: 'dispute', charge: i.ch, payment_intent: i.pi, status: 'needs_response', amount: 100000 }, i.sub, { inv: i.id, dispute: d, how: 'open' })] }; };
-  S.close = (i, d, status) => ({ events: [ev('charge.dispute.closed', { id: d, object: 'dispute', charge: i.ch, payment_intent: i.pi, status, amount: 100000 }, i.sub, { inv: i.id, dispute: d, how: status === 'lost' ? 'lost' : 'won' })] });
+  // A dispute's event carries the dispute as it is then. An inquiry (a status that begins `warning_`) is the bank asking:
+  // no money moves, and it leads a team to nothing. It may become a dispute: the same id, then `needs_response`.
+  const HOW = { needs_response: 'open', under_review: 'open', lost: 'lost', won: 'won' };
+  const disputeEv = (type, i, d, status) => { const how = HOW[status]; return ev(type, { id: d, object: 'dispute', charge: i.ch, payment_intent: i.pi, status, amount: 100000 }, how ? i.sub : '', how ? { inv: i.id, dispute: d, how } : null); };
+  S.disputeEv = disputeEv;
+  S.dispute = (i, status = 'needs_response') => { const d = id('du'); return { d, events: [disputeEv('charge.dispute.created', i, d, status)] }; };
+  S.close = (i, d, status) => ({ events: [disputeEv('charge.dispute.closed', i, d, status)] });
   return S;
 }
 // What a team must be, worked out from the stand-in alone: Stripe's own subscriptions (those the team has been led
@@ -432,8 +437,22 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('the dispute closed as won puts back what it undid: paid until the same day, editable, no deletion day', b4.state === 'paid' && b4.paidUntil === p2.s.until && b4.deleteOn === null && (await push(t2.admin)).ok === true, J(b4));
       const late = { ...d.events[0], id: 'evt_again' + rnd(8) }; S.meta.set(late.id, S.meta.get(d.events[0].id)); const lateRes = await deliver(t2, late), b5 = await bill(t2);
       ok('…and that dispute\'s "created" arriving again after it closed, as a new event, undoes nothing', lateRes.status === 200 && !lateRes.body.again && b5.state === 'paid', J([lateRes.body, b5.state]));
-      const dw = S.dispute(p2.i); await deliver(t2, dw.events[0]); const asked = (await seen(t2)).state; await deliver(t2, S.close(p2.i, dw.d, 'warning_closed').events[0]); const b5w = await bill(t2);
-      ok('an inquiry that Stripe closes without a dispute (`warning_closed`) puts the payment back as a win does', asked === 'readonly' && b5w.state === 'paid' && b5w.deleteOn === null, J([asked, b5w.state]));
+      // An inquiry is not a dispute: the bank asks, no money moves, and the team is not touched, on any day of it.
+      const mails0 = org.mail.filter(m => m.to === t2.admin.email).length, marks0 = (await adminLook(t2)).team.undone, q = S.dispute(p2.i, 'warning_needs_response'), days = [];
+      for (const e of [q.events[0], S.disputeEv('charge.dispute.updated', p2.i, q.d, 'warning_under_review'), S.disputeEv('charge.dispute.updated', p2.i, q.d, 'warning_under_review'), S.close(p2.i, q.d, 'warning_closed').events[0]]) {
+        const calls0 = S.calls.length, r = await deliver(t2, e), asked = S.calls.length - calls0; await go(DAY); await tick(t2); const b = await seen(t2);
+        days.push(r.status === 200 && r.body.ok === true && r.body.ignored === 'no-dispute' && asked === 0 && b.state === 'paid' && b.deleteOn === null && b.paidUntil === p2.s.until && (await push(t2.admin)).ok === true);
+      }
+      ok('an inquiry opened, answered and closed (Stripe\'s `warning_` statuses) changes nothing on any day of it: the team stays paid and editable, no mark is kept, Stripe is asked nothing, no email goes', days.length === 4 && days.every(Boolean) && (await adminLook(t2)).team.undone === marks0 && org.mail.filter(m => m.to === t2.admin.email).length === mails0, J([days, marks0]));
+      // An inquiry that becomes a dispute: the same dispute comes again, no longer a warning, when the money is taken back.
+      const e1 = S.dispute(p2.i, 'warning_needs_response'); await deliver(t2, e1.events[0]); const asking = (await seen(t2)).state;
+      await deliver(t2, S.disputeEv('charge.dispute.funds_withdrawn', p2.i, e1.d, 'needs_response')); const taken = await bill(t2), takenAt = org.now();
+      await deliver(t2, S.close(p2.i, e1.d, 'won').events[0]); const back = (await bill(t2)).state;
+      const e2 = S.dispute(p2.i, 'warning_needs_response'); await deliver(t2, e2.events[0]); await deliver(t2, S.disputeEv('charge.dispute.updated', p2.i, e2.d, 'needs_response')); const taken2 = (await seen(t2)).state;
+      await deliver(t2, e2.events[0]); await deliver(t2, S.close(p2.i, e2.d, 'won').events[0]); await deliver(t2, S.disputeEv('charge.dispute.updated', p2.i, e2.d, 'under_review')); const back2 = (await bill(t2)).state;
+      const e3 = S.dispute(p2.i); await deliver(t2, S.disputeEv('charge.dispute.updated', p2.i, e3.d, 'under_review')); const taken3 = (await seen(t2)).state; await deliver(t2, S.close(p2.i, e3.d, 'won').events[0]); const back3 = (await bill(t2)).state;
+      ok('a dispute first heard of when it is already under review (its earlier events lost) is a dispute all the same', taken3 === 'readonly' && back3 === 'paid', J([taken3, back3]));
+      ok('an inquiry that becomes a dispute turns the team as a dispute does, by whichever event says so first (`charge.dispute.funds_withdrawn` or `charge.dispute.updated`, no longer a warning); won, it is paid again, and its older events arriving late change nothing', asking === 'paid' && taken.state === 'readonly' && Math.abs(taken.readonlySince - takenAt) < MIN && taken.deleteOn === taken.readonlySince + 183 * DAY && back === 'paid' && taken2 === 'readonly' && back2 === 'paid', J([asking, taken, back, taken2, back2]));
       const d2 = S.dispute(p2.i); await deliver(t2, S.close(p2.i, d2.d, 'lost').events[0]); await deliver(t2, d2.events[0]); const b6 = await bill(t2);
       ok('a dispute lost keeps the payment undone, whichever of its two events came first', b6.state === 'readonly', J(b6.state));
     }
@@ -756,7 +775,10 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
         'bought, set to end, ended': async t => { const p = await pays(t); return [...p.events, ...S.atEnd(p.s).events, ...S.end(p.s, 'canceled', org.now()).events]; },
         'bought, a part refund, then refunded in full': async t => { const p = await pays(t); return [...p.events, ...S.refund(p.i, { part: true }).events, ...S.refund(p.i).events]; },
         'bought, disputed, the dispute won': async t => { const p = await pays(t), d = S.dispute(p.i); return [...p.events, ...d.events, ...S.close(p.i, d.d, 'won').events]; },
-        'bought, two disputes: one won, one lost': async t => { const p = await pays(t), d1 = S.dispute(p.i), d2 = S.dispute(p.i); return [...p.events, ...d1.events, ...d2.events, ...S.close(p.i, d1.d, 'warning_closed').events, ...S.close(p.i, d2.d, 'lost').events]; },
+        'bought, two disputes: one won, one lost': async t => { const p = await pays(t), d1 = S.dispute(p.i), d2 = S.dispute(p.i); return [...p.events, ...d1.events, ...d2.events, ...S.close(p.i, d1.d, 'won').events, ...S.close(p.i, d2.d, 'lost').events]; },
+        'bought, an inquiry that closes by itself': async t => { const p = await pays(t), q = S.dispute(p.i, 'warning_needs_response'); return [...p.events, ...q.events, S.disputeEv('charge.dispute.updated', p.i, q.d, 'warning_under_review'), ...S.close(p.i, q.d, 'warning_closed').events]; },
+        'bought, an inquiry that becomes a dispute, lost': async t => { const p = await pays(t), q = S.dispute(p.i, 'warning_needs_response'); return [...p.events, ...q.events, S.disputeEv('charge.dispute.funds_withdrawn', p.i, q.d, 'needs_response'), S.disputeEv('charge.dispute.updated', p.i, q.d, 'under_review'), ...S.close(p.i, q.d, 'lost').events]; },
+        'bought, an inquiry that becomes a dispute, won': async t => { const p = await pays(t), q = S.dispute(p.i, 'warning_needs_response'); return [...p.events, ...q.events, S.disputeEv('charge.dispute.updated', p.i, q.d, 'needs_response'), ...S.close(p.i, q.d, 'won').events]; },
         'bought, renewed, last year\'s payment refunded': async t => { const p = await pays(t), r = S.renew(p.s); return [...p.events, ...r.events, ...S.refund(p.i).events]; },
         'bought, renewed, this year\'s payment disputed': async t => { const p = await pays(t), r = S.renew(p.s); return [...p.events, ...r.events, ...S.dispute(r.i).events]; },
         'seats added, their number changed, the base set to end': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 3 }); return [...p.events.slice(1), ...q.events, ...S.setQty(q.s, 5).events, ...S.atEnd(p.s).events]; },
