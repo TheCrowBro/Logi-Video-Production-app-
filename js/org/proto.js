@@ -36,7 +36,7 @@ export const ROUTES = freeze({
   teams: '/teams',                      // POST  start a team (genesis); the same request again answers the same
   join: '/join',                        // POST  ask to be let in; GET the state of that request
   buy: '/buy',                          // GET   ?p=<purchase ticket> → 302 to a Payment Link
-  noInvites: '/no-invites',             // GET   ?k=<signed>: the link in an invitation email, "don't invite this address again"
+  noInvites: '/no-invites',             // GET   ?k=<signed>: a page with one button (changes nothing); POST: the button, "don't invite this address again"
   webhook: '/stripe-webhook',           // POST  Stripe
   admin: '/admin',                      // POST  the owner's signed tools
   sync: '/t/:t/sync',                   // GET   ?since=<cursor>
@@ -116,7 +116,9 @@ export const MONEY_SPLIT = freeze({
   crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
 });
 // Ids a record keeps of things on another page (§8.8, §13.2). A device that lacks that page cannot see what they name:
-// it keeps these fields exactly as they were, whatever a form wrote.
+// it keeps these fields exactly as they were, whatever a form wrote. One exception inside it: crewStatus and crewCall
+// are keyed by crew ids and also by the ids of the booking's own hired people (hires[].id). Only the entries whose key
+// is not a hire row's id are kept from before; a member's changes to a hired person's status and call time stand.
 export const FOREIGN = freeze({
   booking: { crew: ['crew', 'crewStatus', 'crewCall'], gear: ['gear', 'gearQty', 'kits'], venues: ['venueId'] },
   log: { bookings: ['bookingId'] },
@@ -156,8 +158,10 @@ export const ADMIT_VIA = freeze(['auto', 'admin', 'link', 'recovery']);
 export const ADMISSION = freeze(['auto', 'strict']);
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
 export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n' });
-// Lengths, in b64u characters: ids and hashes shown in full are 22 (132 bits); pv, the mark of the version before, is 16.
-export const CHARS = freeze({ id: 22, kc: 22, head: 22, blind: 22, pv: 16 });
+// Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
+// head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
+// of the writer's log head, in a record or message. pv: the mark of the version before.
+export const CHARS = freeze({ hash: 43, id: 22, hh: 22, kc: 22, blind: 22, pv: 16 });
 // HKDF info strings and other labels (§6.2).
 export const INFO = freeze({ wrap: 'vdex-org wrap v1', rec: 'vdex-org rec key v1', msg: 'vdex-org msg key v1', blind: 'vdex-org blind v1', kc: 'vdex-org kc v1', recovery: 'vdex-org recovery v1', link: 'vdex-org link v1', cache: 'vdex-org cache v1', safety: 'vdex-org safety v1', file: 'vdex-org file v1' });
 export const MAGIC = freeze({ rec: 'VXR1', msg: 'VXM1', wrap: 'VXW1', bundle: 'VXB1', pack: 'VXP1' }); // the first 4 bytes of each sealed thing
@@ -183,11 +187,15 @@ export const BYE = freeze(['replaced', 'removed', 'ended', 'closed']); // a bye 
 const KiB = 1024, MiB = 1024 * KiB, GiB = 1024 * MiB, MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 export const LIMITS = freeze({
   // sealed sizes (what the server stores and counts), in bytes
+  // (as built: a wrap is 166 bytes, the recovery bundle and a link's package 112, a tombstone 512)
   recordSealed: 1 * MiB, messageSealed: 64 * KiB, logEntry: 8 * KiB, wrapSealed: 256, bundleSealed: 4 * KiB, packSealed: 4 * KiB,
   envelopeOverhead: 38,             // header 22 (magic 4, flags 1, scope 1, epoch 4, nonce 12: §8.3) + tag 16
   // chat
+  // messageText counts characters (code points), not UTF-16 units. thumbsBytes is of the pictures; as the base64 text a
+  // message carries they total at most 41,000 characters, which envelope.js checks.
   messageText: 4000, messageFiles: 10, thumbsBytes: 30000, thumbMinBytes: 2000, mentions: 50, roomKept: 200,
   // files
+  // chunks are numbered from 0; one file key seals one sequence of bytes only (§9.6)
   chunk: 4 * MiB, chunkSealed: 4 * MiB + 16, fileBytes: 200 * MiB, fileChunks: 50, fileName: 200, uploadsOpen: 20, uploadHours: 24,
   blobsCache: 50 * MiB, drivePiece: 8 * MiB,
   photoEdge: 2560, photoQuality: 0.85, thumbEdge: 320,
@@ -196,9 +204,12 @@ export const LIMITS = freeze({
   joinWaitingPerMember: 3, joinWaitingPerTeam: 30, joinsPerRequesterHour: 3, joinsPerRequesterDay: 6, nameChars: 80, labelChars: 40,
   recoveryTriesDay: 5,
   // the log
-  logEntries: 20000, logAdminExtra: 2000, logPerMemberDay: 30, logBatch: 20,
+  logEntries: 20000, logAdminExtra: 2000, logBatch: 20,
+  logPerMemberDay: 30,              // drop and leave by a member's devices, and admits of that member's devices; never rotate or lapse; never an admin device (§7.1)
+  admitsPerMemberDay: 5,            // of those, admissions of one member's devices
+  dropOlderHours: 24,               // a device admitted less than this ago cannot drop its member's older devices (the server's check, `too-new`)
   wrapsBatch: 50,                   // signature checks in one request, inside Workers Free's processor time
-  wrapRefusals: 3,                  // refused wraps after which a sending member's wraps wait for the admin (§6.4)
+  wrapRefusals: 3,                  // refusals, per sending member and refusing member, after which that sender's wraps are not taken for that receiver (§6.4)
   // sync
   pushItems: 50, pushBytes: 8 * MiB, syncItems: 200, syncBytes: 4 * MiB, roomPage: 50, exportPage: 200, jsonBody: 64 * KiB,
   // sign-in
@@ -240,6 +251,7 @@ export const EMAILS = freeze({
   perDay: 30,                                   // decision 15, for all organisation email together
   classes: { start: 4, code: 10, invite: 8, notice: 8 }, // each has its own share: codes to start a team; codes to join, recover or forget
   lastWeekReserved: 7,                          // of the notices' share
+  codesPerTrialTeamDay: 3,                      // codes to addresses in, or invited to, one trial team
   invitePerTeamDay: { trial: 5, paid: 10 }, sendsPerInvitation: 3, resendMinutes: 10,
   tries: 3, devicePerMemberDay: 1,
   kinds: ['code', 'invite', 'device', 'trial-ending', 'trial-ended', 'unpaid-ending', 'card-failing', 'readonly', 'last-week', 'over-seats', 'deleted'],
@@ -265,11 +277,17 @@ export const ERR = freeze({
   code: 403, tries: 403,
   head: 409, conflict: 409, epoch: 409, replay: 409, 'bad-entry': 422, 'bad-wrap': 422, 'wrap-refused': 409,
   'read-only': 402, 'over-seats': 402, seats: 402, 'quota-text': 402, 'quota-files': 402, 'quota-free': 402, 'file-size': 413,
-  devices: 409, 'other-team': 409, 'not-invited': 403, invited: 409, member: 409, self: 409, expired: 410,
+  devices: 409, 'too-new': 409, 'other-team': 409, 'not-invited': 403, invited: 409, member: 409, self: 409, expired: 410,
   'in-team': 409, removed: 403, ended: 410,
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
-export const REFUSED = freeze(['format', 'sig', 'writer', 'kind', 'shape', 'stale-head', 'replay', 'chain', 'ahead', 'epoch', 'size', 'merge']);
+// `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.
+// `ahead`: it names a log head the server has not shown this device: pull; if still ahead, refuse it and raise the notice
+// that names its signer, never the history alert (§7.6). `merge` is D2's (a failed three-way merge); K never throws it.
+export const REFUSED = freeze(['format', 'sig', 'writer', 'kind', 'shape', 'stale-head', 'replay', 'chain', 'hole', 'ahead', 'epoch', 'size', 'merge']);
+// What a KeyError and an OrgLogError carry (§25.1, §25.3).
+export const KEY_ERRORS = freeze(['format', 'sig', 'open', 'kc']);
+export const LOG_ERRORS = freeze(['chain', 'time', 'sig', 'signer', 'admin', 'member', 'pages', 'devices', 'known-device', 'expired', 'via', 'req', 'proof', 'not-due', 'epoch', 'recovering', 'ended', 'format', 'bad-wrap']);
 // A wrap a device will not take, as it reports it (POST …/wraps/refuse).
 export const WRAP_REFUSALS = freeze(['sig', 'kc', 'open', 'writer']);
 

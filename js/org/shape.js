@@ -1,0 +1,137 @@
+// Vdex for Organisations: per-kind shape checks (docs/organisations-design.md §8.6, §25.6). A record written by
+// another device is only data until it has passed here: a list is a list, a thing in a list has an id where the pages
+// and the merges go by id, a date is a date, a count is within reason. So a bad record is refused whole and never
+// breaks a page, and never reaches a merge. check() never throws and never changes what it is given.
+//
+// What it does not do: decide who may write a kind (envelope.js, from the log), or keep money out of a core record
+// (split.js's join() drops it). A field no table below names is let through as plain data: a newer Vdex may have added
+// it. A new field type in a form goes into the tables in the same commit.
+import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS } from './proto.js';
+
+const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
+const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
+class Bad extends Error {}
+const no = why => { throw new Bad(why); };
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+
+// Text as it can be signed and sealed: half a character pair (an emoji cut in two by a shortened quote) becomes U+FFFD,
+// as an encoder would write it. canon() refuses such text, so a body is put right here, before it is sealed.
+const wellFormed = s => (/\p{Cs}/u.test(s) ? s.replace(/\p{Cs}/gu, '\uFFFD') : s);
+// A deep copy that is plain JSON data and nothing else: no inert keys, no undefined (a key holding it is left out, as
+// JSON leaves it out), no number that is not finite, no object that is not a plain one, nothing nested too deep.
+function clean(v, path, depth) {
+  if (v === null || typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : no(path);
+  if (typeof v === 'string') return v.length <= STRING ? wellFormed(v) : no(path);
+  if (typeof v !== 'object' || depth >= DEPTH) return no(path);
+  if (Array.isArray(v)) {
+    if (v.length > LIST) no(path);
+    const out = []; for (let i = 0; i < v.length; i++) out.push(clean(v[i], path, depth + 1));
+    return out;
+  }
+  const proto = Object.getPrototypeOf(v);
+  if (Object.prototype.toString.call(v) !== '[object Object]' || !(proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null)) no(path);
+  const keys = Object.keys(v); if (keys.length > KEYS) no(path);
+  const out = {};
+  for (const k of keys) { if (INERT.includes(k) || v[k] === undefined) continue; const key = wellFormed(k); if (!INERT.includes(key)) out[key] = clean(v[k], path ? path + '.' + key : key, depth + 1); }
+  return out;
+}
+
+/* ---------------------------------------------------- types ---------------------------------------------------- */
+// Each answers true for a value that may stand in that place. Text is text and a list is a list, because pages call
+// text and list methods on them; a number may also be '' or a short text, as a form leaves it.
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const dayOf = v => { const m = DATE.exec(v); if (!m) return NaN; const t = Date.UTC(+m[1], +m[2] - 1, +m[3]); return new Date(t).getUTCDate() === +m[3] ? t : NaN; };
+const str = (max = 5000) => v => typeof v === 'string' && v.length <= max;
+const text = str(500000), line = str(5000);
+const id = v => typeof v === 'string' && v.length >= 1 && v.length <= 128;
+const num = v => v === null || v === '' || (typeof v === 'number' && Math.abs(v) <= 1e15) || (typeof v === 'string' && v.length <= 40);
+const count = max => v => Number.isInteger(v) && v >= 0 && v <= max;
+const flag = v => v === null || typeof v === 'boolean' || v === 0 || v === 1;
+const stamp = v => v === null || (typeof v === 'number' && v >= 0 && v <= 1e14);
+const date = v => v === '' || v === null || (typeof v === 'string' && !Number.isNaN(dayOf(v)));
+const day = v => typeof v === 'string' && !Number.isNaN(dayOf(v)); // a date that must be there
+const clock = v => v === '' || v === null || (typeof v === 'string' && /^\d{1,2}:\d{2}(:\d{2})?$/.test(v));
+const scalar = v => v === null || typeof v === 'boolean' || typeof v === 'number' || (typeof v === 'string' && v.length <= 5000);
+const or = (...types) => v => types.some(t => t(v));
+const nil = v => v === null;
+const ids = (max = 5000) => v => Array.isArray(v) && v.length <= max && v.every(id);
+const map = (type, max = 5000) => v => isObj(v) && Object.keys(v).length <= max && Object.values(v).every(type);
+// A plain object: the fields named are checked, the rest are let through.
+const obj = (fields = {}, need = []) => v => isObj(v) && need.every(k => v[k] !== undefined) && Object.keys(fields).every(k => v[k] === undefined || fields[k](v[k]));
+// Only the fields named, and each as given.
+const only = fields => v => isObj(v) && Object.keys(v).every(k => Object.prototype.hasOwnProperty.call(fields, k) && fields[k](v[k]));
+// A list of things. Each is a plain object; an id, where one is there, is an id; `ided`: every one has an id, and no
+// two the same (the pages, the merges and the money split go by it).
+const rows = (fields = {}, { max = 5000, ided = false } = {}) => v => Array.isArray(v) && v.length <= max && v.every(obj({ id, ...fields }, ided ? ['id'] : []))
+  && (!ided || new Set(v.map(r => r.id)).size === v.length);
+
+/* ---------------------------------------------------- kinds ---------------------------------------------------- */
+const shared = or(nil, obj({ rows: map(ids(20000)), by: line, at: stamp }));
+const doc = or(nil, obj({ number: line, date, until: date, due: date, lines: rows({ desc: text, qty: num, price: num, unit: line }), taxRate: num, taxLabel: line, notes: text, status: line, deposit: num, payments: rows({ date, amount: num, method: line, note: text }), calc: num, updatedAt: stamp }));
+const note = { frames: num, text, at: line, kind: line, take: num, upd: stamp, rate: scalar, quote: text, start: num, end: num, dur: num };
+const profile = { name: line, business: line, title: line, phone: line, email: line, website: line, location: line, currency: str(20), bio: text, updatedAt: stamp };
+const moneyRows = fields => map(only(Object.fromEntries(fields.map(f => [f, f === 'rateUnit' ? str(20) : num]))), 5000);
+// For each kind: `fields` checked where they are there, `need` that must be there, and `only` where no other field may be.
+const kind = (fields, need = [], only = false) => ({ fields, need, only });
+const KIND = {
+  booking: kind({
+    id, title: line, client: line, type: line, status: line, date: day, endDate: date, start: clock, end: clock,
+    editDays: rows({ date, start: clock, end: clock }, { max: 400 }), venueId: or(nil, str(128)), address: text,
+    stakeholders: rows({ name: line, role: line, phone: line, email: line }, { max: 500 }),
+    crew: ids(), kits: ids(), gear: ids(), gearQty: map(num), crewStatus: map(scalar), crewCall: map(scalar),
+    breakMinutes: num, breakNote: line, notes: text, checks: map(scalar, 20000),
+    shots: rows({ text, done: flag }), media: rows({ label: line }), deliverables: rows({ name: line, duration: line, due: date, status: line, link: line, delivered: date }),
+    licences: rows({ kind: line, title: line, licence: line, source: line }), rentals: rows({ item: line, from: line, pickup: date, return: date, booked: scalar }),
+    hires: rows({ name: line, role: line, phone: line, email: line, notes: text }),
+    callSheet: or(nil, obj({ schedule: rows({ time: scalar, date, text }), generalCall: clock, lunch: clock, wrap: clock, dress: text, emergency: text, notes: text, weather: text, editedAt: stamp, sentAt: stamp })),
+    board: or(nil, obj({ list: or(nil, v => Array.isArray(v)), cast: or(nil, v => Array.isArray(v)), updatedAt: stamp, editedAt: stamp })),
+    shared, practice: flag, ticksOwn: flag, updatedAt: stamp,
+  }, ['id', 'date']),
+  tpl: kind({ id, name: line, base: line, icon: str(40), start: clock, end: clock, breakMinutes: num, breakNote: line, crew: ids(), kits: ids(), gear: ids(), gearQty: map(num),
+    deliverables: rows({ name: line, duration: line, dueDays: num }), schedule: rows({ time: scalar, text }), shots: or(text, rows({ text })), notes: text, updatedAt: stamp }, ['id']),
+  chk: kind({}),
+  crew: kind({ id, name: line, role: line, phone: line, email: line, link: line, notes: text, shared, updatedAt: stamp }, ['id']),
+  gear: kind({ id, name: line, category: line, value: num, serial: line, qty: num, notes: text, location: line, purchased: date, warranty: date, firmware: line, serviceEvery: num, description: text,
+    log: rows({ date, kind: line, cost: num, note: text }), shared, updatedAt: stamp }, ['id']),
+  kit: kind({ id, name: line, description: text, gear: ids(), gearQty: map(num), notes: text, shared, updatedAt: stamp }, ['id']),
+  venue: kind({ id, name: line, type: line, address: text, geo: or(nil, obj({ lat: num, lon: num })), contact: line, phone: line, email: line, perms: map(scalar, 200), rules: text, permit: line, permitNotes: text,
+    access: text, parking: text, power: text, hospital: text, mapLink: line, checked: date, notes: text, shared, updatedAt: stamp }, ['id']),
+  policy: kind({ id, type: line, provider: line, policy: line, cover: num, premium: num, renewal: date, phone: line, claims: line, link: line, notes: text, updatedAt: stamp }, ['id']),
+  log: kind({ id, title: line, created: line, rate: scalar, mode: line, camera: line, bookingId: or(nil, str(128)), notes: rows(note, { max: LIST, ided: true }), sync: or(nil, obj({ frames: num, ms: num, how: line, at: line })),
+    take: num, autoTakes: flag, script: or(nil, isObj), scriptAt: stamp, dead: map(stamp, LIST), practice: flag, updatedAt: stamp }, ['id']),
+  role: kind({ id, name: v => line(v) && v.trim() !== '', updatedAt: stamp }, ['id', 'name']),
+  team: kind({ ...profile, notes: text }),
+  dir: kind({ name: str(LIMITS.nameChars), email: str(254), updatedAt: stamp }),
+  dev: kind({ label: str(LIMITS.labelChars), kind: v => DEVICE_KINDS.includes(v), updatedAt: stamp }),
+  arch: kind({ id, title: line, client: line, date, endDate: date, where: line, at: stamp, size: num, updatedAt: stamp }),
+  billing: kind({ updatedAt: stamp }),
+  pricelist: kind({ list: or(nil, rows({ desc: text, cat: line, unit: line, price: num }, { max: LIST })), region: line, checked: line, updatedAt: stamp }),
+  // The money parts hold the fields of MONEY_SPLIT and nothing else: what is not money has no place under the Money key.
+  bmoney: kind({ quote: doc, invoice: doc, quoteGoneAt: stamp, invoiceGoneAt: stamp, budget: or(nil, obj({ lines: rows({ desc: text, cat: line, unit: line, qty: num, rate: num, actual: num, supplier: line, note: text }), updatedAt: stamp })),
+    rows: only(Object.fromEntries(Object.entries(MONEY_SPLIT.booking.rows).map(([list, fields]) => [list, moneyRows(fields)]))), updatedAt: stamp }, [], true),
+  cmoney: kind({ rate: num, rateUnit: str(20), updatedAt: stamp }, [], true),
+};
+// Rules a table cannot say.
+const MORE = {
+  booking: b => (b.endDate && dayOf(b.endDate) - dayOf(b.date) > 5 * 366 * 864e5 ? 'endDate' : null), // not more than 5 years after the start
+};
+
+// check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
+// the field that did not pass (for the Problems list; never shown as a reason to trust anything).
+export function check(kind, body) {
+  try {
+    if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(KINDS, kind) || !Object.prototype.hasOwnProperty.call(KIND, kind)) return { ok: false, why: 'kind' };
+    if (!isObj(body)) return { ok: false, why: kind };
+    const copy = clean(body, kind, 0), k = KIND[kind];
+    for (const f of k.need) if (copy[f] === undefined) return { ok: false, why: kind + '.' + f };
+    for (const f of Object.keys(copy)) {
+      const type = Object.prototype.hasOwnProperty.call(k.fields, f) ? k.fields[f] : null;
+      if (type ? !type(copy[f]) : k.only) return { ok: false, why: kind + '.' + f };
+    }
+    const more = MORE[kind] && MORE[kind](copy);
+    return more ? { ok: false, why: kind + '.' + more } : { ok: true, body: copy };
+  } catch (e) {
+    return { ok: false, why: e instanceof Bad && e.message ? e.message : String(kind) };
+  }
+}
