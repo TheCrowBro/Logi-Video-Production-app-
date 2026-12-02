@@ -110,7 +110,7 @@ async function build(db) {
     tid: state.tid, db, api, me: await openDevice(dev.jwk, dev.pub), state, head: { n: state.n, h: state.head }, states: new Map(), safety: new Map(), admits: new Map(),
     ring: {}, rows: new Map(), ridKey: new Map(), local: new Map(), raw: new Map(), texts: {}, cursor: '', full: {}, floors: {}, billing: null, usage: { text: 0, files: 0 }, closed: '',
     gone: '', alert: null, settings: {}, lastScopes: null, notices: [], conflicts: new Map(), chats: new Map(),
-    dir: new Map(), devs: new Map(), arch: new Map(), name: '', due: [], planted: new Set(), supplied: new Set(), refusedWraps: new Set(), joinsSeen: new Set(), waiting: new Map(),
+    dir: new Map(), devs: new Map(), arch: new Map(), name: '', due: [], planted: new Set(), supplied: new Set(), joinsSeen: new Set(), waiting: new Map(),
     leader: true, locked: false, stopped: false, told: false, q: Promise.resolve(), offs: [], listeners, calls: new Map(), direct: new Map(),
     emit(event, data) { for (const fn of [...listeners[event]]) { try { fn(data); } catch (e) { console.warn('org:', e); } } },
     run(fn) { const p = x.q.then(fn, fn); x.q = p.catch(() => {}); return p; },

@@ -191,14 +191,16 @@ async function takeWraps(x, wraps, as = null) {
     } catch (e) { why = e instanceof OrgLogError ? e.why || 'writer' : e instanceof KeyError && WRAP_REFUSALS.includes(e.code) ? e.code : 'open'; }
     if (why && !as) await refuseWrap(x, w, why);
   }
-  if (got && !as) { await x.db.put('meta', 'ring', x.ringOut()); await retryHeld(x); }
+  if (got && !as) await x.db.put('meta', 'ring', x.ringOut());   // (what waited for a key is opened at the end of the pull)
   return got;
 }
 const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+// The report makes the server delete that wrap and list the need again for every other holder. It must get there:
+// the server counts a wrap as delivered once it has been sent, so a refusal that could not be reported stops the
+// pull, and the wrap comes again with the next one.
 async function refuseWrap(x, w, why) {
-  const key = w.s + '|' + w.e + '|' + w.by; if (x.refusedWraps.has(key)) return; x.refusedWraps.add(key);
   const at = Date.now();
-  try { await x.req('wrapRefuse', { body: { s: w.s, e: w.e, by: w.by, why, at, sig: await x.me.sign('refuse', { t: x.tid, s: w.s, e: w.e, to: x.me.did, by: w.by, why, at }) }, quiet: true }); } catch (e) { if (!(e instanceof ApiError)) throw e; }
+  try { await x.req('wrapRefuse', { body: { s: w.s, e: w.e, by: w.by, why, at, sig: await x.me.sign('refuse', { t: x.tid, s: w.s, e: w.e, to: x.me.did, by: w.by, why, at }) }, quiet: true }); } catch (e) { if (!(e instanceof ApiError) || ['offline', 'timeout', 'server', 'busy', 'not-ready'].includes(e.code)) throw e; }
   x.emit('refused', { wrap: { s: w.s, e: w.e, by: w.by }, why });
 }
 // Wraps of keys from `ring` (this device's own, unless given) for [{ s, e, to }], to recipients and with keys the
@@ -214,7 +216,7 @@ async function wrapsFor(x, state, list, ring = x.ring) {
 }
 // The server's list of missing wraps only says where to look (§6.4): each is checked against this device's own log.
 async function supply(x, needs) {
-  const mine = scopesOf(x.state, x.me.did), list = (Array.isArray(needs) ? needs : []).filter(n => n && mine.includes(n.s) && typeof n.to === 'string' && n.to !== x.me.did && !x.supplied.has(n.s + '|' + n.e + '|' + n.to));
+  const mine = scopesOf(x.state, x.me.did), list = (Array.isArray(needs) ? needs : []).filter(n => n && mine.includes(n.s) && typeof n.to === 'string' && n.to !== x.me.did && !x.supplied.has(n.s + '|' + n.e + '|' + n.to)); // (once a pull; a need that shows again at the next was refused by its device, and is met again)
   if (!list.length) return 0;
   const wraps = await wrapsFor(x, x.state, list); let taken = 0;
   for (let i = 0; i < wraps.length; i += LIMITS.wrapsBatch) {
@@ -271,6 +273,8 @@ async function takeRec(x, rec) {
   if (row && row.ver > 0 && row.ver === rec.ver && row.ct !== rec.ct) raise(x, 'chain', 'two versions of a record under one number');
   let inner;
   try {
+    // A version at or under what this device has seen of the record: an old one served again (§8.9).
+    if (Number.isSafeInteger(rec.ver) && rec.ver <= floorOf(x, rec.k)) throw new EnvelopeError('replay', 'not newer than what this device has seen');
     // Once this device has had everything past a change of key, a version it had not seen under the older key is refused (§22.5).
     if (x.full[rec.s] && rec.e < x.full[rec.s]) throw new EnvelopeError('epoch', 'old');
     inner = await openRecord(rec, ctxFor(x));
@@ -294,7 +298,7 @@ async function refuseRec(x, rec, e) {
   if (why === 'ahead') { if (!had) await aheadNotice(x, rec, 'rec'); return null; }
   if (!had) x.emit('refused', { k: rec.k, rid: row.rid, why });
   // A device that holds a good earlier version and may write the kind pushes its good version on top (§8.3).
-  if (!had && OVER.includes(why) && row.rid && row.ver > 0 && row.ok && !x.local.has(row.rid) && mayWriteKind(roleOf(x.state, x.me.did), kindOf(row.rid)) && scopesOf(x.state, x.me.did).includes(row.s)) {
+  if (!had && OVER.includes(why) && rec.ver > row.ver && row.rid && row.ver > 0 && row.ok && !x.local.has(row.rid) && mayWriteKind(roleOf(x.state, x.me.did), kindOf(row.rid)) && scopesOf(x.state, x.me.did).includes(row.s)) {
     x.local.set(row.rid, { body: row.body, text: textOf(kindOf(row.rid), row.body), base: { ver: row.ver, body: row.body }, over: true });
     await x.queue([row.rid]);
   }
@@ -412,6 +416,7 @@ async function doPull(x, why) {
   const out = { recs: [], rooms: [], log: x.head.n };
   if (x.gone || x.locked || !x.leader) return out;
   const quiet = why === 'poll' || why === 'timer';
+  x.supplied.clear();
   try {
     for (let page = 0; page < 100; page++) {
       const a = await x.req('sync', { query: { since: x.cursor || '' }, quiet });
@@ -440,6 +445,7 @@ async function doPull(x, why) {
   out.log = x.head.n;
   if (out.recs.length) { doAssemble(x); await tidyMoney(x); x.emit('change', { rids: out.recs }); x.tell({ t: 'in', recs: out.recs }); }
   x.emit('sync', { why, ...out });
+  if (x.out && x.local.size) x.out.kick();                               // (something to send came of it: a good version put back on top of a bad one)
   return out;
 }
 async function takeBilling(x, a) {
@@ -577,8 +583,9 @@ async function fetchPage(x, room, before, again = false) {
   // A page that does not join what is held: the newest part is what is kept, and what was held before it is let go.
   if (!before && list.length && c.hi && list[0].seq > c.hi + 1) { await forgetBelow(x, room, list[0].seq); c.lo = c.hi = 0; }
   const joins = list.length && c.lo > 0 && list[list.length - 1].seq >= c.lo - 1;
-  if (list.length) c.span = [list[0].seq, list[list.length - 1].seq];            // within a page, a number the page does not hold is a hole
-  try { for (const m of list) { if (again && c.msgs.has(m.seq)) continue; const msg = await takeMsg(x, room, m, again); if (msg) out.push(msg); } } finally { c.span = null; }
+  const outer = c.span;
+  if (list.length) c.span = [Math.min(list[0].seq, outer ? outer[0] : Infinity), Math.max(list[list.length - 1].seq, outer ? outer[1] : 0)];   // within the pages in hand, a number they do not hold is a hole
+  try { for (const m of list) { if (again && c.msgs.has(m.seq)) continue; const msg = await takeMsg(x, room, m, again); if (msg) out.push(msg); } } finally { c.span = outer || null; }
   if (joins && list[0].seq < c.lo) { c.lo = list[0].seq; await saveChat(x, room); }
   return out;
 }
