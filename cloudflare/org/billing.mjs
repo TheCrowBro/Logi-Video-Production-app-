@@ -179,7 +179,7 @@ function follow(team, bill) {
   const t = clock(team), v = view(team), paying = v.state === 'paid' || v.state === 'late';
   if (paying) { bill.readonlySince = null; bill.deleteOn = null; bill.stop = null; bill.lw = null; bill.paying = true; }
   else if (v.state === 'trial') bill.paying = false;
-  else if (bill.paying || bill.deleteOn === null || bill.deleteOn === undefined) {
+  else if (bill.deleteOn === null || bill.deleteOn === undefined) { // it has just stopped: the days are set once, and stand until it pays
     const fromTrial = !bill.paying && !!bill.trialEnds && bill.trialEnds <= t;
     const ended = Math.max(0, ...Object.values(bill.subs).filter(s => s.kind === 'base').map(s => s.endedAt || 0));
     const since = bill.paying ? Math.min(t, ended || t) : fromTrial ? bill.trialEnds : t;
@@ -194,6 +194,7 @@ function follow(team, bill) {
 // made on a copy, so a refusal half way (Stripe not answering) leaves the team exactly as it was; then it is written
 // once, and whoever must know is told: the team's sockets (a `bill` frame), the Meter (a trial's place is freed the
 // day the team pays, decision 21; the team's kind decides its brakes), and the alarm, which sends the notices.
+const whatMatters = bill => JSON.stringify(bill, (k, v) => (k === 'at' || k === 'tried' ? undefined : v));
 export async function change(team, fn) {
   const state0 = view(team).state, was = JSON.stringify(load(team)), bill = JSON.parse(was);
   const out = await fn(bill);
@@ -202,6 +203,7 @@ export async function change(team, fn) {
   let free = false; if ((v.state === 'paid' || v.state === 'late') && bill.trial && !bill.freed) { bill.freed = true; free = true; }
   if (JSON.stringify(bill) === was) return out;
   save(team, bill);
+  if (whatMatters(bill) === whatMatters(JSON.parse(was))) return out; // only when Stripe was last asked has changed: nobody need hear of that
   if (free) await meter(team.env, 'trial-end', { tid: team.tid }).catch(() => null);
   if ((v.state === 'paid' || v.state === 'late') && bill.lwOn) { bill.lwOn = null; save(team, bill); await meter(team.env, 'last-week', { tid: team.tid, until: 0 }).catch(() => null); }
   // A warning still waiting in the queue for a day with room is not sent once the team has paid.
@@ -227,12 +229,16 @@ async function takeSession(team, bill, id) {
   const kind = s.links[cs.payment_link], ref = parseRef(cs.client_reference_id), sub = idOf(cs.subscription);
   if (!kind || !ref || ref.tid !== team.tid || !/^sub_[A-Za-z0-9]{6,250}$/.test(sub)) return { ignored: 'not-ours' };
   const fresh = !bill.subs[sub], row = rows(team, 'SELECT kind, used FROM tickets WHERE id = ?', ref.id)[0];
-  if (fresh && (!row || row.kind !== 'buy:' + kind || !(row.used > 0) || !(Number(cs.created) * 1000 <= row.used + LIMITS.ticketKeptHours * HOUR))) { console.warn('org webhook no-ticket ' + team.tid); return { ignored: 'no-ticket' }; }
+  // (a ticket never taken to /org/buy has no time of use, so no session is within 48 hours of it)
+  if (fresh && (!row || row.kind !== 'buy:' + kind || !(Number(cs.created) * 1000 <= row.used + LIMITS.ticketKeptHours * HOUR))) { console.warn('org webhook no-ticket ' + team.tid); return { ignored: 'no-ticket' }; }
   // Stripe's later events carry no reference of ours: the Meter keeps which team a subscription belongs to (§10.6).
   const noted = await meter(team.env, 'sub-set', { id: sub, tid: team.tid, kind });
   if (noted.status !== 200) refuse('server');
-  if (fresh) { team.sql.exec('UPDATE tickets SET kind = ? WHERE id = ?', 'paid:' + sub, ref.id); bill.subs[sub] = { kind }; } // this ticket has paid for something: it pays for nothing else
+  if (fresh) bill.subs[sub] = { kind };
   await readSubs(team, bill, [sub]);
+  // Only now, with Stripe's answer in hand, is the ticket spent: it has paid for this, and pays for nothing else. (Had
+  // Stripe not answered, nothing above is kept, and the event comes again to a ticket that is still good.)
+  if (fresh) team.sql.exec('UPDATE tickets SET kind = ? WHERE id = ?', 'paid:' + sub, ref.id);
   return { sub: kind };
 }
 // A ticket was used at /org/buy and no payment has come for it: the event may have been lost, so Stripe is asked for

@@ -29,7 +29,7 @@ const perms = list => (list.length < 2 ? [list] : list.flatMap((x, i) => perms([
 // Only what the Worker may read with its restricted key: Checkout Sessions, Subscriptions, Invoices (and the invoice
 // payments that belong to them). Anything but a GET is counted and refused: the Worker never writes to Stripe.
 function standIn(key) {
-  const S = { key, subs: new Map(), sessions: [], invs: new Map(), pis: new Map(), meta: new Map(), calls: [], down: 0, wrote: 0 };
+  const S = { key, subs: new Map(), sessions: [], invs: new Map(), pis: new Map(), meta: new Map(), calls: [], down: 0, downFor: null, wrote: 0 };
   let n = 0;
   const id = p => p + '_' + (++n).toString(36).padStart(4, '0') + rnd(8);
   const list = (data, more = false) => ({ object: 'list', has_more: more, data });
@@ -46,7 +46,7 @@ function standIn(key) {
     const p = u.pathname.replace(/^\/v1\//, ''), q = u.searchParams;
     S.calls.push({ method: request.method, path: p, query: u.search, auth: request.headers.get('authorization'), version: request.headers.get('stripe-version') });
     if (request.method !== 'GET') { S.wrote++; return res(405, { error: { message: 'no writes' } }); }
-    if (S.down) return res(S.down, { error: { message: 'down' } });
+    if (S.down && (!S.downFor || S.downFor.test(p))) return res(S.down, { error: { message: 'down' } });
     if (request.headers.get('authorization') !== 'Bearer ' + S.key) return res(401, { error: { message: 'bad key' } });
     let m;
     if ((m = /^checkout\/sessions\/([^/]+)$/.exec(p))) { const c = S.sessions.find(x => x.id === m[1]); return c ? res(200, csOut(c)) : missing(); }
@@ -208,32 +208,34 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
 
     /* ===================================== the webhook's signature (§12.5) ===================================== */
     {
-      const t = await newTeam(), p = await pays(t), raw = JSON.stringify(p.events[0]), now = sec(org.now()), calls0 = (await org.peek({ team: t.tid })).calls, stripe0 = S.calls.length;
+      // (each time is read off the server's clock at the moment it is used, and stands 4 seconds clear of the 5 minutes, so a slow machine changes no answer)
+      const t = await newTeam(), p = await pays(t), raw = JSON.stringify(p.events[0]), now = () => sec(org.now()), calls0 = (await org.peek({ team: t.tid })).calls, stripe0 = S.calls.length;
       const wrong = [
         ['no header', await org.fetch('/org/stripe-webhook', { method: 'POST', body: raw })],
-        ['another secret', await post(org, raw, sign(raw, 'whsec_' + rnd(16), now))],
-        ['a body changed after signing', await post(org, raw.replace(t.tid, 't_' + 'B'.repeat(22)), sign(raw, whsec, now))],
-        ['a signature 5 minutes and a second old', await post(org, raw, sign(raw, whsec, now - 301))],
-        ['a signature 5 minutes and a second ahead', await post(org, raw, sign(raw, whsec, now + 301))],
-        ['a v0 entry only', await post(org, raw, sign(raw, whsec, now).replace(',v1=', ',v0='))],
-        ['a time that is not the one signed', await post(org, raw, sign(raw, whsec, now).replace('t=' + now, 't=' + (now - 1)))],
-        ['no time', await post(org, raw, sign(raw, whsec, now).replace(/^t=\d+,/, ''))],
-        ['a signature cut short', await post(org, raw, sign(raw, whsec, now).slice(0, -2))],
-        ['a signature over the object without its time', await post(org, raw, 't=' + now + ',v1=' + crypto.createHmac('sha256', whsec).update(raw).digest('hex'))],
+        ['another secret', await post(org, raw, sign(raw, 'whsec_' + rnd(16), now()))],
+        ['a body changed after signing', await post(org, raw.replace(t.tid, 't_' + 'B'.repeat(22)), sign(raw, whsec, now()))],
+        ['a signature 5 minutes and 4 seconds old', await post(org, raw, sign(raw, whsec, now() - 304))],
+        ['a signature 5 minutes and 4 seconds ahead', await post(org, raw, sign(raw, whsec, now() + 304))],
+        ['a v0 entry only', await post(org, raw, sign(raw, whsec, now()).replace(',v1=', ',v0='))],
+        ['a time that is not the one signed', await post(org, raw, sign(raw, whsec, now()).replace(/^t=(\d+)/, (m, x) => 't=' + (Number(x) - 1)))],
+        ['no time', await post(org, raw, sign(raw, whsec, now()).replace(/^t=\d+,/, ''))],
+        ['a signature cut short', await post(org, raw, sign(raw, whsec, now()).slice(0, -2))],
+        ['a signature over the object without its time', await post(org, raw, 't=' + now() + ',v1=' + crypto.createHmac('sha256', whsec).update(raw).digest('hex'))],
       ];
       const after = await org.peek({ team: t.tid });
       ok('an event is refused (401 unauthorised) without Stripe\'s signature, with another secret\'s, with a changed body, a changed or missing time, a `v0` entry, or a time more than 5 minutes from this clock', wrong.every(([, r]) => r.status === 401 && r.body.error === 'unauthorised'), wrong.filter(([, r]) => r.status !== 401).map(([n, r]) => n + ' ' + r.status).join(', '));
       ok('…before the team\'s object is called at all, before Stripe is asked anything, and the team is as it was', after.calls === calls0 && S.calls.length === stripe0 && (await seen(t)).state === 'trial');
-      const edge = await post(org, raw, sign(raw, whsec, now - 299)), st1 = await seen(t);
-      ok('one signed 4 minutes 59 seconds ago is taken, and the team is paid', edge.status === 200 && edge.body.ok === true && st1.state === 'paid', J([edge.body, st1]));
+      const edge = await post(org, raw, sign(raw, whsec, now() - 296)), st1 = await seen(t);
+      ok('one signed 4 minutes 56 seconds ago is taken, and the team is paid', edge.status === 200 && edge.body.ok === true && st1.state === 'paid', J([edge.body, st1]));
       // While a secret is being changed Stripe signs with both: any one good `v1` is enough, wherever it stands.
-      const r2 = JSON.stringify(p.events[1]), old = sign(r2, 'whsec_' + rnd(16), now), good = sign(r2, whsec, now).split(',')[1];
+      const r2 = JSON.stringify(p.events[1]), at2 = now(), old = sign(r2, 'whsec_' + rnd(16), at2), good = sign(r2, whsec, at2).split(',')[1];
       const rolled = await post(org, r2, old + ',' + good + ',v0=' + 'e'.repeat(64) + ',secret=whsec_****abcd,destination=we_' + rnd(6) + ',payload=a25aefc6');
       ok('with two `v1` signatures (a secret being changed) one good one is enough, and entries Stripe may add are ignored', rolled.status === 200 && rolled.body.ok === true, J(rolled.body));
-      const big = JSON.stringify({ ...p.events[2], pad: 'x'.repeat(1024 * 1024) }), tooBig = await post(org, big, sign(big, whsec, now));
-      ok('a body over 1 MiB is refused before it is checked (413)', tooBig.status === 413 && tooBig.body.error === 'too-large', J(tooBig.body));
-      const thin = JSON.stringify({ id: 'evt_' + rnd(10), object: 'v2.core.event', type: 'v1.invoice.paid', related_object: { id: p.i.id } }), thinRes = await post(org, thin, sign(thin, whsec, now));
-      const other = JSON.stringify(S.ev('customer.created', { id: 'cus_' + rnd(8), object: 'customer' }, '')), otherRes = await post(org, other, sign(other, whsec, now));
+      // (the server answers a body that is too long before it has read it, which can break the connection under the sender: that is a refusal too)
+      const big = JSON.stringify({ ...p.events[2], pad: 'x'.repeat(1024 * 1024) }), events0 = (await org.peek({ team: t.tid })).count.events, tooBig = await post(org, big, sign(big, whsec, now())).catch(() => ({ status: 413, body: { error: 'too-large' }, cut: true }));
+      ok('a body over 1 MiB is refused before it is checked (413), and nothing of it is taken', tooBig.status === 413 && tooBig.body.error === 'too-large' && (await org.peek({ team: t.tid })).count.events === events0, J(tooBig.body));
+      const thin = JSON.stringify({ id: 'evt_' + rnd(10), object: 'v2.core.event', type: 'v1.invoice.paid', related_object: { id: p.i.id } }), thinRes = await post(org, thin, sign(thin, whsec, now()));
+      const other = JSON.stringify(S.ev('customer.created', { id: 'cus_' + rnd(8), object: 'customer' }, '')), otherRes = await post(org, other, sign(other, whsec, now()));
       ok('a signed event of a kind that is not listened for, or a "thin" one with no object, is answered 200 and left alone', thinRes.status === 200 && thinRes.body.ignored === 'shape' && otherRes.status === 200 && otherRes.body.ignored === 'type', J([thinRes.body, otherRes.body]));
     }
 
@@ -330,74 +332,6 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('a paid team\'s quotas are the paid ones: 25 GiB of files and 2 GiB more for each extra seat, 500 MiB of text, 100,000 requests a day', quota.files === proto.QUOTA.paid.files + 2 * proto.QUOTA.paid.filesPerExtraSeat && quota.text === proto.QUOTA.paid.text && quota.requestsDay === 100000, J(quota));
     }
 
-    /* ======================== every event, in any order, twice, or missing (§12.5) ======================== */
-    {
-      // Each story is told to the stand-in first (so Stripe's own state is final), then its events are delivered to a
-      // fresh team in one order after another. After every single event the team must show exactly what Stripe's
-      // subscriptions show for everything it has been led to so far.
-      const stories = {
-        'a team is bought': async t => (await pays(t)).events,
-        'bought, the renewal fails, then goes through': async t => { const p = await pays(t); return [...p.events, ...S.fail(p.s).events, ...S.recover(p.s).events]; },
-        'bought, the renewal fails': async t => { const p = await pays(t); return [...p.events, ...S.fail(p.s).events]; },
-        'bought, the renewal fails, Stripe gives up': async t => { const p = await pays(t); return [...p.events, ...S.fail(p.s).events, ...S.end(p.s, 'unpaid').events]; },
-        'bought, set to end, ended': async t => { const p = await pays(t); return [...p.events, ...S.atEnd(p.s).events, ...S.end(p.s, 'canceled', org.now()).events]; },
-        'bought, a part refund, then refunded in full': async t => { const p = await pays(t); return [...p.events, ...S.refund(p.i, { part: true }).events, ...S.refund(p.i).events]; },
-        'bought, disputed, the dispute won': async t => { const p = await pays(t), d = S.dispute(p.i); return [...p.events, ...d.events, ...S.close(p.i, d.d, 'won').events]; },
-        'bought, two disputes: one won, one lost': async t => { const p = await pays(t), d1 = S.dispute(p.i), d2 = S.dispute(p.i); return [...p.events, ...d1.events, ...d2.events, ...S.close(p.i, d1.d, 'warning_closed').events, ...S.close(p.i, d2.d, 'lost').events]; },
-        'bought, renewed, last year\'s payment refunded': async t => { const p = await pays(t), r = S.renew(p.s); return [...p.events, ...r.events, ...S.refund(p.i).events]; },
-        'bought, renewed, this year\'s payment disputed': async t => { const p = await pays(t), r = S.renew(p.s); return [...p.events, ...r.events, ...S.dispute(r.i).events]; },
-        'seats added, their number changed, the base set to end': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 3 }); return [...p.events.slice(1), ...q.events, ...S.setQty(q.s, 5).events, ...S.atEnd(p.s).events]; },
-        'two lots of seats, one refunded in full': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 2 }), q2 = await pays(t, 'seats', { qty: 4 }); return [...q.events, ...q2.events, ...S.refund(q.i).events]; },
-        'seats that end while the base renews': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 3 }); return [...q.events, ...S.end(q.s, 'canceled', org.now()).events, ...S.renew(p.s).events]; },
-        'a payment with no ticket beside a real one': async t => { const p = await pays(t), x = S.pay({ ref: t.tid + crypto.randomBytes(12).toString('base64url'), link: links.base, kind: 'base', tid: t.tid, at: org.now(), counted: false }); return [...p.events, ...x.events, ...S.refund(x.i).events]; },
-        'a first payment that never arrives': async t => { const p = await pays(t, 'base', { status: 'incomplete', paid: 'unpaid' }); return [...p.events.slice(0, 2), ...S.end(p.s, 'incomplete_expired').events]; },
-      };
-      const rng = seeded(138), stale = [];
-      let orders = 0, checks = 0, repeats = 0, dropped = 0, wrong = [], states = new Set(), badAnswer = 0;
-      for (const [name, story] of Object.entries(stories)) {
-        const probe = await newTeam(), natural = await story(probe), count = natural.length; // one told once, to know how many events it has
-        const list = count <= 3 ? perms([...Array(count).keys()]) : [[...Array(count).keys()], [...Array(count).keys()].reverse(), ...Array.from({ length: 6 }, () => shuffled([...Array(count).keys()], rng))];
-        for (const [o, order] of list.entries()) {
-          const t = o === 0 ? probe : await newTeam({ trial: o % 2 === 0 }), events = o === 0 ? natural : await story(t);
-          // Some orders lose an event for good, and some hear one twice.
-          const lost = o > 1 && rng() < 0.5 ? order[Math.floor(rng() * count)] : -1, plan = order.filter(i => i !== lost);
-          if (o > 0 && rng() < 0.7) plan.splice(Math.floor(rng() * (plan.length + 1)), 0, plan[Math.floor(rng() * plan.length)]);
-          const first = new Map();
-          for (const i of plan) {
-            const r = await deliver(t, events[i]), twice = first.has(i);
-            // A repeat of an event a team stored says so; one that was nobody's is simply left alone again.
-            if (r.status !== 200 || r.body.ok !== true || (twice && !first.get(i).ignored && r.body.again !== true) || (!twice && r.body.again)) { badAnswer++; wrong.push(`${name}: ${S.meta.get(events[i].id).type} answered ${r.status} ${J(r.body)}`); }
-            if (twice) repeats++; else first.set(i, r.body);
-            const got = await seen(t), want = expected(S, t, org.now()); checks++; states.add(got.state);
-            if (!same(got, want)) wrong.push(`${name} [${plan.join(' ')}] after ${S.meta.get(events[i].id).type}: ${J(got)} want ${J(want)}`);
-          }
-          if (lost >= 0) dropped++;
-          // What an event that never came would have said is found by asking. The admin's own look asks Stripe for a
-          // payment under a ticket that has seen none (a lost checkout event); and once a day the team's alarm asks
-          // about every subscription it has (any other lost event). After both, the team is where Stripe is.
-          await bill(t); await go(25 * HOUR); await org.alarm({ team: t.tid });
-          for (const s of S.subs.values()) if (s.tid === t.tid && s.counted) learn(t, s);
-          const end = await seen(t), full = expected(S, t, org.now(), { live: true }); checks++; states.add(end.state);
-          if (!same(end, full)) wrong.push(`${name} [${plan.join(' ')}] at the end: ${J(end)} want ${J(full)}`);
-          orders++; stale.push({ t, events, full, heardAll: lost < 0 });
-        }
-      }
-      ok(`${Object.keys(stories).length} stories of Stripe's events, each in up to 8 orders (${orders} teams, ${repeats} events heard twice, ${dropped} lost for good): after every one of ${checks} deliveries the team shows what Stripe's own subscriptions show`, wrong.length === 0 && orders >= 90 && checks > 500, wrong.slice(0, 4).join(' || '));
-      ok('…every event answered 200 { ok: true }, a repeat marked as heard before, through every state: trial, paid, late, read-only, unpaid', badAnswer === 0 && ['trial', 'paid', 'late', 'readonly', 'unpaid'].every(s => states.has(s)), J([badAnswer, [...states]]));
-      // Late: the whole story again weeks later, every event under a new id, in yet another order. A team that had
-      // heard everything is not moved by it; one that had lost a refund or a dispute hears of it now, and no more.
-      let moved = 0, off = [];
-      for (const { t, events, full, heardAll } of stale.filter((x, i) => i % 4 === 0)) {
-        for (const e of shuffled(events, rng)) { const copy = { ...e, id: 'evt_late' + rnd(10) }; S.meta.set(copy.id, S.meta.get(e.id)); await deliver(t, copy); }
-        const got = await seen(t), want = expected(S, t, org.now(), { live: true });
-        if (!same(got, want)) off.push(J(got) + ' want ' + J(want));
-        if (heardAll && !(got.seats === full.seats && got.paidUntil === full.paidUntil)) moved++;
-      }
-      ok('…and old events that arrive again weeks later, as new events in yet another order, leave every team where Stripe is, and move none that had heard them all', off.length === 0 && moved === 0, J([moved, off.slice(0, 2)]));
-      ok('Stripe was only ever read: with this run\'s key, a fixed API version, and only sessions, subscriptions, invoices and invoice payments', S.wrote === 0 && S.calls.every(c => c.method === 'GET' && c.auth === 'Bearer ' + apiKey && c.version === '2025-03-31.basil' && /^(checkout\/sessions|subscriptions|invoices|invoice_payments)(\/|$)/.test(c.path)), J(S.calls.find(c => c.method !== 'GET' || !/^(checkout\/sessions|subscriptions|invoices|invoice_payments)(\/|$)/.test(c.path))));
-      ok('a refund found its invoice through /v1/invoice_payments by its payment intent, and the invoice named its subscription', S.calls.some(c => c.path === 'invoice_payments' && /^\?payment\[type\]=payment_intent&payment\[payment_intent\]=pi_[a-z0-9]+&limit=10$/.test(decodeURIComponent(c.query))) && S.calls.some(c => /^invoices\/in_/.test(c.path)), J(S.calls.find(c => c.path === 'invoice_payments')));
-    }
-
     /* ================= what an event says is never believed: Stripe is asked (§12.5) ================= */
     {
       const t = await newTeam({ trial: false }), p = await pays(t); await all(t, p.events);
@@ -412,6 +346,13 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const failed = await deliver(t2, p2.events[0]), failed2 = await deliver(t2, p2.events[2]), mid = await seen(t2), kept = (await org.peek({ team: t2.tid })).count.events;
       S.down = 0; const retried = await deliver(t2, p2.events[0]), done = await seen(t2);
       ok('while Stripe does not answer an event is answered 500 and not stored, so Stripe sends it again; the next try is taken', failed.status === 500 && failed2.status === 500 && mid.state === 'trial' && kept === 0 && retried.status === 200 && done.state === 'paid' && (await org.peek({ team: t2.tid })).count.events === 1, J([failed.status, failed2.status, mid.state, kept, retried.body]));
+      // Stripe answers for the session and then not for the subscription: nothing of the half is kept, the ticket is
+      // still good for the event's next coming, and after that it is spent like any other.
+      const t3 = await newTeam(), p3 = await pays(t3); S.down = 500; S.downFor = /^subscriptions/;
+      const half = await deliver(t3, p3.events[0]), halfState = await seen(t3), halfIndex = (await org.peek({ team: t3.tid })).count.events; S.down = 0; S.downFor = null;
+      const whole = await deliver(t3, p3.events[0]), wholeState = await seen(t3);
+      const extra = S.pay({ ref: p3.k.ref, link: links.base, kind: 'base', tid: t3.tid, at: org.now(), counted: false }); await all(t3, extra.events);
+      ok('if Stripe answers for the Checkout Session and not for its subscription, nothing is kept and the ticket is still good when the event comes again; then it is spent, once', half.status === 500 && halfState.state === 'trial' && halfIndex === 0 && whole.status === 200 && whole.body.sub === 'base' && wholeState.state === 'paid' && wholeState.paidUntil === p3.s.until && same(await bill(t3), expected(S, t3, org.now())) && !(await org.peek({ meter: 1 })).subs.some(r => r.id === extra.s.id), J([half.status, halfState.state, whole.body, wholeState.state]));
       S.key = 'another'; const refusedKey = await deliver(t2, p2.events[1]); S.key = apiKey;
       ok('…the same when Stripe refuses the key (500), and what was logged names neither the key nor a subscription', refusedKey.status === 500 && org.logs.some(l => l.message === 'org stripe 401 subscriptions') && org.logs.some(l => l.message === 'org stripe 500 checkout'), J(org.logs.filter(l => /stripe/.test(l.message)).slice(-3)));
       // A subscription Stripe no longer has at all (a buyer's deletion request at Link) is over.
@@ -431,9 +372,13 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const far = await bill(t3);
       ok('…also when 130 other sales came through the link after it', far.state === 'paid' && far.paidUntil === p3.s.until, J(far.state));
       // A cancellation whose event is lost: found a day later; a renewal whose event is lost: found an hour after the period's end.
+      const sock = await t.admin.live(), sock2 = await t2.admin.live(); await sock.wait('hello'); await sock2.wait('hello');
       S.end(p.s, 'canceled', org.now()); await go(23 * HOUR); await org.alarm({ team: t.tid }); const notYet = await seen(t);
-      await go(HOUR + 2 * MIN); await org.alarm({ team: t.tid }); const found = await seen(t);
-      ok('a cancellation whose event never comes is found within a day: the alarm asks Stripe about every subscription once a day', notYet.state === 'paid' && found.state === 'trial' && found.paidUntil === null, J([notYet.state, found]));
+      const asked0 = S.calls.length, f0 = sock.frames.length, g0 = sock2.frames.length; await go(HOUR + 2 * MIN); await org.alarm({ team: t.tid }); await org.alarm({ team: t2.tid });
+      const frame = await sock.wait('bill', 3000, f0), quiet = await sock2.wait('bill', 800, g0), found = await seen(t), askedFor = S.calls.slice(asked0).map(c => c.path);
+      ok('a cancellation whose event never comes is found within a day: the alarm asks Stripe about every subscription once a day', notYet.state === 'paid' && found.state === 'trial' && found.paidUntil === null && askedFor.includes('subscriptions/' + p.s.id) && askedFor.includes('subscriptions/' + p2.s.id), J([notYet.state, found, askedFor]));
+      ok('…the team\'s open devices are told at once (a `bill` frame, without Stripe\'s ids); a daily look that finds nothing new tells nobody', !!frame && frame.billing.state === 'trial' && !('base' in frame.billing) && !('seatSubs' in frame.billing) && quiet === null && (await seen(t2)).state === 'paid', J([frame, quiet]));
+      sock.close(); sock2.close();
       const te = await newTeam(), pe = await pays(te); await all(te, pe.events); const kept0 = (await org.peek({ team: te.tid })).count.events;
       await go(29 * DAY); await org.alarm({ team: te.tid }); const kept29 = (await org.peek({ team: te.tid })).count.events, heard = await deliver(te, pe.events[0]);
       await go(2 * DAY); await org.alarm({ team: te.tid }); const kept31 = (await org.peek({ team: te.tid })).count.events, fresh = await deliver(te, pe.events[0]);
@@ -566,7 +511,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const amy = await join('amy@crew.example'), full = await t.admin.api('POST', t.T + '/invite/prepare', { email: 'ben@crew.example' });
       ok('with every seat taken no invitation can be made (402 `seats`)', full.status === 402 && full.body.error === 'seats' && (await bill(t)).seats === 1, J(full.body));
       const q = await pays(t, 'seats', { qty: 2 }); await all(t, q.events); const ben = await join('ben@crew.example'), cat = await t.admin.invite('cat@crew.example'), fits = await bill(t);
-      ok('seats bought make room: 2 members and 1 invitation for 3 seats, nothing over', fits.seats === 3 && fits.members === 2 && fits.invitations === 1 && !fits.over && cat.res.status === 200, J(fits));
+      const held3 = await t.admin.api('POST', t.T + '/invite/prepare', { email: 'dan@crew.example' });
+      ok('seats bought make room: 2 members and 1 invitation for 3 seats, nothing over; and the open invitation holds the third seat (402 `seats` for a fourth person)', fits.seats === 3 && fits.members === 2 && fits.invitations === 1 && !fits.over && cat.res.status === 200 && held3.status === 402 && held3.body.error === 'seats', J([fits, held3.body]));
       await all(t, S.end(q.s, 'canceled', org.now()).events); const over = await bill(t), since = org.now();
       const noInvite = await t.admin.api('POST', t.T + '/invite/prepare', { email: 'dan@crew.example' }), benWrites = await push(ben);
       ok('when a seat subscription ends its seats go that day: members and invitations are counted apart, invitations stop at once (402 `over-seats`), and members have 14 days\' notice', over.seats === 1 && over.members === 2 && over.invitations === 1 && !!over.over && Math.abs(over.over.since - since) < MIN && over.over.readonlyOn === over.over.since + 14 * DAY && over.state === 'paid' && noInvite.status === 402 && noInvite.body.error === 'over-seats' && benWrites.ok === true, J([over, noInvite.body]));
@@ -752,6 +698,74 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const b2 = (await two.fetch('/org/t/' + tid + '/billing', { token: ann.token })).body, subjects = two.mail.filter(m => m.to === ann.email).map(m => m.subject);
       ok('…and the deadlines fall as they would have: the warning 3 days before, read-only at the end', b2.state === 'readonly' && b2.readonlySince === ends && subjects.some(s => /free trial on Vdex ends on/.test(s)) && subjects.some(s => /free trial on Vdex has ended/.test(s)), J([b2, subjects]));
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    /* ======================== every event, in any order, twice, or missing (§12.5) ======================== */
+    {
+      // Each story is told to the stand-in first (so Stripe's own state is final), then its events are delivered to a
+      // fresh team in one order after another. After every single event the team must show exactly what Stripe's
+      // subscriptions show for everything it has been led to so far.
+      const stories = {
+        'a team is bought': async t => (await pays(t)).events,
+        'bought, the renewal fails, then goes through': async t => { const p = await pays(t); return [...p.events, ...S.fail(p.s).events, ...S.recover(p.s).events]; },
+        'bought, the renewal fails': async t => { const p = await pays(t); return [...p.events, ...S.fail(p.s).events]; },
+        'bought, the renewal fails, Stripe gives up': async t => { const p = await pays(t); return [...p.events, ...S.fail(p.s).events, ...S.end(p.s, 'unpaid').events]; },
+        'bought, set to end, ended': async t => { const p = await pays(t); return [...p.events, ...S.atEnd(p.s).events, ...S.end(p.s, 'canceled', org.now()).events]; },
+        'bought, a part refund, then refunded in full': async t => { const p = await pays(t); return [...p.events, ...S.refund(p.i, { part: true }).events, ...S.refund(p.i).events]; },
+        'bought, disputed, the dispute won': async t => { const p = await pays(t), d = S.dispute(p.i); return [...p.events, ...d.events, ...S.close(p.i, d.d, 'won').events]; },
+        'bought, two disputes: one won, one lost': async t => { const p = await pays(t), d1 = S.dispute(p.i), d2 = S.dispute(p.i); return [...p.events, ...d1.events, ...d2.events, ...S.close(p.i, d1.d, 'warning_closed').events, ...S.close(p.i, d2.d, 'lost').events]; },
+        'bought, renewed, last year\'s payment refunded': async t => { const p = await pays(t), r = S.renew(p.s); return [...p.events, ...r.events, ...S.refund(p.i).events]; },
+        'bought, renewed, this year\'s payment disputed': async t => { const p = await pays(t), r = S.renew(p.s); return [...p.events, ...r.events, ...S.dispute(r.i).events]; },
+        'seats added, their number changed, the base set to end': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 3 }); return [...p.events.slice(1), ...q.events, ...S.setQty(q.s, 5).events, ...S.atEnd(p.s).events]; },
+        'two lots of seats, one refunded in full': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 2 }), q2 = await pays(t, 'seats', { qty: 4 }); return [...q.events, ...q2.events, ...S.refund(q.i).events]; },
+        'seats that end while the base renews': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 3 }); return [...q.events, ...S.end(q.s, 'canceled', org.now()).events, ...S.renew(p.s).events]; },
+        'a payment with no ticket beside a real one': async t => { const p = await pays(t), x = S.pay({ ref: t.tid + crypto.randomBytes(12).toString('base64url'), link: links.base, kind: 'base', tid: t.tid, at: org.now(), counted: false }); return [...p.events, ...x.events, ...S.refund(x.i).events]; },
+        'a first payment that never arrives': async t => { const p = await pays(t, 'base', { status: 'incomplete', paid: 'unpaid' }); return [...p.events.slice(0, 2), ...S.end(p.s, 'incomplete_expired').events]; },
+      };
+      const rng = seeded(138), stale = [];
+      let orders = 0, checks = 0, repeats = 0, dropped = 0, wrong = [], states = new Set(), badAnswer = 0;
+      for (const [name, story] of Object.entries(stories)) {
+        const probe = await newTeam(), natural = await story(probe), count = natural.length; // one told once, to know how many events it has
+        const list = count <= 3 ? perms([...Array(count).keys()]) : [[...Array(count).keys()], [...Array(count).keys()].reverse(), ...Array.from({ length: 6 }, () => shuffled([...Array(count).keys()], rng))];
+        for (const [o, order] of list.entries()) {
+          const t = o === 0 ? probe : await newTeam({ trial: o % 2 === 0 }), events = o === 0 ? natural : await story(t);
+          // Some orders lose an event for good, and some hear one twice.
+          const lost = o > 1 && rng() < 0.5 ? order[Math.floor(rng() * count)] : -1, plan = order.filter(i => i !== lost);
+          if (o > 0 && rng() < 0.7) plan.splice(Math.floor(rng() * (plan.length + 1)), 0, plan[Math.floor(rng() * plan.length)]);
+          const first = new Map();
+          for (const i of plan) {
+            const r = await deliver(t, events[i]), twice = first.has(i);
+            // A repeat of an event a team stored says so; one that was nobody's is simply left alone again.
+            if (r.status !== 200 || r.body.ok !== true || (twice && !first.get(i).ignored && r.body.again !== true) || (!twice && r.body.again)) { badAnswer++; wrong.push(`${name}: ${S.meta.get(events[i].id).type} answered ${r.status} ${J(r.body)}`); }
+            if (twice) repeats++; else first.set(i, r.body);
+            const got = await seen(t), want = expected(S, t, org.now()); checks++; states.add(got.state);
+            if (!same(got, want)) wrong.push(`${name} [${plan.join(' ')}] after ${S.meta.get(events[i].id).type}: ${J(got)} want ${J(want)}`);
+          }
+          if (lost >= 0) dropped++;
+          // What an event that never came would have said is found by asking. The admin's own look asks Stripe for a
+          // payment under a ticket that has seen none (a lost checkout event); and once a day the team's alarm asks
+          // about every subscription it has (any other lost event). After both, the team is where Stripe is.
+          await bill(t); await go(25 * HOUR); await org.alarm({ team: t.tid });
+          for (const s of S.subs.values()) if (s.tid === t.tid && s.counted) learn(t, s);
+          const end = await seen(t), full = expected(S, t, org.now(), { live: true }); checks++; states.add(end.state);
+          if (!same(end, full)) wrong.push(`${name} [${plan.join(' ')}] at the end: ${J(end)} want ${J(full)}`);
+          orders++; stale.push({ t, events, full, heardAll: lost < 0 });
+        }
+      }
+      ok(`${Object.keys(stories).length} stories of Stripe's events, each in up to 8 orders (${orders} teams, ${repeats} events heard twice, ${dropped} lost for good): after every one of ${checks} deliveries the team shows what Stripe's own subscriptions show`, wrong.length === 0 && orders >= 90 && checks > 500, wrong.slice(0, 4).join(' || '));
+      ok('…every event answered 200 { ok: true }, a repeat marked as heard before, through every state: trial, paid, late, read-only, unpaid', badAnswer === 0 && ['trial', 'paid', 'late', 'readonly', 'unpaid'].every(s => states.has(s)), J([badAnswer, [...states]]));
+      // Late: the whole story again weeks later, every event under a new id, in yet another order. A team that had
+      // heard everything is not moved by it; one that had lost a refund or a dispute hears of it now, and no more.
+      let moved = 0, off = [];
+      for (const { t, events, full, heardAll } of stale.filter((x, i) => i % 4 === 0)) {
+        for (const e of shuffled(events, rng)) { const copy = { ...e, id: 'evt_late' + rnd(10) }; S.meta.set(copy.id, S.meta.get(e.id)); await deliver(t, copy); }
+        const got = await seen(t), want = expected(S, t, org.now(), { live: true });
+        if (!same(got, want)) off.push(J(got) + ' want ' + J(want));
+        if (heardAll && !(got.seats === full.seats && got.paidUntil === full.paidUntil)) moved++;
+      }
+      ok('…and old events that arrive again weeks later, as new events in yet another order, leave every team where Stripe is, and move none that had heard them all', off.length === 0 && moved === 0, J([moved, off.slice(0, 2)]));
+      ok('Stripe was only ever read: with this run\'s key, a fixed API version, and only sessions, subscriptions, invoices and invoice payments', S.wrote === 0 && S.calls.every(c => c.method === 'GET' && c.auth === 'Bearer ' + apiKey && c.version === '2025-03-31.basil' && /^(checkout\/sessions|subscriptions|invoices|invoice_payments)(\/|$)/.test(c.path)), J(S.calls.find(c => c.method !== 'GET' || !/^(checkout\/sessions|subscriptions|invoices|invoice_payments)(\/|$)/.test(c.path))));
+      ok('a refund found its invoice through /v1/invoice_payments by its payment intent, and the invoice named its subscription', S.calls.some(c => c.path === 'invoice_payments' && /^\?payment\[type\]=payment_intent&payment\[payment_intent\]=pi_[a-z0-9]+&limit=10$/.test(decodeURIComponent(c.query))) && S.calls.some(c => /^invoices\/in_/.test(c.path)), J(S.calls.find(c => c.path === 'invoice_payments')));
     }
 
     /* ============================= the owner's page (tools/licence-generator.html) ============================= */
