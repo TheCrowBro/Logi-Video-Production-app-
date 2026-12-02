@@ -116,7 +116,9 @@ export const MONEY_SPLIT = freeze({
   crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
 });
 // Ids a record keeps of things on another page (§8.8, §13.2). A device that lacks that page cannot see what they name:
-// it keeps these fields exactly as they were, whatever a form wrote.
+// it keeps these fields exactly as they were, whatever a form wrote. One exception inside it: crewStatus and crewCall
+// are keyed by crew ids and also by the ids of the booking's own hired people (hires[].id). Only the entries whose key
+// is not a hire row's id are kept from before; a member's changes to a hired person's status and call time stand.
 export const FOREIGN = freeze({
   booking: { crew: ['crew', 'crewStatus', 'crewCall'], gear: ['gear', 'gearQty', 'kits'], venues: ['venueId'] },
   log: { bookings: ['bookingId'] },
@@ -185,11 +187,15 @@ export const BYE = freeze(['replaced', 'removed', 'ended', 'closed']); // a bye 
 const KiB = 1024, MiB = 1024 * KiB, GiB = 1024 * MiB, MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 export const LIMITS = freeze({
   // sealed sizes (what the server stores and counts), in bytes
+  // (as built: a wrap is 166 bytes, the recovery bundle and a link's package 112, a tombstone 512)
   recordSealed: 1 * MiB, messageSealed: 64 * KiB, logEntry: 8 * KiB, wrapSealed: 256, bundleSealed: 4 * KiB, packSealed: 4 * KiB,
   envelopeOverhead: 38,             // header 22 (magic 4, flags 1, scope 1, epoch 4, nonce 12: §8.3) + tag 16
   // chat
+  // messageText counts characters (code points), not UTF-16 units. thumbsBytes is of the pictures; as the base64 text a
+  // message carries they total at most 41,000 characters, which envelope.js checks.
   messageText: 4000, messageFiles: 10, thumbsBytes: 30000, thumbMinBytes: 2000, mentions: 50, roomKept: 200,
   // files
+  // chunks are numbered from 0; one file key seals one sequence of bytes only (§9.6)
   chunk: 4 * MiB, chunkSealed: 4 * MiB + 16, fileBytes: 200 * MiB, fileChunks: 50, fileName: 200, uploadsOpen: 20, uploadHours: 24,
   blobsCache: 50 * MiB, drivePiece: 8 * MiB,
   photoEdge: 2560, photoQuality: 0.85, thumbEdge: 320,
@@ -276,6 +282,8 @@ export const ERR = freeze({
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
 // `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.
+// `ahead`: it names a log head the server has not shown this device: pull; if still ahead, refuse it and raise the notice
+// that names its signer, never the history alert (§7.6). `merge` is D2's (a failed three-way merge); K never throws it.
 export const REFUSED = freeze(['format', 'sig', 'writer', 'kind', 'shape', 'stale-head', 'replay', 'chain', 'hole', 'ahead', 'epoch', 'size', 'merge']);
 // What a KeyError and an OrgLogError carry (§25.1, §25.3).
 export const KEY_ERRORS = freeze(['format', 'sig', 'open', 'kc']);

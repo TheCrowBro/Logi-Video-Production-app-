@@ -292,7 +292,9 @@ These are true of the design and are said in the documents. None is a bug to rep
    token is void, and the key version is old). Devices refuse it wherever they hold a version that names a later
    head, and wherever its key version is not the one of the head it names (§8.3, steps 4 and 7).
 5. **A member's device is trusted while it is a member.** It can write nonsense into pages it has. Shape checks keep
-   that from breaking other devices (§8.6), and every write names its signer.
+   that from breaking other devices (§8.6), and every write names its signer. A member's device can also sign
+   something that names team history which does not exist. Other devices refuse it and show a notice that names
+   that member's device (§7.6); it cannot raise the full history alert.
 6. **The server orders, and can withhold or delay.** Exactly:
    - it can hold back the newest records and messages from a device, and serve an older version of a record to a
      device that has not seen a newer one;
@@ -858,8 +860,11 @@ The wrap travels as `{ s, e, to, by, ct, sig }`, with `sig` the wrapper's ECDSA 
   keys sent by <sender>'s", with both named. **An admin device's wrap is always taken.** This is SEC-08.
 - **A device wraps only from its own verified log**: for recipients, and with `dh` keys, that are in its own state.
   The server's `needs` list only tells it where to look; a need its own state does not show is ignored.
-- **Needs.** The reducer says which devices lack which keys (`needs(state, wraps)`). Any open device that holds the key
+- **Needs.** The reducer says which devices lack which keys (`needs(state, have)`). Any open device that holds the key
   supplies it: it wraps and posts. So a new member's keys come from whichever team device is open.
+- **The device that makes a scope key also posts a wrap of it to itself**, at the genesis and at every rotation.
+  `needs()` lists the maker like any other holder until a wrap for it is there, and its own wrap is how that device
+  gets the key back after its cache is lost.
 - **Older epochs.** A device new to a scope needs the older epochs too, to read what is already there. Holders wrap
   every epoch they hold that the newcomer lacks.
 
@@ -878,8 +883,9 @@ is that physical device.
   `0` and `I` and `L` as `1`. Only then can the start go on.
 - It makes the recovery key pair and the **bundle** (`VXB1`):
   `magic (4) | salt (16) | nonce (12) | AES-256-GCM(key = HKDF(R, salt, 'vdex-org recovery v1'), d of sign (32) ‖ d of dh (32))`
-  (108 bytes).
-  The bundle goes to the server with the genesis. The public halves and a key check of `R` go in the log.
+  (112 bytes: 4 + 16 + 12 + 64 + 16).
+  The bundle goes to the server with the genesis. The public halves and a key check of `R` go in the log
+  (`kc = b64u(HKDF(R, no salt, 'vdex-org kc v1', 16 bytes))`). The bundle and the package carry no additional data.
 - `R` is never stored and never shown again. Team settings offers **Make a new recovery key**, which shows a new one,
   has it typed back, and appends a `recovery` entry with a new bundle **and with wraps for the new recovery `dh` key of
   every scope at every epoch** (the admin's device holds them all; the server counts them and refuses the entry with
@@ -981,15 +987,18 @@ An entry is at most 8 KiB. The log holds no names, labels or addresses.
 from the genesis. The state:
 
 ```js
-{ tid, n, head,                                   // head: hashOf(the last entry), 43 characters
+{ tid, n, head, at,                               // head: hashOf(the last entry), 43 characters; at: the last entry's time
   admin: 'm_…', admit: 'auto',
   members: { 'm_…': { ah, role, pages, state: 'invited' | 'member' | 'gone', since, exp?, link?: { sign, dh, used },
                       devices: { 'd_…': { sign, dh, since } } } },
   seen: { 'd_…': true },                          // every device ever admitted, the genesis's included; never shrinks
   scopes: { bookings: { e: 3, kc, since, due: false }, … },
   kcs: { bookings: { 1: kc, 2: kc, 3: kc }, … },  // every epoch's key check
-  recovery: { sign, dh, kc, used: false }, terms, ended: false }
+  recovery: { sign, dh, kc, used: false, did? }, terms, ended: false }   // did: the recovered device, while used is true
 ```
+
+A member's and a device's `since` is the `at` of the entry that made it. States are deeply frozen: `reduce()` returns
+a new one.
 
 Rules, each with a spec case that takes it out and sees a forged log accepted:
 
@@ -1015,7 +1024,8 @@ Rules, each with a spec case that takes it out and sees a forged log accepted:
      key; the signer is the new device. The link's scopes become `due`.
    - `recovery`: `mid` is the admin; the signature is the recovery key's; `recovery.used` is false; it sets `used`. It
      is not held to the device limit, and **it removes every other device of the admin**.
-   The first admission turns `invited` into `member`.
+   The first admission turns `invited` into `member`. **By whatever route it came, it closes an open join link of
+   that invitation and makes the link's scopes `due`**: the link would otherwise stay a recipient of wraps for ever.
 6. `drop`, `remove`, `leave`, and `pages` that take a page away: every scope the device or member held becomes `due`.
 7. `uninvite` and `lapse` of an invitation with a link: the link's scopes become `due`. `lapse` is valid only when
    its `at` is past the invitation's `exp`. (A device decides when to sign one from its own clock:
@@ -1037,7 +1047,8 @@ codes, before the reducer runs (§12.8).
 ### 7.4 Rotation, checkable from the log
 
 - A scope is `due` when someone who held its key should no longer read what is written next.
-- A device that holds a due scope rotates it **before it sends anything sealed with that scope**: it makes a new key,
+- A device that holds a due scope rotates it **before it sends anything sealed with that scope** (and posts a wrap
+  of the new key to itself with the others, §6.4): it makes a new key,
   appends `rotate` with the new `kc`, and in the same request posts wraps of the new key for every device that holds
   the scope, for the recovery key, and for every open join link that carries the scope. `outbox.js` holds back items
   of a due scope until the rotation is in.
@@ -1083,8 +1094,16 @@ The server never signs an entry and cannot make one that verifies.
   believes only from entries it has verified on top of its own head. A `removed` or `ended` answer carries the entries
   since the device's head; without them the device stops syncing and shows the history alert, **and deletes nothing**
   (§11.7).
-- **A record or message that names a head above this device's** (`hn` greater than its `n`) is held unshown, and the
-  device pulls. If the pull brings no log up to that head, the server is holding the log back: the history alert.
+- **A record or message that names a head above this device's** (`hn` greater than its `n`) makes the device pull
+  the log. If the pull reaches `hn`, the item is opened as usual. If the server's head stays below `hn`, the item is
+  refused (`ahead`) and never shown, and the device raises a **notice**, not the history alert, that names the signing
+  device and its member: "<name>'s device sent something that names team history the server has not shown this
+  device. Tell your admin." At most once a day for one signer. Syncing goes on. (`hn` is sealed, so the server cannot
+  see it, and any member's device can write a number far ahead: an alert for it would let one member stop every
+  device.)
+- **The full history alert is kept for what only a server can do**: a head that goes down; a log that does not contain
+  this device's head; and an `hh` that differs from this device's own entry at a number it holds (`writer`, with
+  `detail: 'head'`).
 - **Its head never goes down.** A log that does not contain the device's stored head at its place is a rollback or a
   fork: the device stops syncing, shows the **history alert** ("This team's history on the server does not match what
   this device saw"), and tells the person what to do: the admin compares safety codes and heads with the member (Team →
@@ -1184,6 +1203,15 @@ plaintext = utf8(canon(inner)) | 0x80 | 0x00 … up to the padded size
   8. where this device holds the version before (`ver − 1`), `pv` is the hash of its sealed bytes: else `chain`, and
      the history alert (the server gave two devices different versions under one number);
   9. the body passes the kind's shape check (`shape.js`): else `shape`.
+- **Sealing checks what opening checks.** `sealRecord()` and `sealMessage()` refuse (`kind`, `shape`, `format`, `size`,
+  `epoch`) anything a reader would refuse, so nothing bad is ever sent, and they seal with the highest epoch in the
+  ring. A row's `s`, `e` and `f` must equal the header's (`format`). A list kind's `body.id` must be the rid's id
+  (`shape`). `chk`, `billing` and `pricelist` take only `:main`; `team` only `:main` or `:profile` (`format`). Any
+  valid size class opens: minimal padding is not enforced on opening.
+- **A lone surrogate** (half of an emoji, which `quote()` in `js/prompter-stage.js` can leave) has no canonical form.
+  In a body or a message's text it is sealed as U+FFFD. So change detection must compare `check(kind, body).body`,
+  the body as it will be sealed, or such a record would be queued again for ever (§8.8).
+- `stateAt(hn)` answering nothing is `ahead` (§7.6).
 - A refused record is never shown and never throws into a page: it is counted, kept sealed, and listed under
   Team → Problems for the admin (`'refused'` event). A device that holds a good earlier version and may write the
   kind pushes its good version on top, so one bad write does not stand. Body keys named `__proto__`, `constructor` or `prototype` are
@@ -1261,7 +1289,7 @@ for this; in the personal space it is as today.
 ### 8.8 The outbox, offline edits and refusals
 
 - `space.changed()` runs after every `update()` on the team's database. It compares each record of the changed lists
-  with the copy last assembled (canonical text), and for each that differs writes `local` beside its `recs` row and an
+  with the copy last assembled (the canonical text of `check(kind, body).body` on both sides, §8.3), and for each that differs writes `local` beside its `recs` row and an
   `out` item naming the rid, in one IndexedDB transaction. Sealing and IndexedDB are asynchronous, so the write is
   not finished when `update()` returns: until it is, the change is held in memory, and a page that is closed in that
   instant is asked to wait (`beforeunload`), as a form with typing is.
@@ -1274,7 +1302,10 @@ for this; in the personal space it is as today.
   2. **Fields a device cannot see into** (`FOREIGN` in `proto.js`): a booking keeps the ids of its crew, kit and
      venue, and a log the id of its booking. On a device that lacks that other page, those fields are taken from the
      copy before the edit, whatever the form wrote. Without this, a member with Bookings and no Crew would wipe a
-     booking's crew by pressing Save, because the form's tick list was empty (§13.2).
+     booking's crew by pressing Save, because the form's tick list was empty (§13.2). One exception inside it:
+     `crewStatus` and `crewCall` are keyed by crew ids **and** by the ids of the booking's own hired people
+     (`hires[].id`). Only the entries whose key is not a hire row's id are taken from the copy before; a member's own
+     changes to a hired person's status and call time stand.
 - `outbox.js` sends in order. For a record it seals **the latest `local`** at send time, with `base` = the last
   confirmed version. While one push of a record is in flight, later edits only update `local`; when the answer comes,
   the confirmed copy becomes the new `base`, and if `local` has moved on it is sent again on top. So an edit made while
@@ -1294,7 +1325,7 @@ for this; in the personal space it is as today.
 
 - Deleting is writing a version with the tombstone flag and no body. `remove()` in the team space leaves the id in
   `db.deleted` as always; `space.changed()` turns that into the tombstone.
-- The server keeps a tombstone (256 bytes) until the team is deleted. Devices keep, for every record, the highest
+- The server keeps a tombstone (512 bytes sealed: the inner with its signature is about 280) until the team is deleted. Devices keep, for every record, the highest
   version they have seen (`floors`), also after the record is gone. A version at or under the floor is refused
   (`replay`). So neither the server nor a removed member can bring back what was deleted, on any device that saw it
   deleted or saw a later version.
@@ -1341,12 +1372,22 @@ Sealed like a record (`VXM1`), with `aad = utf8(canon({ t, room, id, v: ver, f: 
 { v: 1, t: 't_…', room: 'b.Zk…', id: '<22 random b64u characters>', ver: 1,
   after: [ 41, '<id>', 'm_…' ],                    // the newest message its writer held in the room: its seq, id and author; [0, '', ''] for none
   by: 'd_…', mid: 'm_…', at: 1796212345678, hn: 41, hh: '…',
-  text: 'Call time moved to 07:00 @Sam',           // at most 4,000 characters
+  text: 'Call time moved to 07:00 @Sam',           // at most 4,000 characters (code points, not UTF-16 units)
   mentions: ['m_…'],                               // at most 50
   files: [ { fid, name, type, size, n, key, nonce, thumb?, w?, h?, secs? } ],   // at most 10
   reply: '<id>'?, edited?: { by: 'm_…', at }, sys?: 'archived' | 'joined' | …,
   sig: '<b64u ECDSA over "vdex-org msg v1\n" + canon(inner without sig)>' }
 ```
+
+Field rules (`sealMessage()` and `openMessage()` hold both):
+
+- a live message **always** has `text`, `mentions` and `files` (empty where there is nothing); a deleted one has none
+  of `text`, `mentions`, `files`, `reply`, `edited`, `sys`;
+- a version above 1 that is not a deletion **must** carry `edited`, and `edited.by` is the signer's member;
+- version 1 is always written under the signer's own `mid`: not even the admin writes a first version as someone else;
+- a file's `fid` matches `[A-Za-z0-9_-]{1,64}`; `key` and `nonce` are b64u strings (32 and 8 bytes); a `thumb` is text
+  (base64), and the thumbs of one message total at most 41,000 characters (30,000 bytes);
+- a message has no `pv`, and `stale-head` does not apply to it.
 
 A message is opened by the same steps as a record (§8.3), with these of its own:
 
@@ -1404,8 +1445,10 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
 
 - A file is at most 200 MiB (decision 13) and a message carries at most 10.
 - **Sealing.** The device makes a file key (32 bytes) and a nonce prefix (8 bytes). The file is cut into chunks of
-  4 MiB. Chunk `i` of `n` is `AES-256-GCM(file key, nonce = prefix ‖ u32(i), aad = utf8('vdex-org file v1\n' + fid +
+  4 MiB. Chunks are numbered from 0. Chunk `i` of `n` is `AES-256-GCM(file key, nonce = prefix ‖ u32(i), aad = utf8('vdex-org file v1\n' + fid +
   '\n' + i + '/' + n))`. Naming `n` in every chunk means a file cannot be cut short or its chunks swapped unseen.
+  **One file key seals one sequence of bytes only**: a resumed upload sends the same sealed chunks again, never a
+  fresh sealing of changed bytes under the same key and number (that would use a nonce twice).
 - **Upload** (`files.js`), resumable:
   1. `POST …/files` `{ room, size, n }` → `{ fid, have: [] }`. This reserves the bytes against the quota
      (`quota-files`, `quota-free`, `file-size`). A member may have 20 uploads open.
@@ -2101,7 +2144,9 @@ The admin has every page, always. Team, Field and Settings are not page settings
 are in the other pages' records, which this device does not have. So without Crew a booking shows "3 crew" (a count,
 no names), without Equipment "12 items", without Venues the booking's own address line and no venue card. The
 booking's form leaves those boxes out, and whatever a form writes there, `space.changed()` keeps the ids as they were
-(`FOREIGN`, §8.8). The same goes for a timecode log's booking for a member with TC Notes and no Bookings. Spec 134
+(`FOREIGN`, §8.8). A booking's hired people are its own rows, not Crew records: a member without Crew still sees them
+and can set their status and call time, and those changes stand. The same goes for a timecode log's booking for a
+member with TC Notes and no Bookings. Spec 134
 has the case: a member with Bookings alone edits and saves a booking, and its crew, kit and venue are still there for
 everyone else.
 
@@ -2462,6 +2507,11 @@ Every new screen follows what the app's sheets and pages already do.
 Pure modules (`keys`, `log`, `envelope`, `merge3`, `split`, `shape`, `proto`) are tested three ways: in Node, in
 Chromium, and bundled into workerd.
 
+**Fixed test vectors.** Spec 130 ends with vectors made once by Node and by Chromium, so that an engine tested later
+(Safari, Firefox) can be checked against bytes another engine made. They hold private test keys and one recovery
+secret, labelled as made for the file and protecting nothing, as a standard's test vectors are. The rule against keys
+in the repository is about real keys, and these stay.
+
 **Mutation rule.** For every security rule (a signature checked, a key withheld, a refusal) there is a case that
 breaks the rule and is refused, and the track's builder removes each rule once and sees its case fail. The reviewer of
 a track does the same before merging.
@@ -2697,6 +2747,13 @@ Found by the two reviews. None changes the design; each is for the track named t
   them again; a case compares the result with `store.mergeLog`.
 
 **S1**
+- The device that makes a scope key also posts a wrap of it to itself (§6.4): take it like any other, and expect it
+  with the genesis and with every `rotate`.
+- The reducer does not refuse a second invitation for an address already in the team. That is the server's own check
+  (`invited`, `member`, at `invite/prepare` and again when the `invite` entry is appended).
+- Measure processor time in workerd for a full batch of entries and of wraps (spec 132): `reduce()` checks one
+  signature an entry, `checkWrap()` one a wrap.
+- `append()` only builds and signs an entry. The caller runs `reduce()`, on both sides.
 - The 24-hour rule for a `drop` by a newly admitted device is the server's (§7.5 step 7, `too-new`), by the time the
   server took the admission (kept beside the device in `devs`).
 - `requesterOf`, the review address's check, `shopKey` and `json` are not exported from `cloudflare/worker.mjs` today,
@@ -2722,6 +2779,20 @@ Found by the two reviews. None changes the design; each is for the track named t
 - The upgrade path in `desktop/main.js` cannot use the system's proxy: say so in `docs/organisations.md` (through W).
 
 **D2**
+- **`hn` above the head** (§7.6): pull; if the server's head stays below, refuse the item as `ahead`, never show it,
+  and raise the notice that names the signer's device and member, at most once a day a signer. No history alert, and
+  syncing goes on. A wrong `hh` at a number this device holds comes from `openRecord()` as `writer` with
+  `detail: 'head'`: that one is the history alert.
+- The device that makes a scope key also posts a wrap of it to itself (§6.4), at the start and at every rotation.
+- `stateAt()` replays with full verification, one signature check an entry on every call. Keep the states by number
+  (in memory, and the ones old records name in the cache) and hand `ctx.stateAt` a lookup.
+- `openRecord()` compares against whatever `ctx.floor` returns. When re-opening its own cache, pass a floor below the
+  held version, or every cached record reads as a replay.
+- One file key seals one sequence of bytes only (§9.6): keep the sealed chunks of an upload until it is done.
+- Change detection compares `check(kind, body).body` (§8.3, §8.8).
+- `merge3()` gives a conflict's `path` as an array of keys and row ids, and `undefined` for a deleted row; "use theirs"
+  is D2's to write. `REFUSED`'s `merge` is D2's code; K never throws it.
+- `foreign()` with no copy before returns the record as written (a new record has nothing to restore).
 - Once a device has pulled to `more: false` past a rotation, it can refuse versions it had not seen that are sealed
   under the older epoch. This narrows §3.4 point 4.
 - `floors` for messages grows for ever in one sealed value: keep it per room, and drop a room's with the room.
@@ -2916,33 +2987,46 @@ What each module exports, exactly enough for one track to build against another'
 and errors are fixed here; a change is a change to step 0. Everything asynchronous returns a Promise (written `→`
 with the resolved value). Bytes are `Uint8Array`; `b64u` strings where they cross JSON.
 
-Errors are classes with a `code`: `OrgLogError` (`log.js`), `EnvelopeError` (`envelope.js`, a code of `REFUSED`),
-`MergeError` (`merge3.js`), `KeyError` (`keys.js`: `format`, `sig`, `open`, `kc`), `ApiError` (`api.js`: a code of `ERR`, or
+§25.1 to §25.6 are **as track K built them** (specs 130 and 131 hold them in Node, Chromium and workerd). §25.7 on are
+still the plan.
+
+Errors are classes with a `code`: `OrgLogError` (`log.js`), `EnvelopeError` (`envelope.js`, a code of `REFUSED`, and a
+`detail`), `MergeError` (`merge3.js`: `depth`, `shape`), `KeyError` (`keys.js`: `format`, `sig`, `open`, `kc`), `ApiError` (`api.js`: a code of `ERR`, or
 `offline`, `timeout`; with `status`, `retry`, `body`), `CacheError` (`idb.js`: `locked`, `gone`).
 
 ### 25.1 `js/org/keys.js` (K; used by S1, D2, U1)
 
+What is a b64u string: public keys, `sig`, `ct`, `bundle`, `pack`, a file's `key` and `nonce`. What is a `Uint8Array`:
+a scope's `key` and `blind`, ring keys, a link's `secret`, chunk bytes. A function that reads bytes takes either form.
+
 ```js
+// synchronous
 b64u.enc(bytes) → string                 b64u.dec(string) → bytes            utf8(string) → bytes
+        // dec and utf8 are strict: padding, another alphabet, stray bits or a lone surrogate throw KeyError('format')
 canon(value) → string                    // throws KeyError('format') for what has no one form (§6.1)
+newScope() → { key, blind }              // two Uint8Array(32)
+readSecret(text) → string | null         // the secret as 8 groups of 4 with single spaces; any spacing and case in; O→0, I and L→1
+readLink(fragment) → { tid, mid, secret } | null
+// asynchronous
 sha256(bytes) → bytes                    hashOf(obj) → string (43)           // b64u SHA-256 of utf8(canon(obj without sig)), in full
 newDevice() → { did, pub: { sign, dh }, jwk: { sign, dh } }                 // jwk is for the sealed cache only
-openDevice(jwk, pub) → Device
-  Device = { did, pub: { sign, dh }, sign(purpose, obj) → sig }             // purpose: a key of SIGN. The dh private key
-                                                                            // never leaves keys.js: only unwrap() uses it
-verify(signPub, purpose, obj, sig) → boolean
-didOf(pub) → string
-newScope() → { key, blind }              kcOf(key) → string (22)             blindOf(blind, rid) → string (22)
+openDevice(jwk, pub) → Device            // throws KeyError('format') when the private numbers are not those of pub
+  Device = { did, pub: { sign, dh }, sign(purpose, obj) → sig }             // frozen. purpose: a key of SIGN. The dh private
+                                                                            // key never leaves keys.js: only unwrap() uses it
+verify(signPub, purpose, obj, sig) → boolean   // false for anything malformed; throws only for a purpose not in SIGN
+        // sign() and verify() both leave a top-level `sig` out of the object
+didOf(pub) → string                      // imports both keys: a point off the curve throws KeyError('format')
+kcOf(key) → string (22)                  blindOf(blind, rid) → string (22)
 wrap({ tid, s, e, key, blind, to, toDh, by: Device }) → { s, e, to, by, ct, sig }
-unwrap(wrap, { tid, me: Device, byPub, kc }) → { key, blind }               // kc: state.kcs[s][e]. Returns no key that
-                                                                            // fails it. throws KeyError('sig' | 'open' | 'kc')
+unwrap(wrap, { tid, me: Device, byPub, kc }) → { key, blind }               // kc: state.kcs[s][e]; without one, KeyError('kc')
+        // checks in order: signature ('sig'); recipient and layout, opening ('open'); the key check ('kc').
+        // Anything malformed is 'open', so every failure is a word of WRAP_REFUSALS
 safetyCode(tid, did) → '12345 67890 12345 67890 12345'
-newRecovery() → { secret, pub: { sign, dh }, kc, bundle }                   // secret: 32 characters in 8 groups
-readSecret(text) → string | null                                            // any spacing and case; O→0, I and L→1
+newRecovery() → { secret, pub: { sign, dh }, kc, bundle }                   // secret: 8 groups of 4, single spaces
 openRecovery(secret, bundle, pub) → Device (did 'recovery')                 // proves d matches pub (sign and verify; an ECDH
-                                                                            // round trip). throws KeyError('open')
+        // round trip); checks pub.kc too when it is given. throws KeyError('open')
 newLink({ tid, mid }) → { url, pub: { sign, dh }, pack, device: Device (did 'link:<mid>') }
-readLink(fragment) → { tid, mid, secret } | null
+        // url is always https://vdex.crowmade.app/index.html#team=…; a test on localhost takes the fragment from it
 openLink(secret, pack, pub, mid) → Device                                   // the same proof. throws KeyError('open')
 ```
 
@@ -2950,67 +3034,100 @@ openLink(secret, pack, pub, mid) → Device                                   //
 
 ```js
 sealRecord({ tid, me: Device, head: { n, h }, ring, rid, ver, pv, body, at }) → { s, k, ver, e, f, ct }
-        // body null: a tombstone. throws EnvelopeError('size' | 'epoch')
-openRecord({ s, k, ver, e, f, ct }, ctx) → inner                            // throws EnvelopeError(code of REFUSED)
-  ctx = { tid, ring, stateAt(n) → state | null, headAt(n) → h (43) | null, floor(k) → ver, held(k) → { ver, hn, ct } | null }
+        // body null: a tombstone. Seals with the highest epoch in the ring.
+        // throws EnvelopeError('size' | 'epoch' | 'kind' | 'shape' | 'format'): whatever a reader would refuse
+openRecord({ s, k, ver, e, f, ct }, ctx) → inner                            // throws EnvelopeError(code of REFUSED, detail)
+  ctx = { tid, ring, stateAt(n) → state | null, headAt?(n) → h (43) | null, floor(k) → ver, held(k) → { ver, hn, ct } | null }
+        // ctx callbacks may answer at once or with a Promise. stateAt(hn) null → 'ahead'. Without headAt, the state's
+        // own head is used. A wrong hh → 'writer' with detail 'head' (D2: the history alert, §7.6).
+        // floor(k): the version must be above it (re-opening the cache: pass one below the held version)
 sealMessage({ tid, me, head, ring, room, id, ver, after, mid, text, mentions, files, reply, edited, gone, sys, at })
-        → { room, id, ver, e, f, ct }
-openMessage({ room, seq, id, ver, mid, e, f, ct }, ctx) → inner             // throws EnvelopeError; 'hole': fetch again, reopen
+        → { room, id, ver, e, f, ct }                                       // the field rules of §9.2; throws as sealRecord
+openMessage({ room, seq, id, ver, mid, e, f, ct }, ctx) → inner             // seq and mid are needed. 'hole': fetch again, reopen
   ctx adds: heldAt(room, seq) → { id, mid } | null | undefined              // null: that part is fetched and nothing is there;
                                                                             // undefined: not fetched
             heldMsg(id) → { ver, mid, after } | null, floorMsg(id) → ver
   after: [seq, id, mid]                                                     // [0, '', ''] for none
 pvOf(ct) → string (16)
-newFile() → { key, nonce }               sealChunk(file, fid, i, n, bytes) → bytes      openChunk(file, fid, i, n, bytes) → bytes
+newFile() → { key, nonce }                                                  // synchronous; b64u strings (32 and 8 bytes)
+sealChunk(file, fid, i, n, bytes) → bytes      openChunk(file, fid, i, n, bytes) → bytes      // i from 0; throws 'size' | 'format'
 ring: { [scope]: { blind, keys: { [epoch]: bytes } } }                      // what D2 keeps in meta.ring
 ```
 
 ### 25.3 `js/org/log.js` (K; used by S1, D2, U1, U2)
 
 ```js
+// asynchronous (everything that checks or makes a signature)
 genesis({ me: Device, admin: { mid, ah }, recovery: { sign, dh, kc }, kcs: { [scope]: kc }, terms, at }) → { entry, tid }
-append(state, me: Device, op, body, at) → entry       // n, prev, t, at = max(at, last at + 1), sig. `me` may be the
-                                                      // recovery Device, or the new device for an admit via link
-reduce(state | null, entry) → state                   // throws OrgLogError
-verify(entries, tid) → state                          stateAt(entries, n) → state
+append(state, me: Device, op, body, at) → entry       // builds and signs only: n, prev, t, at = max(at, last at + 1), sig.
+                                                      // The caller runs reduce(). `me` may be the recovery Device, or the
+                                                      // new device for an admit via link
+reduce(state | null, entry) → state                   // throws OrgLogError. The state is deeply frozen
+verify(entries, tid) → state
+stateAt(entries, n) → state                           // replays with full verification: keep states by number, do not call it often
+checkWrap(state, wrap) → true                         // throws OrgLogError('bad-wrap') with .why 'sig' | 'writer' (the words of
+                                                      // the refuse route): sender, recipient, epoch, the header's s and e, signature
+joinRequest(me: Device, { tid, mid, terms, at }) → req                      checkJoin(req) → boolean
+linkProof(link: Device, { tid, mid, did, prev }) → string
+// synchronous
 scopesOf(state, did) → scope[]                        roleOf(state, did) → 'admin' | 'member' | null
 memberOf(state, did) → mid | null                     recipient(state, id) → { dh } | null   // a did, 'recovery', 'link:<mid>'
 holders(state, scope) → id[]                          // devices, 'recovery', and open links that carry the scope
-dueFor(state, did, now) → [ { do: 'rotate', s } | { do: 'lapse', mid } ]
-needs(state, have: [ { s, e, to } ]) → [ { s, e, to } ]
-checkWrap(state, wrap) → true                         // throws OrgLogError('bad-wrap'): sender, recipient, epoch, signature
-joinRequest(me: Device, { tid, mid, terms, at }) → req                      checkJoin(req) → boolean
-linkProof(link: Device, { tid, mid, did, prev }) → string
+dueFor(state, did, now) → [ { do: 'lapse', mid } …, { do: 'rotate', s } … ]                  // lapses first
+needs(state, have: [ { s, e, to } ]) → [ { s, e, to } ]                     // the maker of a key too, until `have` holds its own wrap
 ```
 
+While a recovery waits for its new key (`recovery.used`): `'recovery'` is not among `holders()`,
+`recipient(state, 'recovery')` is null, and `dueFor()` is empty for every device (the recovered device appends
+`recovery` first; the scopes are due after that).
+
 `OrgLogError` codes, by rule of §7.3: 1 `chain` (`n`, `prev`, `t`), `time` (`at`); 2 `signer`, `sig`; 3 `admin` (also
-the admin removed or leaving); 4 `member` (the `mid` is not new), `pages`, `expired` (`exp` too far); 5 `member` (no
-such member, or gone), `devices`, `format` (the id does not match the keys), `known-device`, `expired`, `req`, `via`,
-`proof`; 7 `time` (`lapse` before `exp`); 8 `not-due`, `epoch`; 9 `recovering`; 10 `ended`; anything malformed
-`format`; `checkWrap` `bad-wrap`. The server answers `bad-entry` with
-`{ why: <code> }` (and `devices` as itself).
+the admin removed or leaving, and `pages` for the admin); 4 `member` (the `mid` is not new), `pages`, `expired` (`exp`
+too far); 5 `member` (no such member, or gone), `devices`, `format` (the id does not match the keys, or a key is off
+the curve), `known-device`, `expired`, `req`, `via`, `proof`; 6 and 7 `member` (a `drop`, `pages`, `uninvite` or
+`lapse` of something not there; `remove` of someone still invited: that is `uninvite`), `time` (`lapse` before
+`exp`); 8 `not-due`, `epoch`, `signer` (a `rotate` by a device that does not hold the scope); 9 `recovering`; 10
+`ended`; anything malformed `format` (also: a genesis whose `admit` is not `'auto'`; a `recovery` entry whose keys are
+the current ones); `checkWrap` `bad-wrap`. The server answers `bad-entry` with `{ why: <code> }` (and `devices` as
+itself).
 
 ### 25.4 `js/org/merge3.js` (K; used by D2)
 
 ```js
 merge3(kind, base, mine, theirs) → { merged, conflicts: [ { path, mine, theirs } ], gone: null | 'mine' | 'theirs' }
-        // base, mine, theirs: a body, or null for deleted. throws MergeError('depth' | 'shape')
+        // synchronous. base, mine, theirs: a body, or null for deleted. throws MergeError('depth' | 'shape')
 ```
+
+- `path` is an array of keys and row ids. A conflict's `mine` or `theirs` is `undefined` for a deleted row.
+- `gone`: `'theirs'`: they deleted and I edited, `merged` is mine. `'mine'`: I deleted and they edited, `merged` is
+  null. `null`: deleted on one side and untouched on the other, or on both.
+- `updatedAt`, `editedAt` and `upd` take the later value and are never a conflict.
+- A booking's `shared.rows.strips` is joined, as `mergeBooking()` does.
+- A log's notes, script and deletion marks follow `mergeLog()` exactly (with no global marks). Its other fields merge
+  three ways, so both sides' changes are kept where the store would take the newer copy whole.
 
 ### 25.5 `js/org/split.js` (K; used by D2)
 
 ```js
-split(kind, record) → { core, money }                 // money null where the kind has none, or nothing to move
-join(kind, core, money) → { record, dropped: [field] }                      // dropped: money found in a core
-foreign(kind, record, before, scopes) → record        // FOREIGN fields of scopes not held, taken from `before`
-kindOfList(list) → kind                               listOfKind(kind) → list | null
+// all synchronous
+split(kind, record) → { core, money }                 // money null where the kind has none, or nothing to move.
+                                                      // A row with no id loses its money fields (form-made rows all have ids)
+join(kind, core, money) → { record, dropped: [name] } // dropped: money found in a core, as 'budget' or 'hires.rate'
+foreign(kind, record, before, scopes) → record        // FOREIGN fields of scopes not held, taken from `before`; with no
+                                                      // `before`, the record as written. crewStatus and crewCall: only the
+                                                      // entries whose key is not one of record.hires[].id (§8.8)
+kindOfList(list) → kind | null                        listOfKind(kind) → list | null
 ```
 
 ### 25.6 `js/org/shape.js` (K; used by D2)
 
 ```js
-check(kind, body) → { ok: true, body } | { ok: false, why }                 // never throws; body cleaned of inert keys
+check(kind, body) → { ok: true, body } | { ok: false, why }   // synchronous; never throws; body cleaned of inert keys and
+                                                              // of lone surrogates (U+FFFD); why: the place, as 'booking.crew'
 ```
+
+Known fields are checked leniently (a number may be `''` or short text, as forms leave it). Fields no table names
+pass as plain data. The money kinds take only the fields of `MONEY_SPLIT`.
 
 ### 25.7 `js/org/api.js` (D2; used by U1, U2, C)
 
