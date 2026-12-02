@@ -1,0 +1,107 @@
+/* Vdex for Organisations: chat and the archive (js/org/chat.js, js/org/archive.js). Loaded by those two files when a
+   team is open, never at the start. Every name begins org-; colours and sizes are the app's own (styles.css). */
+
+/* ---- a thread ---- */
+.org-chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 8px; }
+.org-chat-list { overflow: auto; overscroll-behavior: contain; max-height: 60vh; min-height: 6rem; display: flex; flex-direction: column; gap: 8px; padding: 4px 2px; scroll-padding: 12px 0; }
+.org-chat-list:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; border-radius: 8px; }
+.org-chat.compact .org-chat-list { max-height: none; min-height: 0; overflow: visible; }
+.org-chat-end { flex: none; height: 1px; }
+.org-chat-empty { margin: 8px 0; text-align: center; overflow-wrap: anywhere; }
+.org-chat-older { align-self: center; flex: none; }
+.org-chat-day, .org-chat-new { display: flex; align-items: center; gap: 8px; font-size: .78rem; font-weight: 700; color: var(--muted); flex: none; }
+.org-chat-day::before, .org-chat-day::after, .org-chat-new::before, .org-chat-new::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.org-chat-new { color: var(--accent-text); } .org-chat-new::before, .org-chat-new::after { border-color: var(--accent); }
+.org-chat-shut { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); overflow-wrap: anywhere; }
+.org-chat.dropping { outline: 3px dashed var(--accent); outline-offset: 2px; border-radius: 10px; }
+
+/* in a sheet the thread fills it: the messages scroll, the composer stays */
+.sheet.org-chat-sheet { height: 92vh; }
+.org-chat-sheet .sheet-body { display: flex; flex-direction: column; overflow: hidden; flex: 1; min-height: 0; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+.org-chat-host { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.org-chat-host > .org-chat { flex: 1; }
+.org-chat-host .org-chat-list { max-height: none; flex: 1 1 0; }
+.org-chat-foot { flex: none; min-width: 0; max-height: 70%; overflow: auto; }
+
+/* ---- one message ---- */
+.org-msg { flex: none; max-width: min(100%, 34rem); align-self: flex-start; min-width: 0; border-radius: 12px; }
+.org-msg.mine { align-self: flex-end; }
+.org-msg:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.org-msg-head { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; padding: 0 4px 2px; }
+.org-msg.mine .org-msg-head { justify-content: flex-end; }
+.org-msg-who { font-weight: 700; font-size: .85rem; overflow-wrap: anywhere; }
+.org-msg-row { display: flex; align-items: flex-start; gap: 2px; min-width: 0; position: relative; }
+.org-msg.mine .org-msg-row { flex-direction: row-reverse; }
+.org-msg-body { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; min-width: 0; display: grid; gap: 6px; }
+.org-msg.mine .org-msg-body { background: var(--bg2); border-color: var(--accent); }
+.org-msg.pending .org-msg-body { border-style: dashed; }
+.org-msg.failed .org-msg-body { border-color: var(--danger); }
+.org-msg-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.org-msg-note { margin: 0; overflow-wrap: anywhere; }
+.org-msg-problem { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+.org-msg.sys { align-self: center; max-width: 100%; text-align: center; color: var(--muted); font-size: .85rem; padding: 2px 8px; }
+.org-mention { font-weight: 700; color: var(--accent-text); }
+.org-msg-tools { flex: none; }
+.org-msg-more { font-weight: 800; }
+.org-menu { position: absolute; z-index: 5; top: var(--hit); inset-inline-start: 0; display: grid; width: max-content; min-width: min(11rem, 70vw); max-width: min(18rem, 80vw); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: 0 6px 20px #0006; }
+.org-msg.mine .org-menu { inset-inline-start: auto; inset-inline-end: 0; } /* under its message, from the side the message is on, so it is never off the screen */
+.org-menu-item { all: unset; box-sizing: border-box; min-height: var(--hit); padding: 8px 10px; border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; display: flex; align-items: center; }
+.org-menu-item:hover, .org-menu-item:focus-visible { background: var(--bg2); }
+.org-menu-item:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.org-menu-item.danger { color: var(--danger); }
+.org-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.org-ask { display: grid; gap: 12px; } .org-ask p { margin: 0; overflow-wrap: anywhere; }
+
+/* ---- photos and files ---- */
+.org-msg-files { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.org-file { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: var(--hit); max-width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); cursor: pointer; position: relative; }
+.org-file.waiting { cursor: default; }
+.org-file:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.org-file.pic { padding: 0; overflow: hidden; display: grid; }
+.org-file.pic > img { display: block; max-width: 100%; height: auto; max-height: 14rem; object-fit: contain; }
+.org-file.pic .org-file-words { padding: 2px 8px 4px; }
+.org-file.waiting > img { width: 2.6rem; height: 2.6rem; object-fit: cover; border-radius: 6px; flex: none; }
+.org-file-ico, .org-ico { display: inline-flex; flex: none; } .org-ico svg, .org-file-ico svg { display: block; }
+.org-file-play { position: absolute; inset-block-start: 6px; inset-inline-start: 6px; background: #000a; color: #fff; border-radius: 6px; padding: 1px 6px; font-size: .78rem; }
+.org-file-words { display: grid; min-width: 0; } .org-file-name { overflow-wrap: anywhere; font-weight: 600; }
+.org-viewer { display: grid; gap: 12px; justify-items: start; }
+.org-view { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 8px; } audio.org-view { width: 100%; }
+
+/* ---- the composer ---- */
+.org-composer { display: grid; gap: 6px; min-width: 0; position: relative; }
+.org-composer-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; min-width: 0; }
+.org-input { flex: 1 1 100%; min-width: 0; width: 100%; box-sizing: border-box; resize: none; min-height: var(--hit); max-height: 160px; font: inherit; }
+.org-attach, .org-shoot { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); }
+.org-send { margin-inline-start: auto; }
+@media (min-width: 560px) { .org-composer-row { flex-wrap: nowrap; } .org-input { flex: 1 1 auto; width: auto; order: 0; } }
+.org-composer-note { margin: 0; min-height: 0; color: var(--muted); overflow-wrap: anywhere; } .org-composer-note:empty { display: none; } .org-composer-note.bad { color: var(--danger); }
+.org-editing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px; border-inline-start: 4px solid var(--accent); background: var(--bg2); border-radius: 6px; overflow-wrap: anywhere; } .org-editing[hidden] { display: none; }
+.org-tray { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; } .org-tray[hidden] { display: none; }
+.org-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 2px 2px 2px 8px; background: var(--card); }
+.org-chip > img { width: 2rem; height: 2rem; object-fit: cover; border-radius: 6px; flex: none; }
+.org-chip-name { overflow-wrap: anywhere; min-width: 0; }
+.org-original { display: flex; gap: 8px; align-items: center; flex: 1 1 100%; min-height: var(--hit); overflow-wrap: anywhere; cursor: pointer; } .org-original input { flex: none; width: 1.2rem; height: 1.2rem; margin: 2px 0 0; min-height: 0; }
+.org-mentions { position: absolute; z-index: 6; inset-inline: 0; bottom: 100%; max-height: 40vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: 0 -6px 20px #0006; } .org-mentions[hidden] { display: none; }
+.org-mention-opt { display: grid; padding: 8px 10px; min-height: var(--hit); box-sizing: border-box; align-content: center; border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.org-mention-opt.on { background: var(--bg2); outline: 2px solid var(--accent); outline-offset: -2px; }
+.org-mention-name { font-weight: 600; }
+
+/* ---- the General chat card ---- */
+.org-chat-card { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.org-chat-card h2 { margin: 0; } .org-chat-card-sub { margin: 0; }
+.org-chat-card-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+.org-unread { color: var(--accent-text); border-color: var(--accent); white-space: normal; } .org-unread[hidden] { display: none; }
+
+/* ---- the archive, and Download everything ---- */
+.org-arch { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.org-arch h2, .org-arch h3, .org-arch p { margin: 0; overflow-wrap: anywhere; }
+.org-arch-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.org-arch-item { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow-wrap: anywhere; min-width: 0; }
+.org-arch-item b { overflow-wrap: anywhere; }
+.org-arch-run { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg2); min-width: 0; } .org-arch-run[hidden] { display: none; }
+.org-arch-run p { margin: 0; overflow-wrap: anywhere; }
+.org-bar { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; } .org-bar > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.org-arch-bad { color: var(--danger); }
+.org-arch-old { display: grid; gap: 6px; } .org-arch-old > summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; font-weight: 600; }
+.org-everything { display: grid; gap: 8px; justify-items: start; min-width: 0; } .org-everything p { margin: 0; overflow-wrap: anywhere; }
+.org-offer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow-wrap: anywhere; } .org-offer p { margin: 0; flex: 1 1 12rem; min-width: 0; }
