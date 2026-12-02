@@ -810,6 +810,123 @@ async function accountGroup(browser, org) {
   await d.ctx.close(); await m.ctx.close();
 }
 
+/* ============================== f: what other parts fill, and a device out of its team ============================== */
+// Stand-ins for the modules of tracks C and U2, written into the test's own copy of the app (never the repository).
+const STUBS = {
+  'js/org/chat.js': `const c = (window.__chat = window.__chat || { start: 0, slot: [], open: [], card: 0, gone: 0 });
+export function start() { c.start++; }
+export function slot(el, opts) { c.slot.push(opts); el.textContent = 'STUB thread ' + opts.room; return () => { c.gone++; }; }
+export function open(opts) { c.open.push(opts); }
+export function card(el) { c.card++; el.textContent = 'STUB general chat'; }
+export function unread(room) { return { n: 7, mention: true }; }
+`,
+  'js/org/archive.js': `const c = (window.__arch = window.__arch || { start: 0, card: 0, offers: 0 });
+export function start() { c.start++; }
+export function card(el) { c.card++; el.textContent = 'STUB archive'; }
+export function everythingButton() { const b = document.createElement('button'); b.className = 'btn ghost'; b.type = 'button'; b.textContent = 'Download everything'; return b; }
+export function offers(el) { c.offers++; el.textContent = 'STUB offers'; }
+export function waiting() { return []; }
+export function bannerText(b) { return b.id === 'b1' ? 'STUB this booking is archived on 1 March' : ''; }
+`,
+  'js/pages/team.js': `export const team = { id: 'team', label: 'Team', icon: '🤝', render(root) { const p = document.createElement('p'); p.id = 'stub-team'; p.textContent = 'STUB team page'; root.append(p); } };
+`,
+};
+async function partsGroup(browser, org) {
+  if (ROOT === REPO) { ok('this group writes stand-in modules, so it runs only from the test runner’s copy of the app', false, 'run it with node tests/run.mjs'); return; }
+  for (const f of Object.keys(STUBS)) ok(f + ' is another track’s and is not in this tree: the shell stands in for it', !fs.existsSync(path.join(ROOT, f)));
+  const d = await adminDevice(browser, org, 'kit@example.com', 'North Quay'), page = d.page;
+  await addBooking(d, 'b1', 'TEAM-ONLY quay'); await settle(page);
+  let r = await page.evaluate(() => { const T = window.vdexTeam; let threw = ''; try { T.on('nope', () => {}); } catch (e) { threw = e.message; } const off = T.on('change', () => {}); return { keys: Object.keys(Object.getOwnPropertyDescriptors(T)).sort().join(), id: /^t_/.test(T.id), name: T.name, me: Object.keys(T.me).join() + ':' + T.me.role, threw, off: typeof off, team: T.team.tid === T.id, members: T.members().map(m => m.role).join(), member: T.member(T.me.mid).email, can: T.can('admin') && T.can('money') && T.can('bookings'), un: JSON.stringify(T.unread('g')) + JSON.stringify(T.unread()) }; });
+  ok('window.vdexTeam has the members the design gives it (with roomOf and paused beside them)', r.keys === 'archiveCard,billing,can,chatCard,chatSlot,everythingButton,id,me,member,members,name,offers,on,openChat,paused,roomOf,show,team,unread' && r.id && r.name === 'North Quay' && r.me === 'mid,role,pages:admin' && r.team && r.members === 'admin' && r.member === 'kit@example.com' && r.can === true, r);
+  ok('…on() takes the six events of the design, gives back a way to stop, and refuses any other name', r.threw === 'no such event: nope' && r.off === 'function' && r.un === '{"n":0,"mention":false}{"n":0,"mention":false,"bookings":0}', r);
+
+  // --- the modules are not there: each place says so ---
+  await page.evaluate(() => window.logiGo('team')); await sleep(600);
+  r = await page.evaluate(() => document.getElementById('app').innerText);
+  ok('the Team section, while its page cannot be loaded, says so under the team’s name and offers to try again', /North Quay/.test(r) && /The Team page could not be loaded\. Check the connection and try again\./.test(r) && /Try again/.test(r), r);
+  r = await page.evaluate(async () => { const T = window.vdexTeam, mk = id => { const el = document.createElement('div'); el.id = id; document.body.append(el); return el; }; window.__off = T.chatSlot(mk('t-thread'), { room: 'g', compact: true }); T.chatCard(mk('t-card')); T.archiveCard(mk('t-arch')); T.offers(mk('t-offers')); mk('t-all').append(T.everythingButton()); await T.openChat({ room: 'g', title: 'General' }); await new Promise(x => setTimeout(x, 800)); return { thread: document.getElementById('t-thread').innerText, card: document.getElementById('t-card').innerText, arch: document.getElementById('t-arch').innerText, offers: document.getElementById('t-offers').innerText, all: document.getElementById('t-all').innerText, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join('|'), off: typeof window.__off }; });
+  const CHAT = /^The chat could not be loaded\. Check the connection and try again\.\s*Try again$/, ARCH = /^The archive could not be loaded\. Check the connection and try again\.\s*Try again$/;
+  ok('every place the chat or the archive would fill says that it could not be loaded, with a way to try again', CHAT.test(r.thread) && CHAT.test(r.card) && ARCH.test(r.arch) && ARCH.test(r.offers) && ARCH.test(r.all) && /The chat could not be loaded\. Check the connection and try again\./.test(r.toast) && r.off === 'function', r);
+
+  // --- notices: whatever their kind, shown ---
+  await d.page.evaluate(async () => { const x = window.vdexTeam.team._; x.notices.push({ id: 'n-odd', kind: 'signer-odd', text: 'Dan’s device and this device do not agree about the team’s history. Compare safety codes with Dan.', at: Date.now(), seen: false }, { id: 'n-new', kind: 'something-new', at: Date.now(), seen: false }); x.emit('notice', {}); window.logiGo('bookings'); await new Promise(r0 => setTimeout(r0, 200)); window.logiGo('team'); await new Promise(r0 => setTimeout(r0, 600)); });
+  r = await d.page.evaluate(() => [...document.querySelectorAll('#app .org-notices li')].map(li => li.textContent));
+  let s = await look(d.page);
+  ok('a notice of a kind this build has no words for is shown with its own text, never dropped; one without text still says there is something to read', r.includes('Dan’s device and this device do not agree about the team’s history. Compare safety codes with Dan.') && r.includes('Your team has a notice for you (something-new). Open the Team page to read it.') && /2 notices to read on the Team page/.test(s.sw.label) && s.sw.dot, [r, s.sw]);
+
+  await d.page.evaluate(() => { for (const n of window.vdexTeam.team._.notices) n.seen = true; });
+  // --- they arrive (stand-ins): Try again fills each place ---
+  for (const [f, text] of Object.entries(STUBS)) fs.writeFileSync(path.join(ROOT, f), text);
+  try {
+    r = await page.evaluate(async () => { for (const id of ['t-thread', 't-arch', 't-all']) document.querySelector('#' + id + ' button').click(); await new Promise(x => setTimeout(x, 1200)); const T = window.vdexTeam; T.chatCard(document.getElementById('t-card')); T.offers(document.getElementById('t-offers')); await T.openChat({ room: 'g', title: 'General' }); await new Promise(x => setTimeout(x, 300)); return { thread: document.getElementById('t-thread').innerText, card: document.getElementById('t-card').innerText, arch: document.getElementById('t-arch').innerText, offers: document.getElementById('t-offers').innerText, all: document.getElementById('t-all').innerText, chat: window.__chat, archive: window.__arch, un: T.unread('g'), tot: T.unread() }; });
+    ok('"Try again" fetches the module and fills the place: the thread with its options, the cards, the offers, the Download everything button', r.thread === 'STUB thread g' && r.card === 'STUB general chat' && r.arch === 'STUB archive' && r.offers === 'STUB offers' && r.all === 'Download everything' && JSON.stringify(r.chat.slot) === '[{"room":"g","compact":true}]' && JSON.stringify(r.chat.open) === '[{"room":"g","title":"General"}]', r);
+    ok('…a module that arrives after the team opened is started, once', r.chat.start === 1 && r.archive.start === 1, [r.chat.start, r.archive.start]);
+    ok('…a room’s unread count is then the chat’s own; the totals stay the shell’s', r.un.n === 7 && r.un.mention === true && r.tot.n === 0, [r.un, r.tot]);
+    r = await page.evaluate(() => { window.__off(); return window.__chat.gone; });
+    ok('what chatSlot() gives back takes the thread away again', r === 1, r);
+    r = await page.evaluate(async () => { const st = await import('./js/store.js'), root = document.createElement('div'); document.body.append(root); window.logiHook('booking', root, st.byId('bookings', 'b1'), () => {}); await new Promise(x => setTimeout(x, 300)); root.querySelector('.org-chat-btn').click(); await new Promise(x => setTimeout(x, 300)); const line = root.querySelector('.org-archive-line'); return { line: line.hidden ? '' : line.textContent, open: window.__chat.open[window.__chat.open.length - 1], room: window.vdexTeam.roomOf({ id: 'b1' }) }; });
+    ok('a booking’s page gets the line that says when it is archived, and its Chat button opens the booking’s own thread', r.line === 'STUB this booking is archived on 1 March' && !!r.room && r.open.room === r.room && r.open.title === 'TEAM-ONLY quay', r);
+    await page.evaluate(() => [...document.querySelectorAll('#app button')].find(b => b.textContent === 'Try again').click());
+    await page.waitForSelector('#stub-team', { timeout: 8000 });
+    ok('the Team section’s "Try again" draws the Team page once it can be loaded', (await look(page)).page === 'team');
+    await openPage(d); await d.page.waitForSelector('#orgSwitch', { timeout: 20000 });
+    await sleep(600);
+    r = await d.page.evaluate(() => ({ chat: window.__chat && window.__chat.start, archive: window.__arch && window.__arch.start }));
+    ok('at a start in a team both modules are started, once each', r.chat === 1 && r.archive === 1, r);
+  } finally { for (const f of Object.keys(STUBS)) fs.rmSync(path.join(ROOT, f), { force: true }); }
+
+  // --- a member is removed while a change of theirs waits: told, nothing deleted, what was not sent is listed ---
+  const m = await memberDevice(browser, org, d, 'lou@example.com', { name: 'Lou' });
+  await tryFor(async () => (await look(m.page)).sw.name === 'North Quay', 15000); await hasBooking(m, 'b1');
+  await m.ctx.setOffline(true);
+  await addBooking(m, 'w1', 'TEAM-ONLY typed on the train');
+  await tryFor(async () => /waiting to be sent/.test((await look(m.page)).sw.label), 4000);
+  s = await look(m.page);
+  ok('a change made offline waits, and the switch says so', /1 change waiting to be sent/.test(s.sw.label) && s.sw.dot, s.sw);
+  const mid = await d.page.evaluate(() => window.vdexTeam.members().find(x => x.email === 'lou@example.com').mid);
+  await d.page.evaluate(x => window.vdexTeam.team.admin.remove(x), mid);
+  await m.ctx.setOffline(false);
+  await m.page.evaluate(() => window.vdexTeam.team._.sync.pull('test').catch(() => {}));
+  await sheetIs(m.page, 'You are no longer in North Quay', 30000);
+  s = await look(m.page);
+  ok('removed by the admin: the device says so, and that nothing was deleted', /Your admin removed you from North Quay, or removed this device\. Nothing was deleted here: the team’s copy stays on this device, as it was, until you remove it\./.test(s.text), s.text);
+  ok('…what had not been sent is listed to copy, by what it was', /These changes had not been sent, so the team does not have them\. Copy what you need:/.test(s.text) && /TEAM-ONLY typed on the train/.test(s.text), s.text);
+  await closeSheet(m.page); await noSheet(m.page);
+  await mount(m.page); let a = await account(m.page);
+  ok('…Account says the same, with the way to remove the copy', /You are no longer in North Quay\./.test(a.text) && a.buttons.includes('Remove North Quay from this device'), a);
+  await openPage(m); await m.page.waitForSelector('#orgSwitch', { timeout: 20000 });
+  await sheetIs(m.page, 'You are no longer in North Quay', 20000);
+  ok('…at the next start it is said again, and the copy is still readable', await hasBooking(m, 'b1', 3000) === true && await hasBooking(m, 'w1', 500) === true);
+  await tap(m.page, 'Remove North Quay from this device'); await sheetIs(m.page, 'Remove North Quay from this device?');
+  await tap(m.page, 'Keep it');
+  await sleep(300);
+  ok('"Keep it" keeps it', await m.page.evaluate(() => !!localStorage.getItem('logi-space') && !!window.vdexTeam));
+  await m.ctx.close();
+
+  // --- the history alert: not for ever ---
+  const raise = () => d.page.evaluate(() => { const x = window.vdexTeam.team._; x.gone = 'alert'; x.alert = { why: 'test', detail: '', at: Date.now() }; x.emit('alert', { ...x.alert }); });
+  await raise();
+  await sheetIs(d.page, 'North Quay is paused on this device', 15000);
+  s = await look(d.page);
+  ok('the history alert says what happened, that nothing was deleted, and whom to tell', /This team’s history on the server does not match what this device saw\. Vdex has stopped syncing with it and has deleted nothing\. Tell your admin/.test(s.text) && s.buttons.includes('Remove North Quay from this device'), s);
+  ok('…without a way to check again in the engine, the screen is as it was', !s.buttons.includes('Check again'), s.buttons);
+  await closeSheet(d.page); await noSheet(d.page);
+  await d.page.evaluate(() => { window.__checks = []; window.vdexTeam.team.recheck = async () => { const say = window.__answers.shift(); window.__checks.push(say); if (say === 'throw') throw new Error('offline'); if (say === true) window.vdexTeam.team._.gone = ''; return say; }; window.__answers = [false, 'throw', true]; });
+  await raise(); await sheetIs(d.page, 'North Quay is paused on this device', 15000);
+  s = await look(d.page);
+  ok('with one, the alert has "Check again"', s.buttons.join() === 'Check again,Remove North Quay from this device', s.buttons);
+  const said = () => d.page.evaluate(() => { const e = document.querySelector('.sheet .org-out-said'); return e ? e.textContent : null; });
+  await tap(d.page, 'Check again'); await tryFor(async () => /still does not match/.test(await said() || ''), 5000);
+  ok('…a history that still does not match is said plainly, and nothing changes', await said() === 'It still does not match. Nothing was deleted. Tell your admin.' && (await look(d.page)).buttons.includes('Check again'), await said());
+  await tap(d.page, 'Check again'); await tryFor(async () => /could not check/.test(await said() || ''), 5000);
+  ok('…a check that could not be made says so', await said() === 'Vdex could not check just now. Check the connection and try again.', await said());
+  await tap(d.page, 'Check again'); await tryFor(async () => /checks out/.test(await said() || ''), 5000);
+  s = await look(d.page);
+  ok('…and one that verifies says the team is syncing again, and the button goes', await said() === 'The history checks out now. North Quay is syncing again on this device.' && !s.buttons.includes('Check again') && await d.page.evaluate(() => window.__checks.join()) === 'false,throw,true', [await said(), s.buttons]);
+  ok('no script error (kit@example.com)', real(d).length === 0, real(d));
+  await d.ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: VARS, limits: LIMITS });
@@ -818,6 +935,7 @@ async function accountGroup(browser, org) {
     if (want('b')) { const d = await startGroup(browser, org); await d.ctx.close(); }
     if (want('d')) { const c = await switchGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
     if (want('e')) await accountGroup(browser, org);
+    if (want('f')) await partsGroup(browser, org);
     if (want('c')) { const c = await joinGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();

@@ -224,7 +224,10 @@ async function go(to) {
 // Track C's modules (js/org/chat.js, js/org/archive.js). Each is fetched once; where it cannot be, the place it was
 // to fill says so, with a way to try again.
 const parts = {};
-const part = which => parts[which] || (parts[which] = (which === 'chat' ? import('./chat.js') : import('./archive.js')).catch(() => import(`./${which}.js?again=${++tries}`)).catch(e => { delete parts[which]; throw e; }));
+const part = which => parts[which] || (parts[which] = (which === 'chat' ? import('./chat.js') : import('./archive.js')).catch(() => import(`./${which}.js?again=${++tries}`)).then(m => { parts[which].mod = m; begin(which, m); return m; }, e => { delete parts[which]; throw e; }));
+// Each module's start() is called once for a team that is open: when the team opens, or when the module arrives later.
+const begun = {};
+function begin(which, m) { if (!team || begun[which] === team || !m.start) return; begun[which] = team; try { m.start(); } catch (e) { console.warn('org:', e); } }
 const WHAT = { chat: 'The chat', archive: 'The archive' };
 function missing(el, which, again) {
   el.replaceChildren(h('p', { class: 'org-missing muted', role: 'status' }, `${WHAT[which]} ${MISSING} `, h('button', { class: 'btn ghost small', type: 'button', onclick: () => { el.replaceChildren(); again(); } }, 'Try again')));
@@ -339,14 +342,15 @@ export async function open(t, { front = false } = {}) {
     team = t; window.vdexTeam = V; window.logiHook = hook;
     css('shell');
     drawSwitch(); wrapGo();
-    const redraw = e => { if (shown() && e && ((e.rids && e.rids.length) || e.log)) store.touch(); follow(); };   // the store has no redraw for a team's change: this is it
+    let soon = 0;                                // (a change is said before it is in the queue: what waits is counted a moment later)
+    const redraw = e => { if (shown() && e && ((e.rids && e.rids.length) || e.log)) store.touch(); follow(); clearTimeout(soon); soon = setTimeout(paint, 400); };   // the store has no redraw for a team's change: this is it
     offs.push(t.on('change', redraw), t.on('unread', () => paint()), t.on('sync', () => follow()),          // (a page's key can come with a sync that brings nothing else: the drum follows)
       t.on('billing', () => paint()), t.on('notice', () => paint()),
       t.on('gone', ({ why }) => { if (why === 'left') letGo(); else { follow(); sayOut(); } }), t.on('alert', () => { follow(); sayOut(); }));
     // The server's switch, asked at most once an hour while in a team, so a team's device hears `closed` quickly (§4.4).
     const ask = () => api.status({ fresh: true }).then(s => { paused = !(s && (s.mode === 'on' || s.mode === 'beta')); }, () => {});
-    const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => clearInterval(timer));
-    for (const which of ['chat', 'archive']) part(which).then(m => { parts[which].mod = m; if (team === t && m.start) m.start(); }, () => {});
+    const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => { clearInterval(timer); clearTimeout(soon); });
+    for (const which of ['chat', 'archive']) part(which).then(m => begin(which, m), () => {});
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));
   }
