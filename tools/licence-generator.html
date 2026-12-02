@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- The only address this page can reach is vdex.crowmade.app, and only when you look up, clear or cancel a code, or
-     delete what it holds for an email address.
+<!-- The only address this page can reach is vdex.crowmade.app, and only when you look up, clear or cancel a code,
+     delete what it holds for an email address, or look up a team.
      Your key never leaves this page: it is unlocked into the browser in a form that can sign but cannot be read out. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://vdex.crowmade.app; img-src data:; form-action 'none'; base-uri 'none'">
 <meta name="color-scheme" content="dark light">
@@ -84,6 +84,18 @@
   <label for="forgetsecret">The deletion secret</label><input id="forgetsecret" type="password" autocomplete="off">
   <button id="forgetgo" class="ghost">Delete this address's records</button>
   <div id="forgetout" class="muted"></div>
+</section>
+
+<section id="teams" hidden>
+  <h2>5. Teams (Vdex for Organisations)</h2>
+  <p class="muted">Find a team by its admin's email address (Vdex never shows a team's id). Each request is signed with your key, like the ones in section 3. Nothing here can read what a team wrote: the server cannot either. To stop new free trials, set ORG_TRIALS_MAX to 0 in Cloudflare.</p>
+  <label for="teamemail">The admin's email address</label><input id="teamemail" type="email" autocomplete="off" placeholder="sam@example.com">
+  <button id="teamlook" class="ghost">Look up the team</button>
+  <button id="teamstart" class="ghost" title="Clears the mark that says this address has had its free trial, so it can start one more team with a trial (for someone who writes that they cannot start a team)">Allow one more start</button>
+  <div class="row"><div><label for="teamdays">More trial days (1 to 90)</label><input id="teamdays" type="number" min="1" max="90" value="14"></div>
+  <div><button id="teamtrial" class="ghost" title="Adds days to the team's free trial. A trial that has ended starts again from today">Give the trial more days</button></div></div>
+  <button id="teamtotals" class="ghost">Totals for all teams</button>
+  <div id="teamout" class="muted"></div>
 </section>
 
 <section id="newkey">
@@ -350,7 +362,7 @@ const SITE = 'https://vdex.crowmade.app';
       if (key.kid === 2) { $('shopsecret').value = await Codes.shopSecret(file, $('pass').value); $('shopout').hidden = false; }
       $('pass').value = '';
       $('keystate').textContent = `Key ${key.kid}${key.kid === 9 ? ' (spare)' : key.kid === 2 ? ' (shop)' : ''} unlocked.`;
-      $('make').hidden = false; $('manage').hidden = ![1, 9].includes(key.kid); say('');
+      $('make').hidden = false; $('manage').hidden = $('teams').hidden = ![1, 9].includes(key.kid); say('');
     } catch (e) { say(e.message, true); }
   };
 
@@ -411,6 +423,37 @@ const SITE = 'https://vdex.crowmade.app';
     }
   }
   for (const op of ['look', 'clear', 'cancel', 'restore', 'link']) $(op).onclick = () => ask(op);
+
+  // Vdex for Organisations: requests about teams, signed with the unlocked key and good for 10 minutes. The server
+  // answers one word, "unauthorised", to anything it does not accept, whatever the reason.
+  const day = t => new Date(t).toISOString().slice(0, 10), mb = n => (n / 1048576).toFixed(1) + ' MB', many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+  function teamWords(email, b) {
+    const t = b.team, trial = `Its free trial is ${b.trial === 'used' ? 'used' : 'not used'}.`;
+    if (!t) return `${email}: no team has this address as its admin${b.member ? ' (it is a member of someone else\'s team)' : ''}. ${trial}`;
+    const g = t.billing, state = { trial: () => `on its free trial until ${day(g.trialEnds)}`, paid: () => `paid until ${day(g.paidUntil)}`, late: () => `paid until ${day(g.paidUntil)}, but the last payment failed (since ${day(g.lateSince)})`, readonly: () => `read-only since ${day(g.readonlySince)}, to be deleted on ${day(g.deleteOn)}`, unpaid: () => `started without a free trial and not paid for, to be deleted on ${day(g.deleteOn)}` }[g.state];
+    const subs = t.subs.length ? ` Subscriptions in Stripe: ${t.subs.map(x => `${x.sub} (${x.kind === 'seats' ? many(x.qty, 'seat', 'seats') : 'the team'}, ${x.status}${x.until ? ', period ends ' + day(x.until) : ''})`).join('; ')}.` : ' No subscription in Stripe.';
+    return `${email}: ${state ? state() : g.state}. ${many(g.members, 'member', 'members')} and ${many(g.invitations, 'invitation', 'invitations')} for ${many(g.seats, 'seat', 'seats')}${g.over ? `: more members than seats since ${day(g.over.since)}, read-only for members from ${day(g.over.readonlyOn)}` : ''}. It holds ${mb(t.usage.text)} of text and ${mb(t.usage.files)} of files (it may hold ${mb(t.quota.text)} and ${mb(t.quota.files)}). Started ${day(t.made.at)} ${t.made.trial ? 'with a free trial' : 'without a free trial'}.${subs} ${trial} In the server's logs this team is ${t.tid}.`;
+  }
+  function totalWords(b) {
+    const mail = Object.keys(b.mail || {}).map(k => `${k} ${b.mail[k].used} of ${b.mail[k].share}`).join(', '), teams = (b.teams || []).map(x => `${x.n} ${x.kind} (${mb(x.txt)} text, ${mb(x.files)} files, ${many(x.reqs, 'request', 'requests')} today)`).join('; ');
+    const brakes = Object.keys(b.brake || {}).filter(k => b.brake[k]);
+    return `${b.day}: ${many(b.trials.running, 'free trial', 'free trials')} running, ${b.trials.last30} started in the last 30 days. Emails today: ${mail}. Teams: ${teams || 'none yet'}. Cloudflare plan set: ${b.plan}. ${brakes.length ? 'Brakes on for teams that have not paid: ' + brakes.join(', ') + '.' : 'No brake is on.'} On sale: the team licence ${b.sells && b.sells.base ? 'yes' : 'no'}, extra seats ${b.sells && b.sells.seats ? 'yes' : 'no'}.`;
+  }
+  async function teamAsk(op) {
+    try {
+      const email = $('teamemail').value.trim(), days = Number($('teamdays').value);
+      if (op !== 'totals' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('That email address does not look right');
+      if (op === 'trial-days' && !(Number.isInteger(days) && days >= 1 && days <= 90)) throw new Error('Give 1 to 90 days');
+      if (op === 'allow-start' && !confirm(`Let ${email} start one more team with a free trial?`)) return;
+      const note = await Codes.signNote('org-admin', key.privateKey, key.kid, { op, at: Date.now(), ...(op === 'totals' ? {} : { email }), ...(op === 'trial-days' ? { days } : {}) });
+      const r = await fetch(SITE + '/org/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(note) });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(r.status === 401 ? 'The server did not accept the request. Is this the key built into Vdex, and is this computer\'s clock right to within 10 minutes?' : r.status === 404 ? 'No team has this address as its admin.' : b.why === 'paid' ? 'That team is paid for: it has no trial to add days to.' : 'The server answered ' + r.status);
+      $('teamout').textContent = op === 'totals' ? totalWords(b) : teamWords(email, b);
+      say({ look: 'Looked up.', 'trial-days': `${many(days, 'day', 'days')} added to the trial.`, 'allow-start': 'This address can start one more team with a free trial.', totals: 'Totals fetched.' }[op]);
+    } catch (e) { say(e.message === 'Failed to fetch' ? 'Could not reach vdex.crowmade.app, or teams are switched off there.' : e.message, true); }
+  }
+  $('teamlook').onclick = () => teamAsk('look'); $('teamstart').onclick = () => teamAsk('allow-start'); $('teamtrial').onclick = () => teamAsk('trial-days'); $('teamtotals').onclick = () => teamAsk('totals');
 
   // Delete what the licence server holds for an email address. The server checks the secret (set in Cloudflare as
   // FORGET_SECRET); this page keeps neither the secret nor the address.
