@@ -342,8 +342,15 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       await ada.supply();
       // An expired link.
       const inv2 = await ada.invite('jo@eight.example', ['bookings'], { link: true, mail: false, days: 1 }), jo = await org.person('jo@eight.example'); note((await jo.signIn('join')).body);
+      // jo takes the package in time, but uses it two days late with an entry dated before the invitation ran out: the
+      // reducer has no clock and would take it; the server's own clock is past the time (§7.5 step 4).
+      const early2 = await jo.api('GET', '/t/' + tid + '/pack/' + inv2.mid); jo.tid = tid; await jo.take(early2.body.log);
+      const link2 = keys.readLink(new URL(inv2.link.url).hash), dev2 = await keys.openLink(link2.secret, early2.body.pack, jo.state.members[inv2.mid].link, inv2.mid);
+      const backdated = await log.append(jo.state, jo.dev, 'admit', { mid: inv2.mid, device: { did: jo.did, sign: jo.dev.pub.sign, dh: jo.dev.pub.dh }, via: 'link', proof: await log.linkProof(dev2, { tid, mid: inv2.mid, did: jo.did, prev: jo.state.head }) }, 0);
       await org.skew(2 * DAY);
       note((await jo.signIn('join')).body);
+      const lateAdmit = await jo.api('POST', '/t/' + tid + '/log', { prev: jo.state.head, entries: [backdated] });
+      ok('an admission under a run-out invitation is refused by the server\'s own clock (410 expired), whatever time the entry names', backdated.at < jo.state.members[inv2.mid].exp && lateAdmit.status === 410 && lateAdmit.body.error === 'expired', J(lateAdmit.body));
       const gone = await jo.api('GET', '/t/' + tid + '/pack/' + inv2.mid), tooLate = await jo.join(tid, inv2.mid);
       await org.alarm({ team: tid });
       const p3 = await org.peek({ team: tid }), lapse = await bob.sync().then(() => bob.post('lapse', { mid: inv2.mid }));
@@ -409,11 +416,12 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
     await second(org, { ada, bob, cy, dee, tid, member, note, post, secrets, ip });
     /* ------------------------------------------------- the logs (decision 23) ------------------------------------------------- */
     {
-      const lines = org.logs.map(l => l.message), all = lines.join('\n');
+      // (workerd itself may note a connection the other side dropped; those are not the Worker's lines.)
+      const lines = org.logs.map(l => l.message).filter(l => l.startsWith('org ')), all = lines.join('\n');
       const leaked = [...secrets].filter(s => s && all.includes(s));
       ok('the Worker logged errors and refusals only: one line each, the route\'s name, the code and the team id', lines.length > 20 && lines.every(l => /^org [A-Za-z]+ [a-z-]+( t_[A-Za-z0-9_-]{22})?$/.test(l)), J(lines.filter(l => !/^org [A-Za-z]+ [a-z-]+( t_[A-Za-z0-9_-]{22})?$/.test(l)).slice(0, 5)));
       ok('…never an address, a token, a code or anything sealed', !/@|\.example|v1\.[A-Za-z0-9_-]{20}|Bearer/.test(all) && leaked.length === 0 && secrets.size > 20, leaked.length + ' of ' + secrets.size);
-      ok('…and no server error anywhere in the run', !lines.some(l => / server/.test(l)), J(lines.filter(l => / server/.test(l)).slice(0, 5)));
+      ok('…and no server error anywhere in the run', !lines.some(l => / server/.test(l)) && org.logs.every(l => l.message.startsWith('org ') || /disconnected|Broken pipe|kj::/.test(l.message)), J(lines.filter(l => / server/.test(l)).slice(0, 5)));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
