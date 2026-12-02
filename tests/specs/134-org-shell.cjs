@@ -517,12 +517,307 @@ async function joinGroup(browser, org) {
   return { admin: cora2, member: dan };
 }
 
+/* ============================== d: the switch between "My Vdex" and the team ============================== */
+const MINE = 'Bookings,Crew,Equipment,Venues,Insurance,Me,Field,TC Notes,Settings', ALL = 'Bookings,Crew,Equipment,Venues,Insurance,Team,Field,TC Notes,Settings';
+const where = d => d.page.evaluate(async () => { const s = await import('./js/store.js'), T = window.vdexTeam; return { ids: s.db.bookings.map(b => b.id).sort().join(), shown: s.spaceShown(), mine: s.personalDb().bookings.map(b => b.id).sort().join(), team: T ? T.team.db.bookings.map(b => b.id).sort().join() : null, focus: document.activeElement && document.activeElement.id, live: document.getElementById('sr-live') ? document.getElementById('sr-live').textContent : '', tab: localStorage.getItem('logi-tab'), teamTab: localStorage.getItem('logi-team-tab'), app: document.getElementById('app').innerText }; });
+const showSpace = (d, to) => d.page.evaluate(t => window.vdexTeam.show(t), to);
+const say = (d, room, text) => d.page.evaluate(async ([r, t]) => { const o = await import('./js/org/outbox.js'), T = window.vdexTeam; await o.message(T.team, { room: r === 'b1' ? T.roomOf({ id: 'b1' }) : r, text: t }); }, [room, text]);
+const badges = page => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#rolodex .tab')].filter(t => t.querySelector('.tab-badge')).map(t => [t.querySelector('.tab-name').textContent, t.querySelector('.tab-badge').textContent + '|' + t.getAttribute('aria-label')])));
+async function switchGroup(browser, org) {
+  const d = await adminDevice(browser, org, 'ed@example.com', 'Reel North'), page = d.page;
+  await addBooking(d, 'b1', 'TEAM-ONLY reel'); await settle(page);
+  let s = await look(page);
+  let r = await page.evaluate(() => { const sw = document.getElementById('orgSwitch'); return { next: sw.nextElementSibling && sw.nextElementSibling.id, pop: sw.getAttribute('aria-haspopup'), open: sw.getAttribute('aria-expanded'), tag: sw.tagName, top: !!sw.closest('header.top'), rows: [...document.querySelectorAll('#menu .menu-list > *')].slice(0, 2).map(x => x.id).join() }; });
+  ok('in a team the top bar has the switch: a button before the search, named for what is showing and what it does', r.next === 'topSearch' && r.pop === 'menu' && r.open === 'false' && r.tag === 'BUTTON' && r.top && s.sw.label === 'Showing Reel North. Switch between My Vdex and Reel North' && s.sw.name === 'Reel North' && s.sw.chip === 'R' && !s.sw.dot, [r, s.sw]);
+  ok('…the team’s drum has the team’s sections: Team is there, Me is not', s.tabs.join() === ALL, s.tabs);
+
+  // --- the menu under the switch, by tap and by keyboard ---
+  await page.click('#orgSwitch'); await page.waitForSelector('.org-menu');
+  const menu = () => page.evaluate(() => { const m = document.querySelector('.org-menu'), clean = el => el.textContent.replace(/[●○]/g, '').trim(); if (!m) return { none: true, focus: document.activeElement && document.activeElement.id, open: document.getElementById('orgSwitch').getAttribute('aria-expanded') }; const box = m.getBoundingClientRect(); return { role: m.getAttribute('role'), items: [...m.querySelectorAll('[role=menuitemradio]')].map(i => clean(i) + ':' + i.getAttribute('aria-checked')).join(), focus: clean(document.activeElement), open: document.getElementById('orgSwitch').getAttribute('aria-expanded'), inside: box.left >= 0 && box.right <= innerWidth && box.top > document.getElementById('orgSwitch').getBoundingClientRect().bottom - 1 }; });
+  r = await menu();
+  ok('a tap opens a menu of the two under it, the one showing ticked and focused', r.role === 'menu' && r.items === 'My Vdex:false,Reel North:true' && r.focus === 'Reel North' && r.open === 'true' && r.inside, r);
+  await page.keyboard.press('ArrowRight');
+  r = await menu(); s = await look(page);
+  ok('the arrow keys move within the menu and do not turn the drum behind it', r.focus === 'My Vdex' && s.page === 'bookings', [r, s.page]);
+  await page.keyboard.press('End'); r = await menu();
+  await page.keyboard.press('Escape');
+  const shut = await menu();
+  ok('End goes to the last item; Escape closes the menu and gives the focus back to the switch', r.focus === 'Reel North' && shut.none && shut.focus === 'orgSwitch' && shut.open === 'false', [r, shut]);
+  await page.click('#orgSwitch'); await page.waitForSelector('.org-menu');
+  await page.mouse.click(200, 600);
+  ok('a tap anywhere else closes it, and nothing was switched', (await menu()).none && (await where(d)).shown !== null);
+  await page.focus('#orgSwitch'); await page.keyboard.press('Enter'); await page.waitForSelector('.org-menu');
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('#orgSwitch .org-switch-name').textContent === 'My Vdex');
+  s = await look(page); r = await where(d);
+  ok('by keyboard alone: Enter on "My Vdex" shows the person’s own Vdex, its nine sections, and none of the team’s bookings', s.tabs.join() === MINE && r.shown === null && r.ids === '' && r.team === 'b1' && /"show":"personal"/.test(s.space), [s.tabs, r, s.space]);
+  ok('…it is said aloud ("Now showing My Vdex"), and the focus is on the switch', await tryFor(async () => (await where(d)).live === 'Now showing My Vdex', 3000) === true && r.focus === 'orgSwitch' && s.sw.label === 'Showing My Vdex. Switch between My Vdex and Reel North' && s.sw.chip === 'M', [r.focus, s.sw, (await where(d)).live]);
+
+  // --- each space draws its own data ---
+  await addBooking(d, 'p1', 'MINE-ONLY wedding');
+  r = await page.evaluate(async () => { window.logiGo('bookings'); const b = await import('./js/pages/bookings.js'); const no = b.openBooking('b1'), yes = b.openBooking('p1'); await new Promise(x => setTimeout(x, 300)); return { no, yes, app: document.getElementById('app').innerText }; });
+  ok('in My Vdex the page is the person’s own: their booking opens, the team’s does not exist there', r.yes === true && r.no === false && /MINE-ONLY wedding/.test(r.app) && !/TEAM-ONLY/.test(r.app), r);
+  // …and back through the menu behind the hamburger
+  await page.evaluate(() => window.logiMenu.open());
+  await page.waitForFunction(() => { const x = document.getElementById('org-row-team'); return x && x.offsetParent; });
+  r = await page.evaluate(() => ['personal', 'team'].map(w => { const x = document.getElementById('org-row-' + w); return x.querySelector('.menu-name').textContent + '/' + x.querySelector('.menu-sub').textContent + '/' + x.getAttribute('aria-current'); }).join(' · '));
+  ok('the menu behind the hamburger has the same two as its first rows, and says which is showing', r === 'My Vdex/Showing now/true · Reel North/Your team/false', r);
+  await page.click('#org-row-team');
+  await page.waitForFunction(() => document.querySelector('#orgSwitch .org-switch-name').textContent === 'Reel North');
+  r = await page.evaluate(async () => { const b = await import('./js/pages/bookings.js'); window.logiGo('bookings'); const no = b.openBooking('p1'), yes = b.openBooking('b1'); await new Promise(x => setTimeout(x, 300)); return { no, yes, app: document.getElementById('app').innerText, menu: window.logiMenu.isOpen() }; });
+  s = await look(page);
+  ok('its Reel North row closes the menu and shows the team: the team’s booking opens, the person’s own is not there', r.yes === true && r.no === false && /TEAM-ONLY reel/.test(r.app) && !/MINE-ONLY/.test(r.app) && !r.menu && s.tabs.join() === ALL && /"show":"team"/.test(s.space), [r, s.tabs]);
+  r = await where(d);
+  ok('…and neither space’s booking went into the other', r.ids === 'b1' && r.mine === 'p1' && r.team === 'b1', r);
+
+  // --- the order of a switch: what was typed a moment ago is saved where it was typed ---
+  r = await page.evaluate(async date => {
+    const st = await import('./js/store.js'), box = document.createElement('input'); box.id = 'late-box';
+    box.onblur = () => setTimeout(() => st.upsert('bookings', { id: 'late', title: 'TEAM-ONLY typed a moment before the switch', date, status: 'Enquiry', crew: [], gear: [], kits: [] }), 0);
+    document.getElementById('app').append(box); box.focus();
+    const went = await window.vdexTeam.show('personal');
+    return { went, shown: st.spaceShown(), mine: st.personalDb().bookings.some(b => b.id === 'late'), team: window.vdexTeam.team.db.bookings.some(b => b.id === 'late') };
+  }, today(4));
+  ok('a box that saves a moment after it is left (as a call time does) saves into the team it was typed in, not into the space switched to', r.went === true && r.shown === null && r.team === true && r.mine === false, r);
+  await showSpace(d, 'team');
+  await page.evaluate(async () => { window.logiGo('bookings'); (await import('./js/pages/bookings.js')).openBooking('b1', { view: 'callsheet' }); });
+  await page.locator('#app button', { hasText: 'Edit sheet' }).click();
+  await page.locator('#app textarea').first().fill('TEAM-ONLY meet at the harbour gate');
+  r = await page.evaluate(async () => { const went = await window.vdexTeam.show('personal'), st = await import('./js/store.js'), b = window.vdexTeam.team.db.bookings.find(x => x.id === 'b1'); return { went, sheet: JSON.stringify(b.callSheet || null), mine: JSON.stringify(st.personalDb()).includes('harbour gate') }; });
+  ok('a call sheet that was being edited is saved to its booking in the team before the switch', r.went === true && /harbour gate/.test(r.sheet) && /"version":1/.test(r.sheet) && !r.mine, r);
+
+  // --- a form that is still open ---
+  await showSpace(d, 'team');
+  await page.evaluate(async () => { const u = await import('./js/util.js'); u.sheet('New kit list', u.h('div', null, u.h('label', { for: 'typed-box' }, 'Name'), u.h('input', { id: 'typed-box', type: 'text' }))); document.getElementById('typed-box').value = 'half typed'; });
+  let going = showSpace(d, 'personal');
+  await sheetIs(page, 'A form is still open');
+  s = await look(page);
+  ok('with a form open, the switch asks first and says what would be lost', /Switching to My Vdex closes “New kit list”, and anything typed in it that is not saved would be lost\./.test(s.text) && s.buttons.join() === 'Back to the form,Discard', s);
+  await tap(page, 'Back to the form');
+  r = [await going, await where(d), await page.evaluate(() => document.getElementById('typed-box') && document.getElementById('typed-box').value)]; s = await look(page);
+  ok('"Back to the form" switches nothing: the team still shows, the form is as it was, and the focus is in it', r[0] === false && r[1].shown !== null && r[2] === 'half typed' && r[1].focus === 'typed-box' && s.sheet === 'New kit list', [r[0], r[1].shown, r[2], r[1].focus, s.sheet]);
+  going = showSpace(d, 'personal');
+  await sheetIs(page, 'A form is still open'); await tap(page, 'Discard');
+  r = [await going, await where(d)]; s = await look(page);
+  ok('"Discard" closes the form and switches', r[0] === true && r[1].shown === null && !s.sheet && s.tabs.join() === MINE, [r[0], r[1].shown, s.sheet]);
+  await page.evaluate(async () => { const u = await import('./js/util.js'); u.sheet('Only words', u.h('p', null, 'Nothing to type here.')); });
+  r = await showSpace(d, 'team'); s = await look(page);
+  ok('a sheet with nothing typed in it is closed without a question', r === true && !s.sheet && s.tabs.join() === ALL, [r, s.sheet]);
+
+  // --- the walkthrough ---
+  await showSpace(d, 'personal');
+  r = await page.evaluate(async () => { (await import('./js/tour.js')).startTour(); await new Promise(x => setTimeout(x, 400)); const went = await window.vdexTeam.show('team'); return { went, tour: !!document.querySelector('.tour'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join('|'), shown: (await import('./js/store.js')).spaceShown() }; });
+  ok('during the set-up walkthrough the switch is refused, and says how to get on', r.went === false && r.tour && r.shown === null && /Finish or close the walkthrough first, then switch\./.test(r.toast), r);
+  await page.locator('.tour-actions button', { hasText: 'Skip' }).click();
+  await page.waitForFunction(() => !document.querySelector('.tour'));
+
+  // --- each space remembers its own section, across a reload, and a start in a team waits for no network ---
+  await showSpace(d, 'team'); await page.evaluate(() => window.logiGo('crew'));
+  r = await where(d);
+  ok('the team’s section is remembered by its name, and the person’s own section number is left alone', r.teamTab === 'crew' && (r.tab === '0' || r.tab === null), r);
+  await showSpace(d, 'personal'); await page.evaluate(() => window.logiGo(3));
+  r = await where(d);
+  ok('…the person’s own by its number, as it always was', r.tab === '3' && r.teamTab === 'crew', r);
+  await openPage(d);
+  await d.page.waitForSelector('#orgSwitch', { timeout: 20000 });
+  s = await look(d.page);
+  ok('after a reload Vdex opens on what was showing (My Vdex, on Venues), and the team is a tap away', s.sw.name === 'My Vdex' && s.page === 'venues' && s.tabs.join() === MINE, s);
+  await showSpace(d, 'team');
+  s = await look(d.page);
+  ok('…and the team opens on the section it was left on', s.page === 'crew' && s.tabs.join() === ALL, s);
+  const block = r0 => r0.abort();
+  await d.ctx.route('**/org/**', block);
+  const t0 = Date.now();
+  await openPage(d);
+  await d.page.waitForSelector('#orgSwitch', { timeout: 20000 });
+  const took = Date.now() - t0;
+  s = await look(d.page); r = await where(d);
+  ok('a start in a team, with Vdex’s server unreachable: the team opens from this device’s copy, on its section, and waits for no answer', s.sw.name === 'Reel North' && s.page === 'crew' && s.tabs.join() === ALL && r.ids === 'b1,late' && took < 6000, [s.sw, s.page, r.ids, took]);
+  ok('…the drum is drawn once, as the team’s: the person’s own sections are never flashed first', await d.page.evaluate(() => !document.querySelector('#rolodex .tab .tab-name') || ![...document.querySelectorAll('#rolodex .tab .tab-name')].some(t => t.textContent === 'Me')));
+  await d.ctx.unroute('**/org/**', block);
+
+  // --- a member: sections by their pages, a section that is not theirs, unread counts ---
+  const flo = await memberDevice(browser, org, d, 'flo@example.com', { name: 'Flo', pages: ['bookings'] });
+  await tryFor(async () => (await look(flo.page)).sw.name === 'Reel North', 15000);
+  await hasBooking(flo, 'b1');
+  r = await flo.page.evaluate(async () => { const at = window.logiPage(); window.logiGo('gear'); await new Promise(x => setTimeout(x, 300)); return { at, now: window.logiPage(), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join('|') }; });
+  s = await look(flo.page);
+  ok('a member with Bookings only has Bookings, Team, Field and Settings; asking for a section that is not theirs stays put and says why', s.tabs.join() === 'Bookings,Team,Field,Settings' && r.now === r.at && /Equipment isn't part of Reel North for you\./.test(r.toast), [s.tabs, r]);
+  await tryFor(() => flo.page.evaluate(() => !!window.vdexTeam.roomOf({ id: 'b1' })), 10000);
+  await say(flo, 'g', 'TEAM-ONLY hello all'); await say(flo, 'b1', 'TEAM-ONLY about the reel'); await say(flo, 'b1', 'TEAM-ONLY and one more');
+  await tryFor(async () => (await d.page.evaluate(() => window.vdexTeam.unread().n)) === 3, 15000);
+  r = await badges(d.page);
+  ok('unread messages are counted on the team’s drum: all of them on Team, the bookings’ on Bookings, said in each tab’s name too', /^3\|Team, 3 unread, section 6 of 9$/.test(r.Team || '') && /^2\|Bookings, 2 unread, section 1 of 9$/.test(r.Bookings || '') && Object.keys(r).length === 2, r);
+  r = await d.page.evaluate(async () => { const st = await import('./js/store.js'), b = st.byId('bookings', 'b1'), root = document.createElement('div'), row = document.createElement('div'), T = window.vdexTeam; window.logiHook('booking', root, b, () => {}); window.logiHook('booking-row', row, b); const btn = root.querySelector('.org-chat-btn'), n = row.querySelector('.org-row-n'); return { btn: btn && btn.getAttribute('aria-label') + '/' + btn.textContent, n: n && n.textContent + '/' + n.getAttribute('aria-label'), room: T.roomOf(b), one: T.unread(T.roomOf(b)), all: T.unread(), g: T.unread('g') }; });
+  ok('a booking’s page gets its Chat button with the count, and its row in a list the count', r.btn === 'Chat, 2 unread/Chat2' && r.n === '2/2 unread' && /^b\.[A-Za-z0-9_-]+$/.test(r.room) && r.one.n === 2 && r.g.n === 1 && r.all.n === 3 && r.all.bookings === 2, r);
+  await showSpace(d, 'personal');
+  s = await look(d.page); r = await badges(d.page);
+  const rowSub = await d.page.evaluate(() => document.querySelector('#org-row-team .menu-sub').textContent);
+  const none = await d.page.evaluate(async () => { const root = document.createElement('div'); window.logiHook('booking', root, (await import('./js/store.js')).byId('bookings', 'p1'), () => {}); return root.childNodes.length; });
+  ok('while My Vdex shows, the switch carries a dot and says how much is unread in the team; the drum has no counts and the person’s own bookings get no Chat button', s.sw.dot && /^Showing My Vdex\. Switch between My Vdex and Reel North\. Reel North has 3 unread messages\. \d notices? to read on the Team page$/.test(s.sw.label) && rowSub === 'Your team: 3 unread messages' && Object.keys(r).length === 0 && none === 0, [s.sw, rowSub, r, none]);
+  await showSpace(d, 'team');
+  ok('…and back in the team the counts are on the drum again', Object.keys(await badges(d.page)).length === 2);
+
+  // --- the admin gives and takes pages: the member's drum follows ---
+  const mid = await d.page.evaluate(() => window.vdexTeam.members().find(m => m.email === 'flo@example.com').mid);
+  // (the page's key comes from the admin's device at its next sync, and reaches the member's at theirs: the spec asks for both now)
+  const pull = x => x.page.evaluate(() => window.vdexTeam.team._.sync.pull('test').catch(() => {}));
+  await d.page.evaluate(m => window.vdexTeam.team.admin.pages(m, ['bookings', 'crew']), mid); await settle(d.page); await pull(d);
+  await tryFor(async () => { await pull(flo); return (await look(flo.page)).tabs.includes('Crew'); }, 15000);
+  s = await look(flo.page);
+  ok('a page given to a member appears on their drum, and they stay on the section they were on', s.tabs.join() === 'Bookings,Crew,Team,Field,Settings' && s.page === 'bookings', s);
+  await d.page.evaluate(m => window.vdexTeam.team.admin.pages(m, ['crew']), mid);
+  await tryFor(async () => { await pull(flo); return !(await look(flo.page)).tabs.includes('Bookings'); }, 15000);
+  s = await look(flo.page);
+  ok('a page taken away leaves their drum, and a member who was on it is put on Team', s.tabs.join() === 'Crew,Team,Field,Settings' && s.page === 'team', s);
+
+  // --- the store closes the team by itself (the sample data, a restore): the shell follows ---
+  r = await d.page.evaluate(async () => { const st = await import('./js/store.js'); st.loadSample(); await new Promise(x => setTimeout(x, 300)); return { shown: st.spaceShown(), sample: st.db.bookings.length, team: window.vdexTeam.team.db.bookings.map(b => b.id).sort().join() }; });
+  s = await look(d.page);
+  ok('loading the sample data shows the person’s own Vdex: the drum, the switch and the device’s mark all follow the store', r.shown === null && s.tabs.join() === MINE && s.sw.name === 'My Vdex' && /"show":"personal"/.test(s.space), [r, s]);
+  ok('…the sample data went into the person’s own Vdex and none of it into the team', r.sample > 1 && r.team === 'b1,late', r);
+  await showSpace(d, 'team');
+  r = await d.page.evaluate(async () => { const st = await import('./js/store.js'); st.showSpace(null); await new Promise(x => setTimeout(x, 200)); return st.spaceShown(); });
+  s = await look(d.page);
+  ok('whatever makes the store show the person’s own Vdex is followed, and the mark is put right for the next start', r === null && s.tabs.join() === MINE && /"show":"personal"/.test(s.space), s);
+
+  // --- the lock covers both ---
+  await showSpace(d, 'team');
+  await d.page.evaluate(async p => { await (await import('./js/lock.js')).setPin(p); }, PIN);
+  await sleep(500);
+  const mark = d.requests.length;
+  await openPage(d, { wait: '.lock' });
+  await sleep(1200);
+  r = await d.page.evaluate(() => ({ sw: !!document.getElementById('orgSwitch'), team: !!window.vdexTeam, text: document.body.innerText }));
+  ok('a locked start on a device in a team shows the lock and nothing of the team: no switch, no team data, and none of its code is loaded', !r.sw && !r.team && !/TEAM-ONLY|Reel North/.test(r.text) && !d.requests.slice(mark).some(q => /\/org\//.test(q)), [r.sw, r.team, d.requests.slice(mark).filter(q => /\/org\//.test(q))]);
+  await unlock(d.page);
+  await d.page.waitForSelector('#orgSwitch', { timeout: 20000 });
+  s = await look(d.page); r = await where(d);
+  ok('after the PIN the team opens, showing, with its data', s.sw.name === 'Reel North' && s.tabs.join() === ALL && r.ids === 'b1,late', [s.sw, r.ids]);
+  await d.page.evaluate(async () => { (await import('./js/lock.js')).lockNow(); });
+  await d.page.waitForSelector('.lock');
+  r = await d.page.evaluate(() => ({ inert: document.getElementById('app').inert, sw: document.getElementById('orgSwitch') ? document.getElementById('orgSwitch').closest('[inert]') !== null || getComputedStyle(document.querySelector('.lock')).position === 'fixed' : false }));
+  ok('Lock now covers the team as it covers the person’s own Vdex', r.inert === true && r.sw === true, r);
+  await d.page.keyboard.type(PIN); await d.page.waitForFunction(() => !document.querySelector('.lock'));
+  await addBooking(d, 'b3', 'TEAM-ONLY after the lock'); await settle(d.page);
+  s = await look(d.page);
+  ok('…and after the PIN the team is still showing and still saves', s.sw.name === 'Reel North' && (await where(d)).team === 'b1,b3,late' && await d.page.evaluate(() => window.vdexTeam.team.pending().n) === 0, s.sw);
+  for (const x of [d, flo]) ok('no script error (' + x.email + ')', real(x).length === 0, real(x));
+  return { admin: d, member: flo };
+}
+
+/* ============================== e: Settings → Account, and leaving ============================== */
+// Settings (track U3's page) draws what window.vdexOrg.account() hands it; here the spec puts it on the page itself.
+const mount = page => page.evaluate(async () => { for (let i = 0; i < 100 && !window.vdexOrg; i++) await new Promise(r => setTimeout(r, 100)); if (!window.vdexOrg) return false; const old = document.getElementById('test-account'); if (old) old.remove(); const box = document.createElement('div'); box.id = 'test-account'; box.append(window.vdexOrg.account()); document.body.append(box); for (let i = 0; i < 100 && !box.querySelector('button'); i++) await new Promise(r => setTimeout(r, 50)); return true; });
+const account = page => page.evaluate(() => { const a = document.querySelector('#test-account .org-account'); return a ? { text: a.innerText.replace(/\s+/g, ' ').trim(), buttons: [...a.querySelectorAll('button')].map(b => b.textContent.trim()) } : null; });
+const press = (page, label) => page.evaluate(l => { const b = [...document.querySelectorAll('#test-account .org-account button')].find(x => x.textContent.trim() === l); if (b) b.click(); return !!b; }, label);
+const closeSheet = page => page.evaluate(() => { const all = document.querySelectorAll('.sheet'), x = all.length && all[all.length - 1].querySelector('.sheet-tools button:last-child'); if (x) x.click(); });
+async function accountGroup(browser, org) {
+  // --- a personal Vdex where teams are on ---
+  const p = await newDevice(browser);
+  ok('where teams are on, a personal Vdex is told there is an Account section to draw', await mount(p.page) === true);
+  let a = await account(p.page);
+  ok('Account on a personal Vdex: "This Vdex is personal", with Start a team, Join a team, and the way to delete the sign-in', /^This Vdex is personal\./.test(a.text) && a.buttons.join() === 'Start a team,Join a team,Delete my organisation sign-in', a);
+  await press(p.page, 'Start a team'); await sheetIs(p.page, 'Start a team'); await closeSheet(p.page); await noSheet(p.page);
+  await press(p.page, 'Join a team'); await sheetIs(p.page, 'Join a team');
+  ok('…each opens its screens', true);
+  await closeSheet(p.page); await noSheet(p.page);
+  await press(p.page, 'Delete my organisation sign-in'); await sheetIs(p.page, 'Delete my organisation sign-in');
+  let s = await look(p.page);
+  ok('Delete my organisation sign-in says what is deleted, what stays, and that the person’s own Vdex is not touched', /This deletes what Vdex’s server keeps for your address: that it signed in to Vdex for Organisations, and its invitations\. Your own Vdex is not touched\./.test(s.text) && /One thing stays: a mark that the address has had its free trial, which names no one\./.test(s.text) && s.buttons.join() === 'Email me a code,Not now', s);
+  await tap(p.page, 'Email me a code');
+  ok('…and wants an address first', (await look(p.page)).said === 'Type the email address you signed in with.');
+  await tap(p.page, 'Not now'); await noSheet(p.page);
+  ok('…a personal Vdex that only looked has stored nothing of a team', await p.page.evaluate(async () => !localStorage.getItem('logi-space') && !(await indexedDB.databases()).some(x => x.name === 'logi-team')));
+  await p.ctx.close();
+  // the Google Play app, while the server lets the store apps join only
+  const play = await newDevice(browser, { at: 'index.html?src=play' });
+  await mount(play.page); a = await account(play.page);
+  ok('in the Google Play app, while teams can only be joined there, Account offers Join a team and not Start a team', a.buttons.join() === 'Join a team,Delete my organisation sign-in', a);
+  await play.ctx.close();
+
+  // --- in a team, as its admin ---
+  const d = await adminDevice(browser, org, 'gil@example.com', 'Low Tide');
+  await addBooking(d, 'b1', 'TEAM-ONLY tide'); await settle(d.page);
+  await mount(d.page); a = await account(d.page);
+  ok('Account in a team, for its admin: the team’s name, the role, what is showing with Switch, My devices, and why an admin cannot leave', /^Low Tide You are its admin\./.test(a.text) && /Showing: Low Tide/.test(a.text) && /An admin cannot leave\. To delete the team: Team → Team settings → Delete this team\./.test(a.text) && a.buttons.includes('Switch') && a.buttons.includes('My devices') && !a.buttons.includes('Leave team') && !a.buttons.includes('Start a team'), a);
+  ok('…the place for "Download everything" says so while that part of Vdex cannot be loaded', /The archive could not be loaded\. Check the connection and try again\./.test(a.text) && a.buttons.includes('Try again'), a);
+  await press(d.page, 'Switch');
+  await tryFor(async () => /Showing: My Vdex/.test((await account(d.page)).text), 5000);
+  a = await account(d.page); s = await look(d.page);
+  ok('Switch shows the person’s own Vdex, and Account says so', /Showing: My Vdex/.test(a.text) && s.sw.name === 'My Vdex' && s.tabs.join() === MINE, [a.text, s.sw]);
+  await press(d.page, 'My devices');
+  await tryFor(async () => (await look(d.page)).page === 'team', 5000);
+  s = await look(d.page);
+  ok('My devices shows the team and opens its Team page', s.page === 'team' && s.sw.name === 'Low Tide', s);
+  await press(d.page, 'Delete my organisation sign-in'); await sheetIs(d.page, 'Delete my organisation sign-in');
+  s = await look(d.page);
+  ok('a member of a team is refused the deleting of their sign-in, and told why and what to do first', /You are in Low Tide, and a team’s member needs their sign-in\. Leave the team first; then you can delete it\./.test(s.text) && !s.buttons.length, s);
+  await closeSheet(d.page); await noSheet(d.page);
+
+  // --- as a member: leaving, held while offline ---
+  const m = await memberDevice(browser, org, d, 'hana@example.com', { name: 'Hana' });
+  await tryFor(async () => (await look(m.page)).sw.name === 'Low Tide', 15000); await hasBooking(m, 'b1');
+  await mount(m.page); a = await account(m.page);
+  ok('Account for a member: "You are a member", and Leave team', /^Low Tide You are a member\./.test(a.text) && a.buttons.includes('Leave team') && !/An admin cannot leave/.test(a.text), a);
+  await press(m.page, 'Leave team'); await sheetIs(m.page, 'Leave Low Tide?');
+  s = await look(m.page);
+  ok('Leave team says what goes and what is not touched, offers a copy first, and has a way back', /The team’s bookings and chats leave this device\. Your own Vdex is not touched\./.test(s.text) && /To keep a copy of what you can see in the team, download it first\./.test(s.text) && s.buttons.includes('Leave team') && s.buttons.includes('Stay in the team'), s);
+  await tap(m.page, 'Stay in the team'); await noSheet(m.page);
+  ok('"Stay in the team" leaves everything as it was', !!(await look(m.page)).sw && await hasBooking(m, 'b1', 500) === true);
+  await m.ctx.setOffline(true);
+  await press(m.page, 'Leave team'); await sheetIs(m.page, 'Leave Low Tide?');
+  await m.page.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click();
+  await tryFor(async () => (await look(m.page)).said, 12000);
+  s = await look(m.page);
+  let r = await m.page.evaluate(() => ({ space: !!localStorage.getItem('logi-space'), sw: !!document.getElementById('orgSwitch') }));
+  ok('offline, leaving waits and says so: nothing is removed yet', s.said === 'Could not reach Vdex. You will leave the team when the connection is back.' && r.space && r.sw, [s.said, r]);
+  await m.ctx.setOffline(false);
+  await m.page.waitForFunction(() => !document.getElementById('orgSwitch'), null, { timeout: 45000 });
+  await noSheet(m.page);
+  s = await look(m.page); a = await account(m.page);
+  r = await m.page.evaluate(async () => ({ space: localStorage.getItem('logi-space'), there: (await indexedDB.databases()).some(x => x.name === 'logi-team'), team: window.vdexTeam, own: (await import('./js/store.js')).db.bookings.length }));
+  ok('when the connection is back the leaving is sent by itself: the team’s copy leaves the device and the person’s own Vdex shows', /You have left Low Tide\./.test(s.toast) && r.space === null && r.there === false && r.team === null && s.tabs.join() === MINE, [s.toast, r]);
+  ok('…Account draws itself again: this Vdex is personal', /^This Vdex is personal\./.test(a.text) && a.buttons.includes('Join a team'), a);
+  await d.page.evaluate(() => window.vdexTeam.team._.sync.pull('test').catch(() => {}));
+  r = await tryFor(() => d.page.evaluate(() => { const x = window.vdexTeam.members().find(y => y.email === 'hana@example.com'); return !x || !x.devices || !x.devices.length || x.left || x.state === 'left'; }), 10000);
+  ok('…and the team’s directory no longer has them as a member with a device', r === true, await d.page.evaluate(() => JSON.stringify(window.vdexTeam.members())));
+
+  // --- outside a team, the sign-in is deleted with a fresh code ---
+  await press(m.page, 'Delete my organisation sign-in'); await sheetIs(m.page, 'Delete my organisation sign-in');
+  let after = Date.now();
+  await m.page.fill('#org-forget-email', 'hana@example.com'); await tap(m.page, 'Email me a code');
+  await m.page.waitForSelector('#org-forget-code');
+  s = await look(m.page);
+  ok('a code is emailed to the address, and the screen says what it means if none comes', /If Vdex holds an organisation sign-in for hana@example\.com, it has emailed a 6-digit code there\./.test(s.text) && /If no email comes, Vdex holds no organisation sign-in for that address, and there is nothing to delete\./.test(s.text), s.text);
+  const code = await org.codeFor('hana@example.com', { after });
+  await m.page.fill('#org-forget-code', '12'); await tap(m.page, 'Delete my sign-in');
+  ok('…it wants all 6 digits', (await look(m.page)).said === 'Type the 6 digits from the email.');
+  await m.page.fill('#org-forget-code', code === '000000' ? '000001' : '000000'); await tap(m.page, 'Delete my sign-in');
+  await tryFor(async () => (await look(m.page)).said, 8000);
+  s = await look(m.page);
+  ok('a wrong code deletes nothing and says so', /code/i.test(s.said) && s.sheet === 'Delete my organisation sign-in', s.said);
+  await m.page.fill('#org-forget-code', code || ''); await tap(m.page, 'Delete my sign-in');
+  await noSheet(m.page);
+  s = await look(m.page);
+  ok('the right code deletes it, and Vdex says so', /Your organisation sign-in was deleted\./.test(s.toast), s.toast);
+  after = Date.now();
+  await press(m.page, 'Delete my organisation sign-in'); await sheetIs(m.page, 'Delete my organisation sign-in');
+  await m.page.fill('#org-forget-email', 'hana@example.com'); await tap(m.page, 'Email me a code');
+  await m.page.waitForSelector('#org-forget-code');
+  ok('…the server holds no sign-in for the address any more: asking again brings no code', await org.codeFor('hana@example.com', { after, wait: 1500 }) === null);
+  for (const x of [d, m]) ok('no script error (' + x.email + ')', real(x).length === 0, real(x));
+  await d.ctx.close(); await m.ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: VARS, limits: LIMITS });
   try {
     if (want('a')) await questionGroup(browser, org);
     if (want('b')) { const d = await startGroup(browser, org); await d.ctx.close(); }
+    if (want('d')) { const c = await switchGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
+    if (want('e')) await accountGroup(browser, org);
     if (want('c')) { const c = await joinGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();

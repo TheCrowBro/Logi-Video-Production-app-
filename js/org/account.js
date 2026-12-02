@@ -17,7 +17,7 @@ export async function draw(el) {
   await css('shell');
   const T = window.vdexTeam;
   if (T) return el.replaceChildren(...team(T));
-  if (inTeam()) return el.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Your team is still opening on this device.'), forget());
+  if (inTeam()) { setTimeout(() => { if (el.isConnected && !window.vdexTeam) draw(el).catch(() => {}); }, 1000); return el.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Your team is still opening on this device.'), forget()); }   // (looked at again: it opens, or it has just been left)
   el.replaceChildren(...personal(await pending()));
   return undefined;
 }
@@ -60,7 +60,7 @@ function leave(T) {
     const space = await import('./space.js'), held = space.leave();
     const slow = setTimeout(() => { said.textContent = 'Could not reach Vdex. You will leave the team when the connection is back.'; }, 8000);
     try { await held.done; } finally { clearTimeout(slow); }
-    s.close(); toast(`You have left ${name}.`);
+    s.close(); toast(`You have left ${name}.`); dispatchEvent(new Event('org-change'));
   }, 'btn danger');
   const s = sheet(`Leave ${name}?`, h('div', { class: 'stack' },
     h('p', null, 'The team’s bookings and chats leave this device. Your own Vdex is not touched.'),

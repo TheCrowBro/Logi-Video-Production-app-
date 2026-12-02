@@ -80,6 +80,7 @@ function follow() {
   if (want !== drumFor) {
     drumFor = want;
     if (on) drumOf.retab(sections(), ls.get(STORAGE.tab) || 'bookings'); else drumOf.personal();
+    dispatchEvent(new Event('org-change'));               // Settings → Account says which is showing
   } else if (on) {
     // The member's pages changed (a page given or taken away): the drum is made again, on the section it was on.
     const now = sections(), had = drumOf.tabs();
@@ -293,7 +294,7 @@ export function removeAsk() {
   const n = name(), ask = sheet(`Remove ${n} from this device?`, h('div', { class: 'stack' },
     h('p', null, 'The team’s bookings and chats leave this device. Your own Vdex is not touched.'),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn danger', type: 'button', onclick: async () => { ask.close(); await space.remove(); toast(`${n} was removed from this device.`); } }, 'Remove it'),
+      h('button', { class: 'btn danger', type: 'button', onclick: async () => { ask.close(); await space.remove(); toast(`${n} was removed from this device.`); dispatchEvent(new Event('org-change')); } }, 'Remove it'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => ask.close() }, 'Keep it'))));
 }
 // outNote() → what Account and the sheet below show while this device is out of its team; null while it is in.
@@ -339,7 +340,8 @@ export async function open(t, { front = false } = {}) {
     css('shell');
     drawSwitch(); wrapGo();
     const redraw = e => { if (shown() && e && ((e.rids && e.rids.length) || e.log)) store.touch(); follow(); };   // the store has no redraw for a team's change: this is it
-    offs.push(t.on('change', redraw), t.on('unread', () => paint()), t.on('sync', () => paint()), t.on('billing', () => paint()), t.on('notice', () => paint()),
+    offs.push(t.on('change', redraw), t.on('unread', () => paint()), t.on('sync', () => follow()),          // (a page's key can come with a sync that brings nothing else: the drum follows)
+      t.on('billing', () => paint()), t.on('notice', () => paint()),
       t.on('gone', ({ why }) => { if (why === 'left') letGo(); else { follow(); sayOut(); } }), t.on('alert', () => { follow(); sayOut(); }));
     // The server's switch, asked at most once an hour while in a team, so a team's device hears `closed` quickly (§4.4).
     const ask = () => api.status({ fresh: true }).then(s => { paused = !(s && (s.mode === 'on' || s.mode === 'beta')); }, () => {});
