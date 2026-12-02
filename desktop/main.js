@@ -1,11 +1,13 @@
 // Vdex desktop: the web app in its own window. The app is served from a small local web server at
 // http://localhost:47831 so it behaves exactly as it does in Chrome: service worker, saved data, sign-ins.
 'use strict';
-const { app, BrowserWindow, Menu, dialog, screen, session, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, dialog, screen, session, shell, ipcMain, net: web } = require('electron');
 const crypto = require('crypto');
 const { initUpdater } = require('./updater.js');
 const { wireLicence } = require('./licence.js');
 const http = require('http');
+const net = require('net');
+const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
 
@@ -125,9 +127,71 @@ function waitForPage(kind, opts, resolve) {
   openOut(`${origin}/__vdex/${kind}?n=${encodeURIComponent(nonce)}`);
 }
 
+/* ------------------------- Vdex for Organisations: the way to its server ------------------------- */
+// A team's data is on Vdex's own server. The page reaches it at its own address, /org/…, exactly as it does on the
+// website, so the page's security policy allows the requests and the server needs no rules for other origins: this
+// local server passes them on to vdex.crowmade.app and hands the answers back. It answers every program and every
+// web page on this computer, though, so it passes on only what the app's own page sends, and nothing else:
+//  - only while organisations are switched on in this copy of the app (ORG_ON below);
+//  - only an address under /org/, as the address reads once its dots are resolved: no other address of the site, and
+//    no other site, can be reached through here;
+//  - only with this app's own Host (a site whose name was pointed at this computer sends its own name), and from this
+//    app's own page: its Origin where the browser sends one, and otherwise Sec-Fetch-Site: same-origin, which a browser
+//    sets itself and no page can.
+// Anything else gets the answer it got before there was a way through. A request goes out with Electron's net.fetch,
+// as the licence's do, so the system's proxy settings hold; it carries the sign-in token, the content type and the
+// body, no cookie and no header of this app's own, and a redirect is never followed. Nothing is kept. The live
+// connection (a WebSocket) is passed on with Node's own TLS, which knows no system proxy: behind one there is no
+// socket, and the page asks at intervals instead.
+// Organisations are off in every installer until desktop/org.json says { "on": true } (the release that brings them);
+// VDEX_ORG=1 switches them on for a start of the owner's own. The page learns it as vdexDesktop.org (preload.js).
+const ORG_ON = process.env.VDEX_ORG === '1' || (() => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'org.json'), 'utf8')).on === true; } catch { return false; } })();
+const TEST_SITE = !app.isPackaged && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(process.env.VDEX_LICENCE_SITE || '') ? process.env.VDEX_LICENCE_SITE : ''; // tests only
+const ORG_SITE = TEST_SITE || 'https://vdex.crowmade.app';
+const ORG_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE']);
+const ORG_MAX = 16 * 1024 * 1024; // twice the largest request the server takes
+function orgAllowed(req, u) {
+  if (!ORG_ON || !origin || !(u.pathname === '/org' || u.pathname.startsWith('/org/'))) return false;
+  if (req.headers.host !== new URL(origin).host) return false;
+  const from = req.headers.origin, site = req.headers['sec-fetch-site'];
+  return from != null ? from === origin && (site == null || site === 'same-origin') : site === 'same-origin';
+}
+function orgPass(req, res, u) {
+  if (!ORG_METHODS.has(req.method)) { res.writeHead(405); return res.end(); }
+  const parts = []; let size = 0;
+  req.on('data', c => { size += c.length; if (size > ORG_MAX) { res.writeHead(413, { Connection: 'close' }); res.end(); req.destroy(); } else parts.push(c); });
+  req.on('error', () => {});
+  req.on('end', async () => {
+    if (size > ORG_MAX) return;
+    const headers = {}; for (const k of ['authorization', 'content-type', 'accept']) if (req.headers[k]) headers[k] = req.headers[k];
+    try {
+      const r = await web.fetch(ORG_SITE + u.pathname + u.search, { method: req.method, headers, body: req.method === 'GET' ? undefined : Buffer.concat(parts), cache: 'no-store', credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(120e3) });
+      if (!(r.status >= 200 && r.status < 600) || (r.status >= 300 && r.status < 400)) throw new Error('not an answer to pass on'); // a redirect: the server sends the page none
+      const body = Buffer.from(await r.arrayBuffer()), out = { 'X-Content-Type-Options': 'nosniff' };
+      for (const [k, name] of [['content-type', 'Content-Type'], ['cache-control', 'Cache-Control'], ['retry-after', 'Retry-After']]) { const v = r.headers.get(k); if (v) out[name] = v; }
+      res.writeHead(r.status, out); res.end(body);
+    } catch { res.destroy(); } // the server could not be reached: the page's request fails, as it does in a browser with no connection
+  });
+}
+// The live connection: the same checks, then the two ends are joined. A browser always names the page a socket is
+// opened from (Origin), so that is asked for here; the server is told the site's own, as the website's page would.
+function orgUpgrade(req, socket, head) {
+  const no = () => { try { socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); } catch { /* gone already */ } };
+  let u; try { u = new URL(req.url, 'http://localhost'); } catch { return no(); }
+  if (!orgAllowed(req, u) || req.method !== 'GET' || req.headers.origin !== origin || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') return no();
+  const to = new URL(ORG_SITE), secure = to.protocol === 'https:', port = Number(to.port) || (secure ? 443 : 80);
+  const lines = [`GET ${u.pathname}${u.search} HTTP/1.1`, `Host: ${to.host}`, `Origin: ${to.origin}`, 'Connection: Upgrade', 'Upgrade: websocket'];
+  for (const k of ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol', 'sec-websocket-extensions']) if (req.headers[k]) lines.push(`${k}: ${req.headers[k]}`);
+  const up = secure ? tls.connect({ host: to.hostname, port, servername: to.hostname, ALPNProtocols: ['http/1.1'] }) : net.connect({ host: to.hostname, port });
+  const end = () => { socket.destroy(); up.destroy(); };
+  up.on('error', end); socket.on('error', end); up.on('close', end); socket.on('close', end);
+  up.once(secure ? 'secureConnect' : 'connect', () => { up.write(lines.join('\r\n') + '\r\n\r\n'); if (head && head.length) up.write(head); socket.pipe(up); up.pipe(socket); });
+}
+
 /* ------------------------------- local server ------------------------------- */
 function handler(req, res) {
   let u; try { u = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400); return res.end(); }
+  if (orgAllowed(req, u)) return orgPass(req, res, u); // a team's server, for the app's own page (above)
   // Google and Apple: the sign-in page, and its answer.
   const kind = u.pathname === '/__vdex/google' ? 'google' : u.pathname === '/__vdex/icloud' ? 'icloud' : '';
   if (kind) {
@@ -183,6 +247,7 @@ function handler(req, res) {
 
 const listen = (port, host) => new Promise((resolve, reject) => {
   const s = http.createServer(handler);
+  s.on('upgrade', orgUpgrade);
   s.on('error', reject);
   s.listen(port, host, () => resolve(s));
 });
@@ -238,7 +303,8 @@ function createWindow() {
     minWidth: 360, minHeight: 600,
     title: 'Vdex', backgroundColor: '#14110f', autoHideMenuBar: true, show: false,
     icon: path.join(ROOT, 'icons', 'icon-512.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true },
+    // (the page is sandboxed, so its preload script can read no file: whether organisations are on is handed over as an argument)
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, additionalArguments: ORG_ON ? ['--vdex-org'] : [] },
   });
   if (readState().maximized) win.maximize();
   win.once('ready-to-show', () => {
@@ -305,7 +371,7 @@ app.whenReady().then(async () => {
     ipcMain, fromApp, shell, dir, getWindow: () => win,
     hasPriorData: () => fs.existsSync(stateFile()) && !readState().licence,
     mirror: { get: () => readState().licence || null, set: v => writeState({ licence: v }) },
-    site: !app.isPackaged && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(process.env.VDEX_LICENCE_SITE || '') ? process.env.VDEX_LICENCE_SITE : '', // tests only
+    site: TEST_SITE, // tests only
   });
   createWindow();
   initUpdater(() => win);
