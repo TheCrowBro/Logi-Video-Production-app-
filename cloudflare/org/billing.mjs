@@ -26,7 +26,7 @@
 // What a team keeps (its own storage, key `bill`): its trial's end, each subscription as Stripe last showed it, the
 // marks, and the days that follow (read-only since, the deletion day, more members than seats since). The state a
 // device is shown is worked out from those and the clock each time it is asked (view()).
-import { BILLING, LIMITS, seatsOf, filesQuota, textQuota } from '../../js/org/proto.js';
+import { BILLING, LIMITS, filesQuota, textQuota } from '../../js/org/proto.js';
 import { withTax } from '../../js/tax.js';
 import { now, DAY, conf, limit, reply, no, refuse, ready, same, meter, team as inTeam, signTicket, readTicket, randomId } from './secrets.mjs';
 import { readText, readJson } from './router.mjs';
@@ -140,7 +140,7 @@ export function view(team, { admin = false } = {}) {
     : !bill.trialEnds && !subs.some(([, s]) => s.kind === 'base' && !NEVER.includes(s.status || '')) ? 'unpaid' : 'readonly';
   const paying = state === 'paid' || state === 'late', stopped = state === 'readonly' || state === 'unpaid';
   const top = (good.length ? good : base).sort((a, b) => b[1].until - a[1].until)[0];
-  const seats = seatsOf(Math.min(LIMITS.extraSeatsMax, extra.reduce((n, [, s]) => n + (s.qty || 0), 0))) - BILLING.baseSeats + limit('baseSeats', BILLING.baseSeats);
+  const seats = limit('baseSeats', BILLING.baseSeats) + Math.min(LIMITS.extraSeatsMax, extra.reduce((n, [, s]) => n + (s.qty || 0), 0)); // 10, and the seats of each seat subscription that is paid for
   const readonlySince = state === 'readonly' ? bill.readonlySince || (bill.trialEnds && bill.trialEnds <= t ? bill.trialEnds : t) : null;
   const deleteOn = !stopped ? null : bill.deleteOn || (state === 'unpaid' ? t : readonlySince) + (state === 'unpaid' ? BILLING.unpaidDays : BILLING.readonlyDays) * DAY;
   const isOver = !stopped && c.members > seats;

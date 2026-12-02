@@ -9,7 +9,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
+// VDEX_138_STOP=1 ends the run at the first failure (for runs that take one rule out of the code and want to know
+// only whether some case notices).
+const ok = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : '')); if (!cond && process.env.VDEX_138_STOP) throw new Error('stopped at the first failure'); };
 const REPO = path.resolve(__dirname, '../..');
 const ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep, SITE } = require(path.join(REPO, 'tests/org-harness.cjs'));
