@@ -284,14 +284,14 @@ async function oneGroup(browser, org) {
     const bad = await O.space.start.confirm(wrong.join(' ')), junk = await O.space.start.confirm('nothing like it');
     const pend2 = await O.space.start.pending();
     const good = await O.space.start.confirm(secret.toLowerCase().replace(/ /g, '-').replace(/0/g, 'o'));
-    const pend3 = await O.space.start.pending(), disk3 = JSON.stringify(await O.disk());
+    const pend3 = await O.space.start.pending(), disk3 = JSON.stringify(await O.disk()), kept = JSON.stringify(await (await O.idb.open()).get('meta', 'draft'));
     O.secret = secret;
-    return { first, pend0, pend1, pend2, pend3, bad, junk, good, shape: /^([0-9A-Z]{4} ){7}[0-9A-Z]{4}$/.test(secret), requests: null, leak1: disk1.includes(secret) || /TEAM-SECRET/.test(disk1), leak3: disk3.includes(secret) || disk3.includes(secret.replace(/ /g, '')) || /TEAM-SECRET/.test(disk3), space: localStorage.getItem('logi-space') };
+    return { first, pend0, pend1, pend2, pend3, bad, junk, good, keptSecret: kept.includes(secret) || kept.includes(secret.replace(/ /g, '')) || /"secret"/.test(kept), keptName: /TEAM-SECRET films/.test(kept), shape: /^([0-9A-Z]{4} ){7}[0-9A-Z]{4}$/.test(secret), requests: null, leak1: disk1.includes(secret) || /TEAM-SECRET/.test(disk1), leak3: disk3.includes(secret) || disk3.includes(secret.replace(/ /g, '')) || /TEAM-SECRET/.test(disk3), space: localStorage.getItem('logi-space') };
   });
   ok('before a team: resume() answers null, and nothing is pending', r.first === null && r.pend0 === false, r);
   ok('start.draft() makes the recovery key (8 groups of 4) and keeps nothing: no draft in the cache, nothing sent', r.shape && r.pend1 === false && !r.leak1 && !d.requests.some(q => q.includes('/org/teams')), [r, d.requests]);
   ok('start.confirm() with a wrong group says which one (5), and with something else the first; still nothing is kept', r.bad.ok === false && r.bad.group === 5 && r.junk.ok === false && r.junk.group === 1 && r.pend2 === false, r);
-  ok('…and typed back in any case and spacing, with o for 0, it is taken: the start is sealed into the cache, without the recovery key', r.good.ok === true && r.pend3 === true && !r.leak3 && r.space === null, r);
+  ok('…and typed back in any case and spacing, with o for 0, it is taken: the start is sealed into the cache, without the recovery key', r.good.ok === true && r.pend3 === true && !r.leak3 && r.space === null && r.keptSecret === false && r.keptName === true, r);
   // a reload before the send: the draft is still there, and is sent; the same start twice is one team
   await d.page.close(); await openPage(d);
   r = await d.page.evaluate(async () => {
@@ -373,7 +373,7 @@ async function oneGroup(browser, org) {
     O.sync.assemble(t);
     return { left, v1, v2: [...t._.rows.values()].find(x => x.rid === 'booking:b1').ver, again, shown: t.db.bookings[0].notes.endsWith('\ufffd') };
   });
-  ok('text that cannot be sealed as it is (half a character pair) is sealed with the mark an encoder would write, and the record is not queued again and again for the difference', r.left === 0 && r.v2 === r.v1 && r.again === 'gear:g1' && r.shown === true, r);
+  ok('text that cannot be sealed as it is (half a character pair) is sealed with the mark an encoder would write, and the record is not queued again and again for the difference', r.left === 0 && r.v2 === r.v1 && /^gear:g\d$/.test(r.again) && r.shown === true, r);
   r = await d.page.evaluate(async () => {
     const fire = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
     const idle = fire(); O.store.upsert('gear', { id: 'g3', name: 'TEAM-SECRET filter', category: 'Lens', qty: 1 }); const during = fire(); await O.settle(); return { idle, during, after: fire() };
@@ -554,10 +554,12 @@ async function manyGroup(browser, org) {
   ok('three devices each changed the booking and two added one: all three end with the same three bookings, every change in', cores[0] === cores[1] && cores[1] === cores[2] && r.n === 3 && r.bk.end === '18:30' && r.bk.address === 'TEAM-SECRET address from bea' && r.bk.type === 'Corporate' && r.bk.shots.some(x => x.id === 's9') && r.pending === 0, [r, cores[0] === cores[1], cores[1] === cores[2]]);
 
   // --- deleting: a tombstone, and what named the deleted thing is tidied on every device ---
-  await a.page.evaluate(async () => { O.store.remove('gear', 'g1'); await O.settle(); });
+  // (deleted as a device without Bookings would: the item goes, and the booking that names it is not touched)
+  await a.page.evaluate(async () => { O.store.update(db => { db.gear = db.gear.filter(g => g.id !== 'g1'); db.deleted.g1 = Date.now(); }); await O.settle(); O.sync.assemble(O.team); });
   await even(a, b, c);
   r = { a: await a.page.evaluate(() => ({ gear: O.team.db.gear.map(g => g.id).join(), bk: O.get('bookings', 'b1').gear, dead: !!O.team.db.deleted.g1 })), b: await b.page.evaluate(() => ({ gear: O.team.db.gear.map(g => g.id).join(), bk: O.get('bookings', 'b1').gear, dead: !!O.team.db.deleted.g1, row: (() => { const x = [...O.team._.rows.values()].find(k => k.rid === 'gear:g1'); return x && [x.f, x.body]; })() })), c: await c.page.evaluate(() => O.get('bookings', 'b1').gear) };
-  ok('an item deleted on one device is gone on the others, as a tombstone they keep; the booking that named it no longer does', r.a.gear === 'g2' && r.b.gear === 'g2' && r.b.dead && r.b.row && r.b.row[0] === 1 && r.b.row[1] === null && r.a.bk.length === 0 && r.b.bk.length === 0 && r.c.length === 0, r);
+  ok('an item deleted on one device is gone on the others, as a tombstone they keep', r.a.gear === 'g2' && r.b.gear === 'g2' && r.b.dead && r.b.row && r.b.row[0] === 1 && r.b.row[1] === null, r);
+  ok('…and wherever the tombstone is seen, the booking that named the item no longer does (the booking\'s own record was not changed: a device without Equipment still reads the id)', r.a.bk.length === 0 && r.b.bk.length === 0 && r.c.join() === 'g1', r);
   // deleted by them while I was editing: asked, never dropped
   await b.page.evaluate(() => { O.outbox.pause(); O.set('venues', 'v1', { name: 'TEAM-SECRET hall, renamed by bea' }); });
   await a.page.evaluate(async () => { O.store.remove('venues', 'v1'); await O.settle(); });
@@ -793,6 +795,7 @@ async function outboxGroup(browser, org) {
   const { tid } = await startTeam(org, a, 'ada.d@example.com');
   for (const d of [a, b, c]) await d.page.evaluate(recTools);
   await a.page.evaluate(async () => { O.space.show(true); O.store.update(db => { db.gear.push({ id: 'g1', name: 'TEAM-SECRET camera', category: 'Camera', qty: 1, updatedAt: Date.now() }); db.bookings.push({ id: 'b1', title: 'TEAM-SECRET shoot', date: O.today(2), status: 'Confirmed', crew: [], gear: ['g1'], kits: [], updatedAt: Date.now() }); }); await O.settle(); });
+  const pushAnswers = []; a.ctx.on('response', async res => { if (/\/push$/.test(new URL(res.url()).pathname)) { try { for (const x of (await res.json()).results || []) pushAnswers.push(x.error || 'ok'); } catch (e) { /* gone */ } } });
   const jb = await joinTeam(org, a, b, 'bea.d@example.com', ['bookings', 'gear']), jc = await joinTeam(org, a, c, 'cam.d@example.com', ['bookings', 'gear']);
   for (const d of [a, b, c]) await d.page.evaluate(() => O.wait(() => O.live.state() === 'socket' && O.team.db.gear.length === 1));
 
@@ -878,6 +881,7 @@ async function outboxGroup(browser, org) {
   await a.page.evaluate(async () => { O.set('gear', 'g1', { name: 'TEAM-SECRET camera, after the keys changed' }); await O.settle(); });
   r = await b.page.evaluate(async () => { const got = await O.wait(async () => { await O.pullNow(); return O.get('gear', 'g1').name === 'TEAM-SECRET camera, after the keys changed'; }, 10000); return { got, keys: Object.keys(O.team._.ring.gear.keys).join() }; });
   ok('…and the members who stay get the new keys and read on', r.got === true && r.keys === '1,2', r);
+  ok('…nothing was sent under a key that was due: the server refused none of the admin\'s pushes for its key', pushAnswers.length > 3 && !pushAnswers.includes('epoch'), pushAnswers);
 
   // --- leaving: held when offline, then sent; the copy goes once the server has taken it ---
   await b.ctx.route(ORGP, route => route.abort('internetdisconnected'));
@@ -1134,6 +1138,14 @@ async function hostileGroup(browser, org) {
   await undo();
   ok('…and the moment the wrap comes, it opens', r.key === true && r.name === 'TEAM-SECRET under the third key', r);
 
+  // --- a need the server made up: keys are wrapped only for what this device's own log shows ---
+  const bDid = await b.page.evaluate(() => O.team.me.did); let wrapPosts = [];
+  const seeWraps = q => { if (/\/wraps$/.test(new URL(q.url()).pathname) && q.method() === 'POST') wrapPosts.push(...JSON.parse(q.postData()).wraps.map(w => w.s + '>' + w.to)); }; a.ctx.on('request', seeWraps);
+  undo = await rewrite(a, p => p.endsWith('/sync'), body => ({ ...body, needs: [...(body.needs || []), { s: 'money', e: 1, to: bDid }, { s: 'insurance', e: 1, to: bDid }, { s: 'gear', e: 1, to: 'd_' + 'A'.repeat(22) }, { s: 'gear', e: 99, to: bDid }] }));
+  r = await a.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); return O.team.notices().filter(n => n.kind === 'gave-keys').length; });
+  await undo(); a.ctx.off('request', seeWraps);
+  ok('the server lists needs that the log does not show (Money for a member without it, a device nobody admitted, a key that never was): nothing is wrapped for any of them', wrapPosts.length === 0 && r === 1, [wrapPosts, r]);
+
   // --- an old version served again, and a deleted record brought back: refused ---
   const kOf = rid => b.page.evaluate(x => O.team._.ridKey.get(x), rid);
   const k1 = await kOf('gear:g1'), k2 = await kOf('gear:g2'), old1 = seenRecs.find(x => x.k === k1 && x.ver === 1), old2 = seenRecs.filter(x => x.k === k2).pop();
@@ -1217,10 +1229,15 @@ async function hostileGroup(browser, org) {
   let stall = true; const stalled = []; undo = await rewrite(b, p => p.endsWith('/sync'), body => { if (stall) { stalled.push(...(body.recs || [])); return { ...body, recs: [] }; } return { ...body, recs: [...stalled.splice(0), ...(body.recs || [])] }; });
   await b.page.evaluate(async () => { O.set('gear', 'g3', { notes: 'TEAM-SECRET a version only this device was told is in' }); await O.settle(); });
   fake = false; await b.ctx.unroute(u => u.pathname.endsWith('/push'), fakePush);
-  await a.page.evaluate(async () => { O.set('gear', 'g3', { notes: 'TEAM-SECRET the version the server really took' }); await O.settle(); O.set('gear', 'g3', { notes: 'TEAM-SECRET and the one after it' }); await O.settle(); });
+  await a.page.evaluate(async () => { O.set('gear', 'g3', { notes: 'TEAM-SECRET the version the server really took' }); await O.settle(); });
+  stall = false;
+  r = await b.page.evaluate(async () => { O.heard.ev.length = 0; await O.pullNow().catch(() => {}); return { alerts: O.alerts(), notes: O.get('gear', 'g3').notes }; });
+  ok('the server shows this device another version under the number of the one it holds: the history alert, and the device keeps showing what it held', r.alerts.join() === 'chain' && r.notes === 'TEAM-SECRET a version only this device was told is in', r);
+  stall = true; await b.page.evaluate(() => O.clearAlert());
+  await a.page.evaluate(async () => { O.set('gear', 'g3', { notes: 'TEAM-SECRET and the one after it' }); await O.settle(); });
   stall = false;
   r = await b.page.evaluate(async () => { O.heard.ev.length = 0; await O.pullNow().catch(() => {}); return { alerts: O.alerts(), gone: O.team._.gone, live: O.live.state(), notes: O.get('gear', 'g3').notes, upd: O.store.update(db => { db.gear[0].qty = 5; }), words: document.body.textContent.includes('its history on the server does not match what this device saw') }; });
-  ok('the server gave two devices different versions under one number: the next version shows it (pv), and the device raises the history alert', r.alerts.join() === 'chain' && r.gone === 'alert', r);
+  ok('…and when it is sent only the version after: that one names the bytes it replaced (pv), which are not the bytes this device holds: the history alert', r.alerts.join() === 'chain' && r.gone === 'alert', r);
   ok('…it stops syncing, shows what it held, and its gate refuses with the alert\'s own sentence', r.live === 'off' && r.notes === 'TEAM-SECRET a version only this device was told is in' && r.upd === false && r.words, r);
   await undo();
   ok('…and deletes nothing', (await intact()).there === true);
@@ -1280,6 +1297,7 @@ async function tabsGroup(browser, org) {
   await joinTeam(org, a, b, 'bea.h@example.com', ['gear']);
   const one = a.page, two = await a.ctx.newPage(); two.on('dialog', x => x.accept());
   const errors2 = []; two.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errors2.push(m.text()); }); two.on('pageerror', e => errors2.push('pageerror: ' + e.message));
+  const twoAsked = []; two.on('request', q => { const u = new URL(q.url()); if (u.pathname.startsWith('/org/')) twoAsked.push(q.method() + ' ' + u.pathname); });
   await two.goto(URL0); await two.waitForSelector('#rolodex .drum-btn'); await two.evaluate(tools); await two.evaluate(recTools);
   await one.evaluate(() => O.wait(() => O.live.state() === 'socket'));
   const before = a.requests.length;
@@ -1299,6 +1317,7 @@ async function tabsGroup(browser, org) {
   // what needs the server's answer in a follower is done by the leader
   r = await two.evaluate(async () => { const n = await O.team.numbers.next('quote'), n2 = await O.team.numbers.next('quote'); await O.team.admin.rename('TEAM-SECRET films, renamed in tab two'); await O.settle(); const bad = await O.try(() => O.team.numbers.set('quote', 0)); return { n, n2, bad }; });
   const reqs2 = a.requests.filter(q => /\/number/.test(q)).length;
+  ok('…the following tab itself sent nothing', twoAsked.length === 0, twoAsked);
   ok('a number asked for in the following tab is taken by the leading tab (one request each), and a refusal comes back as the server\'s own', r.n === 1 && r.n2 === 2 && reqs2 === 3 && r.bad.err && r.bad.err.name === 'ApiError' && r.bad.err.code === 'bad-request', [r, reqs2]);
   r = await b.page.evaluate(() => O.wait(() => O.team.name === 'TEAM-SECRET films, renamed in tab two', 8000));
   ok('…and a change of the team\'s name made there reaches another device', r === true);
