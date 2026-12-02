@@ -383,7 +383,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       // bob's second device needs every key bob has, at the newest epoch; cy can supply them.
       // The admin rotates Equipment and wraps the new key for itself and the recovery key only: every other holder now
       // needs it. cy is given it; bob's second device still lacks it.
-      const b2 = bob.d2, e2 = ada.state.scopes.gear.e + 1, fresh = keys.newScope().key, rot = await ada.entry('rotate', { s: 'gear', e: e2, kc: await keys.kcOf(fresh) }), nextSt = await log.reduce(ada.state, rot);
+      const b2 = bob.d2, e2 = ada.state.scopes.gear.e + 1, fresh = keys.newScope().key, rot = await ada.entry('rotate', { s: 'gear', e: e2, kc: await keys.kcOf(fresh, ada.ring.gear.blind) }), nextSt = await log.reduce(ada.state, rot);
       ada.ring.gear = { blind: ada.ring.gear.blind, keys: { ...ada.ring.gear.keys, [e2]: fresh } };
       const bare = await ada.api('POST', '/t/' + tid + '/log', { prev: ada.state.head, entries: [rot], wraps: await ada.wraps([{ s: 'gear', e: e2, to: ada.did }], nextSt) });
       const rotated = await ada.api('POST', '/t/' + tid + '/log', { prev: ada.state.head, entries: [rot], wraps: await ada.wraps([{ s: 'gear', e: e2, to: ada.did }, { s: 'gear', e: e2, to: 'recovery' }], nextSt) });
@@ -426,6 +426,25 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const notAdmin = await bob.api('POST', '/t/' + tid + '/wraps/refuse', { clear: { by: cy.mid, to: bob.mid } }), cleared = await ada.api('POST', '/t/' + tid + '/wraps/refuse', { clear: { by: cy.mid, to: bob.mid } }), heard = await cy.api('POST', '/t/' + tid + '/wraps', { wraps: await cy.wraps([{ s: 'gear', e: need.e, to: bob.d4.did }]) });
       ok('…until the admin has looked and cleared the pair (admin only)', notAdmin.status === 403 && cleared.status === 200 && heard.status === 200 && heard.body.taken === 1, J([notAdmin.status, cleared.body, heard.body]));
       await ada.supply();
+      // A holder answers a newcomer's needs first, with the right key and another blind key (what records are filed
+      // under). The log's check covers both, so the newcomer's device refuses it as it refuses a wrong key, reports it
+      // against that sender, and keeps the admin's honest wrap that follows: it reads and writes where everyone does.
+      const invN = await ada.invite('nia@seven.example', ['gear'], { mail: false }), nia = await org.person('nia@seven.example'); note((await nia.signIn('join')).body);
+      await nia.join(tid, invN.mid, { email: nia.email }); await ada.sync();
+      const admN = await ada.post('admit', { mid: invN.mid, device: { did: nia.did, sign: nia.dev.pub.sign, dh: nia.dev.pub.dh }, via: 'auto', req: nia.req });
+      const needsN = (await cy.sync()).body.needs.filter(n => n.to === nia.did && cy.ring[n.s] && cy.ring[n.s].keys[n.e]), other = [];
+      for (const n of needsN) other.push(await keys.wrap({ tid, s: n.s, e: n.e, key: cy.ring[n.s].keys[n.e], blind: keys.newScope().blind, to: nia.did, toDh: nia.dev.pub.dh, by: cy.dev }));
+      const tookN = await cy.api('POST', '/t/' + tid + '/wraps', { wraps: other }), early = await ada.supply();
+      await nia.joined(); nia.cursor = ''; nia.refusedWraps = []; await nia.sync();
+      const badN = nia.refusedWraps.filter(r => r.w.by === cy.did), reportsN = [];
+      for (const r of badN) reportsN.push((await nia.api('POST', '/t/' + tid + '/wraps/refuse', await refusal(nia, r.w, r.why))).status);
+      ok('a wrap with the right key and another blind key: the server takes it (it cannot tell), the device it is for refuses every one of them as `kc`, keeps no key from them, and reports them against their sender', admN.status === 200 && needsN.length >= 2 && tookN.status === 200 && tookN.body.taken === needsN.length && badN.length === needsN.length && badN.every(r => r.why === 'kc') && Object.keys(nia.ring).length === 0 && reportsN.every(c => c === 200), J([admN.status, needsN.length, tookN.body, early.body, badN.map(r => r.why), Object.keys(nia.ring), reportsN]));
+      const late = await ada.supply(); nia.refusedWraps = []; await nia.sync();
+      const rightBlind = ['team', 'gear'].every(sc => nia.ring[sc] && Buffer.from(nia.ring[sc].blind).equals(Buffer.from(ada.ring[sc].blind)) && !nia.ring[sc].blinds);
+      const gid = 'gnia1', wrote = await nia.push('gear:' + gid, { id: gid, name: 'Slider', qty: 1 }), whereN = await keys.blindOf(ada.ring.gear.blind, 'gear:' + gid); await ada.sync();
+      const readN = await ada.openRec(ada.recs['gear|' + whereN]).then(i => i.body.name, e => e.code);
+      ok('…and the honest wrap that follows is taken and never reported for differing: the newcomer holds the scope\'s own blind key, files its record where every holder looks, and the admin opens it', late.status === 200 && late.body.taken >= needsN.length && nia.refusedWraps.length === 0 && rightBlind && !!wrote.result && wrote.result.ok === true && wrote.item.k === whereN && readN === 'Slider', J([late.body, nia.refusedWraps.map(r => r.why), rightBlind, wrote.result, wrote.item && wrote.item.k === whereN, readN]));
+      for (const p of [bob, cy]) await p.sync();
     }
     /* ------------------------ the test server's pass-through, for later tracks' browser specs ------------------------ */
     {

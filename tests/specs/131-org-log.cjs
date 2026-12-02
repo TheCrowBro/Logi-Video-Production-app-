@@ -40,7 +40,7 @@ async function cases(arg) {
   // A team in memory: its admin's device, its recovery key, a key for every scope, its log and the state so far.
   async function team() {
     const admin = await dev(), rec = await keys.newRecovery(), ring = {}, kcs = {};
-    for (const s of SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key); }
+    for (const s of SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key, k.blind); }
     const adminMid = newMid();
     const g = await log.genesis({ me: admin, admin: { mid: adminMid, ah: newAh() }, recovery: { ...rec.pub, kc: rec.kc }, kcs, terms: TERMS, at: T0 });
     const w = { tid: g.tid, admin, adminMid, rec, ring, kcs, genesis: g.entry, entries: [g.entry], state: await log.reduce(null, g.entry) };
@@ -63,7 +63,7 @@ async function cases(arg) {
     w.member = async pages => { const { mid } = await w.invite(pages); return { mid, d: await w.join(mid) }; };
     w.linkBody = async (mid, link, d, { did = d.did, prev = w.state.head, by = link.device } = {}) => ({ mid, device: { ...pub(d), did }, via: 'link', proof: await log.linkProof(by, { tid: w.tid, mid, did, prev }) });
     w.recoveryDevice = () => keys.openRecovery(rec.secret, rec.bundle, rec.pub);
-    w.rotate = async (me, s) => { const k = keys.newScope(), e = w.state.scopes[s].e + 1; await w.add(me, 'rotate', { s, e, kc: await keys.kcOf(k.key) }); return k; };
+    w.rotate = async (me, s) => { const k = keys.newScope(), e = w.state.scopes[s].e + 1; await w.add(me, 'rotate', { s, e, kc: await keys.kcOf(k.key, ring[s].blind) }); return k; };
     return w;
   }
 
@@ -346,7 +346,7 @@ async function cases(arg) {
     t('dueFor(): nothing for a device that is not in the team', same(log.dueFor(w.state, (await dev()).did, exp + 99 * DAY), []));
 
     /* ---------------------------------------------------- rule 8: rotate ---------------------------------------------------- */
-    const kc = await keys.kcOf(keys.newScope().key), e = s => w.state.scopes[s].e + 1;
+    const kc = await keys.kcOf(keys.newScope().key, keys.newScope().blind), e = s => w.state.scopes[s].e + 1;
     await twin('rule 8: a member\'s device cannot rotate a scope that is not due', 'not-due', w.says(sam.d, 'rotate', { s: 'crew', e: e('crew'), kc }), w.says(sam.d, 'rotate', { s: 'bookings', e: e('bookings'), kc }));
     t('rule 8: an admin device may rotate any scope at any time', (await w.says(w.admin, 'rotate', { s: 'crew', e: e('crew'), kc })) === 'ok');
     await twin('rule 8: the epoch is the one before plus one, not two', 'epoch', w.says(sam.d, 'rotate', { s: 'bookings', e: e('bookings') + 1, kc }));
@@ -360,7 +360,7 @@ async function cases(arg) {
   {
     const w = await team(), sam = await w.member(['bookings']), paper = await w.recoveryDevice(), d = await dev();
     await w.add(sam.d, 'drop', { did: (await w.join(sam.mid)).did }); // bookings and team are due before the recovery: a member's device could rotate them
-    const kc = await keys.kcOf(keys.newScope().key), rot = { s: 'bookings', e: 2, kc }, fresh = await keys.newRecovery(), newKey = { ...fresh.pub, kc: fresh.kc };
+    const kc = await keys.kcOf(keys.newScope().key, keys.newScope().blind), rot = { s: 'bookings', e: 2, kc }, fresh = await keys.newRecovery(), newKey = { ...fresh.pub, kc: fresh.kc };
     t('before a recovery, a member\'s device rotates a due scope it holds', (await w.says(sam.d, 'rotate', rot)) === 'ok');
     await w.add(paper, 'admit', { mid: w.adminMid, device: pub(d), via: 'recovery' });
     t('rule 9: after a recovery admission every scope is due', dueOf(w.state) === SCOPES.join(' '));

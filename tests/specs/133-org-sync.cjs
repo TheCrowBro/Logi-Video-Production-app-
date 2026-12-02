@@ -7,7 +7,7 @@
 // blocked. Every record of the test team carries the word TEAM-SECRET, so a leak shows wherever it lands.
 // ORG133S=<letters> runs some groups only (a: the cache and the request helper, b: one device, c: two and three
 // devices, d: the outbox, the gate and the lock, e: the socket and polling, f: chat and files, g: a hostile server,
-// h: two tabs, i: ways in and the recovery key).
+// h: two tabs, i: ways in and the recovery key, j: what a member's device cannot do to the others).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const { acceptTerms } = require('../helpers.cjs');
@@ -1307,10 +1307,13 @@ async function hostileGroup(browser, org) {
   await a.page.evaluate(async () => { O.ids.push(await O.say('g', 'TEAM-SECRET four')); O.ids.push(await O.say('g', 'TEAM-SECRET five')); });
   // a fresh device of the member sees the room with message 4 left out, though message 5 names it
   const b3 = await newDevice(browser, { ws: false }); await b3.page.evaluate(recTools); await b3.page.evaluate(chatTools);
-  await rewrite(b3, p => p.endsWith('/room/g'), body => ({ ...body, msgs: (body.msgs || []).filter(m => m.seq !== 4) }));
-  const s3 = await signIn(org, b3, 'bea.g@example.com', 'join');
-  r = await b3.page.evaluate(async ([t, m]) => { const j = await O.space.join({ tid: t, mid: m }); O.team = typeof j === 'string' ? await O.space.join.wait() : j; O.listen(); await O.wait(() => O.heard.ev.some(e => e[0] === 'alert'), 12000); return { alerts: O.heard.ev.filter(e => e[0] === 'alert').map(e => e[1].why), gone: O.team._.gone, there: await O.idb.exists() }; }, [s3.tid, s3.mid]);
-  ok('a message left out where a later message names it: fetched again, still missing, the history alert; nothing is deleted', r.alerts.join() === 'chain' && r.gone === 'alert' && r.there === true, r);
+  const undo3 = await rewrite(b3, p => p.endsWith('/room/g'), body => ({ ...body, msgs: (body.msgs || []).filter(m => m.seq !== 4) }));
+  const s3 = await signIn(org, b3, 'bea.g@example.com', 'join'), adaMid = await a.page.evaluate(() => O.team.me.mid);
+  r = await b3.page.evaluate(async ([t, m]) => { const j = await O.space.join({ tid: t, mid: m }); O.team = typeof j === 'string' ? await O.space.join.wait() : j; O.listen(); await O.wait(() => O.team.notices().some(n => n.kind === 'history'), 12000); await O.pullNow(); const room = await O.room('g'); return { alerts: O.heard.ev.filter(e => e[0] === 'alert').map(e => e[1].why), gone: O.team._.gone, there: await O.idb.exists(), room: room.map(x => x.seq).join(), hist: O.team.notices().filter(n => n.kind === 'history').map(n => n.mid), leak: /TEAM-SECRET five/.test(JSON.stringify(room)) }; }, [s3.tid, s3.mid]);
+  ok('a message left out where a later message names it: fetched again, still missing, so the later message is not shown and a notice names its signer; never the history alert (what a message says of the one before it is its writer\'s word), and the device goes on syncing', r.alerts.length === 0 && r.gone === '' && r.there === true && r.room === '1,2,3' && !r.leak && r.hist.join() === adaMid, [r, adaMid]);
+  await undo3();
+  r = await b3.page.evaluate(async () => { await O.team._.run(() => O.team._.sync.tail('g')); const room = await O.room('g'); return { room: room.map(x => x.seq + (x.gone ? 'x' : x.text.slice(12))).join(), alerts: O.heard.ev.filter(e => e[0] === 'alert').length, hist: O.team.notices().filter(n => n.kind === 'history').length }; });
+  ok('…and once the server shows the message that was left out, the one that names it opens too', r.room === '1one,2x,3three,4four,5five' && r.alerts === 0 && r.hist === 1, r);
   await b3.ctx.close();
 
   // --- what only a server can do to records and the log: the history alert, and never a deletion ---
@@ -1326,24 +1329,26 @@ async function hostileGroup(browser, org) {
   fake = false; await b.ctx.unroute(isPush, fakePush);
   await a.page.evaluate(async () => { O.set('gear', 'g3', { notes: 'TEAM-SECRET the version the server really took' }); await O.settle(); });
   stall = false;
-  r = await b.page.evaluate(async () => { O.heard.ev.length = 0; await O.pullNow().catch(() => {}); return { alerts: O.alerts(), notes: O.get('gear', 'g3').notes }; });
-  ok('the server shows this device another version under the number of the one it holds: the history alert, and the device keeps showing what it held', r.alerts.join() === 'chain' && r.notes === 'TEAM-SECRET a version only this device was told is in', r);
-  stall = true; await b.page.evaluate(() => O.clearAlert());
+  r = await b.page.evaluate(async () => { O.heard.ev.length = 0; await O.pullNow().catch(() => {}); return { alerts: O.alerts(), gone: O.team._.gone, live: O.live.state(), notes: O.get('gear', 'g3').notes, upd: O.store.update(db => { db.gear[0].qty = 5; }), words: document.body.textContent.includes('its history on the server does not match what this device saw') }; });
+  ok('the server shows this device another version under the number of the one it holds: the history alert, and the device keeps showing what it held', r.alerts.join() === 'chain' && r.gone === 'alert' && r.notes === 'TEAM-SECRET a version only this device was told is in', r);
+  ok('…it stops syncing, and its gate refuses with the alert\'s own sentence', r.live === 'off' && r.upd === false && r.words, r);
+  ok('…and deletes nothing', (await intact()).there === true);
+  r = await b.page.evaluate(async () => { const res = await O.team.recheck(); O.heard.ev.length = 0; await O.pullNow(); return { res, gone: O.team._.gone, alerts: O.alerts(), notes: O.get('gear', 'g3').notes }; });
+  ok('…Check again clears it (the log itself is whole), and the same answer from the server does not raise it a second time: that version is remembered as refused', r.res === true && r.gone === '' && r.alerts.length === 0 && r.notes === 'TEAM-SECRET a version only this device was told is in', r);
+  stall = true;
   await a.page.evaluate(async () => { O.set('gear', 'g3', { notes: 'TEAM-SECRET and the one after it' }); await O.settle(); });
   stall = false;
-  r = await b.page.evaluate(async () => { O.heard.ev.length = 0; await O.pullNow().catch(() => {}); return { alerts: O.alerts(), gone: O.team._.gone, live: O.live.state(), notes: O.get('gear', 'g3').notes, upd: O.store.update(db => { db.gear[0].qty = 5; }), words: document.body.textContent.includes('its history on the server does not match what this device saw') }; });
-  ok('…and when it is sent only the version after: that one names the bytes it replaced (pv), which are not the bytes this device holds: the history alert', r.alerts.join() === 'chain' && r.gone === 'alert', r);
-  ok('…it stops syncing, shows what it held, and its gate refuses with the alert\'s own sentence', r.live === 'off' && r.notes === 'TEAM-SECRET a version only this device was told is in' && r.upd === false && r.words, r);
+  r = await b.page.evaluate(async () => { O.heard.ev.length = 0; const before = O.team.notices().filter(n => n.kind === 'history').length; await O.pullNow().catch(() => {}); const t = O.team; return { alerts: O.alerts(), gone: t._.gone, live: O.live.state(), notes: O.get('gear', 'g3').notes, why: O.refusals(), hist: t.notices().filter(n => n.kind === 'history').map(n => n.mid).slice(before), admin: t.state.admin }; });
+  ok('…and when it is sent only the version after, which names the bytes it replaced (pv) and those are not the bytes this device holds: that is its writer\'s word, so it is refused (chain) with a notice naming the writer, never the alert; the device keeps what it held and goes on syncing', r.alerts.length === 0 && r.gone === '' && r.live !== 'off' && r.why.join() === 'chain' && r.hist.join() === r.admin && r.notes === 'TEAM-SECRET a version only this device was told is in', r);
   await undo();
-  ok('…and deletes nothing', (await intact()).there === true);
   // (that record is put right for the rest of this group: the device takes the server's copy afresh)
   await b.page.evaluate(async () => { const x = O.team._, k = x.ridKey.get('gear:g3'); x.rows.delete(k); x.ridKey.delete('gear:g3'); await x.db.del('recs', k); x.cursor = ''; await O.clearAlert(); await O.pullNow(); });
   // a record whose named head is not this device's own entry at that number
   r = await b.page.evaluate(async () => { const x = O.team._, n = x.head.n, real = x.states.get(n); x.states.set(n, Object.freeze({ ...real, head: 'A'.repeat(43) })); O.heard.ev.length = 0; return n; });
   await a.page.evaluate(async () => { O.set('gear', 'g4', { notes: 'TEAM-SECRET names the head' }); await O.settle(); });
-  r = await b.page.evaluate(async () => { await O.wait(() => O.alerts().length > 0, 8000); return { alerts: O.alerts(), notes: O.get('gear', 'g4').notes }; });
-  ok('a record that names, at a number this device holds, another head than its own entry there: the history alert (two histories were shown)', r.alerts.join() === 'head' && r.notes === undefined, r);
-  await b.page.evaluate(async () => { const x = O.team._; x.states.clear(); x.states.set(x.state.n, x.state); await O.clearAlert(); await O.pullNow(); });
+  r = await b.page.evaluate(async () => { await O.wait(() => O.refusals().includes('writer'), 8000); const t = O.team, ev = O.heard.ev.filter(e => e[0] === 'refused').map(e => e[1]); return { alerts: O.alerts(), gone: t._.gone, notes: O.get('gear', 'g4').notes, why: O.refusals(), by: ev.map(e => e.by), hist: t.notices().filter(n => n.kind === 'history').map(n => n.mid), admin: t.state.admin, adminDid: Object.keys(t.state.members[t.state.admin].devices)[0], differ: Object.keys(t._.settings.differ || {}) }; });
+  ok('a record that names, at a number this device holds, another head than its own entry there: refused (writer), with the signing device named, and not shown; from one member it is a notice and never the history alert', r.alerts.length === 0 && r.gone === '' && r.notes === undefined && r.why.join() === 'writer' && r.by.join() === r.adminDid && r.hist.includes(r.admin) && r.differ.join() === r.admin, r);
+  await b.page.evaluate(async () => { const x = O.team._; x.states.clear(); x.states.set(x.state.n, x.state); x.local.clear(); await O.pullNow(); });
   // removed, or ended, with nothing that proves it
   undo = await rewrite(b, p => /\/t\//.test(p), () => ({ __status: 403, body: { error: 'removed' } }));
   r = await b.page.evaluate(async () => { await O.pullNow().catch(() => {}); return { alerts: O.alerts(), gone: O.team._.gone, events: O.heard.ev.filter(e => e[0] === 'gone').length }; });
@@ -1434,6 +1439,109 @@ async function tabsGroup(browser, org) {
   await b.ctx.close(); await a.ctx.close();
 }
 
+/* ============================== j: what a member's device cannot do to the others ============================== */
+// A device that misbehaves, with the app's own modules: it seals what an honest Vdex never would, with its own keys.
+const badTools = () => {
+  const id22 = () => O.keys.b64u.enc(crypto.getRandomValues(new Uint8Array(16))).slice(0, 22), WRONG = 'A'.repeat(43);
+  // A record: a new one, or the next version of one this device holds. hh: the log's real number with another hash.
+  // pv: it names another version before it than the one everyone holds.
+  O.badRec = async (list, id, patch, { hh = false, pv = false } = {}) => {
+    const x = O.team._, rid = O.proto.LIST_KIND[list] + ':' + id, k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null;
+    const item = await O.envelope.sealRecord({ tid: x.tid, me: x.me, head: hh ? { n: x.head.n, h: WRONG } : x.head, ring: x.ring, rid, ver: row ? row.ver + 1 : 1, pv: row ? (pv ? 'A'.repeat(16) : await O.envelope.pvOf(row.ct)) : '', body: { ...(row ? row.body : { id }), ...patch, updatedAt: Date.now() }, at: Date.now() });
+    return (await x.req('push', { body: { items: [{ ...item, base: row ? row.ver : 0 }] } })).results[0];
+  };
+  // A message. hh: as above. after: the message it says it follows.
+  O.badMsg = async (room, text, { hh = false, after = null } = {}) => {
+    const x = O.team._, c = await x.sync.chat(room), top = Math.max(0, ...c.msgs.keys()), last = top ? c.msgs.get(top) : null, id = id22();
+    const m = await O.envelope.sealMessage({ tid: x.tid, me: x.me, head: hh ? { n: x.head.n, h: WRONG } : x.head, ring: x.ring, room, id, ver: 1, after: after || (last ? [last.seq, last.id, last.mid] : [0, '', '']), mid: O.team.me.mid, text, at: Date.now() });
+    return { id, seq: (await x.req('msg', { body: { room, id, ver: 1, e: m.e, f: m.f, ct: m.ct, files: [] } })).seq };
+  };
+  O.alerts = () => O.heard.ev.filter(e => e[0] === 'alert').map(e => e[1].why);
+  O.refusals = () => O.heard.ev.filter(e => e[0] === 'refused').map(e => e[1]);
+  O.hist = () => O.team.notices().filter(n => n.kind === 'history').map(n => ({ mid: n.mid, did: n.did }));
+  // how this device stands: whether it syncs, what it was told, and whether anything forged is shown
+  O.stands = async () => { const t = O.team, room = await O.room('g'); return { gone: t._.gone, alerts: O.alerts(), live: O.live.state(), hist: O.hist(), why: [...new Set(O.refusals().map(r => r.why))].sort().join(), by: [...new Set(O.refusals().map(r => r.by).filter(Boolean))], forged: /TEAM-SECRET forged/.test(JSON.stringify(t.db) + JSON.stringify(room)), gear: t.db.gear.map(g => g.id).sort().join(), room: room.map(m => m.text.slice(12)).join('|'), gate: t.gate({ quiet: true }) }; };
+};
+async function memberGroup(browser, org) {
+  const a = await newDevice(browser), b = await newDevice(browser), c = await newDevice(browser), c2 = await newDevice(browser), d = await newDevice(browser), all = [a, b, c, c2, d];
+  const { tid } = await startTeam(org, a, 'ada.j@example.com');
+  for (const p of all) { await p.page.evaluate(recTools); await p.page.evaluate(chatTools); await p.page.evaluate(badTools); }
+  await a.page.evaluate(async () => { O.space.show(true); O.store.update(db => { for (const [id, name] of [['g1', 'camera'], ['g2', 'lens'], ['g3', 'tripod']]) db.gear.push({ id, name: 'TEAM-SECRET ' + name, category: 'Camera', qty: 1, updatedAt: Date.now() }); }); await O.settle(); await O.say('g', 'TEAM-SECRET one'); });
+  const jb = await joinTeam(org, a, b, 'bea.j@example.com', ['gear']), jc = await joinTeam(org, a, c, 'cal.j@example.com', ['gear']), jd = await joinTeam(org, a, d, 'dee.j@example.com', ['gear']);
+  const s2 = await signIn(org, c2, 'cal.j@example.com', 'join');   // the same member's second device
+  await c2.page.evaluate(async ([t, m]) => { const j = await O.space.join({ tid: t, mid: m }); O.team = typeof j === 'string' ? await O.space.join.wait() : j; O.listen(); O.space.show(true); await O.settle(); }, [s2.tid, s2.mid]);
+  for (const p of all) await p.page.evaluate(() => O.wait(async () => O.live.state() === 'socket' && O.team.db.gear.length === 3 && (await O.room('g')).length === 1));
+  await even(...all);
+  const dids = {}; for (const [n, p] of [['a', a], ['b', b], ['c', c], ['c2', c2], ['d', d]]) dids[n] = await p.page.evaluate(() => O.team.me.did);
+  const honest = [a, b, d], stand = async ps => { const out = []; for (const p of ps) out.push(await p.page.evaluate(() => O.stands())); return out; };
+
+  // --- one member, two devices: everything a signed item can say wrong about history ---
+  const adaMid = await a.page.evaluate(() => O.team.me.mid);
+  let r = { rec: await c.page.evaluate(() => O.badRec('gear', 'gx1', { name: 'TEAM-SECRET forged item', category: 'Camera', qty: 1 }, { hh: true })), edit: await c.page.evaluate(() => O.badRec('gear', 'g1', { notes: 'TEAM-SECRET forged edit' }, { hh: true })),
+    msg: await c2.page.evaluate(() => O.badMsg('g', 'TEAM-SECRET forged message', { hh: true })), pv: await c2.page.evaluate(() => O.badRec('gear', 'g2', { notes: 'TEAM-SECRET forged version' }, { pv: true })) };
+  r.after = await c.page.evaluate(m => O.badMsg('g', 'TEAM-SECRET forged place', { after: [1, 'B'.repeat(22), m] }), adaMid);
+  ok('(the server takes all of it: it cannot read what a sealed record or message says about history)', r.rec.ok && r.edit.ok && r.pv.ok && r.msg.seq === 2 && r.after.seq === 3, r);
+  await even(...honest); await even(...honest);
+  let st = await stand(honest);
+  ok('one member\'s two devices send a record and a message naming another hash for the log, a record naming another version before it, and a message naming another message before it: no other device raises the history alert, and each goes on syncing', st.every(x => x.gone === '' && x.alerts.length === 0 && x.live === 'socket' && x.gate === true), st);
+  ok('…each refuses every one of them (`writer` for the hash, `chain` for the version and the place) and shows none: not the new item, not the edits, not the messages', st.every(x => x.why === 'chain,writer' && !x.forged && x.gear === 'g1,g2,g3' && x.room === 'one'), st);
+  ok('…and each raises one notice for it, naming the member and one of that member\'s devices: one a day for a member, however many devices and items', st.every(x => x.hist.length === 1 && x.hist[0].mid === jc.mid && [dids.c, dids.c2].includes(x.hist[0].did) && x.by.length === 2 && x.by.every(id => [dids.c, dids.c2].includes(id))), [st.map(x => [x.hist, x.by]), jc.mid, dids]);
+  // what the honest devices do after it is not held up by it: the same records, the same room
+  await a.page.evaluate(async () => { O.set('gear', 'g1', { notes: 'TEAM-SECRET honest one' }); O.set('gear', 'g2', { notes: 'TEAM-SECRET honest two' }); await O.settle(); await O.say('g', 'TEAM-SECRET two'); });
+  await even(...honest);
+  await b.page.evaluate(async () => { O.set('gear', 'g2', { location: 'TEAM-SECRET shelf' }); await O.settle(); await O.say('g', 'TEAM-SECRET three'); });
+  await even(...honest); await even(...honest);
+  st = await stand(honest);
+  const g = []; for (const p of honest) g.push(await p.page.evaluate(() => [O.get('gear', 'g1').notes, O.get('gear', 'g2').notes, O.get('gear', 'g2').location, O.team.pending().n, O.team.notSaved().length].join('|')));
+  ok('a refused record does not hold its record up: the edits honest devices make after it, on the same records, reach every honest device', g.every(x => x === 'TEAM-SECRET honest one|TEAM-SECRET honest two|TEAM-SECRET shelf|0|0') && (await same(honest, ['gear'])) === true, g);
+  ok('…and a refused message does not hold its room up: the messages after it are shown in order on every honest device, with nothing forged among them', st.every(x => x.room === 'one|two|three' && !x.forged && x.alerts.length === 0 && x.hist.length === 1), st);
+  r = await b.page.evaluate(async () => { const before = O.refusals().length, n = O.team.notices().length; await O.team._.run(() => O.team._.sync.tail('g')); await O.pullNow(); const c = O.team._.chats.get('g'); return { again: O.refusals().length - before, notices: O.team.notices().length - n, hi: c.hi, seq: c.seq, unread: O.team.rooms().find(x => x.room === 'g').n }; });
+  ok('…a refused message is remembered at its place: served again it is not judged or said again, and the room is not fetched over and over for it', r.again === 0 && r.notices === 0 && r.hi === 5 && r.seq === 5, r);
+  // the member's own devices run an honest Vdex underneath: they refuse what the other one forged, too
+  await even(c, c2); st = await stand([c, c2]);
+  ok('(the member\'s own devices, which hold the same log, refuse those items as every device does)', st.every(x => x.gone === '' && !x.forged && x.hist.length === 1), st);
+
+  // --- two members: that is how a split history shown by the server would look, so it is the alert ---
+  r = await d.page.evaluate(() => O.badRec('gear', 'gx2', { name: 'TEAM-SECRET forged by another member', category: 'Camera', qty: 1 }, { hh: true }));
+  for (const p of [a, b]) await p.page.evaluate(async () => { await O.pullNow().catch(() => {}); await O.wait(() => O.alerts().length > 0, 8000); });
+  st = await stand([a, b]);
+  ok('when a second member\'s device also names another hash for the log, every device that sees both raises the history alert (fork): it stops syncing, deletes nothing, and its gate refuses', r.ok && st.every(x => x.alerts.join() === 'fork' && x.gone === 'alert' && x.live === 'off' && x.gate === false && x.gear === 'g1,g2,g3' && x.room === 'one|two|three' && !x.forged), st);
+  ok('…with a notice for each of the two members', st.every(x => x.hist.length === 2 && x.hist.map(h => h.mid).sort().join() === [jc.mid, jd.mid].sort().join()), st.map(x => x.hist));
+
+  // --- "Check again": the alert is not for ever ---
+  // (asked from a second tab of the admin's browser: the tab that leads does it, paused as it is)
+  const two = await a.ctx.newPage(); await two.goto(URL0); await two.waitForSelector('#rolodex .drum-btn'); await two.evaluate(tools);
+  r = await two.evaluate(async () => { O.team = await O.space.resume(); const was = { gone: O.team._.gone, leader: O.team._.leader }; const res = await O.try(() => O.team.recheck()); await O.wait(() => O.team._.gone === '', 5000); return { was, res, gone: O.team._.gone, gate: O.team.gate({ quiet: true }) }; });
+  await two.close();
+  ok('recheck() asks for the whole log again and verifies it against what this device holds: it does, so the alert is cleared, in the tab that asked and in the tab that leads', r.was.gone === 'alert' && r.was.leader === false && r.res.ok === true && r.gone === '' && r.gate === true, r);
+  r = await a.page.evaluate(async () => { await O.wait(() => O.live.state() === 'socket', 8000); const x = O.team._; O.heard.ev.length = 0; O.set('gear', 'g3', { notes: 'TEAM-SECRET after the check' }); await O.settle(); return { gone: x.gone, alert: x.alert, kept: (await x.db.get('meta', 'settings')).alert, live: O.live.state(), pending: O.team.pending().n, gear: O.team.db.gear.map(g => g.id).sort().join(), forged: /TEAM-SECRET forged/.test(JSON.stringify(O.team.db)), differ: Object.keys(x.settings.differ).length }; });
+  ok('…syncing goes on (the socket is up, an edit is sent), nothing of the alert is kept, and what was refused stays refused', r.gone === '' && r.alert === null && r.kept === undefined && r.live === 'socket' && r.pending === 0 && r.gear === 'g1,g2,g3' && !r.forged && r.differ === 2, r);
+  r = await b.page.evaluate(async () => { const res = await O.team.recheck(); await O.wait(() => O.live.state() === 'socket', 8000); O.heard.ev.length = 0; await O.even(); return { res, notes: O.get('gear', 'g3').notes, gone: O.team._.gone }; });
+  ok('…on the other member\'s device too: it takes what the admin wrote after the check', r.res === true && r.gone === '' && r.notes === 'TEAM-SECRET after the check', r);
+  // the two members who caused it are remembered: more of the same from them does not raise it again
+  await c.page.evaluate(() => O.badRec('gear', 'gx3', { name: 'TEAM-SECRET forged again', category: 'Camera', qty: 1 }, { hh: true }));
+  await d.page.evaluate(() => O.badMsg('g', 'TEAM-SECRET forged again', { hh: true }));
+  await even(a, b); st = await stand([a, b]);
+  ok('…the members who caused it are remembered: more such items from them are refused and raise no alert again', st.every(x => x.gone === '' && x.alerts.length === 0 && !x.forged && x.gear === 'g1,g2,g3' && x.hist.length === 2), st);
+  // …a further member does. (b's own device runs an honest Vdex underneath: it sees its member's forged item as the admin's does.)
+  await b.page.evaluate(() => O.badRec('gear', 'gx4', { name: 'TEAM-SECRET forged by a third member', category: 'Camera', qty: 1 }, { hh: true }));
+  for (const p of [a, b]) await p.page.evaluate(async () => { await O.pullNow().catch(() => {}); await O.wait(() => O.alerts().length > 0, 8000); });
+  st = await stand([a, b]);
+  ok('…a further member\'s device naming another hash raises it again', st.every(x => x.alerts.join() === 'fork' && x.gone === 'alert' && x.hist.length === 3), st);
+  // recheck() against a server whose log is not the one this device holds: the alert stays
+  let how = 'entry', undo = await rewrite(b, p => p.endsWith('/log'), body => (how === 'entry' ? { ...body, entries: (body.entries || []).map((e, i) => (i === 1 ? { ...e, at: e.at + 1 } : e)) } : how === 'head' ? { ...body, head: { n: body.head.n, h: 'B'.repeat(43) } } : how === 'short' ? { ...body, entries: (body.entries || []).slice(0, 2), more: false } : null));
+  r = { entry: await b.page.evaluate(() => O.team.recheck()) }; how = 'head'; r.head = await b.page.evaluate(() => O.team.recheck()); how = 'short'; r.short = await b.page.evaluate(() => O.team.recheck());
+  r.after = await b.page.evaluate(async () => ({ gone: O.team._.gone, why: O.team._.alert && O.team._.alert.why, live: O.live.state(), there: await O.idb.exists(), gear: O.team.db.gear.length }));
+  ok('recheck() with a log that does not verify, a head that is not the end of the log shown, or a log that stops below this device\'s head: false each time, and the alert stays with everything kept', r.entry === false && r.head === false && r.short === false && r.after.gone === 'alert' && r.after.why === 'fork' && r.after.live === 'off' && r.after.there && r.after.gear === 3, r);
+  how = ''; await undo();
+  r = await b.page.evaluate(async () => { const res = await O.team.recheck(); return { res, gone: O.team._.gone }; });
+  await b.page.close(); await openPage(b); for (const tl of [recTools, chatTools, badTools]) await b.page.evaluate(tl);
+  r.restart = await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await O.wait(() => O.live.state() === 'socket', 8000); return { gone: O.team._.gone, live: O.live.state(), hist: O.hist().length, differ: Object.keys(O.team._.settings.differ || {}).length }; });
+  ok('…and with the server\'s own log again it clears; after a restart the device syncs, with its notices and who was counted still there', r.res === true && r.gone === '' && r.restart.gone === '' && r.restart.live === 'socket' && r.restart.hist === 3 && r.restart.differ === 3, r);
+  await a.page.evaluate(() => O.team.recheck());
+  return { a, b, c, c2, d, jb, jc, jd, dids, tid, stand };
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' }, limits: LIMITS });
@@ -1447,6 +1555,7 @@ async function tabsGroup(browser, org) {
     if (want('g')) await hostileGroup(browser, org);
     if (want('h')) await tabsGroup(browser, org);
     if (want('f')) { const f = await chatGroup(browser, org); await f.a.ctx.close(); await f.b.ctx.close(); }
+    if (want('j')) { const j = await memberGroup(browser, org); for (const p of [j.a, j.b, j.c, j.c2, j.d]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
 })();

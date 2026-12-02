@@ -8,6 +8,10 @@
 //   text = utf8(canon(inner)) | 0x80 | 0x00 … up to the padded size (one of padSizes(), counted sealed)
 // Opening returns the inner only after every step of §8.3 has passed, and nothing before: each failure is an
 // EnvelopeError with a code of REFUSED. Which step each line below is, is written beside it.
+//
+// What an item says about history (the log's hash at the head it names, the version it replaces, the message it
+// follows) is its writer's word, not the server's. So the writer's signature is checked before any of it is looked at,
+// and where it does not fit what this device holds the error carries `by`: the id of the device that signed it.
 import { MAGIC, INFO, FLAGS, SCOPES, SCOPE_ID, LIMITS, ENVELOPE_V, LIST_KIND, SINGLE_KIND, REFUSED, padSizes, padTo, scopeOfKind, scopeOfRoom, mayWriteKind } from './proto.js';
 import { b64u, utf8, canon, sha256, blindOf, verify } from './keys.js';
 import { memberOf, roleOf, scopesOf } from './log.js';
@@ -17,6 +21,8 @@ export class EnvelopeError extends Error {
   constructor(code, detail) { super(detail ? code + ': ' + detail : code); this.name = 'EnvelopeError'; this.code = REFUSED.includes(code) ? code : 'format'; this.detail = detail || ''; }
 }
 const no = (code, detail) => { throw new EnvelopeError(code, detail); };
+// A signed item that names another history than this device holds: refused like any other, and it says who signed it.
+const differs = (code, detail, by) => { const e = new EnvelopeError(code, detail); e.by = by; throw e; };
 const subtle = () => globalThis.crypto.subtle;
 const random = n => globalThis.crypto.getRandomValues(new Uint8Array(n));
 
@@ -80,17 +86,20 @@ async function open(h, info, ring, aad) {
   let inner, text; try { text = decoder.decode(padded.subarray(0, end)); inner = JSON.parse(text); if (!isObj(inner) || canon(inner) !== text) throw 0; } catch { no('format', 'not one canonical inner'); }
   return { inner, blind: k.blind };
 }
-// Step 4, shared: the writer was a device at the head it names, held the scope there, and sealed with that head's epoch.
-async function writer(inner, h, ctx) {
+// Steps 4 and 5, shared: the writer was a device at the number it names, by this device's own log, and signed the item
+// (`purpose`: 'rec' or 'msg'); it held the scope there and sealed with that head's epoch. `fits`: the hash it names for
+// that number is this device's. The caller refuses one that does not fit after its own checks of step 4, with differs().
+async function writer(inner, h, ctx, purpose) {
   const state = await ctx.stateAt(inner.hn);
   if (!state) no('ahead', 'it names a head this device does not have');
-  const head = ctx.headAt ? await ctx.headAt(inner.hn) : state.head;
-  if (state.n !== inner.hn || typeof head !== 'string' || head !== state.head || head.slice(0, 22) !== inner.hh) no('writer', 'head');
   const mid = memberOf(state, inner.by);
   if (!mid) no('writer', 'not a device at that head');
+  const sign = state.members[mid].devices[inner.by].sign;
+  if (!(await verify(sign, purpose, inner, inner.sig))) no('sig');                                      // 5: before anything it says about history
   if (!scopesOf(state, inner.by).includes(h.scope)) no('writer', 'the writer did not hold the scope');
   if (state.scopes[h.scope].e !== h.epoch) no('writer', 'not the epoch of the head it names');
-  return { state, mid, role: roleOf(state, inner.by), sign: state.members[mid].devices[inner.by].sign };
+  const head = ctx.headAt ? await ctx.headAt(inner.hn) : state.head;
+  return { state, mid, role: roleOf(state, inner.by), sign, fits: state.n === inner.hn && typeof head === 'string' && head === state.head && head.slice(0, 22) === inner.hh };
 }
 
 /* ---------------------------------------------------- records ---------------------------------------------------- */
@@ -133,14 +142,14 @@ export async function openRecord(item, ctx) {
   if (inner.ver !== item.ver) no('format', 'not the version it is filed as');                         // 2
   if (h.gone !== !has(inner, 'body')) no('format', 'the tombstone flag and the body are out of step'); // 2
   if (scopeOfKind(parts.kind) !== h.scope) no('kind', 'the kind does not live in that scope');        // 3
-  const w = await writer(inner, h, ctx);                                                              // 4
+  const w = await writer(inner, h, ctx, 'rec');                                                       // 4, 5
   if (!mayWriteKind(w.role, parts.kind)) no('writer', 'the writer may not write that kind');          // 4
   if (parts.kind === 'dev' && parts.id !== inner.by) no('writer', 'a device record is written by its device'); // 4
-  if (!(await verify(w.sign, 'rec', inner, inner.sig))) no('sig');                                    // 5
+  if (!w.fits) differs('writer', 'head', inner.by);                                                   // 4
   if (!(inner.ver > (Number(await ctx.floor(item.k)) || 0))) no('replay', 'not newer than what this device has seen'); // 6
   const held = await ctx.held(item.k);
   if (held && inner.hn < held.hn) no('stale-head', 'it names an older head than the version held');   // 7
-  if (held && held.ver === inner.ver - 1 && inner.pv !== (await pvOf(held.ct))) no('chain', 'it does not replace the version this device holds'); // 8
+  if (held && held.ver === inner.ver - 1 && inner.pv !== (await pvOf(held.ct))) differs('chain', 'it does not replace the version this device holds', inner.by); // 8
   if (!h.gone) inner.body = bodyOf(parts, inner.body);                                                // 9
   return inner;
 }
@@ -202,23 +211,23 @@ export async function openMessage(item, ctx) {
   if (inner.ver !== item.ver) no('format', 'not the version it is filed as');                         // 2
   if (h.gone !== !(has(inner, 'text') || has(inner, 'files'))) no('format', 'the tombstone flag and the text are out of step'); // 2
   if (scopeOfRoom(inner.room) !== h.scope) no('kind', 'the room is not sealed with that scope');      // 3
-  const w = await writer(inner, h, ctx);                                                              // 4
+  const w = await writer(inner, h, ctx, 'msg');                                                       // 4, 5
   // …the author is the signer's member, or, in an edit or a deletion, the signer's member is the author or the admin;
   if (inner.ver === 1 ? inner.mid !== w.mid : inner.mid !== w.mid && w.role !== 'admin') no('writer', 'not the author, and not the admin'); // 4 (§9.5)
   if (inner.mid !== item.mid) no('writer', 'not the author it is filed under');                       // 4
   if (has(inner, 'edited') && isObj(inner.edited) && inner.edited.by !== w.mid) no('writer', 'edited by another than its signer'); // 4
-  if (!(await verify(w.sign, 'msg', inner, inner.sig))) no('sig');                                    // 5
+  if (!w.fits) differs('writer', 'head', inner.by);                                                   // 4
   if (!(inner.ver > (Number(await ctx.floorMsg(inner.id)) || 0))) no('replay', 'not newer than what this device has seen'); // 6
   // …the author and the place never change between versions;
   const held = await ctx.heldMsg(inner.id);
   if (held && inner.mid !== held.mid) no('writer', 'the author changed between versions');            // §9.2
-  if (held && canon(inner.after) !== canon(held.after)) no('chain', 'the place changed between versions'); // §9.2
+  if (held && canon(inner.after) !== canon(held.after)) differs('chain', 'the place changed between versions', inner.by); // §9.2
   // …and it names the message before it that its writer held.
-  if (!(inner.after[0] < item.seq)) no('chain', 'it names a message at or after its own place');     // §9.2
+  if (!(inner.after[0] < item.seq)) differs('chain', 'it names a message at or after its own place', inner.by); // §9.2
   if (inner.after[0] > 0) {
     const before = await ctx.heldAt(inner.room, inner.after[0]);
-    if (before === null) no('hole', 'this device holds nothing where it names a message');            // §9.2
-    if (before !== undefined && (before.id !== inner.after[1] || before.mid !== inner.after[2])) no('chain', 'not the message this device holds there'); // §9.2
+    if (before === null) differs('hole', 'this device holds nothing where it names a message', inner.by); // §9.2
+    if (before !== undefined && (before.id !== inner.after[1] || before.mid !== inner.after[2])) differs('chain', 'not the message this device holds there', inner.by); // §9.2
   }
   messageShape(inner, h.gone);                                                                        // 9
   return inner;
