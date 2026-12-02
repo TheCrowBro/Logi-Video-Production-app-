@@ -6,7 +6,7 @@
 // The question itself is light: this file, js/org/where.js and a stylesheet. The team's engine (api.js, space.js and
 // what they need) is fetched only when someone goes on to start or join.
 import { h, sheet, toast } from '../util.js';
-import { app, mayStart, keep, css } from './where.js';
+import { app, mayStart, maySell, keep, css } from './where.js';
 
 const ASKED = 'vdex-org-asked';
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* blocked storage */ } } };
@@ -152,6 +152,9 @@ const TRIAL = {
   used: 'This address has had its free trial. You can start the team and pay to use it.',
   full: 'All free trials are taken just now. You can start and pay, or try again in a few days.',
 };
+// In the Google Play and iPhone apps nothing is said about buying but the one sentence of §12.9.
+const NOT_HERE = 'This team’s subscription is managed by its admin. It can’t be bought or changed in this app.';
+const STORE = { used: 'This address has had its free trial. ' + NOT_HERE, full: 'All free trials are taken just now. ' + NOT_HERE };
 async function afterStart(F) {
   const S = F.S, m = await load();
   if (S.session.tid) return already(F);
@@ -166,7 +169,7 @@ async function afterStart(F) {
   });
   onEnter(name, go);
   F.step('Name your team',
-    h('p', { class: 'org-trial' }, TRIAL[c.trial] || TRIAL.used),
+    h('p', { class: 'org-trial' }, c.trial === 'free' || maySell() ? TRIAL[c.trial] || TRIAL.used : STORE[c.trial] || STORE.used),
     field('org-name', 'Your team’s name', name, 'Your business or crew’s name. Only your team can read it.'),
     h('div', { class: 'actions' }, go, closeBtn(F, 'Not now')));
 }

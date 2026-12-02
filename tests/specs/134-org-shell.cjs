@@ -31,8 +31,8 @@ async function newDevice(browser, { width = 420, height = 860, tour = true, init
   await ctx.addInitScript(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
   if (init) await ctx.addInitScript(init);
   if (setup) await setup(ctx);
-  const d = { ctx, ip, errors: [], requests: [], said: [] };
-  ctx.on('request', q => { const u = new URL(q.url()); d.requests.push(q.method() + ' ' + u.pathname + u.search); });
+  const d = { ctx, ip, errors: [], requests: [], said: [], posts: [] };
+  ctx.on('request', q => { const u = new URL(q.url()); d.requests.push(q.method() + ' ' + u.pathname + u.search); if (/^\/org\/(auth\/verify|teams\/check)$/.test(u.pathname)) d.posts.push(q.postData() || ''); });
   await openPage(d, { at, wait });
   return d;
 }
@@ -927,6 +927,148 @@ async function partsGroup(browser, org) {
   await d.ctx.close();
 }
 
+/* ============================== g: small screens, large text, and the store and desktop apps ============================== */
+// What does not fit: a page or a sheet that scrolls sideways, a control or a line that runs off the screen, a target too small to tap.
+const fits = (page, sel = '') => page.evaluate(q => {
+  const out = [], W = innerWidth, sheets = [...document.querySelectorAll('.sheet')], top = sheets[sheets.length - 1], scope = q ? document.querySelector(q) : top;
+  if (document.documentElement.scrollWidth > W + 1) out.push('the page scrolls sideways (' + document.documentElement.scrollWidth + ')');
+  if (!scope) return out.concat('nothing to look at');
+  const body = scope.querySelector('.sheet-body'); if (body && body.scrollWidth > body.clientWidth + 1) out.push('the sheet scrolls sideways');
+  for (const el of scope.querySelectorAll('button, input, a, p, label, h2, strong, .org-key, .org-key-group, .org-code')) { if (!el.offsetParent) continue; const r = el.getBoundingClientRect(); if (r.width && (r.right > W + 1 || r.left < -1)) out.push((el.id || el.className || el.tagName) + ' runs ' + Math.round(r.left) + ' to ' + Math.round(r.right)); }
+  for (const el of scope.querySelectorAll('.sheet-body button, .sheet-body input:not([type=checkbox]), .org-menu-item')) { if (!el.offsetParent) continue; const r = el.getBoundingClientRect(); if (r.height < 40) out.push('a small target: ' + (el.textContent || el.id).trim().slice(0, 24) + ' (' + Math.round(r.height) + ' px)'); }
+  return out;
+}, sel);
+const xl = () => { try { localStorage.setItem('logi-prefs', JSON.stringify({ text: 'xlarge' })); } catch (e) {} };
+async function smallGroup(browser, org) {
+  const step = async (d, name, sel) => { const bad = await fits(d.page, sel); ok('320 px, Extra large text: "' + name + '" fits', bad.length === 0, bad); };
+  // --- starting a team on a 320 px phone with Extra large text ---
+  const d = await newDevice(browser, { width: 320, height: 640, tour: false, touch: true, init: xl });
+  await sheetIs(d.page, 'How will you use Vdex?');
+  ok('(the text really is Extra large)', await d.page.evaluate(() => document.documentElement.dataset.text === 'xlarge' && parseFloat(getComputedStyle(document.querySelector('.sheet-body p, .sheet-body span')).fontSize) > 16), await d.page.evaluate(() => [document.documentElement.dataset.text, getComputedStyle(document.querySelector('.sheet-body p, .sheet-body span')).fontSize]));
+  await step(d, 'How will you use Vdex?');
+  await tap(d.page, 'Organisation'); await sheetIs(d.page, 'Organisation'); await step(d, 'Organisation');
+  await tap(d.page, 'Start a team'); await sheetIs(d.page, 'Start a team'); await step(d, 'Start a team');
+  let after = Date.now();
+  await d.page.fill('#org-email', 'mia@example.com'); await d.page.check('#org-agree'); await tap(d.page, 'Email me a code');
+  await sheetIs(d.page, 'Check your email'); await step(d, 'Check your email');
+  await d.page.fill('#org-code', await org.codeFor('mia@example.com', { after })); await tap(d.page, 'Continue');
+  await sheetIs(d.page, 'Name your team'); await step(d, 'Name your team');
+  await d.page.fill('#org-name', 'Wide Angle Weddings & Corporate Films'); await tap(d.page, 'Continue');
+  await sheetIs(d.page, 'Your recovery key'); await step(d, 'Your recovery key');
+  const secret = await d.page.evaluate(() => [...document.querySelectorAll('.org-key-group')].map(g => g.textContent).join(' '));
+  await tap(d.page, 'Print');
+  ok('Print asks the browser to print (the page is the key alone)', await d.page.evaluate(() => window.__printed) === 1);
+  await tap(d.page, 'I have written it down'); await sheetIs(d.page, 'Type the recovery key back'); await step(d, 'Type the recovery key back');
+  await d.page.fill('#org-key-back', secret); await tap(d.page, 'Check it');
+  await d.page.waitForSelector('#orgSwitch', { timeout: 30000 }); await noSheet(d.page);
+  let r = await d.page.evaluate(() => { const sw = document.getElementById('orgSwitch'), vis = el => getComputedStyle(el).display !== 'none', box = sw.getBoundingClientRect(), top = document.querySelector('header.top').getBoundingClientRect(); return { name: vis(sw.querySelector('.org-switch-name')), chip: vis(sw.querySelector('.org-switch-chip')), chipText: sw.querySelector('.org-switch-chip').textContent, in: box.left >= 0 && box.right <= innerWidth && box.height >= 40, topWide: document.querySelector('header.top').scrollWidth > top.width + 1, label: sw.getAttribute('aria-label'), wide: document.documentElement.scrollWidth > innerWidth + 1 }; });
+  ok('at 320 px the switch is the team’s first letter in a chip, with its full name in its label; the top bar still fits', !r.name && r.chip && r.chipText === 'W' && r.in && !r.topWide && !r.wide && /^Showing Wide Angle Weddings & Corporate Films\./.test(r.label), r);
+  await d.page.tap('#orgSwitch'); await d.page.waitForSelector('.org-menu');
+  await step(d, 'the switch’s menu, with a long team name', '.org-menu');
+  r = await d.page.evaluate(() => { const b = document.querySelector('.org-menu').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; });
+  ok('…the menu stays on the screen', r === true);
+  await d.page.keyboard.press('Escape');
+  await mount(d.page); await step(d, 'Account in a team', '#test-account');
+  await d.page.setViewportSize({ width: 361, height: 640 });
+  r = await d.page.evaluate(() => getComputedStyle(document.querySelector('#orgSwitch .org-switch-name')).display !== 'none' && getComputedStyle(document.querySelector('#orgSwitch .org-switch-chip')).display === 'none' && document.documentElement.scrollWidth <= innerWidth + 1);
+  await d.page.setViewportSize({ width: 360, height: 640 });
+  const at360 = await d.page.evaluate(() => getComputedStyle(document.querySelector('#orgSwitch .org-switch-name')).display === 'none' && getComputedStyle(document.querySelector('#orgSwitch .org-switch-chip')).display !== 'none' && document.documentElement.scrollWidth <= innerWidth + 1);
+  ok('the name gives way to the chip at 360 px and narrower, not before', r === true && at360 === true, [r, at360]);
+  await d.page.setViewportSize({ width: 1280, height: 800 });
+  r = await d.page.evaluate(() => { const sw = document.getElementById('orgSwitch'), b = sw.getBoundingClientRect(), se = document.getElementById('topSearch').getBoundingClientRect(); return { name: getComputedStyle(sw.querySelector('.org-switch-name')).display !== 'none', before: b.right <= se.left + 1, wide: document.documentElement.scrollWidth > innerWidth + 1 }; });
+  ok('at desktop width the switch shows the name, beside the search', r.name && r.before && !r.wide, r);
+  await d.page.setViewportSize({ width: 320, height: 640 });
+
+  // --- joining on a 320 px phone with Extra large text ---
+  await invite(d, 'noor@example.com', { name: 'Noor' });
+  const m = await newDevice(browser, { width: 320, height: 640, touch: true, init: xl, at: 'index.html#team=join' });
+  await sheetIs(m.page, 'Join a team'); await step(m, 'Join a team');
+  await signIn(org, m, 'noor@example.com');
+  await sheetIs(m.page, 'You are invited'); await step(m, 'You are invited');
+  await tap(m.page, 'Join');
+  await m.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await noSheet(m.page);
+  await mount(m.page); await step(m, 'Account for a member', '#test-account');
+  await press(m.page, 'Leave team'); await sheetIs(m.page, 'Leave Wide Angle Weddings & Corporate Films?'); await step(m, 'Leave team');
+  await m.ctx.close();
+  const d2 = await newDevice(browser, { width: 320, height: 640, touch: true, init: xl, at: 'index.html#team=join' });
+  await sheetIs(d2.page, 'Join a team');
+  await signIn(org, d2, 'mia@example.com');
+  await sheetIs(d2.page, 'Approve this device'); await step(d2, 'Approve this device (the safety code)');
+  await tap(d2.page, 'I have the recovery key'); await sheetIs(d2.page, 'Your recovery key'); await step(d2, 'Your recovery key (typing it in)');
+  await d2.ctx.close();
+  // an out-of-team sheet at 320 px
+  await d.page.evaluate(() => { const x = window.vdexTeam.team._; x.gone = 'alert'; x.alert = { why: 'test', detail: '', at: Date.now() }; window.vdexTeam.team.recheck = async () => false; x.emit('alert', { ...x.alert }); });
+  await sheetIs(d.page, 'Wide Angle Weddings & Corporate Films is paused on this device', 15000); await step(d, 'the history alert');
+  ok('no script error (320 px)', real(d).length === 0, real(d));
+
+  // --- desktop width: the first screens ---
+  const wide = await newDevice(browser, { width: 1280, height: 800, tour: false });
+  await sheetIs(wide.page, 'How will you use Vdex?');
+  let bad = await fits(wide.page);
+  await tap(wide.page, 'Organisation'); await sheetIs(wide.page, 'Organisation'); bad = bad.concat(await fits(wide.page));
+  await tap(wide.page, 'Start a team'); await sheetIs(wide.page, 'Start a team'); bad = bad.concat(await fits(wide.page));
+  ok('at desktop width the question and the first screens fit', bad.length === 0, bad);
+  await wide.ctx.close();
+
+  // --- the Google Play app, while the store apps may only join ---
+  const noBuy = t => !/[£$€]\s?\d|\bBuy\b|\bprice|per month|per year|seats?\b/i.test(t);
+  const play = await newDevice(browser, { tour: false, at: 'index.html?src=play', touch: true });
+  await sheetIs(play.page, 'How will you use Vdex?');
+  let s = await look(play.page);
+  ok('in the Google Play app the question offers Personal and Join a team, and nothing about starting or buying', s.buttons.join() === 'Personal,Join a team' && !/Start a team/.test(s.text) && noBuy(s.text), s);
+  await tap(play.page, 'Join a team'); await sheetIs(play.page, 'Join a team');
+  s = await look(play.page);
+  ok('…Join a team opens the join screen', /Type the email address your admin invited\./.test(s.text) && noBuy(s.text), s.text);
+  await invite(d, 'pia@example.com', { name: 'Pia' }).catch(() => null);
+  await play.ctx.close();
+  const play2 = await newDevice(browser, { at: 'index.html?src=play#team=start' });
+  await sheetIs(play2.page, 'Start a team');
+  s = await look(play2.page);
+  ok('…a link to start a team says a team can’t be started in this app, and offers to join', /A team can’t be started in this app\. Start it in Vdex on a computer, then join it here\./.test(s.text) && s.buttons.join() === 'Join a team,Close' && !play2.page.url().includes('team='), s);
+  r = await play2.page.evaluate(async () => { const w = await import('./js/org/where.js'); return { app: w.app(), store: w.storeApp(), start: w.mayStart(), sell: w.maySell() }; });
+  ok('…the app is known as the Play app: no starting, no selling', r.app === 'play' && r.store && !r.start && !r.sell, r);
+  await play2.ctx.close();
+  // the iPhone app
+  const ios = await newDevice(browser, { tour: false, touch: true, init: () => { const plug = new Proxy({}, { get: (t, k) => (k === 'addListener' ? async () => ({ remove() {} }) : k === 'then' ? undefined : async () => ({})) }); window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: new Proxy({}, { get: () => plug }) }; } });
+  await sheetIs(ios.page, 'How will you use Vdex?');
+  s = await look(ios.page); r = await ios.page.evaluate(async () => { const w = await import('./js/org/where.js'); return { app: w.app(), start: w.mayStart(), sell: w.maySell() }; });
+  ok('in the iPhone app the same: Personal and Join a team', s.buttons.join() === 'Personal,Join a team' && noBuy(s.text) && r.app === 'ios' && !r.start && !r.sell, [s, r]);
+  await ios.ctx.close();
+
+  // --- the server lets the store apps start teams (ORG_APPS=on): no app release needed ---
+  await org.set({ vars: { ...VARS, ORG_APPS: 'on' } });
+  try {
+    const p3 = await newDevice(browser, { tour: false, at: 'index.html?src=play', touch: true });
+    await sheetIs(p3.page, 'How will you use Vdex?');
+    s = await look(p3.page);
+    ok('with the server’s switch on, the Play app’s question offers Organisation', s.buttons.join() === 'Personal,Organisation' && /"apps":"on"/.test(s.status || ''), s);
+    await tap(p3.page, 'Organisation'); await sheetIs(p3.page, 'Organisation');
+    s = await look(p3.page);
+    ok('…with Start a team (a trial) and Join a team, and still no price', s.buttons.join() === 'Start a team,Join a team,Back' && noBuy(s.text), s);
+    await tap(p3.page, 'Start a team'); await sheetIs(p3.page, 'Start a team');
+    await p3.ctx.route('**/org/teams/check', async r0 => { const res = await r0.fetch(), b = await res.json(); b.trial = 'used'; await r0.fulfill({ response: res, json: b }); });
+    await signIn(org, p3, 'quin@example.com');
+    await sheetIs(p3.page, 'Name your team');
+    s = await look(p3.page);
+    ok('…an address whose trial is used is told so with the one sentence the store apps have about buying', /This address has had its free trial\. This team’s subscription is managed by its admin\. It can’t be bought or changed in this app\./.test(s.text) && !/pay/i.test(s.text) && noBuy(s.text), s.text);
+    ok('…the server is told which app signed in', p3.posts.some(b => /"kind":"play"/.test(b)), p3.posts.map(b => b.slice(0, 200)));
+    await p3.ctx.close();
+  } finally { await org.set({ vars: VARS }); }
+
+  // --- the desktop app: told by its own flag, and asks the server before it shows anything ---
+  const desk = flag => st => { window.vdexDesktop = { platform: 'linux', org: st, updateState: async () => ({ status: 'current' }), checkForUpdates: async () => ({}), onStatus: () => () => {}, licence: { state: async () => ({ mode: 'paid' }), onChange: () => () => {}, code: async () => '', buy: async () => true, recheck: async () => ({ mode: 'paid' }), enter: async () => ({}), release: async () => ({ mode: 'paid' }) } }; };
+  const off = await newDevice(browser, { tour: false, wait: '.tour', setup: ctx => ctx.addInitScript(desk(), false) });
+  await sleep(1500);
+  r = await off.page.evaluate(() => ({ org: !!window.vdexOrg, status: localStorage.getItem('vdex-org-status') }));
+  ok('a desktop app without the organisation part asks nothing and shows nothing', !r.org && r.status === null && !off.requests.some(q => /\/org\//.test(q)) && !(await look(off.page)).sheet, [r, off.requests.filter(q => /\/org\//.test(q))]);
+  await off.ctx.close();
+  const on = await newDevice(browser, { tour: false, setup: ctx => ctx.addInitScript(desk(), true) });
+  await sheetIs(on.page, 'How will you use Vdex?');
+  s = await look(on.page); r = await on.page.evaluate(async () => (await import('./js/org/where.js')).app());
+  ok('one with it asks Vdex’s server whether teams are on, and then asks the question, with Organisation', on.requests.some(q => q === 'GET /org/status') && s.buttons.join() === 'Personal,Organisation' && /"mode":"on"/.test(s.status || '') && r === 'desktop' && !s.tour, [s, r]);
+  await on.ctx.close(); await d.ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: VARS, limits: LIMITS });
@@ -936,6 +1078,7 @@ async function partsGroup(browser, org) {
     if (want('d')) { const c = await switchGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
     if (want('e')) await accountGroup(browser, org);
     if (want('f')) await partsGroup(browser, org);
+    if (want('g')) await smallGroup(browser, org);
     if (want('c')) { const c = await joinGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
