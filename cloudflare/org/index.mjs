@@ -62,6 +62,19 @@ export const hooks = {
 };
 
 /* ---- org: S2 ---- */
+// Billing and time (§12, §10.11, §10.12): the Payment Links, tickets and the webhook (billing.mjs), the notices' words
+// and days (notices.mjs), what the alarm does for a team's deadlines (alarms.mjs) and the owner's tools (admin.mjs).
+// `call` runs inside a team's own object, and only for the names below: no route hands it a name of a device's choosing.
+import { billing, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook } from './billing.mjs';
+import { onStart, onAlarm } from './alarms.mjs';
+import { mail } from './notices.mjs';
+import { admin, adminCall } from './admin.mjs';
+const CALLS = { ...calls, admin: adminCall };
+Object.assign(hooks, {
+  billing, mayWrite, maySeat, quota, onStart, onAlarm, mail,
+  call: (team, name, body, me) => (Object.prototype.hasOwnProperty.call(CALLS, name) ? CALLS[name](team, body, me) : refuse('not-found')),
+  routes: { buy, buyTicket, billing: billingRoute, webhook, admin, price },
+});
 /* ---- end org: S2 ---- */
 
 /* ------------------------------------------------------ status ------------------------------------------------------ */

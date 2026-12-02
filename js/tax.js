@@ -40,11 +40,12 @@ export const RATES = {
 };
 
 // The whole price for a country, in US dollars to the cent (the tax is worked out on the 20 US dollars, as the
-// checkout does); null where none of these rates applies.
-export function withTax(country) {
+// checkout does); null where none of these rates applies. `amount` is another price before tax, in US dollars: the
+// organisation licence and its extra seats (cloudflare/org/billing.mjs, GET /org/price) are taxed at the same rates.
+export function withTax(country, amount = PRICE) {
   const c = String(country || '').toUpperCase();
-  if (!Object.prototype.hasOwnProperty.call(RATES, c)) return null;
+  if (!Object.prototype.hasOwnProperty.call(RATES, c) || !Number.isFinite(amount) || amount <= 0) return null;
   const r = RATES[c];
-  const cents = PRICE * 100 + Math.round(PRICE * r[2]);
+  const cents = Math.round(amount * 100) + Math.round(amount * r[2]);
   return { place: r[0], tax: r[1], rate: r[2], total: (cents / 100).toFixed(2) };
 }
