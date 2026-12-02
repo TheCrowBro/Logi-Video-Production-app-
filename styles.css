@@ -1269,3 +1269,9 @@ body:has(.prompter) .update-bar, body:has(.prompter) .licence-bar, body:has(.pro
 .pr-window .pr-fill { position: absolute; right: 14px; top: 12px; z-index: 3; background: #1c1c1e; color: #fff; border-color: #3a3a3c; }
 .prompter.pr-window[data-state=running] .pr-fill, .pr-fill[hidden] { display: none; }
 .pr-wait { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; color: #bbb; text-align: center; font-size: 1.1rem; } .pr-wait[hidden] { display: none; }
+
+/* ---- org: people ---- */
+/* ---- end org: people ---- */
+
+/* ---- org: chat ---- */
+/* ---- end org: chat ---- */
