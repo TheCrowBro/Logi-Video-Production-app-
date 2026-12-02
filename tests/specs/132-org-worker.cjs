@@ -11,7 +11,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 const REPO = path.resolve(__dirname, '../..');
 const ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
-const J = v => JSON.stringify(v).slice(0, 300);
+const J = v => String(JSON.stringify(v)).slice(0, 300);
 const DAY = 86400e3, MIN = 60e3, HOUR = 3600e3, MiB = 1024 * 1024;
 const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])) : []);
 
@@ -58,7 +58,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       await lit2.set({ vars: { ORG: 'on' } }); const on = await shape(); await lit2.set({ vars: { ORG: 'on', ORG_APPS: 'on' } }); const apps = await shape();
       ok('the licence\'s status answer is the same, member for member, while ORG is unset, beta or closed', unset.same && beta.same && closed.same && !!unset.b.note, J([unset.text.length, beta.same, closed.same]));
       ok('…and gains `org` only while ORG is on: { mode: "on", apps }', !on.same && J(on.b.org) === J({ mode: 'on', apps: 'join' }) && J(Object.keys(on.b)) === J(['on', 'note', 'org']) && apps.b.org.apps === 'on', J(on.b.org));
-      await lit2.set({ vars: { ORG: 'on', ORG_SECRET: 'short' } });
+      await lit2.set({ vars: { ORG: 'on', ORG_SECRET: 'c2hvcnQgc2VjcmV0' } }); // 12 bytes, where 32 are asked
       const unready = await shape(), st2 = await lit2.fetch('/org/status'), r2 = await lit2.fetch('/org/me');
       ok('ORG on without its secrets is still off: no `org` member, status off, routes not-ready', unready.same && st2.body.mode === 'off' && r2.status === 503 && r2.body.error === 'not-ready', J([st2.body, r2.body]));
     }
@@ -286,7 +286,9 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
     {
       // Bob's devices 2 to 5 join; the sixth is refused with a code of its own (PPL-05).
       const more = [];
-      for (let i = 2; i <= 5; i++) { const d = await org.person('bob@two.example'); note((await d.signIn('join')).body); await d.join(tid, bob.mid); await ada.sync(); const a = await ada.admit(d.req); more.push(a.status); await d.joined(); bob['d' + i] = d; }
+      for (let i = 2; i <= 5; i++) { const d = await org.person('bob@two.example'); note((await d.signIn('join')).body); await d.join(tid, bob.mid, { email: d.email }); await ada.sync(); const a = await ada.admit(d.req); more.push(a.status); await d.joined(); bob['d' + i] = d; }
+      await org.settle();
+      ok('the new-device email goes to a member once a day at most, however many devices join', org.mail.filter(m => m.to === 'bob@two.example' && /new device/.test(m.subject)).length === 1 && (await org.peek({ team: tid })).mailq.length === 0);
       const sixth = await org.person('bob@two.example'); note((await sixth.signIn('join')).body);
       const full = await sixth.join(tid, bob.mid);
       ok('a member has five devices; the sixth is refused with `devices` (409), not with a limit for the day (PPL-05)', J(more) === J([200, 200, 200, 200]) && full.status === 409 && full.body.error === 'devices' && Object.keys(ada.state.members[bob.mid].devices).length === 5, J([more, full.body]));
@@ -298,13 +300,13 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       await f1.join(tid, i1.mid); await f2.join(gus.tid, i2.mid);
       await ada.sync(); await gus.sync();
       const [r1, r2] = await Promise.all([ada.post('admit', { mid: i1.mid, device: { did: f1.did, sign: f1.dev.pub.sign, dh: f1.dev.pub.dh }, via: 'auto', req: f1.req }), gus.post('admit', { mid: i2.mid, device: { did: f2.did, sign: f2.dev.pub.sign, dh: f2.dev.pub.dh }, via: 'auto', req: f2.req })]);
-      const won = [r1, r2].filter(r => r.status === 200).length, lost = [r1, r2].find(r => r.status !== 200), box = await org.peek({ mailbox: f1.ah });
+      const won = [r1, r2].filter(r => r.status === 200).length, lost = [r1, r2].find(r => r.status !== 200) || { body: {} }, box = await org.peek({ mailbox: f1.ah });
       ok('an address invited to two teams (both invitations stand, SEC-01) and admitted by both at one moment is in exactly one: the other admission is `other-team` (409) and nothing of it is stored', fv.invitations.length === 2 && won === 1 && lost.status === 409 && lost.body.error === 'other-team' && box.m.in.tid === (r1.status === 200 ? tid : gus.tid) && (r1.status === 200 ? gus.state.n : ada.state.n) === (r1.status === 200 ? 1 : ada.state.n), J([r1.status, r2.status, lost && lost.body, box.m.in]));
       const loserTeam = r1.status === 200 ? gus : ada, loser = r1.status === 200 ? f2 : f1, again = await loser.api('POST', '/join', { tid: loserTeam.tid, mid: r1.status === 200 ? i2.mid : i1.mid, req: loser.req });
       await loserTeam.sync();
       ok('…and asking the other team again says `other-team` to the person', again.status === 200 || (again.status === 409 && again.body.error === 'other-team'), J(again.body));
       dee = r1.status === 200 ? f1 : null; // fay, if she ended in ada's team
-      if (dee) { await ada.supply(); await dee.joined(); dee.cursor = ''; }
+      if (dee) { await ada.supply(); await dee.joined(); dee.cursor = ''; } else await ada.post('uninvite', { mid: i1.mid }); // else her invitation here, and its waiting request, are cancelled
       await ada.sync();
     }
 
