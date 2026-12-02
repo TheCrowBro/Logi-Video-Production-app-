@@ -76,10 +76,10 @@ export class Meter {
     if (lastWeek) this.sql.exec("INSERT INTO mail VALUES (?, 'notice:lw', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
     return reply({ ok: true });
   }
-  // The last-week warnings still due today: the teams whose 7 days of warnings include today (S2 tells the Meter which,
-  // alarms.mjs), less the warnings already sent today.
+  // The last-week warnings still due today: the teams whose 7 days of warnings include today (S2 tells the Meter of a
+  // team when its week has begun, alarms.mjs), less the warnings already sent today.
   lastWeekDue(day, t) {
-    const teams = [...this.sql.exec('SELECT since, until FROM lastweek WHERE until > ?', t - DAY)].filter(r => dayOf(r.since) <= day && day <= dayOf(r.until - DAY)).length;
+    const teams = [...this.sql.exec('SELECT until FROM lastweek')].filter(r => day <= dayOf(r.until - DAY)).length; // the last warning goes the day before the deletion day
     const kept = Math.floor(EMAILS.lastWeekReserved * shareOf(this.env, 'notice') / EMAILS.classes.notice);
     return Math.max(0, Math.min(kept, teams) - this.mailUsed(day, 'notice:lw'));
   }
