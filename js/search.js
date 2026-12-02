@@ -61,6 +61,9 @@ function entry(out, group, kind, id, icon, title, meta, fields, when) {
   out.push({ group, kind, id, icon, title: txt(title) || 'Untitled', meta: txt(meta), fields: fs, all: fs.map(f => f.f).join('\n'), digits: fs.map(f => f.d).filter(Boolean).join(' '),
     near: isDay(when) ? Math.abs(parseISO(when) - parseISO(todayISO())) : Infinity });
 }
+// The search follows what is shown: the person's own Vdex, or a team's copy with the pages this person has in it.
+// (A page still running the build before this one has a store that knows no teams: everything there is the person's own.)
+const team = () => (store.spaceShown ? store.spaceShown() : null), can = what => (store.can ? store.can(what) : true);
 const list = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
 const ids = v => (Array.isArray(v) ? v : []); // a list of ids (a booking's crew, kits and equipment, a kit's items)
 // Goes through a list one record at a time: a record that cannot be read (a hand-edited or foreign backup can hold
@@ -101,7 +104,7 @@ function bookingEntries(out, db) {
     // in, so the job's documents are found by either name.
     let to = txt(b.client); if (b.quote || b.invoice) { try { to = txt(billedName(b)); } catch { /* a record that cannot be read that far keeps its client */ } }
     const billed = [['Project', b.title, 60, { shown: true }], ['Client', to, 45, { shown: true }], to !== txt(b.client) && ['Client on the booking', b.client, 30]].filter(Boolean);
-    for (const kind of ['quote', 'invoice']) {
+    for (const kind of can('money') ? ['quote', 'invoice'] : []) {
       const doc = b[kind]; if (!doc || typeof doc !== 'object') continue;
       entry(out, 'money', kind, b.id, kind === 'quote' ? '🧾' : '💰', `${KINDS[kind].label} ${txt(doc.number)}`, join(b.title, to, doc.status, shortDay(doc.date)), [
         ['Number', `${KINDS[kind].label} ${txt(doc.number)}`, 100, { shown: true }], ...billed, ['Status', doc.status, 40, { shown: true }], ['Date', join(dayText(doc.date), dayText(doc.due), dayText(doc.until)), 25],
@@ -153,7 +156,7 @@ function listEntries(out, db) {
 function ownEntries(out, db) {
   // One thing each (your details, each template, the checklists, the price list, the billing texts), kept apart like
   // the records above: an odd one costs only itself.
-  each([db.profile || {}], p => entry(out, 'me', 'me', 'me', '🪪', 'Your details', join(p.name, p.business), [['Name', p.name, 70, { shown: true }], ['Business', p.business, 70, { shown: true }], ['Title', p.title, 40], ['Phone', p.phone, 40, { tel: p.phone }],
+  if (!team()) each([db.profile || {}], p => entry(out, 'me', 'me', 'me', '🪪', 'Your details', join(p.name, p.business), [['Name', p.name, 70, { shown: true }], ['Business', p.business, 70, { shown: true }], ['Title', p.title, 40], ['Phone', p.phone, 40, { tel: p.phone }],
     ['Email', p.email, 40], ['Website', p.website, 40], ['Location', p.location, 40], ['About', p.bio, 20]]));
   each(db.projectTemplates, t => {
     if (!t.id) return;
@@ -164,6 +167,7 @@ function ownEntries(out, db) {
     const custom = Object.entries(all).filter(([, v]) => v && typeof v === 'object').flatMap(([type, stages]) => Object.entries(stages).filter(([, lines]) => Array.isArray(lines)).flatMap(([stage, lines]) => lines.map(t => [stage, t, 25, { at: { type, stage, line: txt(t) } }])));
     entry(out, 'settings', 'checklists', 'checklists', '✅', 'Workflow templates', 'Your checklist lines for each stage', custom);
   });
+  if (!can('money')) return; // the price list and the billing texts are part of Money
   each([db.priceList || {}], pl => entry(out, 'settings', 'pricelist', 'pricelist', '🏷️', 'Price list', 'The lines you pick into quotes and invoices', list(pl.list).map(l => [txt(l.cat) || 'Line', l.desc, 30, { at: l.id && { line: String(l.id) } }])));
   each([db.billing || {}], bl => entry(out, 'settings', 'billing', 'billing', '🧾', 'Quotes & invoices', 'Payment terms and how to pay', [['Payment terms', bl.terms, 30], ['How to pay', bl.payment, 30], ['Account name', bl.accountName, 30], ['Pay link', join(bl.payLinkLabel, bl.payLink), 20]]));
 }
@@ -482,6 +486,7 @@ export function openSearch({ show = false, query = null } = {}) {
   }
   if (app && app.inert && !show) return; // the page is out of reach (a sheet, the menu, a walkthrough, the lock): so is the search
   if (!back) build();
+  { const name = team() ? (window.vdexTeam && window.vdexTeam.name) || 'your team' : ''; input.placeholder = name ? `Search ${name}…` : 'Search everything…'; input.setAttribute('aria-label', name ? `Search everything in ${name}` : 'Search everything in Vdex'); } // the field names the space it searches
   const had = document.activeElement;
   opener = !show && had && had !== document.body ? had : null;
   open = true; shown = show;

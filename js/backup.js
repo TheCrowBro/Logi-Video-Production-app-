@@ -22,7 +22,7 @@ export function health() {
   const exported = Number(lsGet('logi-backup-export')) || 0, synced = Number(lsGet('logi-sync-at')) || 0;
   let auto = null; try { auto = JSON.parse(lsGet('logi-backup-cloud')); } catch { /* none */ }
   const copies = [[synced, store.cloud.adapter ? store.cloud.adapter.label : 'cloud storage'], [exported, 'backup file'], [auto ? auto.at : 0, 'automatic cloud backup']].filter(([t]) => t > 0).sort((a, b) => b[0] - a[0]);
-  const n = store.db.bookings.length + store.db.gear.length + store.db.crew.length + store.db.venues.length;
+  const d = store.personalDb(), n = d.bookings.length + d.gear.length + d.crew.length + d.venues.length;
   if (!copies.length) return { level: n ? 'none' : 'empty', at: 0, days: Infinity, text: n ? 'No copy of your data exists anywhere but this device.' : 'Nothing to back up yet.' };
   const [at, via] = copies[0], days = Math.floor((Date.now() - at) / 864e5);
   const when = days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
@@ -96,6 +96,7 @@ export async function importFromPicker() {
   if (f) return importData(f);
 }
 export async function importData(f) {
+  if (store.spaceShown()) store.showSpace(null); // into the person's own Vdex
   if (!store.canChange()) return; // read-only: replacing everything is a change too
   const NOT_ONE = 'this is not a Vdex backup file, or the file is incomplete';
   try {

@@ -108,9 +108,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const cdp = await ctx2.newCDPSession(p2); await cdp.send('ServiceWorker.enable');
   // deploy: a new build number on the server, found by the page; the install has begun once the new cache exists
   const until = async (ms, test) => { for (const end = Date.now() + ms; Date.now() < end;) { if (await test()) return true; await sleep(100); } return false; };
-  const deploy = async (build, list = null, pg = p2) => {
+  const deploy = async (build, list = null, pg = p2, orgList = null) => {
     swNow = origSw.replace("const BUILD = 'dev';", `const BUILD = '${build}';`); buildNow = build;
     if (list) swNow = swNow.replace(/const SHELL = \[[\s\S]*?\n\];/, () => `const SHELL = [\n  ${list.map(f => `'${f}'`).join(', ')},\n];`);
+    if (orgList) swNow = swNow.replace(/const ORG_SHELL = \[[\s\S]*?\n\];/, () => `const ORG_SHELL = [\n  ${orgList.map(f => `'${f}'`).join(', ')},\n];`);
     slow = 1500;
     await pg.evaluate(() => { navigator.serviceWorker.getRegistration().then(r => r.update()); });
     return until(15000, () => pg.evaluate(async n => (await caches.has(n)) && !!(await navigator.serviceWorker.getRegistration()).installing, 'logi-' + build));
@@ -156,17 +157,21 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // the site's own Worker answers).
   // The worker in the repository lists fewer files than a deploy's does (tools/stamp-build.mjs writes the whole list
   // at each deploy). This build lists every script, as a deployed one does, so that what it puts back is enough to
-  // start from with nothing else in the cache.
+  // start from with nothing else in the cache. Every script is on one of the worker's two lists, as a deploy sorts
+  // them: the files of Vdex for Organisations on ORG_SHELL, which a device in no team (this one) never keeps, and
+  // everything else on SHELL.
   const scripts = dir => fs.readdirSync(`${ROOT}/${dir}`).flatMap(n => (fs.statSync(`${ROOT}/${dir}/${n}`).isDirectory() ? scripts(`${dir}/${n}`) : n.endsWith('.js') ? [`${dir}/${n}`] : []));
-  const WHOLE = [...new Set([...SHELL, ...scripts('js')])];
+  const isOrg = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js)$)/.test(f);
+  const WHOLE = [...new Set([...SHELL, ...scripts('js')])].filter(f => !isOrg(f)), ORG_WHOLE = scripts('js').filter(isOrg);
   const watcher = await ctx2.newPage(); await watcher.goto(site + 'licence/web/status');
   const lacks = name => watcher.evaluate(async ([n, shell]) => { if (!(await caches.has(n))) return -1; const have = new Set((await (await caches.open(n)).keys()).map(r => r.url)); return shell.filter(f => !have.has(new URL(f, location.origin + '/').href)).length; }, [name, WHOLE]);
-  const begun3 = await deploy('test000', WHOLE);
+  const kept = (name, list) => watcher.evaluate(async ([n, files]) => { if (!(await caches.has(n))) return -1; const have = new Set((await (await caches.open(n)).keys()).map(r => r.url)); return files.filter(f => have.has(new URL(f, location.origin + '/').href)).length; }, [name, list]);
+  const begun3 = await deploy('test000', WHOLE, p2, ORG_WHOLE);
   const deleted3 = await p2.evaluate(() => caches.delete('logi-test000'));
   await p2.close(); slow = 0;
   const took3 = await until(30000, async () => !(await watcher.evaluate(() => caches.keys())).includes('logi-test00')); // it has taken over: the cache of the build before is gone
   await sleep(1500);
-  const closed = await lacks('logi-test000');
+  const closed = await lacks('logi-test000'), orgKept = await kept('logi-test000', ORG_WHOLE);
   const cdp2 = await ctx2.newCDPSession(watcher); await cdp2.send('ServiceWorker.enable');
   await cdp2.send('ServiceWorker.stopAllWorkers'); await sleep(400); // the idle worker is put to sleep; the next start wakes it
   down = true;
@@ -176,6 +181,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await p3.close();
   ok('a new build whose cache was deleted while it installed, with Vdex closed before it took over, has put every file back by itself as it took over', begun3 && deleted3 && took3 && closed === 0, JSON.stringify([begun3, deleted3, took3, closed]));
   ok('…so the next start, which has no connection, opens Vdex with the sections that were never opened', /^opened/.test(cut3), cut3);
+  ok('…and that update fetched none of the files of Vdex for Organisations: this device is in no team', ORG_WHOLE.length > 0 && orgKept === 0, `${orgKept} of ${ORG_WHOLE.length} kept`);
   // A put-back that cannot be done for want of a connection is made good at the next start that has one: a tidy runs
   // each time a page is opened, not only when the worker starts. The offline copy is lost again and the worker put to
   // sleep; the next start has no connection (its tidy can fetch nothing); the start after that has one, with the same
@@ -313,6 +319,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const stamp = () => spawnSync(process.execPath, [ROOT + '/tools/stamp-build.mjs'], { env: { ...process.env, BUILD_SHA: 'abc1234def', GITHUB_SHA: '' }, encoding: 'utf8' });
   const good = stamp(), sw1 = fs.readFileSync(swPath, 'utf8'), ver1 = fs.readFileSync(verPath, 'utf8');
   ok('stamping a deploy writes the build into both files and lists the published files for offline use, the newest pages and modules among them', good.status === 0 && sw1.includes("const BUILD = 'abc1234';") && ver1.includes("export const BUILD = 'abc1234';") && ["'shared.html'", "'js/menu.js'", "'js/search.js'", "'js/roles.js'", "'js/role-picker.js'"].every(f => sw1.includes(f)), (good.stdout + good.stderr).trim());
+  // The two lists: the files of Vdex for Organisations are on ORG_SHELL and nowhere on SHELL, and no file is on both.
+  const listIn = (text, name) => [...text.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\n\\];`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+  const shell1 = listIn(sw1, 'SHELL'), org1 = listIn(sw1, 'ORG_SHELL'), orgFile = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(f);
+  ok('…with the files of Vdex for Organisations on a list of their own, and none of them on the list everyone downloads', org1.includes('js/org/proto.js') && org1.every(orgFile) && !shell1.some(orgFile) && !org1.some(f => shell1.includes(f)) && scripts('js').every(f => (orgFile(f) ? org1 : shell1).includes(f)), `ORG_SHELL: ${org1.join(', ')}`);
+  fs.writeFileSync(swPath, origSw.replace('const ORG_SHELL = [', 'const ORG_FILES = [')); fs.writeFileSync(verPath, origVer);
+  const bad2 = stamp();
+  ok('…and a worker with no second list to stamp stops the deploy too', bad2.status === 1 && /ORG_SHELL list in sw\.js/.test(bad2.stderr) && !fs.readFileSync(swPath, 'utf8').includes('abc1234'), `exit ${bad2.status}: ${(bad2.stdout + bad2.stderr).trim()}`);
   fs.writeFileSync(swPath, origSw.replace('const SHELL = [', 'const FILES = [')); fs.writeFileSync(verPath, origVer);
   const bad = stamp();
   ok('…and when a line it stamps is no longer there, it stops with an error and writes nothing, instead of publishing a half-stamped build', bad.status === 1 && /SHELL list in sw\.js/.test(bad.stderr) && fs.readFileSync(verPath, 'utf8') === origVer && !fs.readFileSync(swPath, 'utf8').includes('abc1234'), `exit ${bad.status}: ${(bad.stdout + bad.stderr).trim()}`);
