@@ -23,6 +23,7 @@ import { ApiError, online } from './api.js';
 import * as live from './live.js';
 
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const NET = ['offline', 'timeout', 'server', 'not-ready', 'closed', 'busy', 'busy-day'];   // tried again later, by itself
 const SHUT = ['read-only', 'over-seats'];
 let cur = null, paused = false;
@@ -30,8 +31,8 @@ let cur = null, paused = false;
 function wire(team) {
   const x = team._;
   if (!x.out) {
-    Object.assign(x, { items: new Map(), byRid: new Map(), byMsg: new Map(), dirty: new Set(), flushing: false, lastKey: 0, tries: 0, timer: 0, lapsed: new Map() });
-    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: () => load(x), busy: () => x.dirty.size > 0 || x.flushing, drain: () => doDrain(x), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
+    Object.assign(x, { items: new Map(), byRid: new Map(), byMsg: new Map(), dirty: new Set(), going: new Set(), flushing: false, lastKey: 0, tries: 0, timer: 0, lapsed: new Map() });
+    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: first => load(x, first), busy: () => x.dirty.size > 0 || x.flushing || x.going.size > 0, mine: rid => x.dirty.has(rid) || x.going.has(rid), drain: () => doDrain(x), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
   }
   cur = team;
   return x;
@@ -39,12 +40,33 @@ function wire(team) {
 const nextKey = x => (x.lastKey = Math.max(x.lastKey + 1, Date.now() * 1000 + Math.floor(Math.random() * 1000)));
 const putItem = (x, key, t = null) => (t ? t.put('out', key, x.items.get(key)) : x.db.put('out', key, x.items.get(key)));
 async function dropItem(x, key, t = null) { const it = x.items.get(key); if (!it) return; x.items.delete(key); if (it.kind === 'rec') x.byRid.delete(it.rid); if (it.kind === 'msg') x.byMsg.delete(it.id); if (t) t.del('out', key); else await x.db.del('out', key); }
-async function load(x) {
+// The queue, read from the cache: at a start, and whenever another tab says it has written to it.
+// Only the tab that leads writes a team's records (§5.7). A tab that follows hands each of its edits over as an item
+// of the queue that carries the edit itself (`edit`: the body, and what it started from); the leader takes those in
+// here, in the order they were written, and from then on they are its own edits that wait. Until then the following
+// tab shows its own edit from the item.
+async function load(x, first = false) {
+  const mine = x.leader ? [] : [...x.items].filter(([, it]) => it.edit && (x.dirty.has(it.rid) || x.going.has(it.rid)));
   x.items.clear(); x.byRid.clear(); x.byMsg.clear();
-  for (const { key, value } of await x.db.all('out')) { x.items.set(key, value); if (value.kind === 'rec') x.byRid.set(value.rid, key); if (value.kind === 'msg') x.byMsg.set(value.id, key); x.lastKey = Math.max(x.lastKey, key); }
-  for (const rid of x.local.keys()) if (!x.byRid.has(rid)) x.dirty.add(rid);        // (an edit whose item was not written: queued again)
-  if (x.dirty.size) await queue(x, [...x.dirty].splice(0));
-  x.dirty.clear();
+  const edits = [], reads = [];
+  for (const { key, value } of await x.db.all('out')) {
+    x.lastKey = Math.max(x.lastKey, key);
+    if (value.kind === 'rec' && has(value, 'edit')) { edits.push([key, value]); if (x.leader) continue; }
+    if (value.kind === 'read' && value.from && x.leader) { reads.push([key, value]); continue; }
+    x.items.set(key, value); if (value.kind === 'rec') x.byRid.set(value.rid, key); if (value.kind === 'msg') x.byMsg.set(value.id, key);
+  }
+  if (!x.leader) { for (const [, it] of edits) { if (it.edit) x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kindOf(it.rid), it.edit.body), base: it.edit.base || null, at: it.at }); else x.local.delete(it.rid); } for (const [k, it] of mine) x.items.set(k, it); return; }
+  const taken = [];
+  for (const [, it] of edits) {
+    const had = x.local.get(it.rid), kind = kindOf(it.rid);
+    if (!it.edit) x.local.delete(it.rid);
+    else { x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kind, it.edit.body), base: had ? had.base : it.edit.base || null, at: it.at }); if (!had) await x.sync.rebase(it.rid); }   // (a version this tab took in meanwhile: merged, as from any device)
+    if (!taken.includes(it.rid)) taken.push(it.rid);
+  }
+  for (const [, it] of reads) await readNow(x, it.room, it.seq);
+  if (first) for (const rid of x.local.keys()) if (!x.byRid.has(rid) && !taken.includes(rid)) taken.push(rid);   // (an edit whose place in the queue was never written: queued again)
+  if (taken.length) await queue(x, taken);
+  if (edits.length || reads.length) await x.db.tx(['out'], t => { for (const [key] of [...edits, ...reads]) t.del('out', key); });
 }
 
 /* ------------------------------------------------ records that wait ------------------------------------------------ */
@@ -55,7 +77,13 @@ export function record(team, rid) {
   const x = wire(team); x.dirty.add(rid);
   if (x.flushing) return;
   x.flushing = true;
-  x.run(async () => { const rids = [...x.dirty]; x.dirty.clear(); x.flushing = false; await queue(x, rids); }).then(() => { if (x.leader) kick(team); else x.tell({ t: 'out' }); }, e => { x.flushing = false; console.error('org:', e); });
+  x.run(async () => { const rids = [...x.dirty]; x.dirty.clear(); x.flushing = false; x.going = new Set(rids); try { await (x.leader ? queue(x, rids) : hand(x, rids)); } finally { x.going = new Set(); } }).then(() => { if (x.leader) { kick(team); x.tell({ t: 'in' }); } else x.tell({ t: 'out' }); }, e => { x.flushing = false; console.error('org:', e); });
+}
+// In a tab that follows: each edit goes into the queue as it is, for the tab that leads to take in.
+async function hand(x, rids) {
+  const keys = [];
+  for (const rid of rids) { const loc = x.local.get(rid), key = nextKey(x); x.items.set(key, { kind: 'rec', rid, edit: loc ? { body: loc.body, base: loc.base || null } : null, tries: 0, error: '', at: Date.now() }); x.byRid.set(rid, key); keys.push(key); }
+  await x.db.tx(['out'], t => { for (const key of keys) putItem(x, key, t); });
 }
 async function queue(x, rids) {
   const rows = [], dels = [], touched = [], gone = [];
@@ -202,13 +230,18 @@ export function read(team, room, seq) {
   const x = wire(team);
   return x.run(async () => {
     const c = await x.sync.chat(room); if (!(seq > c.read)) return false;
-    await x.sync.frame({ t: 'read', room, seq });
-    if (x.leader && live.mark(room, seq)) return true;               // over the socket, where one is up
-    let key = [...x.items].find(([, it]) => it.kind === 'read' && it.room === room);
-    if (key) { key[1].seq = seq; key = key[0]; } else { key = nextKey(x); x.items.set(key, { kind: 'read', room, seq, tries: 0, error: '', at: Date.now() }); }
-    await putItem(x, key);
-    return true;
+    if (!x.leader) { const key = nextKey(x); x.items.set(key, { kind: 'read', room, seq, from: 1, tries: 0, error: '', at: Date.now() }); await putItem(x, key); return true; }   // the tab that leads moves the mark
+    return readNow(x, room, seq);
   }).then(v => { if (v) { if (x.leader) kick(team); else x.tell({ t: 'out' }); } return v; });
+}
+
+async function readNow(x, room, seq) {
+  await x.sync.frame({ t: 'read', room, seq });
+  if (live.mark(room, seq)) return true;                              // over the socket, where one is up
+  let key = [...x.items].find(([, it]) => it.kind === 'read' && it.room === room);
+  if (key) { key[1].seq = Math.max(key[1].seq, seq); key = key[0]; } else { key = nextKey(x); x.items.set(key, { kind: 'read', room, seq, tries: 0, error: '', at: Date.now() }); }
+  await putItem(x, key);
+  return true;
 }
 
 /* ----------------------------------------------------- draining ----------------------------------------------------- */

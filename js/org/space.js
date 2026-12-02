@@ -68,51 +68,67 @@ const WORDS = {
 };
 const EVENTS = ['change', 'unread', 'billing', 'refused', 'conflict', 'notice', 'gone', 'alert', 'sync'];
 
-async function build(db) {
-  const dev = await db.get('meta', 'device'), state = await db.get('meta', 'state'), head = await db.get('meta', 'head');
-  if (!dev || !state || !head) throw new CacheError('gone', 'this device\'s copy of the team is not there');
+// Everything the cache holds of the team, read into the engine. At a start; and again whenever another tab of this
+// browser has written to the cache (§5.7). A record that is unchanged since it was last opened is not opened again;
+// an edit of this tab that is still on its way into the cache is kept.
+async function load(x) {
+  const db = x.db, state = await db.get('meta', 'state'), head = await db.get('meta', 'head');
+  if (!state || !head) throw new CacheError('gone', 'this device\'s copy of the team is not there');
   const cur = (await db.get('meta', 'cursor')) || {}, bill = (await db.get('meta', 'billing')) || {}, settings = (await db.get('meta', 'settings')) || {};
+  Object.assign(x, { state, head, ring: ringIn(await db.get('meta', 'ring')), cursor: cur.c || '', full: cur.full || {}, floors: (await db.get('meta', 'floors')) || {}, billing: bill.billing || null, usage: bill.usage || { text: 0, files: 0 },
+    settings, alert: settings.alert || null, lastScopes: settings.scopes || x.lastScopes || null, notices: (await db.get('meta', 'notices')) || [], texts: {} });
+  x.states.set(state.n, state);
+  const was = x.gone;
+  x.gone = x.alert ? 'alert' : state.ended ? 'ended' : !memberOf(state, x.me.did) ? 'removed' : '';
+  x.myMid = memberOf(state, x.me.did) || settings.mid || x.myMid || '';
+  for (const mid of Object.keys(state.members)) for (const d of Object.keys(state.members[mid].devices)) if (!x.safety.has(d)) x.safety.set(d, await safetyCode(x.tid, d));
+  if (!x.safety.has(x.me.did)) x.safety.set(x.me.did, await safetyCode(x.tid, x.me.did));
+  const old = x.rows, mine = new Map([...x.local].filter(([rid]) => x.out && x.out.mine(rid)));
+  x.rows = new Map(); x.ridKey = new Map(); x.local = new Map();
+  for (const { key, value } of await db.all('recs')) {
+    const had = old.get(key), row = had && had.ok && had.ver === value.ver && had.ct === value.ct ? { ...had, bad: value.bad } : { s: value.s, k: key, rid: value.rid, ver: value.ver, e: value.e, f: value.f, hn: value.hn, ct: value.ct, ok: false, bad: value.bad };
+    x.rows.set(key, row); if (row.rid) x.ridKey.set(row.rid, key);
+    if (value.local && value.rid) x.local.set(value.rid, { body: value.local.body, text: '', base: value.base || null, over: !!value.local.over, at: Date.now() });
+  }
+  for (const [rid, l] of mine) x.local.set(rid, l);
+  x.conflicts = new Map(); for (const { key, value } of await db.all('meta', { from: 'conflict:', to: 'conflict:￿' })) x.conflicts.set(key.slice(9), value);
+  x.chats = new Map(); for (const { key, value } of await db.all('meta', { from: 'chat:', to: 'chat:￿' })) x.chats.set(key.slice(5), { ...value, msgs: new Map(), ids: new Map(), loaded: false });
+  if (!x.sync) sync.assemble(x.team);                 // (hangs `_.sync` on the engine)
+  await x.sync.reopen();
+  for (const [rid, l] of x.local) if (!l.text) l.text = x.sync.text(kindOf(rid), l.body);
+  const first = !x.out;
+  if (first) outbox.list(x.team);                     // (hangs `_.out`)
+  await x.out.load(first);
+  sync.assemble(x.team);
+  if (x.gone && x.gone !== was) x.emit(x.gone === 'alert' ? 'alert' : 'gone', x.gone === 'alert' ? { ...x.alert } : { why: x.gone });
+}
+async function build(db) {
+  const dev = await db.get('meta', 'device'), state = await db.get('meta', 'state');
+  if (!dev || !state) throw new CacheError('gone', 'this device\'s copy of the team is not there');
   const listeners = Object.fromEntries(EVENTS.map(e => [e, new Set()]));
   const x = {
-    tid: state.tid, db, api, me: await openDevice(dev.jwk, dev.pub), state, head, states: new Map([[state.n, state]]), safety: new Map(), admits: new Map(),
-    ring: ringIn(await db.get('meta', 'ring')), rows: new Map(), ridKey: new Map(), local: new Map(), raw: new Map(), texts: {},
-    cursor: cur.c || '', full: cur.full || {}, floors: (await db.get('meta', 'floors')) || {}, billing: bill.billing || null, usage: bill.usage || { text: 0, files: 0 }, closed: '',
-    gone: '', alert: settings.alert || null, settings, lastScopes: settings.scopes || null, notices: (await db.get('meta', 'notices')) || [], conflicts: new Map(), chats: new Map(),
+    tid: state.tid, db, api, me: await openDevice(dev.jwk, dev.pub), state, head: { n: state.n, h: state.head }, states: new Map(), safety: new Map(), admits: new Map(),
+    ring: {}, rows: new Map(), ridKey: new Map(), local: new Map(), raw: new Map(), texts: {}, cursor: '', full: {}, floors: {}, billing: null, usage: { text: 0, files: 0 }, closed: '',
+    gone: '', alert: null, settings: {}, lastScopes: null, notices: [], conflicts: new Map(), chats: new Map(),
     dir: new Map(), devs: new Map(), arch: new Map(), name: '', due: [], planted: new Set(), supplied: new Set(), refusedWraps: new Set(), joinsSeen: new Set(), waiting: new Map(),
-    leader: true, locked: false, stopped: false, told: false, q: Promise.resolve(), offs: [], listeners,
+    leader: true, locked: false, stopped: false, told: false, q: Promise.resolve(), offs: [], listeners, calls: new Map(), direct: new Map(),
     emit(event, data) { for (const fn of [...listeners[event]]) { try { fn(data); } catch (e) { console.warn('org:', e); } } },
     run(fn) { const p = x.q.then(fn, fn); x.q = p.catch(() => {}); return p; },
     async req(name, o = {}) {
       try { return await api.request(name, { ...o, params: { t: x.tid, ...(o.params || {}) }, head: x.head.n }); } catch (e) {
-        if (e instanceof ApiError && (e.code === 'removed' || e.code === 'ended') && x.sync) await x.sync.out(e); // believed only from the entries it carries (§11.7)
+        if (e instanceof ApiError && (e.code === 'removed' || e.code === 'ended') && x.sync) { if (x.leader) await x.sync.out(e); else x.tell({ t: 'out' }); } // believed only from the entries it carries (§11.7)
         throw e;
       }
     },
     scopes: () => scopesOf(x.state, x.me.did), role: () => roleOf(x.state, x.me.did), mid: () => memberOf(x.state, x.me.did) || x.myMid || '',
     ringOut: () => ringOut(x.ring),
-    stop() { x.stopped = true; live.close(); },
+    stop() { x.stopped = true; live.close(); x.tell({ t: 'in', log: true }); },
     tell(msg) { if (x.bc) { try { x.bc.postMessage(msg); } catch { /* closed */ } } },
     queue: rids => x.out.queue(rids),
   };
-  if (x.alert) x.gone = 'alert'; else if (state.ended) x.gone = 'ended'; else if (!memberOf(state, x.me.did)) x.gone = 'removed';
-  x.myMid = memberOf(state, x.me.did) || settings.mid || '';
-  for (const mid of Object.keys(state.members)) for (const d of Object.keys(state.members[mid].devices)) x.safety.set(d, await safetyCode(x.tid, d));
-  if (!x.safety.has(x.me.did)) x.safety.set(x.me.did, await safetyCode(x.tid, x.me.did));
-  for (const { key, value } of await db.all('recs')) {
-    const row = { s: value.s, k: key, rid: value.rid, ver: value.ver, e: value.e, f: value.f, hn: value.hn, ct: value.ct, ok: false, bad: value.bad };
-    x.rows.set(key, row); if (value.rid) x.ridKey.set(value.rid, key);
-    if (value.local && value.rid) x.local.set(value.rid, { body: value.local.body, text: '', base: value.base || null, over: !!value.local.over, at: Date.now() });
-  }
-  for (const { key, value } of await db.all('meta', { from: 'conflict:', to: 'conflict:\uffff' })) x.conflicts.set(key.slice(9), value);
-  for (const { key, value } of await db.all('meta', { from: 'chat:', to: 'chat:\uffff' })) x.chats.set(key.slice(5), { ...value, msgs: new Map(), ids: new Map(), loaded: false });
   const t = makeTeam(x);
   x.team = t;
-  sync.assemble(t);                                   // (also hangs `_.sync` on the engine)
-  await x.sync.reopen();
-  for (const [rid, l] of x.local) l.text = x.sync.text(kindOf(rid), l.body);
-  outbox.list(t);                                     // (hangs `_.out`)
-  await x.out.load();
-  sync.assemble(t);
+  await load(x);
   return t;
 }
 
@@ -218,6 +234,11 @@ function makeTeam(x) {
       async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', updatedAt: Date.now() }); return true; },
     },
   };
+  // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
+  const through = (obj, prefix, names) => { for (const n of names) obj[n] = viaLeader(x, prefix + n, obj[n]); };
+  through(t, '', ['useTheirs', 'retry', 'discard', 'seen']); through(t.numbers, 'numbers.', ['next', 'set']);
+  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'refuse', 'settings', 'rename', 'end']);
+  through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
 }
 // What an edit of a record starts from: the version this device holds, or null for a record made here.
@@ -298,30 +319,78 @@ async function useTheirs(x, t, rid, path) {
 }
 
 /* ------------------------------------------------ opening and closing ------------------------------------------------ */
-// The engine starts: this tab pulls, sends and holds the socket. At the lock everything pauses; at the unlock it
-// carries on (§5.4).
+// Two tabs of Vdex at once (§5.7). One tab at a time runs the engine: it holds the Web Lock `vdex-team`, and owns the
+// socket, the pulls and the outbox. The others follow: they read the cache, write their own changes into it (an edit
+// and its place in the queue, in one transaction) and say so on the channel; the leader sends. What the leader takes
+// in it says on the channel, and followers read the cache again. When the leader's tab closes the lock passes on.
+// Whatever needs the server's answer in a follower (inviting, a number, Try again…) is asked of the leader.
+const PLAIN = v => { try { return JSON.parse(JSON.stringify(v === undefined ? null : v)); } catch { return null; } };
+const errOut = e => ({ name: (e && e.name) || 'Error', code: e && e.code, message: String((e && e.message) || e), status: e && e.status, retry: e && e.retry, body: PLAIN(e && e.body) });
+const errIn = o => { if (o.name === 'ApiError') return new ApiError(o.code, o); const e = new Error(o.message); e.name = o.name; e.code = o.code; return e; };
+const pathOf = (t, path) => path.split('.').reduce((o, k) => (o ? o[k] : undefined), t);
+function onTab(t, m) {
+  const x = t._;
+  if (!m || typeof m !== 'object' || x.stopped) return;
+  if (m.t === 'gone') { end(); x.emit('gone', { why: 'left' }); return; }                              // left, removed from this device, or erased: every tab lets go at once
+  if (m.t === 'in' && !x.leader) x.run(() => load(x)).then(() => { x.emit('change', { rids: m.recs || [], rooms: m.rooms || [], log: !!m.log }); for (const r of m.rooms || []) x.emit('unread', { room: r, ...(t.rooms().find(o => o.room === r) || {}) }); if (m.billing) x.emit('billing', x.billing); }).catch(oops);
+  else if (m.t === 'out' && x.leader) x.run(async () => { await x.out.load(); sync.assemble(t); }).then(() => { x.emit('change', { rids: [] }); x.tell({ t: 'in' }); outbox.drain(t).catch(oops); }).catch(oops);
+  else if (m.t === 'call' && x.leader) Promise.resolve().then(() => { const fn = x.direct.get(m.path); if (!fn) throw new Error('no such call: ' + m.path); return fn(...(m.args || [])); }).then(v => x.tell({ t: 'done', id: m.id, ok: true, value: PLAIN(v) }), e => x.tell({ t: 'done', id: m.id, ok: false, err: errOut(e) }));
+  else if (m.t === 'done' && x.calls.has(m.id)) { const c = x.calls.get(m.id); x.calls.delete(m.id); clearTimeout(c.timer); if (m.ok) c.res(m.value); else c.rej(errIn(m.err)); }
+}
+// In the leader: the function itself. In a follower: the same call, made by the leader, and its answer.
+function viaLeader(x, path, fn) {
+  x.direct.set(path, fn);
+  return (...args) => {
+    if (x.leader) return fn(...args);
+    return new Promise((res, rej) => { const id = b64u.enc(random(9)), timer = setTimeout(() => { x.calls.delete(id); rej(new ApiError('timeout')); }, 20e3); x.calls.set(id, { res, rej, timer }); x.tell({ t: 'call', id, path, args: PLAIN(args) }); });
+  };
+}
+// This tab leads: it pulls, sends and holds the socket. At the lock everything pauses; at the unlock it carries on (§5.4).
+function lead(t) {
+  const x = t._; x.leader = true;
+  if (!x.gone && !x.locked && !x.stopped) { live.connect(t); outbox.drain(t).catch(oops); }
+}
 async function begin(t) {
   const x = t._;
   team = t;
   await mark(true);
   x.offs.push(live.on('msg', f => x.run(() => x.sync.frame(f)).catch(oops)), live.on('read', f => x.run(() => x.sync.frame(f)).catch(oops)),
     live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req }])).catch(oops)),
-    live.on('bill', f => { if (f.billing) { x.billing = f.billing; x.closed = ''; x.db.put('meta', 'billing', { billing: x.billing, usage: x.usage }).catch(() => {}); x.emit('billing', x.billing); outbox.drain(t).catch(oops); } }),
-    api.on('online', () => { if (!x.gone && !x.locked) outbox.drain(t).catch(oops); }));
-  const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (!x.gone) { live.connect(t); outbox.drain(t).catch(oops); } } }) : () => {};
+    live.on('bill', f => { if (f.billing) { x.billing = f.billing; x.closed = ''; x.db.put('meta', 'billing', { billing: x.billing, usage: x.usage }).catch(() => {}); x.emit('billing', x.billing); x.tell({ t: 'in', billing: true }); outbox.drain(t).catch(oops); } }),
+    api.on('online', () => { if (x.leader && !x.gone && !x.locked) outbox.drain(t).catch(oops); }));
+  const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (x.leader && !x.gone && !x.stopped) { live.connect(t); outbox.drain(t).catch(oops); } } }) : () => {};
   x.offs.push(onLock);
   const unload = e => { if (x.out && x.out.busy()) { e.preventDefault(); e.returnValue = ''; } };   // a change is still on its way into the cache
   addEventListener('beforeunload', unload); x.offs.push(() => removeEventListener('beforeunload', unload));
   x.locked = lock.isLocked();
-  if (!x.gone && !x.locked) { live.connect(t); outbox.drain(t).catch(oops); }
+  if (typeof BroadcastChannel === 'function') { x.bc = new BroadcastChannel(STORAGE.lock); x.bc.onmessage = e => onTab(t, e.data); x.offs.push(() => { try { x.bc.close(); } catch { /* closed */ } x.bc = null; }); }
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    // The lock is held for as long as this tab leads: by a promise that settles only when the team is let go here.
+    const hold = () => new Promise(release => { x.offs.push(release); });
+    x.leader = await new Promise(res => { navigator.locks.request(STORAGE.lock, { ifAvailable: true }, got => { res(!!got); return got ? hold() : undefined; }).catch(() => res(true)); });
+    if (x.leader) lead(t);
+    else {
+      const stop = new AbortController(); x.offs.push(() => stop.abort());
+      navigator.locks.request(STORAGE.lock, { signal: stop.signal }, () => { if (x.stopped) return undefined; const held = hold(); x.leader = true; x.run(() => load(x)).then(() => { lead(t); x.emit('change', { rids: [] }); }).catch(oops); return held; }).catch(() => {});
+    }
+  } else {
+    // No Web Locks (Safari before 15.4): one tab only. A heartbeat every 5 s tells a second tab the team is open elsewhere.
+    const id = b64u.enc(random(6)), beat = () => ls.set(STORAGE.tabLock, JSON.stringify({ id, at: Date.now() }));
+    let other = null; try { other = JSON.parse(ls.get(STORAGE.tabLock)); } catch { other = null; }
+    if (other && other.id !== id && Date.now() - other.at < 3 * TIMES.tabBeatMs) { end(); throw new CacheError('tab', 'your team is open in another tab of this browser'); }
+    beat(); const timer = setInterval(beat, TIMES.tabBeatMs), bye = () => ls.del(STORAGE.tabLock);
+    addEventListener('pagehide', bye); x.offs.push(() => { clearInterval(timer); removeEventListener('pagehide', bye); bye(); });
+    lead(t);
+  }
   return t;
 }
 function end() {
   const t = team; team = null;
   if (!t) return;
   const x = t._; x.stopped = true;
+  if (x.leader) live.close();
   for (const off of x.offs.splice(0)) { try { off(); } catch { /* gone */ } }
-  live.close();
+  for (const c of x.calls.values()) { clearTimeout(c.timer); c.rej(new ApiError('cancelled')); } x.calls.clear();
   if (store.spaceShown && store.spaceShown() === t.id) store.showSpace(null);
 }
 // An orphan (§5.4): a team's cache with no `logi-space`. A tab on an older Vdex that erased the device leaves one

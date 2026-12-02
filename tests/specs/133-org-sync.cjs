@@ -376,7 +376,7 @@ const same = async (ds, lists) => { const texts = []; for (const d of ds) texts.
 
 async function manyGroup(browser, org) {
   const a = await newDevice(browser), b = await newDevice(browser);
-  const { tid } = await startTeam(org, a, 'ada@example.com');
+  const { tid } = await startTeam(org, a, 'ada.c@example.com');
   await a.page.evaluate(recTools); await b.page.evaluate(recTools);
   await a.page.evaluate(async () => {
     O.space.show(true); const day = O.today(5);
@@ -393,23 +393,23 @@ async function manyGroup(browser, org) {
   const mailBefore = org.mail.length;
 
   // --- joining: let in by the admin's open Vdex, keys and all ---
-  const j = await joinTeam(org, a, b, 'bea@example.com');
+  const j = await joinTeam(org, a, b, 'bea.c@example.com');
   ok('a device that asks to join waits, and is let in by a team device that is open: no tap anywhere', j.st.first === 'waiting' && j.st.tid === tid && j.st.mid === j.mid, j.st);
   let r = await a.page.evaluate(async mid => { await O.settle(); const t = O.team, m = t.member(mid), n = t.notices().filter(x => x.kind === 'gave-keys'); return { m, n, head: t.head().n, admit: t.state.members[mid].state }; }, j.mid);
   ok('the admitting device says so itself, at once: a notice with the new device\'s safety code', r.n.length === 1 && r.n[0].mid === j.mid && /^(\d{5} ){4}\d{5}$/.test(r.n[0].safety) && r.n[0].safety === r.m.devices[0].safety && r.n[0].seen === false, r.n);
-  ok('the admin\'s list has the member with the name and address typed at the invitation (from the sealed directory), and their device', r.m.name === 'TEAM-SECRET bea' && r.m.email === 'bea@example.com' && r.m.state === 'member' && r.m.pages.join() === 'bookings,crew,gear,venues' && r.m.devices.length === 1, r.m);
+  ok('the admin\'s list has the member with the name and address typed at the invitation (from the sealed directory), and their device', r.m.name === 'TEAM-SECRET bea.c' && r.m.email === 'bea.c@example.com' && r.m.state === 'member' && r.m.pages.join() === 'bookings,crew,gear,venues' && r.m.devices.length === 1, r.m);
   await org.settle(400); await org.alarm({ team: tid }); await org.settle(300);
   const mails = org.mail.slice(mailBefore).map(m => m.to + ' | ' + m.subject);
-  ok('the member is emailed once about the new device (the join carried their own address, as api.js always sends it), and was emailed the invitation', mails.filter(m => m === 'bea@example.com | A new device joined your team on Vdex').length === 1 && mails.some(m => m === 'bea@example.com | You are invited to a team on Vdex'), mails);
+  ok('the member is emailed once about the new device (the join carried their own address, as api.js always sends it), and was emailed the invitation', mails.filter(m => m === 'bea.c@example.com | A new device joined your team on Vdex').length === 1 && mails.some(m => m === 'bea.c@example.com | You are invited to a team on Vdex'), mails);
   r = await b.page.evaluate(async () => {
     await O.wait(() => O.team.db.bookings.length === 1 && O.team.db.crew.length === 1);
     const t = O.team, bk = O.get('bookings', 'b1') || {}, c = O.get('crew', 'c1') || {}, disk = JSON.stringify(await O.disk());
-    return { name: t.name, me: t.me, bk, c, n: [t.db.bookings.length, t.db.crew.length, t.db.gear.length, t.db.venues.length, t.db.insurance.length], billing: t.db.billing, can: ['bookings', 'crew', 'money', 'insurance', 'tcnotes', 'admin', 'edit'].map(w => O.store.can(w)), ring: Object.keys(t._.ring).sort().join(), rows: [...t._.rows.values()].map(x => x.rid.split(':')[0]), leak: /TEAM-SECRET|bea@example|ada@example/.test(disk), members: t.members().map(m => m.name + '/' + m.email + '/' + m.role) };
+    return { name: t.name, me: t.me, bk, c, n: [t.db.bookings.length, t.db.crew.length, t.db.gear.length, t.db.venues.length, t.db.insurance.length], billing: t.db.billing, can: ['bookings', 'crew', 'money', 'insurance', 'tcnotes', 'admin', 'edit'].map(w => O.store.can(w)), ring: Object.keys(t._.ring).sort().join(), rows: [...t._.rows.values()].map(x => x.rid.split(':')[0]), leak: /TEAM-SECRET|@example/.test(disk), members: t.members().map(m => m.name + '/' + m.email + '/' + m.role) };
   });
   ok('the new member\'s device has the team: its name, the pages it was given, and the records of those pages', r.name === 'TEAM-SECRET films' && r.me.role === 'member' && r.me.pages.join() === 'bookings,crew,gear,venues' && r.n.join() === '1,1,2,1,0' && r.bk.title === 'TEAM-SECRET shoot', r);
   ok('…with no money in them at all: no budget, no rate on a hired person or a crew member, no billing settings, no insurance', r.bk.budget === undefined && r.bk.hires[0].rate === undefined && r.bk.hires[0].name === 'TEAM-SECRET hire' && r.c.rate === undefined && r.billing.prefix === undefined && !r.rows.some(k => ['bmoney', 'cmoney', 'billing', 'policy'].includes(k)), [r.bk, r.c, r.billing, r.rows]);
   ok('…it holds only the keys of its pages, and the store answers for the member (no Money, no Insurance, not the admin)', r.ring === 'bookings,crew,gear,team,venues' && r.can.join() === 'true,true,false,false,false,false,true', [r.ring, r.can]);
-  ok('…it sees who is in the team, and nothing of that is on its disk in plain', r.members.length === 2 && r.members[0] === '/ada@example.com/admin' && r.members[1] === 'TEAM-SECRET bea/bea@example.com/member' && !r.leak, r.members);
+  ok('…it sees who is in the team, and nothing of that is on its disk in plain', r.members.length === 2 && r.members[0] === '/ada.c@example.com/admin' && r.members[1] === 'TEAM-SECRET bea.c/bea.c@example.com/member' && !r.leak, r.members);
 
   // --- an edit on one device shows on the other, both ways, by itself ---
   await b.page.evaluate(() => O.set('bookings', 'b1', { notes: 'TEAM-SECRET notes from bea' }));
@@ -481,7 +481,7 @@ async function manyGroup(browser, org) {
 
   // --- a third device, with Bookings alone: the ids a booking keeps of pages it lacks survive its Save ---
   const c = await newDevice(browser); await c.page.evaluate(recTools);
-  const jc = await joinTeam(org, a, c, 'cam@example.com', ['bookings']);
+  const jc = await joinTeam(org, a, c, 'cam.c@example.com', ['bookings']);
   r = await c.page.evaluate(async () => {
     await O.wait(() => O.team.db.bookings.length === 1);
     const t = O.team, bk = O.get('bookings', 'b1');
@@ -576,10 +576,10 @@ const chatTools = () => {
 };
 async function chatGroup(browser, org) {
   const a = await newDevice(browser), b = await newDevice(browser);
-  const { tid } = await startTeam(org, a, 'ada@example.com');
+  const { tid } = await startTeam(org, a, 'ada.f@example.com');
   for (const d of [a, b]) { await d.page.evaluate(recTools); await d.page.evaluate(chatTools); }
   await a.page.evaluate(async () => { O.space.show(true); O.store.upsert('bookings', { id: 'b1', title: 'TEAM-SECRET shoot', date: O.today(4), status: 'Confirmed', crew: [], gear: [], kits: [] }); await O.settle(); });
-  const j = await joinTeam(org, a, b, 'bea@example.com', ['bookings']);
+  const j = await joinTeam(org, a, b, 'bea.f@example.com', ['bookings']);
   for (const d of [a, b]) await d.page.evaluate(() => O.wait(() => O.live.state() === 'socket'));
   const amid = await a.page.evaluate(() => O.team.me.mid);
 
@@ -720,13 +720,63 @@ async function chatGroup(browser, org) {
   return { a, b, tid };
 }
 
+/* ============================== h: two tabs of one browser ============================== */
+async function tabsGroup(browser, org) {
+  const a = await newDevice(browser), b = await newDevice(browser);
+  const { tid } = await startTeam(org, a, 'ada.h@example.com');
+  for (const d of [a, b]) await d.page.evaluate(recTools);
+  await a.page.evaluate(async () => { O.space.show(true); O.store.upsert('gear', { id: 'g1', name: 'TEAM-SECRET camera', category: 'Camera', qty: 1 }); await O.settle(); });
+  await joinTeam(org, a, b, 'bea.h@example.com', ['gear']);
+  const one = a.page, two = await a.ctx.newPage(); two.on('dialog', x => x.accept());
+  const errors2 = []; two.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errors2.push(m.text()); }); two.on('pageerror', e => errors2.push('pageerror: ' + e.message));
+  await two.goto(URL0); await two.waitForSelector('#rolodex .drum-btn'); await two.evaluate(tools); await two.evaluate(recTools);
+  await one.evaluate(() => O.wait(() => O.live.state() === 'socket'));
+  const before = a.requests.length;
+  let r = await two.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await new Promise(res => setTimeout(res, 500)); const t = O.team; return { leader: t._.leader, live: O.live.state(), gear: t.db.gear.map(g => g.name).join(), name: t.name, shown: O.store.spaceShown() === t.id }; });
+  const during = a.requests.slice(before);
+  ok('a second tab opens the same team from the cache and follows: it holds no socket and asks the server nothing', r.leader === false && r.live === 'off' && r.gear === 'TEAM-SECRET camera' && r.name === 'TEAM-SECRET films' && r.shown && during.length === 0, [r, during]);
+  r = await one.evaluate(() => ({ leader: O.team._.leader, live: O.live.state() }));
+  ok('the first tab leads: it holds the socket', r.leader === true && r.live === 'socket', r);
+  // an edit in the follower is sent by the leader, and shows in both
+  r = await two.evaluate(async () => { O.store.upsert('gear', { id: 'g2', name: 'TEAM-SECRET lens from tab two', category: 'Lens', qty: 1 }); const now = O.team.pending().n; const left = await O.settle(O.team, 10000); return { now, left, ver: ([...O.team._.rows.values()].find(x => x.rid === 'gear:g2') || {}).ver }; });
+  ok('an edit made in the following tab waits there, is sent by the leading tab, and is then confirmed in both', r.now === 1 && r.left === 0 && r.ver === 1, r);
+  r = await one.evaluate(async () => { await O.wait(() => O.team.db.gear.length === 2); return { gear: O.team.db.gear.map(g => g.id).sort().join(), pending: O.team.pending().n }; });
+  ok('…and the leading tab shows it too', r.gear === 'g1,g2' && r.pending === 0, r);
+  r = await b.page.evaluate(async () => { await O.wait(() => O.team.db.gear.length === 2); O.set('gear', 'g1', { name: 'TEAM-SECRET camera, renamed elsewhere' }); await O.settle(); return O.team.db.gear.length; });
+  r = await two.evaluate(async () => { const got = await O.wait(() => (O.get('gear', 'g1') || {}).name === 'TEAM-SECRET camera, renamed elsewhere', 8000); return { got, ev: O.heard.ev.filter(e => e[0] === 'change').length }; });
+  ok('what the leader takes in from another device reaches the following tab, which reads the cache again', r.got === true && r.ev >= 1, r);
+  // what needs the server's answer in a follower is done by the leader
+  r = await two.evaluate(async () => { const n = await O.team.numbers.next('quote'), n2 = await O.team.numbers.next('quote'); await O.team.admin.rename('TEAM-SECRET films, renamed in tab two'); await O.settle(); const bad = await O.try(() => O.team.numbers.set('quote', 0)); return { n, n2, bad }; });
+  const reqs2 = a.requests.filter(q => /\/number/.test(q)).length;
+  ok('a number asked for in the following tab is taken by the leading tab (one request each), and a refusal comes back as the server\'s own', r.n === 1 && r.n2 === 2 && reqs2 === 3 && r.bad.err && r.bad.err.name === 'ApiError' && r.bad.err.code === 'bad-request', [r, reqs2]);
+  r = await b.page.evaluate(() => O.wait(() => O.team.name === 'TEAM-SECRET films, renamed in tab two', 8000));
+  ok('…and a change of the team\'s name made there reaches another device', r === true);
+  // the leader's tab closes: the follower takes over, socket and outbox
+  await two.evaluate(() => { O.store.upsert('gear', { id: 'g3', name: 'TEAM-SECRET light, written as the leader closed', category: 'Lighting', qty: 1 }); });
+  await one.close();
+  r = await two.evaluate(async () => { const led = await O.wait(() => O.team._.leader === true && O.live.state() === 'socket', 10000); const left = await O.settle(O.team, 10000); return { led, left, live: O.live.state() }; });
+  ok('when the leading tab closes the other takes over: it leads, opens the socket, and sends what waited', r.led === true && r.left === 0 && r.live === 'socket', r);
+  r = await b.page.evaluate(() => O.wait(() => O.team.db.gear.some(g => g.id === 'g3'), 8000));
+  ok('…nothing typed in either tab was lost: the other device has it', r === true);
+  // leaving in one tab: every tab lets go at once
+  const three = await a.ctx.newPage(); await three.goto(URL0); await three.waitForSelector('#rolodex .drum-btn'); await three.evaluate(tools);
+  await three.evaluate(async () => { O.team = await O.space.resume(); O.listen(); O.heard.gone = []; O.team.on('gone', g => O.heard.gone.push(g.why)); });
+  r = await two.evaluate(async () => { await O.space.remove(); return { cur: O.space.current(), there: await O.idb.exists(), space: localStorage.getItem('logi-space'), shown: O.store.spaceShown(), mark: await caches.has('logi-org') }; });
+  ok('Remove from this device deletes this device\'s copy: the cache, logi-space, the offline mark; the store shows the person\'s own', r.cur === null && r.there === false && r.space === null && r.shown === null && r.mark === false, r);
+  r = await three.evaluate(async () => { await O.wait(() => O.heard.gone.length > 0, 5000); return { gone: O.heard.gone, cur: O.space.current(), shown: O.store.spaceShown(), tried: await O.try(() => O.team._.db.get('meta', 'head')) }; });
+  ok('…and the other tab lets go of the team at once and writes nothing more', r.gone.join() === 'left' && r.cur === null && r.shown === null && r.tried.err && r.tried.err.code === 'gone', r);
+  ok('no script error in the second tab', errors2.length === 0, errors2);
+  await b.ctx.close(); await a.ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
-  const org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on' }, limits: LIMITS });
+  const org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' }, limits: LIMITS });
   try {
     if (want('a')) await cacheGroup(browser, org);
     if (want('b')) { const b = await oneGroup(browser, org); await b.d.ctx.close(); }
     if (want('c')) { const c = await manyGroup(browser, org); await c.a.ctx.close(); await c.b.ctx.close(); await c.c.ctx.close(); }
+    if (want('h')) await tabsGroup(browser, org);
     if (want('f')) { const f = await chatGroup(browser, org); await f.a.ctx.close(); await f.b.ctx.close(); }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();

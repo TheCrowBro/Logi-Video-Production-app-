@@ -39,7 +39,7 @@ const textOf = (kind, body) => { if (body === null || body === undefined) return
 
 function wire(team) {
   const x = team._;
-  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => applyLog(x, [[entry, next]]), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), Stop };
+  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), Stop };
   return x;
 }
 
@@ -83,7 +83,10 @@ async function stateAt(x, n) {
 }
 // New entries are verified on top of this device's own head, and only then kept. `head`: what the server says its
 // head is (a sync answer); a proof that this device is out is taken without one.
-async function takeLog(x, entries, head) {
+// One at a time: the head is read, entries are verified on it, and the new head is kept, with nothing in between.
+function logTurn(x, fn) { const p = (x.logq || Promise.resolve()).then(fn); x.logq = p.catch(() => {}); return p; }
+const takeLog = (x, entries, head) => logTurn(x, () => takeLogNow(x, entries, head));
+async function takeLogNow(x, entries, head) {
   let state = x.state; const fresh = [];
   for (const e of Array.isArray(entries) ? entries : []) {
     if (!e || typeof e !== 'object' || !Number.isSafeInteger(e.n)) raise(x, 'log', 'format');
@@ -351,6 +354,12 @@ async function merge(x, rid, kind, loc, row) {
     x.conflicts.set(row.k, c); await x.db.put('meta', 'conflict:' + row.k, c);
     x.emit('conflict', { rid, fields: c.fields });
   }
+}
+// An edit that started from an older version than this device now holds (it was made in another tab): merged with
+// the newer one, exactly as if that had arrived while the edit waited.
+async function rebase(x, rid) {
+  const loc = x.local.get(rid), k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null;
+  if (loc && row && row.ok && row.ver > 0 && row.ver > (loc.base ? loc.base.ver : 0)) await merge(x, rid, kindOf(rid), loc, row);
 }
 // A push answered `conflict`: `cur` is what the server holds. It is opened like any record and merged; one that does
 // not verify is refused like any other, and this device's edit then goes on top of it.
