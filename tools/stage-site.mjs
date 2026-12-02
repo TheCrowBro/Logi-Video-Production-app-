@@ -27,10 +27,18 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 for (const f of FILES) cpSync(path.join(root, f), path.join(out, f));
 for (const d of DIRS) cpSync(path.join(root, d), path.join(out, d), { recursive: true }); // each must exist: a missing one is an error
-// Everything the offline copy (the service worker's file list) asks for must be published, or installing it fails.
-const shell = [...readFileSync(path.join(out, 'sw.js'), 'utf8').match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]).filter(f => f !== './');
-const missing = shell.filter(f => !existsSync(path.join(out, f)));
+// Everything the offline copy (the service worker's two file lists) asks for must be published, or installing it
+// fails: SHELL for everyone, ORG_SHELL (the files of Vdex for Organisations) for a device in a team. And the two
+// must stay apart: an organisation file in SHELL would be downloaded by everyone at every update, and a file in both
+// lists would be kept by one rule and refused by the other.
+const sw = readFileSync(path.join(out, 'sw.js'), 'utf8');
+const listOf = name => { const m = sw.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`)); if (!m) { console.error(`sw.js has no ${name} list`); process.exit(1); } return [...m[1].matchAll(/'([^']+)'/g)].map(x => x[1]).filter(f => f !== './'); };
+const shell = listOf('SHELL'), orgShell = listOf('ORG_SHELL');
+const missing = [...shell, ...orgShell].filter(f => !existsSync(path.join(out, f)));
 if (missing.length) { console.error('The offline file list names files that are not published: ' + missing.join(', ')); process.exit(1); }
+const isOrg = p => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(p); // as tools/stamp-build.mjs sorts them
+const misplaced = [...shell.filter(isOrg), ...orgShell.filter(f => !isOrg(f) || shell.includes(f))];
+if (misplaced.length) { console.error('Files on the wrong offline list (organisation files belong in ORG_SHELL, and nothing else does): ' + misplaced.join(', ')); process.exit(1); }
 // Every local file a page or the manifest points at must be published too.
 const refs = [...PAGES.flatMap(p => [...readFileSync(path.join(out, p), 'utf8').matchAll(/(?:href|src)="([^"#?]+)/g)].map(m => [p, m[1]])),
   ...JSON.parse(readFileSync(path.join(out, 'manifest.webmanifest'), 'utf8')).icons.map(i => ['manifest.webmanifest', i.src])];
