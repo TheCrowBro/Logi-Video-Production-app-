@@ -69,10 +69,10 @@ import { billing, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billin
 import { onStart, onAlarm } from './alarms.mjs';
 import { mail } from './notices.mjs';
 import { admin, adminCall } from './admin.mjs';
-const CALLS = { ...calls, admin: adminCall };
+const CALLS = { __proto__: null, ...calls, admin: adminCall }; // the names are this track's own: only billing.mjs and admin.mjs call in
 Object.assign(hooks, {
   billing, mayWrite, maySeat, quota, onStart, onAlarm, mail,
-  call: (team, name, body, me) => (Object.prototype.hasOwnProperty.call(CALLS, name) ? CALLS[name](team, body, me) : refuse('not-found')),
+  call: (team, name, body, me) => CALLS[name](team, body, me),
   routes: { buy, buyTicket, billing: billingRoute, webhook, admin, price },
 });
 /* ---- end org: S2 ---- */

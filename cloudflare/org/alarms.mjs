@@ -86,7 +86,7 @@ async function run(team, t, paused) {
   if (due.length || (bill.lwOn || null) !== week || bill.told.overOn !== overOn) {
     for (const n of due) await team.queueMail(n.kind, n.data);
     await change(team, async b => {
-      for (const n of due) { if (n.lw) b.lw = n.lw; else b.told[n.key] = n.value; }
+      for (const n of due) if (!n.lw) b.told[n.key] = n.value; // (a last-week warning is marked when the queue comes to send it, which is before this runs again: notices.mjs)
       b.lwOn = week;
       if (overOn) b.told.overOn = overOn; else delete b.told.overOn; // the day members turn read-only: the change above tells every socket
     });
