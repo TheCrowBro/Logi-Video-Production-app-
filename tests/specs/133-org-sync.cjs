@@ -59,7 +59,7 @@ const tools = async () => {
 };
 
 let ips = 0;
-async function newDevice(browser, { pin = false, init = null, ws = true } = {}) {
+async function newDevice(browser, { pin = false, init = null, ws = true, setup = null } = {}) {
   const ip = '10.77.' + Math.floor(++ips / 200) + '.' + (ips % 200 + 1);
   const ctx = await browser.newContext({ viewport: { width: 420, height: 860 }, extraHTTPHeaders: { 'X-Test-IP': ip } });
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
@@ -67,6 +67,7 @@ async function newDevice(browser, { pin = false, init = null, ws = true } = {}) 
   await ctx.addInitScript(acceptTerms());
   if (!ws) await ctx.addInitScript(() => { window.WebSocket = function () { throw new Error('WebSockets are blocked here'); }; });
   if (init) await ctx.addInitScript(init);
+  if (setup) await setup(ctx);
   const d = { ctx, ip, errors: [], requests: [] };
   ctx.on('request', q => { const u = new URL(q.url()); if (u.pathname.startsWith('/org')) d.requests.push(q.method() + ' ' + u.pathname + u.search); });
   await openPage(d);
@@ -720,6 +721,190 @@ async function chatGroup(browser, org) {
   return { a, b, tid };
 }
 
+/* ============================== d: the outbox, the gate, the lock, leaving and being removed ============================== */
+async function outboxGroup(browser, org) {
+  const a = await newDevice(browser), b = await newDevice(browser, { pin: true }), c = await newDevice(browser);
+  const { tid } = await startTeam(org, a, 'ada.d@example.com');
+  for (const d of [a, b, c]) await d.page.evaluate(recTools);
+  await a.page.evaluate(async () => { O.space.show(true); O.store.update(db => { db.gear.push({ id: 'g1', name: 'TEAM-SECRET camera', category: 'Camera', qty: 1, updatedAt: Date.now() }); db.bookings.push({ id: 'b1', title: 'TEAM-SECRET shoot', date: O.today(2), status: 'Confirmed', crew: [], gear: ['g1'], kits: [], updatedAt: Date.now() }); }); await O.settle(); });
+  const jb = await joinTeam(org, a, b, 'bea.d@example.com', ['bookings', 'gear']), jc = await joinTeam(org, a, c, 'cam.d@example.com', ['bookings', 'gear']);
+  for (const d of [a, b, c]) await d.page.evaluate(() => O.wait(() => O.live.state() === 'socket' && O.team.db.gear.length === 1));
+
+  // --- a device with a PIN: the team's cache is under the lock's key, and at the lock everything stops ---
+  let r = await b.page.evaluate(async () => { const disk = (await O.disk()).idb['logi-team']; return { standin: disk.meta.some(x => x[0] === '"standin"'), sealed: Object.values(disk).flat().every(x => x[2] === 'sealed'), live: O.live.state() }; });
+  ok('on a device with a PIN the team\'s cache is sealed under the lock\'s key: no stand-in key is kept', r.standin === false && r.sealed && r.live === 'socket', r);
+  let n0 = b.requests.length;
+  await b.page.evaluate(() => { O.heard.lock = []; O.lock.onLock(on => O.heard.lock.push(on)); O.lock.lockNow(); });
+  await b.page.waitForSelector('.lock');
+  await a.page.evaluate(async () => { O.set('gear', 'g1', { name: 'TEAM-SECRET camera, renamed while bea was locked' }); await O.settle(); });
+  await sleep(1200);
+  r = await b.page.evaluate(() => ({ live: O.live.state(), locked: O.team._.locked, name: O.get('gear', 'g1').name, heard: O.heard.lock.join() }));
+  const quiet = b.requests.slice(n0);
+  ok('at the lock the socket closes and nothing is pulled or sent: a change made elsewhere is not fetched while Vdex is locked', r.live === 'off' && r.locked === true && r.name === 'TEAM-SECRET camera' && r.heard === 'true' && quiet.length === 0, [r, quiet]);
+  await b.page.keyboard.type(PIN); await b.page.waitForFunction(() => !document.querySelector('.lock'));
+  r = await b.page.evaluate(async () => { const got = await O.wait(() => O.get('gear', 'g1').name === 'TEAM-SECRET camera, renamed while bea was locked', 8000), up = await O.wait(() => O.live.state() === 'socket', 8000); return { got, up }; });
+  ok('at the unlock it carries on by itself: the socket is back and the change is there', r.got === true && r.up === true, r);
+  await b.page.evaluate(async p => { await O.lock.setPin(p); }, '975310');
+  await b.page.close(); await openPage(b, { locked: true });
+  await b.page.keyboard.type('975310'); await b.page.waitForSelector('#rolodex .drum-btn', { timeout: 60000 }); await b.page.waitForFunction(() => !document.querySelector('.lock'));
+  await b.page.evaluate(recTools);
+  r = await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); return { name: O.team.name, gear: O.team.db.gear.length }; });
+  ok('the cache survives a change of PIN: after a restart and the new PIN the team opens from it', r.name === 'TEAM-SECRET films' && r.gear === 1, r);
+  await b.page.evaluate(() => O.wait(() => O.live.state() === 'socket'));
+
+  // --- read-only: no failure of an item; the team's gate closes and what was queued waits ---
+  await org.hooks({ mayWrite: 'read-only' });
+  r = await b.page.evaluate(async () => {
+    const t = O.team, first = O.set('gear', 'g1', { notes: 'TEAM-SECRET written as the team turned read-only' });
+    await O.wait(() => t._.closed === 'read-only', 8000);
+    document.querySelectorAll('.toast').forEach(x => x.remove());
+    const second = O.store.update(db => { db.gear[0].notes = 'never written'; }), words = document.body.textContent.includes('TEAM-SECRET films is read-only: its subscription has ended. Ask your admin.');
+    const quietly = O.store.canChangeQuietly();
+    return { first, second, words, quietly, shown: O.get('gear', 'g1').notes, pending: t.pending().n, notSaved: t.notSaved().length, can: O.store.can('edit'), allows: t.allows('export'), cloud: t.allows('cloud'), gate: t.gate({ quiet: true }) };
+  });
+  ok('a push answered read-only is no refusal of the edit: it stays queued, and nothing goes to Not saved', r.first === true && r.pending === 1 && r.notSaved === 0 && r.shown === 'TEAM-SECRET written as the team turned read-only', r);
+  ok('…the team\'s gate is closed: the next update() is refused with the team\'s own sentence, and the store answers read-only for the team', r.second === false && r.words && r.quietly === false && r.can === false && r.gate === false && /read-only/.test(r.allows), r);
+  ok('…cloud storage and backups are always refused in a team, with words of their own', /team’s server/.test(r.cloud) && /Download everything/.test(r.cloud), r.cloud);
+  await org.hooks({ mayWrite: 'read-only', state: 'readonly' });
+  r = await b.page.evaluate(async () => { await O.pullNow(); const t = O.team; return { state: t.billing.state, gate: t.gate({ quiet: true }), ev: O.heard.ev.filter(e => e[0] === 'billing').length }; });
+  ok('the billing state the server gives travels with every pull, and is told (billing)', r.state === 'readonly' && r.gate === false && r.ev >= 1, r);
+  await org.hooks({ reset: true });
+  r = await b.page.evaluate(async () => { await O.pullNow(); const left = await O.settle(O.team, 8000); return { left, state: O.team.billing.state, gate: O.team.gate({ quiet: true }), again: O.set('gear', 'g1', { notes: 'TEAM-SECRET written once it could be again' }) }; });
+  await even(a, b);
+  const seen = await a.page.evaluate(() => O.get('gear', 'g1').notes);
+  ok('paid again, the gate opens, what waited is sent, and editing works', r.left === 0 && r.state === 'trial' && r.gate === true && r.again === true && seen === 'TEAM-SECRET written once it could be again', [r, seen]);
+
+  // --- removed by the admin: believed from the log, said, and the copy stays until the person's own tap ---
+  await c.page.evaluate(() => { O.outbox.pause(); O.set('bookings', 'b1', { notes: 'TEAM-SECRET typed just before being removed' }); });
+  await a.page.evaluate(async mid => { await O.team.admin.remove(mid); await O.settle(); }, jc.mid);
+  r = await c.page.evaluate(async () => {
+    O.outbox.resume();
+    await O.wait(() => O.heard.ev.some(e => e[0] === 'gone'), 10000);
+    await new Promise(res => setTimeout(res, 400));
+    const t = O.team, gone = O.heard.ev.filter(e => e[0] === 'gone').map(e => e[1].why);
+    document.querySelectorAll('.toast').forEach(x => x.remove());
+    const upd = O.store.update(db => { db.gear[0].name = 'no'; });
+    return { gone, alert: O.heard.ev.filter(e => e[0] === 'alert').length, live: O.live.state(), upd, words: document.body.textContent.includes('You are no longer in TEAM-SECRET films.'), there: await O.idb.exists(), space: !!localStorage.getItem('logi-space'), gear: t.db.gear.length, booking: (O.get('bookings', 'b1') || {}).notes, waiting: O.outbox.list(t).map(i => i.rid + '|' + /typed just before/.test(i.text)), role: t.me.role, head: t.head().n, member: t.state.members[t.me.mid].state };
+  });
+  ok('a removed device learns it from the log (the entries the refusal carries, verified): it says so once, and it is no history alert', r.gone.join() === 'removed' && r.alert === 0 && r.member === 'gone' && r.role === null, r);
+  ok('…it stops syncing, and its gate refuses with words of its own', r.live === 'off' && r.upd === false && r.words, r);
+  ok('…the team\'s copy stays on the device as it was, and what was still waiting to be sent is listed with its text, to be copied', r.there === true && r.space === true && r.gear === 1 && r.booking === 'TEAM-SECRET typed just before being removed' && r.waiting.join() === 'booking:b1|true', r);
+  n0 = c.requests.length;
+  await c.page.close(); await openPage(c); await c.page.evaluate(recTools);
+  r = await c.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await new Promise(res => setTimeout(res, 800)); const t = O.team; return { gone: t._.gone, gear: t.db.gear.length, bookings: t.db.bookings.length, name: t.name, can: O.store.can('gear'), live: O.live.state(), waiting: O.outbox.list(t).length }; });
+  ok('after a restart it is still there to be read, still says removed, and asks the server nothing', r.gone === 'removed' && r.gear === 1 && r.bookings === 1 && r.name === 'TEAM-SECRET films' && r.can === true && r.live === 'off' && r.waiting === 1 && c.requests.slice(n0).length === 0, [r, c.requests.slice(n0)]);
+  r = await c.page.evaluate(async () => { const mine = localStorage.getItem('logi-db-v1'); await O.space.remove(); return { there: await O.idb.exists(), space: localStorage.getItem('logi-space'), cur: O.space.current(), mine: localStorage.getItem('logi-db-v1') === mine, again: await O.space.resume() }; });
+  ok('Remove from this device deletes the copy on the person\'s tap, and touches nothing of their own Vdex', r.there === false && r.space === null && r.cur === null && r.mine === true && r.again === null, r);
+  r = await a.page.evaluate(async () => { await O.pullNow(); await O.settle(); await O.wait(() => !O.team.state.scopes.bookings.due && !O.team.state.scopes.gear.due && !O.team.state.scopes.team.due, 8000); const s = O.team.state.scopes; return { e: [s.team.e, s.bookings.e, s.gear.e, s.crew.e], due: [s.team.due, s.bookings.due, s.gear.due], members: O.team.members().map(m => m.email).join() }; });
+  ok('the keys of every page the removed member held are changed by the next device that holds them, before it writes there', r.e.join() === '2,2,2,1' && r.due.every(d => d === false) && r.members === 'ada.d@example.com,bea.d@example.com', r);
+  await a.page.evaluate(async () => { O.set('gear', 'g1', { name: 'TEAM-SECRET camera, after the keys changed' }); await O.settle(); });
+  r = await b.page.evaluate(async () => { const got = await O.wait(async () => { await O.pullNow(); return O.get('gear', 'g1').name === 'TEAM-SECRET camera, after the keys changed'; }, 10000); return { got, keys: Object.keys(O.team._.ring.gear.keys).join() }; });
+  ok('…and the members who stay get the new keys and read on', r.got === true && r.keys === '1,2', r);
+
+  // --- leaving: held when offline, then sent; the copy goes once the server has taken it ---
+  await b.ctx.route(ORGP, route => route.abort('internetdisconnected'));
+  r = await b.page.evaluate(async () => { await O.try(() => O.api.request('me')); O.h = O.space.leave(); O.h.done.then(() => { O.heard.left = true; }, e => { O.heard.left = O.err(e); }); await new Promise(res => setTimeout(res, 500)); return { left: O.heard.left || null, names: await O.api.held.names(), there: await O.idb.exists(), cur: !!O.space.current() }; });
+  ok('Leave team offline is held: nothing is deleted until the server has taken it', r.left === null && r.names.join() === 'leave' && r.there === true && r.cur === true, r);
+  await b.ctx.unroute(ORGP);
+  r = await b.page.evaluate(async () => { const mine = localStorage.getItem('logi-db-v1'); window.dispatchEvent(new Event('online')); await O.wait(() => O.heard.left, 10000); return { left: O.heard.left, there: await O.idb.exists(), space: localStorage.getItem('logi-space'), tab: localStorage.getItem('logi-team-tab'), mark: await caches.has('logi-org'), cur: O.space.current(), shown: O.store.spaceShown(), mine: localStorage.getItem('logi-db-v1') === mine }; });
+  ok('back online the leave goes through, and then logi-team, logi-space and the offline mark are gone and nothing else is touched', r.left === true && r.there === false && r.space === null && r.mark === false && r.cur === null && r.shown === null && r.mine === true, r);
+  r = await a.page.evaluate(async mid => { await O.wait(async () => { await O.pullNow(); return O.team.state.members[mid].state === 'gone'; }, 8000); return O.team.members().length; }, jb.mid);
+  ok('…and the team\'s log shows the member gone', r === 1, r);
+  for (const d of [a, b, c]) ok('no script error on a device', d.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, d.errors);
+  for (const d of [a, b, c]) await d.ctx.close();
+}
+
+/* ============================== e: the socket, and the polling that stands in for it ============================== */
+// The waits of the live connection, a hundred times shorter on the page under test: a poll every 0.6 s for every 60 s
+// (0.15 s while a chat is on screen, 3 s while hidden), a socket tried again after 6 s for the 10 minutes after three
+// failures. Nothing else is changed: the first retries (1 s, 2 s, 4 s) and every request run at their own pace.
+const fastTimers = () => { const set = window.setTimeout, quick = new Set([60000, 15000, 300000, 600000]); window.setTimeout = (fn, ms, ...rest) => set(fn, quick.has(ms) ? ms / 100 : ms, ...rest); };
+const hide = (page, hidden) => page.evaluate(h => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') }); document.dispatchEvent(new Event('visibilitychange')); }, hidden);
+async function liveGroup(browser, org) {
+  // every socket of device a goes through here, so it can be dropped, refused, or sent a frame the server never sent
+  const socks = []; let refuse = false;
+  const a = await newDevice(browser, { init: fastTimers, setup: ctx => ctx.routeWebSocket(/\/org\/t\/.*\/live/, ws => { const at = Date.now(); if (refuse) { socks.push({ at, refused: true }); ws.close({ code: 1011, reason: 'refused' }); return; } const server = ws.connectToServer(); const s = { at, ws, server, url: ws.url() }; socks.push(s); }) }), b = await newDevice(browser, { init: fastTimers, ws: false });
+  const times = (d, re, from = 0) => d.log.filter(q => q.at >= from && re.test(q.what)).map(q => q.at);
+  for (const d of [a, b]) { d.log = []; d.ctx.on('request', q => { const u = new URL(q.url()); if (u.pathname.startsWith('/org')) d.log.push({ at: Date.now(), what: q.method() + ' ' + u.pathname }); }); }
+  const { tid } = await startTeam(org, a, 'ada.e@example.com');
+  for (const d of [a, b]) { await d.page.evaluate(recTools); await d.page.evaluate(chatTools); }
+  await a.page.evaluate(async () => { O.space.show(true); O.store.upsert('gear', { id: 'g1', name: 'TEAM-SECRET camera', category: 'Camera', qty: 1 }); await O.settle(); O.heard.live = []; O.live.on('state', s => O.heard.live.push(s)); });
+  await joinTeam(org, a, b, 'bea.e@example.com', ['gear']);
+
+  // --- the socket: a ticket of its own for each, counted as up only from hello ---
+  let r = await a.page.evaluate(async () => { await O.wait(() => O.live.state() === 'socket'); return O.live.state(); });
+  const tickets = () => times(a, /live-ticket$/).length, opened = () => socks.filter(s => !s.refused).length;
+  ok('the socket opens with a ticket asked for just before it (one ticket a socket), carried in its address', r === 'socket' && opened() === 1 && tickets() === 1 && /\/live\?k=[A-Za-z0-9_.-]{20,}/.test(socks[0].url), [r, opened(), tickets()]);
+  let pollsBefore = times(a, /\/sync$/).length; await sleep(1500);
+  ok('while a greeted socket is up nothing polls', times(a, /\/sync$/).length === pollsBefore, times(a, /\/sync$/).length - pollsBefore);
+  // a frame the server never sent: "you are removed", "the team has ended". The device pulls and believes its log.
+  let syncs = times(a, /\/sync$/).length;
+  socks[0].ws.send(JSON.stringify({ t: 'bye', code: 'removed' }));
+  r = await a.page.evaluate(async () => { await O.wait(() => O.live.state() !== 'socket', 3000); await new Promise(res => setTimeout(res, 600)); const t = O.team; return { gone: t._.gone, ev: O.heard.ev.filter(e => e[0] === 'gone' || e[0] === 'alert').length, gear: t.db.gear.length, there: await O.idb.exists(), member: !!t.me.role, upd: O.set('gear', 'g1', { notes: 'still mine to edit' }) }; });
+  ok('a bye frame that says removed makes the device pull, and no more: its own verified log says it is in the team, so it stays in', r.gone === '' && r.ev === 0 && r.gear === 1 && r.there && r.member && r.upd === true && times(a, /\/sync$/).length > syncs, r);
+  r = await a.page.evaluate(() => O.wait(() => O.live.state() === 'socket', 6000));
+  ok('…and the socket comes back by itself', r === true && opened() === 2 && tickets() === 2, [r, opened(), tickets()]);
+  socks[socks.length - 1].ws.send(JSON.stringify({ t: 'bye', code: 'ended' })); socks[socks.length - 1].ws.send('not a frame at all'); socks[socks.length - 1].ws.send(JSON.stringify({ t: 'msg', room: 'g', seq: 1, id: 'AAAAAAAAAAAAAAAAAAAAAA', ver: 1, mid: 'm_AAAAAAAAAAAAAAAA', e: 1, f: 0, at: 1, ct: 'AAAA' }));
+  r = await a.page.evaluate(async () => { await new Promise(res => setTimeout(res, 800)); const t = O.team; return { gone: t._.gone, ev: O.heard.ev.filter(e => e[0] === 'gone' || e[0] === 'alert').length, room: (await O.room('g')).length, there: await O.idb.exists() }; });
+  ok('the same for a frame that says the team has ended, and a forged message frame is refused: nothing is believed, shown or deleted', r.gone === '' && r.ev === 0 && r.room === 0 && r.there, r);
+  await a.page.evaluate(() => O.wait(() => O.live.state() === 'socket', 6000));
+
+  // --- a dropped socket: polling at once, and the socket back by itself with a growing wait ---
+  refuse = true; let t0 = Date.now(), n0 = socks.length, k0 = tickets();
+  socks.filter(s => !s.refused).pop().ws.close({ code: 1006, reason: 'dropped' });
+  r = await a.page.evaluate(async () => { await O.wait(() => O.live.state() === 'poll', 3000); return O.live.state(); });
+  ok('when the socket drops the device says so (poll) and polls at once', r === 'poll', r);
+  await sleep(9500);
+  let tries = socks.slice(n0).map(s => s.at - t0), polls = times(a, /\/sync$/, t0).map(x => x - t0);
+  ok('the socket is tried again by itself after about 1 s, 2 s and 4 s (each with a fresh ticket)', tries.length === 3 && tries[0] > 600 && tries[0] < 1700 && tries[1] - tries[0] > 1300 && tries[1] - tries[0] < 2900 && tries[2] - tries[1] > 2700 && tries[2] - tries[1] < 5500 && tickets() - k0 === 3, [tries, tickets() - k0]);
+  const gaps = polls.slice(1).map((x, i) => x - polls[i]);
+  ok('…and all the while it polls at its own pace (every 60 s; here 0.6 s): a reconnect that fails never puts the poll off', polls.length >= 10 && Math.max(...gaps) < 1500, [polls.length, gaps]);
+  // three failures in a row: the socket only every 10 minutes (here 6 s), polling carries on
+  await sleep(5500);
+  tries = socks.slice(n0).map(s => s.at - t0);
+  ok('after three failures in a row the socket is tried only every 10 minutes (here: one more try, 6 s after the third)', tries.length === 4 && tries[3] - tries[2] > 5000 && tries[3] - tries[2] < 8000, tries);
+  refuse = false; n0 = socks.length;
+  r = await a.page.evaluate(async () => { const up = await O.wait(() => O.live.state() === 'socket', 9000); return { up, heard: O.heard.live.join() }; });
+  pollsBefore = times(a, /\/sync$/).length; await sleep(1500);
+  ok('once the server takes the socket again it is up, said so, and the polling stops', r.up === true && /poll,socket$/.test(r.heard) && times(a, /\/sync$/).length - pollsBefore <= 1, [r, times(a, /\/sync$/).length - pollsBefore]);
+
+  // --- replaced: the same device's newer socket took over; this one stops and is not opened again by itself ---
+  const k = await a.page.evaluate(async () => (await O.team._.req('ticket')).k);
+  n0 = socks.length; t0 = Date.now();
+  const other = org.socket(tid, k, { ip: a.ip }); await other.opened; await other.wait('hello');
+  r = await a.page.evaluate(async () => { await O.wait(() => O.live.state() === 'poll', 3000); await new Promise(res => setTimeout(res, 2500)); return O.live.state(); });
+  ok('a socket that is replaced stops and is not opened again by itself; the device polls', r === 'poll' && socks.length === n0 && times(a, /\/sync$/, t0).length >= 3, [r, socks.length - n0]);
+  other.close();
+  await hide(a.page, true); await hide(a.page, false);
+  r = await a.page.evaluate(() => O.wait(() => O.live.state() === 'socket', 8000));
+  ok('…until Vdex comes to the front again', r === true, r);
+
+  // --- WebSockets blocked: the fallback really polls, with no chat open ---
+  r = await b.page.evaluate(async () => { await O.wait(() => O.team.db.gear.length === 1); await new Promise(res => setTimeout(res, 300)); return { live: O.live.state(), gear: O.team.db.gear.length }; });
+  ok('where WebSockets are blocked the device is polling from the moment the team opens', r.live === 'poll' && r.gear === 1, r);
+  t0 = Date.now();
+  await a.page.evaluate(async () => { O.set('gear', 'g1', { name: 'TEAM-SECRET camera, seen by a poll' }); await O.say('g', 'TEAM-SECRET heard by a poll'); });
+  r = await b.page.evaluate(async () => { const got = await O.wait(() => O.get('gear', 'g1').name === 'TEAM-SECRET camera, seen by a poll', 5000), un = await O.wait(() => O.unread('g').n === 1, 5000); return { got, un, ev: O.lastUnread('g'), room: (await O.room('g')).map(m => m.text).join() }; });
+  ok('a record changed on another device arrives by the poll (within one interval)', r.got === true && Date.now() - t0 < 6000, [r, Date.now() - t0]);
+  ok('…and so does a message, with no chat open: it is fetched, opened and counted unread (SEC-06)', r.un === true && r.ev && r.ev.n === 1 && r.room === 'TEAM-SECRET heard by a poll', r);
+  t0 = Date.now(); await sleep(4000);
+  polls = times(b, /\/sync$/, t0); const blockedTries = times(b, /live-ticket$/, t0).length;
+  ok('it polls every 60 s (here 0.6 s) whatever the socket does', polls.length >= 4 && polls.length <= 9, polls.length);
+  await b.page.evaluate(() => O.live.watch('g')); t0 = Date.now(); await sleep(2000);
+  const fast = times(b, /\/sync$/, t0).length;
+  await b.page.evaluate(() => O.live.watch(null)); t0 = Date.now(); await sleep(2000);
+  const slow = times(b, /\/sync$/, t0).length;
+  ok('while a chat is on screen it polls every 15 s instead (here 0.15 s), and goes back when the chat is left', fast >= 6 && slow <= 5 && fast > slow + 2, [fast, slow]);
+  await hide(b.page, true); await sleep(700); t0 = Date.now(); await sleep(2400);
+  const hiddenPolls = times(b, /\/sync$/, t0).length;
+  t0 = Date.now(); await hide(b.page, false); await sleep(500);
+  const front = times(b, /\/sync$/, t0).length;
+  ok('a hidden page polls less (every 5 minutes; here 3 s), and pulls at once when Vdex comes to the front', hiddenPolls <= 1 && front >= 1, [hiddenPolls, front]);
+  ok('a blocked socket is not hammered: after three failures it is tried only every 10 minutes', blockedTries <= 1, blockedTries);
+  for (const d of [a, b]) ok('no script error on a device', d.errors.filter(e => !/Failed to load resource|net::ERR|WebSocket/.test(e)).length === 0, d.errors);
+  await a.ctx.close(); await b.ctx.close();
+}
+
 /* ============================== h: two tabs of one browser ============================== */
 async function tabsGroup(browser, org) {
   const a = await newDevice(browser), b = await newDevice(browser);
@@ -776,6 +961,8 @@ async function tabsGroup(browser, org) {
     if (want('a')) await cacheGroup(browser, org);
     if (want('b')) { const b = await oneGroup(browser, org); await b.d.ctx.close(); }
     if (want('c')) { const c = await manyGroup(browser, org); await c.a.ctx.close(); await c.b.ctx.close(); await c.c.ctx.close(); }
+    if (want('d')) await outboxGroup(browser, org);
+    if (want('e')) await liveGroup(browser, org);
     if (want('h')) await tabsGroup(browser, org);
     if (want('f')) { const f = await chatGroup(browser, org); await f.a.ctx.close(); await f.b.ctx.close(); }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }

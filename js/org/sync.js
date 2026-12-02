@@ -444,7 +444,7 @@ async function doPull(x, why) {
 }
 async function takeBilling(x, a) {
   if (a.usage && typeof a.usage === 'object') x.usage = { text: Number(a.usage.text) || 0, files: Number(a.usage.files) || 0 };
-  if (a.billing && typeof a.billing === 'object' && JSON.stringify(a.billing) !== JSON.stringify(x.billing)) { x.billing = a.billing; x.closed = ''; await x.db.put('meta', 'billing', { billing: x.billing, usage: x.usage }); x.emit('billing', x.billing); }
+  if (a.billing && typeof a.billing === 'object' && JSON.stringify(a.billing) !== JSON.stringify(x.billing)) { x.billing = a.billing; x.closed = ''; await x.db.put('meta', 'billing', { billing: x.billing, usage: x.usage }); x.emit('billing', x.billing); x.tell({ t: 'in', billing: true }); if (x.out) x.out.kick(); }
 }
 // What the server tells the admin beside the data: an email it could not send, and whose Vdex refused whose keys.
 function adminNotes(x, a) {

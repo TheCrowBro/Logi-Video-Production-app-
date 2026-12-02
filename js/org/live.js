@@ -48,7 +48,7 @@ function drop(sock, retry) {
 function again() {
   clearTimeout(retryTimer);
   if (stopped) return;
-  const ms = fails >= TIMES.socketGiveUpAfter ? TIMES.socketRetryMs : Math.min(TIMES.reconnectMaxMs, TIMES.reconnectMinMs * 2 ** Math.max(0, fails - 1)) * (0.75 + Math.random() / 2);
+  const ms = fails >= TIMES.socketGiveUpAfter ? TIMES.socketRetryMs : Math.min(TIMES.reconnectMaxMs, TIMES.reconnectMinMs * 2 ** fails) * (0.75 + Math.random() / 2);
   retryTimer = setTimeout(open, ms);
 }
 async function open() {

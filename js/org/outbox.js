@@ -245,7 +245,9 @@ async function readNow(x, room, seq) {
 }
 
 /* ----------------------------------------------------- draining ----------------------------------------------------- */
-function shut(x, code) { if (x.closed !== code) { x.closed = code; x.emit('billing', x.billing); } }
+// The team's gate has closed (read-only, or over its seats): what is queued waits. It opens when the billing state
+// changes; and once a minute one push is tried, in case nobody said so.
+function shut(x, code) { x.closedAt = Date.now(); if (x.closed !== code) { x.closed = code; x.emit('billing', x.billing); x.tell({ t: 'in', billing: true }); } }
 // drain(team): sends what waits, in order. One at a time, in step with the pulls. A failure to reach the server
 // leaves everything as it is; it is tried again after 2 s, 5 s, 15 s, 60 s, then every 5 minutes, and at once when
 // the connection returns.
@@ -258,7 +260,7 @@ async function doDrain(x) {
   try {
     await dueWork(x);
     let sent = false;
-    if (!x.closed) { sent = await pushRecords(x); sent = (await sendMessages(x)) || sent; }
+    if (!x.closed || Date.now() - (x.closedAt || 0) > 60e3) { const was = x.closed; x.closed = ''; sent = await pushRecords(x); sent = (await sendMessages(x)) || sent; if (was && !x.closed) x.emit('billing', x.billing); }
     await sendReads(x);
     x.tries = 0;
     if (sent && !x.gone) await x.sync.pull('push');                 // after its own push (§8.4)
