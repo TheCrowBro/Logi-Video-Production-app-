@@ -26,6 +26,9 @@ applyPrefs();
 // address bar at once and kept for this tab, through the lock, the terms, the PIN set-up and any sign-in on the way.
 const parkAdd = () => { const m = /^#add=(.+)/.exec(location.hash); if (!m) return false; try { sessionStorage.setItem('vdex-add', m[1]); } catch { window.__vdexAdd = m[1]; } history.replaceState(null, '', location.pathname + location.search); return true; };
 parkAdd();
+// A team's link (#team=…) leaves the address bar at once as well, and is kept in memory only: it can hold a secret.
+const parkTeam = () => { const m = /^#team=(.+)/.exec(location.hash); if (m) { window.__vdexLink = m[1]; history.replaceState(null, '', location.pathname + location.search); } return !!m; };
+const teamLink = parkTeam();
 await lock.gate(); // with a PIN set, nothing below runs until the lock screen is passed
 lock.init();
 await termsGate(); // nor until the terms of service and privacy policy are accepted on this device
@@ -76,7 +79,7 @@ import { bookings } from './pages/bookings.js';
 // The Bookings card is the usual start, so it loads with the app. Every other section is fetched and parsed the first
 // time it is opened (the service worker keeps them all offline regardless), which keeps the start-up parse small.
 const section = (id, label, icon, load) => ({ id, label, icon, load });
-const tabs = [
+const mine = [
   { id: bookings.id, label: bookings.label, icon: bookings.icon, page: bookings },
   section('crew', 'Crew', '👥', () => import('./pages/crew.js').then(m => m.crew)),
   section('gear', 'Equipment', '🎥', () => import('./pages/gear.js').then(m => m.gear)),
@@ -87,6 +90,7 @@ const tabs = [
   section('tcnotes', 'TC Notes', '⏱️', () => import('./pages/tcnotes.js').then(m => m.tcnotes)),
   section('settings', 'Settings', '⚙️', () => import('./pages/settings.js').then(m => m.settings)),
 ];
+let tabs = mine; // the sections on the drum: these, or a team's (window.logiShell, below)
 const pageOf = t => (t.page ? Promise.resolve(t.page) : (t.loading || (t.loading = t.load().then(p => { t.page = p; return p; }))));
 const page = document.getElementById('page');
 let current = -1;
@@ -96,7 +100,8 @@ let showing = Promise.resolve(), showToken = 0;
 function show(i, dir = 0) {
   const token = ++showToken;
   current = i;
-  try { localStorage.setItem('logi-tab', String(i)); } catch { /* private mode */ }
+  if (tabs === mine) try { localStorage.setItem('logi-tab', String(i)); } catch { /* private mode */ }
+  shows.forEach(fn => fn(tabs[i].id));
   showing = pageOf(tabs[i]).then(p => {
     if (token !== showToken) return; // the drum moved on while this section was loading
     cleanup && cleanup();
@@ -138,6 +143,7 @@ function redraw() {
   }, { typed });
 }
 store.subscribe(reason => {
+  if (!rolodex) return; // a team opened before the first page is drawn: the lines below draw it all
   paintCloud();
   if (reason === 'licence') return; // the licence changed what may be linked or saved: the panels concerned redraw themselves
   if (reason === 'status' && tabs[current] && tabs[current].id !== 'settings') return; // sync status alone is not worth redrawing a page for
@@ -145,10 +151,37 @@ store.subscribe(reason => {
   if (!redrawQueued) { redrawQueued = true; queueMicrotask(redraw); }
 });
 
-let start = 0;
-try { start = Math.min(tabs.length - 1, Math.max(0, Number(localStorage.getItem('logi-tab')) || 0)); } catch { /* ignore */ }
+const startAt = () => { try { return Math.min(mine.length - 1, Math.max(0, Number(localStorage.getItem('logi-tab')) || 0)); } catch { return 0; } };
 const nav = document.getElementById('rolodex');
-const rolodex = createRolodex(nav, tabs, { start, onSelect: (i, dir) => { showNav(); show(i, dir); } });
+const navSearch = h('button', { id: 'navSearch', class: 'nav-search', type: 'button', hidden: true, 'aria-label': 'Search everything', title: 'Search everything', 'aria-haspopup': 'dialog', onclick: () => openSearch() }, searchBtn.querySelector('svg').cloneNode(true));
+// The drum can be made again for another list of sections (a team has its own: js/org/shell.js, through
+// window.logiShell). A list given before the first drum exists is kept, and that drum is made from it.
+let rolodex = null, kept = null;
+const shows = new Set(), firstStart = !tourSeen();
+function drum(list, at) {
+  if (rolodex) rolodex.destroy();
+  tabs = list;
+  rolodex = createRolodex(nav, tabs, { start: at, onSelect: (i, dir) => { showNav(); show(i, dir); } });
+  nav.querySelector('.binder').append(navSearch);
+  show(at);
+}
+window.logiShell = {
+  first: firstStart, // this start holds the set-up walkthrough back for a question (below); false once it lets it go
+  tabs: () => tabs.map(({ id, label, icon }) => ({ id, label, icon })),
+  retab(list, id) { const at = Math.max(0, list.findIndex(t => t.id === id)); if (rolodex) drum(list, at); else kept = [list, at]; },
+  personal: () => drum(mine, startAt()),
+  current: () => (tabs[current] || {}).id,
+  badge: (id, text) => rolodex && rolodex.badge(id, text),
+  onShow: fn => { shows.add(fn); return () => shows.delete(fn); },
+};
+// Vdex for Organisations. Nothing is fetched unless this device is in a team, was told teams are on, or was opened
+// by a team link. Only a device in a team waits, and only for its own cache (its files are kept offline).
+const orgAt = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const inTeam = !!orgAt('logi-space');
+const orgBoot = () => import('./org/boot.js').then(m => m.boot(), () => null);
+let org = inTeam || orgAt('vdex-org-status') || teamLink || (window.vdexDesktop && window.vdexDesktop.org) ? orgBoot() : null;
+if (inTeam) await Promise.race([org, new Promise(r => setTimeout(r, 1500))]);
+drum(...(kept || [mine, startAt()]));
 // The Rolodex bar: hidden by a slide while the page scrolls down, back the moment it scrolls up, and always there near
 // the top, when a section changes, when something in it takes the focus, when a tour starts, and when Vdex itself has
 // just jumped down the page to something (a search result): showNav(true) keeps the bar through that jump, which is
@@ -163,8 +196,6 @@ window.logiShowNav = showNav;
 // The top bar scrolls away with the page and the Rolodex bar does not, so once the top bar's search control is out of
 // sight the Rolodex bar carries a magnifier of its own: the search (and the results just left) stay one tap away from
 // deep in a long list. It comes and goes with the bar it sits on.
-const navSearch = h('button', { id: 'navSearch', class: 'nav-search', type: 'button', hidden: true, 'aria-label': 'Search everything', title: 'Search everything', 'aria-haspopup': 'dialog', onclick: () => openSearch() }, searchBtn.querySelector('svg').cloneNode(true));
-nav.querySelector('.binder').append(navSearch);
 {
   let lastY = window.scrollY, ticking = false;
   const look = () => { navSearch.hidden = searchBtn.getBoundingClientRect().bottom > 0; };
@@ -181,15 +212,14 @@ nav.querySelector('.binder').append(navSearch);
   nav.addEventListener('focusin', showNav);
   look();
 }
-show(start);
-window.logiGo = i => { rolodex.go(typeof i === 'string' ? Math.max(0, tabs.findIndex(t => t.id === i)) : i); return showing; }; // lets pages jump between sections; resolves once the section is drawn
+window.logiGo = i => { if (typeof i === 'string') i = tabs.findIndex(t => t.id === i); if (i >= 0) rolodex.go(i); return showing; }; // lets pages jump between sections (one that is not on the drum: nowhere); resolves once the section is drawn
 window.logiPage = () => (tabs[current] ? tabs[current].id : null); // which section is open (the page tutorials use it)
 
 // The parked link, if any: js/share-add.js waits for Vdex to be ready (unlocked, no walkthrough running), shows what the
 // link holds and adds it only on a tap. A link put in the address of a page that is already open comes the same way.
 const showAdd = () => { let link = window.__vdexAdd || ''; window.__vdexAdd = ''; try { link = link || sessionStorage.getItem('vdex-add') || ''; } catch { /* kept in memory only */ } if (link) import('./share-add.js').then(m => m.arrived(link)).catch(() => toast('The shared link could not be opened. Check the connection and try again.')); };
 showAdd();
-addEventListener('hashchange', () => { if (parkAdd()) showAdd(); });
+addEventListener('hashchange', () => { if (parkAdd()) showAdd(); if (parkTeam()) orgBoot(); });
 
 // A file handed to Vdex: the iPhone app gets it from the phone ("Copy to Vdex"); on Android the share sheet's file is
 // parked by the service worker. Either way js/share-in.js asks what it is.
@@ -270,7 +300,7 @@ document.getElementById('menu').addEventListener('click', e => { if (e.target.cl
 
 function openStorage() {
   const panel = storagePanel();
-  sheet('Storage, sync & backups', h('div', null, panel.el, h('h3', { class: 'ss-sub' }, 'Backups'), backupPanel()), { onClose: panel.destroy });
+  sheet((store.spaceShown() ? 'Your own Vdex: s' : 'S') + 'torage, sync & backups', h('div', null, panel.el, h('h3', { class: 'ss-sub' }, 'Backups'), backupPanel()), { onClose: panel.destroy });
 }
 
 store.initCloud();
@@ -279,9 +309,14 @@ const idle = window.requestIdleCallback ? fn => requestIdleCallback(fn, { timeou
 idle(() => { import('./pages/gear.js').then(m => m.serviceNudge()); import('./money.js').then(m => m.moneyNudge()); });
 // Google's sign-in window has to open straight from a tap, so have its library ready before anyone taps "Sign in again".
 let provider = null; try { provider = localStorage.getItem('logi-provider'); } catch { /* blocked storage */ }
-if (provider === 'gdrive' || store.db.calSync?.provider === 'google') import('./providers.js').then(p => p.signIn.available('google') && p.loadGIS()).catch(() => {}); // service and overdue-invoice reminders, once the first paint is out of the way
-const firstStart = !tourSeen();
-if (firstStart) setTimeout(() => startTour(), 700); // first launch: the set-up walkthrough (your details, calendar, sample people)
+if (provider === 'gdrive' || store.personalDb().calSync?.provider === 'google') import('./providers.js').then(p => p.signIn.available('google') && p.loadGIS()).catch(() => {}); // service and overdue-invoice reminders, once the first paint is out of the way
+// First launch: the set-up walkthrough (your details, calendar, sample people), once the licence's answer is in, 2 s at
+// most: where it says teams are on, the question "Personal or Organisation?" comes first, and a team has no walkthrough.
+if (firstStart) { const t0 = Date.now(); Promise.race([store.licenceKnown(), new Promise(r => setTimeout(r, 2000))]).then(async () => {
+  if (!org && orgAt('vdex-org-status')) org = orgBoot();
+  const o = org && await org; if (o && o.flow) await o.flow;
+  window.logiShell.first = false;
+  setTimeout(() => store.spaceShown() || startTour(), Math.max(0, 700 - (Date.now() - t0))); }); }
 // What's new (js/whats-new.js): after a big update its notes open once by themselves, when nothing else is on screen;
 // a first start opens nothing.
 idle(() => import('./whats-new.js').then(m => m.afterStart({ first: firstStart })).catch(() => {}));

@@ -1,0 +1,375 @@
+// Vdex for Organisations: the shell (docs/organisations-design.md §5.6, §15.3, §25.14). On a device that is in a team
+// it puts the switch between "My Vdex" and the team in the top bar and in the menu, makes the drum of sections for
+// whichever of the two shows, keeps the team's own tab memory, puts unread counts on the tabs, and is what pages and
+// the other organisation modules reach the team through: window.vdexTeam, and window.logiHook for the places a
+// start-up page offers without knowing who fills them.
+//
+// The store decides which space shows (js/store.js showSpace): it also goes back to the person's own by itself on a
+// restore, the sample data and an erase. So the drum is never rebuilt where the switch is pressed, only where the
+// store says the space changed (follow(), below), and the two can not disagree.
+import { h, sheet, toast, announce } from '../util.js';
+import * as store from '../store.js';
+import { tourActive } from '../tour.js';
+import { commitDraft } from '../callsheet.js';
+import * as api from './api.js';
+import * as space from './space.js';
+import * as outbox from './outbox.js';
+import { CacheError } from './idb.js';
+import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, roomOfBooking } from './proto.js';
+import { css } from './where.js';
+export { css };
+
+const drumOf = window.logiShell;
+const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* blocked storage */ } } };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+// The app is drawn and nothing is over it (a sheet, a walkthrough, the menu, the lock): the moment for a word of ours.
+async function clear() { for (;;) { const app = document.getElementById('app'); if (window.logiGo && app && !app.inert) return; await wait(250); } }
+const MISSING = 'could not be loaded. Check the connection and try again.';
+
+let team = null;            // the Team open on this device (js/org/space.js)
+let drumFor = 'personal';   // whose sections the drum holds: js/app.js makes the personal one itself
+let switching = false;      // this module is changing the space right now
+let offs = [];              // what to undo when the team is let go
+let sw = null, popup = null, rows = [], paused = false;
+const name = () => (team && team.name) || 'Your team';
+const shown = () => !!team && !!(store.spaceShown ? store.spaceShown() : null) && store.spaceShown() === team.id;
+// Why this device is out of its team, if it is: 'removed' | 'ended' | 'alert' | ''. (The engine's own word: the Team
+// of §25.9 has no public member for it.)
+export const goneWhy = () => (team && team._ && team._.gone) || '';
+
+/* ------------------------------------------------ the sections ------------------------------------------------ */
+// The team's sections are the personal pages' own modules, drawn on the team's database, with Team where Me stands
+// (TEAM_TABS). A page the member was not given is left out; Team, Field and Settings always show.
+const MINE = Object.fromEntries(drumOf.tabs().map(t => [t.id, t]));   // (this module loads while the personal sections are on the drum)
+const LABEL = id => (id === 'team' ? 'Team' : (MINE[id] || {}).label || id);
+let teamPage = null, tries = 0;
+// The Team page is track U2's (js/pages/team.js). Where it cannot be fetched, this stands in its place and says so.
+const standIn = {
+  id: 'team', label: 'Team', icon: '🤝',
+  render(root) {
+    const notes = team ? team.notices().filter(n => !n.seen) : [];
+    root.append(h('div', { class: 'org-missing stack' }, h('h2', null, name()),
+      outNote(),
+      notes.length ? h('ul', { class: 'org-notices' }, notes.map(n => h('li', null, noticeText(n)))) : null,
+      h('p', { class: 'muted', role: 'status' }, 'The Team page ' + MISSING),
+      h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => { import('../pages/team.js?again=' + ++tries).then(m => { teamPage = m.team; if (drumFor === 'team') drumOf.retab(sections(), 'team'); }, () => toast('The Team page ' + MISSING)); } }, 'Try again'))));
+  },
+};
+// A notice in words, whatever its kind: one that carries its own text says that; one this build has no words for is
+// still shown, never dropped (the Team page, track U2's, words each kind fully).
+export const noticeText = n => (n && typeof n.text === 'string' && n.text.trim()) || `Your team has a notice for you (${String((n && n.kind) || 'notice')}). Open the Team page to read it.`;
+const LOAD = {
+  bookings: () => import('../pages/bookings.js').then(m => m.bookings),
+  crew: () => import('../pages/crew.js').then(m => m.crew),
+  gear: () => import('../pages/gear.js').then(m => m.gear),
+  venues: () => import('../pages/venues.js').then(m => m.venues),
+  insurance: () => import('../pages/insurance.js').then(m => m.insurance),
+  team: () => (teamPage ? Promise.resolve(teamPage) : import('../pages/team.js').then(m => (teamPage = m.team), () => standIn)),
+  field: () => import('../pages/field.js').then(m => m.field),
+  tcnotes: () => import('../pages/tcnotes.js').then(m => m.tcnotes),
+  settings: () => import('../pages/settings.js').then(m => m.settings),
+};
+const sections = () => TEAM_TABS.filter(id => !TAB_PAGE[id] || team.can(TAB_PAGE[id])).map(id => ({ id, label: LABEL(id), icon: id === 'team' ? '🤝' : (MINE[id] || {}).icon || '', load: LOAD[id] }));
+// The team's tab memory is by section id (`logi-team-tab`); the personal space keeps `logi-tab` as the number it was.
+drumOf.onShow(id => { if (drumFor === 'team') ls.set(STORAGE.tab, id); });
+
+// follow(): the drum, the switch and the counts as the store now has it. Called on the store's 'space' event and
+// whenever the team says something changed.
+function follow() {
+  const on = shown(), want = on ? 'team' : 'personal';
+  if (want !== drumFor) {
+    drumFor = want;
+    if (on) drumOf.retab(sections(), ls.get(STORAGE.tab) || 'bookings'); else drumOf.personal();
+  } else if (on) {
+    // The member's pages changed (a page given or taken away): the drum is made again, on the section it was on.
+    const now = sections(), had = drumOf.tabs();
+    if (now.map(t => t.id).join() !== had.map(t => t.id).join()) { const at = drumOf.current(); drumOf.retab(now, now.some(t => t.id === at) ? at : 'team'); }
+  }
+  // The store went back to the person's own Vdex by itself (a restore, the sample data): the mark says so too.
+  if (!on && team && !switching) { let m = null; try { m = JSON.parse(ls.get(STORAGE.space)); } catch { m = null; } if (m && m.show === 'team') { switching = true; try { space.show(false); } finally { switching = false; } } }
+  paint();
+}
+store.subscribe(reason => { if (reason === 'space') follow(); });
+
+// window.logiGo(id) of a section that is not on the team's drum stays where it is (js/app.js) and says why.
+function wrapGo() {
+  const go = window.logiGo;
+  if (!go) { setTimeout(wrapGo, 200); return; }
+  if (go.org) return;
+  window.logiGo = i => { if (typeof i === 'string' && drumFor === 'team' && team && !drumOf.tabs().some(t => t.id === i)) toast(`${LABEL(i)} isn't part of ${name()} for you.`); return go(i); };
+  window.logiGo.org = true;
+}
+
+/* ------------------------------------------------ unread counts ------------------------------------------------ */
+// What is unread, from what this device holds of each room: { n, mention } for a room; with none, the totals, with
+// `bookings`, the part of n that is in booking chats.
+function unread(room) {
+  const all = team ? team.rooms() : [];
+  if (room) { const r = all.find(x => x.room === room); return { n: r ? r.n : 0, mention: !!(r && r.mention) }; }
+  return { n: all.reduce((s, r) => s + r.n, 0), mention: all.some(r => r.mention && r.n), bookings: all.filter(r => r.room.startsWith('b.')).reduce((s, r) => s + r.n, 0) };
+}
+const roomOf = b => { const k = team && b && team._.ridKey.get('booking:' + b.id); return k ? roomOfBooking(k) : ''; };
+
+/* ------------------------------------------------ the switch ------------------------------------------------ */
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+function paint() {
+  if (!team || !sw) return;
+  const on = drumFor === 'team', label = on ? name() : 'My Vdex', u = unread(), waiting = team.pending().n;
+  const unseen = team.notices().filter(n => !n.seen).length;
+  const notes = [!on && u.n ? `${name()} has ${plural(u.n, 'unread message')}` : '', waiting ? `${plural(waiting, 'change')} waiting to be sent` : '', unseen ? `${plural(unseen, 'notice')} to read on the Team page` : ''].filter(Boolean);
+  sw.querySelector('.org-switch-chip').textContent = [...label.trim()][0] || '?';
+  sw.querySelector('.org-switch-name').textContent = label;
+  sw.querySelector('.org-switch-dot').hidden = !notes.length;
+  const words = [`Showing ${label}. Switch between My Vdex and ${name()}`, ...notes].join('. ');
+  sw.setAttribute('aria-label', words); sw.title = words;
+  for (const [row, which] of rows) {
+    const here = (which === 'team') === on;
+    row.querySelector('.menu-name').textContent = which === 'team' ? name() : 'My Vdex';
+    row.querySelector('.menu-sub').textContent = here ? 'Showing now' : which === 'team' ? `Your team${u.n ? ': ' + plural(u.n, 'unread message') : ''}` : 'Your own bookings, crew and equipment';
+    row.setAttribute('aria-current', here ? 'true' : 'false');
+  }
+  if (on) { drumOf.badge('team', u.n ? String(u.n) : null); drumOf.badge('bookings', u.bookings ? String(u.bookings) : null); }
+}
+function closePopup(focus) {
+  if (!popup) return;
+  popup.off(); popup.el.remove(); popup = null;
+  if (sw) { sw.setAttribute('aria-expanded', 'false'); if (focus) sw.focus(); }
+}
+async function openPopup() {
+  if (popup) return closePopup(true);
+  await css('shell');
+  if (popup || !sw || !team) return;
+  const on = drumFor === 'team';
+  const item = (which, label) => h('button', { class: 'org-menu-item', type: 'button', role: 'menuitemradio', 'aria-checked': String((which === 'team') === on), onclick: () => { closePopup(true); show(which); } },
+    h('span', { class: 'org-menu-mark', 'aria-hidden': 'true' }, (which === 'team') === on ? '●' : '○'), h('span', { class: 'org-menu-name' }, label));
+  const el = h('div', { class: 'org-menu', role: 'menu', 'aria-label': 'Which Vdex to show' }, item('personal', 'My Vdex'), item('team', name()));
+  const items = () => [...el.querySelectorAll('button')];
+  // The keys are the menu's own: the arrows move between its two items (the drum behind does not turn), Escape and Tab close it.
+  el.addEventListener('keydown', e => {
+    const list = items(), at = list.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePopup(true); }
+    else if (e.key === 'Tab') closePopup(true);
+    else if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); list[e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : (at + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length].focus(); }
+  });
+  const away = e => { if (!el.contains(e.target) && !sw.contains(e.target)) closePopup(false); }, gone = () => closePopup(false);
+  document.addEventListener('pointerdown', away, true); addEventListener('blur', gone); addEventListener('resize', gone); addEventListener('scroll', gone, { passive: true });
+  popup = { el, off() { document.removeEventListener('pointerdown', away, true); removeEventListener('blur', gone); removeEventListener('resize', gone); removeEventListener('scroll', gone); } };
+  document.body.append(el);
+  // Under the switch, and never off the side of a narrow screen.
+  const r = sw.getBoundingClientRect(), w = el.offsetWidth;
+  el.style.top = `${Math.round(r.bottom + 6)}px`; el.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - w - 8)))}px`;
+  sw.setAttribute('aria-expanded', 'true');
+  (items().find(b => b.getAttribute('aria-checked') === 'true') || items()[0]).focus();
+}
+function drawSwitch() {
+  const top = document.querySelector('header.top'), before = document.getElementById('topSearch');
+  if (!top || sw) return;
+  sw = h('button', { id: 'orgSwitch', class: 'cloud org-switch', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => openPopup() },
+    h('span', { class: 'org-switch-chip', 'aria-hidden': 'true' }), h('span', { class: 'org-switch-name' }), h('span', { class: 'org-switch-dot', 'aria-hidden': 'true', hidden: true }));
+  top.insertBefore(sw, before);
+  // The same two in the menu behind the hamburger (js/menu.js closes the menu before a row does its work).
+  const list = document.querySelector('#menu .menu-list');
+  const row = (which, ico) => h('button', { id: 'org-row-' + which, class: 'menu-row org-row', type: 'button', onclick: () => show(which) }, h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, ico), h('span', null, h('span', { class: 'menu-name' }), h('span', { class: 'menu-sub' })));
+  rows = [[row('personal', '◉'), 'personal'], [row('team', '🤝'), 'team']];
+  if (list) list.prepend(...rows.map(r => r[0]));
+}
+
+/* ------------------------------------------------ switching ------------------------------------------------ */
+const TYPED = 'form, textarea, input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file])';
+const backs = () => [...document.querySelectorAll('.sheet-back')];
+// Open sheets are closed; one that holds something typed or chosen asks first. → false: the person went back to it.
+async function closeSheets(where) {
+  const kept = backs().filter(b => b.hasAttribute('data-keeps') || b.querySelector(TYPED));
+  if (kept.length) {
+    const top = kept[kept.length - 1], title = top.querySelector('.sheet').getAttribute('aria-label') || 'the form';
+    const go = await new Promise(res => {
+      let answer = false;
+      const ask = sheet('A form is still open', h('div', { class: 'stack' },
+        h('p', null, `Switching to ${where} closes “${title}”, and anything typed in it that is not saved would be lost.`),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn primary', type: 'button', onclick: () => ask.close() }, 'Back to the form'),
+          h('button', { class: 'btn ghost', type: 'button', onclick: () => { answer = true; ask.close(); } }, 'Discard'))), { onClose: () => res(answer) });
+    });
+    if (!go) { const first = [...top.querySelectorAll('.sheet-body input:not([type=hidden]), .sheet-body textarea, .sheet-body select, .sheet-body button')].find(el => el.offsetParent !== null && !el.disabled); if (first) first.focus(); return false; }
+  }
+  for (let i = 0; i < 8 && backs().length; i++) { const all = document.querySelectorAll('.sheet'), x = all[all.length - 1].querySelector('.sheet-tools button:last-child'); if (!x) break; x.click(); }
+  return !backs().length;
+}
+// show('personal' | 'team') → Promise of true once that space shows, false where it was refused or given up. The
+// order matters (§5.6): a box that saves a moment after it is left must write into the space it was typed in.
+let going = null;
+export function show(to) { return going || (going = go(to).finally(() => { going = null; })); }
+async function go(to) {
+  if (!team) return false;
+  const on = to === 'team', where = on ? name() : 'My Vdex';
+  if (shown() === on) return true;
+  if (tourActive()) { toast('Finish or close the walkthrough first, then switch.'); return false; }             // 1
+  closePopup(false);
+  if (!(await closeSheets(where))) return false;                                                                // 2
+  const at = document.activeElement; if (at && at !== document.body && at.blur) at.blur();                     // 3
+  await wait(0);
+  try { commitDraft(); } catch (e) { console.warn('org:', e); }                                                 // 4
+  if (document.querySelector('.prompter')) { try { (await import('../prompter.js')).closePrompter(); } catch { /* not open after all */ } }
+  if (performance.getEntriesByType('resource').some(r => /\/js\/link\.js(\?|$)/.test(r.name))) { try { const l = await import('../link.js'); if (l.link.status !== 'idle') l.unlink(true); } catch { /* no link to close */ } }
+  if (window.logiSearch) window.logiSearch.close(true);                                                         // 5
+  if (!team) return false;
+  switching = true; try { space.show(on); } finally { switching = false; }      // the store says 'space': follow() makes the drum
+  announce(`Now showing ${where}`);                                                                             // 6
+  if (sw) sw.focus();
+  return true;
+}
+
+/* ------------------------------------------ what the other tracks fill ------------------------------------------ */
+// Track C's modules (js/org/chat.js, js/org/archive.js). Each is fetched once; where it cannot be, the place it was
+// to fill says so, with a way to try again.
+const parts = {};
+const part = which => parts[which] || (parts[which] = (which === 'chat' ? import('./chat.js') : import('./archive.js')).catch(() => import(`./${which}.js?again=${++tries}`)).catch(e => { delete parts[which]; throw e; }));
+const WHAT = { chat: 'The chat', archive: 'The archive' };
+function missing(el, which, again) {
+  el.replaceChildren(h('p', { class: 'org-missing muted', role: 'status' }, `${WHAT[which]} ${MISSING} `, h('button', { class: 'btn ghost small', type: 'button', onclick: () => { el.replaceChildren(); again(); } }, 'Try again')));
+}
+// A place a module fills: → destroy(), which also stops a module that has not arrived yet from drawing.
+function slot(which, el, fill) {
+  let gone = false, undo = null;
+  const draw = () => part(which).then(m => { if (!gone) undo = fill(m); }, () => { if (!gone) missing(el, which, draw); });
+  draw();
+  return () => { gone = true; if (typeof undo === 'function') undo(); };
+}
+function everythingButton() {
+  const el = h('span', { class: 'org-slot' });
+  slot('archive', el, m => { el.replaceChildren(m.everythingButton()); });
+  return el;
+}
+// window.logiHook(name, …): 'booking' (root, b, go) where a booking's page is drawn: the Chat button with its count,
+// and the line that says when the booking will be archived; 'booking-row' (el, b) for each booking's row in the
+// lists: its unread count. Nothing while the personal space shows.
+function hook(what, ...a) {
+  try {
+    if (!shown()) return;
+    if (what === 'booking') {
+      const [root, b] = a, room = roomOf(b); if (!root || !b) return;
+      const line = h('p', { class: 'org-archive-line muted small', hidden: true });
+      part('archive').then(m => { const t = m.bannerText(b); if (t) { line.textContent = t; line.hidden = false; } }, () => {});
+      const u = room ? unread(room) : { n: 0 };
+      root.append(h('div', { class: 'org-booking' }, line, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : ''))));
+    } else if (what === 'booking-row') {
+      const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
+      if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
+    }
+  } catch (e) { console.warn('org:', e); }
+}
+// window.vdexTeam (§5.6, §25.14): null until a team is open on this device. Beyond the design's members it has
+// `roomOf(booking)` (the id of a booking's chat room, '' until the booking has been sent once) and `paused` (the
+// server last said that teams are switched off for now).
+const EVENTS = ['change', 'unread', 'billing', 'refused', 'conflict', 'notice'];
+const V = {
+  get id() { return team.tid; }, get name() { return name(); },
+  get me() { const m = team.me; return { mid: m.mid, role: m.role, pages: m.pages }; },
+  show, can: what => team.can(what),
+  get team() { return team; },
+  member: mid => team.member(mid), members: () => team.members(),
+  billing: () => team.billing,
+  on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); return team.on(event, fn); },
+  unread(room) { const c = parts.chat && parts.chat.mod; return c && room ? c.unread(room) : unread(room); },
+  chatSlot: (el, opts) => slot('chat', el, m => m.slot(el, opts)),
+  openChat: opts => part('chat').then(m => m.open(opts), () => toast('The chat ' + MISSING)),
+  chatCard: el => slot('chat', el, m => m.card(el)),
+  archiveCard: el => slot('archive', el, m => m.card(el)),
+  everythingButton,
+  offers: el => slot('archive', el, m => m.offers(el)),
+  roomOf, get paused() { return paused; },
+};
+
+/* ------------------------------------------- opening and letting go ------------------------------------------- */
+// What a person is told when this device is out of its team. Nothing is deleted: the copy stays until their own tap.
+const OUT = {
+  removed: n => [`You are no longer in ${n}`, `Your admin removed you from ${n}, or removed this device. Nothing was deleted here: the team’s copy stays on this device, as it was, until you remove it.`],
+  ended: n => [`${n} has been deleted`, `Its admin deleted ${n}. Nothing was deleted here: the team’s copy stays on this device, as it was, until you remove it.`],
+  alert: n => [`${n} is paused on this device`, `This team’s history on the server does not match what this device saw. Vdex has stopped syncing with it and has deleted nothing. Tell your admin: they can compare safety codes and the history’s number with you (Team → Devices). After that you can join again, which takes the team’s history afresh.`],
+};
+// removeAsk(): "Remove <team> from this device", asked once more because nothing brings the copy back.
+export function removeAsk() {
+  if (!team) return;
+  const n = name(), ask = sheet(`Remove ${n} from this device?`, h('div', { class: 'stack' },
+    h('p', null, 'The team’s bookings and chats leave this device. Your own Vdex is not touched.'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn danger', type: 'button', onclick: async () => { ask.close(); await space.remove(); toast(`${n} was removed from this device.`); } }, 'Remove it'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => ask.close() }, 'Keep it'))));
+}
+// outNote() → what Account and the sheet below show while this device is out of its team; null while it is in.
+export function outNote() {
+  const why = goneWhy(); if (!why || !team) return null;
+  const t = team, [title, text] = OUT[why](name()), waiting = why === 'alert' ? [] : outbox.list(team).filter(i => i.kind === 'rec');
+  // The alert is not for ever: "Check again" has the device fetch the team's whole history afresh and verify it.
+  const said = h('p', { class: 'org-out-said', role: 'status' });
+  const again = why === 'alert' && typeof t.recheck === 'function' && h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+    again.disabled = true; said.textContent = 'Checking the team’s history…';
+    let ok = null; try { ok = await t.recheck(); } catch { ok = null; }
+    again.disabled = false;
+    said.textContent = ok === true ? `The history checks out now. ${name()} is syncing again on this device.` : ok === false ? 'It still does not match. Nothing was deleted. Tell your admin.' : 'Vdex could not check just now. Check the connection and try again.';
+    if (ok === true) { again.closest('.actions').remove(); follow(); }
+  } }, 'Check again');
+  return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, title + '.')), h('p', null, text), said,
+    waiting.length ? h('div', { class: 'org-waiting' }, h('p', null, 'These changes had not been sent, so the team does not have them. Copy what you need:'), h('ul', null, waiting.map(i => h('li', null, h('strong', null, String(i.what)), i.text ? h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text) : null)))) : null,
+    h('div', { class: 'actions' }, again, h('button', { class: 'btn danger', type: 'button', onclick: removeAsk }, `Remove ${name()} from this device`)));
+}
+async function sayOut() {
+  await clear();
+  const why = goneWhy(); if (!why || !team) return;
+  await css('shell');
+  sheet(OUT[why](name())[0], outNote());
+}
+
+function letGo() {
+  closePopup(false);
+  for (const off of offs.splice(0)) { try { off(); } catch { /* gone */ } }
+  if (sw) sw.remove(); sw = null;
+  for (const [row] of rows) row.remove(); rows = [];
+  team = null; window.vdexTeam = null; window.logiHook = null;
+  follow();
+  dispatchEvent(new Event('org-change'));          // Settings → Account draws itself again
+}
+// open(t): a Team has opened on this device (at a start from its cache, after a start, a join or a recovery).
+// `front`: show it now (a team just started or joined); otherwise the space the store shows stays.
+export async function open(t, { front = false } = {}) {
+  if (!t) return null;
+  if (team !== t) {
+    if (team) letGo();
+    team = t; window.vdexTeam = V; window.logiHook = hook;
+    css('shell');
+    drawSwitch(); wrapGo();
+    const redraw = e => { if (shown() && e && ((e.rids && e.rids.length) || e.log)) store.touch(); follow(); };   // the store has no redraw for a team's change: this is it
+    offs.push(t.on('change', redraw), t.on('unread', () => paint()), t.on('sync', () => paint()), t.on('billing', () => paint()), t.on('notice', () => paint()),
+      t.on('gone', ({ why }) => { if (why === 'left') letGo(); else { follow(); sayOut(); } }), t.on('alert', () => { follow(); sayOut(); }));
+    // The server's switch, asked at most once an hour while in a team, so a team's device hears `closed` quickly (§4.4).
+    const ask = () => api.status({ fresh: true }).then(s => { paused = !(s && (s.mode === 'on' || s.mode === 'beta')); }, () => {});
+    const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => clearInterval(timer));
+    for (const which of ['chat', 'archive']) part(which).then(m => { parts[which].mod = m; if (team === t && m.start) m.start(); }, () => {});
+    if (goneWhy()) sayOut();
+    dispatchEvent(new Event('org-change'));
+  }
+  if (front && !shown()) { switching = true; try { space.show(true); } finally { switching = false; } }
+  follow();
+  return t;
+}
+// resume(): at a start on a device that is in a team. From the cache alone, never the network. A copy that cannot
+// be opened is said in words once the app is drawn, and Vdex starts as the person's own.
+export async function resume() {
+  try {
+    const t = await open(await space.resume());
+    // An admin who came back in by the recovery key and closed Vdex before the new key was set: the team takes nothing until it is.
+    if (t && !goneWhy() && t.me.role === 'admin' && t.state.recovery && t.state.recovery.used) clear().then(() => import('./first-use.js')).then(m => m.newKey(t)).catch(() => {});
+    return t;
+  } catch (e) {
+    if (!(e instanceof CacheError)) { console.error('org:', e); return null; }
+    if (e.code === 'tab') clear().then(() => sheet('Your team is open in another tab', h('p', null, 'Your team is open in another tab of this browser. This tab shows your own Vdex.')));
+    else if (e.code === 'gone') clear().then(() => {
+      const s = sheet('Your team’s copy is gone', h('div', { class: 'stack' },
+        h('p', null, 'This device’s copy of your team is gone. Join again to get it back.'),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn primary', type: 'button', onclick: async () => { s.close(); await space.remove(); (await import('./first-use.js')).open('join'); } }, 'Join again'),
+          h('button', { class: 'btn ghost', type: 'button', onclick: async () => { s.close(); await space.remove(); } }, 'Use my own Vdex'))));
+    });
+    return null;
+  }
+}
