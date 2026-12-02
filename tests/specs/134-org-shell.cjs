@@ -627,13 +627,14 @@ async function switchGroup(browser, org) {
   ok('…and the team opens on the section it was left on', s.page === 'crew' && s.tabs.join() === ALL, s);
   const block = r0 => r0.abort(), server = u => u.pathname.startsWith('/org/');          // Vdex's server, not the app's own files under js/org/
   await d.ctx.route(server, block);
+  await d.ctx.addInitScript(() => { window.__tabsSeen = new Set(); new MutationObserver(() => { for (const t of document.querySelectorAll('#rolodex .tab .tab-name')) window.__tabsSeen.add(t.textContent); }).observe(document, { subtree: true, childList: true }); });
   const t0 = Date.now();
   await openPage(d);
   await d.page.waitForSelector('#orgSwitch', { timeout: 20000 });
   const took = Date.now() - t0;
   s = await look(d.page); r = await where(d);
   ok('a start in a team, with Vdex’s server unreachable: the team opens from this device’s copy, on its section, and waits for no answer', s.sw.name === 'Reel North' && s.page === 'crew' && s.tabs.join() === ALL && r.ids === 'b1,late' && took < 6000, [s.sw, s.page, r.ids, took]);
-  ok('…the drum is drawn once, as the team’s: the person’s own sections are never flashed first', await d.page.evaluate(() => !document.querySelector('#rolodex .tab .tab-name') || ![...document.querySelectorAll('#rolodex .tab .tab-name')].some(t => t.textContent === 'Me')));
+  ok('…the drum is drawn once, as the team’s: the person’s own sections are never flashed first', await d.page.evaluate(() => window.__tabsSeen.has('Team') && !window.__tabsSeen.has('Me')), await d.page.evaluate(() => [...window.__tabsSeen]));
   await d.ctx.unroute(server, block);
 
   // --- a member: sections by their pages, a section that is not theirs, unread counts ---
