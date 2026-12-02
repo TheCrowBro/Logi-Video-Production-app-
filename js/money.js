@@ -5,7 +5,7 @@
 // invoices.
 import { h, sheet, toast, nodes, fmtShort, fmtLong, todayISO, parseISO, ymd, uid, backBtn, parseRate, personRate } from './util.js';
 export { parseRate };
-import { db, byId, upsert, update, endOf, requirePaid } from './store.js';
+import { db, byId, upsert, update, endOf, requirePaid, can, spaceShown, personalDb } from './store.js';
 import { openForm } from './form.js';
 import { setCheck, itemId, hiredPeople, rentalsOf } from './workflow.js';
 import { stats, workedMs, standardDay } from './hours.js';
@@ -24,19 +24,31 @@ const DEF = { quotePrefix: 'Q-', invoicePrefix: 'INV-', nextQuote: 1, nextInvoic
 // The ways to get paid as a list (older fixed fields are read into it).
 export const payMethods = () => methodsOf(billing());
 export const billing = () => ({ ...DEF, ...(db.billing || {}) });
-export const setBilling = patch => update(d => { d.billing = { ...DEF, ...(d.billing || {}), ...patch, updatedAt: Date.now() }; });
+export const setBilling = patch => can('admin') && update(d => { d.billing = { ...DEF, ...(d.billing || {}), ...patch, updatedAt: Date.now() }; });
 const sym = () => db.profile.currency || '$';
 // The currency a payment link asks in: the one chosen under Getting paid, else the one the profile's symbol plainly
 // means, else none ('': the link then leaves the currency to the payment service), never a guess.
 const code = () => billing().currencyCode || knownCode(sym());
-export const fmtMoney = n => { const v = Number(n) || 0; return (v < 0 ? '-' : '') + sym() + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+export const fmtMoney = (n, s = sym()) => { const v = Number(n) || 0; return (v < 0 ? '-' : '') + s + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
 export const docOf = (b, kind) => (b && b[kind] ? { lines: [], ...b[kind] } : null);
 // Lines, tax, total, what has been paid (deposit plus recorded payments) and the balance due.
 export const totals = (doc, kind = 'invoice') => calc({ ...(doc || {}), kind });
 export function nextNumber(kind) {
+  if (spaceShown()) return ''; // takeNumber
   const bl = billing(), prefix = kind === 'quote' ? bl.quotePrefix : bl.invoicePrefix, floor = Number(kind === 'quote' ? bl.nextQuote : bl.nextInvoice) || 1;
   const used = db.bookings.map(b => b[kind] && b[kind].number).filter(Boolean).map(n => (String(n).startsWith(prefix) ? parseInt(String(n).slice(prefix.length), 10) : NaN)).filter(Number.isFinite);
   return prefix + String(Math.max(floor, ...used.map(x => x + 1))).padStart(4, '0');
+}
+// A team's numbers come from its server, so two members never take the same one: a document is saved without, a draft,
+// and gets its number here once the server answers.
+const asked = new Map();
+async function takeNumber(id, kind) {
+  const k = id + kind, sp = spaceShown(), t = window.vdexTeam && window.vdexTeam.team;
+  if (!t || Date.now() - (asked.get(k) || 0) < 5e3) return;
+  asked.set(k, Infinity);
+  const n = await Promise.resolve().then(() => t.numbers.next(kind)).catch(() => null), bl = billing();
+  asked.set(k, Date.now());
+  if (n != null && spaceShown() === sp) update(d => { const x = d.bookings.find(y => y.id === id), doc = x && x[kind]; if (doc && !doc.number) { doc.number = (kind === 'quote' ? bl.quotePrefix : bl.invoicePrefix) + String(n).padStart(4, '0'); doc.updatedAt = x.updatedAt = Date.now(); } });
 }
 const shootDays = b => Math.max(1, Math.round((parseISO(endOf(b)) - parseISO(b.date)) / 864e5) + 1);
 const addDays = (iso, n) => { const d = parseISO(iso); return ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)); };
@@ -131,6 +143,7 @@ function saveDoc(id, kind, doc) {
   if (!had || (next.status === 'Draft' && figures(next) !== figures(prev))) next.calc = 2;
   // The dates follow the status: an invoice taken back from Paid has no paid date, and a document taken back to Draft
   // was not sent.
+  if (spaceShown() && !next.number) next.status = 'Draft';
   if (next.status === 'Draft') next.sentAt = null;
   if (next.status === 'Sent' && prev.status !== 'Sent' && !next.sentAt) next.sentAt = now;
   if (kind === 'quote' && next.status === 'Accepted' && !next.acceptedAt) next.acceptedAt = now;
@@ -140,7 +153,7 @@ function saveDoc(id, kind, doc) {
   upsert('bookings', cur);
   // A number that has gone out is never proposed again, also after its booking or the document is deleted: the
   // "next number" in the settings moves past it. (A draft's number is still free.)
-  if (next.status !== 'Draft') {
+  if (spaceShown()) { if (!next.number) takeNumber(id, kind); } else if (next.status !== 'Draft') {
     const bl = billing(), prefix = kind === 'quote' ? bl.quotePrefix : bl.invoicePrefix, key = kind === 'quote' ? 'nextQuote' : 'nextInvoice';
     const n = String(next.number || '').startsWith(prefix) && /^\d+$/.test(String(next.number).slice(prefix.length)) ? parseInt(String(next.number).slice(prefix.length), 10) : NaN;
     if (Number.isFinite(n) && n + 1 > (Number(bl[key]) || 1)) setBilling({ [key]: n + 1 });
@@ -163,7 +176,7 @@ export function editMoney(b, kind, onDone, preset) {
     title: cur ? `Edit ${K.label.toLowerCase()}` : `New ${K.label.toLowerCase()}`,
     values,
     fields: [
-      { key: 'number', label: `${K.label} number`, required: true },
+      ...(spaceShown() ? [] : [{ key: 'number', label: `${K.label} number`, required: true }]),
       { key: 'date', label: 'Date', type: 'date', required: true },
       { key: K.dateKey, label: K.dateLabel, type: 'date' },
       { key: 'lines', label: 'Lines', type: 'rows', columns: [{ key: 'desc', label: 'Description' }, { key: 'qty', label: 'Qty', type: 'number' }, { key: 'unit', label: 'Unit' }, { key: 'price', label: `Price (${sym()})`, type: 'number' }], hint: 'Quantity × price per line. Units are free text: day, hour, each…' },
@@ -293,18 +306,20 @@ export function removePayment(b, id, onDone) {
 }
 // Once a day at start-up: a word about invoices that have passed their due date unpaid.
 export function moneyNudge() {
-  const over = db.bookings.filter(b => !b.practice && isOverdue(b)); if (!over.length) return; // the walkthrough's practice job never nags
+  const d = personalDb(), over = d.bookings.filter(b => !b.practice && isOverdue(b)); if (!over.length) return; // the walkthrough's practice job never nags
   let last = 0; try { last = Number(localStorage.getItem('logi-money-nudge')) || 0; } catch { /* ignore */ }
   if (Date.now() - last < 864e5) return;
   try { localStorage.setItem('logi-money-nudge', String(Date.now())); } catch { /* ignore */ }
   const owed = over.reduce((a, b) => a + totals(b.invoice).balance, 0);
-  setTimeout(() => toast(`${over.length} invoice${over.length === 1 ? ' is' : 's are'} overdue (${fmtMoney(owed)}). Bookings → Money → Send a reminder.`), 3500);
+  setTimeout(() => toast(`${over.length} invoice${over.length === 1 ? ' is' : 's are'} overdue (${fmtMoney(owed, d.profile.currency || '$')}). Bookings → Money → Send a reminder.`), 3500);
 }
 
 /* ----------------------------------- page ----------------------------------- */
 const slug = s => String(s || 'doc').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 export function moneyPage(b, kind, go) {
-  const K = KINDS[kind], doc = docOf(b, kind), refresh = () => go({});
+  if (!can('money')) return h('div');
+  const K = KINDS[kind], doc = docOf(b, kind), refresh = () => go({}), wait = doc && !doc.number;
+  if (wait) takeNumber(b.id, kind);
   const to = billTo(b), emails = to.contacts.map(s => (s.email || '').trim()).filter(Boolean);
   // On a booking added from a shared link the contacts the link brought are not written to (billTo above), so the
   // booking can show an email address while this button has nobody to address: its tip then says who it goes to.
@@ -336,14 +351,14 @@ export function moneyPage(b, kind, go) {
       h('div', { class: 'card-row' }, h('p', { class: 'status-line', 'data-state': stateCls, 'data-fk': 'm-status', tabindex: '-1' }, `${doc.status}${isOverdue(b) ? ' · overdue' : ''}${partPaid ? ' · part paid' : ''} · ${fmtMoney(t.total)}${kind === 'invoice' && t.paid > 0 && t.balance > 0 ? ' · balance ' + fmtMoney(t.balance) : ''}${doc.sentAt ? ' · sent ' + fmtShort(ymd(new Date(doc.sentAt))) : ''}${doc.paidAt ? ' · paid ' + fmtShort(ymd(new Date(doc.paidAt))) : ''}`)),
       h('div', { class: 'actions' },
         h('button', { class: 'btn primary', onclick: () => editMoney(b, kind, refresh) }, '✏️ Edit'),
-        doc.status === 'Draft' && h('button', { class: 'btn ghost', onclick: () => mark('Sent') }, 'Mark as sent'),
+        doc.status === 'Draft' && !wait && h('button', { class: 'btn ghost', onclick: () => mark('Sent') }, 'Mark as sent'),
         kind === 'quote' && doc.status === 'Sent' && h('button', { class: 'btn ghost', onclick: () => mark('Accepted') }, '✅ Accepted'),
         kind === 'invoice' && doc.status === 'Sent' && h('button', { class: 'btn ghost', onclick: () => mark('Paid') }, '✅ Paid in full'),
         h('button', { class: 'btn ghost small', onclick: () => addLines('booking', 'the booking') }, '＋ Lines from the booking'),
         h('button', { class: 'btn ghost small', onclick: fromList }, '＋ From the price list'),
         kind === 'invoice' && b.quote && h('button', { class: 'btn ghost small', onclick: () => addLines('quote', 'the quote') }, '＋ Lines from the quote'),
         kind === 'invoice' && h('button', { class: 'btn ghost small', onclick: () => addLines('hours', 'the hours logged') }, '＋ Lines from hours logged')),
-      h('div', { class: 'actions' },
+      wait ? h('p', { class: 'warn small' }, 'Gets its number when you are online.') : [h('div', { class: 'actions' },
         h('button', { class: 'btn ghost', onclick: () => finishedDoc(byId('bookings', b.id), kind).then(printElement) }, '🖨 Print'),
         h('button', { class: 'btn ghost', onclick: pdf }, '📄 Save PDF'),
         mailA,
@@ -351,7 +366,7 @@ export function moneyPage(b, kind, go) {
       h('div', { class: 'actions pay-actions' },
         h('button', { class: 'btn ghost', onclick: () => openShareSheet(b, kind) }, '🔗 Link for the client'),
         kind === 'invoice' && doc.status !== 'Void' && t.balance > 0 && h('button', { class: 'btn ghost', onclick: () => recordPayment(b, refresh) }, '💳 Record a payment'),
-        kind === 'invoice' && doc.status === 'Sent' && t.balance > 0 && h('button', { class: 'btn ghost small', onclick: remind }, '⏰ Send a reminder')),
+        kind === 'invoice' && doc.status === 'Sent' && t.balance > 0 && h('button', { class: 'btn ghost small', onclick: remind }, '⏰ Send a reminder'))],
       kind === 'invoice' && (doc.payments || []).length > 0 && h('section', { class: 'card stack pay-list' }, h('h4', null, 'Payments received'),
         ...doc.payments.map(p => h('div', { class: 'card-row' }, h('div', null, h('strong', null, fmtMoney(p.amount)), h('div', { class: 'muted small' }, [p.date && fmtShort(p.date), methodLabel(p.method), p.note].filter(Boolean).join(' · '))),
           h('button', { class: 'icon-btn', 'aria-label': 'Remove payment', onclick: () => { if (confirm('Remove this payment?')) removePayment(b, p.id, refresh); } }, '✕'))),
@@ -370,6 +385,7 @@ export function moneyPage(b, kind, go) {
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost small walk-btn', type: 'button', onclick: () => import('./tutorials.js').then(m => m.openMoneyGuide()).catch(e => toast('Could not open the guide: ' + (e.message || e))) }, '🎓 New to quoting? Start here'))));
 }
 export function moneyBlock(b, go) {
+  if (!can('money')) return null;
   const row = kind => { const doc = docOf(b, kind), K = KINDS[kind]; return h('div', { class: 'card-row' }, h('div', null, h('strong', null, K.label), h('div', { class: 'muted small' }, doc ? `${doc.number} · ${doc.status}${isOverdue(b) && kind === 'invoice' ? ' · overdue' : ''} · ${fmtMoney(totals(doc).total)}${kind === 'invoice' && doc.status !== 'Paid' && totals(doc).paid > 0 ? ` · ${fmtMoney(totals(doc).balance)} due` : ''}` : 'none yet')), h('button', { class: 'btn ghost small', onclick: () => go({ view: 'money', id: b.id, kind }) }, doc ? 'Open' : 'Create')); };
   return h('section', { class: 'block', id: 'bk-money' }, h('h3', null, 'Money'), h('div', { class: 'card stack' }, row('quote'), row('invoice')));
 }
@@ -429,6 +445,7 @@ function budgetCsv(b) {
   return '\ufeff' + rows.join('\r\n');
 }
 export function budgetBlock(b) {
+  if (!can('money')) return null;
   const t = budgetTotals(b);
   const line = l => h('button', { class: 'card tap budget-line', type: 'button', onclick: () => editBudgetLine(b, l) },
     h('div', { class: 'card-row' }, h('div', null, h('strong', null, l.desc), h('div', { class: 'muted small' }, [`${l.qty || 0} ${unitText(l.qty, l.unit || 'item')} × ${fmtMoney(l.rate)}`, l.supplier].filter(Boolean).join(' · '))),
@@ -451,6 +468,7 @@ export function budgetBlock(b) {
 
 /* --------------------------------- overview --------------------------------- */
 export function openMoney(onOpen) {
+  if (!can('money')) return;
   const today = todayISO(), year = today.slice(0, 4);
   const list = db.bookings.filter(b => b.quote || b.invoice).sort((x, y) => y.date.localeCompare(x.date));
   const real = list.filter(b => !b.practice); // the walkthrough's practice job is listed, and left out of the sums and the accountant's file
@@ -536,5 +554,6 @@ export function billingPanel() {
       h('small', { class: 'muted' }, 'PayPal links carry this currency. With none chosen, PayPal asks in your account’s own.')),
     payMethodsList(),
     field('How to pay, in your own words (printed on every invoice)', 'payment', 'textarea'));
+  if (!can('admin')) wrap.querySelectorAll('input, select, textarea, button:not(.price-list-btn)').forEach(x => { x.disabled = true; });
   return wrap;
 }

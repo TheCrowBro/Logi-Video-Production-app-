@@ -1,6 +1,6 @@
 // Time records: shifts clocked against bookings, their statistics, and the hours sheet with its chart.
 import { h, sheet, toast, uid, todayISO, ymd, parseISO, fmtShort, nodes } from './util.js';
-import { db, byId, update, remove, subscribe, activeBookings, requirePaid } from './store.js';
+import { personalDb as own, updatePersonal as update, subscribe, requirePaid } from './store.js';
 import { openForm } from './form.js';
 import * as native from './native.js';
 import { csvText } from './backup.js';
@@ -15,7 +15,9 @@ const H = 36e5;
 export const breakMs = (s, now = Date.now()) => (s.breaks || []).reduce((t, b) => t + Math.max(0, (b.end || now) - b.start), 0);
 export const workedMs = (s, now = Date.now()) => Math.max(0, (s.end || now) - s.start - breakMs(s, now));
 export const onBreak = s => !!(s && (s.breaks || []).some(b => !b.end));
-export const running = () => db.shifts.find(s => !s.end) || null;
+// Hours are the person's own: this reads and writes their own copy, also while a team shows.
+const byId = (list, id) => own()[list].find(x => x.id === id);
+export const running = () => own().shifts.find(s => !s.end) || null;
 export const fmtHm = ms => { const m = Math.round(ms / 6e4); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
 export const fmtClock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 const hrs = ms => Math.round(ms / H * 100) / 100;
@@ -70,7 +72,7 @@ export function endBreak() {
 }
 export const breakLabel = m => (BREAK_CHOICES.find(([x]) => x === m) || [m, `${m} min`])[1];
 export const currentBreak = s => (s && (s.breaks || []).find(b => !b.end)) || null;
-export const deleteShift = id => remove('shifts', id);
+export const deleteShift = id => update(d => { d.shifts = d.shifts.filter(x => x.id !== id); d.deleted[id] = Date.now(); });
 
 // Manual entry or correction: date, times and a single break total.
 export function editShift(s, bookingId) {
@@ -85,7 +87,7 @@ export function editShift(s, bookingId) {
     title: s ? 'Edit hours' : 'Add hours',
     values: vals,
     fields: [
-      { key: 'bookingId', label: 'Project', type: 'select', options: [['', 'No project'], ...[...db.bookings].sort((a, b) => b.date.localeCompare(a.date)).map(b => [b.id, `${fmtShort(b.date)} — ${b.title}`])] },
+      { key: 'bookingId', label: 'Project', type: 'select', options: [['', 'No project'], ...[...own().bookings].sort((a, b) => b.date.localeCompare(a.date)).map(b => [b.id, `${fmtShort(b.date)} — ${b.title}`])] },
       { key: 'kind', label: 'Kind', type: 'select', options: [['shoot', 'Shoot day'], ['edit', 'Edit / post']] },
       { key: 'date', label: 'Date', type: 'date', required: true },
       { key: 'start', label: 'Start', type: 'time', required: true },
@@ -167,7 +169,7 @@ export function hoursPanel({ bookingId = null } = {}) {
   let range = bookingId ? 'all' : LS.get('logi-hours-range') || 'month', kind = 'all';
   const body = h('div', { class: 'stack hours' });
   const draw = () => {
-    const all = db.shifts.filter(s => !bookingId || s.bookingId === bookingId).sort((a, b) => b.start - a.start);
+    const all = own().shifts.filter(s => !bookingId || s.bookingId === bookingId).sort((a, b) => b.start - a.start);
     const shifts = all.filter(s => inRange(s, range) && (kind === 'all' || kindOf(s) === kind));
     const st = stats(shifts), live = running();
     body.replaceChildren(...nodes(
