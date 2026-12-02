@@ -7,7 +7,22 @@ const CACHE = 'logi-' + BUILD;
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'privacy.html', 'terms.html', 'invoice.html', 'crew.html', 'shared.html', 'prompter.html', 'signin-google.html', 'js/crew-link.js', 'js/crew-page.js', 'js/share-data.js', 'js/shared-page.js', 'js/share-out.js', 'js/share-add.js', 'js/share-import.js', 'js/gear-import.js', 'js/gear-import-ui.js', 'js/gear-columns.js', 'js/table-read.js', 'js/a11y.js', 'js/app.js', 'js/backup.js', 'js/board.js', 'js/calendar.js', 'js/callsheet.js', 'js/clock.js', 'js/crypto.js', 'js/docx.js', 'js/feedback.js', 'js/form.js', 'js/gdocs-pick.js', 'js/hours.js', 'js/install.js', 'js/link.js', 'js/lock.js', 'js/map.js', 'js/marker-files.js', 'js/money.js', 'js/native.js', 'js/notify.js', 'js/pages/bookings.js', 'js/pages/crew.js', 'js/pages/field.js', 'js/pages/gear.js', 'js/pages/insurance.js', 'js/pages/me.js', 'js/pages/settings.js', 'js/pages/tcnotes.js', 'js/pages/venues.js', 'js/pdf.js', 'js/prepaint.js', 'js/price-list.js', 'js/price-rates.js', 'js/prompter.js', 'js/prompter-stage.js', 'js/prompter-screen.js', 'js/prompter-voice.js', 'js/prompter-controls.js', 'js/prompter-edit.js', 'js/providers.js', 'js/qr.js', 'js/range.js', 'js/return.js', 'js/rolodex.js', 'js/script-files.js', 'js/share-in.js', 'js/signin-google.js', 'js/storage-ui.js', 'js/stripboard.js', 'js/store.js', 'js/suncalc.js', 'js/terms.js', 'js/timecode.js', 'js/tour.js', 'js/tutorials.js', 'js/update.js', 'js/util.js', 'js/version.js', 'js/weather.js', 'js/whats-new.js', 'js/workflow.js', 'vendor/LICENSES.md', 'vendor/ed25519.js', 'vendor/jsQR.js', 'vendor/qrcode.js', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon.svg',
 ];
-const shellKeys = new Set(SHELL.map(p => new URL(p, self.registration.scope).href));
+// The files of Vdex for Organisations (tools/stamp-build.mjs writes both lists; no file is in both). They are part of
+// the offline copy only on a device that is in a team, which the cache 'logi-org' says: an empty cache, a mark and no
+// more, made by the page when the device joins or starts a team and at every start in one, and deleted when it leaves.
+//  - While the mark is there these count as the app's own files: fetched with the build, put back by refill(), and
+//    served from this build's cache alone. The page asks for them the moment it joins (the message 'org').
+//  - While it is not, a request for one goes to the server and is not kept. (Kept like any other file outside SHELL,
+//    one cache could come to hold organisation files of several builds, which depend on each other.) So the update of
+//    someone who is in no team downloads none of them.
+const ORG_SHELL = [
+  'js/org/proto.js',
+];
+const ORG = 'logi-org';
+const href = p => new URL(p, self.registration.scope).href;
+const shellKeys = new Set(SHELL.map(href)), orgKeys = new Set(ORG_SHELL.map(href));
+const inTeam = () => caches.has(ORG).catch(() => false);
+const wanted = async () => ((await inTeam()) ? [...SHELL, ...ORG_SHELL] : SHELL); // this build's files on this device
 // Addresses the site's Worker answers (cloudflare/worker.mjs): never the app, never cached. From tools/site-files.mjs.
 const WORKER_ROUTES = ['/buy', '/licence/*'];
 const workerRoute = u => { const base = new URL(self.registration.scope).pathname.replace(/\/$/, ''); return u.origin === location.origin && WORKER_ROUTES.some(r => (r.endsWith('/*') ? u.pathname.startsWith(base + r.slice(0, -1)) : u.pathname === base + r)); };
@@ -16,19 +31,23 @@ const keyOf = req => { const u = new URL(req.url); u.search = ''; u.hash = ''; r
 // Precache with cache: 'no-cache': every file is revalidated with the server (a cheap 304 when the page just fetched it),
 // never taken from the browser's HTTP cache on trust, so a build is never a mix and nothing is downloaded twice.
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'no-cache' })))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(async c => c.addAll((await wanted()).map(u => new Request(u, { cache: 'no-cache' })))).then(() => self.skipWaiting()));
 });
 // Old caches are dropped as this build takes over and at each tidy, but never while a newer build is installing or
 // waiting: the cache that build is filling is not an old one, and deleting it would leave it to take over with nothing.
-const dropOld = () => caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'logi-share').map(k => caches.delete(k))));
+const dropOld = () => caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'logi-share' && k !== ORG).map(k => caches.delete(k)))); // (the team's mark is no build's cache)
 const coming = () => !!(self.registration.installing || self.registration.waiting);
 // Puts back whatever of this build is missing from its cache. The worker of the build before this one can wake while
 // this one is installing and delete this build's half-filled cache as an old one (builds from before the rule above
 // do it on any request). This build would then take over with a few files, or none, and Vdex would not open offline.
 // So the list is checked as this build takes over and at each tidy, and the missing files are fetched again.
+// The organisation's files are on that list while the device is in a team; once it has left, the ones this build
+// kept go. → how many files are still missing (0: this build is whole).
 const refill = () => caches.open(CACHE).then(async c => {
-  const have = new Set((await c.keys()).map(r => r.url));
-  await Promise.allSettled(SHELL.filter(p => !have.has(new URL(p, self.registration.scope).href)).map(p => c.add(new Request(p, { cache: 'no-cache' }))));
+  const team = await inTeam(), have = new Set((await c.keys()).map(r => r.url));
+  if (!team) await Promise.all([...orgKeys].filter(k => have.has(k)).map(k => c.delete(k)));
+  const got = await Promise.allSettled((team ? [...SHELL, ...ORG_SHELL] : SHELL).filter(p => !have.has(href(p))).map(p => c.add(new Request(p, { cache: 'no-cache' }))));
+  return got.filter(r => r.status === 'rejected').length;
 });
 // Taking over: this build's cache is made whole first, here and not only when a page asks for it, because Vdex may be
 // closed by now, and the next start may be one without a connection. (There is one now: the install has just ended.)
@@ -47,6 +66,9 @@ self.addEventListener('message', e => {
   if (e.data === 'skip-waiting') self.skipWaiting();
   else if (e.data === 'cleanup') tidy(e); // a request the old worker was still handling can leave an empty cache behind
   else if (e.data === 'build' && e.source) e.source.postMessage({ type: 'build', build: BUILD });
+  // The device has just joined or started a team (the page made the mark first): its files are fetched now, not at
+  // the next tidy, and the page is told how many could not be (0: the team opens without a connection from now on).
+  else if (e.data === 'org') { const from = e.source, done = refill().then(missing => { if (from) from.postMessage({ type: 'org', build: BUILD, missing }); }).catch(() => {}); e.waitUntil(done); }
 });
 
 // Break notifications: the buttons on them act on the open app (or open it).
@@ -97,9 +119,13 @@ self.addEventListener('fetch', e => {
     return;
   }
   e.respondWith(caches.open(CACHE).then(async c => {
-    if (req.mode === 'navigate' || shellKeys.has(key)) {
+    // An organisation file on a device that is in no team: from the server, and not kept (see ORG_SHELL above). Its
+    // pages (the organisation's terms and privacy notice) go the way of any page this build does not hold, below.
+    const org = orgKeys.has(key), own = org ? await inTeam() : shellKeys.has(key);
+    if (org && !own && req.mode !== 'navigate') return fetch(req);
+    if (req.mode === 'navigate' || own) {
       // The app's own files: this build's copy, always. New files come with a new build.
-      const hit = await c.match(key) || await c.match(req, { ignoreSearch: true });
+      const hit = org && !own ? null : await c.match(key) || await c.match(req, { ignoreSearch: true });
       if (hit) return hit;
       if (req.mode === 'navigate') {
         // A page of this build that has gone missing from its cache is fetched and put back, like any other file of
@@ -110,8 +136,8 @@ self.addEventListener('fetch', e => {
         // Only when the server has no such page, or cannot be reached, is it the app itself.
         try {
           const r = await fetch(req);
-          if (r.ok && shellKeys.has(key)) c.put(key, r.clone());
-          else if (r.ok && e.resultingClientId) { passed.add(e.resultingClientId); self.registration.update().catch(() => {}); }
+          if (r.ok && own) c.put(key, r.clone());
+          else if (r.ok && e.resultingClientId) { passed.add(e.resultingClientId); if (!org) self.registration.update().catch(() => {}); }
           if (r.ok || r.type === 'opaqueredirect') return r;
         } catch { /* offline */ }
         // The app's page only works at its own address: its files are asked for beside it. An address in a folder the

@@ -14,7 +14,7 @@ const WAITS = [[12, 900], [9, 300], [7, 60], [5, 30]]; // wrong attempts → sec
 export const WIPE_AT = 10;
 export const PIN_MIN = 4, PIN_MAX = 20; // digits in a PIN; any PIN within the length is accepted
 
-const S = { cfg: null, key: null, raw: null, locked: false, screen: null, hiddenAt: 0, timer: null, vaultRev: -1, extras: {}, extrasJson: '', vaultExtras: null, pending: null, op: Promise.resolve(), resolveBoot: null, listeners: new Set(), entry: '', checking: false, keys: null, paste: null, byPin: false, offer: null, dropOffer: null, repaint: null, retell: null, pastTerms: false, onUnlock: null };
+const S = { cfg: null, key: null, raw: null, locked: false, screen: null, hiddenAt: 0, timer: null, vaultRev: -1, extras: {}, extrasJson: '', vaultExtras: null, pending: null, op: Promise.resolve(), resolveBoot: null, listeners: new Set(), entry: '', checking: false, keys: null, paste: null, byPin: false, offer: null, dropOffer: null, repaint: null, retell: null, pastTerms: false, onUnlock: null, lockFns: new Set() };
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); return true; } catch { return false; } }; // false: the browser's storage is full or blocked
 const FULL = 'Not enough storage to keep the encrypted copy of your data: free some space, or erase old logs and bookings. Until then the data is kept in plain.';
@@ -33,6 +33,12 @@ export const enabled = () => !!S.cfg;
 export const isLocked = () => S.locked;
 export const config = () => S.cfg;
 export const onChange = fn => { S.listeners.add(fn); return () => S.listeners.delete(fn); };
+// fn(true) as Vdex locks, fn(false) at the unlock (onChange tells neither). Hidden but not locked tells nobody.
+export const onLock = fn => { S.lockFns.add(fn); return () => S.lockFns.delete(fn); };
+const lockIs = on => { if (S.locked === on) return; S.locked = on; S.lockFns.forEach(f => { try { f(on); } catch (e) { console.warn('lock:', e); } }); };
+// The key a team's copy on this device is sealed with: made from the data key, which a change of PIN keeps. null: no
+// data key (no PIN, or not yet entered).
+export const orgKey = async () => (S.raw ? C.hkdfKey(S.raw, new TextEncoder().encode('vdex-org'), 'vdex-org cache v1') : null);
 
 /* ----------------------------------- vault ----------------------------------- */
 const sealedKeys = () => { const ks = [...SEALED]; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('msal.')) ks.push(k); } } catch { /* ignore */ } return ks; };
@@ -40,7 +46,7 @@ const extrasNow = () => { const o = {}; for (const k of sealedKeys()) { const v 
 
 async function writeVault(force = false) {
   if (!S.key) return;
-  const rev = store.revision();
+  const rev = store.vaultRevision(); // the person's own copy's: what the vault holds
   if (!store.isSealed()) { S.extras = extrasNow(); S.extrasJson = JSON.stringify(S.extras); } // while sealed the plaintext copies are gone: keep what we had
   // A sign-in can change with no change to the data (iCloud's session changes with every request): rewrite then too.
   if (!force && S.vaultRev === rev && lsGet(VAULT) && S.vaultExtras === S.extrasJson) return;
@@ -98,7 +104,7 @@ async function unseal(boot = false) {
       S.extras = extras || {}; S.extrasJson = JSON.stringify(S.extras); S.lastDb = db; S.vaultExtras = S.extrasJson; S.vaultHead = raw.slice(0, 40);
       for (const [k, v] of Object.entries(S.extras)) if (lsGet(k) == null) lsSet(k, v);
       if (boot) { const have = lsGet(DB); if (have == null || dbTime(db) > dbTime(have)) lsSet(DB, db); }
-      else if (dbTime(db) > (Number(store.db.updatedAt) || 0)) { const have = lsGet(DB); if (have == null || dbTime(db) > dbTime(have)) lsSet(DB, db); store.setSealed(false); store.reload(); } // another tab sealed newer data: take it, instead of writing this tab's older copy over it (and never over a plain copy on the disk that is newer still)
+      else if (dbTime(db) > store.personalUpdatedAt()) { const have = lsGet(DB); if (have == null || dbTime(db) > dbTime(have)) lsSet(DB, db); store.setSealed(false); store.reload(); } // another tab sealed newer data: take it, instead of writing this tab's older copy over it (and never over a plain copy on the disk that is newer still)
     }
   }
   if (!S.key) return; // erased from another tab while this ran: nothing of this copy goes back
@@ -165,6 +171,7 @@ export async function wipe(reason) {
   try { const keys = []; for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); keys.filter(k => k && (k.startsWith('logi-') || k.startsWith('msal.'))).forEach(k => localStorage.removeItem(k)); } catch { /* ignore */ }
   try { await new Promise(res => { const r = indexedDB.deleteDatabase('logi'); r.onsuccess = r.onerror = r.onblocked = () => res(); }); } catch { /* ignore */ }
   try { await caches.delete('logi-share'); } catch { /* no cache storage here */ } // a file shared to Vdex and not picked up yet (sw.js parks it there, in plain form)
+  await store.dropTeam(); // a team's copy
   if (reason) { try { sessionStorage.setItem('logi-wiped', reason); } catch { /* ignore */ } }
   location.reload();
 }
@@ -279,7 +286,7 @@ function showLock(notice = '') {
   if (S.screen) return;
   window.logiMenu?.close(); // the menu is not left open behind the lock
   window.logiSearch?.close(true); // nor the search, which also forgets what was typed and found
-  S.locked = true; S.entry = '';
+  lockIs(true); S.entry = '';
   // The PIN's length is read each time it is needed, never kept: the PIN can change while this screen is up (in another
   // tab, or by a save that finished after the lock came up), and the screen must then ask for the PIN there is now.
   const len = () => (S.cfg && S.cfg.len) || 6;
@@ -400,10 +407,10 @@ function hiddenNow() {
   const m = S.cfg.autoLock == null ? 1 : S.cfg.autoLock;
   clearTimeout(S.timer); S.hiddenAt = Date.now();
   sealSoon();
-  if (m === 0) S.locked = true; else if (m > 0) S.timer = setTimeout(() => { S.locked = true; }, m * 60000);
+  if (m === 0) lockIs(true); else if (m > 0) S.timer = setTimeout(() => lockIs(true), m * 60000);
 }
 function unlocked(byPin) {
-  hideLock(); S.locked = false; S.byPin = byPin;
+  hideLock(); lockIs(false); S.byPin = byPin;
   const boot = S.resolveBoot;
   if (boot) { S.resolveBoot = null; boot(); }
   else chain(() => unseal());
@@ -575,7 +582,7 @@ export function init() {
     clearTimeout(S.timer);
     if (document.hidden) hiddenNow();
     else {
-      if (!S.locked && m > 0 && S.hiddenAt && Date.now() - S.hiddenAt >= m * 60000) S.locked = true;
+      if (!S.locked && m > 0 && S.hiddenAt && Date.now() - S.hiddenAt >= m * 60000) lockIs(true);
       if (S.locked) showLock(); else chain(() => unseal());
     }
   });

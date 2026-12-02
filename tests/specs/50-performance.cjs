@@ -60,6 +60,15 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const wanted = graph.filter(f => f !== 'js/app.js').sort(), have = [...preloads].sort();
   ok('index.html preloads exactly the start-up modules', JSON.stringify(wanted) === JSON.stringify(have), `missing: ${wanted.filter(f => !have.includes(f)).join(', ') || 'none'}; extra: ${have.filter(f => !wanted.includes(f)).join(', ') || 'none'}`);
   ok(`the start-up graph stays small (${graph.length} modules)`, graph.length <= 35); // 31 with the money documents, 33 with the terms gate, 34 with the stripboard's data for the call sheet, 35 with the iPhone app's bridge; raise this only for a reason
+  // Vdex for Organisations must cost a personal start nothing (docs/organisations-design.md §4.2): through that build
+  // the start-up modules may grow by BUDGET.growthAll bytes in all (js/org/proto.js), counted from START_BYTES, what
+  // the 35 weighed before it began. When a fix to Vdex itself is merged into the organisation's branch, whoever merges
+  // it raises START_BYTES by what the fix added to these modules, so that a fix never spends the organisation's
+  // budget. (Each track's own share is held by its own spec: 133 for the store and the lock.)
+  const START_BYTES = 687738;
+  const { BUDGET } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(ROOT, 'js/org/proto.js'), 'utf8'))); // (it imports nothing)
+  const weigh = f => Buffer.byteLength(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n')), startBytes = graph.reduce((n, f) => n + weigh(f), 0);
+  ok(`the start-up modules stay within the byte budget of the organisation build (${startBytes - START_BYTES} of ${BUDGET.growthAll} bytes used)`, graph.length <= BUDGET.startupModules && startBytes - START_BYTES <= BUDGET.growthAll, `${startBytes} bytes in ${graph.length} modules; they were ${START_BYTES}`);
   const lazy = ['js/pages/tcnotes.js', 'js/pages/field.js', 'js/pages/settings.js', 'js/pages/crew.js', 'js/tutorials.js'];
   ok('other sections and the tutorials are not loaded at startup', !reqs.some(r => lazy.includes(r.url) && r.type === 'script'), reqs.filter(r => lazy.includes(r.url)).map(r => r.url + ':' + r.type).join(', '));
   await page.evaluate(() => window.logiGo('tcnotes'));
