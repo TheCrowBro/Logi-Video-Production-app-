@@ -1,0 +1,51 @@
+/* Vdex for Organisations: styles for the shell's own screens (js/org/shell.js, first-use.js, account.js): the
+   switch's menu, the first-use question, starting and joining a team, the recovery key, and Settings → Account.
+   Loaded by where.js css('shell') before any of them draws. The switch itself and the tab's count are in styles.css
+   (the `org: people` block), so they are right from the first paint on a device that is in a team. */
+
+/* The switch's menu: two radio items under the button. */
+.org-menu { position: fixed; z-index: 90; min-width: 12rem; max-width: calc(100vw - 16px); display: grid; gap: 4px; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 10px 30px #0008; }
+.org-menu-item { display: flex; align-items: center; gap: 10px; min-height: var(--hit); padding: 6px 12px; background: transparent; color: var(--text); border: 1px solid transparent; border-radius: 10px; font: inherit; font-weight: 600; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.org-menu-item:hover { border-color: var(--accent); }
+.org-menu-item[aria-checked="true"] { background: var(--card); border-color: var(--line); }
+.org-menu-mark { flex: none; color: var(--accent-text, var(--accent)); }
+.org-row[aria-current="true"] { border-color: var(--accent); }
+
+/* The first-use question and the screens after it: one sheet, one step at a time. */
+.org-flow { overflow-wrap: anywhere; }
+.org-flow p { margin: 0; }
+.org-choice { display: grid; gap: 4px; margin: 0; }
+.org-choice strong { font-size: 1.1rem; }
+.org-flow .field input { width: 100%; }
+.org-agree { align-items: flex-start; }
+.org-agree a, .org-flow a { color: var(--accent-text, var(--accent)); }
+.org-say:empty, .org-out-said:empty { display: none; }
+.org-say { color: var(--danger); font-weight: 600; }
+.org-wait, .org-last, .org-trial { font-weight: 600; }
+
+/* The recovery key: eight groups of four, large, selectable, and all that prints when Print is pressed. */
+.org-key { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); user-select: all; -webkit-user-select: all; }
+.org-key-group { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.15rem; font-weight: 700; letter-spacing: .08em; text-align: center; white-space: nowrap; }
+@media (max-width: 420px) { .org-key { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.org-code { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.2rem; font-weight: 700; letter-spacing: .06em; }
+@media print {
+  body.org-print > *:not(.sheet-back), body.org-print .sheet-head, body.org-print .org-noprint, body.org-print .org-say { display: none !important; }
+  body.org-print .sheet-back { position: static; background: none; display: block; }
+  body.org-print .sheet { border: 0; max-height: none; width: auto; color: #000; background: #fff; }
+  body.org-print .org-key { border-color: #000; background: #fff; color: #000; }
+}
+
+/* Settings → Account, the words for a device that is out of its team, and the places another part of Vdex fills. */
+.org-account { display: grid; gap: 10px; overflow-wrap: anywhere; }
+.org-account p { margin: 0; }
+.org-account-out:empty { display: none; }
+.org-out { padding: 10px 12px; border: 1px solid var(--danger); border-radius: 10px; }
+.org-out p { margin: 0; }
+.org-waiting ul { margin: 6px 0 0; padding-left: 1.2em; }
+.org-waiting-text { max-height: 8em; overflow: auto; margin: 4px 0 8px; padding: 6px 8px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; }
+.org-forget { margin-top: 4px; }
+.org-missing { overflow-wrap: anywhere; }
+.org-notices { margin: 0; padding-left: 1.2em; }
+.org-booking { display: grid; gap: 6px; margin: 8px 0; }
+.org-chat-btn { justify-self: start; }
+.org-slot { display: contents; }

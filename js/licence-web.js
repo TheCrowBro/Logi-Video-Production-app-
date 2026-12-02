@@ -36,6 +36,22 @@ const NOTE_LIFE = 3 * DAY;         // how long a note that licences are off is b
 const KEYS = {"1":"wSlaz7v7fQD63KBI5hQYpzcHfApySBg3Q9in2PNQyRo","2":"4b5NeFpKfxHay0HhdL5K_djauqO6LQ-kc6XLMx0kS9M","9":"wfsECLa4vjGuWnstxsrc5vxTXRroOYodT_ymBhfdmjw"};
 
 const now = () => Date.now();
+// Vdex for Organisations (docs/organisations-design.md §4.4). While teams are switched on for everyone, the status
+// answer carries one more member, `org`; with them off it is byte for byte what it was, and nothing here runs. The
+// member is kept as `vdex-org-status`, which is what lets js/app.js load the team's part of Vdex at the next start,
+// and the first time it appears that part is loaded now (js/org/boot.js, which does nothing on a page from before
+// teams). An answer without the member takes a kept `on` away again; a kept `beta` (written by a device that signed
+// in to a team during the beta) stays.
+function orgSwitch(o) {
+  const K = 'vdex-org-status';
+  try {
+    let was = null; try { was = JSON.parse(localStorage.getItem(K)); } catch { /* unreadable: as none */ }
+    if (o && o.mode === 'on') {
+      localStorage.setItem(K, JSON.stringify({ mode: 'on', apps: o.apps === 'on' ? 'on' : 'join', at: Date.now() }));
+      if (!was || was.mode !== 'on') import('./org/boot.js').then(m => m.boot()).catch(() => {});
+    } else if (was && was.mode === 'on') localStorage.removeItem(K);
+  } catch { /* blocked storage: asked again at the next start */ }
+}
 const read = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && typeof s === 'object' ? s : {}; } catch { return {}; } };
 const write = s => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode: asked again next time */ } };
 const rand = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -253,6 +269,7 @@ export function webLicence() {
       return;
     }
     if (!(r.status === 200 && r.answered)) return; // something answered, not the licence server: as no answer
+    orgSwitch(r.body.org);
     const n = r.body.on === false && r.body.note && typeof r.body.note === 'object' ? { kid: r.body.note.kid, data: r.body.note.data, sig: r.body.note.sig } : null;
     const off = await readOff(n), keep = fresh(off, latestOf(read(), now()));
     known.id = keep ? noteId(n) : ''; known.off = keep ? off : null;
