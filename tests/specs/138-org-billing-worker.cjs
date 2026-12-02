@@ -270,10 +270,11 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const wrongKind = S.pay({ ref: k2.ref, link: links.seats, kind: 'seats', tid: t.tid, at: org.now(), counted: false });
       const oneOff = S.pay({ ref: k2.ref, link: links.base, kind: 'base', tid: t.tid, at: org.now(), counted: false, mode: 'payment' }), open = S.pay({ ref: k2.ref, link: links.base, kind: 'base', tid: t.tid, at: org.now(), counted: false, complete: 'open' });
       const other = await newTeam(), ko = await ticket(other), crossed = S.pay({ ref: t.tid + ko.ref.slice(24), link: links.base, kind: 'base', tid: t.tid, at: org.now(), counted: false });
-      const tries = [noTicket, neverUsed, noRef, dotted, otherLink, wrongKind, oneOff, open, crossed], res = [];
+      const foreign = S.pay({ ref: other.tid + k2.ref.slice(24), link: links.base, kind: 'base', tid: t.tid, at: org.now(), counted: false }); // names the other team, with this team's ticket id
+      const tries = [noTicket, neverUsed, noRef, dotted, otherLink, wrongKind, oneOff, open, crossed, foreign], res = [];
       for (const x of tries) res.push(...(await all(t, x.events)));
       const still = await bill(t), index = (await org.peek({ meter: 1 })).subs.map(r => r.id);
-      ok('a payment with a made-up ticket, a ticket never taken to /org/buy, no reference, another team\'s ticket, through another link or the wrong link, one that is no subscription, or a session not complete, counts for nothing (SEC-09)', res.every(r => r.status === 200 && r.body.ok) && same(still, expected(S, t, org.now())) && still.state === 'trial' && !tries.some(x => index.includes(x.s.id)), J([res.filter(r => r.status !== 200).map(r => r.body), still.state]));
+      ok('a payment with a made-up ticket, a ticket never taken to /org/buy, no reference, another team\'s ticket or another team\'s name, through another link or the wrong link, one that is no subscription, or a session not complete, counts for nothing, for this team or the other (SEC-09)', res.every(r => r.status === 200 && r.body.ok) && same(still, expected(S, t, org.now())) && still.state === 'trial' && (await bill(other)).state === 'trial' && !tries.some(x => index.includes(x.s.id)), J([res.filter(r => r.status !== 200).map(r => r.body), still.state]));
       ok('…each answered 200 so Stripe does not send it again, and the refusal is in the log by the team\'s id and no more', org.logs.some(l => l.message === 'org webhook no-ticket ' + t.tid) && same(before, still));
 
       // The 10 minutes bound only the step to /org/buy: someone slow at Stripe's page still pays for something.
@@ -291,6 +292,9 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const t2 = await newTeam(), k4 = await ticket(t2); await go(48 * HOUR + MIN);
       const tooLate = S.pay({ ref: k4.ref, link: links.base, kind: 'base', tid: t2.tid, at: org.now(), counted: false }); await all(t2, tooLate.events);
       ok('a session made more than 48 hours after its ticket was used is not counted', (await bill(t2)).state === 'trial');
+      const t5 = await newTeam(), k5 = await ticket(t5), reload = await org.fetch(k5.p), sameRef = reload.headers.get('location') ? new URL(reload.headers.get('location')).searchParams.get('client_reference_id') : null;
+      const p5 = S.pay({ ref: k5.ref, link: links.base, kind: 'base', tid: t5.tid, at: org.now() }); await deliver(t5, p5.events[0]); const reuse = await org.fetch(k5.p);
+      ok('/org/buy opened twice within the 10 minutes leads to the same payment; once that ticket has paid, it leads nowhere (a page, 404), so nobody pays twice under it', reload.status === 302 && sameRef === k5.ref && reuse.status === 404 && !reuse.headers.get('location') && (await bill(t5)).state === 'paid', J([reload.status, sameRef === k5.ref, reuse.status]));
       paidTeam.sub = slow.s; paidTeam.mel = mel;
     }
 
@@ -318,6 +322,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('extra seats are added the moment the webhook says so: each purchase a subscription of its own, the admin told each one\'s seats and day', s1.seats === 14 && s2.seats === 16 && s2.seatSubs.length === 2 && s2.seatSubs.some(x => x.sub === q.s.id && x.qty === 4 && x.until === q.s.until) && s2.state === 'paid', J(s2));
       await deliver(t3, S.refund(q.i).events[0]); const s3 = await bill(t3);
       ok('a seat payment refunded in full removes those seats and leaves the team paid', s3.seats === 12 && s3.state === 'paid' && s3.seatSubs.length === 1, J(s3));
+      await deliver(t3, S.setQty(q2.s, 500).events[0]); const capped = (await bill(t3)).seats; await deliver(t3, S.setQty(q2.s, 2).events[0]);
+      ok('a seat subscription\'s number is Stripe\'s, read back when it changes, and extra seats stop at 200', capped === 210 && (await bill(t3)).seats === 12, String(capped));
       const quota = (await adminLook(t3)).team.quota;
       ok('a paid team\'s quotas are the paid ones: 25 GiB of files and 2 GiB more for each extra seat, 500 MiB of text, 100,000 requests a day', quota.files === proto.QUOTA.paid.files + 2 * proto.QUOTA.paid.filesPerExtraSeat && quota.text === proto.QUOTA.paid.text && quota.requestsDay === 100000, J(quota));
     }
@@ -416,8 +422,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       // No event at all after a payment: the admin's look, or the alarm five minutes after the ticket's use.
       const t = await newTeam(), p = await pays(t), unseen = await seen(t), looked = await bill(t);
       ok('with every event of a payment lost, the admin\'s next look at billing asks Stripe and finds it', unseen.state === 'trial' && looked.state === 'paid' && looked.paidUntil === p.s.until, J([unseen.state, looked]));
-      const t2 = await newTeam(), p2 = await pays(t2); await go(5 * MIN + 2e3); await org.alarm({ team: t2.tid }); const byAlarm = await seen(t2);
-      ok('…and if nobody looks, the team\'s own alarm asks five minutes after the ticket was used', byAlarm.state === 'paid' && byAlarm.paidUntil === p2.s.until, J(byAlarm));
+      const t2 = await newTeam(), p2 = await pays(t2), set = (await org.peek({ team: t2.tid })).alarm - Date.now(); await go(5 * MIN + 2e3); await org.alarm({ team: t2.tid }); const byAlarm = await seen(t2);
+      ok('…and if nobody looks, the team\'s own alarm (set for it when the ticket was used) asks five minutes later', set > 4 * MIN && set <= 5 * MIN + 2e3 && byAlarm.state === 'paid' && byAlarm.paidUntil === p2.s.until, J([set, byAlarm]));
       // More than a hundred other sales through the same link since: the lookup reads on (Stripe lists 100 at a time).
       const t3 = await newTeam(), p3 = await pays(t3); for (let i = 0; i < 130; i++) S.pay({ ref: 't_' + crypto.randomBytes(18).toString('base64url').slice(0, 22) + crypto.randomBytes(12).toString('base64url'), link: links.base, kind: 'base', tid: 'none', at: org.now(), counted: false });
       const far = await bill(t3);
@@ -426,6 +432,10 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       S.end(p.s, 'canceled', org.now()); await go(23 * HOUR); await org.alarm({ team: t.tid }); const notYet = await seen(t);
       await go(HOUR + 2 * MIN); await org.alarm({ team: t.tid }); const found = await seen(t);
       ok('a cancellation whose event never comes is found within a day: the alarm asks Stripe about every subscription once a day', notYet.state === 'paid' && found.state === 'trial' && found.paidUntil === null, J([notYet.state, found]));
+      const te = await newTeam(), pe = await pays(te); await all(te, pe.events); const kept0 = (await org.peek({ team: te.tid })).count.events;
+      await go(29 * DAY); await org.alarm({ team: te.tid }); const kept29 = (await org.peek({ team: te.tid })).count.events, heard = await deliver(te, pe.events[0]);
+      await go(2 * DAY); await org.alarm({ team: te.tid }); const kept31 = (await org.peek({ team: te.tid })).count.events, fresh = await deliver(te, pe.events[0]);
+      ok('Stripe\'s event ids are kept 30 days, and no longer', kept0 === 3 && kept29 === 3 && heard.body.again === true && kept31 === 0 && fresh.status === 200 && !fresh.body.again && (await seen(te)).state === 'paid', J([kept0, kept29, kept31, heard.body, fresh.body]));
       const alarmAt = (await org.peek({ team: t2.tid })).alarm, wait = alarmAt - Date.now();
       ok('a paid team\'s alarm is set for the next time Stripe is to be asked, within a day', wait > 0 && wait <= DAY + 2 * MIN, String(wait));
     }
@@ -515,10 +525,35 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const told = mailTo(t, /is now read-only/);
       ok('when Stripe gives up the team is read-only from that day and deleted 183 days on; the admin gets one email with that day', ro.state === 'readonly' && Math.abs(ro.readonlySince - at) < MIN && ro.deleteOn === ro.readonlySince + 183 * DAY && told.length === 1 && told[0].text.includes(dateWords(ro.deleteOn)) && mailTo(t, /free trial on Vdex has ended/).length === 0, J([ro, told.length]));
       // In its last week it pays: no more warnings, nothing deleted.
-      await to(ro.deleteOn - 6 * DAY); await tick(t); await tick(t); const warned = mailTo(t, /will be deleted on/).length;
-      const again = await pays(t); await all(t, again.events); await to(ro.deleteOn + DAY); await tick(t); await tick(t);
+      // The last week's first warning on a day with no email left at all: it waits, and the next day's takes its place.
+      await bill(t); await to(ro.deleteOn - 7 * DAY + MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await tick(t); await tick(t); const none = mailTo(t, /will be deleted on/).length, queued = (await org.peek({ team: t.tid })).mailq.filter(q => q.kind === 'last-week').length;
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } }); await to(ro.deleteOn - 6 * DAY + MIN); await tick(t); await tick(t); const warned = mailTo(t, /will be deleted on/);
+      ok('a day\'s last-week warning that could not be sent waits in the queue and goes the next day as that day\'s, saying what is true then: one email, never two in a day', none === 0 && queued === 1 && warned.length === 1 && warned[0].text.includes('in 6 days') && (await org.peek({ team: t.tid })).mailq.length === 0, J([none, queued, warned.map(m => m.text.slice(0, 160))]));
+      // One more that waits, and then the team pays: what waited is not sent.
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await to(ro.deleteOn - 5 * DAY + MIN); await tick(t); await tick(t); const queued2 = (await org.peek({ team: t.tid })).mailq.filter(q => q.kind === 'last-week').length; await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } });
+      const again = await pays(t); await all(t, again.events); const emptied = (await org.peek({ team: t.tid })).mailq.length; await to(ro.deleteOn + DAY); await tick(t); await tick(t);
       const b = await bill(t);
-      ok('paying in the last week stops the warnings and the deletion', warned === 1 && b.state === 'paid' && b.deleteOn === null && mailTo(t, /will be deleted on/).length === 1 && (await org.peek({ team: t.tid })).head !== null && (await push(t.admin)).ok === true, J([warned, b]));
+      ok('paying in the last week stops the warnings (also one that was waiting to be sent) and the deletion', queued2 === 1 && emptied === 0 && b.state === 'paid' && b.deleteOn === null && mailTo(t, /will be deleted on/).length === 1 && (await org.peek({ team: t.tid })).head !== null && (await push(t.admin)).ok === true, J([queued2, emptied, b]));
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await all(t, S.fail(again.s).events); await tick(t); await tick(t); const cardQueued = (await org.peek({ team: t.tid })).mailq.filter(q => q.kind === 'card-failing').length;
+      await all(t, S.recover(again.s).events); await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } }); await go(DAY); await tick(t); await tick(t);
+      ok('…and a "payment did not go through" email still waiting when the payment goes through is not sent either', cardQueued === 1 && mailTo(t, /did not go through/).length === 2 && (await org.peek({ team: t.tid })).mailq.length === 0, J([cardQueued, mailTo(t, /did not go through/).length]));
+    }
+
+    /* ========================= the deletion day asks Stripe first (§10.11) ========================= */
+    {
+      // A team read-only since Stripe gave up on its card. On its deletion day Stripe cannot be asked: deleting waits.
+      const t = await newTeam(); await go(15 * DAY); const p = await pays(t); await all(t, p.events); await all(t, S.fail(p.s).events); await all(t, S.end(p.s, 'unpaid').events);
+      const ro = await bill(t); await to(ro.deleteOn + MIN); S.down = 503; await tick(t); const waits = await org.peek({ team: t.tid }), retry = waits.alarm - Date.now();
+      ok('on the deletion day, while Stripe does not answer, the team is not deleted: its alarm comes back in an hour', ro.state === 'readonly' && waits.head !== null && !waits.gone && retry > 50 * MIN && retry <= HOUR + 5e3 && mailTo(t, /has been deleted/).length === 0, J([ro.state, waits.head, retry]));
+      // Meanwhile the invoice was paid after all, and the event for it was lost.
+      S.recover(p.s); S.down = 0; await go(HOUR + MIN); await tick(t); const saved = await bill(t);
+      ok('…and when Stripe answers that the subscription is paid after all (no event ever said so), the team is not deleted but paid: a team is never deleted on old news', saved.state === 'paid' && saved.deleteOn === null && saved.paidUntil === p.s.until && (await org.peek({ team: t.tid })).head !== null && (await push(t.admin)).ok === true, J(saved));
+      // A team whose payment was refunded in full, with the subscription left running in Stripe: deleted on its day,
+      // the Meter forgets its subscriptions, and the log tells the owner there is one to cancel.
+      const t2 = await newTeam(); await go(15 * DAY); const p2 = await pays(t2); await all(t2, p2.events); await deliver(t2, S.refund(p2.i).events[0]);
+      const ro2 = await bill(t2), had = (await org.peek({ meter: 1 })).subs.some(r => r.tid === t2.tid); await to(ro2.deleteOn + MIN); await tick(t2); await sleep(300); await org.settle();
+      const gone = await org.peek({ team: t2.tid }), meter = await org.peek({ meter: 1 });
+      ok('a team deleted while Stripe still holds a running subscription for it: the Meter forgets which subscriptions were its, and the log names the team for the owner', ro2.state === 'readonly' && had && gone.head === null && !meter.subs.some(r => r.tid === t2.tid) && !meter.teams.some(r => r.tid === t2.tid) && org.logs.some(l => l.message === 'org alarm subscription-outlives-team ' + t2.tid) && mailTo(t2, /has been deleted/).length === 1, J([ro2.state, had, gone.head]));
     }
 
     /* ============================ more members than seats (§12.8, PPL-11) ============================ */
@@ -555,35 +590,48 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     /* ==================== the notices' share: last-week first, then new-device, then the rest ==================== */
     {
       // The real share: 8 notices a day for everyone. Two teams are in their last week (their warning falls at noon);
-      // at three in the morning seven other teams are due their trial warning, and two new devices join an eighth.
+      // at three in the morning seven other teams are due their trial warning, and new devices join an eighth team.
       const midnight = t => t - (t % DAY), noon = midnight(whole(org.now())) + 3 * DAY + 12 * HOUR; await to(noon);
       const lastWeek = [await newTeam(), await newTeam()];
       await to(lastWeek[1].trialEnds + HOUR); for (const t of lastWeek) { await tick(t); await tick(t); }      // each has had its "trial has ended"
-      const opens = lastWeek[1].trialEnds + 183 * DAY - 7 * DAY, morning = midnight(opens) + DAY + 3 * HOUR;       // the week opens at noon; the test is the morning after
+      const opens = lastWeek[1].trialEnds + 183 * DAY - 7 * DAY, morning = midnight(opens) + DAY + 3 * HOUR;       // the week opens at noon; the first morning after is day 2
       await to(morning - 11 * DAY); const warned = []; for (let i = 0; i < 7; i++) warned.push(await newTeam());
-      await to(morning - DAY); const dev = await newTeam(), inv = await dev.admin.invite('new@device.example'), inv2 = await dev.admin.invite('two@device.example');
+      await to(morning - 11 * DAY + 34 * HOUR); const three = []; for (let i = 0; i < 3; i++) three.push(await newTeam()); // their warning falls on day 3, at one in the afternoon
+      await to(morning - DAY); const dev = await newTeam(), people = [];
+      for (const name of ['new', 'two', 'three', 'four']) { const email = name + '@device.example', inv = await dev.admin.invite(email), p = await org.person(email); note((await p.signIn('join')).body); people.push({ email, mid: inv.mid, p }); }
+      const joins = async who => { await who.p.join(dev.tid, who.mid, { email: who.email }); await dev.admin.admit(who.p.req); await tick(dev); };
       await to(opens + 2 * MIN); for (const t of lastWeek) { await tick(t); await tick(t); }                     // the week's first warning, and the Meter knows the two teams
       const firsts = lastWeek.map(t => mailTo(t, /will be deleted on/).length);
       await to(Math.max(morning, warned[6].trialEnds - 3 * DAY) + 2 * MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '30' } });
       const m0 = org.mail.length, sent = re => org.mail.slice(m0).filter(m => re.test(m.subject)).length, today = () => new Date(org.now()).toISOString().slice(0, 10);
+      const used = async cls => ((await org.peek({ meter: 1 })).mail.find(r => r.day === today() && r.cls === cls) || { n: 0 }).n;
       for (const t of warned) { await tick(t); await tick(t); }                                                  // seven other notices ask for a place
       const others = sent(/free trial on Vdex ends on/);
-      const joins = async (email, mid) => { const p = await org.person(email); note((await p.signIn('join')).body); await p.join(dev.tid, mid, { email }); await dev.admin.admit(p.req); await tick(dev); };
-      await joins('new@device.example', inv.mid); const device1 = sent(/new device joined/);
-      await joins('two@device.example', inv2.mid); const device2 = sent(/new device joined/);
+      await joins(people[0]); const device1 = sent(/new device joined/);
+      await joins(people[1]); const device2 = sent(/new device joined/);
       await to(midnight(org.now()) + 12 * HOUR + 3 * MIN); for (const t of lastWeek) { await tick(t); await tick(t); } // noon: today's last-week warnings
-      const weeks = sent(/will be deleted on/), meter = (await org.peek({ meter: 1 })).mail.filter(r => r.day === today() && r.cls.startsWith('notice')), n = cls => (meter.find(r => r.cls === cls) || { n: 0 }).n;
-      ok('of the day\'s 8 notices one is held back for each team in its last week that has not had today\'s: with 2 held, 5 of 7 other notices go, and the last free place is kept for a new-device email', J(firsts) === '[1,1]' && others === 5 && device1 === 1, J([firsts, others, device1, meter]));
-      ok('…a second new-device email finds no place and is dropped; both last-week warnings go at their hour: 8 in all, and no more', device2 === 1 && weeks === 2 && n('notice') === 8 && n('notice:lw') === 2 && sent(/ends on|new device joined|will be deleted on/) === 8, J([device2, weeks, meter]));
-      await go(DAY - 6 * HOUR); for (const t of warned) { await tick(t); await tick(t); }
-      ok('the two warnings that found no place waited for the next day, and went then', sent(/free trial on Vdex ends on/) === 7, String(sent(/free trial on Vdex ends on/)));
+      const weeks = sent(/will be deleted on/), n2 = [await used('notice'), await used('notice:lw')];
+      ok('of the day\'s 8 notices one is held back for each team in its last week that has not had today\'s: with 2 held, 5 of 7 other notices go, and the last free place is kept for a new-device email', J(firsts) === '[1,1]' && others === 5 && device1 === 1, J([firsts, others, device1]));
+      ok('…a second new-device email finds no place and is dropped; both last-week warnings go at their hour: 8 in all, and no more', device2 === 1 && weeks === 2 && J(n2) === '[8,2]' && sent(/ends on|new device joined|will be deleted on/) === 8, J([device2, weeks, n2]));
+      // Day 3: the two that waited go in the morning; at noon the last-week warnings; after that nothing is held back.
+      await go(18 * HOUR); for (const t of warned) { await tick(t); await tick(t); } const waited = sent(/free trial on Vdex ends on/);
+      for (const t of lastWeek) await bill(t); // (their sign-ins are months old: renewed here, on a day with codes to spare)
+      await to(midnight(org.now()) + 12 * HOUR + 3 * MIN); for (const t of lastWeek) { await tick(t); await tick(t); }
+      await to(Math.max(midnight(org.now()) + 13 * HOUR, three[2].trialEnds - 3 * DAY) + 2 * MIN); for (const t of three) { await tick(t); await tick(t); }
+      ok('the two warnings that found no place waited for the next day, and went then; once a day\'s last-week warnings have gone nothing is held back for them: three more notices go that afternoon', waited === 7 && sent(/will be deleted on/) === 4 && sent(/free trial on Vdex ends on/) === 10 && (await used('notice')) === 7, J([waited, sent(/will be deleted on/), sent(/free trial on Vdex ends on/), await used('notice')]));
+      // Day 4, with a share of 2: at most 7 of 8 are ever held back, so of 2 one is, though two teams are due; and a team
+      // that pays is no longer in its last week.
+      await to(midnight(org.now()) + DAY + 6 * HOUR); await org.set({ vars: { ORG_EMAILS_PER_DAY: '8' } });
+      await joins(people[2]); const device3 = sent(/new device joined/);
+      for (const t of lastWeek) { const p = await pays(t); await all(t, p.events); await tick(t); }
+      await joins(people[3]); const device4 = sent(/new device joined/);
+      ok('what is held back is at most 7 parts in 8 of the share (of a share of 2, one), and a team that pays is held nothing: a new-device email goes with two teams due, and another once both have paid', device3 === 2 && device4 === 3 && (await used('notice')) === 2 && (await bill(lastWeek[0])).state === 'paid', J([device3, device4, await used('notice')]));
       await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } });
       // With nobody in a last week the whole share is free, but for the one place a new-device email can always have.
-      for (const t of lastWeek) { const p = await pays(t); await all(t, p.events); await tick(t); }
       await go(DAY); const nine = []; for (let i = 0; i < 9; i++) nine.push(await newTeam());
       await to(nine[8].trialEnds - 3 * DAY + 2 * MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '30' } }); const m1 = org.mail.length; for (const t of nine) { await tick(t); await tick(t); }
       const free = org.mail.slice(m1).filter(m => /free trial on Vdex ends on/.test(m.subject)).length;
-      ok('with no team in its last week (the two have paid) 7 of the 8 are free for other notices in a day', free === 7, String(free));
+      ok('with no team in its last week 7 of the 8 are free for other notices in a day', free === 7, String(free));
       await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } });
     }
 
@@ -629,6 +677,16 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('"Allow one more start" clears an address\'s trial mark: after deleting its team it may start one more with a free trial', endRes.status === 200 && used.trial === 'used' && allow.status === 200 && allow.body.trial === 'free' && free.trial === 'free', J([endRes.body, used, allow.body, free]));
     }
 
+    /* ===================== a team its admin deleted while Stripe still charges for it ===================== */
+    {
+      const t = await newTeam(), p = await pays(t); await all(t, p.events); await t.admin.sync();
+      const entry = await t.admin.entry('end', {}), asked = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: t.admin.ip, body: { email: t.admin.email, purpose: 'forget' } });
+      const ended = await t.admin.api('POST', t.T + '/end', { entry, code: await org.codeFor(t.admin.email, { after: asked - 50 }) });
+      const renewal = S.renew(p.s), r1 = await send(org, renewal.events[1]), r2 = await send(org, S.refund(renewal.i).events[0]);
+      await go(8 * DAY); await org.alarm({ team: t.tid }); const r3 = await send(org, renewal.events[0]), left = await org.peek({ team: t.tid });
+      ok('an event for a team its admin has deleted is answered 200 and changes nothing, in the week its log is kept and after; the log says so by the team\'s id, for the owner to cancel the subscription in Stripe', ended.status === 200 && [r1, r2, r3].every(r => r.status === 200 && r.body.ignored === 'no-team') && left.head === null && org.logs.filter(l => l.message === 'org webhook team-ended ' + t.tid).length === 3, J([ended.body, r1.body, r2.body, r3.body]));
+    }
+
     /* ================================ prices with tax (§12.6) ================================ */
     {
       const at = async country => { const r = await org.mf.dispatchFetch(org.url + '/org/price', { cf: { country } }); return { status: r.status, cache: r.headers.get('cache-control'), body: await r.json() }; };
@@ -668,6 +726,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('the first alarm that runs open adds the time closed to the trial\'s end and the deletion day, and nothing is deleted (DOC-6)', w.state === 'trial' && Math.abs(w.trialEnds - (warn.trialEnds + closedFor)) < 2 * MIN && Math.abs(e.trialEnds - (end.trialEnds + closedFor)) < 2 * MIN && d.state === 'unpaid' && Math.abs(d.deleteOn - (delOn + closedFor)) < 2 * MIN && back.every(p => p.head !== null && p.pausedAt === null), J([w.trialEnds - warn.trialEnds - closedFor, e.trialEnds - end.trialEnds - closedFor, d.deleteOn - delOn - closedFor]));
       const trialRow = (await org.peek({ meter: 1 })).trials.find(r => r.tid === warn.tid);
       ok('…the Meter keeps the trial\'s place until its new end, and the email that waited (the failed payment) goes now', Math.abs(trialRow.ends - w.trialEnds) < 1e3 && mailTo(paidHere, /did not go through/).length === 1 && mailTo(del, /has been deleted/).length === 0, J([trialRow.ends - w.trialEnds, org.mail.slice(m0).map(m => m.subject)]));
+      ok('…and a warning already sent for a deadline is not sent again because the deadline moved: one "trial ends on" each, still', mailTo(warn, /free trial on Vdex ends on/).length === 1 && mailTo(end, /free trial on Vdex ends on/).length === 1 && mailTo(warn, /has ended/).length === 0, J([mailTo(warn, /ends on/).length, mailTo(end, /ends on/).length]));
       // And then the deadlines do fall, each at its new time.
       await to(d.deleteOn - 3 * DAY + MIN); await tick(del); await tick(del); const warnedDel = mailTo(del, /will be deleted on/).length;
       await to(d.deleteOn - MIN); await tick(del); const stillDel = (await org.peek({ team: del.tid })).head !== null;
@@ -739,13 +798,26 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       fs.rmSync(file, { force: true }); fs.rmSync(keyFile, { force: true });
     }
 
-    /* ============================================== the logs ============================================== */
+    /* ======================================= every notice, and the logs ======================================= */
+    {
+      // Every email of this run that is not a sign-in code, an invitation or a new-device notice is one of this track's.
+      const notices = org.mail.filter(m => !/is your Vdex code|You are invited|new device joined/.test(m.subject)), kinds = ['ends on', 'has ended', 'will be deleted on', 'did not go through', 'is now read-only', 'more members than seats', 'has been deleted'].filter(k => notices.some(m => m.subject.includes(k)));
+      const { NOTICES, noticeMail } = await import(require('url').pathToFileURL(path.join(ROOT, 'cloudflare/org/notices.mjs')).href);
+      const odd = notices.filter(m => !plain(m, { admin: { email: m.to }, tid: 't_' })), others = notices.filter(m => !/^admin\d+@team\d+\.example$|^end@closing\.example$/.test(m.to));
+      ok(`all ${notices.length} notices of this run, of every kind, are plain: fixed words, the one link to vdex.crowmade.app, no price, nothing sealed; and each went to a team's own admin`, notices.length > 60 && kinds.length === 7 && odd.length === 0 && others.length === 0, J([kinds, odd.map(m => m.subject).slice(0, 3), others.map(m => m.to).slice(0, 3)]));
+      const { noticesDue } = await import(require('url').pathToFileURL(path.join(ROOT, 'cloudflare/org/notices.mjs')).href), D = 1e12, kindsAt = (bill, v, t) => noticesDue({ told: {}, ...bill }, v, t).map(x => x.kind + (x.lw ? ':' + x.lw.n : '')).join();
+      const ro = { state: 'readonly', readonlySince: D - 183 * DAY, deleteOn: D }, over = { state: 'paid', members: 3, invitations: 0, seats: 2, over: { since: D, readonlyOn: D + 14 * DAY } };
+      ok('the days of each notice: the last week is 7 slots a day apart and none after; a slot is not sent twice; a deadline that moved starts its week again; the day-11 reminder is not sent once its day has gone', kindsAt({ told: { stopped: D - 183 * DAY } }, ro, D - 7 * DAY - 1) === '' && kindsAt({ told: { stopped: D - 183 * DAY } }, ro, D - 7 * DAY) === 'last-week:1' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D, n: 3 } }, ro, D - 4.5 * DAY) === '' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D, n: 3 } }, ro, D - 3.9 * DAY) === 'last-week:4' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D - DAY, n: 7 } }, ro, D - 1) === 'last-week:7' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D, n: 7 } }, ro, D + 1) === ''
+        && kindsAt({ told: { over0: D } }, over, D + 11 * DAY - 1) === '' && kindsAt({ told: { over0: D } }, over, D + 11 * DAY) === 'over-seats' && kindsAt({ told: { over0: D } }, over, D + 14 * DAY) === '' && kindsAt({ told: { over0: D, over11: D } }, over, D + 12 * DAY) === '' && kindsAt({}, over, D) === 'over-seats'
+        && kindsAt({ told: { trialEnding: D } }, { state: 'trial', trialEnds: D }, D - DAY) === '' && kindsAt({ told: { trialEnding: D } }, { state: 'trial', trialEnds: D + 7 * DAY }, D + 5 * DAY) === 'trial-ending' && kindsAt({}, { state: 'trial', trialEnds: D }, D - 3 * DAY - 1) === '' && kindsAt({}, { state: 'paid' }, D) === '');
+      ok('the kinds of notice are the 8 the protocol lists (with the sign-in code, the invitation and the new-device email, 11 in all), and anything else is no email', NOTICES.length === 8 && NOTICES.every(k => proto.EMAILS.kinds.includes(k) && noticeMail(k, { ends: 0, deleteOn: 0, days: 2, members: 1, invitations: 0, seats: 1, readonlyOn: 0 }).subject.length > 10) && proto.EMAILS.kinds.length === 11 && noticeMail('nothing') === null && noticeMail('constructor') === null);
+    }
     {
       const lines = stops.flatMap(h => h.logs.map(l => l.message)), text = lines.join('\n');
       const leaks = [...secrets].filter(s => text.includes(s));
       ok('nothing this run logged holds an email address, a token, Stripe\'s key, the webhook\'s secret, or an id of anything in Stripe', leaks.length === 0 && !/@[a-z0-9-]+\.example/i.test(text) && !/\b(sub|cus|cs_test|in|pi|ch|du|evt|plink)_[A-Za-z0-9]{8,}/.test(text) && !/whsec_|Bearer /.test(text), J(lines.filter(l => /@|sub_|cus_|evt_|whsec_/.test(l)).slice(0, 3)));
       const mine = lines.filter(l => /^org (webhook|stripe|alarm|buy|buyTicket|billing|price|admin) /.test(l)), TID = 't_[A-Za-z0-9_-]{22}';
-      const known = new RegExp(`^org webhook (no-ticket ${TID}|shape|unauthorised|too-large|server|not-ready)$|^org stripe (\\d{3}|unreachable) (checkout|subscriptions|invoices|invoice_payments)$|^org alarm subscription-outlives-team ${TID}$|^org (buyTicket|billing) (forbidden|apps|bad-request|not-ready|closed|removed|ended|unauthorised|busy|busy-day)( ${TID})?$|^org (buy|price|admin) (not-ready|closed|busy|unauthorised|bad-request|not-found)$`);
+      const known = new RegExp(`^org webhook (no-ticket ${TID}|team-ended ${TID}|shape|unauthorised|too-large|server|not-ready)$|^org stripe (\\d{3}|unreachable) (checkout|subscriptions|invoices|invoice_payments)$|^org alarm subscription-outlives-team ${TID}$|^org (buyTicket|billing) (forbidden|apps|bad-request|not-ready|closed|removed|ended|unauthorised|busy|busy-day)( ${TID})?$|^org (buy|price|admin) (not-ready|closed|busy|unauthorised|bad-request|not-found)$`);
       ok('…and every line billing wrote is a refusal or an error by its name and, at most, a team\'s id: never a line for an event that was simply taken', mine.length > 5 && mine.every(l => known.test(l)), J([...new Set(mine.filter(l => !known.test(l)))].slice(0, 8)));
     }
 

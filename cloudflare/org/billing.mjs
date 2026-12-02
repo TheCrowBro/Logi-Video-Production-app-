@@ -40,7 +40,7 @@ const STRIPE_VERSION = '2025-03-31.basil';
 export const PAYING = ['active', 'trialing', 'past_due']; // Stripe's states in which a subscription is still being paid for
 export const OVER = ['canceled', 'incomplete_expired'];   // …and those it never comes back from
 const TICKET_KEPT = 5 * DAY;                       // a used ticket's row outlives Stripe's three days of sending an event again
-const CLAIM_AFTER = [5 * MIN, HOUR, 12 * HOUR, 47 * HOUR]; // when a used ticket with no payment yet asks Stripe itself
+const CLAIM_AFTER = 5 * MIN;                       // how long after a ticket's use, with no payment yet, the team asks Stripe itself
 const enc = new TextEncoder();
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 const idOf = v => (typeof v === 'string' ? v : v && typeof v.id === 'string' ? v.id : '');
@@ -161,9 +161,8 @@ export function mayWrite(team, mid) {
   return true;
 }
 // A seat is a place for one member; an open invitation holds one while it waits (§12.1).
-export function maySeat(team) {
+export function maySeat(team) { // (a read-only team is refused before this is asked: mayWrite)
   const v = view(team);
-  if (v.state === 'readonly' || v.state === 'unpaid') return 'read-only';
   if (v.over) return 'over-seats';
   return v.members + v.invitations < v.seats ? true : 'seats';
 }
@@ -205,6 +204,8 @@ export async function change(team, fn) {
   save(team, bill);
   if (free) await meter(team.env, 'trial-end', { tid: team.tid }).catch(() => null);
   if ((v.state === 'paid' || v.state === 'late') && bill.lwOn) { bill.lwOn = null; save(team, bill); await meter(team.env, 'last-week', { tid: team.tid, until: 0 }).catch(() => null); }
+  // A warning still waiting in the queue for a day with room is not sent once the team has paid.
+  if (v.state === 'paid' && state0 !== 'paid') team.sql.exec("DELETE FROM mailq WHERE kind IN ('trial-ending', 'trial-ended', 'unpaid-ending', 'readonly', 'last-week', 'card-failing')");
   team.billingChanged(); soon(team);
   if (v.state !== state0) team.object.state.waitUntil(team.object.report().catch(() => {}));
   return out;
@@ -246,15 +247,16 @@ export async function claim(team, bill, { force = false } = {}) {
     const since = Math.floor(Math.min(...open.map(r => r.used)) / 1000) - 60;
     for (let pages = 0, after = ''; pages < 5; pages++) { // Stripe lists the newest first, 100 at a time
       const list = await stripe(team.env, 'checkout/sessions?payment_link=' + encodeURIComponent(link) + '&status=complete&limit=100&created[gte]=' + since + (after ? '&starting_after=' + encodeURIComponent(after) : '')), data = (list && list.data) || [];
-      for (const cs of data) { const ref = parseRef(cs.client_reference_id); if (ref && ref.tid === team.tid && open.some(r => r.id === ref.id) && typeof cs.id === 'string') await takeSession(team, bill, cs.id); }
+      for (const cs of data) { const ref = parseRef(cs.client_reference_id); if (ref && open.some(r => r.id === ref.id) && typeof cs.id === 'string') await takeSession(team, bill, cs.id); }
       if (!list || !list.has_more || !data.length) break;
       after = String(data[data.length - 1].id);
     }
   }
 }
-// When a used ticket next asks Stripe by itself (the alarm): 5 minutes, an hour, 12 hours and 47 hours after its use.
+// When a used ticket first asks Stripe by itself: 5 minutes after its use. After that it asks whenever the team's
+// alarm runs for anything, and whenever the admin looks at billing.
 export function nextClaim(team, t) {
-  const times = waiting(team, t).flatMap(r => CLAIM_AFTER.map(d => r.used + d)).filter(x => x > t);
+  const times = waiting(team, t).map(r => r.used + CLAIM_AFTER).filter(x => x > t);
   return times.length ? Math.min(...times) : null;
 }
 
@@ -264,6 +266,7 @@ export function nextClaim(team, t) {
 const seen = (team, ev) => !!ev && rows(team, 'SELECT 1 AS x FROM events WHERE id = ?', String(ev)).length > 0;
 const keep = (team, ev) => { if (ev) team.sql.exec('INSERT OR REPLACE INTO events VALUES (?, ?)', String(ev), team.now()); };
 const once = (team, b, fn) => team.object.serial(async () => {
+  if (team.state && team.state.ended) refuse('ended'); // its admin deleted it: for the days its log is still kept it takes nothing
   if (seen(team, b.ev)) return { ok: true, again: true };
   const out = await change(team, fn);
   keep(team, b.ev);
@@ -281,11 +284,12 @@ export const calls = {
     team.ticket('buy:' + kind, id, until);
     return { url: '/org/buy?p=' + (await signTicket(team.env, 'buy', { t: team.tid, k: kind, id, until })) };
   },
-  // GET /org/buy: the ticket is one this team issued. Its first use is noted: from then its id counts for 48 hours.
+  // GET /org/buy (the Worker has checked the ticket's signature and its 10 minutes): the ticket is one this team
+  // issued, and has paid for nothing yet. Its first use is noted: from then its id counts for 48 hours.
   async buyUse(team, b) {
-    const t = team.now(), id = String(b.id), row = rows(team, 'SELECT kind, exp, used FROM tickets WHERE id = ?', id)[0];
+    const t = team.now(), id = String(b.id), row = rows(team, 'SELECT kind, used FROM tickets WHERE id = ?', id)[0];
     if (!row || row.kind !== 'buy:' + b.kind) refuse('not-found');
-    if (!row.used) { if (t > row.exp) refuse('expired'); team.sql.exec('UPDATE tickets SET used = ?, exp = ? WHERE id = ?', t, t + TICKET_KEPT, id); await team.setAlarm(real(team, t + CLAIM_AFTER[0])); }
+    if (!row.used) { team.sql.exec('UPDATE tickets SET used = ?, exp = ? WHERE id = ?', t, t + TICKET_KEPT, id); await team.setAlarm(real(team, t + CLAIM_AFTER)); }
     return { email: (await team.adminAddress()) || '' };
   },
   // GET /org/t/:t/billing. The admin's look also asks Stripe for a payment whose event has not come.
@@ -341,7 +345,7 @@ export async function buy(request, env, ctx, info) {
   if (!(now() < v.until)) return page(410, 'This link has run out', 'It worked for 10 minutes. Nothing was charged. Go back to Vdex, open Team and choose Buy again.');
   if (!s.sells(v.k)) return page(503, 'Not on sale just now', 'Nothing was charged. Try again later.');
   const r = await inTeam(env, v.t, 'hook', { x: { tid: v.t }, b: { id: v.id, kind: v.k }, p: { name: 'buyUse', auth: '' } });
-  if (r.status !== 200) return r.body.error === 'expired' ? page(410, 'This link has run out', 'Nothing was charged. Go back to Vdex, open Team and choose Buy again.') : gone();
+  if (r.status !== 200) return gone();
   const to = new URL(s[v.k]);
   to.searchParams.set('client_reference_id', v.t + v.id);
   if (r.body.email) to.searchParams.set('prefilled_email', r.body.email);
@@ -357,10 +361,16 @@ export async function billingRoute(request, env, ctx, info) {
   return reply({ ...out, sell: !!r.body.admin && !store && shop(env).sells('base') });
 }
 
-// A team's answer to a call made for an event. A team that is not there (deleted, or an id that never was one) is
-// nothing to do; anything else that is not an answer goes back to Stripe as an error, so the event comes again.
-const settled = r => { if (r.status === 200) return r.body; if (r.status === 403 || r.status === 404 || r.status === 410) return { ignored: 'no-team' }; return refuse(r.body && r.body.error === 'not-ready' ? 'not-ready' : 'server'); };
-const call = (env, tid, name, b) => inTeam(env, tid, 'hook', { x: { tid }, b, p: { name, auth: '' } });
+// A team's answer to a call made for an event. A team that is not there (an id that never was one, or a team that
+// has been deleted) is nothing to do; anything else that is not an answer goes back to Stripe as an error, so the
+// event comes again. An event for a deleted team is logged: Stripe still holds a subscription for it, which only its
+// buyer or the owner can cancel (nothing is written to Stripe from here).
+const call = async (env, tid, name, b) => {
+  const r = await inTeam(env, tid, 'hook', { x: { tid }, b, p: { name, auth: '' } });
+  if (r.status === 200) return r.body;
+  if (r.status === 410) console.error('org webhook team-ended ' + tid);
+  return r.status === 403 || r.status === 404 || r.status === 410 ? { ignored: 'no-team' } : refuse(r.body && r.body.error === 'not-ready' ? 'not-ready' : 'server');
+};
 // Which team a subscription belongs to: the Meter's index, written when its checkout completed. With no entry (the
 // checkout's own event has not come yet, or never will) the subscription's Checkout Session is asked of Stripe, and
 // judged by the team it names exactly as its own event would have been.
@@ -371,8 +381,8 @@ async function teamOfSub(env, sub) {
   const list = await stripe(env, 'checkout/sessions?subscription=' + encodeURIComponent(sub) + '&limit=3');
   for (const cs of (list && list.data) || []) {
     const ref = parseRef(cs.client_reference_id);
-    if (!ref || !shop(env).links[cs.payment_link] || typeof cs.id !== 'string') continue;
-    const r = settled(await call(env, ref.tid, 'checkout', { session: cs.id }));
+    if (!ref || typeof cs.id !== 'string') continue;
+    const r = await call(env, ref.tid, 'checkout', { session: cs.id });
     if (r.sub) return ref.tid;
   }
   return null;
@@ -392,11 +402,11 @@ export async function webhook(request, env) {
   let out = { ignored: 'type' };
   if (type === 'checkout.session.completed' || type === 'checkout.session.async_payment_succeeded') {
     const ref = parseRef(o.client_reference_id);
-    out = !s.links[o.payment_link] ? { ignored: 'not-ours' } : !ref || typeof o.id !== 'string' ? { ignored: 'no-ticket' } : settled(await call(env, ref.tid, 'checkout', { ev: id, session: o.id }));
+    out = !ref || typeof o.id !== 'string' ? { ignored: 'not-ours' } : await call(env, ref.tid, 'checkout', { ev: id, session: o.id }); // the team it names reads the session back and judges it
   } else if (SUB_EVENTS.includes(type)) {
     const sub = type.startsWith('invoice.') ? subOfInvoice(o) : idOf(o);
     const tid = /^sub_[A-Za-z0-9]{6,250}$/.test(sub) ? await teamOfSub(env, sub) : null;
-    out = tid ? settled(await call(env, tid, 'subscription', { ev: id, sub })) : { ignored: 'not-ours' };
+    out = tid ? await call(env, tid, 'subscription', { ev: id, sub }) : { ignored: 'not-ours' };
   } else if (PAY_EVENTS.includes(type)) out = await undone(env, id, type, o);
   return reply({ ok: true, ...out });
 }
@@ -415,7 +425,7 @@ async function undone(env, ev, type, o) {
   for (const invoice of [...new Set(((list && list.data) || []).map(p => idOf(p.invoice)).filter(x => /^in_[A-Za-z0-9_]{6,250}$/.test(x)))].slice(0, 5)) {
     const inv = await stripe(env, 'invoices/' + encodeURIComponent(invoice)), sub = subOfInvoice(inv);
     const tid = /^sub_[A-Za-z0-9]{6,250}$/.test(sub) ? await teamOfSub(env, sub) : null;
-    if (tid) out = settled(await call(env, tid, 'undo', { ev: ev + ':' + invoice, invoice, sub, until: periodEnd(inv), ...what }));
+    if (tid) out = await call(env, tid, 'undo', { ev: ev + ':' + invoice, invoice, sub, until: periodEnd(inv), ...what });
   }
   return out;
 }

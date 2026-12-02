@@ -14,12 +14,13 @@
 //   unpaid-ending   3 days before a team that never paid is deleted            once
 //   card-failing    Stripe's first failed payment (decision 22)                once each time payments start failing
 //   readonly        the day a subscription ends and the team turns read-only   once
-//   last-week       each of the last 7 days before deletion (decision 3)       one a day, 7 in all
+//   last-week       each of the last 7 days before deletion (decision 3)       one a day, at most 7 in all
 //   over-seats      day 0 and day 11 of the 14 days' notice (§12.8)            twice
 //   deleted         when the team has been deleted                             once (sent by alarms.mjs itself)
 import { BILLING } from '../../js/org/proto.js';
 import { DAY } from './secrets.mjs';
 import { SITE } from './mail.mjs';
+import { load, save, view, clock } from './billing.mjs';
 
 const APP = SITE + '/index.html';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -73,8 +74,17 @@ export function noticeMail(kind, data = {}) {
   const link = text => esc(text).split(APP).join(`<a href="${APP}">${APP}</a>`);
   return { subject, text: lines.join('\n\n') + '\n', html: lines.map(l => `<p>${link(l)}</p>`).join('') };
 }
-// S1's queue asks for a queued notice's words through this (hooks.mail).
-export const mail = (team, kind, data) => noticeMail(kind, data);
+// S1's queue asks for a queued notice's words through this (hooks.mail), at the moment it is about to send it. A
+// last-week warning says how long is left on the day it goes, which is the day after it was queued when that day had
+// no email left for it: it then is that day's warning, so there is never a second one the same day.
+export function mail(team, kind, data) {
+  if (kind !== 'last-week') return noticeMail(kind, data);
+  const v = view(team), t = clock(team), from = v.deleteOn - BILLING.lastWeekDays * DAY;
+  if (v.state !== 'readonly' || t < from || t >= v.deleteOn) return noticeMail(kind, data);
+  const slot = Math.floor((t - from) / DAY), bill = load(team);
+  if (!(bill.lw && bill.lw.on === v.deleteOn && bill.lw.n > slot)) { bill.lw = { on: v.deleteOn, n: slot + 1 }; save(team, bill); }
+  return noticeMail(kind, { deleteOn: v.deleteOn, days: BILLING.lastWeekDays - slot });
+}
 
 // The notices a team is due now, from its record and the state a device would be shown. Each has a mark (`key`,
 // `value`): once told, it is not told again for the same day, end or deadline. Nothing here sends anything.

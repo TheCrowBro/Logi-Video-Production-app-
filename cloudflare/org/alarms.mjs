@@ -6,12 +6,12 @@
 // What falls due, by this server's clock: 3 days before a trial's end and the end itself; for a team that got no
 // trial, 3 days before its 14 days are up; the day a team turns read-only; each of the last 7 days before deletion;
 // the deletion day; day 0, day 11 and day 14 of more members than seats; a day after Stripe was last asked about a
-// subscription, and an hour after its paid period's end (an event may be lost: Stripe is asked); a used purchase
-// ticket with no payment yet (the same); and Stripe's event ids when they are 30 days old.
+// subscription (an event may be lost: Stripe is asked); 5 minutes after a purchase ticket's use with no payment yet
+// (the same); and Stripe's event ids when they are 30 days old.
 //
 // While ORG is `closed` or unset the team's alarm never reaches this file: nothing is sent and nothing is deleted. It
 // notes when the stop began; the first alarm that runs open again hands over the time that passed (`paused`), and
-// every deadline still ahead when the stop began is moved on by it (DOC-6).
+// every deadline is moved on by it (DOC-6).
 import { BILLING } from '../../js/org/proto.js';
 import { DAY, meter } from './secrets.mjs';
 import { send } from './mail.mjs';
@@ -20,9 +20,8 @@ import { noticesDue, nextNotice, noticeMail } from './notices.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
 // When the alarm next asks Stripe about a subscription that is not over, with no event to prompt it: a day after
-// Stripe's last answer; for one being paid for, also an hour after its period's end (then hourly, for as long as
-// Stripe still shows that period); and an hour after a try that failed.
-const askAt = s => { const at = s.at || 0, due = PAYING.includes(s.status) ? Math.min(at + DAY, Math.max(s.until + HOUR, at + HOUR)) : at + DAY; return Math.max(due, (s.tried || 0) > at ? s.tried + HOUR : 0); };
+// Stripe's last answer, and an hour after a try that failed.
+const askAt = s => ((s.tried || 0) > (s.at || 0) ? s.tried + HOUR : (s.at || 0) + DAY);
 const rows = (team, q, ...a) => [...team.sql.exec(q, ...a)];
 
 // A team was made: its trial (or its 14 unpaid days) is written down, and the alarm set for the first thing due.
@@ -39,9 +38,9 @@ async function run(team, t, paused) {
   const tid = team.tid, env = team.env;
   let asked = true; const tell = { trial: null };
   await change(team, async bill => {
-    // The time the server was closed is added to every deadline that was still ahead when it closed.
+    // The time the server was closed is added to every deadline (one that had passed before the stop stays passed).
     if (paused > 0) {
-      const from = t - paused, on = d => (d && d > from ? d + paused : d), was = { trialEnds: bill.trialEnds, deleteOn: bill.deleteOn };
+      const on = d => (d ? d + paused : d), was = { trialEnds: bill.trialEnds, deleteOn: bill.deleteOn };
       bill.trialEnds = on(bill.trialEnds); bill.deleteOn = on(bill.deleteOn);
       if (bill.over) bill.over.readonlyOn = on(bill.over.readonlyOn);
       if (bill.lw) bill.lw.on = on(bill.lw.on);
@@ -52,9 +51,8 @@ async function run(team, t, paused) {
       if (bill.lwOn && bill.lwOn === was.deleteOn && bill.deleteOn !== was.deleteOn) bill.lwOn = null;   // …and the last week is told again, below
     }
     // What Stripe would have told us, had no event been lost: a subscription that is not over is asked of Stripe once a
-    // day, and an hour after its paid period's end. On the deletion day every one that could still be alive is asked
-    // first, and Stripe for any payment whose event never came: a team is never deleted on old news. If Stripe cannot
-    // be asked, deleting waits.
+    // day. On the deletion day every one that could still be alive is asked first, and Stripe for any payment whose
+    // event never came: a team is never deleted on old news. If Stripe cannot be asked, deleting waits.
     const stopped = !!bill.deleteOn && t >= bill.deleteOn, ids = Object.keys(bill.subs).filter(id => {
       const s = bill.subs[id];
       return !OVER.includes(s.status) && (stopped || t >= askAt(s));
@@ -70,7 +68,6 @@ async function run(team, t, paused) {
     if (!asked) return t + HOUR;
     const to = await team.adminAddress();
     if (Object.values(bill.subs).some(s => PAYING.includes(s.status))) console.error('org alarm subscription-outlives-team ' + tid); // e.g. seats still paid for: the owner cancels them in Stripe
-    await meter(env, 'last-week', { tid, until: 0 }).catch(() => null);
     await meter(env, 'sub-drop', { tid }).catch(() => null);
     await team.destroy({ keepLog: false });
     forget(team);
@@ -87,7 +84,7 @@ async function run(team, t, paused) {
   // The notices that are due. Each is queued once and marked; S1's queue sends it within the notices' share.
   const due = noticesDue(bill, v, t), overOn = v.over && t >= v.over.readonlyOn ? v.over.readonlyOn : undefined;
   if (due.length || (bill.lwOn || null) !== week || bill.told.overOn !== overOn) {
-    for (const n of due) { if (n.kind === 'last-week') team.sql.exec("DELETE FROM mailq WHERE kind = 'last-week'"); await team.queueMail(n.kind, n.data); } // a day's warning that never left is replaced, not doubled
+    for (const n of due) await team.queueMail(n.kind, n.data);
     await change(team, async b => {
       for (const n of due) { if (n.lw) b.lw = n.lw; else b.told[n.key] = n.value; }
       b.lwOn = week;
@@ -96,11 +93,8 @@ async function run(team, t, paused) {
     bill = load(team);
   }
 
-  // Tidy: Stripe's event ids after 30 days, and seat subscriptions that ended more than 30 days ago with their marks.
-  // (A base subscription's record stays: it is what says the team was once paid for.)
+  // Stripe's event ids are kept 30 days.
   team.sql.exec('DELETE FROM events WHERE at < ?', t - BILLING.eventDays * DAY);
-  const old = Object.keys(bill.subs).filter(id => bill.subs[id].kind === 'seats' && OVER.includes(bill.subs[id].status) && t - (bill.subs[id].at || 0) > BILLING.eventDays * DAY);
-  if (old.length) await change(team, async b => { for (const id of old) { delete b.subs[id]; for (const k of Object.keys(b.undone)) if (b.undone[k].sub === id) delete b.undone[k]; } });
 
   // When to come back.
   const at = [nextNotice(bill, v, t), nextClaim(team, t)];
