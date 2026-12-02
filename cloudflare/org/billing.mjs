@@ -315,10 +315,13 @@ export const calls = {
     const u = bill.undone[inv] || { sub, until: Number(b.until) || bill.subs[sub].until || 0, refund: false, open: [], won: [], lost: [] };
     if (b.refund) u.refund = true;
     else {
-      // A dispute that has closed stays closed: a late or repeated event of its open days opens nothing again.
-      const d = String(b.dispute), closed = u.won.includes(d) || u.lost.includes(d);
-      if (b.how === 'open') { if (!closed && !u.open.includes(d)) u.open.push(d); }
-      else if (!closed && (b.how === 'won' || b.how === 'lost')) { u.open = u.open.filter(x => x !== d); u[b.how].push(d); }
+      // A dispute only moves on: open, then lost, then won. One that has closed is not opened again by a late or
+      // repeated event of its open days; one that was lost may still be won (Stripe's "late win": the money comes
+      // back, and the payment counts again from that event); one that is won is never lost again.
+      const d = String(b.dispute), won = u.won.includes(d), lost = u.lost.includes(d);
+      if (b.how === 'open') { if (!won && !lost && !u.open.includes(d)) u.open.push(d); }
+      else if (b.how === 'lost') { if (!won && !lost) { u.open = u.open.filter(x => x !== d); u.lost.push(d); } }
+      else if (b.how === 'won' && !won) { u.open = u.open.filter(x => x !== d); u.lost = u.lost.filter(x => x !== d); u.won.push(d); }
     }
     bill.undone[inv] = u;
     return {};
@@ -394,11 +397,12 @@ async function teamOfSub(env, sub) {
   return null;
 }
 const SUB_EVENTS = ['invoice.paid', 'invoice.payment_succeeded', 'invoice.payment_failed', 'invoice.voided', 'invoice.marked_uncollectible', 'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted', 'customer.subscription.paused', 'customer.subscription.resumed'];
-const PAY_EVENTS = ['charge.refunded', 'charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.funds_withdrawn', 'charge.dispute.closed'];
+const PAY_EVENTS = ['charge.refunded', 'charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.funds_withdrawn', 'charge.dispute.funds_reinstated', 'charge.dispute.closed'];
 // What a dispute's own status says of the payment, whichever of its events carries it. An inquiry (Stripe's statuses
 // that begin `warning_`: the bank is only asking, and no money has moved) is not among them and changes nothing. If
 // it becomes a dispute, the same dispute comes again with `needs_response` (in charge.dispute.funds_withdrawn, when
-// the money is taken back, and in charge.dispute.updated), and is taken then.
+// the money is taken back, and in charge.dispute.updated), and is taken then. A dispute that was lost and is won
+// after all comes again as `won` (in charge.dispute.funds_reinstated, when the money comes back).
 const DISPUTE = { __proto__: null, needs_response: 'open', under_review: 'open', lost: 'lost', won: 'won' };
 // POST /org/stripe-webhook. Taken in whatever ORG says, so no payment, refund or cancellation is lost while the
 // server is closed (§10.11). The signature is checked before any object is called. Answered 200 only once the team
