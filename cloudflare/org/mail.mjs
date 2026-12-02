@@ -22,7 +22,7 @@ export async function send(env, { to, subject, text, html, key }) {
     body: JSON.stringify({ from: fromOf(env), to: [to], ...(conf(env, 'REPLY_TO') ? { reply_to: conf(env, 'REPLY_TO') } : {}), subject, text, html }),
   }).catch(() => null);
   if (res && (res.ok || res.status === 409)) return true; // 409: this email was sent already
-  console.error('org mail ' + (res ? res.status : 'unreachable')); // never the address, never the words
+  console.error('org mail resend-' + (res ? res.status : 'unreachable')); // never the address, never the words
   return false;
 }
 

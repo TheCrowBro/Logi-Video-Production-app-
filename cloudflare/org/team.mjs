@@ -92,6 +92,10 @@ export class Team {
   alive() {
     if (!this.exists()) refuse('forbidden');
     const st = this.log(); if (!st) refuse('ended'); // deleted: only its mark is left, and nothing to prove it with (§10.11)
+    // The place it was made in, as a check only (§10.1): ORG_PLACE decides where an object is looked for and is never
+    // changed, so a team found under another place means the setting was touched. Logged, and refused.
+    if (this.placed === undefined) { const made = this.kv('made'); this.placed = !made || made.place === placeOf(this.env); if (!this.placed) console.error('org team place ' + (this.tid || '')); }
+    if (!this.placed) refuse('not-ready');
     return st;
   }
   entries(from, to = Infinity, max = LIMITS.syncItems) {
@@ -135,7 +139,7 @@ export class Team {
   usage() { return this.use || (this.use = this.kv('usage') || { text: 0, files: 0 }); }
   addUsage(text, files) {
     const u = this.usage(); u.text = Math.max(0, u.text + text); u.files = Math.max(0, u.files + files); this.put('usage', u);
-    const was = this.reported || { text: 0, files: 0 };
+    const was = this.reported || (this.reported = this.kv('reported') || { text: 0, files: 0 });
     if (Math.abs(u.text - was.text) + Math.abs(u.files - was.files) >= 1024 * 1024) { this.reported = { text: u.text, files: u.files }; this.state.waitUntil(this.report().catch(() => {})); }
   }
   // The Meter is told what this team holds and has taken today, and answers with the brakes on every team that has not
@@ -401,7 +405,6 @@ export class Team {
           // this device stored under a token of that member's address.
           if (via === 'auto' || via === 'admin') { row = this.one('SELECT mid, kind, mail FROM joins WHERE did = ?', dev.did); if (!row || row.mid !== body.mid) refuse('forbidden'); }
           else if (dev.did !== x.did || x.ah !== (via === 'recovery' ? st.members[st.admin].ah : m.ah)) refuse('forbidden');
-          if ((this.kv('blocked') || []).includes(dev.did)) refuse('forbidden');
           if (m.state === 'invited' && t > m.exp) refuse('expired'); // whatever time the entry itself names
           if (!byAdmin && via !== 'recovery') { const c = perDay(body.mid); if (c.admits >= LIMITS.admitsPerMemberDay || c.n >= LIMITS.logPerMemberDay) refuse('busy', { retry: untilTomorrow(t) }); c.admits++; c.n++; }
           if (m.state === 'invited') claims.push({ ah: m.ah, mid: body.mid }); // 5. the first admission claims the address
@@ -550,6 +553,12 @@ export class Team {
       if (r.kind === 'invite') { const admin = await this.adminAddress(); mail = inviteMail({ admin: admin || 'Someone', exp: data.exp, stop: SITE + '/org/no-invites?k=' + (await signTicket(this.env, 'no-invites', { ah: data.ah })) }); }
       else if (r.kind === 'device') mail = deviceMail(data);
       else if (hooks.mail) mail = await hooks.mail(this.face(), r.kind, data);
+      // An invitation's place in the day's emails was taken when it was queued. A notice takes its own now, from the
+      // notices' share: with none left today, the new-device notice is dropped and any other waits for tomorrow.
+      if (r.kind !== 'invite' && to && mail && r.tries === 0) {
+        const share = await meter(this.env, 'mail-take', { cls: 'notice', kind: r.kind });
+        if (share.status !== 200 || !share.body.ok) { if (r.kind === 'device') this.sql.exec('DELETE FROM mailq WHERE id = ?', r.id); else this.sql.exec('UPDATE mailq SET due = ?, tries = 0 WHERE id = ?', t + untilTomorrow(t) + MIN, r.id); continue; }
+      }
       const ok = !!to && !!mail && (await send(this.env, { to, ...mail, key: 'vdex-org-' + r.id }));
       if (ok || !to || !mail || r.tries + 1 >= EMAILS.tries) {
         this.sql.exec('DELETE FROM mailq WHERE id = ?', r.id);
@@ -597,8 +606,8 @@ export class Team {
     const st = this.log(); if (!st || st.ended) refuse('not-invited');
     const mid = memberOf(st, x.did);
     if (mid) { const page = this.entries(Math.max(0, Number(b.from) || 0)); return { state: 'admitted', tid: this.tid, mid, head: this.head(st), log: page.log, more: page.more, wraps: this.wrapsFor(x.did, 0).wraps }; }
-    const row = this.one('SELECT mid FROM joins WHERE did = ?', String(x.did));
-    if (!row || st.members[row.mid].ah !== x.ah) refuse('not-invited');
+    const row = this.one('SELECT mid FROM joins WHERE did = ?', String(x.did)); // a request is filed under the device that made it
+    if (!row) refuse('not-invited');
     return { state: st.admit === 'strict' || row.mid === st.admin ? 'strict' : 'waiting', tid: this.tid, mid: row.mid };
   }
   wrapsFor(did, after) {
@@ -667,11 +676,10 @@ export class Team {
     const read = Object.fromEntries(this.all('SELECT room, seq FROM reads WHERE mid = ?', me.mid).map(r => [r.room, r.seq]));
     return this.all('SELECT room, s, seq FROM rooms').filter(r => me.scopes.includes(r.s)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread[r.room] || 0 }));
   }
-  // What a write must pass before it is looked at (§8.5, §9.3): the member holds the scope; the team may be written;
+  // What a write must pass before it is looked at (§8.5, §9.3), once its writer is known to hold the scope: the team may be written;
   // the scope is not due and the epoch is its current one; the sealed size is a size class within the limit; the bytes
   // are laid out as what they claim to be; the text quota. Returns the sealed bytes, or throws the item's refusal.
   sealed(me, it, scope, magic, max, replaced = 0) {
-    if (!me.scopes.includes(scope)) refuse('forbidden');
     const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may);
     const sc = me.st.scopes[scope];
     if (sc.due) refuse('epoch', { due: true, e: sc.e });

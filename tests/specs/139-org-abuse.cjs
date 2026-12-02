@@ -23,6 +23,20 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
   try {
     /* ============ code emails: the requester, the address, a trial team, the day's shares (SEC-04) ============ */
     {
+      // Six requesters ask at one moment, before any email is counted: the share still holds when the emails are sent.
+      const org = await open({ vars: { ORG: 'on' }, limits: { authStartMs: 0 } }), T = org.K.proto.ORG_TERMS_VERSION;
+      const all = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => org.fetch('/org/auth/start', { method: 'POST', ip: '10.49.0.' + i, body: { email: `race${i}@race${i}.example`, purpose: 'start', terms: T } })));
+      await org.settle(300);
+      const answered = all.filter(r => r.status === 200).length;
+      ok('the day\'s share of emails holds when asks arrive together: of ten at one moment more than four may be answered before any email is counted, and four emails are sent, never more', all.every(r => r.status === 200 || r.body.error === 'mail-cap') && answered >= 4 && org.mail.length === 4, J([answered, org.mail.length]));
+      // An IPv6 requester is counted by its /56: one home or server cannot be 256 requesters by changing its /64.
+      const ask = (ip, i) => org.fetch('/org/auth/start', { method: 'POST', ip, body: { email: `v6-${i}@nowhere.example`, purpose: 'join', terms: T } }), v6 = [];
+      for (let i = 0; i < 3; i++) v6.push((await ask('2001:db8:1:aa01::1', i)).status);
+      for (let i = 3; i < 6; i++) v6.push((await ask('2001:db8:1:aa' + i + 'f:5::9', i)).status);
+      const next56 = await ask('2001:db8:1:ab00::1', 9), mapped = [await ask('::ffff:10.48.0.1', 10), await ask('10.48.0.1', 11)], tags = (await org.peek({ meter: 1 })).req.length;
+      ok('an IPv6 requester counts by its first 56 bits (addresses in one /56 share the day\'s 5 code asks; the next /56 has its own), and an IPv4 address written the IPv6 way is that IPv4 address', J(v6) === J([200, 200, 200, 200, 200, 429]) && next56.status === 200 && mapped.every(r => r.status === 200) && tags === 10 + 3 /* one tag each: the /56, the next /56, the IPv4 address */, J([v6, next56.status, tags]));
+    }
+    {
       // Every limit as it is live. The only thing hurried is the half second of auth/start.
       const org = await open({ vars: { ORG: 'on' }, limits: { authStartMs: 0 } }), T = org.K.proto.ORG_TERMS_VERSION;
       const start = (email, purpose, ip) => org.fetch('/org/auth/start', { method: 'POST', ip, body: { email, purpose, terms: T } });
@@ -82,14 +96,20 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       const full = await org.person('late@u9.example'); await full.signIn('start'); const c4 = await full.api('POST', '/teams/check');
       await org.skew(15 * DAY); await full.signIn('start'); const c5 = await full.api('POST', '/teams/check'); await org.skew(0);
       ok('trial places are limited at once (here 3): past them a start is `full`; a place is free again once a trial\'s 14 days are over', J(more) === J(['free', 'free', 'full']) && c4.body.trial === 'full' && c5.body.trial === 'free', J([more, c4.body, c5.body]));
+      // 20 trial starts in any 30 days for everyone while on Workers Free (here the count so far is the limit).
+      const so = (await org.peek({ meter: 1 })).trials.length; await org.set({ vars: { ORG_TRIALS_PER_30_DAYS: String(so), ORG_TRIALS_MAX: '50' } });
+      const many = await org.person('many@u6.example'); await many.signIn('start'); const c7 = await many.api('POST', '/teams/check');
+      await org.set({ vars: { ORG_TRIALS_PER_30_DAYS: null } }); const c8 = await many.api('POST', '/teams/check');
+      ok('trial starts in any 30 days are limited for everyone while the account is on Workers Free', so >= 3 && c7.body.trial === 'full' && c8.body.trial === 'free', J([so, c7.body, c8.body]));
       await org.set({ vars: { ORG_TRIALS_MAX: '0' } }); const none = await org.person('zero@u8.example'); await none.signIn('start'); const c6 = await none.api('POST', '/teams/check'), t6 = await none.startTeam();
       ok('ORG_TRIALS_MAX=0 stops new trials; a team can still be started, and waits for payment', c6.body.trial === 'full' && t6.status === 201 && (await made(none)).trial === false, J([c6.body, t6.status]));
       // ORG=beta: only the listed addresses start a team; an address a beta team invited signs in to join.
       await org.set({ vars: { ORG: 'beta', ORG_BETA_EMAILS: 'Owner@beta.example, second@beta.example', ORG_TRIALS_MAX: '10' } });
       const T = org.K.proto.ORG_TERMS_VERSION, out = await org.fetch('/org/auth/start', { method: 'POST', ip: '10.60.0.1', body: { email: 'stranger@beta2.example', purpose: 'start', terms: T } });
-      const sneaked = await pat.api('POST', '/teams/check'), owner = await org.person('owner@beta.example'); const sv = await owner.signIn('start'), sc = await owner.api('POST', '/teams/check'), st = await owner.startTeam();
+      const sneaked = await pat.api('POST', '/teams/check'), late = await org.person('late2@u7.example'); late.token = full.token; late.ah = full.ah; late.dev = full.dev; late.did = full.did;
+      const sneakStart = await late.api('POST', '/teams', await late.makeTeam()), owner = await org.person('owner@beta.example'); const sv = await owner.signIn('start'), sc = await owner.api('POST', '/teams/check'), st = await owner.startTeam();
       const guest = await owner.invite('guest@beta3.example'), gp = await org.person('guest@beta3.example'), gv = await gp.signIn('join'), status = await org.fetch('/org/status');
-      ok('ORG=beta: an address that is not on the owner\'s list cannot ask for a code to start a team, nor start one with a sign-in it already had (`beta`); a listed one can; an address a beta team invited signs in to join', out.status === 403 && out.body.error === 'beta' && sneaked.status === 403 && sneaked.body.error === 'beta' && sv.status === 200 && sc.body.trial === 'free' && st.status === 201 && guest.res.status === 200 && gv.status === 200 && gv.body.invitations.length === 1 && status.body.mode === 'beta', J([out.body, sneaked.body, sc.body, gv.status]));
+      ok('ORG=beta: an address that is not on the owner\'s list cannot ask for a code to start a team, nor start one with a sign-in it already had (`beta`); a listed one can; an address a beta team invited signs in to join', out.status === 403 && out.body.error === 'beta' && sneaked.status === 403 && sneaked.body.error === 'beta' && sneakStart.status === 403 && sneakStart.body.error === 'beta' && sv.status === 200 && sc.body.trial === 'free' && st.status === 201 && guest.res.status === 200 && gv.status === 200 && gv.body.invitations.length === 1 && status.body.mode === 'beta', J([out.body, sneaked.body, sc.body, gv.status]));
     }
 
     /* ===================================== teams under attack ===================================== */
@@ -153,8 +173,9 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       await sleep(300); const after = await peek();
       ok('in strict mode an invited stranger repeats the join request 40 times: it is one request, one `join` frame, and not one request counted against the team', answers.every(s => s === 'strict') && sock.frames.filter(f => f.t === 'join').length === 1 && after.counted === before.counted && after.joins.length === before.joins.length + 1, J([sock.frames.filter(f => f.t === 'join').length, before.counted, after.counted]));
       // New requests (new devices, each needing its own sign-in) are limited for the requester: 3 an hour.
-      const devs = []; for (let i = 0; i < 3; i++) { const d = await org.person('flo@six.example', { ip: flo.ip }); await d.signIn('join'); devs.push(await d.api('POST', '/join', { tid, mid: inv.mid, req: await d.request(tid, inv.mid) })); }
-      ok('new join requests are counted against the requester: 3 an hour, then `busy` with when to try again', J(devs.map(r => r.status)) === J([200, 200, 429]) && devs[2].body.error === 'busy' && devs[2].body.retry > 50 * MIN, J(devs.map(r => r.body)));
+      const devs = [], called = []; for (let i = 0; i < 3; i++) { const d = await org.person('flo@six.example', { ip: flo.ip }); await d.signIn('join'); called.push((await peek()).calls); devs.push(await d.api('POST', '/join', { tid, mid: inv.mid, req: await d.request(tid, inv.mid) })); }
+      called.push((await peek()).calls);
+      ok('new join requests are counted against the requester: 3 an hour, then `busy` with when to try again, from the Worker alone (the team\'s object is not asked)', J(devs.map(r => r.status)) === J([200, 200, 429]) && devs[2].body.error === 'busy' && devs[2].body.retry > 50 * MIN && called[1] === called[0] + 1 && called[3] === called[2], J([devs.map(r => r.body), called]));
       // …and for the member: 3 waiting at most, whoever asks from wherever.
       const far = await org.person('flo@six.example'); await far.signIn('join'); const fourth = await far.api('POST', '/join', { tid, mid: inv.mid, req: await far.request(tid, inv.mid) });
       ok('…and a member has 3 waiting requests at most, from wherever they come', fourth.status === 429 && fourth.body.error === 'busy' && (await peek()).joins.length === 3 && (await peek()).counted === before.counted, J(fourth.body));
@@ -307,7 +328,7 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
     {
       // (workerd itself notes a connection the other side dropped, as when a body is refused unread; those are not the Worker's lines.)
       const every = stops.flatMap(h => h.logs.map(l => l.message)), lines = every.filter(l => l.startsWith('org ')), all = lines.join('\n');
-      ok('through all of it the Worker logged refusals and nothing else: the route, the code, the team id; no address, no token, and no server error', lines.length > 50 && lines.every(l => /^org [A-Za-z]+ [a-z-]+( t_[A-Za-z0-9_-]{22})?$/.test(l)) && !/@|example|v1\.|10\.\d+\.\d+/.test(all) && !/ server/.test(all) && every.every(l => l.startsWith('org ') || /disconnected|Broken pipe|kj::/.test(l)), J(lines.filter(l => !/^org [A-Za-z]+ [a-z-]+( t_[A-Za-z0-9_-]{22})?$/.test(l) || / server/.test(l)).slice(0, 5)));
+      ok('through all of it the Worker logged refusals and nothing else: the route, the code, the team id; no address, no token, and no server error', lines.length > 50 && lines.every(l => /^org [A-Za-z]+ [a-z0-9-]+( t_[A-Za-z0-9_-]{22})?$/.test(l)) && !/@|example|v1\.|10\.\d+\.\d+/.test(all) && !/ server/.test(all) && every.every(l => l.startsWith('org ') || /disconnected|Broken pipe|kj::/.test(l)), J(lines.filter(l => !/^org [A-Za-z]+ [a-z0-9-]+( t_[A-Za-z0-9_-]{22})?$/.test(l) || / server/.test(l)).slice(0, 5)));
       ok('…and a flood of requests that are refused for being too many is one line a minute for a requester, not one each', lines.filter(l => l === 'org live busy ' + tid).length === 1 && lines.filter(l => /^org sync busy-day/.test(l)).length <= 4, J([lines.filter(l => l === 'org live busy ' + tid).length, lines.filter(l => /busy-day/.test(l)).length]));
     }
   } catch (e) {

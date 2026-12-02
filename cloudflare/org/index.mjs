@@ -4,6 +4,24 @@
 //
 // While the Worker's ORG variable is unset this file answers and does nothing else: /org/status says { mode: 'off' },
 // every other address 503 not-ready; no object is made, nothing is stored, no secret is read (§17).
+//
+// As built, where §10.2 left a detail open (track D2 builds js/org/api.js against these):
+//   X-Org-Head: <n>     a device sends its own verified log head with any team request. `removed` and `ended` answers
+//                       then carry { head, log, more }: the entries since that head (a removed device: up to the entry
+//                       that took it out, and GET …/log serves it no further). Without the header: from the genesis
+//   sync                the cursor is the server's own text (never read by a device). The answer also has `c`, the
+//                       team's change counter, which `hello` and `sync` frames carry, and for the admin `notes` and
+//                       `refusals`. `log` is the entries after X-Org-Head (or after the cursor's own mark)
+//   auth/verify         the body carries `at` beside `proof`; the proof is over the email exactly as sent
+//   auth/start          `terms` is needed for `start` and `join` only
+//   teams               the body may carry `email`, the admin's own address (checked against the token), for notices
+//   join                POST may carry `email`, the joiner's own address, for the one new-device notice; GET takes
+//                       ?tid= (else the address's team and invitations are asked) and ?from= for a long log
+//   log (POST)          { head } and, with an invitation's `mail`, mail: 'sent' | 'cap'. A body of at most 1 MiB
+//   wraps               { taken, refused }; wraps/refuse also takes the admin's { clear: { by: <mid>, to: <mid> } }
+//   recovery, pack      ?from= pages a long log ({ head, log, more })
+//   room                a page is newest first
+//   end                 the code is one asked for with purpose `forget`
 import { PROTO_V, ORG_TERMS_VERSION, PREFIX, QUOTA, LIMITS, seatsOf } from '../../js/org/proto.js';
 import { modeOf, appsOf, ready, reply, no, Refusal, refuse, team, readTicket, stubOf } from './secrets.mjs';
 import { TABLE, match, requester, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal } from './router.mjs';

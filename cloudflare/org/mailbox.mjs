@@ -56,7 +56,7 @@ export class Mailbox {
     const perDay = limit('codesPerAddressDay'), asked = (m.asks.by[b.tag] || 0) + 1, left = Math.max(0, perDay - asked);
     if (Object.keys(m.asks.by).length < 200 || m.asks.by[b.tag]) m.asks.by[b.tag] = asked;
     const sent = (Array.isArray(m.sent) ? m.sent : []).filter(x => t - x < DAY);
-    const room = asked <= perDay && sent.filter(x => t - x < 60 * MIN).length < limit('codesPerAddressHour') && sent.filter(x => dayOf(x) === day).length < perDay;
+    const room = sent.filter(x => t - x < 60 * MIN).length < limit('codesPerAddressHour') && sent.filter(x => dayOf(x) === day).length < perDay;
     if (!room) { this.save(m); return reply({ send: false, left }); }
     const known = b.purpose === 'start' ? true : b.purpose === 'forget' ? this.holds(m, t) : !!(m.in || this.open(m, t).length);
     const code = known ? sixDigits() : null, salt = randomId(12);
@@ -149,6 +149,7 @@ export class Mailbox {
     if (open.length >= LIMITS.invitationsPerAddress) return reply({ ok: false, mail: false });
     m.invitations = [...open, { tid: b.tid, mid: b.mid, exp: b.exp }];
     this.save(m);
+    this.state.waitUntil(this.tidyLater(t).catch(() => {})); // an invitation that runs out unused leaves nothing behind
     return reply({ ok: true, mail: !m.noInvites });
   }
   op_uninvite(b, t) {
@@ -179,7 +180,7 @@ export class Mailbox {
   async alarm() {
     const m = this.load(), t = now(); if (!m) return;
     const busy = (m.code && t < m.code.exp + DAY) || (Array.isArray(m.sent) && m.sent.some(x => t - x < DAY)) || (m.floor && t - m.floor < (LIMITS.tokenDays + 1) * DAY);
-    if (!this.holds(m, t) && !m.trial && !busy) { this.m = undefined; await this.state.storage.deleteAll(); return; }
-    if (busy || (!m.in && !m.trial && this.live(m, t))) await this.state.storage.setAlarm(Date.now() + 2 * DAY);
+    if (!this.holds(m, t) && !m.trial && !busy) { this.m = undefined; await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); return; }
+    if (busy || (!m.in && !m.trial && (this.live(m, t) || this.open(m, t).length))) await this.state.storage.setAlarm(Date.now() + 2 * DAY);
   }
 }

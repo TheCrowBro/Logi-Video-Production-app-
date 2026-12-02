@@ -56,6 +56,9 @@ export class Meter {
   op_mail_take(b, t) {
     const day = dayOf(t), cls = CLASSES.includes(b.cls) ? b.cls : 'notice';
     if (this.mailUsed(day, cls) >= shareOf(this.env, cls)) return reply({ ok: false, why: 'share' });
+    // Of the notices' share, 7 a day are kept for the last week's warnings (§22.5): no other notice can use them up.
+    const other = cls === 'notice' && b.kind !== 'last-week';
+    if (other && this.mailUsed(day, 'notice:other') >= Math.max(1, shareOf(this.env, 'notice') - Math.floor(EMAILS.lastWeekReserved * shareOf(this.env, 'notice') / EMAILS.classes.notice))) return reply({ ok: false, why: 'reserved' });
     if (cls === 'code' && Array.isArray(b.teams) && b.teams.length) {
       const rows = b.teams.slice(0, 8).map(tid => this.one('SELECT tid, kind, day, codes FROM teams WHERE tid = ?', tid) || { tid, kind: 'trial', day, codes: 0 });
       if (!rows.some(r => r.kind === 'paid' || r.kind === 'late')) {
@@ -65,6 +68,7 @@ export class Meter {
       }
     }
     this.sql.exec('INSERT INTO mail VALUES (?, ?, 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1', day, cls);
+    if (other) this.sql.exec("INSERT INTO mail VALUES (?, 'notice:other', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
     return reply({ ok: true });
   }
   op_mail_peek(b, t) { return reply({ room: this.mailUsed(dayOf(t), b.cls) < shareOf(this.env, b.cls) }); }

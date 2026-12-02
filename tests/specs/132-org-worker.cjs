@@ -76,6 +76,8 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const st = await org.fetch('/org/status');
       ok('switched on, /org/status says so: mode, apps, the protocol and the terms', J(st.body) === J({ mode: 'on', apps: 'join', v: proto.PROTO_V, min: proto.PROTO_V, terms: T }) && /max-age=300/.test(st.headers.get('cache-control')), J(st.body));
       const nf = await org.fetch('/org/nothing'), meth = await org.fetch('/org/auth/start'), anon = await org.fetch('/org/me');
+      const s2 = await Promise.all([org.fetch('/org/price', { ip: ip() }), org.fetch('/org/buy?p=x', { ip: ip() }), post('/stripe-webhook', { id: 'evt_1' }), post('/admin', { op: 'look' })]);
+      ok('what track S2 will fill answers 503 not-ready until it does: the price, buy, the Stripe webhook, the owner\'s tools', s2.every(r => r.status === 503 && r.body.error === 'not-ready'), J(s2.map(r => r.status)));
       ok('an address that is no route is 404, a wrong method 405, a signed-in route without a token 401', nf.status === 404 && nf.body.error === 'not-found' && meth.status === 405 && meth.body.error === 'method' && anon.status === 401 && anon.body.error === 'unauthorised' && /no-store/.test(anon.headers.get('cache-control')) && anon.headers.get('x-content-type-options') === 'nosniff' && !anon.headers.get('access-control-allow-origin'), J([nf.status, meth.status, anon.status]));
     }
 
@@ -126,6 +128,10 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       note(again.body);
       await org.skew(11 * MIN); const late = await tryCode(ada, ada.email, 'start', code); await org.skew(0);
       ok('…and after the 10 minutes not from that device either', late.status === 403, J(late.body));
+      const slow = await org.person('slow@one.example'), asked = Date.now(); await post('/auth/start', { email: slow.email, purpose: 'start', terms: T }, { ip: slow.ip }); const slowCode = await org.codeFor(slow.email, { after: asked - 1000 }); secrets.add(slowCode);
+      await org.skew(16 * MIN); const expired = await tryCode(slow, slow.email, 'start', slowCode); await org.skew(14 * MIN); const inTime = await tryCode(slow, slow.email, 'start', slowCode); await org.skew(0);
+      ok('a code is good for 15 minutes: after them it is `code`, like any wrong one', expired.status === 403 && expired.body.error === 'code' && inTime.status === 200, J([expired.body, inTime.status]));
+      note(inTime.body);
       const at = org.now(), forged = await other.dev.sign('auth', { email: ada.email, purpose: 'start', did: ada.did, at });
       const unbound = await post('/auth/verify', { email: ada.email, code, purpose: 'start', device: { did: ada.did, sign: ada.dev.pub.sign, dh: ada.dev.pub.dh, kind: 'web' }, at, proof: forged }, { ip: ip() });
       const wrongId = await post('/auth/verify', { email: ada.email, code, purpose: 'start', device: { did: other.did, sign: ada.dev.pub.sign, dh: ada.dev.pub.dh, kind: 'web' }, at, proof: forged }, { ip: ip() });
@@ -188,6 +194,8 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       ok('…nor delete its sign-in while it is in a team (`in-team`)', forget.status === 409 && forget.body.error === 'in-team', J(forget.body));
       const s = await ada.sync();
       ok('the first sync: the head, this device\'s own wraps of all eight keys, nothing needed, the billing stand-in, usage', s.status === 200 && s.body.head.n === 0 && s.body.wraps.length === 8 && s.body.wraps.every(w => w.to === ada.did) && s.body.needs.length === 0 && s.body.recs.length === 0 && s.body.billing.state === 'trial' && s.body.usage.text > 0 && s.body.more === false, J([s.body.head, s.body.wraps.length, s.body.needs, s.body.usage]));
+      const bill = await ada.api('GET', '/t/' + tid + '/billing'), buy = await ada.api('POST', '/t/' + tid + '/buy', { kind: 'base' });
+      ok('…and a team\'s billing and buy routes are S2\'s too (503 not-ready)', bill.status === 503 && buy.status === 503 && bill.body.error === 'not-ready', J([bill.status, buy.status]));
       const stranger = await other.api('GET', '/t/' + tid + '/sync'), nowhere = await other.api('GET', '/t/t_' + 'Z'.repeat(22) + '/sync'), logRead = await other.api('GET', '/t/' + tid + '/log');
       ok('a signed-in stranger with the team\'s id is 403 on every team route, the same as for an id that is no team', stranger.status === 403 && stranger.body.error === 'forbidden' && J(nowhere.body) === J(stranger.body) && logRead.status === 403 && (await org.peek({ team: 't_' + 'Z'.repeat(22) })).exists === false, J([stranger.body, nowhere.body]));
     }
@@ -237,7 +245,8 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       ok('a join request is refused from an address that is not the invitation\'s (403 not-invited), for a member id that is no invitation, for another device than the token\'s (400), or with a signature that does not check (400)', notInv.status === 403 && notInv.body.error === 'not-invited' && noMid.status === 403 && others.status === 400 && forged.status === 400, J([notInv.body, noMid.body, others.status, forged.status]));
       const framesBefore = sock.frames.length, asked = await bob.join(tid, inv.mid, { email: bob.email, req }), frame = await sock.wait('join', 3000, framesBefore);
       const repeat = await bob.join(tid, inv.mid, { req }); await sleep(200);
-      const waiting = await bob.api('GET', '/join?tid=' + tid), viaBox = await bob.api('GET', '/join');
+      const waiting = await bob.api('GET', '/join?tid=' + tid), viaBox = await bob.api('GET', '/join'), nosy = await eve.api('GET', '/join?tid=' + tid), nosy2 = await eve.api('GET', '/join');
+      ok('GET /org/join answers only the asker\'s own request: anyone else is `not-invited`', nosy.status === 403 && nosy.body.error === 'not-invited' && nosy2.status === 403, J([nosy.body, nosy2.status]));
       ok('the request waits, and rides in one `join` frame to the team\'s open sockets; the same device asking again changes nothing and tells nobody (SEC-02)', asked.status === 200 && asked.body.state === 'waiting' && !('fresh' in asked.body) && !!frame && frame.mid === inv.mid && frame.req.did === bob.did && repeat.body.state === 'waiting' && sock.frames.filter(f => f.t === 'join').length === 1 && waiting.body.state === 'waiting' && viaBox.body.state === 'waiting' && !waiting.body.log, J([asked.body, frame && frame.mid, sock.frames.filter(f => f.t === 'join').length, waiting.body]));
       // An admission with no stored join request is refused, though the reducer takes it: the device's own signed
       // request is genuine, but it was never posted under a token of that member's address (§7.5 step 4).
@@ -357,8 +366,11 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       await org.skew(0);
       ok('a run-out invitation serves no package (410 expired) and takes no join; the server deletes the link\'s wraps by its own clock, and any member\'s device signs `lapse`, which makes the link\'s scopes due (SEC-07)', gone.status === 410 && gone.body.error === 'expired' && tooLate.status === 410 && lapse.status === 200 && bob.state.scopes.bookings.due && bob.state.members[inv2.mid].state === 'gone', J([gone.body, tooLate.body, lapse.body, p3.count.wraps]));
       await ada.sync(); for (const s of ['team', 'bookings']) await ada.rotate(s);
-      const early = await ada.invite('kim@nine.example', ['bookings'], { mail: false }), tooSoon = await ada.post('lapse', { mid: early.mid });
-      ok('`lapse` before the time is refused (422 bad-entry time)', tooSoon.status === 422 && tooSoon.body.why === 'time', J(tooSoon.body));
+      const early = await ada.invite('kim@nine.example', ['bookings'], { mail: false, days: 5 / (24 * 60) }), tooSoon = await ada.post('lapse', { mid: early.mid });
+      // The log's own time runs two days ahead here (the entry above was signed by a fast clock), so the reducer, which
+      // has no clock, would take a `lapse` dated after the invitation's end. The server's clock says it has 5 minutes left.
+      const fast = await log.append(ada.state, ada.dev, 'lapse', { mid: early.mid }, ada.state.members[early.mid].exp + 1000), fastRes = await ada.api('POST', '/t/' + tid + '/log', { prev: ada.state.head, entries: [fast] });
+      ok('`lapse` before the time is refused (422 bad-entry time) by the server\'s own clock, whatever time the entry and the log name', tooSoon.status === 422 && tooSoon.body.why === 'time' && fast.at > ada.state.members[early.mid].exp && ada.state.members[early.mid].exp > org.now() && fastRes.status === 422 && fastRes.body.why === 'time', J([tooSoon.body, fastRes.body]));
       await ada.post('uninvite', { mid: early.mid });
       ada.ivy = ivy;
     }
@@ -413,13 +425,28 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       ok('…until the admin has looked and cleared the pair (admin only)', notAdmin.status === 403 && cleared.status === 200 && heard.status === 200 && heard.body.taken === 1, J([notAdmin.status, cleared.body, heard.body]));
       await ada.supply();
     }
+    /* ------------------------ the test server's pass-through, for later tracks' browser specs ------------------------ */
+    {
+      // tests/lib.mjs serve() runs in the runner; a spec's harness tells it where it is with <root>/.org-harness.json.
+      const { serve } = await import(path.join(REPO, 'tests/lib.mjs')), root = fs.mkdtempSync(path.join(os.tmpdir(), 'vdex-org-pass-'));
+      const server = await serve(root, 0, ''), base = 'http://127.0.0.1:' + server.address().port, get = async (p, init) => { const r = await fetch(base + p, init); return { status: r.status, text: await r.text() }; };
+      const offStatus = await get('/org/status'), offOther = await get('/org/me'), offLicence = await get('/licence/web/status');
+      fs.writeFileSync(path.join(root, '.org-harness.json'), JSON.stringify({ url: org.url }));
+      const onStatus = await get('/org/status'), onLicence = await get('/licence/web/status'), passed = await get('/org/t/' + tid + '/sync', { headers: { Authorization: 'Bearer ' + bob.token, 'X-Test-IP': bob.ip } });
+      const ws = new WebSocket(base.replace('http', 'ws') + '/org/t/' + tid + '/live?k=' + encodeURIComponent(await bob.ticket())), frames = [];
+      ws.onmessage = e => frames.push(String(e.data)); await new Promise(r => { ws.onopen = () => { ws.send('ping'); r(); }; ws.onerror = () => r(); }); await sleep(400); ws.close();
+      fs.rmSync(path.join(root, '.org-harness.json')); const after = await get('/org/status');
+      server.close(); fs.rmSync(root, { recursive: true, force: true });
+      ok('the test server answers /org as the live Worker does with ORG unset while no harness has said where it is', offStatus.text === '{"mode":"off"}' && offOther.status === 503 && offOther.text === '{"error":"not-ready"}' && offLicence.text === '{"on":false}' && after.text === '{"mode":"off"}', J([offStatus, offOther, offLicence]));
+      ok('…and passes /org requests, the socket upgrade and the status answer\'s `org` member through to a harness that has', JSON.parse(onStatus.text).mode === 'on' && onLicence.text === '{"on":false,"org":{"mode":"on","apps":"join"}}' && passed.status === 200 && JSON.parse(passed.text).head.n === bob.state.n && frames.some(f => /"t":"hello"/.test(f)) && frames.includes('pong'), J([onStatus.text, onLicence.text, passed.status, frames.length]));
+    }
     await second(org, { ada, bob, cy, dee, tid, member, note, post, secrets, ip });
     /* ------------------------------------------------- the logs (decision 23) ------------------------------------------------- */
     {
       // (workerd itself may note a connection the other side dropped; those are not the Worker's lines.)
       const lines = org.logs.map(l => l.message).filter(l => l.startsWith('org ')), all = lines.join('\n');
       const leaked = [...secrets].filter(s => s && all.includes(s));
-      ok('the Worker logged errors and refusals only: one line each, the route\'s name, the code and the team id', lines.length > 20 && lines.every(l => /^org [A-Za-z]+ [a-z-]+( t_[A-Za-z0-9_-]{22})?$/.test(l)), J(lines.filter(l => !/^org [A-Za-z]+ [a-z-]+( t_[A-Za-z0-9_-]{22})?$/.test(l)).slice(0, 5)));
+      ok('the Worker logged errors and refusals only: one line each, the route\'s name, the code and the team id', lines.length > 20 && lines.every(l => /^org [A-Za-z]+ [a-z0-9-]+( t_[A-Za-z0-9_-]{22})?$/.test(l)), J(lines.filter(l => !/^org [A-Za-z]+ [a-z0-9-]+( t_[A-Za-z0-9_-]{22})?$/.test(l)).slice(0, 5)));
       ok('…never an address, a token, a code or anything sealed', !/@|\.example|v1\.[A-Za-z0-9_-]{20}|Bearer/.test(all) && leaked.length === 0 && secrets.size > 20, leaked.length + ' of ' + secrets.size);
       ok('…and no server error anywhere in the run', !lines.some(l => / server/.test(l)) && org.logs.every(l => l.message.startsWith('org ') || /disconnected|Broken pipe|kj::/.test(l.message)), J(lines.filter(l => / server/.test(l)).slice(0, 5)));
     }
@@ -505,11 +532,12 @@ async function second(org, c) {
     // Read marks and unread counts (§9.4).
     const before = cy.last.rooms.find(r => r.room === 'g'), sock = await bob.d2.live();
     const mark = await bob.api('POST', T + '/read', { marks: { g: 2, [room]: 1, 'b.nowhere': 9 } }), frame = await sock.wait('read');
-    await bob.api('POST', T + '/read', { marks: { g: 1 } }); await bob.sync();
+    await bob.api('POST', T + '/read', { marks: { g: 1 } }); await bob.sync(); const lower = bob.last.rooms.find(r => r.room === 'g').read;
     const adaRoom = (await ada.sync()).body.rooms.find(r => r.room === 'g');
+    await cy.say('g', 'One more', { after: [m2.body.seq, m2.id, cy.mid] });
     sock.send({ t: 'mark', room: 'g', seq: 99 }); await sleep(250); await bob.sync();
-    ok('a read mark is a number for a member and room that only goes up; the member\'s other devices hear it in a `read` frame; a device sends its own with a `mark` frame', mark.status === 200 && !!frame && frame.room === 'g' && frame.seq === 2 && bob.last.rooms.find(r => r.room === 'g').read === 2 && before.read === 0, J([frame, bob.last.rooms]));
-    ok('sync gives each room\'s last seq, this member\'s mark and how many messages by others are unread', before.seq === 2 && before.n === 1 && adaRoom.n === 2 && adaRoom.read === 0 && bob.last.rooms.find(r => r.room === 'g').n === 0, J([before, adaRoom]));
+    ok('a read mark is a number for a member and room that only goes up (a lower one changes nothing, one past the room\'s end stops at its end); the member\'s other devices hear it in a `read` frame; a device sends its own with a `mark` frame', mark.status === 200 && !!frame && frame.room === 'g' && frame.seq === 2 && lower === 2 && bob.last.rooms.find(r => r.room === 'g').read === 3 && before.read === 0, J([frame, lower, bob.last.rooms]));
+    ok('sync gives each room\'s last seq, this member\'s mark and how many messages by others are unread', before.seq === 2 && before.n === 1 && adaRoom.n === 2 && adaRoom.read === 0 && bob.last.rooms.find(r => r.room === 'g').n === 0 && bob.last.rooms.find(r => r.room === 'g').seq === 3, J([before, adaRoom]));
     sock.close();
 
     /* ------------------------------------------------ files (§9.6) ------------------------------------------------ */
@@ -517,9 +545,11 @@ async function second(org, c) {
     const up = await cy.upload('g', bytes, { stopAfter: 1, done: false }), F = T + '/files/' + up.fid, put = (who, i, body) => who.api('PUT', F + '/' + i, body, { headers: { 'Content-Type': 'application/octet-stream' } });
     const st1 = await cy.api('GET', F), early = await cy.api('POST', F + '/done'), unfinished = await cy.say('g', 'photo', { files: [up.meta] });
     const short = await put(cy, 1, up.chunks[1].subarray(0, 500)), long = await put(cy, 1, Buffer.concat([up.chunks[1], Buffer.alloc(8)])), tooBig = await put(cy, 1, Buffer.alloc(LIM.chunkSealed + 1)), notMine = await put(bob, 1, up.chunks[1]), noChunk = await put(cy, 2, up.chunks[1]);
+    const peekEarly = await bob.api('GET', F + '/0'), doneByOther = await bob.api('POST', F + '/done');
     const good = await put(cy, 1, up.chunks[1]), st2 = await cy.api('GET', F), done = await cy.api('POST', F + '/done'), doneAgain = await cy.api('POST', F + '/done'), lateChunk = await put(cy, 1, up.chunks[1]);
     ok('a file is reserved against the quota, then sent as sealed chunks: which are there can be asked after a break, and `done` is refused while one is missing (400)', up.res.status === 200 && up.n === 2 && J(st1.body) === J({ size: bytes.length, n: 2, have: [0], done: false }) && early.status === 400 && unfinished.status === 403 && good.status === 200 && J(st2.body.have) === J([0, 1]) && done.status === 200 && doneAgain.status === 200 && lateChunk.status === 403, J([st1.body, early.body, st2.body, done.body]));
     ok('a chunk of the wrong size (400), over 4 MiB + 16 (413), from another member (403) or past the file\'s end (404) is refused', short.status === 400 && long.status === 413 && tooBig.status === 413 && notMine.status === 403 && noChunk.status === 404, J([short.status, long.status, tooBig.status, notMine.status, noChunk.status]));
+    ok('an unfinished upload is its uploader\'s alone: another member can neither read its chunks (404) nor finish it (403)', peekEarly.status === 404 && doneByOther.status === 403, J([peekEarly.status, doneByOther.status]));
     const c0 = await bob.api('GET', F + '/0', undefined, { raw: true }), c1 = await bob.api('GET', F + '/1', undefined, { raw: true });
     const plain = Buffer.concat([await envelope.openChunk(up.file, up.fid, 0, 2, new Uint8Array(c0.body)), await envelope.openChunk(up.file, up.fid, 1, 2, new Uint8Array(c1.body))]);
     ok('another member who holds the room downloads the chunks as they were sealed, and they open to the file', c0.status === 200 && Buffer.compare(c0.body, Buffer.from(up.chunks[0])) === 0 && plain.length === bytes.length && Buffer.compare(plain, Buffer.from(bytes)) === 0);
@@ -590,8 +620,9 @@ async function second(org, c) {
     ok('…and the rotation told the holders\' sockets to pull', s3.frames.slice(f3).some(f => f.t === 'sync'));
     // A dropped device.
     const d5 = bob.d5; await d5.sync(); const s5 = await d5.live(); await s5.wait('hello');
-    const drop = await ada.post('drop', { did: d5.did }), bye5 = await s5.wait('bye'), ticket5 = await d5.api('POST', T + '/live-ticket');
-    ok('a dropped device\'s socket is closed (`bye` removed) and it is given no ticket', drop.status === 200 && !!bye5 && bye5.code === 'removed' && ticket5.status === 403 && ticket5.body.error === 'removed', J([bye5, ticket5.body]));
+    const k5 = await d5.ticket(), drop = await ada.post('drop', { did: d5.did }), bye5 = await s5.wait('bye'), ticket5 = await d5.api('POST', T + '/live-ticket');
+    const late5 = org.socket(tid, k5); await late5.opened; await sleep(250);
+    ok('a dropped device\'s socket is closed (`bye` removed), it is given no ticket, and a ticket it took before opens nothing after', drop.status === 200 && !!bye5 && bye5.code === 'removed' && ticket5.status === 403 && ticket5.body.error === 'removed' && late5.ws.readyState !== 1 && !late5.frames.length, J([bye5, ticket5.body, late5.ws.readyState]));
     for (const s of [s3, sCy, sLee]) s.close();
     c.d5 = d5;
   }
@@ -710,6 +741,13 @@ async function third(org, c) {
     ok('"Don\'t invite this address again": the link shows a plain page with one button and changes nothing by itself (mail scanners open links); a made-up link is 404', page.status === 200 && /<form method="post" action="\/org\/no-invites">/.test(html) && /Don't invite this address again<\/button>/.test(html) && !/<script/i.test(html) && /default-src 'none'/.test(page.headers.get('content-security-policy')) && !untouched && bad.status === 404, J([page.status, untouched, bad.status]));
     ok('…the button stops invitation emails to that address, and the admin is told nothing of it; the person\'s own sign-in to join lifts it', pressed.status === 200 && /will not be invited again/.test(pressed.body.toString()) && J(resend.body) === J({ sent: true, left: 2 }) && quiet && pv.invitations.length === 1 && !(await org.peek({ mailbox: ah })).m.noInvites && org.mail.length === n1 + 1, J([pressed.status, resend.body, quiet, pv.invitations.length, org.mail.length - n1]));
     await ada.post('uninvite', { mid: pam.mid });
+    // An email that cannot be handed over is tried 3 times over an hour, then dropped and noted for the admin.
+    org.mailStatus = 500; const lost = await ada.invite('lost@sixteen.example'); await sleep(300);
+    const tries = [(await org.peek({ team: tid })).mailq.map(q => q.tries)];
+    for (let i = 1; i <= 2; i++) { await org.skew(i * 21 * MIN); await org.alarm({ team: tid }); tries.push((await org.peek({ team: tid })).mailq.map(q => q.tries)); }
+    org.mailStatus = 200; await org.skew(0); const notes = (await ada.sync()).body.notes, memberNotes = (await bob.sync()).body.notes;
+    ok('an invitation email that fails is tried 3 times over an hour, then dropped and noted for the admin (and for nobody else); the invitation itself stands', lost.res.status === 200 && J(tries) === J([[1], [2], []]) && notes.some(x => x.kind === 'mail-failed' && x.what === 'invite' && x.mid === lost.mid) && memberNotes === undefined && ada.state.members[lost.mid].state === 'invited' && !org.mail.some(m => m.to === 'lost@sixteen.example'), J([tries, notes]));
+    await ada.post('uninvite', { mid: lost.mid });
   }
 
   /* ------------------------------------ read-only and seats, through S2's hooks ------------------------------------ */
