@@ -143,7 +143,7 @@ const standIn = http.createServer((req, res) => {
   let body = ''; req.setEncoding('utf8'); req.on('data', c => { body += c; });
   req.on('end', () => {
     const p = new URL(req.url, 'http://x').pathname;
-    seen.push({ method: req.method, url: req.url, auth: req.headers.authorization || null, cookie: req.headers.cookie || null, origin: req.headers.origin || null, type: req.headers['content-type'] || null, body });
+    seen.push({ method: req.method, url: req.url, auth: req.headers.authorization || null, head: req.headers['x-org-head'] || null, cookie: req.headers.cookie || null, origin: req.headers.origin || null, type: req.headers['content-type'] || null, body });
     if (p === '/org/status') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' }); return res.end('{"mode":"on","apps":"join"}'); }
     if (p === '/org/t/x/push') { res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '7', 'Set-Cookie': 'k=v', 'X-Other': 'no' }); return res.end(JSON.stringify({ error: 'busy', retry: 7000 })); }
     if (p === '/org/buy') { res.writeHead(302, { Location: `http://127.0.0.1:${standIn.address().port}/elsewhere` }); return res.end(); }
@@ -174,7 +174,7 @@ const orgSeen = () => seen.filter(s => s.url.startsWith('/org')).length;
 // the app's own page: the answer, its status and the headers the page needs come back; the token and the body go out, a cookie never
 const own = await win2.evaluate(async () => {
   document.cookie = 'vdex-test=1; path=/';
-  const s = await fetch('/org/status'), p = await fetch('/org/t/x/push?a=1', { method: 'POST', headers: { Authorization: 'Bearer token-1', 'Content-Type': 'application/json' }, body: '{"items":[1]}' });
+  const s = await fetch('/org/status'), p = await fetch('/org/t/x/push?a=1', { method: 'POST', headers: { Authorization: 'Bearer token-1', 'Content-Type': 'application/json', 'X-Org-Head': '7' }, body: '{"items":[1]}' });
   const buy = await fetch('/org/buy?p=ticket').then(r => 'answered ' + r.status, () => 'failed');
   const other = await fetch('/licence/web/status').then(async r => ({ status: r.status, type: r.headers.get('content-type') || '' }));
   const dots = await fetch('/org/../licence/admin', { method: 'POST', body: '{}' }).then(r => r.status, () => 'failed');
@@ -183,7 +183,7 @@ const own = await win2.evaluate(async () => {
 const pushed = seen.find(s => s.url === '/org/t/x/push?a=1') || {};
 org.flag = own.flag === true;
 org.passes = own.status.mode === 'on' && own.cache === 'public, max-age=300' && own.push === 429 && own.retry === '7' && own.busy.error === 'busy';
-org.carriesOnlyWhatIsNeeded = pushed.method === 'POST' && pushed.auth === 'Bearer token-1' && pushed.type === 'application/json' && pushed.body === '{"items":[1]}' && pushed.cookie === null && own.cookie === null && own.extra === null;
+org.carriesOnlyWhatIsNeeded = pushed.method === 'POST' && pushed.auth === 'Bearer token-1' && pushed.head === '7' && pushed.type === 'application/json' && pushed.body === '{"items":[1]}' && pushed.cookie === null && own.cookie === null && own.extra === null;
 org.noRedirect = own.buy === 'failed' && !seen.some(s => s.url === '/elsewhere'); // the server's redirect is not followed, and not handed to the page
 org.orgOnly = /^text\/html/.test(own.other.type) && own.dots === 405 && !seen.some(s => /^\/licence\/(web|admin)/.test(s.url)); // any other address of the site is the app's own answer, never passed on
 // the live connection, both ways, with the site's own name as its origin and no cookie
