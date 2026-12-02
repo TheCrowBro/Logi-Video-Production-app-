@@ -32,7 +32,7 @@ export class Team extends RealTeam {
       const t = tables(this); if (!t.includes('kv')) return json({ exists: false, tables: t, calls: this.calls || 0 });
       const kv = k => { const r = rows(this, 'SELECT v FROM kv WHERE k = ?', k)[0]; return r ? JSON.parse(r.v) : null; }, st = kv('state');
       const count = Object.fromEntries(t.filter(n => n !== 'kv').map(n => [n, rows(this, 'SELECT COUNT(*) AS n FROM ' + n)[0].n]));
-      return json({ exists: true, calls: this.calls || 0, tables: t, count, made: kv('made'), usage: kv('usage'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'),
+      return json({ exists: true, calls: this.calls || 0, counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, tables: t, count, made: kv('made'), usage: kv('usage'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'),
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
         devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
         files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT did, mid, kind FROM joins') : [] });

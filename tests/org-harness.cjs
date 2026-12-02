@@ -75,8 +75,9 @@ async function startOrg(options = {}) {
   if (!fs.existsSync(path.join(NM, 'miniflare'))) throw new Error('the organisation specs need Wrangler\'s runtime: run npm ci --prefix cloudflare');
   const ROOT = options.root || process.env.VDEX_ROOT || REPO;
   const esbuild = require(path.join(NM, 'esbuild')), { Miniflare, convertV4MiniflareOptions } = require(path.join(NM, 'miniflare'));
-  // The entry lives in tests/ (which the scratch copy leaves out); its imports are resolved in the copy under test.
-  const built = await esbuild.build({ stdin: { contents: fs.readFileSync(path.join(__dirname, 'org-worker-entry.mjs'), 'utf8'), resolveDir: path.join(ROOT, 'tests'), sourcefile: 'org-worker-entry.mjs', loader: 'js' }, bundle: true, format: 'esm', platform: 'browser', conditions: ['workerd', 'worker', 'browser'], write: false, logLevel: 'silent',
+  // The entry lives in tests/, which the scratch copy leaves out: its imports ('../cloudflare/…', '../js/…') are
+  // resolved from the root of the copy under test instead.
+  const built = await esbuild.build({ stdin: { contents: fs.readFileSync(path.join(__dirname, 'org-worker-entry.mjs'), 'utf8').replace(/from '\.\.\//g, "from './"), resolveDir: ROOT, sourcefile: 'org-worker-entry.mjs', loader: 'js' }, bundle: true, format: 'esm', platform: 'browser', conditions: ['workerd', 'worker', 'browser'], write: false, logLevel: 'silent',
     plugins: options.keys ? [{ name: 'test-keys', setup(b) { b.onLoad({ filter: /licence-keys\.json$/ }, () => ({ contents: JSON.stringify(options.keys), loader: 'json' })); } }] : [] });
   const K = { keys: await import(path.join(ROOT, 'js/org/keys.js')), log: await import(path.join(ROOT, 'js/org/log.js')), envelope: await import(path.join(ROOT, 'js/org/envelope.js')), proto: await import(path.join(ROOT, 'js/org/proto.js')) };
   const mail = [], logs = [];
