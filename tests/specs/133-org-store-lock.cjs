@@ -330,7 +330,7 @@ async function lockGroup(browser) {
     return { done, note: t.db.bookings[0].notes, shown: store.spaceShown(), bound: store.db === t.db, locked: lock.isLocked(), locks: [...T.locks], plain: localStorage.getItem('logi-db-v1'), leak: T.leak(T.disk()) };
   });
   ok('hidden without a lock, the team stays shown and can be changed, nothing plain is written, and onLock() tells nobody', r.done === true && r.note === 'TEAM-SECRET while hidden' && r.shown === 'team-1' && r.bound && r.locked === false && r.locks.length === 0 && r.plain === null && !r.leak, r);
-  await setVis(page, false); await sleep(600);
+  await setVis(page, false); await page.waitForFunction(() => localStorage.getItem('logi-db-v1') != null, null, { timeout: 15000 }).catch(() => {}); await sleep(300);
   r = await page.evaluate(() => { const plain = localStorage.getItem('logi-db-v1'); return { back: !!plain && /Harbour Brewing/.test(plain) && !T.leak(plain), shown: T.store.spaceShown(), bound: T.store.db === T.t.db, mine: T.store.personalDb().bookings.length, locks: [...T.locks], leak: T.leak(T.disk()) }; });
   ok('…and back in view the plain copy that returns is the person\'s own, with the team still shown and whole', r.back && r.shown === 'team-1' && r.bound && r.mine === 8 && r.locks.length === 0 && !r.leak, r);
 
@@ -341,7 +341,7 @@ async function lockGroup(browser) {
   ok('guard 5: onLock() is told true as Vdex locks, and a listener that throws does not stop the lock screen', r.locks.join() === 'true' && r.locked === true, r);
   r = await page.evaluate(async () => { const k = await T.lock.orgKey(); return { key: !!k, shown: T.store.spaceShown(), note: T.t.db.bookings[0].notes }; });
   ok('…while locked the team is not dropped (the lock keeps its own key in memory too): what is at rest is what protects it', r.key && r.shown === 'team-1' && r.note === 'TEAM-SECRET while hidden', r);
-  await page.keyboard.type(PIN); await page.waitForFunction(() => !document.querySelector('.lock')); await sleep(600);
+  await page.keyboard.type(PIN); await page.waitForFunction(() => !document.querySelector('.lock')); await page.waitForFunction(() => localStorage.getItem('logi-db-v1') != null, null, { timeout: 15000 }).catch(() => {}); await sleep(300);
   r = await page.evaluate(() => { const plain = localStorage.getItem('logi-db-v1'); return { locks: [...T.locks], locked: T.lock.isLocked(), shown: T.store.spaceShown(), bound: T.store.db === T.t.db, plainMine: !!plain && !T.leak(plain) && /Harbour Brewing/.test(plain), leak: T.leak(T.disk()) }; });
   ok('…and false at the unlock; the team is still the one shown, and what the unlock put back in plain is the person\'s own copy', r.locks.join() === 'true,false' && r.locked === false && r.shown === 'team-1' && r.bound && r.plainMine && !r.leak, r);
   // "Straight away": hiding is locking, and says so; a listener taken off hears no more
@@ -382,10 +382,11 @@ async function lockGroup(browser) {
   const other = await ctx.newPage(); other.on('dialog', d => d.accept()); await other.goto(URL0); await unlock(other);
   await page.evaluate(() => { const t = T.t = T.team(); t.db.updatedAt = Date.now() + 864e5; T.store.showSpace(t); });
   await setVis(page, true); await sleep(500);
-  await other.evaluate(async () => { T.store.update(d => { d.profile = { ...d.profile, name: 'Changed in the other window', updatedAt: Date.now() }; }); await new Promise(res => setTimeout(res, 500)); });
-  await setVis(other, true); await sleep(600);
+  await other.waitForFunction(() => localStorage.getItem('logi-db-v1') != null, null, { timeout: 15000 }).catch(() => {}); // (the other window, in view, puts the plain copies back)
+  await other.evaluate(async () => { T.store.update(d => { d.profile = { ...d.profile, name: 'Changed in the other window', updatedAt: Date.now() }; }); await new Promise(res => setTimeout(res, 700)); });
+  await setVis(other, true); await other.waitForFunction(() => localStorage.getItem('logi-db-v1') == null, null, { timeout: 15000 }).catch(() => {}); await sleep(300);
   const atRest = await other.evaluate(() => ({ plain: localStorage.getItem('logi-db-v1'), vault: !!localStorage.getItem('logi-vault') }));
-  await setVis(page, false); await sleep(900);
+  await setVis(page, false); await page.waitForFunction(() => localStorage.getItem('logi-db-v1') != null, null, { timeout: 15000 }).catch(() => {}); await sleep(500);
   r = await page.evaluate(() => ({ name: T.store.personalDb().profile.name, shown: T.store.spaceShown(), bound: T.store.db === T.t.db, disk: (JSON.parse(localStorage.getItem('logi-db-v1') || '{}').profile || {}).name, leak: T.leak(T.disk()) }));
   ok('guard 2: a window coming back with a team shown takes the newer personal copy another window sealed (it compares personalUpdatedAt())', atRest.plain === null && atRest.vault && r.name === 'Changed in the other window' && r.disk === 'Changed in the other window' && r.shown === 'team-1' && r.bound && !r.leak, { atRest, r });
   await other.close();
@@ -457,7 +458,7 @@ async function modulesGroup(browser) {
     await page.evaluate(() => { T.store.update(d => { d.bookings.push({ id: 'tb5', title: 'TEAM-SECRET new booking', date: T.today, status: 'Confirmed', updatedAt: Date.now() }); }); });
     await sleep(2200); const afterTeam = cal.calls;
     await page.evaluate(() => { T.store.updatePersonal(d => { d.bookings[0].title = 'Harbour Brewing brand film, retitled'; d.bookings[0].updatedAt = Date.now(); }); });
-    await sleep(2600);
+    for (const end = Date.now() + 12000; Date.now() < end && !titles().some(x => /retitled/.test(x));) await sleep(200); // (the push starts 1.5 s after the change)
     ok('a change to the shown team\'s bookings starts no calendar sync, and a change to the person\'s own bookings still does', afterTeam === before && cal.calls > afterTeam && titles().some(x => /retitled/.test(x)) && !titles().some(x => /TEAM-SECRET/.test(x)), { before, afterTeam, after: cal.calls }); }
   r = await page.evaluate(() => {
     const { store } = T, c = T.cal, t = T.t, shown = c.feedIcs(), own = c.feedIcs(store.personalDb()), one = c.icsFor([t.db.bookings[0]], [], 'x');
@@ -515,7 +516,8 @@ async function modulesGroup(browser) {
   r = await page.evaluate(async () => {
     const { store } = T, money = await import('./js/money.js'), out = {};
     store.loadSample(); const mineId = store.personalDb().bookings[0].id;
-    out.personal = { next: money.nextNumber('quote'), block: !!money.moneyBlock(store.db.bookings[0], () => {}), budget: !!money.budgetBlock(store.db.bookings[0]) };
+    const nextBox = () => [...money.billingPanel().querySelectorAll('input')].some(x => /^Next (quote|invoice) number$/.test(x.getAttribute('aria-label')));
+    out.personal = { next: money.nextNumber('quote'), block: !!money.moneyBlock(store.db.bookings[0], () => {}), budget: !!money.budgetBlock(store.db.bookings[0]), nextBox: nextBox() };
     const t = T.t = T.team(); store.showSpace(t);
     t.cans.money = false; const b = t.db.bookings[0];
     out.none = { block: money.moneyBlock(b, () => {}), budget: money.budgetBlock(b), page: money.moneyPage(b, 'quote', () => {}).textContent, overview: (money.openMoney(), document.querySelectorAll('.sheet').length) };
@@ -523,14 +525,14 @@ async function modulesGroup(browser) {
     // a member (not the admin) cannot write the billing settings; the admin can
     t.cans.admin = false; const n = t.changes;
     out.member = { set: money.setBilling({ terms: 'TEAM-SECRET terms' }), terms: t.db.billing.terms || null, changes: t.changes - n, panel: [...money.billingPanel().querySelectorAll('input, select, textarea, button')].map(x => [x.className, x.disabled]) };
-    t.cans = {}; out.admin = { set: money.setBilling({ terms: 'TEAM-SECRET terms', quotePrefix: 'TQ-' }), terms: t.db.billing.terms, mineTerms: store.personalDb().billing.terms || null, panel: [...money.billingPanel().querySelectorAll('input')].some(x => x.disabled) };
+    t.cans = {}; out.admin = { set: money.setBilling({ terms: 'TEAM-SECRET terms', quotePrefix: 'TQ-' }), terms: t.db.billing.terms, mineTerms: store.personalDb().billing.terms || null, panel: [...money.billingPanel().querySelectorAll('input')].some(x => x.disabled), nextBox: nextBox() };
     out.mineId = mineId;
     return out;
   });
-  ok('with no team, quote numbers and the money and budget blocks are as before', /^Q-\d{4}$/.test(r.personal.next) && r.personal.block && r.personal.budget, r.personal);
+  ok('with no team, quote numbers, the "next number" boxes and the money and budget blocks are as before', /^Q-\d{4}$/.test(r.personal.next) && r.personal.block && r.personal.budget && r.personal.nextBox, r.personal);
   ok('a member without Money gets no Money block, no Budget block, no quote or invoice page and no overview', r.none.block === null && r.none.budget === null && r.none.page === '' && r.none.overview === 0, r.none);
   ok('…and a member with Money gets them', r.withMoney.block && r.withMoney.budget, r.withMoney);
-  ok('in a team nextNumber() proposes none: numbers are the server\'s', r.withMoney.next === '', r.withMoney);
+  ok('in a team nextNumber() proposes none and the billing settings offer no "next number" box: numbers are the server\'s', r.withMoney.next === '' && r.admin.nextBox === false, { next: r.withMoney.next, nextBox: r.admin.nextBox });
   ok('a member cannot write the billing settings (the panel is read-only but for the price list\'s button); the admin can, in the team\'s copy only', r.member.set === false && r.member.terms === null && r.member.changes === 0 && r.member.panel.length > 10 && r.member.panel.every(([cls, off]) => off === !/price-list-btn/.test(cls)) && r.admin.set === true && r.admin.terms === 'TEAM-SECRET terms' && r.admin.mineTerms === null && r.admin.panel === false, { member: { ...r.member, panel: r.member.panel.length }, admin: r.admin });
   // a new quote in a team: no number box, saved as a draft without one, numbered by the team's server
   r = await page.evaluate(async () => {
@@ -677,12 +679,17 @@ async function workerGroup(browser) {
 
     // --- leaving: the mark is deleted; the files go at the next tidy, and requests go to the server again ---
     await page.reload(); await page.waitForSelector('#rolodex .drum-btn'); await page.waitForFunction(() => navigator.serviceWorker.controller != null);
-    await page.evaluate(async () => { await caches.delete('logi-org'); navigator.serviceWorker.controller.postMessage('cleanup'); });
+    // (before the tidy has run, the copies this build still holds are already passed over: a page and a file both come from the server)
+    await page.evaluate(() => caches.delete('logi-org')); hits.length = 0;
+    const early = await page.evaluate(async () => (await fetch('js/org/zz-b.js')).status);
+    { const doc = await ctx.newPage(); await doc.goto(base + 'org-privacy.html'); await doc.locator('#doc').textContent(); await doc.close(); }
+    ok('after leaving (the mark deleted), what this build still holds of the organisation is no longer served: a file and a document both come from the server', early === 200 && asked('js/org/zz-b.js') === 1 && asked('org-privacy.html') === 1, { file: asked('js/org/zz-b.js'), page: asked('org-privacy.html') });
+    await page.evaluate(() => navigator.serviceWorker.controller.postMessage('cleanup'));
     await until(10000, async () => (await held('logi-bbb2222', ORG)) === 0);
     hits.length = 0;
     r = await page.evaluate(async () => { await (await fetch('js/org/zz-a.js')).text(); await (await fetch('js/org/zz-a.js')).text(); return true; });
     r = { org: await held('logi-bbb2222', ORG), shell: await held('logi-bbb2222', SHELL), asks: asked('js/org/zz-a.js') };
-    ok('after leaving (the mark deleted) the organisation\'s files go from the cache at the next tidy, SHELL stays whole, and requests go to the server again, unkept', r.org === 0 && r.shell === SHELL.length && r.asks === 2, r);
+    ok('…the organisation\'s files go from the cache at the next tidy, SHELL stays whole, and requests go to the server again, unkept', r.org === 0 && r.shell === SHELL.length && r.asks === 2, r);
     // --- an update on a device in no team downloads none of it ---
     hits.length = 0; swNow = sw1.replace("const BUILD = 'aaa1111';", "const BUILD = 'ccc3333';"); verNow = verNow.replace("BUILD = 'bbb2222'", "BUILD = 'ccc3333'");
     await page.evaluate(() => navigator.serviceWorker.getRegistration().then(reg => reg.update()));

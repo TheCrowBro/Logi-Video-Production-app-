@@ -203,6 +203,7 @@ const foreign = {
   sameSiteOnly: (await fetch(base2 + '/org/t/x/push', { method: 'POST', headers: { 'Sec-Fetch-Site': 'same-site' }, body: '{}' })).status,
   otherHost: await rawTo(`POST /org/t/x/push HTTP/1.1\r\nHost: evil.example:${new URL(base2).port}\r\nOrigin: ${base2}\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`),
   socket: await rawTo(`GET /org/t/x/live?k=ticket HTTP/1.1\r\nHost: ${new URL(base2).host}\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`),
+  socketNoOrigin: await rawTo(`GET /org/t/x/live?k=ticket HTTP/1.1\r\nHost: ${new URL(base2).host}\r\nSec-Fetch-Site: same-origin\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`), // a browser always names the page a socket comes from
   socketElsewhere: await rawTo(`GET /index.html HTTP/1.1\r\nHost: ${new URL(base2).host}\r\nOrigin: ${base2}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`),
 };
 // …and a real page of another site, in a real browser, trying every way a page has
@@ -218,7 +219,7 @@ try {
 } finally { await other.close(); }
 org.refusesOthers = orgSeen() === before && sockets.length === socketsBefore
   && foreign.otherOrigin === '200 the app' && foreign.otherOriginPost === 405 && foreign.noOrigin === '200 the app' && foreign.noOriginPost === 405 && foreign.sameSiteOnly === 405
-  && foreign.otherHost === 'HTTP/1.1 405 Method Not Allowed' && foreign.socket === 'HTTP/1.1 404 Not Found' && foreign.socketElsewhere === 'HTTP/1.1 404 Not Found'
+  && foreign.otherHost === 'HTTP/1.1 405 Method Not Allowed' && foreign.socket === 'HTTP/1.1 404 Not Found' && foreign.socketNoOrigin === 'HTTP/1.1 404 Not Found' && foreign.socketElsewhere === 'HTTP/1.1 404 Not Found'
   && foreign.page.ws === 'refused' && foreign.page.cors === 'failed';
 await app2.close(); standIn.close();
 const orgOk = Object.values(org).every(Boolean);
