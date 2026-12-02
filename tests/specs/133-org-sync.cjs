@@ -120,7 +120,7 @@ async function cacheGroup(browser, org) {
     await db.put('blobs', ['f1', 0], new Uint8Array([1, 2, 3, 255]));
     const got = { meta: await db.get('meta', 'settings'), none: await db.get('meta', 'nothing'), bytes: [...(await db.get('blobs', ['f1', 0]))], isBytes: (await db.get('blobs', ['f1', 0])) instanceof Uint8Array };
     const all = { log: (await db.all('log')).map(x => x.key), rev: (await db.all('log', { reverse: true, limit: 2 })).map(x => x.key), range: (await db.all('log', { from: 1, to: 1 })).map(x => x.value.e),
-      room: (await db.all('msgs', { from: ['g', 0], to: ['g', Number.MAX_SAFE_INTEGER] })).map(x => x.key[1]), pending: (await db.all('msgs', { from: ['g', 'p'], to: ['g', 'p', '￿'] })).map(x => x.value.t),
+      room: (await db.all('msgs', { from: ['g', 0], to: ['g', Number.MAX_SAFE_INTEGER] })).map(x => x.key[1]), pending: (await db.all('msgs', { from: ['g', 'p'], to: ['g', 'p', '\uffff'] })).map(x => x.value.t),
       keys: await db.all('blobs', { keys: true }) };
     const disk = await O.disk();
     return { same, got, all, disk: disk.idb['logi-team'], leak: /TEAM-SECRET/.test(JSON.stringify(disk)) };
@@ -565,6 +565,161 @@ async function manyGroup(browser, org) {
   return { a, b, c, tid, mid: j.mid, cmid: jc.mid };
 }
 
+/* ============================== f: chat and files ============================== */
+const chatTools = () => {
+  O.say = async (room, text, more = {}) => { const r = await O.outbox.message(O.team, { room, text, ...more }); await O.settle(); return r.id; };
+  O.room = async (room, opts) => (await O.sync.room(O.team, room, opts)).map(m => ({ seq: m.seq, id: m.id, ver: m.ver, text: m.text, mine: m.mine, pending: m.pending, failed: m.failed, gone: m.gone, edited: m.edited, mid: m.mid, files: m.files, mentions: m.mentions }));
+  O.unread = room => (O.team.rooms().find(x => x.room === room) || {});
+  O.lastUnread = room => { const e = O.heard.ev.filter(x => x[0] === 'unread' && x[1].room === room).pop(); return e ? e[1] : null; };
+  O.bytes = (n, seed = 7) => { const b = new Uint8Array(n); let v = seed; for (let i = 0; i < n; i++) { v = (v * 1103515245 + 12345) & 0x7fffffff; b[i] = v >>> 16; } b.set(new TextEncoder().encode('TEAM-SECRET file body'), 100); return b; };
+  O.sha = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('');
+};
+async function chatGroup(browser, org) {
+  const a = await newDevice(browser), b = await newDevice(browser);
+  const { tid } = await startTeam(org, a, 'ada@example.com');
+  for (const d of [a, b]) { await d.page.evaluate(recTools); await d.page.evaluate(chatTools); }
+  await a.page.evaluate(async () => { O.space.show(true); O.store.upsert('bookings', { id: 'b1', title: 'TEAM-SECRET shoot', date: O.today(4), status: 'Confirmed', crew: [], gear: [], kits: [] }); await O.settle(); });
+  const j = await joinTeam(org, a, b, 'bea@example.com', ['bookings']);
+  for (const d of [a, b]) await d.page.evaluate(() => O.wait(() => O.live.state() === 'socket'));
+  const amid = await a.page.evaluate(() => O.team.me.mid);
+
+  // --- a message: written, sealed, sent, given its place; the other device hears at once ---
+  let r = await a.page.evaluate(async mid => { const id = await O.say('g', 'TEAM-SECRET hello @bea', { mentions: [mid] }); return { id, room: await O.room('g'), rooms: O.team.rooms() }; }, j.mid);
+  const m1 = r.id;
+  ok('a message sent in the general room has its place (seq 1), is the sender\'s own, and is no longer pending', r.room.length === 1 && r.room[0].seq === 1 && r.room[0].id === m1 && r.room[0].mine && !r.room[0].pending && r.room[0].text === 'TEAM-SECRET hello @bea', r.room);
+  r = await b.page.evaluate(async () => { await O.wait(() => O.unread('g').n === 1); return { room: await O.room('g'), un: O.unread('g'), ev: O.lastUnread('g'), leak: /TEAM-SECRET hello/.test(JSON.stringify(await O.disk())) }; });
+  ok('the other device gets it over the socket, opens it, and counts it unread, with the mention found on the device', r.room.length === 1 && r.room[0].text === 'TEAM-SECRET hello @bea' && !r.room[0].mine && r.un.n === 1 && r.un.mention === true && r.ev && r.ev.n === 1 && r.ev.mention === true, r);
+  ok('…and keeps it sealed: the text is nowhere on its disk', r.leak === false);
+  let peek = await org.peek({ team: tid });
+  ok('the server holds one sealed message and logged nothing of it', peek.count.msgs === 1 && !/TEAM-SECRET/.test(JSON.stringify(org.logs)), peek.count);
+
+  // --- written offline: shown as sending, kept across a restart, sent in the order written ---
+  await b.ctx.route(ORGP, route => route.abort('internetdisconnected'));
+  r = await b.page.evaluate(async () => { await O.try(() => O.api.request('me')); const i1 = (await O.outbox.message(O.team, { room: 'g', text: 'TEAM-SECRET offline one' })).id, i2 = (await O.outbox.message(O.team, { room: 'g', text: 'TEAM-SECRET offline two' })).id; await new Promise(res => setTimeout(res, 300)); return { ids: [i1, i2], room: await O.room('g'), pending: O.team.pending().n }; });
+  ok('a message written offline shows under the rest as pending, in the order written', r.room.length === 3 && r.room[1].pending && r.room[1].seq === 0 && r.room[1].text === 'TEAM-SECRET offline one' && r.room[2].text === 'TEAM-SECRET offline two' && r.room[2].mine && r.pending === 2, r.room);
+  await b.page.close(); await openPage(b); await b.page.evaluate(recTools); await b.page.evaluate(chatTools);
+  r = await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await new Promise(res => setTimeout(res, 200)); const disk = JSON.stringify(await O.disk()); return { room: await O.room('g'), pending: O.team.pending().n, leak: /TEAM-SECRET/.test(disk) }; });
+  ok('after a restart, still offline, they are still there to be sent, and still sealed on the disk', r.room.filter(m => m.pending).map(m => m.text).join('|') === 'TEAM-SECRET offline one|TEAM-SECRET offline two' && r.room[0].seq === 1 && r.pending === 2 && !r.leak, r);
+  await b.ctx.unroute(ORGP);
+  r = await b.page.evaluate(async () => { window.dispatchEvent(new Event('online')); const left = await O.settle(O.team, 15000); return { left, room: await O.room('g') }; });
+  ok('back online they go by themselves and take their places in the order they were written', r.left === 0 && r.room.map(m => m.seq + ':' + m.text.slice(12)).join('|') === '1:hello @bea|2:offline one|3:offline two' && r.room.every(m => !m.pending), r);
+  r = await a.page.evaluate(async () => { await O.wait(() => O.unread('g').n === 2); return { room: (await O.room('g')).map(m => m.seq + ':' + m.text.slice(12)).join('|'), un: O.unread('g') }; });
+  ok('the other device has them in the same order, and counts two unread (its own message is not unread)', r.room === '1:hello @bea|2:offline one|3:offline two' && r.un.n === 2 && !r.un.mention, r);
+
+  // --- read marks: only up, shared by the member's devices through the server ---
+  r = await a.page.evaluate(async () => { const done = await O.outbox.read(O.team, 'g', 3), again = await O.outbox.read(O.team, 'g', 2); await O.settle(); return { done, again, un: O.unread('g'), ev: O.lastUnread('g') }; });
+  ok('reading a room moves this member\'s mark up (never down) and the count to nothing', r.done === true && r.again === false && r.un.read === 3 && r.ev.n === 0, r);
+  await a.page.close(); await openPage(a); await a.page.evaluate(recTools); await a.page.evaluate(chatTools);
+  r = await a.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await O.pullNow(); return O.team.rooms().find(x => x.room === 'g'); });
+  ok('the mark is on the server: after a restart and a pull the room is still read up to 3', r && r.read === 3 && r.n === 0 && r.seq === 3, r);
+  await a.page.evaluate(() => O.wait(() => O.live.state() === 'socket'));
+
+  // --- edit and delete: one's own; the admin's hand on another's; a member cannot touch another's ---
+  r = await a.page.evaluate(async id => { await O.outbox.message(O.team, { room: 'g', id, text: 'TEAM-SECRET hello, edited' }); await O.settle(); return (await O.room('g'))[0]; }, m1);
+  ok('an edit is the same message at its place with the next version, marked edited by its signer', r.seq === 1 && r.ver === 2 && r.text === 'TEAM-SECRET hello, edited' && r.edited && r.edited.by === amid, r);
+  r = await b.page.evaluate(async id => { await O.wait(async () => (await O.room('g'))[0].ver === 2); const before = (await O.room('g'))[0]; await O.outbox.message(O.team, { room: 'g', id, text: 'TEAM-SECRET bea was here' }); await O.settle(); const ns = O.team.notSaved(); if (ns[0]) await O.team.discard(ns[0].id); return { before, ns, after: (await O.room('g')).filter(m => m.id === id) }; }, m1);
+  ok('the other device shows the edit', r.before.text === 'TEAM-SECRET hello, edited' && r.before.edited.by === amid, r.before);
+  ok('a member cannot edit another\'s message: the server refuses it, it goes to Not saved, and nothing changes', r.ns.length === 1 && r.ns[0].kind === 'msg' && r.ns[0].error === 'forbidden' && r.after.length === 1 && r.after[0].text === 'TEAM-SECRET hello, edited', r);
+  const ids = await b.page.evaluate(async () => (await O.room('g')).map(m => m.id));
+  r = await a.page.evaluate(async id => { await O.outbox.message(O.team, { room: 'g', id, text: 'TEAM-SECRET put right by the admin' }); await O.settle(); return (await O.room('g'))[1]; }, ids[1]);
+  ok('the admin can edit a member\'s message: it stays the member\'s, and says who edited it', r.text === 'TEAM-SECRET put right by the admin' && r.mid === j.mid && r.mine === false && r.edited.by === amid, r);
+  // unread, then deleted: it stops counting at once (PPL-09)
+  await b.page.evaluate(() => O.say('g', 'TEAM-SECRET to be deleted'));
+  r = await a.page.evaluate(() => O.wait(() => O.unread('g').n === 1 && O.lastUnread('g').n === 1));
+  const m4 = await b.page.evaluate(async () => (await O.room('g')).pop().id);
+  await b.page.evaluate(async id => { await O.outbox.message(O.team, { room: 'g', id, gone: true }); await O.settle(); }, m4);
+  const r3 = await a.page.evaluate(async () => { await O.wait(() => O.lastUnread('g').n === 0); const m = (await O.room('g')).pop(); return { ev: O.lastUnread('g'), m, leak: /to be deleted/.test(JSON.stringify(O.team._.chats.get('g').msgs.get(4))) }; });
+  ok('a deleted message arrives as a deletion, shows as deleted with nothing of its text, and stops counting as unread at once', r === true && r3.ev.n === 0 && r3.m.gone === true && r3.m.text === '' && r3.m.seq === 4 && r3.m.ver === 2 && !r3.leak, r3);
+
+  // --- a booking's chat: its room is the booking's scrambled id, sealed with the Bookings key ---
+  r = await a.page.evaluate(async () => { const room = 'b.' + O.team._.ridKey.get('booking:b1'); const id = await O.say(room, 'TEAM-SECRET about the shoot'); return { room, id, scope: O.proto.scopeOfRoom(room) }; });
+  const broom = r.room;
+  r = await b.page.evaluate(async room => { await O.wait(() => O.unread(room).n === 1); return { same: room === 'b.' + O.team._.ridKey.get('booking:b1'), room: await O.room(room), rooms: O.team.rooms().map(x => x.room).sort() }; }, broom);
+  ok('a booking\'s chat is a room named by the booking\'s scrambled id; a member with Bookings gets its messages', /^b\.[A-Za-z0-9_-]{22}$/.test(broom) && r.same && r.room.length === 1 && r.room[0].text === 'TEAM-SECRET about the shoot' && r.rooms.length === 2, r);
+
+  // --- older messages are fetched a page at a time; the newest 200 are kept ---
+  r = await a.page.evaluate(async () => { for (let i = 0; i < 12; i++) await O.outbox.message(O.team, { room: 'g', text: 'TEAM-SECRET line ' + i }); await O.settle(O.team, 20000); const top = await O.room('g', { limit: 5 }), older = await O.room('g', { before: top[0].seq, limit: 5 }); return { top: top.map(m => m.seq).join(), older: older.map(m => m.seq).join() }; });
+  ok('room() answers the newest messages oldest first, and a page before a place', r.top === '12,13,14,15,16' && r.older === '7,8,9,10,11', r);
+
+  // --- files: sealed in chunks, resumable with the same sealed bytes, downloaded and opened ---
+  const puts = []; let block = 1;
+  const watch = async route => { const q = route.request(), m = /\/files\/([A-Za-z0-9_-]+)\/(\d+)$/.exec(new URL(q.url()).pathname); if (q.method() !== 'PUT' || !m) return route.continue(); const body = q.postDataBuffer(); puts.push({ i: Number(m[2]), n: body.length, sha: require('crypto').createHash('sha256').update(body).digest('hex'), plain: body.includes('TEAM-SECRET') }); if (Number(m[2]) === block) return route.abort('internetdisconnected'); return route.continue(); };
+  await a.ctx.route(u => /\/files\//.test(u.pathname), watch);
+  r = await a.page.evaluate(async () => {
+    const bytes = O.bytes(5 * 1024 * 1024 + 1234), blob = new Blob([bytes], { type: 'video/mp4' }); O.fileSha = await O.sha(bytes); O.prog = [];
+    const tried = await O.try(() => O.files.upload(O.team, { room: 'g', blob, name: 'TEAM-SECRET clip.mp4', onProgress: p => O.prog.push(p.sealed + '/' + p.sent) }));
+    const disk = await O.disk();
+    return { tried, pending: await O.files.pending(O.team), blobs: disk.idb['logi-team'].blobs.map(x => x[0] + ':' + x[2]), leak: /TEAM-SECRET/.test(JSON.stringify(disk)), prog: O.prog };
+  });
+  ok('an upload whose connection breaks stays pending: every chunk was sealed once and kept, the one the server has is let go', r.tried.err && r.pending.length === 1 && r.pending[0].n === 2 && r.pending[0].whole === true && r.pending[0].sent === 1 && r.blobs.length === 1 && /,1\]:sealed$/.test(r.blobs[0]) && r.prog.includes('2/1'), r);
+  ok('…sealed on the disk too (the chunk, the file\'s name and its key): nothing of the file is there in plain, and nothing plain went to the server', !r.leak && puts.length === 2 && puts.every(p => !p.plain) && puts[0].n === 4 * 1024 * 1024 + 16, [r.leak, puts]);
+  const fid = r.pending[0].fid, firstSha = puts.find(p => p.i === 1).sha;
+  await a.page.close(); await openPage(a); await a.page.evaluate(recTools); await a.page.evaluate(chatTools);
+  block = -1; puts.length = 0;
+  r = await a.page.evaluate(async id => { O.team = await O.space.resume(); O.listen(); const pend = await O.files.pending(O.team), file = await O.files.resume(O.team, id); O.file = file; return { pend, file, after: await O.files.pending(O.team), blobs: (await O.disk()).idb['logi-team'].blobs.length }; }, fid);
+  ok('after a restart resume() asks which chunks the server has and sends only the rest, the very bytes sealed before (one file key seals one sequence only)', r.pend.length === 1 && puts.length === 1 && puts[0].i === 1 && puts[0].sha === firstSha && r.after.length === 0 && r.blobs === 0, [puts, firstSha, r]);
+  ok('…and answers what the message carries: the file\'s id, name, type, size, chunk count, key and nonce', r.file.fid === fid && r.file.name === 'TEAM-SECRET clip.mp4' && r.file.type === 'video/mp4' && r.file.size === 5 * 1024 * 1024 + 1234 && r.file.n === 2 && r.file.key.length === 43 && r.file.nonce.length === 11, r.file);
+  await a.ctx.unroute(u => /\/files\//.test(u.pathname), watch);
+  await a.page.evaluate(async () => { await O.wait(() => O.live.state() === 'socket'); await O.say('g', 'TEAM-SECRET the clip', { files: [O.file] }); O.fileSha = await O.sha(O.bytes(5 * 1024 * 1024 + 1234)); });
+  r = await b.page.evaluate(async () => {
+    await O.wait(async () => (await O.room('g')).some(m => m.files.length));
+    const m = (await O.room('g')).filter(x => x.files.length).pop(), f = m.files[0], got = [];
+    const blob = await O.files.download(O.team, f, { onProgress: p => got.push(p.got) }), bytes = new Uint8Array(await blob.arrayBuffer());
+    const parts = []; const rd = O.files.stream(O.team, f).getReader(); for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); }
+    const streamed = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { streamed.set(p, at); at += p.length; }
+    const bent = await O.try(() => O.files.download(O.team, { ...f, key: f.key.slice(0, -2) + (f.key.endsWith('AA') ? 'BB' : 'AA') })), short = await O.try(() => O.files.download(O.team, { ...f, n: 1, size: 4 * 1024 * 1024 }));
+    return { name: f.name, type: blob.type, size: bytes.length, sha: await O.sha(bytes), streamed: await O.sha(streamed), chunks: parts.length, got, bent, short };
+  });
+  const want2 = await a.page.evaluate(() => O.fileSha);
+  ok('the other device reads the file\'s name from the message, downloads it chunk by chunk and has the same bytes; stream() gives them a chunk at a time', r.name === 'TEAM-SECRET clip.mp4' && r.type === 'video/mp4' && r.size === 5 * 1024 * 1024 + 1234 && r.sha === want2 && r.streamed === want2 && r.chunks === 2 && r.got.join() === '1,2', r);
+  ok('…a chunk does not open under another key, nor as a chunk of a file cut short', r.bent.err && r.bent.err.name === 'EnvelopeError' && r.short.err && r.short.err.name === 'EnvelopeError', [r.bent, r.short]);
+  r = await a.page.evaluate(async () => {
+    const big = await O.try(() => O.files.upload(O.team, { room: 'g', blob: { size: 200 * 1024 * 1024 + 1, slice() { throw new Error('never read'); } }, name: 'big' }));
+    const none = await O.try(() => O.files.upload(O.team, { room: 'nowhere', blob: new Blob(['x']) }));
+    const ctl = new AbortController(); let fidNow = '';
+    const going = O.files.upload(O.team, { room: 'g', blob: new Blob([O.bytes(300000)]), name: 'stopped', signal: ctl.signal, onProgress: p => { fidNow = p.fid; ctl.abort(); } }).catch(e => e.name);
+    const how = await going, pend = await O.files.pending(O.team);
+    await O.files.cancel(O.team, fidNow);
+    return { big, none, how, pend: pend.map(p => p.name), after: (await O.files.pending(O.team)).length, blobs: (await O.disk()).idb['logi-team'].blobs.length, gone: await O.try(() => O.files.resume(O.team, fidNow)) };
+  });
+  ok('a file over 200 MiB is refused before a byte is read or sent (file-size), and a room that is none is not uploaded to', r.big.err && r.big.err.code === 'file-size' && r.none.err && r.none.err.code === 'bad-request', r);
+  ok('an upload that is stopped stays pending until cancel() drops it, here and on the server', r.how === 'AbortError' && r.pend.join() === 'stopped' && r.after === 0 && r.blobs === 0 && r.gone.err && r.gone.err.code === 'not-found', r);
+  peek = await org.peek({ team: tid });
+  ok('the server holds one finished file, named by its message, and no trace of the cancelled one', peek.files.length === 1 && peek.files[0].done === 1 && peek.files[0].n === 2 && !!peek.files[0].msg, peek.files);
+
+  // --- photos made smaller, thumbnails within their share, a video's poster ---
+  r = await a.page.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 4000; c.height = 3000; const g = c.getContext('2d');
+    for (let i = 0; i < 400; i++) { g.fillStyle = 'hsl(' + (i * 37) % 360 + ',70%,' + (30 + (i * 13) % 50) + '%)'; g.fillRect((i * 97) % 4000, (i * 53) % 3000, 400, 300); }
+    const jpg = new Uint8Array(await (await new Promise(res => c.toBlob(res, 'image/jpeg', 0.95))).arrayBuffer());
+    // the same picture with a block of the kind a camera adds (where it was taken), right after the start of the file
+    const note = new TextEncoder().encode('Exif\0\0TEAM-SECRET-GPS 51.5074N 0.1278W'), seg = new Uint8Array(4 + note.length); seg[0] = 0xff; seg[1] = 0xe1; seg[2] = (note.length + 2) >> 8; seg[3] = (note.length + 2) & 255; seg.set(note, 4);
+    const withGps = new Uint8Array(jpg.length + seg.length); withGps.set(jpg.subarray(0, 2)); withGps.set(seg, 2); withGps.set(jpg.subarray(2), 2 + seg.length);
+    const file = new File([withGps], 'photo.jpg', { type: 'image/jpeg' }), has = async b => new TextDecoder('latin1').decode(await b.arrayBuffer()).includes('TEAM-SECRET-GPS');
+    const small = await O.image.prepare(file), orig = await O.image.prepare(file, { original: true }), tight = await O.image.prepare(file, { budget: 3000 }), tiny = await O.image.prepare(file, { budget: 10 });
+    const size = d => Math.floor((d.length - d.indexOf(',') - 1) * 3 / 4);
+    const dims = async d => { const i = new Image(); i.src = d; await i.decode(); return [i.naturalWidth, i.naturalHeight]; };
+    const not = await O.image.prepare(new File(['not a picture'], 'notes.txt', { type: 'text/plain' }));
+    return { in: file.size, small: { type: small.blob.type, w: small.w, h: small.h, size: small.blob.size, gps: await has(small.blob), thumb: size(small.thumb), tdims: await dims(small.thumb), data: small.thumb.slice(0, 23) }, orig: { same: orig.blob === file, w: orig.w, h: orig.h, gps: await has(orig.blob), thumb: !!orig.thumb }, tight: size(tight.thumb), tiny: size(tiny.thumb), not: { same: not.blob.size === 13, thumb: not.thumb, w: not.w } };
+  });
+  ok('a photo is made smaller before it is sealed: 2,560 pixels on its long side, a JPEG, and where it was taken is not in it', r.small.type === 'image/jpeg' && r.small.w === 2560 && r.small.h === 1920 && r.small.size < r.in && r.small.gps === false, r.small);
+  ok('…its thumbnail is a small JPEG as text, 320 pixels on the long side, within a message\'s 30,000 bytes', r.small.data === 'data:image/jpeg;base64,' && r.small.tdims.join() === '320,240' && r.small.thumb <= 30000 && r.small.thumb > 500, r.small);
+  ok('…a thumbnail shrinks to the share it is given (ten photos in one message), and never under 2,000 bytes\' worth', r.tight <= 3000 && r.tiny <= 2000 && r.tiny > 200, [r.tight, r.tiny]);
+  ok('Original sends the file as it is, position data and all, with a thumbnail made beside it; what is not a picture goes as it is with none', r.orig.same && r.orig.w === 4000 && r.orig.h === 3000 && r.orig.gps === true && r.orig.thumb && r.not.same && r.not.thumb === null && r.not.w === 0, [r.orig, r.not]);
+  r = await a.page.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 320; c.height = 180; const g = c.getContext('2d'); let n = 0;
+    const paint = setInterval(() => { g.fillStyle = 'hsl(' + (n++ * 40) % 360 + ',80%,50%)'; g.fillRect(0, 0, 320, 180); }, 40);
+    let video = null;
+    try { const rec = new MediaRecorder(c.captureStream(25), { mimeType: 'video/webm' }), parts = []; rec.ondataavailable = e => parts.push(e.data); const done = new Promise(res => { rec.onstop = res; }); rec.start(); await new Promise(res => setTimeout(res, 1300)); rec.stop(); await done; video = new File(parts, 'clip.webm', { type: 'video/webm' }); } catch (e) { video = null; }
+    clearInterval(paint);
+    const p = video ? await O.image.poster(video) : 'no recorder', none = await O.image.poster(new File(['not a video'], 'x.mp4', { type: 'video/mp4' }));
+    return { made: !!video, p: p && p.thumb ? { w: p.w, h: p.h, secs: p.secs, data: p.thumb.slice(0, 23), len: p.thumb.length } : p, none };
+  });
+  ok('a video gets a poster frame where the browser can make one (its size, its length, a thumbnail), and null where it cannot', r.none === null && (!r.made || (r.p && r.p.w === 320 && r.p.h === 180 && r.p.data === 'data:image/jpeg;base64,' && r.p.len < 41000)), r);
+  for (const d of [a, b]) ok('no script error on a device', d.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, d.errors);
+  return { a, b, tid };
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on' }, limits: LIMITS });
@@ -572,6 +727,7 @@ async function manyGroup(browser, org) {
     if (want('a')) await cacheGroup(browser, org);
     if (want('b')) { const b = await oneGroup(browser, org); await b.d.ctx.close(); }
     if (want('c')) { const c = await manyGroup(browser, org); await c.a.ctx.close(); await c.b.ctx.close(); await c.c.ctx.close(); }
+    if (want('f')) { const f = await chatGroup(browser, org); await f.a.ctx.close(); await f.b.ctx.close(); }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
 })();

@@ -160,7 +160,8 @@ export function message(team, m) {
     const ver = held ? held.ver + 1 : 1, mid = held ? held.mid : x.mid();
     const p = { room: m.room, id, ver, mid, at, ...(m.gone ? { gone: true } : { text: String(m.text === undefined ? '' : m.text), mentions: m.mentions || [], files: m.files || [], ...(m.reply ? { reply: m.reply } : {}), ...(ver > 1 ? { edited: { by: x.mid(), at } } : {}) }) };
     let key = x.byMsg.get(id);
-    if (key === undefined) { key = nextKey(x); x.items.set(key, { kind: 'msg', room: m.room, id, tries: 0, error: '', at }); x.byMsg.set(id, key); } else { const it = x.items.get(key); it.error = ''; it.tries = 0; }
+    if (had && had.q) p.q = had.q;
+    if (key === undefined) { key = nextKey(x); if (!p.q) p.q = key; x.items.set(key, { kind: 'msg', room: m.room, id, tries: 0, error: '', at }); x.byMsg.set(id, key); } else { const it = x.items.get(key); it.error = ''; it.tries = 0; }
     await x.db.tx(['msgs', 'out'], t => { t.put('msgs', [m.room, 'p', id], p); putItem(x, key, t); });
     x.emit('change', { rids: [], rooms: [m.room] });
   });

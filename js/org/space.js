@@ -103,8 +103,8 @@ async function build(db) {
     x.rows.set(key, row); if (value.rid) x.ridKey.set(value.rid, key);
     if (value.local && value.rid) x.local.set(value.rid, { body: value.local.body, text: '', base: value.base || null, over: !!value.local.over, at: Date.now() });
   }
-  for (const { key, value } of await db.all('meta', { from: 'conflict:', to: 'conflict:￿' })) x.conflicts.set(key.slice(9), value);
-  for (const { key, value } of await db.all('meta', { from: 'chat:', to: 'chat:￿' })) x.chats.set(key.slice(5), { ...value, msgs: new Map(), ids: new Map(), loaded: false });
+  for (const { key, value } of await db.all('meta', { from: 'conflict:', to: 'conflict:\uffff' })) x.conflicts.set(key.slice(9), value);
+  for (const { key, value } of await db.all('meta', { from: 'chat:', to: 'chat:\uffff' })) x.chats.set(key.slice(5), { ...value, msgs: new Map(), ids: new Map(), loaded: false });
   const t = makeTeam(x);
   x.team = t;
   sync.assemble(t);                                   // (also hangs `_.sync` on the engine)
@@ -161,7 +161,9 @@ function makeTeam(x) {
     // What waits to be sent: edits (also those still on their way into the cache) and messages; not what was refused.
     pending: () => ({ n: [...x.local.keys()].filter(rid => { const key = x.byRid.get(rid); return key === undefined || !x.items.get(key).error; }).length + [...x.items.values()].filter(i => i.kind === 'msg' && !i.error).length }),
     usage() { const s = x.billing ? x.billing.state : 'trial', seats = x.billing && Number(x.billing.seats) ? x.billing.seats : seatsOf(0); return { text: x.usage.text, files: x.usage.files, quota: { text: textQuota(s), files: filesQuota(s, seats - seatsOf(0)) } }; },
-    rooms: () => [...x.chats.entries()].map(([room, c]) => ({ room, seq: Math.max(c.seq, c.hi), read: c.read, n: c.n, mention: !!c.mention })),
+    // Every room this device knows of: its last message's number, this member's read mark, and what is unread (counted
+    // on the device where it holds the messages, else the server's count).
+    rooms: () => [...x.chats.entries()].map(([room, c]) => ({ room, seq: Math.max(c.seq, c.hi), read: c.read, n: x.sync.unread(room), mention: !!c.mention })),
     // Quote and invoice numbers come from the server, so two members never take the same one (§8.7). null: offline,
     // and the document waits. set(): the admin says where a counter stands (never backwards).
     numbers: {

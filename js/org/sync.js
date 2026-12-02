@@ -39,7 +39,7 @@ const textOf = (kind, body) => { if (body === null || body === undefined) return
 
 function wire(team) {
   const x = team._;
-  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => applyLog(x, [[entry, next]]), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), chat: name => loadRoom(x, name), tail: name => fetchPage(x, name, 0), Stop };
+  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => applyLog(x, [[entry, next]]), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), Stop };
   return x;
 }
 
@@ -631,7 +631,7 @@ export function room(team, name, { before = 0, limit = LIMITS.roomPage } = {}) {
     const short = list.length < n && (list.length ? list[0].seq : Math.min(top, c.seq + 1)) > 1 && (!c.lo || !list.length || list[0].seq <= c.lo);
     if (short && x.leader && !x.gone && !x.locked) { try { await fetchPage(x, name, list.length ? list[0].seq : before || 0); if (!before) await prune(x, name); list = have(); } catch (e) { if (!(e instanceof ApiError) && !(e instanceof Stop)) throw e; } }
     const out = list.map(m => ({ ...m }));
-    if (!before) for (const { value: p } of await x.db.all('msgs', { from: [name, 'p'], to: [name, 'p', '￿'] })) out.push({ room: name, seq: 0, id: p.id, ver: p.ver, mid: p.mid, at: p.at, text: p.gone ? '' : p.text || '', mentions: p.mentions || [], files: p.files || [], reply: p.reply || null, edited: p.edited || null, gone: !!p.gone, sys: null, mine: true, pending: true, failed: !!p.failed });
+    if (!before) for (const { value: p } of (await x.db.all('msgs', { from: [name, 'p'], to: [name, 'p', '\uffff'] })).sort((a, b) => (a.value.q || 0) - (b.value.q || 0))) out.push({ room: name, seq: 0, id: p.id, ver: p.ver, mid: p.mid, at: p.at, text: p.gone ? '' : p.text || '', mentions: p.mentions || [], files: p.files || [], reply: p.reply || null, edited: p.edited || null, gone: !!p.gone, sys: null, mine: true, pending: true, failed: !!p.failed });
     return out;
   });
 }
