@@ -183,7 +183,7 @@ function makeTeam(x) {
     // Quote and invoice numbers come from the server, so two members never take the same one (§8.7). null: offline,
     // and the document waits. set(): the admin says where a counter stands (never backwards).
     numbers: {
-      async next(kind) { if (shut() || !api.online()) return null; try { return (await x.req('number', { body: { kind } })).n; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'server', 'not-ready', 'closed', 'read-only'].includes(e.code)) return null; throw e; } },
+      async next(kind) { if (shut()) return null; try { return (await x.req('number', { body: { kind } })).n; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'server', 'not-ready', 'closed', 'read-only'].includes(e.code)) return null; throw e; } },
       async set(kind, n) { return (await x.req('number', { body: { kind, set: n } })).n; },
     },
     archiveDue: () => (admin() ? x.due.map(clone) : []),

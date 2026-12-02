@@ -54,6 +54,17 @@ const tools = async () => {
   O.wait = async (fn, ms = 10000) => { const until = Date.now() + ms; for (;;) { let v; try { v = await fn(); } catch (e) { v = false; } if (v || Date.now() > until) return v; await new Promise(res => setTimeout(res, 40)); } };
   O.listen = (t = O.team) => { O.heard.ev = []; for (const e of ['change', 'unread', 'billing', 'refused', 'conflict', 'notice', 'gone', 'alert', 'sync']) t.on(e, d => O.heard.ev.push([e, d])); };
   O.today = (off = 0) => { const d = new Date(); d.setDate(d.getDate() + off); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  // After a busy session: is anything of the team on this device in plain? Looks for the test's marker, and for the real
+  // secrets as this device holds them in memory: the token, the address, the device's two private numbers, every scope
+  // key and blind key (as text and as raw bytes), every member's name and address, the team's name.
+  O.leaks = async (extra = []) => {
+    const t = O.team, x = t._, disk = await O.disk(), all = JSON.stringify(disk) + '\n' + JSON.stringify(Object.fromEntries(Object.keys(sessionStorage).map(k => [k, sessionStorage.getItem(k)]))) + '\n' + location.href;
+    const dev = await x.db.get('meta', 'device'), sess = await x.db.get('meta', 'session'), raw = k => JSON.stringify(new TextDecoder('latin1').decode(k)).slice(1, -1);
+    const keys = Object.values(x.ring).flatMap(r => [r.blind, ...Object.values(r.keys)]);
+    const secrets = [sess && sess.token, sess && sess.email, dev.jwk.sign.d, dev.jwk.dh.d, ...keys.map(k => O.keys.b64u.enc(k)), ...keys.map(raw), ...t.members().flatMap(m => [m.name, m.email]), t.name, ...extra].filter(v => typeof v === 'string' && v.length > 3);
+    const team = disk.idb['logi-team'] || {};
+    return { found: secrets.filter(v => all.includes(v)).length, looked: secrets.length, marker: /TEAM-SECRET/.test(all), plain: Object.entries(team).flatMap(([st, rows]) => rows.filter(r => r[2] !== 'sealed' && !(st === 'meta' && r[0] === '"standin"')).map(r => st + ' ' + r[0])), stores: Object.fromEntries(Object.entries(team).map(([st, rows]) => [st, rows.length])), local: Object.keys(disk.local).filter(k => /team|org|space/i.test(k)).sort().join() };
+  };
   O.err = e => ({ name: e && e.name, code: e && e.code, message: e && e.message, status: e && e.status, retry: e && e.retry, detail: e && e.detail });
   O.try = async fn => { try { return { ok: await fn() }; } catch (e) { return { err: O.err(e) }; } };
   return O.missing || true;
@@ -69,8 +80,8 @@ async function newDevice(browser, { pin = false, init = null, ws = true, setup =
   if (!ws) await ctx.addInitScript(() => { window.WebSocket = function () { throw new Error('WebSockets are blocked here'); }; });
   if (init) await ctx.addInitScript(init);
   if (setup) await setup(ctx);
-  const d = { ctx, ip, errors: [], requests: [] };
-  ctx.on('request', q => { const u = new URL(q.url()); if (u.pathname.startsWith('/org')) d.requests.push(q.method() + ' ' + u.pathname + u.search); });
+  const d = { ctx, ip, errors: [], requests: [], said: [], elsewhere: [], heads: 0 };
+  ctx.on('request', q => { const u = new URL(q.url()); if (u.pathname.startsWith('/org')) { d.requests.push(q.method() + ' ' + u.pathname + u.search); if (u.origin !== new URL(URL0).origin) d.elsewhere.push(q.url()); if (q.headers()['x-org-head'] !== undefined) d.heads++; } });
   await openPage(d);
   if (pin) await d.page.evaluate(async p => { await O.lock.setPin(p); }, PIN);
   return d;
@@ -79,7 +90,7 @@ async function newDevice(browser, { pin = false, init = null, ws = true, setup =
 const unlock = async page => { await page.waitForSelector('.lock'); await page.keyboard.type(PIN); await page.waitForSelector('#rolodex .drum-btn', { timeout: 60000 }); await page.waitForFunction(() => !document.querySelector('.lock')); };
 async function openPage(d, { locked = false } = {}) {
   const page = d.page = await d.ctx.newPage(); page.on('dialog', x => x.accept());
-  page.on('console', m => { const t = m.text(); if (m.type() === 'error' || /Content Security Policy|Refused to/.test(t)) d.errors.push(t); });
+  page.on('console', m => { const t = m.text(); d.said.push(t); if (m.type() === 'error' || /Content Security Policy|Refused to/.test(t)) d.errors.push(t); });
   page.on('pageerror', e => d.errors.push('pageerror: ' + e.message));
   await page.goto(URL0); await page.waitForSelector(locked ? '.lock' : '#rolodex .drum-btn');
   d.tools = await page.evaluate(tools);
@@ -100,13 +111,16 @@ async function cacheGroup(browser, org) {
   await org.set({ vars: { ORG: '' } });
   let d = await newDevice(browser);
   let r = await d.page.evaluate(async () => {
-    const before = await O.disk(), st = await O.api.status({ fresh: true }), s = await O.api.session(), names = await O.api.held.names(), there = await O.idb.exists();
+    const before = await O.disk(), st = await O.api.status({ fresh: true }), s = await O.api.session(), names = await O.api.held.names(), there = await O.idb.exists(), team = await O.space.resume(), pend = [await O.space.start.pending(), await O.space.join.pending()];
     const tried = await O.try(() => O.api.request('me'));
     const after = await O.disk();
-    return { st, s, names, there, tried, same: JSON.stringify(before) === JSON.stringify(after), dbs: Object.keys(after.idb) };
+    const mods = Object.fromEntries(await Promise.all(['api', 'idb', 'space', 'sync', 'outbox', 'live', 'files', 'image'].map(async m => [m, Object.keys(await import('./js/org/' + m + '.js')).sort().join()])));
+    return { st, s, names, there, tried, team, pend, mods, same: JSON.stringify(before) === JSON.stringify(after), dbs: Object.keys(after.idb) };
   });
+  ok('each module exports exactly what the design names for it (§25.7 to §25.13), and its error class', r.mods.api === 'ApiError,held,on,online,request,session,signIn,signOut,status' && r.mods.idb === 'CacheError,destroy,exists,open' && r.mods.space === 'current,join,leave,recover,remove,resume,show,start' && r.mods.sync === 'assemble,exportPages,pull,room' && r.mods.outbox === 'discard,drain,list,log,message,pause,read,record,resume,retry' && r.mods.live === 'close,connect,mark,on,state,watch' && r.mods.files === 'cancel,download,pending,resume,stream,upload' && r.mods.image === 'poster,prepare', r.mods);
   ok('with organisations off the status answer is { mode: "off" } and nothing else', JSON.stringify(r.st) === '{"mode":"off"}', r.st);
-  ok('…asking for the session, the held requests and whether a cache exists makes no database and writes nothing', r.s === null && r.names.length === 0 && r.there === false && r.same && !r.dbs.includes('logi-team'), r);
+  ok('…asking for the session, the held requests and whether a cache exists makes no database and writes nothing', r.s === null && r.names.length === 0 && r.there === false && r.team === null && r.pend[0] === false && r.pend[1] === null && r.same && !r.dbs.includes('logi-team'), r);
+  ok('…and the one request that was made went to the page\'s own origin (every address is relative: the desktop app\'s local server passes them on)', d.requests.length === 1 && d.requests[0] === 'GET /org/status' && d.elsewhere.length === 0, [d.requests, d.elsewhere]);
   ok('…and a signed-in route is not even sent without a sign-in (unauthorised, from the device itself)', r.tried.err && r.tried.err.code === 'unauthorised' && !d.requests.some(q => q.includes('/org/me')), [r.tried, d.requests]);
   await org.set({ vars: { ORG: 'on' } });
   r = await d.page.evaluate(async () => ({ kept: await O.api.status(), fresh: await O.api.status({ fresh: true }) }));
@@ -350,6 +364,32 @@ async function oneGroup(browser, org) {
   await d.page.evaluate(() => window.dispatchEvent(new Event('online')));
   r = await d.page.evaluate(async () => { const left = await O.settle(O.team, 15000); return { left, vers: [...O.team._.rows.values()].filter(x => /^(booking:b1|gear:g2)$/.test(x.rid)).map(x => x.rid + '@' + x.ver).sort().join() }; });
   ok('back online they are sent by themselves, in order: the booking is at version 2, the new item at 1', r.left === 0 && r.vers === 'booking:b1@2,gear:g2@1', r);
+  r = await d.page.evaluate(async () => {
+    const t = O.team, half = 'TEAM-SECRET quote cut in half: \ud83d';                 // (a shortened quote can end in half an emoji)
+    O.store.update(db => { const b = db.bookings.find(x => x.id === 'b1'); b.notes = half; b.updatedAt = Date.now(); });
+    const left = await O.settle(), v1 = [...t._.rows.values()].find(x => x.rid === 'booking:b1').ver;
+    O.store.update(db => { db.gear[0].qty = 3; db.gear[0].updatedAt = Date.now(); });  // another update: the booking, unchanged, must not be queued again
+    const again = [...t._.local.keys()].join(); await O.settle();
+    O.sync.assemble(t);
+    return { left, v1, v2: [...t._.rows.values()].find(x => x.rid === 'booking:b1').ver, again, shown: t.db.bookings[0].notes.endsWith('\ufffd') };
+  });
+  ok('text that cannot be sealed as it is (half a character pair) is sealed with the mark an encoder would write, and the record is not queued again and again for the difference', r.left === 0 && r.v2 === r.v1 && r.again === 'gear:g1' && r.shown === true, r);
+  r = await d.page.evaluate(async () => {
+    const fire = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    const idle = fire(); O.store.upsert('gear', { id: 'g3', name: 'TEAM-SECRET filter', category: 'Lens', qty: 1 }); const during = fire(); await O.settle(); return { idle, during, after: fire() };
+  });
+  ok('a page closed in the instant a change is still on its way into the cache is asked to wait (beforeunload), and only then', r.idle === false && r.during === true && r.after === false, r);
+  ok('every request of the session went to the page\'s own origin, and the team\'s requests carried this device\'s log head', d.elsewhere.length === 0 && d.heads > 5, [d.elsewhere, d.heads]);
+  // --- this device's copy is gone (the browser cleared it) while logi-space is still there: said, not guessed ---
+  const mark = await d.page.evaluate(() => localStorage.getItem('logi-space'));
+  await d.page.evaluate(async () => { localStorage.removeItem('logi-space'); });
+  await d.page.close(); await openPage(d);
+  r = await d.page.evaluate(async () => { const there0 = await O.idb.exists(), team = await O.space.resume(); return { there0, team, there: await O.idb.exists(), mark: await caches.has('logi-org'), mine: !!localStorage.getItem('logi-db-v1') || true }; });
+  ok('an orphan (a team\'s cache on a device whose logi-space an older Vdex erased) is deleted at the next start, with its offline mark', r.there0 === true && r.team === null && r.there === false && r.mark === false, r);
+  await d.page.evaluate(m => localStorage.setItem('logi-space', m), mark);
+  await d.page.close(); await openPage(d);
+  r = await d.page.evaluate(async () => { const tried = await O.try(() => O.space.resume()); return { tried, there: await O.idb.exists() }; });
+  ok('logi-space with no cache behind it: resume() says the copy is gone (CacheError gone) and makes nothing', r.tried.err && r.tried.err.name === 'CacheError' && r.tried.err.code === 'gone' && r.there === false, r);
   ok('no script error on the page', d.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, d.errors);
   return { d, tid };
 }
@@ -563,6 +603,20 @@ async function manyGroup(browser, org) {
   r = await b.page.evaluate(async () => { await O.wait(async () => { await O.pullNow(); return O.team.db.crew.length === 2; }, 12000); const t = O.team; return { crew: t.db.crew.map(x => x.id).sort().join(), keys: t._.ring.crew ? Object.keys(t._.ring.crew.keys).join() : '', name: (O.get('crew', 'c9') || {}).name }; });
   ok('given the page back, it gets both keys from a device that holds them and the page whole, the record written under the new key too', r.crew === 'c1,c9' && r.keys === '1,2' && r.name === 'TEAM-SECRET new person', r);
 
+  // --- a booking whose last day is 12 months back leaves every list; nothing is deleted ---
+  await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'old1', title: 'TEAM-SECRET long ago', date: O.today(-400), endDate: O.today(-399), status: 'Completed', crew: [], gear: [], kits: [] }); O.store.upsert('bookings', { id: 'old2', title: 'TEAM-SECRET edited last month', date: O.today(-500), editDays: [{ id: 'e1', date: O.today(-30) }], status: 'Completed', crew: [], gear: [], kits: [] }); await O.settle(); O.sync.assemble(O.team); });
+  await even(a, b);
+  r = { a: await a.page.evaluate(async () => { const t = O.team, ids = t.db.bookings.map(k => k.id).sort().join(); O.set('bookings', 'b2', { notes: 'TEAM-SECRET an edit after' }); await O.settle(); const row = [...t._.rows.values()].find(x => x.rid === 'booking:old1'); return { ids, due: t.archiveDue().map(k => k.id).join(), live: row.f === 0 && !!row.body, ver: row.ver }; }), b: await b.page.evaluate(() => ({ ids: O.team.db.bookings.map(k => k.id).sort().join(), due: O.team.archiveDue().length, row: !!([...O.team._.rows.values()].find(x => x.rid === 'booking:old1') || {}).body })) };
+  ok('a booking whose last day (edit days included) is 12 months back is on no list on any device; one edited last month stays', r.a.ids === 'b1,b2,b3,old2' && r.b.ids === 'b1,b2,b3,old2', r);
+  ok('…nothing is deleted: the admin\'s device lists it as due for the archive (a member\'s does not), the record stays as it was, and leaving it off the list is not taken for a deletion', r.a.due === 'old1' && r.b.due === 0 && r.a.live === true && r.a.ver === 1 && r.b.row === true, r);
+
+  // --- after all of that: nothing of the team in plain, anywhere on any of the three devices ---
+  for (const [name, d] of [['the admin\'s', a], ['a member\'s', b], ['the Bookings-only member\'s', c]]) {
+    r = await d.page.evaluate(() => O.leaks());
+    ok('after a busy session, ' + name + ' device: every value of every store of logi-team is sealed, and no record, message, name, address, token or key is in IndexedDB, localStorage, sessionStorage or the address', r.found === 0 && r.looked >= 12 && r.marker === false && r.plain.length === 0 && r.stores.recs > 5 && r.stores.log > 3 && r.stores.meta > 6 && r.local === 'logi-space', r);
+    ok('…nor in anything it wrote to the console', !d.said.some(t => /TEAM-SECRET|@example\.com/.test(t)), d.said.filter(t => /TEAM-SECRET|@example\.com/.test(t)).slice(0, 3));
+  }
+  ok('the server\'s own log holds nothing of it either', !/TEAM-SECRET|@example\.com/.test(JSON.stringify(org.logs)), org.logs.filter(l => /TEAM-SECRET|@example/.test(l.message)).slice(0, 3));
   for (const d of [a, b, c]) ok('no script error on a device', d.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, d.errors);
   return { a, b, c, tid, mid: j.mid, cmid: jc.mid };
 }
@@ -718,13 +772,24 @@ async function chatGroup(browser, org) {
     return { made: !!video, p: p && p.thumb ? { w: p.w, h: p.h, secs: p.secs, data: p.thumb.slice(0, 23), len: p.thumb.length } : p, none };
   });
   ok('a video gets a poster frame where the browser can make one (its size, its length, a thumbnail), and null where it cannot', r.none === null && (!r.made || (r.p && r.p.w === 320 && r.p.h === 180 && r.p.data === 'data:image/jpeg;base64,' && r.p.len < 41000)), r);
+  // --- Download everything's pages: all this member holds on the server, opened and verified ---
+  r = await b.page.evaluate(async () => { const pages = []; await O.sync.exportPages(O.team, p => pages.push(p)); const recs = pages.flatMap(p => p.recs), msgs = pages.flatMap(p => p.msgs); return { pages: pages.length, kinds: [...new Set(recs.map(x => x.rid.split(':')[0]))].sort().join(), booking: (recs.find(x => x.rid === 'booking:b1') || { body: {} }).body.title, msgs: msgs.length, rooms: [...new Set(msgs.map(m => m.room))].length, text: msgs.some(m => m.text === 'TEAM-SECRET about the shoot'), gone: msgs.filter(m => m.gone).length, files: pages.flatMap(p => p.files).length, listed: pages[pages.length - 1].rooms.length, refused: pages.reduce((n, p) => n + p.refused, 0) }; });
+  ok('exportPages() hands over everything the member holds, page by page, opened: its records (none of a page it lacks), every message of every room, the files\' list', r.kinds === 'booking,dev,dir,team' && r.booking === 'TEAM-SECRET shoot' && r.msgs >= 17 && r.rooms === 2 && r.text && r.gone === 1 && r.files === 1 && r.listed === 2 && r.refused === 0, r);
+  for (const [name, d] of [['the admin\'s', a], ['the member\'s', b]]) {
+    r = await d.page.evaluate(() => O.leaks());
+    ok('after chat, files and photos, ' + name + ' device holds nothing of them in plain: messages, file names, file keys and chunks are all sealed', r.found === 0 && r.marker === false && r.plain.length === 0 && r.stores.msgs >= 17 && r.local === 'logi-space', r);
+    ok('…and wrote none of it to the console', !d.said.some(t => /TEAM-SECRET|@example\.com/.test(t)), d.said.filter(t => /TEAM-SECRET|@example\.com/.test(t)).slice(0, 3));
+  }
   for (const d of [a, b]) ok('no script error on a device', d.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, d.errors);
   return { a, b, tid };
 }
 
 /* ============================== d: the outbox, the gate, the lock, leaving and being removed ============================== */
 async function outboxGroup(browser, org) {
-  const a = await newDevice(browser), b = await newDevice(browser, { pin: true }), c = await newDevice(browser);
+  // Device c is behind something that passes on only the headers it knows, as the desktop app's local server does
+  // today: the server never hears this device's log head. Everything must work all the same.
+  let passed = 0;
+  const a = await newDevice(browser), b = await newDevice(browser, { pin: true }), c = await newDevice(browser, { setup: ctx => ctx.route(ORGP, route => { const h = { ...route.request().headers() }; if (h['x-org-head'] !== undefined) passed++; delete h['x-org-head']; return route.continue({ headers: h }); }) });
   const { tid } = await startTeam(org, a, 'ada.d@example.com');
   for (const d of [a, b, c]) await d.page.evaluate(recTools);
   await a.page.evaluate(async () => { O.space.show(true); O.store.update(db => { db.gear.push({ id: 'g1', name: 'TEAM-SECRET camera', category: 'Camera', qty: 1, updatedAt: Date.now() }); db.bookings.push({ id: 'b1', title: 'TEAM-SECRET shoot', date: O.today(2), status: 'Confirmed', crew: [], gear: ['g1'], kits: [], updatedAt: Date.now() }); }); await O.settle(); });
@@ -775,6 +840,17 @@ async function outboxGroup(browser, org) {
   const seen = await a.page.evaluate(() => O.get('gear', 'g1').notes);
   ok('paid again, the gate opens, what waited is sent, and editing works', r.left === 0 && r.state === 'trial' && r.gate === true && r.again === true && seen === 'TEAM-SECRET written once it could be again', [r, seen]);
 
+  // --- the server cannot be reached though the browser has a network: tried again by itself, with a growing wait ---
+  const tries = []; const down = route => { const u = new URL(route.request().url()); if (/\/(push|log)$/.test(u.pathname)) tries.push(Date.now()); return route.abort('connectionrefused'); };
+  await b.ctx.route(ORGP, down);
+  r = await b.page.evaluate(async () => { O.heard.net = []; O.api.on('offline', () => O.heard.net.push('offline')); O.api.on('online', () => O.heard.net.push('online')); O.set('gear', 'g1', { notes: 'TEAM-SECRET written while the server was away' }); await new Promise(res => setTimeout(res, 8200)); return { pending: O.team.pending().n, notSaved: O.team.notSaved().length, online: O.api.online(), browser: navigator.onLine, heard: O.heard.net.join() }; });
+  const gaps = tries.slice(1).map((x, i) => x - tries[i]);
+  ok('with the server out of reach an edit waits (it is no failure of the edit), and the device says it is offline though the browser has a network', r.pending === 1 && r.notSaved === 0 && r.online === false && r.browser === true && r.heard === 'offline', r);
+  ok('…the outbox tries again by itself after about 2 s and then 5 s', tries.length === 3 && gaps[0] > 1700 && gaps[0] < 3200 && gaps[1] > 4500 && gaps[1] < 6500, [tries.length, gaps]);
+  await b.ctx.unroute(ORGP, down);
+  r = await b.page.evaluate(async () => { const left = await O.settle(O.team, 20000); return { left, online: O.api.online(), heard: O.heard.net.join() }; });
+  ok('…and when the server answers again everything goes, with no event from the browser: the first answer is how the device learns it is back', r.left === 0 && r.online === true && r.heard === 'offline,online', r);
+
   // --- removed by the admin: believed from the log, said, and the copy stays until the person's own tap ---
   await c.page.evaluate(() => { O.outbox.pause(); O.set('bookings', 'b1', { notes: 'TEAM-SECRET typed just before being removed' }); });
   await a.page.evaluate(async mid => { await O.team.admin.remove(mid); await O.settle(); }, jc.mid);
@@ -788,6 +864,7 @@ async function outboxGroup(browser, org) {
     return { gone, alert: O.heard.ev.filter(e => e[0] === 'alert').length, live: O.live.state(), upd, words: document.body.textContent.includes('You are no longer in TEAM-SECRET films.'), there: await O.idb.exists(), space: !!localStorage.getItem('logi-space'), gear: t.db.gear.length, booking: (O.get('bookings', 'b1') || {}).notes, waiting: O.outbox.list(t).map(i => i.rid + '|' + /typed just before/.test(i.text)), role: t.me.role, head: t.head().n, member: t.state.members[t.me.mid].state };
   });
   ok('a removed device learns it from the log (the entries the refusal carries, verified): it says so once, and it is no history alert', r.gone.join() === 'removed' && r.alert === 0 && r.member === 'gone' && r.role === null, r);
+  ok('…also where the server never heard this device\'s head (it is then given the log from its first entry, and the device checks it against its own)', passed > 5, passed);
   ok('…it stops syncing, and its gate refuses with words of its own', r.live === 'off' && r.upd === false && r.words, r);
   ok('…the team\'s copy stays on the device as it was, and what was still waiting to be sent is listed with its text, to be copied', r.there === true && r.space === true && r.gear === 1 && r.booking === 'TEAM-SECRET typed just before being removed' && r.waiting.join() === 'booking:b1|true', r);
   n0 = c.requests.length;

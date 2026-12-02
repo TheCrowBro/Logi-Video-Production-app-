@@ -10,7 +10,6 @@
 // A frame is believed for nothing a signature would have to say: `bye` with `removed` or `ended` only makes this
 // device pull, and it then believes its own verified log (§7.6). Everything a device sends goes over HTTPS, but `mark`.
 import { FRAMES, PING, PONG, TIMES, route } from './proto.js';
-import { online } from './api.js';
 import { pull } from './sync.js';
 
 const listeners = new Map();
@@ -23,6 +22,9 @@ let pollTimer = 0, retryTimer = 0, helloTimer = 0, pingTimer = 0, pongAt = 0, ge
 // state() → 'socket': a socket is up and greeted. 'poll': connected to a team and polling. 'off': not connected.
 export const state = () => (stopped || !team ? 'off' : up ? 'socket' : 'poll');
 const tell = () => { const s = state(); if (s !== said) { said = s; emit('state', s); } };
+// Whether it is worth asking: the browser says there is a network. (That the server could not be reached a moment ago
+// is no reason not to ask again: asking is how this device learns it is back.)
+const wired = () => typeof navigator === 'undefined' || navigator.onLine !== false;
 const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 const doPull = why => { const t = team; if (!t || stopped) return; pull(t, { why }).catch(e => { if (!e || e.name !== 'ApiError') console.error('org:', e); }); }; // (a refusal or no connection: the next pull will do)
 
@@ -31,7 +33,7 @@ const pollEvery = () => (hidden() ? 5 * TIMES.pollMs : chat ? TIMES.pollChatMs :
 function poll() {
   clearTimeout(pollTimer); pollTimer = 0;
   if (stopped || up) return;                                      // stopped only by a greeted socket (and by close())
-  pollTimer = setTimeout(() => { pollTimer = 0; if (stopped || up) return; if (online()) doPull('poll'); poll(); }, pollEvery());
+  pollTimer = setTimeout(() => { pollTimer = 0; if (stopped || up) return; if (wired()) doPull('poll'); poll(); }, pollEvery());
 }
 
 /* ---------------------------------------------------- the socket ---------------------------------------------------- */
@@ -56,7 +58,7 @@ async function open() {
   if (stopped || ws || !team) return;
   const mine = gen, t = team; let sock;
   try {
-    if (!online()) throw new Error('offline');
+    if (!wired()) throw new Error('offline');
     const k = (await t._.req('ticket', { quiet: true })).k;
     if (stopped || mine !== gen || ws) return;
     sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + route('live', { t: t.tid }) + '?k=' + encodeURIComponent(k));

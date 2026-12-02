@@ -19,7 +19,7 @@ import { b64u, blindOf, newScope, kcOf } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
 import { sealRecord, sealMessage, pvOf, EnvelopeError } from './envelope.js';
 import { check } from './shape.js';
-import { ApiError, online } from './api.js';
+import { ApiError } from './api.js';
 import * as live from './live.js';
 
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
@@ -256,7 +256,7 @@ const kick = team => { drain(team).catch(e => { if (!(e instanceof ApiError)) co
 async function doDrain(x) {
   clearTimeout(x.timer); x.timer = 0;
   if (paused || x.gone || x.locked || x.stopped || !x.leader) return;
-  if (!online() && x.tries > 0) return again(x);
+  if (typeof navigator !== 'undefined' && navigator.onLine === false && x.tries > 0) return again(x);   // the browser has no network: not worth asking yet
   try {
     await dueWork(x);
     let sent = false;
