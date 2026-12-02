@@ -1,6 +1,6 @@
 // Vdex for Organisations: which app this is, and what the server's switches allow in it (docs/organisations-design.md
 // §4.4, §12.9). It imports nothing, so the first-use question, which everyone meets once where teams are on, costs
-// a personal user two small files and no more.
+// a personal user this file, the question's own (js/org/first-use.js) and its styles, once, and no more.
 //
 // The app is told as js/install.js and js/licence-web.js tell it: the desktop app by its bridge, the iPhone app by
 // Capacitor, the Google Play app by the `src=play` mark in its start address, by where it was opened from, or by the

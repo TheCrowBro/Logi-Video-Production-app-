@@ -625,8 +625,8 @@ async function switchGroup(browser, org) {
   await showSpace(d, 'team');
   s = await look(d.page);
   ok('…and the team opens on the section it was left on', s.page === 'crew' && s.tabs.join() === ALL, s);
-  const block = r0 => r0.abort();
-  await d.ctx.route('**/org/**', block);
+  const block = r0 => r0.abort(), server = u => u.pathname.startsWith('/org/');          // Vdex's server, not the app's own files under js/org/
+  await d.ctx.route(server, block);
   const t0 = Date.now();
   await openPage(d);
   await d.page.waitForSelector('#orgSwitch', { timeout: 20000 });
@@ -634,7 +634,7 @@ async function switchGroup(browser, org) {
   s = await look(d.page); r = await where(d);
   ok('a start in a team, with Vdex’s server unreachable: the team opens from this device’s copy, on its section, and waits for no answer', s.sw.name === 'Reel North' && s.page === 'crew' && s.tabs.join() === ALL && r.ids === 'b1,late' && took < 6000, [s.sw, s.page, r.ids, took]);
   ok('…the drum is drawn once, as the team’s: the person’s own sections are never flashed first', await d.page.evaluate(() => !document.querySelector('#rolodex .tab .tab-name') || ![...document.querySelectorAll('#rolodex .tab .tab-name')].some(t => t.textContent === 'Me')));
-  await d.ctx.unroute('**/org/**', block);
+  await d.ctx.unroute(server, block);
 
   // --- a member: sections by their pages, a section that is not theirs, unread counts ---
   const flo = await memberDevice(browser, org, d, 'flo@example.com', { name: 'Flo', pages: ['bookings'] });
