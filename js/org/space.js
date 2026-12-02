@@ -1,0 +1,548 @@
+// Vdex for Organisations: the team's engine on this device (docs/organisations-design.md §5, §6, §8.8, §11, §13,
+// §25.9). It opens the sealed cache, holds the team's database in memory, answers the store for the team space (the
+// gate, what the member may see, what changed), and starts, joins, recovers and leaves a team. Nothing of a team is
+// written anywhere but the sealed cache (js/org/idb.js); localStorage holds only `logi-space`, which names the team's
+// id and nothing else.
+//
+// A device's copy of a team is deleted only by the person's own tap (remove(), and leave() once the server has taken
+// it), by an erase or a wipe of the device (js/store.js, js/lock.js), and where it is an orphan: a team's cache on a
+// device whose `logi-space` an older Vdex erased (§5.4).
+//
+// The engine, `team._`, is what the modules of this track share. Each hangs its own part on it (`_.sync`, `_.out`):
+//   tid, db (the cache), me (this Device), api          state, head { n, h }, states (Map n → state), safety (did → code)
+//   ring { scope: { blind, keys: { epoch: bytes } } }    rows (Map blind → the version this device holds, opened)
+//   ridKey (Map rid → blind)                             local (Map rid → an edit that waits: { body, text, base, over, at })
+//   raw (Map rid → the text of what assemble() last put in the database)   texts (rid → canonical text, kept)
+//   cursor, full { scope: epoch }, floors { blind: ver } billing, usage, closed ('' | 'read-only' | 'over-seats')
+//   gone ('' | 'removed' | 'ended' | 'alert')            notices [], conflicts (Map blind → { rid, fields })
+//   chats (Map room → what is held of it)                dir, devs, arch, name, due (from records, by assemble())
+//   leader (this tab runs the engine), locked            run(fn) (one thing at a time), req(name, opts), emit(event, data)
+import * as store from '../store.js';
+import * as lock from '../lock.js';
+import { toast } from '../util.js';
+import * as api from './api.js';
+import * as idb from './idb.js';
+import * as sync from './sync.js';
+import * as outbox from './outbox.js';
+import * as live from './live.js';
+import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf } from './proto.js';
+import { b64u, newScope, kcOf, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
+import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
+import { split, foreign } from './split.js';
+
+const { ApiError } = api, { CacheError } = idb;
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const clone = v => JSON.parse(JSON.stringify(v));
+const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* blocked storage */ } }, del: k => { try { localStorage.removeItem(k); } catch { /* blocked storage */ } } };
+const spaceMark = () => { try { const v = JSON.parse(ls.get(STORAGE.space)); return v && v.v === 1 && /^t_[A-Za-z0-9_-]{22}$/.test(v.tid) ? v : null; } catch { return null; } };
+const random = n => crypto.getRandomValues(new Uint8Array(n));
+const newMid = () => 'm_' + b64u.enc(random(12));
+const ringOut = ring => Object.fromEntries(Object.entries(ring).map(([s, r]) => [s, { blind: b64u.enc(r.blind), keys: Object.fromEntries(Object.entries(r.keys).map(([e, k]) => [e, b64u.enc(k)])) }]));
+const ringIn = kept => Object.fromEntries(Object.entries(kept || {}).map(([s, r]) => [s, { blind: b64u.dec(r.blind), keys: Object.fromEntries(Object.entries(r.keys).map(([e, k]) => [e, b64u.dec(k)])) }]));
+const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
+const kindOf = rid => rid.slice(0, rid.indexOf(':'));
+// The mark that keeps the team's files offline (sw.js): an empty cache whose presence says "this device is in a team".
+async function mark(on) {
+  try {
+    if (!on) { await caches.delete(STORAGE.offline); return; }
+    if (!(await caches.has(STORAGE.offline))) { await caches.open(STORAGE.offline); const sw = navigator.serviceWorker && navigator.serviceWorker.controller; if (sw) sw.postMessage('org'); }
+  } catch { /* no cache storage here */ }
+}
+
+let team = null;      // the team this device is in, once its cache is open
+let starting = null;  // a team being started: everything made locally, nothing sent (§11.5)
+export const current = () => team;
+
+/* ---------------------------------------------------- the engine ---------------------------------------------------- */
+// What the team's gate says when it refuses a change. Read-only is said by the team, never by the personal licence.
+const WORDS = {
+  'read-only': n => `${n} is read-only: its subscription has ended. Ask your admin.`,
+  'over-seats': n => `${n} has more members than seats, so it is read-only for members until your admin sorts it out.`,
+  removed: n => `You are no longer in ${n}.`,
+  ended: n => `${n} has been deleted.`,
+  alert: n => `${n} is paused on this device: its history on the server does not match what this device saw. Tell your admin.`,
+  cloud: 'Your team’s copy is on the team’s server. Download everything saves a copy.',
+  admin: 'Only your admin can change that.',
+};
+const EVENTS = ['change', 'unread', 'billing', 'refused', 'conflict', 'notice', 'gone', 'alert', 'sync'];
+
+async function build(db) {
+  const dev = await db.get('meta', 'device'), state = await db.get('meta', 'state'), head = await db.get('meta', 'head');
+  if (!dev || !state || !head) throw new CacheError('gone', 'this device\'s copy of the team is not there');
+  const cur = (await db.get('meta', 'cursor')) || {}, bill = (await db.get('meta', 'billing')) || {}, settings = (await db.get('meta', 'settings')) || {};
+  const listeners = Object.fromEntries(EVENTS.map(e => [e, new Set()]));
+  const x = {
+    tid: state.tid, db, api, me: await openDevice(dev.jwk, dev.pub), state, head, states: new Map([[state.n, state]]), safety: new Map(), admits: new Map(),
+    ring: ringIn(await db.get('meta', 'ring')), rows: new Map(), ridKey: new Map(), local: new Map(), raw: new Map(), texts: {},
+    cursor: cur.c || '', full: cur.full || {}, floors: (await db.get('meta', 'floors')) || {}, billing: bill.billing || null, usage: bill.usage || { text: 0, files: 0 }, closed: '',
+    gone: '', alert: settings.alert || null, settings, lastScopes: settings.scopes || null, notices: (await db.get('meta', 'notices')) || [], conflicts: new Map(), chats: new Map(),
+    dir: new Map(), devs: new Map(), arch: new Map(), name: '', due: [], planted: new Set(), supplied: new Set(), refusedWraps: new Set(), joinsSeen: new Set(), waiting: new Map(),
+    leader: true, locked: false, stopped: false, told: false, q: Promise.resolve(), offs: [], listeners,
+    emit(event, data) { for (const fn of [...listeners[event]]) { try { fn(data); } catch (e) { console.warn('org:', e); } } },
+    run(fn) { const p = x.q.then(fn, fn); x.q = p.catch(() => {}); return p; },
+    async req(name, o = {}) {
+      try { return await api.request(name, { ...o, params: { t: x.tid, ...(o.params || {}) }, head: x.head.n }); } catch (e) {
+        if (e instanceof ApiError && (e.code === 'removed' || e.code === 'ended') && x.sync) await x.sync.out(e); // believed only from the entries it carries (§11.7)
+        throw e;
+      }
+    },
+    scopes: () => scopesOf(x.state, x.me.did), role: () => roleOf(x.state, x.me.did), mid: () => memberOf(x.state, x.me.did) || x.myMid || '',
+    ringOut: () => ringOut(x.ring),
+    stop() { x.stopped = true; live.close(); },
+    tell(msg) { if (x.bc) { try { x.bc.postMessage(msg); } catch { /* closed */ } } },
+    queue: rids => x.out.queue(rids),
+  };
+  if (x.alert) x.gone = 'alert'; else if (state.ended) x.gone = 'ended'; else if (!memberOf(state, x.me.did)) x.gone = 'removed';
+  x.myMid = memberOf(state, x.me.did) || settings.mid || '';
+  for (const mid of Object.keys(state.members)) for (const d of Object.keys(state.members[mid].devices)) x.safety.set(d, await safetyCode(x.tid, d));
+  if (!x.safety.has(x.me.did)) x.safety.set(x.me.did, await safetyCode(x.tid, x.me.did));
+  for (const { key, value } of await db.all('recs')) {
+    const row = { s: value.s, k: key, rid: value.rid, ver: value.ver, e: value.e, f: value.f, hn: value.hn, ct: value.ct, ok: false, bad: value.bad };
+    x.rows.set(key, row); if (value.rid) x.ridKey.set(value.rid, key);
+    if (value.local && value.rid) x.local.set(value.rid, { body: value.local.body, text: '', base: value.base || null, over: !!value.local.over, at: Date.now() });
+  }
+  for (const { key, value } of await db.all('meta', { from: 'conflict:', to: 'conflict:￿' })) x.conflicts.set(key.slice(9), value);
+  for (const { key, value } of await db.all('meta', { from: 'chat:', to: 'chat:￿' })) x.chats.set(key.slice(5), { ...value, msgs: new Map(), ids: new Map(), loaded: false });
+  const t = makeTeam(x);
+  x.team = t;
+  sync.assemble(t);                                   // (also hangs `_.sync` on the engine)
+  await x.sync.reopen();
+  for (const [rid, l] of x.local) l.text = x.sync.text(kindOf(rid), l.body);
+  outbox.list(t);                                     // (hangs `_.out`)
+  await x.out.load();
+  sync.assemble(t);
+  return t;
+}
+
+function makeTeam(x) {
+  const name = () => x.name || 'Your team';
+  const admin = () => x.role() === 'admin';
+  const writable = () => { const s = x.billing ? x.billing.state : 'trial'; if (s === 'readonly' || s === 'unpaid' || s === 'ended') return 'read-only'; if (!admin() && x.billing && x.billing.over && Number(x.billing.over.readonlyOn) <= Date.now()) return 'over-seats'; return x.closed || ''; };
+  const shut = () => (x.gone ? x.gone : writable());
+  const mine = () => { const mid = memberOf(x.state, x.me.did); return mid ? x.state.members[mid] : null; };
+  const logOp = build => x.run(() => x.out.log(build));
+  const write = (rid, body) => { const kind = kindOf(rid); if (!mayWriteKind(x.role(), kind) || !x.scopes().includes(scopeOfKind(kind))) throw new ApiError('forbidden', { status: 403 }); x.local.set(rid, { body, text: x.sync.text(kind, body), base: baseOf(x, rid), at: Date.now() }); outbox.record(t, rid); };
+  const t = {
+    tid: x.tid, id: x.tid, db: store.blankDb ? store.blankDb() : {}, _: x,
+    get name() { return x.name; },
+    get me() { const m = mine(); return { mid: x.mid(), did: x.me.did, role: m ? m.role : null, pages: m ? (m.role === 'admin' ? [...PAGES] : [...m.pages]) : [], safety: x.safety.get(x.me.did) || '' }; },
+    get state() { return x.state; },
+    get billing() { return x.billing; },
+    // The store's contract (§25.9): gate() explains itself when it refuses, unless asked quietly.
+    gate(opts) { const why = shut(); if (!why) return true; if (!(opts && opts.quiet)) toast(WORDS[why](name())); return false; },
+    can(what) {
+      if (what === 'edit') return !shut();
+      if (what === 'admin') return admin();
+      if (what === 'room') { const q = t.usage(); return q.text < q.quota.text; }
+      if (PAGES.includes(what)) return x.gone === 'removed' ? (x.lastScopes || []).includes(what) : x.scopes().includes(what) && !!x.ring[what]; // a page whose key has not come yet is not shown
+      return what === 'team' || what === 'field' || what === 'settings';
+    },
+    allows(what) { if (what === 'cloud' || what === 'backup') return WORDS.cloud; const why = shut(); return why ? WORDS[why](name()) : true; },
+    changed() { changed(x, t); },
+    members() {
+      const st = x.state, out = Object.keys(st.members).filter(mid => st.members[mid].state !== 'gone').map(mid => {
+        const m = st.members[mid], d = x.dir.get(mid) || {};
+        return { mid, name: d.name || '', email: d.email || '', role: m.role, pages: m.role === 'admin' ? [...PAGES] : [...m.pages], state: m.state, ...(m.exp ? { exp: m.exp } : {}), ...(m.link ? { link: !m.link.used } : {}),
+          devices: Object.keys(m.devices).map(did => ({ did, label: (x.devs.get(did) || {}).label || '', kind: (x.devs.get(did) || {}).kind || '', safety: x.safety.get(did) || '', me: did === x.me.did })) };
+      });
+      return out.sort((a, b) => (a.role === 'admin' ? -1 : b.role === 'admin' ? 1 : 0));
+    },
+    member(mid) { return t.members().find(m => m.mid === mid) || (x.dir.has(mid) ? { mid, name: x.dir.get(mid).name, email: x.dir.get(mid).email, role: 'member', pages: [], state: 'gone', devices: [] } : null); },
+    head: () => ({ n: x.head.n, h: x.head.h }),
+    on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); x.listeners[event].add(fn); return () => x.listeners[event].delete(fn); },
+    notices: () => x.notices.map(n => ({ ...n })),
+    seen(id) { const n = x.notices.find(o => o.id === id); if (n && !n.seen) { n.seen = true; x.db.put('meta', 'notices', x.notices).catch(() => {}); } },
+    conflicts: () => [...x.conflicts.values()].map(c => ({ rid: c.rid, fields: clone(c.fields) })),
+    useTheirs: (rid, path) => x.run(() => useTheirs(x, t, rid, path)),
+    notSaved: () => outbox.list(t).filter(i => i.error),
+    retry: id => outbox.retry(id), discard: id => outbox.discard(id),
+    // What waits to be sent: edits (also those still on their way into the cache) and messages; not what was refused.
+    pending: () => ({ n: [...x.local.keys()].filter(rid => { const key = x.byRid.get(rid); return key === undefined || !x.items.get(key).error; }).length + [...x.items.values()].filter(i => i.kind === 'msg' && !i.error).length }),
+    usage() { const s = x.billing ? x.billing.state : 'trial', seats = x.billing && Number(x.billing.seats) ? x.billing.seats : seatsOf(0); return { text: x.usage.text, files: x.usage.files, quota: { text: textQuota(s), files: filesQuota(s, seats - seatsOf(0)) } }; },
+    rooms: () => [...x.chats.entries()].map(([room, c]) => ({ room, seq: Math.max(c.seq, c.hi), read: c.read, n: c.n, mention: !!c.mention })),
+    // Quote and invoice numbers come from the server, so two members never take the same one (§8.7). null: offline,
+    // and the document waits. set(): the admin says where a counter stands (never backwards).
+    numbers: {
+      async next(kind) { if (shut() || !api.online()) return null; try { return (await x.req('number', { body: { kind } })).n; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'server', 'not-ready', 'closed', 'read-only'].includes(e.code)) return null; throw e; } },
+      async set(kind, n) { return (await x.req('number', { body: { kind, set: n } })).n; },
+    },
+    archiveDue: () => (admin() ? x.due.map(clone) : []),
+    admin: {
+      async invite({ email, name: person = '', pages = [], link = false, mail = true }) {
+        const prep = await x.req('invitePrepare', { body: { email } }), mid = newMid(), made = link ? await newLink({ tid: x.tid, mid }) : null, grant = cleanPages(pages);
+        const r = await logOp(() => ({ op: 'invite', body: { mid, ah: prep.ah, pages: grant, exp: Date.now() + LIMITS.invitationDays * TIMES.day - 60e3, ...(made ? { link: made.pub } : {}) },
+          extra: { ...(made ? { pack: made.pack, wraps: next => x.sync.wrapsFor(next, scopesFor('member', grant).flatMap(s => Object.keys((x.ring[s] || { keys: {} }).keys).map(Number).sort((a, b) => b - a).map(e => ({ s, e, to: 'link:' + mid }))).slice(0, LIMITS.wrapsBatch)) } : {}), ...(mail && prep.mail ? { mail: { mid, email } } : {}) } }));
+        write('dir:' + mid, { name: String(person).slice(0, LIMITS.nameChars), email: String(email).trim().toLowerCase(), updatedAt: Date.now() });
+        return { mid, ...(made ? { link: made.url } : {}), mailed: !!r && r.res.mail === 'sent' };
+      },
+      async resend(mid) { const d = x.dir.get(mid); if (!d || !d.email) throw new ApiError('not-found', { status: 404 }); const r = await x.req('inviteResend', { body: { mid, email: d.email } }); return { sent: true, left: r.left }; },
+      uninvite: mid => logOp(() => ({ op: 'uninvite', body: { mid } })).then(() => true),
+      pages: (mid, pages) => logOp(() => ({ op: 'pages', body: { mid, pages: cleanPages(pages) } })).then(() => true),
+      remove: mid => logOp(() => ({ op: 'remove', body: { mid } })).then(() => true),
+      drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
+      // Letting a device in by the admin's own tap (strict mode, and the admin's own second device): `req` is the
+      // device's signed request, as a `join` notice carries it.
+      async admit(req) {
+        await logOp(s => (has(s.seen, req.did) ? null : { op: 'admit', body: { mid: req.mid, device: { did: req.did, sign: req.sign, dh: req.dh }, via: 'admin', req }, extra: { wraps: next => x.sync.wrapsFor(next, scopesOf(next, req.did).flatMap(sc => Object.keys((x.ring[sc] || { keys: {} }).keys).map(Number).sort((a, b) => b - a).map(e => ({ s: sc, e, to: req.did }))).slice(0, LIMITS.wrapsBatch)) } }));
+        x.waiting.delete(req.did); t.seen('join:' + req.did);
+        return true;
+      },
+      async refuse(did) { await x.req('joinRefuse', { body: { did } }); x.waiting.delete(did); t.seen('join:' + did); return true; },
+      settings: ({ admit }) => logOp(() => ({ op: 'settings', body: { admit } })).then(() => true),
+      async rename(text) { const k = x.ridKey.get('team:main'), row = k ? x.rows.get(k) : null; write('team:main', { ...(row && row.body ? row.body : {}), name: String(text).slice(0, 200), updatedAt: Date.now() }); sync.assemble(t); return true; },
+      // A new recovery key (§6.6): shown, typed back, and only then sent, with the new bundle and a wrap of every
+      // scope at every epoch for it. Until it is in, the old paper still opens the team.
+      newRecovery: Object.assign(() => {}, {
+        async draft() { x.newRec = await newRecovery(); return { secret: x.newRec.secret }; },
+        async confirm(typed) {
+          const r = x.newRec; if (!r) throw new Error('no new recovery key was made');
+          const got = typedBack(r.secret, typed); if (!got.ok) return got;
+          await logOp(() => ({ op: 'recovery', body: { sign: r.pub.sign, dh: r.pub.dh, kc: r.kc },
+            extra: { bundle: r.bundle, wraps: async next => { const out = []; for (const s of SCOPES) for (const e of Object.keys((x.ring[s] || { keys: {} }).keys).map(Number)) out.push(await wrap({ tid: x.tid, s, e, key: x.ring[s].keys[e], blind: x.ring[s].blind, to: 'recovery', toDh: next.recovery.dh, by: x.me })); return out; } } }));
+          x.newRec = null; outbox.drain(t).catch(() => {});      // every scope is due now: the new keys follow at once
+          return { ok: true };
+        },
+      }),
+      // Delete this team: the `end` entry, with a fresh code asked for with the purpose `forget`.
+      async end(code) {
+        await x.run(async () => { const entry = await append(x.state, x.me, 'end', {}, Date.now()), next = await reduce(x.state, entry); await x.req('end', { body: { entry, code: String(code) } }); await x.sync.applyOwn(entry, next); });
+        return true;
+      },
+    },
+    my: {
+      drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', updatedAt: Date.now() }); return true; },
+    },
+  };
+  return t;
+}
+// What an edit of a record starts from: the version this device holds, or null for a record made here.
+const baseOf = (x, rid) => { const had = x.local.get(rid); if (had) return had.base; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return row && row.ok && row.ver > 0 ? { ver: row.ver, body: row.body } : null; };
+const confirmedText = (x, rid) => { if (has(x.texts, rid)) return x.texts[rid]; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return (x.texts[rid] = row && row.ok && row.ver > 0 ? x.sync.text(kindOf(rid), row.body) : 'gone'); };
+
+/* ------------------------------------------- what changed (store.update) ------------------------------------------- */
+// Runs after every update() on the team's database (§8.8). Each record that differs from what the server holds is
+// kept as an edit that waits, and handed to the outbox. Before anything is queued, two things are put right: a kind
+// the member may not write is put back as it was, and the fields a booking or a log keeps of a page this device
+// lacks are taken from the copy before the edit, whatever a form wrote.
+const BLANKS = (() => { const b = store.blankDb ? store.blankDb() : {}; return Object.fromEntries(Object.entries(SINGLE_KIND).map(([field, rid]) => [rid, b[field]])); })();
+function changed(x, t) {
+  if (x.gone) return;
+  const d = t.db, role = x.role(), scopes = x.scopes(), money = scopes.includes('money'), touched = []; let back = false, refused = false;
+  const note = (rid, kind, body) => {
+    const text = x.sync.text(kind, body), cur = x.local.get(rid);
+    if (text === confirmedText(x, rid) || (!cur && has(BLANKS, rid) && confirmedText(x, rid) === 'gone' && text === x.sync.text(kind, BLANKS[rid]))) { if (cur) { x.local.delete(rid); touched.push(rid); } return; } // as the server holds it: nothing waits
+    if (cur && cur.text === text && !cur.over) return;
+    x.local.set(rid, { body: body === null ? null : clone(body), text, base: baseOf(x, rid), at: Date.now() });
+    touched.push(rid);
+  };
+  for (const [list, kind] of Object.entries(LIST_KIND)) {
+    const scope = KINDS[kind], arr = Array.isArray(d[list]) ? d[list] : (d[list] = []), may = mayWriteKind(role, kind), into = MONEY_OF[kind], seen = new Set();
+    if (!scopes.includes(scope) || !x.ring[scope]) { if (arr.length) back = true; continue; } // a page this member lacks (or has no key for yet) stays empty
+    for (let i = 0; i < arr.length; i++) {
+      let rec = arr[i]; if (!rec || typeof rec !== 'object' || typeof rec.id !== 'string' || !rec.id) continue;
+      const rid = kind + ':' + rec.id; seen.add(rid);
+      let raw; try { raw = JSON.stringify(rec); } catch { raw = ''; }
+      if (x.raw.get(rid) === raw) continue;                                           // untouched since it was last looked at
+      if (!may) { back = refused = true; continue; }
+      if (has(FOREIGN, kind) && x.raw.has(rid)) { const fixed = foreign(kind, rec, JSON.parse(x.raw.get(rid)), scopes); if (JSON.stringify(fixed) !== raw) { arr[i] = rec = fixed; raw = JSON.stringify(rec); } }
+      const parts = into ? split(kind, rec) : { core: rec, money: null };
+      note(rid, kind, parts.core);
+      if (into) { const mrid = into + ':' + rec.id; if (!money) { if (parts.money) back = true; } else if (parts.money || x.ridKey.has(mrid) || x.local.has(mrid)) note(mrid, into, parts.money || {}); }
+      x.raw.set(rid, raw);
+    }
+    for (const rid of [...x.raw.keys()]) {                                             // what is on the list no more was deleted
+      if (kindOf(rid) !== kind || seen.has(rid)) continue;
+      if (!may) { back = refused = true; continue; }
+      note(rid, kind, null); x.raw.delete(rid);
+      if (into && money) { const mrid = into + ':' + rid.slice(kind.length + 1); if (x.ridKey.has(mrid) || x.local.has(mrid)) note(mrid, into, null); }
+    }
+  }
+  for (const [field, rid] of Object.entries(SINGLE_KIND)) {
+    const kind = kindOf(rid); let raw; try { raw = JSON.stringify(d[field]); } catch { raw = ''; }
+    if (x.raw.get(rid) === raw) continue;
+    if (!scopes.includes(KINDS[kind]) || !x.ring[KINDS[kind]]) { back = true; continue; }
+    if (!mayWriteKind(role, kind)) { back = refused = true; continue; }
+    note(rid, kind, d[field]); x.raw.set(rid, raw);
+  }
+  if ((Array.isArray(d.shifts) && d.shifts.length) || !d.deleted) back = true;       // hours are the person's own: never in a team
+  if (refused && !x.told) { x.told = true; toast(WORDS.admin); setTimeout(() => { x.told = false; }, 4000); }
+  for (const rid of touched) outbox.record(t, rid);
+  if (back) sync.assemble(t);                                                        // the assembled copy, put back
+}
+// "Use theirs" on a merge notice (§8.6): their value goes where the path points, as an edit of this device.
+async function useTheirs(x, t, rid, path) {
+  const k = x.ridKey.get(rid), c = k ? x.conflicts.get(k) : null, at = c ? c.fields.findIndex(f => JSON.stringify(f.path) === JSON.stringify(path)) : -1;
+  if (at < 0) return false;
+  const f = c.fields[at], kind = kindOf(rid), l = x.local.get(rid), row = x.rows.get(k), body = clone(l ? l.body : row.body);
+  if (body) {
+    let o = body;
+    for (let i = 0; i < path.length; i++) {
+      const key = path[i], last = i === path.length - 1;
+      if (Array.isArray(o)) { const j = o.findIndex(r => r && r.id === key); if (last) { if (f.theirs === undefined) { if (j >= 0) o.splice(j, 1); } else if (j >= 0) o[j] = f.theirs; else o.push(f.theirs); } else if (j < 0) break; else o = o[j]; }
+      else if (last) { if (f.theirs === undefined) delete o[key]; else o[key] = f.theirs; } else if (!o[key] || typeof o[key] !== 'object') break; else o = o[key];
+    }
+    const text = x.sync.text(kind, body);
+    if (text === confirmedText(x, rid)) x.local.delete(rid); else x.local.set(rid, { body, text, base: baseOf(x, rid), at: Date.now() });
+    await x.out.queue([rid]);
+  }
+  c.fields.splice(at, 1);
+  if (c.fields.length) await x.db.put('meta', 'conflict:' + k, c); else { x.conflicts.delete(k); await x.db.del('meta', 'conflict:' + k); }
+  sync.assemble(t); x.emit('change', { rids: [rid] }); x.emit('conflict', { rid, fields: clone(c.fields) });
+  outbox.drain(t).catch(() => {});
+  return true;
+}
+
+/* ------------------------------------------------ opening and closing ------------------------------------------------ */
+// The engine starts: this tab pulls, sends and holds the socket. At the lock everything pauses; at the unlock it
+// carries on (§5.4).
+async function begin(t) {
+  const x = t._;
+  team = t;
+  await mark(true);
+  x.offs.push(live.on('msg', f => x.run(() => x.sync.frame(f)).catch(() => {})), live.on('read', f => x.run(() => x.sync.frame(f)).catch(() => {})),
+    live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req }])).catch(() => {})),
+    live.on('bill', f => { if (f.billing) { x.billing = f.billing; x.closed = ''; x.db.put('meta', 'billing', { billing: x.billing, usage: x.usage }).catch(() => {}); x.emit('billing', x.billing); outbox.drain(t).catch(() => {}); } }),
+    api.on('online', () => { if (!x.gone && !x.locked) outbox.drain(t).catch(() => {}); }));
+  const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (!x.gone) { live.connect(t); outbox.drain(t).catch(() => {}); } } }) : () => {};
+  x.offs.push(onLock);
+  const unload = e => { if (x.out && x.out.busy()) { e.preventDefault(); e.returnValue = ''; } };   // a change is still on its way into the cache
+  addEventListener('beforeunload', unload); x.offs.push(() => removeEventListener('beforeunload', unload));
+  x.locked = lock.isLocked();
+  if (!x.gone && !x.locked) { live.connect(t); outbox.drain(t).catch(() => {}); }
+  return t;
+}
+function end() {
+  const t = team; team = null;
+  if (!t) return;
+  const x = t._; x.stopped = true;
+  for (const off of x.offs.splice(0)) { try { off(); } catch { /* gone */ } }
+  live.close();
+  if (store.spaceShown && store.spaceShown() === t.id) store.showSpace(null);
+}
+// An orphan (§5.4): a team's cache with no `logi-space`. A tab on an older Vdex that erased the device leaves one
+// behind. A cache that only holds a sign-in, a start or a join that is still on its way is not one.
+async function tidy() {
+  if (spaceMark() || !(await idb.exists())) return;
+  let orphan = false;
+  try { const db = await idb.open(); orphan = !!(await db.get('meta', 'head')) && !(await db.get('meta', 'draft')) && !(await db.get('meta', 'joining')); } catch (e) { if (!(e instanceof CacheError)) throw e; orphan = e.code === 'gone'; }
+  if (orphan) { await idb.destroy(); await mark(false); }
+}
+// resume() → the Team this device is in, from `logi-space` and the cache; no network. null: in no team.
+// CacheError('locked'): Vdex is locked. CacheError('gone'): this device's copy is not there any more (§18).
+let resuming = null;
+export function resume() {
+  if (team) return Promise.resolve(team);
+  return resuming || (resuming = (async () => {
+    await tidy();
+    const m = spaceMark(); if (!m) return null;
+    if (!(await idb.exists())) throw new CacheError('gone', 'this device\'s copy of the team is gone');
+    const db = await idb.open(), t = await build(db);
+    if (t.tid !== m.tid) throw new CacheError('gone', 'this device\'s copy is of another team');
+    await begin(t);
+    if (m.show === 'team') show(true);
+    return t;
+  })().finally(() => { resuming = null; }));
+}
+// show(on): binds the store to the team's database, or back to the person's own. Called by the shell only.
+export function show(on) {
+  if (!team || !store.showSpace) return false;
+  store.showSpace(on ? team : null);
+  const m = spaceMark(); if (m) ls.set(STORAGE.space, JSON.stringify({ v: 1, tid: m.tid, show: on ? 'team' : 'personal' }));
+  return true;
+}
+// The first things a device writes into a team it has just opened: its own label, and for the one who started it,
+// the team's name and their own line in the directory.
+async function settle(t, { name, email } = {}) {
+  const x = t._, kind = api.signIn.kind || (window.vdexDesktop ? 'desktop' : 'web');
+  const put = (rid, body) => { x.local.set(rid, { body, text: x.sync.text(kindOf(rid), body), base: null, at: Date.now() }); outbox.record(t, rid); };
+  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, updatedAt: Date.now() });
+  if (name !== undefined) { put('team:main', { name: String(name).slice(0, 200), updatedAt: Date.now() }); put('dir:' + x.mid(), { name: '', email: String(email || '').trim().toLowerCase(), updatedAt: Date.now() }); }
+  sync.assemble(t);
+}
+// A team this device has just come into: the verified log, the keys it was given, and the mark that it is in one.
+async function adopt({ tid, entries, state, ring, mid, name, email }) {
+  const db = await idb.open();
+  await db.tx(['log', 'meta'], async t => {
+    let st = null; for (const e of entries) { st = await reduce(st, e); t.put('log', e.n, e.n % 32 === 0 ? { e, s: st } : { e }); }
+    t.put('meta', 'state', state); t.put('meta', 'head', { n: state.n, h: state.head }); t.put('meta', 'ring', ringOut(ring));
+    t.put('meta', 'settings', { mid }); t.del('meta', 'draft'); t.del('meta', 'joining');
+  });
+  ls.set(STORAGE.space, JSON.stringify({ v: 1, tid, show: 'team' }));
+  const t = await build(db);
+  await begin(t);
+  await settle(t, { name, email });
+  return t;
+}
+// The typed-back recovery key against the one shown: the first group that is wrong, 1 to 8 (§19).
+function typedBack(secret, typed) {
+  const want = secret.split(' '), read = readSecret(String(typed));
+  if (read === secret) return { ok: true };
+  const got = read ? read.split(' ') : String(typed).toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, '').match(/.{1,4}/g) || [];
+  for (let i = 0; i < 8; i++) if (got[i] !== want[i]) return { ok: false, group: i + 1 };
+  return { ok: false, group: 8 };
+}
+
+/* ---------------------------------------------------- starting ---------------------------------------------------- */
+// start.draft() makes everything locally: the scope keys, the recovery key and its bundle, the genesis. Nothing is
+// sent and nothing is kept: a reload throws it away (PPL-02). start.confirm() takes the recovery key typed back, and
+// only on a match seals the start, without the recovery key, into `meta.draft`. start.send() posts it and keeps
+// posting it until the server has answered: the team's id is the hash of its first entry, so a second send is the
+// same team (PPL-01).
+async function sendDraft() {
+  const db = await idb.open(), d = await db.get('meta', 'draft');
+  if (!d) { if (team) return team; throw new Error('no team is being started'); }
+  await api.request('teams', { body: { genesis: d.genesis, bundle: d.bundle, wraps: d.wraps, terms: d.terms, email: d.email } });
+  const state = await verify([d.genesis], d.tid);
+  return adopt({ tid: d.tid, entries: [d.genesis], state, ring: ringIn(d.ring), mid: d.mid, name: d.name, email: d.email });
+}
+export const start = {
+  async draft({ name, email }) {
+    await tidy();
+    const s = await api.session(); if (!s) throw new ApiError('unauthorised', { status: 401 });
+    const db = await idb.open(), dev = await db.get('meta', 'device'), me = await openDevice(dev.jwk, dev.pub), mid = newMid(), rec = await newRecovery(), ring = {}, kcs = {}, wraps = [];
+    for (const sc of SCOPES) { const k = newScope(); ring[sc] = { blind: k.blind, keys: { 1: k.key } }; kcs[sc] = await kcOf(k.key); }
+    const g = await genesis({ me, admin: { mid, ah: s.ah }, recovery: { sign: rec.pub.sign, dh: rec.pub.dh, kc: rec.kc }, kcs, terms: ORG_TERMS_VERSION, at: Date.now() });
+    for (const sc of SCOPES) for (const [to, toDh] of [[me.did, me.pub.dh], ['recovery', rec.pub.dh]]) wraps.push(await wrap({ tid: g.tid, s: sc, e: 1, key: ring[sc].keys[1], blind: ring[sc].blind, to, toDh, by: me }));
+    starting = { secret: rec.secret, sealed: { genesis: g.entry, tid: g.tid, mid, bundle: rec.bundle, wraps, ring: ringOut(ring), name: String(name || ''), email: String(email || '').trim().toLowerCase(), terms: ORG_TERMS_VERSION } };
+    return { secret: rec.secret };
+  },
+  async confirm(typed) {
+    if (!starting) throw new Error('no team is being started');
+    const got = typedBack(starting.secret, typed); if (!got.ok) return got;
+    await (await idb.open()).put('meta', 'draft', starting.sealed);
+    starting = null;
+    return { ok: true };
+  },
+  send: () => api.held('start', sendDraft),
+  async pending() { try { return (await idb.exists()) && !!(await (await idb.open()).get('meta', 'draft')); } catch { return false; } },
+};
+
+/* ----------------------------------------------------- joining ----------------------------------------------------- */
+// Everything of a log the server hands over in pages, verified from its first entry against the team's id (§7.6).
+async function wholeLog(tid, first, more) {
+  const entries = [...(first.log || [])]; let page = first;
+  for (let i = 0; page.more && i < 500; i++) { page = await more(entries.length); if (!Array.isArray(page.log) || !page.log.length) break; entries.push(...page.log); }
+  return { entries, state: await verify(entries, tid) };
+}
+// The keys in wraps made for `as` (this device, a join link, or the recovery key), each checked against the log.
+async function openWraps(tid, state, wraps, as, ring = {}) {
+  for (const w of Array.isArray(wraps) ? wraps : []) {
+    if (!w || w.to !== as.did || (ring[w.s] && ring[w.s].keys[w.e])) continue;
+    try {
+      await checkWrap(state, w);
+      const m = memberOf(state, w.by), k = await unwrap(w, { tid, me: as, byPub: state.members[m].devices[w.by].sign, kc: (state.kcs[w.s] || {})[w.e] });
+      ring[w.s] = { blind: ring[w.s] ? ring[w.s].blind : k.blind, keys: { ...(ring[w.s] ? ring[w.s].keys : {}), [w.e]: k.key } };
+    } catch { /* not a wrap this device takes: another holder's will do */ }
+  }
+  return ring;
+}
+async function myDevice() { const db = await idb.open(), dev = await db.get('meta', 'device'); if (!dev) throw new ApiError('unauthorised', { status: 401 }); return openDevice(dev.jwk, dev.pub); }
+// Wraps of every key in `ring` for this device itself: how it gets them back after its cache is lost (§6.4).
+async function wrapsToSelf(tid, state, ring, me) {
+  const out = [];
+  for (const s of scopesOf(state, me.did)) for (const e of Object.keys((ring[s] || { keys: {} }).keys).map(Number)) out.push(await wrap({ tid, s, e, key: ring[s].keys[e], blind: ring[s].blind, to: me.did, toDh: me.pub.dh, by: me }));
+  return out;
+}
+async function postSelf(t, wraps) { for (let i = 0; i < wraps.length; i += LIMITS.wrapsBatch) { try { await t._.req('wraps', { body: { wraps: wraps.slice(i, i + LIMITS.wrapsBatch) } }); } catch (e) { if (!(e instanceof ApiError)) throw e; } } }
+
+let waiter = null; // the join that waits: { tid, mid, done, stop() }
+async function admitted(tid, first) {
+  const me = await myDevice();
+  const { entries, state } = await wholeLog(tid, first, from => api.request('join', { query: { tid, from } }));
+  const mid = memberOf(state, me.did); if (!mid) throw new ApiError('not-invited', { status: 403 });
+  return adopt({ tid, entries, state, ring: await openWraps(tid, state, first.wraps, me), mid });
+}
+// join({ tid, mid, link }) → 'waiting' | 'strict' | Team. Without a link: this device's signed request is posted (the
+// same request again changes nothing), and while it waits the server is asked every few seconds, then more slowly;
+// join.wait() resolves to the Team once a team device has let it in. With a link (what readLink() gives, or the
+// fragment itself): the link's package is fetched and opened, and this device admits itself (§6.7).
+export async function join({ tid, mid, link } = {}) {
+  if (team) return team;
+  await tidy();
+  if (link) return joinByLink(typeof link === 'string' ? readLink(link) : link);
+  const me = await myDevice(), db = await idb.open();
+  const kept = await db.get('meta', 'joining'), req = kept && kept.tid === tid && kept.mid === mid && kept.req ? kept.req : await joinRequest(me, { tid, mid, terms: ORG_TERMS_VERSION, at: Date.now() });
+  const r = await api.request('join', { body: { tid, mid, req } });
+  if (r.state === 'admitted') return admitted(tid, await api.request('join', { query: { tid } }));
+  await db.put('meta', 'joining', { tid, mid, req, at: (kept && kept.at) || Date.now() });
+  if (!waiter || waiter.tid !== tid) {
+    if (waiter) waiter.stop();
+    let stopped = false, timer = 0, wake = () => {};
+    const done = (async () => {
+      for (let i = 0; !stopped; i++) {
+        await new Promise(res => { wake = res; timer = setTimeout(res, i < 20 ? TIMES.joinPollMs : i < 60 ? 5 * TIMES.joinPollMs : 20 * TIMES.joinPollMs); });
+        if (stopped || team) break;
+        try { const a = await api.request('join', { query: { tid }, quiet: true }); if (a.state === 'admitted') return await admitted(tid, a); } catch (e) { if (e instanceof ApiError && e.code === 'not-invited') { await db.del('meta', 'joining').catch(() => {}); throw e; } if (!(e instanceof ApiError)) throw e; }
+      }
+      return team;
+    })();
+    done.catch(() => {});
+    waiter = { tid, mid, done, stop() { stopped = true; clearTimeout(timer); wake(); } };
+  }
+  return r.state === 'strict' ? 'strict' : 'waiting';
+}
+join.pending = async () => { try { if (!(await idb.exists())) return null; const j = await (await idb.open()).get('meta', 'joining'); return j ? { tid: j.tid, mid: j.mid } : null; } catch { return null; } };
+join.wait = () => (waiter ? waiter.done : Promise.resolve(team));
+join.cancel = async () => { if (waiter) waiter.stop(); waiter = null; try { if (await idb.exists()) await (await idb.open()).del('meta', 'joining'); } catch { /* locked: it stays until the next start */ } };
+async function joinByLink(link) {
+  if (!link || !link.tid) throw new ApiError('bad-request', { status: 400 });
+  const { tid, mid, secret } = link, me = await myDevice();
+  const first = await api.request('pack', { params: { t: tid, mid } });
+  const { entries, state } = await wholeLog(tid, first, from => api.request('pack', { params: { t: tid, mid }, query: { from } }));
+  const m = has(state.members, mid) ? state.members[mid] : null;
+  if (!m || m.state !== 'invited' || !m.link || m.link.used) throw new ApiError('not-found', { status: 404 });
+  const as = await openLink(secret, first.pack, { sign: m.link.sign, dh: m.link.dh }, mid);              // KeyError('open'): not this invitation's link
+  const ring = await openWraps(tid, state, first.wraps, as);
+  const entry = await append(state, me, 'admit', { mid, device: { did: me.did, sign: me.pub.sign, dh: me.pub.dh }, via: 'link', proof: await linkProof(as, { tid, mid, did: me.did, prev: state.head }) }, Date.now());
+  const next = await reduce(state, entry);
+  await api.request('log', { params: { t: tid }, body: { prev: state.head, entries: [entry] }, head: state.n });
+  const kept = Object.fromEntries(Object.entries(ring).filter(([s]) => scopesOf(next, me.did).includes(s)));   // only the invitation's own pages
+  const t = await adopt({ tid, entries: [...entries, entry], state: next, ring: kept, mid });
+  await postSelf(t, await wrapsToSelf(tid, next, kept, me));
+  outbox.drain(t).catch(() => {});                       // the link's scopes are due now: this device changes their keys before it writes
+  return t;
+}
+// recover({ tid }, typed) → Team: a new device for the admin, by the recovery key (§6.6). The admission is signed by
+// the recovery key and removes every other device of the admin. team.admin.newRecovery must follow at once: until a
+// new recovery key is in the log, nothing else is taken.
+export async function recover({ tid }, typed) {
+  if (team) return team;
+  await tidy();
+  const me = await myDevice();
+  const first = await api.request('recovery', { params: { t: tid } });
+  const { entries, state } = await wholeLog(tid, first, from => api.request('recovery', { params: { t: tid }, query: { from } }));
+  const as = await openRecovery(typed, first.bundle, state.recovery);                                    // KeyError('open'): not this team's recovery key
+  const ring = await openWraps(tid, state, first.wraps, as);
+  const entry = await append(state, as, 'admit', { mid: state.admin, device: { did: me.did, sign: me.pub.sign, dh: me.pub.dh }, via: 'recovery' }, Date.now());
+  const next = await reduce(state, entry);
+  await api.request('log', { params: { t: tid }, body: { prev: state.head, entries: [entry] }, head: state.n });
+  const t = await adopt({ tid, entries: [...entries, entry], state: next, ring, mid: state.admin });
+  await postSelf(t, await wrapsToSelf(tid, next, ring, me));
+  return t;
+}
+
+/* ------------------------------------------------ leaving, removing ------------------------------------------------ */
+// This device's copy of the team, deleted: the cache, `logi-space`, the team's tab memory, the offline mark. Nothing
+// else on the device is touched.
+async function removeLocal() {
+  const t = team; if (t && t._.bc) t._.tell({ t: 'gone' });
+  end();
+  if (waiter) { waiter.stop(); waiter = null; }
+  await idb.destroy();
+  ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock);
+  await mark(false);
+}
+// remove(): on the person's tap ("Remove <team> from this device"; and the end of Leave team).
+export const remove = () => removeLocal();
+// leave() → held: the member leaves the team. The `leave` entry is signed and sent; once the server has taken it
+// this device's copy is deleted. Offline, it is held and sent when the connection is back.
+export function leave() {
+  return api.held('leave', async () => {
+    const t = team || (await resume()); if (!t) return true;
+    const x = t._;
+    if (!x.gone) await x.run(() => x.out.log(s => (memberOf(s, x.me.did) ? { op: 'leave', body: {} } : null)));
+    await removeLocal();
+    return true;
+  });
+}

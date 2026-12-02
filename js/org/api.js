@@ -1,0 +1,180 @@
+// Vdex for Organisations: the one way a device talks to the organisation's server (docs/organisations-design.md
+// §10.2, §11.6, §25.7; the routes as track S1 built them, cloudflare/org/index.mjs). Every address is the page's own
+// origin and relative (`/org/…`), so the same code runs on the website, in the store apps and in the desktop app, whose
+// own local server passes `/org/` on. It adds the sign-in token, renews a token near its end, waits and tries again
+// when the server says `busy`, and turns every refusal into an ApiError with the server's own code.
+//
+// What is kept, sealed, in the team's cache (js/org/idb.js): `meta.session` (the token, its end, the address's hash,
+// the team and member it is in, and the person's own address, which the server is given again when a team is started
+// or joined so that it can send the one new-device email) and `meta.device` (this device's two private keys).
+import { ROUTES, route, TIMES, ORG_TERMS_VERSION } from './proto.js';
+import { newDevice, openDevice } from './keys.js';
+import { open, exists } from './idb.js';
+
+// code: a key of ERR, or `offline` (the request could not be sent), `timeout`, `cancelled` (a held request stopped).
+export class ApiError extends Error {
+  constructor(code, { status = 0, retry = 0, body = null } = {}) { super(code); this.name = 'ApiError'; this.code = code; this.status = status; this.retry = retry; this.body = body; }
+}
+const sleep = (ms, signal) => new Promise((res, rej) => { const t = setTimeout(res, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(signal.reason || new DOMException('Aborted', 'AbortError')); }, { once: true }); });
+
+/* --------------------------------------------- online, and who listens --------------------------------------------- */
+const listeners = { online: new Set(), offline: new Set(), 'signed-out': new Set() };
+const emit = (name, data) => { for (const fn of [...listeners[name]]) { try { fn(data); } catch (e) { console.warn('org:', e); } } };
+export function on(name, fn) { if (!listeners[name]) throw new Error('no such event: ' + name); listeners[name].add(fn); return () => listeners[name].delete(fn); }
+// Online: the browser says so, and the last request that was sent got an answer.
+let reached = true;
+export const online = () => reached && (typeof navigator === 'undefined' || navigator.onLine !== false);
+const reach = up => { const was = online(); reached = up; const now = online(); if (now !== was) emit(now ? 'online' : 'offline'); };
+if (typeof addEventListener === 'function') {
+  addEventListener('online', () => { reached = true; emit('online'); });
+  addEventListener('offline', () => emit('offline'));
+}
+
+/* ------------------------------------------------ the session ------------------------------------------------ */
+let kept; // undefined: not read yet; null: signed out
+// Reading never makes the cache: a device that is in no team and has never signed in keeps nothing at all.
+const meta = async (key, value) => { if (value === undefined || value === null) { if (!(await exists())) return undefined; } const db = await open(); if (value === undefined) return db.get('meta', key); if (value === null) return db.del('meta', key); return db.put('meta', key, value); };
+const read = async () => { if (kept === undefined) { try { kept = (await meta('session')) || null; } catch { return null; } } return kept; }; // (a locked or missing cache: no session, and asked again next time)
+const pub = s => (s ? { token: s.token, exp: s.exp, ah: s.ah, mid: s.mid || null, tid: s.tid || null } : null);
+export async function session() { return pub(await read()); }
+export async function signOut() { const had = await read(); kept = null; me = undefined; try { await meta('session', null); } catch { /* no cache to forget it in */ } if (had) emit('signed-out'); }
+// This device: its keys are made once, at its first sign-in, and rest sealed in the cache.
+let me;
+async function device(make) {
+  if (me) return me;
+  let d = await meta('device');
+  if (!d) { if (!make) return null; const fresh = await newDevice(); d = { did: fresh.did, pub: fresh.pub, jwk: fresh.jwk }; await meta('device', d); }
+  return (me = await openDevice(d.jwk, d.pub));
+}
+const kindOf = () => signIn.kind || (typeof window !== 'undefined' && window.vdexDesktop ? 'desktop' : typeof window !== 'undefined' && window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'ios' ? 'ios' : 'web');
+// A token is good for 30 days and is renewed in its last week, by a challenge this device signs (§10.3).
+const RENEW = 7 * TIMES.day;
+let renewing = null, lastAt = 0;
+async function fresh() {
+  const s = await read();
+  if (!s || s.exp - Date.now() > RENEW) return s;
+  renewing = renewing || (async () => {
+    try {
+      const dev = await device(false); if (!dev) return;
+      const at = (lastAt = Math.max(Date.now(), lastAt + 1)), r = await send('authRefresh', { body: { token: s.token, at, sig: await dev.sign('auth', { token: s.token, at }) }, quiet: true }, null);
+      kept = { ...s, token: r.token, exp: r.exp }; await meta('session', kept);
+    } catch (e) { if (e instanceof ApiError && (e.code === 'unauthorised' || e.code === 'removed')) await signOut(); } // any other failure: the token in hand is tried as it is
+  })().finally(() => { renewing = null; });
+  await renewing;
+  return read();
+}
+
+/* ------------------------------------------------ one request ------------------------------------------------ */
+const POSTS = ['authStart', 'authVerify', 'authRefresh', 'authForget', 'teamsCheck', 'teams', 'push', 'wraps', 'wrapRefuse', 'joinRefuse', 'invitePrepare', 'inviteResend', 'msg', 'read', 'files', 'fileDone', 'number', 'ticket', 'buyTicket', 'archive', 'end', 'noInvites', 'webhook', 'admin'];
+const OPEN = ['status', 'price', 'authStart', 'authVerify', 'authRefresh', 'buy', 'noInvites'];
+const methodOf = (name, o) => o.method || (name === 'chunk' ? (o.bytes ? 'PUT' : 'GET') : POSTS.includes(name) || o.body !== undefined ? 'POST' : 'GET');
+const codeOf = status => (status === 401 ? 'unauthorised' : status === 404 ? 'not-found' : status === 413 ? 'too-large' : status === 429 ? 'busy' : status === 503 ? 'not-ready' : 'server');
+async function send(name, o, s) {
+  const method = methodOf(name, o), headers = {};
+  if (s) headers.Authorization = 'Bearer ' + s.token;
+  if (o.head !== undefined && o.head !== null) headers['X-Org-Head'] = String(o.head); // this device's own verified log head (§7.6)
+  let body;
+  if (o.bytes) { body = o.bytes; headers['Content-Type'] = 'application/octet-stream'; }
+  else if (o.body !== undefined) {
+    // The person's own address rides with a start and a join, always: without it the server sends no new-device email.
+    const b = s && s.email && (name === 'teams' || name === 'join') && o.body && o.body.email === undefined ? { ...o.body, email: s.email } : o.body;
+    body = JSON.stringify(b); headers['Content-Type'] = 'application/json';
+  }
+  const q = o.query ? '?' + new URLSearchParams(Object.entries(o.query).filter(([, v]) => v !== undefined && v !== null && v !== '')) : '';
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(new ApiError('timeout')), o.bytes || name === 'chunk' || name === 'push' ? 120e3 : 30e3);
+  const outer = o.signal; if (outer) { if (outer.aborted) stop.abort(outer.reason); else outer.addEventListener('abort', () => stop.abort(outer.reason), { once: true }); }
+  let res;
+  try { res = await fetch(route(name, o.params || {}) + (q === '?' ? '' : q), { method, headers, body, signal: stop.signal, cache: 'no-store', credentials: 'omit', redirect: 'manual' }); }
+  catch (e) {
+    clearTimeout(timer);
+    if (outer && outer.aborted) throw e;                                  // the caller stopped it: its own error
+    if (stop.signal.aborted) throw new ApiError('timeout');
+    if (!o.quiet) reach(false); else reached = false;
+    throw new ApiError('offline');
+  }
+  try {
+    if (res.ok && name === 'chunk' && method === 'GET') { const bytes = new Uint8Array(await res.arrayBuffer()); reach(true); return bytes; }
+    let data = null; try { data = await res.json(); } catch { /* not JSON: an error page from something in between */ }
+    reach(true);
+    if (res.ok && data && typeof data === 'object') return data;
+    const code = data && typeof data.error === 'string' ? data.error : res.ok ? 'server' : codeOf(res.status);
+    throw new ApiError(code, { status: res.status, retry: data && Number(data.retry) > 0 ? Number(data.retry) : 0, body: data });
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    if (outer && outer.aborted) throw e;
+    throw new ApiError(stop.signal.aborted ? 'timeout' : 'offline');     // the answer broke off on its way
+  } finally { clearTimeout(timer); }
+}
+// request(name, { params, query, body, bytes, signal, quiet, head, method }) → json, or bytes for a chunk that is read.
+// name: a key of ROUTES. `head`: this device's log head, for a team's routes. `quiet`: a failure to reach the server
+// is not announced (a poll in the background). `method`: only where a path has more than the usual one (DELETE).
+export async function request(name, o = {}) {
+  if (!Object.prototype.hasOwnProperty.call(ROUTES, name)) throw new Error('no such route: ' + name);
+  const began = Date.now(), free = OPEN.includes(name);
+  for (;;) {
+    const s = free ? null : await fresh();
+    if (!free && !s) throw new ApiError('unauthorised', { status: 401 });
+    try { return await send(name, o, s); } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      // Busy: wait as long as the server says and ask again, for half a minute at most in all.
+      if (e.code === 'busy' && e.retry > 0 && Date.now() - began + e.retry <= TIMES.busyWaitMs) { await sleep(e.retry + 20, o.signal); continue; }
+      // A token the server no longer takes: this device is signed out (its team's copy stays as it is).
+      if (e.code === 'unauthorised' && !free && kept && kept.token === s.token) await signOut();
+      throw e;
+    }
+  }
+}
+
+/* ------------------------------------------------- status, sign-in ------------------------------------------------- */
+let stat = null;
+// GET /org/status → { mode, apps, v, min, terms }, kept for an hour ({ mode: 'off' } and nothing else while off).
+export async function status({ fresh: again = false } = {}) {
+  if (!again && stat && Date.now() - stat.at < TIMES.statusTeamMs) return stat.value;
+  const value = await request('status');
+  stat = { at: Date.now(), value };
+  return value;
+}
+// signIn.start(email, purpose) → { left }: a 6-digit code is emailed (purpose: 'start' | 'join' | 'recover' | 'forget').
+// signIn.verify(email, code, purpose, me?) → the session, with `role` and the address's `invitations`. `me`: a Device to
+// sign in as; without one, this device's own keys are used, and made at its first sign-in.
+// signIn.kind: which app this is ('web' | 'play' | 'ios' | 'desktop'), set by the shell before the first sign-in.
+export const signIn = {
+  kind: '',
+  async start(email, purpose) { const r = await request('authStart', { body: { email, purpose, terms: ORG_TERMS_VERSION } }); return { left: r.left }; },
+  async verify(email, code, purpose, as) {
+    const dev = as && typeof as.sign === 'function' ? as : await device(true), at = Date.now();
+    const proof = await dev.sign('auth', { email, purpose, did: dev.did, at });
+    const r = await request('authVerify', { body: { email, code: String(code), purpose, device: { did: dev.did, sign: dev.pub.sign, dh: dev.pub.dh, kind: kindOf() }, at, proof } });
+    kept = { token: r.token, exp: r.exp, ah: r.ah, mid: r.in ? r.in.mid : null, tid: r.in ? r.in.tid : null, email: String(email).trim().toLowerCase(), did: dev.did };
+    await meta('session', kept);
+    return { ...pub(kept), role: r.in ? r.in.role : null, invitations: r.invitations || [] };
+  },
+};
+
+/* ------------------------------------------------ held requests ------------------------------------------------ */
+// held(name, fn) → { done, cancel() }: the one way a screen may say "Vdex will try again" (§11.6). fn is run now;
+// when the server could not be reached, or was busy or closed, it is run again when the connection returns and every
+// half minute, until it answers. The name is kept in `meta.held` until then, so the next start knows there is
+// something to finish (held.names() lists them; whoever asked gives fn again). A refusal ends it: `done` rejects.
+const WAIT = ['offline', 'timeout', 'server', 'not-ready', 'closed', 'busy', 'busy-day'];
+const mark = async (name, on) => { try { if (!(await exists())) return; const all = (await meta('held')) || {}; if (on) all[name] = all[name] || Date.now(); else delete all[name]; await meta('held', all); } catch { /* no cache: it is held for this visit only */ } };
+export function held(name, fn) {
+  let stopped = false, wake = () => {};
+  const off = on('online', () => wake());
+  const done = (async () => {
+    try {
+      await mark(name, true);
+      for (;;) {
+        if (stopped) throw new ApiError('cancelled');
+        try { const v = await fn(); await mark(name, false); return v; } catch (e) {
+          if (stopped) throw new ApiError('cancelled');
+          if (!(e instanceof ApiError) || !WAIT.includes(e.code)) { await mark(name, false); throw e; }
+        }
+        await new Promise(res => { const t = setTimeout(res, TIMES.heldRetryMs); wake = () => { clearTimeout(t); res(); }; });
+      }
+    } finally { off(); }
+  })();
+  done.catch(() => {}); // whoever holds `done` hears it; nobody else needs to
+  return { done, cancel() { stopped = true; wake(); return mark(name, false); } };
+}
+held.names = async () => { try { return Object.keys((await meta('held')) || {}); } catch { return []; } };
