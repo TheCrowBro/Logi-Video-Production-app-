@@ -318,7 +318,7 @@ export function moneyNudge() {
 const slug = s => String(s || 'doc').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 export function moneyPage(b, kind, go) {
   if (!can('money')) return h('div');
-  const K = KINDS[kind], doc = docOf(b, kind), refresh = () => go({}), wait = doc && !doc.number;
+  const K = KINDS[kind], doc = docOf(b, kind), refresh = () => go({}), wait = spaceShown() && doc && !doc.number;
   if (wait) takeNumber(b.id, kind);
   const to = billTo(b), emails = to.contacts.map(s => (s.email || '').trim()).filter(Boolean);
   // On a booking added from a shared link the contacts the link brought are not written to (billTo above), so the

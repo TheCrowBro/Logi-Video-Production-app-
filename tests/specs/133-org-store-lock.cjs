@@ -518,6 +518,10 @@ async function modulesGroup(browser) {
     store.loadSample(); const mineId = store.personalDb().bookings[0].id;
     const nextBox = () => [...money.billingPanel().querySelectorAll('input')].some(x => /^Next (quote|invoice) number$/.test(x.getAttribute('aria-label')));
     out.personal = { next: money.nextNumber('quote'), block: !!money.moneyBlock(store.db.bookings[0], () => {}), budget: !!money.budgetBlock(store.db.bookings[0]), nextBox: nextBox() };
+    // (a document of the person's own that has no number, from an old file, is no document "waiting for its number")
+    store.update(d => { d.bookings[0].quote = { number: '', date: T.today, status: 'Draft', lines: [], taxRate: 0, calc: 2, updatedAt: Date.now() }; });
+    { const el = money.moneyPage(store.db.bookings[0], 'quote', () => {}); out.personal.noNumber = { says: /Gets its number/.test(el.textContent), print: [...el.querySelectorAll('button')].some(x => /Print/.test(x.textContent)), sent: [...el.querySelectorAll('button')].some(x => /Mark as sent/.test(x.textContent)) }; }
+    store.update(d => { delete d.bookings[0].quote; });
     const t = T.t = T.team(); store.showSpace(t);
     t.cans.money = false; const b = t.db.bookings[0];
     out.none = { block: money.moneyBlock(b, () => {}), budget: money.budgetBlock(b), page: money.moneyPage(b, 'quote', () => {}).textContent, overview: (money.openMoney(), document.querySelectorAll('.sheet').length) };
@@ -529,7 +533,7 @@ async function modulesGroup(browser) {
     out.mineId = mineId;
     return out;
   });
-  ok('with no team, quote numbers, the "next number" boxes and the money and budget blocks are as before', /^Q-\d{4}$/.test(r.personal.next) && r.personal.block && r.personal.budget && r.personal.nextBox, r.personal);
+  ok('with no team, quote numbers, the "next number" boxes and the money and budget blocks are as before', /^Q-\d{4}$/.test(r.personal.next) && r.personal.block && r.personal.budget && r.personal.nextBox && !r.personal.noNumber.says && r.personal.noNumber.print && r.personal.noNumber.sent, r.personal);
   ok('a member without Money gets no Money block, no Budget block, no quote or invoice page and no overview', r.none.block === null && r.none.budget === null && r.none.page === '' && r.none.overview === 0, r.none);
   ok('…and a member with Money gets them', r.withMoney.block && r.withMoney.budget, r.withMoney);
   ok('in a team nextNumber() proposes none and the billing settings offer no "next number" box: numbers are the server\'s', r.withMoney.next === '' && r.admin.nextBox === false, { next: r.withMoney.next, nextBox: r.admin.nextBox });
