@@ -1,0 +1,160 @@
+// Vdex for Organisations, the server: signing in (docs/organisations-design.md §10.3, §10.5, §11.2, §11.5). The same
+// 6-digit code by email the website's licence uses, with records and limits of its own. What holds everywhere here:
+//  - neither an answer nor its timing says whether an address is known: `auth/start` answers { sent: true, left } half
+//    a second after it was asked, whoever the address is, and the email (if one goes) is sent after the answer;
+//  - a sign-in is bound to a device: the device signs for the address, the purpose and its own id with the key it
+//    sends, and the token names that device. A token is renewed only by a challenge that device signs;
+//  - the address itself is used in passing (to hash it, and to send to it) and kept nowhere.
+// The code's own record (hash, expiry, tries) is the address's Mailbox (mailbox.mjs).
+import { ORG_TERMS_ACCEPTED, DEVICE_KINDS, LIMITS } from '../../js/org/proto.js';
+import { didOf, hashOf, verify as verifySig } from '../../js/org/keys.js';
+import { dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
+import { readJson, readText, joinLimit } from './router.mjs';
+import { send, codeMail, plainPage } from './mail.mjs';
+import { cleanEmail, isReview, checkReview, requesterOf } from '../worker.mjs';
+
+const PURPOSES = ['start', 'join', 'recover', 'forget'];
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const pass = r => reply(r.body, r.status);
+const reviewer = (env, email) => !!env.LICENCES && isReview(env, email); // the store reviewers' fixed address and code, as for the licence
+
+// `Authorization: Bearer <token>` → the token's payload, or null.
+export async function bearer(request, env) {
+  const m = /^Bearer (\S+)$/.exec(request.headers.get('Authorization') || '');
+  return m ? readToken(env, m[1]) : null;
+}
+// ORG=beta: only the addresses the owner listed can start a team (those a beta team invites sign in to join).
+const betaTags = new Map();
+export async function betaListed(env, ah) {
+  if (modeOf(env) !== 'beta') return true;
+  const list = String(conf(env, 'ORG_BETA_EMAILS') || '');
+  if (!betaTags.has(list)) { if (betaTags.size > 4) betaTags.clear(); betaTags.set(list, Promise.all(list.split(',').map(cleanEmail).filter(Boolean).map(e => ahOf(env, e)))); }
+  return (await betaTags.get(list)).includes(ah);
+}
+// The requester's tags for trial starts: this 30-day window's and the one before, so 30 days slide (meter.mjs).
+const trialTags = async (env, who) => { const w = Math.floor(Date.now() / (30 * DAY)); return [await tagOf(env, who, 'w' + w), await tagOf(env, who, 'w' + (w - 1))]; };
+
+/* -------------------------------------------------- open routes -------------------------------------------------- */
+// POST /org/auth/start { email, purpose, terms } → { sent: true, left }.
+export async function authStart(request, env, ctx, who) {
+  const began = Date.now(), b = await readJson(request), email = cleanEmail(b.email), purpose = b.purpose;
+  if (!email || !PURPOSES.includes(purpose)) refuse('bad-request');
+  if ((purpose === 'start' || purpose === 'join') && !ORG_TERMS_ACCEPTED.includes(b.terms)) refuse('terms');
+  const ah = await ahOf(env, email);
+  if (purpose === 'start' && !(await betaListed(env, ah))) refuse('beta');
+  // The requester's own count and the day's share come first, so neither says anything about the address.
+  const ask = await meter(env, 'code-ask', { tag: await tagOf(env, who, dayOf()), purpose });
+  if (ask.status !== 200) refuse('server');
+  if (!ask.body.ok) refuse('busy', { retry: ask.body.retry });
+  if (!ask.body.room) refuse('mail-cap', { retry: untilTomorrow() });
+  let left = ask.body.left;
+  if (!reviewer(env, email)) { // that address is never emailed a code and nothing is stored for it
+    const r = await mailbox(env, ah, 'start', { ah, purpose, tag: await tagOf(env, who, dayOf()) });
+    if (r.status !== 200) refuse('server');
+    left = Math.min(left, r.body.left);
+    if (r.body.send) ctx.waitUntil(sendCode(env, email, r.body.code, purpose, r.body.teams));
+  }
+  await new Promise(done => setTimeout(done, Math.max(0, limit('authStartMs', 500) - (Date.now() - began))));
+  return reply({ sent: true, left });
+}
+// The email goes after the answer, if its class still has room in the day's share (and, for a team that has not paid,
+// in that team's three a day).
+async function sendCode(env, email, code, purpose, teams) {
+  const room = await meter(env, 'mail-take', { cls: purpose === 'start' ? 'start' : 'code', teams: purpose === 'start' ? [] : teams });
+  if (room.status === 200 && room.body.ok) await send(env, { to: email, ...codeMail(code, purpose) });
+}
+// POST /org/auth/verify { email, code, purpose, device: { did, sign, dh, kind }, at, proof } → { token, exp, ah, in?, invitations }.
+// `proof` is the device's signature over 'vdex-org auth v1\n' + canon({ email, purpose, did, at }), with the email as sent.
+export async function authVerify(request, env, ctx) {
+  const b = await readJson(request), email = cleanEmail(b.email), purpose = b.purpose, code = String(b.code || '').replace(/\D/g, ''), dev = b.device;
+  if (!email || typeof b.email !== 'string' || !PURPOSES.includes(purpose) || code.length !== 6 || !isObj(dev) || !DEVICE_KINDS.includes(dev.kind) || !Number.isSafeInteger(b.at)) refuse('bad-request');
+  let did; try { did = await didOf(dev); } catch { refuse('bad-request'); }
+  if (did !== dev.did || !(await verifySig(dev.sign, 'auth', { email: b.email, purpose, did, at: b.at }, b.proof))) refuse('bad-request');
+  const ah = await ahOf(env, email), th = await thOf(env, email), who = { ah, purpose, did, sign: dev.sign, kind: dev.kind, th };
+  let r;
+  if (reviewer(env, email)) { if (!(await checkReview(env, code, requesterOf(request)))) refuse('code'); r = await mailbox(env, ah, 'verify', { ...who, trusted: true }); }
+  else r = await mailbox(env, ah, 'verify', { ...who, code });
+  if (r.status !== 200) refuse(r.body.error === 'tries' ? 'tries' : r.body.error === 'code' ? 'code' : 'server');
+  const iat = r.body.iat, exp = iat + LIMITS.tokenDays * DAY, at = r.body.in;
+  // The admin's address is given to their team after each sign-in, for notices (§10.9); it is kept sealed there.
+  if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email } }));
+  return reply({ token: await signToken(env, { ah, did, kind: dev.kind, iat, exp, jti: randomId(9) }), exp, ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations: r.body.invitations });
+}
+// POST /org/auth/refresh { token, at, sig }: the device signs 'vdex-org auth v1\n' + canon({ token, at }).
+export async function authRefresh(request, env) {
+  const b = await readJson(request), v = typeof b.token === 'string' ? await readToken(env, b.token) : null;
+  if (!v) refuse('unauthorised');
+  const r = await mailbox(env, v.ah, 'refresh', { did: v.did, iat: v.iat, token: b.token, at: b.at, sig: b.sig });
+  if (r.status !== 200) refuse(r.body.error === 'removed' ? 'removed' : 'unauthorised');
+  const exp = r.body.iat + LIMITS.tokenDays * DAY;
+  return reply({ token: await signToken(env, { ah: v.ah, did: v.did, kind: v.kind, iat: r.body.iat, exp, jti: randomId(9) }), exp });
+}
+// The link in an invitation email. GET shows one button and changes nothing; POST is the button.
+export async function noInvites(request, env) {
+  const url = new URL(request.url);
+  const k = request.method === 'GET' ? url.searchParams.get('k') : new URLSearchParams(await readText(request, 4096)).get('k');
+  const v = k ? await readTicket(env, 'no-invites', k) : null;
+  if (!v || typeof v.ah !== 'string') refuse('not-found');
+  if (request.method === 'GET') return plainPage(200, 'Vdex invitations', `<h1>Invitations to teams on Vdex</h1><p>Press the button and this email address will not be invited to a team on Vdex again.</p><form method="post" action="/org/no-invites"><input type="hidden" name="k" value="${k.replace(/[^A-Za-z0-9._-]/g, '')}"><button type="submit">Don't invite this address again</button></form>`);
+  await mailbox(env, v.ah, 'no-invites', {});
+  return plainPage(200, 'Vdex invitations', '<h1>This address will not be invited again.</h1><p>If you change your mind, sign in on the join screen of Vdex with this address.</p>');
+}
+
+/* ------------------------------------------------ signed-in routes ------------------------------------------------ */
+// GET /org/me → { ah, in?, invitations, trial }.
+export async function me(request, env, ctx, auth) {
+  const r = await mailbox(env, auth.ah, 'peek', { iat: auth.iat });
+  if (r.status !== 200) refuse('unauthorised');
+  const mark = r.body.th ? await trialbox(env, r.body.th, 'trial-peek', {}) : null, at = r.body.in;
+  return reply({ ah: auth.ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations: r.body.invitations, trial: mark && mark.body.trial === 'used' ? 'used' : 'free' });
+}
+// POST /org/auth/forget { code }: Delete my organisation sign-in. What stays is the trial mark, and nothing else.
+export async function authForget(request, env, ctx, auth) {
+  const b = await readJson(request);
+  const r = await mailbox(env, auth.ah, 'forget', { ah: auth.ah, iat: auth.iat, did: auth.did, code: String(b.code || '').replace(/\D/g, '') });
+  if (r.status !== 200) refuse(['in-team', 'code', 'tries', 'unauthorised'].includes(r.body.error) ? r.body.error : 'server');
+  return reply({ ok: true, kept: ['trial-mark'] });
+}
+// POST /org/teams/check → { trial: 'free' | 'used' | 'full', apps }.
+export async function teamsCheck(request, env, ctx, auth, who) {
+  if (!(await betaListed(env, auth.ah))) refuse('beta');
+  const r = await mailbox(env, auth.ah, 'peek', { iat: auth.iat });
+  if (r.status !== 200) refuse('unauthorised');
+  if (r.body.in) refuse('other-team');
+  const mark = r.body.th ? await trialbox(env, r.body.th, 'trial-peek', {}) : null;
+  let trial = !mark || mark.body.trial === 'used' ? 'used' : 'free';
+  if (trial === 'free') { const room = await meter(env, 'trial-peek', { tags: await trialTags(env, who) }); if (room.status !== 200 || room.body.trial !== 'free') trial = 'full'; }
+  return reply({ trial, apps: appsOf(env) });
+}
+// POST /org/teams { genesis, bundle, wraps, terms, email? } → 201 { tid, billing }; the same genesis again → 200.
+export async function teamsStart(request, env, ctx, auth, who) {
+  const b = await readJson(request, 256 * 1024);
+  // Starting a team in the Play and iPhone apps is off until the owner switches it on (decision 1).
+  if ((auth.kind === 'play' || auth.kind === 'ios') && appsOf(env) !== 'on') refuse('apps');
+  if (!(await betaListed(env, auth.ah))) refuse('beta');
+  if (!ORG_TERMS_ACCEPTED.includes(b.terms)) refuse('terms');
+  if (!isObj(b.genesis)) refuse('bad-request');
+  let tid; try { tid = 't_' + (await hashOf(b.genesis)).slice(0, 22); } catch { refuse('bad-request'); }
+  return pass(await team(env, tid, 'start', { x: { ...auth, tid, tags: await trialTags(env, who) }, b }));
+}
+// POST /org/join { tid, mid, req, email? } → { state }. GET /org/join[?tid=] → { state, log?, wraps? }.
+export async function join(request, env, ctx, auth, who) {
+  const url = new URL(request.url);
+  if (request.method === 'POST') {
+    const b = await readJson(request);
+    if (typeof b.tid !== 'string' || !/^t_[A-Za-z0-9_-]{22}$/.test(b.tid)) refuse('bad-request');
+    joinLimit(who, false);
+    const r = await team(env, b.tid, 'join', { x: { ...auth, tid: b.tid }, b });
+    if (r.status === 200 && r.body.fresh) joinLimit(who, true); // a repeat is no new request
+    if (r.status === 200) delete r.body.fresh;
+    return pass(r);
+  }
+  const from = Number(url.searchParams.get('from')) || 0; let tids = [url.searchParams.get('tid')].filter(t => t && /^t_[A-Za-z0-9_-]{22}$/.test(t));
+  if (!tids.length) {
+    const box = await mailbox(env, auth.ah, 'peek', { iat: auth.iat });
+    if (box.status !== 200) refuse('unauthorised');
+    tids = [...(box.body.in ? [box.body.in.tid] : []), ...box.body.invitations.map(i => i.tid)].slice(0, 6);
+  }
+  for (const tid of tids) { const r = await team(env, tid, 'joinState', { x: { ...auth, tid }, b: { from } }); if (r.status === 200) return pass(r); }
+  return no('not-invited');
+}
