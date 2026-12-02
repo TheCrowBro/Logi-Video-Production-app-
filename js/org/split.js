@@ -71,13 +71,24 @@ export function join(kind, core, money) {
 // The fields a device cannot see into (FOREIGN: a booking's crew, kit and venue; a log's booking), put back as they
 // were before an edit, whatever a form wrote, for every page of `scopes` the device lacks. `before`: the copy before
 // the edit; with none (a record made new on this device) the record is returned as it is.
+// A booking's crewStatus and crewCall are keyed by crew ids and by the ids of its own hire rows (js/workflow.js).
+// The hire rows are the booking's own, so on a device without Crew only the entries that are not a hire row's are
+// put back: what the member set for a hired person stands, and a deleted hire row's entries go with it.
+const HIRE_KEYED = { booking: ['crewStatus', 'crewCall'] };
+const hireIds = (...copies) => new Set(copies.flatMap(c => (Array.isArray(c.hires) ? c.hires : []).map(rowId).filter(id => id !== null)));
 export function foreign(kind, record, before, scopes) {
   const rule = typeof kind === 'string' && has(FOREIGN, kind) ? FOREIGN[kind] : null;
   if (!rule || !isObj(record) || !isObj(before)) return record;
-  const held = Array.isArray(scopes) ? scopes : [], out = { ...record };
+  const held = Array.isArray(scopes) ? scopes : [], out = { ...record }, own = has(HIRE_KEYED, kind) ? HIRE_KEYED[kind] : [];
   for (const scope of Object.keys(rule)) {
     if (held.includes(scope)) continue;
-    for (const f of rule[scope]) { if (has(before, f)) out[f] = before[f]; else delete out[f]; }
+    for (const f of rule[scope]) {
+      if (!own.includes(f)) { if (has(before, f)) out[f] = before[f]; else delete out[f]; continue; }
+      const hires = hireIds(record, before), was = has(before, f) && isObj(before[f]) ? before[f] : {}, now = has(record, f) && isObj(record[f]) ? record[f] : {}, map = {};
+      for (const k of Object.keys(was)) if (!INERT.includes(k) && !hires.has(k)) map[k] = was[k];
+      for (const k of Object.keys(now)) if (!INERT.includes(k) && hires.has(k)) map[k] = now[k];
+      if (has(before, f) || Object.keys(map).length) out[f] = map; else delete out[f];
+    }
   }
   return out;
 }

@@ -512,6 +512,17 @@ async function cases(arg) {
     t('foreign(): a member with Bookings alone saves a booking, and its crew, kit and venue are as they were', same(split.foreign('booking', saved, before, ['team', 'bookings']), { ...before, date: '2026-12-03', title: 'Harbour, day 2' }));
     t('foreign(): only the pages the device lacks are put back', same(split.foreign('booking', saved, before, ['team', 'bookings', 'crew', 'venues']), { ...saved, gear: ['g1'], gearQty: { g1: 2 }, kits: ['k1'] }) && same(split.foreign('booking', saved, before, ['team', 'bookings', 'crew', 'gear', 'venues']), saved));
     t('foreign(): a field the copy before did not have, on a page the device lacks, is not let in', same(split.foreign('booking', { id: 'b1', date: '2026-12-02', crew: ['c9'], venueId: 'v9', kits: ['k9'] }, { id: 'b1', date: '2026-12-02' }, ['team', 'bookings']), { id: 'b1', date: '2026-12-02' }));
+    // crewStatus and crewCall are keyed by crew ids and by the booking's own hire rows' ids: the hire rows' entries are the member's to change
+    const hb = { id: 'b1', date: '2026-12-02', crew: ['c1'], hires: [{ id: 'h1', name: 'Sam' }, { id: 'h2', name: 'Jo' }], crewStatus: { c1: 'confirmed', h1: 'asked', h2: 'asked' }, crewCall: { c1: '07:00', h2: '06:30' } }, noCrew = ['team', 'bookings'];
+    const hs1 = split.foreign('booking', { ...hb, crewStatus: { c1: 'confirmed', h1: 'confirmed', h2: 'asked' }, crewCall: { c1: '07:00', h1: '08:00', h2: '06:30' } }, hb, noCrew);
+    t('foreign(): without Crew, a hired person\'s status and call time changed by the member stand', same(hs1.crewStatus, { c1: 'confirmed', h1: 'confirmed', h2: 'asked' }) && same(hs1.crewCall, { c1: '07:00', h1: '08:00', h2: '06:30' }));
+    const hs2 = split.foreign('booking', { ...hb, crew: [], crewStatus: { c1: 'declined', c9: 'confirmed', h1: 'asked', h2: 'asked' }, crewCall: { h2: '06:30' } }, hb, noCrew);
+    t('foreign(): without Crew, a crew member\'s status and call time are put back as they were, and none is let in', same(hs2.crewStatus, hb.crewStatus) && same(hs2.crewCall, hb.crewCall) && same(hs2.crew, ['c1']));
+    const hs3 = split.foreign('booking', { ...hb, hires: [hb.hires[0]], crewStatus: { c1: 'confirmed', h1: 'asked' }, crewCall: { c1: '07:00' } }, hb, noCrew);
+    t('foreign(): without Crew, a hire row deleted takes its status and call time with it, and the crew\'s stay', same(hs3.crewStatus, { c1: 'confirmed', h1: 'asked' }) && same(hs3.crewCall, { c1: '07:00' }) && hs3.hires.length === 1);
+    const hs4 = split.foreign('booking', { ...hb, hires: [...hb.hires, { id: 'h3', name: 'Mika' }], crewStatus: { h1: 'asked', h2: 'asked', h3: 'confirmed' }, crewCall: { h3: '09:00' } }, hb, noCrew);
+    t('foreign(): without Crew, a hire row added brings its own status and call time; a form that wrote no crew entries wipes none', same(hs4.crewStatus, { c1: 'confirmed', h1: 'asked', h2: 'asked', h3: 'confirmed' }) && same(hs4.crewCall, { c1: '07:00', h3: '09:00' }));
+    t('foreign(): with Crew, both maps are the member\'s as written; a hire row called __proto__ plants nothing', same(split.foreign('booking', { ...hb, crewStatus: {} }, hb, ['team', 'bookings', 'crew']).crewStatus, {}) && split.foreign('booking', JSON.parse('{"id":"b1","hires":[{"id":"__proto__"}],"crewStatus":{"__proto__":{"polluted":1}}}'), hb, noCrew).crewStatus.polluted === undefined && ({}).polluted === undefined);
     t('foreign(): a log keeps its booking for a member without Bookings; a record made new is left as written; other kinds have nothing foreign', same(split.foreign('log', { id: 'l', title: 't' }, { id: 'l', bookingId: 'b1' }, ['team', 'tcnotes']), { id: 'l', title: 't', bookingId: 'b1' }) && same(split.foreign('booking', saved, null, ['team', 'bookings']), saved) && same(split.foreign('crew', { id: 'c' }, { id: 'c', x: 1 }, []), { id: 'c' }));
     t('kindOfList() and listOfKind(): the store\'s lists and their kinds', Object.entries(proto.LIST_KIND).every(([list, kind]) => split.kindOfList(list) === kind && split.listOfKind(kind) === list) && split.kindOfList('shifts') === null && split.listOfKind('bmoney') === null && split.kindOfList('__proto__') === null);
   }
@@ -719,9 +730,10 @@ async function main() {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// Fixed vectors: things made once by Node (OpenSSL) and by Chromium (BoringSSL) with this code, kept so that any
-// engine, and any later version of these files, can be checked against them. Every key here was made for this file
-// and protects nothing.
+// TEST VECTORS. Things made once by Node (OpenSSL) and by Chromium (BoringSSL) with this code, kept so that any
+// engine, and any later version of these files, can be checked against them. Every key, secret and recovery key
+// below is a test vector made for this file: it protects nothing, belongs to no team, and must never be used for a
+// real team.
 const VECTORS = [
   {
     "from": "Node 22.23.5 (OpenSSL 3.5.9), the fixed vector",
