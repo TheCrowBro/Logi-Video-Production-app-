@@ -39,7 +39,7 @@ const textOf = (kind, body) => { if (body === null || body === undefined) return
 
 function wire(team) {
   const x = team._;
-  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => applyLog(x, [[entry, next]]), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => assemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), chat: name => loadRoom(x, name), tail: name => fetchPage(x, name, 0), Stop };
+  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => applyLog(x, [[entry, next]]), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), chat: name => loadRoom(x, name), tail: name => fetchPage(x, name, 0), Stop };
   return x;
 }
 
@@ -120,6 +120,8 @@ async function afterLog(x, before, entries) {
   const had = before ? scopesOf(before, did) : [], now = scopesOf(st, did), lost = had.filter(s => !now.includes(s));
   if (!mid) return goneNow(x, 'removed', had);
   if (lost.length) await dropScopes(x, lost);
+  if (lost.length || now.some(s => !had.includes(s))) doAssemble(x);
+  if (x.out) x.out.kick();                                           // a scope may have fallen due: this device changes its key (§7.4)
   const admin = st.members[mid].role === 'admin';
   for (const e of entries) {
     if (e.op !== 'admit' || e.body.device.did === did || !(admin || e.body.mid === mid) || !memberOf(st, e.body.device.did)) continue;
@@ -158,7 +160,7 @@ async function dropScopes(x, lost) {
   const dels = [];
   for (const [k, row] of [...x.rows]) {
     if (!lost.includes(row.s)) continue;
-    x.floors[k] = Math.max(x.floors[k] || 0, row.ver || 0, row.bad ? 0 : 0);
+    x.floors[k] = Math.max(x.floors[k] || 0, (row.ver || 1) - 1);   // the version it held may be shown to it again; nothing older
     if (row.rid && x.local.has(row.rid)) { Object.assign(row, { ver: 0, ct: '', ok: false, body: undefined, bad: undefined }); continue; }
     x.rows.delete(k); if (row.rid) x.ridKey.delete(row.rid); dels.push(k);
   }
@@ -425,9 +427,9 @@ async function doPull(x, why) {
       if (done) break;
     }
     for (const rid of await retryHeld(x)) if (!out.recs.includes(rid)) out.recs.push(rid);
-  } catch (e) { if (!(e instanceof Stop)) { if (out.recs.length) { assemble(x); x.emit('change', { rids: out.recs }); } throw e; } }
+  } catch (e) { if (!(e instanceof Stop)) { if (out.recs.length) { doAssemble(x); x.emit('change', { rids: out.recs }); } throw e; } }
   out.log = x.head.n;
-  if (out.recs.length) { assemble(x); await tidyMoney(x); x.emit('change', { rids: out.recs }); x.tell({ t: 'in', recs: out.recs }); }
+  if (out.recs.length) { doAssemble(x); await tidyMoney(x); x.emit('change', { rids: out.recs }); x.tell({ t: 'in', recs: out.recs }); }
   x.emit('sync', { why, ...out });
   return out;
 }

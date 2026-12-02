@@ -23,7 +23,7 @@ const LIMITS = { authStartMs: 0, codesPerRequesterDay: 500, startCodesPerRequest
 // What every page of this spec has at hand: the modules under test, and the app's own store and lock.
 const tools = async () => {
   const at = name => import('./js/org/' + name + '.js');
-  const O = window.O = { api: await at('api'), idb: await at('idb'), keys: await at('keys'), log: await at('log'), envelope: await at('envelope'), proto: await at('proto'), store: await import('./js/store.js'), lock: await import('./js/lock.js'), heard: {}, team: null };
+  const O = window.O = { api: await at('api'), idb: await at('idb'), keys: await at('keys'), log: await at('log'), envelope: await at('envelope'), proto: await at('proto'), split: await at('split'), store: await import('./js/store.js'), lock: await import('./js/lock.js'), heard: {}, team: null };
   for (const m of ['space', 'sync', 'outbox', 'live', 'files', 'image']) { try { O[m] = await at(m); } catch (e) { O[m] = null; O.missing = (O.missing || '') + m + ': ' + e.message + '; '; } }
   // Everything this origin has written, as text: every localStorage key and value, and every store of every IndexedDB
   // database, with bytes shown as the text they would be read as.
@@ -352,12 +352,226 @@ async function oneGroup(browser, org) {
   return { d, tid };
 }
 
+/* ============================== c: two and three devices ============================== */
+// Invites an address from the admin's device and joins with another device: the admin's open Vdex lets it in.
+async function joinTeam(org, a, b, email, pages = ['bookings', 'crew', 'gear', 'venues'], more = {}) {
+  const inv = await a.page.evaluate(([e, p, m]) => O.team.admin.invite({ email: e, name: 'TEAM-SECRET ' + e.split('@')[0], pages: p, ...m }), [email, pages, more]);
+  const s = await signIn(org, b, email, 'join'), i = s.invitations.find(x => x.mid === inv.mid) || {};
+  const st = await b.page.evaluate(async ([tid, mid]) => { const r = await O.space.join({ tid, mid }); O.team = typeof r === 'string' ? await O.space.join.wait() : r; O.listen(); O.space.show(true); await O.settle(); return { first: typeof r === 'string' ? r : 'team', tid: O.team.tid, mid: O.team.me.mid }; }, [i.tid, i.mid]);
+  return { inv, s, st, mid: inv.mid };
+}
+// The page's helpers for records: change one, read one, and the team's whole database as one text that two devices
+// can be compared by (lists by id, keys in order; the times a device stamps itself are left in: they travel).
+const recTools = () => {
+  O.set = (list, id, patch) => O.store.update(db => { const r = db[list].find(x => x.id === id); Object.assign(r, patch); r.updatedAt = Date.now(); });
+  O.get = (list, id) => { const r = O.team.db[list].find(x => x.id === id); return r ? JSON.parse(JSON.stringify(r)) : null; };
+  O.text = (lists = ['bookings', 'crew', 'gear', 'kits', 'venues', 'insurance', 'logs', 'projectTemplates', 'myRoles']) => { const d = O.team.db, o = {}; for (const l of lists) o[l] = [...d[l]].sort((x, y) => (x.id < y.id ? -1 : 1)); o.deleted = Object.keys(d.deleted).sort(); return JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v)); };
+  O.canon = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x));
+  O.pullNow = () => O.sync.pull(O.team, { why: 'test' });
+  // Everything sent and everything fetched: nothing waits here, and a pull has brought what the others sent.
+  O.even = async () => { await O.settle(); await O.pullNow(); await O.settle(); };
+};
+const even = async (...ds) => { for (let i = 0; i < 2; i++) for (const d of ds) await d.page.evaluate(() => O.even()); };
+const same = async (ds, lists) => { const texts = []; for (const d of ds) texts.push(await d.page.evaluate(l => O.text(l), lists)); return texts.every(t => t === texts[0]) ? true : texts; };
+
+async function manyGroup(browser, org) {
+  const a = await newDevice(browser), b = await newDevice(browser);
+  const { tid } = await startTeam(org, a, 'ada@example.com');
+  await a.page.evaluate(recTools); await b.page.evaluate(recTools);
+  await a.page.evaluate(async () => {
+    O.space.show(true); const day = O.today(5);
+    O.store.update(db => {
+      db.bookings.push({ id: 'b1', title: 'TEAM-SECRET shoot', client: 'TEAM-SECRET client', date: day, start: '09:00', end: '17:00', status: 'Confirmed', notes: 'first notes', crew: ['c1'], gear: ['g1'], kits: [], venueId: 'v1', budget: { lines: [{ id: 'l1', desc: 'TEAM-SECRET line', qty: 1, rate: 100 }], updatedAt: 5 }, hires: [{ id: 'h1', name: 'TEAM-SECRET hire', role: 'Gaffer', rate: 350, rateUnit: 'day', days: 2 }], shots: [{ id: 's1', text: 'wide', done: false }, { id: 's2', text: 'close', done: false }], updatedAt: Date.now() });
+      db.crew.push({ id: 'c1', name: 'TEAM-SECRET person', role: 'Gaffer', rate: 400, rateUnit: 'day', updatedAt: Date.now() });
+      db.gear.push({ id: 'g1', name: 'TEAM-SECRET camera', category: 'Camera', qty: 1, value: 10, updatedAt: Date.now() }, { id: 'g2', name: 'TEAM-SECRET lens', category: 'Lens', qty: 1, updatedAt: Date.now() });
+      db.venues.push({ id: 'v1', name: 'TEAM-SECRET hall', address: 'TEAM-SECRET street', updatedAt: Date.now() });
+      db.insurance.push({ id: 'p1', provider: 'TEAM-SECRET insurer', updatedAt: Date.now() });
+      db.billing = { ...db.billing, prefix: 'TS', updatedAt: Date.now() };
+    });
+    await O.settle();
+  });
+  const mailBefore = org.mail.length;
+
+  // --- joining: let in by the admin's open Vdex, keys and all ---
+  const j = await joinTeam(org, a, b, 'bea@example.com');
+  ok('a device that asks to join waits, and is let in by a team device that is open: no tap anywhere', j.st.first === 'waiting' && j.st.tid === tid && j.st.mid === j.mid, j.st);
+  let r = await a.page.evaluate(async mid => { await O.settle(); const t = O.team, m = t.member(mid), n = t.notices().filter(x => x.kind === 'gave-keys'); return { m, n, head: t.head().n, admit: t.state.members[mid].state }; }, j.mid);
+  ok('the admitting device says so itself, at once: a notice with the new device\'s safety code', r.n.length === 1 && r.n[0].mid === j.mid && /^(\d{5} ){4}\d{5}$/.test(r.n[0].safety) && r.n[0].safety === r.m.devices[0].safety && r.n[0].seen === false, r.n);
+  ok('the admin\'s list has the member with the name and address typed at the invitation (from the sealed directory), and their device', r.m.name === 'TEAM-SECRET bea' && r.m.email === 'bea@example.com' && r.m.state === 'member' && r.m.pages.join() === 'bookings,crew,gear,venues' && r.m.devices.length === 1, r.m);
+  await org.settle(400); await org.alarm({ team: tid }); await org.settle(300);
+  const mails = org.mail.slice(mailBefore).map(m => m.to + ' | ' + m.subject);
+  ok('the member is emailed once about the new device (the join carried their own address, as api.js always sends it), and was emailed the invitation', mails.filter(m => m === 'bea@example.com | A new device joined your team on Vdex').length === 1 && mails.some(m => m === 'bea@example.com | You are invited to a team on Vdex'), mails);
+  r = await b.page.evaluate(async () => {
+    await O.wait(() => O.team.db.bookings.length === 1 && O.team.db.crew.length === 1);
+    const t = O.team, bk = O.get('bookings', 'b1') || {}, c = O.get('crew', 'c1') || {}, disk = JSON.stringify(await O.disk());
+    return { name: t.name, me: t.me, bk, c, n: [t.db.bookings.length, t.db.crew.length, t.db.gear.length, t.db.venues.length, t.db.insurance.length], billing: t.db.billing, can: ['bookings', 'crew', 'money', 'insurance', 'tcnotes', 'admin', 'edit'].map(w => O.store.can(w)), ring: Object.keys(t._.ring).sort().join(), rows: [...t._.rows.values()].map(x => x.rid.split(':')[0]), leak: /TEAM-SECRET|bea@example|ada@example/.test(disk), members: t.members().map(m => m.name + '/' + m.email + '/' + m.role) };
+  });
+  ok('the new member\'s device has the team: its name, the pages it was given, and the records of those pages', r.name === 'TEAM-SECRET films' && r.me.role === 'member' && r.me.pages.join() === 'bookings,crew,gear,venues' && r.n.join() === '1,1,2,1,0' && r.bk.title === 'TEAM-SECRET shoot', r);
+  ok('…with no money in them at all: no budget, no rate on a hired person or a crew member, no billing settings, no insurance', r.bk.budget === undefined && r.bk.hires[0].rate === undefined && r.bk.hires[0].name === 'TEAM-SECRET hire' && r.c.rate === undefined && r.billing.prefix === undefined && !r.rows.some(k => ['bmoney', 'cmoney', 'billing', 'policy'].includes(k)), [r.bk, r.c, r.billing, r.rows]);
+  ok('…it holds only the keys of its pages, and the store answers for the member (no Money, no Insurance, not the admin)', r.ring === 'bookings,crew,gear,team,venues' && r.can.join() === 'true,true,false,false,false,false,true', [r.ring, r.can]);
+  ok('…it sees who is in the team, and nothing of that is on its disk in plain', r.members.length === 2 && r.members[0] === '/ada@example.com/admin' && r.members[1] === 'TEAM-SECRET bea/bea@example.com/member' && !r.leak, r.members);
+
+  // --- an edit on one device shows on the other, both ways, by itself ---
+  await b.page.evaluate(() => O.set('bookings', 'b1', { notes: 'TEAM-SECRET notes from bea' }));
+  r = await a.page.evaluate(async () => { const got = await O.wait(() => (O.get('bookings', 'b1') || {}).notes === 'TEAM-SECRET notes from bea', 8000); const bk = O.get('bookings', 'b1'); return { got, budget: bk.budget && bk.budget.lines.length, rate: bk.hires[0].rate, crew: bk.crew.join(), ev: O.heard.ev.filter(e => e[0] === 'change' && (e[1].rids || []).includes('booking:b1')).length }; });
+  ok('a member\'s edit reaches the admin\'s device by itself (the socket says sync), and the booking keeps its money, which the member never held', r.got && r.budget === 1 && r.rate === 350 && r.crew === 'c1' && r.ev >= 1, r);
+  await a.page.evaluate(() => O.set('gear', 'g2', { name: 'TEAM-SECRET lens 50mm' }));
+  r = await b.page.evaluate(() => O.wait(() => (O.get('gear', 'g2') || {}).name === 'TEAM-SECRET lens 50mm', 8000));
+  ok('…and the admin\'s edit reaches the member\'s', r === true);
+
+  // --- both change one record before either hears of the other: merged, nothing lost ---
+  await a.page.evaluate(() => O.outbox.pause()); await b.page.evaluate(() => O.outbox.pause());
+  await a.page.evaluate(() => O.store.update(db => { const x = db.bookings.find(k => k.id === 'b1'); x.client = 'TEAM-SECRET client (ada)'; x.start = '08:00'; x.shots.push({ id: 's3', text: 'ada\'s shot', done: false }); x.shots = x.shots.filter(s => s.id !== 's1'); x.updatedAt = Date.now(); }));
+  await b.page.evaluate(() => O.store.update(db => { const x = db.bookings.find(k => k.id === 'b1'); x.title = 'TEAM-SECRET shoot (bea)'; x.start = '07:00'; x.shots.push({ id: 's4', text: 'bea\'s shot', done: false }); x.shots.find(s => s.id === 's2').done = true; x.updatedAt = Date.now(); }));
+  await a.page.evaluate(async () => { O.outbox.resume(); await O.settle(); });
+  await b.page.evaluate(async () => { O.outbox.resume(); await O.settle(); });
+  await even(a, b);
+  r = { a: await a.page.evaluate(() => ({ bk: O.get('bookings', 'b1'), conflicts: O.team.conflicts() })), b: await b.page.evaluate(() => ({ bk: O.get('bookings', 'b1'), conflicts: O.team.conflicts(), ev: O.heard.ev.filter(e => e[0] === 'conflict').map(e => e[1]), ver: [...O.team._.rows.values()].find(x => x.rid === 'booking:b1').ver })) };
+  ok('two devices changed one booking at once: each one\'s own fields are on both (the client from one, the title from the other)', r.a.bk.client === 'TEAM-SECRET client (ada)' && r.b.bk.client === 'TEAM-SECRET client (ada)' && r.a.bk.title === 'TEAM-SECRET shoot (bea)' && r.b.bk.title === 'TEAM-SECRET shoot (bea)', [r.a.bk.title, r.a.bk.client, r.b.bk.title, r.b.bk.client]);
+  ok('…rows merge by id: a row added on each side stays, a row one deleted and the other left alone goes, a row one changed is changed', r.a.bk.shots.map(s => s.id + (s.done ? '!' : '')).sort().join() === 's2!,s3,s4' && JSON.stringify(r.a.bk.shots.map(s => s.id).sort()) === JSON.stringify(r.b.bk.shots.map(s => s.id).sort()), [r.a.bk.shots, r.b.bk.shots]);
+  ok('…the one field both changed to different values keeps the later sender\'s own, on both devices, and that device notes theirs', r.b.bk.start === '07:00' && r.a.bk.start === '07:00' && r.b.conflicts.length === 1 && r.b.conflicts[0].rid === 'booking:b1' && r.b.conflicts[0].fields.length === 1 && r.b.conflicts[0].fields[0].path.join() === 'start' && r.b.conflicts[0].fields[0].theirs === '08:00' && r.b.conflicts[0].fields[0].mine === '07:00' && r.a.conflicts.length === 0 && r.b.ev.length >= 1, [r.b.conflicts, r.a.bk.start, r.b.bk.start]);
+  ok('…and the admin\'s copy still has its money: a merge by a device without Money never touched the money part', r.a.bk.budget.lines[0].desc === 'TEAM-SECRET line' && r.a.bk.hires[0].rate === 350, r.a.bk);
+  r = await b.page.evaluate(async () => { const done = await O.team.useTheirs('booking:b1', ['start']); await O.settle(); return { done, start: O.get('bookings', 'b1').start, conflicts: O.team.conflicts().length }; });
+  await even(a, b);
+  const startA = await a.page.evaluate(() => O.get('bookings', 'b1').start);
+  ok('Use theirs puts their value in, as an edit of this device: it is sent, the notice is gone, and both devices agree', r.done === true && r.start === '08:00' && r.conflicts === 0 && startA === '08:00', [r, startA]);
+  r = await a.page.evaluate(() => { const bk = O.get('bookings', 'b1'); delete bk.budget; bk.hires = bk.hires.map(h => ({ id: h.id, name: h.name, role: h.role })); return O.canon(bk); });
+  const r2 = await b.page.evaluate(() => { const bk = O.get('bookings', 'b1'); bk.hires = bk.hires.map(h => ({ id: h.id, name: h.name, role: h.role })); return O.canon(bk); });
+  ok('…and, money aside, the two devices hold the same booking, field for field', r === r2, [r, r2]);
+
+  // --- an edit made while another is on its way is never sent over it, and never lost ---
+  let held = []; const slow = async route => { held.push(route); if (held.length === 1) { await sleep(900); } return route.continue(); };
+  await b.ctx.route(u => u.pathname.endsWith('/push'), slow);
+  r = await b.page.evaluate(async () => {
+    const row = () => [...O.team._.rows.values()].find(x => x.rid === 'booking:b1'), v0 = row().ver;
+    O.set('bookings', 'b1', { notes: 'TEAM-SECRET first, on its way' });
+    await new Promise(res => setTimeout(res, 350));               // the first push is in flight now
+    O.set('bookings', 'b1', { notes: 'TEAM-SECRET second, typed meanwhile' }); O.set('bookings', 'b1', { client: 'TEAM-SECRET client, typed meanwhile' });
+    const mid = { pending: O.team.pending().n, shown: O.get('bookings', 'b1').notes };
+    await O.settle();
+    return { v0, v1: row().ver, mid, notes: O.get('bookings', 'b1').notes, conflicts: O.team.conflicts().length };
+  });
+  await b.ctx.unroute(u => u.pathname.endsWith('/push'), slow);
+  await even(a, b);
+  let seenA = await a.page.evaluate(() => { const k = O.get('bookings', 'b1'); return [k.notes, k.client]; });
+  ok('an edit made while a push of the same record is on its way shows at once and waits', r.mid.pending === 1 && r.mid.shown === 'TEAM-SECRET second, typed meanwhile', r.mid);
+  ok('…and when the answer comes it is sent again on top: two versions, the later text on both devices, no conflict', r.v1 === r.v0 + 2 && held.length === 2 && r.conflicts === 0 && seenA[0] === 'TEAM-SECRET second, typed meanwhile' && seenA[1] === 'TEAM-SECRET client, typed meanwhile', [r, held.length, seenA]);
+
+  // --- what only the admin may write is put back, and never queued ---
+  r = await b.page.evaluate(async () => {
+    const t = O.team, before = O.text(), n0 = t.pending().n;
+    const done = O.store.update(db => {
+      db.billing = { ...db.billing, prefix: 'HACK', updatedAt: Date.now() }; db.profile.business = 'HACK'; db.priceList = { list: [{ id: 'x', desc: 'HACK' }], region: '', updatedAt: 1 };
+      db.projectTemplates.push({ id: 't9', name: 'HACK' }); db.templates = { Wedding: { prep: ['HACK'] } };
+      db.insurance.push({ id: 'p9', provider: 'HACK' }); db.logs.push({ id: 'l9', title: 'HACK', notes: [] }); db.shifts.push({ id: 's9', date: O.today(), start: 1, end: 2, breaks: [] });
+    });
+    const now = { done, billing: t.db.billing.prefix, business: t.db.profile.business, price: t.db.priceList.list, tpl: t.db.projectTemplates.length, chk: Object.keys(t.db.templates).length, ins: t.db.insurance.length, logs: t.db.logs.length, shifts: t.db.shifts.length, pending: t.pending().n - n0, same: O.text() === before, toast: document.body.textContent.includes('Only your admin can change that.') };
+    await O.settle();
+    return { ...now, list: O.outbox.list(t).length, hack: [...t._.local.keys()] };
+  });
+  ok('a member\'s write to the billing settings, the business details, the price list and the templates is put back at once, and the person is told once', r.billing === undefined && r.business !== 'HACK' && r.price === null && r.tpl === 0 && r.chk === 0 && r.toast, r);
+  ok('…so is anything written to a page the member lacks, and to hours (which are never the team\'s); nothing of it is queued', r.ins === 0 && r.logs === 0 && r.shifts === 0 && r.pending === 0 && r.list === 0 && r.hack.length === 0 && r.same, r);
+  await even(a, b);
+  r = await a.page.evaluate(() => ({ billing: O.team.db.billing.prefix, tpl: O.team.db.projectTemplates.length, ins: O.team.db.insurance.map(p => p.id).join() }));
+  ok('…and nothing of it reached the admin', r.billing === 'TS' && r.tpl === 0 && r.ins === 'p1', r);
+  // the admin's own write to those kinds goes through, and the member reads it
+  await a.page.evaluate(async () => { O.store.update(db => { db.projectTemplates.push({ id: 't1', name: 'TEAM-SECRET template', updatedAt: Date.now() }); db.templates = { Wedding: { prep: ['TEAM-SECRET step'] } }; }); await O.settle(); });
+  r = await b.page.evaluate(async () => { await O.wait(() => O.team.db.projectTemplates.length === 1 && O.team.db.templates.Wedding); return { tpl: O.team.db.projectTemplates.map(x => x.name).join(), chk: JSON.stringify(O.team.db.templates) }; });
+  ok('the admin\'s templates reach a member with Bookings, who can use them', r.tpl === 'TEAM-SECRET template' && r.chk === '{"Wedding":{"prep":["TEAM-SECRET step"]}}', r);
+
+  // --- a third device, with Bookings alone: the ids a booking keeps of pages it lacks survive its Save ---
+  const c = await newDevice(browser); await c.page.evaluate(recTools);
+  const jc = await joinTeam(org, a, c, 'cam@example.com', ['bookings']);
+  r = await c.page.evaluate(async () => {
+    await O.wait(() => O.team.db.bookings.length === 1);
+    const t = O.team, bk = O.get('bookings', 'b1');
+    const seen = { crew: bk.crew, gear: bk.gear, venue: bk.venueId, lists: [t.db.crew.length, t.db.gear.length, t.db.venues.length], ring: Object.keys(t._.ring).sort().join(), can: ['bookings', 'crew', 'gear', 'venues'].map(w => O.store.can(w)).join() };
+    // what the booking's form does when its crew, kit and venue boxes are not drawn: it writes them empty
+    O.store.update(db => { const x = db.bookings.find(k => k.id === 'b1'); x.crew = []; x.gear = []; x.kits = []; delete x.venueId; x.gearQty = {}; x.notes = 'TEAM-SECRET saved by cam'; x.crewStatus = { h1: 'Confirmed', c1: 'Declined' }; x.crewCall = { h1: '06:30' }; x.updatedAt = Date.now(); });
+    const now = O.get('bookings', 'b1');
+    await O.settle();
+    return { seen, now };
+  });
+  ok('a member with Bookings alone holds a booking with the ids of its crew, kit and venue, and none of those pages\' records or keys', r.seen.crew.join() === 'c1' && r.seen.gear.join() === 'g1' && r.seen.venue === 'v1' && r.seen.lists.join() === '0,0,0' && r.seen.ring === 'bookings,team' && r.seen.can === 'true,false,false,false', r.seen);
+  ok('whatever a form wrote into those fields, they are as before the edit, on that device at once', r.now.crew.join() === 'c1' && r.now.gear.join() === 'g1' && r.now.venueId === 'v1' && r.now.notes === 'TEAM-SECRET saved by cam', r.now);
+  await even(a, b, c);
+  r = await a.page.evaluate(() => O.get('bookings', 'b1'));
+  ok('…and for everyone else: the booking still has its crew, kit and venue, and the member\'s own change is there', r.crew.join() === 'c1' && r.gear.join() === 'g1' && r.venueId === 'v1' && r.notes === 'TEAM-SECRET saved by cam', r);
+  ok('…a hired person is the booking\'s own row: the status and call time the member set for one stand; an entry under a crew id is not theirs to write', r.crewStatus && r.crewStatus.h1 === 'Confirmed' && r.crewStatus.c1 === undefined && r.crewCall.h1 === '06:30', [r.crewStatus, r.crewCall]);
+
+  // --- three devices, edits in every order: they end the same ---
+  for (const d of [a, b, c]) await d.page.evaluate(() => O.outbox.pause());
+  await a.page.evaluate(() => { O.set('bookings', 'b1', { end: '18:30' }); O.store.upsert('bookings', { id: 'b2', title: 'TEAM-SECRET second job', date: O.today(9), status: 'Enquiry', crew: [], gear: [], kits: [] }); });
+  await b.page.evaluate(() => { O.set('bookings', 'b1', { address: 'TEAM-SECRET address from bea' }); O.store.upsert('bookings', { id: 'b3', title: 'TEAM-SECRET third job', date: O.today(11), status: 'Enquiry', crew: [], gear: [], kits: [] }); });
+  await c.page.evaluate(() => { O.set('bookings', 'b1', { type: 'Corporate' }); O.store.update(db => { const x = db.bookings.find(k => k.id === 'b1'); x.shots.push({ id: 's9', text: 'cam\'s shot', done: false }); x.updatedAt = Date.now(); }); });
+  await c.page.evaluate(() => O.outbox.resume()); await b.page.evaluate(() => O.outbox.resume()); await a.page.evaluate(() => O.outbox.resume());
+  await even(a, b, c); await even(a, b, c);
+  const cores = [];
+  for (const d of [a, b, c]) cores.push(await d.page.evaluate(() => O.canon([...O.team.db.bookings].sort((x, y) => (x.id < y.id ? -1 : 1)).map(k => O.split.split('booking', k).core))));
+  r = await c.page.evaluate(() => ({ bk: O.get('bookings', 'b1'), n: O.team.db.bookings.length, conflicts: O.team.conflicts().length, pending: O.team.pending().n }));
+  ok('three devices each changed the booking and two added one: all three end with the same three bookings, every change in', cores[0] === cores[1] && cores[1] === cores[2] && r.n === 3 && r.bk.end === '18:30' && r.bk.address === 'TEAM-SECRET address from bea' && r.bk.type === 'Corporate' && r.bk.shots.some(x => x.id === 's9') && r.pending === 0, [r, cores[0] === cores[1], cores[1] === cores[2]]);
+
+  // --- deleting: a tombstone, and what named the deleted thing is tidied on every device ---
+  await a.page.evaluate(async () => { O.store.remove('gear', 'g1'); await O.settle(); });
+  await even(a, b, c);
+  r = { a: await a.page.evaluate(() => ({ gear: O.team.db.gear.map(g => g.id).join(), bk: O.get('bookings', 'b1').gear, dead: !!O.team.db.deleted.g1 })), b: await b.page.evaluate(() => ({ gear: O.team.db.gear.map(g => g.id).join(), bk: O.get('bookings', 'b1').gear, dead: !!O.team.db.deleted.g1, row: (() => { const x = [...O.team._.rows.values()].find(k => k.rid === 'gear:g1'); return x && [x.f, x.body]; })() })), c: await c.page.evaluate(() => O.get('bookings', 'b1').gear) };
+  ok('an item deleted on one device is gone on the others, as a tombstone they keep; the booking that named it no longer does', r.a.gear === 'g2' && r.b.gear === 'g2' && r.b.dead && r.b.row && r.b.row[0] === 1 && r.b.row[1] === null && r.a.bk.length === 0 && r.b.bk.length === 0 && r.c.length === 0, r);
+  // deleted by them while I was editing: asked, never dropped
+  await b.page.evaluate(() => { O.outbox.pause(); O.set('venues', 'v1', { name: 'TEAM-SECRET hall, renamed by bea' }); });
+  await a.page.evaluate(async () => { O.store.remove('venues', 'v1'); await O.settle(); });
+  r = await b.page.evaluate(async () => { O.outbox.resume(); await O.settle(); await O.pullNow(); await O.settle(); const ns = O.team.notSaved(); return { ns: ns.map(i => i.rid + ':' + i.error + ':' + i.what), shown: (O.get('venues', 'v1') || {}).name, pending: O.team.pending().n, id: ns[0] && ns[0].id, text: ns[0] && ns[0].text }; });
+  ok('a record deleted by someone else while this device was editing it goes to Not saved (deleted), with what was typed; the edit is still shown and nothing is sent', r.ns.join() === 'venue:v1:deleted:TEAM-SECRET hall, renamed by bea' && r.shown === 'TEAM-SECRET hall, renamed by bea' && r.pending === 0 && /renamed by bea/.test(r.text), r);
+  await b.page.evaluate(async id => { await O.team.retry(id); await O.settle(); }, r.id);
+  await even(a, b);
+  r = { a: await a.page.evaluate(() => ({ v: (O.get('venues', 'v1') || {}).name, dead: !!O.team.db.deleted.v1 })), b: await b.page.evaluate(() => O.team.notSaved().length) };
+  ok('…Try again restores it for everyone, on top of the deletion', r.a.v === 'TEAM-SECRET hall, renamed by bea' && !r.a.dead && r.b === 0, r);
+  // edited by them, deleted by me: the deletion wins, and a notice says so
+  await b.page.evaluate(() => { O.outbox.pause(); O.store.remove('gear', 'g2'); });
+  await a.page.evaluate(async () => { O.set('gear', 'g2', { name: 'TEAM-SECRET lens, renamed by ada' }); await O.settle(); });
+  await b.page.evaluate(async () => { O.outbox.resume(); await O.settle(); });
+  await even(a, b);
+  r = { a: await a.page.evaluate(() => O.team.db.gear.map(g => g.id).join()), b: await b.page.evaluate(() => ({ gear: O.team.db.gear.length, notice: O.team.notices().filter(n => n.kind === 'deleted-over').map(n => n.rid).join(), ns: O.team.notSaved().length })) };
+  ok('a record this device deleted while someone else edited it stays deleted, on both, and a notice says so', r.a === '' && r.b.gear === 0 && r.b.notice === 'gear:g2' && r.b.ns === 0, r);
+  // discard: an edit the server will not take is dropped only on the person's word, and the record shows as the server holds it
+  r = await b.page.evaluate(async () => {
+    O.outbox.pause(); O.set('crew', 'c1', { notes: 'x'.repeat(600000) });   // over what a note may hold: a shape the server's readers would refuse
+    O.outbox.resume(); await O.settle();
+    const ns = O.team.notSaved(), shown = O.get('crew', 'c1').notes.length;
+    await O.team.discard(ns[0].id);
+    return { ns: ns.map(i => i.rid + ':' + i.error).join(), shown, after: O.get('crew', 'c1').notes, left: O.team.notSaved().length + O.team.pending().n };
+  });
+  ok('an edit that cannot be sealed (a shape no reader would take) is never sent: Not saved, with its reason; Discard shows the record as the server holds it', r.ns === 'crew:c1:shape' && r.shown === 600000 && r.after === undefined && r.left === 0, r);
+
+  // --- quote and invoice numbers: the server's counter ---
+  r = await a.page.evaluate(async () => { const n = O.team.numbers; return { q1: await n.next('quote'), q2: await n.next('quote'), set: await n.set('invoice', 100), i: await n.next('invoice'), back: await O.try(() => n.set('invoice', 5)) }; });
+  ok('numbers.next() counts up on the server; numbers.set() puts a counter where the admin says, and never backwards', r.q1 === 1 && r.q2 === 2 && r.set === 100 && r.i === 101 && r.back.err && r.back.err.code === 'bad-request', r);
+  r = await b.page.evaluate(async () => ({ next: await O.try(() => O.team.numbers.next('quote')), set: await O.try(() => O.team.numbers.set('quote', 50)) }));
+  ok('…a member without Money gets none, and cannot move a counter', r.next.err && r.next.err.code === 'forbidden' && r.set.err && r.set.err.code === 'forbidden', r);
+  await a.ctx.route(ORGP, route => route.abort('internetdisconnected'));
+  r = await a.page.evaluate(async () => { await O.try(() => O.api.request('me')); return O.team.numbers.next('quote'); });
+  await a.ctx.unroute(ORGP); await a.page.evaluate(async () => { window.dispatchEvent(new Event('online')); await O.api.request('me'); });
+  ok('…and offline the answer is null: the document waits for its number', r === null, r);
+
+  // --- a page taken away: its records and key leave the device, the key is changed, and it comes back whole ---
+  r = await a.page.evaluate(async mid => { await O.team.admin.pages(mid, ['bookings', 'gear', 'venues']); await O.settle(); await O.pullNow(); await O.settle(); const sc = O.team.state.scopes.crew; O.store.upsert('crew', { id: 'c9', name: 'TEAM-SECRET new person', role: 'Sound' }); await O.settle(); return { e: sc.e, due: sc.due, key: Object.keys(O.team._.ring.crew.keys).join() }; }, j.mid);
+  ok('taking a page from a member makes its key due, and the admin\'s device changes it before it writes anything there', r.e === 2 && r.due === false && r.key === '1,2', r);
+  r = await b.page.evaluate(async () => { await O.wait(() => !O.team.me.pages.includes('crew')); await O.even(); const t = O.team, disk = await O.disk(); return { pages: t.me.pages.join(), crew: t.db.crew.length, ring: Object.keys(t._.ring).sort().join(), rows: [...t._.rows.values()].filter(x => x.s === 'crew').length, can: O.store.can('crew'), bk: O.get('bookings', 'b1').crew.join(), recs: disk.idb['logi-team'].recs.length }; });
+  ok('the member\'s device drops the page at once: its list, its records, its key; a booking still names its crew by id', r.pages === 'bookings,gear,venues' && r.crew === 0 && r.ring === 'bookings,gear,team,venues' && r.rows === 0 && r.can === false && r.bk === 'c1', r);
+  await a.page.evaluate(async mid => { await O.team.admin.pages(mid, ['bookings', 'crew', 'gear', 'venues']); await O.settle(); await O.pullNow(); }, j.mid);
+  r = await b.page.evaluate(async () => { await O.wait(async () => { await O.pullNow(); return O.team.db.crew.length === 2; }, 12000); const t = O.team; return { crew: t.db.crew.map(x => x.id).sort().join(), keys: t._.ring.crew ? Object.keys(t._.ring.crew.keys).join() : '', name: (O.get('crew', 'c9') || {}).name }; });
+  ok('given the page back, it gets both keys from a device that holds them and the page whole, the record written under the new key too', r.crew === 'c1,c9' && r.keys === '1,2' && r.name === 'TEAM-SECRET new person', r);
+
+  for (const d of [a, b, c]) ok('no script error on a device', d.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, d.errors);
+  return { a, b, c, tid, mid: j.mid, cmid: jc.mid };
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on' }, limits: LIMITS });
   try {
     if (want('a')) await cacheGroup(browser, org);
     if (want('b')) { const b = await oneGroup(browser, org); await b.d.ctx.close(); }
+    if (want('c')) { const c = await manyGroup(browser, org); await c.a.ctx.close(); await c.b.ctx.close(); await c.c.ctx.close(); }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
 })();

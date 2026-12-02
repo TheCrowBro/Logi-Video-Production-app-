@@ -49,6 +49,8 @@ async function mark(on) {
   } catch { /* no cache storage here */ }
 }
 
+// What went wrong in the background and is nobody's to handle: said in the console, unless it is only the server's refusal or no connection.
+const oops = e => { if (!(e instanceof ApiError)) console.error('org:', e); };
 let team = null;      // the team this device is in, once its cache is open
 let starting = null;  // a team being started: everything made locally, nothing sent (§11.5)
 export const current = () => team;
@@ -121,7 +123,7 @@ function makeTeam(x) {
   const shut = () => (x.gone ? x.gone : writable());
   const mine = () => { const mid = memberOf(x.state, x.me.did); return mid ? x.state.members[mid] : null; };
   const logOp = build => x.run(() => x.out.log(build));
-  const write = (rid, body) => { const kind = kindOf(rid); if (!mayWriteKind(x.role(), kind) || !x.scopes().includes(scopeOfKind(kind))) throw new ApiError('forbidden', { status: 403 }); x.local.set(rid, { body, text: x.sync.text(kind, body), base: baseOf(x, rid), at: Date.now() }); outbox.record(t, rid); };
+  const write = (rid, body) => { const kind = kindOf(rid); if (!mayWriteKind(x.role(), kind) || !x.scopes().includes(scopeOfKind(kind))) throw new ApiError('forbidden', { status: 403 }); x.local.set(rid, { body, text: x.sync.text(kind, body), base: baseOf(x, rid), at: Date.now() }); outbox.record(t, rid); sync.assemble(t); };
   const t = {
     tid: x.tid, id: x.tid, db: store.blankDb ? store.blankDb() : {}, _: x,
     get name() { return x.name; },
@@ -189,7 +191,7 @@ function makeTeam(x) {
       },
       async refuse(did) { await x.req('joinRefuse', { body: { did } }); x.waiting.delete(did); t.seen('join:' + did); return true; },
       settings: ({ admit }) => logOp(() => ({ op: 'settings', body: { admit } })).then(() => true),
-      async rename(text) { const k = x.ridKey.get('team:main'), row = k ? x.rows.get(k) : null; write('team:main', { ...(row && row.body ? row.body : {}), name: String(text).slice(0, 200), updatedAt: Date.now() }); sync.assemble(t); return true; },
+      async rename(text) { const k = x.ridKey.get('team:main'), row = k ? x.rows.get(k) : null; write('team:main', { ...(row && row.body ? row.body : {}), name: String(text).slice(0, 200), updatedAt: Date.now() }); return true; },
       // A new recovery key (§6.6): shown, typed back, and only then sent, with the new bundle and a wrap of every
       // scope at every epoch for it. Until it is in, the old paper still opens the team.
       newRecovery: Object.assign(() => {}, {
@@ -199,7 +201,7 @@ function makeTeam(x) {
           const got = typedBack(r.secret, typed); if (!got.ok) return got;
           await logOp(() => ({ op: 'recovery', body: { sign: r.pub.sign, dh: r.pub.dh, kc: r.kc },
             extra: { bundle: r.bundle, wraps: async next => { const out = []; for (const s of SCOPES) for (const e of Object.keys((x.ring[s] || { keys: {} }).keys).map(Number)) out.push(await wrap({ tid: x.tid, s, e, key: x.ring[s].keys[e], blind: x.ring[s].blind, to: 'recovery', toDh: next.recovery.dh, by: x.me })); return out; } } }));
-          x.newRec = null; outbox.drain(t).catch(() => {});      // every scope is due now: the new keys follow at once
+          x.newRec = null; outbox.drain(t).catch(oops);      // every scope is due now: the new keys follow at once
           return { ok: true };
         },
       }),
@@ -289,7 +291,7 @@ async function useTheirs(x, t, rid, path) {
   c.fields.splice(at, 1);
   if (c.fields.length) await x.db.put('meta', 'conflict:' + k, c); else { x.conflicts.delete(k); await x.db.del('meta', 'conflict:' + k); }
   sync.assemble(t); x.emit('change', { rids: [rid] }); x.emit('conflict', { rid, fields: clone(c.fields) });
-  outbox.drain(t).catch(() => {});
+  outbox.drain(t).catch(oops);
   return true;
 }
 
@@ -300,16 +302,16 @@ async function begin(t) {
   const x = t._;
   team = t;
   await mark(true);
-  x.offs.push(live.on('msg', f => x.run(() => x.sync.frame(f)).catch(() => {})), live.on('read', f => x.run(() => x.sync.frame(f)).catch(() => {})),
-    live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req }])).catch(() => {})),
-    live.on('bill', f => { if (f.billing) { x.billing = f.billing; x.closed = ''; x.db.put('meta', 'billing', { billing: x.billing, usage: x.usage }).catch(() => {}); x.emit('billing', x.billing); outbox.drain(t).catch(() => {}); } }),
-    api.on('online', () => { if (!x.gone && !x.locked) outbox.drain(t).catch(() => {}); }));
-  const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (!x.gone) { live.connect(t); outbox.drain(t).catch(() => {}); } } }) : () => {};
+  x.offs.push(live.on('msg', f => x.run(() => x.sync.frame(f)).catch(oops)), live.on('read', f => x.run(() => x.sync.frame(f)).catch(oops)),
+    live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req }])).catch(oops)),
+    live.on('bill', f => { if (f.billing) { x.billing = f.billing; x.closed = ''; x.db.put('meta', 'billing', { billing: x.billing, usage: x.usage }).catch(() => {}); x.emit('billing', x.billing); outbox.drain(t).catch(oops); } }),
+    api.on('online', () => { if (!x.gone && !x.locked) outbox.drain(t).catch(oops); }));
+  const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (!x.gone) { live.connect(t); outbox.drain(t).catch(oops); } } }) : () => {};
   x.offs.push(onLock);
   const unload = e => { if (x.out && x.out.busy()) { e.preventDefault(); e.returnValue = ''; } };   // a change is still on its way into the cache
   addEventListener('beforeunload', unload); x.offs.push(() => removeEventListener('beforeunload', unload));
   x.locked = lock.isLocked();
-  if (!x.gone && !x.locked) { live.connect(t); outbox.drain(t).catch(() => {}); }
+  if (!x.gone && !x.locked) { live.connect(t); outbox.drain(t).catch(oops); }
   return t;
 }
 function end() {
@@ -500,7 +502,7 @@ async function joinByLink(link) {
   const kept = Object.fromEntries(Object.entries(ring).filter(([s]) => scopesOf(next, me.did).includes(s)));   // only the invitation's own pages
   const t = await adopt({ tid, entries: [...entries, entry], state: next, ring: kept, mid });
   await postSelf(t, await wrapsToSelf(tid, next, kept, me));
-  outbox.drain(t).catch(() => {});                       // the link's scopes are due now: this device changes their keys before it writes
+  outbox.drain(t).catch(oops);                       // the link's scopes are due now: this device changes their keys before it writes
   return t;
 }
 // recover({ tid }, typed) → Team: a new device for the admin, by the recovery key (§6.6). The admission is signed by

@@ -24,7 +24,7 @@ let pollTimer = 0, retryTimer = 0, helloTimer = 0, pingTimer = 0, pongAt = 0, ge
 export const state = () => (stopped || !team ? 'off' : up ? 'socket' : 'poll');
 const tell = () => { const s = state(); if (s !== said) { said = s; emit('state', s); } };
 const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
-const doPull = why => { const t = team; if (!t || stopped) return; pull(t, { why }).catch(() => {}); };
+const doPull = why => { const t = team; if (!t || stopped) return; pull(t, { why }).catch(e => { if (!e || e.name !== 'ApiError') console.error('org:', e); }); }; // (a refusal or no connection: the next pull will do)
 
 /* ----------------------------------------------------- polling ----------------------------------------------------- */
 const pollEvery = () => (hidden() ? 5 * TIMES.pollMs : chat ? TIMES.pollChatMs : TIMES.pollMs);

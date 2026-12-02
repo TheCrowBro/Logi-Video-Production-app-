@@ -31,7 +31,7 @@ function wire(team) {
   const x = team._;
   if (!x.out) {
     Object.assign(x, { items: new Map(), byRid: new Map(), byMsg: new Map(), dirty: new Set(), flushing: false, lastKey: 0, tries: 0, timer: 0, lapsed: new Map() });
-    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: () => load(x), busy: () => x.dirty.size > 0 || x.flushing, drain: () => doDrain(x) };
+    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: () => load(x), busy: () => x.dirty.size > 0 || x.flushing, drain: () => doDrain(x), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
   }
   cur = team;
   return x;
@@ -55,7 +55,7 @@ export function record(team, rid) {
   const x = wire(team); x.dirty.add(rid);
   if (x.flushing) return;
   x.flushing = true;
-  x.run(async () => { const rids = [...x.dirty]; x.dirty.clear(); x.flushing = false; await queue(x, rids); }).then(() => { if (x.leader) kick(team); else x.tell({ t: 'out' }); }, e => { x.flushing = false; console.warn('org:', e); });
+  x.run(async () => { const rids = [...x.dirty]; x.dirty.clear(); x.flushing = false; await queue(x, rids); }).then(() => { if (x.leader) kick(team); else x.tell({ t: 'out' }); }, e => { x.flushing = false; console.error('org:', e); });
 }
 async function queue(x, rids) {
   const rows = [], dels = [], touched = [], gone = [];
@@ -216,7 +216,7 @@ function shut(x, code) { if (x.closed !== code) { x.closed = code; x.emit('billi
 // leaves everything as it is; it is tried again after 2 s, 5 s, 15 s, 60 s, then every 5 minutes, and at once when
 // the connection returns.
 export function drain(team) { const x = wire(team); return x.run(() => doDrain(x)); }
-const kick = team => { drain(team).catch(e => { if (!(e instanceof ApiError)) console.warn('org:', e); }); };
+const kick = team => { drain(team).catch(e => { if (!(e instanceof ApiError)) console.error('org:', e); }); };
 async function doDrain(x) {
   clearTimeout(x.timer); x.timer = 0;
   if (paused || x.gone || x.locked || x.stopped || !x.leader) return;
