@@ -1,0 +1,316 @@
+// The organisation Worker for specs (docs/organisations-design.md §20.1): the real cloudflare/worker.mjs, bundled as
+// Wrangler bundles it and run in workerd through Miniflare, with SQLite-backed Team, Mailbox and Meter objects, an R2
+// bucket, WebSockets, and Resend faked (its emails are kept here and never leave the machine). Secrets are made at
+// random for each run. Needs `npm ci --prefix cloudflare`.
+//
+//   const { startOrg } = require('../org-harness.cjs');
+//   const org = await startOrg({ vars: { ORG: 'on' } });
+//
+// startOrg(options) → org
+//   options.vars       Worker variables (ORG, ORG_APPS, ORG_PLAN, ORG_BETA_EMAILS, ORG_EMAILS_PER_DAY, REVIEW_EMAIL …).
+//                      ORG is unset unless given; ORG_PLACE is `auto`
+//   options.limits     limits made small from the start: authStartMs (the half second of auth/start; 0 to hurry),
+//                      requestsDay, quotaText, quotaFiles, fileBytes, wrapsBatch, deviceBurst, openPerMinute,
+//                      openPerDay, refusedPerSignInDay, codesPerRequesterDay, startCodesPerRequesterDay,
+//                      codesPerTrialTeamDay, invitePerTeamDay, joinsPerRequesterHour/Day, freeAllText/Files/Requests,
+//                      clockSkewMs … (cloudflare/org/secrets.mjs limit())
+//   options.bindings   false: no objects, no bucket and no secrets are bound at all (the proof that nothing can be
+//                      created while ORG is unset)
+//   options.publish    true: writes this harness's address to <VDEX_ROOT>/.org-harness.json, so the test server
+//                      (tests/lib.mjs serve()) passes /org/…, the socket upgrade and the licence status answer's `org`
+//                      member through to it for browser specs; removed again by stop()
+//   options.persist    a folder for the objects' storage (to look at what was written); default: memory
+//   options.outbound   async (request) → Response | undefined, asked before the built-in fakes (S2: Stripe)
+//   options.keys       licence keys in place of desktop/licence-keys.json ({ 1: …, 2: … }), with vars.LICENCE_SHOP_KEY
+//
+// org.url                              'http://127.0.0.1:<port>'
+// org.fetch(path, { method, body, token, ip, head, headers, raw }) → { status, body, headers }
+//                                      body is JSON (or text, or with raw: true a Buffer); `ip` is the requester's
+//                                      internet address; `head` is sent as X-Org-Head
+// org.set({ vars, limits, skew, reset })  changes the running Worker (a var or limit of null goes back to the real one)
+// org.skew(ms), org.now()              the server's clock, moved; and what it reads now
+// org.mail                             every email "sent": { to, from, subject, text, html, key, at }
+// org.codeFor(email, { after })        the newest 6-digit code emailed to an address (waits up to 3 s; null if none)
+// org.settle()                         waits until emails on their way have arrived
+// org.logs                             every line the Worker wrote to its log: { level, message }
+// org.peek({ team | mailbox | trial | meter | name })   what an object holds (tests/org-worker-entry.mjs)
+// org.alarm({ team | mailbox | meter })                 runs that object's alarm now
+// org.cpu({ entries, wraps })          processor time for reduce() and checkWrap(), measured inside workerd
+// org.socket(tid, ticket, { ip })      → { ws, frames, wait(type, ms), send(obj), close(), opened } a WebSocket on /org/t/<tid>/live
+// org.person(email, { kind, ip })      → a Person: a device with K's modules as its client (below)
+// org.K                                { keys, log, envelope, proto }: js/org/*.js as loaded here
+// org.stop()
+//
+// A Person (one device of one address) keeps what a device keeps: its keys, token, the log it has verified (`state`,
+// `entries`), its key ring, its cursor.
+//   p.signIn(purpose = 'join', { code, terms }) → the verify answer; sets p.token, p.ah
+//   p.api(method, path, body, extra)            a signed-in request (path below /org, as '/t/' + tid + '/sync')
+//   p.startTeam({ email })                      makes every key, the genesis and its wraps, posts /org/teams → the answer; sets p.tid
+//   p.sync()                                    pulls: verifies new log entries, opens and keeps wraps → the sync answer
+//   p.post(op, body, extra)                     appends one log entry (extra: wraps, bundle, pack, mail) → the answer
+//   p.invite(email, pages, { link, mail })      prepare + invite → { mid, ah, link?, res }
+//   p.join(tid, mid, { email })                 posts the signed join request → the answer; p.joined() polls GET /org/join and takes the log and wraps
+//   p.admit(req, via = 'auto')                  appends the admission and supplies the new device's keys
+//   p.supply()                                  wraps and posts every key the server lists as needed that this device holds
+//   p.wraps(list)                               wraps of its ring's keys for [{ s, e, to }]
+//   p.rotate(scope)                             a new key for a scope, with wraps for every holder
+//   p.push(rid, body, { base, ver, gone })      seals a record and pushes it → the item's result (keeps versions in p.recs)
+//   p.say(room, text, { id, ver, files, gone, edited, after })  seals a message and posts it → the answer
+//   p.upload(room, bytes)                       reserves, seals, puts every chunk, finishes → { fid, file, n, size }
+//   p.ticket()                                  → a socket ticket; p.live() → org.socket() with one
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const REPO = path.resolve(__dirname, '..');
+const NM = path.join(REPO, 'cloudflare/node_modules');
+const SITE = 'https://vdex.crowmade.app';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const rid22 = () => crypto.randomBytes(16).toString('base64url').slice(0, 22);
+
+async function startOrg(options = {}) {
+  if (!fs.existsSync(path.join(NM, 'miniflare'))) throw new Error('the organisation specs need Wrangler\'s runtime: run npm ci --prefix cloudflare');
+  const ROOT = options.root || process.env.VDEX_ROOT || REPO;
+  const esbuild = require(path.join(NM, 'esbuild')), { Miniflare, convertV4MiniflareOptions } = require(path.join(NM, 'miniflare'));
+  // The entry lives in tests/ (which the scratch copy leaves out); its imports are resolved in the copy under test.
+  const built = await esbuild.build({ stdin: { contents: fs.readFileSync(path.join(__dirname, 'org-worker-entry.mjs'), 'utf8'), resolveDir: path.join(ROOT, 'tests'), sourcefile: 'org-worker-entry.mjs', loader: 'js' }, bundle: true, format: 'esm', platform: 'browser', conditions: ['workerd', 'worker', 'browser'], write: false, logLevel: 'silent',
+    plugins: options.keys ? [{ name: 'test-keys', setup(b) { b.onLoad({ filter: /licence-keys\.json$/ }, () => ({ contents: JSON.stringify(options.keys), loader: 'json' })); } }] : [] });
+  const K = { keys: await import(path.join(ROOT, 'js/org/keys.js')), log: await import(path.join(ROOT, 'js/org/log.js')), envelope: await import(path.join(ROOT, 'js/org/envelope.js')), proto: await import(path.join(ROOT, 'js/org/proto.js')) };
+  const mail = [], logs = [];
+  const outbound = async request => {
+    const u = new URL(request.url);
+    if (options.outbound) { const r = await options.outbound(request.clone()); if (r) return r; }
+    if (u.hostname === 'api.resend.com') {
+      const b = await request.json().catch(() => ({}));
+      if (org.mailStatus !== 200) return new Response('{}', { status: org.mailStatus });
+      mail.push({ to: (b.to || [])[0], from: b.from, subject: b.subject, text: b.text, html: b.html, key: request.headers.get('idempotency-key'), auth: request.headers.get('authorization'), at: Date.now() });
+      return new Response(JSON.stringify({ id: 'email_' + mail.length }), { status: 200 });
+    }
+    return new Response('unexpected', { status: 599 });
+  };
+  const bound = options.bindings !== false;
+  const bindings = { ...(bound ? { ORG_SECRET: crypto.randomBytes(32).toString('base64'), ORG_TOKEN_SECRET: crypto.randomBytes(32).toString('base64'), RESEND_API_KEY: 're_test_' + crypto.randomBytes(6).toString('hex'), ORG_PLACE: 'auto' } : {}), ...(options.vars || {}) };
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true, script: built.outputFiles[0].text, compatibilityDate: '2026-10-01', host: '127.0.0.1', port: 0, kvNamespaces: ['LICENCES'], bindings, outboundService: outbound,
+    ...(bound ? { durableObjects: { TEAM: { className: 'Team', useSQLite: true }, MAILBOX: { className: 'Mailbox', useSQLite: true }, METER: { className: 'Meter', useSQLite: true } }, r2Buckets: ['ORG_FILES'] } : {}),
+    ...(options.persist ? { durableObjectsPersist: path.join(options.persist, 'do'), r2Persist: path.join(options.persist, 'r2'), kvPersist: path.join(options.persist, 'kv') } : {}),
+    serviceBindings: { ASSETS: req => new Response('static file ' + new URL(req.url).pathname) },
+    handleStructuredLogs: ({ level, message }) => { logs.push({ level, message: String(message) }); },
+  }));
+  const url = String(await mf.ready).replace(/\/$/, '');
+  let skew = 0, ips = 0;
+  const org = {
+    url, mail, logs, K, mailStatus: 200, mf,
+    now: () => Date.now() + skew,
+    async fetch(p, { method = 'GET', body, token, ip, head, headers = {}, raw = false } = {}) {
+      const h = { ...(ip ? { 'X-Test-IP': ip } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(head !== undefined && head !== null ? { 'X-Org-Head': String(head) } : {}), ...headers };
+      let data = body;
+      if (body !== undefined && !(body instanceof Uint8Array) && typeof body !== 'string') { data = JSON.stringify(body); h['Content-Type'] = h['Content-Type'] || 'application/json'; }
+      const res = await fetch(url + p, { method, headers: h, body: data, redirect: 'manual' });
+      const buf = Buffer.from(await res.arrayBuffer());
+      let out = buf; if (!raw) { const text = buf.toString('utf8'); try { out = JSON.parse(text); } catch { out = text; } }
+      return { status: res.status, body: out, headers: res.headers };
+    },
+    async set(change) { if (typeof change.skew === 'number') skew = change.skew; if (change.reset) skew = typeof change.skew === 'number' ? change.skew : 0; return (await org.fetch('/_test/set', { method: 'POST', body: change })).body; },
+    skew: ms => org.set({ skew: ms }),
+    peek: what => org.fetch('/_test/peek?' + new URLSearchParams(what)).then(r => r.body),
+    alarm: what => org.fetch('/_test/alarm?' + new URLSearchParams(what), { method: 'POST' }).then(r => r.body),
+    cpu: body => org.fetch('/_test/cpu', { method: 'POST', body }).then(r => r.body),
+    async settle(ms = 150) { let n = -1; while (n !== mail.length) { n = mail.length; await sleep(ms); } },
+    async codeFor(email, { after = 0, wait = 3000 } = {}) {
+      const until = Date.now() + wait, to = String(email).toLowerCase();
+      for (;;) {
+        const m = mail.filter(x => String(x.to).toLowerCase() === to && x.at >= after && /^\d{6} is your Vdex code$/.test(x.subject)).pop();
+        if (m) return m.subject.slice(0, 6);
+        if (Date.now() > until) return null;
+        await sleep(40);
+      }
+    },
+    // A WebSocket on the live address. `frames` collects what the server sends; wait(type) resolves with the next
+    // frame of that type (or null after ms). The device says `ping` first, as live.js does.
+    socket(tid, ticket, { ip, ping = true } = {}) {
+      const frames = [], waiting = [];
+      const ws = new WebSocket(url.replace(/^http/, 'ws') + '/org/t/' + tid + '/live?k=' + encodeURIComponent(ticket || ''), ip ? { headers: { 'X-Test-IP': ip } } : undefined);
+      const s = { ws, frames, closed: null, opened: new Promise(res => { ws.addEventListener('open', () => { if (ping) ws.send('ping'); res(true); }); ws.addEventListener('error', () => res(false)); }) };
+      ws.addEventListener('message', e => {
+        if (e.data === 'pong') { frames.push({ t: 'pong' }); return; }
+        let f; try { f = JSON.parse(e.data); } catch { f = { t: '?', data: e.data }; }
+        frames.push(f);
+        for (const w of waiting.splice(0)) if (!w(f)) waiting.push(w);
+      });
+      ws.addEventListener('close', e => { s.closed = { code: e.code, reason: e.reason }; });
+      s.wait = (type, ms = 3000, from = 0) => new Promise(res => {
+        const had = frames.slice(from).find(f => f.t === type); if (had) return res(had);
+        const timer = setTimeout(() => res(null), ms);
+        waiting.push(f => { if (f.t !== type) return false; clearTimeout(timer); res(f); return true; });
+      });
+      s.send = obj => ws.send(typeof obj === 'string' ? obj : JSON.stringify(obj));
+      s.close = () => { try { ws.close(); } catch { /* closed */ } };
+      return s;
+    },
+    async person(email, opts = {}) { const p = new Person(org, email, { ip: '10.9.' + Math.floor(++ips / 250) + '.' + (ips % 250 + 1), ...opts }); await p.init(); return p; },
+    async stop() {
+      if (published) { try { fs.rmSync(published, { force: true }); } catch { /* gone */ } }
+      await mf.dispose().catch(() => {});
+    },
+  };
+  let published = null;
+  if (options.limits || options.skew) await org.set({ limits: options.limits || {}, ...(options.skew ? { skew: options.skew } : {}) });
+  if (options.publish) { published = path.join(ROOT, '.org-harness.json'); fs.writeFileSync(published, JSON.stringify({ url, pid: process.pid })); }
+  return org;
+}
+
+/* ------------------------------------------------- a device, as a client ------------------------------------------------- */
+class Person {
+  constructor(org, email, { kind = 'web', ip } = {}) { Object.assign(this, { org, email, kind, ip, token: null, ah: null, tid: null, mid: null, state: null, entries: [], ring: {}, cursor: '', recs: {}, rooms: {} }); }
+  async init() { const { keys } = this.org.K, d = await keys.newDevice(); this.dev = await keys.openDevice(d.jwk, d.pub); this.did = d.did; return this; }
+  async signIn(purpose = 'join', { code, terms } = {}) {
+    const { proto } = this.org.K, after = Date.now();
+    const started = await this.org.fetch('/org/auth/start', { method: 'POST', ip: this.ip, body: { email: this.email, purpose, terms: terms || proto.ORG_TERMS_VERSION } });
+    this.started = started;
+    if (started.status !== 200) return started;
+    const typed = code || (await this.org.codeFor(this.email, { after })) || '000000', at = this.org.now();
+    const proof = await this.dev.sign('auth', { email: this.email, purpose, did: this.did, at });
+    const r = await this.org.fetch('/org/auth/verify', { method: 'POST', ip: this.ip, body: { email: this.email, code: typed, purpose, device: { did: this.did, sign: this.dev.pub.sign, dh: this.dev.pub.dh, kind: this.kind }, at, proof } });
+    if (r.status === 200) { this.token = r.body.token; this.ah = r.body.ah; }
+    return r;
+  }
+  api(method, p, body, extra = {}) { return this.org.fetch('/org' + p, { method, body, token: this.token, ip: this.ip, head: this.state ? this.state.n : undefined, ...extra }); }
+  get head() { return { n: this.state.n, h: this.state.head }; }
+  async take(entries) { const { log } = this.org.K; for (const e of entries || []) { if (this.state && e.n <= this.state.n) continue; this.state = await log.reduce(this.state, e); this.entries.push(e); } }
+  // Everything a team starts with: eight scope keys, the recovery key and bundle, the genesis, and each key wrapped for
+  // this device and for the recovery key.
+  async makeTeam() {
+    const { keys, log, proto } = this.org.K, mid = 'm_' + rid22().slice(0, 16), recovery = await keys.newRecovery(), ring = {}, kcs = {};
+    for (const s of proto.SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key); }
+    const g = await log.genesis({ me: this.dev, admin: { mid, ah: this.ah }, recovery: { sign: recovery.pub.sign, dh: recovery.pub.dh, kc: recovery.kc }, kcs, terms: proto.ORG_TERMS_VERSION, at: this.org.now() });
+    const wraps = [];
+    for (const s of proto.SCOPES) for (const [to, toDh] of [[this.did, this.dev.pub.dh], ['recovery', recovery.pub.dh]]) wraps.push(await keys.wrap({ tid: g.tid, s, e: 1, key: ring[s].keys[1], blind: ring[s].blind, to, toDh, by: this.dev }));
+    return { genesis: g.entry, tid: g.tid, mid, bundle: recovery.bundle, wraps, ring, recovery, terms: proto.ORG_TERMS_VERSION };
+  }
+  async startTeam({ email = this.email, made } = {}) {
+    const t = made || (await this.makeTeam());
+    const r = await this.api('POST', '/teams', { genesis: t.genesis, bundle: t.bundle, wraps: t.wraps, terms: t.terms, ...(email ? { email } : {}) });
+    if (r.status === 200 || r.status === 201) { this.tid = t.tid; this.mid = t.mid; this.ring = t.ring; this.recovery = t.recovery; this.state = null; this.entries = []; await this.take([t.genesis]); }
+    this.made = t;
+    return r;
+  }
+  signer(by) { const { log } = this.org.K, mid = log.memberOf(this.state, by); return mid ? this.state.members[mid].devices[by].sign : null; }
+  async keep(wraps) {
+    const { keys } = this.org.K; let kept = 0;
+    for (const w of wraps || []) {
+      if (w.to !== this.did) continue;
+      try { const k = await keys.unwrap(w, { tid: this.tid, me: this.dev, byPub: this.signer(w.by), kc: (this.state.kcs[w.s] || {})[w.e] }); this.ring[w.s] = this.ring[w.s] || { blind: k.blind, keys: {} }; this.ring[w.s].keys[w.e] = k.key; kept++; } catch (e) { (this.refusedWraps = this.refusedWraps || []).push({ w, why: e.code }); }
+    }
+    return kept;
+  }
+  async sync() {
+    const r = await this.api('GET', '/t/' + this.tid + '/sync?since=' + encodeURIComponent(this.cursor));
+    if (r.status !== 200) return r;
+    await this.take(r.body.log); await this.keep(r.body.wraps);
+    this.cursor = r.body.cursor; this.last = r.body;
+    for (const rec of r.body.recs) this.recs[rec.s + '|' + rec.k] = rec;
+    return r;
+  }
+  async entry(op, body) { return this.org.K.log.append(this.state, this.dev, op, body, this.org.now()); }
+  async post(op, body, extra = {}) {
+    const entry = await this.entry(op, body);
+    const r = await this.api('POST', '/t/' + this.tid + '/log', { prev: this.state.head, entries: [entry], ...extra });
+    if (r.status === 200) await this.take([entry]);
+    return r;
+  }
+  async wraps(list, state = this.state) {
+    const { keys, log } = this.org.K, out = [];
+    for (const n of list) { const to = log.recipient(state, n.to), k = this.ring[n.s]; if (!to || !k || !k.keys[n.e]) continue; out.push(await keys.wrap({ tid: this.tid, s: n.s, e: n.e, key: k.keys[n.e], blind: k.blind, to: n.to, toDh: to.dh, by: this.dev })); }
+    return out;
+  }
+  async supply() {
+    const s = await this.sync(); if (s.status !== 200) return s;
+    const wraps = await this.wraps(s.body.needs);
+    return wraps.length ? this.api('POST', '/t/' + this.tid + '/wraps', { wraps }) : { status: 200, body: { taken: 0 } };
+  }
+  async invite(email, pages = this.org.K.proto.DEFAULT_PAGES, { link = false, mail = true, days = 14 } = {}) {
+    const { keys, proto } = this.org.K;
+    const prep = await this.api('POST', '/t/' + this.tid + '/invite/prepare', { email });
+    if (prep.status !== 200) return { res: prep };
+    const mid = 'm_' + rid22().slice(0, 16), body = { mid, ah: prep.body.ah, pages: [...pages], exp: this.org.now() + days * 86400e3 }, extra = {};
+    let made = null;
+    if (link) { made = await keys.newLink({ tid: this.tid, mid }); body.link = made.pub; extra.pack = made.pack; }
+    if (mail) extra.mail = { mid, email };
+    // the link's wraps are checked against the state after the entry: build them for it
+    const entry = await this.entry('invite', body), next = await this.org.K.log.reduce(this.state, entry);
+    if (link) extra.wraps = await this.wraps(proto.scopesFor('member', pages).map(s => ({ s, e: next.scopes[s].e, to: 'link:' + mid })), next);
+    const res = await this.api('POST', '/t/' + this.tid + '/log', { prev: this.state.head, entries: [entry], ...extra });
+    if (res.status === 200) await this.take([entry]);
+    return { mid, ah: prep.body.ah, link: made, res, prep };
+  }
+  async request(tid, mid) { return this.org.K.log.joinRequest(this.dev, { tid, mid, terms: this.org.K.proto.ORG_TERMS_VERSION, at: this.org.now() }); }
+  async join(tid, mid, { email, req } = {}) {
+    this.req = req || (await this.request(tid, mid));
+    const r = await this.api('POST', '/join', { tid, mid, req: this.req, ...(email ? { email } : {}) });
+    if (r.status === 200) { this.tid = tid; this.mid = mid; }
+    return r;
+  }
+  // GET /org/join: once admitted, the whole log (verified against the team's id) and this device's wraps.
+  async joined() {
+    const r = await this.api('GET', '/join?tid=' + this.tid);
+    if (r.status === 200 && r.body.state === 'admitted') {
+      this.state = null; this.entries = []; let page = r.body;
+      for (;;) { await this.take(page.log); if (!page.more) break; page = (await this.api('GET', '/join?tid=' + this.tid + '&from=' + (this.state.n + 1))).body; }
+      if (this.state.tid !== this.tid) throw new Error('not this team\'s log');
+      await this.keep(r.body.wraps); this.mid = r.body.mid;
+    }
+    return r;
+  }
+  async admit(req, via = 'auto') {
+    const r = await this.post('admit', { mid: req.mid, device: { did: req.did, sign: req.sign, dh: req.dh }, via, req });
+    if (r.status === 200) r.supplied = await this.supply();
+    return r;
+  }
+  async rotate(s) {
+    const { keys, log } = this.org.K, key = keys.newScope().key, e = this.state.scopes[s].e + 1, kc = await keys.kcOf(key);
+    const entry = await this.entry('rotate', { s, e, kc }), next = await log.reduce(this.state, entry), was = this.ring[s];
+    this.ring[s] = { blind: was.blind, keys: { ...was.keys, [e]: key } };
+    const wraps = await this.wraps(log.holders(next, s).map(to => ({ s, e, to })), next);
+    const r = await this.api('POST', '/t/' + this.tid + '/log', { prev: this.state.head, entries: [entry], wraps });
+    if (r.status === 200) await this.take([entry]); else this.ring[s] = was;
+    return r;
+  }
+  // A record, sealed and pushed. Keeps what the server holds (p.recs) so the next version names the one before.
+  async seal(rid, body, { base, ver, gone = false } = {}) {
+    const { envelope, keys, proto } = this.org.K, s = proto.scopeOfRid(rid), k = await keys.blindOf(this.ring[s].blind, rid), cur = this.recs[s + '|' + k];
+    const b = base !== undefined ? base : cur ? cur.ver : 0;
+    const item = await envelope.sealRecord({ tid: this.tid, me: this.dev, head: this.head, ring: this.ring, rid, ver: ver !== undefined ? ver : b + 1, pv: cur ? await envelope.pvOf(cur.ct) : '', body: gone ? null : body, at: this.org.now() });
+    return { ...item, base: b };
+  }
+  async push(rid, body, opts = {}) {
+    const item = await this.seal(rid, body, opts), r = await this.api('POST', '/t/' + this.tid + '/push', { items: [item] });
+    const res = r.status === 200 ? r.body.results[0] : null;
+    if (res && res.ok) this.recs[item.s + '|' + item.k] = { s: item.s, k: item.k, ver: item.ver, e: item.e, f: item.f, ct: item.ct };
+    if (res && res.error === 'conflict' && res.cur) this.recs[item.s + '|' + item.k] = { s: item.s, k: item.k, ...res.cur };
+    return { status: r.status, item, result: res, body: r.body };
+  }
+  async say(room, text, { id = rid22(), ver = 1, files = [], gone = false, edited, after, fids } = {}) {
+    const { envelope } = this.org.K, last = this.rooms[room] || [0, '', ''];
+    const m = await envelope.sealMessage({ tid: this.tid, me: this.dev, head: this.head, ring: this.ring, room, id, ver, after: after || last, mid: this.mid, ...(gone ? { gone: true } : { text, mentions: [], files }), ...(edited ? { edited } : {}), at: this.org.now() });
+    const r = await this.api('POST', '/t/' + this.tid + '/msg', { ...m, files: fids || files.map(f => f.fid) });
+    if (r.status === 200 && ver === 1) this.rooms[room] = [r.body.seq, id, this.mid];
+    return { ...r, id, msg: m, after: after || last };
+  }
+  async upload(room, bytes, { stopAfter = Infinity, done = true } = {}) {
+    const { envelope, proto } = this.org.K, size = bytes.length, n = Math.max(1, Math.ceil(size / proto.LIMITS.chunk));
+    const res = await this.api('POST', '/t/' + this.tid + '/files', { room, size, n });
+    if (res.status !== 200) return { res };
+    const fid = res.body.fid, file = envelope.newFile(), chunks = [];
+    for (let i = 0; i < n; i++) {
+      const sealed = await envelope.sealChunk(file, fid, i, n, bytes.subarray(i * proto.LIMITS.chunk, (i + 1) * proto.LIMITS.chunk)); chunks.push(sealed);
+      if (i < stopAfter) { const put = await this.api('PUT', '/t/' + this.tid + '/files/' + fid + '/' + i, sealed, { headers: { 'Content-Type': 'application/octet-stream' } }); if (put.status !== 200) return { res, fid, put }; }
+    }
+    const fin = done ? await this.api('POST', '/t/' + this.tid + '/files/' + fid + '/done') : null;
+    return { res, fid, file, n, size, chunks, fin, meta: { fid, name: 'file.bin', type: 'application/octet-stream', size, n, key: file.key, nonce: file.nonce } };
+  }
+  async ticket() { return (await this.api('POST', '/t/' + this.tid + '/live-ticket')).body.k; }
+  async live() { const s = this.org.socket(this.tid, await this.ticket(), { ip: this.ip }); await s.opened; return s; }
+}
+
+module.exports = { startOrg, Person, SITE, sleep };
