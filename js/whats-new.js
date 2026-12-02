@@ -17,7 +17,7 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
-    version: '1.6.0', date: '2026-11-30', big: true,
+    version: '1.6.0', date: '2026-12-02', big: true,
     new: [
       'The teleprompter is run by three buttons at its top: Edit, Prompt and Controls. Beside them: how many words there are and how long they take at your speed, the camera’s timecode, the shortcuts (?) and full screen.',
       'Edit: the whole script as text, a line for each paragraph, to change on set. Start a line with § to make it a chapter. Lines you don’t change, or only move, keep their notes and ⚑ marks; on a line you change, a note stays on its words wherever they still are, and keeps its quote if they are gone. It is saved when you go back to Prompt, and when the phone locks or you switch apps.',
