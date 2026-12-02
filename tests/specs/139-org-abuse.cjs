@@ -213,8 +213,12 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       // A member's own sockets: a new one replaces only that device's older one, so their number is bounded by devices.
       const more = []; for (let i = 0; i < 5; i++) more.push(await bob.live()); await sleep(300);
       ok('…and a signed-in device that opens socket after socket has one: each new one closes its own older one', (await peek()).sockets === 1 && more[4].ws.readyState === 1 && more.slice(0, 4).every(s => !!s.closed) && !!live.closed);
+      // …while sockets that do have a ticket are not counted against the requester at all: an office behind one
+      // internet address can open all its sockets again in the same minute (35 here, where 30 ticketless tries are the limit).
+      const office = []; for (let i = 0; i < 35; i++) { const s = org.socket(tid, await cy.ticket(), { ip: '10.72.0.1' }); await s.opened; office.push(s.ws.readyState === 1 && !!(await s.wait('hello', 2000))); }
+      ok('…and a socket with a ticket never counts against the requester: 35 from one internet address in a minute all open', office.every(Boolean), J(office.filter(x => !x).length));
       more[4].send('x'.repeat(300)); await sleep(300);
-      ok('…and a frame too large to be a frame closes the socket', !!more[4].closed && (await peek()).sockets === 0, J(more[4].closed));
+      ok('…and a frame too large to be a frame closes the socket', !!more[4].closed && (await peek()).sockets === 1 /* cy's last */, J(more[4].closed));
     }
 
     /* ------------------------------ one member cannot fill the log (§7.1) ------------------------------ */

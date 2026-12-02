@@ -97,9 +97,11 @@ async function teamRoute(request, env, ctx, name, params, auth, url) {
 }
 // GET /org/t/:t/live?k=: the ticket's signature, team and time are checked here, before the team's object is touched,
 // so a socket without one costs the team nothing (SEC-05).
-async function live(request, env, params, url) {
+// A request without a good ticket is a request with no sign-in, and counts against the requester like any other; one
+// with a ticket does not, so a whole office behind one internet address can open its sockets again at one moment.
+async function live(request, env, params, url, who) {
   const v = await readTicket(env, 'live', url.searchParams.get('k') || '');
-  if (!v || v.t !== params.t || typeof v.did !== 'string' || typeof v.id !== 'string') refuse('unauthorised');
+  if (!v || v.t !== params.t || typeof v.did !== 'string' || typeof v.id !== 'string') { openLimit(who); refuse('unauthorised'); }
   if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
   const headers = new Headers(request.headers); headers.set('x-org', JSON.stringify({ tid: params.t, did: v.did, id: v.id }));
   return stubOf(env, 'TEAM', params.t).fetch(new Request('https://object/live', { headers }));
@@ -128,13 +130,13 @@ export async function handleOrg(request, env, ctx) {
     if (!route.methods.includes(request.method)) return refusal('method');
     let res;
     if (name === 'admin') res = await hooks.routes.admin(request, env, ctx, info); // signed with the owner's key, as /licence/admin: S2 checks it
-    else if (route.needs === 'open' || route.needs === 'ticket') {
+    else if (name === 'live') res = await live(request, env, params, url, who);
+    else if (route.needs === 'open') {
       openLimit(who);
       if (name === 'authStart') res = await authStart(request, env, ctx, who);
       else if (name === 'authVerify') res = await authVerify(request, env, ctx);
       else if (name === 'authRefresh') res = await authRefresh(request, env);
       else if (name === 'noInvites') res = await noInvites(request, env);
-      else if (name === 'live') res = await live(request, env, params, url);
       else res = await hooks.routes[name](request, env, ctx, info); // buy, price
     } else {
       auth = await bearer(request, env);
