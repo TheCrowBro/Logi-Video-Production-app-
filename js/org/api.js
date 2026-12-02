@@ -58,7 +58,11 @@ async function fresh() {
       const dev = await device(false); if (!dev) return;
       const at = (lastAt = Math.max(Date.now(), lastAt + 1)), r = await send('authRefresh', { body: { token: s.token, at, sig: await dev.sign('auth', { token: s.token, at }) }, quiet: true }, null);
       kept = { ...s, token: r.token, exp: r.exp }; await meta('session', kept);
-    } catch (e) { if (e instanceof ApiError && (e.code === 'unauthorised' || e.code === 'removed')) await signOut(); } // any other failure: the token in hand is tried as it is
+    } catch (e) {
+      // `removed`: this sign-in was ended (the member left or was removed). Anything else, a refusal included (another
+      // tab may have renewed the token a moment ago): the cache is read again and the token in hand is tried as it is.
+      if (e instanceof ApiError && e.code === 'removed') await signOut(); else kept = undefined;
+    }
   })().finally(() => { renewing = null; });
   await renewing;
   return read();
@@ -110,7 +114,7 @@ async function send(name, o, s) {
 // is not announced (a poll in the background). `method`: only where a path has more than the usual one (DELETE).
 export async function request(name, o = {}) {
   if (!Object.prototype.hasOwnProperty.call(ROUTES, name)) throw new Error('no such route: ' + name);
-  const began = Date.now(), free = OPEN.includes(name);
+  const began = Date.now(), free = OPEN.includes(name); let reread = false;
   for (;;) {
     const s = free ? null : await fresh();
     if (!free && !s) throw new ApiError('unauthorised', { status: 401 });
@@ -119,7 +123,11 @@ export async function request(name, o = {}) {
       // Busy: wait as long as the server says and ask again, for half a minute at most in all.
       if (e.code === 'busy' && e.retry > 0 && Date.now() - began + e.retry <= TIMES.busyWaitMs) { await sleep(e.retry + 20, o.signal); continue; }
       // A token the server no longer takes: this device is signed out (its team's copy stays as it is).
-      if (e.code === 'unauthorised' && !free && kept && kept.token === s.token) await signOut();
+      if (e.code === 'unauthorised' && !free && s) {
+        kept = undefined; const now = await read();                    // (another tab of this browser may hold a newer token)
+        if (now && now.token !== s.token && !reread) { reread = true; continue; }
+        if (now && now.token === s.token) await signOut();
+      }
       throw e;
     }
   }

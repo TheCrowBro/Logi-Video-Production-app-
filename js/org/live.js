@@ -44,7 +44,7 @@ function drop(sock, retry) {
   const was = up; up = false;
   if (stopped) return;
   if (was) fails = 0; else fails++;
-  tell(); poll();                                                 // polling carries on at once
+  tell(); if (!pollTimer) poll();                                 // polling carries on at once; a poll that is already waiting keeps its time
   if (retry) again();
 }
 function again() {

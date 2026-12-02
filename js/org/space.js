@@ -61,7 +61,7 @@ const WORDS = {
   'read-only': n => `${n} is read-only: its subscription has ended. Ask your admin.`,
   'over-seats': n => `${n} has more members than seats, so it is read-only for members until your admin sorts it out.`,
   removed: n => `You are no longer in ${n}.`,
-  ended: n => `${n} has been deleted.`,
+  ended: n => `${n} has been deleted from Vdex’s server.`,
   alert: n => `${n} is paused on this device: its history on the server does not match what this device saw. Tell your admin.`,
   cloud: 'Your team’s copy is on the team’s server. Download everything saves a copy.',
   admin: 'Only your admin can change that.',
@@ -187,6 +187,7 @@ function makeTeam(x) {
       async set(kind, n) { return (await x.req('number', { body: { kind, set: n } })).n; },
     },
     archiveDue: () => (admin() ? x.due.map(clone) : []),
+    archived: () => [...x.arch.values()].map(clone),
     admin: {
       async invite({ email, name: person = '', pages = [], link = false, mail = true }) {
         const prep = await x.req('invitePrepare', { body: { email } }), mid = newMid(), made = link ? await newLink({ tid: x.tid, mid }) : null, grant = cleanPages(pages);
@@ -206,6 +207,19 @@ function makeTeam(x) {
         await logOp(s => (has(s.seen, req.did) ? null : { op: 'admit', body: { mid: req.mid, device: { did: req.did, sign: req.sign, dh: req.dh }, via: 'admin', req }, extra: { wraps: next => x.sync.wrapsFor(next, scopesOf(next, req.did).flatMap(sc => Object.keys((x.ring[sc] || { keys: {} }).keys).map(Number).sort((a, b) => b - a).map(e => ({ s: sc, e, to: req.did }))).slice(0, LIMITS.wrapsBatch)) } }));
         x.waiting.delete(req.did); t.seen('join:' + req.did);
         return true;
+      },
+      // A booking's copy is confirmed (§14.2): the server is told, signed by this device, and deletes the booking's chat
+      // and files; then the booking and its money part get their tombstones, and a note stays (arch:<id>): what it was,
+      // when, and where the copy went. Never called by anything but the admin's own tap.
+      async archive(id, { how, size, where = '' }) {
+        const rid = 'booking:' + id, k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null, b = row && row.ok ? row.body : null;
+        if (!b) throw new ApiError('not-found', { status: 404 });
+        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at }) } });
+        write('arch:' + id, { id, title: b.title || '', client: b.client || '', date: b.date || '', endDate: b.endDate || '', where: String(where).slice(0, 200), at, size, updatedAt: at });
+        for (const gone of [rid, 'bmoney:' + id]) { const gk = x.ridKey.get(gone), g = gk ? x.rows.get(gk) : null; if (g && g.ok && g.body) { x.local.set(gone, { body: null, text: 'gone', base: { ver: g.ver, body: g.body }, at }); outbox.record(t, gone); } }
+        sync.assemble(t); await x.run(() => x.sync.archived());
+        x.emit('change', { rids: [rid] });
+        return { ok: true, freed: r.freed };
       },
       async refuse(did) { await x.req('joinRefuse', { body: { did } }); x.waiting.delete(did); t.seen('join:' + did); return true; },
       settings: ({ admit }) => logOp(() => ({ op: 'settings', body: { admit } })).then(() => true),
@@ -237,7 +251,7 @@ function makeTeam(x) {
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
   const through = (obj, prefix, names) => { for (const n of names) obj[n] = viaLeader(x, prefix + n, obj[n]); };
   through(t, '', ['useTheirs', 'retry', 'discard', 'seen']); through(t.numbers, 'numbers.', ['next', 'set']);
-  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'refuse', 'settings', 'rename', 'end']);
+  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
 }
@@ -414,6 +428,7 @@ export function resume() {
     if (t.tid !== m.tid) throw new CacheError('gone', 'this device\'s copy is of another team');
     await begin(t);
     if (m.show === 'team') show(true);
+    if ((await api.held.names()).includes('leave')) leave();           // a leave that was held when Vdex was closed: it goes on
     return t;
   })().finally(() => { resuming = null; }));
 }
@@ -465,7 +480,7 @@ function typedBack(secret, typed) {
 async function sendDraft() {
   const db = await idb.open(), d = await db.get('meta', 'draft');
   if (!d) { if (team) return team; throw new Error('no team is being started'); }
-  await api.request('teams', { body: { genesis: d.genesis, bundle: d.bundle, wraps: d.wraps, terms: d.terms, email: d.email } });
+  await api.request('teams', { body: { genesis: d.genesis, bundle: d.bundle, wraps: d.wraps, terms: d.terms } });   // (the request helper adds the address this device signed in with)
   const state = await verify([d.genesis], d.tid);
   return adopt({ tid: d.tid, entries: [d.genesis], state, ring: ringIn(d.ring), mid: d.mid, name: d.name, email: d.email });
 }
@@ -474,10 +489,11 @@ export const start = {
     await tidy();
     const s = await api.session(); if (!s) throw new ApiError('unauthorised', { status: 401 });
     const db = await idb.open(), dev = await db.get('meta', 'device'), me = await openDevice(dev.jwk, dev.pub), mid = newMid(), rec = await newRecovery(), ring = {}, kcs = {}, wraps = [];
+    const signedIn = ((await db.get('meta', 'session')) || {}).email;           // the address the code went to: the one the team's directory gets
     for (const sc of SCOPES) { const k = newScope(); ring[sc] = { blind: k.blind, keys: { 1: k.key } }; kcs[sc] = await kcOf(k.key); }
     const g = await genesis({ me, admin: { mid, ah: s.ah }, recovery: { sign: rec.pub.sign, dh: rec.pub.dh, kc: rec.kc }, kcs, terms: ORG_TERMS_VERSION, at: Date.now() });
     for (const sc of SCOPES) for (const [to, toDh] of [[me.did, me.pub.dh], ['recovery', rec.pub.dh]]) wraps.push(await wrap({ tid: g.tid, s: sc, e: 1, key: ring[sc].keys[1], blind: ring[sc].blind, to, toDh, by: me }));
-    starting = { secret: rec.secret, sealed: { genesis: g.entry, tid: g.tid, mid, bundle: rec.bundle, wraps, ring: ringOut(ring), name: String(name || ''), email: String(email || '').trim().toLowerCase(), terms: ORG_TERMS_VERSION } };
+    starting = { secret: rec.secret, sealed: { genesis: g.entry, tid: g.tid, mid, bundle: rec.bundle, wraps, ring: ringOut(ring), name: String(name || ''), email: signedIn || String(email || '').trim().toLowerCase(), terms: ORG_TERMS_VERSION } };
     return { secret: rec.secret };
   },
   async confirm(typed) {
@@ -601,6 +617,7 @@ export async function recover({ tid }, typed) {
 async function removeLocal() {
   const t = team; if (t && t._.bc) t._.tell({ t: 'gone' });
   end();
+  if (t) t._.emit('gone', { why: 'left' });                              // this device's copy is going: whoever shows the team lets go of it
   if (waiter) { waiter.stop(); waiter = null; }
   await idb.destroy();
   ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock);
@@ -614,6 +631,7 @@ export function leave() {
   return api.held('leave', async () => {
     const t = team || (await resume()); if (!t) return true;
     const x = t._;
+    x.leaving = true;
     if (!x.gone) await x.run(() => x.out.log(s => (memberOf(s, x.me.did) ? { op: 'leave', body: {} } : null)));
     await removeLocal();
     return true;

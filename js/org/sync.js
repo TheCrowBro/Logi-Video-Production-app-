@@ -39,7 +39,7 @@ const textOf = (kind, body) => { if (body === null || body === undefined) return
 
 function wire(team) {
   const x = team._;
-  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), Stop };
+  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), archived: () => dropArchived(x), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), Stop };
   return x;
 }
 
@@ -138,7 +138,7 @@ function goneNow(x, why, had = []) {
   if (x.gone === why) return;
   if (had.length) { x.lastScopes = had; x.settings = { ...(x.settings || {}), scopes: had }; x.db.put('meta', 'settings', x.settings).catch(() => {}); } // what it could see stays to be seen
   x.gone = why; x.stop();
-  x.emit('gone', { why });
+  if (!x.leaving) x.emit('gone', { why });                          // (leaving is this person's own doing: it is said once, as `left`, when the copy goes)
 }
 // A `removed` or `ended` answer carries the entries since this device's head. Only when those verify and show it is
 // the answer believed. Without them: the history alert, and nothing is deleted.
@@ -218,6 +218,8 @@ async function wrapsFor(x, state, list, ring = x.ring) {
 async function supply(x, needs) {
   const mine = scopesOf(x.state, x.me.did), list = (Array.isArray(needs) ? needs : []).filter(n => n && mine.includes(n.s) && typeof n.to === 'string' && n.to !== x.me.did && !x.supplied.has(n.s + '|' + n.e + '|' + n.to)); // (once a pull; a need that shows again at the next was refused by its device, and is met again)
   if (!list.length) return 0;
+  // Who was let in how is in the log this device keeps: read once a visit, for the notice below.
+  if (!x.admitsRead) { x.admitsRead = true; for (const { value } of await x.db.all('log')) if (value.e.op === 'admit' && !x.admits.has(value.e.body.device.did)) x.admits.set(value.e.body.device.did, { via: value.e.body.via, mid: value.e.body.mid, by: value.e.by, n: value.e.n }); }
   const wraps = await wrapsFor(x, x.state, list); let taken = 0;
   for (let i = 0; i < wraps.length; i += LIMITS.wrapsBatch) {
     const batch = wraps.slice(i, i + LIMITS.wrapsBatch);
@@ -443,7 +445,7 @@ async function doPull(x, why) {
     for (const rid of await retryHeld(x)) if (!out.recs.includes(rid)) out.recs.push(rid);
   } catch (e) { if (!(e instanceof Stop)) { if (out.recs.length) { doAssemble(x); x.emit('change', { rids: out.recs }); } throw e; } }
   out.log = x.head.n;
-  if (out.recs.length) { doAssemble(x); await tidyMoney(x); x.emit('change', { rids: out.recs }); x.tell({ t: 'in', recs: out.recs }); }
+  if (out.recs.length) { doAssemble(x); await tidyMoney(x); if (!x.gone) await dropArchived(x); x.emit('change', { rids: out.recs }); x.tell({ t: 'in', recs: out.recs }); }
   x.emit('sync', { why, ...out });
   if (x.out && x.local.size) x.out.kick();                               // (something to send came of it: a good version put back on top of a bad one)
   return out;
@@ -617,10 +619,15 @@ async function takeRooms(x, rooms) {
     if (c.read >= Math.max(c.seq, c.hi)) c.mention = false;
     if (JSON.stringify(chatOut(c)) !== was) { await saveChat(x, r.room); tellUnread(x, r.room); if (!moved.includes(r.room)) moved.push(r.room); }
   }
-  // An archived booking leaves a note the admin signed (arch:<id>); its chat leaves this device with it (§14.2).
-  for (const id of x.arch.keys()) { const k = x.ridKey.get('booking:' + id) || (x.ring.bookings ? await blindOf(x.ring.bookings.blind, 'booking:' + id) : ''), room = k ? roomOfBooking(k) : ''; if (room && x.chats.has(room)) await dropRoom(x, room); }
   if (moved.length) x.tell({ t: 'in', rooms: moved });
   return moved;
+}
+// An archived booking leaves a note only the admin's device can sign (arch:<id>). Where this device has verified
+// one, the booking's chat leaves its cache: the server has deleted it, with the admin's signed request (§14.2).
+async function dropArchived(x) {
+  const gone = [];
+  for (const id of x.arch.keys()) { const k = x.ridKey.get('booking:' + id) || (x.ring.bookings ? await blindOf(x.ring.bookings.blind, 'booking:' + id) : ''), room = k ? roomOfBooking(k) : ''; if (room && x.chats.has(room)) { await dropRoom(x, room); gone.push(room); } }
+  if (gone.length) { x.emit('change', { rids: [], rooms: gone }); x.tell({ t: 'in', rooms: gone }); }
 }
 // A frame from the socket (§9.8): a message, or a read mark from another of this member's devices.
 async function frame(x, f) {
