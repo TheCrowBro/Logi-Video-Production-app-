@@ -25,6 +25,12 @@ try {
   const WORKER_ROUTES = JSON.parse(read('tools/site-files.mjs').match(/export const WORKER_ROUTES = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
   const swRoutes = JSON.parse(read('sw.js').match(/const WORKER_ROUTES = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
   ok('the offline copy leaves the Worker\'s addresses (Buy, the code after paying) to the server', JSON.stringify(swRoutes) === JSON.stringify(WORKER_ROUTES) && /workerRoute\(new URL\(req\.url\)\)\) return;/.test(read('sw.js')) && /WORKER_ROUTES/.test(read('tools/stamp-build.mjs')));
+  // Vdex for Organisations' addresses (/org and everything under it) are the Worker's too: the protocol names them, and
+  // the site's list, the service worker's list and Wrangler's rule must all carry them, or a team's requests would be
+  // answered from the offline copy or served as a missing file.
+  const protoRoutes = JSON.parse(read('js/org/proto.js').match(/export const WORKER_ROUTES = freeze\((\[[^\]]*\])\);/)[1].replace(/'/g, '"'));
+  const wrangler = JSON.parse(read('cloudflare/wrangler.jsonc').replace(/^\s*\/\/.*$/gm, ''));
+  ok('…and the organisation addresses with them: /org and /org/* in the site\'s list, the service worker\'s and Wrangler\'s rule', JSON.stringify(protoRoutes) === JSON.stringify(['/org', '/org/*']) && protoRoutes.every(r => WORKER_ROUTES.includes(r) && swRoutes.includes(r)) && JSON.stringify(wrangler.assets.run_worker_first) === JSON.stringify(WORKER_ROUTES), JSON.stringify([WORKER_ROUTES, wrangler.assets.run_worker_first]));
   fs.rmSync(path.join(ROOT, out), { recursive: true, force: true });
   // a page nobody added to the list, or a link to a file that is not published, stops the deploy
   const stray = path.join(ROOT, 'stray-' + process.pid + '.html'); fs.writeFileSync(stray, '<!doctype html>');

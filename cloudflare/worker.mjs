@@ -21,6 +21,8 @@
 //                              the address does not exist until that secret is set
 //   /licence/price             the price with tax in the country the request comes from (js/tax.js: the UK, the EU and
 //                              Australia), for the Buy buttons on the website and in the desktop app
+//   /org, /org/…               Vdex for Organisations (cloudflare/org/index.mjs; docs/organisations-design.md). While
+//                              the ORG variable is unset: /org/status says off, everything else 503, and nothing is kept
 //
 // Codes are made and checked by desktop/licence-codes.js, the same file the app and the generator use. The list of
 // computers for each code, and which codes are cancelled, are kept in the LICENCES KV namespace (created by Wrangler on
@@ -42,6 +44,7 @@ import codes from '../desktop/licence-codes.js';
 import { verifyAppleJws } from './apple-jws.mjs';
 import { PRICE, withTax } from '../js/tax.js';
 import KEYS from '../desktop/licence-keys.json';
+import { handleOrg, orgStatus, Team, Mailbox, Meter } from './org/index.mjs';
 
 const SITE = 'https://vdex.crowmade.app';
 const SHOP_KID = 2;
@@ -349,10 +352,13 @@ async function webReady(env) { return env.WEB_SIGN_IN === 'on' && !!env.LICENCES
 // it for 3 days at most, so a note kept from an earlier answer cannot keep licences off for ever. Without the shop's
 // key no note can be signed, so licences are then on too. The request carries nothing about the person.
 const STATUS_HEADERS = { 'Cache-Control': 'public, max-age=300' };
+// Only while organisations are switched on for everyone (ORG=on) the answer gains one member, `org`, which is how a
+// device learns of them without a request of its own; unset, `beta` or `closed`, the answer is what it always was.
 async function webStatus(env) {
-  if (await webReady(env)) return json(200, { on: true }, STATUS_HEADERS);
+  const org = await orgStatus(env), more = org ? { org } : {};
+  if (await webReady(env)) return json(200, { on: true, ...more }, STATUS_HEADERS);
   const key = await shopKey(env);
-  return json(200, { on: false, ...(key ? { note: await codes.signNote('status', key, SHOP_KID, { off: true, at: Date.now() }) } : {}) }, STATUS_HEADERS);
+  return json(200, { on: false, ...(key ? { note: await codes.signNote('status', key, SHOP_KID, { off: true, at: Date.now() }) } : {}), ...more }, STATUS_HEADERS);
 }
 // A sign-in token names who signed in: the email a licence belongs to, or (on an iPhone) the App Store purchase.
 const appleId = v => (/^(s:)?\d{1,40}$/.test(String(v || '')) ? String(v) : ''); // s: a sandbox purchase (testing and App Review)
@@ -726,8 +732,9 @@ async function admin(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url), p = url.pathname, m = request.method;
+    if (p === '/org' || p.startsWith('/org/')) return handleOrg(request, env, ctx);
     try {
       if (p === '/buy') {
         const to = String(env.BUY_URL || '');
@@ -767,3 +774,6 @@ export default {
   },
 };
 export { licenceForSession, refForSession, tagOf, cleanEmail };
+// What the organisation routes take from here (cloudflare/org/auth.mjs), and the three objects Cloudflare binds.
+export { requesterOf, json, isReview, checkReview, shopKey };
+export { Team, Mailbox, Meter };

@@ -1,0 +1,145 @@
+// Vdex for Organisations, the server: everything under /org (docs/organisations-design.md §4.3, §10, §17, §25.16).
+// cloudflare/worker.mjs hands every /org request to handleOrg() and exports the three objects from here. The server
+// holds a team's data sealed on its devices and can never read it; what it checks, it checks in team.mjs.
+//
+// While the Worker's ORG variable is unset this file answers and does nothing else: /org/status says { mode: 'off' },
+// every other address 503 not-ready; no object is made, nothing is stored, no secret is read (§17).
+import { PROTO_V, ORG_TERMS_VERSION, PREFIX, QUOTA, LIMITS, seatsOf } from '../../js/org/proto.js';
+import { modeOf, appsOf, ready, reply, no, Refusal, refuse, team, readTicket, stubOf } from './secrets.mjs';
+import { TABLE, match, requester, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal } from './router.mjs';
+import { bearer, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
+import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
+export { Team } from './team.mjs';
+export { Mailbox } from './mailbox.mjs';
+export { Meter } from './meter.mjs';
+
+/* ------------------------------------------- where S1 and S2 meet (§25.16) ------------------------------------------- */
+// S1's code calls S2's through this one object. Below are S1's stand-ins: every team is on trial with no end, nothing
+// is ever read-only, and the routes that sell answer not-ready. S2 replaces them in its marked block, by assigning to
+// `hooks` (Object.assign(hooks, { … })), and changes nothing else in S1's files.
+//   team            what team.mjs's face() gives: { tid, env, now(), state (the log's state), made ({ at, place, trial,
+//                   why: 'free' | 'used' | 'full' }), kv.get/put (S2's own keys in the team's storage), counts() →
+//                   { members, invitations }, usage() → { text, files }, broadcast(frame, pred), billingChanged() (a
+//                   `bill` frame to every socket), setAlarm(at), queueMail(kind, data) (to the admin), adminAddress(),
+//                   ticket(kind, id, exp), destroy({ keepLog }), sql, object }
+//   billing(team, { admin }) → §12.5's state; members get it without Stripe's ids
+//   mayWrite(team, mid) → true | 'read-only' | 'over-seats'      maySeat(team) → true | 'seats' | 'over-seats' | 'read-only'
+//   quota(team) → { text, files, requestsDay }
+//   onStart(team, { trial })       a team was made: `trial` says whether it took a free trial's place
+//   onAlarm(team, now, { paused }) → the next time S2 wants the alarm, or null. `paused`: milliseconds the server was
+//                                   closed since the alarm last ran open (add them to every deadline, §10.11)
+//   call(team, name, body, me)     runs inside the team's object for a route of S2's: info.hook(name, body, auth)
+//   mail(team, kind, data) → { subject, text, html } for a queued notice of S2's kinds
+//   routes[name](request, env, ctx, info) → Response, for buy, buyTicket, billing, webhook, admin and price.
+//     info = { url, params, auth (a token's payload, or null), who (the requester), mode,
+//              hook(name, body, auth: 'admin' | 'device' | '') → { status, body } from call() inside the team's object }
+const notReady = () => no('not-ready');
+export const hooks = {
+  billing: team => { const c = team.counts(); return { state: 'trial', trialEnds: null, seats: seatsOf(0), members: c.members, invitations: c.invitations }; },
+  mayWrite: () => true,
+  maySeat: team => { const c = team.counts(); return c.members + c.invitations < seatsOf(0) ? true : 'seats'; },
+  quota: () => ({ text: QUOTA.trial.text, files: QUOTA.trial.files, requestsDay: LIMITS.requestsDay.trial }),
+  onStart: () => {}, onAlarm: () => null, call: notReady, mail: null,
+  routes: { buy: notReady, buyTicket: notReady, billing: notReady, webhook: notReady, admin: notReady, price: notReady },
+};
+
+/* ---- org: S2 ---- */
+/* ---- end org: S2 ---- */
+
+/* ------------------------------------------------------ status ------------------------------------------------------ */
+// What ORG says, once the secrets and bindings it needs are there (without them organisations stay off).
+export async function orgMode(env) { const m = modeOf(env); return m === 'off' || (await ready(env)) ? m : 'off'; }
+// The one member the licence's status answer gains, and only while ORG is `on` (§4.4): otherwise that answer is byte
+// for byte what it was.
+export async function orgStatus(env) { return modeOf(env) === 'on' && (await ready(env)) ? { mode: 'on', apps: appsOf(env) } : null; }
+const STATUS_HEADERS = { 'Cache-Control': 'public, max-age=300' };
+
+/* ------------------------------------------------- team routes ------------------------------------------------- */
+// The route's name → the operation in the team's object, and what the address carries for it.
+const query = (url, names) => Object.fromEntries(names.map(n => [n, url.searchParams.get(n)]).filter(([, v]) => v !== null));
+const TEAM_OPS = {
+  sync: { op: 'sync', q: ['since'] }, push: { op: 'push' }, wraps: { op: 'wraps' }, wrapRefuse: { op: 'wrapRefuse' },
+  recovery: { op: 'recovery', q: ['from'] }, pack: { op: 'pack', q: ['from'] }, joins: { op: 'joins' }, joinRefuse: { op: 'joinRefuse' },
+  invitePrepare: { op: 'invitePrepare' }, inviteResend: { op: 'inviteResend' }, msg: { op: 'msg' }, room: { op: 'room', q: ['before', 'limit'] }, read: { op: 'read' },
+  files: { op: 'files' }, number: { op: 'number' }, ticket: { op: 'ticket' }, exportAll: { op: 'exportAll', q: ['cursor'] }, archive: { op: 'archive' }, end: { op: 'end' },
+};
+async function teamRoute(request, env, ctx, name, params, auth, url) {
+  const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');
+  if (head !== null && /^\d{1,9}$/.test(head)) x.head = Number(head); // the device's own log head: the answer carries the entries since
+  if (name === 'chunk') return request.method === 'PUT' ? putChunk(request, env, x, params) : getChunk(env, x, params);
+  if (name === 'file' && request.method === 'GET') return fileState(env, x, params);
+  if (name === 'fileDone') return fileDone(env, x, params);
+  let op, p = { ...params };
+  if (name === 'file') op = 'fileDelete';
+  else if (name === 'log') { op = request.method === 'GET' ? 'logGet' : 'logPost'; Object.assign(p, query(url, ['from'])); }
+  else { op = TEAM_OPS[name].op; Object.assign(p, query(url, TEAM_OPS[name].q || [])); }
+  const b = request.method === 'POST' ? await readJson(request, TABLE[name].max) : {};
+  const r = await team(env, params.t, op, { x, b, p });
+  return reply(r.body, r.status);
+}
+// GET /org/t/:t/live?k=: the ticket's signature, team and time are checked here, before the team's object is touched,
+// so a socket without one costs the team nothing (SEC-05).
+async function live(request, env, params, url) {
+  const v = await readTicket(env, 'live', url.searchParams.get('k') || '');
+  if (!v || v.t !== params.t || typeof v.did !== 'string' || typeof v.id !== 'string') refuse('unauthorised');
+  if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
+  const headers = new Headers(request.headers); headers.set('x-org', JSON.stringify({ tid: params.t, did: v.did, id: v.id }));
+  return stubOf(env, 'TEAM', params.t).fetch(new Request('https://object/live', { headers }));
+}
+
+/* ------------------------------------------------------ handleOrg ------------------------------------------------------ */
+export async function handleOrg(request, env, ctx) {
+  const url = new URL(request.url), found = url.pathname === PREFIX ? null : match(url.pathname), name = found ? found.name : '', params = found ? found.params : {};
+  const mode = modeOf(env), who = requester(request);
+  let auth = null;
+  const refusal = (code, extra) => { logRefusal(name || 'none', code, params.t, who); if (auth && (code === 'removed' || code === 'forbidden' || code === 'unauthorised' || code === 'not-invited')) countRefused(auth); return no(code, extra); };
+  try {
+    if (name === 'status' && request.method === 'GET') {
+      const m = await orgMode(env);
+      return m === 'off' ? reply({ mode: 'off' }, 200, STATUS_HEADERS) : reply({ mode: m, apps: appsOf(env), v: PROTO_V, min: PROTO_V, terms: ORG_TERMS_VERSION }, 200, STATUS_HEADERS);
+    }
+    // Stripe's events are taken in whatever ORG says, so no payment, refund or cancellation is lost while closed
+    // (§10.11). S2's handler checks the signature before it calls any object; the stand-in answers not-ready.
+    const info = { url, params, auth: null, who, mode, hook: (hookName, body, kind = '') => team(env, params.t || (body && body.tid), 'hook', { x: { ...(info.auth || {}), tid: params.t || (body && body.tid) }, b: body || {}, p: { name: hookName, auth: kind } }) };
+    if (name === 'webhook' && request.method === 'POST') return await hooks.routes.webhook(request, env, ctx, info);
+    if (mode === 'off') return no('not-ready'); // dark: not logged, nothing looked at
+    if (mode === 'closed') return refusal('closed');
+    if (!(await ready(env))) return refusal('not-ready');
+    if (!found) return refusal('not-found');
+    const route = TABLE[name];
+    if (!route.methods.includes(request.method)) return refusal('method');
+    let res;
+    if (name === 'admin') res = await hooks.routes.admin(request, env, ctx, info); // signed with the owner's key, as /licence/admin: S2 checks it
+    else if (route.needs === 'open' || route.needs === 'ticket') {
+      openLimit(who);
+      if (name === 'authStart') res = await authStart(request, env, ctx, who);
+      else if (name === 'authVerify') res = await authVerify(request, env, ctx);
+      else if (name === 'authRefresh') res = await authRefresh(request, env);
+      else if (name === 'noInvites') res = await noInvites(request, env);
+      else if (name === 'live') res = await live(request, env, params, url);
+      else res = await hooks.routes[name](request, env, ctx, info); // buy, price
+    } else {
+      auth = await bearer(request, env);
+      if (!auth) { openLimit(who); return refusal('unauthorised'); }
+      info.auth = auth;
+      deviceLimit(auth.did, !!route.bulk);
+      if (route.needs === 'team' || name === 'join') refusedLimit(auth);
+      if (name === 'me') res = await me(request, env, ctx, auth);
+      else if (name === 'authForget') res = await authForget(request, env, ctx, auth);
+      else if (name === 'teamsCheck') res = await teamsCheck(request, env, ctx, auth, who);
+      else if (name === 'teams') res = await teamsStart(request, env, ctx, auth, who);
+      else if (name === 'join') res = await join(request, env, ctx, auth, who);
+      else if (name === 'billing' || name === 'buyTicket') res = await hooks.routes[name](request, env, ctx, info);
+      else res = await teamRoute(request, env, ctx, name, params, auth, url);
+    }
+    if (res.status >= 400 && res.status !== 101) {
+      let code = ''; try { code = (await res.clone().json()).error || ''; } catch { /* a page, or a stream */ }
+      if (code) { logRefusal(name, code, params.t, who); if (auth && (code === 'removed' || code === 'forbidden' || code === 'unauthorised' || code === 'not-invited')) countRefused(auth); }
+    }
+    return res;
+  } catch (e) {
+    if (e instanceof Refusal) return refusal(e.code, e.extra);
+    console.error('org ' + (name || 'none') + ' server ' + (params.t || '') + ' ' + String((e && e.stack) || '').split('\n').slice(1, 2).join('').trim()); // where, never what
+    return no('server');
+  }
+}

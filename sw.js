@@ -9,7 +9,7 @@ const SHELL = [
 ];
 const shellKeys = new Set(SHELL.map(p => new URL(p, self.registration.scope).href));
 // Addresses the site's Worker answers (cloudflare/worker.mjs): never the app, never cached. From tools/site-files.mjs.
-const WORKER_ROUTES = ['/buy', '/licence/*'];
+const WORKER_ROUTES = ['/buy', '/licence/*', '/org', '/org/*'];
 const workerRoute = u => { const base = new URL(self.registration.scope).pathname.replace(/\/$/, ''); return u.origin === location.origin && WORKER_ROUTES.some(r => (r.endsWith('/*') ? u.pathname.startsWith(base + r.slice(0, -1)) : u.pathname === base + r)); };
 const keyOf = req => { const u = new URL(req.url); u.search = ''; u.hash = ''; return u.href; };
 
