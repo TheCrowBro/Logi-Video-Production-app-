@@ -56,7 +56,7 @@ async function start(linked) {
   cached().then(there => there && import('./first-use.js').then(m => m.carryOn())).catch(() => {});
   // The first-use question: once per device, on its first start, before the set-up walkthrough where js/app.js still
   // holds that back, and when the walkthrough has ended where it had begun already.
-  if (!linked && ls('vdex-org-asked') === null && ls('logi-tour') === null) {
+  if (!linked && ls('logi-tour') === null) {
     if (shell.first) return { flow: question() };
     (async () => { for (let i = 0; i < 7200 && ls('logi-tour') === null; i++) await wait(500); if (ls('logi-tour') && ls('vdex-org-asked') === null && !ls('logi-space')) question(); })();
   }
