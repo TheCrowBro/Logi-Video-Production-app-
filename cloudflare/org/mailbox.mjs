@@ -15,7 +15,7 @@
 // Nothing is stored for an address nobody did anything with: reads never write.
 import { LIMITS } from '../../js/org/proto.js';
 import { b64u, utf8, sha256, verify as verifySig } from '../../js/org/keys.js';
-import { now, dayOf, DAY, reply, no, same, randomId } from './secrets.mjs';
+import { now, dayOf, DAY, limit, reply, no, same, randomId } from './secrets.mjs';
 
 const MIN = 60e3;
 const codeHash = async (salt, ah, code) => b64u.enc(await sha256(utf8(salt + '|' + ah + '|' + code)));
@@ -53,10 +53,10 @@ export class Mailbox {
   async op_start(b, t) {
     const m = this.load() || {}, day = dayOf(t);
     if (!m.asks || m.asks.day !== day) m.asks = { day, by: {} };
-    const asked = (m.asks.by[b.tag] || 0) + 1, left = Math.max(0, LIMITS.codesPerAddressDay - asked);
+    const perDay = limit('codesPerAddressDay'), asked = (m.asks.by[b.tag] || 0) + 1, left = Math.max(0, perDay - asked);
     if (Object.keys(m.asks.by).length < 200 || m.asks.by[b.tag]) m.asks.by[b.tag] = asked;
     const sent = (Array.isArray(m.sent) ? m.sent : []).filter(x => t - x < DAY);
-    const room = asked <= LIMITS.codesPerAddressDay && sent.filter(x => t - x < 60 * MIN).length < LIMITS.codesPerAddressHour && sent.filter(x => dayOf(x) === day).length < LIMITS.codesPerAddressDay;
+    const room = asked <= perDay && sent.filter(x => t - x < 60 * MIN).length < limit('codesPerAddressHour') && sent.filter(x => dayOf(x) === day).length < perDay;
     if (!room) { this.save(m); return reply({ send: false, left }); }
     const known = b.purpose === 'start' ? true : b.purpose === 'forget' ? this.holds(m, t) : !!(m.in || this.open(m, t).length);
     const code = known ? sixDigits() : null, salt = randomId(12);
@@ -140,16 +140,16 @@ export class Mailbox {
     this.save(m);
     return reply({ ok: true });
   }
-  // An invitation claims nothing and blocks nothing (SEC-01). Whether it was listed is not told to the team's admin:
-  // an address that asked not to be invited, or holds five already, is simply not emailed.
+  // An invitation claims nothing and blocks nothing (SEC-01). What happened here is not told to the team's admin: an
+  // address that holds five already is not listed and not emailed; one that asked not to be invited again is listed
+  // (so the person can still join by signing in themselves, which is also what lifts it) and is not emailed.
   op_invite(b, t) {
     const m = this.load() || {};
-    if (m.noInvites) return reply({ ok: false });
     const open = this.open(m, t).filter(i => !(i.tid === b.tid && i.mid === b.mid));
-    if (open.length >= LIMITS.invitationsPerAddress) return reply({ ok: false });
+    if (open.length >= LIMITS.invitationsPerAddress) return reply({ ok: false, mail: false });
     m.invitations = [...open, { tid: b.tid, mid: b.mid, exp: b.exp }];
     this.save(m);
-    return reply({ ok: true });
+    return reply({ ok: true, mail: !m.noInvites });
   }
   op_uninvite(b, t) {
     const m = this.load(); if (!m) return reply({ ok: true });

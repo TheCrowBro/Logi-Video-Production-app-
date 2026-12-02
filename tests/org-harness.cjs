@@ -36,6 +36,8 @@
 // org.peek({ team | mailbox | trial | meter | name })   what an object holds (tests/org-worker-entry.mjs)
 // org.alarm({ team | mailbox | meter })                 runs that object's alarm now
 // org.cpu({ entries, wraps })          processor time for reduce() and checkWrap(), measured inside workerd
+// org.hooks({ mayWrite: 'read-only' | 'over-seats', maySeat, seats, state, quota } | { reset: true })
+//                                      stands in for S2's billing through the same `hooks` object S2 fills (§25.16)
 // org.socket(tid, ticket, { ip })      → { ws, frames, wait(type, ms), send(obj), close(), opened } a WebSocket on /org/t/<tid>/live
 // org.person(email, { kind, ip })      → a Person: a device with K's modules as its client (below)
 // org.K                                { keys, log, envelope, proto }: js/org/*.js as loaded here
@@ -56,7 +58,8 @@
 //   p.rotate(scope)                             a new key for a scope, with wraps for every holder
 //   p.push(rid, body, { base, ver, gone })      seals a record and pushes it → the item's result (keeps versions in p.recs)
 //   p.say(room, text, { id, ver, files, gone, edited, after })  seals a message and posts it → the answer
-//   p.upload(room, bytes)                       reserves, seals, puts every chunk, finishes → { fid, file, n, size }
+//   p.upload(room, bytes, { stopAfter, done })  reserves, seals, puts every chunk, finishes → { fid, file, n, size, chunks, meta }
+//   p.openRec(rec), p.openMsg(msg)              opens what another device sealed, against this device's own log and ring
 //   p.ticket()                                  → a socket ticket; p.live() → org.socket() with one
 const fs = require('fs');
 const path = require('path');
@@ -93,7 +96,7 @@ async function startOrg(options = {}) {
   const mf = new Miniflare(convertV4MiniflareOptions({
     modules: true, script: built.outputFiles[0].text, compatibilityDate: '2026-10-01', host: '127.0.0.1', port: 0, kvNamespaces: ['LICENCES'], bindings, outboundService: outbound,
     ...(bound ? { durableObjects: { TEAM: { className: 'Team', useSQLite: true }, MAILBOX: { className: 'Mailbox', useSQLite: true }, METER: { className: 'Meter', useSQLite: true } }, r2Buckets: ['ORG_FILES'] } : {}),
-    ...(options.persist ? { durableObjectsPersist: path.join(options.persist, 'do'), r2Persist: path.join(options.persist, 'r2'), kvPersist: path.join(options.persist, 'kv') } : {}),
+    ...(options.persist ? { resourcePersistencePath: options.persist } : {}),
     serviceBindings: { ASSETS: req => new Response('static file ' + new URL(req.url).pathname) },
     handleStructuredLogs: ({ level, message }) => { logs.push({ level, message: String(message) }); },
   }));
@@ -116,6 +119,7 @@ async function startOrg(options = {}) {
     peek: what => org.fetch('/_test/peek?' + new URLSearchParams(what)).then(r => r.body),
     alarm: what => org.fetch('/_test/alarm?' + new URLSearchParams(what), { method: 'POST' }).then(r => r.body),
     cpu: body => org.fetch('/_test/cpu', { method: 'POST', body }).then(r => r.body),
+    hooks: body => org.fetch('/_test/hooks', { method: 'POST', body }).then(r => r.body),
     async settle(ms = 150) { let n = -1; while (n !== mail.length) { n = mail.length; await sleep(ms); } },
     async codeFor(email, { after = 0, wait = 3000 } = {}) {
       const until = Date.now() + wait, to = String(email).toLowerCase();
@@ -226,8 +230,14 @@ class Person {
   }
   async supply() {
     const s = await this.sync(); if (s.status !== 200) return s;
-    const wraps = await this.wraps(s.body.needs);
-    return wraps.length ? this.api('POST', '/t/' + this.tid + '/wraps', { wraps }) : { status: 200, body: { taken: 0 } };
+    const wraps = await this.wraps(s.body.needs), batch = this.org.K.proto.LIMITS.wrapsBatch; // at most 50 in a request
+    let out = { status: 200, body: { taken: 0, refused: 0 } };
+    for (let i = 0; i < wraps.length; i += batch) {
+      const r = await this.api('POST', '/t/' + this.tid + '/wraps', { wraps: wraps.slice(i, i + batch) });
+      if (r.status !== 200) return r;
+      out = { status: 200, body: { taken: out.body.taken + r.body.taken, refused: out.body.refused + r.body.refused } };
+    }
+    return out;
   }
   async invite(email, pages = this.org.K.proto.DEFAULT_PAGES, { link = false, mail = true, days = 14 } = {}) {
     const { keys, proto } = this.org.K;
@@ -309,6 +319,10 @@ class Person {
     const fin = done ? await this.api('POST', '/t/' + this.tid + '/files/' + fid + '/done') : null;
     return { res, fid, file, n, size, chunks, fin, meta: { fid, name: 'file.bin', type: 'application/octet-stream', size, n, key: file.key, nonce: file.nonce } };
   }
+  // Opening what another device sealed, as a device does (§8.3): against this device's own verified log and ring.
+  ctx() { const { log } = this.org.K; return { tid: this.tid, ring: this.ring, stateAt: n => (n <= this.state.n ? log.stateAt(this.entries, n) : null), floor: () => 0, held: () => null, heldAt: () => undefined, heldMsg: () => null, floorMsg: () => 0 }; }
+  openRec(rec) { return this.org.K.envelope.openRecord(rec, this.ctx()); }
+  openMsg(msg) { return this.org.K.envelope.openMessage(msg, this.ctx()); }
   async ticket() { return (await this.api('POST', '/t/' + this.tid + '/live-ticket')).body.k; }
   async live() { const s = this.org.socket(this.tid, await this.ticket(), { ip: this.ip }); await s.opened; return s; }
 }

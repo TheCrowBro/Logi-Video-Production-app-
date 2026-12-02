@@ -8,7 +8,8 @@
 // The Worker has checked the token before it calls (cloudflare/org/index.mjs); whether the token's device is in the
 // team is decided here, from the log's state, and a request counts against the team only after that (§10.8).
 //
-// Tables are §10.4's, with these additions: devs.since (the server's time at the admission, for the 24-hour rule of
+// Tables are §10.4's, with these additions: wraps.c (the change counter when the wrap was stored: what a device's
+// cursor remembers, so a wrap that replaces a deleted one is never missed); devs.since (the server's time at the admission, for the 24-hour rule of
 // §7.5 step 7) and devs.out (the entry that took the device out, so a removed device is shown its own removal and
 // nothing after it); joins.kind and joins.mail (the asking device's kind; its address, sealed, for the one notice);
 // mailq.data. Nothing is created, not even a table, for an id that is not a team.
@@ -46,7 +47,7 @@ export class Team {
     s.exec('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)');
     s.exec('CREATE TABLE IF NOT EXISTS log (n INTEGER PRIMARY KEY, h TEXT, entry TEXT)');
     s.exec('CREATE INDEX IF NOT EXISTS log_h ON log (h)');
-    s.exec('CREATE TABLE IF NOT EXISTS wraps (s TEXT, e INTEGER, did TEXT, by TEXT, ct TEXT, sig TEXT, at INTEGER, PRIMARY KEY (s, e, did, by))');
+    s.exec('CREATE TABLE IF NOT EXISTS wraps (s TEXT, e INTEGER, did TEXT, by TEXT, ct TEXT, sig TEXT, at INTEGER, c INTEGER, PRIMARY KEY (s, e, did, by))');
     s.exec('CREATE TABLE IF NOT EXISTS refused (s TEXT, e INTEGER, did TEXT, by TEXT, bymid TEXT, tomid TEXT, why TEXT, at INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS devs (did TEXT PRIMARY KEY, mid TEXT, kind TEXT, seen TEXT, since INTEGER, out INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS recs (s TEXT, k TEXT, ver INTEGER, e INTEGER, f INTEGER, size INTEGER, c INTEGER, at INTEGER, ct BLOB, PRIMARY KEY (s, k))');
@@ -262,7 +263,7 @@ export class Team {
     this.schema();
     this.state.storage.transactionSync(() => {
       this.sql.exec('INSERT INTO log VALUES (0, ?, ?)', st.head, text);
-      for (const w of wraps) this.sql.exec('INSERT OR REPLACE INTO wraps VALUES (?, ?, ?, ?, ?, ?, ?)', w.s, w.e, w.to, w.by, w.ct, w.sig, t);
+      for (const w of wraps) this.sql.exec('INSERT OR REPLACE INTO wraps VALUES (?, ?, ?, ?, ?, ?, ?, 1)', w.s, w.e, w.to, w.by, w.ct, w.sig, t);
       this.sql.exec('INSERT INTO devs VALUES (?, ?, ?, ?, ?, NULL)', x.did, st.admin, String(x.kind || 'web'), day, t);
       this.put('tid', x.tid); this.put('made', { at: t, place: placeOf(this.env), trial, why }); this.put('bundle', b.bundle); this.put('state', st);
       this.put('counter', 1); this.put('usage', { text: text.length, files: 0 }); if (admin) this.put('admin', admin);
@@ -309,8 +310,8 @@ export class Team {
       const me = this.count(this.device(x)), wraps = await this.wrapsOk(me.st, b.wraps, x, limit('wrapsBatch'));
       if (!wraps.length && wraps.skipped) refuse('wrap-refused');
       const t = now();
-      this.state.storage.transactionSync(() => { for (const w of wraps) this.sql.exec('INSERT OR REPLACE INTO wraps VALUES (?, ?, ?, ?, ?, ?, ?)', w.s, w.e, w.to, w.by, w.ct, w.sig, t); });
-      if (wraps.length) { const c = this.changed(), to = new Set(wraps.map(w => w.to)); this.broadcast({ t: FRAMES.sync, c }, a => to.has(a.did)); }
+      this.state.storage.transactionSync(() => this.putWraps(wraps, t));
+      if (wraps.length) { const to = new Set(wraps.map(w => w.to)); this.broadcast({ t: FRAMES.sync, c: this.counter() }, a => to.has(a.did)); }
       return { taken: wraps.length, refused: wraps.skipped };
     });
   }
@@ -333,6 +334,7 @@ export class Team {
       return { ok: true, left: Math.max(0, LIMITS.wrapRefusals - this.one('SELECT COUNT(*) AS n FROM refused WHERE bymid = ? AND tomid = ?', bymid, me.mid).n) };
     });
   }
+  putWraps(wraps, t) { if (!wraps.length) return; const c = this.changed(); for (const w of wraps) this.sql.exec('INSERT OR REPLACE INTO wraps VALUES (?, ?, ?, ?, ?, ?, ?, ?)', w.s, w.e, w.to, w.by, w.ct, w.sig, t, c); }
   // The keys this device could supply: missing wraps of scopes it holds, at epochs it has a wrap for itself, to
   // recipients that have not refused it.
   needsFor(me) {
@@ -463,7 +465,7 @@ export class Team {
       // the invitation, the team's day and the day's share. It is made whether or not the email can go (§10.9).
       for (const inv of invites) {
         const listed = await mailbox(this.env, inv.ah, 'invite', { tid: this.tid, mid: inv.mid, exp: inv.exp });
-        if (inv.email) { const sent = listed.status === 200 && listed.body.ok ? await this.inviteMail(inv, t) : { quiet: true }; mailed = sent === true || sent.quiet ? 'sent' : 'cap'; } // an address that asked not to be invited is told to nobody
+        if (inv.email) { const sent = listed.status === 200 && listed.body.mail ? await this.inviteMail(inv, t) : { quiet: true }; mailed = sent === true || sent.quiet ? 'sent' : 'cap'; } // an address that asked not to be invited is told to nobody
       }
       // 8. One transaction.
       const stored = entries.map(e => JSON.stringify(e)), heads = []; let s2 = st0;
@@ -471,7 +473,7 @@ export class Team {
       this.state.storage.transactionSync(() => {
         entries.forEach((e, i) => this.sql.exec('INSERT INTO log VALUES (?, ?, ?)', e.n, heads[i], stored[i]));
         for (const f of tx) f();
-        for (const w of wraps) this.sql.exec('INSERT OR REPLACE INTO wraps VALUES (?, ?, ?, ?, ?, ?, ?)', w.s, w.e, w.to, w.by, w.ct, w.sig, t);
+        this.putWraps(wraps, t);
         if (bundle) this.put('bundle', bundle);
         this.put('state', st); this.put('daily', d);
       });
@@ -524,7 +526,7 @@ export class Team {
     if (!m || m.state !== 'invited' || !email || (await ahOf(this.env, email)) !== m.ah) refuse('not-found');
     if (t > m.exp) refuse('expired');
     const listed = await mailbox(this.env, m.ah, 'invite', { tid: this.tid, mid: b.mid, exp: m.exp });
-    const sent = listed.status === 200 && listed.body.ok ? await this.inviteMail({ mid: b.mid, ah: m.ah, exp: m.exp, email }, t) : true; // not listed: answered as sent, and nothing goes
+    const sent = listed.status === 200 && listed.body.mail ? await this.inviteMail({ mid: b.mid, ah: m.ah, exp: m.exp, email }, t) : true; // an address that asked not to be invited: answered as sent, and nothing goes
     if (sent !== true) refuse(sent.code, sent.retry ? { retry: sent.retry } : {});
     this.state.waitUntil(this.drain().catch(() => {}));
     return { sent: true, left: Math.max(0, EMAILS.sendsPerInvitation - (this.kv('inv:' + b.mid) || { n: 0 }).n) };
@@ -600,8 +602,8 @@ export class Team {
     return { state: st.admit === 'strict' || row.mid === st.admin ? 'strict' : 'waiting', tid: this.tid, mid: row.mid };
   }
   wrapsFor(did, after) {
-    const rows = this.all('SELECT rowid AS r, s, e, did, by, ct, sig FROM wraps WHERE did = ? AND rowid > ? ORDER BY rowid', did, after);
-    return { wraps: rows.map(w => ({ s: w.s, e: w.e, to: w.did, by: w.by, ct: w.ct, sig: w.sig })), w: (this.one('SELECT MAX(rowid) AS r FROM wraps') || {}).r || 0 };
+    const rows = this.all('SELECT s, e, did, by, ct, sig FROM wraps WHERE did = ? AND c > ? ORDER BY c, s, e', did, after);
+    return { wraps: rows.map(w => ({ s: w.s, e: w.e, to: w.did, by: w.by, ct: w.ct, sig: w.sig })), w: this.counter() };
   }
   joinsFor(me) { return this.all('SELECT mid, req FROM joins ORDER BY at').filter(r => me.admin || (me.st.admit === 'auto' && r.mid !== me.st.admin)).map(r => ({ mid: r.mid, req: JSON.parse(r.req) })); }
   op_joins(b, x) { const me = this.count(this.device(x)); return { joins: this.joinsFor(me) }; }
@@ -828,10 +830,10 @@ export class Team {
   /* ------------------------------------------ export, archive, the end ------------------------------------------ */
   // GET /t/:t/export?cursor=: everything this member holds, page by page (§14.3). Allowed while read-only.
   op_exportAll(b, x, p) {
-    const me = this.count(this.device(x)), cur = cursorIn(p.cursor), phase = cur.p === 1 ? 1 : 0, after = isInt(cur.a) ? cur.a : 0;
-    const out = { recs: [], msgs: [], rooms: [], files: [], more: true }; let size = 0, last = after;
+    const me = this.count(this.device(x)), cur = cursorIn(p.cursor), phase = cur.p === 1 ? 1 : 0, after = isInt(cur.a) ? cur.a : 0, room0 = typeof cur.r === 'string' ? cur.r : '';
+    const out = { recs: [], msgs: [], rooms: [], files: [], more: true }; let size = 0, last = after, lastRoom = room0;
     const rows = phase === 0 ? this.all('SELECT s, k, ver, e, f, c, ct FROM recs WHERE c > ? ORDER BY c LIMIT ?', after, LIMITS.exportPage * 4)
-      : this.all('SELECT rowid AS c, room, seq, id, ver, mid, e, f, at, ct FROM msgs WHERE rowid > ? ORDER BY rowid LIMIT ?', after, LIMITS.exportPage * 4);
+      : this.all('SELECT seq AS c, room, seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room > ? OR (room = ? AND seq > ?) ORDER BY room, seq LIMIT ?', room0, room0, after, LIMITS.exportPage * 4);
     let full = false;
     for (const r of rows) {
       const scope = phase === 0 ? r.s : scopeOfRoom(r.room);
@@ -840,11 +842,11 @@ export class Team {
         size += r.ct.byteLength; const ct = b64u.enc(new Uint8Array(r.ct));
         if (phase === 0) out.recs.push({ s: r.s, k: r.k, ver: r.ver, e: r.e, f: r.f, c: r.c, ct }); else out.msgs.push({ room: r.room, seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct });
       }
-      last = r.c;
+      last = r.c; if (phase === 1) lastRoom = r.room;
     }
     const done = !full && rows.length < LIMITS.exportPage * 4;
     if (phase === 0) out.cursor = cursorOut(done ? { p: 1, a: 0 } : { p: 0, a: last });
-    else if (!done) out.cursor = cursorOut({ p: 1, a: last });
+    else if (!done) out.cursor = cursorOut({ p: 1, a: last, r: lastRoom });
     else {
       out.more = false; out.cursor = '';
       out.rooms = this.roomsFor(me);

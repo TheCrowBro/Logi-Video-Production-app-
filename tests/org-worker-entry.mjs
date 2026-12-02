@@ -9,9 +9,14 @@
 //                      creating anything; ?name=<address>: an address's trial name
 //   POST /_test/alarm  ?team=<tid> | ?mailbox=<ah> | ?meter=1: runs that object's alarm now
 //   POST /_test/cpu    { entries, wraps }: reduce() over the entries and checkWrap() over the wraps, timed inside workerd
+//   POST /_test/hooks  { mayWrite, maySeat, seats, state, quota, reset }: stands in for S2 through the same `hooks`
+//                      object S2 fills (cloudflare/org/index.mjs), so S1's read-only and seat rules can be met before
+//                      billing exists
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
 import { testing, stubOf, trialName, thOf, ahOf } from '../cloudflare/org/secrets.mjs';
+import { hooks } from '../cloudflare/org/index.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
+const standIn = { ...hooks };
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const tables = o => [...o.state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\'")].map(r => r.name);
@@ -21,12 +26,13 @@ const rows = (o, q, ...a) => [...o.state.storage.sql.exec(q, ...a)];
 export class Team extends RealTeam {
   async fetch(request) {
     const p = new URL(request.url).pathname;
+    if (!p.startsWith('/_')) this.calls = (this.calls || 0) + 1; // how often the Worker called this object (it must not, for a socket without a ticket)
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true, next: await this.state.storage.getAlarm() }); }
     if (p === '/_peek') {
-      const t = tables(this); if (!t.includes('kv')) return json({ exists: false, tables: t });
+      const t = tables(this); if (!t.includes('kv')) return json({ exists: false, tables: t, calls: this.calls || 0 });
       const kv = k => { const r = rows(this, 'SELECT v FROM kv WHERE k = ?', k)[0]; return r ? JSON.parse(r.v) : null; }, st = kv('state');
       const count = Object.fromEntries(t.filter(n => n !== 'kv').map(n => [n, rows(this, 'SELECT COUNT(*) AS n FROM ' + n)[0].n]));
-      return json({ exists: true, tables: t, count, made: kv('made'), usage: kv('usage'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'),
+      return json({ exists: true, calls: this.calls || 0, tables: t, count, made: kv('made'), usage: kv('usage'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'),
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
         devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
         files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT did, mid, kind FROM joins') : [] });
@@ -60,6 +66,19 @@ async function test(url, request, env) {
     for (const [k, v] of Object.entries(b.vars || {})) { if (v === null) delete testing.vars[k]; else testing.vars[k] = v; }
     for (const [k, v] of Object.entries(b.limits || {})) { if (v === null) delete testing.limits[k]; else testing.limits[k] = v; }
     return json({ skew: testing.skew, vars: testing.vars, limits: testing.limits });
+  }
+  if (p === '/_test/hooks') {
+    const b = await request.json();
+    Object.assign(hooks, standIn);
+    if (!b.reset) {
+      // over-seats is read-only for members only; the admin can still edit (§12.8)
+      if (b.mayWrite) hooks.mayWrite = (team, mid) => (b.mayWrite === 'over-seats' && mid === team.state.admin ? true : b.mayWrite);
+      if (b.maySeat) hooks.maySeat = () => b.maySeat;
+      if (b.seats || b.state) hooks.billing = (team, who) => ({ ...standIn.billing(team, who), ...(b.seats ? { seats: b.seats } : {}), ...(b.state ? { state: b.state } : {}) });
+      if (b.seats && !b.maySeat) hooks.maySeat = team => { const c = team.counts(); return c.members + c.invitations < b.seats ? true : 'seats'; };
+      if (b.quota) hooks.quota = team => ({ ...standIn.quota(team), ...b.quota });
+    }
+    return json({ ok: true });
   }
   if (p === '/_test/peek' || p === '/_test/alarm') {
     const path = p === '/_test/peek' ? '/_peek' : '/_alarm';
