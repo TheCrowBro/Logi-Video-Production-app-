@@ -144,9 +144,12 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       ok('GET /org/me: the address\'s hash, no team, no invitations, the free trial still there', meRes.status === 200 && J(meRes.body) === J({ ah: ada.ah, invitations: [], trial: 'free' }), J(meRes.body));
       const parts = ada.token.split('.'), payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
       const forgedTok = parts[0] + '.' + Buffer.from(JSON.stringify({ ...payload, ah: 'A'.repeat(22) })).toString('base64url') + '.' + parts[2];
-      const k1 = await org.fetch('/org/me', { token: forgedTok }), k2 = await org.fetch('/org/me', { token: ada.token.slice(0, -2) + 'AA' });
+      // signed wrongly: one character in the middle of the signature, changed to another for certain (the last
+      // characters would not do: they may be the ones the token ends in already)
+      const mid = Math.floor(parts[2].length / 2), spoiled = parts[0] + '.' + parts[1] + '.' + parts[2].slice(0, mid) + (parts[2][mid] === 'A' ? 'B' : 'A') + parts[2].slice(mid + 1);
+      const k1 = await org.fetch('/org/me', { token: forgedTok }), k2 = await org.fetch('/org/me', { token: spoiled });
       await org.skew(31 * DAY); const k3 = await ada.api('GET', '/me'); await org.skew(0);
-      ok('a token names its address, device and kind; changed, signed wrongly or run out after 30 days it is 401', J(Object.keys(payload).sort()) === J(['ah', 'did', 'exp', 'iat', 'jti', 'kind']) && payload.did === ada.did && payload.kind === 'web' && k1.status === 401 && k2.status === 401 && k3.status === 401, J([k1.status, k2.status, k3.status]));
+      ok('a token names its address, device and kind; changed, signed wrongly or run out after 30 days it is 401', J(Object.keys(payload).sort()) === J(['ah', 'did', 'exp', 'iat', 'jti', 'kind']) && payload.did === ada.did && payload.kind === 'web' && spoiled !== ada.token && spoiled.length === ada.token.length && k1.status === 401 && k2.status === 401 && k3.status === 401, J([k1.status, k2.status, k3.status]));
       const sign = async (who, token, when) => ({ token, at: when, sig: await who.dev.sign('auth', { token, at: when }) });
       const when = org.now(), fresh = await post('/auth/refresh', await sign(ada, ada.token, when), { ip: ada.ip });
       const replay = await post('/auth/refresh', await sign(ada, ada.token, when), { ip: ada.ip }), thief = await post('/auth/refresh', await sign(other, ada.token, when + 5), { ip: ip() });
