@@ -1537,10 +1537,10 @@ async function memberGroup(browser, org) {
   st = await stand([a, b]);
   ok('…a further member\'s device naming another hash raises it again', st.every(x => x.alerts.join() === 'fork' && x.gone === 'alert' && x.hist.length === 3), st);
   // recheck() against a server whose log is not the one this device holds: the alert stays
-  let how = 'entry', undo = await rewrite(b, p => p.endsWith('/log'), body => (how === 'entry' ? { ...body, entries: (body.entries || []).map((e, i) => (i === 1 ? { ...e, at: e.at + 1 } : e)) } : how === 'head' ? { ...body, head: { n: body.head.n, h: 'B'.repeat(43) } } : how === 'short' ? { ...body, entries: (body.entries || []).slice(0, 2), more: false } : null));
-  r = { entry: await b.page.evaluate(() => O.team.recheck()) }; how = 'head'; r.head = await b.page.evaluate(() => O.team.recheck()); how = 'short'; r.short = await b.page.evaluate(() => O.team.recheck());
+  let how = 'entry', undo = await rewrite(b, p => p.endsWith('/log'), body => (how === 'entry' ? { ...body, entries: (body.entries || []).map((e, i) => (i === 1 ? { ...e, at: e.at + 1 } : e)) } : how === 'head' ? { ...body, head: { n: body.head.n, h: 'B'.repeat(43) } } : how === 'short' ? { ...body, entries: (body.entries || []).slice(0, 2), more: false } : how === 'extra' && (body.entries || []).length ? { ...body, entries: [...body.entries, { ...body.entries[body.entries.length - 1], n: body.entries[body.entries.length - 1].n + 1, at: body.entries[body.entries.length - 1].at + 1 }], more: false } : null));
+  r = { entry: await b.page.evaluate(() => O.team.recheck()) }; how = 'head'; r.head = await b.page.evaluate(() => O.team.recheck()); how = 'short'; r.short = await b.page.evaluate(() => O.team.recheck()); how = 'extra'; r.extra = await b.page.evaluate(() => O.team.recheck());
   r.after = await b.page.evaluate(async () => ({ gone: O.team._.gone, why: O.team._.alert && O.team._.alert.why, live: O.live.state(), there: await O.idb.exists(), gear: O.team.db.gear.length }));
-  ok('recheck() with a log that does not verify, a head that is not the end of the log shown, or a log that stops below this device\'s head: false each time, and the alert stays with everything kept', r.entry === false && r.head === false && r.short === false && r.after.gone === 'alert' && r.after.why === 'fork' && r.after.live === 'off' && r.after.there && r.after.gear === 3, r);
+  ok('recheck() with a log that does not verify, a head that is not the end of the log shown, a log that stops below this device\'s head, or one with an entry after the head it names that does not verify: false each time, and the alert stays with everything kept', r.entry === false && r.head === false && r.short === false && r.extra === false && r.after.gone === 'alert' && r.after.why === 'fork' && r.after.live === 'off' && r.after.there && r.after.gear === 3, r);
   how = ''; await undo();
   // (the head this device holds, set to another for the length of one check: the server's log verifies, and does not hold it)
   r = await b.page.evaluate(async () => { const x = O.team._, was = x.head.h; x.head.h = 'B'.repeat(43); try { return { res: await O.team.recheck(), gone: x.gone, why: x.alert && x.alert.why }; } finally { x.head.h = was; } });
@@ -1550,7 +1550,16 @@ async function memberGroup(browser, org) {
   r.restart = await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await O.wait(() => O.live.state() === 'socket', 8000); return { gone: O.team._.gone, live: O.live.state(), hist: O.hist().length, differ: Object.keys(O.team._.settings.differ || {}).length }; });
   ok('…and with the server\'s own log again it clears; after a restart the device syncs, with its notices and who was counted still there', r.res === true && r.gone === '' && r.restart.gone === '' && r.restart.live === 'socket' && r.restart.hist === 3 && r.restart.differ === 3, r);
   await a.page.evaluate(() => O.team.recheck());
-  return { a, b, c, c2, d, jb, jc, jd, dids, tid, stand };
+  // Who was counted and has left the team counts no more. With the three members who were counted taken out, a
+  // further member naming another hash for the log is that member's notice, not the alert: one member never raises it alone.
+  for (const m of [jb.mid, jc.mid, jd.mid]) await a.page.evaluate(mid => O.team.admin.remove(mid), m);
+  const e = await newDevice(browser), je = await joinTeam(org, a, e, 'eve.j@example.com', ['gear']);
+  for (const tl of [recTools, chatTools, badTools]) await e.page.evaluate(tl);
+  await e.page.evaluate(() => O.wait(() => O.team.db.gear.length === 3));
+  r = { rec: await e.page.evaluate(() => O.badRec('gear', 'gx5', { name: 'TEAM-SECRET forged by a new member', category: 'Camera', qty: 1 }, { hh: true })) };
+  r.a = await a.page.evaluate(async m => { await O.pullNow().catch(() => {}); await O.wait(() => O.hist().some(h => h.mid === m), 8000); const x = O.team._; return { gone: x.gone, live: O.live.state(), seen: O.hist().some(h => h.mid === m), counted: Object.keys(x.settings.differ || {}).length, gear: O.team.db.gear.map(g => g.id).sort().join() }; }, je.mid);
+  ok('a member who was counted toward the alert and has left counts no more: with those members taken out, one further member naming another hash for the log is refused with its notice and raises no alert', r.rec.ok && r.a.gone === '' && r.a.live === 'socket' && r.a.seen && r.a.counted === 4 && r.a.gear === 'g1,g2,g3', r);
+  return { a, b, c, c2, d, e, jb, jc, jd, dids, tid, stand };
 }
 
 /* ===== k: a room's cache and a page nothing verifies; a new key that nobody was given ===== */
@@ -1661,7 +1670,7 @@ async function keysGroup(browser, org) {
     if (want('g')) await hostileGroup(browser, org);
     if (want('h')) await tabsGroup(browser, org);
     if (want('f')) { const f = await chatGroup(browser, org); await f.a.ctx.close(); await f.b.ctx.close(); }
-    if (want('j')) { const j = await memberGroup(browser, org); for (const p of [j.a, j.b, j.c, j.c2, j.d]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
+    if (want('j')) { const j = await memberGroup(browser, org); for (const p of [j.a, j.b, j.c, j.c2, j.d, j.e]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
     if (want('k')) { const k = await keysGroup(browser, org); for (const p of [k.a, k.b, k.a2]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();

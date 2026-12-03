@@ -276,8 +276,8 @@ async function recheck(x, t) {
     for (const e of entries) { state = await reduce(state, e); if (state.tid !== x.tid) return false; if (state.n === x.head.n) mine = state.head === x.head.h; }
   } catch { return false; }                                            // an entry that does not verify: the alert stays
   // The log as the server has it now: every entry verifies from the first, it is this team's, it holds this device's
-  // own head at its number, and the head the server names is the end of what it showed, not below this device's.
-  if (!state || !mine || !head || head.n !== state.n || head.h !== state.head || state.n < x.head.n) return false;
+  // own head at its number (so it is not below this device's), and the head the server names is the end of what it showed.
+  if (!state || !mine || !head || head.n !== state.n || head.h !== state.head) return false;
   x.alert = null; x.gone = ''; x.stopped = false;
   x.settings = { ...(x.settings || {}) }; delete x.settings.alert;
   await x.db.put('meta', 'settings', x.settings);
