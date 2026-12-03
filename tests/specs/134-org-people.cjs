@@ -691,6 +691,51 @@ async function smallGroup(browser, org) {
     return out;
   });
   ok('the rule: drawn at once when nothing is pressed; once after the release however often asked; at most 0.7 s held by a press that goes on', JSON.stringify(rule) === JSON.stringify({ now: 1, held: 1, atUp: 1, afterUp: 2, oneAfterUp: 3, noDouble: 3, at400: 3, at800: 4, pastHold: 5, end: 5 }), rule);
+  // Two fingers: a press that begins while another is held keeps the draw back for its own 0.7 s (the hold is timed from
+  // the latest press), and the draw comes when the last finger is lifted, not when the first one is.
+  const two = await page.evaluate(async () => {
+    const { unpressed } = await import(new URL('js/util.js', document.baseURI).href);
+    let n = 0; const f = () => { n++; }, wait = ms => new Promise(r => setTimeout(r, ms)), ev = (t, id, primary) => document.dispatchEvent(new PointerEvent(t, { pointerId: id, isPrimary: primary, pointerType: 'touch' }));
+    const out = {};
+    ev('pointerdown', 1, true); unpressed(f); await wait(500); ev('pointerdown', 2, false); await wait(300); out.secondHeld = n;   // 0: the first press's 0.7 s are over, the second's are not
+    ev('pointercancel', 2, false); await wait(30); out.oneLeft = n;                                                                 // 0: a finger is still down
+    ev('pointercancel', 1, true); await wait(30); out.lifted = n;                                                                   // 1
+    return out;
+  });
+  ok('two fingers: a second press keeps the draw back for its own 0.7 s, and the draw comes when the last finger is lifted', JSON.stringify(two) === JSON.stringify({ secondHeld: 0, oneLeft: 0, lifted: 1 }), two);
+  // A tap (touch): the click of a tap is sent after the finger is lifted, where the finger was. What was held is drawn
+  // after that click, so a draw that moves the page cannot put another control under the finger first.
+  const cdp = await ad.ctx.newCDPSession(page), taps = [];
+  await page.evaluate(async () => {
+    const U = await import(new URL('js/util.js', document.baseURI).href);
+    const box = document.createElement('div'); box.id = 'tap-test'; box.style.cssText = 'position:fixed;left:0;top:0;width:220px;z-index:99999;background:#fff';
+    document.body.append(box);
+    const mk = (label, log) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = 'display:block;width:200px;height:60px;margin:0'; b.onclick = () => window.__taps.push(log); return b; };
+    window.__tapReset = () => { window.__taps = []; box.replaceChildren(mk('Press', 'click:pressed')); };
+    // the held draw puts a new row above the pressed button, as a banner or a new message would
+    window.__tapDraw = () => { window.__taps.push('draw'); box.replaceChildren(mk('Something else', 'click:other'), mk('Press', 'click:pressed')); };
+    window.__tapAsk = () => U.unpressed(window.__tapDraw);
+  });
+  for (let i = 0; i < 12; i++) {
+    await page.evaluate(() => window.__tapReset());
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 30 }] });
+    await page.evaluate(() => window.__tapAsk());
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(400);
+    taps.push((await page.evaluate(() => window.__taps)).join('>'));
+  }
+  await page.evaluate(() => document.getElementById('tap-test').remove()); await cdp.detach();
+  ok('a tap: what was held under the finger is drawn after the tap\'s click, so the click goes to the control that was tapped', taps.every(x => x === 'click:pressed>draw'), taps);
+  // Space on a button clicks it when the key comes up: a part drawn again between the key going down and up would take
+  // the button away and the click with it. Here Team settings is drawn again (the billing answer) under the key.
+  await page.fill('#org-team-name', 'Wide Angle Crew');
+  await page.evaluate(() => { const b = [...document.querySelectorAll('[data-part="settings"] button')].find(x => x.textContent.trim() === 'Save the name'); b.focus(); window.__pressed = b; });
+  await page.keyboard.down(' ');
+  const keptKey = await page.evaluate(() => { const x = window.vdexTeam.team._; x.emit('billing', x.billing); return window.__pressed.isConnected; });
+  await page.keyboard.up(' ');
+  const spaced = await tryFor(() => page.evaluate(() => window.vdexTeam.name === 'Wide Angle Crew'), 6000);
+  ok('Save the name pressed with Space while Team settings is drawn again (the billing answer): the button stays and the name is saved', keptKey && spaced, { keptKey, spaced, name: await page.evaluate(() => window.vdexTeam.name) });
+  await page.waitForTimeout(800);
   await page.fill('#org-team-name', 'Wide Angle'); await press(page, '[data-part="settings"]', 'Save the name');
   await tryFor(() => nia.page.evaluate(() => window.vdexTeam.name === 'Wide Angle'), 20000);
   ok('the admin renames the team from Team settings, and a member’s Vdex follows', await nia.page.evaluate(() => window.vdexTeam.name === 'Wide Angle'));
