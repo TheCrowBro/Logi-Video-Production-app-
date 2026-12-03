@@ -486,7 +486,8 @@ export class Team {
       // the invitation, the team's day and the day's share. It is made whether or not the email can go (§10.9).
       for (const inv of invites) {
         const listed = await mailbox(this.env, inv.ah, 'invite', { tid: this.tid, mid: inv.mid, exp: inv.exp });
-        if (inv.email) { const sent = listed.status === 200 && listed.body.mail ? await this.inviteMail(inv, t) : { quiet: true }; mailed = sent === true || sent.quiet ? 'sent' : 'cap'; } // an address that asked not to be invited is told to nobody
+        if (listed.status === 200 && listed.body.full) mailed = 'full'; // the address holds too many open invitations: this one is not listed and not emailed, and the admin is told (they send the link instead)
+        else if (inv.email) { const sent = listed.status === 200 && listed.body.mail ? await this.inviteMail(inv, t) : { quiet: true }; mailed = sent === true || sent.quiet ? 'sent' : 'cap'; } // an address that asked not to be invited is told to nobody
       }
       // 8. One transaction.
       const stored = entries.map(e => JSON.stringify(e)), heads = []; let s2 = st0;
@@ -547,6 +548,7 @@ export class Team {
     if (!m || m.state !== 'invited' || !email || (await ahOf(this.env, email)) !== m.ah) refuse('not-found');
     if (t > m.exp) refuse('expired');
     const listed = await mailbox(this.env, m.ah, 'invite', { tid: this.tid, mid: b.mid, exp: m.exp });
+    if (listed.status === 200 && listed.body.full) return { sent: false, mail: 'full', left: Math.max(0, EMAILS.sendsPerInvitation - (this.kv('inv:' + b.mid) || { n: 0 }).n) }; // nothing went, and the admin is told
     const sent = listed.status === 200 && listed.body.mail ? await this.inviteMail({ mid: b.mid, ah: m.ah, exp: m.exp, email }, t) : true; // an address that asked not to be invited: answered as sent, and nothing goes
     if (sent !== true) refuse(sent.code, sent.retry ? { retry: sent.retry } : {});
     this.state.waitUntil(this.drain().catch(() => {}));

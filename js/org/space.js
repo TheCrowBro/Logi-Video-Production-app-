@@ -200,9 +200,11 @@ function makeTeam(x) {
         const r = await logOp(() => ({ op: 'invite', body: { mid, ah: prep.ah, pages: grant, exp: Date.now() + LIMITS.invitationDays * TIMES.day - 60e3, ...(made ? { link: made.pub } : {}) },
           extra: { ...(made ? { pack: made.pack, wraps: next => x.sync.wrapsFor(next, scopesFor('member', grant).flatMap(s => Object.keys((x.ring[s] || { keys: {} }).keys).map(Number).sort((a, b) => b - a).map(e => ({ s, e, to: 'link:' + mid }))).slice(0, LIMITS.wrapsBatch)) } : {}), ...(mail && prep.mail ? { mail: { mid, email } } : {}) } }));
         write('dir:' + mid, { name: String(person).slice(0, LIMITS.nameChars), email: String(email).trim().toLowerCase(), updatedAt: Date.now() });
-        return { mid, ...(made ? { link: made.url } : {}), mailed: !!r && r.res.mail === 'sent' };
+        // mail: 'sent', 'cap' (the day's emails are used up) or 'full' (the address holds too many invitations already:
+        // this one is not shown to them when they sign in and no email went; the link is the way), '' when none was asked for.
+        return { mid, ...(made ? { link: made.url } : {}), mailed: !!r && r.res.mail === 'sent', mail: (r && r.res.mail) || '' };
       },
-      async resend(mid) { const d = x.dir.get(mid); if (!d || !d.email) throw new ApiError('not-found', { status: 404 }); const r = await x.req('inviteResend', { body: { mid, email: d.email } }); return { sent: true, left: r.left }; },
+      async resend(mid) { const d = x.dir.get(mid); if (!d || !d.email) throw new ApiError('not-found', { status: 404 }); const r = await x.req('inviteResend', { body: { mid, email: d.email } }); return { sent: r.sent !== false, left: r.left, mail: r.mail || 'sent' }; },
       uninvite: mid => logOp(() => ({ op: 'uninvite', body: { mid } })).then(() => true),
       pages: (mid, pages) => logOp(() => ({ op: 'pages', body: { mid, pages: cleanPages(pages) } })).then(() => true),
       remove: mid => logOp(() => ({ op: 'remove', body: { mid } })).then(() => true),

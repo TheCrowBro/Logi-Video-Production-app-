@@ -140,13 +140,14 @@ export class Mailbox {
     this.save(m);
     return reply({ ok: true });
   }
-  // An invitation claims nothing and blocks nothing (SEC-01). What happened here is not told to the team's admin: an
-  // address that holds five already is not listed and not emailed; one that asked not to be invited again is listed
-  // (so the person can still join by signing in themselves, which is also what lifts it) and is not emailed.
+  // An invitation claims nothing (SEC-01). An address that holds five open ones already is not listed and not
+  // emailed for a sixth: that does stand in the new invitation's way, so the team is told (`full`) and its admin can
+  // send the join link instead. One that asked not to be invited again is listed (so the person can still join by
+  // signing in themselves, which is also what lifts it) and is not emailed; that is told to nobody.
   op_invite(b, t) {
     const m = this.load() || {};
     const open = this.open(m, t).filter(i => !(i.tid === b.tid && i.mid === b.mid));
-    if (open.length >= LIMITS.invitationsPerAddress) return reply({ ok: false, mail: false });
+    if (open.length >= LIMITS.invitationsPerAddress) return reply({ ok: false, mail: false, full: true });
     m.invitations = [...open, { tid: b.tid, mid: b.mid, exp: b.exp }];
     this.save(m);
     this.state.waitUntil(this.tidyLater(t).catch(() => {})); // an invitation that runs out unused leaves nothing behind
