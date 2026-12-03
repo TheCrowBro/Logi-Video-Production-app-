@@ -163,7 +163,7 @@ function orgPass(req, res, u) {
   req.on('error', () => {});
   req.on('end', async () => {
     if (size > ORG_MAX) return;
-    const headers = {}; for (const k of ['authorization', 'content-type', 'accept']) if (req.headers[k]) headers[k] = req.headers[k];
+    const headers = {}; for (const k of ['authorization', 'content-type', 'accept', 'x-org-head']) if (req.headers[k]) headers[k] = req.headers[k]; // x-org-head: how far this device has read the team's membership log
     try {
       const r = await web.fetch(ORG_SITE + u.pathname + u.search, { method: req.method, headers, body: req.method === 'GET' ? undefined : Buffer.concat(parts), cache: 'no-store', credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(120e3) });
       if (!(r.status >= 200 && r.status < 600) || (r.status >= 300 && r.status < 400)) throw new Error('not an answer to pass on'); // a redirect: the server sends the page none
