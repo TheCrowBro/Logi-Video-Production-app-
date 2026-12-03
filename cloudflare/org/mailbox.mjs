@@ -49,22 +49,45 @@ export class Mailbox {
   }
 
   /* ------------------------------------------------- signing in ------------------------------------------------- */
-  // A code is asked for. Whether one is sent depends on who the address is; what is recorded and counted does not.
+  // A code is asked for. The ask is counted, whoever the address is. For an address that is sent nothing whatever it
+  // asks (it is in no team and holds no invitation), a code that nothing matches is recorded at once, and counted: so
+  // typing codes at it is answered exactly as at an address that was sent one. For an address that may be sent one,
+  // nothing more is written here: its code is made by `issue`, once the email's share of the day has been taken.
+  askable(m, b, t) {
+    const day = dayOf(t), sent = (Array.isArray(m.sent) ? m.sent : []).filter(x => t - x < DAY);
+    const room = sent.filter(x => t - x < 60 * MIN).length < limit('codesPerAddressHour') && sent.filter(x => dayOf(x) === day).length < limit('codesPerAddressDay');
+    const known = b.purpose === 'start' ? true : b.purpose === 'forget' ? this.holds(m, t) : !!(m.in || this.open(m, t).length);
+    return { sent, room, known };
+  }
+  phantom(b, t) { return { h: '', salt: randomId(12), exp: t + LIMITS.codeMinutes * MIN, tries: 0, purpose: b.purpose }; }
   async op_start(b, t) {
     const m = this.load() || {}, day = dayOf(t);
     if (!m.asks || m.asks.day !== day) m.asks = { day, by: {} };
-    const perDay = limit('codesPerAddressDay'), asked = (m.asks.by[b.tag] || 0) + 1, left = Math.max(0, perDay - asked);
+    const asked = (m.asks.by[b.tag] || 0) + 1, left = Math.max(0, limit('codesPerAddressDay') - asked);
     if (Object.keys(m.asks.by).length < 200 || m.asks.by[b.tag]) m.asks.by[b.tag] = asked;
-    const sent = (Array.isArray(m.sent) ? m.sent : []).filter(x => t - x < DAY);
-    const room = sent.filter(x => t - x < 60 * MIN).length < limit('codesPerAddressHour') && sent.filter(x => dayOf(x) === day).length < perDay;
-    if (!room) { this.save(m); return reply({ send: false, left }); }
-    const known = b.purpose === 'start' ? true : b.purpose === 'forget' ? this.holds(m, t) : !!(m.in || this.open(m, t).length);
-    const code = known ? sixDigits() : null, salt = randomId(12);
-    m.code = { h: code ? await codeHash(salt, b.ah, code) : '', salt, exp: t + LIMITS.codeMinutes * MIN, tries: 0, purpose: b.purpose };
-    m.sent = [...sent, t];
+    const a = this.askable(m, b, t), send = a.room && a.known;
+    if (a.room && !a.known) { m.code = this.phantom(b, t); m.sent = [...a.sent, t]; }
     this.save(m);
     await this.tidyLater(t);
-    return reply({ send: !!code, code, left, teams: [...(m.in ? [m.in.tid] : []), ...this.open(m, t).map(i => i.tid)] });
+    return reply({ send, left, teams: send ? [...(m.in ? [m.in.tid] : []), ...this.open(m, t).map(i => i.tid)] : [] });
+  }
+  // The email's share of the day has been taken (`b.took`): now the code is made and recorded, in place of the one
+  // before it, and counted against what this address is sent in an hour and a day. It was not: the ask spends nothing
+  // of the address's. The code it holds stays good, with the tries it has left, and nothing is counted; only where it
+  // holds none is one that nothing matches recorded, as for an address that is never sent any.
+  async op_issue(b, t) {
+    const m = this.load() || {}, a = this.askable(m, b, t), c = m.code;
+    if (!b.took || !a.room || !a.known) {
+      const live = c && ((c.h && t <= c.exp) || (c.ok && t < c.ok.until));
+      if (!live) { m.code = this.phantom(b, t); this.save(m); await this.tidyLater(t); }
+      return reply({ code: null });
+    }
+    const code = sixDigits(), salt = randomId(12);
+    m.code = { h: await codeHash(salt, b.ah, code), salt, exp: t + LIMITS.codeMinutes * MIN, tries: 0, purpose: b.purpose };
+    m.sent = [...a.sent, t];
+    this.save(m);
+    await this.tidyLater(t);
+    return reply({ code });
   }
   // Is this the code? One answer for every failure but too many tries, whoever the address is.
   async judge(m, b, t) {

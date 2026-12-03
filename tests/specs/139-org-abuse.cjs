@@ -62,6 +62,18 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       await a4.invite('j1@other.example'); await org.settle();
       const otherTeam = await start('j1@other.example', 'join', '10.50.2.9'); await org.settle();
       ok('codes for the addresses of one trial team are 3 a day (SEC-04): the 4th is answered the same and gets no email; a member of another team is not touched by it', joins.every(r => r.status === 200 && r.body.sent === true) && J([1, 2, 3, 4].map(i => sentTo(`i${i}@guest${i}.example`))) === J([1, 1, 1, 0]) && otherTeam.status === 200 && sentTo('j1@other.example') === 1, J([1, 2, 3, 4].map(i => sentTo(`i${i}@guest${i}.example`))));
+      // The team's three are used. An address of it that holds a code asks again: answered the same and sent nothing.
+      // That ask spends nothing of the address's: the code it holds stays the code, with its tries, and nothing is
+      // counted against what the address may be sent in an hour and a day. (Whoever knows an address can ask for it.)
+      const ahOf = k => a1.state.members[invs[k].mid].ah, boxOf = async k => (await org.peek({ mailbox: ahOf(k) })).m;
+      const code1st = org.mail.find(m => m.to === 'i1@guest1.example' && / is your Vdex code$/.test(m.subject)).subject.slice(0, 6), held = await boxOf(0);
+      const reasks = []; for (let i = 0; i < 3; i++) { reasks.push(await start('i1@guest1.example', 'join', '10.50.2.2' + i)); await org.settle(); }
+      const kept = await boxOf(0), i1 = await org.person('i1@guest1.example', { ip: '10.50.3.1' }), in1 = await sign(i1, 'join', code1st);
+      ok('an ask that is sent nothing for want of room in the day\'s emails spends nothing of the address\'s: the code it was sent is still its code (it signs in with it), and nothing is counted against what it may be sent', reasks.every(r => r.status === 200 && r.body.sent === true) && sentTo('i1@guest1.example') === 1 && !!held.code.h && kept.code.h === held.code.h && kept.code.salt === held.code.salt && kept.code.exp === held.code.exp && held.sent.length === 1 && kept.sent.length === 1 && in1.status === 200, J([reasks.map(r => r.status), sentTo('i1@guest1.example'), kept.code.h === held.code.h, kept.sent.length, in1.status]));
+      // The address that was sent none holds a code nothing matches, as an address that is never sent any does: typing
+      // codes at it is answered the same, and nothing was counted against what it may be sent either.
+      const none = await boxOf(3), i4 = await org.person('i4@guest4.example', { ip: '10.50.3.4' }), typed = []; for (let i = 0; i < 6; i++) typed.push((await sign(i4, 'join', '12345' + i)).body.error);
+      ok('…and an address that was sent none for want of room: nothing counted against it, and typing codes at it is `code` five times and then `tries`, as for any address', !!none.code && none.code.h === '' && !(none.sent || []).length && J(typed) === J(['code', 'code', 'code', 'code', 'code', 'tries']), J([none.code && none.code.h, none.sent, typed]));
       // One requester: 5 code asks a day in all, whatever the addresses, known or not.
       const r9 = []; for (let i = 1; i <= 6; i++) r9.push(await start(`nobody${i}@nowhere.example`, 'join', '10.50.3.1'));
       ok('one requester may ask for 5 codes a day in all; the 6th is `busy` (so one requester cannot use up the day)', J(r9.map(r => r.status)) === J([200, 200, 200, 200, 200, 429]) && r9[5].body.error === 'busy', J(r9.map(r => r.status)));
