@@ -143,7 +143,7 @@ export function stateLine(team, b = bill(team)) {
   switch (b.state) {
     case 'trial': { const left = Math.max(0, Math.ceil((Number(b.trialEnds) - Date.now()) / DAY)); return `Free trial: ${plural(left, 'day')} left. It ends after ${lastDay(b.trialEnds)}.`; }
     case 'paid': return `Paid until ${dateOf(b.paidUntil)}.${b.base && b.base.cancelAtEnd ? ' It will not renew: it ends then.' : ''}`;
-    case 'late': return `Paid until ${dateOf(b.paidUntil)}. The last payment did not go through, and Stripe will try again${b.lateEnds ? ` until ${dateOf(b.lateEnds)}` : ''}.`;
+    case 'late': return `Paid until ${dateOf(b.paidUntil)}. The last payment did not go through${store ? '.' : `, and Stripe will try again${b.lateEnds ? ` until ${dateOf(b.lateEnds)}` : ''}.`}`;
     case 'readonly': return `Read-only since ${dateOf(b.readonlySince)}. ${n} will be deleted from Vdex’s server after ${lastDay(b.deleteOn)}${store ? '.' : ', unless it is paid for before then.'}`;
     case 'unpaid': return `Not paid for yet, so ${n} is read-only. It will be deleted from Vdex’s server after ${lastDay(b.deleteOn)}${store ? '.' : ', unless it is paid for before then.'}`;
     case 'ended': return `${n} has been deleted from Vdex’s server.`;
@@ -166,10 +166,11 @@ export function subscriptionCard(team, redraw) {
       paying ? h('p', { class: 'muted small' }, 'Each purchase of seats is a yearly subscription of its own. To have fewer, cancel one at Link, where you paid: its seats go at the end of its year.') : null);
   } else if (storeApp()) kids.push(h('p', { class: 'org-store' }, STORE));
   else kids.push(h('p', { class: 'muted small' }, 'Buying is not open just now. Vdex shows Buy here as soon as it is.'));
-  el.append(...kids);
-  // The admin's own look at the server's billing, at most once a minute while the card is drawn.
+  el.append(...kids.filter(Boolean));
+  // The admin's own look at the server's billing (it holds what only the admin is shown: the purchases of seats, the
+  // card's last day), at most once a minute while the card is drawn, and again whenever the team's billing has changed.
   const l = looked.get(team);
-  if (team.can('admin') && (!l || Date.now() - l.at > 60e3)) look(team).then(() => { if (el.isConnected) redraw(); }, () => {});
+  if (team.can('admin') && (!l || Date.now() - l.at > 60e3 || (heard.get(team) || 0) > l.at)) look(team).then(() => { if (el.isConnected) redraw(); }, () => {});
   return el;
 }
 
@@ -229,6 +230,7 @@ export function follow(team, redraw) {
     const pending = before.get(team);
     if (pending && thank(team, pending, team.billing)) before.delete(team);
     redraw();
+    lastWeekSheet(team);   // the last week may begin while the page is open
   });
 }
 
