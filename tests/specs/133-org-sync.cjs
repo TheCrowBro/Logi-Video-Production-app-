@@ -641,6 +641,24 @@ async function manyGroup(browser, org) {
     ok('…and a field the person typed over while the other device\'s value was not yet shown keeps what they typed, on every device, and theirs is offered to use instead', r && r.drawn === 'TEAM-SECRET type from bea, typed over' && ends.every(e => e === 'TEAM-SECRET type from bea, typed over') && cf === 'type=TEAM-SECRET type from ada, unseen/TEAM-SECRET type from bea, typed over', [r, ends, cf]); }
   await b.page.evaluate(async () => { await O.team.useTheirs('booking:b2', ['type']); await O.settle(); });
   await even(a, b, c);
+  // the same instant while a pull reads every record again because a scope's blind key was put right (the engine's
+  // record map is emptied and filled again): an edit made then waits until the map is whole, and starts from the
+  // version this device holds, never from nothing
+  r = await b.page.evaluate(async () => {
+    const x = O.team._, s = crypto.subtle, dec0 = s.decrypt; let seen = null;
+    s.decrypt = function (...args) {
+      if (!seen && x.ridKey.size === 0) { O.set('bookings', 'b2', { notes: 'TEAM-SECRET notes from bea, while read again' }); const l = x.local.get('booking:b2'); seen = { waited: !l, base: l ? l.base : undefined }; }
+      return dec0.apply(this, args);
+    };
+    O.outbox.pause();                                                                   // (so the edit is still waiting when it is looked at)
+    try { x.reblind = true; await O.pullNow(); } finally { s.decrypt = dec0; }
+    const l = x.local.get('booking:b2'), k = x.ridKey.get('booking:b2'), row = k ? x.rows.get(k) : null;
+    const after = { base: l && l.base ? l.base.ver : null, held: row ? row.ver : null };
+    O.outbox.resume(); await O.settle(); return { seen, after };
+  });
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => { const k = O.get('bookings', 'b2'); return [k.notes, k.type, O.team.pending().n, O.team.notSaved().length]; }));
+    ok('…and an edit made while a pull reads every record again (a blind key put right) waits until they are read, then starts from the version held: it reaches every device, and nothing else of the booking changes', r.seen && r.seen.waited && r.after.base !== null && r.after.base === r.after.held && ends.every(e => e[0] === 'TEAM-SECRET notes from bea, while read again' && e[1] === ends[0][1] && e[2] === 0 && e[3] === 0), [r, ends]); }
 
   // --- deleting: a tombstone, and what named the deleted thing is tidied on every device ---
   // (deleted as a device without Bookings would: the item goes, and the booking that names it is not touched)

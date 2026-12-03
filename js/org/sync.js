@@ -419,7 +419,13 @@ async function confirm(x, rid, sent) {
 // Records that could not be opened for want of a key or of a log entry are tried again when either has come.
 async function retryHeld(x) {
   const out = [], again = x.reblind;
-  if (again) { x.reblind = false; x.ridKey.clear(); await reopen(x); }   // the scope's blind key was put right: what is filed where is read again
+  if (again) {                                                          // the scope's blind key was put right: what is filed where is read again
+    // While the map is part-way an edit made on the page waits (space.js changed()), as during a read of the cache, and
+    // is taken once it is whole, against what the device then holds.
+    x.reblind = false; x.loading = true;
+    try { x.ridKey.clear(); await reopen(x); } finally { x.loading = false; }
+    if (x.recheck) { x.recheck = false; x.team.changed(); }
+  }
   for (const row of [...x.rows.values()]) {
     if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format'))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }); if (rid) out.push(rid); }
     else if (!row.ok && row.ver > 0 && row.ct) { if (await reopenRow(x, row)) out.push(row.rid); }
