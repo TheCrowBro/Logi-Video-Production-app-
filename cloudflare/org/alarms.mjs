@@ -12,11 +12,12 @@
 // While ORG is `closed` or unset the team's alarm never reaches this file: nothing is sent and nothing is deleted. It
 // notes when the stop began; the first alarm that runs open again hands over the time that passed (`paused`), and
 // every deadline is moved on by it (DOC-6).
-import { BILLING } from '../../js/org/proto.js';
-import { DAY, meter, untilTomorrow } from './secrets.mjs';
+import { BILLING, LIMITS } from '../../js/org/proto.js';
+import { reduce } from '../../js/org/log.js';
+import { DAY, meter, limit, untilTomorrow } from './secrets.mjs';
 import { send } from './mail.mjs';
 import { load, save, forget, view, change, ask, keep, askClaims, takeSession, nextClaim, heldUntil, endSubs, moved, awake, real, OVER } from './billing.mjs';
-import { noticesDue, nextNotice, noticeMail } from './notices.mjs';
+import { noticesDue, nextNotice, noticeMail, stale, NOTICES } from './notices.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
 // When the alarm next asks Stripe about a subscription that is not over, with no event to prompt it: a day after
@@ -34,9 +35,15 @@ export async function onStart(team) {
 }
 // The admin deletes the team: S1's op_end asks here, inside the team's queue, before it takes the `end` entry and
 // destroys the team. Every subscription is cancelled first (if Stripe cannot be asked this refuses, and the team
-// stays). An entry that is going to be refused for its place in the log cancels nothing.
+// stays). A cancellation cannot be undone, so an entry the log is going to refuse cancels nothing: it is put to the
+// same tests the log puts it to next (team.mjs append: its place, the time rule, the log's size, and reduce(), which
+// checks its signature, its time and everything else), and if one fails, nothing is done here and the log refuses it.
 export async function onEnd(team, b) {
-  if (b && b.entry && typeof b.entry === 'object' && b.entry.prev !== team.state.head) return;
+  const e = b && b.entry, st = team.state;
+  if (!e || typeof e !== 'object' || e.prev !== st.head) return;
+  if (Number.isInteger(e.at) && e.at > team.now() + limit('clockSkewMs', 10 * MIN) && e.at !== st.at + 1) return;
+  if (st.n + 1 > LIMITS.logEntries + LIMITS.logAdminExtra) return;
+  try { await reduce(st, e); } catch { return; }
   if (!Object.keys(load(team).subs).length) return;
   const all = await endSubs(team, 'ended');
   await meter(team.env, 'sub-drop', { tid: team.tid }).catch(() => null);
@@ -78,11 +85,18 @@ async function run(team, t, add, stripe) {
       if (bill.trial && !bill.freed && bill.trialEnds !== was.trialEnds) tell.trial = bill.trialEnds; // the Meter keeps the trial's place until its new end
       if (bill.lwOn && bill.lwOn === was.deleteOn && bill.deleteOn !== was.deleteOn) bill.lwOn = null;   // …and the last week is told again, below
     }
-    try { if (!asked) throw new Error('not asked'); keep(team, bill, stripe.got); for (const a of stripe.found) await takeSession(team, bill, a); }
+    try { if (!asked) throw new Error('not asked'); keep(team, bill, stripe.got); }
     catch { asked = false; for (const id of stripe.ids) if (bill.subs[id]) bill.subs[id].tried = t; }
   });
+  // Each payment found is taken by itself, whole or not at all: one that fails half way (Stripe not answering) leaves
+  // nothing of it kept, and its event, or the next alarm, takes it again from the start.
+  for (const a of stripe.found) { try { await change(team, b => takeSession(team, b, a)); } catch { asked = false; } }
   let bill = load(team); const v = view(team, { admin: true });
   if (tell.trial) await meter(env, 'trial-end', { tid, at: tell.trial }).catch(() => null);
+
+  // A warning still waiting in the queue for a day with room is taken out the moment it is no longer true (its day has
+  // gone, or the team is no longer as it says): the alarm runs at each such moment, and before the queue comes to it.
+  for (const r of rows(team, 'SELECT id, kind, data FROM mailq')) if (NOTICES.includes(r.kind) && stale(team, r.kind, JSON.parse(r.data || '{}'))) team.sql.exec('DELETE FROM mailq WHERE id = ?', r.id);
 
   // The deletion day (§10.11): an unpaid team's whole storage goes, with no log entry (the server cannot sign one).
   if ((v.state === 'readonly' || v.state === 'unpaid') && t >= v.deleteOn) {

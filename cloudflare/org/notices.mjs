@@ -116,6 +116,8 @@ function words(team, kind, queued, bill, v, t) {
   }
   return {};
 }
+// Is a queued notice no longer true, so that it would not be sent? (The alarm asks, to take it out of the queue first.)
+export const stale = (team, kind, queued) => !words(team, kind, queued, load(team), view(team, { admin: true }), clock(team));
 // S1's queue asks for a queued notice's words through this (hooks.mail), at the moment it is about to send it. A
 // last-week warning says how long is left on the day it goes, which is the day after it was queued when that day had
 // no email left for it: it then is that day's warning, so there is never a second one the same day.

@@ -103,14 +103,17 @@ export async function stripe(env, path) {
   return body;
 }
 // The one thing written to Stripe: a subscription is cancelled, at once, with no refund and nothing more charged.
-// 'done' (also when Stripe has no such running subscription: it is over already), or 'refused' when Stripe will not
-// let this key do it (403: the key has no "Subscriptions: Write", or the account may not cancel by the API). Anything
-// else is the refusal `server`, as for a read.
+// 'done' (also when Stripe has no such running subscription: it is over already), or 'refused' when Stripe answers
+// that it will not do it: any refusal of its own (a 4xx: 403 when the key has no "Subscriptions: Write", and an
+// account that may not cancel by the API may be told so with a 400 as well), except those that mean "ask again"
+// (408, 409, 429). No answer, a 5xx or one of those is the refusal `server`, as for a read: the caller tries again.
+const AGAIN = [408, 409, 429];
 export async function cancel(env, id) {
   const { res } = await talk(env, 'subscriptions/' + encodeURIComponent(id), 'DELETE');
   if (res && (res.ok || res.status === 404)) return 'done';
-  console.error('org stripe ' + (res ? res.status : 'unreachable') + ' cancel');
-  return res && res.status === 403 ? 'refused' : refuse('server');
+  const s = res ? res.status : 0;
+  console.error('org stripe ' + (s || 'unreachable') + ' cancel');
+  return s >= 400 && s < 500 && !AGAIN.includes(s) ? 'refused' : refuse('server');
 }
 // Stripe signs each event: the header `Stripe-Signature` holds `t=<seconds>` and one or more `v1=<HMAC-SHA-256, in hex,
 // of "<t>.<the body exactly as sent>" with the endpoint's secret>` (more than one while a secret is being changed),
@@ -305,7 +308,7 @@ export async function ask(team, ids) {
 // A subscription Stripe shows nothing of (a 404) is not thereby over: that is also what a key of the wrong account or
 // mode is answered. What was last known stands, the first time is noted (`missing`), and Stripe is asked again each
 // day. Only one that is still missing 7 days on, and past the period it paid for, is taken as ended (`gone`); and
-// before its team is deleted it is asked about once more (alarms.mjs).
+// before its team is deleted it is asked about once more (alarms.mjs). One Stripe has shown as over stays over.
 export function keep(team, bill, got) {
   for (const id of Object.keys(got || {})) {
     const cur = bill.subs[id], g = got[id];
@@ -313,6 +316,7 @@ export function keep(team, bill, got) {
     if (g.s) { bill.subs[id] = { kind: cur.kind, ...readSub(g.s, cur), at: g.at }; continue; }
     if (!cur.status) refuse('server'); // never yet shown by Stripe: nothing to stand on
     console.error('org stripe 404 subscriptions');
+    if (OVER.includes(cur.status) && !cur.gone) { bill.subs[id] = { ...cur, at: g.at }; continue; } // Stripe showed it over, and nothing brings one back: a 404 casts no doubt on that
     const missing = cur.missing || g.at, over = g.at >= missing + MISSING_DAYS * DAY && g.at >= (cur.paid || cur.until || 0);
     bill.subs[id] = over && !OVER.includes(cur.status) ? { ...cur, status: 'canceled', cancelAtEnd: false, endedAt: g.at, missing, gone: true, at: g.at } : { ...cur, missing, at: g.at };
   }
@@ -389,13 +393,14 @@ export async function takeSession(team, bill, a) {
   if (noted.status !== 200) refuse('server');
   if (fresh) bill.subs[sub] = { kind };
   keep(team, bill, { [sub]: got[sub] });
-  if (!fresh) return { sub: kind };
   // An older base whose payment was refunded in full, and which Stripe still runs, would be charged again at its next
-  // period for a team that now has another: it pays for nothing from here on, and nothing is owed for it.
+  // period for a team that now has another: it pays for nothing from here on, and nothing is owed for it. Tried each
+  // time the new base is taken (again), so one that Stripe would not cancel the first time is tried again.
   if (kind === 'base') for (const id of Object.keys(bill.subs)) {
     const o = bill.subs[id];
     if (id !== sub && o.kind === 'base' && PAYING.includes(o.status) && !o.cancelAtEnd && refunded(bill, id, o) && (await stop(team.env, team.tid, id, 'refunded', null, false))) bill.subs[id] = { ...o, status: 'canceled', endedAt: team.now() };
   }
+  if (!fresh) return { sub: kind };
   // Only now, with Stripe's answer in hand, is the ticket spent: it has paid for this, and pays for nothing else. (Had
   // Stripe not answered, nothing above is kept, and the event comes again to a ticket that is still good.)
   team.sql.exec('UPDATE tickets SET kind = ? WHERE id = ?', 'paid:' + sub, ref.id);
@@ -478,9 +483,10 @@ export const calls = {
     if (!row.used) { team.sql.exec('UPDATE tickets SET used = ?, exp = ? WHERE id = ?', t, t + TICKET_KEPT, id); await team.setAlarm(real(team, t + CLAIM_AFTER)); }
     return { email: (await team.adminAddress()) || '' };
   },
-  // GET /org/t/:t/billing. The admin's look also asks Stripe for a payment whose event has not come.
+  // GET /org/t/:t/billing. The admin's look also asks Stripe for a payment whose event has not come. Each payment found
+  // is taken by itself, so one that fails (Stripe not answering) takes nothing away from another that was taken.
   async billing(team, b, me) {
-    if (me.admin && waiting(team, team.now()).length) await askClaims(team).then(found => (found.length ? team.object.serial(() => change(team, async bill => { for (const a of found) await takeSession(team, bill, a); })) : null)).catch(() => {});
+    if (me.admin && waiting(team, team.now()).length) { const found = await askClaims(team).catch(() => []); for (const a of found) await team.object.serial(() => change(team, bill => takeSession(team, bill, a))).catch(() => {}); }
     return { admin: me.admin, billing: view(team, { admin: me.admin }) };
   },
   // checkout.session.completed (or a session found by another road): the session is read back and judged there.
