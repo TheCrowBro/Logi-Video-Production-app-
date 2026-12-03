@@ -119,11 +119,11 @@ async function run(team, t, add, stripe) {
   const due = noticesDue(bill, v, t), overOn = v.over && t >= v.over.readonlyOn ? v.over.readonlyOn : undefined;
   let queued = 0;
   if (due.length || (bill.lwOn || null) !== week || bill.told.overOn !== overOn) {
-    for (const n of due) { if (await team.queueMail(n.kind, n.data)) queued++; else n.unsent = true; }
+    for (const n of due) if (await team.queueMail(n.kind, n.data)) queued++;
     await change(team, async b => {
       // (a last-week warning is marked when the queue comes to send it, which is before this runs again: notices.mjs.
-      // With no address to send it to, its day counts as told here.)
-      for (const n of due) { if (!n.lw) b.told[n.key] = n.value; else if (n.unsent) b.lw = n.lw; }
+      // With no address to send it to, nothing is queued, and the alarm does not come back for it: above, `queued`.)
+      for (const n of due) if (!n.lw) b.told[n.key] = n.value;
       b.lwOn = week;
       if (overOn) b.told.overOn = overOn; else delete b.told.overOn; // the day members turn read-only: the change above tells every socket
     });

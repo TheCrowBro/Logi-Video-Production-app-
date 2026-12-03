@@ -714,8 +714,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
 
       // A payment begun minutes before the deletion moment is still on Stripe's page when that moment comes: the
       // deletion waits for it (Stripe keeps a checkout page open a day), and the payment, when it comes, keeps the team.
-      const u = await newTeam({ trial: false }), u0 = await bill(u); await tick(u); const wake = (await org.peek({ team: u.tid })).alarm - Date.now();
-      ok('a team with a deadline running wakes at least once a day, whatever falls due next, so that a stop of the server is noticed within a day (review C7)', wake > 0 && wake <= DAY + MIN && u0.deleteOn - org.now() > 13 * DAY, J([wake, u0.deleteOn - org.now()]));
+      const u = await newTeam({ trial: false }), u0 = await bill(u), first = (await org.peek({ team: u.tid })).alarm - Date.now(); await tick(u); const wake = (await org.peek({ team: u.tid })).alarm - Date.now();
+      ok('a team with a deadline running wakes at least once a day, whatever falls due next, so that a stop of the server is noticed within a day (review C7)', first > 0 && first <= DAY + MIN && wake > 0 && wake <= DAY + MIN && u0.deleteOn - org.now() > 13 * DAY, J([first, wake, u0.deleteOn - org.now()]));
       await to(u0.deleteOn - 5 * MIN); const k = await ticket(u), used = org.now();
       await to(u0.deleteOn + MIN); await tick(u); const held = await org.peek({ team: u.tid }), heldFor = held.alarm - Date.now() + org.now();
       await go(3 * MIN); const pay = S.pay({ ref: k.ref, link: links.base, kind: 'base', tid: u.tid, at: org.now() }), r = await deliver(u, pay.events[0]), saved = await bill(u);
@@ -751,7 +751,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     {
       const t = await newTeam({ trial: false }), p = await pays(t); await all(t, p.events);
       await to(p.s.until + HOUR); const f = S.fail(p.s); await all(t, f.events); const late = await bill(t);
-      await to(p.i.end + 30 * DAY - HOUR); await tick(t); const day29 = await bill(t), w29 = await push(t.admin), next29 = (await org.peek({ team: t.tid })).alarm - Date.now() + org.now();
+      await to(p.i.end + 30 * DAY - HOUR); await tick(t); const next29 = (await org.peek({ team: t.tid })).alarm - Date.now() + org.now(), day29 = await bill(t), w29 = await push(t.admin);
       await to(p.i.end + 30 * DAY + MIN); await tick(t); await tick(t); const after = await bill(t), told = mailTo(t, /is now read-only/), refused = await push(t.admin);
       ok('a base whose payment keeps failing counts as paid for 30 days after the end of the last period that was paid, and no longer, however long Stripe leaves it past due: the alarm comes at that moment, and the team is read-only from it, with its 183 days from then', late.state === 'late' && late.paidUntil === p.i.end && late.lateEnds === p.i.end + 30 * DAY && day29.state === 'late' && w29.ok === true && Math.abs(next29 - (p.i.end + 30 * DAY)) < 5e3 && after.state === 'readonly' && after.readonlySince === p.i.end + 30 * DAY && after.deleteOn === noon(after.readonlySince + 183 * DAY) && refused.error === 'read-only' && p.s.status === 'past_due', J([late, day29.state, next29 - p.i.end, after]));
       ok('…and its admin is told the payment could not be taken and can still be completed at Link', told.length === 1 && /could not be taken/.test(told[0].text) && told[0].text.includes('Your payment can still be completed at Link'), J(told.map(m => m.text.slice(0, 200))));
@@ -786,6 +786,12 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const r5 = await deliver(t5, p6.events[0]), mid5 = await seen(t5); S.failCancel = 0;
       const r6 = await deliver(t5, p6.events[0]), end5 = await bill(t5), page5 = await org.fetch(k5.p);
       ok('a refunded base that Stripe still runs is cancelled when the team buys a new one, with nothing owed for it; while Stripe cannot be asked to cancel it nothing of the new payment is kept (500, so Stripe sends it again), and then it is taken once', r5.status === 500 && mid5.state === 'readonly' && r6.status === 200 && r6.body.sub === 'base' && end5.state === 'paid' && end5.base.sub === p6.s.id && p5.s.status === 'canceled' && !(await owedList()).some(x => x.sub === p5.s.id) && page5.status === 409 && /This payment is done/.test(String(page5.body)), J([r5.status, mid5.state, r6.body, end5.state, p5.s.status, page5.status]));
+      // In that moment the Meter knows the new subscription is the team's and the team does not: a refund of it is refused, never dropped (review C14).
+      const t7 = await newTeam({ trial: false }), p7 = await pays(t7); await all(t7, p7.events); await deliver(t7, S.refund(p7.i).events[0]);
+      const k7 = await ticket(t7), p8 = S.pay({ ref: k7.ref, link: links.base, kind: 'base', tid: t7.tid, at: org.now() }), back = S.refund(p8.i).events[0]; S.failCancel = 500;
+      const c7 = await deliver(t7, p8.events[0]), f7 = await deliver(t7, back); S.failCancel = 0;
+      const c8 = await deliver(t7, p8.events[0]), mid7 = await seen(t7), f8 = await deliver(t7, back), end7 = await bill(t7);
+      ok('…and a refund of the new payment that comes in that moment (the Meter knows the subscription is the team\'s, the team does not yet) is refused (500), so that Stripe sends it again; when it does, the team holds it', c7.status === 500 && f7.status === 500 && c8.status === 200 && mid7.state === 'paid' && f8.status === 200 && !f8.body.again && end7.state === 'readonly', J([c7.status, f7.status, f7.body, c8.body, mid7.state, f8.body, end7.state]));
     }
 
     /* ======== Stripe slow, Stripe showing nothing, a key of the other mode, a gap (review C8, C14, C18) ======== */
@@ -807,6 +813,10 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const m3 = await send(org, S.ev('customer.subscription.updated', S.out.subOut(p.s), p.s.id)); await org.set({ vars: { ORG_STRIPE_SECRET_KEY: apiKey } }); S.key = apiKey;
       ok('an event whose mode is not the key\'s (a live key and a test event, or a test key and a live event) is refused as not-ready (503) before Stripe is asked anything, and the log says so; with the key of its own mode it is taken (review C8)', m1.status === 503 && m1.body.error === 'not-ready' && m2.status === 503 && m2.body.error === 'not-ready' && calls1 === calls0 && org.logs.slice(logs0).filter(l => l.message === 'org webhook mode').length === 2 && m3.status === 200 && m3.body.ok === true && (await seen(t)).state === 'paid', J([m1.body, m2.body, calls1 - calls0, m3.body]));
       // Stripe shows nothing of a subscription for days: nothing changes for 7 days; then, past the period it paid for, it is taken as ended.
+      const e2 = await newTeam({ trial: false }), pe2 = await pays(e2); await all(e2, pe2.events); pe2.s.erased = true; const early = [];
+      for (let i = 0; i < 8; i++) { await go(DAY + MIN); await org.alarm({ team: e2.tid }); early.push((await seen(e2)).state); }
+      pe2.s.erased = false;
+      ok('a subscription Stripe shows nothing of is not taken as ended while the period it paid for runs on, however many days that lasts (review C8)', early.length === 8 && early.every(x => x === 'paid'), J(early));
       const e = await newTeam({ trial: false }), pe = await pays(e); await all(e, pe.events);
       await to(pe.s.until - DAY); pe.s.erased = true; const states = [];
       for (let i = 0; i < 9; i++) { await go(DAY + MIN); await org.alarm({ team: e.tid }); states.push((await seen(e)).state); }
