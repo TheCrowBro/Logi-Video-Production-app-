@@ -182,7 +182,20 @@ async function paired(me) {
 
 /* --------------------------------------------------- scope keys --------------------------------------------------- */
 export function newScope() { return { key: random(32), blind: random(32) }; }
-export async function kcOf(key) { return check(key32(key, 'kcOf')); }
+// The check value of a scope's key at an epoch, as the log carries it (`kc`): it covers the key AND the blind key that
+// came with it, so a holder can hand on neither a wrong key nor a wrong blind key without the receiver seeing it.
+export async function kcOf(key, blind) { return check(concat(key32(key, 'kcOf'), key32(blind, 'kcOf blind'))); }
+// A device's keys of one scope: { blind, keys: { epoch: key } }. The scope's blind key is the one that came with the
+// lowest epoch held (the first is the one the team was started with). An epoch whose key was made with another blind
+// key keeps that one beside it (`blinds`), only so that the key can be handed on as the log's check names it.
+export function blindAt(entry, e) { return (entry.blinds && entry.blinds[e]) || entry.blind; }
+export function ringWith(held, e, key, blind) {
+  const keys = { ...(held ? held.keys : {}), [e]: key }, all = {};
+  for (const n of Object.keys(keys)) all[n] = Number(n) === Number(e) ? blind : blindAt(held, n);
+  const out = { blind: all[Math.min(...Object.keys(keys).map(Number))], keys }, odd = Object.keys(all).filter(n => !same(all[n], out.blind));
+  if (odd.length) out.blinds = Object.fromEntries(odd.map(n => [n, all[n]]));
+  return out;
+}
 // What the server files a record under: the first 22 characters of HMAC-SHA-256(B[scope], utf8(rid)).
 export async function blindOf(blind, rid) {
   const key = await subtle().importKey('raw', key32(blind, 'blindOf'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -209,8 +222,8 @@ export async function wrap({ tid, s, e, key, blind, to, toDh, by }) {
   return { s, e, to, by: by.did, ct: b64u.enc(ct), sig: await by.sign('wrap', { t: tid, s, e, to, by: by.did, h: b64u.enc(await sha256(ct)) }) };
 }
 // Opens a wrap made for `me`. In this order: the wrapper's signature (`byPub` is its sign key, from the caller's own
-// verified log), the layout and the opening, then the key check against the log's `kc` for that scope and epoch. It
-// returns no key that fails any of them. KeyError: 'sig', 'open', 'kc'.
+// verified log), the layout and the opening, then the check of the key and the blind key together against the log's
+// `kc` for that scope and epoch. It returns no key that fails any of them. KeyError: 'sig', 'open', 'kc'.
 export async function unwrap(w, { tid, me, byPub, kc }) {
   const keys = privates.get(me); if (!keys) no('format', 'unwrap: not a device');
   if (!w || typeof w !== 'object') no('open', 'not a wrap');
@@ -226,7 +239,7 @@ export async function unwrap(w, { tid, me, byPub, kc }) {
   } catch { no('open', 'the wrap does not open'); }
   if (opened.length !== 64) no('open', 'the wrap does not hold a key');
   const key = opened.slice(0, 32), blind = opened.slice(32);
-  if (typeof kc !== 'string' || kc.length !== CHARS.kc || (await check(key)) !== kc) no('kc', 'the key is not the one the log names');
+  if (typeof kc !== 'string' || kc.length !== CHARS.kc || (await check(concat(key, blind))) !== kc) no('kc', 'the key and its blind key are not the ones the log names');
   return { key, blind };
 }
 
