@@ -67,6 +67,7 @@ export class Team {
     s.exec('CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, at INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS arch (k TEXT PRIMARY KEY, how TEXT, size INTEGER, at INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS num (kind TEXT PRIMARY KEY, n INTEGER)');
+    s.exec('CREATE TABLE IF NOT EXISTS roomv (room TEXT PRIMARY KEY, v INTEGER)'); // each room's change counter (rulings-7, 9)
     this.has = true;
   }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
@@ -124,8 +125,10 @@ export class Team {
     if (st.ended) refuse(known ? 'ended' : 'forbidden', known ? this.proof(st, x) : {});
     if (!mid) { if (soft) return null; refuse(known ? 'removed' : 'forbidden', known ? this.proof(st, x) : {}); }
     const m = st.members[mid];
-    return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages), sign: m.devices[x.did].sign, st };
+    return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
+  // The device's kind ('web', 'play', 'ios', 'desktop'): its token's, or (a socket, which carries none) the one it came in with.
+  kindOf(x) { return String(x.kind || (this.one('SELECT kind FROM devs WHERE did = ?', String(x.did)) || {}).kind || 'web'); }
   admin(x) { const me = this.device(x); if (!me.admin) refuse('forbidden'); return me; }
   // A request by a device of the team: counted against the team's day, and against its member's quarter of it (all
   // of a member's devices together, so more devices are not more of the day). `needed`: what an admin's device needs
@@ -167,6 +170,18 @@ export class Team {
     return !!b && !!b[kind] && (kind !== 'requests' || b.day === dayOf());
   }
   billing(admin = true) { return hooks.billing(this.face(), { admin }); }
+  // What a device is told of billing, on every road it hears it by (a pull, `hello`, a `bill` frame, a start's answer,
+  // GET billing): S2's one view of it for that device (§12.5, §12.9), `sell` and all. `me`: { admin, kind }.
+  billingFor(me) { return hooks.deviceBilling(this.face(), { admin: !!me.admin, store: me.kind === 'play' || me.kind === 'ios' }); }
+  // A `bill` frame to every socket, each with its own device's view of billing (made once for each kind of view).
+  billFrames() {
+    const made = new Map();
+    this.each((ws, a) => {
+      const me = { admin: !!a.admin, kind: a.kind || this.kindOf(a) }, key = (me.admin ? 'a:' : 'm:') + me.kind;
+      if (!made.has(key)) made.set(key, { t: FRAMES.bill, billing: this.billingFor(me) });
+      this.frame(ws, made.get(key));
+    });
+  }
   // Members and open invitations, counted apart (PPL-11). The admin needs no seat.
   counts(st = this.pending || this.log()) {
     let members = 0, invitations = 0;
@@ -181,7 +196,7 @@ export class Team {
       get state() { return self.pending || self.log(); }, get made() { return self.kv('made'); },
       kv: { get: k => self.kv('x:' + k), put: (k, v) => self.put('x:' + k, v) }, // S2's own keys, apart from S1's
       counts: () => self.counts(), usage: () => ({ ...self.usage() }),
-      broadcast: (frame, pred) => self.broadcast(frame, pred), billingChanged: () => self.broadcast({ t: FRAMES.bill, billing: self.billing(false) }),
+      broadcast: (frame, pred) => self.broadcast(frame, pred), billingChanged: () => self.billFrames(),
       setAlarm: t => self.wake(t), queueMail: (kind, data) => self.mailAdmin(kind, data), adminAddress: () => self.adminAddress(),
       destroy: opts => self.destroy(opts), ticket: (kind, id, exp) => self.sql.exec('INSERT OR REPLACE INTO tickets VALUES (?, ?, ?, 0)', id, kind, exp), sql: this.sql,
     });
@@ -212,9 +227,9 @@ export class Team {
       this.bye(a => a.did === me.did, 'replaced'); // only this device's older socket: nobody else's is ever closed to make room
       const pair = new WebSocketPair();
       this.state.acceptWebSocket(pair[1], [me.did, me.mid]);
-      pair[1].serializeAttachment({ did: me.did, mid: me.mid, admin: me.admin, scopes: me.scopes });
+      pair[1].serializeAttachment({ did: me.did, mid: me.mid, admin: me.admin, scopes: me.scopes, kind: me.kind });
       this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); // pings never wake the object
-      this.frame(pair[1], { t: FRAMES.hello, head: this.head(me.st), c: this.counter(), cursor: String(this.counter()), billing: this.billing(me.admin) });
+      this.frame(pair[1], { t: FRAMES.hello, head: this.head(me.st), c: this.counter(), cursor: String(this.counter()), billing: this.billingFor(me) });
       return new Response(null, { status: 101, webSocket: pair[0] });
     } catch (e) {
       if (e instanceof Refusal) return no(e.code, e.code === 'removed' || e.code === 'ended' ? {} : e.extra);
@@ -245,7 +260,7 @@ export class Team {
     if (this.exists()) {
       const st = this.log(); if (!st || st.ended) refuse('ended');
       if (st.members[st.admin].ah !== x.ah) refuse('forbidden');
-      return reply({ tid: this.tid, billing: this.billing() }, 200);
+      return reply({ tid: this.tid, billing: this.billingFor({ admin: true, kind: String(x.kind || 'web') }) }, 200);
     }
     const t = now(), entry = b.genesis;
     let st; try { st = await reduce(null, entry); } catch (e) { if (e instanceof OrgLogError) refuse('bad-entry', { why: e.code }); throw e; }
@@ -286,7 +301,7 @@ export class Team {
     this.st = st; this.c = 1; this.use = undefined;
     await hooks.onStart(this.face(), { trial });
     this.state.waitUntil(this.report().catch(() => {}));
-    return reply({ tid: x.tid, billing: this.billing() }, 201);
+    return reply({ tid: x.tid, billing: this.billingFor({ admin: true, kind: String(x.kind || 'web') }) }, 201);
   }
   // The admin's address, for notices: given at the start and after each sign-in, kept sealed (§10.9).
   async op_adminMail(b, x) {
@@ -375,7 +390,12 @@ export class Team {
   // it against that sign-in's day like any other refusal and does not pass the mark on.)
   op_logPost(b, x) { return this.serial(() => this.append(b, x).catch(e => { if (e instanceof Refusal && x.stranger && (e.code === 'head' || e.code === 'bad-entry')) e.extra = { ...(e.extra || {}), stranger: true }; throw e; })); }
   // §7.5, step by step.
-  async append(b, x, opts = {}) {
+  async append(b, x, opts = {}) { return this.commit(await this.verify(b, x, opts)); }
+  // A batch of entries in two halves (rulings-7, 10). verify(): every test the log puts it to (steps 1 to 4, 6 and
+  // 7 below), with nothing stored and nothing sent → what commit() takes. commit(): the claims and invitations (step
+  // 5), then one transaction (step 8), then whoever must be told. Between the two the batch is sure to be taken: so
+  // op_end asks S2 to cancel the team's subscriptions there, and S2 need not test the entry again.
+  async verify(b, x, opts = {}) {
     const st0 = this.alive(), t = now(), entries = b.entries, shaped = Array.isArray(entries) && entries.length > 0 && entries.length <= LIMITS.logBatch && entries.every(isObj);
     // 1. The token's device is in the state: the log answers nobody else. Anyone else is told what `sync` tells them,
     // whatever they sent: `forbidden` (as for an id that is no team), or `removed` with the entries up to their
@@ -397,7 +417,7 @@ export class Team {
     const byAdmin0 = !!me && me.admin;
     if (st0.n + entries.length > LIMITS.logEntries + (byAdmin0 ? LIMITS.logAdminExtra : 0)) refuse('busy');
     const d = this.daily(), tx = [], after = [], claims = [], invites = [], expect = [];
-    let st = st0, added = 0, bundle = null, mailed;
+    let st = st0, added = 0, bundle = null, ok = false;
     try {
       for (const entry of entries) {
         // 3. The time rule of §7.1: not more than 10 minutes ahead of this clock, unless exactly one past the entry before.
@@ -484,6 +504,13 @@ export class Team {
       const wraps = await this.wrapsOk(st, b.wraps, x, expect.some(w => w.fresh !== undefined || w.key !== undefined) ? Math.max(limit('wrapsBatch'), 2000) : limit('wrapsBatch'), true);
       const given = w => [...wraps, ...wraps.silenced].some(g => g.s === w.s && g.e === w.e && g.to === w.to);
       for (const w of expect) if (!given(w)) refuse('bad-wrap', { why: 'missing', s: w.s, e: w.e, to: w.to });
+      ok = true;
+      return { x, t, st0, st, entries, tx, after, claims, invites, wraps, bundle, d, added };
+    } finally { if (!ok) this.pending = null; }
+  }
+  async commit({ x, t, st0, st, entries, tx, after, claims, invites, wraps, bundle, d, added }) {
+    let mailed;
+    try {
       // 5. One team a person, claimed in the address's own Mailbox before anything is stored.
       const claimed = [];
       for (const c of claims) {
@@ -696,7 +723,7 @@ export class Team {
     const u = this.usage(), notes = me.admin ? this.kv('notes') || [] : [];
     return {
       head: this.head(st), log: page.log, wraps: wraps.wraps, needs: this.needsFor(me), recs, rooms: this.roomsFor(me), joins: this.joinsFor(me),
-      billing: this.billing(me.admin), usage: { text: u.text, files: u.files }, c: this.counter(),
+      billing: this.billingFor(me), usage: { text: u.text, files: u.files }, c: this.counter(),
       ...(me.admin ? { notes, refusals: this.all('SELECT bymid, tomid, COUNT(*) AS n FROM refused GROUP BY bymid, tomid') } : {}),
       cursor: cursorOut({ n: page.log.length ? page.log[page.log.length - 1].n : isInt(x.head) ? x.head : isInt(cur.n) ? cur.n : -1, w: wraps.w, s: next }), more,
     };
@@ -798,6 +825,7 @@ export class Team {
       } else this.sql.exec('UPDATE msgs SET ver = ?, e = ?, f = ?, size = ?, at = ?, ct = ? WHERE room = ? AND id = ?', b.ver, b.e, b.f, ct.length, t, ct, b.room, b.id);
       for (const fid of fids) this.sql.exec('UPDATE files SET msg = ? WHERE fid = ?', b.id, fid);
       for (const fid of gone) freed += this.forgetFile(fid);
+      this.bump(b.room);
     });
     this.addUsage(ct.length - (cur ? cur.size : 0), -freed);
     if (gone.length) this.state.waitUntil(Promise.all(gone.map(fid => removeFile(this.env, this.tid, fid))).catch(() => {})); // a deleted message's files are freed
@@ -805,7 +833,11 @@ export class Team {
     this.broadcast({ t: FRAMES.msg, room: b.room, seq, id: b.id, ver: b.ver, mid: cur ? cur.mid : me.mid, e: b.e, f: b.f, at: t, ct: b.ct }, a => a.scopes.includes(scope) && a.did !== me.did);
     return { seq, at: t };
   }
-  forgetFile(fid) { const f = this.one('SELECT size, n FROM files WHERE fid = ?', fid); if (!f) return 0; this.sql.exec('DELETE FROM files WHERE fid = ?', fid); return f.size + 16 * f.n; }
+  forgetFile(fid) { const f = this.one('SELECT room, size, n FROM files WHERE fid = ?', fid); if (!f) return 0; this.sql.exec('DELETE FROM files WHERE fid = ?', fid); this.bump(f.room); return f.size + 16 * f.n; }
+  // A room's change counter `v` (rulings-7, 9): up by one at every message written or changed, every file named by a
+  // message or freed, every upload finished. A booking's copy is confirmed only at the `v` it was made at (op_archive).
+  bump(room) { this.sql.exec('INSERT INTO roomv VALUES (?, 1) ON CONFLICT (room) DO UPDATE SET v = v + 1', String(room)); }
+  roomV(room) { return (this.one('SELECT v FROM roomv WHERE room = ?', String(room)) || { v: 0 }).v; }
   // GET /t/:t/room/:room?before=&limit=: a page of a room, newest first below `before`. A room the member does not
   // hold answers as one that is not there.
   op_room(b, x, p) {
@@ -813,7 +845,7 @@ export class Team {
     if (!scope || !me.scopes.includes(scope) || !this.one('SELECT 1 AS x FROM rooms WHERE room = ?', p.room) || this.archived(String(p.room))) refuse('not-found');
     const limitN = Math.min(LIMITS.roomPage, Math.max(1, Number(p.limit) || LIMITS.roomPage)), before = Number(p.before) > 0 ? Number(p.before) : Number.MAX_SAFE_INTEGER;
     const rows = this.all('SELECT seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room = ? AND seq < ? ORDER BY seq DESC LIMIT ?', p.room, before, limitN + 1);
-    return { msgs: rows.slice(0, limitN).map(r => ({ seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct: b64u.enc(new Uint8Array(r.ct)) })), more: rows.length > limitN };
+    return { msgs: rows.slice(0, limitN).map(r => ({ seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct: b64u.enc(new Uint8Array(r.ct)) })), more: rows.length > limitN, v: this.roomV(p.room) };
   }
   // Read marks (§9.4): a number for a member and room, which only goes up; the member's other devices are told.
   marks(a, marks) {
@@ -865,7 +897,7 @@ export class Team {
   }
   // A chunk can be read by a member who holds its room, once the upload is finished (or by its uploader before).
   op_chunkGet(b, x, p) { const me = this.count(this.device(x)), f = this.file(me, p.fid); if ((!f.done && f.mid !== me.mid) || !isInt(p.i) || p.i < 0 || p.i >= f.n) refuse('not-found'); return { ok: true }; }
-  op_fileDone(b, x, p) { const me = this.device(x), f = this.file(me, p.fid); if (f.mid !== me.mid) refuse('forbidden'); this.sql.exec('UPDATE files SET done = 1, at = ? WHERE fid = ?', now(), f.fid); return { ok: true }; }
+  op_fileDone(b, x, p) { const me = this.device(x), f = this.file(me, p.fid); if (f.mid !== me.mid) refuse('forbidden'); this.sql.exec('UPDATE files SET done = 1, at = ? WHERE fid = ?', now(), f.fid); if (!f.done) this.bump(f.room); return { ok: true }; }
   // DELETE /t/:t/files/:fid: the uploader, before `done`. The reservation is given back.
   async op_fileDelete(b, x, p) {
     const me = this.count(this.device(x)), f = this.file(me, p.fid);
@@ -897,18 +929,23 @@ export class Team {
     else if (!done) out.cursor = cursorOut({ p: 1, a: last, r: lastRoom });
     else {
       out.more = false; out.cursor = '';
-      out.rooms = this.roomsFor(me);
-      out.files = this.all('SELECT fid, room, msg, size, n FROM files WHERE done = 1 AND msg IS NOT NULL').filter(f => me.scopes.includes(scopeOfRoom(f.room)));
+      // Each room with its change counter; and every finished file, also an upload no message names yet (`msg` null),
+      // which goes with its room when a booking's copy is confirmed: so a device sees it first (rulings-7, 9).
+      out.rooms = this.roomsFor(me).map(r => ({ ...r, v: this.roomV(r.room) }));
+      out.files = this.all('SELECT fid, room, msg, size, n FROM files WHERE done = 1').filter(f => me.scopes.includes(scopeOfRoom(f.room)));
     }
     return out;
   }
   // POST /t/:t/archive (§14.2): a booking's copy is confirmed, so its chat and files are deleted and their bytes freed,
-  // and nothing more is written there. It deletes, so a token alone is not enough: the admin's device signs the request.
+  // and nothing more is written there. It deletes, so a token alone is not enough: the admin's device signs the request,
+  // with the room's change counter `v` as the copy was made: if the room has changed since, the copy is not the room as
+  // it is, and nothing is deleted (409 `conflict`, why `moved`; rulings-7, 9).
   async op_archive(b, x) {
     const me = this.count(this.admin(x)), t = now();
-    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at)) refuse('bad-request');
-    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at }, b.sig))) refuse('forbidden');
+    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0) refuse('bad-request');
+    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v }, b.sig))) refuse('forbidden');
     if (!this.one("SELECT 1 AS x FROM recs WHERE s = 'bookings' AND k = ?", b.k)) refuse('not-found');
+    if (this.roomV('b.' + b.k) !== b.v) refuse('conflict', { why: 'moved' });
     const room = 'b.' + b.k, fids = this.all('SELECT fid FROM files WHERE room = ?', room).map(r => r.fid); let text = 0, files = 0;
     this.state.storage.transactionSync(() => {
       text = (this.one('SELECT COALESCE(SUM(size), 0) AS n FROM msgs WHERE room = ?', room) || { n: 0 }).n;
@@ -928,8 +965,13 @@ export class Team {
       if (!isObj(b.entry) || b.entry.op !== 'end') refuse('bad-request');
       const code = await mailbox(this.env, x.ah, 'code', { ah: x.ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });
       if (code.status !== 200) refuse(code.body.error === 'tries' ? 'tries' : 'code');
-      await hooks.onEnd?.(this.face(), b); // S2 (§12): the team's subscriptions are cancelled at Stripe before its data goes
-      await this.append({ prev: b.entry.prev, entries: [b.entry] }, x, { end: true });
+      // The entry is checked first, as any is; then S2 (§12) cancels the team's subscriptions at Stripe, before its data
+      // goes (a refusal there keeps the team); then the log takes it (rulings-7, 10).
+      const checked = await this.verify({ prev: b.entry.prev, entries: [b.entry] }, x, { end: true }), held = this.pending;
+      this.pending = null; // S2 sees the team as its log holds it
+      await hooks.onEnd?.(this.face(), b);
+      this.pending = held;
+      await this.commit(checked);
       this.bye(() => true, 'ended'); // each pulls, and believes the entry it then verifies
       await this.destroy({ keepLog: true, members: st });
       return { ok: true };
@@ -943,7 +985,7 @@ export class Team {
     const st = members || this.log(), t = now(), tid = this.tid;
     if (!this.kv('going')) this.put('going', { at: t, wipe: keepLog ? t + KEPT_AFTER_END : t });
     if (!(await removePrefix(this.env, `t/${tid}/`))) { await this.wake(Date.now() + 1e3); return false; }
-    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num']) this.sql.exec('DELETE FROM ' + table);
+    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv']) this.sql.exec('DELETE FROM ' + table);
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
