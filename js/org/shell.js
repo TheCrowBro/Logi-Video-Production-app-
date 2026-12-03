@@ -117,6 +117,8 @@ function unread(room) {
   if (room) { const r = all.find(x => x.room === room); return { n: r ? r.n : 0, mention: !!(r && r.mention) }; }
   return { n: all.reduce((s, r) => s + r.n, 0), mention: all.some(r => r.mention && r.n), bookings: all.filter(r => r.room.startsWith('b.')).reduce((s, r) => s + r.n, 0) };
 }
+// How many bookings wait for the admin to archive them (js/org/archive.js; 0 for a member, and before it has arrived).
+function due() { const a = parts.archive && parts.archive.mod; try { return (a && a.waiting && Number(a.waiting())) || 0; } catch (e) { console.warn('org:', e); return 0; } }
 const roomOf = b => { const k = team && b && team._.ridKey.get('booking:' + b.id); return k ? roomOfBooking(k) : ''; };
 
 /* ------------------------------------------------ the switch ------------------------------------------------ */
@@ -137,7 +139,13 @@ function paint() {
     row.querySelector('.menu-sub').textContent = here ? 'Showing now' : which === 'team' ? `Your team${u.n ? ': ' + plural(u.n, 'unread message') : ''}` : 'Your own bookings, crew and equipment';
     row.setAttribute('aria-current', here ? 'true' : 'false');
   }
-  if (on) { drumOf.badge('team', u.n ? String(u.n) : null); drumOf.badge('bookings', u.bookings ? String(u.bookings) : null); }
+  if (on) { teamBadge(u.n, due()); drumOf.badge('bookings', u.bookings ? String(u.bookings) : null); }
+}
+// The Team tab: its unread messages as a number, or a dot while bookings wait to be archived (§14.2); its name says both.
+function teamBadge(n, waits) {
+  drumOf.badge('team', n ? String(n) : waits ? '•' : null);
+  const i = drumOf.tabs().findIndex(t => t.id === 'team'), el = document.querySelectorAll('#rolodex .ring .tab')[i];
+  if (waits && el) el.setAttribute('aria-label', `${LABEL('team')}${n ? `, ${n} unread` : ''}, ${waits === 1 ? '1 booking is' : `${waits} bookings are`} ready to archive, section ${i + 1} of ${drumOf.tabs().length}`);
 }
 function closePopup(focus) {
   if (!popup) return;
