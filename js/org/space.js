@@ -429,6 +429,7 @@ function onTab(t, m) {
   const x = t._;
   if (!m || typeof m !== 'object' || (x.stopped && !(m.t === 'call' && m.path === 'recheck' && x.gone === 'alert' && team === t))) return;   // (a paused team still answers "Check again")
   if (m.t === 'gone') { end(); x.emit('gone', { why: 'left' }); return; }                              // left, removed from this device, or erased: every tab lets go at once
+  if (m.t === 'leave-cancel') { const w = leaving; leaving = null; x.leaving = false; if (w) { w.stop = true; w.held.cancel(); } x.emit('change', { rids: [] }); return; }   // "Stay in the team" in another tab
   if (m.t === 'in' && !x.leader) x.run(() => load(x)).then(() => { x.emit('change', { rids: m.recs || [], rooms: m.rooms || [], log: !!m.log }); for (const r of m.rooms || []) x.emit('unread', { room: r, ...(t.rooms().find(o => o.room === r) || {}) }); if (m.billing) x.emit('billing', x.billing); }).catch(oops);
   else if (m.t === 'sync' && !x.leader) x.emit('sync', { why: String(m.why || ''), recs: [], rooms: [] });
   else if (m.t === 'out' && x.leader) x.run(async () => { await x.out.load(); sync.assemble(t); }).then(() => { x.emit('change', { rids: [] }); x.tell({ t: 'in' }); outbox.drain(t).catch(oops); }).catch(oops);
@@ -743,6 +744,9 @@ export function leave() {
     const t = team || (await resume()); if (!t) return true;
     const x = t._;
     x.leaving = true;
+    // "Stay in the team" in another tab takes away the mark every tab reads (and tells them, below): looked at last
+    // thing before the leave is signed, so a tab that was not told in time does not send it either.
+    if (w.stop || !(await stillHeld('leave'))) { if (leaving === w) leaving = null; x.leaving = false; throw new ApiError('cancelled'); }
     // (stopped before it was signed: nothing is sent; once the server has taken it, this device is out whatever came after)
     const took = x.gone ? null : await x.run(() => x.out.log(s => (w.stop ? null : memberOf(s, x.me.did) ? { op: 'leave', body: {} } : null)));
     if (!took && w.stop) throw new ApiError('cancelled');
@@ -758,6 +762,10 @@ leave.cancel = async () => {
   const w = leaving; leaving = null;
   if (w) { w.stop = true; await w.held.cancel(); try { if (await w.held.done) return false; } catch { /* stopped */ } }
   else { try { if (await idb.exists()) { const db = await idb.open(), held = (await db.get('meta', 'held')) || {}; if (held.leave) { delete held.leave; await db.put('meta', 'held', held); } } } catch { /* locked: the next start asks again */ } }
-  if (team) team._.leaving = false;
+  if (team) { team._.leaving = false; team._.tell({ t: 'leave-cancel' }); }   // every other tab stops the leave it holds too (resume() starts one in each)
   return true;
 };
+// Does `meta.held` still hold this name? (Another tab may have stopped it.) Not known (the cache cannot be read): yes.
+async function stillHeld(name) {
+  try { if (!(await idb.exists())) return false; return !!((await (await idb.open()).get('meta', 'held')) || {})[name]; } catch { return true; }
+}

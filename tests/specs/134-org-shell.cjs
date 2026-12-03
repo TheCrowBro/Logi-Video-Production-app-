@@ -1532,6 +1532,46 @@ async function smallGroup(browser, org) {
   await on.ctx.close(); await d.ctx.close();
 }
 
+// Two tabs of one device (review of X2): a leave held in one tab, and "Stay in the team" pressed in the other. The
+// mark both tabs read is the one that is stopped: neither tab sends the leave once the connection is back.
+async function twoTabGroup(browser, org) {
+  const ad = await adminDevice(browser, org, 'zed@example.com', 'Two Tab Team');
+  const m = await memberDevice(browser, org, ad, 'yan@example.com', { name: 'Yan' });
+  await tryFor(async () => (await look(m.page)).sw.name === 'Two Tab Team', 15000);
+  const token = await m.page.evaluate(async () => (await (await import('./js/org/api.js')).session()).token);
+  const A = m.page, B = await m.ctx.newPage(), errs = [];
+  B.on('console', x => { if (x.type() === 'error') errs.push(x.text()); }); A.on('console', x => { if (x.type() === 'error') errs.push(x.text()); });
+  await B.goto(URL0); await B.waitForSelector('#rolodex .drum-btn'); await B.waitForSelector('#orgSwitch', { timeout: 20000 });
+  await mount(A); await mount(B); await B.evaluate(async () => { await import('./js/org/space.js'); await import('./js/org/account.js'); });
+  await m.ctx.setOffline(true);
+  await press(A, 'Leave team'); await sheetIs(A, 'Leave Two Tab Team?');
+  await A.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click();
+  await tryFor(async () => (await heldNames(A)).includes('leave'), 5000);
+  await mount(B); const shown = await tryFor(async () => { const a = await account(B); return a && a.buttons.includes('Stay in the team') && a; }, 5000);
+  await press(B, 'Stay in the team');
+  const toast = await tryFor(async () => { const t = (await look(B)).toast; return /still in/.test(t || '') && t; }, 5000);
+  // (the tab that asked for the leave hears of it at once: its own leave no longer waits)
+  const aWaits = !(await tryFor(async () => (await A.evaluate(async () => (await import('./js/org/space.js')).leave.pending())) === false, 5000));
+  await m.ctx.setOffline(false);
+  for (const p of [A, B]) await p.evaluate(() => dispatchEvent(new Event('online'))).catch(() => {});
+  await sleep(8000);
+  const me = (await org.fetch('/org/me', { token })).body, kept = [];
+  for (const p of [A, B]) kept.push(await p.evaluate(async () => ({ space: !!localStorage.getItem('logi-space'), held: await (await import('./js/org/api.js')).held.names(), waits: await (await import('./js/org/space.js')).leave.pending() })).catch(e => String(e)));
+  ok('two tabs: a leave held offline in one tab is stopped by "Stay in the team" in the other: neither tab sends it once the connection is back, the member is still in the team on the server and on this device, and nothing waits any more (review of X2)', !!shown && /The leave was cancelled/.test(toast || '') && !aWaits && !!(me && me.in) && kept.every(k => k && k.space === true && k.held.length === 0 && k.waits === false) && !errs.some(e => /CacheError|closed or deleted/.test(e)), [shown, toast, aWaits, me, kept, errs.slice(0, 3)]);
+  // A tab that is not told (its message lost, or it was asleep): the mark is what it reads before it signs.
+  await m.ctx.setOffline(true);
+  await press(A, 'Leave team'); await sheetIs(A, 'Leave Two Tab Team?');
+  await A.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click();
+  await tryFor(async () => (await heldNames(A)).includes('leave'), 5000);
+  await B.evaluate(async () => { const db = await (await import('./js/org/idb.js')).open(), held = (await db.get('meta', 'held')) || {}; delete held.leave; await db.put('meta', 'held', held); });   // (as "Stay in the team" does, with no word to the other tab)
+  await m.ctx.setOffline(false);
+  await A.evaluate(() => dispatchEvent(new Event('online'))).catch(() => {});
+  await sleep(6000);
+  const me2 = (await org.fetch('/org/me', { token })).body, kept2 = await A.evaluate(async () => ({ space: !!localStorage.getItem('logi-space'), waits: await (await import('./js/org/space.js')).leave.pending() })).catch(e => String(e));
+  ok('…and a tab that was not told reads the mark before it signs: once the mark is gone it sends nothing, and the member is still in the team', !!(me2 && me2.in) && kept2 && kept2.space === true && kept2.waits === false, [me2, kept2]);
+  await m.ctx.close(); await ad.ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: VARS, limits: LIMITS });
@@ -1542,7 +1582,7 @@ async function smallGroup(browser, org) {
     if (want('e')) await accountGroup(browser, org);
     if (want('f')) await partsGroup(browser, org);
     if (want('g')) await smallGroup(browser, org);
-    if (want('h')) await heldGroup(browser, org);
+    if (want('h')) { await heldGroup(browser, org); await twoTabGroup(browser, org); }
     if (want('c')) { const c = await joinGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
