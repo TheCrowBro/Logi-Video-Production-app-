@@ -293,12 +293,14 @@ export class Team {
   /* ---------------------------------------------------- wraps ---------------------------------------------------- */
   // Wraps as the server can judge them (§6.4): posted by their own sender, a sender and a recipient that hold the
   // scope, an epoch the scope has had, the layout, the signature. `all`: every one must be good (they came with log
-  // entries). Otherwise a wrap the receiver refused before, or from a sender the receiver's member refused three
-  // times, is left out and counted (SEC-08); an admin device's wrap is always taken.
+  // entries). A wrap the receiver refused before, or from a sender the receiver's member refused three times, is left
+  // out and counted (SEC-08); an admin device's wrap is always taken. Silencing is only of that sender's wraps for that
+  // receiver: with log entries such a wrap is left out (`silenced`, neither stored nor delivered) and the request goes
+  // on, so one member's refusals never stop another member's entries; the receiver is given the key as a need.
   async wrapsOk(st, list, x, max, all = false) {
     if (list === undefined && all) list = [];
     if (!Array.isArray(list) || list.length > max) refuse('bad-request');
-    const out = []; let skipped = 0;
+    const out = [], silenced = []; let skipped = 0;
     for (let i = 0; i < list.length; i++) {
       const w = list[i];
       if (!isObj(w) || w.by !== x.did) refuse('bad-wrap', { why: 'writer', i });
@@ -306,12 +308,12 @@ export class Team {
       if (roleOf(st, w.by) !== 'admin' && this.exists()) {
         const bymid = memberOf(st, w.by), tomid = w.to.startsWith('link:') ? w.to.slice(5) : memberOf(st, w.to) || '';
         if (this.one('SELECT 1 AS x FROM refused WHERE s = ? AND e = ? AND did = ? AND by = ?', w.s, w.e, w.to, w.by) || (tomid && this.one('SELECT COUNT(*) AS n FROM refused WHERE bymid = ? AND tomid = ?', bymid, tomid).n >= LIMITS.wrapRefusals)) {
-          if (all) refuse('wrap-refused', { i }); skipped++; continue;
+          if (all) silenced.push({ s: w.s, e: w.e, to: w.to }); skipped++; continue;
         }
       }
       out.push({ s: w.s, e: w.e, to: w.to, by: w.by, ct: w.ct, sig: w.sig });
     }
-    out.skipped = skipped;
+    out.skipped = skipped; out.silenced = silenced;
     return out;
   }
   op_wraps(b, x) {
@@ -471,10 +473,11 @@ export class Team {
         st = next;
       }
       // 6. The wraps, against the state after the entries. More than a batch only with a new recovery key, which needs
-      // every epoch of every scope at once, or with a new key of a scope, which needs every holder at once. (A sender
-      // whose wraps a holder's member has refused three times cannot change a key, `wrap-refused`: another holder does.)
+      // every epoch of every scope at once, or with a new key of a scope, which needs every holder at once. A wrap left
+      // out because its receiver's member silenced this sender counts as given: another holder supplies that need.
       const wraps = await this.wrapsOk(st, b.wraps, x, expect.some(w => w.fresh !== undefined || w.key !== undefined) ? Math.max(limit('wrapsBatch'), 2000) : limit('wrapsBatch'), true);
-      for (const w of expect) if (!wraps.some(g => g.s === w.s && g.e === w.e && g.to === w.to)) refuse('bad-wrap', { why: 'missing', s: w.s, e: w.e, to: w.to });
+      const given = w => [...wraps, ...wraps.silenced].some(g => g.s === w.s && g.e === w.e && g.to === w.to);
+      for (const w of expect) if (!given(w)) refuse('bad-wrap', { why: 'missing', s: w.s, e: w.e, to: w.to });
       // 5. One team a person, claimed in the address's own Mailbox before anything is stored.
       const claimed = [];
       for (const c of claims) {
@@ -691,10 +694,13 @@ export class Team {
       cursor: cursorOut({ n: page.log.length ? page.log[page.log.length - 1].n : isInt(x.head) ? x.head : isInt(cur.n) ? cur.n : -1, w: wraps.w, s: next }), more,
     };
   }
+  // A booking's room once the booking is archived (§14.2): nothing more is written or read there. Its row stays with its
+  // last number, so the room is never numbered again from 1 under places devices still hold.
+  archived(room) { return typeof room === 'string' && room.startsWith('b.') && !!this.one('SELECT 1 AS x FROM arch WHERE k = ?', room.slice(2)); }
   roomsFor(me) {
     const unread = Object.fromEntries(this.all('SELECT m.room AS room, COUNT(*) AS n FROM msgs m LEFT JOIN reads r ON r.room = m.room AND r.mid = ? WHERE m.seq > COALESCE(r.seq, 0) AND m.mid != ? AND (m.f & 1) = 0 GROUP BY m.room', me.mid, me.mid).map(r => [r.room, r.n]));
     const read = Object.fromEntries(this.all('SELECT room, seq FROM reads WHERE mid = ?', me.mid).map(r => [r.room, r.seq]));
-    return this.all('SELECT room, s, seq FROM rooms').filter(r => me.scopes.includes(r.s)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread[r.room] || 0 }));
+    return this.all("SELECT room, s, seq FROM rooms WHERE NOT (room LIKE 'b.%' AND substr(room, 3) IN (SELECT k FROM arch))").filter(r => me.scopes.includes(r.s)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread[r.room] || 0 }));
   }
   // What a write must pass before it is looked at (§8.5, §9.3), once its writer is known to hold the scope: the team may be written;
   // the scope is not due and the epoch is its current one; the sealed size is a size class within the limit; the bytes
@@ -766,6 +772,7 @@ export class Team {
     if (!scope || !B22.test(b.id) || !isInt(b.ver) || b.ver < 1 || !isInt(b.e) || (b.files !== undefined && (!Array.isArray(b.files) || b.files.length > LIMITS.messageFiles || !b.files.every(f => FID.test(f))))) refuse('bad-request');
     const cur = this.one('SELECT seq, ver, mid, size, at, ct FROM msgs WHERE room = ? AND id = ?', b.room, b.id);
     if (!me.scopes.includes(scope)) refuse('forbidden');
+    if (this.archived(b.room)) refuse('not-found');
     // The same id and version twice answers the same seq, so the outbox can retry freely.
     if (cur && cur.ver === b.ver && typeof b.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), b.ct)) return { seq: cur.seq, at: cur.at };
     const ct = this.sealed(me, b, scope, MAGIC.msg, LIMITS.messageSealed, cur ? cur.size : 0);
@@ -796,7 +803,7 @@ export class Team {
   // hold answers as one that is not there.
   op_room(b, x, p) {
     const me = this.count(this.device(x)), scope = scopeOfRoom(String(p.room));
-    if (!scope || !me.scopes.includes(scope) || !this.one('SELECT 1 AS x FROM rooms WHERE room = ?', p.room)) refuse('not-found');
+    if (!scope || !me.scopes.includes(scope) || !this.one('SELECT 1 AS x FROM rooms WHERE room = ?', p.room) || this.archived(String(p.room))) refuse('not-found');
     const limitN = Math.min(LIMITS.roomPage, Math.max(1, Number(p.limit) || LIMITS.roomPage)), before = Number(p.before) > 0 ? Number(p.before) : Number.MAX_SAFE_INTEGER;
     const rows = this.all('SELECT seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room = ? AND seq < ? ORDER BY seq DESC LIMIT ?', p.room, before, limitN + 1);
     return { msgs: rows.slice(0, limitN).map(r => ({ seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct: b64u.enc(new Uint8Array(r.ct)) })), more: rows.length > limitN };
@@ -805,7 +812,7 @@ export class Team {
   marks(a, marks) {
     const st = this.log(), m = st.members[a.mid], scopes = scopesFor(m.role, m.pages);
     for (const room of Object.keys(marks).slice(0, 200)) {
-      const seq = marks[room], scope = scopeOfRoom(room), r = scope && scopes.includes(scope) ? this.one('SELECT seq FROM rooms WHERE room = ?', room) : null;
+      const seq = marks[room], scope = scopeOfRoom(room), r = scope && scopes.includes(scope) && !this.archived(room) ? this.one('SELECT seq FROM rooms WHERE room = ?', room) : null;
       if (!r || !isInt(seq) || seq < 1) continue;
       const to = Math.min(seq, r.seq), was = this.one('SELECT seq FROM reads WHERE mid = ? AND room = ?', a.mid, room);
       if (was && was.seq >= to) continue;
@@ -821,6 +828,7 @@ export class Team {
     const me = this.count(this.device(x)), scope = typeof b.room === 'string' ? scopeOfRoom(b.room) : null, t = now();
     if (!scope || !isInt(b.size) || b.size < 1 || !isInt(b.n)) refuse('bad-request');
     if (!me.scopes.includes(scope)) refuse('forbidden');
+    if (this.archived(b.room)) refuse('not-found');
     const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may);
     if (b.size > limit('fileBytes')) refuse('file-size');
     if (b.n !== chunksOf(b.size) || b.n > LIMITS.fileChunks) refuse('bad-request');
@@ -887,8 +895,8 @@ export class Team {
     }
     return out;
   }
-  // POST /t/:t/archive (§14.2): a booking's copy is confirmed, so its chat and files are deleted and their bytes freed.
-  // It deletes, so a token alone is not enough: the admin's device signs the request.
+  // POST /t/:t/archive (§14.2): a booking's copy is confirmed, so its chat and files are deleted and their bytes freed,
+  // and nothing more is written there. It deletes, so a token alone is not enough: the admin's device signs the request.
   async op_archive(b, x) {
     const me = this.count(this.admin(x)), t = now();
     if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at)) refuse('bad-request');
@@ -898,7 +906,7 @@ export class Team {
     this.state.storage.transactionSync(() => {
       text = (this.one('SELECT COALESCE(SUM(size), 0) AS n FROM msgs WHERE room = ?', room) || { n: 0 }).n;
       for (const fid of fids) files += this.forgetFile(fid);
-      this.sql.exec('DELETE FROM msgs WHERE room = ?', room); this.sql.exec('DELETE FROM rooms WHERE room = ?', room); this.sql.exec('DELETE FROM reads WHERE room = ?', room);
+      this.sql.exec('DELETE FROM msgs WHERE room = ?', room); this.sql.exec('DELETE FROM reads WHERE room = ?', room);   // (the room's row stays, with its number: see archived())
       this.sql.exec('INSERT OR REPLACE INTO arch VALUES (?, ?, ?, ?)', b.k, b.how, b.size, t);
     });
     this.addUsage(-text, -files);

@@ -441,6 +441,19 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       await ada.api('POST', '/t/' + tid + '/wraps', { wraps: [adminBad] });
       const refAdmin = await bob.d4.api('POST', '/t/' + tid + '/wraps/refuse', await refusal(bob.d4, adminBad, 'kc')), adminAgain = await ada.api('POST', '/t/' + tid + '/wraps', { wraps: await ada.wraps([{ s: 'venues', e: ada.state.scopes.venues.e, to: bob.d4.did }]) });
       ok('after three refusals between two members that sender\'s wraps are not taken for any device of that receiver; the admin sees the pair counted; an admin device\'s wrap is always taken, even after a refusal', quiet.status === 409 && quiet.body.error === 'wrap-refused' && seen.some(r => r.bymid === cy.mid && r.tomid === bob.mid && r.n === 3) && refAdmin.status === 200 && adminAgain.status === 200 && adminAgain.body.taken === 1, J([quiet.body, seen, refAdmin.body, adminAgain.body]));
+      // A silenced sender still changes a key: its wraps for that receiver are left out (the receiver is given the key
+      // by another holder, as a need), and the rotation is taken. One member's refusals stop nobody else's new key.
+      const invZ = await ada.invite('zed@ten.example', ['gear'], { mail: false }), zed = await org.person('zed@ten.example'); note((await zed.signIn('join')).body);
+      await zed.join(tid, invZ.mid); await ada.sync();
+      note((await ada.post('admit', { mid: invZ.mid, device: { did: zed.did, sign: zed.dev.pub.sign, dh: zed.dev.pub.dh }, via: 'auto', req: zed.req })).body);
+      await zed.joined(); zed.cursor = ''; await zed.sync();
+      const zDrop = await zed.post('drop', { did: zed.did }); await cy.sync();
+      const eZ = cy.state.scopes.gear.e + 1, cyRot = await cy.rotate('gear'); await ada.sync(); await bob.d4.sync();
+      const bobDevs = Object.keys(cy.state.members[bob.mid].devices), keyFirst = !!bob.d4.ring.gear.keys[eZ];
+      const needed = (await ada.sync()).body.needs.filter(n => n.s === 'gear' && n.e === eZ).map(n => n.to);
+      await ada.supply(); await bob.d4.sync();
+      await ada.sync(); note((await ada.rotate('team')).body); for (const d of [bob, cy, bob.d4]) await d.sync();   // (zed's drop made the team's own page due too)
+      ok('a member whose wraps one receiver\'s member has refused three times can still change a key that member holds: the rotation is taken, none of its wraps for that member\'s devices is delivered, and another holder gives them the key', zDrop.status === 200 && cyRot.status === 200 && cy.state.scopes.gear.e === eZ && !!ada.ring.gear.keys[eZ] && bobDevs.length >= 2 && !keyFirst && bobDevs.every(d => needed.includes(d)) && !needed.includes(ada.did) && !!bob.d4.ring.gear.keys[eZ], J([zDrop.status, cyRot.status, cyRot.body, keyFirst, bobDevs.length, needed]));
       const notAdmin = await bob.api('POST', '/t/' + tid + '/wraps/refuse', { clear: { by: cy.mid, to: bob.mid } }), cleared = await ada.api('POST', '/t/' + tid + '/wraps/refuse', { clear: { by: cy.mid, to: bob.mid } }), heard = await cy.api('POST', '/t/' + tid + '/wraps', { wraps: await cy.wraps([{ s: 'gear', e: need.e, to: bob.d4.did }]) });
       ok('…until the admin has looked and cleared the pair (admin only)', notAdmin.status === 403 && cleared.status === 200 && heard.status === 200 && heard.body.taken === 1, J([notAdmin.status, cleared.body, heard.body]));
       await ada.supply();
@@ -843,9 +856,15 @@ async function third(org, c) {
     const signed = async (who, body) => ({ ...body, sig: await who.dev.sign('archive', { t: tid, ...body }) });
     const body = { k, how: 'drive', size: 123456, at };
     const unsigned = await ada.api('POST', T + '/archive', { ...body, sig: (await signed(ada, { ...body, size: 1 })).sig }), member = await cy.api('POST', T + '/archive', await signed(cy, body)), unknown = await ada.api('POST', T + '/archive', await signed(ada, { ...body, k: 'Z'.repeat(22) })), how = await ada.api('POST', T + '/archive', await signed(ada, { ...body, how: 'cloud' }));
+    const roomsBefore = (await org.peek({ team: tid })).count.rooms;
     const done = await ada.api('POST', T + '/archive', await signed(ada, body)), u1 = await usage(), p = await org.peek({ team: tid });
     ok('the archive deletes a booking\'s chat and files only on a request the admin\'s device signed: a wrong signature or a member is 403, an unknown booking 404', unsigned.status === 403 && member.status === 403 && unknown.status === 404 && how.status === 400 && done.status === 200 && done.body.ok === true, J([unsigned.status, member.status, unknown.status, done.body]));
     ok('…and frees their bytes: the room, its messages and the file\'s chunks are gone, and the note of the archive stays', done.body.freed === (u0.text - u1.text) + (u0.files - u1.files) && u0.files - u1.files === 3016 && u0.text > u1.text && (await cy.api('GET', T + '/room/b.' + k)).status === 404 && (await cy.api('GET', T + '/files/' + c.bf.fid + '/0')).status === 404 && p.count.arch === 1 && p.files.length === 0, J([done.body, u0, u1]));
+    // Nothing more is written there: a device that has not heard of the archive yet must not begin the room again
+    // from 1 under the numbers other devices still hold (they would see other messages at their places).
+    const into = await cy.say('b.' + k, 'TEAM-SECRET into an archived room'), upload = await cy.api('POST', T + '/files', { room: 'b.' + k, size: 100, n: 1 });
+    const marked = await cy.api('POST', T + '/read', { marks: { ['b.' + k]: 2 } }), listed = (await cy.api('GET', T + '/sync?since=')).body.rooms.map(r => r.room), p2 = await org.peek({ team: tid });
+    ok('…and nothing more is written in an archived booking\'s room: a message or a file there is 404, a read mark there is not kept, nobody is shown the room, and its numbering is kept, never begun again from 1', into.status === 404 && into.body.error === 'not-found' && upload.status === 404 && marked.status === 200 && p2.count.reads === p.count.reads && !listed.includes('b.' + k) && listed.includes('g') && p.count.rooms === roomsBefore && p2.count.rooms === roomsBefore, J([into.status, into.body, upload.status, marked.status, p.count.reads, p2.count.reads, listed, roomsBefore, p.count.rooms, p2.count.rooms]));
   }
 
   /* ----------------------------------------- the emergency stop (§10.11) ----------------------------------------- */
