@@ -805,10 +805,11 @@ async function accountGroup(browser, org) {
   const d = await adminDevice(browser, org, 'gil@example.com', 'Low Tide');
   await addBooking(d, 'b1', 'TEAM-ONLY tide'); await settle(d.page);
   await mount(d.page);
-  await tryFor(async () => /The archive could not be loaded/.test((await account(d.page)).text), 10000);   // (two fetches of a module that is not there fail first)
+  await tryFor(async () => ((await account(d.page)) || { buttons: [] }).buttons.includes('Download everything'), 10000); // (the archive's module is fetched first)
   a = await account(d.page);
   ok('Account in a team, for its admin: the team’s name, the role, what is showing with Switch, My devices, and why an admin cannot leave', /^Low Tide You are its admin\./.test(a.text) && /Showing: Low Tide/.test(a.text) && /An admin cannot leave\. To delete the team: Team → Team settings → Delete this team\./.test(a.text) && a.buttons.includes('Switch') && a.buttons.includes('My devices') && !a.buttons.includes('Leave team') && !a.buttons.includes('Start a team'), a);
-  ok('…the place for "Download everything" says so while that part of Vdex cannot be loaded', /The archive could not be loaded\. Check the connection and try again\./.test(a.text) && a.buttons.includes('Try again'), a);
+  // (Track C's archive is in the tree since the merge: group f sets it aside to see the place say it could not be loaded.)
+  ok('…the place for "Download everything" holds the archive’s own button', a.buttons.filter(b => b === 'Download everything').length === 1 && !/could not be loaded/.test(a.text) && !a.buttons.includes('Try again') && await d.page.evaluate(() => !!document.querySelector('#test-account .org-account .org-everything-btn')), a);
   await press(d.page, 'Switch');
   await tryFor(async () => /Showing: My Vdex/.test((await account(d.page)).text), 5000);
   a = await account(d.page); s = await look(d.page);
@@ -879,6 +880,9 @@ async function accountGroup(browser, org) {
 
 /* ============================== f: what other parts fill, and a device out of its team ============================== */
 // Stand-ins for the modules of tracks C and U2, written into the test's own copy of the app (never the repository).
+// Track C's chat.js and archive.js are in the tree since the merge (U2's Team page is not yet): the group sets them
+// aside in that copy while it runs, so the shell is seen without them and then with the stand-ins, and puts them back
+// at its end whatever happens (the specs after it, 135 and 137, run on the same copy).
 const STUBS = {
   'js/org/chat.js': `const c = (window.__chat = window.__chat || { start: 0, slot: [], open: [], card: 0, gone: 0 });
 export function start() { c.start++; }
@@ -900,7 +904,13 @@ export function bannerText(b) { return b.id === 'b1' ? 'STUB this booking is arc
 };
 async function partsGroup(browser, org) {
   if (ROOT === REPO) { ok('this group writes stand-in modules, so it runs only from the test runner’s copy of the app', false, 'run it with node tests/run.mjs'); return; }
-  for (const f of Object.keys(STUBS)) ok(f + ' is another track’s and is not in this tree: the shell stands in for it', !fs.existsSync(path.join(ROOT, f)));
+  const held = {};
+  for (const f of Object.keys(STUBS)) { const at = path.join(ROOT, f); if (fs.existsSync(at)) { held[f] = fs.readFileSync(at); fs.rmSync(at); } }
+  try { await parts(browser, org); } finally { for (const [f, bytes] of Object.entries(held)) fs.writeFileSync(path.join(ROOT, f), bytes); }
+  ok('…the modules set aside are back in the test’s copy, as they were', Object.entries(held).every(([f, bytes]) => fs.existsSync(path.join(ROOT, f)) && fs.readFileSync(path.join(ROOT, f)).equals(bytes)), Object.keys(held));
+}
+async function parts(browser, org) {
+  for (const f of Object.keys(STUBS)) ok(f + ' cannot be fetched from the test’s copy while this group runs (another track’s module, set aside if the tree has it): the shell stands in for it', !fs.existsSync(path.join(ROOT, f)));
   const d = await adminDevice(browser, org, 'kit@example.com', 'North Quay'), page = d.page;
   await addBooking(d, 'b1', 'TEAM-ONLY quay'); await settle(page);
   let r = await page.evaluate(() => { const T = window.vdexTeam; let threw = ''; try { T.on('sync', () => {}); } catch (e) { threw = e.message; } const off = T.on('change', () => {}); return { keys: Object.keys(Object.getOwnPropertyDescriptors(T)).sort().join(), id: /^t_/.test(T.id), name: T.name, me: Object.keys(T.me).join() + ':' + T.me.role, threw, off: typeof off, team: T.team.tid === T.id, members: T.members().map(m => m.role).join(), member: T.member(T.me.mid).email, can: T.can('admin') && T.can('money') && T.can('bookings'), un: JSON.stringify(T.unread('g')) + JSON.stringify(T.unread()) }; });
