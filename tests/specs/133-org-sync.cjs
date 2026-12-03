@@ -1141,7 +1141,8 @@ async function waysGroup(browser, org) {
   await b.page.evaluate(async far => { const real = Date.now.bind(Date); O.realNow = real; Date.now = () => real() + far; await O.pullNow(); await O.outbox.drain(O.team); await O.settle(); }, FAR);
   r = await b.page.evaluate(async mid => { const t = O.team; await O.wait(() => t.state.members[mid].state === 'gone' && !t.state.scopes.gear.due, 10000); const last = (await t._.db.all('log', { reverse: true, limit: 4 })).map(x => x.value.e.op + ':' + (x.value.e.by === t.me.did ? 'me' : 'other')); return { state: t.state.members[mid].state, gear: t.state.scopes.gear.e, due: t.state.scopes.gear.due, last }; }, eveMid);
   ok('once an invitation has run out, a member\'s device (not only the admin\'s) signs lapse by its own clock, and the server\'s clock agrees', r.state === 'gone' && r.last.includes('lapse:me'), r);
-  ok('…and because the invitation carried a link, the keys of its pages are changed at once', r.gear === gearE + 1 && r.due === false && r.last.includes('rotate:me'), r);
+  // (whichever device holding the page sees it due first changes the key: this one, or the admin's when its page is quicker)
+  ok('…and because the invitation carried a link, the keys of its pages are changed at once', r.gear === gearE + 1 && r.due === false && r.last.some(x => x.startsWith('rotate:')), r);
   await org.skew(0); await b.page.evaluate(() => { Date.now = O.realNow; });
   r = await b.page.evaluate(async () => { O.store.upsert('gear', { id: 'g7', name: 'TEAM-SECRET written after the clocks went back', category: 'Audio', qty: 1 }); return O.settle(); });
   await a.page.evaluate(() => O.wait(async () => { await O.pullNow(); return O.team.db.gear.some(g => g.id === 'g7'); }, 10000));
