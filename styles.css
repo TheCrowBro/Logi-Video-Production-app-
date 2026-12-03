@@ -1271,6 +1271,13 @@ body:has(.prompter) .update-bar, body:has(.prompter) .licence-bar, body:has(.pro
 .pr-wait { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; color: #bbb; text-align: center; font-size: 1.1rem; } .pr-wait[hidden] { display: none; }
 
 /* ---- org: people ---- */
+/* The switch between "My Vdex" and a team, in the top bar while this device is in a team (js/org/shell.js), and the count on a tab of the drum. */
+.org-switch { position: relative; flex: 0 1 auto; min-width: var(--hit); max-width: 42vw; gap: 6px; font-weight: 600; }
+.org-switch-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.org-switch-chip { display: none; flex: none; width: 1.7em; height: 1.7em; border-radius: 50%; align-items: center; justify-content: center; background: var(--accent); color: var(--accent-ink); font-weight: 800; }
+.org-switch-dot { position: absolute; top: 3px; right: 3px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
+@media (max-width: 360px) { .org-switch { padding: 0 6px; } .org-switch-name { display: none; } .org-switch-chip { display: inline-flex; } }
+.tab-badge { flex: none; min-width: 1.7em; padding: 1px 6px; margin-right: 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .78rem; font-weight: 800; text-align: center; }
 /* ---- end org: people ---- */
 
 /* ---- org: chat ---- */

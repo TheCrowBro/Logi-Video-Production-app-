@@ -325,7 +325,7 @@ async function oneGroup(browser, org) {
 
   // --- the store works on the team's database; what changes is sealed, queued and sent ---
   r = await d.page.evaluate(async () => {
-    const t = O.team, { store } = O, mine = store.db;
+    const t = O.team, { store } = O, mine = store.personalDb();
     O.space.show(true);
     const shown = { id: store.spaceShown(), bound: store.db === t.db, can: [store.can('money'), store.can('admin'), store.can('bookings'), store.can('edit')] };
     const day = O.today(3);
@@ -347,7 +347,7 @@ async function oneGroup(browser, org) {
   peek = await org.peek({ team: tid });
   ok('the server holds them (eleven records), and nothing typed is in anything it logged', peek.count.recs === 11 && !/TEAM-SECRET|ada@example/.test(JSON.stringify(peek)) && !/TEAM-SECRET|ada@example/.test(JSON.stringify(org.logs)), peek.count);
   r = await d.page.evaluate(async () => { const disk = await O.disk(), text = JSON.stringify(disk); return { leak: /TEAM-SECRET|ada@example/.test(text), secret: text.includes(O.secret), plain: Object.entries(disk.idb['logi-team']).flatMap(([s, rows]) => rows.filter(x => x[2] !== 'sealed' && !(s === 'meta' && x[0] === '"standin"')).map(x => s + x[0])), local: Object.keys(disk.local).filter(k => /team|org|space/.test(k)), mineLeak: /TEAM-SECRET/.test(disk.local['logi-db-v1'] || '') }; });
-  ok('nothing of the team is on this device in plain: every store of logi-team is sealed, and localStorage holds only logi-space', !r.leak && !r.secret && r.plain.length === 0 && !r.mineLeak && r.local.join() === 'logi-space', r);
+  ok('nothing of the team is on this device in plain: every store of logi-team is sealed, and localStorage holds only logi-space', !r.leak && !r.secret && r.plain.length === 0 && !r.mineLeak && r.local.every(k => ['logi-space', 'logi-team-tab', 'vdex-org-asked', 'vdex-org-status'].includes(k)) && r.local.includes('logi-space'), r);
   r = await d.page.evaluate(async () => {
     const t = O.team, vers = () => [...t._.rows.values()].map(x => x.rid + '@' + x.ver).sort().join(), before = vers();
     O.store.update(db => { Object.defineProperty(db.gear[0], 'constructor', { value: 'TEAM-SECRET nothing', enumerable: true, writable: true, configurable: true }); });
@@ -407,7 +407,8 @@ async function oneGroup(browser, org) {
   await d.page.evaluate(async () => { localStorage.removeItem('logi-space'); });
   await d.page.close(); await openPage(d);
   r = await d.page.evaluate(async () => { const there0 = await O.idb.exists(), team = await O.space.resume(); return { there0, team, there: await O.idb.exists(), mark: await caches.has('logi-org'), mine: !!localStorage.getItem('logi-db-v1') || true }; });
-  ok('an orphan (a team\'s cache on a device whose logi-space an older Vdex erased) is deleted at the next start, with its offline mark', r.there0 === true && r.team === null && r.there === false && r.mark === false, r);
+  // (the shell, js/org/first-use.js carryOn(), asks for the same at the start by itself, so it may be gone already: there0)
+  ok('an orphan (a team\'s cache on a device whose logi-space an older Vdex erased) is deleted at the next start, with its offline mark', r.team === null && r.there === false && r.mark === false, r);
   await d.page.evaluate(m => localStorage.setItem('logi-space', m), mark);
   await d.page.close(); await openPage(d);
   r = await d.page.evaluate(async () => { const tried = await O.try(() => O.space.resume()); return { tried, there: await O.idb.exists() }; });
@@ -823,7 +824,7 @@ async function manyGroup(browser, org) {
   // --- after all of that: nothing of the team in plain, anywhere on any of the three devices ---
   for (const [name, d] of [['the admin\'s', a], ['a member\'s', b], ['the Bookings-only member\'s', c]]) {
     r = await d.page.evaluate(() => O.leaks());
-    ok('after a busy session, ' + name + ' device: every value of every store of logi-team is sealed, and no record, message, name, address, token or key is in IndexedDB, localStorage, sessionStorage or the address', r.found === 0 && r.looked >= 12 && r.marker === false && r.plain.length === 0 && r.stores.recs > 5 && r.stores.log > 3 && r.stores.meta > 6 && r.local === 'logi-space', r);
+    ok('after a busy session, ' + name + ' device: every value of every store of logi-team is sealed, and no record, message, name, address, token or key is in IndexedDB, localStorage, sessionStorage or the address', r.found === 0 && r.looked >= 12 && r.marker === false && r.plain.length === 0 && r.stores.recs > 5 && r.stores.log > 3 && r.stores.meta > 6 && /^logi-space(,logi-team-tab)?(,vdex-org-asked)?(,vdex-org-status)?$/.test(r.local), r);
     ok('…nor in anything it wrote to the console', !d.said.some(t => /TEAM-SECRET|@example\.com/.test(t)), d.said.filter(t => /TEAM-SECRET|@example\.com/.test(t)).slice(0, 3));
   }
   ok('the server\'s own log holds nothing of it either', !/TEAM-SECRET|@example\.com/.test(JSON.stringify(org.logs)), org.logs.filter(l => /TEAM-SECRET|@example/.test(l.message)).slice(0, 3));
@@ -991,7 +992,7 @@ async function chatGroup(browser, org) {
   ok('exportPages() hands over everything the member holds, page by page, opened: its records (none of a page it lacks), every message of every room, the files\' list', r.kinds === 'booking,dev,dir,team' && r.booking === 'TEAM-SECRET shoot' && r.msgs >= 17 && r.rooms === 2 && r.text && r.gone === 1 && r.files === 1 && r.listed === 2 && r.refused === 0, r);
   for (const [name, d] of [['the admin\'s', a], ['the member\'s', b]]) {
     r = await d.page.evaluate(() => O.leaks());
-    ok('after chat, files and photos, ' + name + ' device holds nothing of them in plain: messages, file names, file keys and chunks are all sealed', r.found === 0 && r.marker === false && r.plain.length === 0 && r.stores.msgs >= 17 && r.local === 'logi-space', r);
+    ok('after chat, files and photos, ' + name + ' device holds nothing of them in plain: messages, file names, file keys and chunks are all sealed', r.found === 0 && r.marker === false && r.plain.length === 0 && r.stores.msgs >= 17 && /^logi-space(,logi-team-tab)?(,vdex-org-asked)?(,vdex-org-status)?$/.test(r.local), r);
     ok('…and wrote none of it to the console', !d.said.some(t => /TEAM-SECRET|@example\.com/.test(t)), d.said.filter(t => /TEAM-SECRET|@example\.com/.test(t)).slice(0, 3));
   }
   // --- a booking archived (the admin's tap, after its copy is confirmed): the chat goes, a note stays ---
@@ -1300,7 +1301,8 @@ async function waysGroup(browser, org) {
   await b.page.evaluate(async far => { const real = Date.now.bind(Date); O.realNow = real; Date.now = () => real() + far; await O.pullNow(); await O.outbox.drain(O.team); await O.settle(); }, FAR);
   r = await b.page.evaluate(async mid => { const t = O.team; await O.wait(() => t.state.members[mid].state === 'gone' && !t.state.scopes.gear.due, 10000); const last = (await t._.db.all('log', { reverse: true, limit: 4 })).map(x => x.value.e.op + ':' + (x.value.e.by === t.me.did ? 'me' : 'other')); return { state: t.state.members[mid].state, gear: t.state.scopes.gear.e, due: t.state.scopes.gear.due, last }; }, eveMid);
   ok('once an invitation has run out, a member\'s device (not only the admin\'s) signs lapse by its own clock, and the server\'s clock agrees', r.state === 'gone' && r.last.includes('lapse:me'), r);
-  ok('…and because the invitation carried a link, the keys of its pages are changed at once', r.gear === gearE + 1 && r.due === false && r.last.includes('rotate:me'), r);
+  // (whichever device holding the page sees it due first changes the key: this one, or the admin's when its page is quicker)
+  ok('…and because the invitation carried a link, the keys of its pages are changed at once', r.gear === gearE + 1 && r.due === false && r.last.some(x => x.startsWith('rotate:')), r);
   await org.skew(0); await b.page.evaluate(() => { Date.now = O.realNow; });
   r = await b.page.evaluate(async () => { O.store.upsert('gear', { id: 'g7', name: 'TEAM-SECRET written after the clocks went back', category: 'Audio', qty: 1 }); return O.settle(); });
   await a.page.evaluate(() => O.wait(async () => { await O.pullNow(); return O.team.db.gear.some(g => g.id === 'g7'); }, 10000));
@@ -1370,7 +1372,10 @@ async function hostileGroup(browser, org) {
   // --- a wrap that was tampered with is refused and reported; a wrap kept back means waiting, never garbage ---
   let bend = 1, refusedPosts = 0; b.ctx.on('request', q => { if (/wraps\/refuse$/.test(new URL(q.url()).pathname)) refusedPosts++; });
   undo = await rewrite(b, p => p.endsWith('/sync'), body => (bend > 0 && (body.wraps || []).length && bend-- ? { ...body, wraps: body.wraps.map(w => ({ ...w, ct: w.ct.slice(0, 60) + (w.ct[60] === 'A' ? 'B' : 'A') + w.ct.slice(61) })) } : null));
-  const rotate = () => a.page.evaluate(async () => { const e = O.team.state.scopes.gear.e, inv = await O.team.admin.invite({ email: 'tmp' + e + '.g@example.com', pages: ['gear'], link: true, mail: false }); await O.team.admin.uninvite(inv.mid); await O.settle(); await O.wait(() => O.team.state.scopes.gear.e === e + 1 && !O.team.state.scopes.gear.due, 8000); return O.team.state.scopes.gear.e; });
+  // (the admin's device changes the key: b's outbox waits meanwhile, or b, which holds the page too, may change it first and
+  // hold the new key without any wrap, which is what these cases take away: by every sign that is how one run after the shell's merge held it)
+  const rotate = async () => { await b.page.evaluate(() => O.outbox.pause()); return rotateNow(); };
+  const rotateNow = () => a.page.evaluate(async () => { const e = O.team.state.scopes.gear.e, inv = await O.team.admin.invite({ email: 'tmp' + e + '.g@example.com', pages: ['gear'], link: true, mail: false }); await O.team.admin.uninvite(inv.mid); await O.settle(); await O.wait(() => O.team.state.scopes.gear.e === e + 1 && !O.team.state.scopes.gear.due, 8000); return O.team.state.scopes.gear.e; });
   await b.page.evaluate(() => { O.heard.atRefusal = []; O.team.on('refused', d => { if (d.wrap) O.heard.atRefusal.push(!!(O.team._.ring[d.wrap.s] && O.team._.ring[d.wrap.s].keys[d.wrap.e])); }); });
   const e2 = await rotate();
   await a.page.evaluate(async () => { O.store.upsert('gear', { id: 'g3', name: 'TEAM-SECRET under the second key', category: 'Audio', qty: 1 }); await O.settle(); });
@@ -1387,7 +1392,7 @@ async function hostileGroup(browser, org) {
   ok('a key the server keeps back: what is sealed under it waits, sealed and unseen; no alarm, no garbage, and syncing goes on', r.key === false && r.g4 === false && r.waiting === true && r.alerts.length === 0 && r.gone === '' && r.n === 3 && kept.length >= 1, r);
   keep = false;
   r = await b.page.evaluate(async e => { await O.pullNow(); return { key: !!O.team._.ring.gear.keys[e], name: (O.get('gear', 'g4') || {}).name }; }, e3);
-  await undo();
+  await undo(); await b.page.evaluate(() => O.outbox.resume());
   ok('…and the moment the wrap comes, it opens', r.key === true && r.name === 'TEAM-SECRET under the third key', r);
 
   // --- a need the server made up: keys are wrapped only for what this device's own log shows ---
@@ -1414,7 +1419,7 @@ async function hostileGroup(browser, org) {
   const kx = await a.page.evaluate(async () => O.keys.blindOf(O.team._.ring.gear.blind, 'gear:gx'));
   keptBack.add(kx);
   await a.page.evaluate(async () => { O.store.upsert('gear', { id: 'gx', name: 'TEAM-SECRET delivered late, under an old key', category: 'Grip', qty: 1 }); await O.settle(); });
-  const e4 = await rotate();
+  const e4 = await rotateNow();
   await b.page.evaluate(async e => { await O.wait(async () => { await O.pullNow(); return !!O.team._.ring.gear.keys[e]; }, 10000); await O.pullNow(); O.heard.ev.length = 0; }, e4);
   keptBack.delete(kx);
   const late = heldRecs.find(x => x.k === kx);
