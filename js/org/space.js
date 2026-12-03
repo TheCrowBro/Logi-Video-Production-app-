@@ -268,7 +268,7 @@ function makeTeam(x) {
       }),
       // Delete this team: the `end` entry, with a fresh code asked for with the purpose `forget`.
       async end(code) {
-        await x.run(async () => { if (x.gone) throw new ApiError(x.gone === 'ended' ? 'ended' : x.gone === 'removed' ? 'removed' : 'alert', { status: x.gone === 'ended' ? 410 : 403 });   // (as outbox.js refuses every other log operation) const entry = await append(x.state, x.me, 'end', {}, Date.now()), next = await reduce(x.state, entry); await x.req('end', { body: { entry, code: String(code) } }); await x.sync.applyOwn(entry, next); });
+        await x.run(async () => { if (x.gone) throw new ApiError(x.gone === 'ended' ? 'ended' : x.gone === 'removed' ? 'removed' : 'alert', { status: x.gone === 'ended' ? 410 : 403 }); const entry = await append(x.state, x.me, 'end', {}, Date.now()), next = await reduce(x.state, entry); await x.req('end', { body: { entry, code: String(code) } }); await x.sync.applyOwn(entry, next); });
         return true;
       },
     },
