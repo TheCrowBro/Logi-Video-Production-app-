@@ -15,7 +15,7 @@ import * as api from './api.js';
 import * as space from './space.js';
 import * as outbox from './outbox.js';
 import { CacheError } from './idb.js';
-import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, roomOfBooking } from './proto.js';
+import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, ROOM_GENERAL, roomOfBooking } from './proto.js';
 import { css, maySell } from './where.js';
 export { css };
 
@@ -109,13 +109,15 @@ function wrapGo() {
 /* ------------------------------------------------ unread counts ------------------------------------------------ */
 // What is unread: { n, mention } for a room; with none, the totals, with `bookings`, the part of n that is in booking
 // chats. The chat's own count once js/org/chat.js has arrived (it leaves out a booking that has left the lists, and a
-// room of a page this member lacks); until then, this sum of what the device holds of each room.
+// room of a page this member lacks); until then, a sum of what the device holds by the same rules: General, and the
+// chat of a booking in the lists for a member with Bookings.
 function unread(room) {
   const c = parts.chat && parts.chat.mod;
   if (c && c.unread) { try { return c.unread(room); } catch (e) { console.warn('org:', e); } }
-  const all = team ? team.rooms() : [];
+  const live = new Set(team && team.can('bookings') ? (team.db.bookings || []).map(roomOf).filter(Boolean) : []);
+  const all = team ? team.rooms().filter(r => r.room === ROOM_GENERAL || live.has(r.room)) : [];
   if (room) { const r = all.find(x => x.room === room); return { n: r ? r.n : 0, mention: !!(r && r.mention) }; }
-  return { n: all.reduce((s, r) => s + r.n, 0), mention: all.some(r => r.mention && r.n), bookings: all.filter(r => r.room.startsWith('b.')).reduce((s, r) => s + r.n, 0) };
+  return { n: all.reduce((s, r) => s + r.n, 0), mention: all.some(r => r.mention && r.n), bookings: all.filter(r => r.room !== ROOM_GENERAL).reduce((s, r) => s + r.n, 0) };
 }
 // How many bookings wait for the admin to archive them (js/org/archive.js; 0 for a member, and before it has arrived).
 function due() { const a = parts.archive && parts.archive.mod; try { return (a && a.waiting && Number(a.waiting())) || 0; } catch (e) { console.warn('org:', e); return 0; } }
@@ -244,6 +246,19 @@ const part = which => parts[which] || (parts[which] = (which === 'chat' ? import
 // Each module's start() is called once for a team that is open: when the team opens, or when the module arrives later.
 const begun = {};
 function begin(which, m) { if (!team || begun[which] === team || !m.start) return; begun[which] = team; try { Promise.resolve(m.start()).catch(e => console.warn('org:', e)); } catch (e) { console.warn('org:', e); } }
+// When the team opens both are fetched; one that cannot be is asked for again on its own (at the team's next sync,
+// when the connection is back, and after 2 s, 4 s, … at most a minute), so its start() and the chat's own counts
+// follow without anyone opening a chat.
+function fetchParts(t) {
+  let wait = 2000, timer = 0;
+  const go = () => {
+    clearTimeout(timer); if (team !== t) return;
+    Promise.all(['chat', 'archive'].map(which => part(which).then(m => begin(which, m)))).then(() => off(), () => { if (team === t) { clearTimeout(timer); timer = setTimeout(go, wait); wait = Math.min(wait * 2, 60000); } });
+  };
+  const stop = t.on('sync', go), off = () => { clearTimeout(timer); removeEventListener('online', go); stop(); };
+  addEventListener('online', go); offs.push(off);
+  go();
+}
 const WHAT = { chat: 'The chat', archive: 'The archive' };
 function missing(el, which, again) {
   el.replaceChildren(h('p', { class: 'org-missing muted', role: 'status' }, `${WHAT[which]} ${MISSING} `, h('button', { class: 'btn ghost small', type: 'button', onclick: () => { el.replaceChildren(); again(); } }, 'Try again')));
@@ -375,7 +390,7 @@ export async function open(t, { front = false } = {}) {
     // The server's switch, asked at most once an hour while in a team, so a team's device hears `closed` quickly (§4.4).
     const ask = () => api.status({ fresh: true }).then(s => { paused = !(s && (s.mode === 'on' || s.mode === 'beta')); }, () => {});
     const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => { clearInterval(timer); clearTimeout(soon); });
-    for (const which of ['chat', 'archive']) part(which).then(m => begin(which, m), () => {});
+    fetchParts(t);
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));
   }
