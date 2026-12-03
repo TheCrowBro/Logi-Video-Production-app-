@@ -385,10 +385,12 @@ export function list(team) {
   return out;
 }
 // retry(id): an item of Not saved is sent again (for one deleted while it was being edited: put back). discard(id):
-// it is dropped, and the record shows again as the server holds it.
+// it is dropped, and the record shows again as the server holds it. A message whose file the server no longer has
+// (`file-gone`) is not sent again (false): that file never comes back, and a new upload is a new file, so the person
+// sends the file again in a new message.
 export function retry(id) {
   if (!cur) return Promise.resolve(false); const team = cur, x = team._;
-  return x.run(async () => { const it = x.items.get(id); if (!it) return false; it.error = ''; it.tries = 0; delete it.lost; await putItem(x, id); if (it.kind === 'msg') { const p = await x.db.get('msgs', [it.room, 'p', it.id]); if (p) { delete p.failed; delete p.lost; await x.db.put('msgs', [it.room, 'p', it.id], p); } } return true; }).then(v => { if (v) kick(team); return v; });
+  return x.run(async () => { const it = x.items.get(id); if (!it || (it.kind === 'msg' && it.error === 'file-gone')) return false; it.error = ''; it.tries = 0; delete it.lost; await putItem(x, id); if (it.kind === 'msg') { const p = await x.db.get('msgs', [it.room, 'p', it.id]); if (p) { delete p.failed; delete p.lost; await x.db.put('msgs', [it.room, 'p', it.id], p); } } return true; }).then(v => { if (v) kick(team); return v; });
 }
 export function discard(id) {
   if (!cur) return Promise.resolve(false); const team = cur, x = team._;

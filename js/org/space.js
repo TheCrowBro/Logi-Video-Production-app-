@@ -192,11 +192,11 @@ function makeTeam(x) {
     // again), and the alert stays. ApiError when the server cannot be asked. Without an alert: whether the team syncs.
     recheck: () => x.run(() => recheck(x, t)),
     conflicts: () => [...x.conflicts.values()].map(c => ({ rid: c.rid, fields: clone(c.fields) })),
-    useTheirs: (rid, path) => x.run(() => useTheirs(x, t, rid, path)),
+    useTheirs: (rid, path, shown) => x.run(() => useTheirs(x, t, rid, path, shown)),
     // "Keep mine" (§8.6): this device's value stays and the field is settled for good, in the cache; the record's
     // conflict no longer lists it. Theirs meeting this device's again later is a new conflict, noted afresh. → true,
     // or false when the field is not (or no longer) in conflict.
-    keepMine: (rid, path) => x.run(() => keepMine(x, rid, path)),
+    keepMine: (rid, path, shown) => x.run(() => keepMine(x, rid, path, shown)),
     notSaved: () => outbox.list(t).filter(i => i.error),
     retry: id => outbox.retry(id), discard: id => outbox.discard(id),
     // What waits to be sent: edits (also those still on their way into the cache) and messages; not what was refused.
@@ -397,9 +397,17 @@ function changed(x, t) {
   for (const rid of touched) outbox.record(t, rid);
   if (back) sync.assemble(t);                                                        // the assembled copy, put back
 }
+// The field of a record's conflict at `path`. `shown` ({ theirs }, what the notice showed when it was tapped): the field
+// only while it still holds that value. A field noted again takes the newer note, and a tap on a row drawn before it
+// came (a pull ahead of it in the queue, a tab not drawn again yet) must not settle what the person has not seen.
+function fieldAt(x, rid, path, shown) {
+  const k = x.ridKey.get(rid), c = k ? x.conflicts.get(k) : null, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const at = c ? c.fields.findIndex(f => same(f.path, path) && (!shown || typeof shown !== 'object' || same(f.theirs, shown.theirs))) : -1;
+  return { k, c, at };
+}
 // "Use theirs" on a merge notice (§8.6): their value goes where the path points, as an edit of this device.
-async function useTheirs(x, t, rid, path) {
-  const k = x.ridKey.get(rid), c = k ? x.conflicts.get(k) : null, at = c ? c.fields.findIndex(f => JSON.stringify(f.path) === JSON.stringify(path)) : -1;
+async function useTheirs(x, t, rid, path, shown) {
+  const { k, c, at } = fieldAt(x, rid, path, shown);
   if (at < 0) return false;
   const f = c.fields[at], kind = kindOf(rid), l = x.local.get(rid), row = x.rows.get(k), body = clone(l ? l.body : row.body);
   if (body) {
@@ -421,9 +429,9 @@ async function useTheirs(x, t, rid, path) {
 }
 
 // "Keep mine" on a merge notice (§8.6): nothing changes in the record; the field is taken out of its conflict in the
-// cache, and every tab of this browser is told.
-async function keepMine(x, rid, path) {
-  const k = x.ridKey.get(rid), c = k ? x.conflicts.get(k) : null, at = c ? c.fields.findIndex(f => JSON.stringify(f.path) === JSON.stringify(path)) : -1;
+// cache, and every tab of this browser is told. false: that field is not in conflict, or no longer with what was shown.
+async function keepMine(x, rid, path, shown) {
+  const { k, c, at } = fieldAt(x, rid, path, shown);
   if (at < 0) return false;
   c.fields.splice(at, 1);
   if (c.fields.length) await x.db.put('meta', 'conflict:' + k, c); else { x.conflicts.delete(k); await x.db.del('meta', 'conflict:' + k); }

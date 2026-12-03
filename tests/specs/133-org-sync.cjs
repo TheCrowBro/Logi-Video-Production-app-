@@ -1025,6 +1025,10 @@ async function chatGroup(browser, org) {
   });
   const bSees = await b.page.evaluate(async () => (await O.room('g')).some(m => /the call sheet/.test(m.text || '')));
   ok('a message naming a file the server no longer keeps (7 days with no message naming it) goes to Not saved as `file-gone`, with the file\'s name, so the person can send it again; nothing reaches the others (X3a, 11)', !swept.files.some(f => f.fid === lostFid) && r.got && r.i.what === 'a message' && JSON.stringify(r.i.files) === JSON.stringify(['TEAM-SECRET call sheet.pdf']) && r.shown && r.shown.failed === true && !bSees, [swept.files.length, r, bSees]);
+  // Try again cannot bring a file back (the server never has that file again: a new upload is a new file), so it is
+  // refused for such a message, and the item stays as it was, naming the file (X3a review, 4).
+  r = await a.page.evaluate(async () => { const i = O.team.notSaved().find(x => x.kind === 'msg' && x.error === 'file-gone'); const again = i ? await O.team.retry(i.id) : null; await new Promise(res => setTimeout(res, 300)); const j = O.team.notSaved().find(x => x.kind === 'msg'); return { again, j }; });
+  ok('…Try again is refused for it (false) and changes nothing: the item still says which file to send again', r.again === false && r.j && r.j.error === 'file-gone' && JSON.stringify(r.j.files) === JSON.stringify(['TEAM-SECRET call sheet.pdf']), r);
   await a.page.evaluate(async () => { const i = O.team.notSaved().find(x => x.kind === 'msg' && x.error === 'file-gone'); if (i) await O.team.discard(i.id); await O.settle(); });
 
   // --- photos made smaller, thumbnails within their share, a video's poster ---
