@@ -749,6 +749,29 @@ async function switchGroup(browser, org) {
   await tryFor(async () => { await pull(flo); return !(await look(flo.page)).tabs.includes('Bookings'); }, 15000);
   s = await look(flo.page);
   ok('a page taken away leaves their drum, and a member who was on it is put on Team', s.tabs.join() === 'Crew,Team,Field,Settings' && s.page === 'team', s);
+  // A page given back while the member presses a button: the drum is made again after the press, not under it, so the
+  // pressed button stays and its click comes (here, "+ Add" on Crew opens its sheet).
+  await flo.page.evaluate(() => window.logiGo('crew'));
+  await flo.page.waitForSelector('#app button.btn.primary:text-is("+ Add")');
+  const addAt = () => flo.page.evaluate(() => { const b = [...document.querySelectorAll('#app button')].find(x => x.textContent === '+ Add'); const q = b.getBoundingClientRect(); window.__add = b; return { x: q.x + q.width / 2, y: q.y + q.height / 2 }; });
+  const sheetNow = () => flo.page.evaluate(() => [...document.querySelectorAll('.sheet h2')].map(x => x.textContent).join());
+  let add = await addAt();
+  await flo.page.mouse.move(add.x, add.y); await flo.page.mouse.down(); await sleep(450); await flo.page.mouse.up(); await sleep(300);
+  const plain = await sheetNow();
+  await flo.page.keyboard.press('Escape'); await sleep(200);
+  await d.page.evaluate(m => window.vdexTeam.team.admin.pages(m, ['bookings', 'crew']), mid); await settle(d.page); await pull(d);
+  const early = (await look(flo.page)).tabs.includes('Bookings');
+  add = await addAt();
+  await flo.page.mouse.move(add.x, add.y); await flo.page.mouse.down();
+  const tp = Date.now(); await pull(flo); const pullMs = Date.now() - tp;
+  const pressed = await flo.page.evaluate(() => ({ kept: window.__add.isConnected, drum: [...document.querySelectorAll('#rolodex .drum-btn')].map(x => x.textContent).join() }));
+  await sleep(Math.max(0, 450 - (Date.now() - tp)));
+  await flo.page.mouse.up();
+  await tryFor(async () => (await look(flo.page)).tabs.includes('Bookings'), 5000);
+  await sleep(300);
+  r = await sheetNow(); s = await look(flo.page);
+  ok('a page given while the member presses a button: the drum is made again once the press ends, not under it, so the click comes (its sheet opens) and the page is given', plain && !early && pullMs < 600 && pressed.kept && r === plain && s.tabs.join() === 'Bookings,Crew,Team,Field,Settings' && s.page === 'crew', { plain, early, pullMs, pressed, r, s: [s.tabs.join(), s.page] });
+  await flo.page.keyboard.press('Escape'); await sleep(200);
 
   // --- the store closes the team by itself (the sample data, a restore): the shell follows ---
   r = await d.page.evaluate(async () => { const st = await import('./js/store.js'); st.loadSample(); await new Promise(x => setTimeout(x, 300)); return { shown: st.spaceShown(), sample: st.db.bookings.length, team: window.vdexTeam.team.db.bookings.map(b => b.id).sort().join() }; });

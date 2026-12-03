@@ -700,7 +700,9 @@ export function everythingButton(opts = {}) {
       body.append(tools);
       if (fk) { const again = [...body.querySelectorAll('[data-fk]')].find(x => x.dataset.fk === fk) || body.querySelector('.org-actions button'); if (again) again.focus({ preventScroll: true }); }
     };
-    const show = () => { if (s) return; const run = E; s = sheet('Download everything', body, { dismissOnBackdrop: false, onClose: () => { if (run && run.draw === draw) { run.draw = () => {}; run.shown = false; } } }); if (run) { run.draw = draw; run.shown = true; } draw(); };
+    // (the run's progress is not drawn under a press: it would take Stop away, and its click with it)
+    const drawKept = () => unpressed(draw);
+    const show = () => { if (s) return; const run = E; s = sheet('Download everything', body, { dismissOnBackdrop: false, onClose: () => { if (run && run.draw === drawKept) { run.draw = () => {}; run.shown = false; } } }); if (run) { run.draw = drawKept; run.shown = true; } draw(); };
     // already on its way: its progress (once on screen), never a second download
     if (E && E.on) { if (!E.shown) show(); return; }
     css().then(() => {}); everythingRun(opts, show);

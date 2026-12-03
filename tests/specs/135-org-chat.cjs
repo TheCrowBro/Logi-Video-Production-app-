@@ -412,6 +412,21 @@ async function threadsGroup(browser, org) {
   r = await until(async () => { const m = await thread(b); return m.filter(x => !x.line).length === 78 && m; });
   ok('the button brings the page before, in place and in order, and goes when the first message is reached', r && r.filter(x => !x.line).map(m => m.seq).join() === Array.from({ length: 78 }, (_, i) => i + 1).join() && !r.some(x => x.line === 'older'), r && r.filter(x => !x.line).length);
   await closeChat(b);
+  // The page before, brought by scrolling to the top while a pointer is down (the scrollbar dragged with a mouse, a
+  // finger on the thread): the message that was at the top stays there, the reader is not thrown to the first one.
+  await openGeneral(a);
+  await until(async () => (await thread(a)).filter(m => !m.line).length === 50);
+  r = await a.page.evaluate(s => { const l = document.querySelector(s + ' .org-chat-list'), q = l.getBoundingClientRect(); return { x: q.left + 6, y: q.top + q.height / 2 }; }, S);
+  await a.page.mouse.move(r.x, r.y); await a.page.mouse.down();
+  const firstSeen = s => { const l = document.querySelector(s + ' .org-chat-list'), top = l.getBoundingClientRect().top; const m = [...l.querySelectorAll('.org-msg')].find(x => x.getBoundingClientRect().bottom > top + 2); return m ? +m.dataset.seq : 0; };
+  const before = await a.page.evaluate(([s, f]) => { const l = document.querySelector(s + ' .org-chat-list'); l.scrollTop = 0; return new Function('s', 'return (' + f + ')(s)')(s); }, [S, String(firstSeen)]);
+  await sleep(450);
+  await a.page.mouse.up();
+  r = await until(async () => { const m = await thread(a); return m.filter(x => !x.line).length === 78 && m; });
+  await sleep(300);
+  const after = await a.page.evaluate(([s, f]) => new Function('s', 'return (' + f + ')(s)')(s), [S, String(firstSeen)]);
+  ok('…and brought by scrolling to the top under a press (a scrollbar dragged), it keeps the message that was at the top in view', r && before === 29 && after >= 26 && after <= 29, { before, after });
+  await closeChat(a);
 
   // --- the card: the latest lines, and writing from it ---
   r = await texts(a, '#org-stub .org-chat-card');
