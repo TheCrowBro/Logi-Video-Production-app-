@@ -330,8 +330,9 @@ async function startGroup(browser, org) {
   await e.ctx.unroute('**/org/teams', lose);
   await openPage(e);
   await e.page.waitForSelector('#orgSwitch', { timeout: 30000 });
+  await tryFor(async () => (await look(e.page)).tabs.includes('Team'), 8000);
   s = await look(e.page);
-  ok('…and once it can be, the start is finished without being asked for: the team opens behind the switch (its screen was closed), and a line says where it is', !!s.sw && s.sw.name === 'My Vdex' && s.tabs.includes('Me') && /Night Shift is ready\. Use the switch at the top to open it\./.test(s.toast), s);
+  ok('…and once it can be, the start is finished without being asked for: with nothing open over the app the team is shown, and a line says it is ready', !!s.sw && s.sw.name === 'Night Shift' && s.tabs.includes('Team') && /Night Shift is ready\./.test(s.toast) && !/Use the switch/.test(s.toast), s);
   await e.page.evaluate(() => window.vdexTeam.show('team'));
   await tryFor(async () => (await look(e.page)).tabs.includes('Team'), 5000);
   s = await look(e.page);
@@ -1122,7 +1123,7 @@ async function heldGroup(browser, org) {
   // --- a start still waiting when Vdex was closed, finished at the next start: shown when nothing is open over the
   // app (as the switch would show it), behind the switch while the person is in a form of their own ---
   const g = await newDevice(browser, { at: 'index.html#team=start' });
-  await toStarting(org, g, 'gil@example.com', 'Next Start', lose);
+  await toStarting(org, g, 'gwen@example.com', 'Next Start', lose);
   await openPage(g); await sleep(2500);
   await g.ctx.unroute('**/org/teams', lose);
   await g.page.evaluate(() => dispatchEvent(new Event('online')));
