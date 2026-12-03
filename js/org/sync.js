@@ -609,7 +609,7 @@ async function loadRoom(x, room) {
   }
   return c;
 }
-const unreadOf = (x, room) => { const c = chatOf(x, room); if (!c.loaded || c.hi < c.seq || c.lo > c.read + 1) return c.n; let n = 0; for (const m of c.msgs.values()) if (m.seq > c.read && !m.mine && !m.gone) n++; return n; };
+const unreadOf = (x, room) => { const c = chatOf(x, room); if (c.read >= Math.max(c.seq, c.hi)) return 0; if (!c.loaded || c.hi < c.seq || c.lo > c.read + 1) return c.n; let n = 0; for (const m of c.msgs.values()) if (m.seq > c.read && !m.mine && !m.gone) n++; return n; };
 const tellUnread = (x, room) => { const c = chatOf(x, room); x.emit('unread', { room, n: unreadOf(x, room), mention: c.mention, seq: Math.max(c.seq, c.hi), read: c.read }); };
 // One message from the server (a frame, or a row of a room's page). → the message as it is shown, or null.
 async function takeMsg(x, room, m, again = false) {
@@ -691,6 +691,7 @@ async function aheadLog(x) { try { const r = await x.req('log', { query: { from:
 // down from a newest page that did not join what is held (below).
 const GAP_PAGES = 20;
 async function fetchPage(x, room, before, again = false, gap = 0) {
+  if (!again && !gap && room.startsWith('b.') && (await archRooms(x)).has(room)) return [];   // an archived booking's room: nothing is asked of it again, whoever asks (a thread's newest page too)
   let r;
   try { r = await x.req('room', { params: { room }, query: { ...(before ? { before } : {}), limit: LIMITS.roomPage }, quiet: true }); } catch (e) { if (e instanceof ApiError && e.code === 'not-found') return []; throw e; }
   const c = await loadRoom(x, room), list = (Array.isArray(r.msgs) ? r.msgs : []).filter(m => m && Number.isSafeInteger(m.seq)).sort((a, b) => a.seq - b.seq), out = [];
@@ -795,6 +796,7 @@ async function frame(x, f) {
 export function room(team, name, { before = 0, limit = LIMITS.roomPage } = {}) {
   const x = wire(team);
   return x.run(async () => {
+    if (name.startsWith('b.') && (await archRooms(x)).has(name)) return [];   // an archived booking's room: nothing of it is held or asked for again
     const c = await loadRoom(x, name), n = Math.min(Math.max(1, limit), LIMITS.roomPage);
     const top = before || Infinity, have = () => [...c.msgs.values()].filter(m => m.seq < top).sort((a, b) => a.seq - b.seq).slice(-n);
     let list = have();
