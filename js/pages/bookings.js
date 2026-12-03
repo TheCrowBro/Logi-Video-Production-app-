@@ -267,7 +267,7 @@ function detail(go) {
     crew: () => document.getElementById('bk-crew')?.scrollIntoView({ block: 'start' }), venue: can('venues') && (() => (b.venueId ? openVenue(b.venueId) : window.logiGo('venues'))), insurance: can('insurance') && (() => window.logiGo('insurance')),
     hires: () => document.getElementById('bk-hires')?.scrollIntoView({ block: 'start' }), shots: () => document.getElementById('bk-shots')?.scrollIntoView({ block: 'start' }), tcnotes: can('tcnotes') && (() => window.logiGo('tcnotes')),
     callsheet: () => go({ view: 'callsheet', id: b.id }), quote: can('money') && (() => go({ view: 'money', id: b.id, kind: 'quote' })), invoice: can('money') && (() => go({ view: 'money', id: b.id, kind: 'invoice' })), kit: () => document.getElementById('bk-kit')?.scrollIntoView({ block: 'start' }), field: () => window.logiGo('field'), media: () => document.getElementById('bk-media')?.scrollIntoView({ block: 'start' }),
-    hours: () => openHoursSheet(b.id), licences: () => document.getElementById('bk-licences')?.scrollIntoView({ block: 'start' }), deliverables: () => document.getElementById('bk-deliverables')?.scrollIntoView({ block: 'start' }),
+    hours: !spaceShown() && (() => openHoursSheet(b.id)), licences: () => document.getElementById('bk-licences')?.scrollIntoView({ block: 'start' }), deliverables: () => document.getElementById('bk-deliverables')?.scrollIntoView({ block: 'start' }),
   };
 
   const page = h('div', { class: 'bk-detail' },

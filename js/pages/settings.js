@@ -178,17 +178,23 @@ function teamNote() {
 // members never take the same number; a counter only goes forward.
 // The last answer, for a minute: a sync can redraw the page while the server answers, and the answer must still show.
 let said = { t: '', at: 0 };
+const READONLY = ['read-only', 'over-seats', 'unpaid'];
 function numberBoxes() {
   const T = window.vdexTeam, msg = h('p', { class: 'small muted', role: 'status' }, Date.now() - said.at < 60000 ? said.t : 'The next number each new quote or invoice in the team takes. A number already taken cannot be given again.');
   const say = t => { said = { t, at: Date.now() }; for (const m of [msg, ...document.querySelectorAll('.org-numbers [role=status]')]) m.textContent = t; };
+  // A team that cannot be changed (read-only, or this device out of it) is said as that, before the server is asked and
+  // when it refuses: never as a server that could not be reached.
+  const ro = () => `${T.name || 'Your team'} is read-only, so its numbers cannot be changed until it can be edited again.`;
+  const shut = () => { const w = T.team.allows('edit'); if (w === true) return false; say(/read-only/.test(w) ? ro() : w); return true; };
   const box = (kind, label) => {
     const el = h('input', { type: 'number', min: 1, step: 1, inputMode: 'numeric', 'aria-label': label, placeholder: 'as it is' });
     const set = h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
       const n = Math.floor(Number(el.value));
       if (!(n >= 1)) { say('Type a whole number, 1 or more.'); return el.focus(); }
+      if (shut()) return;
       set.disabled = true;
       try { await T.team.numbers.set(kind, n - 1); el.value = ''; say(`The next ${kind} takes number ${n}.`); toast('Saved'); }
-      catch (e) { say(e && e.code === 'bad-request' ? `Number ${n} or a later one has been taken already: type a higher number.` : 'Vdex could not reach your team’s server. Try again when you are online.'); }
+      catch (e) { const c = e && e.code; if (!shut()) say(c === 'bad-request' ? `Number ${n} or a later one has been taken already: type a higher number.` : READONLY.includes(c) ? ro() : c === 'forbidden' ? 'Only your team’s admin can change its numbers.' : c === 'offline' || c === 'timeout' ? 'Vdex could not reach your team’s server. Try again when you are online.' : 'Your team’s server could not do that just now. Try again in a moment.'); }
       finally { set.disabled = false; }
     } }, 'Set');
     return h('div', { class: 'field' }, h('label', null, label), h('div', { class: 'row-edit' }, el, set));

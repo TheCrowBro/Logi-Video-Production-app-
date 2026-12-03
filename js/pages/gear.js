@@ -1,6 +1,6 @@
 import { h, groupBy, empty, fmtShort, todayISO, money, parseISO, ymd, daysUntil, sheet, toast, nodes, uid } from '../util.js';
 import { exportAssetRegister } from '../backup.js';
-import { db, upsert, remove, gearBookings, endOf, qtyOf, usedQty, totalValue, byId, touch, subscribe, personalDb } from '../store.js';
+import { db, upsert, remove, gearBookings, endOf, qtyOf, usedQty, totalValue, byId, touch, subscribe, personalDb, spaceShown, can } from '../store.js';
 import { openForm } from '../form.js';
 
 export const CATEGORIES = ['Camera', 'Lens', 'Lighting', 'Audio', 'Support', 'Grip', 'Drone', 'Monitoring', 'Power', 'Media', 'Accessories', 'Other'];
@@ -80,7 +80,9 @@ function kitsView(sym) {
 
 // Sharing the list with a workmate, adding one a workmate shared, and importing a list kept somewhere else: each loads
 // on first use (js/share-out.js, js/share-add.js, js/gear-import-ui.js).
-const importList = () => import('../gear-import-ui.js').then(m => m.openGearImport()).catch(e => toast('Could not open the import: ' + (e.message || e)));
+// A team's storage is its server's text quota: when it is full, that is said here (not the import's words about this device).
+const importList = () => (spaceShown() && !can('room') ? toast(`Your team’s storage is full, so nothing can be imported until room is made${can('admin') ? '' : ': ask your admin'}.`)
+  : import('../gear-import-ui.js').then(m => m.openGearImport()).catch(e => toast('Could not open the import: ' + (e.message || e))));
 const shareList = () => import('../share-out.js').then(m => m.openGearShare()).catch(e => toast('Could not open sharing: ' + (e.message || e)));
 const addFromLink = () => import('../share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e)));
 // Opens the Items list with nothing filtered away, on the items given: where equipment that was just added lands.

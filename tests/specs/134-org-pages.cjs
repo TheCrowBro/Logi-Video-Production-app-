@@ -170,8 +170,8 @@ async function pageSet(admin, m, pages, round) {
   ok(`[${label}] …the venue card only with Venues, else the booking's own address line`, has('venues') ? /TEAM-ONLY Hall/.test(detail) && /Rules & details/.test(detail) : !/TEAM-ONLY Hall/.test(detail) && /1 Hall Road/.test(detail), detail.slice(0, 2000));
   ok(`[${label}] …money (budget, the hire's rate, the rental's and the licence's costs) only with Money`, has('money') ? /\$300\/day/.test(detail) && /Budget/.test(detail) && /\$150/.test(detail) && /\$40/.test(detail) : !/\$300|\$150|\$40|Budget/.test(detail) && /TEAM-ONLY Hal/.test(detail) && /TEAM-ONLY Dolly/.test(detail), detail.slice(0, 2500));
   // the workflow's arrows to a page are there only with that page
-  const arrows = await m.page.evaluate(() => ['Venue confirmed, permits requested', 'Insurance certificate sent', 'Script loaded for notes', 'Quote / estimate sent', 'Final invoice sent'].map(t => !!document.querySelector(`.bk-detail button[aria-label="Open: ${t}"]`)));
-  ok(`[${label}] …the workflow's arrows to Venues, Insurance, TC Notes and the quote and invoice only with those pages`, arrows.join() === [has('venues'), has('insurance'), has('tcnotes'), has('money'), has('money')].join(), arrows);
+  const arrows = await m.page.evaluate(() => ['Venue confirmed, permits requested', 'Insurance certificate sent', 'Script loaded for notes', 'Quote / estimate sent', 'Final invoice sent', 'Hours logged'].map(t => !!document.querySelector(`.bk-detail button[aria-label="Open: ${t}"]`)));
+  ok(`[${label}] …the workflow's arrows to Venues, Insurance, TC Notes and the quote and invoice only with those pages, and none to Hours in a team`, arrows.join() === [has('venues'), has('insurance'), has('tcnotes'), has('money'), has('money'), false].join(), arrows);
   // money by every other route: the search, and a link straight to the booking's quote
   const found = await m.page.evaluate(async () => { const s = await import('./js/search.js'); return { all: s.search('TEAM-ONLY'), q: s.search('Q-0007'), nine: s.search('900') }; });
   ok(`[${label}] the search finds money (the quote, its lines) only with Money`, has('money') ? found.q.some(r => r.group === 'money') : !found.all.some(r => r.group === 'money') && !found.q.length && !JSON.stringify(found.nine).includes('900'), found);
@@ -358,6 +358,17 @@ async function settingsGroup(browser, org, admin, m) {
   ok('…a member’s new quote takes its number from the server: the one the admin set', /0120$/.test(qn || ''), qn);
   said = await setBox('Next quote number', 50);
   ok('…a number before one already taken is refused, in a plain sentence', /has been taken already/.test(said), said);
+  // a refusal because the team is read-only is said as that, never as a server that could not be reached
+  const blank = () => admin.page.evaluate(() => document.querySelectorAll('#page .org-numbers [role=status]').forEach(x => { x.textContent = '…'; }));
+  await blank();
+  await org.fetch('/_test/hooks', { method: 'POST', body: { mayWrite: 'read-only' } });
+  try { said = await setBox('Next invoice number', 300); } finally { await org.fetch('/_test/hooks', { method: 'POST', body: { reset: true } }); }
+  ok('…a number the server refuses because the team is read-only says the team is read-only, not that the server could not be reached', /Frame Works is read-only/.test(said) && !/could not reach/.test(said), said);
+  await blank();
+  const asked = admin.requests.filter(x => /\/number$/.test(x)).length;
+  const bill = await admin.page.evaluate(() => { const x = window.vdexTeam.team._, b = x.billing; x.billing = { ...(b || {}), state: 'unpaid' }; return b; });
+  try { said = await setBox('Next invoice number', 301); } finally { await admin.page.evaluate(b => { window.vdexTeam.team._.billing = b; }, bill); }
+  ok('…and while the device knows the team is read-only, Set says so and asks the server nothing', /Frame Works is read-only/.test(said) && !/could not reach/.test(said) && admin.requests.filter(x => /\/number$/.test(x)).length === asked, { said, asked: admin.requests.filter(x => /\/number$/.test(x)).length - asked });
   // offline: the document is saved with no number, and says when it gets one
   await m.ctx.route('**/org/t/*/number', r => r.abort());
   await quote(m, 'b2', 'invoice');
@@ -455,6 +466,55 @@ async function stateGroup(browser, org, admin, m) {
   // the room a team has: an equipment import asks the team's quota, not this browser's storage
   r = await m.page.evaluate(async () => { const gi = await import('./js/gear-import.js'), t = window.vdexTeam.team, was = t.usage; const a = gi.roomFor(() => {}); t.usage = () => ({ text: 10, quota: { text: 5 } }); const b = gi.roomFor(() => {}); t.usage = was; return { a, b }; });
   ok('in a team an import asks the team’s text quota: room while under it, none over it', r.a === true && r.b === false, r);
+  // …and Import on the Equipment page says so in the team's words, before a list is chosen (not "this device")
+  await go(m, 'gear');
+  r = await m.page.evaluate(async () => { const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); document.querySelectorAll('.toast').forEach(x => x.remove()); try { document.querySelector('#page [data-fk="gear-import"]').click(); await new Promise(x => setTimeout(x, 800)); return { toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), sheet: [...document.querySelectorAll('.sheet')].map(s => s.getAttribute('aria-label')).join() }; } finally { t.usage = was; } });
+  ok('…Import over the team’s quota says the team’s storage is full, and opens nothing that would speak of this device', /team’s storage is full/.test(r.toast) && !/Import equipment/.test(r.sheet), r);
+  await closeAll(m.page);
+
+  // the workflow's "Hours logged" line has no arrow on a team's booking: hours are the person's own (§5.3), and nothing
+  // of a team booking goes into the person's own copy through them
+  await openBooking(m);
+  r = await m.page.evaluate(async () => {
+    const st = await import('./js/store.js'), arrow = document.querySelector('.bk-detail button[aria-label="Open: Hours logged"]');
+    if (arrow) { arrow.click(); await new Promise(x => setTimeout(x, 400)); [...document.querySelectorAll('.sheet button')].find(x => /\+ Add hours/.test(x.textContent))?.click(); await new Promise(x => setTimeout(x, 400)); [...document.querySelectorAll('.sheet')].pop()?.querySelector('button[type=submit]')?.click(); await new Promise(x => setTimeout(x, 400)); }
+    const ids = st.db.bookings.map(b => b.id);
+    return { arrow: !!arrow, named: st.personalDb().shifts.filter(s => ids.includes(s.bookingId)).length, disk: ids.filter(id => (localStorage.getItem('logi-db-v1') || '').includes('"' + id + '"')) };
+  });
+  ok('a team booking’s workflow has no arrow to Hours logged, and the person’s own hours name no team booking', !r.arrow && !r.named && !r.disk.length, r);
+  await closeAll(m.page);
+
+  // the log open in a team is kept in memory only: its id is never written in plain storage, and the person's own last
+  // log stays the one TC Notes remembers
+  await showSpace(m, 'personal');
+  await m.page.evaluate(async () => { await (await import('./js/pages/tcnotes.js')).openLog('pl1'); });
+  const ownLog = await m.page.evaluate(() => localStorage.getItem('logi-tclog'));
+  await showSpace(m, 'team');
+  r = await m.page.evaluate(async () => {
+    const tc = await import('./js/pages/tcnotes.js'), st = await import('./js/store.js'), wait = ms => new Promise(x => setTimeout(x, ms)), btn = t => [...document.querySelectorAll('#page button')].find(b => b.textContent.includes(t));
+    await tc.openLog('t1'); await wait(200);
+    btn('‹ Logs')?.click(); await wait(250);
+    btn('TEAM-ONLY log')?.click(); await wait(250);
+    btn('‹ Logs')?.click(); await wait(250);
+    btn('+ New log')?.click(); await wait(300);
+    const f = [...document.querySelectorAll('.sheet')].pop(); f.querySelector('input').value = 'TEAM-ONLY new log'; f.querySelector('input').dispatchEvent(new Event('input', { bubbles: true })); f.querySelector('button[type=submit]').click(); await wait(400);
+    const made = st.db.logs.find(l => l.title === 'TEAM-ONLY new log'), ids = st.db.logs.map(l => l.id);
+    const r = { made: !!made, opened: document.getElementById('page').innerText.includes('TEAM-ONLY new log'), plain: Object.entries(localStorage).filter(([, v]) => ids.includes(v) || ids.some(id => String(v).includes('"' + id + '"'))).map(([k]) => k), tclog: localStorage.getItem('logi-tclog') };
+    if (made) st.remove('logs', made.id);
+    return r;
+  });
+  ok('in a team the open log’s id is kept in no plain storage, and the person’s own last log is still the one remembered', !!ownLog && r.made && r.opened && !r.plain.length && r.tclog === ownLog, { ownLog, ...r });
+  await settle(m.page);
+
+  // an import's Undo belongs to the Vdex it went into: in the other one it says so and stays, and back there it works
+  r = await m.page.evaluate(async () => { const M = await import('./js/gear-import.js'), UI = await import('./js/gear-import-ui.js'), st = await import('./js/store.js'); const done = M.applyGearImport(M.planGearImport([{ name: 'TEAM-ONLY imported cam', serial: 'TI1' }])); UI.offerUndo(done, 'list.csv'); return { added: done.added, team: st.db.gear.some(g => g.name === 'TEAM-ONLY imported cam') }; });
+  await showSpace(m, 'personal'); await sleep(300);
+  const undoIn = () => m.page.evaluate(async () => { document.querySelectorAll('.toast').forEach(x => x.remove()); const b = document.querySelector('.undo-bar .btn'); if (b) b.click(); await new Promise(x => setTimeout(x, 400)); const st = await import('./js/store.js'); return { bar: !!b, toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), still: !!document.querySelector('.undo-bar'), team: window.vdexTeam.team.db.gear.some(g => g.name === 'TEAM-ONLY imported cam'), shown: st.spaceShown() }; });
+  const away = await undoIn();
+  await showSpace(m, 'team'); await sleep(300);
+  const home = await undoIn();
+  ok('an import’s Undo tapped in the other Vdex says where the import went and stays; tapped back there it undoes it', r.team && away.bar && /went into your team’s Vdex/.test(away.toast) && !/nothing left to undo/.test(away.toast) && away.still && away.team && home.bar && /Import undone/.test(home.toast) && !home.team, { r, away, home });
+  await settle(m.page);
 
   // the timecode link: every message says which Vdex it is about; one about another is refused with a sentence
   await m.page.evaluate(() => import('./js/pages/tcnotes.js')); await admin.page.evaluate(() => import('./js/pages/tcnotes.js'));
@@ -483,12 +543,30 @@ async function stateGroup(browser, org, admin, m) {
   if (await tryFor(() => m.page.evaluate(() => import('./js/link.js').then(l => l.link.status === 'connected')), 15000)) {
     const tid = await admin.page.evaluate(() => window.vdexTeam.id);
     const [m3] = await Promise.all([
-      m.page.evaluate(() => new Promise(res => { import('./js/link.js').then(l => { const off = l.onMessage(x => { if (x.t === 'probe4') { off(); res(x); } }); setTimeout(() => res(null), 6000); }); })),
-      (async () => { await sleep(300); await admin.page.evaluate(() => import('./js/link.js').then(l => l.send({ t: 'probe4' }))); })(),
+      m.page.evaluate(() => new Promise(res => { import('./js/link.js').then(l => { const off = l.onMessage(x => { if (x.t === 'probe4') { off(); res(x); } }); setTimeout(() => res(null), 10000); }); })),
+      (async () => { await sleep(300); await tryFor(() => admin.page.evaluate(() => import('./js/link.js').then(l => l.send({ t: 'probe4' }))), 9000); })(),
     ]);
     ok('in the same Vdex the link hands its messages on, each marked with the team it is about', !!m3 && m3.sp === tid, m3);
     await m.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true))); await admin.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));
   } else ok('(the second link)', false);
+  // a linked device that does not say which Vdex it shows (an older Vdex, which would take a team's log into its own) is
+  // sent nothing of the team: the link ends, with a sentence
+  const older = await newDevice(browser, { init: () => {
+    window.__raw = [];
+    const send0 = RTCDataChannel.prototype.send, add0 = RTCDataChannel.prototype.addEventListener;
+    RTCDataChannel.prototype.send = function (s) { try { const x = JSON.parse(s); if (x.t === 'hello') { delete x.sp; s = JSON.stringify(x); } } catch (e) { /* as it is */ } return send0.call(this, s); };
+    RTCDataChannel.prototype.addEventListener = function (type, fn, o) { if (type === 'message') { const f = fn; fn = e => { try { const x = JSON.parse(e.data); window.__raw.push(x.t === 'c' ? 'chunk' : x.t); } catch (er) { /* not ours */ } return f(e); }; } return add0.call(this, type, fn, o); };
+  } });
+  await m.page.evaluate(async () => { document.querySelectorAll('.toast').forEach(x => x.remove()); await (await import('./js/pages/tcnotes.js')).openLog('t1'); });
+  const o3 = await m.page.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
+  const a3 = await older.page.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), o3);
+  await m.page.evaluate(code => import('./js/link.js').then(l => l.acceptAnswer(code)), a3);
+  const heard = await tryFor(() => older.page.evaluate(() => window.__raw.includes('hello')), 15000);
+  await sleep(2500);
+  r = { heard, got: await older.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), toast: await m.page.evaluate(() => [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|')) };
+  ok('a linked device that does not say which Vdex it shows (an older Vdex) gets no log, script or prompter message of the team; the link ends, saying why', heard && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error) && /older Vdex/.test(r.toast), r);
+  await m.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));
+  await older.ctx.close();
   for (const d of [admin, m]) ok('no script error, walkthroughs and the link (' + d.email + ')', real(d).length === 0, real(d));
 }
 

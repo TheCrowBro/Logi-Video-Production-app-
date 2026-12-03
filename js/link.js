@@ -56,9 +56,14 @@ async function decode(code, kind) {
 // Which Vdex a message is about (docs/organisations-design.md §5.3): 'personal', or the id of the team this device
 // shows. The page that uses the link says how to know it (js/pages/tcnotes.js, spaceFrom). Every message carries it,
 // and one about another Vdex than the one shown here is refused, with OTHER in link.error, and never handed on.
-let spaceOf = () => 'personal';
+// The sending end checks too: while a team shows, nothing but hello, ping and pong goes out until the other device's
+// hello has named the same team. An older Vdex names none and would take a team's log into its own, so the link ends
+// (OLDER).
+let spaceOf = () => 'personal', peerSp; // peerSp: what the other device's hello named (null: nothing; undefined: no hello yet)
 export const spaceFrom = fn => { spaceOf = fn; };
 export const OTHER = 'The linked device is showing another Vdex than this one (your own, or a team’s), so its changes were not taken in. Show the same one on both devices.';
+export const OLDER = 'The linked device runs an older Vdex, which cannot keep your team’s Vdex apart from its own, so the link was ended. Update Vdex on that device, then link again.';
+const CONTROL = ['hello', 'ping', 'pong'];
 export const link = { status: 'idle', peer: null, offset: null, rtt: null, role: null, error: '' }; // idle | offering | answering | connected
 const subs = new Set(), handlers = new Set();
 export const onChange = fn => { subs.add(fn); return () => subs.delete(fn); };
@@ -114,7 +119,7 @@ export async function acceptAnswer(code) {
 export function unlink(silent) {
   clearInterval(clockTimer); clockTimer = null;
   try { ch && ch.close(); } catch { /* ignore */ } try { pc && pc.close(); } catch { /* ignore */ }
-  ch = null; pc = null;
+  ch = null; pc = null; peerSp = undefined;
   Object.assign(link, { status: 'idle', peer: null, offset: null, rtt: null, role: null, error: '' });
   if (!silent) emit();
 }
@@ -123,7 +128,9 @@ export function unlink(silent) {
 const CHUNK = 48000; const parts = new Map();
 export function send(obj) {
   if (!ch || ch.readyState !== 'open') return false;
-  const s = JSON.stringify({ ...obj, sp: spaceOf() });
+  const sp = spaceOf();
+  if (sp !== 'personal' && !CONTROL.includes(obj.t) && peerSp !== sp) return false; // not yet, or never: see OLDER
+  const s = JSON.stringify({ ...obj, sp });
   if (s.length <= CHUNK) { ch.send(s); return true; }
   const k = Math.random().toString(36).slice(2), n = Math.ceil(s.length / CHUNK);
   for (let i = 0; i < n; i++) ch.send(JSON.stringify({ t: 'c', k, i, n, d: s.slice(i * CHUNK, (i + 1) * CHUNK) }));
@@ -137,7 +144,13 @@ function receive(raw) {
     if (p.got < m.n) return;
     parts.delete(m.k); try { m = JSON.parse(p.d.join('')); } catch { return; }
   }
-  if (m.t === 'hello') { link.peer = { id: m.id, name: m.name }; emit(); return; }
+  if (m.t === 'hello') {
+    link.peer = { id: m.id, name: m.name }; peerSp = m.sp || null;
+    const mine = spaceOf();
+    if (mine !== 'personal' && !peerSp) { unlink(true); link.error = OLDER; emit(); return; }
+    if (peerSp && peerSp !== mine) link.error = OTHER;
+    emit(); return;
+  }
   if (m.t === 'ping') { send({ t: 'pong', a: m.a, b: Date.now() }); return; }
   if (m.t === 'pong') { samples.push({ rtt: Date.now() - m.a, off: m.b - (m.a + Date.now()) / 2 }); return; }
   const other = (m.sp || 'personal') !== spaceOf();

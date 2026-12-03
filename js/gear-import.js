@@ -6,7 +6,7 @@
 // says beforehand whether the browser's storage can hold the database as a change would leave it (any change: an
 // equipment list, a shared booking), so that what does not fit is turned down instead of added and then not saved.
 // Nothing here draws anything. Loaded on first use.
-import { uid } from './util.js';
+import { uid, toast } from './util.js';
 import { db, update, serialize } from './store.js';
 import * as store from './store.js';
 
@@ -109,9 +109,12 @@ function carry(d, plan, { kits = [], from = '' } = {}, out) {
 // remembers it (record.shared), which is what lets the same list update it next time.
 // → false when the change was refused, else { added: [ids], updated: [ids], skipped, ids: [id or null per row], kits: [ids] },
 // which also remembers what undoGearImport() needs: when it happened (at), each updated item and kit as it was before
-// (before, kitsBefore) and the kits it made (kitsAdded).
+// (before, kitsBefore) and the kits it made (kitsAdded), and the Vdex it went into (sp: the team's id, or null for the
+// person's own).
+const shownSp = () => (store.spaceShown && store.spaceShown()) || null;
 export function applyGearImport(plan, { kits = [], from = '' } = {}) {
   const out = outcome();
+  out.sp = shownSp();
   if (update(d => { carry(d, plan, { kits, from }, out); }) === false) return false;
   // "When it happened" is the time each record now carries, which is what Undo knows it by: the store counts a change
   // to a record as later than that record's time before, and moves it where another device's clock ran ahead
@@ -162,8 +165,10 @@ export const roomForGear = (plan, { kits = [], from = '' } = {}) => roomFor(d =>
 // Takes back what applyGearImport() did (done: what it returned), as far as that is safe. An item or kit it added is
 // removed when nothing has changed it since and nothing uses it (no booking, no other kit); one it updated gets back
 // what it held before, when nothing has changed it since. Whatever was touched in the meantime stays as it is now.
-// → false when the change was refused, else { removed, restored, kept }, counting items.
+// → false when the change was refused, else { removed, restored, kept }, counting items. An import is undone only in the
+// Vdex it went into: shown in the other one, Undo says where it went and stays offered (false).
 export function undoGearImport(done) {
+  if ((done.sp || null) !== shownSp()) { toast(done.sp ? 'That import went into your team’s Vdex. Show it to undo the import.' : 'That import went into your own Vdex. Show My Vdex to undo it.'); return false; }
   const out = { removed: 0, restored: 0, kept: 0 };
   const ok = update(d => {
     const now = Math.max(Date.now(), done.at + 1), fresh = x => !!x && x.updatedAt === (done.times && x.id in done.times ? done.times[x.id] : done.at); // later than the import, so a merge with an older copy cannot bring the items back

@@ -21,13 +21,16 @@ import { csvText } from '../backup.js';
 const S = { id: null, pending: null, draft: '', draftFor: null, quiet: false, view: 'notes', target: null, shared: null, redraw: () => {}, cleanupScript: null };
 const WIDE = matchMedia('(min-width: 1000px)'); // laptop: script and notes side by side
 try { S.id = localStorage.getItem('logi-tclog') || null; } catch { /* ignore */ }
+// The open log, remembered for the next start: the person's own only. A team's is kept in S.id alone, never its id in
+// plain storage (docs/organisations-design.md §5.4), and the person's own stays the one remembered.
+const keepLog = id => { if (store.spaceShown && store.spaceShown()) return; try { if (id) localStorage.setItem('logi-tclog', id); else localStorage.removeItem('logi-tclog'); } catch { /* ignore */ } };
 // Another Vdex shown (the person's own, or a team): its logs are other ones, and a timecode link ends (the other
 // device still shows the Vdex it showed; the shell's own check misses link.js once the browser's resource list is full).
 subscribe(r => { if (r !== 'space') return; if (link.link.status !== 'idle') link.unlink(true); Object.assign(S, { id: null, pending: null, draft: '', draftFor: null, view: 'notes', target: null, shared: null, peerLog: null }); });
 // The link says which Vdex each message is about, and refuses one about another (js/link.js).
 link.spaceFrom(() => (store.spaceShown ? store.spaceShown() : null) || 'personal');
 let toldOther = false;
-link.onChange(l => { const other = l.error === link.OTHER; if (other && !toldOther) toast(l.error); toldOther = other; });
+link.onChange(l => { const other = l.error === link.OTHER || l.error === link.OLDER; if (other && !toldOther) toast(l.error); toldOther = other; });
 
 const current = () => (S.id && byId('logs', S.id)) || null;
 const MODES = [['free', 'Free run (camera clock always counts)'], ['record', 'Record run (counts only while recording)']];
@@ -56,7 +59,7 @@ function newLog() {
     onSave: v => {
       const log = { ...v, id: uid(), created: todayISO(), notes: [], sync: null, take: 0, autoTakes: true };
       if (!log.bookingId) delete log.bookingId;
-      S.id = log.id; try { localStorage.setItem('logi-tclog', log.id); } catch { /* ignore */ }
+      S.id = log.id; keepLog(log.id);
       upsert('logs', log);
     },
   });
@@ -334,7 +337,7 @@ function picker() {
     h('p', { class: 'muted small' }, 'Sync the phone to your camera’s timecode once, then every note you jot down is stamped with the camera’s timecode for the edit. 📜 Prompter reads a script full screen to the talent and logs each take.'),
     S.shared && h('div', { class: 'warn' }, `“${S.shared.name}” is ready to add as a script. Open or create a log to attach it.`),
     logs.length
-      ? h('div', { class: 'list' }, logs.map(l => h('button', { class: 'card tap', type: 'button', onclick: () => { S.id = l.id; S.view = 'notes'; S.target = null; try { localStorage.setItem('logi-tclog', l.id); } catch { /* ignore */ } S.redraw(); } },
+      ? h('div', { class: 'list' }, logs.map(l => h('button', { class: 'card tap', type: 'button', onclick: () => { S.id = l.id; S.view = 'notes'; S.target = null; keepLog(l.id); S.redraw(); } },
         h('div', { class: 'card-row' }, h('div', null, h('strong', null, l.title), h('div', { class: 'muted small' }, [l.created && fmtShort(l.created), rate(l.rate).id + (rate(l.rate).df ? ' DF' : ''), l.camera, l.bookingId && byId('bookings', l.bookingId)?.title].filter(Boolean).join(' · '))),
           h('span', { class: 'pill ' + (l.sync ? 'st-confirmed' : '') }, `${l.notes.length} note${l.notes.length === 1 ? '' : 's'}`)))))
       : empty('No logs yet. Start one per camera or per shoot day.', h('button', { class: 'btn primary', onclick: newLog }, 'New log')));
@@ -352,7 +355,7 @@ function logView(log, setTimer) {
       : `${r.label} · free run · synced ${sync.how === 'camera' ? 'by camera scan' : 'by hand'} at ${when(sync.ms)}`);
   const clockNote = sync && sync.dev && sync.dev !== link.me.id && !link.clockOffset(sync.dev) && h('div', { class: 'warn small' }, '⚠ Synced on another device whose clock hasn’t been measured against this one. Link the devices for closer stamps; until then they may be a second or so out.');
   const peerLog = link.link.status === 'connected' && S.peerLog && S.peerLog !== log.id && byId('logs', S.peerLog);
-  const follow = peerLog && h('div', { class: 'warn small card-row' }, h('span', null, `${link.link.peer?.name || 'The linked device'} is on “${peerLog.title}”.`), h('button', { class: 'btn ghost small', onclick: () => { S.id = peerLog.id; S.peerLog = null; S.view = 'notes'; try { localStorage.setItem('logi-tclog', peerLog.id); } catch { /* ignore */ } S.redraw(); } }, 'Follow'));
+  const follow = peerLog && h('div', { class: 'warn small card-row' }, h('span', null, `${link.link.peer?.name || 'The linked device'} is on “${peerLog.title}”.`), h('button', { class: 'btn ghost small', onclick: () => { S.id = peerLog.id; S.peerLog = null; S.view = 'notes'; keepLog(peerLog.id); S.redraw(); } }, 'Follow'));
   const rollCut = record && h('div', { class: 'rollcut' },
     rolling
       ? h('button', { class: 'btn rec-btn cut', onclick: () => cut(log), 'aria-label': 'Cut: stop the timecode count' }, '■ Cut')
@@ -392,7 +395,7 @@ function logView(log, setTimer) {
   const tabBtn = (v, label) => h('button', { role: 'tab', class: view === v ? 'on' : '', 'aria-selected': view === v, onclick: () => showView(v) }, label);
   return h('div', null,
     h('div', { class: 'page-head tc-log-head' },
-      h('button', { class: 'btn ghost small', onclick: () => { S.id = null; S.target = null; try { localStorage.removeItem('logi-tclog'); } catch { /* ignore */ } S.redraw(); } }, '‹ Logs'),
+      h('button', { class: 'btn ghost small', onclick: () => { S.id = null; S.target = null; keepLog(null); S.redraw(); } }, '‹ Logs'),
       h('div', { class: 'actions' },
         h('button', { class: 'btn ghost small' + (link.link.status === 'connected' ? ' linked-pill' : ''), onclick: () => openLink(log) }, link.link.status === 'connected' ? `🔗 ${link.link.peer?.name || 'Linked'}` : '🔗 Link device'),
         h('button', { class: 'btn ghost small', onclick: () => openExport(log) }, 'Export'), h('button', { class: 'icon-btn', 'aria-label': 'Log settings', onclick: () => editLog(log) }, '⚙'))),
@@ -612,14 +615,14 @@ export async function openPracticeLog() {
       ].filter(Boolean) };
     upsert('logs', log);
   }
-  S.id = log.id; S.view = 'notes'; S.target = null; try { localStorage.setItem('logi-tclog', log.id); } catch { /* ignore */ }
+  S.id = log.id; S.view = 'notes'; S.target = null; keepLog(log.id);
   if (window.logiPage && window.logiPage() !== 'tcnotes') window.logiGo('tcnotes'); else S.redraw && S.redraw();
 }
 // Opens a log from anywhere, on its notes or on its script (the search does). Resolves once it is on screen, with
 // false when the log is no longer there.
 export async function openLog(id, view = 'notes') {
   if (!byId('logs', id)) return false;
-  S.id = id; S.view = VIEWS.includes(view) ? view : 'notes'; S.target = null; try { localStorage.setItem('logi-tclog', id); } catch { /* ignore */ }
+  S.id = id; S.view = VIEWS.includes(view) ? view : 'notes'; S.target = null; keepLog(id);
   if (window.logiPage && window.logiPage() !== 'tcnotes') await window.logiGo('tcnotes'); else S.redraw && S.redraw();
   return true;
 }
@@ -652,7 +655,7 @@ function quickStart() {
 function newLogFor(script) {
   const last = [...db.logs].sort((a, b) => (b.created || '').localeCompare(a.created || ''))[0];
   const log = { id: uid(), title: script.name || 'Script', created: todayISO(), rate: (last && last.rate) || '23.976', mode: 'free', notes: [], sync: null, take: 0, autoTakes: true, script, scriptAt: Date.now() };
-  S.id = log.id; S.view = 'prompter'; S.target = null; try { localStorage.setItem('logi-tclog', log.id); } catch { /* ignore */ }
+  S.id = log.id; S.view = 'prompter'; S.target = null; keepLog(log.id);
   upsert('logs', log);
 }
 
@@ -906,7 +909,7 @@ link.onMessage(m => {
     if (!mine) {
       update(d => { d.logs.push(merged); }, { keepTimes: true });
       const cur = current(), fresh = !cur || (!cur.notes.length && !cur.sync);
-      if (fresh) { S.id = merged.id; S.view = 'notes'; S.peerLog = null; try { localStorage.setItem('logi-tclog', merged.id); } catch { /* ignore */ } S.redraw(); toast(`Following “${merged.title}” from ${link.link.peer?.name || 'the linked device'}`); }
+      if (fresh) { S.id = merged.id; S.view = 'notes'; S.peerLog = null; keepLog(merged.id); S.redraw(); toast(`Following “${merged.title}” from ${link.link.peer?.name || 'the linked device'}`); }
       else { S.peerLog = merged.id; S.redraw(); }
       return;
     }
