@@ -48,7 +48,9 @@ async function files() {
   ok(`the shell’s share of the start-up byte budget holds (${grown} of ${BUDGET.growth.U1} bytes in js/app.js and js/rolodex.js)`, grown <= BUDGET.growth.U1 && Object.keys(WAS).every(f => startup.includes(f)), grown);
   const css = read('styles.css'), block = n => { const m = new RegExp('/\\* ---- org: ' + n + ' ---- \\*/([\\s\\S]*?)/\\* ---- end org: ' + n + ' ---- \\*/').exec(css); return m ? Buffer.byteLength(m[1]) : -1; };
   const blocks = { people: block('people'), chat: block('chat') };
-  ok(`the two organisation blocks of styles.css are small (${blocks.people} and ${blocks.chat} of ${BUDGET.markerBlockBytes} bytes each)`, blocks.people >= 0 && blocks.chat >= 0 && blocks.people <= BUDGET.markerBlockBytes && blocks.chat <= BUDGET.markerBlockBytes, blocks);
+  ok(`the organisation's block of styles.css is small (${blocks.people} of ${BUDGET.markerBlockBytes} bytes); the chat's styles are in js/org/chat.css, which loads itself, so styles.css has no chat block`, blocks.people > 0 && blocks.people <= BUDGET.markerBlockBytes && blocks.chat === -1 && fs.existsSync(path.join(ROOT, 'js/org/chat.css')), blocks);
+  const empty = [...css.matchAll(/\/\* ---- org: (\w+) ---- \*\/([\s\S]*?)\/\* ---- end org: \1 ---- \*\//g)].filter(m => !m[2].trim()).map(m => m[1]);
+  ok('…and no organisation block of styles.css is left empty', empty.length === 0, empty);
   const outside = css.replace(/\/\* ---- org: (\w+) ---- \*\/[\s\S]*?\/\* ---- end org: \1 ---- \*\//g, '');
   ok('…and nothing of an organisation is styled outside them', !/\.org-|#org-|#orgSwitch/.test(outside));
 
