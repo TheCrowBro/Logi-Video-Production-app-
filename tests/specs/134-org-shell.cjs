@@ -513,6 +513,51 @@ async function joinGroup(browser, org) {
   s = await look(admin.page);
   ok('…then the copy is gone: the cache, the marks, the switch, the menu’s rows; the person’s own Vdex shows', r.space === null && r.tab === null && r.there === false && r.mark === false && r.team === null && r.rows === 0 && r.hook === null && s.tabs.includes('Me') && !s.tabs.includes('Team'), [r, s.tabs]);
   for (const d of [admin, dan, fay, cora2]) ok('no script error (' + (d.email || 'a device') + ')', real(d).length === 0, real(d));
+  // --- a team nobody has open: the request waits, and is let in when a device of the team next opens ---
+  const pull = x => x.page.evaluate(() => window.vdexTeam.team._.sync.pull('test').catch(() => {}));
+  await invite(cora2, 'jon@example.com', { name: 'Jon' }); await settle(cora2.page);
+  await cora2.page.close(); await dan.page.close(); await fay.page.close(); await admin.page.close();
+  const jon = await newDevice(browser, { at: 'index.html#team=join' });
+  await sheetIs(jon.page, 'Join a team'); await signIn(org, jon, 'jon@example.com'); await sheetIs(jon.page, 'You are invited'); await tap(jon.page, 'Join');
+  await sheetIs(jon.page, 'Waiting to be let in', 20000);
+  s = await look(jon.page);
+  ok('with no device of the team open, the request waits and the screen says what for', /Waiting for someone in your team to open Vdex\. You can close this: you will be let in the next time one of them does\./.test(s.text) && s.buttons.join() === 'Cancel my request,Close' && !s.sw, s);
+  await openPage(dan); await dan.page.waitForSelector('#orgSwitch', { timeout: 20000 });
+  await jon.page.waitForSelector('#orgSwitch', { timeout: 45000 }); await noSheet(jon.page);
+  s = await look(jon.page);
+  ok('…a member opens Vdex: their device lets the new one in, and with the screen still open the team shows at once', /You are in .* now\./.test(s.toast) && !/Use the switch/.test(s.toast) && /"show":"team"/.test(s.space || ''), s);
+  await jon.ctx.close();
+
+  // --- strict mode: the admin lets each device in by their own tap ---
+  await openPage(cora2); await cora2.page.waitForSelector('#orgSwitch', { timeout: 20000 });
+  await cora2.page.evaluate(() => window.vdexTeam.team.admin.settings({ admit: 'strict' })); await settle(cora2.page); await pull(dan);
+  const strict = async email => { await invite(cora2, email); const x = await newDevice(browser, { at: 'index.html#team=join' }); await sheetIs(x.page, 'Join a team'); await signIn(org, x, email); await sheetIs(x.page, 'You are invited'); await tap(x.page, 'Join'); await sheetIs(x.page, 'Waiting for your admin', 20000); return x; };
+  const asked = async x => { const code = (await x.page.evaluate(() => document.querySelector('.sheet .org-code').innerText)).replace(/\D/g, ''); const n = await tryFor(async () => { await pull(cora2); return cora2.page.evaluate(() => window.vdexTeam.team.notices().filter(y => y.kind === 'join' && !y.seen).map(y => ({ did: y.did, safety: String(y.safety).replace(/\D/g, '') }))); }, 15000); return { code, n: (n || []).find(y => y.safety === code) }; };
+  const kay = await strict('kay@example.com');
+  s = await look(kay.page); r = await asked(kay);
+  ok('in a team whose admin lets each device in, a new device waits for the admin and shows the safety code to read to them', /Waiting for your admin\. They let each new device in themselves\. You can close this: you will be let in when they do\./.test(s.text) && /Your admin will ask you to read them this safety code:/.test(s.text) && /^\d{25}$/.test(r.code) && s.buttons.join() === 'Cancel my request,Close', [s, r]);
+  ok('…the admin’s device is told, with the same safety code', !!r.n, r);
+  await sleep(3500);
+  ok('…and no device lets it in by itself', !(await look(kay.page)).sw);
+  await tap(kay.page, 'Close'); await noSheet(kay.page);
+  await cora2.page.evaluate(async did => { const T = window.vdexTeam.team; await T.admin.admit(T.notices().find(y => y.kind === 'join' && y.did === did).req); }, r.n.did);
+  await kay.page.waitForSelector('#orgSwitch', { timeout: 45000 });
+  s = await look(kay.page);
+  ok('let in by the admin’s tap after the screen was closed: the team opens behind, the person’s own Vdex stays showing, and a line says where the team is', /You are in .* now\. Use the switch at the top to open it\./.test(s.toast) && s.sw.name === 'My Vdex' && s.tabs.includes('Me'), s);
+  await kay.ctx.close();
+  const lee = await strict('lee@example.com');
+  r = await asked(lee);
+  await cora2.page.evaluate(did => window.vdexTeam.team.admin.refuse(did), r.n.did);
+  await sheetIs(lee.page, 'Not let in', 30000);
+  s = await look(lee.page);
+  ok('a device the admin refuses is told so', /This device was not let in to the team\. Ask your admin\./.test(s.text) && !s.sw, s);
+  await lee.ctx.close();
+  const max = await strict('max@example.com');
+  await tap(max.page, 'Cancel my request'); await noSheet(max.page);
+  s = await look(max.page); r = await max.page.evaluate(async () => ({ space: localStorage.getItem('logi-space'), waits: await (await import('./js/org/first-use.js')).pending() }));
+  ok('"Cancel my request" takes the request back: nothing waits on the device', /Your request was cancelled\./.test(s.toast) && r.space === null && r.waits === '' && !s.sw, [s.toast, r]);
+  await max.ctx.close();
+  for (const d of [dan, cora2]) ok('no script error (' + (d.email || 'a device') + ')', real(d).length === 0, real(d));
   await admin.ctx.close(); await fay.ctx.close();
   return { admin: cora2, member: dan };
 }
