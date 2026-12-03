@@ -795,7 +795,8 @@ async function pollGroup(browser, org) {
   ok('a thread whose newest message could not be fetched does not read past it: the mark stays below the number the server counts', r.count.seq === n6 && r.count.read === n6 - 1 && !r.shown.some(x => /are you free/.test(x)), r);
   await closeChat(c);
   failRoom = false;
-  r = await until(async () => { const u = await unreadOf(c, 'g'); return u.n === 1 && u.mention && { u, pill: await pill(c), read: await c.page.evaluate(() => O.count('g').read) }; }, 15000);
+  // (the pill is drawn again a moment after the count changes: it is waited for too)
+  r = await until(async () => { const u = await unreadOf(c, 'g'), p = await pill(c); return u.n === 1 && u.mention && p === '@ 1 new message' && { u, pill: p, read: await c.page.evaluate(() => O.count('g').read) }; }, 15000);
   ok('…so once it arrives it is unread, and a mention, as it should be', r && r.pill === '@ 1 new message' && r.read === n6 - 1, r || [await unreadOf(c, 'g'), await pill(c)]);
   await c.ctx.unroute(isRoom, busy);
   await openGeneral(c);
