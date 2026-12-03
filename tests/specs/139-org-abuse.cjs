@@ -125,8 +125,10 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
     }
 
     /* ===================================== teams under attack ===================================== */
-    // (The code limits were shown above; this run signs in more devices than they allow in a day.)
-    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });
+    // (The code limits were shown above; this run signs in more devices than they allow in a day. It also starts more
+    // teams than the 10 trials that may run at once, and a team past them starts unpaid, which is read-only: here every
+    // one gets its trial, so each takes the writes its case sends.)
+    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });
     const { keys, log, proto } = org.K, TERMS = proto.ORG_TERMS_VERSION, LIM = proto.LIMITS;
     const ada = await adminOf(org, 'ada@one.example'), T = '/t/' + ada.tid, tid = ada.tid;
     const bob = await memberOf(org, ada, 'bob@two.example'), cy = await memberOf(org, ada, 'cy@three.example', ['bookings', 'crew', 'gear', 'venues', 'money']);
