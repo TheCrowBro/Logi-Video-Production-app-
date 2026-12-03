@@ -25,7 +25,8 @@ export function createRolodex(root, tabs, { onSelect, start = 0 }) {
   const up = h('button', { class: 'drum-btn up', type: 'button', 'aria-label': 'Previous section', title: 'Previous section', onclick: () => go(index - 1) }, '▲');
   const down = h('button', { class: 'drum-btn down', type: 'button', 'aria-label': 'Next section', title: 'Next section', onclick: () => go(index + 1) }, '▼');
   const drum = h('div', { class: 'drum', role: 'tablist', 'aria-label': 'Sections' }, ring);
-  root.append(h('div', { class: 'binder' }, drum, up, down));
+  const binder = h('div', { class: 'binder' }, drum, up, down);
+  root.append(binder);
 
   function paint() {
     ring.style.transform = `translateZ(${-radius}px) rotateX(${rot * step}deg)`;
@@ -66,7 +67,7 @@ export function createRolodex(root, tabs, { onSelect, start = 0 }) {
   drum.addEventListener('pointercancel', end);
   drum.addEventListener('wheel', e => { e.preventDefault(); if (!drum._lock) { drum._lock = true; go(index + (e.deltaY > 0 ? 1 : -1)); setTimeout(() => drum._lock = false, 380); } }, { passive: false });
 
-  document.addEventListener('keydown', e => {
+  const onKey = e => {
     if (/input|textarea|select/i.test(e.target.tagName) || e.target.isContentEditable) return;
     if (e.defaultPrevented) return; // a control that used the key (a stripboard handle) keeps it
     // A tab or a radio button elsewhere (the Me page's three choices, Items / Kits, a booking's stages, the colour
@@ -84,8 +85,20 @@ export function createRolodex(root, tabs, { onSelect, start = 0 }) {
     if (root.closest('[inert]')) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') go(index + 1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') go(index - 1);
-  });
+  };
+  document.addEventListener('keydown', onKey);
 
   paint();
-  return { go, get index() { return index; } };
+  return {
+    go, get index() { return index; },
+    // The drum taken away, so another list of sections can take its place.
+    destroy() { document.removeEventListener('keydown', onKey); binder.remove(); },
+    // A count on a section's tab ('3'), said in its name too; nothing takes it off.
+    badge(id, text) {
+      const i = tabs.findIndex(t => t.id === id), el = items[i]; if (!el) return;
+      let b = el.querySelector('.tab-badge');
+      if (!text) { if (b) b.remove(); } else { if (!b) el.lastChild.before(b = h('span', { class: 'tab-badge', 'aria-hidden': 'true' })); b.textContent = text; }
+      el.setAttribute('aria-label', `${tabs[i].label}${text ? `, ${text} unread` : ''}, section ${i + 1} of ${n}`);
+    },
+  };
 }
