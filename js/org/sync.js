@@ -485,12 +485,13 @@ function doAssemble(x) {
   const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [], limit = dueDay();
   if (scopes.length) x.lastScopes = scopes;
   const eff = rid => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok && r.body ? r.body : null; };
-  const raw = new Map(); let newest = 0;
+  const raw = new Map(), drawn = new Map(); let newest = 0;
   x.dir = new Map(); x.devs = new Map(); x.arch = new Map(); x.name = '';
   for (const rid of new Set([...x.ridKey.keys(), ...x.local.keys()])) {
     const kind = kindOf(rid), id = idOf(rid), scope = scopeOfKind(kind);
     if (!scope || !scopes.includes(scope) || Object.values(MONEY_OF).includes(kind)) continue;
     const body = eff(rid), list = LISTS[kind];
+    if (body && (list || SINGLES[rid])) { drawn.set(rid, body); if (MONEY_OF[kind] && money) drawn.set(MONEY_OF[kind] + ':' + id, eff(MONEY_OF[kind] + ':' + id)); }
     if (!body) { if (list) { const l = x.local.get(rid), k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; if (l || (r && r.ok && r.body === null)) dead[id] = l ? l.at || Date.now() : r.at; } continue; }
     if (list) {
       let rec = clone(body);
@@ -520,7 +521,7 @@ function doAssemble(x) {
   const db = x.team.db;
   fresh.updatedAt = Math.max(Number(db.updatedAt) || 0, newest);
   for (const k of Object.keys(fresh)) db[k] = fresh[k];
-  x.raw = raw; x.due = due;
+  x.raw = raw; x.due = due; x.drawn = drawn;
 }
 
 /* ------------------------------------------------------ chat ------------------------------------------------------ */

@@ -29,6 +29,7 @@ import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOR
 import { b64u, newScope, kcOf, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
+import { merge3, MergeError } from './merge3.js';
 
 const { ApiError } = api, { CacheError } = idb;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -257,7 +258,19 @@ function makeTeam(x) {
 }
 // What an edit of a record starts from: the version this device holds, or null for a record made here.
 const baseOf = (x, rid) => { const had = x.local.get(rid); if (had) return had.base; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return row && row.ok && row.ver > 0 ? { ver: row.ver, body: row.body } : null; };
+// What the device holds of a record now: the edit that waits, or the version the server confirmed.
+const effOf = (x, rid) => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return row && row.ok && row.body ? row.body : null; };
 const confirmedText = (x, rid) => { if (has(x.texts, rid)) return x.texts[rid]; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return (x.texts[rid] = row && row.ok && row.ver > 0 ? x.sync.text(kindOf(rid), row.body) : 'gone'); };
+
+// A field the person typed over without having seen the value another device had just put there: theirs is kept as
+// it would be by a merge (§8.6), so that the person can still use it.
+function unseen(x, rid, fields) {
+  const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; if (!row) return;
+  const had = x.conflicts.get(k), c = { rid, by: row.by, at: Date.now(), fields: had ? had.fields.filter(f => !fields.some(g => JSON.stringify(g.path) === JSON.stringify(f.path))) : [] };
+  for (const f of fields) c.fields.push({ path: f.path, ...(f.mine === undefined ? {} : { mine: f.mine }), ...(f.theirs === undefined ? {} : { theirs: f.theirs }) });
+  x.conflicts.set(k, c); x.db.put('meta', 'conflict:' + k, c).catch(oops);
+  x.emit('conflict', { rid, fields: clone(c.fields) });
+}
 
 /* ------------------------------------------- what changed (store.update) ------------------------------------------- */
 // Runs after every update() on the team's database (§8.8). Each record that differs from what the server holds is
@@ -269,10 +282,18 @@ function changed(x, t) {
   if (x.gone) return;
   const d = t.db, role = x.role(), scopes = x.scopes(), money = scopes.includes('money'), touched = []; let back = false, refused = false;
   const note = (rid, kind, body) => {
+    // The page may show a record as it was before a version taken in a moment ago (a pull, or a push's answer,
+    // takes a version in before the database is drawn again from it). Then only what the person changed of what
+    // they saw is their edit, put on top of what the device holds now: never the older fields they did not touch.
+    const drawn = x.drawn && x.drawn.get(rid), now = effOf(x, rid); let over = false;
+    if (drawn && now && body !== null && drawn !== now) {
+      try { const m = merge3(kind, drawn, body, now); if (!m.gone && m.merged !== null) { body = m.merged; over = back = true; if (m.conflicts.length) unseen(x, rid, m.conflicts); } } catch (e) { if (!(e instanceof MergeError)) throw e; }
+    }
     const text = x.sync.text(kind, body), cur = x.local.get(rid);
-    if (text === confirmedText(x, rid) || (!cur && has(BLANKS, rid) && confirmedText(x, rid) === 'gone' && text === x.sync.text(kind, BLANKS[rid]))) { if (cur) { x.local.delete(rid); touched.push(rid); } return; } // as the server holds it: nothing waits
+    if (text === confirmedText(x, rid) || (!cur && has(BLANKS, rid) && confirmedText(x, rid) === 'gone' && text === x.sync.text(kind, BLANKS[rid]))) { if (cur) { x.local.delete(rid); touched.push(rid); if (x.drawn && !over) x.drawn.set(rid, effOf(x, rid)); } return; } // as the server holds it: nothing waits
     if (cur && cur.text === text && !cur.over) return;
     x.local.set(rid, { body: body === null ? null : clone(body), text, base: baseOf(x, rid), at: Date.now() });
+    if (x.drawn && !over) { if (body === null) x.drawn.delete(rid); else x.drawn.set(rid, x.local.get(rid).body); }   // what the page shows now
     touched.push(rid);
   };
   for (const [list, kind] of Object.entries(LIST_KIND)) {

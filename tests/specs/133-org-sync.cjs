@@ -601,6 +601,45 @@ async function manyGroup(browser, org) {
     ok('…each device\'s own field holds the last thing it wrote there, and the one field they all wrote holds one of the values written', Object.keys(last).every(f => bk[f] === last[f]) && Object.keys(last).length >= 2 && (!shared.length || shared.includes(bk.breakNote)), [last, bk.client, bk.address, bk.type, bk.breakNote, shared]);
   }
 
+  // --- an edit made in the instant between a pull taking in another device's version and the page being drawn again
+  //     from it: the person changed one field of what they saw, and only that field is their edit ---
+  // (held there on purpose: the pull is stopped just after the record is taken in, until the edit has been made)
+  const gap = async (d, armed, edit) => {
+    await d.page.evaluate(([rid, f, v]) => {
+      const x = O.team._, db = x.db, put0 = db.put; let open; O.gapHold = new Promise(res => { open = res; }); O.gapOpen = open; O.gapAt = null;
+      db.put = async (s, k, val) => { const row = [...x.rows.values()].find(r => r.rid === rid); if (!O.gapAt && s === 'meta' && k === 'cursor' && row && row.body && row.body[f] === v) { O.gapAt = { shown: (O.get('bookings', rid.slice(8)) || {})[f] }; await O.gapHold; } return put0.call(db, s, k, val); };
+      O.gapDone = () => { db.put = put0; };
+    }, armed);
+    await edit();
+    return d.page.evaluate(async ([f0, f, v]) => {
+      const reached = await O.wait(() => O.gapAt, 15000);
+      if (reached) { O.set('bookings', 'b2', { [f]: v }); reached.drawn = O.get('bookings', 'b2')[f0]; }   // the person types into the booking as the page shows it
+      O.gapOpen(); await O.team._.run(() => {}); O.gapDone(); return reached;   // the pull is through, and the edit queued
+    }, [armed[1], ...armed.slice(3)]);
+  };
+  const asked = async () => { const n = []; for (const d of [a, b, c]) n.push(await d.page.evaluate(() => O.canon(O.team.conflicts().filter(x => x.rid === 'booking:b2')))); return n.join('|'); };   // (the drawn rounds above may have left some)
+  const asked0 = await asked();
+  r = await gap(b, ['booking:b2', 'type', 'TEAM-SECRET type from ada, in the gap', 'client', 'TEAM-SECRET client from bea, in the gap'], () => a.page.evaluate(async () => { O.set('bookings', 'b2', { type: 'TEAM-SECRET type from ada, in the gap' }); await O.settle(); }));
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => { const k = O.get('bookings', 'b2'); return [k.type, k.client]; }));
+    const asked1 = await asked();
+    ok('an edit made while the page still showed the version before another device\'s (taken in, not yet drawn) changes only what the person changed: the other device\'s field stays, on every device (on the page at once), and nobody is asked', r && r.shown !== 'TEAM-SECRET type from ada, in the gap' && r.drawn === 'TEAM-SECRET type from ada, in the gap' && ends.every(e => e[0] === 'TEAM-SECRET type from ada, in the gap' && e[1] === 'TEAM-SECRET client from bea, in the gap') && asked1 === asked0, [r, ends, asked0, asked1]); }
+  // the same with an edit of this device still waiting on the record (the merge happened underneath it)
+  await b.page.evaluate(() => O.outbox.pause()); await b.page.evaluate(() => O.set('bookings', 'b2', { address: 'TEAM-SECRET address from bea, waiting' }));
+  r = await gap(b, ['booking:b2', 'type', 'TEAM-SECRET type from ada, again', 'notes', 'TEAM-SECRET notes from bea, in the gap'], () => a.page.evaluate(async () => { O.set('bookings', 'b2', { type: 'TEAM-SECRET type from ada, again' }); await O.settle(); }));
+  await b.page.evaluate(() => O.outbox.resume());
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => { const k = O.get('bookings', 'b2'); return [k.type, k.address, k.notes, O.team.pending().n]; }));
+    ok('…and with this device\'s own edit waiting on the record: its edit, the other device\'s and the one typed in the instant are all kept', r && ends.every(e => e[0] === 'TEAM-SECRET type from ada, again' && e[1] === 'TEAM-SECRET address from bea, waiting' && e[2] === 'TEAM-SECRET notes from bea, in the gap' && e[3] === 0), [r, ends]); }
+  // the one field typed over without having seen the other device's value: the person's stands, and theirs is offered
+  r = await gap(b, ['booking:b2', 'type', 'TEAM-SECRET type from ada, unseen', 'type', 'TEAM-SECRET type from bea, typed over'], () => a.page.evaluate(async () => { O.set('bookings', 'b2', { type: 'TEAM-SECRET type from ada, unseen' }); await O.settle(); }));
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => O.get('bookings', 'b2').type));
+    const cf = await b.page.evaluate(() => O.team.conflicts().filter(x => x.rid === 'booking:b2').map(x => x.fields.filter(f => f.path.join() === 'type').map(f => f.path.join() + '=' + f.theirs + '/' + f.mine).join()).join());   // (the drawn rounds may have left one on another field)
+    ok('…and a field the person typed over while the other device\'s value was not yet shown keeps what they typed, on every device, and theirs is offered to use instead', r && r.drawn === 'TEAM-SECRET type from bea, typed over' && ends.every(e => e === 'TEAM-SECRET type from bea, typed over') && cf === 'type=TEAM-SECRET type from ada, unseen/TEAM-SECRET type from bea, typed over', [r, ends, cf]); }
+  await b.page.evaluate(async () => { await O.team.useTheirs('booking:b2', ['type']); await O.settle(); });
+  await even(a, b, c);
+
   // --- deleting: a tombstone, and what named the deleted thing is tidied on every device ---
   // (deleted as a device without Bookings would: the item goes, and the booking that names it is not touched)
   await a.page.evaluate(async () => { O.store.update(db => { db.gear = db.gear.filter(g => g.id !== 'g1'); db.deleted.g1 = Date.now(); }); await O.settle(); O.sync.assemble(O.team); });
