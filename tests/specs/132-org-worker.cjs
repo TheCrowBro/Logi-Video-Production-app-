@@ -384,16 +384,29 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
     /* ------------------------------------------- wraps and the refuse route (SEC-08) ------------------------------------------- */
     {
       // bob's second device needs every key bob has, at the newest epoch; cy can supply them.
-      // The admin rotates Equipment and wraps the new key for itself and the recovery key only: every other holder now
-      // needs it. cy is given it; bob's second device still lacks it.
+      // The admin rotates Equipment. A new key is taken only with a wrap for every device that holds the scope after the
+      // entry (and the recovery key): with one for itself and the recovery key only, every other holder would be left
+      // without the key the server now asks everyone to write with.
       const b2 = bob.d2, e2 = ada.state.scopes.gear.e + 1, fresh = keys.newScope().key, rot = await ada.entry('rotate', { s: 'gear', e: e2, kc: await keys.kcOf(fresh, ada.ring.gear.blind) }), nextSt = await log.reduce(ada.state, rot);
+      const wasRing = ada.ring.gear, holds = log.holders(nextSt, 'gear'), toAll = holds.map(to => ({ s: 'gear', e: e2, to }));
       ada.ring.gear = { blind: ada.ring.gear.blind, keys: { ...ada.ring.gear.keys, [e2]: fresh } };
-      const bare = await ada.api('POST', '/t/' + tid + '/log', { prev: ada.state.head, entries: [rot], wraps: await ada.wraps([{ s: 'gear', e: e2, to: ada.did }], nextSt) });
-      const rotated = await ada.api('POST', '/t/' + tid + '/log', { prev: ada.state.head, entries: [rot], wraps: await ada.wraps([{ s: 'gear', e: e2, to: ada.did }, { s: 'gear', e: e2, to: 'recovery' }], nextSt) });
+      const rotWith = async list => ada.api('POST', '/t/' + tid + '/log', { prev: ada.state.head, entries: [rot], wraps: await ada.wraps(list, nextSt) });
+      const bare = await rotWith([{ s: 'gear', e: e2, to: ada.did }]), few = await rotWith([{ s: 'gear', e: e2, to: ada.did }, { s: 'gear', e: e2, to: 'recovery' }]);
+      const butOne = [];
+      for (const to of holds.filter(h => h !== ada.did && h !== 'recovery')) butOne.push([to, await rotWith(toAll.filter(w => w.to !== to))]);
+      const unmoved = (await ada.api('GET', '/t/' + tid + '/log?from=' + nextSt.n));
+      // (every holder at once is more than a batch of wraps may be: shown here with a batch of 5)
+      await org.set({ limits: { wrapsBatch: 5 } }); const rotated = await rotWith(toAll); await org.set({ limits: { wrapsBatch: null } });
       await ada.take([rot]);
-      ok('a rotation must come with the new key wrapped for the device that made it and for the recovery key (422 bad-wrap missing); with both it is taken', bare.status === 422 && bare.body.error === 'bad-wrap' && bare.body.why === 'missing' && bare.body.to === 'recovery' && rotated.status === 200, J([bare.body, rotated.body]));
-      await ada.api('POST', '/t/' + tid + '/wraps', { wraps: await ada.wraps([{ s: 'gear', e: e2, to: cy.did }]) });
+      const missing = (r, to) => r.status === 422 && r.body.error === 'bad-wrap' && r.body.why === 'missing' && r.body.s === 'gear' && r.body.e === e2 && (to === undefined ? holds.includes(r.body.to) && r.body.to !== ada.did : r.body.to === to);
+      ok('a rotation must come with the new key wrapped for every device that holds the scope after it and for the recovery key (422 bad-wrap missing, naming one left out): for itself only, for itself and the recovery key only, for all but any one holder', holds.length >= 5 && holds.includes(b2.did) && holds.includes(cy.did) && missing(bare) && missing(few) && few.body.to !== 'recovery' && butOne.length === holds.length - 2 && butOne.every(([to, r]) => missing(r, to)), J([holds.length, bare.body, few.body, butOne.map(([to, r]) => [r.status, r.body.to === to])]));
+      ok('…nothing of a refused rotation is kept (the log has not moved); with a wrap for every holder it is taken, all of them in the one request though they are more than a batch', holds.length > 5 && unmoved.status === 200 && unmoved.body.entries.length === 0 && unmoved.body.head.n === nextSt.n - 1 && rotated.status === 200 && rotated.body.head.n === nextSt.n, J([unmoved.body && unmoved.body.head, rotated.body]));
+      // bob's second device reports the admin's wrap as one it would not take, so it lacks the newest key and the need
+      // shows for the other holders: cy can supply it.
+      const refusal = async (who, w, why, at = org.now()) => ({ s: w.s, e: w.e, by: w.by, why, at, sig: await who.dev.sign('refuse', { t: tid, s: w.s, e: w.e, to: who.did, by: w.by, why, at }) });
+      note(await b2.api('POST', '/t/' + tid + '/wraps/refuse', await refusal(b2, { s: 'gear', e: e2, by: ada.did }, 'kc')));
       await b2.sync(); await bob.sync(); await cy.sync();
+      ok('…and every holder that syncs has the new key at once, with nothing more asked of anyone', !!bob.ring.gear.keys[e2] && !!cy.ring.gear.keys[e2] && !b2.ring.gear.keys[e2] && wasRing !== ada.ring.gear, J([Object.keys(bob.ring.gear.keys), Object.keys(cy.ring.gear.keys), Object.keys(b2.ring.gear.keys)]));
       const need = { s: 'gear', e: e2, to: b2.did };
       const mine = await cy.wraps([need]), notMine = await bob.api('POST', '/t/' + tid + '/wraps', { wraps: mine });
       const badSig = await cy.api('POST', '/t/' + tid + '/wraps', { wraps: [{ ...mine[0], sig: mine[0].sig.slice(0, -4) + 'AAAA' }] });
@@ -405,7 +418,6 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const took = await cy.api('POST', '/t/' + tid + '/wraps', { wraps: [bad] });
       b2.refusedWraps = []; await b2.sync();
       const told = b2.refusedWraps.find(r => r.w.by === cy.did);
-      const refusal = async (who, w, why, at = org.now()) => ({ s: w.s, e: w.e, by: w.by, why, at, sig: await who.dev.sign('refuse', { t: tid, s: w.s, e: w.e, to: who.did, by: w.by, why, at }) });
       const unsigned = await b2.api('POST', '/t/' + tid + '/wraps/refuse', { ...(await refusal(b2, bad, 'kc')), sig: (await refusal(bob, bad, 'kc')).sig });
       const refused = await b2.api('POST', '/t/' + tid + '/wraps/refuse', await refusal(b2, bad, 'kc')), twice = await b2.api('POST', '/t/' + tid + '/wraps/refuse', await refusal(b2, bad, 'kc'));
       ok('the server cannot tell a wrap with the wrong key inside (it takes it); the device it is for can (`kc`), and reports it signed: the wrap is deleted', took.status === 200 && took.body.taken === 1 && !!told && told.why === 'kc' && !b2.ring.gear.keys[e2] && unsigned.status === 403 && refused.status === 200 && J(refused.body) === J({ ok: true, left: 2 }) && twice.status === 404, J([took.body, told && told.why, unsigned.status, refused.body, twice.status]));

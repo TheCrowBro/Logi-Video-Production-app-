@@ -8,7 +8,7 @@
 // ORG133S=<letters> runs some groups only (a: the cache and the request helper, b: one device, c: two and three
 // devices, d: the outbox, the gate and the lock, e: the socket and polling, f: chat and files, g: a hostile server,
 // h: two tabs, i: ways in and the recovery key, j: what a member's device cannot do to the others, k: a room's cache
-// and a page nothing verifies).
+// and a page nothing verifies, and a new key that nobody was given).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const { acceptTerms } = require('../helpers.cjs');
@@ -1543,7 +1543,7 @@ async function memberGroup(browser, org) {
   return { a, b, c, c2, d, jb, jc, jd, dids, tid, stand };
 }
 
-/* ===== k: a room's cache and a page nothing verifies ===== */
+/* ===== k: a room's cache and a page nothing verifies; a new key that nobody was given ===== */
 async function keysGroup(browser, org) {
   const a = await newDevice(browser), b = await newDevice(browser);
   const { tid } = await startTeam(org, a, 'ada.k@example.com');
@@ -1552,6 +1552,7 @@ async function keysGroup(browser, org) {
   await joinTeam(org, a, b, 'bea.k@example.com', ['gear']);
   for (const p of [a, b]) await p.page.evaluate(() => O.wait(async () => O.live.state() === 'socket' && O.team.db.gear.length === 1 && (await O.room('g')).length >= 5));
   await even(a, b);
+  const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 100)); } };
 
   // --- the cache of a room, and a newest page that does not join it ---
   // What b holds of the general chat: the messages shown, the rows kept, the part it holds, the anchor.
@@ -1582,7 +1583,59 @@ async function keysGroup(browser, org) {
   ok('…and with the server\'s own page (after the log was checked again) the messages before join what is held, the first of them naming the anchor as the message before it: nothing is refused for its place and no alert is raised', back.ok === true && !back.gone && back.live === true && back.room.some(m => m[0] === top + 1 && m[2] === 'n1') && back.room[back.room.length - 1][0] === top + 10 && back.room[back.room.length - 1][2] === 'n10' && back.chain === 0, JSON.stringify(back).slice(0, 300));
   await even(a, b);
 
-  return { a, b };
+  // --- a new key that nobody was given ---
+  // mal: a member with two devices (neither is a browser: they are driven by hand).
+  const inv = await a.page.evaluate(() => O.team.admin.invite({ email: 'mal.k@example.com', name: 'TEAM-SECRET mal', pages: ['gear'] }));
+  const { keys, log } = org.K, devs = [];
+  for (let i = 0; i < 2; i++) { const p = await org.person('mal.k@example.com'); await p.signIn('join'); await p.join(tid, inv.mid); await until(async () => (await p.joined()).body.state === 'admitted'); await until(async () => { await p.sync(); return !!p.ring.gear && !!p.ring.gear.keys[p.state.scopes.gear.e] && !!p.ring.team; }); devs.push(p); }
+  const [mal, mal2] = devs;
+  await even(a, b); await mal.sync();
+  const e0 = mal.state.scopes.gear.e, dids = { a: await a.page.evaluate(() => O.team.me.did), b: await b.page.evaluate(() => O.team.me.did) };
+  // what each device tells the server about a wrap it would not take
+  const told = { a: [], b: [] };
+  for (const [n, p] of [['a', a], ['b', b]]) await p.ctx.route(u => u.pathname.endsWith('/wraps/refuse'), route => { try { const r = route.request().postDataJSON(); told[n].push({ s: r.s, e: r.e, by: r.by, why: r.why }); } catch (e) { /* not JSON */ } return route.continue(); });
+  // mal takes its own second device out, which makes its scopes due, and in the same request changes Equipment's key:
+  // a wrap for every holder, as the server asks, but only its own holds the key. The admin's device is given another
+  // key, the member's the right key with another blind key, the recovery key another key.
+  const drop = await log.append(mal.state, mal.dev, 'drop', { did: mal2.did }, org.now()), st1 = await log.reduce(mal.state, drop);
+  const fresh = keys.newScope().key, rot = await log.append(st1, mal.dev, 'rotate', { s: 'gear', e: e0 + 1, kc: await keys.kcOf(fresh, mal.ring.gear.blind) }, org.now() + 1), st2 = await log.reduce(st1, rot);
+  const holders = log.holders(st2, 'gear'), wraps = [];
+  for (const to of holders) wraps.push(await keys.wrap({ tid, s: 'gear', e: e0 + 1, key: to === mal.did || to === dids.b ? fresh : keys.newScope().key, blind: to === dids.b ? keys.newScope().blind : mal.ring.gear.blind, to, toDh: log.recipient(st2, to).dh, by: mal.dev }));
+  const posted = await mal.api('POST', '/t/' + tid + '/log', { prev: mal.state.head, entries: [drop, rot], wraps });
+  await a.page.evaluate(async e => { await O.wait(async () => { await O.pullNow(); await O.settle(); return O.team.state.scopes.gear.e >= e + 2 && !O.team.state.scopes.gear.due; }, 15000); }, e0);
+  await even(a, b); await even(a, b);
+  const seenA = await a.page.evaluate(() => ({ e: O.team.state.scopes.gear.e, due: O.team.state.scopes.gear.due, has: Object.keys(O.team._.ring.gear.keys).map(Number), lost: O.team.notices().filter(n => n.kind === 'lost-key').map(n => ({ s: n.s, e: n.e, did: n.did, mid: n.mid })), gone: O.team._.gone }));
+  ok('a member\'s device changes a key and gives it to nobody else (a wrap for every holder, none that opens to the key): the server cannot tell and takes it', posted.status === 200 && holders.includes(dids.a) && holders.includes(dids.b) && holders.includes('recovery') && !holders.includes(mal2.did), JSON.stringify([posted.status, posted.body.error, holders.length]));
+  ok('…the admin\'s device, given no wrap that opens, makes the next key itself, once, with a wrap for every holder, and raises a notice naming the device that made the key it could not open', seenA.e === e0 + 2 && seenA.due === false && seenA.has.includes(e0 + 2) && !seenA.has.includes(e0 + 1) && JSON.stringify(seenA.lost) === JSON.stringify([{ s: 'gear', e: e0 + 1, did: mal.did, mid: inv.mid }]) && !seenA.gone, JSON.stringify(seenA));
+  ok('…each device reported the wrap it was given, against the device that sent it: a wrong key and a right key with another blind key alike (`kc`)', told.a.some(r => r.s === 'gear' && r.e === e0 + 1 && r.by === mal.did && r.why === 'kc') && told.b.some(r => r.s === 'gear' && r.e === e0 + 1 && r.by === mal.did && r.why === 'kc') && [...told.a, ...told.b].every(r => r.by === mal.did), JSON.stringify(told));
+  // everyone can write Equipment again: the member's edit reaches the admin, the admin's the member, and mal's device has the new key too
+  await b.page.evaluate(async () => { O.set('gear', 'g1', { notes: 'TEAM-SECRET written with the next key' }); await O.settle(); });
+  await even(a, b);
+  await a.page.evaluate(async () => { O.set('gear', 'g1', { serial: 'TEAM-SECRET 77' }); await O.settle(); });
+  await even(a, b); await mal.sync();
+  const after = { a: await a.page.evaluate(() => ({ g: O.get('gear', 'g1'), e: O.team.state.scopes.gear.e, pending: O.team.pending().n })), b: await b.page.evaluate(() => ({ g: O.get('gear', 'g1'), has: Object.keys(O.team._.ring.gear.keys).map(Number), lost: O.team.notices().filter(n => n.kind === 'lost-key').length, pending: O.team.pending().n, gone: O.team._.gone })) };
+  ok('…and everyone writes there again: the member\'s edit reaches the admin and the admin\'s the member, under the new key, which every holder has (the member\'s device raised nothing and changed no key)', after.a.g.notes === 'TEAM-SECRET written with the next key' && after.b.g.serial === 'TEAM-SECRET 77' && after.a.e === e0 + 2 && after.b.has.includes(e0 + 2) && !after.b.has.includes(e0 + 1) && after.b.lost === 0 && !after.a.pending && !after.b.pending && !after.b.gone && !!mal.ring.gear.keys[e0 + 2], JSON.stringify([after.a.g.notes, after.b.g.serial, after.a.e, after.b.has, after.b.lost, Object.keys(mal.ring.gear.keys)]));
+  // A device of the admin's let in after that key was made does not hold it at first: it is given it as a need, by
+  // any holder. Holding older keys of the scope and not yet the newest is not "a key nobody was given": it changes no
+  // key and blames nobody. (Shown here by taking the newest key out of its memory before a whole pull.)
+  const a2 = await newDevice(browser); await a2.page.evaluate(recTools);
+  const s2 = await signIn(org, a2, 'ada.k@example.com', 'join');
+  await a2.page.evaluate(([t, m]) => O.space.join({ tid: t, mid: m }), [s2.tid, s2.mid]);
+  await a.page.evaluate(async () => { await O.wait(async () => { await O.pullNow(); return O.team.notices().some(n => n.kind === 'join' && !n.seen); }, 8000); await O.team.admin.admit(O.team.notices().find(n => n.kind === 'join' && !n.seen).req); await O.settle(); });
+  const late = await a2.page.evaluate(async e => {
+    O.team = await O.space.join.wait(); O.listen(); const t = O.team, x = t._;
+    await O.wait(async () => { await O.pullNow(); return !!x.ring.gear && !!x.ring.gear.keys[e] && !!x.ring.gear.keys[e - 2]; }, 10000);
+    const had = Object.keys(x.ring.gear.keys).map(Number), key = x.ring.gear.keys[e];
+    delete x.ring.gear.keys[e];
+    await O.pullNow(); await O.settle();
+    const out = { role: t.me.role, had, e: t.state.scopes.gear.e, lost: t.notices().filter(n => n.kind === 'lost-key').length, gone: x.gone };
+    x.ring.gear.keys[e] = key;
+    return out;
+  }, e0 + 2);
+  await even(a, b);
+  const still = await a.page.evaluate(() => ({ e: O.team.state.scopes.gear.e, lost: O.team.notices().filter(n => n.kind === 'lost-key').length }));
+  ok('a device of the admin\'s that was let in after a key was made, and does not hold it yet, changes no key and blames nobody: it is given the key as a need', late.role === 'admin' && late.had.includes(e0 + 2) && late.had.includes(e0) && late.e === e0 + 2 && late.lost === 0 && !late.gone && still.e === e0 + 2 && still.lost === 1, JSON.stringify([late, still]));
+  return { a, b, a2 };
 }
 
 (async () => {
@@ -1599,7 +1652,7 @@ async function keysGroup(browser, org) {
     if (want('h')) await tabsGroup(browser, org);
     if (want('f')) { const f = await chatGroup(browser, org); await f.a.ctx.close(); await f.b.ctx.close(); }
     if (want('j')) { const j = await memberGroup(browser, org); for (const p of [j.a, j.b, j.c, j.c2, j.d]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
-    if (want('k')) { const k = await keysGroup(browser, org); for (const p of [k.a, k.b]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
+    if (want('k')) { const k = await keysGroup(browser, org); for (const p of [k.a, k.b, k.a2]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
 })();

@@ -441,7 +441,7 @@ export function pull(team, { why = '' } = {}) { const x = wire(team); return x.r
 async function doPull(x, why) {
   const out = { recs: [], rooms: [], log: x.head.n };
   if (x.gone || x.locked || !x.leader) return out;
-  const quiet = why === 'poll' || why === 'timer';
+  const quiet = why === 'poll' || why === 'timer'; let whole = false;
   x.supplied.clear();
   try {
     for (let page = 0; page < 100; page++) {
@@ -464,15 +464,36 @@ async function doPull(x, why) {
       await takeBilling(x, a);
       if (Array.isArray(a.rooms)) for (const room of await takeRooms(x, a.rooms)) if (!out.rooms.includes(room)) out.rooms.push(room);
       if (x.role() === 'admin') adminNotes(x, a);
-      if (done) break;
+      if (done) { whole = true; break; }
     }
     for (const rid of await retryHeld(x)) if (!out.recs.includes(rid)) out.recs.push(rid);
+    if (whole && x.out && !x.gone) await lostKeys(x);
   } catch (e) { if (!(e instanceof Stop)) { if (out.recs.length) { doAssemble(x); x.emit('change', { rids: out.recs }); } throw e; } }
   out.log = x.head.n;
   if (out.recs.length) { doAssemble(x); await tidyMoney(x); if (!x.gone) await dropArchived(x); x.emit('change', { rids: out.recs }); x.tell({ t: 'in', recs: out.recs }); }
   x.emit('sync', { why, ...out });
   if (x.out && x.local.size) x.out.kick();                               // (something to send came of it: a good version put back on top of a bad one)
   return out;
+}
+// A key this device was not given (§6.4). A whole pull is in, and this admin's device holds no key of a scope's
+// newest epoch although it held the scope when that key was made: the server takes a new key only with a wrap for
+// every holder, so the wrap that came for this device was refused as bad (or was one its sender may not give it).
+// Whoever made that key may have given it to nobody, and every member's writes in that scope wait on it. So the
+// admin's device makes the next key itself, with a wrap for every holder, and a notice names the device that made the
+// one it could not open. Once for an epoch: after it the scope's newest key is this device's own. (A device let in
+// after the key was made is given it as a need, by any holder: that is not this.)
+async function lostKeys(x) {
+  if (x.role() !== 'admin') return;
+  for (const s of scopesOf(x.state, x.me.did)) {
+    const e = x.state.scopes[s].e, held = x.ring[s];
+    if (!held || held.keys[e] || e < 2 || x.state.scopes[s].due) continue;   // (a due scope gets its new key the ordinary way)
+    let made = null;
+    for (const { value } of await x.db.all('log')) if (value.e.op === 'rotate' && value.e.body.s === s && value.e.body.e === e) made = value.e;
+    const then = made ? await stateAt(x, made.n) : null;
+    if (!then || !holders(then, s).includes(x.me.did)) continue;
+    notice(x, { id: 'lost-key:' + s + ':' + e, kind: 'lost-key', s, e, did: made.by, mid: memberOf(x.state, made.by) || (x.admits.get(made.by) || {}).mid || '' });
+    try { await x.out.rekey(s, e); } catch (err) { if (err instanceof Stop) throw err; if (!(err instanceof ApiError) && !(err instanceof OrgLogError)) throw err; }   // refused, or not reached: tried again after the next whole pull
+  }
 }
 async function takeBilling(x, a) {
   if (a.usage && typeof a.usage === 'object') x.usage = { text: Number(a.usage.text) || 0, files: Number(a.usage.files) || 0 };

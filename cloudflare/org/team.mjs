@@ -456,10 +456,9 @@ export class Team {
           tx.push(() => { for (const s of lost) for (const id of ids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', s, id); });
           after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again with its new grants
         } else if (op === 'rotate') {
-          // The new key comes wrapped for the device that made it and for the recovery key (§6.4); the other holders'
-          // wraps come with it or are supplied as needs.
-          expect.push({ s: body.s, e: body.e, to: entry.by });
-          if (holders(next, body.s).includes('recovery')) expect.push({ s: body.s, e: body.e, to: 'recovery' });
+          // The new key comes wrapped for every holder of the scope after the entry (§6.4): each of their devices, the
+          // recovery key and every open join link. A key that was given to nobody is not taken.
+          for (const to of holders(next, body.s)) expect.push({ s: body.s, e: body.e, to, key: true });
         } else if (op === 'recovery') {
           // A new recovery key comes with its bundle and with a wrap of every scope at every epoch (§6.6).
           const raw = typeof b.bundle === 'string' ? bytesOf(b.bundle) : null;
@@ -472,8 +471,9 @@ export class Team {
         st = next;
       }
       // 6. The wraps, against the state after the entries. More than a batch only with a new recovery key, which needs
-      // every epoch of every scope at once.
-      const wraps = await this.wrapsOk(st, b.wraps, x, expect.some(w => w.fresh !== undefined) ? Math.max(limit('wrapsBatch'), 2000) : limit('wrapsBatch'), true);
+      // every epoch of every scope at once, or with a new key of a scope, which needs every holder at once. (A sender
+      // whose wraps a holder's member has refused three times cannot change a key, `wrap-refused`: another holder does.)
+      const wraps = await this.wrapsOk(st, b.wraps, x, expect.some(w => w.fresh !== undefined || w.key !== undefined) ? Math.max(limit('wrapsBatch'), 2000) : limit('wrapsBatch'), true);
       for (const w of expect) if (!wraps.some(g => g.s === w.s && g.e === w.e && g.to === w.to)) refuse('bad-wrap', { why: 'missing', s: w.s, e: w.e, to: w.to });
       // 5. One team a person, claimed in the address's own Mailbox before anything is stored.
       const claimed = [];
