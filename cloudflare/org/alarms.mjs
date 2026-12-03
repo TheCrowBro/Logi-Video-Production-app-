@@ -36,11 +36,11 @@ export async function onStart(team) {
 // The admin deletes the team: S1's op_end asks here, inside the team's queue, before it takes the `end` entry and
 // destroys the team. Every subscription is cancelled first (if Stripe cannot be asked this refuses, and the team
 // stays). A cancellation cannot be undone, so an entry the log is going to refuse cancels nothing: it is put to the
-// same tests the log puts it to next (team.mjs append: its place, the time rule, the log's size, and reduce(), which
-// checks its signature, its time and everything else), and if one fails, nothing is done here and the log refuses it.
+// same tests the log puts it to next (team.mjs append: the time rule, the log's size, and reduce(), which checks its
+// place in the chain, its signature, its time and everything else), and if one fails, nothing is done here and the
+// log refuses it. (op_end has made sure there is an entry, and that it is an `end`.)
 export async function onEnd(team, b) {
-  const e = b && b.entry, st = team.state;
-  if (!e || typeof e !== 'object' || e.prev !== st.head) return;
+  const e = b.entry, st = team.state;
   if (Number.isInteger(e.at) && e.at > team.now() + limit('clockSkewMs', 10 * MIN) && e.at !== st.at + 1) return;
   if (st.n + 1 > LIMITS.logEntries + LIMITS.logAdminExtra) return;
   try { await reduce(st, e); } catch { return; }
