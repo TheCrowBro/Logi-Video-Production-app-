@@ -124,7 +124,48 @@ export function unread(room) {
 const jobKey = j => [j.room, 'j', j.id];
 const jobOut = j => ({ id: j.id, room: j.room, text: j.text, mentions: j.mentions, original: j.original, at: j.at, items: j.items.map(i => ({ name: i.name, type: i.type, size: i.size, fid: i.fid || '', desc: i.desc || null, thumb: i.thumb || '', w: i.w || 0, h: i.h || 0, secs: i.secs || 0, state: i.state === 'done' ? 'done' : i.fid ? 'up' : 'wait' })) });
 const keepJob = async j => { try { await (await idb.open()).put('msgs', jobKey(j), jobOut(j)); } catch { /* the cache is closed: the job goes on in memory */ } };
-const dropJob = async j => { jobs.delete(j.id); try { await (await idb.open()).del('msgs', jobKey(j)); } catch { /* closed */ } touch(j.room); };
+// (the job's lock is let go only once the job has left the cache: a tab that waits for it then finds it gone)
+const dropJob = async j => { jobs.delete(j.id); if (j.waitCtl) j.waitCtl.abort(); try { await (await idb.open()).del('msgs', jobKey(j)); } catch { /* closed */ } touch(j.room); if (j.free) j.free(); };
+// A job as the cache keeps it, made ready to go on: a file that had not begun cannot (the person's own file is gone).
+const fromKept = kept => ({ ...kept, items: kept.items.map(i => ({ ...i, file: null, state: i.state === 'done' ? 'done' : i.fid ? 'up' : 'lost' })), state: 'wait', error: '', running: false, loaded: true });
+// One tab sends a job: the one that holds the job's own lock (a Web Lock, held until the job is let go or the tab
+// closes). Another tab of the same browser (§5.7: the outbox and everything that talks to the server belong to one
+// tab) shows the job as being sent in another window, with nothing to press, and waits for the lock. When it gets it,
+// the job has either gone (that window sent it) or is still in the cache (that window closed first): then it goes on
+// here. Where there are no Web Locks only one tab can open the team, so the job is this tab's.
+const hasLocks = () => typeof navigator !== 'undefined' && !!navigator.locks && typeof navigator.locks.request === 'function';
+function claim(j, wait = false) {
+  if (j.owned) return Promise.resolve(true);
+  if (!hasLocks()) { j.owned = true; return Promise.resolve(true); }
+  return new Promise(res => {
+    navigator.locks.request('vdex-chat-job-' + j.id, wait ? { signal: j.waitCtl.signal } : { ifAvailable: true }, lock => {
+      if (!lock) { res(false); return undefined; }
+      j.owned = true; res(true);
+      return new Promise(free => { j.free = () => { j.owned = false; j.free = null; free(); }; });
+    }).catch(() => res(false));
+  });
+}
+async function take(j) {
+  if (j.taking) return;
+  j.taking = true;
+  try {
+    if (await claim(j)) return runJob(j);
+    j.state = 'other'; j.error = ''; touch(j.room);
+    j.waitCtl = new AbortController();
+    if (!(await claim(j, true)) || jobs.get(j.id) !== j) { if (j.free) j.free(); return; }   // no longer waited for (another team)
+    let kept = null; try { kept = await (await idb.open()).get('msgs', jobKey(j)); } catch { /* closed */ }
+    if (!kept) { jobs.delete(j.id); if (j.free) j.free(); touch(j.room); return; }            // the other window sent it
+    Object.assign(j, fromKept(kept)); runJob(j);
+  } finally { j.taking = false; }
+}
+// A job taken up from the cache may have reached the outbox already: Vdex closed between handing its message over and
+// letting the job go (two writes). Then its message is there, sent or waiting: the one that names its files, or with
+// no files the one with its very words written after it. It is not sent again.
+async function handedOver(team, j, list) {
+  const fids = new Set(list.map(f => f.fid));
+  let there; try { there = await sync.room(team, j.room); } catch { return false; }
+  return there.some(m => m.mine && !m.gone && (fids.size ? (m.files || []).some(f => fids.has(f.fid)) : !(m.files || []).length && m.text === j.text && m.at >= j.at));
+}
 const thumbBudget = n => Math.max(LIMITS.thumbMinBytes, Math.floor(LIMITS.thumbsBytes / Math.max(1, n)));
 const isPhoto = f => /^image\/(jpeg|png|webp|gif|heic|heif|avif|bmp)$/i.test(f.type || '') || /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(f.name || '');
 const isVideo = f => /^video\//i.test(f.type || '') || /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name || '');
@@ -141,6 +182,7 @@ const whyText = code => WHY[code] || 'The server did not take it (' + code + ').
 
 function runJob(j) {
   if (j.running || !T) return;
+  if (!j.owned) { take(j); return; }
   j.running = true; j.state = 'run'; j.error = ''; j.ctl = new AbortController();
   const team = T, signal = j.ctl.signal;
   (async () => {
@@ -164,7 +206,7 @@ function runJob(j) {
     const lost = j.items.filter(i => i.state === 'lost');
     if (lost.length && !j.goWithout) { j.state = 'lost'; j.error = (lost.length === 1 ? lost[0].name + ' was' : plural(lost.length, 'file', 'files') + ' were') + ' not kept while Vdex was closed. Add ' + (lost.length === 1 ? 'it' : 'them') + ' again in a new message, or send this one without.'; return; }
     const list = j.items.filter(i => i.state === 'done' && i.desc).map(i => ({ ...i.desc, ...(i.thumb ? { thumb: i.thumb } : {}), ...(i.w && i.h ? { w: i.w, h: i.h } : {}), ...(i.secs ? { secs: i.secs } : {}) }));
-    if (list.length || j.text.trim()) await outbox.message(team, { room: j.room, text: j.text, mentions: j.mentions, files: list });
+    if ((list.length || j.text.trim()) && !(j.loaded && await handedOver(team, j, list))) await outbox.message(team, { room: j.room, text: j.text, mentions: j.mentions, files: list });
     await dropJob(j);
   })().catch(e => {
     if (signal.aborted) return;                                       // stopped by the person: said where it was stopped
@@ -185,7 +227,7 @@ async function loadJobs() {
   for (const { key } of await db.all('msgs', { keys: true })) {
     if (!Array.isArray(key) || key[1] !== 'j' || jobs.has(key[2])) continue;
     const kept = await db.get('msgs', key); if (!kept) continue;
-    const j = { ...kept, items: kept.items.map(i => ({ ...i, file: null, state: i.state === 'done' ? 'done' : i.fid ? 'up' : 'lost' })), state: 'wait', error: '', running: false };
+    const j = fromKept(kept);
     jobs.set(j.id, j); runJob(j);
   }
 }
@@ -252,13 +294,20 @@ function fileEl(f) {
 // was away when it was made, hears nothing of it from a pull (a pull says only each room's last number). So a thread
 // asks for its room's newest page again when it opens and, while this device polls, after each poll; what it brings
 // is verified like any other message, and a version this device has already seen is never taken again.
-const asking = new Set();
+// sure: room → the room's last number as this device counted it when a fetch of the room's newest page last came back.
+// A number up to it with no message behind it is one the server did not give or this device refused: it never comes,
+// and a reader may read past it. A number above it may be a message that simply has not been fetched yet.
+const asking = new Set(), sure = new Map();
+const countOf = room => { const c = T && T.rooms().find(x => x.room === room); return c ? c.seq : 0; };
 async function fresh(room) {
   const team = T, x = team && team._;
   if (!x || !x.sync || typeof x.sync.tail !== 'function' || typeof x.run !== 'function' || !x.leader || asking.has(room) || !online()) return;
   asking.add(room);
-  try { await x.run(() => x.sync.tail(room)); } catch (e) { if (!(e && (e.name === 'ApiError' || (x.sync.Stop && e instanceof x.sync.Stop)))) console.warn('org:', e); } finally { asking.delete(room); }
-  if (team === T) touch(room);
+  const counted = countOf(room); let got = false;
+  try { await x.run(() => x.sync.tail(room)); got = true; } catch (e) { if (!(e && (e.name === 'ApiError' || (x.sync.Stop && e instanceof x.sync.Stop)))) console.warn('org:', e); } finally { asking.delete(room); }
+  if (team !== T) return;
+  if (got) sure.set(room, Math.max(sure.get(room) || 0, counted));
+  touch(room);
 }
 // Threads of a room are told when something of theirs changed. `soft`: only a job's progress moved.
 function touch(room, soft = false) { for (const t of threads) if (t.room === room) t.changed(soft); }
@@ -278,11 +327,18 @@ function mount(el, opts = {}) {
   /* ---- what the thread holds ---- */
   const entry = () => (T && T.rooms().find(x => x.room === room)) || null;
   const mark = () => { const c = entry(); return c ? c.read : 0; }, roomSeq = () => { const c = entry(); return c ? c.seq : 0; };
-  // The room's last number as the server counted it when this thread last read the room. It can be above the newest
-  // message here: a message this device refused (it did not verify) keeps its number and is never shown. Reading the
-  // room reads up to that number, so a count never waits on a message that will not come.
-  let known = 0;
+  // How far reading this room may go beyond its newest message here. A message this device refused (it did not verify)
+  // keeps its number and is never shown: reading the room reads past it, so a count never waits on a message that will
+  // not come. But only a number the room's newest page came back without (`sure`), and never a message held back until
+  // its key arrives: a number the device has simply not fetched yet is a message that will come, and must stay unread.
+  let known = 0, askedFor = 0;
   const top = () => Math.max(0, ...held.keys());
+  async function readable(counted) {
+    let n = Math.min(counted, sure.get(room) || 0), from = top() + 1;
+    if (n < from) return 0;
+    try { for (const { key, value } of await (await idb.open()).all('msgs', { from: [room, from], to: [room, n] })) if (Array.isArray(key) && typeof key[1] === 'number' && !(value && value.ok)) { n = Math.min(n, key[1] - 1); break; } } catch { return 0; }
+    return n;
+  }
   async function refresh() {
     if (dead || !T || !room) return;
     const my = ++turn, counted = roomSeq();
@@ -303,7 +359,11 @@ function mount(el, opts = {}) {
       from = older[0].seq;
     }
     waiting = page.filter(m => m.pending);
-    known = Math.max(known, counted);
+    known = Math.max(known, await readable(counted));
+    if (dead || my !== turn) return;
+    // A count beyond what is here, not yet checked against the room's newest page: it is fetched once (a fetch that
+    // fails leaves it unread, and the next pull asks again).
+    if (counted > top() && counted > (sure.get(room) || 0) && counted > askedFor) { askedFor = counted; fresh(room); }
     if (mark0 === null) mark0 = mark();
     render();
   }
@@ -331,7 +391,7 @@ function mount(el, opts = {}) {
     const n = Math.max(top(), known); if (n > mark() && n > lastSeen) { lastSeen = n; outbox.read(T, room, n).catch(() => {}); }
   }
   const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver(es => { endSeen = es.some(e => e.isIntersecting); seen(); }, { threshold: 0 }) : null;
-  const onFront = () => seen();
+  const onFront = e => { seen(); if (e && e.type === 'visibilitychange' && document.visibilityState === 'visible') fresh(room); };   // back in front: what changed meanwhile
   // A thread that was at its end stays there when its room changes (the composer grows, a phone's keyboard opens).
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (atEnd && drawn) list.scrollTop = list.scrollHeight; }) : null;
 
@@ -414,8 +474,9 @@ function mount(el, opts = {}) {
     const done = j.items.filter(i => i.state === 'done').length, total = j.items.length, now = j.items.find(i => i.state === 'up' || i.state === 'prep');
     const part = now && now.n ? ' · ' + Math.round(100 * (now.sent || 0) / now.n) + '%' : '';
     const wait = j.state === 'wait' ? (online() ? 'Waiting to send ' + plural(total, 'file', 'files') : 'Waiting for a connection to send ' + plural(total, 'file', 'files') + '. Keep Vdex open: a file that has not started is not kept if it closes.')
-      : j.state === 'run' ? (now && now.state === 'prep' ? 'Getting ' + now.name + ' ready' : 'Sending file ' + Math.min(total, done + 1) + ' of ' + total + part) : '';
-    const buttons = j.state === 'err' ? [h('button', { class: 'btn ghost small', type: 'button', onclick: () => runJob(j) }, 'Try again'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => discardJob(j) }, 'Discard')]
+      : j.state === 'run' ? (now && now.state === 'prep' ? 'Getting ' + now.name + ' ready' : 'Sending file ' + Math.min(total, done + 1) + ' of ' + total + part)
+        : j.state === 'other' ? 'Sending in another Vdex window' : '';
+    const buttons = j.state === 'other' ? null : j.state === 'err' ? [h('button', { class: 'btn ghost small', type: 'button', onclick: () => runJob(j) }, 'Try again'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => discardJob(j) }, 'Discard')]
       : j.state === 'lost' ? [h('button', { class: 'btn ghost small', type: 'button', onclick: () => { j.goWithout = true; runJob(j); } }, 'Send without'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => discardJob(j) }, 'Discard')]
         : [h('button', { class: 'btn ghost small', type: 'button', onclick: () => discardJob(j) }, 'Stop and discard')];
     return msgEl({ id: 'job-' + j.id, seq: 0, mid: T.me.mid, mine: true, at: j.at, text: j.text, mentions: j.mentions, files: j.items.map(i => ({ name: i.name, size: i.size, thumb: i.thumb, note: i.state === 'done' ? 'Sent' : i.state === 'lost' ? 'Not kept' : bytesText(i.size) })), pending: true }, { job: true, wait, problem: j.state === 'err' || j.state === 'lost' ? j.error : '', buttons });
@@ -615,9 +676,9 @@ function mount(el, opts = {}) {
     t.room = room; root.dataset.room = room;
     threads.add(t);
     const mine = d => d && (d.room === room || (Array.isArray(d.rooms) && d.rooms.includes(room)));
-    teamOffs.push(T.on('change', d => { if (mine(d) || (d && d.log)) refresh(); }), T.on('unread', d => { if (mine(d)) refresh(); }), T.on('sync', d => { if (mine(d)) refresh(); if (!compact && d && d.why === 'poll' && live.state() !== 'socket') fresh(room); }),
+    teamOffs.push(T.on('change', d => { if (mine(d) || (d && d.log)) refresh(); }), T.on('unread', d => { if (mine(d)) refresh(); }), T.on('sync', d => { if (mine(d)) refresh(); if (d && d.why === 'poll' && live.state() !== 'socket') fresh(room); }),
       T.on('refused', d => { if (mine(d)) refresh(); }), T.on('billing', () => { footState = null; render(); }), T.on('gone', () => { footState = null; render(); }), T.on('alert', () => { footState = null; render(); }),
-      api.on('online', () => render()), api.on('offline', () => render()));
+      api.on('online', () => { render(); fresh(room); }), api.on('offline', () => render()));
     if (io) io.observe(end);
     if (ro && !compact) ro.observe(list);
     document.addEventListener('visibilitychange', onFront); window.addEventListener('focus', onFront);
@@ -652,7 +713,8 @@ export async function start() {
   if (team === T && T) return css();
   for (const off of offs.splice(0)) { try { off(); } catch { /* gone */ } }
   for (const t of [...threads]) t.destroy();
-  jobs.clear(); drafts.clear(); said.clear();
+  for (const j of jobs.values()) { if (j.ctl) j.ctl.abort(); if (j.waitCtl) j.waitCtl.abort(); if (j.free) j.free(); }
+  jobs.clear(); drafts.clear(); said.clear(); sure.clear();
   T = team;
   if (!T) return;
   const timers = new Map();

@@ -573,6 +573,40 @@ async function filesGroup(browser, org) {
   r = await b.page.evaluate(async () => ({ jobs: (await O.leaks()).msgs.filter(k => k.includes('"j"')).length, pending: (await O.files.pending(O.team)).length }));
   ok('…and nothing of the finished job is left waiting on the sender\'s device', r.jobs === 0 && r.pending === 0, r);
 
+  // --- a second tab of the same browser opens while a file is on its way: the tab that began it sends it, once ---
+  const putsAt = [];
+  const slowPut = async route => { const q = route.request(); if (q.method() === 'PUT') { putsAt.push(Number(new URL(q.url()).pathname.split('/').pop())); await sleep(3000); } return route.continue(); };
+  await b.ctx.route(isChunk, slowPut);
+  const big13 = Buffer.alloc(13 * MiB); for (let i = 0; i < big13.length; i += 4096) big13[i] = (i >> 12) & 255; big13.write('TEAM-SECRET', 50);
+  await attach(b, [{ name: 'TEAM-SECRET two tabs.bin', mimeType: 'application/octet-stream', buffer: big13 }]);
+  await b.page.fill(S + ' .org-input', 'TEAM-SECRET sent while a second tab opened'); await b.page.click(S + ' .org-send');
+  await until(() => putsAt.length >= 1, 20000);
+  const tab2 = { ctx: b.ctx, errors: [] };
+  tab2.page = await b.ctx.newPage(); tab2.page.on('pageerror', e => tab2.errors.push(e.message));
+  await tab2.page.goto(URL0); await tab2.page.waitForSelector('#rolodex .drum-btn'); await tab2.page.evaluate(tools);
+  await tab2.page.evaluate(async () => { O.team = await O.space.resume(); O.space.show(true); await O.shell(); });
+  await openGeneral(tab2);
+  const seen2 = [], two = async () => { const l = (await msgs(tab2)).filter(m => /sent while a second tab/.test(m.text)); seen2.push(...l); return l; };
+  r = await until(async () => { const m = (await two()).find(x => x.pending); return m && /another Vdex window/.test(m.note) && m; }, 15000);
+  ok('a second tab shows a message whose file the first tab is sending as being sent in another Vdex window, with nothing to press', r && r.buttons.length === 0 && !r.problem, r || seen2.slice(-1));
+  r = await until(async () => { const m = (await msgs(a)).pop(); return m.text === 'TEAM-SECRET sent while a second tab opened' && m; }, 60000);
+  const gone2 = await until(async () => !(await two()).some(m => m.pending), 15000);
+  await sleep(1500); await even(a, b);
+  const perChunk = {}; for (const i of putsAt) perChunk[i] = (perChunk[i] || 0) + 1;
+  ok('…the first tab sends it: each sealed chunk once, and the others get the message once, with its file', r && r.files.length === 1 && Object.keys(perChunk).join() === '0,1,2,3' && Object.values(perChunk).every(n => n === 1) && (await msgs(a)).filter(m => m.text === 'TEAM-SECRET sent while a second tab opened').length === 1, [perChunk, r]);
+  ok('…and the second tab never said the file was lost, nor offered to send the message without it; once it went, it shows it as sent', gone2 === true && !seen2.some(m => m.problem || m.buttons.some(x => /Send without|Discard/.test(x))) && tab2.errors.length === 0, [gone2, seen2.filter(m => m.problem || m.buttons.length).slice(0, 2), tab2.errors]);
+  await tab2.page.close(); await b.ctx.unroute(isChunk, slowPut);
+
+  // --- Vdex closed just after a message with files went to the outbox, before its job was let go (two writes) ---
+  // (the job is put back as it was in that moment: every file up, the message already handed over)
+  await b.page.evaluate(async () => {
+    const m = (await O.room('g')).find(x => x.text === 'TEAM-SECRET sent while a second tab opened'), f = m.files[0], db = await O.idb.open();
+    await db.put('msgs', ['g', 'j', 'crashed1'], { id: 'crashed1', room: 'g', text: m.text, mentions: [], original: false, at: Date.now() - 60000, items: [{ name: f.name, type: f.type, size: f.size, fid: f.fid, desc: { fid: f.fid, name: f.name, type: f.type, size: f.size, n: f.n, key: f.key, nonce: f.nonce }, thumb: '', w: 0, h: 0, secs: 0, state: 'done' }] });
+  });
+  await reopen(b); await openGeneral(b); await sleep(3000); await even(a, b); await sleep(1000);
+  r = { a: (await msgs(a)).filter(m => m.text === 'TEAM-SECRET sent while a second tab opened').length, b: (await msgs(b)).filter(m => m.text === 'TEAM-SECRET sent while a second tab opened').length, jobs: await b.page.evaluate(async () => (await O.leaks()).msgs.filter(k => k.includes('"j"')).length) };
+  ok('a message with files taken up again after Vdex closed between handing it to the outbox and letting its job go is not sent a second time', r.a === 1 && r.b === 1 && r.jobs === 0, r);
+
   // --- a restart before a file had begun: said plainly, and the rest can go without it ---
   block = 0; seen.length = 0;
   await b.ctx.route(isChunk, watch);
@@ -739,6 +773,52 @@ async function pollGroup(browser, org) {
   // (What follows such a number is the modules' business, not the screen's: a message that names it as the one before
   // is taken or refused by sync, spec 133. Here the stand-in hides a message the sender itself holds.)
   await c.ctx.unroute(isRoom);
+
+  // --- a message the device could not fetch yet (the room's page failed: a busy server, a dropped connection) ---
+  // The pull says the room has one more; the page that would bring it fails. That number is a message that will come,
+  // not one that never will: the thread must not read past it, or it arrives already read, its mention lost.
+  let failRoom = true;
+  const busy = route => (failRoom ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"server"}' }) : route.continue());
+  await c.ctx.route(isRoom, busy);
+  await a.page.evaluate(async cm => { await O.outbox.message(O.team, { room: 'g', text: 'TEAM-SECRET @cy are you free', mentions: [cm] }); await O.settle(); }, t.cmid);
+  const n6 = await a.page.evaluate(() => O.count('g').seq);
+  await until(async () => (await c.page.evaluate(() => O.count('g'))).seq === n6, 15000);
+  await openGeneral(c); await sleep(2500);
+  r = { count: await c.page.evaluate(() => O.count('g')), shown: await texts(c) };
+  ok('a thread whose newest message could not be fetched does not read past it: the mark stays below the number the server counts', r.count.seq === n6 && r.count.read === n6 - 1 && !r.shown.some(x => /are you free/.test(x)), r);
+  await closeChat(c);
+  failRoom = false;
+  r = await until(async () => { const u = await unreadOf(c, 'g'); return u.n === 1 && u.mention && { u, pill: await pill(c), read: await c.page.evaluate(() => O.count('g').read) }; }, 15000);
+  ok('…so once it arrives it is unread, and a mention, as it should be', r && r.pill === '@ 1 new message' && r.read === n6 - 1, r || [await unreadOf(c, 'g'), await pill(c)]);
+  await c.ctx.unroute(isRoom, busy);
+  await openGeneral(c);
+  await until(async () => (await c.page.evaluate(() => O.count('g').read)) === n6, 15000);
+  await closeChat(c);
+
+  // --- a message held back until its key arrives: the thread does not read past it either ---
+  const hold = new Set();
+  const holding = async route => { let res, body; try { res = await route.fetch(); body = await res.json(); } catch { return route.continue().catch(() => {}); } if (Array.isArray(body.msgs)) body.msgs = body.msgs.filter(m => !hold.has(m.seq)); return route.fulfill({ response: res, json: body }); };
+  await c.ctx.route(isRoom, holding);
+  const n7 = n6 + 1; hold.add(n7);
+  await say(a, 'TEAM-SECRET sealed with a key cy has not got yet');
+  await until(async () => (await c.page.evaluate(() => O.count('g'))).seq === n7, 15000);
+  // (kept as js/org/sync.js keeps a message whose key has not arrived: its row in the cache, marked as waiting for it)
+  await c.page.evaluate(async n => { const db = await O.idb.open(); await db.put('msgs', ['g', n], { seq: n, id: 'AAAAAAAAAAAAAAAAAAAAAA', ver: 1, ok: false, why: 'epoch' }); }, n7);
+  await openGeneral(c); await sleep(2500);
+  r = await c.page.evaluate(() => O.count('g'));
+  ok('…nor past a message this device holds back until its key arrives', r.seq === n7 && r.read === n6, r);
+  await closeChat(c);
+  await c.ctx.unroute(isRoom, holding);
+
+  // --- the Team page's card on a device that polls: an edit and a deletion reach it too ---
+  await say(a, 'TEAM-SECRET my home address is 1 Example Street');
+  await say(a, 'TEAM-SECRET a card line');
+  const card2 = async () => (await texts(c, '#org-stub .org-chat-card')).slice(-2).join('|');
+  await until(async () => (await card2()) === 'TEAM-SECRET my home address is 1 Example Street|TEAM-SECRET a card line', 15000);
+  await menuOf(a, 'TEAM-SECRET my home address'); await pickMenu(a, 'Delete'); await a.page.click('.org-ask .btn.danger');
+  await menuOf(a, 'TEAM-SECRET a card line'); await pickMenu(a, 'Edit'); await a.page.fill(S + ' .org-input', 'TEAM-SECRET a card line, edited'); await a.page.press(S + ' .org-input', 'Enter');
+  r = await until(async () => (await card2()) === '(deleted)|TEAM-SECRET a card line, edited', 15000);
+  ok('with only the Team page open on a device that polls, a deletion and an edit reach its General card: the deleted words leave the screen', r === true, await card2());
 
   for (const d of [a, c]) ok('no script error on a device', d.errors.length === 0, d.errors);
   ok('nothing was sent in plain by the polling device either', c.plainSent.length === 0 && !(await c.page.evaluate(() => O.leaks())).marker, c.plainSent);
