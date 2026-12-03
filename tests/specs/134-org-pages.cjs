@@ -529,6 +529,8 @@ async function stateGroup(browser, org, admin, m) {
     await send(admin, 'lk1'); await sleep(800);
     r = await m.page.evaluate(async () => { const st = await import('./js/store.js'), l = await import('./js/link.js'); return { team: st.db.logs.some(x => x.id === 'lk1'), mine: st.personalDb().logs.some(x => x.id === 'lk1'), error: l.link.error, toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|') }; });
     ok('a log from a device showing another Vdex is refused: kept in neither of the member’s, with a sentence', !r.team && !r.mine && /showing another Vdex than this one/.test(r.error) && /showing another Vdex than this one/.test(r.toast), r);
+    const told = await admin.page.evaluate(() => import('./js/link.js').then(l => l.link.error));
+    ok('…and the device in the other Vdex is told the same from the member’s hello, though the member sent it nothing', /showing another Vdex than this one/.test(told), told);
     // (as when the browser's list of fetched files is full, and the shell cannot tell link.js was ever loaded)
     await admin.page.evaluate(() => performance.clearResourceTimings());
     await showSpace(admin, 'team'); await sleep(500);
