@@ -768,7 +768,8 @@ async function rulesGroup(browser, org) {
   const room9 = await a.page.evaluate(() => O.roomOf('old9'));
   await a.page.evaluate(async rm => { await O.say(rm, 'TEAM-SECRET the one nobody can read'); await O.say(rm, 'TEAM-SECRET the one we can'); O.set('bookings', 'old9', { date: O.day(-460) }); await O.settle(); }, room9);
   await until(async () => (await card(a)).count === '1 booking is ready to archive.');
-  await a.ctx.route(/\/org\/.*\/export/, async route => { const res = await route.fetch(), body = await res.json(); body.msgs = (body.msgs || []).filter(m => !(m.room === room9 && m.seq === 1)); route.fulfill({ response: res, json: body }); });
+  const hide9 = new Set([1]);
+  await a.ctx.route(/\/org\/.*\/export/, async route => { const res = await route.fetch(), body = await res.json(); body.msgs = (body.msgs || []).filter(m => !(m.room === room9 && hide9.has(m.seq))); route.fulfill({ response: res, json: body }); });
   const msgs9 = (await org.peek({ team: tid })).count.msgs;
   await press(a, 'Archive now');
   r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c.bad && c; }, 60000);
@@ -779,11 +780,17 @@ async function rulesGroup(browser, org) {
   await press(a, 'Archive without them');
   r = await card(a);
   const asked9 = r && /^Archive “TEAM-SECRET unread one” without 1 message this device could not read and check \(number 1 of the chat\)\?/.test(r.ask);
+  // (before the yes, another message comes that this device cannot read either: the yes was not to that one)
+  await b.page.evaluate(rm => O.say(rm, 'TEAM-SECRET another nobody can read'), room9); hide9.add(3);
+  await press(a, 'Archive without them');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && (c.bad || c.done) && c; }, 60000);
+  ok('…a yes to the message the question named does not leave out one that came since: nothing is archived, and the card says so and offers again', r && r.done === '' && archives(a) === 6 && /^More of the chat of “TEAM-SECRET unread one” could not be copied since you were asked: 2 messages this device could not read and check \(numbers 1, 3 of the chat\)\. Nothing was deleted\.$/.test(r.bad) && r.buttons.includes('Archive without them'), r && [r.bad, r.done, archives(a)]);
+  await press(a, 'Archive without them');
   const nf11 = g.files.length;
   await press(a, 'Archive without them');
   r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && (c.bad || c.done) && c; }, 60000);
   const z9 = g.files[nf11] ? unzipAll(g.files[nf11].bytes) : { files: {}, names: [] }, chat9 = JSON.parse(z9.files['chat.json'] || '{}'), peek9 = await org.peek({ team: tid });
-  ok('a booking skipped for a message this device could not read, on two runs a day apart, is archived through "Archive without them": the copy is confirmed (the server\'s row for that message is the one left out), chat.json lists it, and the chat is gone from the server', offered9 && asked9 && r && /^1 booking archived/.test(r.done) && r.bad === '' && archives(a) === 7 && opens(z9) && chat9.leftOut && JSON.stringify(chat9.leftOut.messages) === '[1]' && chat9.messages.length === 1 && chat9.messages[0].text === 'TEAM-SECRET the one we can' && peek9.count.msgs === msgs9 - 2 && r.count === 'No booking is ready to archive.', [offered9, asked9, r && [r.done, r.bad, r.count], archives(a), chat9.leftOut, peek9.count.msgs, msgs9]);
+  ok('a booking skipped for a message this device could not read, on two runs a day apart, is archived through "Archive without them": the copy is confirmed (the server\'s rows for those messages are the ones left out), chat.json lists it, and the chat is gone from the server', offered9 && asked9 && r && /^1 booking archived/.test(r.done) && r.bad === '' && archives(a) === 7 && opens(z9) && chat9.leftOut && JSON.stringify(chat9.leftOut.messages) === '[1,3]' && chat9.messages.length === 1 && chat9.messages[0].text === 'TEAM-SECRET the one we can' && peek9.count.msgs === msgs9 + 1 - 3 && r.count === 'No booking is ready to archive.', [offered9, asked9, r && [r.done, r.bad, r.count], archives(a), chat9.leftOut, peek9.count.msgs, msgs9]);
   await a.ctx.unroute(/\/org\/.*\/export/);
   // (one more booking, whose chat is whole, for the banner)
   await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'old8', title: 'TEAM-SECRET the last one', date: O.day(-405), status: 'Done', crew: [], gear: [], kits: [] }); await O.settle(); });
