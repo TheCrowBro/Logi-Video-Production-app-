@@ -19,6 +19,7 @@ import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
 import { sealRecord, sealMessage, pvOf, EnvelopeError } from './envelope.js';
 import { check } from './shape.js';
+import { merge3, MergeError } from './merge3.js';
 import { ApiError } from './api.js';
 import * as live from './live.js';
 
@@ -56,17 +57,44 @@ async function load(x, first = false) {
     x.items.set(key, value); if (value.kind === 'rec') x.byRid.set(value.rid, key); if (value.kind === 'msg') x.byMsg.set(value.id, key);
   }
   if (!x.leader) { for (const [, it] of edits) { if (it.edit) x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kindOf(it.rid), it.edit.body), base: it.edit.base || null, at: it.at }); else x.local.delete(it.rid); } for (const [k, it] of mine) x.items.set(k, it); return; }
-  const taken = [];
+  const taken = [], asked = [];
   for (const [, it] of edits) {
     const had = x.local.get(it.rid), kind = kindOf(it.rid);
     if (!it.edit) x.local.delete(it.rid);
+    else if (has(it.edit, 'from')) { const why = await takeOver(x, it, had); if (why) asked.push([it.rid, why]); }
     else { x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kind, it.edit.body), base: had ? had.base : it.edit.base || null, at: it.at }); if (!had) await x.sync.rebase(it.rid); }   // (a version this tab took in meanwhile: merged, as from any device)
     if (!taken.includes(it.rid)) taken.push(it.rid);
   }
   for (const [, it] of reads) await readNow(x, it.room, it.seq);
   if (first) for (const rid of x.local.keys()) if (!x.byRid.has(rid) && !taken.includes(rid)) taken.push(rid);   // (an edit whose place in the queue was never written: queued again)
   if (taken.length) await queue(x, taken);
+  for (const [rid, why] of asked) await fail(x, rid, why);
   if (edits.length || reads.length) await x.db.tx(['out'], t => { for (const [key] of [...edits, ...reads]) t.del('out', key); });
+}
+// An edit handed over by a tab that follows: what the person changed of what that tab's page showed (`from`), put on
+// top of what this tab holds now (its own edit that waits, or the version it holds), exactly as a version from another
+// device would be merged with it (§5.7, §8.6). A field both tabs changed keeps the later (the follower's) and offers the
+// other; a record deleted meanwhile goes to Not saved; one deleted there over a newer version stays deleted, said.
+async function takeOver(x, it, had) {
+  const rid = it.rid, kind = kindOf(rid), text = x.sync.text, k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null;
+  const held = row && row.ok && row.ver > 0 ? { ver: row.ver, body: row.body } : null;
+  const now = had ? had.body : held ? held.body : null, base = had ? had.base : held || it.edit.base || null;
+  let body = it.edit.body, why = '';
+  if (text(kind, it.edit.from) !== text(kind, now)) {
+    try {
+      const m = merge3(kind, it.edit.from, body, now);
+      if (m.gone === 'theirs') why = 'deleted';
+      else if (m.gone === 'mine') { body = null; x.sync.notice({ id: 'kept-deleted:' + rid + ':' + (held ? held.ver : 0), kind: 'deleted-over', rid }); }
+      else {
+        const t2 = text(kind, m.merged);
+        if (t2.startsWith('bad:') && !text(kind, body).startsWith('bad:')) why = 'merge';
+        else { body = m.merged === null || t2.startsWith('bad:') ? m.merged : check(kind, m.merged).body; if (m.conflicts.length) await x.sync.keepConflict(rid, m.conflicts); }
+      }
+    } catch (e) { if (!(e instanceof MergeError)) throw e; why = 'merge'; }
+  }
+  if (!why && held && text(kind, body) === text(kind, held.body)) { x.local.delete(rid); return ''; }   // as this tab holds it: nothing waits
+  x.local.set(rid, { body, text: text(kind, body), base, at: it.at });
+  return why;
 }
 
 /* ------------------------------------------------ records that wait ------------------------------------------------ */
@@ -82,7 +110,7 @@ export function record(team, rid) {
 // In a tab that follows: each edit goes into the queue as it is, for the tab that leads to take in.
 async function hand(x, rids) {
   const keys = [];
-  for (const rid of rids) { const loc = x.local.get(rid), key = nextKey(x); x.items.set(key, { kind: 'rec', rid, edit: loc ? { body: loc.body, base: loc.base || null } : null, tries: 0, error: '', at: Date.now() }); x.byRid.set(rid, key); keys.push(key); }
+  for (const rid of rids) { const loc = x.local.get(rid), key = nextKey(x); x.items.set(key, { kind: 'rec', rid, edit: loc ? { body: loc.body, base: loc.base || null, ...(has(loc, 'from') ? { from: loc.from } : {}) } : null, tries: 0, error: '', at: Date.now() }); x.byRid.set(rid, key); keys.push(key); }
   await x.db.tx(['out'], t => { for (const key of keys) putItem(x, key, t); });
 }
 async function queue(x, rids) {
