@@ -35,6 +35,7 @@
 // org.logs                             every line the Worker wrote to its log: { level, message }
 // org.peek({ team | mailbox | trial | meter | name })   what an object holds (tests/org-worker-entry.mjs)
 // org.alarm({ team | mailbox | meter })                 runs that object's alarm now
+// org.flush(within = 6000)             runs now every team's alarm set to go off within that many ms (rulings-7, 15)
 // org.cpu({ entries, wraps })          processor time for reduce() and checkWrap(), measured inside workerd
 // org.hooks({ mayWrite: 'read-only' | 'over-seats', maySeat, seats, state, quota } | { reset: true })
 //                                      stands in for S2's billing through the same `hooks` object S2 fills (§25.16)
@@ -134,6 +135,7 @@ async function startOrg(options = {}) {
     skew: ms => org.set({ skew: ms }),
     peek: what => org.fetch('/_test/peek?' + new URLSearchParams(what)).then(r => r.body),
     alarm: what => org.fetch('/_test/alarm?' + new URLSearchParams(what), { method: 'POST' }).then(r => r.body),
+    flush: (within = 6000) => org.fetch('/_test/flush?within=' + within, { method: 'POST' }).then(r => r.body),
     cpu: body => org.fetch('/_test/cpu', { method: 'POST', body }).then(r => r.body),
     hooks: body => org.fetch('/_test/hooks', { method: 'POST', body }).then(r => r.body),
     trialClear: name => org.fetch('/_test/trial-clear?' + new URLSearchParams({ name }), { method: 'POST' }).then(r => r.body),

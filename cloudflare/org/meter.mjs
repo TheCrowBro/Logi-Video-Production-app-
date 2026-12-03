@@ -101,6 +101,15 @@ export class Meter {
     return reply({ ok: true });
   }
   op_owed_list() { return reply({ owed: [...this.sql.exec('SELECT sub, tid, why, amount, currency, paid, at FROM owed ORDER BY at DESC LIMIT 200')] }); }
+  // A subscription the list said was still being charged has now been cancelled (rulings-7, 5): it is no longer
+  // charged, so that line goes. What had been paid for it stays on the list, under the reason it was cancelled.
+  op_owed_cancelled(b, t) {
+    if (typeof b.sub !== 'string') return no('bad-request');
+    const sub = b.sub.slice(0, 200), was = this.one("SELECT amount FROM owed WHERE sub = ? AND why = 'uncancelled'", sub);
+    if (was && was.amount > 0) this.sql.exec('UPDATE owed SET why = ?, at = ? WHERE sub = ?', String(b.why || '').slice(0, 20), t, sub);
+    else if (was) this.sql.exec('DELETE FROM owed WHERE sub = ?', sub);
+    return reply({ ok: true });
+  }
   op_owed_drop(b) { this.sql.exec('DELETE FROM owed WHERE sub = ?', String(b.sub)); return reply({ ok: true }); }
   op_mail_peek(b, t) { return reply({ room: this.mailUsed(dayOf(t), b.cls) < shareOf(this.env, b.cls) }); }
 

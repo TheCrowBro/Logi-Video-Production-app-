@@ -795,7 +795,8 @@ async function pollGroup(browser, org) {
   ok('a thread whose newest message could not be fetched does not read past it: the mark stays below the number the server counts', r.count.seq === n6 && r.count.read === n6 - 1 && !r.shown.some(x => /are you free/.test(x)), r);
   await closeChat(c);
   failRoom = false;
-  r = await until(async () => { const u = await unreadOf(c, 'g'); return u.n === 1 && u.mention && { u, pill: await pill(c), read: await c.page.evaluate(() => O.count('g').read) }; }, 15000);
+  // (the pill is drawn again a moment after the count changes: it is waited for too)
+  r = await until(async () => { const u = await unreadOf(c, 'g'), p = await pill(c); return u.n === 1 && u.mention && p === '@ 1 new message' && { u, pill: p, read: await c.page.evaluate(() => O.count('g').read) }; }, 15000);
   ok('…so once it arrives it is unread, and a mention, as it should be', r && r.pill === '@ 1 new message' && r.read === n6 - 1, r || [await unreadOf(c, 'g'), await pill(c)]);
   await c.ctx.unroute(isRoom, busy);
   await openGeneral(c);
@@ -826,6 +827,31 @@ async function pollGroup(browser, org) {
   await menuOf(a, 'TEAM-SECRET a card line'); await pickMenu(a, 'Edit'); await a.page.fill(S + ' .org-input', 'TEAM-SECRET a card line, edited'); await a.page.press(S + ' .org-input', 'Enter');
   r = await until(async () => (await card2()) === '(deleted)|TEAM-SECRET a card line, edited', 15000);
   ok('with only the Team page open on a device that polls, a deletion and an edit reach its General card: the deleted words leave the screen', r === true, await card2());
+
+  // --- a second tab of the polling device: it follows the first, which alone asks the server. The first shows no chat at
+  // all here, so what the second shows comes of its own asking (its threads and card ask the leading tab, as a
+  // "Check again" does) and of each pull the leading tab tells it of ---
+  await c.page.evaluate(() => { O.cardOff(); });
+  const c2 = { ctx: c.ctx, errors: [] };
+  await openPage(c2);
+  r = await c2.page.evaluate(async () => { O.team = await O.space.resume(); O.space.show(true); await O.shell(); return O.team._.leader; });
+  ok('(a second tab of the polling device follows the first, which leads)', r === false && (await c.page.evaluate(() => O.team._.leader)) === true, r);
+  const card3 = async () => (await texts(c2, '#org-stub .org-chat-card')).slice(-1).join('|');
+  await say(a, 'TEAM-SECRET a line for the second tab');
+  ok('(a new message reaches the second tab\'s General card)', await until(async () => (await card3()) === 'TEAM-SECRET a line for the second tab', 15000), await card3());
+  await menuOf(a, 'TEAM-SECRET a line for the second tab'); await pickMenu(a, 'Edit'); await a.page.fill(S + ' .org-input', 'TEAM-SECRET a line for the second tab, edited'); await a.page.press(S + ' .org-input', 'Enter');
+  r = await until(async () => (await card3()) === 'TEAM-SECRET a line for the second tab, edited', 15000);
+  ok('in a tab that follows another, the General card asks for the room\'s newest page after each poll, as the leading tab\'s would: an edit reaches it', r === true, await card3());
+  await openGeneral(c2);
+  const n8 = await a.page.evaluate(() => O.count('g').seq);
+  await say(a, 'TEAM-SECRET read in the second tab');
+  const n9 = await until(async () => { const n = await a.page.evaluate(() => O.count('g').seq); return n > n8 && n; }, 15000);   // (the number the server gave it)
+  r = await until(async () => { const n = await c2.page.evaluate(() => O.count('g')); return n.seq === n9 && n.read === n9 && n; }, 15000);
+  ok('…and its open thread fetches the newest page through the leading tab, so it reads up to the number the server counts', !!n9 && !!r && (await texts(c2)).includes('TEAM-SECRET read in the second tab'), [n8, n9, r || await c2.page.evaluate(() => O.count('g'))]);
+  await menuOf(a, 'TEAM-SECRET read in the second tab'); await pickMenu(a, 'Delete'); await a.page.click('.org-ask .btn.danger');
+  ok('…and a deletion reaches that thread too', await until(async () => (await msgs(c2)).slice(-1)[0].gone, 15000), await texts(c2));
+  ok('no script error in the second tab', c2.errors.length === 0, c2.errors);
+  await c2.page.close();
 
   for (const d of [a, c]) ok('no script error on a device', d.errors.length === 0, d.errors);
   ok('nothing was sent in plain by the polling device either', c.plainSent.length === 0 && !(await c.page.evaluate(() => O.leaks())).marker, c.plainSent);
