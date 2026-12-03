@@ -231,6 +231,7 @@ function finishStart(m, F, { atStart = false } = {}) {
   if (starting) { if (F) starting.F = F; return starting.done; }
   const w = starting = { F, done: null, held: m.space.start.send() };
   w.done = w.held.done.then(async t => {
+    w.ok = true;
     // Shown at once while its screen is still open. Behind a screen that was closed the person may be typing in their
     // own Vdex, and a team put on show under them would take what they save (§5.6): the switch is there for them
     // instead. At the next start it is shown as the switch would show it, when nothing is open over the app.
@@ -258,7 +259,7 @@ export async function discard() {
   const gone = await dropDraft(m);
   if (gone) return 'gone';
   if (gone === null) return 'kept';
-  if (w) { await w.done.catch(() => {}); return 'ready'; }
+  if (w) { await w.done.catch(() => {}); if (w.ok) return 'ready'; }
   return 'open';
 }
 
