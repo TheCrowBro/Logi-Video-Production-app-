@@ -210,6 +210,9 @@ async function threadsGroup(browser, org) {
   await say(b, 'TEAM-SECRET hello ada'); await say(a, 'TEAM-SECRET second from ada'); await say(b, 'TEAM-SECRET and again');
   await until(async () => (await msgs(a)).filter(m => !m.pending).length === 4 && (await msgs(b)).filter(m => !m.pending).length === 4);
   const ta = await msgs(a), tb = await msgs(b);
+  // (the server gives the order: the cases below find each of the three by its id, wherever it was placed)
+  const idOf = text => (ta.find(m => m.text === text) || {}).id, BEA = idOf('TEAM-SECRET hello ada'), ADA2 = idOf('TEAM-SECRET second from ada'), AGAIN = idOf('TEAM-SECRET and again');
+  const at = async (d, id) => (await msgs(d)).find(m => m.id === id) || {};
   ok('messages written on two devices at once take one order, the same on both screens, each under its sender', ta.map(m => m.id).join() === tb.map(m => m.id).join() && ta.map(m => m.seq).join() === '1,2,3,4' && ta.filter(m => m.mine).length === 2 && tb.filter(m => m.mine).length === 2 && ta.every((m, i) => m.mine !== tb[i].mine), [ta.map(m => m.text), tb.map(m => m.text)]);
   ok('a message that arrives while its thread is open is read at once (no count is left behind), and announced politely', (await until(async () => (await unreadOf(a, 'g')).n === 0)) && (await until(() => a.page.evaluate(() => O.said.some(s => /^\d new messages? in General$/.test(s))))), await a.page.evaluate(() => O.said));
   r = await a.page.evaluate(s => { const l = document.querySelector(s + ' .org-chat-list'); return { role: l.getAttribute('role'), label: l.getAttribute('aria-label'), items: [...l.querySelectorAll('.org-msg')].every(m => m.getAttribute('role') === 'listitem' && /^(You|TEAM-SECRET bea), .+\. TEAM-SECRET/.test(m.getAttribute('aria-label'))), input: document.querySelector(s + ' .org-input').getAttribute('aria-label') }; }, S);
@@ -274,8 +277,8 @@ async function threadsGroup(browser, org) {
   ok('the admin is offered Edit and Delete on a member\'s message, and each says whose it is', r.join() === 'Copy text,Edit TEAM-SECRET bea’s message,Delete TEAM-SECRET bea’s message', r);
   await pickMenu(a, 'Edit TEAM-SECRET bea’s message');
   await a.page.fill(S + ' .org-input', 'TEAM-SECRET put right by the admin'); await a.page.press(S + ' .org-input', 'Enter');
-  r = await until(async () => { const m = (await msgs(b))[1]; return /put right/.test(m.text) && m; });
-  ok('…and the member sees their message changed, still theirs, with who edited it', r && r.mine && r.note === 'Edited by ada.a' && !!(await until(async () => (await msgs(a))[1].note === 'Edited by ada.a')), r);
+  r = await until(async () => { const m = await at(b, BEA); return /put right/.test(m.text) && m; });
+  ok('…and the member sees their message changed, still theirs, with who edited it', r && r.mine && r.note === 'Edited by ada.a' && !!(await until(async () => (await at(a, BEA)).note === 'Edited by ada.a')), r);
   // a member forcing an edit of another's message (not offered on screen): refused, shown where it was written, nothing changes
   await b.page.evaluate(async id => { await O.outbox.message(O.team, { room: 'g', id, text: 'TEAM-SECRET bea was here' }); await O.settle(); }, mine.id);
   r = await until(async () => { const m = (await msgs(b))[0]; return m.failed && m; });
@@ -289,18 +292,18 @@ async function threadsGroup(browser, org) {
   r = await b.page.evaluate(() => ({ title: document.querySelector('.sheet:has(.org-ask) h2').textContent, text: document.querySelector('.org-ask p').textContent, buttons: [...document.querySelectorAll('.org-ask button')].map(x => x.textContent).join() }));
   ok('Delete asks first, and says it is for everyone and cannot be undone', r.title === 'Delete this message?' && /deleted for everyone/.test(r.text) && /cannot be undone/.test(r.text) && r.buttons === 'Delete message,Keep it', r);
   await b.page.click('.org-ask .btn.ghost');
-  ok('Keep it changes nothing', (await texts(b))[3] === 'TEAM-SECRET and again' && !(await b.page.$('.org-ask')));
+  ok('Keep it changes nothing', (await at(b, AGAIN)).text === 'TEAM-SECRET and again' && !(await b.page.$('.org-ask')));
   await menuOf(b, 'TEAM-SECRET and again'); await pickMenu(b, 'Delete'); await b.page.click('.org-ask .btn.danger');
-  r = await until(async () => { const m = (await msgs(a))[3]; return m.gone && m; });
-  const gb = await until(async () => { const m = (await msgs(b))[3]; return m.gone && m; }) || (await msgs(b))[3];
+  r = await until(async () => { const m = await at(a, AGAIN); return m.gone && m; });
+  const gb = await until(async () => { const m = await at(b, AGAIN); return m.gone && m; }) || (await at(b, AGAIN));
   ok('the deletion reaches everyone: "Message deleted" in its place on both screens, with nothing of its words and no menu', r && r.text === 'Message deleted' && !r.menu && gb.gone && gb.text === 'Message deleted' && !/and again/.test(JSON.stringify([r, gb])), [r, gb]);
   await menuOf(a, 'TEAM-SECRET second from ada'); await pickMenu(a, 'Delete'); await a.page.click('.org-ask .btn.danger');
   await menuOf(a, 'TEAM-SECRET put right by the admin'); await pickMenu(a, 'Delete TEAM-SECRET bea’s message');
   r = await a.page.evaluate(() => document.querySelector('.org-ask p').textContent);
   ok('deleting a member\'s message says whose it is, and that the chat will say who deleted it', /This is TEAM-SECRET bea’s message/.test(r) && /will say you deleted it/.test(r), r);
   await a.page.click('.org-ask .btn.danger');
-  r = await until(async () => { const m = await msgs(b); return m[1].gone && m[2].gone && m; });
-  ok('a message the admin deleted says so: "Deleted by <the admin>" on the member\'s; the admin\'s own deletion names nobody', r && r[1].note === 'Deleted by ada.a' && r[2].note === '' && r[3].note === '', r && r.map(m => m.note));
+  r = await until(async () => { const m = [await at(b, BEA), await at(b, ADA2), await at(b, AGAIN)]; return m[0].gone && m[1].gone && m; });
+  ok('a message the admin deleted says so: "Deleted by <the admin>" on the member\'s; the admin\'s own deletion names nobody', r && r[0].note === 'Deleted by ada.a' && r[1].note === '' && r[2].note === '', r && r.map(m => m.note));
   r = await b.page.evaluate(async () => { const g = O.team._.chats.get('g'); return { kept: [...g.msgs.values()].filter(m => m.gone).length, leak: /second from ada|put right|and again/.test(JSON.stringify([...g.msgs.values()])) }; });
   ok('…and a deleted message cannot come back: the device holds the deletions, not the words', r.kept === 3 && !r.leak, r);
   // unread, then deleted: it stops counting at once
