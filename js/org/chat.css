@@ -102,6 +102,7 @@
 .org-arch-run p { margin: 0; overflow-wrap: anywhere; }
 .org-bar { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; } .org-bar > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .org-arch-bad { color: var(--danger); }
+.org-arch-skipped { display: grid; gap: 6px; justify-items: start; min-width: 0; } .org-arch-skipped p, .org-everything-unopened { margin: 0; overflow-wrap: anywhere; }
 .org-arch-old { display: grid; gap: 6px; } .org-arch-old > summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 .org-offers { display: grid; gap: 8px; }
 .org-everything { display: grid; gap: 8px; justify-items: start; min-width: 0; } .org-everything p { margin: 0; overflow-wrap: anywhere; }

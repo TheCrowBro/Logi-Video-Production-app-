@@ -59,8 +59,9 @@ const whenText = at => { const d = new Date(at); return isNaN(d) ? '' : dayText(
 const iso = at => { const d = new Date(at); return isNaN(d) ? '' : d.toISOString(); };
 const person = mid => { const m = T && T.member(mid); return m ? m.name || (m.email ? m.email.split('@')[0] : '') || 'A teammate' : 'Someone who left'; };
 const slug = s => String(s || '').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 40) || 'team';
-// A name for a file of its own (no folders in it), short enough for any disk.
-const fileName = (s, max = 90) => { let n = safeName(String(s || '').replace(/[/\\]/g, '-')).replace(/\s+/g, ' ').trim(); while (new TextEncoder().encode(n).length > max) n = n.slice(0, -1); return n.trim() || 'file'; };
+// A name for a file of its own (no folders in it), short enough for any disk. What the cut leaves at its end is
+// cleaned as the zip writer cleans a name (no dot or space last), so chat.json names a file as the zip stores it.
+const fileName = (s, max = 90) => { let n = safeName(String(s || '').replace(/[/\\]/g, '-')).replace(/\s+/g, ' ').trim(); while (new TextEncoder().encode(n).length > max) n = n.slice(0, -1); return n.replace(/[. ]+$/, '') || 'file'; };
 // Names that are different from one another, whatever case a disk keeps them in ("name (2).ext").
 const uniquer = () => { const used = new Set(); return name => { const dot = name.lastIndexOf('.'), cut = dot > name.lastIndexOf('/') + 1 ? dot : name.length; let n = name; for (let i = 2; used.has(n.toLowerCase()); i++) n = name.slice(0, cut) + ' (' + i + ')' + name.slice(cut); used.add(n.toLowerCase()); return n; }; };
 const lastDay = b => [b.date, b.endDate, ...(Array.isArray(b.editDays) ? b.editDays.map(d => d && d.date) : [])].filter(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() || '';
@@ -71,6 +72,8 @@ const bytesText = n => (Number(n) || 0).toLocaleString('en') + ' bytes';
 class Stopped extends Error { constructor() { super('stopped'); this.name = 'Stopped'; } }
 // What went wrong, in words for the person. `code`: what the run does about it.
 class Trouble extends Error { constructor(words, code = '') { super(words); this.name = 'Trouble'; this.code = code; } }
+// What stops one booking only: it is left waiting, nothing of it is deleted, and the run goes on with the others.
+class Skip extends Trouble { constructor(words, code = '') { super(words, code); this.name = 'Skip'; } }
 const wordsOf = e => {
   if (e instanceof Trouble) return e.message;
   const code = e && e.name === 'ApiError' ? e.code : '';
@@ -120,7 +123,7 @@ function chatOf(msgs, name, title) {
     else {
       row.text = m.text || '';
       if (m.edited) row.edited = { by: person(m.edited.by || m.mid), at: iso(m.edited.at) };
-      if (m.files && m.files.length) row.files = m.files.map(f => { const entry = name((++n) + '-' + fileName(f.name || 'file')); out.push({ name: entry, size: Number(f.size) || 0, file: f, streamed: true }); return entry; });
+      if (m.files && m.files.length) row.files = m.files.map(f => { const entry = name((++n) + '-' + fileName(f.name || 'file')); out.push({ name: entry, size: Number(f.size) || 0, file: f, streamed: true, from: row.from, at: m.at, chat: title }); return entry; });
     }
     list.push(row);
   }
@@ -131,16 +134,40 @@ const missingFiles = (server, room, entries) => { const have = new Set(entries.m
 const utf8 = s => new TextEncoder().encode(s);
 // The cost of the texts every part carries is known before a part is planned.
 const textEntry = (name, text) => { const bytes = utf8(text); return { name, size: bytes.length, bytes, streamed: false }; };
-// One zip, written to `write`: texts as they are, files streamed from the server and opened chunk by chunk.
-async function writeZip(team, entries, write, { signal, onBytes } = {}) {
+// A file of a chat that does not open on this device: a chunk that does not open under the key its message names (a
+// teammate's device can write such a message, and nothing but opening a chunk shows it), a damaged chunk, or one the
+// server no longer has. It stops only itself.
+const unopened = e => !!e && (e.name === 'EnvelopeError' || (e.name === 'ApiError' && e.code === 'not-found'));
+const UNOPENED = 'Files that did not open.txt';
+const unopenedText = bad => ['These files of the chats could not be opened on this device, so this copy does not hold them (or not',
+  'all of them). Their messages are in the chats all the same.', '',
+  ...bad.map(e => `${e.chat}: ${e.from}’s file “${e.file.name || 'file'}” of ${whenText(e.at)}` + (e.got ? ` is only partly in this copy (${bytesText(e.got)} of ${bytesText(e.size)}).` : ' is not in this copy.')), ''].join('\r\n');
+// One zip, written to `write`: texts as they are, files streamed from the server and opened chunk by chunk. A file
+// that does not open is left out (or, should it stop half way, ends there: the size and check that follow a streamed
+// file's bytes say what it holds, so the zip stays whole) and is listed in what comes back. `tail(bad)`: a text to end
+// the zip with, or null. → { size, entries, bad: [entry with `got`, the bytes that went in] }
+async function writeZip(team, entries, write, { signal, onBytes, tail = null } = {}) {
   const zip = zipWriter(async bytes => { if (signal && signal.aborted) throw new Stopped(); await write(bytes); if (onBytes) onBytes(bytes.length); });
+  const bad = [];
   for (const e of entries) {
     if (signal && signal.aborted) throw new Stopped();
-    if (e.bytes) await zip.add(e.name, e.bytes);
-    else await zip.add(e.name, files.stream(team, e.file), { size: e.size });
+    if (e.bytes) { await zip.add(e.name, e.bytes); continue; }
+    const r = files.stream(team, e.file).getReader();
+    let first;
+    try { first = await r.read(); } catch (err) { if (!unopened(err)) throw err; bad.push({ ...e, got: 0 }); continue; }   // (nothing of it is written yet)
+    let got = 0, broke = false;
+    const bytes = (async function* () {
+      try { for (let p = first; !p.done; p = await r.read()) { got += p.value.length; yield p.value; } } catch (err) { if (!unopened(err)) throw err; broke = true; } finally { try { r.releaseLock(); } catch { /* let go */ } }
+    })();
+    await zip.add(e.name, bytes, { size: e.size });
+    if (broke || got !== e.size) bad.push({ ...e, got });
   }
-  return zip.close();
+  const last = tail ? tail(bad) : null;
+  if (last) await zip.add(last.name, last.bytes);
+  return { ...(await zip.close()), bad };
 }
+// What the card says of a booking whose chat holds a file that did not open. `kept`: what was made of it all the same.
+const badWords = (b, bad, kept = '') => { const e = bad[0]; return `${bad.length > 1 ? plural(bad.length, 'file', 'files') + ' of its chat did not open. One: ' : ''}“${e.file.name || 'file'}”, sent by ${e.from} on ${whenText(e.at)} in the chat of “${titleOf(b)}”, could not be opened on this device, so a copy would not be whole. ${kept}Nothing was deleted. You can delete that message in the booking’s chat (Open its chat) and tap again.`; };
 const zipBytes = entries => zipSize(entries);
 
 /* ------------------------------------------------ where a zip goes ------------------------------------------------ */
@@ -282,8 +309,9 @@ const ARCHIVE_README = (team, b, when, n, of) => [
   'files/         The photos and files sent in the chat, under the names chat.json gives them.',
   '',
   'This is an ordinary zip file: any unzip tool opens it. Twelve months after its last day the booking left Vdex’s',
-  'lists; once this copy was confirmed, its chat and files were deleted from the team’s server. Vdex does not read',
-  'this file back in, so keep it where you keep finished work.',
+  'lists. When this copy is confirmed (on Google Drive by its size, on a device by your “Yes”), Vdex deletes the',
+  'booking’s chat and files from the team’s server; the Team page’s Archived bookings list says when. Vdex does not',
+  'read this file back in, so keep it where you keep finished work.',
   '',
 ].join('\r\n');
 // What one booking's zip holds: its texts, and the chat's files, with the names they will have. → { name, texts,
@@ -294,7 +322,20 @@ function planBooking(team, b, room, server, pickName) {
   // The server numbers a chat's messages 1, 2, 3… and keeps a deleted one's place, so a number with no message here
   // is a message this device could not verify (or one that came while the pages were read): the copy is not whole.
   const top = Math.max((server.rooms.find(r => r.room === room) || { seq: 0 }).seq, msgs.reduce((n, m) => Math.max(n, m.seq), 0));
-  return { name, room, texts: [['booking.json', JSON.stringify(b, null, 2)], ['chat.json', chat.json]], files: chat.files, missing: room ? missingFiles(server.files, room, chat.files) : [], top, holes: top - new Set(msgs.map(m => m.seq)).size };
+  return { name, room, msgs, texts: [['booking.json', JSON.stringify(b, null, 2)], ['chat.json', chat.json]], files: chat.files, missing: room ? missingFiles(server.files, room, chat.files) : [], top, holes: top - new Set(msgs.map(m => m.seq)).size };
+}
+// A chat as the server holds it now, every message's number, id and version, read page by page from the newest.
+async function serverRoom(team, room) {
+  const out = []; let before = 0;
+  for (let i = 0; i < 100000; i++) {
+    let a; try { a = await team._.req('room', { params: { room }, query: { ...(before ? { before } : {}), limit: LIMITS.roomPage }, quiet: true }); } catch (e) { if (e && e.name === 'ApiError' && e.code === 'not-found') return out; throw e; }
+    const list = (Array.isArray(a.msgs) ? a.msgs : []).filter(m => m && Number.isSafeInteger(m.seq) && m.seq > 0 && (!before || m.seq < before));
+    if (!list.length) return out;
+    for (const m of list) out.push({ seq: m.seq, id: m.id, ver: Number(m.ver) || 0 });
+    before = Math.min(...list.map(m => m.seq));
+    if (before <= 1) return out;
+  }
+  return out;
 }
 const tell = () => { for (const draw of [...cards]) { try { draw(); } catch (e) { console.warn('org:', e); } } };
 // archiveRun(how, opts): every booking that waits, one after another. Called from a button's click, and only from
@@ -306,16 +347,20 @@ async function archiveRun(how, opts = {}) {
   const due = dueOf(team);
   if (!due.length) return;
   const ctl = new AbortController(), signal = ctl.signal;
-  const run = R = { on: true, how, n: due.length, i: 0, title: '', step: how === 'drive' ? 'Signing in to Google…' : 'Getting ready…', got: 0, of: 0, done: [], saved: [], freed: 0, account: '', error: '', ask: null, parts: 0, stop: () => ctl.abort() };
+  const run = R = { on: true, how, n: due.length, i: 0, title: '', step: how === 'drive' ? 'Signing in to Google…' : 'Getting ready…', got: 0, of: 0, done: [], saved: [], skipped: [], freed: 0, account: '', error: '', ask: null, parts: 0, stop: () => ctl.abort() };
+  const skip = (b, e) => { run.skipped.push({ id: b.id, title: titleOf(b), words: e.message }); tell(); };
   const step = (text, got = 0, of = 0) => { run.step = text; run.got = got; run.of = of; tell(); };
   tell();
   const confirmOne = async (b, plan, size, where) => {
-    // A message that came while the zip was being made is not in it: nothing is deleted, and the next tap takes it
-    // too. The server is asked for the chat's newest message now (this device may not have heard of it yet).
-    let top = 0;
-    try { const a = await team._.req('room', { params: { room: plan.room }, query: { limit: 1 }, quiet: true }); top = (a.msgs || []).reduce((n, m) => Math.max(n, Number(m.seq) || 0), 0); }
-    catch (e) { if (!(e && e.name === 'ApiError' && e.code === 'not-found')) throw new Trouble('The team’s server could not be asked whether the chat of “' + titleOf(b) + '” is still as it was copied. Nothing was deleted.', 'net'); }
-    if (top > plan.top) throw new Trouble('A new message arrived in the chat of “' + titleOf(b) + '” while it was being archived. Tap again to archive it with that message.', 'moved');
+    // A message that came, or was edited (an edit keeps its number), while the zip was being made is not in it as it
+    // is now: nothing is deleted, and the next tap takes it. The server is asked for the whole chat now (this device
+    // may not have heard of the change yet), and every message must be the one copied, at the version copied.
+    let now;
+    try { now = await serverRoom(team, plan.room); }
+    catch (e) { throw new Trouble('The team’s server could not be asked whether the chat of “' + titleOf(b) + '” is still as it was copied. Nothing was deleted.', 'net'); }
+    if (now.some(m => m.seq > plan.top)) throw new Skip('A new message arrived in the chat of “' + titleOf(b) + '” while it was being archived. Tap again to archive it with that message.', 'moved');
+    const copied = new Map(plan.msgs.map(m => [m.seq, m]));
+    if (now.some(m => { const c = copied.get(m.seq); return !c || c.id !== m.id || c.ver !== m.ver; })) throw new Skip('A message in the chat of “' + titleOf(b) + '” was changed while it was being archived, so this copy is not the chat as it is now. Nothing was deleted. Tap again to archive it as it is now.', 'moved');
     const r = await team.admin.archive(b.id, { how, size, where });
     run.freed += Number(r && r.freed) || 0; freed.delete(plan.room); roomIds.delete(b.id);
     run.done.push({ id: b.id, title: titleOf(b), name: plan.name, size });
@@ -332,15 +377,19 @@ async function archiveRun(how, opts = {}) {
     for (const b of due) {
       if (signal.aborted) throw new Stopped();
       run.i++; run.title = titleOf(b);
+      try { await one(b); } catch (e) { if (!(e instanceof Skip)) throw e; skip(b, e); }
+    }
+    async function one(b) {
       const plan = planBooking(team, b, rooms.get(b.id), server, pickName);
-      if (plan.holes > 0) throw new Trouble(`${plural(plan.holes, 'message', 'messages')} in the chat of “${titleOf(b)}” could not be read and checked on this device, so a copy would not be whole. Nothing was deleted. Tap again in a minute; if it stays, tell support@crowmade.app.`, 'holes');
-      if (plan.missing.length) throw new Trouble(`The server holds ${plural(plan.missing.length, 'file', 'files')} of the chat of “${titleOf(b)}” that no message names, so a copy would not be whole. Nothing was deleted. Tell support@crowmade.app.`, 'missing');
+      if (plan.holes > 0) throw new Skip(`${plural(plan.holes, 'message', 'messages')} in the chat of “${titleOf(b)}” could not be read and checked on this device, so a copy would not be whole. Nothing was deleted. Tap again in a minute; if it stays, tell support@crowmade.app.`, 'holes');
+      if (plan.missing.length) throw new Skip(`The server holds ${plural(plan.missing.length, 'file', 'files')} of the chat of “${titleOf(b)}” that no message names, so a copy would not be whole. Nothing was deleted. Tell support@crowmade.app.`, 'missing');
       const texts = (n, of) => [textEntry('README.txt', ARCHIVE_README(team, b, when, n, of)), ...plan.texts.map(([name, text]) => textEntry(name, text))];
       const total = zipBytes([...texts(1, 1), ...plan.files]);
       const onBytes = n => { run.got += n; if (run.got - (run.told || 0) > MiB || run.got >= run.of) { run.told = run.got; tell(); } };
       if (how === 'drive') {
         step(`Sending “${plan.name}.zip” to ${drive.account}’s Google Drive…`, 0, total); run.told = 0;
         const up = await toDrive(drive, plan.name + '.zip', signal), made = await writeZip(team, [...texts(1, 1), ...plan.files], up.write, { signal, onBytes }), got = await up.close();
+        if (made.bad.length) throw new Skip(badWords(b, made.bad, `“${got.name || plan.name + '.zip'}” in Google Drive is without it. `), 'unopened');
         // The copy is confirmed: Google names the file and its size, and the size is the bytes that were written.
         if (!got.id || got.size !== made.size || got.written !== made.size) throw new Trouble(`Google Drive holds “${plan.name}.zip” at another size than was sent (${bytesText(got.size)} instead of ${bytesText(made.size)}). Nothing was deleted: delete that file in Drive and tap Archive now again.`, 'size');
         step(`Deleting the chat and files of “${titleOf(b)}” from the team’s server…`);
@@ -349,6 +398,7 @@ async function archiveRun(how, opts = {}) {
         step(`Saving “${plan.name}.zip”…`, 0, total); run.told = 0;
         const fh = await folder.getFileHandle(plan.name + '.zip', { create: true }), out = await toHandle(fh);
         let made; try { made = await writeZip(team, [...texts(1, 1), ...plan.files], out.write, { signal, onBytes }); await out.close(); } catch (e) { await out.abort(); throw e; }
+        if (made.bad.length) throw new Skip(badWords(b, made.bad, `“${plan.name}.zip” in the folder is without it. `), 'unopened');
         run.saved.push({ b, plan, size: made.size, names: [plan.name + '.zip'], where: `This device, folder “${folder.name}”, file “${plan.name}.zip”` });
       } else {
         // No stream to disk here: the zip is made in parts of a fixed size, each a zip of its own, and handed over whole.
@@ -359,6 +409,7 @@ async function archiveRun(how, opts = {}) {
           run.parts = parts.length;
           step(parts.length > 1 ? `Making “${name}” (part ${p + 1} of ${parts.length})…` : `Making “${name}”…`, 0, zipBytes(list)); run.told = 0;
           const out = toBlob(), made = await writeZip(team, list, out.write, { signal, onBytes });
+          if (made.bad.length) throw new Skip(badWords(b, made.bad, names.length ? `${names.join(', ')} ${names.length > 1 ? 'were' : 'was'} saved without it. ` : ''), 'unopened');
           if (!(await saveBlob(out.close(), name))) throw new Trouble(`“${name}” was not saved. Nothing was deleted.`, 'unsaved');
           names.push(name); size += made.size;
         }
@@ -376,12 +427,13 @@ async function archiveRun(how, opts = {}) {
     const yes = await new Promise(res => { run.ask = { names, answer: res }; tell(); announce(names.length === 1 ? `Is ${names[0]} saved where you can find it?` : `Are these ${names.length} files saved where you can find them?`); });
     run.ask = null;
     if (yes) {
-      try { for (const s of run.saved) { run.step = `Deleting the chat and files of “${titleOf(s.b)}” from the team’s server…`; tell(); await confirmOne(s.b, s.plan, s.size, s.where); } } catch (e) { run.error = wordsOf(e); }
+      try { for (const s of run.saved) { run.step = `Deleting the chat and files of “${titleOf(s.b)}” from the team’s server…`; tell(); try { await confirmOne(s.b, s.plan, s.size, s.where); } catch (e) { if (!(e instanceof Skip)) throw e; skip(s.b, e); } } } catch (e) { run.error = wordsOf(e); }
     } else run.kept = true;
   }
   run.on = false; run.step = ''; run.stop = null;
   tell();
-  announce(run.done.length ? `${plural(run.done.length, 'booking', 'bookings')} archived.` + (run.error ? ' ' + run.error : '') : run.error || 'Nothing was archived.');
+  const left = run.skipped.length ? ` ${plural(run.skipped.length, 'booking was', 'bookings were')} not archived: ${run.skipped.map(s => s.words).join(' ')}` : '';
+  announce(run.done.length ? `${plural(run.done.length, 'booking', 'bookings')} archived.` + left + (run.error ? ' ' + run.error : '') : (left.trim() + (run.error ? ' ' + run.error : '')).trim() || 'Nothing was archived.');
 }
 
 // What archiving would free, as far as this device can tell from the chats it can read (an estimate: the server
@@ -414,6 +466,11 @@ async function estimate(team, due, draw) {
 }
 
 /* -------------------------------------------------------- the card -------------------------------------------------------- */
+// A booking the run left waiting: why, in words, and the way into its chat (where the admin can delete a message whose
+// file does not open, and see what came while it was being archived).
+const openChat = (id, title) => import('./chat.js').then(async c => { await c.start(); c.open({ booking: id, title }); }).catch(e => console.warn('org:', e));
+const skippedEls = run => run.skipped.map(s => h('div', { class: 'org-arch-skipped' }, h('p', { class: 'org-arch-bad small', role: 'alert' }, s.words),
+  h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Open the chat of “${s.title}”`, 'data-fk': 'org-arch-chat-' + s.id, onclick: () => openChat(s.id, s.title) }, 'Open its chat')));
 // card(el, opts) → destroy(): the Team page's Archive card. For the admin: what waits, the two ways to archive, the run
 // and its progress; for everyone: the bookings that were archived. opts is for tests ({ partBytes }: the size of a part).
 export function card(el, opts = {}) {
@@ -444,7 +501,7 @@ export function card(el, opts = {}) {
             h('p', { class: 'muted small' }, 'Nothing is archived until you tap, and nothing is deleted before its copy is confirmed.' + (canPickFolder() ? '' : ` On this device a large archive is saved in parts of ${sizeText(partSize(opts))}.`)));
         }
       }
-      if (run && (run.on || run.ask || run.error || run.done.length || run.kept)) {
+      if (run && (run.on || run.ask || run.error || run.done.length || run.kept || run.skipped.length)) {
         const live = h('div', { class: 'org-arch-run', role: 'group', 'aria-label': 'Archiving' });
         if (run.on && !run.ask) {
           put(live, h('p', { role: 'status' }, (run.i ? `Booking ${run.i} of ${run.n}: ` : '') + run.step + (run.of ? ' ' + Math.min(100, Math.round(100 * run.got / run.of)) + '%' : '')),
@@ -457,12 +514,14 @@ export function card(el, opts = {}) {
           put(live, h('p', { class: 'org-arch-ask' }, one ? `Is “${run.ask.names[0]}” saved where you can find it?` : `Are these ${run.ask.names.length} files saved where you can find them?`),
             one ? null : h('ul', { class: 'org-arch-list' }, run.ask.names.map(n => h('li', { class: 'org-arch-item small' }, n))),
             run.error ? h('p', { class: 'small org-arch-bad' }, run.error + ' What was saved before that is listed here.') : null,
+            ...skippedEls(run),
             h('p', { class: 'muted small' }, 'Saying yes deletes ' + (run.saved.length === 1 ? 'this booking’s' : 'these bookings’') + ' chat and files from the team’s server. This cannot be undone: open the ' + (one ? 'file' : 'files') + ' first if you are not sure.'),
             h('div', { class: 'org-actions' }, btn(one ? 'Yes, delete it from the team' : 'Yes, delete them from the team', 'danger', () => run.ask && run.ask.answer(true), { 'data-fk': 'org-arch-yes' }), btn('Not yet', 'ghost', () => run.ask && run.ask.answer(false), { 'data-fk': 'org-arch-no' })));
         }
         if (!run.on && !run.ask) {
           if (run.done.length) live.append(h('p', { class: 'org-arch-done', role: 'status' }, `${plural(run.done.length, 'booking', 'bookings')} archived` + (run.how === 'drive' && run.account ? ` to ${run.account}’s Google Drive` : '') + (run.freed ? `: ${sizeText(run.freed)} of the team’s storage freed.` : '.')));
           if (run.kept) live.append(h('p', { class: 'org-arch-kept', role: 'status' }, 'Nothing was deleted. The bookings wait here until their copy is confirmed.'));
+          put(live, ...skippedEls(run));
           if (run.error && !(run.kept && run.error === 'Stopped.')) live.append(h('p', { class: 'org-arch-bad', role: 'alert' }, run.error + (run.done.length || /Nothing was deleted|nothing was deleted/.test(run.error) ? '' : ' Nothing was deleted.')));
         }
         box.append(live);
@@ -520,6 +579,7 @@ const EVERYTHING_README = (team, made, n, of, names) => {
     '                leaves your own alone.',
     'members.json    The people in the team, as your device knows them.',
     'archived.json   The bookings that were archived, and where their copies went.',
+    `${UNOPENED}   Only there when a file of a chat could not be opened on this device: it says which.`,
     '',
     'This is an ordinary zip file: any unzip tool opens it.',
     ...(made.refused ? ['', `${plural(made.refused, 'record or message', 'records or messages')} on the server could not be verified by this device and ${made.refused === 1 ? 'was' : 'were'} left out.`] : []),
@@ -568,7 +628,8 @@ async function everythingRun(opts, show) {
   const team = T;
   if (!team || (E && E.on)) return show();
   const ctl = new AbortController(), signal = ctl.signal, base = `vdex-${slug(team.name)}-${ymd(new Date())}`;
-  const run = E = { on: true, step: 'Getting ready…', got: 0, of: 0, parts: 0, saved: [], blobs: [], error: '', done: false, counts: null, stop: () => ctl.abort(), draw: () => {} };
+  const run = E = { on: true, step: 'Getting ready…', got: 0, of: 0, parts: 0, saved: [], blobs: [], bad: [], error: '', done: false, counts: null, stop: () => ctl.abort(), draw: () => {} };
+  const listOf = bad => (bad.length ? textEntry(UNOPENED, unopenedText(bad)) : null);
   const step = (text, got = 0, of = 0) => { run.step = text; run.got = got; run.of = of; run.draw(); };
   let handle = null, pickErr = null;
   // (the save picker opens from the tap, before anything else is waited for)
@@ -585,7 +646,8 @@ async function everythingRun(opts, show) {
       const list = [plan.readme(1, 1, []), ...plan.texts, ...plan.files];
       step(`Writing “${handle.name}”…`, 0, zipBytes(list)); told = 0;
       const out = await toHandle(handle);
-      let made; try { made = await writeZip(team, list, out.write, { signal, onBytes }); await out.close(); } catch (e) { await out.abort(); throw e; }
+      let made; try { made = await writeZip(team, list, out.write, { signal, onBytes, tail: listOf }); await out.close(); } catch (e) { await out.abort(); throw e; }
+      run.bad.push(...made.bad);
       run.saved.push({ name: handle.name, size: made.size });
     } else {
       const max = partSize(opts), fixed = zipBytes([plan.readme(99, 99, Array(99).fill(base + '-99.zip'))]);
@@ -595,7 +657,8 @@ async function everythingRun(opts, show) {
       for (let p = 0; p < parts.length; p++) {
         const list = [plan.readme(p + 1, parts.length, names), ...parts[p]];
         step(parts.length > 1 ? `Making part ${p + 1} of ${parts.length}: “${names[p]}”…` : `Making “${names[p]}”…`, 0, zipBytes(list)); told = 0;
-        const out = toBlob(), made = await writeZip(team, list, out.write, { signal, onBytes }), blob = out.close();
+        const out = toBlob(), made = await writeZip(team, list, out.write, { signal, onBytes, tail: p === parts.length - 1 ? b => listOf([...run.bad, ...b]) : null }), blob = out.close();
+        run.bad.push(...made.bad);
         const ok = await saveBlob(blob, names[p]);
         run.saved.push({ name: names[p], size: made.size, unsaved: !ok });
         // The last part stays at hand, so it can be saved again if the browser or the phone did not keep it.
@@ -625,6 +688,7 @@ export function everythingButton(opts = {}) {
       if (run.parts > 1) body.append(h('p', { class: 'org-everything-parts' }, `This download is in ${run.parts} parts of up to ${sizeText(partSize(opts))} each: ${run.saved.length} of ${run.parts} saved.`));
       if (run.saved.length) body.append(h('ul', { class: 'org-arch-list' }, run.saved.map(f => h('li', { class: 'org-arch-item' }, h('b', null, f.name), h('span', { class: 'muted small' }, sizeText(f.size) + (f.unsaved ? ' · not saved yet' : ''))))));
       if (run.done) body.append(h('p', { class: 'org-everything-done', role: 'status' }, `Done: ${plural(run.counts.records, 'record', 'records')}, ${plural(run.counts.messages, 'message', 'messages')} in ${plural(run.counts.chats, 'chat', 'chats')} and ${plural(run.counts.files, 'file', 'files')}. Open README.txt in the zip before importing team.json anywhere.`));
+      if (run.done && run.bad.length) body.append(h('p', { class: 'org-everything-unopened', role: 'status' }, `${plural(run.bad.length, 'file', 'files')} could not be opened on this device and ${run.bad.length === 1 ? 'is' : 'are'} not wholly in this copy: ${run.bad.map(e => `${e.from}’s “${e.file.name || 'file'}” in ${e.chat}`).join('; ')}. “${UNOPENED}” in the zip lists ${run.bad.length === 1 ? 'it' : 'them'}.`));
       if (run.error) body.append(h('p', { class: 'org-arch-bad', role: 'alert' }, run.error));
       const tools = h('div', { class: 'org-actions' });
       if (run.on) tools.append(h('button', { class: 'btn ghost', type: 'button', 'data-fk': 'org-all-stop', onclick: () => run.stop && run.stop() }, 'Stop'));

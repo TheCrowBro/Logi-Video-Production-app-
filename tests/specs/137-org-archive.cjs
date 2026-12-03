@@ -17,7 +17,8 @@
 // exists, and the screen says how many; the Google account is named before an upload; Download everything gives a
 // member every record, message and file they can read, with a README that says what importing team.json replaces.
 // ORG137=<letters> runs some groups only (z: the zip writer; a: Archive now; b: Save to this device; c: Download
-// everything; d: what must not happen, and what goes wrong; e: 320 px at Extra large, and desktop width).
+// everything; d: what must not happen, and what goes wrong; e: 320 px at Extra large, and desktop width; f: a file
+// that does not open).
 const { chromium } = require('playwright');
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
 const { execFileSync } = require('child_process');
@@ -380,6 +381,7 @@ async function driveGroup(browser, org) {
   ok('…an edited message has its last words and says who edited it; a deleted one says only that it was deleted', cm[0] && cm[0].text === 'TEAM-SECRET call time is 6:30' && cm[0].edited && cm[0].edited.by === 'ada.a' && cm[2].deleted === true && !('text' in cm[2]) && !/a mistake/.test(JSON.stringify(chat)), [cm[0], cm[2]]);
   ok('…and each message names its files as they are called in the zip', cm[1].files.join('|') === IN_ZIP.slice(0, 2).join('|') && cm[3].files.join('|') === IN_ZIP.slice(2).join('|') && !/"key"|"nonce"|"fid"/.test(JSON.stringify(chat)), [cm[1].files, cm[3].files]);
   ok('…README.txt says what this is, whose, who archived it and when, and that any unzip tool opens it', /the archive of one booking/.test(readme) && /Booking: TEAM-SECRET harbour shoot \(\d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d\)/.test(readme) && /Team: TEAM-SECRET films/.test(readme) && /Archived: .*, by ada\.a/.test(readme) && /any unzip tool opens it/.test(readme) && !/part \d of/.test(readme), readme);
+  ok('…and it claims no deletion as done before it happens: it says the chat and files are deleted from the server when this copy is confirmed', /When this copy is confirmed/.test(readme) && !/were deleted from the team/.test(readme), readme);
   const z2 = unzipAll(f2.bytes), chat2 = JSON.parse(z2.files['chat.json'] || '{}');
   ok('the second zip (a booking nobody chatted about) opens too: its booking, an empty chat, no files', opens(z2) && z2.names.join() === 'README.txt,booking.json,chat.json' && JSON.parse(z2.files['booking.json']).id === 'old2' && chat2.messages.length === 0, [z2.names, z2.test]);
 
@@ -664,6 +666,13 @@ async function rulesGroup(browser, org) {
   peek = await org.peek({ team: tid });
   ok('a message that arrives in a chat while the run is on is not in the copy, so that booking is not archived: the card says to tap again (the other booking, whose copy is whole, is done)', r && /^A new message arrived in the chat of “TEAM-SECRET harbour shoot” while it was being archived\. Tap again to archive it with that message\./.test(r.bad) && /^1 booking archived/.test(r.done) && archives(a) === 1 && peek.count.msgs === peek0.count.msgs + 1 && peek.count.files === 4 && r.count === '1 booking is ready to archive.', [r && [r.bad, r.done, r.count], archives(a)]);
 
+  // --- an older message of that chat edited while it is being archived (an edit keeps its number) ---
+  g.beforeLast = async () => { await b.page.evaluate(async ([rm, id]) => { const m = (await O.sync.room(O.team, rm)).find(x => x.id === id); await O.outbox.message(O.team, { room: rm, id, text: 'TEAM-SECRET the first rushes, edited during the archive', files: m.files, mentions: m.mentions || [] }); await O.settle(); }, [room, t.ids.m2]); };
+  await press(a, 'Archive now'); await sleep(300);
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && (c.bad || c.done) && c; }, 60000);
+  peek = await org.peek({ team: tid });
+  ok('a message edited in a chat while the run is on (its number stays the same) is not as it was copied, so that booking is not archived: the card says so, and nothing is deleted', r && /^A message in the chat of “TEAM-SECRET harbour shoot” was changed while it was being archived/.test(r.bad) && /Tap again/.test(r.bad) && r.done === '' && archives(a) === 1 && peek.count.files === 4 && r.count === '1 booking is ready to archive.', [r && [r.bad, r.done, r.count], archives(a)]);
+
   // --- a connection that drops in the middle of a piece ---
   g.fail.dropAt = 1; g.calls.length = 0; const n0 = g.files.length;
   await press(a, 'Archive now');
@@ -671,34 +680,97 @@ async function rulesGroup(browser, org) {
   const fz = g.files[n0], z = fz ? unzipAll(fz.bytes) : { names: [], py: {} };
   ok('a piece cut off half way is taken up where Google says it stands (not from the start, not twice): the run finishes and the booking is archived', r && /^1 booking archived to ada\.personal@example\.com’s Google Drive/.test(r.done) && r.bad === '' && g.dropped === 4 * MiB && g.calls.some(c => / bytes \*\/\*$/.test(c)) && g.calls.some(c => / bytes 4194304-8388607\/\*$/.test(c)) && archives(a) === 2, [r && [r.done, r.bad], g.calls.filter(c => /PUT/.test(c))]);
   ok('…and the zip Google ends up with is whole: it opens in both tools, every file byte for byte, with the message that came late in its chat', opens(z) && sameFiles(z) && JSON.parse(z.files['chat.json']).messages.length === 6 && JSON.parse(z.files['chat.json']).messages[5].text === 'TEAM-SECRET one more thing', [z.test, z.names]);
+  ok('…and with the edit made during the run before', JSON.parse(z.files['chat.json'] || '{"messages":[]}').messages[1].text === 'TEAM-SECRET the first rushes, edited during the archive', String(z.files['chat.json']).slice(0, 600));
   r = await a.page.evaluate(() => ({ on: localStorage.getItem('logi-gdrive-on'), tokens: Object.keys(JSON.parse(localStorage.getItem('logi-google-tokens'))).join() }));
   ok('…the person\'s own Vdex is as it was: its sign-in untouched, Google storage not turned on by the archive', r.on === null && r.tokens === 'https://www.googleapis.com/auth/drive.file', r);
 
   // --- a file the server holds that no message names ---
+  // (its second file's name is cut short to fit a disk, and the cut falls just after a dot)
+  const DOTTED = { name: 'TEAM-SECRET ' + 'x'.repeat(77) + '.Delivery.mp4', type: 'video/mp4', n: 5000, seed: 12 };
   await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'old5', title: 'TEAM-SECRET odd one', date: O.day(-3), status: 'Done', crew: [], gear: [], kits: [] }); await O.settle(); });
   const room5 = await a.page.evaluate(() => O.roomOf('old5'));
-  await a.page.evaluate(async ([rm, f]) => { await O.send(rm, 'TEAM-SECRET with a file', f); O.set('bookings', 'old5', { date: O.day(-450) }); await O.settle(); }, [room5, [FILES[0]]]);
-  await until(async () => (await card(a)).count === '1 booking is ready to archive.');
+  await a.page.evaluate(async ([rm, f]) => { await O.send(rm, 'TEAM-SECRET with a file', f); O.set('bookings', 'old5', { date: O.day(-450) }); await O.settle(); }, [room5, [FILES[0], DOTTED]]);
+  // …and a booking that finished after it, whose chat is whole
+  await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'old6', title: 'TEAM-SECRET later one', date: O.day(-420), status: 'Done', crew: [], gear: [], kits: [] }); await O.settle(); });
+  await until(async () => (await card(a)).count === '2 bookings are ready to archive.');
   // (the stand-in hides the message from the export, as a message this device could not verify would be)
   await a.ctx.route(/\/org\/.*\/export/, async route => { const res = await route.fetch(), body = await res.json(); body.msgs = (body.msgs || []).filter(m => m.room !== room5); route.fulfill({ response: res, json: body }); });
   await press(a, 'Archive now');
   r = await until(async () => { const c = await card(a); return c && c.bad && c; }, 60000);
-  ok('a chat with a message this device could not read and check is not archived: its copy would not be whole, and nothing is deleted', r && /^1 message in the chat of “TEAM-SECRET odd one” could not be read and checked on this device, so a copy would not be whole\. Nothing was deleted\./.test(r.bad) && archives(a) === 2 && (await org.peek({ team: tid })).count.files === 1, r && r.bad);
+  ok('a chat with a message this device could not read and check is not archived: its copy would not be whole, and nothing is deleted', r && /^1 message in the chat of “TEAM-SECRET odd one” could not be read and checked on this device, so a copy would not be whole\. Nothing was deleted\./.test(r.bad) && (await org.peek({ team: tid })).count.files === 2, r && r.bad);
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c; });
+  ok('…and it does not stop the run: the booking after it, whose chat is whole, is archived, and the card names the one left waiting', r && /^1 booking archived/.test(r.done) && archives(a) === 3 && r.count === '1 booking is ready to archive.' && r.list.join() === 'TEAM-SECRET odd one' && /“TEAM-SECRET odd one”/.test(r.bad), r && [r.done, r.bad, r.count, archives(a)]);
   await a.ctx.unroute(/\/org\/.*\/export/);
-  // (and here the server lists a file for that chat that none of its messages names)
+  // (and here the server lists a file for that chat that none of its messages names; another booking waits after it)
+  await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'old7', title: 'TEAM-SECRET another later one', date: O.day(-415), status: 'Done', crew: [], gear: [], kits: [] }); await O.settle(); });
+  await until(async () => (await card(a)).count === '2 bookings are ready to archive.');
   await a.ctx.route(/\/org\/.*\/export/, async route => { const res = await route.fetch(), body = await res.json(); if (!body.more) body.files = [...(body.files || []), { fid: 'AAAAAAAAAAAAAAAAAAAAAA', room: room5, msg: 'AAAAAAAAAAAAAAAAAAAAAA', size: 10, n: 1 }]; route.fulfill({ response: res, json: body }); });
   await press(a, 'Archive now');
   r = await until(async () => { const c = await card(a); return c && /no message names/.test(c.bad) && c; }, 60000);
-  ok('…nor is a chat for which the server holds a file that no message names: it would be deleted unseen', r && /^The server holds 1 file of the chat of “TEAM-SECRET odd one” that no message names, so a copy would not be whole\. Nothing was deleted\./.test(r.bad) && archives(a) === 2 && (await org.peek({ team: tid })).count.files === 1, r && r.bad);
+  ok('…nor is a chat for which the server holds a file that no message names: it would be deleted unseen', r && /^The server holds 1 file of the chat of “TEAM-SECRET odd one” that no message names, so a copy would not be whole\. Nothing was deleted\./.test(r.bad) && (await org.peek({ team: tid })).count.files === 2, r && r.bad);
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c; });
+  ok('…and that does not stop the run either: the booking after it is archived', r && /^1 booking archived/.test(r.done) && archives(a) === 4 && r.count === '1 booking is ready to archive.', r && [r.done, r.bad, r.count, archives(a)]);
   await a.ctx.unroute(/\/org\/.*\/export/);
 
   // --- the banner's Archive now ---
   await press(a, 'Archive now', '#org-stub-offers');
   r = await until(async () => a.page.evaluate(() => { const s = document.querySelector('.sheet .org-arch'); return s && s.querySelector('.org-arch-done') && { done: s.querySelector('.org-arch-done').textContent, title: s.closest('.sheet').textContent.slice(0, 20) }; }), 60000);
-  ok('the banner\'s Archive now starts the run from that tap and shows the Archive card in a sheet', r && /^1 booking archived to ada\.personal@example\.com’s Google Drive/.test(r.done) && archives(a) === 3, r);
+  ok('the banner\'s Archive now starts the run from that tap and shows the Archive card in a sheet', r && /^1 booking archived to ada\.personal@example\.com’s Google Drive/.test(r.done) && archives(a) === 5, r);
+  const z5 = unzipAll(g.files[g.files.length - 1].bytes), c5 = JSON.parse(z5.files['chat.json'] || '{"messages":[]}'), named = c5.messages.flatMap(m => m.files || []);
+  ok('every file chat.json names is in the zip under that very name, also one whose name was cut short just after a dot', named.length === 2 && named.every(n => z5.files[n]) && sha(z5.files[named[1]] || '') === sha(bytesOf(DOTTED.n, DOTTED.seed)), [named, z5.names]);
   r = await until(async () => { const x = await a.page.evaluate(() => [...document.querySelectorAll('#org-stub-offers .org-offer')].map(o => o.textContent)); return x.length === 1 && x; });
   ok('…and once nothing waits, the banner offers only Download everything', r && /Download everything$/.test(r[0]), r);
   ok('nothing went to the organisation\'s server in plain, and no error was written', a.plainSent.length === 0 && a.errors.length === 0, [a.plainSent, a.errors]);
+  for (const d of [a, b]) await d.ctx.close();
+}
+
+/* ============================== f: a file that does not open ============================== */
+// A member's device can send a message whose file entry carries another key than the one its chunks were sealed with:
+// the server cannot tell (it sees sealed bytes) and no other device can until it opens a chunk. Such a file must stop
+// only itself: not Download everything for everyone who reads the chat, and not every archive of its booking.
+async function unopenedGroup(browser, org) {
+  const t = await team(browser, org, 'f'), { a, b, tid, room } = t;
+  const sent = await b.page.evaluate(async r => {
+    const env = await import('./js/org/envelope.js'), out = [];
+    for (const rm of ['g', r]) { const f = await O.files.upload(O.team, { room: rm, blob: new Blob([O.bytes(40000, 9)], { type: 'image/jpeg' }), name: 'TEAM-SECRET does not open.jpg', type: 'image/jpeg' }); out.push(await O.try(() => O.say(rm, 'TEAM-SECRET look at this', { files: [{ ...f, key: env.newFile().key }] }))); }
+    return out;
+  }, room);
+  await a.page.evaluate(() => O.send('g', 'TEAM-SECRET a photo that opens', [{ name: 'TEAM-SECRET opens.jpg', type: 'image/jpeg', n: 50000, seed: 8 }]));
+  await even(a, b); await even(a, b);
+  ok('(a member\'s device sent, in General and in a booking\'s chat, a message whose file does not open under the key it names; the server took both)', sent.every(x => x.ok), sent);
+  const SH = '.sheet:has(.org-everything)', chatName = `${await a.page.evaluate(() => O.day(-399))} TEAM-SECRET harbour shoot`;
+  const sheetOf = d => d.page.evaluate(s => { const el = document.querySelector(s); if (!el) return null; const t = sel => [...el.querySelectorAll(sel)].map(x => x.textContent).join(' | '); return { done: t('.org-everything-done'), bad: t('.org-arch-bad'), text: el.textContent }; }, SH);
+  for (const [who, d] of [['the admin', a], ['a member', b]]) {
+    d.downloads.length = 0;
+    await press(d, 'Download everything', '#org-stub-all');
+    const s = await until(async () => { const s = await sheetOf(d); return s && (s.done || s.bad) && s; }, 60000);
+    const got = s && s.done ? await saved(d, 1) : [], z = got[0] ? unzipAll(got[0].bytes) : null, list = z ? String(z.files['Files that did not open.txt'] || '') : '';
+    ok(`Download everything (${who}) finishes although a teammate's file does not open, and says so`, s && /^Done: /.test(s.done) && s.bad === '' && /2 files could not be opened on this device/.test(s.text) && !/format: the chunk/.test(s.text), s);
+    ok('…its zip opens and holds everything else, byte for byte, with a file that says which files are missing, whose they were and in which chat; the README says what that file is', z && opens(z) && sameFiles(z, IN_ZIP.map(n => n.slice(6)), FILES, `files/${chatName}/`) && sha(z.files['files/General/2-TEAM-SECRET opens.jpg'] || '') === sha(bytesOf(50000, 8)) && !Object.keys(z.files).some(n => /does not open/.test(n)) && (list.match(/TEAM-SECRET bea’s file “TEAM-SECRET does not open\.jpg”/g) || []).length === 2 && /^General: /m.test(list) && new RegExp('^' + chatName + ': ', 'm').test(list) && /Files that did not open\.txt/.test(String(z.files['README.txt'])), z ? [z.names, list] : s);
+    await tap(d, 'Close', SH); await d.page.waitForFunction(s => !document.querySelector(s), SH);
+  }
+  // The archive: the booking whose chat holds that file is not deleted; the other one is archived.
+  a.downloads.length = 0;
+  await press(a, 'Save to this device');
+  let r = await until(async () => { const c = await card(a); return c && (c.ask || (!c.buttons.includes('Stop') && (c.bad || c.done))) && c; }, 60000);
+  ok('Save to this device goes on past it: the booking with a whole chat is saved and asked about, the other is not offered for deletion', r && /^Is “Vdex archive .* TEAM-SECRET wedding film\.zip” saved where you can find it\?$/.test(r.ask), r && [r.ask, r.bad, r.done]);
+  await tap(a, 'Yes, delete it from the team');
+  r = await until(async () => { const c = await card(a); return c && c.done && c; }, 30000);
+  ok('…the card names the file that did not open, whose it was and in which chat; nothing of that booking was deleted, and its chat can be opened from there', r && /^1 booking archived/.test(r.done) && /“TEAM-SECRET does not open\.jpg”, sent by TEAM-SECRET bea on .+ in the chat of “TEAM-SECRET harbour shoot”, could not be opened on this device/.test(r.bad) && /Nothing was deleted/.test(r.bad) && r.buttons.includes('Open its chat') && archives(a) === 1 && r.count === '1 booking is ready to archive.' && !/format: the chunk|Something went wrong/.test(r.text) && (await org.peek({ team: tid })).count.files === 7, r && [r.done, r.bad, r.buttons, archives(a)]);
+  // The admin opens that chat from the card, deletes the message, and taps again: now it is archived.
+  await tap(a, 'Open its chat');
+  const CS = '.org-chat-sheet';
+  await until(() => a.page.evaluate(s => [...document.querySelectorAll(s + ' .org-msg')].some(x => /look at this/.test(x.textContent) && x.querySelector('.org-msg-more')), CS), 20000);
+  await a.page.evaluate(s => { [...document.querySelectorAll(s + ' .org-msg')].find(x => /look at this/.test(x.textContent)).querySelector('.org-msg-more').click(); }, CS);
+  await a.page.evaluate(s => { [...document.querySelectorAll(s + ' .org-menu [role=menuitem]')].find(x => /^Delete/.test(x.textContent)).click(); }, CS);
+  await a.page.click('.org-ask .btn.danger'); await a.page.evaluate(() => O.settle());
+  await a.page.evaluate(s => document.querySelector(s + ' .sheet-head [aria-label=Close]').click(), CS);
+  await press(a, 'Save to this device');
+  r = await until(async () => { const c = await card(a); return c && (c.ask || (!c.buttons.includes('Stop') && c.bad)) && c; }, 60000);
+  if (r && r.ask) await tap(a, 'Yes, delete it from the team');
+  r = await until(async () => { const c = await card(a); return c && c.done && !c.ask && c; }, 30000);
+  ok('…the chat of that booking opens from the card; once the admin deleted that message there, the booking is archived at the next tap', r && /^1 booking archived/.test(r.done) && r.bad === '' && archives(a) === 2 && r.count === 'No booking is ready to archive.', r && [r.done, r.bad, archives(a)]);
+  for (const d of [a, b]) ok('no error was written, and nothing went to the server in plain', d.errors.length === 0 && d.plainSent.length === 0, [d.errors, d.plainSent]);
   for (const d of [a, b]) await d.ctx.close();
 }
 
@@ -763,7 +835,7 @@ async function layoutGroup(browser, org) {
   let browser = null, org = null;
   try {
     if (want('z')) await zipGroup();
-    if (['a', 'b', 'c', 'd', 'e'].some(want)) {
+    if (['a', 'b', 'c', 'd', 'e', 'f'].some(want)) {
       browser = await chromium.launch();
       org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' }, limits: LIMITS });
       if (want('a')) await driveGroup(browser, org);
@@ -771,6 +843,7 @@ async function layoutGroup(browser, org) {
       if (want('c')) await everythingGroup(browser, org);
       if (want('d')) await rulesGroup(browser, org);
       if (want('e')) await layoutGroup(browser, org);
+      if (want('f')) await unopenedGroup(browser, org);
     }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (org) await org.stop(); if (browser) await browser.close();
