@@ -1,0 +1,52 @@
+/* Vdex for Organisations: the Team page and its sheets (js/pages/team.js, js/org/members.js, js/org/billing.js).
+   Loaded by where.js css('people') before they draw; the recovery key and the safety codes use shell.css's styles.
+   Everything wraps by word and stays on a 320 px screen at Extra large text. */
+
+.org-card, .org-people, .org-banner { overflow-wrap: anywhere; }
+.org-card p, .org-people p, .org-banner p { margin: 0; }
+.org-card { display: grid; gap: 8px; }
+.org-card > h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.org-card h3, .org-people h3 { margin: 10px 0 2px; }
+.org-head h1 { overflow-wrap: anywhere; }
+.org-part:empty { display: none; }
+.org-people .warn, .org-card .warn { font-weight: 700; }
+
+/* The banner: one at a time, above everything else on the page. */
+.org-banner { display: grid; gap: 8px; border-left: 4px solid var(--warn); }
+.org-banner.danger { border-left-color: var(--danger); }
+.org-banner .actions { margin-top: 2px; }
+.org-store { font-weight: 600; }
+.org-out-card { border-color: var(--danger); }
+
+/* Lists: notices, members, devices. */
+.org-list, .org-people-list, .org-fields { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.org-notice, .org-device { display: grid; gap: 6px; padding: 10px 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; }
+.org-notice .actions, .org-device .actions { margin-top: 0; }
+.org-fields > li { display: grid; gap: 4px; }
+.org-earlier > summary, .org-notice details > summary { min-height: var(--hit); display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.org-person { display: grid; gap: 2px; width: 100%; min-height: var(--hit); padding: 8px 12px; background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; font: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.org-person:hover { border-color: var(--accent); }
+.org-person-name { font-weight: 700; }
+
+/* The invitation sheet: the pages, and the two ways in side by side where there is room. */
+.org-pages { border: 1px solid var(--line); border-radius: 10px; margin: 0; padding: 4px 10px 8px; min-width: 0; }
+.org-pages legend { padding: 0 4px; font-weight: 600; }
+.org-pages .check span { min-width: 0; overflow-wrap: anywhere; }
+.org-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 10px; }
+.org-way { display: grid; gap: 6px; align-content: start; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.org-way .btn { width: 100%; }
+.org-flow .field input[readonly] { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85rem; }
+
+/* Settings, the subscription, usage. */
+.org-setting { display: grid; gap: 4px; }
+.org-subscription { gap: 6px; }
+.org-state { font-weight: 600; }
+.org-meter { display: grid; gap: 4px; }
+.org-meter meter { width: 100%; height: 14px; }
+.org-settings .actions .btn { flex: 1 1 auto; }
+.org-head { font-variant-numeric: tabular-nums; }
+.org-offers:empty { display: none; }
+
+/* A long name in a sheet's title wraps instead of pushing its buttons off a small screen. */
+.sheet:has(.org-people) .sheet-head { gap: 8px; }
+.sheet:has(.org-people) .sheet-head h2 { min-width: 0; overflow-wrap: anywhere; }

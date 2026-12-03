@@ -487,8 +487,13 @@ if (require.main === module) (async () => {
   const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
   const imports = src => [...src.matchAll(/(?:^|[\s;])import\s*(?:[\w*{}\s,$]+from\s*)?['"]([^'"]+)['"]/g), ...src.matchAll(/(?:^|[\s;])export\s*[\w*{}\s,$]+from\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
   const outside = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js')).map(f => 'js/' + f).concat(fs.readdirSync(path.join(ROOT, 'js/pages')).filter(f => f.endsWith('.js')).map(f => 'js/pages/' + f), ['sw.js']);
-  const reach = outside.filter(f => imports(read(f)).some(i => /(^|\/)org\//.test(i)));
+  // js/pages/team.js is an organisation module that lives beside the pages (the Team page): it may import js/org/,
+  // and nothing outside js/org/ may import it statically (js/org/shell.js reaches it by import() only).
+  const ORG_PAGES = ['js/pages/team.js'];
+  const reach = outside.filter(f => !ORG_PAGES.includes(f) && imports(read(f)).some(i => /(^|\/)org\//.test(i)));
   ok('no module outside js/org/ imports one inside it statically (organisation code is reached by import() only)', reach.length === 0, reach.join(', '));
+  const teamPage = outside.filter(f => !ORG_PAGES.includes(f) && imports(read(f)).some(i => /(^|\/)pages\/team\.js$|^\.\/team\.js$/.test(i)));
+  ok('…and no module outside js/org/ imports the Team page statically', teamPage.length === 0, teamPage.join(', '));
   const html = read('index.html');
   ok('index.html preloads and loads nothing from js/org/', !/js\/org\//.test(html));
   const mine = ['keys', 'log', 'envelope', 'merge3', 'split', 'shape'], allowed = ['proto', ...mine].map(m => './' + m + '.js');
