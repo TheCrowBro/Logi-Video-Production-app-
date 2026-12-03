@@ -22,6 +22,7 @@ import { removePrefix, removeFile, chunkSize, chunksOf } from './files.mjs';
 import { hooks } from './index.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
+const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
 const KEPT_AFTER_END = 7 * DAY; // how long an ended team's log stays, so its devices can verify the `end` entry (§7.6)
 // While a team is read-only, only these operations are taken (§7.5 step 3).
 const READONLY_OPS = ['drop', 'remove', 'leave', 'uninvite', 'lapse', 'rotate', 'recovery', 'end'];
@@ -820,7 +821,10 @@ export class Team {
     if (cur && cur.mid !== me.mid && !me.admin) refuse('forbidden');
     // The files it names are finished uploads by this member, for this room, in no other message.
     const fids = b.f & 1 ? [] : [...new Set(b.files || [])], had = cur ? this.all('SELECT fid FROM files WHERE room = ? AND msg = ?', b.room, b.id).map(r => r.fid) : [];
-    for (const fid of fids) { const f = this.one('SELECT room, msg, mid, done FROM files WHERE fid = ?', fid); if (!f || !f.done || f.room !== b.room || (f.msg ? f.msg !== b.id : f.mid !== me.mid)) refuse('forbidden'); }
+    // One the server no longer has (an upload no message named, deleted after 7 days) is `not-found` with why `file`
+    // and the fids, so the device can say which file to send again (outbox.js `file-gone`).
+    const lost = fids.filter(fid => !this.one('SELECT 1 AS y FROM files WHERE fid = ?', fid)); if (lost.length) refuse('not-found', { why: 'file', fids: lost });
+    for (const fid of fids) { const f = this.one('SELECT room, msg, mid, done FROM files WHERE fid = ?', fid); if (!f.done || f.room !== b.room || (f.msg ? f.msg !== b.id : f.mid !== me.mid)) refuse('forbidden'); }
     const gone = had.filter(f => !fids.includes(f)); let seq = cur ? cur.seq : 0, freed = 0;
     this.state.storage.transactionSync(() => {
       if (!cur) {
@@ -1041,8 +1045,9 @@ export class Team {
     if (this.kv('going')) { if (pausedAt) this.put('pausedAt', null); await this.destroy({ keepLog: true }); return; }
     const st = this.log(); if (!st) return;
     await this.drain();
-    // Uploads not finished in 24 hours, and finished ones no message ever named, are deleted and their bytes freed.
-    const old = this.all('SELECT fid FROM files WHERE (done = 0 OR msg IS NULL) AND at < ?', t - LIMITS.uploadHours * HOUR); let freed = 0;
+    // Uploads not finished in 24 hours, and finished ones no message has named in 7 days, are deleted and their bytes
+    // freed. (A message sent later naming such a file is refused `not-found` with why `file`: op_msg.)
+    const old = this.all('SELECT fid FROM files WHERE (done = 0 AND at < ?) OR (done = 1 AND msg IS NULL AND at < ?)', t - LIMITS.uploadHours * HOUR, t - UNNAMED_KEPT); let freed = 0;
     for (const f of old) { freed += this.forgetFile(f.fid); await removeFile(this.env, this.tid, f.fid); }
     if (freed) this.addUsage(0, -freed);
     // A join link's package and wraps go at its expiry, by this clock, whether or not a device has signed `lapse` yet.
@@ -1052,7 +1057,8 @@ export class Team {
     if (told.text !== u.text || told.files !== u.files || told.reqs !== this.reqs() || told.day !== d.day) await this.report().catch(() => {});
     let next = Infinity; const due = at => { if (at && at < next) next = at; };
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d);
-    const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0 OR msg IS NULL') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
+    const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
+    const unnamed = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 1 AND msg IS NULL') || {}).a; if (unnamed) due(unnamed + UNNAMED_KEPT + MIN);
     due(await hooks.onAlarm(this.face(), t, { paused }));
     if (pausedAt) this.put('pausedAt', null);
     if (next !== Infinity) await this.state.storage.setAlarm(Date.now() + Math.max(1e3, next - t));

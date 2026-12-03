@@ -637,9 +637,14 @@ async function second(org, c) {
     for (let i = 0; i < 21; i++) ups.push(await cy.api('POST', T + '/files', { room: 'g', size: 100, n: 1 }));
     const dropped = await cy.api('DELETE', T + '/files/' + ups[0].body.fid), notUploader = await bob.api('DELETE', T + '/files/' + ups[1].body.fid), u4 = await usage();
     ok('a member has 20 uploads open at most (the 21st is `busy`); the uploader can drop an unfinished one, and its reservation is given back', ups.slice(0, 20).every(r => r.status === 200) && ups[20].status === 429 && ups[20].body.error === 'busy' && dropped.status === 200 && notUploader.status === 404 && u4.files === u3.files + 19 * 116, J([ups[20].body, dropped.body, notUploader.status, u4.files - u3.files]));
+    // A finished upload no message names yet (its message still waiting in a device's outbox) is kept 7 days (X3a, 11).
+    const kept = await cy.upload('g', new Uint8Array(500).fill(4)), uk = await usage();
     await org.skew(25 * HOUR); await org.alarm({ team: tid }); const u5 = await usage(), p = await org.peek({ team: tid }); await org.skew(0);
-    ok('an upload not finished in 24 hours is deleted and its bytes freed; a finished file in a message stays', u5.files === u3.files && p.files.length === 1 && p.files[0].fid === bf.fid && p.files[0].done === 1, J([u3.files, u5.files, p.files.length]));
-    fileUsage = u5.files; c.bf = bf;
+    ok('an upload not finished in 24 hours is deleted and its bytes freed; a finished file in a message stays, and so does a finished one no message names yet (X3a, 11)', u5.files === uk.files - 19 * 116 && p.files.length === 2 && p.files.some(f => f.fid === bf.fid && f.done === 1) && p.files.some(f => f.fid === kept.fid && f.done === 1 && f.msg === null), J([u3.files, uk.files, u5.files, p.files]));
+    await org.skew(7 * DAY + HOUR); await org.alarm({ team: tid }); const u6 = await usage(), p6 = await org.peek({ team: tid }); await org.skew(0);
+    const late = await cy.say('g', 'TEAM-SECRET the file at last', { files: [kept.meta] }), other = await cy.say('g', 'TEAM-SECRET not mine', { files: [bf.meta] });
+    ok('…7 days after it finished with no message naming it, it is deleted and its bytes freed; a message naming it then is `not-found` (404) with why `file` and that file\'s id, so the device can say which file to send again; a file there but not the sender\'s is still `forbidden`', u6.files === u3.files && p6.files.length === 1 && p6.files[0].fid === bf.fid && late.status === 404 && late.body.error === 'not-found' && late.body.why === 'file' && J(late.body.fids) === J([kept.fid]) && other.status === 403, J([u3.files, u6.files, p6.files.length, late.status, late.body, other.status]));
+    fileUsage = u6.files; c.bf = bf;
   }
 
   /* ------------------------------------------ the live connection (§9.8) ------------------------------------------ */
