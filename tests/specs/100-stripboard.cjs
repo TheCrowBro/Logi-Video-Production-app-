@@ -272,6 +272,52 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   const merged = await page.evaluate(() => import('./js/store.js').then(s => { const local = JSON.parse(s.serialize()), remote = JSON.parse(s.serialize()); const rb = remote.bookings.find(x => x.id === window.__id); rb.title = 'Renamed elsewhere'; rb.updatedAt = Date.now() + 5000; rb.board = { list: [], cast: [], updatedAt: 1 }; const out = s.mergeDb(local, remote).bookings.find(x => x.id === window.__id); return { title: out.title, scenes: out.board.list.filter(x => x.type === 'scene').length }; }));
   ok('a newer edit to the booking on another device keeps the newer stripboard', merged.title === 'Renamed elsewhere' && merged.scenes === 7, JSON.stringify(merged));
   ok('the booking page counts the scenes on its Stripboard button', await (async () => { await page.locator('.sb-page .page-head button').click(); await page.waitForSelector('.bk-detail'); return /Stripboard & shot list · 7 scenes/.test(await page.locator('.bk-tools .sb-open').innerText()); })());
+
+  // ---- dragging with a finger ----
+  // A drag is not a tap: no click follows it, so the moved strip is drawn in its new place at once (js/util.js
+  // unpressed waits for a click only after a lift that can be a tap). A second drag started straight after works on
+  // the new board, so both moves are kept.
+  const tctx = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block', hasTouch: true, isMobile: true });
+  await tctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
+  await tctx.addInitScript(() => { localStorage.setItem('logi-tour', 'done'); });
+  await tctx.addInitScript(acceptTerms());
+  const tp = await tctx.newPage();
+  tp.on('pageerror', e => errors.push(e.message)); tp.on('dialog', d => d.accept());
+  await tp.goto(BASE); await tp.waitForSelector('#rolodex .drum-btn');
+  await tp.evaluate(() => import('./js/store.js').then(s => { s.loadSample(); const b = s.db.bookings.find(x => /Harbour/.test(x.title)) || s.db.bookings[0]; const [y, m, d] = b.date.split('-').map(Number), e = new Date(y, m - 1, d + 1); s.update(D => { const x = D.bookings.find(z => z.id === b.id); delete x.board; x.endDate = `${e.getFullYear()}-${String(e.getMonth() + 1).padStart(2, '0')}-${String(e.getDate()).padStart(2, '0')}`; x.updatedAt = Date.now(); }); window.__id = b.id; }));
+  await tp.evaluate(() => window.logiGo('bookings')); await sleep(300);
+  const topen = () => tp.evaluate(() => import('./js/store.js').then(s => { const t = s.byId('bookings', window.__id).title, c = [...document.querySelectorAll('.card.tap')].find(x => x.textContent.includes(t)); if (c) c.click(); return !!c; }));
+  if (!(await topen())) { await tp.getByRole('button', { name: 'Calendar' }).click(); await sleep(300); await topen(); }
+  await tp.waitForSelector('.bk-detail');
+  await tp.locator('.bk-tools .sb-open').click(); await tp.waitForSelector('.sb-page .sb-board');
+  await tp.locator('.sb-tools button', { hasText: 'Scenes from a script' }).click(); await tp.waitForSelector('.sheet input[type=file]', { state: 'attached' });
+  await tp.locator('.sheet input[type=file]').setInputFiles(file); await tp.waitForSelector('.sb-strip'); await sleep(300);
+  await tp.locator('.sb-tools2 button', { hasText: 'Spread' }).click(); await sleep(400);
+  const tcdp = await tctx.newCDPSession(tp);
+  const tstored = () => tp.evaluate(() => import('./js/store.js').then(s => s.byId('bookings', window.__id).board.list.filter(x => x.type === 'scene').map(x => x.scene).join()));
+  const tdrag = async (num, toIndex) => {
+    const hd = tp.locator('.sb-strip', { has: tp.locator('.sb-num', { hasText: new RegExp(`^${num}$`) }) }).locator('.sb-handle');
+    const f = await hd.boundingBox(), t = await tp.locator('.sb-strip').nth(toIndex).boundingBox(), x = f.x + f.width / 2, y0 = f.y + f.height / 2;
+    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
+    for (let i = 1; i <= 8; i++) { await tcdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y0 + (t.y + 4 - y0) * i / 8 }] }); await sleep(25); }
+    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  const runs = [];
+  for (let run = 0; run < 3; run++) {   // run 0 drags A alone; runs 1 and 2 drag B 0.15 s after A
+    await tp.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+    const nums = (await tstored()).split(','), A = nums[nums.length - 1], B = nums[nums.length - 2];
+    await tp.locator('.sb-strip').last().scrollIntoViewIfNeeded(); await sleep(200);
+    // the time from the finger's lift to the board showing A first
+    await tp.evaluate(A => { const r = window.__lift = { up: 0, drawn: 0 }; addEventListener('pointerup', () => { if (!r.up) r.up = performance.now(); }, true); const o = new MutationObserver(() => { const n = document.querySelector('.sb-page .sb-strip .sb-num'); if (r.up && !r.drawn && n && n.textContent === A) { r.drawn = performance.now(); o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); }, A);
+    await tdrag(A, 0); await sleep(150);
+    if (run) await tdrag(B, 1); await sleep(1200);
+    const lifted = await tp.evaluate(() => window.__lift), st = (await tstored()).split(',');
+    runs.push({ A, B, stored: st.join(), drawnAfter: lifted.drawn ? Math.round(lifted.drawn - lifted.up) : null });
+  }
+  ok('a strip dragged with a finger is drawn in its new place at once (within 0.1 s of the lift), not snapped back first', runs.every(r => r.drawnAfter != null && r.drawnAfter <= 100), JSON.stringify(runs));
+  ok('a second finger drag started 0.15 s after the first keeps both moves (both strips at the top)', runs.slice(1).every(r => [...r.stored.split(',').slice(0, 2)].sort().join() === [r.A, r.B].sort().join()), JSON.stringify(runs));
+  ok('no drag leftovers stay on screen after the finger drags', (await tp.locator('.sb-ghost, .sb-placeholder, .sb-drop').count()) === 0 && (await tp.locator('.sheet').count()) === 0);
+  await tcdp.detach(); await tctx.close();
   ok('no errors', !errors.length, errors.slice(0, 3).join(' | '));
   fs.rmSync(file, { force: true });
   await browser.close();

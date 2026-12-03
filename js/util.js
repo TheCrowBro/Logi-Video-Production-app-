@@ -120,36 +120,34 @@ export function redrawKeeping(root, draw, { typed: keep = true } = {}) {
 
 // Not under a press: a page or part drawn again between a press and its release takes the pressed control away, so the
 // click never comes (and a box that saves as it is left, left by that press, shows what is stored). unpressed(draw)
-// draws now, or once the press has ended (a moment after its click), once however often it was asked; a press that is
-// held (a drag, a long press) holds it 0.7 s at most, timed from the latest press. (The timer belongs to its press: one
-// left over would draw under the next.) A press is each pointer that is down (a second finger is a press of its own:
-// the draw comes when the last is lifted) and Space held on a button, which clicks when the key comes up. A finger's
-// tap clicks after it is lifted, where it was: the draw waits for that click (or 0.3 s), so it cannot move another
-// control under the finger first.
-let downAt = 0, heldTimer = 0, tapWait = 0; const held = new Set(), down = new Set();
+// draws now, or once the press has ended, once however often it was asked; never held past 0.7 s from the latest press
+// (the timer belongs to its press). A press is each pointer down (the draw comes when the last is lifted) and Space held
+// on a button. A lift that can be a tap (finger or pen, within 15 px, under 0.5 s) clicks after it, where it was: the
+// draw waits for that click (or 0.3 s), so it cannot move another control under the finger first.
+let downAt = 0, heldTimer = 0, tapWait = 0; const held = new Set(), down = new Map();
 const drawHeld = () => { for (const f of [...held]) { held.delete(f); try { unpressed(f); } catch (e) { setTimeout(() => { throw e; }); } } };
 const release = () => { downAt = 0; down.clear(); clearTimeout(heldTimer); heldTimer = 0; clearTimeout(tapWait); tapWait = 0; if (held.size) setTimeout(drawHeld, 0); };
-const press = (id, first) => {
+const press = (id, first, e) => {
   clearTimeout(tapWait); tapWait = 0; if (first) down.clear();
-  down.add(id); downAt = Date.now();
+  down.set(id, [e && e.clientX, e && e.clientY, downAt = Date.now()]);
   if (held.size) { clearTimeout(heldTimer); heldTimer = setTimeout(release, 700); }
 };
-const lift = (id, tap) => {
-  if (!down.delete(id) && id === 'key') return;
+const lift = (id, e) => {
+  const p = down.get(id); if (!down.delete(id) && id === 'key') return;
   if (down.size) return;
-  if (!tap) return release();
-  downAt = 0; clearTimeout(heldTimer); heldTimer = 0; clearTimeout(tapWait); tapWait = setTimeout(release, 300);
+  if (!e || !/touch|pen/.test(e.pointerType) || !p || Date.now() - p[2] > 500 || Math.hypot(e.clientX - p[0], e.clientY - p[1]) > 15) return release();
+  clearTimeout(heldTimer); heldTimer = 0; clearTimeout(tapWait); tapWait = setTimeout(release, Math.min(300, 700 - (Date.now() - downAt)));
 };
-document.addEventListener('pointerdown', e => press(e.pointerId, e.isPrimary), true);
-document.addEventListener('pointerup', e => lift(e.pointerId, e.pointerType === 'touch' || e.pointerType === 'pen'), true);
-document.addEventListener('pointercancel', e => lift(e.pointerId, false), true);
+document.addEventListener('pointerdown', e => press(e.pointerId, e.isPrimary, e), true);
+document.addEventListener('pointerup', e => lift(e.pointerId, e), true);
+document.addEventListener('pointercancel', e => lift(e.pointerId), true);
 document.addEventListener('click', () => { if (tapWait) release(); }, true);
-const SPACED = 'button, summary, [role=button], input[type=checkbox], input[type=radio], input[type=button], input[type=submit], input[type=reset]';
-document.addEventListener('keydown', e => { if (e.key === ' ' && !e.repeat && e.target.matches && e.target.matches(SPACED)) press('key', false); }, true);
-document.addEventListener('keyup', e => { if (e.key === ' ') lift('key', false); }, true);
-document.addEventListener('focusout', () => { if (down.has('key')) lift('key', false); }, true);
+const SPACED = 'button, summary, [role=button], input[type=checkbox], input[type=radio], input[type=button], input[type=submit], input[type=reset], input[type=file], input[type=color]';
+document.addEventListener('keydown', e => { if (e.key === ' ' && !e.repeat && e.target.matches && e.target.matches(SPACED)) press('key'); }, true);
+document.addEventListener('keyup', e => { if (e.key === ' ') lift('key'); }, true);
+document.addEventListener('focusout', () => { if (down.has('key')) lift('key'); }, true);
 export function unpressed(draw) {
-  if (tapWait || (down.size && Date.now() - downAt < 700)) { held.add(draw); if (!heldTimer && !tapWait) heldTimer = setTimeout(release, 700 - (Date.now() - downAt)); return; }
+  if ((tapWait || down.size) && Date.now() - downAt < 700) { held.add(draw); if (!heldTimer && !tapWait) heldTimer = setTimeout(release, 700 - (Date.now() - downAt)); return; }
   held.delete(draw); draw();
 }
 

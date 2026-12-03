@@ -703,6 +703,14 @@ async function smallGroup(browser, org) {
     return out;
   });
   ok('two fingers: a second press keeps the draw back for its own 0.7 s, and the draw comes when the last finger is lifted', JSON.stringify(two) === JSON.stringify({ secondHeld: 0, oneLeft: 0, lifted: 1 }), two);
+  // …and once the 0.7 s from the press are over, a draw asked while still waiting for a tap's click comes at once (the
+  // page was busy, so the wait's own timer is late).
+  const capped = await page.evaluate(async () => {
+    const { unpressed } = await import(new URL('js/util.js', document.baseURI).href);
+    let n = 0; const f = () => { n++; }, ev = t => document.dispatchEvent(new PointerEvent(t, { pointerId: 7, isPrimary: true, pointerType: 'touch', clientX: 50, clientY: 50 })), busy = ms => { const e = Date.now() + ms; while (Date.now() < e); };
+    ev('pointerdown'); busy(400); ev('pointerup'); busy(350); unpressed(f); const atOnce = n; await new Promise(r => setTimeout(r, 400)); return { atOnce, after: n };
+  });
+  ok('a draw asked 0.75 s after a tap\'s press, its click not come yet: drawn at once, and once', JSON.stringify(capped) === JSON.stringify({ atOnce: 1, after: 1 }), capped);
   // A tap (touch): the click of a tap is sent after the finger is lifted, where the finger was. What was held is drawn
   // after that click, so a draw that moves the page cannot put another control under the finger first.
   const cdp = await ad.ctx.newCDPSession(page), taps = [];
@@ -724,6 +732,34 @@ async function smallGroup(browser, org) {
     await sleep(400);
     taps.push((await page.evaluate(() => window.__taps)).join('>'));
   }
+  // A lift that cannot be a tap (moved more than 15 px, or held 0.5 s or more) brings no click: what was held is drawn
+  // at once, not 0.3 s later. A tap whose click never comes (here the page cancels it) is held 0.7 s from its press at most.
+  await page.evaluate(async () => {
+    const U = await import(new URL('js/util.js', document.baseURI).href), box = document.getElementById('tap-test'), t = window.__t = { noClick: false };
+    box.style.touchAction = 'none';   // a move is a drag (as on the stripboard's handles), not a scroll that cancels the press
+    box.addEventListener('touchend', e => { if (t.noClick) e.preventDefault(); }, { passive: false });
+    t.dn = () => { t.down = performance.now(); }; t.up_ = () => { t.up = performance.now(); };
+    document.addEventListener('pointerdown', t.dn, true); document.addEventListener('pointerup', t.up_, true);
+    window.__tAsk = () => { t.drawn = 0; U.unpressed(() => { t.drawn = performance.now(); }); };
+  });
+  const touchPress = async ({ hold, moveTo = null, noClick = false }) => {
+    await page.evaluate(n => { window.__tapReset(); window.__t.noClick = n; }, noClick);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 30 }] });
+    await page.evaluate(() => window.__tAsk());
+    if (moveTo) for (let i = 1; i <= 4; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 100 + (moveTo - 100) * i / 4, y: 30 }] }); await sleep(hold / 4); }
+    else await sleep(hold);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(900);
+    return page.evaluate(() => { const t = window.__t; return { held: Math.round(t.up - t.down), drawnAfterLift: t.drawn ? Math.round(t.drawn - t.up) : null, drawnAfterPress: t.drawn ? Math.round(t.drawn - t.down) : null, taps: window.__taps.join('>') }; });
+  };
+  const swipe = await touchPress({ hold: 240, moveTo: 180 });
+  ok('a finger that moves (a swipe) and is lifted within 0.5 s: no click comes, and what was held is drawn at once, not 0.3 s later', swipe.drawnAfterLift != null && swipe.drawnAfterLift <= 100 && swipe.held < 500 && !/click/.test(swipe.taps), swipe);
+  const long = await touchPress({ hold: 560, noClick: true });
+  ok('a finger held still for over 0.5 s (a long press) and lifted with no click: what was held is drawn at once', long.drawnAfterLift != null && long.drawnAfterLift <= 100 && long.held >= 500 && !/click/.test(long.taps), long);
+  let late;
+  for (let i = 0; i < 4; i++) { late = await touchPress({ hold: 465, noClick: true }); if (late.held >= 455 && late.held < 498) break; }
+  ok('a tap whose click never comes: what was held is drawn 0.7 s after the press, not later', late.held >= 455 && late.held < 498 && late.drawnAfterPress != null && late.drawnAfterPress <= 740 && late.drawnAfterLift >= 150 && !/click/.test(late.taps), late);
+  await page.evaluate(() => { const t = window.__t; document.removeEventListener('pointerdown', t.dn, true); document.removeEventListener('pointerup', t.up_, true); });
   await page.evaluate(() => document.getElementById('tap-test').remove()); await cdp.detach();
   ok('a tap: what was held under the finger is drawn after the tap\'s click, so the click goes to the control that was tapped', taps.every(x => x === 'click:pressed>draw'), taps);
   // Space on a button clicks it when the key comes up: a part drawn again between the key going down and up would take
@@ -735,6 +771,21 @@ async function smallGroup(browser, org) {
   await page.keyboard.up(' ');
   const spaced = await tryFor(() => page.evaluate(() => window.vdexTeam.name === 'Wide Angle Crew'), 6000);
   ok('Save the name pressed with Space while Team settings is drawn again (the billing answer): the button stays and the name is saved', keptKey && spaced, { keptKey, spaced, name: await page.evaluate(() => window.vdexTeam.name) });
+  // The same for a file box (Settings' Import backup…) and a colour box: Space opens them when the key comes up.
+  const spacedBoxes = [];
+  for (const kind of ['file', 'color']) {
+    await page.evaluate(async kind => {
+      const U = await import(new URL('js/util.js', document.baseURI).href), box = document.createElement('div');
+      box.id = 'space-test'; box.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#fff'; document.body.append(box);
+      window.__acts = [];
+      const mk = () => { const i = document.createElement('input'); i.type = kind; i.setAttribute('aria-label', 'Choose'); i.addEventListener('click', e => { window.__acts.push('opened'); e.preventDefault(); }); return i; };
+      box.replaceChildren(mk()); box.firstChild.focus();
+      window.__spaceAsk = () => U.unpressed(() => { window.__acts.push('drawn'); U.redrawKeeping(box, () => box.replaceChildren(mk())); });
+    }, kind);
+    await page.keyboard.down(' '); await page.evaluate(() => window.__spaceAsk()); await page.keyboard.up(' '); await sleep(150);
+    spacedBoxes.push(kind + ': ' + await page.evaluate(() => { document.getElementById('space-test').remove(); return window.__acts.join('>'); }));
+  }
+  ok('Space on a file box or a colour box while it is drawn again: it still opens, and is drawn after', spacedBoxes.join() === 'file: opened>drawn,color: opened>drawn', spacedBoxes);
   await page.waitForTimeout(800);
   await page.fill('#org-team-name', 'Wide Angle'); await press(page, '[data-part="settings"]', 'Save the name');
   await tryFor(() => nia.page.evaluate(() => window.vdexTeam.name === 'Wide Angle'), 20000);
