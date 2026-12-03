@@ -13,9 +13,9 @@
 // notes when the stop began; the first alarm that runs open again hands over the time that passed (`paused`), and
 // every deadline is moved on by it (DOC-6).
 import { BILLING } from '../../js/org/proto.js';
-import { DAY, meter } from './secrets.mjs';
+import { DAY, meter, untilTomorrow } from './secrets.mjs';
 import { send } from './mail.mjs';
-import { load, save, forget, view, change, readSubs, claim, nextClaim, awake, real, PAYING, OVER } from './billing.mjs';
+import { load, save, forget, view, change, ask, keep, askClaims, takeSession, nextClaim, heldUntil, endSubs, moved, awake, real, OVER } from './billing.mjs';
 import { noticesDue, nextNotice, noticeMail } from './notices.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
@@ -24,23 +24,51 @@ const HOUR = 3600e3, MIN = 60e3;
 const askAt = s => ((s.tried || 0) > (s.at || 0) ? s.tried + HOUR : (s.at || 0) + DAY);
 const rows = (team, q, ...a) => [...team.sql.exec(q, ...a)];
 
-// A team was made: its trial (or its 14 unpaid days) is written down, and the alarm set for the first thing due.
+// A team was made: its trial (or its 14 unpaid days) is written down, and the alarm set for the first thing due. The
+// Meter keeps the trial's place until the hour the team's trial really ends.
 export async function onStart(team) {
   const bill = load(team); save(team, bill);
-  const next = nextNotice(bill, view(team), team.now());
-  if (next) await team.setAlarm(real(team, next));
+  if (bill.trial) await meter(team.env, 'trial-end', { tid: team.tid, at: bill.trialEnds }).catch(() => null);
+  const next = nextNotice(bill, view(team, { admin: true }), team.now());
+  if (next) await team.setAlarm(real(team, Math.min(next, team.now() + DAY)));
 }
-// One alarm at a time, and never beside a webhook that is changing the same record: the team's own queue.
-export function onAlarm(team, t, { paused = 0 } = {}) { return team.object.serial(() => run(team, t, paused)); }
-
-async function run(team, t, paused) {
+// The admin deletes the team: S1's op_end asks here, inside the team's queue, before it takes the `end` entry and
+// destroys the team. Every subscription is cancelled first (if Stripe cannot be asked this refuses, and the team
+// stays). An entry that is going to be refused for its place in the log cancels nothing.
+export async function onEnd(team, b) {
+  if (b && b.entry && typeof b.entry === 'object' && b.entry.prev !== team.state.head) return;
+  if (!Object.keys(load(team).subs).length) return;
+  const all = await endSubs(team, 'ended');
+  await meter(team.env, 'sub-drop', { tid: team.tid }).catch(() => null);
+  if (all) return;
+  // Nobody but the buyer can stop what is still being charged: the admin is told how, now (the team's queue goes with it).
+  const to = await team.adminAddress(), share = to ? await meter(team.env, 'mail-take', { cls: 'notice', kind: 'deleted' }).catch(() => null) : null;
+  if (share && share.status === 200 && share.body.ok) await send(team.env, { to, ...noticeMail('deleted', { byAdmin: true }), key: 'vdex-org-charged-' + team.tid });
+}
+// One alarm at a time. Stripe is asked first, outside the team's queue; the rest is done inside it, so never beside
+// a webhook that is changing the same record.
+export async function onAlarm(team, t, { paused = 0 } = {}) {
   awake(team, t); // this alarm runs open: the clock a team's days are read by runs again
+  // A stop is given back with a day more than was measured: it was first noticed by an alarm, which may have come
+  // up to a day after it began (every team with a deadline wakes at least once a day, below).
+  const add = paused > 0 ? paused + DAY : 0, b0 = load(team), on = moved(b0.deleteOn, add), stopped = !!on && t >= on;
+  // What Stripe would have told us, had no event been lost: a subscription that is not over is asked of Stripe once a
+  // day. On the deletion day every one that could still be alive is asked first (one whose end was only ever Stripe
+  // showing nothing of it, too), and Stripe for any payment whose event never came: a team is never deleted on old
+  // news. If Stripe cannot be asked, deleting waits.
+  const ids = Object.keys(b0.subs).filter(id => { const s = b0.subs[id]; return OVER.includes(s.status) ? stopped && !!s.gone : stopped || t >= askAt(s); });
+  let got = {}, found = [], asked = true;
+  try { if (ids.length) got = await ask(team, ids); found = await askClaims(team, { force: stopped }); } catch { asked = false; }
+  return team.object.serial(() => run(team, t, add, { ids, got, found, asked }));
+}
+
+async function run(team, t, add, stripe) {
   const tid = team.tid, env = team.env;
-  let asked = true; const tell = { trial: null };
+  let asked = stripe.asked; const tell = { trial: null };
   await change(team, async bill => {
     // The time the server was closed is added to every deadline (one that had passed before the stop stays passed).
-    if (paused > 0) {
-      const on = d => (d ? d + paused : d), was = { trialEnds: bill.trialEnds, deleteOn: bill.deleteOn };
+    if (add > 0) {
+      const on = d => moved(d, add), was = { trialEnds: bill.trialEnds, deleteOn: bill.deleteOn };
       bill.trialEnds = on(bill.trialEnds); bill.deleteOn = on(bill.deleteOn);
       if (bill.over) bill.over.readonlyOn = on(bill.over.readonlyOn);
       if (bill.lw) bill.lw.on = on(bill.lw.on);
@@ -50,15 +78,8 @@ async function run(team, t, paused) {
       if (bill.trial && !bill.freed && bill.trialEnds !== was.trialEnds) tell.trial = bill.trialEnds; // the Meter keeps the trial's place until its new end
       if (bill.lwOn && bill.lwOn === was.deleteOn && bill.deleteOn !== was.deleteOn) bill.lwOn = null;   // …and the last week is told again, below
     }
-    // What Stripe would have told us, had no event been lost: a subscription that is not over is asked of Stripe once a
-    // day. On the deletion day every one that could still be alive is asked first, and Stripe for any payment whose
-    // event never came: a team is never deleted on old news. If Stripe cannot be asked, deleting waits.
-    const stopped = !!bill.deleteOn && t >= bill.deleteOn, ids = Object.keys(bill.subs).filter(id => {
-      const s = bill.subs[id];
-      return !OVER.includes(s.status) && (stopped || t >= askAt(s));
-    });
-    try { if (ids.length) await readSubs(team, bill, ids); await claim(team, bill, { force: stopped }); }
-    catch { asked = false; for (const id of ids) bill.subs[id].tried = t; }
+    try { if (!asked) throw new Error('not asked'); keep(team, bill, stripe.got); for (const a of stripe.found) await takeSession(team, bill, a); }
+    catch { asked = false; for (const id of stripe.ids) if (bill.subs[id]) bill.subs[id].tried = t; }
   });
   let bill = load(team); const v = view(team, { admin: true });
   if (tell.trial) await meter(env, 'trial-end', { tid, at: tell.trial }).catch(() => null);
@@ -66,27 +87,43 @@ async function run(team, t, paused) {
   // The deletion day (§10.11): an unpaid team's whole storage goes, with no log entry (the server cannot sign one).
   if ((v.state === 'readonly' || v.state === 'unpaid') && t >= v.deleteOn) {
     if (!asked) return t + HOUR;
-    const to = await team.adminAddress();
-    if (Object.values(bill.subs).some(s => PAYING.includes(s.status))) console.error('org alarm subscription-outlives-team ' + tid); // e.g. seats still paid for: the owner cancels them in Stripe
+    // A subscription Stripe shows nothing of may be alive all the same (a key of the wrong account or mode is shown
+    // nothing either): no team is deleted while one of its subscriptions is in that doubt.
+    if (Object.values(bill.subs).some(s => s.missing)) { console.error('org alarm subscription-missing ' + tid); return t + DAY; }
+    // A purchase begun before the deletion day may still be on Stripe's page: it holds the deletion until 24 hours
+    // and a minute after its ticket was used, and Stripe is asked again then. One begun after that day holds nothing.
+    const held = heldUntil(team, v.deleteOn); if (held > t) return held;
+    // Nobody is charged for a team that is gone: its subscriptions are cancelled before its data goes.
+    let all = true; try { all = await endSubs(team, 'deleted'); } catch { return t + HOUR; }
+    // The last email takes its place among the day's notices, and goes, before the team does: it cannot wait in the
+    // team's queue, which goes with the team. With no place left today (the Meter holds one back for it), the team
+    // waits for tomorrow's, for at most a week; then it goes all the same, and the log says the email did not.
+    const to = await team.adminAddress(), share = to ? await meter(env, 'mail-take', { cls: 'notice', kind: 'deleted' }).catch(() => null) : null;
+    if (share && share.status === 200 && share.body.ok) await send(env, { to, ...noticeMail('deleted', { charged: !all }), key: 'vdex-org-deleted-' + tid });
+    else if (to && t < v.deleteOn + BILLING.lastWeekDays * DAY) return t + untilTomorrow(t) + MIN;
+    else if (to) console.error('org alarm deleted-untold ' + tid);
     await meter(env, 'sub-drop', { tid }).catch(() => null);
+    await meter(env, 'last-week', { tid, until: 0 }).catch(() => null);
     await team.destroy({ keepLog: false });
     forget(team);
-    // The last email cannot wait in the team's queue: the queue has just been deleted with the team.
-    if (to) { const share = await meter(env, 'mail-take', { cls: 'notice', kind: 'deleted' }).catch(() => null); if (share && share.status === 200 && share.body.ok) await send(env, { to, ...noticeMail('deleted'), key: 'vdex-org-deleted-' + tid }); }
     return null;
   }
 
-  // The Meter holds back one of the day's notices for each team in its last week (meter.mjs): tell it who is.
-  const week = v.state === 'readonly' && t >= v.deleteOn - BILLING.lastWeekDays * DAY ? v.deleteOn : null;
+  // The Meter holds back one of the day's notices for each team in its last week (meter.mjs): tell it who is. A team
+  // with no address to write to is owed none.
+  const lastWeek = v.state === 'readonly' && t >= v.deleteOn - BILLING.lastWeekDays * DAY, week = lastWeek && (await team.adminAddress()) ? v.deleteOn : null;
   if (week && bill.lwOn !== week) await meter(env, 'last-week', { tid, since: week - BILLING.lastWeekDays * DAY, until: week }).catch(() => null);
   else if (!week && bill.lwOn) await meter(env, 'last-week', { tid, until: 0 }).catch(() => null);
 
   // The notices that are due. Each is queued once and marked; S1's queue sends it within the notices' share.
   const due = noticesDue(bill, v, t), overOn = v.over && t >= v.over.readonlyOn ? v.over.readonlyOn : undefined;
+  let queued = 0;
   if (due.length || (bill.lwOn || null) !== week || bill.told.overOn !== overOn) {
-    for (const n of due) await team.queueMail(n.kind, n.data);
+    for (const n of due) { if (await team.queueMail(n.kind, n.data)) queued++; else n.unsent = true; }
     await change(team, async b => {
-      for (const n of due) if (!n.lw) b.told[n.key] = n.value; // (a last-week warning is marked when the queue comes to send it, which is before this runs again: notices.mjs)
+      // (a last-week warning is marked when the queue comes to send it, which is before this runs again: notices.mjs.
+      // With no address to send it to, its day counts as told here.)
+      for (const n of due) { if (!n.lw) b.told[n.key] = n.value; else if (n.unsent) b.lw = n.lw; }
       b.lwOn = week;
       if (overOn) b.told.overOn = overOn; else delete b.told.overOn; // the day members turn read-only: the change above tells every socket
     });
@@ -100,7 +137,9 @@ async function run(team, t, paused) {
   const at = [nextNotice(bill, v, t), nextClaim(team, t)];
   for (const s of Object.values(load(team).subs)) if (!OVER.includes(s.status)) at.push(askAt(s) + MIN);
   const first = (rows(team, 'SELECT MIN(at) AS a FROM events')[0] || {}).a; if (first) at.push(first + BILLING.eventDays * DAY + MIN);
-  if (due.length) at.push(t + 2e3); // the queue is drained by the alarm: come straight back for what was just queued
+  if (queued) at.push(t + 2e3); // the queue is drained by the alarm: come straight back for what was just queued
+  // A team with a deadline running wakes at least once a day, so that a stop of the server is noticed within a day.
+  if (v.state !== 'paid' || v.over || v.lateEnds) at.push(t + DAY);
   const later = at.filter(x => x && x > t);
   return later.length ? Math.min(...later) : null;
 }

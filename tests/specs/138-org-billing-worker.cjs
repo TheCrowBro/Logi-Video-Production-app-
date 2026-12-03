@@ -20,6 +20,10 @@ const codes = require(path.join(ROOT, 'desktop/licence-codes.js'));
 const J = v => String(JSON.stringify(v)).slice(0, 400);
 const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, YEAR = 365 * DAY;
 const whole = ms => Math.floor(ms / 1000) * 1000, sec = ms => Math.floor(ms / 1000);
+// A deadline an email names as a date takes effect at 12:00 UTC on the day after that date: for a time worked out, the
+// moment that is. `lands(end, from, days)`: `end` is that moment for the day `days` days after about `from`.
+const noon = x => Math.floor(x / DAY) * DAY + 36 * HOUR;
+const lands = (end, from, days) => [0, MIN, -MIN].some(d => end === noon(from + d + days * DAY));
 const rnd = n => crypto.randomBytes(n).toString('hex');
 // A small seeded generator, so the orders are the same on every run and a failure can be found again.
 const seeded = seed => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -27,18 +31,19 @@ const shuffled = (list, rng) => { const a = [...list]; for (let i = a.length - 1
 const perms = list => (list.length < 2 ? [list] : list.flatMap((x, i) => perms([...list.slice(0, i), ...list.slice(i + 1)]).map(p => [x, ...p])));
 
 /* ------------------------------------------- the stand-in for Stripe ------------------------------------------- */
-// Only what the Worker may read with its restricted key: Checkout Sessions, Subscriptions, Invoices (and the invoice
-// payments that belong to them). Anything but a GET is counted and refused: the Worker never writes to Stripe.
+// Only what the Worker may do with its restricted key: read Checkout Sessions, Subscriptions and Invoices (and the
+// invoice payments that belong to them), and cancel a subscription (DELETE, kept in `cancelled`; `noCancel` has
+// Stripe refuse it, as it does a key without "Subscriptions: Write"). Any other write is counted and refused.
 function standIn(key) {
-  const S = { key, subs: new Map(), sessions: [], invs: new Map(), pis: new Map(), meta: new Map(), calls: [], down: 0, downFor: null, wrote: 0 };
+  const S = { key, subs: new Map(), sessions: [], invs: new Map(), pis: new Map(), meta: new Map(), calls: [], down: 0, downFor: null, wrote: 0, cancelled: [], noCancel: false, slow: 0, clock: () => Date.now() };
   let n = 0;
   const id = p => p + '_' + (++n).toString(36).padStart(4, '0') + rnd(8);
   const list = (data, more = false) => ({ object: 'list', has_more: more, data });
   const res = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const missing = () => res(404, { error: { type: 'invalid_request_error', code: 'resource_missing' } });
-  const subOut = s => ({ id: s.id, object: 'subscription', status: s.status, customer: s.customer, cancel_at: s.cancelAt ? sec(s.cancelAt) : null, cancel_at_period_end: !!s.atEnd, canceled_at: s.ended ? sec(s.ended) : null, ended_at: s.ended ? sec(s.ended) : null, latest_invoice: s.invoices[s.invoices.length - 1] || null, start_date: sec(s.start),
+  const subOut = (s, expand = false) => ({ id: s.id, object: 'subscription', status: s.status, customer: s.customer, cancel_at: s.cancelAt ? sec(s.cancelAt) : null, cancel_at_period_end: !!s.atEnd, canceled_at: s.ended ? sec(s.ended) : null, ended_at: s.ended ? sec(s.ended) : null, latest_invoice: (expand ? invOut(S.invs.get(s.invoices[s.invoices.length - 1])) : s.invoices[s.invoices.length - 1]) || null, start_date: sec(s.start),
     items: list([{ id: 'si_' + s.id.slice(4), object: 'subscription_item', current_period_start: sec(s.from), current_period_end: sec(s.until), quantity: s.qty, price: { id: 'price_' + s.kind, object: 'price' }, subscription: s.id }]) });
-  const invOut = i => ({ id: i.id, object: 'invoice', status: i.status, customer: i.customer, billing_reason: i.first ? 'subscription_create' : 'subscription_cycle', parent: { type: 'subscription_details', quote_details: null, subscription_details: { subscription: i.sub, metadata: {} } }, lines: list([{ id: 'il_' + i.id.slice(3), object: 'line_item', period: { start: sec(i.from), end: sec(i.end) } }]) });
+  const invOut = i => i && ({ id: i.id, object: 'invoice', status: i.status, customer: i.customer, created: sec(i.made), amount_due: i.amount, amount_paid: i.status === 'paid' ? i.amount : 0, currency: 'usd', status_transitions: { paid_at: i.status === 'paid' ? sec(i.paidAt || i.made) : null }, billing_reason: i.first ? 'subscription_create' : 'subscription_cycle', parent: { type: 'subscription_details', quote_details: null, subscription_details: { subscription: i.sub, metadata: {} } }, lines: list([{ id: 'il_' + i.id.slice(3), object: 'line_item', period: { start: sec(i.from), end: sec(i.end) } }]) });
   const csOut = c => ({ id: c.id, object: 'checkout.session', mode: c.mode, status: c.status, payment_status: c.paid, payment_link: c.link, client_reference_id: c.ref, subscription: c.sub, customer: c.customer, created: sec(c.created), customer_details: { email: 'payer@buyer.example' } });
   const chargeOut = (i, full, part) => ({ id: i.ch, object: 'charge', payment_intent: i.pi, customer: i.customer, amount: 100000, amount_refunded: full ? 100000 : part ? 2500 : 0, refunded: !!full, paid: true, status: 'succeeded' });
   S.out = { subOut, invOut, csOut };
@@ -46,10 +51,17 @@ function standIn(key) {
     const u = new URL(request.url); if (u.hostname !== 'api.stripe.com') return undefined;
     const p = u.pathname.replace(/^\/v1\//, ''), q = u.searchParams;
     S.calls.push({ method: request.method, path: p, query: u.search, auth: request.headers.get('authorization'), version: request.headers.get('stripe-version') });
-    if (request.method !== 'GET') { S.wrote++; return res(405, { error: { message: 'no writes' } }); }
+    let m; const one = /^subscriptions\/([^/]+)$/.exec(p);
+    if (request.method !== 'GET' && !(request.method === 'DELETE' && one)) { S.wrote++; return res(405, { error: { message: 'no writes' } }); }
+    if (S.slow) await sleep(S.slow);
     if (S.down && (!S.downFor || S.downFor.test(p))) return res(S.down, { error: { message: 'down' } });
     if (request.headers.get('authorization') !== 'Bearer ' + S.key) return res(401, { error: { message: 'bad key' } });
-    let m;
+    if (request.method === 'DELETE') { // cancel now: nothing refunded, nothing more charged
+      if (S.noCancel) return res(403, { error: { type: 'invalid_request_error', message: 'The provided key does not have the required permissions for this endpoint.' } });
+      const s = S.subs.get(one[1]); if (!s || s.erased || s.status === 'canceled') return missing();
+      s.status = 'canceled'; s.ended = whole(S.clock()); S.cancelled.push(s.id);
+      return res(200, subOut(s));
+    }
     if ((m = /^checkout\/sessions\/([^/]+)$/.exec(p))) { const c = S.sessions.find(x => x.id === m[1]); return c ? res(200, csOut(c)) : missing(); }
     if (p === 'checkout/sessions') { // newest first, as Stripe lists; `limit` at most 100; `starting_after` pages on
       let all = [...S.sessions].reverse();
@@ -61,8 +73,15 @@ function standIn(key) {
       const limit = Math.min(100, Number(q.get('limit')) || 10);
       return res(200, list(all.slice(0, limit).map(csOut), all.length > limit));
     }
-    if ((m = /^subscriptions\/([^/]+)$/.exec(p))) { const s = S.subs.get(m[1]); return s && !s.erased ? res(200, subOut(s)) : missing(); }
+    if (one) { const s = S.subs.get(one[1]); return s && !s.erased ? res(200, subOut(s, q.getAll('expand[]').includes('latest_invoice'))) : missing(); }
     if ((m = /^invoices\/([^/]+)$/.exec(p))) { const i = S.invs.get(m[1]); return i ? res(200, invOut(i)) : missing(); }
+    if (p === 'invoices') { // newest first, as Stripe lists
+      let all = [...S.invs.values()].reverse();
+      if (q.get('subscription')) all = all.filter(i => i.sub === q.get('subscription'));
+      if (q.get('status')) all = all.filter(i => i.status === q.get('status'));
+      const limit = Math.min(100, Number(q.get('limit')) || 10);
+      return res(200, list(all.slice(0, limit).map(invOut), all.length > limit));
+    }
     if (p === 'invoice_payments') {
       if (q.get('payment[type]') !== 'payment_intent') return res(400, { error: { message: 'payment[type] is required' } });
       const pi = q.get('payment[payment_intent]'), inv = S.pis.get(pi);
@@ -73,7 +92,7 @@ function standIn(key) {
   // An event as Stripe sends it: a snapshot of the thing at that moment, which may be stale by the time it arrives.
   const ev = (type, object, sub, undo = null) => { const e = { id: id('evt'), object: 'event', api_version: '2025-03-31.basil', created: sec(Date.now()), livemode: false, pending_webhooks: 1, type, data: { object: JSON.parse(JSON.stringify(object)) } }; S.meta.set(e.id, { sub, undo, type }); return e; };
   S.ev = ev;
-  const invoice = (s, paid = true) => { const i = { id: id('in'), sub: s.id, customer: s.customer, status: paid ? 'paid' : 'open', first: !s.invoices.length, from: s.from, end: s.until, pi: id('pi'), ch: id('ch'), mark: { refund: false, open: new Set(), won: new Set(), lost: new Set() } }; S.invs.set(i.id, i); S.pis.set(i.pi, i.id); s.invoices.push(i.id); return i; };
+  const invoice = (s, paid = true) => { const i = { id: id('in'), sub: s.id, customer: s.customer, status: paid ? 'paid' : 'open', amount: s.kind === 'base' ? 100000 : 10000 * s.qty, made: S.clock(), first: !s.invoices.length, from: s.from, end: s.until, pi: id('pi'), ch: id('ch'), mark: { refund: false, open: new Set(), won: new Set(), lost: new Set() } }; S.invs.set(i.id, i); S.pis.set(i.pi, i.id); s.invoices.push(i.id); return i; };
   // Someone pays through a Payment Link. `counted`: whether a team may count it (it came with a ticket of that team's).
   S.pay = ({ ref, link, kind, tid, at, qty = 1, counted = true, status = 'active', paid = 'paid', mode = 'subscription', complete = 'complete' }) => {
     const s = { id: id('sub'), kind, tid, counted, status, customer: id('cus'), qty, start: whole(at), from: whole(at), until: whole(at) + YEAR, invoices: [] }; S.subs.set(s.id, s);
@@ -83,7 +102,7 @@ function standIn(key) {
   };
   S.renew = s => { s.from = s.until; s.until += YEAR; s.status = 'active'; const i = invoice(s); return { i, events: [ev('customer.subscription.updated', subOut(s), s.id), ev('invoice.paid', invOut(i), s.id)] }; };
   S.fail = s => { s.from = s.until; s.until += YEAR; s.status = 'past_due'; const i = invoice(s, false); return { i, events: [ev('invoice.payment_failed', invOut(i), s.id), ev('customer.subscription.updated', subOut(s), s.id)] }; };
-  S.recover = s => { s.status = 'active'; const i = S.invs.get(s.invoices[s.invoices.length - 1]); i.status = 'paid'; return { i, events: [ev('invoice.paid', invOut(i), s.id), ev('customer.subscription.updated', subOut(s), s.id)] }; };
+  S.recover = s => { s.status = 'active'; const i = S.invs.get(s.invoices[s.invoices.length - 1]); i.status = 'paid'; i.paidAt = S.clock(); return { i, events: [ev('invoice.paid', invOut(i), s.id), ev('customer.subscription.updated', subOut(s), s.id)] }; };
   S.end = (s, status, at) => { s.status = status; if (status === 'canceled') s.ended = whole(at); return { events: [ev(status === 'canceled' ? 'customer.subscription.deleted' : 'customer.subscription.updated', subOut(s), s.id)] }; };
   S.atEnd = s => { s.atEnd = true; return { events: [ev('customer.subscription.updated', subOut(s), s.id)] }; };
   S.setQty = (s, q) => { s.qty = q; return { events: [ev('customer.subscription.updated', subOut(s), s.id)] }; };
@@ -108,14 +127,17 @@ function mark(i, u) {
   else if (u.how === 'lost') { m.open.delete(d); m.lost.add(d); } else m.open.add(d);
 }
 // A team knows a subscription as Stripe showed it when the team last asked (`t.read`, noted at each delivery); with
-// `live`, as Stripe shows it now (after the team has asked about everything again).
+// `live`, as Stripe shows it now (after the team has asked about everything again). A subscription Stripe shows as
+// running counts for the whole of a period that was paid for; for one that was not, 30 days past the last one that
+// was (past its start, when none ever was). `paidUntil` is the end of the last period that was paid for.
+const paidOf = (S, s) => Math.max(0, ...s.invoices.map(x => S.invs.get(x)).filter(i => i.status === 'paid').map(i => i.end));
 function expected(S, t, now, { live = false, base = 10 } = {}) {
-  const mine = [...S.subs.values()].filter(s => s.tid === t.tid && s.counted && t.known.has(s.id)).map(s => (live ? s : { ...s, ...t.read.get(s.id) }));
+  const mine = [...S.subs.values()].filter(s => s.tid === t.tid && s.counted && t.known.has(s.id)).map(s => (live ? { ...s, paid: paidOf(S, s) } : { ...s, ...t.read.get(s.id) }));
   const undone = s => [...S.invs.values()].some(i => i.sub === s.id && i.end >= s.until && (i.mark.refund || i.mark.open.size > 0 || i.mark.lost.size > 0));
-  const alive = s => ['active', 'trialing', 'past_due'].includes(s.status) && !undone(s);
+  const alive = s => ['active', 'trialing', 'past_due'].includes(s.status) && (s.paid >= s.until || now < (s.paid || s.start) + 30 * DAY) && !undone(s);
   const paying = mine.filter(s => s.kind === 'base' && alive(s)), good = paying.filter(s => s.status !== 'past_due');
   const state = good.length ? 'paid' : paying.length ? 'late' : t.trialEnds && now < t.trialEnds ? 'trial' : !t.trialEnds && !mine.some(s => s.kind === 'base' && !['incomplete', 'incomplete_expired'].includes(s.status)) ? 'unpaid' : 'readonly';
-  return { state, seats: base + mine.filter(s => s.kind === 'seats' && alive(s)).reduce((n, s) => n + s.qty, 0), paidUntil: paying.length ? Math.max(...(good.length ? good : paying).map(s => s.until)) : null };
+  return { state, seats: base + mine.filter(s => s.kind === 'seats' && alive(s)).reduce((n, s) => n + s.qty, 0), paidUntil: paying.length ? [...(good.length ? good : paying)].sort((a, b) => b.until - a.until)[0].paid || null : null };
 }
 const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.paidUntil === e.paidUntil;
 
@@ -124,7 +146,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
   let browser = null;
   try {
     // This run's own made-up settings: a signing secret, a key, two Payment Links.
-    const whsec = 'whsec_' + crypto.randomBytes(24).toString('base64url'), apiKey = 'key_' + rnd(24);
+    const whsec = 'whsec_' + crypto.randomBytes(24).toString('base64url'), apiKey = 'key_' + rnd(24), keysUsed = new Set([apiKey]);
     const links = { base: 'plink_' + rnd(12), seats: 'plink_' + rnd(12), other: 'plink_' + rnd(12) };
     const urls = { base: 'https://buy.stripe.example/b/' + rnd(8), seats: 'https://buy.stripe.example/s/' + rnd(8) + '?locale=en' };
     [whsec, apiKey].forEach(s => secrets.add(s));
@@ -168,7 +190,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const ada = await org.person('ada@noshop.example'); await ada.signIn('start'); const made = await ada.startTeam();
       const T = '/t/' + ada.tid, bill = await ada.api('GET', T + '/billing'), buy = await ada.api('POST', T + '/buy', { kind: 'base' }), price2 = await org.fetch('/org/price'), go = await org.fetch('/org/buy?p=v1.x.y');
       const raw = JSON.stringify({ id: 'evt_' + rnd(8), type: 'checkout.session.completed', data: { object: {} } }), hook = await post(org, raw, sign(raw, whsec, sec(Date.now())));
-      ok('with no Stripe setting a team starts on its 14-day trial and its billing answer says nothing is for sale', made.status === 201 && made.body.billing.state === 'trial' && bill.status === 200 && bill.body.state === 'trial' && bill.body.sell === false && Math.abs(bill.body.trialEnds - (Date.now() + 14 * DAY)) < MIN, J(bill.body));
+      ok('with no Stripe setting a team starts on its 14-day trial (which ends at 12:00 UTC the day after its 14th day) and its billing answer says nothing is for sale', made.status === 201 && made.body.billing.state === 'trial' && bill.status === 200 && bill.body.state === 'trial' && bill.body.sell === false && lands(bill.body.trialEnds, Date.now(), 14), J(bill.body));
       ok('…the price, a ticket and /org/buy answer 503 not-ready, and so does the webhook, whatever is sent to it', [buy, price2, go, hook].every(r => r.status === 503 && r.body.error === 'not-ready'), J([buy.status, price2.status, go.status, hook.status]));
       // Each setting by itself is not enough: with any one missing nothing is sold.
       const partial = [];
@@ -181,6 +203,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     /* ============================================ the main server ============================================ */
     const org = await open({ vars: { ORG: 'on', ORG_PLAN: 'paid', ORG_TRIALS_MAX: '100000', ORG_EMAILS_PER_DAY: '300000', ...SHOP }, limits: ROOMY });
     const { proto } = org.K;
+    S.clock = () => org.now(); // the stand-in's days are the server's
     let skew = 0, teams = 0;
     const go = async ms => { skew += ms; await org.skew(skew); };
     const to = async at => { skew = at - Date.now(); await org.skew(skew); };
@@ -199,7 +222,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     const again = async (p, fn) => { let r = await fn(); if (r && r.status === 401) { note((await p.signIn('join')).body); r = await fn(); } return r; };
     const bill = async t => (await again(t.admin, () => t.admin.api('GET', t.T + '/billing'))).body; // the admin's look: it also asks Stripe for a payment whose event has not come
     const seen = async t => (await again(t.admin, () => t.admin.sync())).body.billing;               // what every sync carries: no asking
-    const learn = (t, s) => { t.known.add(s.id); t.read.set(s.id, { status: s.status, until: s.until, qty: s.qty }); }; // the team has just asked Stripe about this one
+    const learn = (t, s) => { t.known.add(s.id); t.read.set(s.id, { status: s.status, until: s.until, qty: s.qty, paid: paidOf(S, s) }); }; // the team has just asked Stripe about this one
     // The admin taps Buy: a ticket, then /org/buy, which sends the browser on to the Payment Link.
     const ticket = async (t, kind = 'base', who = t.admin) => {
       const res = await again(who, () => who.api('POST', t.T + '/buy', { kind })); if (res.status !== 200) return { res };
@@ -221,6 +244,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     // The owner's tools: a request signed with the owner's key, as the owner's page signs it.
     const adminPost = note => org.fetch('/org/admin', { method: 'POST', body: note });
     const signed = (value, key = owner.privateKey, kid = 1, kind = 'org-admin') => codes.signNote(kind, key, kid, { at: org.now(), ...value });
+    const owedList = async () => (await adminPost(await signed({ op: 'owed' }))).body.owed || []; // the owner's list: what was cancelled with money to give back, and what could not be cancelled
     const adminLook = async t => (await adminPost(await signed({ op: 'look', email: t.admin.email }))).body;
     const kinds = async () => Object.fromEntries(((await adminPost(await signed({ op: 'totals' }))).body.teams || []).map(r => [r.kind, r.n])); // the Meter's count of teams by state
 
@@ -261,7 +285,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     let paidTeam;
     {
       const t = paidTeam = await newTeam(), start = await bill(t);
-      ok('a new team is on its trial: 14 days from the server\'s clock, 10 seats, and its admin on the website may be shown a price', start.state === 'trial' && Math.abs(start.trialEnds - (org.now() + 14 * DAY)) < MIN && start.seats === 10 && start.members === 0 && start.invitations === 0 && start.sell === true && start.paidUntil === null && start.deleteOn === null, J(start));
+      ok('a new team is on its trial: 14 days from the server\'s clock, to 12:00 UTC on the day after the last of them, 10 seats, and its admin on the website may be shown a price', start.state === 'trial' && lands(start.trialEnds, org.now(), 14) && start.seats === 10 && start.members === 0 && start.invitations === 0 && start.sell === true && start.paidUntil === null && start.deleteOn === null, J(start));
       const k = await ticket(t), tk = (await org.peek({ team: t.tid })).count.tickets;
       const idPart = k.ref ? k.ref.slice(24) : '';
       ok('Buy gives the admin a ticket: /org/buy?p=<signed>, and /org/buy answers 302 to the base Payment Link', k.res.status === 200 && /^\/org\/buy\?p=v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(k.p) && k.hop.status === 302 && (k.url.origin + k.url.pathname) === urls.base && k.hop.headers.get('cache-control') === 'no-store', J([k.res.body, k.hop.status]));
@@ -305,7 +329,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('a payment made 11 minutes after its ticket still counts: the team is paid until a year on, the day of payment', r1.status === 200 && r1.body.sub === 'base' && paid.state === 'paid' && paid.paidUntil === slow.s.until && paid.trialEnds === null && paid.base.sub === slow.s.id && paid.base.cancelAtEnd === false, J([r1.body, paid]));
       const second = S.pay({ ref: k3.ref, link: links.base, kind: 'base', tid: t.tid, at: org.now(), counted: false }); await all(t, second.events);
       const afterSecond = await bill(t), ticketsLeft = (await org.peek({ team: t.tid })).count.tickets;
-      ok('…and a ticket pays for one thing: a second payment under it is not counted', afterSecond.paidUntil === slow.s.until && afterSecond.base.sub === slow.s.id && !(await org.peek({ meter: 1 })).subs.some(r => r.id === second.s.id) && ticketsLeft >= 1);
+      const owedSecond = (await owedList()).find(r => r.sub === second.s.id);
+      ok('…and a ticket pays for one thing: a second payment under it is not counted; it pays for nothing, so its subscription is cancelled at once and what it took is on the owner\'s list to refund (review C17)', afterSecond.paidUntil === slow.s.until && afterSecond.base.sub === slow.s.id && !(await org.peek({ meter: 1 })).subs.some(r => r.id === second.s.id) && ticketsLeft >= 1 && second.s.status === 'canceled' && slow.s.status === 'active' && !!owedSecond && owedSecond.tid === t.tid && owedSecond.why === 'no-ticket' && owedSecond.amount === 100000 && owedSecond.currency === 'usd', J([second.s.status, owedSecond]));
       const meterRow = (await org.peek({ meter: 1 })).subs.find(r => r.id === slow.s.id), trialRow = (await org.peek({ meter: 1 })).trials.find(r => r.tid === t.tid);
       ok('the Meter notes which team the subscription belongs to, and the trial\'s place is freed the day the team pays (decision 21)', !!meterRow && meterRow.tid === t.tid && meterRow.kind === 'base' && !!trialRow && trialRow.ends <= org.now() + 1e3, J([meterRow, trialRow && trialRow.ends - org.now()]));
       const twice = await t.admin.api('POST', t.T + '/buy', { kind: 'base' });
@@ -314,6 +339,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const tc = await newTeam(), pc = await pays(tc); await all(tc, pc.events);
       await deliver(tc, S.atEnd(pc.s).events[0]); const ending = await bill(tc), next = await ticket(tc);
       pc.s.atEnd = false; pc.s.cancelAt = pc.s.until; await deliver(tc, S.ev('customer.subscription.updated', S.out.subOut(pc.s), pc.s.id)); const dated = await bill(tc);
+      pc.s.cancelAt = pc.s.until + 60 * DAY; await deliver(tc, S.ev('customer.subscription.updated', S.out.subOut(pc.s), pc.s.id)); const far = await bill(tc), farBuy = await tc.admin.api('POST', tc.T + '/buy', { kind: 'base' });
+      ok('a `cancel_at` day later than the period\'s end is not an end with the period: the subscription renews once more first, so no second base is sold beside it (400, `paid`) (review C12)', far.state === 'paid' && !!far.base && far.base.cancelAtEnd === false && farBuy.status === 400 && farBuy.body.why === 'paid', J([far.base, farBuy.body]));
       pc.s.cancelAt = null; await deliver(tc, S.ev('customer.subscription.updated', S.out.subOut(pc.s), pc.s.id)); const kept = await bill(tc), notNow = await tc.admin.api('POST', tc.T + '/buy', { kind: 'base' });
       ok('a subscription set to end with its period (Stripe\'s `cancel_at_period_end`, or a `cancel_at` day) stays paid until then; the admin is told so and may buy the next one; when it runs on again, that is told too, and there is no second ticket', ending.state === 'paid' && ending.base.cancelAtEnd === true && next.res.status === 200 && !!next.ref && dated.base.cancelAtEnd === true && kept.base.cancelAtEnd === false && kept.state === 'paid' && notNow.status === 400 && notNow.body.why === 'paid', J([ending.base, next.res.body, dated.base, kept.base, notNow.body]));
       // The Meter's brakes are for teams that have not paid, so it is told a team's state the moment it changes, also
@@ -327,7 +354,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('a session made more than 48 hours after its ticket was used is not counted', (await bill(t2)).state === 'trial');
       const t5 = await newTeam(), k5 = await ticket(t5), reload = await org.fetch(k5.p), sameRef = reload.headers.get('location') ? new URL(reload.headers.get('location')).searchParams.get('client_reference_id') : null;
       const p5 = S.pay({ ref: k5.ref, link: links.base, kind: 'base', tid: t5.tid, at: org.now() }); await deliver(t5, p5.events[0]); const reuse = await org.fetch(k5.p);
-      ok('/org/buy opened twice within the 10 minutes leads to the same payment; once that ticket has paid, it leads nowhere (a page, 404), so nobody pays twice under it', reload.status === 302 && sameRef === k5.ref && reuse.status === 404 && !reuse.headers.get('location') && (await bill(t5)).state === 'paid', J([reload.status, sameRef === k5.ref, reuse.status]));
+      ok('/org/buy opened twice within the 10 minutes leads to the same payment; once a payment under that ticket has been taken it sends nobody on to Stripe again (a page: "This payment is done."), so nobody pays twice under it', reload.status === 302 && sameRef === k5.ref && reuse.status === 409 && !reuse.headers.get('location') && /<h1>This payment is done\.<\/h1>/.test(String(reuse.body)) && (await bill(t5)).state === 'paid', J([reload.status, sameRef === k5.ref, reuse.status, String(reuse.body).slice(0, 300)]));
       paidTeam.sub = slow.s; paidTeam.mel = mel;
     }
 
@@ -367,7 +394,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const lie = S.ev('customer.subscription.deleted', { ...S.out.subOut(p.s), status: 'canceled', ended_at: sec(org.now()) }, p.s.id), r = await deliver(t, lie), b1 = await seen(t);
       ok('an event that says a subscription is cancelled while Stripe shows it active leaves the team paid', r.status === 200 && b1.state === 'paid' && b1.paidUntil === p.s.until, J(b1));
       S.end(p.s, 'canceled', org.now() - 3 * DAY); const truth = S.ev('invoice.paid', S.out.invOut(p.i), p.s.id); await deliver(t, truth); const b2 = await bill(t);
-      ok('…and one that says an invoice was paid, when Stripe shows the subscription ended 3 days ago, turns the team read-only from that day, to be deleted 183 days after it', b2.state === 'readonly' && b2.readonlySince === p.s.ended && b2.deleteOn === p.s.ended + 183 * DAY && b2.paidUntil === null && !('base' in b2), J(b2));
+      ok('…and one that says an invoice was paid, when Stripe shows the subscription ended 3 days ago, turns the team read-only from that day, to be deleted 183 days after it', b2.state === 'readonly' && b2.readonlySince === p.s.ended && b2.deleteOn === noon(p.s.ended + 183 * DAY) && b2.paidUntil === null && !('base' in b2), J(b2));
       const again = await pays(t), rr = await all(t, again.events), b3 = await bill(t);
       ok('paying again at any time before deletion makes a read-only team editable again (decision 3)', rr.every(x => x.status === 200) && b3.state === 'paid' && b3.readonlySince === null && b3.deleteOn === null && b3.base.sub === again.s.id && (await push(t.admin)).ok === true, J(b3));
       // Stripe cannot be asked: nothing is stored, the answer is an error, and Stripe's next try does the work.
@@ -384,9 +411,10 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('if Stripe answers for the Checkout Session and not for its subscription, nothing is kept and the ticket is still good when the event comes again; then it is spent, once', half.status === 500 && halfState.state === 'trial' && halfIndex === 0 && whole.status === 200 && whole.body.sub === 'base' && wholeState.state === 'paid' && wholeState.paidUntil === p3.s.until && same(await bill(t3), expected(S, t3, org.now())) && !(await org.peek({ meter: 1 })).subs.some(r => r.id === extra.s.id), J([half.status, halfState.state, whole.body, wholeState.state]));
       S.key = 'another'; const refusedKey = await deliver(t2, p2.events[1]); S.key = apiKey;
       ok('…the same when Stripe refuses the key (500), and what was logged names neither the key nor a subscription', refusedKey.status === 500 && org.logs.some(l => l.message === 'org stripe 401 subscriptions') && org.logs.some(l => l.message === 'org stripe 500 checkout'), J(org.logs.filter(l => /stripe/.test(l.message)).slice(-3)));
-      // A subscription Stripe no longer has at all (a buyer's deletion request at Link) is over.
-      p2.s.erased = true; await deliver(t2, S.ev('customer.subscription.updated', S.out.subOut(p2.s), p2.s.id)); const erased = await seen(t2);
-      ok('a subscription that Stripe no longer has (404) is over: the team goes back to its trial, which is still running', erased.state === 'trial' && erased.paidUntil === null, J(erased));
+      // A subscription Stripe shows nothing of (a 404) is not thereby over: that is also what a key of another account or mode is shown.
+      p2.s.erased = true; const logs404 = org.logs.length; await deliver(t2, S.ev('customer.subscription.updated', S.out.subOut(p2.s), p2.s.id)); const erased = await seen(t2), look404 = (await adminLook(t2)).team.subs[0];
+      p2.s.erased = false; await deliver(t2, S.ev('customer.subscription.updated', S.out.subOut(p2.s), p2.s.id)); const shown = (await adminLook(t2)).team.subs[0];
+      ok('a subscription that Stripe shows nothing of (404) is not thereby over: the team stays as Stripe last showed it, the log says so and the owner\'s look says since when; once Stripe shows it again that is forgotten', erased.state === 'paid' && erased.paidUntil === p2.s.until && Math.abs(look404.missing - org.now()) < MIN && look404.status === 'active' && org.logs.slice(logs404).some(l => l.message === 'org stripe 404 subscriptions') && !('missing' in shown) && shown.status === 'active', J([erased, look404, shown]));
     }
 
     /* ============================ events that never come: Stripe is asked anyway ============================ */
@@ -430,11 +458,11 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       await deliver(t, S.refund(p.i).events[0]); const b1 = await bill(t);
       ok('a base payment refunded in full inside the trial\'s 14 days puts the team back on its trial, which runs on to its own end', b1.state === 'trial' && b1.trialEnds === ends && b1.paidUntil === null && (await push(t.admin)).ok === true, J(b1));
       await to(ends + MIN); await tick(t); const b2 = await bill(t);
-      ok('…and at that end the team is read-only, though Stripe still shows the refunded subscription as active', b2.state === 'readonly' && b2.readonlySince === ends && b2.deleteOn === ends + 183 * DAY && p.s.status === 'active', J(b2));
+      ok('…and at that end the team is read-only, though Stripe still shows the refunded subscription as active', b2.state === 'readonly' && b2.readonlySince === ends && b2.deleteOn === noon(ends + 183 * DAY) && p.s.status === 'active', J(b2));
       // After the trial: a dispute undoes the payment, winning it puts it back, a second dispute lost keeps it undone.
       const t2 = await newTeam(); await go(15 * DAY); const p2 = await pays(t2); await all(t2, p2.events);
       const d = S.dispute(p2.i); await deliver(t2, d.events[0]); const b3 = await bill(t2), stopped = org.now();
-      ok('a dispute on the base payment after the trial turns the team read-only from that day; writes are refused', b3.state === 'readonly' && Math.abs(b3.readonlySince - stopped) < MIN && b3.deleteOn === b3.readonlySince + 183 * DAY && (await push(t2.admin)).error === 'read-only', J(b3));
+      ok('a dispute on the base payment after the trial turns the team read-only from that day; writes are refused', b3.state === 'readonly' && Math.abs(b3.readonlySince - stopped) < MIN && b3.deleteOn === noon(b3.readonlySince + 183 * DAY) && (await push(t2.admin)).error === 'read-only', J(b3));
       await deliver(t2, S.close(p2.i, d.d, 'won').events[0]); const b4 = await bill(t2);
       ok('the dispute closed as won puts back what it undid: paid until the same day, editable, no deletion day', b4.state === 'paid' && b4.paidUntil === p2.s.until && b4.deleteOn === null && (await push(t2.admin)).ok === true, J(b4));
       const late = { ...d.events[0], id: 'evt_again' + rnd(8) }; S.meta.set(late.id, S.meta.get(d.events[0].id)); const lateRes = await deliver(t2, late), b5 = await bill(t2);
@@ -454,7 +482,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       await deliver(t2, e2.events[0]); await deliver(t2, S.close(p2.i, e2.d, 'won').events[0]); await deliver(t2, S.disputeEv('charge.dispute.updated', p2.i, e2.d, 'under_review')); const back2 = (await bill(t2)).state;
       const e3 = S.dispute(p2.i); await deliver(t2, S.disputeEv('charge.dispute.updated', p2.i, e3.d, 'under_review')); const taken3 = (await seen(t2)).state; await deliver(t2, S.close(p2.i, e3.d, 'won').events[0]); const back3 = (await bill(t2)).state;
       ok('a dispute first heard of when it is already under review (its earlier events lost) is a dispute all the same', taken3 === 'readonly' && back3 === 'paid', J([taken3, back3]));
-      ok('an inquiry that becomes a dispute turns the team as a dispute does, by whichever event says so first (`charge.dispute.funds_withdrawn` or `charge.dispute.updated`, no longer a warning); won, it is paid again, and its older events arriving late change nothing', asking === 'paid' && taken.state === 'readonly' && Math.abs(taken.readonlySince - takenAt) < MIN && taken.deleteOn === taken.readonlySince + 183 * DAY && back === 'paid' && taken2 === 'readonly' && back2 === 'paid', J([asking, taken, back, taken2, back2]));
+      ok('an inquiry that becomes a dispute turns the team as a dispute does, by whichever event says so first (`charge.dispute.funds_withdrawn` or `charge.dispute.updated`, no longer a warning); won, it is paid again, and its older events arriving late change nothing', asking === 'paid' && taken.state === 'readonly' && Math.abs(taken.readonlySince - takenAt) < MIN && taken.deleteOn === noon(taken.readonlySince + 183 * DAY) && back === 'paid' && taken2 === 'readonly' && back2 === 'paid', J([asking, taken, back, taken2, back2]));
       const d2 = S.dispute(p2.i); await deliver(t2, S.close(p2.i, d2.d, 'lost').events[0]); const b6a = (await seen(t2)).state; await deliver(t2, d2.events[0]); const b6 = await bill(t2);
       ok('a dispute lost undoes the payment by its "closed" alone (its "created" never came), and keeps it undone when that comes after', b6a === 'readonly' && b6.state === 'readonly', J([b6a, b6.state]));
       // A late win: the bank gives the money back after all. The payment counts again from that event, for good.
@@ -470,27 +498,27 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     /* ================= the trial, read-only, six months, the last week, deletion (§12.2, §12.7) ================= */
     let share = null;
     {
-      const t = await newTeam(), ends = t.trialEnds, del = ends + 183 * DAY, m0 = org.mail.length;
+      const t = await newTeam(), ends = t.trialEnds, del = noon(ends + 183 * DAY), m0 = org.mail.length; // (an email names the day before each of these moments, as the last day)
       const quotaT = (await adminLook(t)).team.quota;
       ok('a trial team has the trial\'s quotas: 500 MiB of files, 50 MiB of text, 5,000 requests a day', quotaT.files === 500 * 1024 * 1024 && quotaT.text === 50 * 1024 * 1024 && quotaT.requestsDay === 5000, J(quotaT));
       await to(ends - 3 * DAY - HOUR); await tick(t); const early = mailTo(t, /trial/).length;
       await to(ends - 3 * DAY + MIN); await tick(t); await tick(t); const warn = mailTo(t, /free trial on Vdex ends on/);
-      ok('3 days before a trial\'s end the admin gets one email, and only one, that names the day', early === 0 && warn.length === 1 && warn[0].subject.includes(dateWords(ends)) && warn[0].text.includes('Buy') && warn[0].text.includes(dateWords(del)), J(warn.map(m => m.subject)));
+      ok('3 days before a trial\'s end the admin gets one email, and only one, that names the day', early === 0 && warn.length === 1 && warn[0].subject.includes(dateWords(ends - DAY)) && warn[0].text.includes('Buy') && warn[0].text.includes(dateWords(del - DAY)), J(warn.map(m => m.subject)));
       await to(ends - MIN); const lastMinute = await bill(t), okPush = await push(t.admin);
       await to(ends + MIN); const over = await bill(t), noPush = await push(t.admin), prep = await t.admin.api('POST', t.T + '/invite/prepare', { email: 'new@person.example' }), sync = await t.admin.sync(), exp = await t.admin.api('GET', t.T + '/export');
       ok('a trial that ends unpaid turns the team read-only that day: writes and invitations are refused (402 read-only), reading and Download everything still work', lastMinute.state === 'trial' && okPush.ok === true && over.state === 'readonly' && over.readonlySince === ends && over.deleteOn === del && noPush.error === 'read-only' && prep.status === 402 && prep.body.error === 'read-only' && sync.status === 200 && exp.status === 200, J([over, noPush, prep.body]));
       const kPay = await ticket(t);
       ok('…and its admin can still get a ticket to pay', kPay.res.status === 200 && !!kPay.ref);
       await tick(t); await tick(t); const ended = mailTo(t, /free trial on Vdex has ended/), ro = mailTo(t, /is now read-only/), place = (await org.peek({ meter: 1 })).trials.find(r => r.tid === t.tid);
-      ok('the admin gets one email that day, with the day of deletion, and the trial\'s place among the trials is free', ended.length === 1 && ro.length === 0 && ended[0].text.includes(dateWords(del)) && place.ends <= org.now(), J([ended.length, ro.length]));
+      ok('the admin gets one email that day, with the day of deletion, and the trial\'s place among the trials is free', ended.length === 1 && ro.length === 0 && ended[0].text.includes(dateWords(del - DAY)) && place.ends <= org.now(), J([ended.length, ro.length]));
       const q = (await adminLook(t)).team.quota;
       ok('a read-only team has 1,000 requests a day', q.requestsDay === 1000, J(q));
       // Six months of nothing, then the last week: an email on each of its 7 days.
       await to(del - 7 * DAY - HOUR); await tick(t); const quiet = mailTo(t, /will be deleted/).length;
       const counts = [];
-      for (let k = 0; k < 7; k++) { await to(del - (7 - k) * DAY + MIN); await tick(t); await tick(t); counts.push(mailTo(t, /will be deleted on/).length); }
-      const lw = mailTo(t, /will be deleted on/), week = await bill(t);
-      ok('in the six months nothing is sent; then on each of the last 7 days before deletion the admin gets one email, 7 in all, each naming the day and how long is left', quiet === 0 && J(counts) === J([1, 2, 3, 4, 5, 6, 7]) && lw.every(m => m.subject.includes(dateWords(del))) && lw[0].text.includes('in 7 days') && lw[6].text.includes('tomorrow') && week.state === 'readonly' && week.deleteOn === del, J(counts));
+      for (let k = 0; k < 7; k++) { await to(del - (7 - k) * DAY + MIN); await tick(t); await tick(t); counts.push(mailTo(t, /will be deleted after/).length); }
+      const lw = mailTo(t, /will be deleted after/), week = await bill(t);
+      ok('in the six months nothing is sent; then on each of the last 7 days before deletion the admin gets one email, 7 in all, each naming the day and how long is left', quiet === 0 && J(counts) === J([1, 2, 3, 4, 5, 6, 7]) && lw.every(m => m.subject.includes(dateWords(del - DAY))) && lw[0].text.includes('that is in 6 days') && lw[5].text.includes('that is tomorrow') && lw[6].text.includes('that is today') && week.state === 'readonly' && week.deleteOn === del, J(counts));
       share = { lw, warn, ended };
       const stillThere = await org.peek({ team: t.tid });
       await to(del - MIN); await tick(t); const before = await org.peek({ team: t.tid });
@@ -504,10 +532,10 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
 
     /* ================================ a team that got no trial (§12.2) ================================ */
     {
-      const t = await newTeam({ trial: false }), b = await bill(t), del = t.at + 14 * DAY;
-      ok('a team whose trial place was not free starts `unpaid`: read-only at once, with 14 days to pay, and Buy offered', b.state === 'unpaid' && Math.abs(b.deleteOn - del) < MIN && b.trialEnds === null && b.sell === true && (await push(t.admin)).error === 'read-only' && (await ticket(t)).res.status === 200, J(b));
+      const t = await newTeam({ trial: false }), b = await bill(t);
+      ok('a team whose trial place was not free starts `unpaid`: read-only at once, with 14 days to pay, and Buy offered', b.state === 'unpaid' && lands(b.deleteOn, t.at, 14) && b.trialEnds === null && b.sell === true && (await push(t.admin)).error === 'read-only' && (await ticket(t)).res.status === 200, J(b));
       await to(b.deleteOn - 3 * DAY - HOUR); await tick(t); const none = mailTo(t, /will be deleted/).length;
-      await to(b.deleteOn - 3 * DAY + MIN); await tick(t); await tick(t); const one = mailTo(t, /will be deleted on/);
+      await to(b.deleteOn - 3 * DAY + MIN); await tick(t); await tick(t); const one = mailTo(t, /will be deleted after/);
       await to(b.deleteOn - MIN); await tick(t); const alive = (await org.peek({ team: t.tid })).head !== null;
       await to(b.deleteOn + MIN); await tick(t); await sleep(300); await org.settle(); const gone = await org.peek({ team: t.tid });
       ok('…it gets one email 3 days before, and is deleted after its 14 days, with one email more', none === 0 && one.length === 1 && /started without a free trial/.test(one[0].text) && alive && gone.head === null && mailTo(t, /has been deleted/).length === 1, J([none, one.length, alive, gone.head]));
@@ -522,25 +550,28 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const f = S.fail(p.s); await deliver(t, f.events[0]); const late = await bill(t);
       await tick(t); await tick(t); await deliver(t, S.ev('invoice.payment_failed', S.out.invOut(f.i), p.s.id)); await tick(t); await tick(t);
       const mails = mailTo(t, /did not go through/);
-      ok('a failed payment makes the team `late`: still fully usable, and the admin is told at once by one email, however often Stripe tries again', late.state === 'late' && Math.abs(late.lateSince - org.now()) < 5 * MIN && late.paidUntil === p.s.until && (await push(t.admin)).ok === true && mails.length === 1 && /Stripe will try again/.test(mails[0].text), J([late, mails.length]));
+      ok('a failed payment makes the team `late`: still fully usable, shown as paid until the end of the period that was paid for (not of the one Stripe has moved on to), and the admin is told at once by one email, however often Stripe tries again', late.state === 'late' && Math.abs(late.lateSince - org.now()) < 5 * MIN && late.paidUntil === p.i.end && late.paidUntil < p.s.until && (await push(t.admin)).ok === true && mails.length === 1 && /Stripe will try again/.test(mails[0].text), J([late, mails.length]));
       await all(t, S.recover(p.s).events); const fine = await bill(t);
       const f2 = S.fail(p.s); await all(t, f2.events); await tick(t); await tick(t);
       ok('when the payment goes through `late` clears; a new failure a year on is a new email', fine.state === 'paid' && fine.lateSince === null && mailTo(t, /did not go through/).length === 2, J(fine));
       await all(t, S.end(p.s, 'unpaid').events); const ro = await bill(t), at = org.now(); await tick(t); await tick(t);
       const told = mailTo(t, /is now read-only/);
-      ok('when Stripe gives up the team is read-only from that day and deleted 183 days on; the admin gets one email with that day', ro.state === 'readonly' && Math.abs(ro.readonlySince - at) < MIN && ro.deleteOn === ro.readonlySince + 183 * DAY && told.length === 1 && told[0].text.includes(dateWords(ro.deleteOn)) && mailTo(t, /free trial on Vdex has ended/).length === 0, J([ro, told.length]));
+      ok('when Stripe gives up (the subscription is `unpaid`) the team is read-only from that day and deleted 183 days on; the admin gets one email with that day', ro.state === 'readonly' && Math.abs(ro.readonlySince - at) < MIN && ro.deleteOn === noon(ro.readonlySince + 183 * DAY) && told.length === 1 && told[0].text.includes(dateWords(ro.deleteOn - DAY)) && mailTo(t, /free trial on Vdex has ended/).length === 0, J([ro, told.length]));
+      // The subscription is still there, and its payment can still be made at Link: no second one is sold beside it.
+      const noBuy = await again(t.admin, () => t.admin.api('POST', t.T + '/buy', { kind: 'base' }));
+      ok('…the email says the payment could not be taken and can still be completed at Link (not that the subscription has ended), and no second base is sold meanwhile (400, `link`)', noBuy.status === 400 && noBuy.body.why === 'link' && /could not be taken, so the team is read-only/.test(told[0].text) && told[0].text.includes('Your payment can still be completed at Link, where you paid. Do that instead of paying again.') && !/has ended|choose Pay to carry on/.test(told[0].text), J([noBuy.body, told[0].text.slice(0, 500)]));
       // In its last week it pays: no more warnings, nothing deleted.
       // The last week's first warning on a day with no email left at all: it waits, and the next day's takes its place.
-      await bill(t); await to(ro.deleteOn - 7 * DAY + MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await tick(t); await tick(t); const none = mailTo(t, /will be deleted on/).length, queued = (await org.peek({ team: t.tid })).mailq.filter(q => q.kind === 'last-week').length;
-      await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } }); await to(ro.deleteOn - 6 * DAY + MIN); await tick(t); await tick(t); const warned = mailTo(t, /will be deleted on/);
-      ok('a day\'s last-week warning that could not be sent waits in the queue and goes the next day as that day\'s, saying what is true then: one email, never two in a day', none === 0 && queued === 1 && warned.length === 1 && warned[0].text.includes('in 6 days') && (await org.peek({ team: t.tid })).mailq.length === 0, J([none, queued, warned.map(m => m.text.slice(0, 160))]));
+      await bill(t); await to(ro.deleteOn - 7 * DAY + MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await tick(t); await tick(t); const none = mailTo(t, /will be deleted after/).length, queued = (await org.peek({ team: t.tid })).mailq.filter(q => q.kind === 'last-week').length;
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } }); await to(ro.deleteOn - 6 * DAY + MIN); await tick(t); await tick(t); const warned = mailTo(t, /will be deleted after/);
+      ok('a day\'s last-week warning that could not be sent waits in the queue and goes the next day as that day\'s, saying what is true then: one email, never two in a day', none === 0 && queued === 1 && warned.length === 1 && warned[0].text.includes('that is in 5 days') && (await org.peek({ team: t.tid })).mailq.length === 0, J([none, queued, warned.map(m => m.text.slice(0, 160))]));
       // One more that waits, and then the team pays: what waited is not sent.
       await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await to(ro.deleteOn - 5 * DAY + MIN); await tick(t); await tick(t); const queued2 = (await org.peek({ team: t.tid })).mailq.filter(q => q.kind === 'last-week').length; await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } });
-      const again = await pays(t); await all(t, again.events); const emptied = (await org.peek({ team: t.tid })).mailq.length; await to(ro.deleteOn + DAY); await tick(t); await tick(t);
+      await all(t, S.recover(p.s).events); const emptied = (await org.peek({ team: t.tid })).mailq.length; await to(ro.deleteOn + DAY); await tick(t); await tick(t);
       const b = await bill(t);
-      ok('paying in the last week stops the warnings (also one that was waiting to be sent) and the deletion', queued2 === 1 && emptied === 0 && b.state === 'paid' && b.deleteOn === null && mailTo(t, /will be deleted on/).length === 1 && (await org.peek({ team: t.tid })).head !== null && (await push(t.admin)).ok === true, J([queued2, emptied, b]));
-      await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await all(t, S.fail(again.s).events); await tick(t); await tick(t); const cardQueued = (await org.peek({ team: t.tid })).mailq.filter(q => q.kind === 'card-failing').length;
-      await all(t, S.recover(again.s).events); await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } }); await go(DAY); await tick(t); await tick(t);
+      ok('paying in the last week (here: the payment is completed at Link) stops the warnings (also one that was waiting to be sent) and the deletion', queued2 === 1 && emptied === 0 && b.state === 'paid' && b.deleteOn === null && mailTo(t, /will be deleted after/).length === 1 && (await org.peek({ team: t.tid })).head !== null && (await push(t.admin)).ok === true, J([queued2, emptied, b]));
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await all(t, S.fail(p.s).events); await tick(t); await tick(t); const cardQueued = (await org.peek({ team: t.tid })).mailq.filter(q => q.kind === 'card-failing').length;
+      await all(t, S.recover(p.s).events); await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } }); await go(DAY); await tick(t); await tick(t);
       ok('…and a "payment did not go through" email still waiting when the payment goes through is not sent either', cardQueued === 1 && mailTo(t, /did not go through/).length === 2 && (await org.peek({ team: t.tid })).mailq.length === 0, J([cardQueued, mailTo(t, /did not go through/).length]));
     }
 
@@ -553,12 +584,13 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       // Meanwhile the invoice was paid after all, and the event for it was lost.
       S.recover(p.s); S.down = 0; await go(HOUR + MIN); await tick(t); const saved = await bill(t);
       ok('…and when Stripe answers that the subscription is paid after all (no event ever said so), the team is not deleted but paid: a team is never deleted on old news', saved.state === 'paid' && saved.deleteOn === null && saved.paidUntil === p.s.until && (await org.peek({ team: t.tid })).head !== null && (await push(t.admin)).ok === true, J(saved));
-      // A team whose payment was refunded in full, with the subscription left running in Stripe: deleted on its day,
-      // the Meter forgets its subscriptions, and the log tells the owner there is one to cancel.
+      // A team whose payment was refunded in full, with the subscription left running in Stripe: on its day the
+      // server cancels the subscription first, so nothing is charged for a team that is gone; then the team is deleted
+      // and the Meter forgets its subscriptions. Nothing is owed: the payment was refunded already.
       const t2 = await newTeam(); await go(15 * DAY); const p2 = await pays(t2); await all(t2, p2.events); await deliver(t2, S.refund(p2.i).events[0]);
       const ro2 = await bill(t2), had = (await org.peek({ meter: 1 })).subs.some(r => r.tid === t2.tid); await to(ro2.deleteOn + MIN); await tick(t2); await sleep(300); await org.settle();
-      const gone = await org.peek({ team: t2.tid }), meter = await org.peek({ meter: 1 });
-      ok('a team deleted while Stripe still holds a running subscription for it: the Meter forgets which subscriptions were its, and the log names the team for the owner', ro2.state === 'readonly' && had && gone.head === null && !meter.subs.some(r => r.tid === t2.tid) && !meter.teams.some(r => r.tid === t2.tid) && org.logs.some(l => l.message === 'org alarm subscription-outlives-team ' + t2.tid) && mailTo(t2, /has been deleted/).length === 1, J([ro2.state, had, gone.head]));
+      const gone = await org.peek({ team: t2.tid }), meter = await org.peek({ meter: 1 }), bye2 = mailTo(t2, /has been deleted/), owed2 = await owedList();
+      ok('a team deleted while Stripe still runs a subscription for it: the server cancels the subscription first, then deletes the team; the Meter forgets which subscriptions were its, and nothing is owed for a payment that was refunded', ro2.state === 'readonly' && had && gone.head === null && p2.s.status === 'canceled' && S.cancelled.includes(p2.s.id) && !meter.subs.some(r => r.tid === t2.tid) && !meter.teams.some(r => r.tid === t2.tid) && !owed2.some(r => r.tid === t2.tid) && !org.logs.some(l => l.message.includes('outlives-team ' + t2.tid) || l.message === 'org owed ' + t2.tid) && bye2.length === 1 && !/still being charged/.test(bye2[0].text), J([ro2.state, had, gone.head, p2.s.status, owed2]));
     }
 
     /* ============================ more members than seats (§12.8, PPL-11) ============================ */
@@ -573,13 +605,13 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('seats bought make room: 2 members and 1 invitation for 3 seats, nothing over; and the open invitation holds the third seat (402 `seats` for a fourth person)', fits.seats === 3 && fits.members === 2 && fits.invitations === 1 && !fits.over && cat.res.status === 200 && held3.status === 402 && held3.body.error === 'seats', J([fits, held3.body]));
       await all(t, S.end(q.s, 'canceled', org.now()).events); const over = await bill(t), since = org.now();
       const noInvite = await t.admin.api('POST', t.T + '/invite/prepare', { email: 'dan@crew.example' }), benWrites = await push(ben);
-      ok('when a seat subscription ends its seats go that day: members and invitations are counted apart, invitations stop at once (402 `over-seats`), and members have 14 days\' notice', over.seats === 1 && over.members === 2 && over.invitations === 1 && !!over.over && Math.abs(over.over.since - since) < MIN && over.over.readonlyOn === over.over.since + 14 * DAY && over.state === 'paid' && noInvite.status === 402 && noInvite.body.error === 'over-seats' && benWrites.ok === true, J([over, noInvite.body]));
+      ok('when a seat subscription ends its seats go that day: members and invitations are counted apart, invitations stop at once (402 `over-seats`), and members have 14 days\' notice', over.seats === 1 && over.members === 2 && over.invitations === 1 && !!over.over && Math.abs(over.over.since - since) < MIN && over.over.readonlyOn === noon(over.over.since + 14 * DAY) && over.state === 'paid' && noInvite.status === 402 && noInvite.body.error === 'over-seats' && benWrites.ok === true, J([over, noInvite.body]));
       const waiting = await org.person('cat@crew.example'); note((await waiting.signIn('join')).body); const held = await waiting.join(t.tid, cat.mid, { email: waiting.email });
       ok('an invitation that no seat is left for waits: joining under it is refused with `seats`', held.status === 402 && held.body.error === 'seats', J(held.body));
       const memberView = (await ben.api('GET', t.T + '/billing')).body;
       ok('…a member is told the same days', !!memberView.over && memberView.over.readonlyOn === over.over.readonlyOn && memberView.sell === false);
       await tick(t); await tick(t); const first = mailTo(t, /more members than seats/);
-      ok('the admin gets an email on day 0 that words them apart: "2 members and 1 invitation for 1 seat", and the day', first.length === 1 && first[0].text.includes('2 members and 1 invitation for 1 seat') && first[0].text.includes(dateWords(over.over.readonlyOn)) && /Nobody is removed and nothing is deleted/.test(first[0].text), J(first.map(m => m.text.slice(0, 120))));
+      ok('the admin gets an email on day 0 that words them apart: "2 members and 1 invitation for 1 seat", and the day', first.length === 1 && first[0].text.includes('2 members and 1 invitation for 1 seat') && first[0].text.includes(dateWords(over.over.readonlyOn - DAY)) && /Nobody is removed and nothing is deleted/.test(first[0].text), J(first.map(m => m.text.slice(0, 120))));
       await to(over.over.since + 11 * DAY - HOUR); await tick(t); const ten = mailTo(t, /more members than seats/).length;
       await to(over.over.since + 11 * DAY + MIN); await tick(t); await tick(t); const second = mailTo(t, /more members than seats/);
       ok('…and one more on day 11, three days before', ten === 1 && second.length === 2 && second[1].text.includes('3 days from now'), J([ten, second.length]));
@@ -599,17 +631,17 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     {
       // The real share: 8 notices a day for everyone. Two teams are in their last week (their warning falls at noon);
       // at three in the morning seven other teams are due their trial warning, and new devices join an eighth team.
-      const midnight = t => t - (t % DAY), noon = midnight(whole(org.now())) + 3 * DAY + 12 * HOUR; await to(noon);
+      const midnight = t => t - (t % DAY); await to(midnight(whole(org.now())) + 3 * DAY + 12 * HOUR);
       const lastWeek = [await newTeam(), await newTeam()];
       await to(lastWeek[1].trialEnds + HOUR); for (const t of lastWeek) { await tick(t); await tick(t); }      // each has had its "trial has ended"
-      const opens = lastWeek[1].trialEnds + 183 * DAY - 7 * DAY, morning = midnight(opens) + DAY + 3 * HOUR;       // the week opens at noon; the first morning after is day 2
-      await to(morning - 11 * DAY); const warned = []; for (let i = 0; i < 7; i++) warned.push(await newTeam());
-      await to(morning - 11 * DAY + 34 * HOUR); const three = []; for (let i = 0; i < 3; i++) three.push(await newTeam()); // their warning falls on day 3, at one in the afternoon
+      const opens = noon(lastWeek[1].trialEnds + 183 * DAY) - 7 * DAY, morning = midnight(opens) + DAY + 3 * HOUR; // the week opens at noon, like every deadline; the first morning after is day 2
+      await to(morning - 13 * DAY); const warned = []; for (let i = 0; i < 7; i++) warned.push(await newTeam());   // their trial warning has been due since noon on day 1, and is first looked for on the morning of day 2
+      await to(morning - 11 * DAY); const three = []; for (let i = 0; i < 3; i++) three.push(await newTeam());    // theirs falls due at noon on day 3, and is looked for at one in the afternoon
       await to(morning - DAY); const dev = await newTeam(), people = [];
       for (const name of ['new', 'two', 'three', 'four']) { const email = name + '@device.example', inv = await dev.admin.invite(email), p = await org.person(email); note((await p.signIn('join')).body); people.push({ email, mid: inv.mid, p }); }
-      const joins = async who => { await who.p.join(dev.tid, who.mid, { email: who.email }); await dev.admin.admit(who.p.req); await tick(dev); };
+      const joins = async (who, team = dev) => { await who.p.join(team.tid, who.mid, { email: who.email }); await team.admin.admit(who.p.req); await tick(team); };
       await to(opens + 2 * MIN); for (const t of lastWeek) { await tick(t); await tick(t); }                     // the week's first warning, and the Meter knows the two teams
-      const firsts = lastWeek.map(t => mailTo(t, /will be deleted on/).length);
+      const firsts = lastWeek.map(t => mailTo(t, /will be deleted after/).length);
       await to(Math.max(morning, warned[6].trialEnds - 3 * DAY) + 2 * MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '30' } });
       const m0 = org.mail.length, sent = re => org.mail.slice(m0).filter(m => re.test(m.subject)).length, today = () => new Date(org.now()).toISOString().slice(0, 10);
       const used = async cls => ((await org.peek({ meter: 1 })).mail.find(r => r.day === today() && r.cls === cls) || { n: 0 }).n;
@@ -618,15 +650,15 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       await joins(people[0]); const device1 = sent(/new device joined/);
       await joins(people[1]); const device2 = sent(/new device joined/);
       await to(midnight(org.now()) + 12 * HOUR + 3 * MIN); for (const t of lastWeek) { await tick(t); await tick(t); } // noon: today's last-week warnings
-      const weeks = sent(/will be deleted on/), n2 = [await used('notice'), await used('notice:lw')];
+      const weeks = sent(/will be deleted after/), n2 = [await used('notice'), await used('notice:lw')];
       ok('of the day\'s 8 notices one is held back for each team in its last week that has not had today\'s: with 2 held, 5 of 7 other notices go, and the last free place is kept for a new-device email', J(firsts) === '[1,1]' && others === 5 && device1 === 1, J([firsts, others, device1]));
-      ok('…a second new-device email finds no place and is dropped; both last-week warnings go at their hour: 8 in all, and no more', device2 === 1 && weeks === 2 && J(n2) === '[8,2]' && sent(/ends on|new device joined|will be deleted on/) === 8, J([device2, weeks, n2]));
+      ok('…a second new-device email finds no place and is dropped; both last-week warnings go at their hour: 8 in all, and no more', device2 === 1 && weeks === 2 && J(n2) === '[8,2]' && sent(/ends on|new device joined|will be deleted after/) === 8, J([device2, weeks, n2]));
       // Day 3: the two that waited go in the morning; at noon the last-week warnings; after that nothing is held back.
       await go(18 * HOUR); for (const t of warned) { await tick(t); await tick(t); } const waited = sent(/free trial on Vdex ends on/);
       for (const t of lastWeek) await bill(t); // (their sign-ins are months old: renewed here, on a day with codes to spare)
       await to(midnight(org.now()) + 12 * HOUR + 3 * MIN); for (const t of lastWeek) { await tick(t); await tick(t); }
       await to(Math.max(midnight(org.now()) + 13 * HOUR, three[2].trialEnds - 3 * DAY) + 2 * MIN); for (const t of three) { await tick(t); await tick(t); }
-      ok('the two warnings that found no place waited for the next day, and went then; once a day\'s last-week warnings have gone nothing is held back for them: three more notices go that afternoon', waited === 7 && sent(/will be deleted on/) === 4 && sent(/free trial on Vdex ends on/) === 10 && (await used('notice')) === 7, J([waited, sent(/will be deleted on/), sent(/free trial on Vdex ends on/), await used('notice')]));
+      ok('the two warnings that found no place waited for the next day, and went then; once a day\'s last-week warnings have gone nothing is held back for them: three more notices go that afternoon', waited === 7 && sent(/will be deleted after/) === 4 && sent(/free trial on Vdex ends on/) === 10 && (await used('notice')) === 7, J([waited, sent(/will be deleted after/), sent(/free trial on Vdex ends on/), await used('notice')]));
       // Day 4, with a share of 2: at most 7 of 8 are ever held back, so of 2 one is, though two teams are due; and a team
       // that pays is no longer in its last week.
       await to(midnight(org.now()) + DAY + 6 * HOUR); await org.set({ vars: { ORG_EMAILS_PER_DAY: '8' } });
@@ -641,15 +673,154 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const free = org.mail.slice(m1).filter(m => /free trial on Vdex ends on/.test(m.subject)).length;
       ok('with no team in its last week 7 of the 8 are free for other notices in a day', free === 7, String(free));
       await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } });
-      // The deletion day itself has no warning (the seventh went the day before): nothing is held back on it.
+      // The deletion day: the seventh warning went the day before, and one place is held for the email that says the
+      // team has been deleted. It takes that place before the team's data goes, whatever else was sent that morning.
       await to(midnight(org.now()) + DAY + 12 * HOUR); const lw = await newTeam(); await to(lw.trialEnds + HOUR); await tick(lw); await tick(lw);
       const lwDel = (await bill(lw)).deleteOn, dawn = midnight(lwDel) + 3 * HOUR;
-      await to(dawn - 11 * DAY); const dueThen = await newTeam();                                                // its trial warning falls at three in the morning of that day
+      await to(dawn - 13 * DAY); const dueThen = await newTeam();                                                // its trial warning is first looked for at three in the morning of that day
       await to(lwDel - 7 * DAY + 2 * MIN); await tick(lw); await tick(lw);
-      await to(lwDel - DAY + 2 * MIN); await tick(lw); await tick(lw); const lastOnes = mailTo(lw, /will be deleted on/).length;
-      await to(dawn + 2 * MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '8' } }); await tick(dueThen); await tick(dueThen);
-      ok('on the deletion day itself no warning is due, so nothing is held back for it: with a share of 2, another team\'s notice goes that morning', lastOnes === 2 && mailTo(dueThen, /free trial on Vdex ends on/).length === 1 && (await org.peek({ team: lw.tid })).head !== null, J([lastOnes, mailTo(dueThen, /ends on/).length]));
+      await to(lwDel - 2 * DAY); const dev2 = await newTeam(), late = { email: 'late@device.example' }, lateInv = await dev2.admin.invite(late.email); Object.assign(late, { mid: lateInv.mid, p: await org.person(late.email) }); note((await late.p.signIn('join')).body);
+      await to(lwDel - DAY + 2 * MIN); await tick(lw); await tick(lw); const lastOnes = mailTo(lw, /will be deleted after/).length;
+      await to(dawn + 2 * MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '8' } }); const m2 = org.mail.length, sent2 = re => org.mail.slice(m2).filter(m => re.test(m.subject)).length;
+      await joins(late, dev2); await tick(dueThen); await tick(dueThen); const morningOf = [sent2(/new device joined/), sent2(/free trial on Vdex ends on/), (await org.peek({ team: dueThen.tid })).mailq.filter(q => q.kind === 'trial-ending').length];
+      await to(lwDel + MIN); await tick(lw); await sleep(300); await org.settle();
+      const lwGone = await org.peek({ team: lw.tid }), day = new Date(org.now()).toISOString().slice(0, 10), counts = (await org.peek({ meter: 1 })).mail.filter(r => r.day === day);
+      ok('on the deletion day one place of the day\'s notices is held for the email that says the team has been deleted: with a share of 2, a new-device email takes the other, another team\'s notice waits for tomorrow, and at its hour the last email goes and the team with it', lastOnes === 2 && J(morningOf) === '[1,0,1]' && lwGone.head === null && !!lwGone.gone && mailTo(lw, /has been deleted/).length === 1 && (counts.find(r => r.cls === 'notice') || {}).n === 2 && (counts.find(r => r.cls === 'notice:lw') || {}).n === 1, J([lastOnes, morningOf, lwGone.head, mailTo(lw, /has been deleted/).length, counts]));
       await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } });
+    }
+
+    /* ====== the read-only day and the deletion day are never early (§12.5, §12.7; review C1, C2, C10, C20) ====== */
+    {
+      // A team whose first base ended long ago pays again, and later that payment is disputed: read-only from the day
+      // of the dispute, never from the old base's end (which would put its deletion day in the past).
+      const t = await newTeam({ trial: false }), a = await pays(t); await all(t, a.events);
+      await go(10 * DAY); await all(t, S.end(a.s, 'canceled', org.now()).events); await tick(t); await tick(t); const firstStop = await bill(t);
+      await go(150 * DAY); const b = await pays(t); await all(t, b.events); const paidAgain = await bill(t);
+      await go(60 * DAY); await deliver(t, S.dispute(b.i).events[0]); const at1 = org.now(), ro = await bill(t); await tick(t); await tick(t);
+      const there = await org.peek({ team: t.tid });
+      ok('read-only is dated from the base that was paying until now, never from an older one: a dispute 210 days after the first base ended makes the team read-only that day, with its 183 days from then, and nothing is deleted (review C1)', firstStop.state === 'readonly' && firstStop.readonlySince === a.s.ended && paidAgain.state === 'paid' && ro.state === 'readonly' && Math.abs(ro.readonlySince - at1) < MIN && ro.deleteOn === noon(ro.readonlySince + 183 * DAY) && there.head !== null && !there.gone && mailTo(t, /has been deleted/).length === 0 && mailTo(t, /is now read-only/).length === 2, J([firstStop.readonlySince, ro, there.head]));
+      // Stripe's word that a subscription ended 180 days ago comes only now: read-only from that day, and the
+      // deletion day is still at least 8 days off, so the whole last week of warnings goes first.
+      const t2 = await newTeam({ trial: false }), p2 = await pays(t2); await all(t2, p2.events);
+      await go(200 * DAY); S.end(p2.s, 'canceled', org.now() - 180 * DAY); await deliver(t2, S.ev('customer.subscription.deleted', S.out.subOut(p2.s), p2.s.id));
+      const ro2 = await bill(t2), at2 = org.now(), counts = [];
+      for (let k = 0; k < 7; k++) { await to(ro2.deleteOn - (7 - k) * DAY + MIN); await tick(t2); await tick(t2); counts.push(mailTo(t2, /will be deleted after/).length); }
+      await to(ro2.deleteOn + MIN); await tick(t2); await sleep(300); await org.settle();
+      ok('…and whenever a team turns read-only its deletion day is at least 8 days off, so all 7 of the last week\'s warnings go before it (here Stripe\'s word that the subscription ended 180 days ago came only now) (review C1)', ro2.state === 'readonly' && ro2.readonlySince === p2.s.ended && ro2.deleteOn === noon(at2 + 8 * DAY) && J(counts) === '[1,2,3,4,5,6,7]' && (await org.peek({ team: t2.tid })).head === null && mailTo(t2, /has been deleted/).length === 1, J([ro2, at2, counts]));
+
+      // A payment begun minutes before the deletion moment is still on Stripe's page when that moment comes: the
+      // deletion waits for it (Stripe keeps a checkout page open a day), and the payment, when it comes, keeps the team.
+      const u = await newTeam({ trial: false }), u0 = await bill(u); await tick(u); const wake = (await org.peek({ team: u.tid })).alarm - Date.now();
+      ok('a team with a deadline running wakes at least once a day, whatever falls due next, so that a stop of the server is noticed within a day (review C7)', wake > 0 && wake <= DAY + MIN && u0.deleteOn - org.now() > 13 * DAY, J([wake, u0.deleteOn - org.now()]));
+      await to(u0.deleteOn - 5 * MIN); const k = await ticket(u), used = org.now();
+      await to(u0.deleteOn + MIN); await tick(u); const held = await org.peek({ team: u.tid }), heldFor = held.alarm - Date.now() + org.now();
+      await go(3 * MIN); const pay = S.pay({ ref: k.ref, link: links.base, kind: 'base', tid: u.tid, at: org.now() }), r = await deliver(u, pay.events[0]), saved = await bill(u);
+      ok('a purchase begun before the deletion moment holds the deletion until a day and a minute after its ticket was used, and the payment that then comes makes the team paid, not deleted (review C2)', !!k.ref && held.head !== null && !held.gone && Math.abs(heldFor - (used + DAY + MIN)) < 10e3 && r.status === 200 && r.body.sub === 'base' && saved.state === 'paid' && saved.deleteOn === null && mailTo(u, /has been deleted/).length === 0, J([held.head, heldFor - used, r.body, saved.state]));
+      const w = await newTeam({ trial: false }), w0 = await bill(w);
+      await to(w0.deleteOn - 10 * MIN); await ticket(w); const used1 = org.now();
+      await to(w0.deleteOn + 2 * HOUR); const late = await ticket(w); await tick(w); const waiting = (await org.peek({ team: w.tid })).head !== null;
+      await to(used1 + DAY + 2 * MIN); await tick(w); await sleep(300); await org.settle(); const goneW = await org.peek({ team: w.tid });
+      ok('…a ticket used after the deletion moment holds nothing more: with no payment the team goes a day and a minute after the earlier ticket\'s use, with its last email', !!late.ref && waiting && goneW.head === null && !!goneW.gone && mailTo(w, /has been deleted/).length === 1, J([waiting, goneW.head]));
+
+      // The last email takes its place before the team goes; on a day with no place left the team waits for the next.
+      const z = await newTeam({ trial: false }), z0 = await bill(z);
+      await to(z0.deleteOn + MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await tick(z); await sleep(300); await org.settle(); const waitsZ = await org.peek({ team: z.tid }), untold = mailTo(z, /has been deleted/).length;
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } }); await go(DAY); await tick(z); await sleep(300); await org.settle(); const goneZ = await org.peek({ team: z.tid });
+      ok('the email that says a team has been deleted takes its place among the day\'s notices before the team goes: on a day with no place left the team waits for the next day, and then goes with its email (review C20)', waitsZ.head !== null && !waitsZ.gone && untold === 0 && goneZ.head === null && mailTo(z, /has been deleted/).length === 1, J([waitsZ.head, untold, goneZ.head, mailTo(z, /has been deleted/).length]));
+
+      // A refunded team with its subscription left running at Stripe: its emails say a subscription is still being
+      // charged; on its deletion day Stripe will not let the server cancel it, and the team goes all the same.
+      const v = await newTeam({ trial: false }), pv = await pays(v); await all(v, pv.events); await deliver(v, S.refund(pv.i).events[0]); await tick(v); await tick(v);
+      const rov = await bill(v), toldV = mailTo(v, /is now read-only/);
+      await to(rov.deleteOn + MIN); S.noCancel = true; await tick(v); await sleep(300); await org.settle(); S.noCancel = false;
+      const byeV = mailTo(v, /has been deleted/), owedV = (await owedList()).filter(x => x.tid === v.tid), CHARGED = 'A subscription for this team is still being charged: to stop it, sign in at Link with the address you paid with and cancel it.';
+      ok('while a read-only team\'s subscription is still being charged its emails say so, and how to stop it; on the deletion day, if Stripe will not let the server cancel it, the team goes as its emails said, its last email says what still runs, and the owner\'s list and the log say so too (review C10, ruling A)', rov.state === 'readonly' && toldV.length === 1 && toldV[0].text.includes(CHARGED) && /was undone/.test(toldV[0].text) && (await org.peek({ team: v.tid })).head === null && byeV.length === 1 && byeV[0].text.includes(CHARGED) && plain(byeV[0], v) && pv.s.status === 'active' && owedV.some(x => x.sub === pv.s.id && x.why === 'uncancelled') && org.logs.some(l => l.message === 'org subscription-outlives-team ' + v.tid), J([toldV.length, byeV.length, owedV]));
+    }
+
+    /* ========== `late` is bounded: 30 days past the end of the last period that was paid (review C6, C15, C19) ========== */
+    {
+      const t = await newTeam({ trial: false }), p = await pays(t); await all(t, p.events);
+      await to(p.s.until + HOUR); const f = S.fail(p.s); await all(t, f.events); const late = await bill(t);
+      await to(p.i.end + 30 * DAY - HOUR); await tick(t); const day29 = await bill(t), w29 = await push(t.admin), next29 = (await org.peek({ team: t.tid })).alarm - Date.now() + org.now();
+      await to(p.i.end + 30 * DAY + MIN); await tick(t); await tick(t); const after = await bill(t), told = mailTo(t, /is now read-only/), refused = await push(t.admin);
+      ok('a base whose payment keeps failing counts as paid for 30 days after the end of the last period that was paid, and no longer, however long Stripe leaves it past due: the alarm comes at that moment, and the team is read-only from it, with its 183 days from then', late.state === 'late' && late.paidUntil === p.i.end && late.lateEnds === p.i.end + 30 * DAY && day29.state === 'late' && w29.ok === true && Math.abs(next29 - (p.i.end + 30 * DAY)) < 5e3 && after.state === 'readonly' && after.readonlySince === p.i.end + 30 * DAY && after.deleteOn === noon(after.readonlySince + 183 * DAY) && refused.error === 'read-only' && p.s.status === 'past_due', J([late, day29.state, next29 - p.i.end, after]));
+      ok('…and its admin is told the payment could not be taken and can still be completed at Link', told.length === 1 && /could not be taken/.test(told[0].text) && told[0].text.includes('Your payment can still be completed at Link'), J(told.map(m => m.text.slice(0, 200))));
+      // A first payment that never clears: shown late (never paid until a day), frees no trial's place, and stops counting 30 days after it began.
+      const t2 = await newTeam(), trialRow = async () => ((await org.peek({ meter: 1 })).trials.find(x => x.tid === t2.tid) || {}).ends;
+      const ends0 = await trialRow(), p2 = await pays(t2, 'base', { status: 'past_due', paid: 'unpaid' }); await all(t2, p2.events); const l2 = await bill(t2), ends1 = await trialRow();
+      await go(31 * DAY); await tick(t2); await tick(t2); const l3 = await bill(t2);
+      ok('a first payment that never clears is `late` with no day paid until, frees no trial\'s place, and 30 days after it began counts for nothing (review C6)', l2.state === 'late' && l2.paidUntil === null && ends1 === ends0 && ends0 > org.now() - 31 * DAY && l3.state === 'readonly' && l3.readonlySince === p2.s.start + 30 * DAY, J([l2, ends0, ends1, l3]));
+    }
+
+    /* ======= no second base beside one that runs on, or can still be paid for (review C9, C12, C16, C17, ruling A) ======= */
+    {
+      // Two tickets taken before paying (the website and the desktop app): once the team is paid the second sends nobody to Stripe.
+      const t = await newTeam(), k1 = await ticket(t), k2 = (await t.admin.api('POST', t.T + '/buy', { kind: 'base' })).body.url;
+      const p = S.pay({ ref: k1.ref, link: links.base, kind: 'base', tid: t.tid, at: org.now() }); await all(t, p.events); const late2 = await org.fetch(k2);
+      ok('a second ticket taken before the team was paid for sends nobody to Stripe once it is: a page says the team is paid for and nothing was charged (review C16)', (await bill(t)).state === 'paid' && late2.status === 409 && !late2.headers.get('location') && /<h1>This team is paid for<\/h1>/.test(String(late2.body)) && /Nothing was charged/.test(String(late2.body)), J([late2.status, String(late2.body).slice(0, 200)]));
+      // Two Buy pages open at once, both paid: the second base pays for nothing.
+      const t2 = await newTeam(), a = await ticket(t2), b = await ticket(t2);
+      const pa = S.pay({ ref: a.ref, link: links.base, kind: 'base', tid: t2.tid, at: org.now() }), pb = S.pay({ ref: b.ref, link: links.base, kind: 'base', tid: t2.tid, at: org.now(), counted: false });
+      await all(t2, pa.events); const rb = await all(t2, pb.events), owedB = (await owedList()).find(x => x.sub === pb.s.id), b2 = await bill(t2);
+      ok('a second base paid beside one that runs on (two Buy pages open at once) pays for nothing: its subscription is cancelled at once, what it took is on the owner\'s list, and the log says so by the team\'s id (ruling A)', rb.every(x => x.status === 200) && rb[0].body.ignored === 'second-base' && pb.s.status === 'canceled' && pa.s.status === 'active' && !!owedB && owedB.tid === t2.tid && owedB.why === 'second-base' && owedB.amount === 100000 && org.logs.some(l => l.message === 'org webhook second-base ' + t2.tid) && b2.state === 'paid' && b2.base.sub === pa.s.id, J([rb.map(x => x.body), pb.s.status, owedB]));
+      // A base in dispute can still come back: no second one is sold meanwhile, and the email says the payment was undone.
+      const t3 = await newTeam({ trial: false }), p3 = await pays(t3); await all(t3, p3.events); const d = S.dispute(p3.i); await deliver(t3, d.events[0]); await tick(t3); await tick(t3);
+      const noBuy = await again(t3.admin, () => t3.admin.api('POST', t3.T + '/buy', { kind: 'base' })), told3 = mailTo(t3, /is now read-only/);
+      ok('while a base payment is in dispute no second base is sold (400 `link`: it can still be completed at Link), and the read-only email says the payment was undone, not that the subscription ended (review C9)', noBuy.status === 400 && noBuy.body.why === 'link' && told3.length === 1 && /payment for your team's Vdex subscription was undone/.test(told3[0].text) && !/has ended/.test(told3[0].text) && told3[0].text.includes('it can still be completed at Link'), J([noBuy.body, told3.map(m => m.text.slice(0, 300))]));
+      // Lost: the money is the buyer's again, and the team may buy anew; the old subscription is cancelled then, with nothing owed.
+      await deliver(t3, S.close(p3.i, d.d, 'lost').events[0]); const k3 = await ticket(t3), p4 = k3.ref ? S.pay({ ref: k3.ref, link: links.base, kind: 'base', tid: t3.tid, at: org.now() }) : null; if (p4) await all(t3, p4.events);
+      ok('…once the dispute is lost the team may buy anew, and the old subscription (Stripe would charge it again at its next period) is cancelled when the new one is taken, with nothing owed for it', k3.res.status === 200 && !!p4 && (await bill(t3)).state === 'paid' && p3.s.status === 'canceled' && !(await owedList()).some(x => x.sub === p3.s.id), J([k3.res.body, p3.s.status]));
+    }
+
+    /* ======== Stripe slow, Stripe showing nothing, a key of the other mode, a gap (review C8, C14, C18) ======== */
+    {
+      // Stripe takes 6 seconds: after 5 the read is given up (500, and Stripe sends the event again), and nobody waits meanwhile.
+      const t = await newTeam(), p = await pays(t); await all(t, p.events); await t.admin.sync();
+      S.slow = 6000; const t0 = Date.now(), hook = deliver(t, S.ev('customer.subscription.updated', S.out.subOut(p.s), p.s.id)); await sleep(800);
+      const t1 = Date.now(), inv = await t.admin.invite('slow@crew.example'), tookInvite = Date.now() - t1, r = await hook, tookHook = Date.now() - t0; S.slow = 0;
+      ok('Stripe is given 5 seconds to answer: a slower answer is a refusal (500, so Stripe sends the event again), and while the team waits for Stripe nobody else waits: an invitation (a log entry) goes through at once (review C18)', r.status === 500 && tookHook >= 4500 && tookHook < 5900 && !!inv.mid && tookInvite < 2000 && (await seen(t)).state === 'paid', J([r.status, tookHook, tookInvite]));
+      // A refund that comes while the checkout's own read of Stripe has not got through is refused, never dropped.
+      const g = await newTeam(), pg = await pays(g), rf = S.refund(pg.i).events[0]; S.down = 500; S.downFor = /^subscriptions/;
+      const c1 = await deliver(g, pg.events[0]), f1 = await deliver(g, rf); S.down = 0; S.downFor = null;
+      const c2 = await deliver(g, pg.events[0]), mid = await seen(g), f2 = await deliver(g, rf), endG = await bill(g);
+      ok('a refund that comes while the checkout\'s own read of Stripe has not got through is refused (500) so that Stripe sends it again, never answered and dropped: when it comes again the team holds it (review C14)', c1.status === 500 && f1.status === 500 && c2.status === 200 && c2.body.sub === 'base' && mid.state === 'paid' && f2.status === 200 && endG.state === 'trial' && endG.paidUntil === null && same(endG, expected(S, g, org.now())), J([c1.status, f1.status, f1.body, c2.body, mid.state, f2.body, endG.state]));
+      // A key of the other mode (a sandbox key beside live events, or the other way round) is refused, never read as so many cancellations.
+      const calls0 = S.calls.length, logs0 = org.logs.length, liveKey = 'rk_live_' + rnd(12), testKey = 'rk_test_' + rnd(12); secrets.add(liveKey); secrets.add(testKey); keysUsed.add(testKey);
+      await org.set({ vars: { ORG_STRIPE_SECRET_KEY: liveKey } }); const m1 = await send(org, S.ev('customer.subscription.updated', S.out.subOut(p.s), p.s.id));
+      await org.set({ vars: { ORG_STRIPE_SECRET_KEY: testKey } }); S.key = testKey; const liveEv = { ...S.ev('customer.subscription.updated', S.out.subOut(p.s), p.s.id), livemode: true }, m2 = await send(org, liveEv), calls1 = S.calls.length;
+      const m3 = await send(org, S.ev('customer.subscription.updated', S.out.subOut(p.s), p.s.id)); await org.set({ vars: { ORG_STRIPE_SECRET_KEY: apiKey } }); S.key = apiKey;
+      ok('an event whose mode is not the key\'s (a live key and a test event, or a test key and a live event) is refused as not-ready (503) before Stripe is asked anything, and the log says so; with the key of its own mode it is taken (review C8)', m1.status === 503 && m1.body.error === 'not-ready' && m2.status === 503 && m2.body.error === 'not-ready' && calls1 === calls0 && org.logs.slice(logs0).filter(l => l.message === 'org webhook mode').length === 2 && m3.status === 200 && m3.body.ok === true && (await seen(t)).state === 'paid', J([m1.body, m2.body, calls1 - calls0, m3.body]));
+      // Stripe shows nothing of a subscription for days: nothing changes for 7 days; then, past the period it paid for, it is taken as ended.
+      const e = await newTeam({ trial: false }), pe = await pays(e); await all(e, pe.events);
+      await to(pe.s.until - DAY); pe.s.erased = true; const states = [];
+      for (let i = 0; i < 9; i++) { await go(DAY + MIN); await org.alarm({ team: e.tid }); states.push((await seen(e)).state); }
+      const roE = await bill(e), lookE = (await adminLook(e)).team.subs[0];
+      ok('a subscription Stripe shows nothing of is kept as Stripe last showed it, and asked about each day; only when it is still missing 7 days on, and its paid period is over, is it taken as ended (review C8)', J(states) === J(['paid', 'paid', 'paid', 'paid', 'paid', 'paid', 'paid', 'readonly', 'readonly']) && roE.state === 'readonly' && !!lookE.missing && org.logs.some(l => l.message === 'org stripe 404 subscriptions'), J([states, roE, lookE]));
+      // On the deletion day it is asked about again: still missing, the deletion waits (a day at a time, and the log says
+      // so); Stripe shows it again, renewed, and the team is paid, not deleted.
+      await to(roE.deleteOn + MIN); await tick(e); const waitsE = await org.peek({ team: e.tid }), saidE = org.logs.some(l => l.message === 'org alarm subscription-missing ' + e.tid);
+      pe.s.erased = false; S.renew(pe.s); await go(DAY + MIN); await tick(e); const backE = await bill(e);
+      ok('…on the deletion day a subscription Stripe still shows nothing of holds the deletion back, and the log says so; when Stripe shows it again (here the key is put right, and it has renewed) the team is paid, never deleted on old news', waitsE.head !== null && !waitsE.gone && saidE && backE.state === 'paid' && backE.deleteOn === null && (await org.peek({ team: e.tid })).head !== null && mailTo(e, /has been deleted/).length === 0, J([waitsE.head, saidE, backE]));
+    }
+
+    /* =========== notices: a team with no address, a warning that is no longer true (review C3, C21) =========== */
+    {
+      // A team started without its admin's address (allowed: the address comes with a later sign-in). In its last
+      // week nothing can be sent: the alarm does not come straight back for it, and the Meter holds it no place.
+      const i = ++teams, admin = await org.person(`admin${i}@team${i}.example`); note((await admin.signIn('start')).body); const made = await admin.startTeam({ email: '' });
+      const nobody = { admin, tid: admin.tid, T: '/t/' + admin.tid }, ends = made.body.billing.trialEnds, del = noon(ends + 183 * DAY), X = del - 7 * DAY + MIN;
+      await to(ends + MIN); await org.alarm({ team: nobody.tid }); await org.alarm({ team: nobody.tid });
+      await to(X - 13 * DAY); const other = await newTeam();
+      await to(X); await org.set({ vars: { ORG_EMAILS_PER_DAY: '8' } }); const nexts = [];
+      for (let k = 0; k < 5; k++) { const a = await org.alarm({ team: nobody.tid }); nexts.push(a.next - Date.now()); }
+      const m0 = org.mail.length; await tick(other); await tick(other); const otherSent = org.mail.slice(m0).filter(m => m.to === other.admin.email && /free trial on Vdex ends on/.test(m.subject)).length; await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } });
+      ok('a team with no admin\'s address in its last week does not run its alarm again and again: each run comes back no sooner than an hour (review C3)', (await org.peek({ team: nobody.tid })).admin === false && nexts.every(n => n > HOUR), J(nexts));
+      ok('…and the Meter holds back no place for it: with a share of 2 another team\'s notice goes that day', otherSent === 1, J([otherSent, org.mail.slice(m0).map(m => m.subject)]));
+      // A warning that waited for a day with room is not sent once it is no longer true: the owner gave the trial more days.
+      const t = await newTeam(); await to(t.trialEnds + MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await tick(t); await tick(t);
+      const queued = (await org.peek({ team: t.tid })).mailq.filter(q => q.kind === 'trial-ended').length, more = await adminPost(await signed({ op: 'trial-days', email: t.admin.email, days: 10 }));
+      const after = (await org.peek({ team: t.tid })).mailq.length; await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } }); await go(DAY); await tick(t); await tick(t); await org.settle();
+      ok('a warning still waiting for a day with room is not sent once it is no longer true: the owner gave the trial more days, and "your free trial has ended" never goes, nor is it noted as an email that failed (review C21)', queued === 1 && more.status === 200 && more.body.team.billing.state === 'trial' && after === 0 && mailTo(t, /has ended/).length === 0 && !((await org.peek({ team: t.tid })).notes || []).some(n => n.kind === 'mail-failed'), J([queued, more.status, after, mailTo(t, /has ended/).length]));
     }
 
     /* ================================== the owner's tools (§10.12) ================================== */
@@ -684,7 +855,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       // A trial that has ended, read-only: more days start it again from today.
       const t2 = await newTeam(); await to(t2.trialEnds + 2 * DAY); await tick(t2); const ro = await bill(t2), at = org.now();
       const back = (await adminPost(await signed({ op: 'trial-days', email: t2.admin.email, days: 10 }))).body.team.billing;
-      ok('more days for a trial that has ended start it again from today: editable, and no deletion day', ro.state === 'readonly' && back.state === 'trial' && Math.abs(back.trialEnds - (at + 10 * DAY)) < MIN && back.deleteOn === null && (await push(t2.admin)).ok === true, J(back));
+      ok('more days for a trial that has ended start it again from today: editable, and no deletion day', ro.state === 'readonly' && back.state === 'trial' && lands(back.trialEnds, at, 10) && back.deleteOn === null && (await push(t2.admin)).ok === true, J(back));
       // Allow one more start: the address's trial mark is cleared.
       await go(DAY);
       const t3 = await newTeam(); await t3.admin.sync();
@@ -694,14 +865,39 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('"Allow one more start" clears an address\'s trial mark: after deleting its team it may start one more with a free trial', endRes.status === 200 && used.trial === 'used' && allow.status === 200 && allow.body.trial === 'free' && free.trial === 'free', J([endRes.body, used, allow.body, free]));
     }
 
-    /* ===================== a team its admin deleted while Stripe still charges for it ===================== */
+    /* ============ a team its admin deletes: its subscriptions are cancelled before its data goes ============ */
     {
-      const t = await newTeam(), p = await pays(t); await all(t, p.events); await t.admin.sync();
-      const entry = await t.admin.entry('end', {}), asked = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: t.admin.ip, body: { email: t.admin.email, purpose: 'forget' } });
-      const ended = await t.admin.api('POST', t.T + '/end', { entry, code: await org.codeFor(t.admin.email, { after: asked - 50 }) });
-      const renewal = S.renew(p.s), r1 = await send(org, renewal.events[1]), r2 = await send(org, S.refund(renewal.i).events[0]);
-      await go(8 * DAY); await org.alarm({ team: t.tid }); const r3 = await send(org, renewal.events[0]), left = await org.peek({ team: t.tid });
-      ok('an event for a team its admin has deleted is answered 200 and changes nothing, in the week its log is kept and after; the log says so by the team\'s id, for the owner to cancel the subscription in Stripe', ended.status === 200 && [r1, r2, r3].every(r => r.status === 200 && r.body.ignored === 'no-team') && left.head === null && org.logs.filter(l => l.message === 'org webhook team-ended ' + t.tid).length === 3, J([ended.body, r1.body, r2.body, r3.body]));
+      // POST /t/:t/end with a fresh code and the signed `end` entry, as the admin's Vdex sends it.
+      const endTeam = async (t, entry) => { const asked = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: t.admin.ip, body: { email: t.admin.email, purpose: 'forget' } }); return t.admin.api('POST', t.T + '/end', { entry, code: await org.codeFor(t.admin.email, { after: asked - 50 }) }); };
+      const t = await newTeam(), p = await pays(t), seats = await (async () => { await all(t, p.events); const q = await pays(t, 'seats', { qty: 2 }); await all(t, q.events); return q; })(); await t.admin.sync();
+      const ended = await endTeam(t, await t.admin.entry('end', {})), owed = (await owedList()).filter(r => r.tid === t.tid);
+      ok('when its admin deletes a team the server first cancels every subscription the team has at Stripe, at once: nobody is charged for a team that is gone', ended.status === 200 && p.s.status === 'canceled' && seats.s.status === 'canceled' && S.cancelled.includes(p.s.id) && S.cancelled.includes(seats.s.id) && !(await org.peek({ meter: 1 })).subs.some(r => r.tid === t.tid), J([ended.body, p.s.status, seats.s.status]));
+      ok('…the server refunds nothing: what was paid for the time not used is on the owner\'s list (team, subscription, the amount and the day as Stripe gives them), and the log names the team and no more', owed.length === 2 && owed.every(r => r.why === 'ended' && r.currency === 'usd' && Math.abs(r.paid - t.at) < HOUR) && owed.find(r => r.sub === p.s.id).amount === 100000 && owed.find(r => r.sub === seats.s.id).amount === 20000 && org.logs.filter(l => l.message === 'org owed ' + t.tid).length === 2 && !org.logs.some(l => l.message.includes(p.s.id) || l.message.includes(seats.s.id)), J(owed));
+      // What Stripe then sends about the cancelled subscription, and a payment that still names the team (a ticket of
+      // its last minutes, or a checkout page left open): the first changes nothing; the second pays for nothing.
+      const r1 = await send(org, S.ev('customer.subscription.deleted', S.out.subOut(p.s), p.s.id)), cancels0 = S.cancelled.length;
+      const stray = S.pay({ ref: t.tid + 'A'.repeat(16), link: links.base, kind: 'base', tid: t.tid, at: org.now(), counted: false }), r2 = await send(org, stray.events[0]), r2b = await send(org, stray.events[0]);
+      await go(8 * DAY); await org.alarm({ team: t.tid }); const left = await org.peek({ team: t.tid });
+      const stray2 = S.pay({ ref: t.tid + 'B'.repeat(16), link: links.seats, kind: 'seats', tid: t.tid, at: org.now(), qty: 3, counted: false }), r3 = await send(org, stray2.events[2]), owedGone = (await owedList()).filter(r => r.why === 'gone');
+      ok('an event for a team its admin has deleted is answered 200 and changes nothing, in the week its log is kept and after', r1.status === 200 && r2.status === 200 && r2.body.ignored === 'no-team' && r2b.status === 200 && r3.status === 200 && left.head === null && org.logs.some(l => l.message === 'org webhook team-ended ' + t.tid), J([r1.body, r2.body, r3.body]));
+      ok('a payment that names a team that is gone pays for nothing: its subscription is cancelled at once (found by its checkout\'s event, or by any later event of the subscription), once, and what was paid is on the owner\'s list', stray.s.status === 'canceled' && stray2.s.status === 'canceled' && S.cancelled.length === cancels0 + 2 && owedGone.some(r => r.sub === stray.s.id && r.tid === t.tid && r.amount === 100000) && owedGone.some(r => r.sub === stray2.s.id && r.amount === 30000), J([stray.s.status, stray2.s.status, S.cancelled.length - cancels0, owedGone]));
+      // Stripe cannot be reached: the team is not deleted, and nothing is half done. The admin tries again later.
+      const t2 = await newTeam(), p2 = await pays(t2); await all(t2, p2.events); await t2.admin.sync(); const entry2 = await t2.admin.entry('end', {});
+      S.down = 503; const wait = await endTeam(t2, entry2), there = await org.peek({ team: t2.tid }), still = await t2.admin.sync(); S.down = 0;
+      const stale = await newTeam(), ps = await pays(stale); await all(stale, ps.events); await stale.admin.sync(); const old = await stale.admin.entry('end', {}); await stale.admin.invite('one@more.example');
+      const refusedOld = await endTeam(stale, old);
+      ok('while Stripe cannot be asked the team is not deleted (500, and the admin tries again): no team goes while its subscription may run on; an `end` that is refused for its place in the log cancels nothing either', wait.status === 500 && there.head !== null && !there.going && still.status === 200 && p2.s.status === 'active' && refusedOld.status !== 200 && ps.s.status === 'active' && (await bill(stale)).state === 'paid', J([wait.status, there.head, still.status, p2.s.status, refusedOld.status, ps.s.status]));
+      const done2 = await endTeam(t2, entry2);
+      // Stripe refuses the cancellation (403: the key has no "Subscriptions: Write", or the account may not cancel by
+      // the API): the team is deleted as its admin asked, and both the owner and the admin are told what still runs.
+      const t3 = await newTeam(), p3 = await pays(t3); await all(t3, p3.events); await t3.admin.sync();
+      S.noCancel = true; const done3 = await endTeam(t3, await t3.admin.entry('end', {})); S.noCancel = false;
+      const told3 = org.mail.filter(m => m.to === t3.admin.email && /still being charged/.test(m.subject)), owed3 = (await owedList()).filter(r => r.tid === t3.tid);
+      ok('…then it is deleted, and its subscription cancelled first', done2.status === 200 && p2.s.status === 'canceled' && (await org.peek({ team: t2.tid })).going !== undefined, J([done2.status, p2.s.status]));
+      ok('if Stripe refuses the cancellation (403) the team is deleted all the same; the log and the owner\'s list say that a subscription is still being charged, and the admin gets one email that says how to stop it', done3.status === 200 && p3.s.status === 'active' && org.logs.some(l => l.message === 'org subscription-outlives-team ' + t3.tid) && org.logs.some(l => l.message === 'org stripe 403 cancel') && owed3.length === 1 && owed3[0].sub === p3.s.id && owed3[0].why === 'uncancelled' && owed3[0].amount === 100000 && told3.length === 1 && told3[0].text.includes('A subscription for this team is still being charged: to stop it, sign in at Link with the address you paid with and cancel it.') && plain(told3[0], t3), J([done3.status, p3.s.status, owed3, told3.length]));
+      // The owner has refunded by hand: the entry is taken off the list.
+      const offList = await adminPost(await signed({ op: 'owed-done', sub: owed3[0].sub })), badSub = await adminPost(await signed({ op: 'owed-done', sub: 'x' }));
+      ok('the owner takes a subscription off the list once it has been seen to (`owed-done`)', offList.status === 200 && !offList.body.owed.some(r => r.sub === owed3[0].sub) && offList.body.owed.some(r => r.tid === t.tid) && badSub.status === 400, J([offList.status, badSub.status]));
     }
 
     /* ================================ prices with tax (§12.6) ================================ */
@@ -741,14 +937,16 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const closedFor = org.now() - stopAt;
       for (const t of [warn, end, del, paidHere]) await tick(t);
       const w = await bill(warn), e = await bill(end), d = await bill(del), back = await Promise.all([warn, end, del].map(t => org.peek({ team: t.tid })));
-      ok('the first alarm that runs open adds the time closed to the trial\'s end and the deletion day, and nothing is deleted (DOC-6)', w.state === 'trial' && Math.abs(w.trialEnds - (warn.trialEnds + closedFor)) < 2 * MIN && Math.abs(e.trialEnds - (end.trialEnds + closedFor)) < 2 * MIN && d.state === 'unpaid' && Math.abs(d.deleteOn - (delOn + closedFor)) < 2 * MIN && back.every(p => p.head !== null && p.pausedAt === null), J([w.trialEnds - warn.trialEnds - closedFor, e.trialEnds - end.trialEnds - closedFor, d.deleteOn - delOn - closedFor]));
+      // (a stop is first noticed by a team's alarm, up to a day after it began: a day more than was measured is given back; and a deadline stays at 12:00 UTC, the first one that gives back all of it)
+      const givenBack = (is, was) => [0, 2 * MIN, -2 * MIN].some(x => is === noon(was - 12 * HOUR - 1 + closedFor + x + DAY)) && is - was >= closedFor + DAY && is - was < closedFor + 2 * DAY;
+      ok('the first alarm that runs open gives the time closed back to the trial\'s end and the deletion day, and a day more (to within a day, in the team\'s favour), and nothing is deleted (DOC-6)', w.state === 'trial' && givenBack(w.trialEnds, warn.trialEnds) && givenBack(e.trialEnds, end.trialEnds) && d.state === 'unpaid' && givenBack(d.deleteOn, delOn) && back.every(p => p.head !== null && p.pausedAt === null), J([w.trialEnds - warn.trialEnds - closedFor, e.trialEnds - end.trialEnds - closedFor, d.deleteOn - delOn - closedFor]));
       const cutWas = await bill(cut); await tick(cut); const cutAt = org.now(), cutIs = await bill(cut);
-      ok('a subscription that Stripe stopped while the server was closed is found by the team\'s first open alarm: read-only from that moment, by a clock that runs again, with its 183 days from then', cutWas.state === 'paid' && cutIs.state === 'readonly' && Math.abs(cutIs.readonlySince - cutAt) < 2 * MIN && cutIs.deleteOn === cutIs.readonlySince + 183 * DAY, J([cutWas.state, cutIs, cutAt]));
+      ok('a subscription that Stripe stopped while the server was closed is found by the team\'s first open alarm: read-only from that moment, by a clock that runs again, with its 183 days from then', cutWas.state === 'paid' && cutIs.state === 'readonly' && Math.abs(cutIs.readonlySince - cutAt) < 2 * MIN && cutIs.deleteOn === noon(cutIs.readonlySince + 183 * DAY), J([cutWas.state, cutIs, cutAt]));
       const trialRow = (await org.peek({ meter: 1 })).trials.find(r => r.tid === warn.tid);
       ok('…the Meter keeps the trial\'s place until its new end, and the email that waited (the failed payment) goes now', Math.abs(trialRow.ends - w.trialEnds) < 1e3 && mailTo(paidHere, /did not go through/).length === 1 && mailTo(del, /has been deleted/).length === 0, J([trialRow.ends - w.trialEnds, org.mail.slice(m0).map(m => m.subject)]));
       ok('…and a warning already sent for a deadline is not sent again because the deadline moved: one "trial ends on" each, still', mailTo(warn, /free trial on Vdex ends on/).length === 1 && mailTo(end, /free trial on Vdex ends on/).length === 1 && mailTo(warn, /has ended/).length === 0, J([mailTo(warn, /ends on/).length, mailTo(end, /ends on/).length]));
       // And then the deadlines do fall, each at its new time.
-      await to(d.deleteOn - 3 * DAY + MIN); await tick(del); await tick(del); const warnedDel = mailTo(del, /will be deleted on/).length;
+      await to(d.deleteOn - 3 * DAY + MIN); await tick(del); await tick(del); const warnedDel = mailTo(del, /will be deleted after/).length;
       await to(d.deleteOn - MIN); await tick(del); const stillDel = (await org.peek({ team: del.tid })).head !== null;
       await to(d.deleteOn + MIN); await tick(del); await sleep(300);
       ok('…and each deadline then falls at its new time: the warning 3 days before, the deletion on the day', warnedDel === 1 && stillDel && (await org.peek({ team: del.tid })).head === null && (await bill(end)).state === 'readonly', J([warnedDel, stillDel]));
@@ -840,7 +1038,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
         if (heardAll && !(got.seats === full.seats && got.paidUntil === full.paidUntil)) moved++;
       }
       ok('…and old events that arrive again weeks later, as new events in yet another order, leave every team where Stripe is, and move none that had heard them all', off.length === 0 && moved === 0, J([moved, off.slice(0, 2)]));
-      ok('Stripe was only ever read: with this run\'s key, a fixed API version, and only sessions, subscriptions, invoices and invoice payments', S.wrote === 0 && S.calls.every(c => c.method === 'GET' && c.auth === 'Bearer ' + apiKey && c.version === '2025-03-31.basil' && /^(checkout\/sessions|subscriptions|invoices|invoice_payments)(\/|$)/.test(c.path)), J(S.calls.find(c => c.method !== 'GET' || !/^(checkout\/sessions|subscriptions|invoices|invoice_payments)(\/|$)/.test(c.path))));
+      const reads = /^(checkout\/sessions|subscriptions|invoices|invoice_payments)(\/|$)/, cancels = S.calls.filter(c => c.method === 'DELETE');
+      ok('Stripe is only read (sessions, subscriptions, invoices and invoice payments), with this run\'s key and a fixed API version; the one thing ever written is the cancellation of a subscription, with nothing else in the request (so: at once, nothing refunded, nothing more charged)', S.wrote === 0 && S.calls.every(c => keysUsed.has(String(c.auth).slice(7)) && c.version === '2025-03-31.basil' && (c.method === 'GET' ? reads.test(c.path) : c.method === 'DELETE' && /^subscriptions\/sub_[A-Za-z0-9]+$/.test(c.path) && c.query === '')) && cancels.length > 5, J(S.calls.find(c => !(c.method === 'GET' && reads.test(c.path)) && c.method !== 'DELETE')));
       ok('a refund found its invoice through /v1/invoice_payments by its payment intent, and the invoice named its subscription', S.calls.some(c => c.path === 'invoice_payments' && /^\?payment\[type\]=payment_intent&payment\[payment_intent\]=pi_[a-z0-9]+&limit=10$/.test(decodeURIComponent(c.query))) && S.calls.some(c => /^invoices\/in_/.test(c.path)), J(S.calls.find(c => c.path === 'invoice_payments')));
     }
 
@@ -882,6 +1081,14 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('an address with no team is said to have none; "Allow one more start" asks first, then says it can', /no team has this address as its admin/.test(o5) && /not used/.test(o5) && asked.some(a => /nobody@nowhere\.example/.test(a)) && /can start one more team with a free trial/.test(m6), o5 + ' | ' + m6);
       const m7 = await press('#teamtotals'), o7 = await out();
       ok('"Totals for all teams" shows counts: trials, the day\'s emails, teams by state, what is on sale', /Totals fetched/.test(m7) && /free trials? running/.test(o7) && /notice \d+ of \d+/.test(o7) && /On sale: the team licence yes, extra seats yes/.test(o7), o7);
+      // The owner's list: what pays for nothing, cancelled, with its money to give back; taken off once seen to.
+      const mineOwed = (await owedList()).find(x => x.tid === t.tid && x.why === 'no-ticket');
+      await page.fill('#teamemail', t.admin.email); await press('#teamlook'); const o10 = await out();
+      const m11 = await press('#teamowed'), o11 = await out();
+      ok('the team\'s look names what is on the owner\'s list for it, and "Money to give back" shows the whole list in words: the subscription, its team, why it was cancelled, the amount and the day (ruling A)', !!mineOwed && o10.includes('On your list for this team: ' + mineOwed.sub) && /The list is fetched/.test(m11) && o11.includes(mineOwed.sub + ' (team ' + t.tid + '): cancelled ') && o11.includes('1000.00 USD paid') && /refund it in Stripe if you choose/.test(o11), o10.slice(-400) + ' | ' + o11.slice(0, 300));
+      const n1 = sent.length; await page.fill('#teamsub', 'not a subscription'); const m12 = await press('#teamowedone');
+      await page.fill('#teamsub', mineOwed.sub); const m13 = await press('#teamowedone'), o13 = await out(), doneNote = JSON.parse(JSON.parse(sent[sent.length - 1].body).data);
+      ok('…"Taken care of" takes one subscription off the list by a signed request naming it (and something that is not a subscription is not sent); the list then no longer has it, and nothing was asked of Stripe', /begins sub_/.test(m12) && sent.length === n1 + 1 && /is off the list/.test(m13) && doneNote.op === 'owed-done' && doneNote.sub === mineOwed.sub && !o13.includes(mineOwed.sub) && !(await owedList()).some(x => x.sub === mineOwed.sub), m12 + ' | ' + m13 + ' | ' + o13.slice(0, 200));
       // A key the server does not know, and teams switched off: words, not a code.
       await org.set({ vars: { ORG: 'closed' } }); const m8 = await press('#teamtotals');
       await org.set({ vars: { ORG: 'on' } }); await go(11 * MIN); const m9 = await press('#teamtotals'); await to(Date.now());
@@ -893,10 +1100,10 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     /* ======================================= every notice, and the logs ======================================= */
     {
       // Every email of this run that is not a sign-in code, an invitation or a new-device notice is one of this track's.
-      const notices = org.mail.filter(m => !/is your Vdex code|You are invited|new device joined/.test(m.subject)), kinds = ['ends on', 'has ended', 'will be deleted on', 'did not go through', 'is now read-only', 'more members than seats', 'has been deleted'].filter(k => notices.some(m => m.subject.includes(k)));
+      const notices = org.mail.filter(m => !/is your Vdex code|You are invited|new device joined/.test(m.subject)), kinds = ['ends on', 'has ended', 'will be deleted after', 'did not go through', 'is now read-only', 'more members than seats', 'has been deleted', 'still being charged'].filter(k => notices.some(m => m.subject.includes(k)));
       const { NOTICES, noticeMail } = await import(require('url').pathToFileURL(path.join(ROOT, 'cloudflare/org/notices.mjs')).href);
       const odd = notices.filter(m => !plain(m, { admin: { email: m.to }, tid: 't_' })), others = notices.filter(m => !/^admin\d+@team\d+\.example$|^end@closing\.example$/.test(m.to));
-      ok(`all ${notices.length} notices of this run, of every kind, are plain: fixed words, the one link to vdex.crowmade.app, no price, nothing sealed; and each went to a team's own admin`, notices.length > 60 && kinds.length === 7 && odd.length === 0 && others.length === 0, J([kinds, odd.map(m => m.subject).slice(0, 3), others.map(m => m.to).slice(0, 3)]));
+      ok(`all ${notices.length} notices of this run, of every kind, are plain: fixed words, the one link to vdex.crowmade.app, no price, nothing sealed; and each went to a team's own admin`, notices.length > 60 && kinds.length === 8 && odd.length === 0 && others.length === 0, J([kinds, odd.map(m => m.subject).slice(0, 3), others.map(m => m.to).slice(0, 3)]));
       const { noticesDue } = await import(require('url').pathToFileURL(path.join(ROOT, 'cloudflare/org/notices.mjs')).href), D = 1e12, kindsAt = (bill, v, t) => noticesDue({ told: {}, ...bill }, v, t).map(x => x.kind + (x.lw ? ':' + x.lw.n : '')).join();
       const ro = { state: 'readonly', readonlySince: D - 183 * DAY, deleteOn: D }, over = { state: 'paid', members: 3, invitations: 0, seats: 2, over: { since: D, readonlyOn: D + 14 * DAY } };
       ok('the days of each notice: the last week is 7 slots a day apart and none after; a slot is not sent twice; a deadline that moved starts its week again; the day-11 reminder is not sent once its day has gone', kindsAt({ told: { stopped: D - 183 * DAY } }, ro, D - 7 * DAY - 1) === '' && kindsAt({ told: { stopped: D - 183 * DAY } }, ro, D - 7 * DAY) === 'last-week:1' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D, n: 3 } }, ro, D - 4.5 * DAY) === '' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D, n: 3 } }, ro, D - 3.9 * DAY) === 'last-week:4' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D - DAY, n: 7 } }, ro, D - 1) === 'last-week:7' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D, n: 7 } }, ro, D + 1) === ''
@@ -908,8 +1115,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const lines = stops.flatMap(h => h.logs.map(l => l.message)), text = lines.join('\n');
       const leaks = [...secrets].filter(s => text.includes(s));
       ok('nothing this run logged holds an email address, a token, Stripe\'s key, the webhook\'s secret, or an id of anything in Stripe', leaks.length === 0 && !/@[a-z0-9-]+\.example/i.test(text) && !/\b(sub|cus|cs_test|in|pi|ch|du|evt|plink)_[A-Za-z0-9]{8,}/.test(text) && !/whsec_|Bearer /.test(text), J(lines.filter(l => /@|sub_|cus_|evt_|whsec_/.test(l)).slice(0, 3)));
-      const mine = lines.filter(l => /^org (webhook|stripe|alarm|buy|buyTicket|billing|price|admin) /.test(l)), TID = 't_[A-Za-z0-9_-]{22}';
-      const known = new RegExp(`^org webhook (no-ticket ${TID}|team-ended ${TID}|shape|unauthorised|too-large|server|not-ready)$|^org stripe (\\d{3}|unreachable) (checkout|subscriptions|invoices|invoice_payments)$|^org alarm subscription-outlives-team ${TID}$|^org (buyTicket|billing) (forbidden|apps|bad-request|not-ready|closed|removed|ended|unauthorised|busy|busy-day)( ${TID})?$|^org (buy|price|admin) (not-ready|closed|busy|unauthorised|bad-request|not-found)$`);
+      const mine = lines.filter(l => /^org (webhook|stripe|alarm|owed|subscription-outlives-team|buy|buyTicket|billing|price|admin) /.test(l)), TID = 't_[A-Za-z0-9_-]{22}';
+      const known = new RegExp(`^org webhook (no-ticket ${TID}|second-base ${TID}|team-ended ${TID}|shape|mode|unauthorised|too-large|server|not-ready)$|^org stripe (\\d{3}|unreachable) (checkout|subscriptions|invoices|invoice_payments|cancel)$|^org alarm (subscription-missing|deleted-untold) ${TID}$|^org (owed|subscription-outlives-team) ${TID}$|^org (buyTicket|billing) (forbidden|apps|bad-request|not-ready|closed|removed|ended|unauthorised|busy|busy-day)( ${TID})?$|^org (buy|price|admin) (not-ready|closed|busy|unauthorised|bad-request|not-found)$`);
       ok('…and every line billing wrote is a refusal or an error by its name and, at most, a team\'s id: never a line for an event that was simply taken', mine.length > 5 && mine.every(l => known.test(l)), J([...new Set(mine.filter(l => !known.test(l)))].slice(0, 8)));
     }
 
