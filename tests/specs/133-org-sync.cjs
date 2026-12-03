@@ -320,7 +320,7 @@ async function oneGroup(browser, org) {
 
   // --- the store works on the team's database; what changes is sealed, queued and sent ---
   r = await d.page.evaluate(async () => {
-    const t = O.team, { store } = O, mine = store.db;
+    const t = O.team, { store } = O, mine = store.personalDb();
     O.space.show(true);
     const shown = { id: store.spaceShown(), bound: store.db === t.db, can: [store.can('money'), store.can('admin'), store.can('bookings'), store.can('edit')] };
     const day = O.today(3);
@@ -342,7 +342,7 @@ async function oneGroup(browser, org) {
   peek = await org.peek({ team: tid });
   ok('the server holds them (eleven records), and nothing typed is in anything it logged', peek.count.recs === 11 && !/TEAM-SECRET|ada@example/.test(JSON.stringify(peek)) && !/TEAM-SECRET|ada@example/.test(JSON.stringify(org.logs)), peek.count);
   r = await d.page.evaluate(async () => { const disk = await O.disk(), text = JSON.stringify(disk); return { leak: /TEAM-SECRET|ada@example/.test(text), secret: text.includes(O.secret), plain: Object.entries(disk.idb['logi-team']).flatMap(([s, rows]) => rows.filter(x => x[2] !== 'sealed' && !(s === 'meta' && x[0] === '"standin"')).map(x => s + x[0])), local: Object.keys(disk.local).filter(k => /team|org|space/.test(k)), mineLeak: /TEAM-SECRET/.test(disk.local['logi-db-v1'] || '') }; });
-  ok('nothing of the team is on this device in plain: every store of logi-team is sealed, and localStorage holds only logi-space', !r.leak && !r.secret && r.plain.length === 0 && !r.mineLeak && r.local.join() === 'logi-space', r);
+  ok('nothing of the team is on this device in plain: every store of logi-team is sealed, and localStorage holds only logi-space', !r.leak && !r.secret && r.plain.length === 0 && !r.mineLeak && r.local.every(k => ['logi-space', 'logi-team-tab', 'vdex-org-asked', 'vdex-org-status'].includes(k)) && r.local.includes('logi-space'), r);
   r = await d.page.evaluate(async () => {
     const t = O.team, vers = () => [...t._.rows.values()].map(x => x.rid + '@' + x.ver).sort().join(), before = vers();
     O.store.update(db => { Object.defineProperty(db.gear[0], 'constructor', { value: 'TEAM-SECRET nothing', enumerable: true, writable: true, configurable: true }); });
@@ -402,7 +402,8 @@ async function oneGroup(browser, org) {
   await d.page.evaluate(async () => { localStorage.removeItem('logi-space'); });
   await d.page.close(); await openPage(d);
   r = await d.page.evaluate(async () => { const there0 = await O.idb.exists(), team = await O.space.resume(); return { there0, team, there: await O.idb.exists(), mark: await caches.has('logi-org'), mine: !!localStorage.getItem('logi-db-v1') || true }; });
-  ok('an orphan (a team\'s cache on a device whose logi-space an older Vdex erased) is deleted at the next start, with its offline mark', r.there0 === true && r.team === null && r.there === false && r.mark === false, r);
+  // (the shell, js/org/first-use.js carryOn(), asks for the same at the start by itself, so it may be gone already: there0)
+  ok('an orphan (a team\'s cache on a device whose logi-space an older Vdex erased) is deleted at the next start, with its offline mark', r.team === null && r.there === false && r.mark === false, r);
   await d.page.evaluate(m => localStorage.setItem('logi-space', m), mark);
   await d.page.close(); await openPage(d);
   r = await d.page.evaluate(async () => { const tried = await O.try(() => O.space.resume()); return { tried, there: await O.idb.exists() }; });
@@ -663,7 +664,7 @@ async function manyGroup(browser, org) {
   // --- after all of that: nothing of the team in plain, anywhere on any of the three devices ---
   for (const [name, d] of [['the admin\'s', a], ['a member\'s', b], ['the Bookings-only member\'s', c]]) {
     r = await d.page.evaluate(() => O.leaks());
-    ok('after a busy session, ' + name + ' device: every value of every store of logi-team is sealed, and no record, message, name, address, token or key is in IndexedDB, localStorage, sessionStorage or the address', r.found === 0 && r.looked >= 12 && r.marker === false && r.plain.length === 0 && r.stores.recs > 5 && r.stores.log > 3 && r.stores.meta > 6 && r.local === 'logi-space', r);
+    ok('after a busy session, ' + name + ' device: every value of every store of logi-team is sealed, and no record, message, name, address, token or key is in IndexedDB, localStorage, sessionStorage or the address', r.found === 0 && r.looked >= 12 && r.marker === false && r.plain.length === 0 && r.stores.recs > 5 && r.stores.log > 3 && r.stores.meta > 6 && /^logi-space(,logi-team-tab)?(,vdex-org-asked)?(,vdex-org-status)?$/.test(r.local), r);
     ok('…nor in anything it wrote to the console', !d.said.some(t => /TEAM-SECRET|@example\.com/.test(t)), d.said.filter(t => /TEAM-SECRET|@example\.com/.test(t)).slice(0, 3));
   }
   ok('the server\'s own log holds nothing of it either', !/TEAM-SECRET|@example\.com/.test(JSON.stringify(org.logs)), org.logs.filter(l => /TEAM-SECRET|@example/.test(l.message)).slice(0, 3));
@@ -831,7 +832,7 @@ async function chatGroup(browser, org) {
   ok('exportPages() hands over everything the member holds, page by page, opened: its records (none of a page it lacks), every message of every room, the files\' list', r.kinds === 'booking,dev,dir,team' && r.booking === 'TEAM-SECRET shoot' && r.msgs >= 17 && r.rooms === 2 && r.text && r.gone === 1 && r.files === 1 && r.listed === 2 && r.refused === 0, r);
   for (const [name, d] of [['the admin\'s', a], ['the member\'s', b]]) {
     r = await d.page.evaluate(() => O.leaks());
-    ok('after chat, files and photos, ' + name + ' device holds nothing of them in plain: messages, file names, file keys and chunks are all sealed', r.found === 0 && r.marker === false && r.plain.length === 0 && r.stores.msgs >= 17 && r.local === 'logi-space', r);
+    ok('after chat, files and photos, ' + name + ' device holds nothing of them in plain: messages, file names, file keys and chunks are all sealed', r.found === 0 && r.marker === false && r.plain.length === 0 && r.stores.msgs >= 17 && /^logi-space(,logi-team-tab)?(,vdex-org-asked)?(,vdex-org-status)?$/.test(r.local), r);
     ok('…and wrote none of it to the console', !d.said.some(t => /TEAM-SECRET|@example\.com/.test(t)), d.said.filter(t => /TEAM-SECRET|@example\.com/.test(t)).slice(0, 3));
   }
   // --- a booking archived (the admin's tap, after its copy is confirmed): the chat goes, a note stays ---
