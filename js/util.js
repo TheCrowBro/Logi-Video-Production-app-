@@ -118,6 +118,19 @@ export function redrawKeeping(root, draw, { typed: keep = true } = {}) {
   if (typed && sure) { if (again.value !== typed.value) again.value = typed.value; if (typed.start != null) try { again.setSelectionRange(typed.start, typed.end); } catch { /* no cursor in this kind of box */ } }
 }
 
+// Not under a press: a page or part drawn again between a press and its release takes the pressed control away, so the
+// click never comes (and a box that saves as it is left, left by that press, shows what is stored). unpressed(draw)
+// draws now, or once the press has ended (a moment after its click), once however often it was asked; a press that is
+// held (a drag, a long press) holds it 0.7 s at most. (The timer belongs to its press: one left over would draw under the next.)
+let downAt = 0, heldTimer = 0; const held = new Set();
+const release = () => { downAt = 0; clearTimeout(heldTimer); heldTimer = 0; if (held.size) setTimeout(() => { for (const f of [...held]) { held.delete(f); try { unpressed(f); } catch (e) { setTimeout(() => { throw e; }); } } }, 0); };
+document.addEventListener('pointerdown', () => { downAt = Date.now(); }, true);
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, release, true);
+export function unpressed(draw) {
+  if (downAt && Date.now() - downAt < 700) { held.add(draw); if (!heldTimer) heldTimer = setTimeout(release, 700 - (Date.now() - downAt)); return; }
+  held.delete(draw); draw();
+}
+
 const sheetStack = []; // open sheets, newest last: only the top one answers Escape and keeps Tab inside it
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select,textarea,[tabindex]:not([tabindex="-1"])';
 
