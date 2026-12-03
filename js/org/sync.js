@@ -419,16 +419,20 @@ async function confirm(x, rid, sent) {
 // Records that could not be opened for want of a key or of a log entry are tried again when either has come.
 async function retryHeld(x) {
   const out = [], again = x.reblind;
-  if (again) {                                                          // the scope's blind key was put right: what is filed where is read again
-    // While the map is part-way an edit made on the page waits (space.js changed()), as during a read of the cache, and
-    // is taken once it is whole, against what the device then holds.
-    x.reblind = false; x.loading = true;
-    try { x.ridKey.clear(); await reopen(x); } finally { x.loading = false; }
-    if (x.recheck) { x.recheck = false; x.team.changed(); }
-  }
-  for (const row of [...x.rows.values()]) {
-    if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format'))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }); if (rid) out.push(rid); }
-    else if (!row.ok && row.ver > 0 && row.ct) { if (await reopenRow(x, row)) out.push(row.rid); }
+  // The scope's blind key was put right: what is filed where is read again, and the versions refused for their place
+  // are taken again. Until both are done the map is part-way, so an edit made on the page waits (space.js changed()),
+  // as during a read of the cache, and is taken once it is whole, against what the device then holds.
+  if (again) { x.reblind = false; x.loading = true; }
+  try {
+    if (again) { x.ridKey.clear(); x.texts = {}; await reopen(x); }
+    for (const row of [...x.rows.values()]) {
+      if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format'))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }); if (rid) out.push(rid); }
+      else if (!row.ok && row.ver > 0 && row.ct) { if (await reopenRow(x, row)) out.push(row.rid); }
+    }
+    // A field to settle was kept under the place the record was filed at then: it goes with the record.
+    if (again) for (const [k, c] of [...x.conflicts]) { const to = x.ridKey.get(c.rid); if (to && to !== k) { x.conflicts.delete(k); await x.db.del('meta', 'conflict:' + k); await keepConflict(x, c.rid, c.fields); } }
+  } finally {
+    if (again) { x.loading = false; if (x.recheck) { x.recheck = false; x.team.changed(); } }
   }
   return out;
 }

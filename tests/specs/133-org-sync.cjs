@@ -659,6 +659,42 @@ async function manyGroup(browser, org) {
   await even(a, b, c);
   { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => { const k = O.get('bookings', 'b2'); return [k.notes, k.type, O.team.pending().n, O.team.notSaved().length]; }));
     ok('…and an edit made while a pull reads every record again (a blind key put right) waits until they are read, then starts from the version held: it reaches every device, and nothing else of the booking changes', r.seen && r.seen.waited && r.after.base !== null && r.after.base === r.after.held && ends.every(e => e[0] === 'TEAM-SECRET notes from bea, while read again' && e[1] === ends[0][1] && e[2] === 0 && e[3] === 0), [r, ends]); }
+  // The same, as it really comes about: this device was given the scope's blind key wrong, so its own older version of
+  // the booking was filed (and opened) under another place, and the other devices' newer version, filed where it
+  // belongs, was refused as not the record it is filed as. A field noted to settle was kept under the wrong place too.
+  // With the right blind key its own version opens no more, and the other one is taken again; an edit made meanwhile
+  // waits for both, so it changes only what the person typed and never brings back the older fields; the field to
+  // settle moves to the booking's right place, where "Use theirs" finds it.
+  r = await b.page.evaluate(async () => {
+    const x = O.team._, s = crypto.subtle, dec0 = s.decrypt, rid = 'booking:b2', k = x.ridKey.get(rid), row0 = x.rows.get(k), cur = row0.body;
+    const old = { ...cur, title: 'TEAM-SECRET second job, as bea had it', client: 'TEAM-SECRET client, as bea had it' };
+    const wrong = { ...x.ring, bookings: { blind: O.keys.newScope().blind, keys: x.ring.bookings.keys } };
+    const mine = await O.envelope.sealRecord({ tid: x.tid, me: x.me, head: { n: x.head.n, h: x.head.h }, ring: wrong, rid, ver: 1, pv: '', body: old, at: Date.now() });
+    x.rows.set(mine.k, { s: mine.s, k: mine.k, rid, ver: 1, e: mine.e, f: mine.f, hn: x.head.n, at: Date.now(), by: x.me.did, ct: mine.ct, ok: true, body: old });
+    x.rows.set(k, { s: row0.s, k, rid: '', ver: 0, ct: '', ok: false, bad: { ver: row0.ver, e: row0.e, f: row0.f, ct: row0.ct, why: 'format', at: Date.now() } });
+    x.ridKey.set(rid, mine.k); delete x.texts[rid]; x.texts['booking:bx'] = 'bad:held under the wrong place';   // (a text kept of a record that opens no more)
+    const noted = { rid, at: Date.now(), fields: [{ path: ['address'], mine: 'TEAM-SECRET address, mine', theirs: cur.address }] };
+    x.conflicts.set(mine.k, noted); await x.db.put('meta', 'conflict:' + mine.k, noted);
+    O.sync.assemble(O.team);                                                            // the page shows this device's older version
+    const shown = O.get('bookings', 'b2').title; let seen = null;
+    s.decrypt = function (...args) {
+      if (!seen && x.ridKey.size === 0) { O.set('bookings', 'b2', { notes: 'TEAM-SECRET notes from bea, after the blind key' }); seen = { waited: !x.local.get(rid) }; }
+      return dec0.apply(this, args);
+    };
+    O.outbox.pause();
+    try { x.reblind = true; await O.pullNow(); } finally { s.decrypt = dec0; }
+    const l = x.local.get(rid), held = x.rows.get(x.ridKey.get(rid));
+    const out = { shown, seen, at: x.ridKey.get(rid) === k, base: l && l.base ? l.base.ver : null, held: held ? held.ver : null, body: l ? { title: l.body.title, client: l.body.client, notes: l.body.notes } : null, cur: { title: cur.title, client: cur.client },
+      moved: !x.conflicts.has(mine.k) && !(await x.db.get('meta', 'conflict:' + mine.k)) && x.conflicts.has(k) && JSON.stringify(x.conflicts.get(k).fields.map(f => f.path)) === '[["address"]]' };
+    out.stale = 'booking:bx' in x.texts;
+    out.used = await O.team.useTheirs(rid, ['address']);
+    x.rows.delete(mine.k);                                                              // (what the wrong place held is not looked at again here)
+    O.outbox.resume(); await O.settle(); return out;
+  });
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => { const k = O.get('bookings', 'b2'); return [k.notes, k.title, k.client, O.team.pending().n, O.team.notSaved().length, O.team.conflicts().filter(c => c.rid === 'booking:b2').length]; }));
+    ok('…and when this device\'s blind key was wrong and is put right, an edit made while the records are read again waits until the version refused for its place is taken again: it changes only what was typed, never brings back this device\'s older fields, and a field to settle moves to the record\'s right place', r.shown === 'TEAM-SECRET second job, as bea had it' && r.seen && r.seen.waited && r.at && r.base !== null && r.base === r.held && r.body && r.body.notes === 'TEAM-SECRET notes from bea, after the blind key' && r.body.title === r.cur.title && r.body.client === r.cur.client && r.moved && r.used === true && r.stale === false
+      && ends.every(e => e[0] === 'TEAM-SECRET notes from bea, after the blind key' && e[1] === r.cur.title && e[2] === r.cur.client && e[3] === 0 && e[4] === 0) && ends[1][5] === 0, [r, ends]); }
 
   // --- deleting: a tombstone, and what named the deleted thing is tidied on every device ---
   // (deleted as a device without Bookings would: the item goes, and the booking that names it is not touched)
