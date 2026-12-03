@@ -27,7 +27,8 @@ function account() {
   return el;
 }
 // The desktop app is not told by the licence's status answer: it asks, and shows nothing before the answer says
-// teams are on (or are in their beta, on a device that has signed in to one). The answer is kept for six hours.
+// teams are on (or are in their beta, on a device that has signed in to one). The answer is kept for six hours, and
+// one that says anything else takes the kept mark away (so a beta that has ended leaves nothing at the next start).
 async function desktop(st) {
   if (on(st) && Date.now() - st.at < 216e5) return st;
   const fresh = ask().then(a => {
@@ -49,7 +50,8 @@ async function start(linked) {
     return {};
   }
   let st = kept();
-  if (window.vdexDesktop && window.vdexDesktop.org) st = await desktop(st);
+  // The licence's answer never says 'beta', so it never takes a kept one away: that is asked as the desktop app asks.
+  if ((window.vdexDesktop && window.vdexDesktop.org) || (st && st.mode === 'beta')) st = await desktop(st);
   if (!on(st)) return {};
   told();                                                    // 3. told that teams are on: Settings draws Account
   // A team that was being started, or a join that was waiting, when Vdex was last closed: carried on beside the start.

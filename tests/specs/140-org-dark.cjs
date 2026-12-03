@@ -89,6 +89,8 @@ async function device(browser, { kind = 'web', terms = true, tour = false, flag 
   const ctx = await browser.newContext({ viewport: { width, height: 860 }, extraHTTPHeaders: { 'X-Test-IP': '10.77.0.' + (++ips) } });
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   await ctx.addInitScript(watch);
+  // How long the page's history was before any script of the page ran, and when the drum was first drawn.
+  await ctx.addInitScript(() => { window.__h0 = history.length; window.__drumAt = 0; const o = new MutationObserver(() => { if (document.querySelector('#rolodex .drum-btn')) { window.__drumAt = performance.now(); o.disconnect(); } }); o.observe(document, { subtree: true, childList: true }); });
   if (terms) await ctx.addInitScript(acceptTerms());
   if (tour) await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} });
   if (kind === 'ios') await ctx.addInitScript(STAND_INS.ios);
@@ -114,25 +116,57 @@ const state = page => page.evaluate(async () => {
     keys: [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter(named), dbs: (await indexedDB.databases()).map(x => x.name).filter(named), caches: (await caches.keys()).filter(named),
     all: { ls: Object.keys(localStorage).sort().join(), ss: Object.keys(sessionStorage).sort().join(), dbs: (await indexedDB.databases()).map(x => x.name).sort().join(), caches: (await caches.keys()).sort().join() },
     hash: location.hash, tabs: [...document.querySelectorAll('#rolodex .tab .tab-name')].map(t => t.textContent).join(), shell: !!window.logiShell,
+    values: JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]), h: history.length, h0: window.__h0, hstate: JSON.stringify(history.state),
   };
 });
-const dark = (d, s) => s.seen.length === 0 && s.now === 0 && s.globals.length === 0 && s.keys.length === 0 && s.dbs.length === 0 && s.caches.length === 0 && !d.requests.some(ORG_REQ) && !d.worker.some(ORG_REQ) && s.tabs === 'Bookings,Crew,Equipment,Venues,Insurance,Me,Field,TC Notes,Settings';
-const told = (d, s) => ({ seen: s.seen, now: s.now, globals: s.globals, keys: s.keys, dbs: s.dbs, caches: s.caches, requests: d.requests.filter(ORG_REQ), worker: d.worker.filter(ORG_REQ), tabs: s.tabs });
+// Every name a personal Vdex may store under (localStorage, sessionStorage), as its code names them today: a key of an
+// organisation, or any key this list does not have, is something new. Whoever adds a personal key to Vdex adds it here.
+const PERSONAL_KEYS = ('logi-allowance logi-backup-cloud logi-backup-export logi-backup-nudge logi-break logi-break-early logi-breakdefault logi-cal logi-cal-phone logi-clock logi-cloud-who logi-crew-share logi-db-v1 logi-dbx-client logi-dbx-redirect logi-dbx-state logi-dbx-token logi-dbx-verifier logi-decl logi-dev logi-dropbox-key logi-erasing logi-eyeh logi-feed-drive logi-feed-url logi-gdrive-feed logi-gdrive-file logi-gdrive-id logi-gdrive-on logi-google-email logi-google-scopes logi-google-tokens logi-hours-range logi-icloud-pending logi-icloud-session logi-import-room logi-loc logi-lock logi-lock-setup logi-me-code logi-money-nudge logi-ms-id logi-ms-pkce logi-ms-token logi-notify logi-own-dropbox logi-own-google logi-own-microsoft logi-prefs logi-prompter logi-prompter-ui logi-provider logi-service-nudge logi-share logi-stdday logi-sync-at logi-tab logi-tclog logi-terms logi-tour logi-tour-at logi-units logi-vault logi-vault-broken logi-voice-ok logi-webdav logi-wiped logi-wx logi-wx-units '
+  + 'vdex-add vdex-bio vdex-calendar-sync vdex-erased vdex-google-state vdex-licence vdex-paid vdex-prompter vdex-secrets vdex-seen-version vdex-whats-new').split(' ');
+const strayKeys = s => [...s.all.ls.split(','), ...s.all.ss.split(',')].filter(k => k && !PERSONAL_KEYS.includes(k));
+const dark = (d, s) => s.seen.length === 0 && s.now === 0 && s.globals.length === 0 && s.keys.length === 0 && strayKeys(s).length === 0 && s.dbs.length === 0 && s.caches.length === 0 && !d.requests.some(ORG_REQ) && !d.worker.some(ORG_REQ) && s.tabs === 'Bookings,Crew,Equipment,Venues,Insurance,Me,Field,TC Notes,Settings';
+const told = (d, s) => ({ seen: s.seen, now: s.now, globals: s.globals, keys: s.keys, stray: strayKeys(s), dbs: s.dbs, caches: s.caches, requests: d.requests.filter(ORG_REQ), worker: d.worker.filter(ORG_REQ), tabs: s.tabs });
 const unlock = async page => { await page.waitForSelector('.lock'); await page.keyboard.type(PIN); await page.waitForFunction(() => !document.querySelector('.lock')); await page.waitForSelector('#rolodex .drum-btn', { timeout: 60000 }); };
-// Through every section, with Settings' parts opened, the menu, the search, a booking's own page, and Add from a link.
+// Through every section, with Settings' parts opened, a booking's own page and its call sheet, sharing out (the contact
+// card and the equipment list), Add from a link (a pasted link, and one that came with the address), a file handed to
+// Vdex taken on to the equipment import, the menu and the search (§17: "sharing, import").
 async function everywhere(d) {
   const page = d.page;
   await page.evaluate(async () => {
     const st = await import('./js/store.js'), wait = ms => new Promise(r => setTimeout(r, ms)), day = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+    const top = () => { const all = document.querySelectorAll('.sheet'); return all[all.length - 1]; };
+    const closeAll = async () => { for (let i = 0; i < 8 && top(); i++) { const x = top().querySelector('.sheet-tools button:last-child'); if (!x) break; x.click(); await wait(150); } };
+    const until = async (fn, ms = 4000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(100)) if (fn()) return true; return false; };
     st.upsert('bookings', { id: 'own1', title: 'A wedding of my own', date: day, status: 'Enquiry', crew: [], gear: [], kits: [] });
+    st.upsert('gear', { id: 'own-g1', name: 'A camera of my own', category: 'Camera', brand: 'Sony' });
     for (let i = 0; i < 9; i++) { window.logiGo(i); await wait(250); for (const x of document.querySelectorAll('#app details')) x.open = true; await wait(80); }
     window.logiGo('bookings'); await wait(200); (await import('./js/pages/bookings.js')).openBooking('own1'); await wait(250);
     (await import('./js/pages/bookings.js')).openBooking('own1', { view: 'callsheet' }); await wait(250);
+    await closeAll();
+    // sharing out
+    const out = await import('./js/share-out.js');
+    await out.openContactShare(); await wait(300); await closeAll();
+    await out.openGearShare(); await wait(300); await closeAll();
+    // Add from a link: pasted into its box, and one that came with the address (#add=…)
+    const link = await out.gearLink();
+    const add = await import('./js/share-add.js');
+    add.openAddFromLink(); await until(() => document.querySelector('.sheet textarea.share-link'));
+    document.querySelector('.sheet textarea.share-link').value = link;
+    [...top().querySelectorAll('button')].find(b => b.textContent === 'Show what it holds').click();
+    await until(() => top() && top().getAttribute('aria-label') !== 'Add from a link'); await wait(300); await closeAll();
+    add.arrived(link.slice(link.indexOf('#') + 1)); await until(() => !!top()); await wait(300); await closeAll();
+    // a file handed to Vdex, taken on to the equipment import
+    (await import('./js/share-in.js')).arrived(new File(['Name,Brand\nA7S III,Sony\n'], 'kit.csv', { type: 'text/csv' }));
+    await until(() => top() && [...top().querySelectorAll('button')].some(b => /Kit list for Equipment/.test(b.textContent)));
+    [...top().querySelectorAll('button')].find(b => /Kit list for Equipment/.test(b.textContent)).click();
+    await until(() => top() && top().getAttribute('aria-label') !== 'A file for Vdex'); await wait(400); await closeAll();
+    window.__everywhere = [!top(), !!link].join();
     window.logiMenu.open(); await wait(250); window.logiMenu.close(); await wait(100);
     window.logiSearch.open(); await wait(300);
   });
   await page.keyboard.type('wedding'); await sleep(400); await page.keyboard.press('Escape'); await sleep(200);
   await page.evaluate(() => { window.logiSearch.close(true); });
+  return page.evaluate(() => window.__everywhere);
 }
 
 async function personal(browser) {
@@ -152,9 +186,9 @@ async function personal(browser) {
   for (let i = 0; i < 3; i++) { const next = d.page.locator('.tour-actions button', { hasText: /Next/ }); if (await next.count()) { await next.first().click(); await sleep(350); } }
   await d.page.locator('.tour-actions button', { hasText: 'Skip' }).click();
   await d.page.waitForFunction(() => !document.querySelector('.tour'));
-  await everywhere(d);
+  const went = await everywhere(d);
   s = await state(d.page);
-  ok('through the walkthrough, every section, Settings with every part open, the menu, the search, a booking’s page and its call sheet: still nothing', dark(d, s), told(d, s));
+  ok('through the walkthrough, every section, Settings with every part open, a booking’s page and its call sheet, sharing out, Add from a link, a file taken to the equipment import, the menu and the search: still nothing', went === 'true,true' && dark(d, s), [went, told(d, s)]);
   const kept = s.all;
   // a returning start, which is a locked one
   await d.page.close(); await openAt(d, 'index.html', '.lock'); await sleep(800);
@@ -162,7 +196,7 @@ async function personal(browser) {
   ok('a locked start: nothing behind the lock screen either', s.seen.length === 0 && s.now === 0 && s.globals.length === 0 && s.keys.length === 0 && !d.requests.some(ORG_REQ), told(d, s));
   await unlock(d.page); await sleep(1200);
   s = await state(d.page);
-  ok('a returning start, unlocked: nothing, and no database or cache that was not there before', dark(d, s) && s.all.dbs === kept.dbs && s.all.caches === kept.caches, [told(d, s), s.all, kept]);
+  ok('a returning start, unlocked: nothing, no key that is not a personal one, and no database or cache that was not there before', dark(d, s) && s.all.dbs === kept.dbs && s.all.caches === kept.caches, [told(d, s), s.all, kept]);
   await d.page.evaluate(async () => { (await import('./js/lock.js')).lockNow(); }); await unlock(d.page);
   // two tabs of the same Vdex
   const first = d.page; await openAt(d, 'index.html', '.lock'); await unlock(d.page); await sleep(800);
@@ -186,22 +220,36 @@ async function personal(browser) {
   const before = await state(d.page);
   await d.page.close();
   mark = d.requests.length;
-  await openAt(d, 'index.html#team=join', '.lock');
-  let r = await d.page.evaluate(() => ({ href: location.href, n: window.__orgSeen.length }));
-  ok('a team’s link on a locked Vdex: the link leaves the address bar at once, and nothing is asked for behind the lock', !/#|team=/.test(r.href) && !d.requests.slice(mark).some(ORG_REQ), [r, d.requests.slice(mark).filter(ORG_REQ)]);
+  // (a link of the form a join link has: its fragment is the secret, and is looked for in everything stored)
+  const SECRET = 'zq7Kx2PrObE5ecReT8linkVw3Jd9Hn4Tc6Mf0aQ1uYs';
+  await openAt(d, 'index.html#team=' + SECRET, '.lock');
+  let r = await d.page.evaluate(() => ({ href: location.href, n: window.__orgSeen.length, h: history.length, h0: window.__h0, state: JSON.stringify(history.state) }));
+  ok('a team’s link on a locked Vdex: the link leaves the address bar and the history at once (the entry is replaced, none added), and nothing is asked for behind the lock', !/#|team=/.test(r.href) && r.h === r.h0 && r.state === 'null' && !d.requests.slice(mark).some(ORG_REQ), [r, d.requests.slice(mark).filter(ORG_REQ)]);
   await unlock(d.page); await sleep(2500);
   s = await state(d.page);
   const extra = d.requests.slice(mark).filter(ORG_REQ);
   ok('…after the unlock exactly two requests are made for it: the small module that decides, and one question to the server', JSON.stringify(extra.slice().sort()) === JSON.stringify(['GET /js/org/boot.js', 'GET /org/status']), extra);
-  ok('…the answer is "off": nothing is drawn, nothing is stored, nothing is kept of the link', s.seen.length === 0 && s.now === 0 && s.globals.length === 0 && s.keys.length === 0 && s.dbs.length === 0 && s.caches.length === 0 && s.all.ss === before.all.ss && s.all.dbs === before.all.dbs && s.all.caches === before.all.caches && s.hash === '' && !(await d.page.evaluate(() => document.querySelector('.sheet, .toast'))), [told(d, s), s.all, before.all]);
+  ok('…the answer is "off": nothing is drawn, nothing is stored (no key, under any name), nothing is kept of the link', s.seen.length === 0 && s.now === 0 && s.globals.length === 0 && s.keys.length === 0 && s.dbs.length === 0 && s.caches.length === 0 && s.all.ls === before.all.ls && s.all.ss === before.all.ss && s.all.dbs === before.all.dbs && s.all.caches === before.all.caches && !s.values.includes(SECRET.slice(0, 16)) && s.hash === '' && !(await d.page.evaluate(() => document.querySelector('.sheet, .toast'))), [told(d, s), s.all, before.all, s.values.includes(SECRET.slice(0, 16))]);
   mark = d.requests.length;
-  await d.page.evaluate(() => { location.hash = '#team=start'; }); await sleep(2500);
+  const h1 = await d.page.evaluate(() => history.length);
+  await d.page.evaluate(s0 => { location.hash = '#team=' + s0; }, SECRET); await sleep(2500);
   s = await state(d.page);
-  ok('a team’s link put in the address of the open page: one more question to the server, the same nothing', JSON.stringify(d.requests.slice(mark).filter(ORG_REQ)) === JSON.stringify(['GET /org/status']) && s.seen.length === 0 && s.keys.length === 0 && s.hash === '', [d.requests.slice(mark).filter(ORG_REQ), told(d, s)]);
+  ok('a team’s link put in the address of the open page: one more question to the server, the same nothing, and the link’s own entry in the history replaced (one entry more, without it)', JSON.stringify(d.requests.slice(mark).filter(ORG_REQ)) === JSON.stringify(['GET /org/status']) && s.seen.length === 0 && s.keys.length === 0 && s.all.ls === before.all.ls && s.all.ss === before.all.ss && !s.values.includes(SECRET.slice(0, 16)) && s.hash === '' && s.h === h1 + 1, [d.requests.slice(mark).filter(ORG_REQ), told(d, s), s.h, h1]);
   await d.page.close(); mark = d.requests.length;
   await openAt(d, 'index.html#org=abc', '.lock'); await unlock(d.page); await sleep(1500);
   s = await state(d.page);
   ok('an address that only looks like one (#org=…) asks for nothing at all', !d.requests.slice(mark).some(ORG_REQ) && s.seen.length === 0 && s.keys.length === 0 && s.globals.length === 0, [d.requests.slice(mark).filter(ORG_REQ), told(d, s)]);
+
+  // --- a beta that has ended: the mark a sign-in kept during it goes at the next start, and nothing comes after ---
+  await d.page.evaluate(() => localStorage.setItem('vdex-org-status', JSON.stringify({ mode: 'beta', apps: 'join', at: Date.now() - 7 * 3600e3 })));
+  await d.page.close(); mark = d.requests.length;
+  await openAt(d, 'index.html', '.lock'); await unlock(d.page);
+  const gone = await d.page.waitForFunction(() => localStorage.getItem('vdex-org-status') === null, null, { timeout: 8000 }).then(() => true, () => false);
+  const asked = d.requests.slice(mark).filter(ORG_REQ);
+  await d.page.close(); mark = d.requests.length;
+  await openAt(d, 'index.html', '.lock'); await unlock(d.page); await sleep(1500);
+  s = await state(d.page);
+  ok('a "beta" mark kept from a sign-in, with the server now saying teams are off: the start asks the server once and takes the mark away, and the next start is dark', gone && JSON.stringify(asked.slice().sort()) === JSON.stringify(['GET /js/org/boot.js', 'GET /org/status']) && !d.requests.slice(mark).some(ORG_REQ) && s.globals.length === 0 && s.keys.length === 0 && s.seen.length === 0 && s.now === 0, [gone, asked, d.requests.slice(mark).filter(ORG_REQ), told(d, s)]);
 
   ok('no script error on the website', d.errors.length === 0, d.errors);
   await d.ctx.close();
@@ -250,13 +298,20 @@ async function turnedOn(browser, STORAGE) {
     const stall = () => new Promise(() => {});
     const servers = u => /^\/(licence|org)\//.test(u.pathname);          // Vdex's servers, not the app's own files under js/org/
     await d.ctx.route(servers, stall);
+    // …and the app's own team files held back until the app is drawn: on a device in no team boot.js comes from the
+    // network beside the start, and the start must not wait for it (§5.8: only a device in a team waits, 1.5 s at most).
+    let letGo = null; const held = new Promise(r0 => { letGo = r0; }), slow = async r0 => { await held; try { await r0.continue(); } catch (e) { /* page gone */ } };
+    const own = u => /^\/js\/org\//.test(u.pathname);
+    await d.ctx.route(own, slow);
     let mark = d.requests.length; const t0 = Date.now();
     await openAt(d, 'index.html');
-    const took = Date.now() - t0;
+    const took = Date.now() - t0, drawn = Math.round(await d.page.evaluate(() => window.__drumAt)), early = await d.page.evaluate(() => !window.vdexOrg);
+    letGo(); await d.page.waitForFunction(() => !!window.vdexOrg, null, { timeout: 10000 }).catch(() => {});
+    await d.ctx.unroute(own, slow);
     await sleep(1500);
     s = await state(d.page);
     const loaded = d.requests.slice(mark).filter(q => /\/js\/org\//.test(q));
-    ok(`a returning start waits for no answer from Vdex’s servers (the app is drawn in ${took} ms while they say nothing)`, took < 5000 && s.tabs.startsWith('Bookings,Crew') && s.seen.length === 0, [took, told(d, s)]);
+    ok(`a returning start waits for no answer from Vdex’s servers, nor for its own team module (the drum is drawn ${drawn} ms into the page, ${took} ms in all, while they say nothing and boot.js is held back)`, drawn > 0 && drawn < 1400 && early && took < 5000 && s.tabs.startsWith('Bookings,Crew') && s.seen.length === 0, [drawn, early, took, told(d, s)]);
     ok('…it loads the one small module and nothing else of a team, and asks the question no second time', JSON.stringify(loaded) === JSON.stringify(['GET /js/org/boot.js']) && s.seen.length === 0 && s.globals.join() === 'vdexOrg', [loaded, s.seen, s.globals]);
     await d.ctx.unroute(servers, stall);
     ok('no script error', d.errors.length === 0, d.errors);
@@ -271,6 +326,16 @@ async function turnedOn(browser, STORAGE) {
     s = await state(f.page);
     ok(`a first start with the servers silent: the walkthrough starts after at most its two seconds (${waited} ms), and nothing of a team was shown`, waited < 4000 && await f.page.evaluate(() => !!document.querySelector('.tour')) && s.seen.length === 0 && s.keys.length === 0 && !f.requests.some(q => /\/js\/org\//.test(q)), [waited, told(f, s)]);
     await f.ctx.close();
+    // …and in the desktop app with its organisation flag, where boot.js asks the server itself (3 s at most): still 2 s
+    const g = await device(browser, { kind: 'desktop', flag: true });
+    await g.ctx.route(servers, stall);
+    await openAt(g, 'index.html');
+    const t2 = Date.now();
+    await g.page.waitForSelector('.tour', { timeout: 8000 }).catch(() => {});
+    const gWaited = Date.now() - t2;
+    s = await state(g.page);
+    ok(`…in the desktop app that asks the server itself, the walkthrough is held back no longer (${gWaited} ms), and nothing of a team was shown`, gWaited < 2800 && await g.page.evaluate(() => !!document.querySelector('.tour')) && s.seen.length === 0 && s.keys.length === 0 && g.requests.includes('GET /org/status'), [gWaited, told(g, s), g.requests.filter(ORG_REQ)]);
+    await g.ctx.close();
   } finally { await org.stop(); }
 }
 

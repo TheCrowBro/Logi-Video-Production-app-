@@ -314,7 +314,7 @@ if (provider === 'gdrive' || store.personalDb().calSync?.provider === 'google') 
 // most: where it says teams are on, the question "Personal or Organisation?" comes first, and a team has no walkthrough.
 if (firstStart) { const t0 = Date.now(); Promise.race([store.licenceKnown(), new Promise(r => setTimeout(r, 2000))]).then(async () => {
   if (!org && orgAt('vdex-org-status')) org = orgBoot();
-  const o = org && await org; if (o && o.flow) await o.flow;
+  const o = org && await Promise.race([org, new Promise(r => setTimeout(r, 2000 + t0 - Date.now()))]); if (o && o.flow) await o.flow;
   window.logiShell.first = false;
   setTimeout(() => store.spaceShown() || startTour(), Math.max(0, 700 - (Date.now() - t0))); }); }
 // What's new (js/whats-new.js): after a big update its notes open once by themselves, when nothing else is on screen;
