@@ -366,7 +366,10 @@ export async function carryOn() {
   const m = await load();
   if (await m.space.start.pending()) { if (await m.api.session()) await finishStart(m, null); return; }
   const j = await m.space.join.pending();
-  if (!j || !(await m.api.session())) return;
+  // A team's copy on a device that is in no team, with nothing waiting in it (an erase made in a tab of an older
+  // build leaves one behind): it is deleted (§5.4). A device that only signed in holds no team, and keeps its sign-in.
+  if (!j) { try { if (!flow && !inTeam() && (await (await m.idb.open()).get('meta', 'state'))) await m.idb.destroy(); } catch { /* locked, or gone already */ } return; }
+  if (!(await m.api.session())) return;
   try { const r = await m.space.join(j); if (r && typeof r === 'object') await arrived(m, null, r); else waitIn(m, null); } catch (e) { if (!(e && e.name === 'ApiError')) throw e; }
 }
 // pending() → 'start' | 'join' | '': what of this kind waits on this device (for Account).
