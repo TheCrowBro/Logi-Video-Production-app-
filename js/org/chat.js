@@ -95,17 +95,20 @@ function resolve(opts) {
 // The members who can read a room: everyone for General; the admin and those with Bookings for a booking's chat.
 const readers = room => (T ? T.members().filter(m => m.state === 'member' && (scopeOfRoom(room) === 'team' || m.role === 'admin' || m.pages.includes(scopeOfRoom(room)))) : []);
 
+// The rooms of the bookings in the lists, for a member who may read them.
+const liveRooms = () => new Set(mayRead('b.' + 'A'.repeat(22)) ? bookingsNow().map(b => roomOfId(b.id)).filter(Boolean) : []);
 // unread(room) → { n, mention } for one room; with no room, the totals: { n, mention, general, bookings }. A room of
-// a page this member lacks counts for nothing, and neither does the chat of a booking that has left the lists.
+// a page this member lacks counts for nothing, and neither does the chat of a booking that has left the lists (asked
+// for by its room too, so a booking's Chat button and the tabs never disagree).
 export function unread(room) {
   const none = room === undefined ? { n: 0, mention: false, general: 0, bookings: 0 } : { n: 0, mention: false };
   if (!T) return none;
   const all = T.rooms();
   if (room !== undefined) {
-    const r = resolve(room).room, c = r && mayRead(r) ? all.find(x => x.room === r) : null;
+    const r = resolve(room).room, c = r && mayRead(r) && (r === ROOM_GENERAL || liveRooms().has(r)) ? all.find(x => x.room === r) : null;
     return c ? { n: c.n, mention: !!c.mention } : none;
   }
-  const live = new Set(mayRead('b.' + 'A'.repeat(22)) ? bookingsNow().map(b => roomOfId(b.id)).filter(Boolean) : []);
+  const live = liveRooms();
   const out = { ...none };
   for (const c of all) {
     if (c.room === ROOM_GENERAL) out.general += c.n; else if (live.has(c.room)) out.bookings += c.n; else continue;

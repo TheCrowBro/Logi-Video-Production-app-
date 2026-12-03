@@ -15,7 +15,7 @@ import * as api from './api.js';
 import * as space from './space.js';
 import * as outbox from './outbox.js';
 import { CacheError } from './idb.js';
-import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, roomOfBooking } from './proto.js';
+import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, ROOM_GENERAL, roomOfBooking } from './proto.js';
 import { css, maySell } from './where.js';
 export { css };
 
@@ -107,13 +107,20 @@ function wrapGo() {
 }
 
 /* ------------------------------------------------ unread counts ------------------------------------------------ */
-// What is unread, from what this device holds of each room: { n, mention } for a room; with none, the totals, with
-// `bookings`, the part of n that is in booking chats.
+// What is unread: { n, mention } for a room; with none, the totals, with `bookings`, the part of n that is in booking
+// chats. The chat's own count once js/org/chat.js has arrived (it leaves out a booking that has left the lists, and a
+// room of a page this member lacks); until then, a sum of what the device holds by the same rules: General, and the
+// chat of a booking in the lists for a member with Bookings.
 function unread(room) {
-  const all = team ? team.rooms() : [];
+  const c = parts.chat && parts.chat.mod;
+  if (c && c.unread) { try { return c.unread(room); } catch (e) { console.warn('org:', e); } }
+  const live = new Set(team && team.can('bookings') ? (team.db.bookings || []).map(roomOf).filter(Boolean) : []);
+  const all = team ? team.rooms().filter(r => r.room === ROOM_GENERAL || live.has(r.room)) : [];
   if (room) { const r = all.find(x => x.room === room); return { n: r ? r.n : 0, mention: !!(r && r.mention) }; }
-  return { n: all.reduce((s, r) => s + r.n, 0), mention: all.some(r => r.mention && r.n), bookings: all.filter(r => r.room.startsWith('b.')).reduce((s, r) => s + r.n, 0) };
+  return { n: all.reduce((s, r) => s + r.n, 0), mention: all.some(r => r.mention && r.n), bookings: all.filter(r => r.room !== ROOM_GENERAL).reduce((s, r) => s + r.n, 0) };
 }
+// How many bookings wait for the admin to archive them (js/org/archive.js; 0 for a member, and before it has arrived).
+function due() { const a = parts.archive && parts.archive.mod; try { return (a && a.waiting && Number(a.waiting())) || 0; } catch (e) { console.warn('org:', e); return 0; } }
 const roomOf = b => { const k = team && b && team._.ridKey.get('booking:' + b.id); return k ? roomOfBooking(k) : ''; };
 
 /* ------------------------------------------------ the switch ------------------------------------------------ */
@@ -134,7 +141,13 @@ function paint() {
     row.querySelector('.menu-sub').textContent = here ? 'Showing now' : which === 'team' ? `Your team${u.n ? ': ' + plural(u.n, 'unread message') : ''}` : 'Your own bookings, crew and equipment';
     row.setAttribute('aria-current', here ? 'true' : 'false');
   }
-  if (on) { drumOf.badge('team', u.n ? String(u.n) : null); drumOf.badge('bookings', u.bookings ? String(u.bookings) : null); }
+  if (on) { teamBadge(u.n, due()); drumOf.badge('bookings', u.bookings ? String(u.bookings) : null); }
+}
+// The Team tab: its unread messages as a number, or a dot while bookings wait to be archived (§14.2); its name says both.
+function teamBadge(n, waits) {
+  drumOf.badge('team', n ? String(n) : waits ? '•' : null);
+  const i = drumOf.tabs().findIndex(t => t.id === 'team'), el = document.querySelectorAll('#rolodex .ring .tab')[i];
+  if (waits && el) el.setAttribute('aria-label', `${LABEL('team')}${n ? `, ${n} unread` : ''}, ${waits === 1 ? '1 booking is' : `${waits} bookings are`} ready to archive, section ${i + 1} of ${drumOf.tabs().length}`);
 }
 function closePopup(focus) {
   if (!popup) return;
@@ -229,10 +242,23 @@ async function go(to) {
 // Track C's modules (js/org/chat.js, js/org/archive.js). Each is fetched once; where it cannot be, the place it was
 // to fill says so, with a way to try again.
 const parts = {};
-const part = which => parts[which] || (parts[which] = (which === 'chat' ? import('./chat.js') : import('./archive.js')).catch(() => import(`./${which}.js?again=${++tries}`)).then(m => { parts[which].mod = m; begin(which, m); return m; }, e => { delete parts[which]; throw e; }));
+const part = which => parts[which] || (parts[which] = (which === 'chat' ? import('./chat.js') : import('./archive.js')).catch(() => import(`./${which}.js?again=${++tries}`)).then(m => { parts[which].mod = m; begin(which, m); paint(); return m; }, e => { delete parts[which]; throw e; }));
 // Each module's start() is called once for a team that is open: when the team opens, or when the module arrives later.
 const begun = {};
-function begin(which, m) { if (!team || begun[which] === team || !m.start) return; begun[which] = team; try { m.start(); } catch (e) { console.warn('org:', e); } }
+function begin(which, m) { if (!team || begun[which] === team || !m.start) return; begun[which] = team; try { Promise.resolve(m.start()).catch(e => console.warn('org:', e)); } catch (e) { console.warn('org:', e); } }
+// When the team opens both are fetched; one that cannot be is asked for again on its own (at the team's next sync,
+// when the connection is back, and after 2 s, 4 s, … at most a minute), so its start() and the chat's own counts
+// follow without anyone opening a chat.
+function fetchParts(t) {
+  let wait = 2000, timer = 0;
+  const go = () => {
+    clearTimeout(timer); if (team !== t) return;
+    Promise.all(['chat', 'archive'].map(which => part(which).then(m => begin(which, m)))).then(() => off(), () => { if (team === t) { clearTimeout(timer); timer = setTimeout(go, wait); wait = Math.min(wait * 2, 60000); } });
+  };
+  const stop = t.on('sync', go), off = () => { clearTimeout(timer); removeEventListener('online', go); stop(); };
+  addEventListener('online', go); offs.push(off);
+  go();
+}
 const WHAT = { chat: 'The chat', archive: 'The archive' };
 function missing(el, which, again) {
   el.replaceChildren(h('p', { class: 'org-missing muted', role: 'status' }, `${WHAT[which]} ${MISSING} `, h('button', { class: 'btn ghost small', type: 'button', onclick: () => { el.replaceChildren(); again(); } }, 'Try again')));
@@ -282,7 +308,7 @@ const V = {
   // the server's last billing answer (GET billing, or a `bill` frame) says `sell: true` (an admin, while it is on sale).
   sell: () => maySell() && !!(team.billing && team.billing.sell === true),
   on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); return team.on(event, fn); },
-  unread(room) { const c = parts.chat && parts.chat.mod; return c && room ? c.unread(room) : unread(room); },
+  unread,
   chatSlot: (el, opts) => slot('chat', el, m => m.slot(el, opts)),
   openChat: opts => part('chat').then(m => m.open(opts), () => toast('The chat ' + MISSING)),
   chatCard: el => slot('chat', el, m => m.card(el)),
@@ -364,7 +390,7 @@ export async function open(t, { front = false } = {}) {
     // The server's switch, asked at most once an hour while in a team, so a team's device hears `closed` quickly (§4.4).
     const ask = () => api.status({ fresh: true }).then(s => { paused = !(s && (s.mode === 'on' || s.mode === 'beta')); }, () => {});
     const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => { clearInterval(timer); clearTimeout(soon); });
-    for (const which of ['chat', 'archive']) part(which).then(m => begin(which, m), () => {});
+    fetchParts(t);
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));
   }

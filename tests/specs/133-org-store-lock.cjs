@@ -617,6 +617,35 @@ async function workerGroup(browser) {
     // Whatever is under js/org/ in this copy (the tracks add to it), with the three files written above among them.
     const expectOrg = [...fs.readdirSync(path.join(site, 'js/org'), { recursive: true }).map(f => 'js/org/' + String(f).split(path.sep).join('/')).filter(f => fs.statSync(path.join(site, f)).isFile()), 'js/pages/team.js', 'js/zip-write.js', 'org-privacy.html', 'org-terms.html'];
     ok('a stamped worker has two lists: SHELL with no file of Vdex for Organisations, and ORG_SHELL with exactly those (everything under js/org/, the Team page, the zip writer, the two documents)', stamped.status === 0 && !SHELL.some(orgFile) && ORG.every(orgFile) && expectOrg.every(f => ORG.includes(f)) && ['js/org/proto.js', 'js/org/zz-a.js', 'js/org/zz-b.js', 'js/org/zz.css'].every(f => ORG.includes(f)) && ORG.length === expectOrg.length && !ORG.some(f => SHELL.includes(f)) && SHELL.includes('js/store.js') && SHELL.includes('js/pages/bookings.js'), `${SHELL.length} + ${ORG.length}: ${ORG.join(', ')}; ${(stamped.stdout + stamped.stderr).trim()}`);
+    // What the organisation's modules fetch, followed through every import, import() and new URL(…, import.meta.url):
+    // a file that only they reach is one of theirs, so it must be on ORG_SHELL and never on SHELL, whatever its folder.
+    // (The rule in tools/stamp-build.mjs goes by folder and name: a helper put beside the personal modules for a team's
+    // use alone would go on the list every device downloads, and nothing else would say so.) Each file they reach is on
+    // one of the two lists, so a device in a team has it offline.
+    const reachCheck = (extra = {}) => {
+      const text = f => (f in extra ? extra[f] : fs.existsSync(path.join(site, f)) && fs.statSync(path.join(site, f)).isFile() ? fs.readFileSync(path.join(site, f), 'utf8') : null);
+      const code = t => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
+      const refs = f => {
+        const t = text(f); if (t === null || !/\.(m?js|html)$/.test(f)) return [];
+        const pats = f.endsWith('.html') ? [/<script[^>]*\ssrc="([^"]+)"/g, /rel="modulepreload" href="([^"]+)"/g, /\bimport\(\s*['"]([^'"`]+)['"]\s*\)/g, /\bimport\s[^'"`;()]*?['"]([^'"]+)['"]/g]
+          : [/(?:^|[;\n}])\s*(?:import|export)\s[^'"`;]*?['"]([^'"]+)['"]/g, /\bimport\(\s*['"]([^'"`]+)['"]\s*\)/g, /new URL\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url\s*\)/g];
+        const out = [];
+        for (const re of pats) for (const m of (f.endsWith('.html') ? t : code(t)).matchAll(re)) if (f.endsWith('.html') ? !/^[a-z]+:|^\/\//i.test(m[1]) : /^\.\.?\//.test(m[1])) out.push(path.posix.normalize(path.posix.join(path.posix.dirname(f), m[1].split(/[?#]/)[0])));
+        return out;
+      };
+      const files = [...new Set([...SHELL, ...ORG, ...Object.keys(extra)])].filter(f => f !== './' && text(f) !== null);
+      const org = new Set(files.filter(f => ORG.includes(f) || (f in extra && orgFile(f))));
+      const reach = starts => { const seen = new Set(), todo = [...starts]; while (todo.length) { const f = todo.pop(); if (seen.has(f) || text(f) === null) continue; seen.add(f); for (const g of refs(f)) if (!org.has(g)) todo.push(g); } return seen; };
+      const personal = reach(files.filter(f => f.endsWith('.html') && !org.has(f)));
+      const theirs = [...new Set([...org].flatMap(refs))].filter(g => text(g) !== null);
+      const shell = new Set([...SHELL, ...Object.keys(extra).filter(f => !orgFile(f))]);
+      return { onlyTheirs: theirs.filter(g => !org.has(g) && !personal.has(g)).sort(), unlisted: theirs.filter(g => !org.has(g) && !shell.has(g)).sort(), personal: personal.size, reached: theirs.length };
+    };
+    const reached = reachCheck();
+    ok('every file that only the organisation’s modules reach (through import, import() and new URL) is on ORG_SHELL, and each file they reach is on one of the two lists', stamped.status === 0 && reached.onlyTheirs.length === 0 && reached.unlisted.length === 0 && reached.personal > 50 && reached.reached > 30 && ORG.includes('js/zip-write.js') && ORG.includes('js/org/chat.css'), reached);
+    // (the check itself: a helper beside the personal modules that only an organisation module imports is found)
+    const planted = reachCheck({ 'js/org/zz-c.js': "import { x } from '../zz-helper.js';\nexport const c = x;\n", 'js/zz-helper.js': 'export const x = 1;\n' });
+    ok('…and a helper outside js/org/ that only an organisation module imports is found (a stamp would put it on SHELL)', JSON.stringify(planted.onlyTheirs.filter(f => !reached.onlyTheirs.includes(f))) === '["js/zz-helper.js"]', planted);
     const stage = () => { const out = spawnSync(process.execPath, [path.join(site, 'tools/stage-site.mjs'), 'out'], { cwd: site, encoding: 'utf8' }); const there = f => fs.existsSync(path.join(site, 'out', f)); const got = { status: out.status, said: (out.stdout + out.stderr).trim().slice(0, 200), published: out.status === 0 && ORG.every(there) }; fs.rmSync(path.join(site, 'out'), { recursive: true, force: true }); return got; };
     const staged = stage();
     fs.renameSync(path.join(site, 'js/org/zz-b.js'), path.join(site, 'zz-b.aside')); const short = stage(); fs.renameSync(path.join(site, 'zz-b.aside'), path.join(site, 'js/org/zz-b.js'));

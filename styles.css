@@ -1279,6 +1279,3 @@ body:has(.prompter) .update-bar, body:has(.prompter) .licence-bar, body:has(.pro
 @media (max-width: 360px) { .org-switch { padding: 0 6px; } .org-switch-name { display: none; } .org-switch-chip { display: inline-flex; } }
 .tab-badge { flex: none; min-width: 1.7em; padding: 1px 6px; margin-right: 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .78rem; font-weight: 800; text-align: center; }
 /* ---- end org: people ---- */
-
-/* ---- org: chat ---- */
-/* ---- end org: chat ---- */
