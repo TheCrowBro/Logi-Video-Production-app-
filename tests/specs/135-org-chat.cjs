@@ -372,6 +372,15 @@ async function threadsGroup(browser, org) {
   await pickMenu(a, 'Copy text');
   r = await until(() => a.page.evaluate(() => navigator.clipboard.readText().then(t => t === 'TEAM-SECRET look @TEAM-SECRET bea at this' && t, () => 'no clipboard here')));
   ok('Copy text copies the words of the message', r === 'TEAM-SECRET look @TEAM-SECRET bea at this' || r === 'no clipboard here', r);
+  // a message's ⋯ pressed as the thread is drawn again (here the team's billing changed: chat.js T.on('billing')): the
+  // thread waits for the release (js/util.js unpressed), so the pressed button is still there and its click comes
+  const more = await a.page.evaluate(s => { const b = [...document.querySelectorAll(s + ' .org-msg-more')].pop(); b.scrollIntoView({ block: 'center' }); const q = b.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 2 }; }, S);
+  await a.page.mouse.move(more.x, more.y); await a.page.mouse.down();
+  const keptMore = await a.page.evaluate(at => { const b = document.elementFromPoint(at.x, at.y).closest('button'); O.team._.emit('billing', O.team._.billing); return !!b && b.classList.contains('org-msg-more') && b.isConnected; }, more);
+  await a.page.mouse.up(); await sleep(150);
+  r = await a.page.evaluate(s => [...document.querySelectorAll(s + ' .org-menu [role=menuitem]')].map(x => x.textContent).join(), S);
+  ok('a message’s ⋯ pressed as the thread is drawn again (the team’s billing changed) opens its menu: the press is not lost', keptMore && r === 'Copy text,Edit,Delete', { keptMore, r });
+  if (r) await a.page.keyboard.press('Escape');   // (the menu, not the thread)
   const long = 'TEAM-SECRET ' + 'é'.repeat(3988);
   await a.page.fill(S + ' .org-input', long + '!');
   r = await a.page.evaluate(s => ({ note: document.querySelector(s + ' .org-composer-note').textContent, off: document.querySelector(s + ' .org-send').disabled }), S);

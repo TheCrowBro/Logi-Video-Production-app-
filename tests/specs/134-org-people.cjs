@@ -657,6 +657,40 @@ async function smallGroup(browser, org) {
   await page.keyboard.insertText('Wide Angle');
   const typedOver = await page.evaluate(() => document.querySelector('#org-team-name').value);
   ok('a name selected to be typed over while a sync draws Team settings again is typed over: the new name replaces it', drawn.anew && drawn.focus && typedOver === 'Wide Angle', { drawn, typedOver });
+  // A part of the page is not drawn again under a press (js/util.js unpressed): the pressed button would be taken away, so
+  // the click would never come, and the box left by the press would show the stored name again. It is drawn once the press
+  // has ended. Each event below is a real one that draws that part again (team.js: B.follow; T.on('sync')).
+  const centre = (part, label) => page.evaluate(([p, l]) => { const b = [...document.querySelectorAll(`[data-part="${p}"] button`)].find(x => x.textContent.trim() === l); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, [part, label]);
+  await page.fill('#org-team-name', 'Wide Angle Films'); await page.waitForTimeout(800);   // (the billing look that a sync can bring has come back)
+  let at = await centre('settings', 'Save the name'); await page.mouse.move(at.x, at.y); await page.mouse.down();
+  const kept = await page.evaluate(at => { window.__pressed = document.elementFromPoint(at.x, at.y).closest('button'); const x = window.vdexTeam.team._; x.emit('billing', x.billing); return window.__pressed.isConnected; }, at);
+  await page.mouse.up();
+  await tryFor(() => page.evaluate(() => window.vdexTeam.name === 'Wide Angle Films'), 6000);
+  const raced = await page.evaluate(() => ({ name: window.vdexTeam.name, box: document.querySelector('#org-team-name').value, said: [...document.querySelectorAll('.toast')].some(t => /The team’s name is changed\./.test(t.textContent)) }));
+  ok('Team settings drawn again (the billing answer) between the press on Save the name and its release: the typed name is saved and said', kept && raced.name === 'Wide Angle Films' && raced.box === 'Wide Angle Films' && raced.said, { kept, raced });
+  // the same for this device's Rename in Devices, pressed as a sync draws Devices again: its sheet opens, and Devices is
+  // drawn after the release
+  await page.waitForTimeout(800);   // (what the rename drew again is drawn)
+  at = await centre('devices', 'Rename'); await page.mouse.move(at.x, at.y); await page.mouse.down();
+  const kept2 = await page.evaluate(at => { window.__pressed = document.elementFromPoint(at.x, at.y).closest('button'); const x = window.vdexTeam.team._; window.__draws = 0; new MutationObserver(r => { window.__draws += r.filter(m => m.addedNodes.length).length; }).observe(document.querySelector('[data-part="devices"]'), { childList: true }); x.emit('sync', {}); x.emit('sync', {}); return window.__pressed.isConnected && window.__draws === 0; }, at);
+  await page.mouse.up();
+  const opened = await sheetIs(page, 'Rename this device', 4000).then(() => true, () => false);
+  const after = await tryFor(() => page.evaluate(() => !window.__pressed.isConnected && window.__draws), 3000);
+  ok('…and Devices drawn again (a sync) between the press on Rename and its release: its sheet opens, and Devices is drawn after the release, not lost', kept2 && opened && after >= 1, { kept2, opened, after });
+  await page.keyboard.press('Escape'); await noSheet(page);
+  // the rule itself: drawn at once when nothing is pressed, once after the release however often it was asked for, and
+  // never held for longer than 0.7 s by a press that goes on (a drag, a long press, a press somewhere else)
+  const rule = await page.evaluate(async () => {
+    const { unpressed } = await import(new URL('js/util.js', document.baseURI).href); if (!unpressed) return 'js/util.js has no unpressed';
+    let n = 0; const f = () => { n++; }, down = () => document.dispatchEvent(new PointerEvent('pointerdown')), up = () => document.dispatchEvent(new PointerEvent('pointerup')), wait = ms => new Promise(r => setTimeout(r, ms));
+    const out = {};
+    unpressed(f); out.now = n;                                         // 1
+    down(); unpressed(f); unpressed(f); out.held = n; up(); out.atUp = n; await wait(30); out.afterUp = n;   // 1, 1, 2
+    down(); unpressed(f); up(); unpressed(f); out.oneAfterUp = n; await wait(30); out.noDouble = n;   // 3: drawn at once after the release, and not again
+    down(); unpressed(f); await wait(400); out.at400 = n; await wait(400); out.at800 = n; unpressed(f); out.pastHold = n; up(); await wait(30); out.end = n;   // 3, 4, 5, 5
+    return out;
+  });
+  ok('the rule: drawn at once when nothing is pressed; once after the release however often asked; at most 0.7 s held by a press that goes on', JSON.stringify(rule) === JSON.stringify({ now: 1, held: 1, atUp: 1, afterUp: 2, oneAfterUp: 3, noDouble: 3, at400: 3, at800: 4, pastHold: 5, end: 5 }), rule);
   await page.fill('#org-team-name', 'Wide Angle'); await press(page, '[data-part="settings"]', 'Save the name');
   await tryFor(() => nia.page.evaluate(() => window.vdexTeam.name === 'Wide Angle'), 20000);
   ok('the admin renames the team from Team settings, and a member’s Vdex follows', await nia.page.evaluate(() => window.vdexTeam.name === 'Wide Angle'));
