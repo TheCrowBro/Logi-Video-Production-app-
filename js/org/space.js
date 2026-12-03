@@ -592,7 +592,8 @@ export const start = {
   send() {
     if (sending) return sending.held;
     const w = sending = { stop: false, held: null };
-    w.held = api.held('start', () => { if (w.stop) throw new ApiError('cancelled'); return sendDraft(); });
+    // (thrown away in another tab, which takes away the mark every tab reads: this tab sends nothing, and says nothing)
+    w.held = api.held('start', async () => { if (w.stop || !(await stillHeld('start'))) throw new ApiError('cancelled'); return sendDraft(); });
     w.held.done.catch(() => {}).finally(() => { if (sending === w) sending = null; });
     return w.held;
   },

@@ -1570,6 +1570,22 @@ async function twoTabGroup(browser, org) {
   const me2 = (await org.fetch('/org/me', { token })).body, kept2 = await A.evaluate(async () => ({ space: !!localStorage.getItem('logi-space'), waits: await (await import('./js/org/space.js')).leave.pending() })).catch(e => String(e));
   ok('…and a tab that was not told reads the mark before it signs: once the mark is gone it sends nothing, and the member is still in the team', !!(me2 && me2.in) && kept2 && kept2.space === true && kept2.waits === false, [me2, kept2]);
   await m.ctx.close(); await ad.ctx.close();
+  // The same for a start: held in two tabs (each tab's start sends it again), thrown away in one. The other tab sends
+  // nothing once the connection is back, and says nothing either: it was thrown away, not refused.
+  const n = await newDevice(browser, { at: 'index.html#team=start' });
+  await toStarting(org, n, 'una@example.com', 'Two Tab Start', lose);
+  const B2 = await n.ctx.newPage(), toasts = []; B2.on('console', () => {}); await B2.exposeFunction('__toastSeen', t => toasts.push(t));
+  await B2.addInitScript(() => { new MutationObserver(() => { for (const el of document.querySelectorAll('.toast')) if (!el.__seen) { el.__seen = 1; window.__toastSeen(el.textContent); } }).observe(document, { childList: true, subtree: true }); });
+  await B2.goto(URL0); await B2.waitForSelector('#rolodex .drum-btn'); await tryFor(async () => (await heldNames(B2)).includes('start'), 8000); await sleep(1000);
+  await mount(n.page); await press(n.page, 'Discard this team'); await sheetIs(n.page, 'Throw away this team?');
+  await tap(n.page, 'Throw it away'); await noSheet(n.page);
+  const sent2 = startsSent(n);
+  await n.ctx.unroute('**/org/teams', lose);
+  for (const p of [n.page, B2]) await p.evaluate(() => dispatchEvent(new Event('online'))).catch(() => {});
+  await sleep(4000);
+  const bSays = toasts.filter(t => /could not be started|is ready/.test(t)), bWaits = await startPending(B2).catch(() => 'gone');
+  ok('two tabs: a start held in both and thrown away in one is not sent by the other once the connection is back, and that tab says nothing of it (review of X2)', startsSent(n) === sent2 && bSays.length === 0 && bWaits === false && !(await look(B2)).sw, [startsSent(n), sent2, bSays, bWaits]);
+  await n.ctx.close();
 }
 
 (async () => {
