@@ -7,16 +7,17 @@
 // devices, and Leave team. Either way: Delete my organisation sign-in, which a team's member is refused, with why.
 import { h, sheet, toast } from '../util.js';
 import { app, mayStart, css } from './where.js';
-import { open as openFlow, pending, why } from './first-use.js';
+import { open as openFlow, pending, why, discard } from './first-use.js';
 
 const inTeam = () => { try { return !!localStorage.getItem('logi-space'); } catch { return false; } };
 const act = (label, fn, cls = 'btn ghost') => { const b = h('button', { class: cls, type: 'button', onclick: async () => { if (b.disabled) return; b.disabled = true; try { await fn(); } catch (e) { console.warn('org:', e); toast(why(e)); } finally { b.disabled = false; } } }, label); return b; };
+const changed = () => dispatchEvent(new Event('org-change'));
 
 // draw(el): fills, or fills again, the element Settings shows.
 export async function draw(el) {
   await css('shell');
   const T = window.vdexTeam;
-  if (T) return el.replaceChildren(...team(T));
+  if (T) return el.replaceChildren(...(await team(T)).filter(Boolean));
   if (inTeam()) { setTimeout(() => { if (el.isConnected && !window.vdexTeam) draw(el).catch(() => {}); }, 1000); return el.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Your team is still opening on this device.'), forget()); }   // (looked at again: it opens, or it has just been left)
   el.replaceChildren(...personal(await pending()));
   return undefined;
@@ -27,47 +28,82 @@ addEventListener('org-change', () => { for (const el of document.querySelectorAl
 function personal(waits) {
   const kids = [h('p', null, 'This Vdex is personal.')];
   if (waits === 'start') kids.push(h('p', { role: 'status' }, 'A team you started is saved on this device and is not on Vdex’s server yet. Vdex finishes starting it when it can reach the server.'),
-    h('div', { class: 'actions' }, act('Finish starting it', () => openFlow('start'), 'btn primary')));
-  else if (waits === 'join') kids.push(h('p', { role: 'status' }, 'This device is waiting to be let in to a team. You are let in the next time someone in the team has Vdex open.'),
-    h('div', { class: 'actions' }, act('Cancel my request', async () => { await (await import('./space.js')).join.cancel(); toast('Your request was cancelled.'); dispatchEvent(new Event('org-change')); })));
+    h('div', { class: 'actions' }, act('Finish starting it', () => openFlow('start'), 'btn primary'), act('Join a team', () => openFlow('join')), act('Discard this team', askDiscard)));
+  else if (waits === 'join') kids.push(h('p', { role: 'status' }, 'This device is waiting to be let in to a team. Vdex tells you when it is in.'),
+    h('div', { class: 'actions' }, act('Cancel my request', async () => { await (await import('./space.js')).join.cancel(); toast('Your request was cancelled.'); changed(); })));
   else kids.push(h('div', { class: 'actions' }, mayStart() ? act('Start a team', () => openFlow('start')) : null, act('Join a team', () => openFlow('join'))));
   kids.push(forget());
   return kids;
 }
+// A team that was started on this device and has not reached Vdex's server: thrown away on the person's word.
+function askDiscard() {
+  const s = sheet('Throw away this team?', h('div', { class: 'stack' },
+    h('p', null, 'The team you started on this device is thrown away, and Vdex stops trying to send it. Your own Vdex is not touched.'),
+    h('p', { class: 'muted small' }, 'If it did reach Vdex’s server after all, the recovery key you wrote down still lets you back in to it.'),
+    h('div', { class: 'actions' },
+      act('Throw it away', async () => { await discard(); s.close(); toast('The team you started was thrown away.'); changed(); }, 'btn danger'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Keep it'))));
+}
 
-function team(T) {
+// The leave that waits for the connection, on this page: kept so that "Stay in the team" can take it back.
+let leaving = null;   // { held, name }
+async function stay() {
+  const w = leaving; if (!w) return false;
+  leaving = null;
+  await w.held.cancel();
+  const t = window.vdexTeam && window.vdexTeam.team; if (t && t._) t._.leaving = false;
+  toast(`You are still in ${w.name}. The leave was cancelled.`); changed();
+  return true;
+}
+
+async function team(T) {
   const role = T.me.role === 'admin' ? 'You are its admin.' : 'You are a member.', on = !!window.logiShell && window.logiShell.tabs().some(t => t.id === 'team');
+  const gone = (T.team && T.team._ && T.team._.gone) || '';   // out of the team on this device (shell.js goneWhy())
   const out = h('div', { class: 'org-account-out' });
   import('./shell.js').then(m => { const note = m.outNote(); if (note) out.replaceChildren(note); }).catch(() => {});
+  // A leave can wait here (this page, or one held when Vdex was last closed, which goes on by itself at the start).
+  let held = []; try { held = await (await import('./api.js')).held.names(); } catch { /* none known */ }
+  const waits = !!leaving || held.includes('leave');
   return [
     h('p', { class: 'org-account-name' }, h('strong', null, T.name), ' ', h('span', { class: 'muted' }, role)),
     out,
+    // While the history alert is up this device cannot sign anything for the team, so it cannot leave it either: the
+    // address stays in the team on the server until the admin removes it (§11.7 is a `leave` entry, never only a delete).
+    gone === 'alert' ? h('p', { class: 'muted small org-account-stays' }, `You are still in ${T.name} on Vdex’s server. To leave it, Check again first, or ask your admin to remove you.`) : null,
+    waits ? h('p', { role: 'status', class: 'org-account-leaving' }, leaving ? `Leaving ${T.name} is waiting for the connection.` : `Leaving ${T.name} is waiting for the connection. You will leave it when the connection is back.`) : null,
     h('div', { class: 'card-row wraps org-showing' }, h('div', null, 'Showing: ', h('strong', null, on ? T.name : 'My Vdex')), act('Switch', () => T.show(on ? 'personal' : 'team'), 'btn ghost small')),
     h('div', { class: 'actions' },
       T.everythingButton(),
       act('My devices', async () => { if (await T.show('team')) window.logiGo('team'); }),
-      T.me.role === 'admin' ? null : act('Leave team', () => leave(T), 'btn danger')),
+      leaving ? act('Stay in the team', stay) : T.me.role === 'admin' || gone || waits ? null : act('Leave team', () => leave(T), 'btn danger')),
     T.me.role === 'admin' ? h('p', { class: 'muted small' }, 'An admin cannot leave. To delete the team: Team → Team settings → Delete this team.') : null,
     forget(),
   ];
 }
 
-// Leave team (§11.7): what goes is named, a copy is offered first, and offline the leaving waits for the connection.
+// Leave team (§11.7): what goes is named, a copy is offered first, and offline the leaving waits for the connection,
+// where "Stay in the team" (here, or in Account while it waits) takes it back.
 function leave(T) {
   const name = T.name;
   const said = h('p', { class: 'org-say', role: 'status' });
   const go = act('Leave team', async () => {
-    const space = await import('./space.js'), held = space.leave();
-    const slow = setTimeout(() => { said.textContent = 'Could not reach Vdex. You will leave the team when the connection is back.'; }, 8000);
-    try { await held.done; } finally { clearTimeout(slow); }
-    s.close(); toast(`You have left ${name}.`); dispatchEvent(new Event('org-change'));
+    const t = T.team;
+    // The history alert came up while this was open: there is no leaving to send, only the copy to remove.
+    if (t && t._ && t._.gone) { s.close(); (await import('./shell.js')).removeAsk(); return; }
+    const space = await import('./space.js'), w = leaving = { held: space.leave(), name };
+    const slow = setTimeout(() => { if (leaving === w) said.textContent = 'Could not reach Vdex. You will leave the team when the connection is back. Until then, Stay in the team takes it back.'; }, 8000);
+    try { await w.held.done; } catch (e) { if (e && e.code === 'cancelled') return; throw e; } finally { clearTimeout(slow); if (leaving === w) leaving = null; }
+    s.close();
+    // Only a `leave` the server took is a leaving: one that met the alert on its way removed the copy and sent nothing.
+    toast(t && t._ && t._.gone === 'alert' ? `${name} was removed from this device. You are still in it on Vdex’s server: ask your admin to remove you.` : `You have left ${name}.`);
+    changed();
   }, 'btn danger');
   const s = sheet(`Leave ${name}?`, h('div', { class: 'stack' },
     h('p', null, 'The team’s bookings and chats leave this device. Your own Vdex is not touched.'),
     h('p', { class: 'muted small' }, 'To keep a copy of what you can see in the team, download it first.'),
     h('div', { class: 'actions' }, T.everythingButton()),
     said,
-    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Stay in the team'))));
+    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { s.close(); await stay(); } }, 'Stay in the team'))), { onClose: () => { if (leaving) changed(); } });
 }
 
 // Delete my organisation sign-in: what Vdex's server keeps for the address (that it signed in, and its invitations).

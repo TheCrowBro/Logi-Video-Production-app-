@@ -219,19 +219,38 @@ async function send(F) {
   const timer = setTimeout(slow, 8000), off = m.api.on('offline', slow);
   try { await finishStart(m, F); } finally { clearTimeout(timer); off(); }
 }
-function finishStart(m, F) {
+// A refusal that sending the same start again can never turn into a yes: the start is thrown away, so the person can
+// start again (under the terms as they now are) or join a team. Not `forbidden` or `unauthorised`: signed in with the
+// address the start was made with, it may still go through.
+const NEVER = ['terms', 'beta', 'apps', 'ended', 'bad-entry', 'bad-request', 'bad-wrap', 'other-team', 'in-team'];
+const dropDraft = async m => { try { if (await m.idb.exists()) await (await m.idb.open()).del('meta', 'draft'); } catch { /* locked: it is looked at again at the next start */ } };
+function finishStart(m, F, { atStart = false } = {}) {
   if (starting) { if (F) starting.F = F; return starting.done; }
-  const w = starting = { F, done: null };
-  w.done = m.space.start.send().done.then(async t => {
-    await m.shell.open(t, { front: true });
-    if (w.F && w.F.alive) w.F.close();
-    toast(`${t.name || 'Your team'} is ready.`);
-  }, e => {
+  const w = starting = { F, done: null, held: m.space.start.send() };
+  w.done = w.held.done.then(async t => {
+    // Shown at once while its screen is still open. Behind a screen that was closed the person may be typing in their
+    // own Vdex, and a team put on show under them would take what they save (§5.6): the switch is there for them
+    // instead. At the next start it is shown as the switch would show it, when nothing is open over the app.
+    const open = !!(w.F && w.F.alive);
+    if (open) { await m.shell.open(t, { front: true }); w.F.close(); }
+    const shown = open || (atStart && !w.F && await m.shell.bring(t));
+    if (!open && !shown) await m.shell.open(t);
+    toast(shown ? `${t.name || 'Your team'} is ready.` : `${t.name || 'Your team'} is ready. Use the switch at the top to open it.`);
+  }, async e => {
     if (e && e.code === 'cancelled') return;
-    if (w.F && w.F.alive) w.F.step('Your team could not be started', h('p', { role: 'alert' }, why(e)), h('div', { class: 'actions' }, closeBtn(w.F)));
-    else toast('Your team could not be started. ' + why(e));
+    const never = !!(e && e.name === 'ApiError' && NEVER.includes(e.code));
+    if (never) { await dropDraft(m); dispatchEvent(new Event('org-change')); }
+    const more = never ? ' Nothing of it was kept: you can start a team again, or join one.' : '';
+    if (w.F && w.F.alive) w.F.step('Your team could not be started', h('p', { role: 'alert' }, why(e) + more), h('div', { class: 'actions' }, closeBtn(w.F)));
+    else toast('Your team could not be started. ' + why(e) + more);
   }).finally(() => { if (starting === w) starting = null; });
   return w.done;
+}
+// discard(): Account's "Discard this team": a start that waits for the server is stopped and thrown away.
+export async function discard() {
+  const m = await load();
+  if (starting) { const w = starting; starting = null; await w.held.cancel(); }
+  await dropDraft(m);
 }
 
 /* ------------------------------------------------ joining ------------------------------------------------ */
@@ -361,17 +380,28 @@ export async function open(at, { mode = '', apps = '' } = {}) {
 }
 // carryOn(): at a start on a device that is in no team but has a team's cache: a start that was sealed and not yet
 // answered is sent again, and a join that was waiting waits again. Nothing is shown unless one of them finishes.
+// A join the server refuses at the next start for a reason that waiting will not change: the request is taken back
+// and the person told, once (offline, busy, seats and the like keep it waiting).
+const NOT_IN = ['not-invited', 'expired', 'not-found', 'other-team', 'in-team', 'devices', 'terms', 'ended'];
 export async function carryOn() {
   if (inTeam()) return;
   const m = await load();
-  if (await m.space.start.pending()) { if (await m.api.session()) await finishStart(m, null); return; }
+  // (not waited for: a start that cannot reach the server yet must not keep a join that was waiting from going on)
+  const started = await m.space.start.pending();
+  if (started && await m.api.session()) finishStart(m, null, { atStart: true });
   const j = await m.space.join.pending();
   // A team's copy on a device that is in no team, with nothing waiting in it (an erase made in a tab of an older
   // build leaves one behind) is an orphan, and is deleted at this start (§5.4): resume() does that by the engine's own
   // rule before it finds no team. A cache that only holds a sign-in is not one, and keeps it.
-  if (!j) { if (!flow && !inTeam()) { try { await m.space.resume(); } catch { /* locked, or gone already */ } } return; }
+  if (!j) { if (!started && !flow && !inTeam()) { try { await m.space.resume(); } catch { /* locked, or gone already */ } } return; }
   if (!(await m.api.session())) return;
-  try { const r = await m.space.join(j); if (r && typeof r === 'object') await arrived(m, null, r); else waitIn(m, null); } catch (e) { if (!(e && e.name === 'ApiError')) throw e; }
+  try { const r = await m.space.join(j); if (r && typeof r === 'object') await arrived(m, null, r); else waitIn(m, null); } catch (e) {
+    if (!(e && e.name === 'ApiError')) throw e;
+    if (!NOT_IN.includes(e.code)) return;
+    await m.space.join.cancel();
+    toast(e.code === 'not-invited' ? 'This device was not let in to the team. Ask your admin.' : 'Your request to join the team has ended. ' + why(e));
+    dispatchEvent(new Event('org-change'));
+  }
 }
 // pending() → 'start' | 'join' | '': what of this kind waits on this device (for Account).
 export async function pending() {

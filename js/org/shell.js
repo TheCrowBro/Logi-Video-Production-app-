@@ -365,11 +365,26 @@ export async function open(t, { front = false } = {}) {
   follow();
   return t;
 }
+// bring(t) → true when shown: a team that opened behind no screen of its own (a start finished at the next start) is
+// shown the way the switch shows it (§5.6's order), but only while nothing is open over the app and no walkthrough
+// runs. Otherwise it waits behind the switch: what the person is typing in their own Vdex stays theirs.
+export async function bring(t) {
+  await open(t);
+  const app = document.getElementById('app');
+  if (!app || app.inert || tourActive()) return false;
+  return show('team');
+}
 // resume(): at a start on a device that is in a team. From the cache alone, never the network. A copy that cannot
 // be opened is said in words once the app is drawn, and Vdex starts as the person's own.
 export async function resume() {
   try {
-    const t = await open(await space.resume());
+    const r = await space.resume(), app = document.getElementById('app');
+    // The team took longer to open than js/app.js waits, and the person is in a sheet of their own Vdex meanwhile: the
+    // team is not put on show under it (what they save there would go into the team). It waits behind the switch.
+    const under = !!r && !!drumOf.current() && !!app && app.inert && store.spaceShown() === r.id;
+    if (under) space.show(false);
+    const t = await open(r);
+    if (under) toast(`${name()} is open. Use the switch at the top to show it.`);
     // An admin who came back in by the recovery key and closed Vdex before the new key was set: the team takes nothing until it is.
     if (t && !goneWhy() && t.me.role === 'admin' && t.state.recovery && t.state.recovery.used) clear().then(() => import('./first-use.js')).then(m => m.newKey(t)).catch(() => {});
     return t;

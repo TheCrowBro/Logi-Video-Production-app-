@@ -6,7 +6,8 @@
 // The Team page, the chat and the archive are other tracks': the spec proves the places kept for them (they say so
 // while their module is missing, and are filled by a stand-in module written into the test's copy of the app).
 // ORG134=<letters> runs some groups only (a: the question, b: starting, c: joining and recovery, d: the switch,
-// e: Account and leaving, f: what other parts fill, and a device out of its team, g: small screens and the store apps).
+// e: Account and leaving, f: what other parts fill, and a device out of its team, g: small screens and the store apps,
+// h: what waits on the server, and what the person does meanwhile).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const { acceptTerms } = require('../helpers.cjs');
@@ -22,9 +23,10 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
 /* ------------------------------------------------ devices ------------------------------------------------ */
 let ips = 0;
 // A device: a browser context of its own. tour: false leaves the set-up walkthrough unseen (a brand-new device).
-async function newDevice(browser, { width = 420, height = 860, tour = true, init = null, at = '', setup = null, wait = '#rolodex .drum-btn', touch = false } = {}) {
+// blockSw: no service worker, so that a test may hold back one of the app's own files at a start.
+async function newDevice(browser, { width = 420, height = 860, tour = true, init = null, at = '', setup = null, wait = '#rolodex .drum-btn', touch = false, blockSw = false } = {}) {
   const ip = '10.78.' + Math.floor(++ips / 200) + '.' + (ips % 200 + 1);
-  const ctx = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { 'X-Test-IP': ip }, hasTouch: touch });
+  const ctx = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { 'X-Test-IP': ip }, hasTouch: touch, serviceWorkers: blockSw ? 'block' : 'allow' });
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   if (tour) await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} });
   await ctx.addInitScript(acceptTerms());
@@ -329,7 +331,11 @@ async function startGroup(browser, org) {
   await openPage(e);
   await e.page.waitForSelector('#orgSwitch', { timeout: 30000 });
   s = await look(e.page);
-  ok('…and once it can be, the start is finished without being asked for: the team opens', !!s.sw && s.sw.name === 'Night Shift' && s.tabs.includes('Team'), s);
+  ok('…and once it can be, the start is finished without being asked for: the team opens behind the switch (its screen was closed), and a line says where it is', !!s.sw && s.sw.name === 'My Vdex' && s.tabs.includes('Me') && /Night Shift is ready\. Use the switch at the top to open it\./.test(s.toast), s);
+  await e.page.evaluate(() => window.vdexTeam.show('team'));
+  await tryFor(async () => (await look(e.page)).tabs.includes('Team'), 5000);
+  s = await look(e.page);
+  ok('…the switch shows it', s.sw.name === 'Night Shift' && s.tabs.includes('Team'), s);
   ok('no script error', real(e).length === 0, real(e));
   await e.ctx.close();
   return d;
@@ -405,12 +411,12 @@ async function joinGroup(browser, org) {
   const made = await invite(admin, 'fay@example.com', { name: 'Fay', link: true, mail: false });
   const frag = made.link.slice(made.link.indexOf('#'));
   ok('a join link is the published address with the secret in its fragment only', /^https:\/\/vdex\.crowmade\.app\/index\.html#team=[A-Za-z0-9_-]{70,}$/.test(made.link), made.link);
-  const fay = await newDevice(browser);
+  const fay = await newDevice(browser, { init: () => { window.__h0 = history.length; } });
   await fay.page.evaluate(async p => { await (await import('./js/lock.js')).setPin(p); }, PIN);
   const mark = fay.requests.length;
   await openPage(fay, { at: 'index.html' + frag, wait: '.lock' });
-  r = await fay.page.evaluate(() => ({ href: location.href, n: history.length, org: !!window.vdexTeam, state: JSON.stringify(history.state) }));
-  ok('opened on a locked Vdex, the link’s secret is out of the address bar and the history while the lock screen is still up', !/#|team=/.test(r.href) && !fay.requests.slice(mark).some(q => /\/org\//.test(q)), [r, fay.requests.slice(mark).filter(q => /\/org\//.test(q))]);
+  r = await fay.page.evaluate(() => ({ href: location.href, n: history.length, h0: window.__h0, org: !!window.vdexTeam, state: JSON.stringify(history.state) }));
+  ok('opened on a locked Vdex, the link’s secret is out of the address bar and the history while the lock screen is still up (its entry replaced, none added)', !/#|team=/.test(r.href) && r.n === r.h0 && r.state === 'null' && !fay.requests.slice(mark).some(q => /\/org\//.test(q)), [r, fay.requests.slice(mark).filter(q => /\/org\//.test(q))]);
   ok('…and nothing kept it: not localStorage, not sessionStorage', await fay.page.evaluate(f => !JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]).includes(f.slice(7, 40)), frag));
   await unlock(fay.page);
   await sheetIs(fay.page, 'Join a team');
@@ -823,7 +829,7 @@ async function accountGroup(browser, org) {
   await tryFor(async () => (await look(m.page)).said, 12000);
   s = await look(m.page);
   let r = await m.page.evaluate(() => ({ space: !!localStorage.getItem('logi-space'), sw: !!document.getElementById('orgSwitch') }));
-  ok('offline, leaving waits and says so: nothing is removed yet', s.said === 'Could not reach Vdex. You will leave the team when the connection is back.' && r.space && r.sw, [s.said, r]);
+  ok('offline, leaving waits and says so, and how to take it back: nothing is removed yet', s.said === 'Could not reach Vdex. You will leave the team when the connection is back. Until then, Stay in the team takes it back.' && r.space && r.sw, [s.said, r]);
   await m.ctx.setOffline(false);
   await m.page.waitForFunction(() => !document.getElementById('orgSwitch'), null, { timeout: 45000 });
   await noSheet(m.page);
@@ -1050,6 +1056,230 @@ async function partsGroup(browser, org) {
   await only.ctx.close();
 }
 
+/* ============================== h: what waits on the server, and what the person does meanwhile ============================== */
+// A start, a join or a leave can wait for the server while the person goes on using Vdex; when it ends, nothing they
+// are doing in their own Vdex may end up in the team, a screen never says something waits that does not, and "Stay in
+// the team" means it.
+const crewForm = async (page, name) => { await page.evaluate(() => window.logiGo('crew')); await sleep(600); await page.locator('#app button', { hasText: 'Add crew member' }).first().click(); await page.waitForSelector('.sheet input[data-key=name]'); await page.fill('.sheet input[data-key=name]', name); };
+const saveForm = async page => { await page.locator('.sheet').last().locator('button', { hasText: /^Save$/ }).first().click(); await sleep(800); };
+const crewIn = page => page.evaluate(async () => { const st = await import('./js/store.js'), T = window.vdexTeam; return { shown: st.spaceShown(), mine: st.personalDb().crew.map(c => c.name), team: T && T.team && T.team.db ? (T.team.db.crew || []).map(c => c.name) : [], sheets: [...document.querySelectorAll('.sheet')].map(x => x.getAttribute('aria-label')), typed: (document.querySelector('.sheet input[data-key=name]') || {}).value }; });
+const startsSent = d => d.requests.filter(q => q === 'POST /org/teams').length;
+const startPending = page => page.evaluate(async () => (await import('./js/org/space.js')).start.pending());
+const heldNames = page => page.evaluate(async () => (await import('./js/org/api.js')).held.names());
+// Through the screens to "Starting your team", with POST /org/teams answered by `answer`; `close`: then Close.
+async function toStarting(org, d, email, name, answer, { close = true } = {}) {
+  await sheetIs(d.page, 'Start a team'); await signIn(org, d, email);
+  await sheetIs(d.page, 'Name your team'); await d.page.fill('#org-name', name); await tap(d.page, 'Continue');
+  await sheetIs(d.page, 'Your recovery key');
+  const key = await d.page.evaluate(() => [...document.querySelectorAll('.org-key-group')].map(g => g.textContent).join(' '));
+  await tap(d.page, 'I have written it down'); await sheetIs(d.page, 'Type the recovery key back');
+  await d.ctx.route('**/org/teams', answer);
+  await d.page.fill('#org-key-back', key); await tap(d.page, 'Check it');
+  if (!close) return;
+  await sheetIs(d.page, 'Starting your team');
+  await tryFor(async () => /Could not reach Vdex/.test((await look(d.page)).text), 12000);
+  await tap(d.page, 'Close'); await noSheet(d.page);
+}
+const lose = r0 => r0.abort();
+const refuseWith = code => r0 => r0.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: code }) });
+// Each part runs to its end or says where it stopped, and the next part runs either way.
+const part = async (name, fn) => { try { await fn(); } catch (e) { ok(name + ': the part ran to its end', false, String((e && e.stack) || e).slice(0, 600)); } };
+async function heldGroup(browser, org) {
+  let r, s, a, sent;
+  await part('a start behind a form', async () => {
+  // --- a start that waits, its screen closed, and the person typing in their own Vdex when it goes through ---
+  const p = await newDevice(browser, { at: 'index.html#team=start' });
+  await toStarting(org, p, 'pia@example.com', 'Held Start', lose);
+  await crewForm(p.page, 'PERSONAL-ONLY Sam');
+  await p.ctx.unroute('**/org/teams', lose);
+  await p.page.evaluate(() => dispatchEvent(new Event('online')));
+  await p.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await sleep(800);
+  r = await crewIn(p.page); s = await look(p.page);
+  ok('a start that goes through after its screen was closed does not put the team on show: the person’s own Vdex stays, the form they are typing in is as it was, and a line says where the team is', r.shown === null && r.sheets.includes('Add trusted crew') && r.typed === 'PERSONAL-ONLY Sam' && s.sw.name === 'My Vdex' && /Held Start is ready\. Use the switch at the top to open it\./.test(s.toast), [r, s.sw, s.toast]);
+  await saveForm(p.page); r = await crewIn(p.page);
+  ok('…what they save there is saved in their own Vdex, never in the team', r.mine.includes('PERSONAL-ONLY Sam') && !r.team.includes('PERSONAL-ONLY Sam'), r);
+  ok('no script error (a start behind a form)', real(p).length === 0, real(p));
+  await p.ctx.close();
+  });
+
+  await part('a slow team behind a form', async () => {
+  // --- a team that takes longer to open than a start waits for, with the person in a form of their own meanwhile ---
+  const q = await adminDevice(browser, org, 'quill@example.com', 'Slow Open', { blockSw: true });
+  const slowEngine = async r0 => { await sleep(3500); try { await r0.continue(); } catch (e) { /* page gone */ } };
+  await q.ctx.route('**/js/org/space.js', slowEngine);
+  await openPage(q);
+  await crewForm(q.page, 'PERSONAL-ONLY Kim');
+  await q.page.waitForSelector('#orgSwitch', { timeout: 30000 }); await sleep(800);
+  r = await crewIn(q.page); s = await look(q.page);
+  ok('a team that finishes opening after the app was drawn, while a form of the person’s own is open: it waits behind the switch, the form is as it was, and a line says so (by the team’s name once the device has read it)', r.shown === null && r.typed === 'PERSONAL-ONLY Kim' && s.sw.name === 'My Vdex' && /(Slow Open|Your team) is open\. Use the switch at the top to show it\./.test(s.toast), [r, s.sw, s.toast]);
+  await saveForm(q.page); r = await crewIn(q.page);
+  ok('…what is saved goes into their own Vdex', r.mine.includes('PERSONAL-ONLY Kim') && !r.team.includes('PERSONAL-ONLY Kim'), r);
+  await q.ctx.unroute('**/js/org/space.js', slowEngine);
+  await q.ctx.close();
+  });
+
+  await part('a start finished at the next start', async () => {
+  // --- a start still waiting when Vdex was closed, finished at the next start: shown when nothing is open over the
+  // app (as the switch would show it), behind the switch while the person is in a form of their own ---
+  const g = await newDevice(browser, { at: 'index.html#team=start' });
+  await toStarting(org, g, 'gil@example.com', 'Next Start', lose);
+  await openPage(g); await sleep(2500);
+  await g.ctx.unroute('**/org/teams', lose);
+  await g.page.evaluate(() => dispatchEvent(new Event('online')));
+  await g.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await sleep(800);
+  r = await crewIn(g.page); s = await look(g.page);
+  ok('a start finished at the next start, with nothing open over the app: the team is shown, and a line says it is ready', r.shown !== null && s.sw.name === 'Next Start' && /Next Start is ready\./.test(s.toast) && !/Use the switch/.test(s.toast) && !s.sheet, [r, s.sw, s.toast, s.sheet]);
+  ok('no script error (a start finished at the next start)', real(g).length === 0, real(g));
+  await g.ctx.close();
+  const k = await newDevice(browser, { at: 'index.html#team=start' });
+  await toStarting(org, k, 'kai@example.com', 'Next Behind', lose);
+  await openPage(k); await sleep(2500);
+  await crewForm(k.page, 'PERSONAL-ONLY Lou');
+  await k.ctx.unroute('**/org/teams', lose);
+  await k.page.evaluate(() => dispatchEvent(new Event('online')));
+  await k.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await sleep(800);
+  r = await crewIn(k.page); s = await look(k.page);
+  ok('…and with a form of the person’s own open: the team waits behind the switch, the form is as it was, and a line says where the team is', r.shown === null && r.typed === 'PERSONAL-ONLY Lou' && s.sw.name === 'My Vdex' && /Next Behind is ready\. Use the switch at the top to open it\./.test(s.toast), [r, s.sw, s.toast]);
+  await saveForm(k.page); r = await crewIn(k.page);
+  ok('…what is saved goes into their own Vdex', r.mine.includes('PERSONAL-ONLY Lou') && !r.team.includes('PERSONAL-ONLY Lou'), r);
+  await k.ctx.close();
+  });
+
+  await part('starts refused', async () => {
+  // --- a start the server refuses for good: said, thrown away, and the ways on are offered again ---
+  const n = await newDevice(browser, { at: 'index.html#team=start' });
+  await toStarting(org, n, 'nia@example.com', 'Never Team', refuseWith('beta'), { close: false });
+  await sheetIs(n.page, 'Your team could not be started', 15000);
+  s = await look(n.page);
+  ok('a start the server refuses for good says why, and that nothing of it was kept', /Teams are not open to everyone yet, and this address is not on the list\. Nothing of it was kept: you can start a team again, or join one\./.test(s.text) && await startPending(n.page) === false, s.text);
+  await tap(n.page, 'Close'); await noSheet(n.page);
+  await mount(n.page); a = await account(n.page);
+  ok('…Account offers Start a team and Join a team again', a.buttons.join() === 'Start a team,Join a team,Delete my organisation sign-in', a);
+  sent = startsSent(n);
+  await openPage(n); await sleep(2500);
+  ok('…and the next start sends nothing', startsSent(n) === sent && !(await look(n.page)).sw, [startsSent(n), sent]);
+  await n.ctx.unroute('**/org/teams');
+  // refused for good at a later start, behind no screen
+  const n2 = await newDevice(browser, { at: 'index.html#team=start' });
+  await toStarting(org, n2, 'noa@example.com', 'Later Refused', lose);
+  await n2.ctx.unroute('**/org/teams', lose);
+  const terms = refuseWith('terms'); await n2.ctx.route('**/org/teams', terms);
+  await openPage(n2);
+  await tryFor(async () => /Your team could not be started/.test((await look(n2.page)).toast), 15000);
+  s = await look(n2.page);
+  ok('a waiting start refused for good at the next start: said once, and thrown away', /Your team could not be started\. This Vdex is out of date for teams\..*Nothing of it was kept/.test(s.toast) && await tryFor(async () => (await startPending(n2.page)) === false, 5000) === true, s.toast);
+  sent = startsSent(n2);
+  await openPage(n2); await sleep(2500);
+  ok('…the start after it sends nothing', startsSent(n2) === sent, [startsSent(n2), sent]);
+  await n2.ctx.close();
+  // a waiting start thrown away on the person's word, in Account
+  await n.page.evaluate(() => import('./js/org/first-use.js').then(m0 => { m0.open('start'); }));
+  await toStarting(org, n, 'nia@example.com', 'Never Team', lose);
+  await mount(n.page); a = await account(n.page);
+  ok('a start that waits: Account says so, and offers to finish it, to join a team instead, or to throw it away', /A team you started is saved on this device and is not on Vdex’s server yet\./.test(a.text) && a.buttons.join() === 'Finish starting it,Join a team,Discard this team,Delete my organisation sign-in', a);
+  await press(n.page, 'Discard this team'); await sheetIs(n.page, 'Throw away this team?');
+  s = await look(n.page);
+  ok('…throwing it away is asked once more, and says what the recovery key still does', /If it did reach Vdex’s server after all, the recovery key you wrote down still lets you back in to it\./.test(s.text) && s.buttons.join() === 'Throw it away,Keep it', s);
+  await tap(n.page, 'Throw it away'); await noSheet(n.page);
+  sent = startsSent(n);
+  await n.ctx.unroute('**/org/teams', lose);
+  await n.page.evaluate(() => dispatchEvent(new Event('online'))); await sleep(2500);
+  a = await account(n.page); s = await look(n.page);
+  ok('…then nothing waits, nothing more is sent or said, and Account offers Start a team again', await startPending(n.page) === false && startsSent(n) === sent && !s.sw && !/could not be started/.test(s.toast) && /^This Vdex is personal\./.test(a.text) && a.buttons.includes('Start a team'), [startsSent(n), sent, s.toast, a]);
+  ok('no script error (starts refused)', real(n).length === 0, real(n));
+  await n.ctx.close();
+  });
+
+  // --- leaving, held offline, and "Stay in the team"; then the history alert, and joins that wait (one team) ---
+  const ad = await adminDevice(browser, org, 'quin@example.com', 'Stay Team');
+  const m = await memberDevice(browser, org, ad, 'rae@example.com', { name: 'Rae' });
+  await tryFor(async () => (await look(m.page)).sw.name === 'Stay Team', 15000);
+  const token = await m.page.evaluate(async () => (await (await import('./js/org/api.js')).session()).token);
+  await mount(m.page); a = await account(m.page);
+  ok('Account for a member reads as words, with no stray "null" in it', /^Stay Team You are a member\./.test(a.text) && !/null/.test(a.text), a.text);
+  const leaveOffline = async () => { await m.ctx.setOffline(true); await press(m.page, 'Leave team'); await sheetIs(m.page, 'Leave Stay Team?'); await m.page.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click(); await tryFor(async () => (await look(m.page)).said, 12000); };
+  const stillIn = async () => { await m.ctx.setOffline(false); await m.page.evaluate(() => dispatchEvent(new Event('online'))); await sleep(6000); const x = await m.page.evaluate(() => ({ space: !!localStorage.getItem('logi-space'), sw: !!document.getElementById('orgSwitch') })); x.held = await heldNames(m.page); x.me = (await org.fetch('/org/me', { token })).body; return x; };
+  await part('leaving, taken back', async () => {
+  await leaveOffline();
+  await tap(m.page, 'Stay in the team'); await noSheet(m.page);
+  await tryFor(async () => /still in/.test((await look(m.page)).toast), 5000);
+  s = await look(m.page);
+  ok('offline, "Stay in the team" takes back a leave that waits, and says so', /You are still in Stay Team\. The leave was cancelled\./.test(s.toast), s.toast);
+  r = await stillIn();
+  ok('…once the connection is back the member is still in the team, on this device and on Vdex’s server, and nothing waits to leave', r.space && r.sw && !r.held.includes('leave') && !!(r.me && r.me.in), r);
+  await leaveOffline();
+  await closeSheet(m.page); await noSheet(m.page);
+  await tryFor(async () => /waiting for the connection/.test((await account(m.page)).text), 5000);
+  a = await account(m.page);
+  ok('closed with its ✕, the leave goes on waiting: Account says so, with "Stay in the team" where Leave team was', /Leaving Stay Team is waiting for the connection\./.test(a.text) && a.buttons.includes('Stay in the team') && !a.buttons.includes('Leave team'), a);
+  await press(m.page, 'Stay in the team');
+  r = await stillIn();
+  await openPage(m); await sleep(3000);
+  r.after = await m.page.evaluate(() => !!localStorage.getItem('logi-space') && !!document.getElementById('orgSwitch'));
+  ok('…and "Stay in the team" there takes it back too, for this start and the next', r.space && r.sw && r.after && !r.held.includes('leave') && !!(r.me && r.me.in), r);
+  });
+  await m.ctx.setOffline(false);
+  if (!(await m.page.evaluate(() => !!window.vdexTeam).catch(() => false))) { await openPage(m); await m.page.waitForSelector('#orgSwitch', { timeout: 20000 }).catch(() => {}); }
+
+  await part('leaving under the history alert', async () => {
+  // --- the history alert: no Leave team, and a leave on its way meets it ---
+  const raise = page => page.evaluate(() => { const x = window.vdexTeam.team._; x.gone = 'alert'; x.alert = { why: 'test', detail: '', at: Date.now() }; x.emit('alert', { ...x.alert }); });
+  await raise(m.page);
+  await sheetIs(m.page, 'Stay Team is paused on this device', 15000); await closeSheet(m.page); await noSheet(m.page);
+  await mount(m.page); await sleep(500); a = await account(m.page);
+  ok('while the history alert is up Account offers no Leave team (this device can send no leaving), and says the address is still in the team on the server', !a.buttons.includes('Leave team') && /You are still in Stay Team on Vdex’s server\. To leave it, Check again first, or ask your admin to remove you\./.test(a.text) && a.buttons.includes('Remove Stay Team from this device'), a);
+  await m.page.evaluate(() => { window.vdexTeam.team._.gone = ''; dispatchEvent(new Event('org-change')); }); await sleep(500);
+  await press(m.page, 'Leave team'); await sheetIs(m.page, 'Leave Stay Team?');
+  await raise(m.page); await sleep(300);
+  await m.page.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click();
+  await sheetIs(m.page, 'Remove Stay Team from this device?', 10000);
+  s = await look(m.page); r = (await org.fetch('/org/me', { token })).body;
+  ok('…an alert that came up while Leave team was open: no "You have left", the copy’s removal is asked instead, and the address is still in the team on the server', !/You have left/.test(s.toast) && !!(r && r.in), [s.toast, r]);
+  await tap(m.page, 'Keep it');
+  ok('no script error (leaving)', real(m).length === 0, real(m));
+  });
+  await m.ctx.close();
+
+  await part('a join refused at a start', async () => {
+  // --- a join that waits, refused for good at a later start ---
+  await ad.page.evaluate(() => window.vdexTeam.team.admin.settings({ admit: 'strict' })); await settle(ad.page);
+  const inv = await invite(ad, 'uma@example.com'); await settle(ad.page);
+  const x = await newDevice(browser, { at: 'index.html#team=join' });
+  await sheetIs(x.page, 'Join a team'); await signIn(org, x, 'uma@example.com');
+  await sheetIs(x.page, 'You are invited'); await tap(x.page, 'Join'); await sheetIs(x.page, 'Waiting for your admin', 20000);
+  await tap(x.page, 'Close'); await noSheet(x.page);
+  await mount(x.page); a = await account(x.page);
+  ok('a join that waits: Account says so in words that are true in a team of either kind', /This device is waiting to be let in to a team\. Vdex tells you when it is in\./.test(a.text) && a.buttons.includes('Cancel my request'), a);
+  await x.page.close(); x.page = null;
+  await ad.page.evaluate(mid => window.vdexTeam.team.admin.uninvite(mid), inv.mid); await settle(ad.page);
+  await openPage(x);
+  await tryFor(async () => /not let in/.test((await look(x.page)).toast), 15000);
+  s = await look(x.page);
+  await mount(x.page); a = await account(x.page);
+  r = await x.page.evaluate(async () => (await import('./js/org/space.js')).join.pending());
+  ok('…the invitation withdrawn meanwhile: the next start says the device was not let in, the request is taken back, and Account no longer says it waits', /This device was not let in to the team\. Ask your admin\./.test(s.toast) && r === null && !/waiting/.test(a.text) && a.buttons.includes('Join a team'), [s.toast, r, a]);
+  await x.ctx.close();
+  });
+
+  await part('a start and a join both waiting', async () => {
+  // --- a start that waits does not hold back a join that waits ---
+  await invite(ad, 'val@example.com'); await settle(ad.page);
+  await ad.page.close(); ad.page = null;
+  const y = await newDevice(browser, { at: 'index.html#team=join' });
+  await sheetIs(y.page, 'Join a team'); await signIn(org, y, 'val@example.com');
+  await sheetIs(y.page, 'You are invited'); await tap(y.page, 'Join'); await sheetIs(y.page, 'Waiting for your admin', 20000);
+  await tap(y.page, 'Close'); await noSheet(y.page);
+  await y.page.evaluate(async () => { const sp = await import('./js/org/space.js'), d0 = await sp.start.draft({ name: 'Both At Once', email: 'val@example.com' }); await sp.start.confirm(d0.secret); });
+  await y.ctx.route('**/org/teams', lose);
+  const mark = y.requests.length;
+  await openPage(y);
+  r = await tryFor(async () => y.requests.slice(mark).includes('POST /org/join'), 10000);
+  ok('at a start with both a team being started (that cannot reach the server) and a join waiting, the join is taken up again too', r === true && y.requests.slice(mark).includes('POST /org/teams'), y.requests.slice(mark).filter(q => /\/org\/(join|teams)/.test(q)));
+  await y.ctx.close();
+  });
+  await ad.ctx.close();
+}
+
 /* ============================== g: small screens, large text, and the store and desktop apps ============================== */
 // What does not fit: a page or a sheet that scrolls sideways, a control or a line that runs off the screen, a target too small to tap.
 const fits = (page, sel = '') => page.evaluate(q => {
@@ -1202,6 +1432,7 @@ async function smallGroup(browser, org) {
     if (want('e')) await accountGroup(browser, org);
     if (want('f')) await partsGroup(browser, org);
     if (want('g')) await smallGroup(browser, org);
+    if (want('h')) await heldGroup(browser, org);
     if (want('c')) { const c = await joinGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
