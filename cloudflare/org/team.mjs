@@ -888,6 +888,7 @@ export class Team {
       if (!isObj(b.entry) || b.entry.op !== 'end') refuse('bad-request');
       const code = await mailbox(this.env, x.ah, 'code', { ah: x.ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });
       if (code.status !== 200) refuse(code.body.error === 'tries' ? 'tries' : 'code');
+      await hooks.onEnd?.(this.face(), b); // S2 (§12): the team's subscriptions are cancelled at Stripe before its data goes
       await this.append({ prev: b.entry.prev, entries: [b.entry] }, x, { end: true });
       this.bye(() => true, 'ended'); // each pulls, and believes the entry it then verifies
       await this.destroy({ keepLog: true, members: st });

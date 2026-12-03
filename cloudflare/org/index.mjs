@@ -66,12 +66,13 @@ export const hooks = {
 // and days (notices.mjs), what the alarm does for a team's deadlines (alarms.mjs) and the owner's tools (admin.mjs).
 // `call` runs inside a team's own object, and only for the names below: no route hands it a name of a device's choosing.
 import { billing, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook } from './billing.mjs';
-import { onStart, onAlarm } from './alarms.mjs';
+import { onStart, onAlarm, onEnd } from './alarms.mjs';
 import { mail } from './notices.mjs';
 import { admin, adminCall } from './admin.mjs';
 const CALLS = { __proto__: null, ...calls, admin: adminCall }; // the names are this track's own: only billing.mjs and admin.mjs call in
 Object.assign(hooks, {
   billing, mayWrite, maySeat, quota, onStart, onAlarm, mail,
+  onEnd, // (team, body of POST /t/:t/end): the admin is deleting the team; S1's op_end asks before it takes the `end` entry. A refusal keeps the team
   call: (team, name, body, me) => CALLS[name](team, body, me),
   routes: { buy, buyTicket, billing: billingRoute, webhook, admin, price },
 });
