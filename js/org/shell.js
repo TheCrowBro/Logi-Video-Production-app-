@@ -16,7 +16,7 @@ import * as space from './space.js';
 import * as outbox from './outbox.js';
 import { CacheError } from './idb.js';
 import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, roomOfBooking } from './proto.js';
-import { css } from './where.js';
+import { css, maySell } from './where.js';
 export { css };
 
 const drumOf = window.logiShell;
@@ -55,9 +55,13 @@ const standIn = {
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => { import('../pages/team.js?again=' + ++tries).then(m => { teamPage = m.team; if (drumFor === 'team') drumOf.retab(sections(), 'team'); }, () => toast('The Team page ' + MISSING)); } }, 'Try again'))));
   },
 };
-// A notice in words, whatever its kind: one that carries its own text says that; one this build has no words for is
-// still shown, never dropped (the Team page, track U2's, words each kind fully).
-export const noticeText = n => (n && typeof n.text === 'string' && n.text.trim()) || `Your team has a notice for you (${String((n && n.kind) || 'notice')}). Open the Team page to read it.`;
+// A notice in words, whatever its kind: one that carries its own text says that; one about history names the member
+// whose device signed it (rulings: one member's device never raises the history alert, it is told this way); one
+// this build has no words for is still shown, never dropped (the Team page, track U2's, words each kind fully).
+const who = mid => { const m = team && mid ? team.member(mid) : null; return (m && (m.name || m.email)) || ''; };
+const history = n => { const w = who(n.mid); return `${w || 'A member'}’s device and this device do not agree about the team’s history. If ${w || 'they'} did not do this on purpose, tell your admin.`; };
+export const noticeText = n => (n && typeof n.text === 'string' && n.text.trim()) || (n && n.kind === 'history' && history(n))
+  || `Your team has a notice for you (${String((n && n.kind) || 'notice')}). Open the Team page to read it.`;
 const LOAD = {
   bookings: () => import('../pages/bookings.js').then(m => m.bookings),
   crew: () => import('../pages/crew.js').then(m => m.crew),
@@ -273,6 +277,9 @@ const V = {
   get team() { return team; },
   member: mid => team.member(mid), members: () => team.members(),
   billing: () => team.billing,
+  // sell() → true only where Buy, prices and seats may be drawn: never in a store app (§12.9), and elsewhere only while
+  // the server's last billing answer (GET billing, or a `bill` frame) says `sell: true` (an admin, while it is on sale).
+  sell: () => maySell() && !!(team.billing && team.billing.sell === true),
   on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); return team.on(event, fn); },
   unread(room) { const c = parts.chat && parts.chat.mod; return c && room ? c.unread(room) : unread(room); },
   chatSlot: (el, opts) => slot('chat', el, m => m.slot(el, opts)),

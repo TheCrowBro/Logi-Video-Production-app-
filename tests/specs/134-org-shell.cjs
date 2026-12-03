@@ -789,7 +789,9 @@ async function accountGroup(browser, org) {
   // --- in a team, as its admin ---
   const d = await adminDevice(browser, org, 'gil@example.com', 'Low Tide');
   await addBooking(d, 'b1', 'TEAM-ONLY tide'); await settle(d.page);
-  await mount(d.page); a = await account(d.page);
+  await mount(d.page);
+  await tryFor(async () => /The archive could not be loaded/.test((await account(d.page)).text), 10000);   // (two fetches of a module that is not there fail first)
+  a = await account(d.page);
   ok('Account in a team, for its admin: the team’s name, the role, what is showing with Switch, My devices, and why an admin cannot leave', /^Low Tide You are its admin\./.test(a.text) && /Showing: Low Tide/.test(a.text) && /An admin cannot leave\. To delete the team: Team → Team settings → Delete this team\./.test(a.text) && a.buttons.includes('Switch') && a.buttons.includes('My devices') && !a.buttons.includes('Leave team') && !a.buttons.includes('Start a team'), a);
   ok('…the place for "Download everything" says so while that part of Vdex cannot be loaded', /The archive could not be loaded\. Check the connection and try again\./.test(a.text) && a.buttons.includes('Try again'), a);
   await press(d.page, 'Switch');
@@ -887,8 +889,19 @@ async function partsGroup(browser, org) {
   const d = await adminDevice(browser, org, 'kit@example.com', 'North Quay'), page = d.page;
   await addBooking(d, 'b1', 'TEAM-ONLY quay'); await settle(page);
   let r = await page.evaluate(() => { const T = window.vdexTeam; let threw = ''; try { T.on('sync', () => {}); } catch (e) { threw = e.message; } const off = T.on('change', () => {}); return { keys: Object.keys(Object.getOwnPropertyDescriptors(T)).sort().join(), id: /^t_/.test(T.id), name: T.name, me: Object.keys(T.me).join() + ':' + T.me.role, threw, off: typeof off, team: T.team.tid === T.id, members: T.members().map(m => m.role).join(), member: T.member(T.me.mid).email, can: T.can('admin') && T.can('money') && T.can('bookings'), un: JSON.stringify(T.unread('g')) + JSON.stringify(T.unread()) }; });
-  ok('window.vdexTeam has the members the design gives it (with roomOf and paused beside them)', r.keys === 'archiveCard,billing,can,chatCard,chatSlot,everythingButton,id,me,member,members,name,offers,on,openChat,paused,roomOf,show,team,unread' && r.id && r.name === 'North Quay' && r.me === 'mid,role,pages:admin' && r.team && r.members === 'admin' && r.member === 'kit@example.com' && r.can === true, r);
+  ok('window.vdexTeam has the members the design gives it (with roomOf, paused and sell beside them)', r.keys === 'archiveCard,billing,can,chatCard,chatSlot,everythingButton,id,me,member,members,name,offers,on,openChat,paused,roomOf,sell,show,team,unread' && r.id && r.name === 'North Quay' && r.me === 'mid,role,pages:admin' && r.team && r.members === 'admin' && r.member === 'kit@example.com' && r.can === true, r);
   ok('…on() takes the six events of the design, gives back a way to stop, and refuses any other name (the engine’s own `sync` among them)', r.threw === 'no such event: sync' && r.off === 'function' && r.un === '{"n":0,"mention":false}{"n":0,"mention":false,"bookings":0}', r);
+
+  // --- billing's one answer for Buy and prices: the server's `sell`, and never in a store app ---
+  r = await page.evaluate(() => {
+    const T = window.vdexTeam, x = T.team._, had = x.billing, mark = localStorage.getItem('vdex-licence'), out = [T.billing() === x.billing];
+    for (const b of [null, { state: 'trial' }, { state: 'trial', sell: false }, { state: 'trial', sell: 'yes' }, { state: 'trial', sell: true }]) { x.billing = b; out.push(T.sell()); }
+    let kept = {}; try { kept = JSON.parse(mark) || {}; } catch (e) { /* none */ }
+    localStorage.setItem('vdex-licence', JSON.stringify({ ...kept, play: true })); out.push(T.sell());
+    if (mark === null) localStorage.removeItem('vdex-licence'); else localStorage.setItem('vdex-licence', mark);
+    x.billing = had; return out.join();
+  });
+  ok('sell() is true only while the server’s last billing answer says sell: true, and never in a store app', r === 'true,false,false,false,false,true,false', r);
 
   // --- the modules are not there: each place says so ---
   await page.evaluate(() => window.logiGo('team')); await sleep(600);
@@ -902,6 +915,9 @@ async function partsGroup(browser, org) {
   await d.page.evaluate(async () => { const x = window.vdexTeam.team._; x.notices.push({ id: 'n-odd', kind: 'signer-odd', text: 'Dan’s device and this device do not agree about the team’s history. Compare safety codes with Dan.', at: Date.now(), seen: false }, { id: 'n-new', kind: 'something-new', at: Date.now(), seen: false }); x.emit('notice', {}); window.logiGo('bookings'); await new Promise(r0 => setTimeout(r0, 200)); window.logiGo('team'); await new Promise(r0 => setTimeout(r0, 600)); });
   r = await d.page.evaluate(() => [...document.querySelectorAll('#app .org-notices li')].map(li => li.textContent));
   let s = await look(d.page);
+  await d.page.evaluate(async () => { const x = window.vdexTeam.team._; x.notices.push({ id: 'n-hist', kind: 'history', mid: window.vdexTeam.me.mid, did: 'd-x', at: Date.now(), seen: false }, { id: 'n-hist2', kind: 'history', mid: 'm-nobody', at: Date.now(), seen: false }); x.emit('notice', {}); window.logiGo('bookings'); await new Promise(r0 => setTimeout(r0, 200)); window.logiGo('team'); await new Promise(r0 => setTimeout(r0, 600)); });
+  const hist = await d.page.evaluate(() => [...document.querySelectorAll('#app .org-notices li')].map(li => li.textContent));
+  ok('a device that disagrees about the team’s history is a notice that names its member, never the alert', hist.includes('kit@example.com’s device and this device do not agree about the team’s history. If kit@example.com did not do this on purpose, tell your admin.') && hist.includes('A member’s device and this device do not agree about the team’s history. If they did not do this on purpose, tell your admin.') && !(await look(d.page)).sheet, hist);
   ok('a notice of a kind this build has no words for is shown with its own text, never dropped; one without text still says there is something to read', r.includes('Dan’s device and this device do not agree about the team’s history. Compare safety codes with Dan.') && r.includes('Your team has a notice for you (something-new). Open the Team page to read it.') && /2 notices to read on the Team page/.test(s.sw.label) && s.sw.dot, [r, s.sw]);
 
   await d.page.evaluate(() => { for (const n of window.vdexTeam.team._.notices) n.seen = true; });
@@ -1008,6 +1024,30 @@ async function partsGroup(browser, org) {
   s = await look(other);
   ok('where the browser cannot share a team between tabs, the second tab says so and shows the person’s own Vdex', /Your team is open in another tab of this browser\. This tab shows your own Vdex\./.test(s.text) && !s.sw && s.tabs.includes('Me') && !!(await look(old.page)).sw, s);
   await old.ctx.close();
+  // an orphan (§5.4): a team's copy with no mark that the device is in a team (an erase in a tab of an older build
+  // leaves one behind) is deleted at the next start; a copy that only holds a sign-in is not one, and stays
+  const caches = page => page.evaluate(async () => (await indexedDB.databases()).map(x => x.name).filter(n => n === 'logi-team').length);
+  const orphan = await adminDevice(browser, org, 'vic@example.com', 'Left Behind');
+  await orphan.page.close(); orphan.page = null;
+  const side = await orphan.ctx.newPage(); await side.goto(URL0 + 'privacy.html');
+  await side.evaluate(() => localStorage.removeItem('logi-space'));
+  ok('(an orphan is made: the mark is gone, and the copy and its offline files are there)', await caches(side) === 1 && await side.evaluate(() => caches.has('logi-org')));
+  await side.close();
+  await openPage(orphan);
+  r = await tryFor(async () => (await caches(orphan.page)) === 0 && !(await orphan.page.evaluate(() => caches.has('logi-org'))), 15000);
+  s = await look(orphan.page);
+  ok('a team’s copy left behind on a device that is in no team is deleted at the next start, with its offline files, and nothing is shown', r === true && !s.sw && !s.sheet && s.tabs.includes('Me'), [r, s]);
+  await orphan.ctx.close();
+  const only = await newDevice(browser, { at: 'index.html#team=start' });
+  await sheetIs(only.page, 'Start a team');
+  await signIn(org, only, 'wyn@example.com');
+  await sheetIs(only.page, 'Name your team'); await tap(only.page, 'Not now'); await noSheet(only.page);
+  await openPage(only);
+  await sleep(3000);
+  r = await only.page.evaluate(async () => !!(await (await import('./js/org/api.js')).session()));
+  ok('…while a copy that only holds a sign-in is kept at the next start, with the sign-in', await caches(only.page) === 1 && r === true, [await caches(only.page), r]);
+  ok('no script error (an orphan)', real(only).length === 0, real(only));
+  await only.ctx.close();
 }
 
 /* ============================== g: small screens, large text, and the store and desktop apps ============================== */
