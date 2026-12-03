@@ -25,8 +25,9 @@ const HOUR = 3600e3, MIN = 60e3;
 const KEPT_AFTER_END = 7 * DAY; // how long an ended team's log stays, so its devices can verify the `end` entry (§7.6)
 // While a team is read-only, only these operations are taken (§7.5 step 3).
 const READONLY_OPS = ['drop', 'remove', 'leave', 'uninvite', 'lapse', 'rotate', 'recovery', 'end'];
-// The membership changes an admin's device is never refused for the team's day of requests (count()).
-const DAY_FREE_OPS = ['drop', 'remove', 'lapse', 'uninvite', 'rotate', 'pages'];
+// The membership changes an admin's device is never refused for the team's day of requests (count()); and the admin's
+// `end`, whose subscriptions S2 has cancelled at Stripe before the log takes it (op_end), so it must not then be refused.
+const DAY_FREE_OPS = ['drop', 'remove', 'lapse', 'uninvite', 'rotate', 'pages', 'end'];
 const B22 = /^[A-Za-z0-9_-]{22}$/, FID = /^[A-Za-z0-9_-]{1,64}$/, MID = /^m_[A-Za-z0-9_-]{16}$/, DID = /^d_[A-Za-z0-9_-]{22}$/;
 const isInt = v => Number.isSafeInteger(v);
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);

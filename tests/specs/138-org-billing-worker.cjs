@@ -967,6 +967,13 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('an `end` that the log refuses (an entry 20 minutes ahead of the server\'s clock, a signature that does not hold, a time not after the last entry\'s) cancels nothing: the team stays paid, its subscription runs on at Stripe and in the Meter, and nothing goes on the owner\'s list', refusedE.every(r => r.status === 422) && refusedE[0].body.why === 'time' && pe.s.status === 'active' && S.cancelled.length === calls0 && mapped && stillE.state === 'paid' && !org.logs.slice(logs0).some(l => l.message === 'org owed ' + e.tid), J([refusedE.map(r => r.status + ' ' + J(r.body)), pe.s.status, mapped, stillE.state]));
       const endE = await endTeam(e, await e.admin.entry('end', {}));
       ok('…and the same team\'s `end`, sent right, is taken: its subscription is cancelled and the team goes', endE.status === 200 && pe.s.status === 'canceled', J([endE.status, pe.s.status]));
+      // An admin whose share of the team's day is used up (a day of 4 requests here, so a quarter is one, and its sync
+      // has taken it) is refused an ordinary request, and still deletes the team: the subscription is cancelled before
+      // the log takes the `end`, so the log must not then refuse it for the day and leave the team without it.
+      const hd = await newTeam(), phd = await pays(hd); await all(hd, phd.events); await hd.admin.sync();
+      const entryD = await hd.admin.entry('end', {}); await org.set({ limits: { requestsDay: 4 } });
+      const lookD = await hd.admin.api('GET', hd.T + '/billing'), endD = await endTeam(hd, entryD); await org.set({ limits: { requestsDay: null } });
+      ok('an admin whose share of the team\'s day is used up is refused the billing look (`busy-day`) and still deletes the team: the `end` is not refused for the day once its subscription has been cancelled', lookD.status === 429 && lookD.body.error === 'busy-day' && endD.status === 200 && phd.s.status === 'canceled' && (await org.peek({ team: hd.tid })).going !== undefined, J([lookD.status, lookD.body, endD.status, endD.body, phd.s.status]));
 
       // The alarm finds a payment whose event is late, and Stripe fails the cancellation of the older base that was
       // refunded: nothing of that payment is kept, so when its event comes the payment is taken whole, the old base is
