@@ -127,7 +127,8 @@ export class Team {
     const m = st.members[mid];
     return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
-  // The device's kind ('web', 'play', 'ios', 'desktop'): its token's, or (a socket, which carries none) the one it came in with.
+  // The device's kind ('web', 'play', 'ios', 'desktop'): its latest sign-in's, from its token (a socket's ticket carries
+  // it on, so `hello` and the `bill` frames follow the same sign-in as a pull, §12.9), else the one it came in with.
   kindOf(x) { return String(x.kind || (this.one('SELECT kind FROM devs WHERE did = ?', String(x.did)) || {}).kind || 'web'); }
   admin(x) { const me = this.device(x); if (!me.admin) refuse('forbidden'); return me; }
   // A request by a device of the team: counted against the team's day, and against its member's quarter of it (all
@@ -220,7 +221,7 @@ export class Team {
     let x; try { x = JSON.parse(request.headers.get('x-org') || '{}'); } catch { x = {}; }
     this.tid = x.tid || this.tid;
     try {
-      const me = this.device({ did: x.did }), t = now();
+      const me = this.device({ did: x.did, kind: x.kind }), t = now();
       if (this.one('SELECT id FROM tickets WHERE id = ?', String(x.id))) refuse('unauthorised');
       this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?, 1)', String(x.id), 'live', t + 2 * LIMITS.ticketSeconds * 1e3);
       if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
@@ -249,7 +250,7 @@ export class Team {
   webSocketError() {}
   async op_ticket(b, x) {
     const me = this.count(this.device(x)), exp = now() + LIMITS.ticketSeconds * 1e3;
-    return { k: await signTicket(this.env, 'live', { t: this.tid, did: me.did, id: randomId(12), exp }) };
+    return { k: await signTicket(this.env, 'live', { t: this.tid, did: me.did, kind: me.kind, id: randomId(12), exp }) };
   }
 
   /* -------------------------------------------------- starting -------------------------------------------------- */

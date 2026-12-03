@@ -391,6 +391,20 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const onApp = [apPull, apLook, apHello && apHello.billing, apBill && apBill.billing], ids = /sub_|cus_|in_|pi_|ch_|cs_|price_/;
       out.push(onApp.every(b => !!b && b.state === 'paid' && b.sell === false && !('base' in b) && !('seatSubs' in b)) && !ids.test(JSON.stringify(onApp)));
       out.push(webPull.sell === true && webPull.base.sub === spPay.s.id && webHello.billing.sell === true && !!webBill && webBill.billing.sell === true && webBill.billing.base.cancelAtEnd === true);
+      // The same device, admitted on the website, signs in again from the Play app (its keys are kept, §12.9: Chrome on a
+      // phone that once opened the Play app counts as it): every road now gives it the store app's view, its socket too.
+      sp.admin.kind = 'play'; note((await sp.admin.signIn('join')).body);
+      const reSock = await sp.admin.live(), reHello = await reSock.wait('hello'), r0 = reSock.frames.length;
+      const rePull = (await sp.admin.sync()).body.billing, reLook = (await sp.admin.api('GET', sp.T + '/billing')).body;
+      spPay.s.atEnd = false; await deliver(sp, S.ev('customer.subscription.updated', S.out.subOut(spPay.s), spPay.s.id)); const reBill = await reSock.wait('bill', 3000, r0); reSock.close();
+      const onRe = [rePull, reLook, reHello && reHello.billing, reBill && reBill.billing];
+      const reOk = onRe.every(b => !!b && b.state === 'paid' && b.sell === false && !('base' in b) && !('seatSubs' in b)) && !ids.test(JSON.stringify(onRe));
+      // …and back on the website, the same device's socket is the website's again: `sell` and the ids come back.
+      sp.admin.kind = 'web'; note((await sp.admin.signIn('join')).body);
+      const backSock = await sp.admin.live(), backHello = await backSock.wait('hello'), k0 = backSock.frames.length;
+      await all(sp, S.atEnd(spPay.s).events); const backBill = await backSock.wait('bill', 3000, k0); backSock.close();
+      const backOk = !!backHello && backHello.billing.sell === true && backHello.billing.base.sub === spPay.s.id && !!backBill && backBill.billing.sell === true && backBill.billing.base.cancelAtEnd === true;
+      ok('a device admitted on the website that signs in again from a store app gets the store app\'s view on every road, `hello` and the `bill` frame too: no Stripe id, nothing for sale; back on the website, the website\'s again (review of X2)', reOk && backOk, J([onRe, backHello && backHello.billing, backBill && backBill.billing]));
       await org.set({ vars: { ORG_APPS: 'join' } });
       ok('an admin in the Google Play or iPhone app gets no ticket (403 `apps`), and their billing answer says nothing is for sale there and carries no Stripe id', out[0] && out[2], J(out));
       ok('…and so does every other road billing reaches a store-app admin\'s device by: the start\'s answer, a pull, `hello` and the `bill` frame, also on a paid team; on the website the admin\'s pull alone, `hello` and the `bill` frame say what is for sale (rulings-7, 1 and 2)', out.every(Boolean), J(out));
