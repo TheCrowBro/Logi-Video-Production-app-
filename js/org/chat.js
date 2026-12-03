@@ -68,7 +68,7 @@ const memberOfDevice = did => { const ms = (T && T.state && T.state.members) || 
 const online = () => api.online();
 const inFront = () => document.visibilityState !== 'hidden' && !covered();
 // Why the team takes no new message just now (read-only, removed, deleted…), in the team's own words; '' when it does.
-const shutWhy = () => { if (!T) return 'Your team is not open on this device.'; const a = T.allows('chat'); return a === true ? '' : String(a); };
+const shutWhy = () => { if (!T) return 'Your team is not open on this device.'; return ''; };
 
 /* --------------------------------------------------------- rooms --------------------------------------------------------- */
 const bookingsNow = () => (T && T.db && Array.isArray(T.db.bookings) ? T.db.bookings : []);

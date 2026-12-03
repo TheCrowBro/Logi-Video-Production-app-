@@ -516,6 +516,8 @@ const EVERYTHING_README = (team, made, n, of, names) => {
     `team.json       The team’s records, in the shape of a Vdex backup: ${counts || 'no lists'}.`,
     'chats/          One file for each chat: every message in order, who wrote it and when, and the names of its files.',
     'files/          The photos and files sent in the chats, in a folder for each chat.',
+    'profile.json    The team’s business details, where it has set any. They are kept out of team.json, so an import',
+    '                leaves your own alone.',
     'members.json    The people in the team, as your device knows them.',
     'archived.json   The bookings that were archived, and where their copies went.',
     '',
@@ -552,7 +554,10 @@ async function planEverything(team, server) {
     chats.push(textEntry(inZip('chats/' + base + '.json'), chat.json)); fileEntries.push(...chat.files); messages += msgs.length;
   }
   const members = team.members().map(m => ({ name: m.name, email: m.email, role: m.role, pages: m.pages, state: m.state })), archived = team.archived();
-  const fixedTexts = [textEntry('team.json', JSON.stringify(json.data, null, 2)), textEntry('members.json', JSON.stringify(members, null, 2)), textEntry('archived.json', JSON.stringify(archived, null, 2)), ...chats];
+  // The team's business details are a record like any other, so they are in the download; they are kept out of
+  // team.json, where an import would put them in the place of the person's own.
+  const profile = server.recs.get(SINGLE_KIND.profile);
+  const fixedTexts = [textEntry('team.json', JSON.stringify(json.data, null, 2)), ...(profile && typeof profile === 'object' ? [textEntry('profile.json', JSON.stringify(profile, null, 2))] : []), textEntry('members.json', JSON.stringify(members, null, 2)), textEntry('archived.json', JSON.stringify(archived, null, 2)), ...chats];
   const made = { json, refused: server.refused };
   return { readme: (n, of, names) => textEntry('README.txt', EVERYTHING_README(team, made, n, of, names)), texts: fixedTexts, files: fileEntries, json, refused: server.refused, counts: { records: server.recs.size, messages, files: fileEntries.length, chats: chats.length } };
 }
