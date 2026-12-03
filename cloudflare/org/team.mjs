@@ -586,7 +586,8 @@ export class Team {
       const ok = !!to && !!mail && (await send(this.env, { to, ...mail, key: 'vdex-org-' + r.id }));
       if (ok || !to || !mail || r.tries + 1 >= EMAILS.tries) {
         this.sql.exec('DELETE FROM mailq WHERE id = ?', r.id);
-        if (!ok) { const notes = this.kv('notes') || []; notes.push({ kind: 'mail-failed', what: r.kind, mid: data.mid || null, at: t }); this.put('notes', notes.slice(-20)); this.changed(); }
+        // (A notice S2 no longer finds true when its turn comes, hooks.mail's null, is dropped without a word.)
+        if (!ok && mail) { const notes = this.kv('notes') || []; notes.push({ kind: 'mail-failed', what: r.kind, mid: data.mid || null, at: t }); this.put('notes', notes.slice(-20)); this.changed(); }
       }
     }
   }

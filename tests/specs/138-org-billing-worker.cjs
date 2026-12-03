@@ -851,7 +851,9 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const ww = await newTeam(); await to(ww.trialEnds - 3 * DAY + MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await tick(ww);
       const waitingW = (await org.peek({ team: ww.tid })).mailq.filter(q => q.kind === 'trial-ending').length; await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } });
       await to(ww.trialEnds + MIN); await org.alarm({ team: ww.tid }); await org.settle(); const endingW = mailTo(ww, /ends on/).length;
+      const notesW = (await org.peek({ team: ww.tid })).notes || [], leftW = (await org.peek({ team: ww.tid })).mailq.filter(q => q.kind === 'trial-ending').length;
       ok('a warning that waited past the moment it warns of is not sent when its turn comes: "your free trial ends on" a day that has gone (review C21)', waitingW === 1 && endingW === 0, J([waitingW, endingW]));
+      ok('…and it leaves the queue without a word: the queue, which comes to it before the alarm looks at the team again, drops it and notes no email that failed for the team\'s devices', leftW === 0 && !notesW.some(n => n.kind === 'mail-failed'), J([leftW, notesW]));
       // A warning that waited for a day with room is not sent once it is no longer true: the owner gave the trial more days.
       const t = await newTeam(); await to(t.trialEnds + MIN); await org.set({ vars: { ORG_EMAILS_PER_DAY: '3' } }); await tick(t); await tick(t);
       const queued = (await org.peek({ team: t.tid })).mailq.filter(q => q.kind === 'trial-ended').length, more = await adminPost(await signed({ op: 'trial-days', email: t.admin.email, days: 10 }));
