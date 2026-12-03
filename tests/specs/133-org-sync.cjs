@@ -1296,7 +1296,10 @@ async function waysGroup(browser, org) {
 
   // --- an invitation that runs out: any member's device signs lapse, and a link's keys are changed (SEC-07) ---
   r = await a.page.evaluate(async () => { const inv = await O.team.admin.invite({ email: 'eve.i@example.com', pages: ['gear'], link: true }); await O.settle(); return { mid: inv.mid, e: O.team.state.scopes.gear.e }; });
-  const eveMid = r.mid, gearE = r.e, FAR = 15 * 86400e3;
+  // Far enough for the invitation (14 days less a minute) to run out, and never so far that the team's trial ends with
+  // it: the trial ends at noon UTC on the 15th day after the start (dayAfter), at least 14 days 12 hours on, so a jump
+  // of 15 days ran past it whenever the run was in the afternoon (UTC), and the server rightly said read-only.
+  const eveMid = r.mid, gearE = r.e, FAR = 14 * 86400e3 + 3600e3;
   await org.skew(FAR);
   await b.page.evaluate(async far => { const real = Date.now.bind(Date); O.realNow = real; Date.now = () => real() + far; await O.pullNow(); await O.outbox.drain(O.team); await O.settle(); }, FAR);
   r = await b.page.evaluate(async mid => { const t = O.team; await O.wait(() => t.state.members[mid].state === 'gone' && !t.state.scopes.gear.due, 10000); const last = (await t._.db.all('log', { reverse: true, limit: 4 })).map(x => x.value.e.op + ':' + (x.value.e.by === t.me.did ? 'me' : 'other')); return { state: t.state.members[mid].state, gear: t.state.scopes.gear.e, due: t.state.scopes.gear.due, last }; }, eveMid);
@@ -1304,10 +1307,12 @@ async function waysGroup(browser, org) {
   // (whichever device holding the page sees it due first changes the key: this one, or the admin's when its page is quicker)
   ok('…and because the invitation carried a link, the keys of its pages are changed at once', r.gear === gearE + 1 && r.due === false && r.last.some(x => x.startsWith('rotate:')), r);
   await org.skew(0); await b.page.evaluate(() => { Date.now = O.realNow; });
-  r = await b.page.evaluate(async () => { O.store.upsert('gear', { id: 'g7', name: 'TEAM-SECRET written after the clocks went back', category: 'Audio', qty: 1 }); return O.settle(); });
+  r = await b.page.evaluate(async () => { O.store.upsert('gear', { id: 'g7', name: 'TEAM-SECRET written after the clocks went back', category: 'Audio', qty: 1 }); return { left: await O.settle(), mine: O.team.db.gear.some(g => g.id === 'g7'), billing: (O.team.billing || {}).state }; });
   await a.page.evaluate(() => O.wait(async () => { await O.pullNow(); return O.team.db.gear.some(g => g.id === 'g7'); }, 10000));
   const got7 = await a.page.evaluate(() => O.team.db.gear.some(g => g.id === 'g7'));
-  ok('a device whose clock ran ahead does not stall the others: entries and records made after it are still taken', r === 0 && got7 === true, [r, got7]);
+  // …and an entry by a device whose clock is right, now behind the entries before it, is signed one past them and taken
+  const ent = await a.page.evaluate(() => O.try(async () => { const x = O.team._, n0 = x.head.n; await O.team.admin.settings({ admit: 'strict' }); await O.team.admin.settings({ admit: 'auto' }); return { n: x.head.n - n0, admit: O.team.state.admit }; }));
+  ok('a device whose clock ran ahead does not stall the others: entries and records made after it are still taken', r.left === 0 && r.mine === true && got7 === true && ent.ok && ent.ok.n === 2 && ent.ok.admit === 'auto', [r, got7, ent]);
 
   // --- the recovery key: a new admin device, every other admin device out, a new key at once ---
   const rdev = await newDevice(browser); await rdev.page.evaluate(recTools);
