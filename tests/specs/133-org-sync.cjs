@@ -1753,6 +1753,16 @@ async function laterGroup(browser, org) {
   await c.ctx.unroute(u => u.pathname.endsWith('/room/g'), count);
   ok('a device away while the admin wrote once and one member then wrote 50 messages that are refused: back, it shows the admin\'s message (the part below the refused page is fetched), with one notice naming that member and no alert', r.room.join('|') === 'first|honest while c was away' && r.gone === '' && r.alerts.length === 0 && r.hist.length === 1 && r.hist[0].mid === jb.mid, r);
   ok('…and the refused messages are remembered in their places, so the room is not fetched again at every pull', later.room.join('|') === 'first|honest while c was away' && later.hi === later.seq && later.seq === r.seq && fetched === first, [first, fetched, later]);
+  // More than a page of honest messages below the refused ones: the page below them does not join what is held either.
+  // It verifies, so it is taken as the newest part held (what was held before it is let go, as for any newest page
+  // that verifies), and the honest messages below it are there when the room is read back.
+  await away();
+  await a.page.evaluate(async () => { for (let i = 1; i <= 60; i++) await O.say('g', 'TEAM-SECRET n' + i); });
+  await b.page.evaluate(async () => { await O.pullNow(); for (let i = 0; i < 50; i++) await O.badMsg('g', 'TEAM-SECRET forged again ' + i, { hh: true }); });
+  await home();
+  r = await c.page.evaluate(async () => { await O.pullNow().catch(() => {}); const top = await O.room('g'), older = top.length ? await O.room('g', { before: top[0].seq }) : []; return { top: top.map(m => m.text.slice(12)), older: older.map(m => m.text.slice(12)), alerts: O.alerts(), gone: O.team._.gone }; });
+  const nn = (from, to) => Array.from({ length: to - from + 1 }, (v, i) => 'n' + (from + i)).join('|');
+  ok('…and with more than a page of honest messages below the refused ones, the newest of them are shown, and the ones before them are there when the room is read back', r.top.join('|') === nn(11, 60) && r.older.join('|').endsWith(nn(1, 10)) && r.alerts.length === 0 && r.gone === '', JSON.stringify(r).slice(0, 400));
   for (const p of [a, b, c]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); }
 
   // --- a device that has the newer keys of a page and not yet the oldest ---
@@ -1787,6 +1797,16 @@ async function laterGroup(browser, org) {
   await p.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); });
   r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); const x = O.team._; return { has1: !!x.ring.team.keys[1], room: (await O.room('g')).map(m => m.text.slice(12)), hist: O.hist(), alerts: O.alerts() }; });
   ok('…and once the missing key comes, the messages that waited for it open in their places, with no new message in the room', r.has1 && r.room.join('|') === 'm1|m2|m3|m4' && r.hist.length === 0 && r.alerts.length === 0, r);
+  // A message that waits sealed at the top of the room counts as held in its place: the room is not fetched at every pull for it.
+  let roomAsks = 0; const countRoom = route => { roomAsks++; return route.continue(); }, isRoom = u => u.pathname.endsWith('/room/g');
+  const e51 = await q.page.evaluate(() => { const x = O.team._, e = O.team.state.scopes.team.e; O.held51 = x.ring.team.keys[e]; delete x.ring.team.keys[e]; return e; });
+  await p.page.evaluate(() => O.say('g', 'TEAM-SECRET m5'));
+  await q.page.evaluate(() => O.pullNow());
+  await q.ctx.route(isRoom, countRoom);
+  r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); const c = O.team._.chats.get('g'); return { hi: c.hi, seq: c.seq, sealed: [...c.sealed.keys()] }; });
+  await q.ctx.unroute(isRoom, countRoom);
+  await q.page.evaluate(e => { O.team._.ring.team.keys[e] = O.held51; }, e51);
+  ok('…and a message that waits for its key at the top of the room counts as held in its place: the room is not fetched again at every pull for it', roomAsks === 0 && r.hi === 5 && r.seq === 5 && r.sealed.join() === '5', [roomAsks, r]);
   return { p, q };
 }
 
