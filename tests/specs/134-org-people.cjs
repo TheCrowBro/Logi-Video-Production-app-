@@ -467,6 +467,15 @@ async function wordsGroup(browser, org) {
   await page.locator('[data-part="notices"] .org-fields li', { hasText: 'client' }).locator('button', { hasText: 'Keep mine' }).click();
   await sleep(300);
   ok('…Keep mine settles it on this device: the notice goes, the booking keeps its client', !/met\./.test(await partText(page, 'notices')) && await page.evaluate(id => window.vdexTeam.team.db.bookings.find(b => b.id === id).client === 'Port', bid));
+  // Keep mine lasts beyond the visit: the engine settles it in the cache (X3a, 4); theirs meeting mine again is new
+  const keptFor = await page.evaluate(async id => { const T = window.vdexTeam.team, x = T._, k = x.ridKey.get('booking:' + id); return { listed: T.conflicts().filter(c => c.rid === 'booking:' + id).length, cached: !!(await x.db.get('meta', 'conflict:' + k)) }; }, bid);
+  ok('…for good, not for this visit only: the engine no longer lists it, nor does the cache hold it, so a restart does not bring it back (X3a, 4)', keptFor.listed === 0 && keptFor.cached === false, keptFor);
+  await page.evaluate(async id => { await window.vdexTeam.team._.sync.keepConflict('booking:' + id, [{ path: ['client'], mine: 'Port', theirs: 'Port Office' }]); }, bid);
+  await sleep(400);
+  c = await partText(page, 'notices');
+  ok('…and when the record changes again and meets mine again, it is a new conflict, shown again', /client: yours: Port; theirs: Port Office\./.test(c), c);
+  await page.locator('[data-part="notices"] .org-fields li', { hasText: 'client' }).locator('button', { hasText: 'Keep mine' }).click();
+  await sleep(300);
   const stored = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
   ok('…and nothing of the record is kept in plain in the browser’s storage (no value, no record id)', !Object.values(stored).some(v => /Port Authority/.test(v) || String(v).includes(bid)), Object.entries(stored).filter(([, v]) => /Port Authority/.test(v) || String(v).includes(bid)));
   // a change of this device that the server refused is said under Not saved, and is not one of the admin's Problems
@@ -474,14 +483,15 @@ async function wordsGroup(browser, org) {
   await page.evaluate(d => window.vdexTeam.team._.emit('refused', { k: 'k-test', rid: 'booking:from-jo', why: 'sig', by: d }), jdid);
   await sleep(400);
   c = await partText(page, 'notices');
-  ok('a change of this device refused by the server shows under Not saved only, never as a Problem "that did not check out"', /” was not saved: That is too large to send\./.test(c) && !/A change was not taken/.test(c), c.slice(Math.max(0, c.search(/not saved|problems/i))));
+  ok('a change of this device refused by the server shows under Not saved only, never as a Problem "that did not check out"', /“Harbour day” \(booking\) was not saved: That is too large to send\./.test(c) && !/A change was not taken/.test(c), c.slice(Math.max(0, c.search(/not saved|problems/i))));
   ok('…while a change another device wrote, refused here, is still one of the admin’s Problems, naming its device', /A change from Jo’s device was not taken: it was not signed by a device of the team\./.test(c), c);
   await page.evaluate(async () => { const T = window.vdexTeam.team; for (const i of T.notSaved()) await T.discard(i.id); });
   // what was not saved
-  await page.evaluate(() => { const T = window.vdexTeam.team; T.notSaved = () => [{ id: 'q1', kind: 'rec', what: 'Harbour shoot', error: 'bad-entry', rid: 'booking:x', text: '{"title":"Harbour shoot"}' }]; T._.emit('conflict', {}); });
+  await page.evaluate(() => { const T = window.vdexTeam.team; T.notSaved = () => [{ id: 'q1', kind: 'rec', what: '“Harbour shoot” (booking)', title: 'Harbour shoot', of: 'booking', error: 'bad-entry', rid: 'booking:x', text: '{"title":"Harbour shoot"}' }, { id: 'q2', kind: 'rec', what: 'a crew member', title: '', of: 'crew member', error: 'too-large', rid: 'crew:y' }, { id: 'q3', kind: 'msg', what: 'a message', title: '', of: 'message', error: 'file-gone', room: 'g', files: ['call sheet.pdf'], text: 'the call sheet' }]; T._.emit('conflict', {}); });
   await sleep(300);
   c = await partText(page, 'notices');
-  ok('Not saved: what it was, why in words, with Try again, Copy and Discard', /“Harbour shoot” was not saved: Vdex’s server did not accept that change from this device\./.test(c) && ['Try again', 'Copy', 'Discard'].every(b => c.includes(b)), c);
+  ok('Not saved: a record by its title and kind, or its kind alone; a message whose file the server no longer had names the file (X3a, 7, 11)', /A crew member was not saved: That is too large to send\./.test(c) && /A message was not saved: The file “call sheet\.pdf” was not kept on the server: send it again\./.test(c), c);
+  ok('Not saved: what it was, why in words, with Try again, Copy and Discard', /“Harbour shoot” \(booking\) was not saved: Vdex’s server did not accept that change from this device\./.test(c) && ['Try again', 'Copy', 'Discard'].every(b => c.includes(b)), c);
   // the history alert, each why in words, with Check again
   const whys = { log: 'An entry of the team’s history from the server did not check out on this device.', fork: 'Devices of two members sent things', rollback: 'The server showed this device an older history', chain: 'does not follow on from what this device holds', 'removed-unproven': 'without the entries that prove it', 'ended-unproven': 'the team was deleted, without the entries that prove it' };
   const shownWhy = {};
