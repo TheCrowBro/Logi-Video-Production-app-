@@ -1590,6 +1590,15 @@ async function keysGroup(browser, org) {
   // do not join what it holds. They verify: what it held before them is let go, and the last of it is kept as an anchor.
   await b.page.evaluate(() => O.live.close());
   await a.page.evaluate(async () => { for (let i = 1; i <= 60; i++) await O.say('g', 'TEAM-SECRET n' + i); });
+  // First the server shows that newest page with another message beside its last, at the same number. The messages
+  // before it verify, and then the history alert is raised: syncing stops, and what was held is not let go (§7.6).
+  undo1 = await rewrite(b, p => p.endsWith('/room/g'), (body, url) => { if (url.searchParams.get('before') || !(body.msgs || []).length) return body; const last = body.msgs.reduce((m, n) => (n.seq > m.seq ? n : m)); return { ...body, msgs: [...body.msgs, { ...last, id: 'Y'.repeat(22) }] }; });
+  const stopped = await b.page.evaluate(async () => { await O.pullNow().catch(() => {}); const x = O.team._, c = x.chats.get('g'), rows = (await x.db.all('msgs', { from: ['g', 0], to: ['g', Number.MAX_SAFE_INTEGER] })).filter(r => r.value.ok).map(r => [r.value.seq, r.value.id]); return { rows, msgs: [...c.msgs.values()].map(m => [m.seq, m.id]), lo: c.lo, hi: c.hi, anchor: c.anchor || null, alerts: O.alerts(), gone: x.gone }; });
+  await undo1();
+  const keptAll = was.room.every(([seq, id]) => stopped.rows.some(r => r[0] === seq && r[1] === id) && stopped.msgs.some(m => m[0] === seq && m[1] === id));
+  ok('a newest page whose messages verify and then show another message at a place it holds raises the history alert, and lets go of nothing that was held: every message and row is still there, its part of the room as it was, no anchor', stopped.gone === 'alert' && stopped.alerts.join() === 'chain' && keptAll && stopped.rows.length > was.rows && stopped.lo === was.lo && stopped.hi === was.hi && !stopped.anchor, JSON.stringify([stopped.gone, stopped.alerts, keptAll, stopped.rows.length, stopped.lo, stopped.hi, stopped.anchor]));
+  const cleared = await b.page.evaluate(async () => { const ok = await O.team.recheck(); O.live.close(); O.heard.ev.length = 0; return ok; });
+  ok('…and once the log is checked again, syncing goes on', cleared === true, cleared);
   await b.page.evaluate(async () => { await O.pullNow(); await O.settle(); O.live.connect(O.team); await O.wait(() => O.live.state() === 'socket'); });
   const moved = await heldB();
   ok('when the room has really gone on by more than a page, the newest page verifies: what was held before it is let go, and the last message held is kept as an anchor (its number and id)', moved.room.length === 50 && moved.rows === 50 && moved.lo === top + 11 && moved.hi === top + 60 && moved.room[0][2] === 'n11' && moved.room[49][2] === 'n60' && !!moved.anchor && moved.anchor.seq === top && moved.anchor.id === topId && !moved.gone && !moved.alerts.length, JSON.stringify([moved.room.length, moved.rows, moved.lo, moved.hi, moved.anchor, top, topId]));
@@ -1654,6 +1663,24 @@ async function keysGroup(browser, org) {
   await even(a, b);
   const still = await a.page.evaluate(() => ({ e: O.team.state.scopes.gear.e, lost: O.team.notices().filter(n => n.kind === 'lost-key').length }));
   ok('a device of the admin\'s that was let in after a key was made, and does not hold it yet, changes no key and blames nobody: it is given the key as a need', late.role === 'admin' && late.had.includes(e0 + 2) && late.had.includes(e0) && late.e === e0 + 2 && late.lost === 0 && !late.gone && still.e === e0 + 2 && still.lost === 1, JSON.stringify([late, still]));
+  // A new key the server will not take from this device does not hold up what else it has to send: taking mal out
+  // makes Equipment and the team's own page due, the admin's device is refused each new key it makes, and its
+  // booking (another page) still goes. (The other devices wait meanwhile, so that only this one changes the keys.)
+  for (const p of [b, a2]) await p.page.evaluate(() => O.outbox.pause());
+  let refusedKeys = 0;
+  const noKey = route => { const body = route.request().postData() || ''; if (route.request().method() !== 'POST' || !/"op":"rotate"/.test(body)) return route.continue(); refusedKeys++; return route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'bad-wrap', why: 'missing' }) }); };
+  const isLog = u => u.pathname.startsWith('/org/') && u.pathname.endsWith('/log');
+  await a.ctx.route(isLog, noKey);
+  const held = await a.page.evaluate(async m => {
+    await O.team.admin.remove(m);
+    O.store.update(db => { db.bookings.push({ id: 'kb1', title: 'TEAM-SECRET shoot while a key waits', date: O.today(2), status: 'Confirmed', crew: [], gear: [], kits: [], updatedAt: Date.now() }); });
+    const left = await O.settle(O.team, 8000), t = O.team;
+    return { left, notSaved: t.notSaved().length, due: ['gear', 'team'].filter(s => t.state.scopes[s].due), sent: (t._.rows.get(t._.ridKey.get('booking:kb1')) || {}).ver || 0 };
+  }, inv.mid);
+  await a.ctx.unroute(isLog, noKey);
+  ok('a new key the server refuses does not hold up the rest: the scopes stay due, and a record of another page is sent all the same', refusedKeys >= 1 && held.due.join() === 'gear,team' && held.left === 0 && held.notSaved === 0 && held.sent === 1, JSON.stringify([refusedKeys, held]));
+  await a.page.evaluate(async () => { await O.outbox.drain(O.team); await O.settle(); });
+  for (const p of [b, a2]) await p.page.evaluate(() => O.outbox.resume());
   return { a, b, a2 };
 }
 

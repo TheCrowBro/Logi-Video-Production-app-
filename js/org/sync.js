@@ -598,7 +598,7 @@ async function takeMsg(x, room, m, again = false) {
   if (!m || typeof m !== 'object' || !Number.isSafeInteger(m.seq) || m.seq < 1 || typeof m.id !== 'string') return null;
   const row = { seq: m.seq, id: m.id, ver: m.ver, mid: m.mid, e: m.e, f: m.f, at: m.at, ct: m.ct, ok: true };
   const held = c.msgs.get(m.seq), bad = c.bad.get(m.seq);
-  if (held && held.id === m.id && held.ver === m.ver) return null;
+  if (held && held.id === m.id && held.ver === m.ver) { spanned(c, m.seq); return null; }   // held already (a page taken as syncing stopped can leave messages past the part held: they count again)
   const known = !!bad && bad.id === m.id && bad.ver === m.ver;
   if (known && bad.why !== 'hole') return null;                                   // refused before, and said once (one that only lacked the message before it is tried again)
   // Another message where this device holds one: the server reordered or swapped (§3.4).
