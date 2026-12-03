@@ -1046,10 +1046,13 @@ export class Team {
     const st = this.log(); if (!st) return;
     await this.drain();
     // Uploads not finished in 24 hours, and finished ones no message has named in 7 days, are deleted and their bytes
-    // freed. (A message sent later naming such a file is refused `not-found` with why `file`: op_msg.)
+    // freed. (A message sent later naming such a file is refused `not-found` with why `file`: op_msg.) Every row goes
+    // before the first wait on the bucket: a message that comes while the bucket is asked then finds its file gone and
+    // is refused, rather than being taken for a file deleted after it.
     const old = this.all('SELECT fid FROM files WHERE (done = 0 AND at < ?) OR (done = 1 AND msg IS NULL AND at < ?)', t - LIMITS.uploadHours * HOUR, t - UNNAMED_KEPT); let freed = 0;
-    for (const f of old) { freed += this.forgetFile(f.fid); await removeFile(this.env, this.tid, f.fid); }
+    for (const f of old) freed += this.forgetFile(f.fid);
     if (freed) this.addUsage(0, -freed);
+    for (const f of old) await removeFile(this.env, this.tid, f.fid);
     // A join link's package and wraps go at its expiry, by this clock, whether or not a device has signed `lapse` yet.
     for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'invited' && t > m.exp) this.closeInvitation(mid); }
     this.sql.exec('DELETE FROM tickets WHERE exp < ?', t - LIMITS.ticketKeptHours * HOUR);
