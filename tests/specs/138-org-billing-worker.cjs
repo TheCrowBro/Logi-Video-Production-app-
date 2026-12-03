@@ -102,8 +102,10 @@ function standIn(key) {
 // Worker's code, from §12.5.
 function mark(i, u) {
   if (u.refund) { i.mark.refund = true; return; }
-  const closed = i.mark.won.has(u.dispute) || i.mark.lost.has(u.dispute);
-  if (u.how === 'open') { if (!closed) i.mark.open.add(u.dispute); } else if (!closed) { i.mark.open.delete(u.dispute); i.mark[u.how].add(u.dispute); }
+  const m = i.mark, d = u.dispute; // a dispute only moves on: open, lost, won
+  if (m.won.has(d)) return;
+  if (u.how === 'won') { m.open.delete(d); m.lost.delete(d); m.won.add(d); } else if (m.lost.has(d)) return;
+  else if (u.how === 'lost') { m.open.delete(d); m.lost.add(d); } else m.open.add(d);
 }
 // A team knows a subscription as Stripe showed it when the team last asked (`t.read`, noted at each delivery); with
 // `live`, as Stripe shows it now (after the team has asked about everything again).
@@ -453,8 +455,16 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const e3 = S.dispute(p2.i); await deliver(t2, S.disputeEv('charge.dispute.updated', p2.i, e3.d, 'under_review')); const taken3 = (await seen(t2)).state; await deliver(t2, S.close(p2.i, e3.d, 'won').events[0]); const back3 = (await bill(t2)).state;
       ok('a dispute first heard of when it is already under review (its earlier events lost) is a dispute all the same', taken3 === 'readonly' && back3 === 'paid', J([taken3, back3]));
       ok('an inquiry that becomes a dispute turns the team as a dispute does, by whichever event says so first (`charge.dispute.funds_withdrawn` or `charge.dispute.updated`, no longer a warning); won, it is paid again, and its older events arriving late change nothing', asking === 'paid' && taken.state === 'readonly' && Math.abs(taken.readonlySince - takenAt) < MIN && taken.deleteOn === taken.readonlySince + 183 * DAY && back === 'paid' && taken2 === 'readonly' && back2 === 'paid', J([asking, taken, back, taken2, back2]));
-      const d2 = S.dispute(p2.i); await deliver(t2, S.close(p2.i, d2.d, 'lost').events[0]); await deliver(t2, d2.events[0]); const b6 = await bill(t2);
-      ok('a dispute lost keeps the payment undone, whichever of its two events came first', b6.state === 'readonly', J(b6.state));
+      const d2 = S.dispute(p2.i); await deliver(t2, S.close(p2.i, d2.d, 'lost').events[0]); const b6a = (await seen(t2)).state; await deliver(t2, d2.events[0]); const b6 = await bill(t2);
+      ok('a dispute lost undoes the payment by its "closed" alone (its "created" never came), and keeps it undone when that comes after', b6a === 'readonly' && b6.state === 'readonly', J([b6a, b6.state]));
+      // A late win: the bank gives the money back after all. The payment counts again from that event, for good.
+      await go(3 * DAY); await deliver(t2, S.disputeEv('charge.dispute.funds_reinstated', p2.i, d2.d, 'won')); const b7 = await bill(t2);
+      const stale = [S.close(p2.i, d2.d, 'lost').events[0], S.disputeEv('charge.dispute.updated', p2.i, d2.d, 'needs_response'), S.disputeEv('charge.dispute.funds_withdrawn', p2.i, d2.d, 'under_review')], heard = await all(t2, stale), b8 = await bill(t2);
+      ok('a dispute that was lost and is won after all (a late win) makes the team paid again from that event: editable, until the same day, no deletion day', b7.state === 'paid' && b7.paidUntil === p2.s.until && b7.readonlySince === null && b7.deleteOn === null && (await push(t2.admin)).ok === true, J(b7));
+      ok('…and it stays won: its "lost" and the events of its open days arriving again, as new events, change nothing', heard.every(r => r.status === 200 && r.body.ok === true && !r.body.again) && b8.state === 'paid' && b8.deleteOn === null, J([heard.map(r => r.body), b8.state]));
+      const d3 = S.dispute(p2.i); await deliver(t2, S.close(p2.i, d3.d, 'won').events[0]); await deliver(t2, S.close(p2.i, d3.d, 'lost').events[0]); await deliver(t2, d3.events[0]); const b8w = (await bill(t2)).state;
+      const d4 = S.dispute(p2.i); await deliver(t2, S.close(p2.i, d4.d, 'lost').events[0]); const b9 = (await seen(t2)).state; await deliver(t2, S.close(p2.i, d4.d, 'won').events[0]); const b10 = (await bill(t2)).state;
+      ok('a won dispute is never lost again, whatever comes after it; and a late win may also come as a second "closed"', b8w === 'paid' && b9 === 'readonly' && b10 === 'paid', J([b8w, b9, b10]));
     }
 
     /* ================= the trial, read-only, six months, the last week, deletion (§12.2, §12.7) ================= */
@@ -776,6 +786,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
         'bought, a part refund, then refunded in full': async t => { const p = await pays(t); return [...p.events, ...S.refund(p.i, { part: true }).events, ...S.refund(p.i).events]; },
         'bought, disputed, the dispute won': async t => { const p = await pays(t), d = S.dispute(p.i); return [...p.events, ...d.events, ...S.close(p.i, d.d, 'won').events]; },
         'bought, two disputes: one won, one lost': async t => { const p = await pays(t), d1 = S.dispute(p.i), d2 = S.dispute(p.i); return [...p.events, ...d1.events, ...d2.events, ...S.close(p.i, d1.d, 'won').events, ...S.close(p.i, d2.d, 'lost').events]; },
+        'bought, disputed, lost, then won after all': async t => { const p = await pays(t), d = S.dispute(p.i); return [...p.events, ...d.events, ...S.close(p.i, d.d, 'lost').events, S.disputeEv('charge.dispute.funds_reinstated', p.i, d.d, 'won')]; },
         'bought, an inquiry that closes by itself': async t => { const p = await pays(t), q = S.dispute(p.i, 'warning_needs_response'); return [...p.events, ...q.events, S.disputeEv('charge.dispute.updated', p.i, q.d, 'warning_under_review'), ...S.close(p.i, q.d, 'warning_closed').events]; },
         'bought, an inquiry that becomes a dispute, lost': async t => { const p = await pays(t), q = S.dispute(p.i, 'warning_needs_response'); return [...p.events, ...q.events, S.disputeEv('charge.dispute.funds_withdrawn', p.i, q.d, 'needs_response'), S.disputeEv('charge.dispute.updated', p.i, q.d, 'under_review'), ...S.close(p.i, q.d, 'lost').events]; },
         'bought, an inquiry that becomes a dispute, won': async t => { const p = await pays(t), q = S.dispute(p.i, 'warning_needs_response'); return [...p.events, ...q.events, S.disputeEv('charge.dispute.updated', p.i, q.d, 'needs_response'), ...S.close(p.i, q.d, 'won').events]; },

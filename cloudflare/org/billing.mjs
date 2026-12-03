@@ -126,7 +126,7 @@ export const awake = (team, t) => pauses.set(team.object, { at: t, since: 0 }); 
 
 /* ------------------------------------------------ what a team is ------------------------------------------------ */
 // A refund stands for good; a dispute until it is won. A mark undoes the period its invoice paid for, and no later one.
-const inForce = u => u.refund || u.open.length > 0 || u.lost.length > 0;
+const inForce = u => u.refund || u.open.length > 0;
 const marks = (bill, id) => Object.values(bill.undone).filter(u => u.sub === id && inForce(u));
 const live = (bill, id, s) => PAYING.includes(s.status) && !marks(bill, id).some(u => u.until >= s.until);
 const NEVER = ['', 'incomplete', 'incomplete_expired'];                // a subscription whose first payment never came
@@ -312,13 +312,16 @@ export const calls = {
     const sub = String(b.sub), inv = String(b.invoice);
     if (!bill.subs[sub]) return { ignored: 'not-ours' };
     await readSubs(team, bill, [sub]);
-    const u = bill.undone[inv] || { sub, until: Number(b.until) || bill.subs[sub].until || 0, refund: false, open: [], won: [], lost: [] };
+    const u = bill.undone[inv] || { sub, until: Number(b.until) || bill.subs[sub].until || 0, refund: false, open: [], won: [] };
     if (b.refund) u.refund = true;
     else {
-      // A dispute that has closed stays closed: a late or repeated event of its open days opens nothing again.
-      const d = String(b.dispute), closed = u.won.includes(d) || u.lost.includes(d);
-      if (b.how === 'open') { if (!closed && !u.open.includes(d)) u.open.push(d); }
-      else if (!closed && (b.how === 'won' || b.how === 'lost')) { u.open = u.open.filter(x => x !== d); u[b.how].push(d); }
+      // A dispute stands against the payment (`open`: being argued, or lost) until it is won, and only ever moves
+      // that one way. One that was lost may still be won (Stripe's "late win": the money comes back, and the
+      // payment counts again from that event). One that is won stays won: a late or repeated event of its open
+      // days, or its "lost", changes nothing.
+      const d = String(b.dispute), add = list => (list.includes(d) ? list : [...list, d]);
+      if (b.how === 'won') { u.open = u.open.filter(x => x !== d); u.won = add(u.won); }
+      else if (!u.won.includes(d)) u.open = add(u.open);
     }
     bill.undone[inv] = u;
     return {};
@@ -394,12 +397,13 @@ async function teamOfSub(env, sub) {
   return null;
 }
 const SUB_EVENTS = ['invoice.paid', 'invoice.payment_succeeded', 'invoice.payment_failed', 'invoice.voided', 'invoice.marked_uncollectible', 'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted', 'customer.subscription.paused', 'customer.subscription.resumed'];
-const PAY_EVENTS = ['charge.refunded', 'charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.funds_withdrawn', 'charge.dispute.closed'];
+const PAY_EVENTS = ['charge.refunded', 'charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.funds_withdrawn', 'charge.dispute.funds_reinstated', 'charge.dispute.closed'];
 // What a dispute's own status says of the payment, whichever of its events carries it. An inquiry (Stripe's statuses
 // that begin `warning_`: the bank is only asking, and no money has moved) is not among them and changes nothing. If
 // it becomes a dispute, the same dispute comes again with `needs_response` (in charge.dispute.funds_withdrawn, when
-// the money is taken back, and in charge.dispute.updated), and is taken then.
-const DISPUTE = { __proto__: null, needs_response: 'open', under_review: 'open', lost: 'lost', won: 'won' };
+// the money is taken back, and in charge.dispute.updated), and is taken then. A dispute that was lost and is won
+// after all comes again as `won` (in charge.dispute.funds_reinstated, when the money comes back).
+const DISPUTE = { __proto__: null, needs_response: 'open', under_review: 'open', lost: 'open', won: 'won' }; // (lost stands against the payment as an open one does)
 // POST /org/stripe-webhook. Taken in whatever ORG says, so no payment, refund or cancellation is lost while the
 // server is closed (§10.11). The signature is checked before any object is called. Answered 200 only once the team
 // has stored the event; an event that is not about a team of ours is answered 200 and left alone.
