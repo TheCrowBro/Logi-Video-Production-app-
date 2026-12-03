@@ -354,8 +354,8 @@ function conflictRow(team, c, redraw, acts = true) {
     h('ul', { class: 'org-fields' }, fields.map(f => h('li', null,
       h('p', null, h('strong', null, fieldName(f.path) + ': '), `yours: ${show(f.mine)}; theirs: ${show(f.theirs)}.`),
       h('div', { class: 'actions' },
-        acts ? h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team.useTheirs(c.rid, f.path); announce('Their change is back.'); } catch (er) { toast(say(er, { team })); } redraw(); } }, 'Use theirs') : null,
-        h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team.keepMine(c.rid, f.path); announce('Your change stays.'); } catch (er) { toast(say(er, { team })); } redraw(); } }, 'Keep mine'))))));
+        acts ? h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { if (await team.useTheirs(c.rid, f.path, { theirs: f.theirs })) announce('Their change is back.'); } catch (er) { toast(say(er, { team })); } redraw(); } }, 'Use theirs') : null,
+        h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { if (await team.keepMine(c.rid, f.path, { theirs: f.theirs })) announce('Your change stays.'); } catch (er) { toast(say(er, { team })); } redraw(); } }, 'Keep mine'))))));
 }
 function notSavedRow(team, i, redraw, acts = true) {
   // (the engine names it as the person knows it: “its title” (its kind), or its kind alone, or 'a message')
@@ -365,7 +365,7 @@ function notSavedRow(team, i, redraw, acts = true) {
     h('p', null, `${named} was not saved: ${why}`),
     i.text ? h('details', null, h('summary', null, 'What was typed'), h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text)) : null,
     h('div', { class: 'actions' },
-      acts ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => { await team.retry(i.id); redraw(); } }, 'Try again') : null,
+      acts && i.error !== 'file-gone' ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => { await team.retry(i.id); redraw(); } }, 'Try again') : null, // (a file gone never comes back)
       i.text ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => copy(i.text, 'Text') }, 'Copy') : null,
       h('button', { class: 'btn ghost small', type: 'button', onclick: async () => { await team.discard(i.id); redraw(); } }, 'Discard')));
 }
