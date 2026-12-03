@@ -97,7 +97,12 @@ const PICKERS = {
   none: () => { window.showDirectoryPicker = undefined; window.showSaveFilePicker = undefined; },
   opfs: () => {
     window.__picked = [];
-    window.showDirectoryPicker = async o => { window.__picked.push(['folder', o && o.mode, !!(navigator.userActivation && navigator.userActivation.isActive)]); if (window.__pickRefuse) { const e = new Error('closed'); e.name = 'AbortError'; throw e; } return (await navigator.storage.getDirectory()).getDirectoryHandle('Archive folder', { create: true }); };
+    window.showDirectoryPicker = async o => {
+      window.__picked.push(['folder', o && o.mode, !!(navigator.userActivation && navigator.userActivation.isActive)]); if (window.__pickRefuse) { const e = new Error('closed'); e.name = 'AbortError'; throw e; }
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Archive folder', { create: true });
+      // __pickShort: a disk that keeps less of a file than was written to it
+      return window.__pickShort ? { name: dir.name, getFileHandle: async (n, opt) => { const fh = await dir.getFileHandle(n, opt); return { name: n, createWritable: () => fh.createWritable(), getFile: async () => { const f = await fh.getFile(); return new File([f.slice(0, f.size - 5)], n); } }; } } : dir;
+    };
     window.showSaveFilePicker = async o => { window.__picked.push(['file', o && o.suggestedName, !!(navigator.userActivation && navigator.userActivation.isActive)]); if (window.__pickRefuse) { const e = new Error('closed'); e.name = 'AbortError'; throw e; } return (await navigator.storage.getDirectory()).getFileHandle(o.suggestedName, { create: true }); };
   },
 };
@@ -431,6 +436,11 @@ async function deviceGroup(browser, org) {
   await press(a, 'Save to this device');
   r = await until(async () => { const c = await card(a); return c && c.bad && c; });
   ok('closing the folder picker stops there: nothing is made, nothing is asked, nothing is deleted', r && /^Stopped\./.test(r.bad) && r.ask === '' && r.count === '1 booking is ready to archive.' && archives(a) === 3, r && [r.bad, r.count]);
+  // a file that is not all there on the disk is no copy
+  await a.page.evaluate(() => { window.__pickRefuse = false; window.__pickShort = true; });
+  await press(a, 'Save to this device');
+  r = await until(async () => { const c = await card(a); return c && /size/.test(c.bad) && c; }, 30000);
+  ok('a file that is smaller on the disk than what was written is not offered as a copy: no question, nothing deleted', r && r.bad === 'The file on this device is not the size that was written. Nothing was deleted.' && r.ask === '' && r.count === '1 booking is ready to archive.' && archives(a) === 3, r && [r.bad, r.ask]);
   ok('nothing went to the organisation\'s server in plain, and no error was written', a.plainSent.length === 0 && a.errors.length === 0, [a.plainSent, a.errors]);
   for (const d of [a, b]) await d.ctx.close();
 }
@@ -599,7 +609,8 @@ async function rulesGroup(browser, org) {
   g.slow = 0;
 
   // --- a message that arrives while its booking is being archived ---
-  g.beforeLast = async () => { await b.page.evaluate(rm => O.say(rm, 'TEAM-SECRET one more thing'), room); await a.page.evaluate(rm => O.wait(() => (O.team.rooms().find(x => x.room === rm) || {}).seq === 6), room); };
+  // (the admin's device is not waited for: it may not have heard of the message when it asks to archive)
+  g.beforeLast = async () => { await b.page.evaluate(rm => O.say(rm, 'TEAM-SECRET one more thing'), room); };
   await press(a, 'Archive now');
   r = await until(async () => { const c = await card(a); return c && c.bad && c; }, 60000);
   peek = await org.peek({ team: tid });
@@ -625,6 +636,12 @@ async function rulesGroup(browser, org) {
   await press(a, 'Archive now');
   r = await until(async () => { const c = await card(a); return c && c.bad && c; }, 60000);
   ok('a chat with a message this device could not read and check is not archived: its copy would not be whole, and nothing is deleted', r && /^1 message in the chat of “TEAM-SECRET odd one” could not be read and checked on this device, so a copy would not be whole\. Nothing was deleted\./.test(r.bad) && archives(a) === 2 && (await org.peek({ team: tid })).count.files === 1, r && r.bad);
+  await a.ctx.unroute(/\/org\/.*\/export/);
+  // (and here the server lists a file for that chat that none of its messages names)
+  await a.ctx.route(/\/org\/.*\/export/, async route => { const res = await route.fetch(), body = await res.json(); if (!body.more) body.files = [...(body.files || []), { fid: 'AAAAAAAAAAAAAAAAAAAAAA', room: room5, msg: 'AAAAAAAAAAAAAAAAAAAAAA', size: 10, n: 1 }]; route.fulfill({ response: res, json: body }); });
+  await press(a, 'Archive now');
+  r = await until(async () => { const c = await card(a); return c && /no message names/.test(c.bad) && c; }, 60000);
+  ok('…nor is a chat for which the server holds a file that no message names: it would be deleted unseen', r && /^The server holds 1 file of the chat of “TEAM-SECRET odd one” that no message names, so a copy would not be whole\. Nothing was deleted\./.test(r.bad) && archives(a) === 2 && (await org.peek({ team: tid })).count.files === 1, r && r.bad);
   await a.ctx.unroute(/\/org\/.*\/export/);
 
   // --- the banner's Archive now ---

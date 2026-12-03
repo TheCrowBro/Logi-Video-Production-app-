@@ -310,9 +310,12 @@ async function archiveRun(how, opts = {}) {
   const step = (text, got = 0, of = 0) => { run.step = text; run.got = got; run.of = of; tell(); };
   tell();
   const confirmOne = async (b, plan, size, where) => {
-    // (a message that came while the zip was being made is not in it: nothing is deleted, and the next tap takes it too)
-    const c = team.rooms().find(r => r.room === plan.room);
-    if (c && c.seq > plan.top) throw new Trouble('A new message arrived in the chat of “' + titleOf(b) + '” while it was being archived. Tap again to archive it with that message.', 'moved');
+    // A message that came while the zip was being made is not in it: nothing is deleted, and the next tap takes it
+    // too. The server is asked for the chat's newest message now (this device may not have heard of it yet).
+    let top = 0;
+    try { const a = await team._.req('room', { params: { room: plan.room }, query: { limit: 1 }, quiet: true }); top = (a.msgs || []).reduce((n, m) => Math.max(n, Number(m.seq) || 0), 0); }
+    catch (e) { if (!(e && e.name === 'ApiError' && e.code === 'not-found')) throw new Trouble('The team’s server could not be asked whether the chat of “' + titleOf(b) + '” is still as it was copied. Nothing was deleted.', 'net'); }
+    if (top > plan.top) throw new Trouble('A new message arrived in the chat of “' + titleOf(b) + '” while it was being archived. Tap again to archive it with that message.', 'moved');
     const r = await team.admin.archive(b.id, { how, size, where });
     run.freed += Number(r && r.freed) || 0; freed.delete(plan.room); roomIds.delete(b.id);
     run.done.push({ id: b.id, title: titleOf(b), name: plan.name, size });
