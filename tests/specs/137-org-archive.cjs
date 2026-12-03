@@ -37,6 +37,49 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'vdex-137-'));
 const bytesOf = (n, seed = 7) => { const b = Buffer.alloc(n); let v = (seed * 2654435761) >>> 0 || 1; for (let i = 0; i < n; i++) { v ^= v << 13; v ^= v >>> 17; v ^= v << 5; b[i] = v & 255; } b.write('TEAM-SECRET file body', 100); return b; };
 
 /* ------------------------------------------------ opening a zip, as anyone would ------------------------------------------------ */
+// unzip and Python read a zip from the list of contents at its end. Other readers (the ones that read a zip as it
+// arrives) go by what stands in front of and behind each file. strict() reads it that way too: every file's own
+// header and, for a streamed file, the sizes and check that follow its bytes must say what the list at the end says,
+// each file must begin where the one before ended, and every field must be as long as it says. → what is wrong.
+function strict(buf) {
+  try {
+    const bad = [], u16 = o => buf.readUInt16LE(o), u32 = o => buf.readUInt32LE(o), u64 = o => Number(buf.readBigUInt64LE(o)), FOUR = 0xFFFFFFFF;
+    const eocd = buf.length - 22; if (u32(eocd) !== 0x06054b50) return ['no end record at the end'];
+    let count = u16(eocd + 10), size = u32(eocd + 12), start = u32(eocd + 16);
+    if (count === 0xFFFF || size === FOUR || start === FOUR) {
+      const loc = eocd - 20; if (u32(loc) !== 0x07064b50) return ['no Zip64 locator before the end record'];
+      const at = u64(loc + 8); if (u32(at) !== 0x06064b50 || u64(at + 4) !== 44) return ['no Zip64 end record where the locator points'];
+      count = u64(at + 32); size = u64(at + 40); start = u64(at + 48);
+      if (u64(at + 24) !== count || at !== start + size || loc !== at + 56) bad.push('the Zip64 end records do not follow the list of contents');
+    } else if (eocd !== start + size) bad.push('the end record does not follow the list of contents');
+    let c = start, next = 0;
+    for (let i = 0; i < count; i++) {
+      if (u32(c) !== 0x02014b50) { bad.push('file ' + i + ': not in the list of contents'); break; }
+      const flags = u16(c + 8), method = u16(c + 10), crc = u32(c + 16), nlen = u16(c + 28), xlen = u16(c + 30), clen = u16(c + 32); let csize = u32(c + 20), usize = u32(c + 24), at = u32(c + 42);
+      const name = buf.subarray(c + 46, c + 46 + nlen).toString(), xend = c + 46 + nlen + xlen; let x = c + 46 + nlen;
+      while (x + 4 <= xend) { const id = u16(x), len = u16(x + 2); if (id === 1) { let p = x + 4; if (usize === FOUR) { usize = u64(p); p += 8; } if (csize === FOUR) { csize = u64(p); p += 8; } if (at === FOUR) { at = u64(p); p += 8; } if (p !== x + 4 + len) bad.push(name + ': the Zip64 field in the list of contents is not as long as it says'); } x += 4 + len; }
+      if (x !== xend) bad.push(name + ': the extra fields in the list of contents do not fill their length');
+      if (method !== 0 || csize !== usize || !(flags & 0x0800)) bad.push(name + ': not stored as it is, with a UTF-8 name');
+      if (at !== next) bad.push(name + ': does not begin where the file before it ended');
+      if (u32(at) !== 0x04034b50) { bad.push(name + ': no header of its own'); break; }
+      const lcrc = u32(at + 14), lnlen = u16(at + 26), lxlen = u16(at + 28), lxend = at + 30 + lnlen + lxlen; let lcs = u32(at + 18), lus = u32(at + 22), big = false, lx = at + 30 + lnlen;
+      if (u16(at + 6) !== flags || u16(at + 8) !== method || buf.subarray(at + 30, at + 30 + lnlen).toString() !== name) bad.push(name + ': its own header and the list of contents differ');
+      while (lx + 4 <= lxend) { const id = u16(lx), len = u16(lx + 2); if (id === 1) { big = true; if (len !== 16) bad.push(name + ': the Zip64 field in its own header is not 16 bytes'); else { lus = u64(lx + 4); lcs = u64(lx + 12); } } lx += 4 + len; }
+      if (lx !== lxend) bad.push(name + ': the extra fields in its own header do not fill their length');
+      let end = lxend + csize;
+      if (flags & 8) {
+        if (lcrc !== 0 || lus !== 0 || lcs !== 0) bad.push(name + ': a streamed file must not say its size in front');
+        if (u32(end) !== 0x08074b50) bad.push(name + ': nothing follows its bytes to say its size and check');
+        else if (u32(end + 4) !== crc || (big ? u64(end + 8) : u32(end + 8)) !== csize || (big ? u64(end + 16) : u32(end + 12)) !== usize) bad.push(name + ': what follows its bytes does not say what the list of contents says');
+        end += big ? 24 : 16;
+      } else if (lcrc !== crc || lus !== usize || lcs !== csize) bad.push(name + ': its own header does not say what the list of contents says');
+      next = end; c = xend + clen;
+    }
+    if (next !== start) bad.push('the list of contents does not follow the last file');
+    if (c !== start + size) bad.push('the list of contents is not as long as the end record says');
+    return bad;
+  } catch (e) { return ['cannot be read: ' + e.message]; }
+}
 // → { ok: unzip -t found no error, py: what Python's zipfile says, files: { name: Buffer } as unzip wrote them out }
 function unzipAll(buf) {
   const dir = fs.mkdtempSync(path.join(TMP, 'z-')), file = path.join(dir, 'a.zip'), out = path.join(dir, 'out'); fs.writeFileSync(file, buf); fs.mkdirSync(out);
@@ -45,9 +88,10 @@ function unzipAll(buf) {
   try { py = JSON.parse(execFileSync('python3', ['-I', '-c', 'import zipfile,sys,json\nz=zipfile.ZipFile(sys.argv[1])\nprint(json.dumps({"bad": z.testzip(), "names": z.namelist(), "sizes": [i.file_size for i in z.infolist()]}))', file], { encoding: 'utf8', maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'pipe'] })); } catch (e) { py = { bad: 'python: ' + String(e.stderr || e.message).slice(-300) }; }
   const files = {}, walk = (d, rel) => { for (const n of fs.readdirSync(d)) { const p = path.join(d, n), r = rel ? rel + '/' + n : n; if (fs.statSync(p).isDirectory()) walk(p, r); else files[r] = fs.readFileSync(p); } };
   walk(out, '');
-  return { ok: /No errors detected/.test(test), test: test.slice(-400), py, files, names: Object.keys(files).sort() };
+  return { ok: /No errors detected/.test(test), test: test.slice(-400), py, files, names: Object.keys(files).sort(), strict: strict(buf) };
 }
-const opens = z => z.ok && z.py.bad === null && z.py.names.length === z.names.length;
+// It opens: unzip found no error, Python found none, both found the same files, and it is well formed read from the front.
+const opens = z => z.ok && z.py.bad === null && z.py.names.length === z.names.length && z.strict.length === 0;
 
 /* ------------------------------------------------ the page's tools ------------------------------------------------ */
 const tools = async () => {
@@ -265,16 +309,18 @@ async function zipGroup() {
   async function* gen(buf) { for (let i = 0; i < buf.length; i += 1e6) yield buf.subarray(i, i + 1e6); }
   const entries = () => [['README.txt', 'Hello, zip. Ünïcödé – ok.\r\n'], ['data/a.bin', new Uint8Array(big.subarray(0, 5000))], ['files/1-clip.mov', stream(big), { size: big.length }], ['files/2-iter.bin', gen(big)], ['files/3-blob.bin', new Blob([big.subarray(0, 100000)])], ['empty.txt', ''], ['files/4-none.bin', stream(Buffer.alloc(0))]];
   let m = await make(entries()), z = unzipAll(m.buf);
-  ok('a zip of texts, bytes, a stream, an async iterable, a Blob and two empty files opens in the system\'s unzip and in Python\'s zipfile with no error', opens(z), [z.test, z.py]);
+  ok('a zip of texts, bytes, a stream, an async iterable, a Blob and two empty files opens in the system\'s unzip and in Python\'s zipfile with no error', z.ok && z.py.bad === null && z.py.names.length === 7, [z.test, z.py]);
+  ok('…and it is well formed for a reader that takes a zip as it arrives: every file\'s own header, and the size and check that follow a streamed file, say what the list at the end says', z.strict.length === 0, z.strict);
   ok('…and every file comes out byte for byte: names in folders, non-English letters in a text, 3 MiB through a stream', z.names.join() === 'README.txt,data/a.bin,empty.txt,files/1-clip.mov,files/2-iter.bin,files/3-blob.bin,files/4-none.bin' && z.files['README.txt'].toString() === 'Hello, zip. Ünïcödé – ok.\r\n' && sha(z.files['files/1-clip.mov']) === sha(big) && sha(z.files['files/2-iter.bin']) === sha(big) && z.files['files/3-blob.bin'].equals(big.subarray(0, 100000)) && z.files['empty.txt'].length === 0 && z.files['files/4-none.bin'].length === 0 && z.files['data/a.bin'].equals(big.subarray(0, 5000)), z.names);
   ok('close() says how large the zip is and what is in it (name, size, check), and zipSize() works that size out beforehand, exactly', m.end.size === m.buf.length && m.end.entries.length === 7 && m.end.entries[2].size === big.length && m.end.entries[2].crc === Z.crc32(big) && Z.zipSize(entries().map(([name, data], i) => ({ name, size: m.end.entries[i].size, streamed: typeof data !== 'string' && !(data instanceof Uint8Array) }))) === m.buf.length, [m.end.size, m.buf.length]);
   // Zip64, forced: the fields a zip of 4 GiB or of 65,535 files needs, on a small one, so an ordinary tool can be asked.
   m = await make(entries(), { zip64: true }); z = unzipAll(m.buf);
-  ok('a zip written with the Zip64 fields throughout (what a download over 4 GiB needs) opens in both tools too, every file the same', opens(z) && z.names.length === 7 && sha(z.files['files/1-clip.mov']) === sha(big) && sha(z.files['files/2-iter.bin']) === sha(big), [z.test, z.py]);
+  ok('a zip written with the Zip64 fields throughout (what a download over 4 GiB needs) opens in both tools too, every file the same', z.ok && z.py.bad === null && z.names.length === 7 && sha(z.files['files/1-clip.mov']) === sha(big) && sha(z.files['files/2-iter.bin']) === sha(big), [z.test, z.py]);
+  ok('…and is well formed read from the front as well', z.strict.length === 0, z.strict);
   ok('…and zipSize({ zip64: true }) is its exact size; it holds the Zip64 end records', Z.zipSize(entries().map(([name, data], i) => ({ name, size: m.end.entries[i].size, streamed: typeof data !== 'string' && !(data instanceof Uint8Array) })), { zip64: true }) === m.buf.length && m.buf.includes(Buffer.from([0x50, 0x4b, 0x06, 0x06])) && m.buf.includes(Buffer.from([0x50, 0x4b, 0x06, 0x07])), m.buf.length);
   // what a reader is protected from
   m = await make(entries()); let cut = unzipAll(m.buf.subarray(0, m.buf.length - 60));
-  ok('a zip that was cut short does not open (the list of contents is at its end)', !cut.ok && cut.py.bad !== null, [cut.test, cut.py]);
+  ok('a zip that was cut short does not open (the list of contents is at its end)', !cut.ok && cut.py.bad !== null && cut.strict.length > 0, [cut.test, cut.py]);
   const flipped = Buffer.from(m.buf); flipped[m.buf.indexOf(big.subarray(6000, 6040)) + 5] ^= 0xff; cut = unzipAll(flipped);
   ok('…and a file whose bytes changed fails its check in both tools', !cut.ok && cut.py.bad === 'files/1-clip.mov', [cut.test, cut.py]);
   // names
@@ -453,6 +499,7 @@ async function everythingGroup(browser, org) {
     O.store.upsert('crew', { id: 'c1', name: 'TEAM-SECRET gaffer greta', role: 'Gaffer', rate: 400, rateUnit: 'day' });
     O.store.upsert('gear', { id: 'g1', name: 'TEAM-SECRET camera', category: 'Camera' });
     O.store.upsert('venues', { id: 'v1', name: 'TEAM-SECRET harbour hall' });
+    O.store.update(db => { db.profile.business = 'TEAM-SECRET films ltd'; });
     await O.settle();
     await O.send('g', 'TEAM-SECRET welcome, everyone', [{ name: 'TEAM-SECRET team photo.jpg', type: 'image/jpeg', n: 200000, seed: 8 }]);
     await O.team.admin.archive('old2', { how: 'device', size: 4321, where: 'This device, file “the shelf.zip”' }); await O.settle();
@@ -474,11 +521,12 @@ async function everythingGroup(browser, org) {
   const za = unzipAll(Buffer.from(await a.page.evaluate(n => O.picked(n), zipName), 'base64'));
   ok('the zip opens in the system\'s unzip and in Python\'s zipfile, with no error', opens(za), [za.test, za.py.bad]);
   const chatName = `${await a.page.evaluate(() => O.day(-399))} TEAM-SECRET harbour shoot`;
-  ok('…it holds team.json, members.json, archived.json, README.txt, a file for each chat and a folder of files for each chat', za.names.join('|') === ['README.txt', 'archived.json', `chats/${chatName}.json`, 'chats/General.json', 'files/General/1-TEAM-SECRET team photo.jpg', ...IN_ZIP.map(n => `files/${chatName}/` + n.slice(6)), 'members.json', 'team.json'].sort().join('|'), za.names);
+  ok('…it holds team.json, profile.json, members.json, archived.json, README.txt, a file for each chat and a folder of files for each chat', za.names.join('|') === ['README.txt', 'archived.json', `chats/${chatName}.json`, 'chats/General.json', 'files/General/1-TEAM-SECRET team photo.jpg', ...IN_ZIP.map(n => `files/${chatName}/` + n.slice(6)), 'members.json', 'profile.json', 'team.json'].sort().join('|'), za.names);
   ok('…every file of every chat is in it, byte for byte', sameFiles(za, IN_ZIP.map(n => n.slice(6)), FILES, `files/${chatName}/`) && sha(za.files['files/General/1-TEAM-SECRET team photo.jpg']) === sha(bytesOf(200000, 8)));
   let tj = JSON.parse(za.files['team.json'] || '{}');
-  ok('…the admin\'s team.json is in the shape of a Vdex backup and holds everything: bookings (a due one too) with their money, people with their rates, equipment, venues', tj.version === 1 && tj.updatedAt > 0 && tj.bookings.map(x => x.id).sort().join() === 'now1,old1' && tj.bookings.find(x => x.id === 'old1').budget.lines[0].rate === 900 && tj.bookings.find(x => x.id === 'old1').hires[0].rate === 350 && tj.crew[0].rate === 400 && tj.gear[0].name === 'TEAM-SECRET camera' && tj.venues[0].id === 'v1' && ['kits', 'insurance', 'logs', 'projectTemplates', 'myRoles'].every(k => Array.isArray(tj[k])), Object.keys(tj));
-  ok('…and leaves out what is each person\'s own, which an import would otherwise replace: hours, the calendar link, the business details, the list of deletions', !('shifts' in tj) && !('calSync' in tj) && !('profile' in tj) && !('deleted' in tj), Object.keys(tj));
+  ok('…the admin\'s team.json is in the shape of a Vdex backup and holds everything: bookings (a due one too) with their money, people with their rates, equipment, venues', tj.version === 1 && tj.updatedAt > 0 && tj.bookings.map(x => x.id).sort().join() === 'now1,old1' && (tj.bookings.find(x => x.id === 'old1').budget || { lines: [{}] }).lines[0].rate === 900 && tj.bookings.find(x => x.id === 'old1').hires[0].rate === 350 && tj.crew[0].rate === 400 && tj.gear[0].name === 'TEAM-SECRET camera' && tj.venues[0].id === 'v1' && ['kits', 'insurance', 'logs', 'projectTemplates', 'myRoles'].every(k => Array.isArray(tj[k])), Object.keys(tj));
+  ok('…and leaves out what is each person\'s own, which an import would otherwise replace: hours, the calendar link, the business details, the list of deletions', !('shifts' in tj) && !('calSync' in tj) && !('profile' in tj) && !('deleted' in tj) && !/films ltd/.test(String(za.files['team.json'])), Object.keys(tj));
+  ok('…the team\'s business details are in the zip all the same, in a file of their own that no import reads', JSON.parse(za.files['profile.json'] || '{}').business === 'TEAM-SECRET films ltd' && /profile\.json +The team’s business details/.test(String(za.files['README.txt'])), String(za.files['profile.json']).slice(0, 200));
   let gen = JSON.parse(za.files['chats/General.json'] || '{}'), bkChat = JSON.parse(za.files[`chats/${chatName}.json`] || '{}');
   ok('…a chat\'s file has every message in order, and names its files as they are in the zip', gen.chat === 'General' && gen.messages.map(m => m.text).join('|') === 'TEAM-SECRET welcome, everyone|TEAM-SECRET hello from bea' && gen.messages[0].files.join() === 'files/General/1-TEAM-SECRET team photo.jpg' && gen.messages[1].from === 'TEAM-SECRET bea' && bkChat.messages.length === 5 && bkChat.messages[1].files[1] === `files/${chatName}/2-TEAM-SECRET rushes.mov` && bkChat.messages[2].deleted === true, [gen, bkChat.messages && bkChat.messages[1]]);
   const members = JSON.parse(za.files['members.json'] || '[]'), arch = JSON.parse(za.files['archived.json'] || '[]');

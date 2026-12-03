@@ -143,8 +143,9 @@ const thread = (d, scope = S) => d.page.evaluate(s => [...document.querySelector
 const msgs = async (d, scope) => (await thread(d, scope)).filter(x => !x.line);
 const texts = async (d, scope) => (await msgs(d, scope)).map(m => (m.gone ? '(deleted)' : m.text));
 const waitText = (d, text, ms = 10000, scope = S) => until(async () => (await texts(d, scope)).some(t => t.includes(text)), ms);
-// The menu of a message: opened with its button, as a person would.
-const menuOf = async (d, text) => { await d.page.evaluate(([s, t]) => { const m = [...document.querySelectorAll(s + ' .org-msg')].find(x => x.textContent.includes(t)); m.querySelector('.org-msg-more').click(); }, [S, text]); await d.page.waitForSelector(S + ' .org-menu'); return d.page.evaluate(s => [...document.querySelectorAll(s + ' .org-menu [role=menuitem]')].map(b => b.textContent), S); };
+// The menu of a message: opened with its button, as a person would; once the message has gone and has its place
+// (a menu opened on a message that still waits is the waiting message's menu, and stays so while it is open).
+const menuOf = async (d, text, { sent = true } = {}) => { if (sent) await until(() => d.page.evaluate(([s, t]) => [...document.querySelectorAll(s + ' .org-msg')].some(x => x.textContent.includes(t) && !x.classList.contains('pending') && Number(x.dataset.seq) > 0), [S, text])); await d.page.evaluate(([s, t]) => { const m = [...document.querySelectorAll(s + ' .org-msg')].find(x => x.textContent.includes(t)); m.querySelector('.org-msg-more').click(); }, [S, text]); await d.page.waitForSelector(S + ' .org-menu'); return d.page.evaluate(s => [...document.querySelectorAll(s + ' .org-menu [role=menuitem]')].map(b => b.textContent), S); };
 const pickMenu = (d, label) => d.page.evaluate(([s, l]) => { [...document.querySelectorAll(s + ' .org-menu [role=menuitem]')].find(b => b.textContent === l).click(); }, [S, label]);
 const pill = d => d.page.evaluate(() => { const p = document.querySelector('#org-stub .org-unread'); return p && !p.hidden ? p.textContent : ''; });
 const unreadOf = (d, room) => d.page.evaluate(r => window.vdexTeam.unread(r === null ? undefined : r), room === undefined ? null : room);
@@ -219,6 +220,17 @@ async function threadsGroup(browser, org) {
   await openBooking(a);
   r = await a.page.evaluate(s => ({ title: document.querySelector(s + ' .sheet-head h2').textContent, empty: document.querySelector(s + ' .org-chat-empty').textContent, room: document.querySelector(s + ' .org-chat').dataset.room }), S);
   ok('openChat({ booking }) opens the booking\'s own thread, titled with the booking, in the room named by its scrambled id', r.title === 'TEAM-SECRET harbour shoot' && /No messages about this booking yet/.test(r.empty) && r.room === broom && /^b\.[A-Za-z0-9_-]{22}$/.test(broom), r);
+  r = await until(() => a.page.evaluate(s => document.activeElement === document.querySelector(s + ' .org-input'), S), 5000);
+  ok('a thread opened in a sheet starts with the keyboard in the field to write in', !!r);
+  await closeChat(a);
+  r = await a.page.evaluate(async s => {
+    const t0 = performance.now(); O.opened = window.vdexTeam.openChat({ booking: 'b1' });
+    let l; while (!(l = document.querySelector(s + ' .org-chat-list'))) await new Promise(f => requestAnimationFrame(f));
+    l.focus(); const took = Math.round(performance.now() - t0);
+    await new Promise(f => setTimeout(f, 1000));
+    return { took, stays: document.activeElement === l, on: (document.activeElement || {}).className };
+  }, S);
+  ok('…and a person who has already moved into the messages by then keeps the keyboard there (the field does not take it back)', r.took < 300 && r.stays, r);
   await say(a, 'TEAM-SECRET call time is 7');
   r = await until(async () => { const one = await unreadOf(b, { booking: 'b1' }), all = await unreadOf(b); return one.n === 1 && all.bookings === 1 && { one, all, byRoom: await unreadOf(b, broom), pill: await pill(b) }; });
   ok('a member with Bookings gets it and counts it under bookings: unread({ booking }), unread(room) and the totals agree; General\'s card does not count it', r && r.byRoom.n === 1 && r.all.n === 1 && r.all.general === 0 && r.pill === '', r);
@@ -421,7 +433,7 @@ async function offlineGroup(browser, org) {
   await say(b, 'TEAM-SECRET written offline'); await say(b, 'TEAM-SECRET and a second');
   let r = await until(async () => { const m = await msgs(b); return m.length === 3 && m[2].note && m; });
   ok('a message written offline shows at once under the rest, as waiting ("Waiting for a connection"), in the order written', r && r[1].pending && r[1].mine && r[1].text === 'TEAM-SECRET written offline' && r[1].note === 'Waiting for a connection' && r[2].text === 'TEAM-SECRET and a second' && r[2].pending && /Waiting for a connection$/.test(r[1].label), r);
-  r = await menuOf(b, 'TEAM-SECRET and a second');
+  r = await menuOf(b, 'TEAM-SECRET and a second', { sent: false });
   ok('…and can be taken back before it goes ("Don’t send")', r.join() === 'Copy text,Don’t send', r);
   await pickMenu(b, 'Don’t send');
   ok('…which drops it from the thread and from what waits', await until(async () => (await msgs(b)).length === 2) && (await b.page.evaluate(() => O.team.pending().n)) === 1);
@@ -576,6 +588,24 @@ async function filesGroup(browser, org) {
   ok('…Send without sends the words and the file that did arrive', r && r.files.length === 1 && r.files[0].name === 'TEAM-SECRET one.bin', r);
   await b.ctx.unroute(isChunk);
 
+  // --- an upload the server no longer holds (it lets go of one nobody finished): never sent as if it were there ---
+  block = 0; seen.length = 0;
+  await b.ctx.route(isChunk, watch);
+  await attach(b, [{ name: 'TEAM-SECRET three.bin', mimeType: 'application/octet-stream', buffer: big.subarray(0, 250000) }]);
+  await b.page.fill(S + ' .org-input', 'TEAM-SECRET a file the server let go'); await b.page.click(S + ' .org-send');
+  await until(async () => seen.length >= 1 && /Waiting/.test(((await msgs(b)).pop() || {}).note || ''), 20000);
+  await b.ctx.unroute(isChunk);
+  const isUpload = u => /^\/org\/t\/[^/]+\/files\/[^/]+$/.test(u.pathname);
+  await b.ctx.route(isUpload, route => (route.request().method() === 'GET' ? route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not-found"}' }) : route.continue()));
+  const had = (await msgs(a)).length;
+  await reopen(b); await openGeneral(b);
+  r = await until(async () => { const m = (await msgs(b)).pop(); return m.problem && m; }, 30000);
+  ok('an upload the server no longer holds is not sent as if it were there: the message says the file was not kept, and offers to send without it or discard', r && /TEAM-SECRET three\.bin was not kept/.test(r.problem) && r.buttons.join() === 'Send without,Discard' && r.files.map(f => f.note).join() === 'Not kept' && (await msgs(a)).length === had, r);
+  await b.page.evaluate(s => { [...document.querySelectorAll(s + ' .org-msg.failed .org-actions button')].find(x => x.textContent === 'Discard').click(); }, S);
+  r = await until(async () => !(await msgs(b)).some(m => m.problem) && (await b.page.evaluate(async () => ({ jobs: (await O.leaks()).msgs.filter(k => k.includes('"j"')).length, pending: (await O.files.pending(O.team)).length }))), 10000);
+  ok('…Discard drops the message, and nothing of it is left waiting on the device', r && r.jobs === 0 && r.pending === 0 && (await msgs(a)).length === had, r);
+  await b.ctx.unroute(isUpload);
+
   // --- what is refused before anything is sent ---
   const before = reserves(b).length;
   r = await b.page.evaluate(s => {
@@ -600,11 +630,14 @@ async function filesGroup(browser, org) {
       list.push({ ...(await O.files.upload(O.team, { room: 'g', blob, name, type })), thumb, w: 320, h: 213 });
     }
     list[0].thumb = 'data:text/html;base64,PGgxPmhpPC9oMT4='; list.push({ ...list[2], name: 'TEAM-SECRET odd thumb.jpg', thumb: 'javascript:document.title="ran in Vdex"' });
+    list.push({ ...list[2], name: 'TEAM-SECRET drawn thumb.jpg', thumb: 'data:image/svg+xml;base64,' + btoa(drawing) });
     await O.outbox.message(O.team, { room: 'g', text: 'TEAM-SECRET mixed files', files: list }); await O.settle();
     return list.map(f => f.type);
   });
   r = await until(async () => { const m = (await msgs(a)).pop(); return m.text === 'TEAM-SECRET mixed files' && m; }, 20000);
-  ok('a file sent as a web page or as an SVG drawing is shown by name and size only, never as a picture, whatever thumbnail its message carries; a thumbnail that is not a JPEG data address is not used', r && r.files.length === 4 && !r.files[0].pic && r.files[0].thumb === '' && !r.files[1].pic && r.files[1].thumb === '' && r.files[2].pic && /^data:image\/jpeg/.test(r.files[2].thumb) && !r.files[3].pic && r.files[3].thumb === '' && r.files[0].name === 'TEAM-SECRET page.html', r && r.files);
+  ok('a file sent as a web page or as an SVG drawing is shown by name and size only, never as a picture, whatever thumbnail its message carries; a thumbnail that is not a JPEG data address is not used', r && r.files.length === 5 && !r.files[0].pic && r.files[0].thumb === '' && !r.files[1].pic && r.files[1].thumb === '' && r.files[2].pic && /^data:image\/jpeg/.test(r.files[2].thumb) && !r.files[3].pic && r.files[3].thumb === '' && r.files[0].name === 'TEAM-SECRET page.html', r && r.files);
+  ok('…nor is a thumbnail that is a data address of another kind (an SVG drawing), even on a JPEG: no picture is drawn from it', r && r.files[4].name === 'TEAM-SECRET drawn thumb.jpg' && !r.files[4].pic && r.files[4].thumb === '' && (await a.page.evaluate(s => [...document.querySelectorAll(s + ' img')].every(i => /^(data:image\/jpeg;base64,|blob:)/.test(i.src)), S)), r && r.files[4]);
+  await a.page.evaluate(() => { window.__made = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = b => { window.__made.push(String(b && b.type)); return make(b); }; });
   for (const [i, name] of [[0, 'TEAM-SECRET page.html'], [1, 'TEAM-SECRET drawing.svg']]) {
     const pagesBefore = a.ctx.pages().length;
     [dl] = await Promise.all([a.page.waitForEvent('download'), a.page.evaluate(([s, i]) => { [...document.querySelectorAll(s + ' .org-msg')].pop().querySelectorAll('.org-file')[i].click(); }, [S, i])]);
@@ -612,6 +645,8 @@ async function filesGroup(browser, org) {
     r = await a.page.evaluate(() => ({ view: !!document.querySelector('.org-view'), frames: document.querySelectorAll('iframe, object, embed').length, title: document.title, links: [...document.querySelectorAll('a[href^="blob:"]')].length, href: location.href }));
     ok(`a tap on ${name} offers it only as a file to save: no viewer, no frame, no new page, no navigation, and nothing in it runs in Vdex`, dl.suggestedFilename() === name && /TEAM-SECRET/.test(saved.toString()) && !r.view && r.frames === 0 && r.title !== 'ran in Vdex' && a.ctx.pages().length === pagesBefore && r.href === URL0, [dl.suggestedFilename(), r]);
   }
+  r = await a.page.evaluate(() => window.__made);
+  ok('…and what is handed to the browser to save is a plain file each time: it never carries "web page" or "SVG drawing" as its kind, whatever the sender said', r.length === 2 && r.every(t => t === 'application/octet-stream'), r);
   await a.page.evaluate(s => { [...document.querySelectorAll(s + ' .org-msg')].pop().querySelectorAll('.org-file')[2].click(); }, S);
   await a.page.waitForSelector('.sheet .org-view');
   ok('…while a JPEG, however its type is spelt, is shown in an <img>', await a.page.evaluate(() => document.querySelector('.sheet .org-view').tagName === 'IMG'));
@@ -681,10 +716,10 @@ async function pollGroup(browser, org) {
   await closeChat(c);
 
   // --- a number the server counts with no message behind it (a message this device refused): no count gets stuck on it ---
-  let drop = 0;
+  const drop = new Set();
   const isRoom = u => /^\/org\/t\/[^/]+\/room\/g$/.test(u.pathname);
-  await c.ctx.route(isRoom, async route => { let res, body; try { res = await route.fetch(); body = await res.json(); } catch { return route.continue().catch(() => {}); } if (drop && Array.isArray(body.msgs)) body.msgs = body.msgs.filter(m => m.seq !== drop); return route.fulfill({ response: res, json: body }); });
-  drop = 4;
+  await c.ctx.route(isRoom, async route => { let res, body; try { res = await route.fetch(); body = await res.json(); } catch { return route.continue().catch(() => {}); } if (drop.size && Array.isArray(body.msgs)) body.msgs = body.msgs.filter(m => !drop.has(m.seq)); return route.fulfill({ response: res, json: body }); });
+  drop.add(4);
   await say(a, 'TEAM-SECRET never shown to cy');
   r = await until(async () => (await c.page.evaluate(() => O.count('g'))).seq === 4 && { count: await c.page.evaluate(() => O.count('g')), u: await unreadOf(c, 'g'), card: await texts(c, '#org-stub .org-chat-card') }, 15000);
   ok('(the device knows the room has a fourth message, counts it as the server does, and holds no such message)', r && r.u.n === 1 && !r.card.some(x => /never shown/.test(x)), r);
@@ -692,6 +727,11 @@ async function pollGroup(browser, org) {
   r = await until(async () => (await c.page.evaluate(() => O.count('g').read)) === 4, 15000);
   ok('opening the thread reads the room up to the number the server counts, though no message is there to see', r === true && !(await texts(c)).some(x => /never shown/.test(x)), [await c.page.evaluate(() => O.count('g')), await texts(c)]);
   ok('…so the count is not stuck: it goes at the next poll', await until(async () => (await unreadOf(c, 'g')).n === 0 && (await pill(c)) === '', 15000), [await unreadOf(c, 'g'), await pill(c)]);
+  // …and while the thread is open: such a number arrives as the person reads, and is read with the rest.
+  drop.add(5);
+  await say(a, 'TEAM-SECRET also never shown to cy');
+  r = await until(async () => { const n = await c.page.evaluate(() => O.count('g')); return n.seq === 5 && n.read === 5 && n; }, 15000);
+  ok('…and with the thread open, a number that comes with nothing to show is read as it comes: the mark goes past it and no count is left on it', r && (await unreadOf(c, 'g')).n === 0 && (await until(async () => (await pill(c)) === '', 5000)) && !(await texts(c)).some(x => /never shown/.test(x)), [r || await c.page.evaluate(() => O.count('g')), await unreadOf(c, 'g'), await pill(c)]);
   await closeChat(c);
   // (What follows such a number is the modules' business, not the screen's: a message that names it as the one before
   // is taken or refused by sync, spec 133. Here the stand-in hides a message the sender itself holds.)
