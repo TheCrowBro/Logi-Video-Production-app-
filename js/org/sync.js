@@ -17,7 +17,7 @@
 // engine, `team._` (described at the top of space.js); this file hangs its own part there as `team._.sync`.
 import * as store from '../store.js';
 import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, scopeOfKind, scopeOfRoom, mayWriteKind, roomOfBooking, WRAP_REFUSALS } from './proto.js';
-import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, canon, safetyCode, KeyError } from './keys.js';
+import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, blindAt, ringWith, canon, safetyCode, KeyError } from './keys.js';
 import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError } from './log.js';
 import { openRecord, openMessage, EnvelopeError } from './envelope.js';
 import { merge3, MergeError } from './merge3.js';
@@ -44,8 +44,8 @@ function wire(team) {
 }
 
 /* ------------------------------------------------ alerts and notices ------------------------------------------------ */
-// The history alert (§7.6): for what only a server can do. Syncing stops on this device and stays stopped; nothing is
-// deleted. It is kept, so the next start shows it too.
+// The history alert (§7.6): for what only a server can do. Syncing stops on this device and stays stopped until the
+// person has the log checked again (Team → recheck()); nothing is deleted. It is kept, so the next start shows it too.
 function raise(x, why, detail = '') {
   if (!x.gone) {
     x.gone = 'alert'; x.alert = { why, detail, at: Date.now() };
@@ -63,6 +63,24 @@ function notice(x, n) {
   x.db.put('meta', 'notices', x.notices).catch(() => {});
   x.emit('notice', n);
   return true;
+}
+// A member's device signed something that names another history than this device holds: another hash for a number of
+// the log (`log`), another version before a record's, another message before a message's (§3.4). Any member's device
+// can write such a thing, so by itself it is never the history alert: the item is refused, and a notice names the
+// signer's member, at most once a day. But a split of the log shown by the server would come to light the same way,
+// from every device on its other side. So when the devices of two or more members name another log than this
+// device's, that is the alert (why: 'fork'). Who did is remembered (settings.differ), so each member counts once:
+// after the log has been checked again, only a further member raises it again. Nothing for a signer who has left.
+async function differs(x, did, log) {
+  const mid = did ? memberOf(x.state, did) : '';
+  if (!mid) return;
+  notice(x, { id: 'history:' + mid + ':' + Math.floor(Date.now() / 864e5), kind: 'history', did, mid });
+  const known = (x.settings && x.settings.differ) || {};
+  if (!log || has(known, mid)) return;
+  x.settings = { ...(x.settings || {}), differ: { ...known, [mid]: { did, at: Date.now() } } };
+  await x.db.put('meta', 'settings', x.settings);
+  const now = Object.keys(x.settings.differ).filter(m => has(x.state.members, m) && x.state.members[m].state === 'member');
+  if (now.length >= 2) raise(x, 'fork', 'the devices of ' + now.length + ' members name another history of the team than this device holds');
 }
 const signKeyOf = (state, did) => { const mid = memberOf(state, did); return mid ? state.members[mid].devices[did].sign : null; };
 
@@ -186,8 +204,10 @@ async function takeWraps(x, wraps, as = null) {
     try {
       await checkWrap(state, w);
       const k = await unwrap(w, { tid: x.tid, me, byPub: signKeyOf(state, w.by), kc: (state.kcs[w.s] || {})[w.e] });
-      if (held && !same(held.blind, k.blind)) why = 'open';             // a scope has one blind key for good: a second is not this scope's
-      else { x.ring[w.s] = { blind: held ? held.blind : k.blind, keys: { ...(held ? held.keys : {}), [w.e]: k.key } }; got++; }
+      // The log's check covers the blind key too, so a wrap that opens is never reported for differing from another.
+      x.ring[w.s] = ringWith(held, w.e, k.key, k.blind); got++;
+      (x.newKeys || (x.newKeys = new Set())).add(w.s);                  // (messages that waited sealed for it are opened at the end of the pull)
+      if (held && !same(held.blind, x.ring[w.s].blind)) x.reblind = true;   // a lower epoch came with the scope's own blind key: places are worked out again
     } catch (e) { why = e instanceof OrgLogError ? e.why || 'writer' : e instanceof KeyError && WRAP_REFUSALS.includes(e.code) ? e.code : 'open'; }
     if (why && !as) await refuseWrap(x, w, why);
   }
@@ -210,7 +230,7 @@ async function wrapsFor(x, state, list, ring = x.ring) {
   for (const n of list) {
     const to = recipient(state, n.to), k = ring[n.s];
     if (!to || !k || !k.keys[n.e] || !holders(state, n.s).includes(n.to) || !(n.e >= 1 && n.e <= state.scopes[n.s].e)) continue;
-    out.push(await wrap({ tid: x.tid, s: n.s, e: n.e, key: k.keys[n.e], blind: k.blind, to: n.to, toDh: to.dh, by: x.me }));
+    out.push(await wrap({ tid: x.tid, s: n.s, e: n.e, key: k.keys[n.e], blind: blindAt(k, n.e), to: n.to, toDh: to.dh, by: x.me }));
   }
   return out;
 }
@@ -272,7 +292,10 @@ async function takeRec(x, rec) {
   if (row && row.ver === rec.ver && row.ct === rec.ct) return null;                       // what this device holds already (its own push, coming back)
   if (row && row.bad && row.bad.ver === rec.ver && row.bad.ct === rec.ct && row.bad.why !== 'epoch' && row.bad.why !== 'ahead') return null; // refused before
   // Two different versions under one number: only a server can show that (§3.4).
-  if (row && row.ver > 0 && row.ver === rec.ver && row.ct !== rec.ct) raise(x, 'chain', 'two versions of a record under one number');
+  if (row && row.ver > 0 && row.ver === rec.ver && row.ct !== rec.ct) {
+    row.bad = { ver: rec.ver, e: rec.e, f: rec.f, ct: rec.ct, why: 'chain', at: Date.now() }; await saveRow(x, row);   // kept as refused, so it is said once
+    raise(x, 'chain', 'two versions of a record under one number');
+  }
   let inner;
   try {
     // A version at or under what this device has seen of the record: an old one served again (§8.9).
@@ -288,8 +311,7 @@ async function takeRec(x, rec) {
 }
 // A refused record is never shown: it is kept sealed beside what this device holds, counted, and listed for the admin.
 async function refuseRec(x, rec, e) {
-  let why = e.code === 'epoch' && e.detail === 'old' ? 'epoch-old' : e.code;
-  if (why === 'chain' || (why === 'writer' && e.detail === 'head')) raise(x, why === 'chain' ? 'chain' : 'head', 'a record names a history this device does not have at that number');
+  const why = e.code === 'epoch' && e.detail === 'old' ? 'epoch-old' : e.code;
   if (why === 'replay') { x.emit('refused', { k: rec.k, why }); return null; }   // an older version served again: not taken, and nothing else
   const row = x.rows.get(rec.k) || { s: rec.s, k: rec.k, rid: '', ver: 0, ct: '', ok: false };
   const had = row.bad && row.bad.ver === rec.ver && row.bad.ct === rec.ct;
@@ -298,7 +320,9 @@ async function refuseRec(x, rec, e) {
   await saveRow(x, row);
   if (why === 'epoch') return null;                                                // no key for it yet: opened when the key comes
   if (why === 'ahead') { if (!had) await aheadNotice(x, rec, 'rec'); return null; }
-  if (!had) x.emit('refused', { k: rec.k, rid: row.rid, why });
+  if (!had) x.emit('refused', { k: rec.k, rid: row.rid, why, ...(e.by ? { by: e.by } : {}) });
+  // Its signer names another history than this device holds: a notice, and never the alert for one member alone.
+  if (!had && e.by) await differs(x, e.by, why === 'writer');
   // A device that holds a good earlier version and may write the kind pushes its good version on top (§8.3).
   if (!had && OVER.includes(why) && rec.ver > row.ver && row.rid && row.ver > 0 && row.ok && !x.local.has(row.rid) && mayWriteKind(roleOf(x.state, x.me.did), kindOf(row.rid)) && scopesOf(x.state, x.me.did).includes(row.s)) {
     x.local.set(row.rid, { body: row.body, text: textOf(kindOf(row.rid), row.body), base: { ver: row.ver, body: row.body }, over: true });
@@ -394,10 +418,21 @@ async function confirm(x, rid, sent) {
 }
 // Records that could not be opened for want of a key or of a log entry are tried again when either has come.
 async function retryHeld(x) {
-  const out = [];
-  for (const row of [...x.rows.values()]) {
-    if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead')) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }); if (rid) out.push(rid); }
-    else if (!row.ok && row.ver > 0 && row.ct) { if (await reopenRow(x, row)) out.push(row.rid); }
+  const out = [], again = x.reblind;
+  // The scope's blind key was put right: what is filed where is read again, and the versions refused for their place
+  // are taken again. Until both are done the map is part-way, so an edit made on the page waits (space.js changed()),
+  // as during a read of the cache, and is taken once it is whole, against what the device then holds.
+  if (again) { x.reblind = false; x.loading = true; }
+  try {
+    if (again) { x.ridKey.clear(); x.texts = {}; await reopen(x); }
+    for (const row of [...x.rows.values()]) {
+      if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format'))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }); if (rid) out.push(rid); }
+      else if (!row.ok && row.ver > 0 && row.ct) { if (await reopenRow(x, row)) out.push(row.rid); }
+    }
+    // A field to settle was kept under the place the record was filed at then: it goes with the record.
+    if (again) for (const [k, c] of [...x.conflicts]) { const to = x.ridKey.get(c.rid); if (to && to !== k) { x.conflicts.delete(k); await x.db.del('meta', 'conflict:' + k); await keepConflict(x, c.rid, c.fields); } }
+  } finally {
+    if (again) { x.loading = false; if (x.recheck) { x.recheck = false; x.team.changed(); } }
   }
   return out;
 }
@@ -422,7 +457,7 @@ export function pull(team, { why = '' } = {}) { const x = wire(team); return x.r
 async function doPull(x, why) {
   const out = { recs: [], rooms: [], log: x.head.n };
   if (x.gone || x.locked || !x.leader) return out;
-  const quiet = why === 'poll' || why === 'timer';
+  const quiet = why === 'poll' || why === 'timer'; let whole = false;
   x.supplied.clear();
   try {
     for (let page = 0; page < 100; page++) {
@@ -445,15 +480,37 @@ async function doPull(x, why) {
       await takeBilling(x, a);
       if (Array.isArray(a.rooms)) for (const room of await takeRooms(x, a.rooms)) if (!out.rooms.includes(room)) out.rooms.push(room);
       if (x.role() === 'admin') adminNotes(x, a);
-      if (done) break;
+      if (done) { whole = true; break; }
     }
     for (const rid of await retryHeld(x)) if (!out.recs.includes(rid)) out.recs.push(rid);
+    if (!x.gone) for (const room of await retrySealed(x)) if (!out.rooms.includes(room)) out.rooms.push(room);
+    if (whole && x.out && !x.gone) await lostKeys(x);
   } catch (e) { if (!(e instanceof Stop)) { if (out.recs.length) { doAssemble(x); x.emit('change', { rids: out.recs }); } throw e; } }
   out.log = x.head.n;
   if (out.recs.length) { doAssemble(x); await tidyMoney(x); if (!x.gone) await dropArchived(x); x.emit('change', { rids: out.recs }); x.tell({ t: 'in', recs: out.recs }); }
   x.emit('sync', { why, ...out });
   if (x.out && x.local.size) x.out.kick();                               // (something to send came of it: a good version put back on top of a bad one)
   return out;
+}
+// A key this device was not given (§6.4). A whole pull is in, and this admin's device holds no key of a scope's
+// newest epoch although it held the scope when that key was made: the server takes a new key only with a wrap for
+// every holder, so the wrap that came for this device was refused as bad (or was one its sender may not give it).
+// Whoever made that key may have given it to nobody, and every member's writes in that scope wait on it. So the
+// admin's device makes the next key itself, with a wrap for every holder, and a notice names the device that made the
+// one it could not open. Once for an epoch: after it the scope's newest key is this device's own. (A device let in
+// after the key was made is given it as a need, by any holder: that is not this.)
+async function lostKeys(x) {
+  if (x.role() !== 'admin') return;
+  for (const s of scopesOf(x.state, x.me.did)) {
+    const e = x.state.scopes[s].e, held = x.ring[s];
+    if (!held || held.keys[e] || e < 2 || x.state.scopes[s].due) continue;   // (a due scope gets its new key the ordinary way)
+    let made = null;
+    for (const { value } of await x.db.all('log')) if (value.e.op === 'rotate' && value.e.body.s === s && value.e.body.e === e) made = value.e;
+    const then = made ? await stateAt(x, made.n) : null;
+    if (!then || !holders(then, s).includes(x.me.did)) continue;
+    notice(x, { id: 'lost-key:' + s + ':' + e, kind: 'lost-key', s, e, did: made.by, mid: memberOf(x.state, made.by) || (x.admits.get(made.by) || {}).mid || '' });
+    try { await x.out.rekey(s, e); } catch (err) { if (err instanceof Stop) throw err; if (!(err instanceof ApiError) && !(err instanceof OrgLogError)) throw err; }   // refused, or not reached: tried again after the next whole pull
+  }
 }
 async function takeBilling(x, a) {
   if (a.usage && typeof a.usage === 'object') x.usage = { text: Number(a.usage.text) || 0, files: Number(a.usage.files) || 0 };
@@ -533,20 +590,21 @@ function doAssemble(x) {
 // A room as this device keeps it: its read mark, the server's count of unread, the part of it that is held ([lo, hi]),
 // the highest version seen of every message (floors: never dropped while the room is held, §9.5), and, in memory, the
 // messages that were opened.
-const chatOf = (x, room) => { let c = x.chats.get(room); if (!c) { c = { read: 0, n: 0, seq: 0, lo: 0, hi: 0, floors: {}, mention: false, msgs: new Map(), ids: new Map(), loaded: false }; x.chats.set(room, c); } return c; };
-const chatOut = c => ({ read: c.read, n: c.n, seq: c.seq, lo: c.lo, hi: c.hi, floors: c.floors, mention: c.mention });
+const chatOf = (x, room) => { let c = x.chats.get(room); if (!c) { c = { read: 0, n: 0, seq: 0, lo: 0, hi: 0, floors: {}, mention: false, anchor: null, msgs: new Map(), ids: new Map(), bad: new Map(), sealed: new Map(), loaded: false }; x.chats.set(room, c); } return c; };
+const chatOut = c => ({ read: c.read, n: c.n, seq: c.seq, lo: c.lo, hi: c.hi, floors: c.floors, mention: c.mention, ...(c.anchor ? { anchor: c.anchor } : {}) });
 const saveChat = (x, room, t = null) => (t ? t.put('meta', 'chat:' + room, chatOut(chatOf(x, room))) : x.db.put('meta', 'chat:' + room, chatOut(chatOf(x, room))));
 const shown = (x, room, row, inner) => ({ room, seq: row.seq, id: row.id, ver: row.ver, mid: row.mid, at: inner.at, text: inner.text === undefined ? '' : inner.text, mentions: inner.mentions || [], files: inner.files || [], reply: inner.reply || null, edited: inner.edited || null, gone: !has(inner, 'text') && !has(inner, 'files'), sys: inner.sys || null, mine: row.mid === x.mid(), pending: false, failed: false, after: inner.after, by: inner.by });
 const msgCtx = (x, room, over = {}) => { const c = chatOf(x, room); return { tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: () => 0, held: () => null,
-  // null: this device has that part of the room and nothing is there. undefined: it has not fetched that part.
-  heldAt: (r, seq) => { const m = c.msgs.get(seq); return m ? { id: m.id, mid: m.mid } : (c.lo > 0 && seq >= c.lo && seq <= c.hi) || (c.span && seq >= c.span[0] && seq <= c.span[1]) ? null : undefined; },
+  // null: this device has that part of the room and nothing is there. undefined: it has not fetched that part, or what
+  // it holds there waits sealed for a key it does not hold yet (nothing can be judged against a place it cannot open).
+  heldAt: (r, seq) => { const m = c.msgs.get(seq) || c.bad.get(seq) || (c.anchor && c.anchor.seq === seq ? c.anchor : null); return m ? { id: m.id, mid: m.mid } : c.sealed && c.sealed.has(seq) ? undefined : (c.lo > 0 && seq >= c.lo && seq <= c.hi) || (c.span && seq >= c.span[0] && seq <= c.span[1]) ? null : undefined; },
   heldMsg: id => { const seq = c.ids.get(id), m = seq ? c.msgs.get(seq) : null; return m ? { ver: m.ver, mid: m.mid, after: m.after } : null; },
   floorMsg: id => c.floors[id] || 0, ...over }; };
 // The messages this device keeps of a room, opened again from its own cache (once a visit).
 async function loadRoom(x, room) {
-  const c = chatOf(x, room); if (c.loaded) return c; c.loaded = true;
+  const c = chatOf(x, room); if (c.loaded) return c; c.loaded = true; if (!c.sealed) c.sealed = new Map();
   for (const { value: row } of await x.db.all('msgs', { from: [room, 0], to: [room, Number.MAX_SAFE_INTEGER] })) {
-    if (!row.ok) continue;
+    if (!row.ok) { if (row.why === 'epoch') c.sealed.set(row.seq, row.e); else if (row.why) c.bad.set(row.seq, { id: row.id, mid: row.mid, ver: row.ver, why: row.why }); continue; }   // waiting for its key, or refused: its place remembered either way
     try { const inner = await openMessage({ room, ...row }, msgCtx(x, room, { heldAt: () => undefined, heldMsg: () => null, floorMsg: () => row.ver - 1 })); c.msgs.set(row.seq, shown(x, room, row, inner)); c.ids.set(row.id, row.seq); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; }
   }
   return c;
@@ -558,48 +616,117 @@ async function takeMsg(x, room, m, again = false) {
   const c = await loadRoom(x, room);
   if (!m || typeof m !== 'object' || !Number.isSafeInteger(m.seq) || m.seq < 1 || typeof m.id !== 'string') return null;
   const row = { seq: m.seq, id: m.id, ver: m.ver, mid: m.mid, e: m.e, f: m.f, at: m.at, ct: m.ct, ok: true };
-  const held = c.msgs.get(m.seq);
-  if (held && held.id === m.id && held.ver === m.ver) return null;
+  const held = c.msgs.get(m.seq), bad = c.bad.get(m.seq);
+  if (held && held.id === m.id && held.ver === m.ver) { spanned(c, m.seq); return null; }   // held already (a page taken as syncing stopped can leave messages past the part held: they count again)
+  const known = !!bad && bad.id === m.id && bad.ver === m.ver;
+  if (known && bad.why !== 'hole') { spanned(c, m.seq); return null; }            // refused before, and said once; its place counts as held (one that only lacked the message before it is tried again)
   // Another message where this device holds one: the server reordered or swapped (§3.4).
   if (held && held.id !== m.id) raise(x, 'chain', 'another message at a place this device holds');
+  if (!held && c.anchor && c.anchor.seq === m.seq && c.anchor.id !== m.id) raise(x, 'chain', 'another message at a place this device held');   // the anchor of what was let go
   let inner;
   try { inner = await openMessage({ room, ...row }, msgCtx(x, room)); } catch (e) {
     if (!(e instanceof EnvelopeError)) throw e;
-    if (e.code === 'hole' && !again) { await fetchPage(x, room, m.seq, true); return takeMsg(x, room, m, true); }   // fetch that part again, then open again
-    if (e.code === 'hole' || e.code === 'chain' || (e.code === 'writer' && e.detail === 'head')) raise(x, e.code === 'writer' ? 'head' : 'chain', 'a message does not follow the ones this device holds');
+    if (e.code === 'hole' && !again && !known) { await fetchPage(x, room, m.seq, true); return takeMsg(x, room, m, true); }   // fetch that part again, then open again
     if (e.code === 'ahead') { if (!again) { await aheadLog(x); return takeMsg(x, room, m, true); } await aheadNotice(x, { ...row, room }, 'msg'); return null; }
-    if (e.code === 'epoch') { await x.db.put('msgs', [room, m.seq], { ...row, ok: false, why: 'epoch' }); c.wait = true; return null; }   // no key yet
-    x.emit('refused', { room, id: m.id, why: e.code });
+    if (e.code === 'epoch') {                                                     // no key for it yet: it waits sealed in its place, and opens when the key comes (retrySealed)
+      if (!held) { c.sealed.set(m.seq, m.e); spanned(c, m.seq); await x.db.tx(['msgs', 'meta'], t => { t.put('msgs', [room, m.seq], { ...row, ok: false, why: 'epoch' }); saveChat(x, room, t); }); }
+      return null;
+    }
+    c.sealed.delete(m.seq);
+    if (known && e.code === bad.why) return null;
+    x.emit('refused', { room, id: m.id, why: e.code, ...(e.by ? { by: e.by } : {}) });
+    // Its signer names another history than this device holds (§3.4), or it names a message this device was not shown
+    // (a hole: the server numbers the messages, so that is nobody's word, and it is tried again when the message comes):
+    // it is not shown, and its place is kept so that the room goes on past it (what follows may name it). A notice names
+    // the signer, for what is the signer's own word only.
+    if (e.by || e.code === 'hole') {
+      c.bad.set(m.seq, { id: m.id, mid: m.mid, ver: m.ver, why: e.code });
+      if (!held) { spanned(c, m.seq); await x.db.tx(['msgs', 'meta'], t => { t.put('msgs', [room, m.seq], { ...row, ok: false, why: e.code }); saveChat(x, room, t); }); }
+      if (e.by) await differs(x, e.by, e.code === 'writer');
+    }
     return null;
   }
+  c.sealed.delete(m.seq);
   const msg = shown(x, room, row, inner);
   c.msgs.set(m.seq, msg); c.ids.set(m.id, m.seq); c.floors[m.id] = Math.max(c.floors[m.id] || 0, m.ver);
-  if (!c.lo) c.lo = c.hi = m.seq;                                 // the part of the room this device holds: [lo, hi]
-  else { if (m.seq > c.hi) c.hi = m.seq; if (m.seq === c.lo - 1) c.lo = m.seq; }
-  if (m.seq > c.seq) c.seq = m.seq;
+  if (bad) c.bad.delete(m.seq);
+  spanned(c, m.seq);
   if (!msg.mine && !msg.gone && m.seq > c.read && msg.mentions.includes(x.mid())) c.mention = true;
   await x.db.tx(['msgs', 'meta'], t => { t.put('msgs', [room, m.seq], row); saveChat(x, room, t); });
   return msg;
 }
+// Messages that waited sealed for a key this device did not hold yet (a device let in is given the newest keys first,
+// and older ones later, as needs) are opened in their places once their key has come, oldest first, and so are the
+// messages that were refused only for naming one of them. No new message in the room is needed. → the rooms that moved.
+async function retrySealed(x) {
+  const fresh = x.newKeys, moved = []; x.newKeys = null;
+  if (!fresh) return moved;
+  for (const room of [...x.chats.keys()]) {
+    const scope = scopeOfRoom(room); if (!fresh.has(scope)) continue;
+    const c = await loadRoom(x, room), ring = x.ring[scope];
+    const waiting = [...new Set([...c.sealed.keys(), ...[...c.bad.entries()].filter(([, b]) => b.why === 'hole').map(([seq]) => seq)])].sort((p, q) => p - q);
+    let shownNow = false;
+    for (const seq of waiting) {
+      if (x.gone) return moved;
+      const e = c.sealed.get(seq);
+      if (e !== undefined && !(ring && ring.keys[e])) continue;                      // its key has not come yet
+      const row = await x.db.get('msgs', [room, seq]);
+      if (!row || row.ok) { c.sealed.delete(seq); continue; }
+      c.sealed.delete(seq);
+      if (await takeMsg(x, room, { seq, id: row.id, ver: row.ver, mid: row.mid, e: row.e, f: row.f, at: row.at, ct: row.ct })) shownNow = true;
+    }
+    if (shownNow) { tellUnread(x, room); x.emit('change', { rids: [], rooms: [room] }); x.tell({ t: 'in', rooms: [room] }); moved.push(room); }
+  }
+  return moved;
+}
+// The part of the room this device holds, [lo, hi], with one more place in it.
+function spanned(c, seq) {
+  if (!c.lo) c.lo = c.hi = seq;
+  else { if (seq > c.hi) c.hi = seq; if (seq === c.lo - 1) c.lo = seq; }
+  if (seq > c.seq) c.seq = seq;
+}
 // Something names a head above this device's: the log is asked for once more before it is refused (§7.6).
 async function aheadLog(x) { try { const r = await x.req('log', { query: { from: x.head.n + 1 }, quiet: true }); await takeLog(x, r.entries, r.head); } catch (e) { if (e instanceof Stop) throw e; if (!(e instanceof ApiError)) throw e; } }
-// A page of a room from the server, newest first below `before`, taken in from the oldest up.
-async function fetchPage(x, room, before, again = false) {
+// A page of a room from the server, newest first below `before`, taken in from the oldest up. `gap`: how many pages
+// down from a newest page that did not join what is held (below).
+const GAP_PAGES = 20;
+async function fetchPage(x, room, before, again = false, gap = 0) {
   let r;
   try { r = await x.req('room', { params: { room }, query: { ...(before ? { before } : {}), limit: LIMITS.roomPage }, quiet: true }); } catch (e) { if (e instanceof ApiError && e.code === 'not-found') return []; throw e; }
   const c = await loadRoom(x, room), list = (Array.isArray(r.msgs) ? r.msgs : []).filter(m => m && Number.isSafeInteger(m.seq)).sort((a, b) => a.seq - b.seq), out = [];
-  // A page that does not join what is held: the newest part is what is kept, and what was held before it is let go.
-  if (!before && list.length && c.hi && list[0].seq > c.hi + 1) { await forgetBelow(x, room, list[0].seq); c.lo = c.hi = 0; }
+  // A newest page that does not join what is held: the room went on by more than a page (§9.9). The numbers are the
+  // server's word, so what is held stays until the page has shown itself. Its messages are taken as a part of their
+  // own, and only when one of them has opened and verified (signed by a member's device under the room's key, and
+  // new to this device: nothing a server can make or play again) is what was held before it let go. The last message held is kept as an anchor (its number, id and
+  // writer): another message at that place, or one that names another there, is still caught. A page of which nothing
+  // verifies changes nothing: what is held stays, and the page is asked for again at the next sync.
+  const apart = (!before || gap > 0) && list.length > 0 && c.hi > 0 && list[0].seq > c.hi + 1, was = apart ? { lo: c.lo, hi: c.hi } : null;
+  let down = false;
+  if (apart) c.lo = c.hi = 0;
   const joins = list.length && c.lo > 0 && list[list.length - 1].seq >= c.lo - 1;
   const outer = c.span;
   if (list.length) c.span = [Math.min(list[0].seq, outer ? outer[0] : Infinity), Math.max(list[list.length - 1].seq, outer ? outer[1] : 0)];   // within the pages in hand, a number they do not hold is a hole
-  try { for (const m of list) { if (again && c.msgs.has(m.seq)) continue; const msg = await takeMsg(x, room, m, again); if (msg) out.push(msg); } } finally { c.span = outer || null; }
+  try { for (const m of list) { if (again && c.msgs.has(m.seq)) continue; const msg = await takeMsg(x, room, m, again); if (msg) out.push(msg); } } finally {
+    c.span = outer || null;
+    if (apart && (x.gone || !list.some(m => { const h = c.msgs.get(m.seq); return !!h && h.id === m.id; }))) { c.lo = was.lo; c.hi = was.hi; await saveChat(x, room); down = !x.gone && gap < GAP_PAGES; }   // nothing of it verified (or syncing stopped: then nothing is deleted)
+    else if (apart) {
+      const last = c.msgs.get(was.hi) || c.bad.get(was.hi);
+      if (last) c.anchor = { seq: was.hi, id: last.id, mid: last.mid };
+      await forgetBelow(x, room, list[0].seq); await saveChat(x, room);
+    }
+  }
   if (joins && list[0].seq < c.lo) { c.lo = list[0].seq; await saveChat(x, room); }
+  // Nothing of a page above what is held verified (one member's refused messages on top of the room, say): what lies
+  // between is fetched, a page at a time and downward, until a page joins what is held or one of its messages
+  // verifies. So what is refused never hides the honest messages below it from a device that was away.
+  if (down) return out.concat(await fetchPage(x, room, list[0].seq, false, gap + 1));
   return out;
 }
 async function forgetBelow(x, room, seq) {
   const c = chatOf(x, room), dels = [...c.msgs.keys()].filter(s => s < seq);
   for (const s of dels) { const m = c.msgs.get(s); c.msgs.delete(s); if (m) c.ids.delete(m.id); }
+  for (const s of [...c.bad.keys()]) if (s < seq) c.bad.delete(s);
+  if (c.sealed) for (const s of [...c.sealed.keys()]) if (s < seq) c.sealed.delete(s);
   const keys = (await x.db.all('msgs', { from: [room, 0], to: [room, seq - 1], keys: true })).map(k => k.key);
   if (keys.length) await x.db.tx(['msgs'], t => { for (const k of keys) t.del('msgs', k); });
 }
@@ -616,9 +743,10 @@ async function dropRoom(x, room) {
 // The rooms of a sync answer: each room's last number, this member's read mark, the server's count. The tail of every
 // room that moved is fetched and opened (which is how a mention is found after time away, §9.7).
 async function takeRooms(x, rooms) {
-  const moved = [];
+  const moved = [], arch = await dropArchived(x);                    // (records come first in a pull: a note of archive that came with them counts at once)
   for (const r of rooms) {
     if (!r || typeof r.room !== 'string' || !scopeOfRoom(r.room) || !scopesOf(x.state, x.me.did).includes(scopeOfRoom(r.room))) continue;
+    if (arch.has(r.room)) continue;                                  // an archived booking's room: nothing is asked of it again
     const c = chatOf(x, r.room), was = JSON.stringify(chatOut(c));
     c.read = Math.max(c.read, Number(r.read) || 0); c.n = Number(r.n) || 0;
     if ((Number(r.seq) || 0) > c.hi) { c.seq = Math.max(c.seq, Number(r.seq) || 0); try { await fetchPage(x, r.room, 0); await prune(x, r.room); } catch (e) { if (e instanceof Stop) throw e; if (!(e instanceof ApiError)) throw e; } moved.push(r.room); }
@@ -629,17 +757,30 @@ async function takeRooms(x, rooms) {
   return moved;
 }
 // An archived booking leaves a note only the admin's device can sign (arch:<id>). Where this device has verified
-// one, the booking's chat leaves its cache: the server has deleted it, with the admin's signed request (§14.2).
+// one, the booking's chat leaves its cache: the server has deleted it, with the admin's signed request (§14.2). Nothing
+// is fetched or taken in that room again, whatever a server lists. → the set of those rooms.
+async function archRooms(x) {
+  const out = new Set();
+  for (const rid of new Set([...x.ridKey.keys(), ...x.local.keys()])) {
+    if (!rid.startsWith('arch:')) continue;
+    const l = x.local.get(rid), k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null;
+    if (!(l ? l.body : r && r.ok && r.body)) continue;
+    const id = idOf(rid), bk = x.ridKey.get('booking:' + id) || (x.ring.bookings ? await blindOf(x.ring.bookings.blind, 'booking:' + id) : '');
+    if (bk) out.add(roomOfBooking(bk));
+  }
+  return out;
+}
 async function dropArchived(x) {
-  const gone = [];
-  for (const id of x.arch.keys()) { const k = x.ridKey.get('booking:' + id) || (x.ring.bookings ? await blindOf(x.ring.bookings.blind, 'booking:' + id) : ''), room = k ? roomOfBooking(k) : ''; if (room && x.chats.has(room)) { await dropRoom(x, room); gone.push(room); } }
+  const arch = await archRooms(x), gone = [];
+  for (const room of arch) if (x.chats.has(room)) { await dropRoom(x, room); gone.push(room); }
   if (gone.length) { x.emit('change', { rids: [], rooms: gone }); x.tell({ t: 'in', rooms: gone }); }
+  return arch;
 }
 // A frame from the socket (§9.8): a message, or a read mark from another of this member's devices.
 async function frame(x, f) {
   if (!f || x.gone) return;
   try {
-    if (f.t === 'msg' && typeof f.room === 'string' && scopeOfRoom(f.room)) {
+    if (f.t === 'msg' && typeof f.room === 'string' && scopeOfRoom(f.room) && !(f.room.startsWith('b.') && (await archRooms(x)).has(f.room))) {
       const c = await loadRoom(x, f.room);
       if (f.seq > c.hi + 1) { c.seq = Math.max(c.seq, f.seq); await fetchPage(x, f.room, 0); await prune(x, f.room); }   // some were missed: the tail, in order
       else await takeMsg(x, f.room, f);

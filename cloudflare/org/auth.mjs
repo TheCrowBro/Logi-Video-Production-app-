@@ -52,16 +52,18 @@ export async function authStart(request, env, ctx, who) {
     const r = await mailbox(env, ah, 'start', { ah, purpose, tag: await tagOf(env, who, dayOf()) });
     if (r.status !== 200) refuse('server');
     left = Math.min(left, r.body.left);
-    if (r.body.send) ctx.waitUntil(sendCode(env, email, r.body.code, purpose, r.body.teams));
+    if (r.body.send) ctx.waitUntil(sendCode(env, email, ah, purpose, r.body.teams));
   }
   await new Promise(done => setTimeout(done, Math.max(0, limit('authStartMs', 500) - (Date.now() - began))));
   return reply({ sent: true, left });
 }
 // The email goes after the answer, if its class still has room in the day's share (and, for a team that has not paid,
-// in that team's three a day).
-async function sendCode(env, email, code, purpose, teams) {
+// in that team's three a day). Only then is the code made and recorded in the address's Mailbox: an ask that finds no
+// room spends nothing of the address's, and the code it holds stays good.
+async function sendCode(env, email, ah, purpose, teams) {
   const room = await meter(env, 'mail-take', { cls: purpose === 'start' ? 'start' : 'code', teams: purpose === 'start' ? [] : teams });
-  if (room.status === 200 && room.body.ok) await send(env, { to: email, ...codeMail(code, purpose) });
+  const made = await mailbox(env, ah, 'issue', { ah, purpose, took: room.status === 200 && room.body.ok === true });
+  if (made.status === 200 && made.body.code) await send(env, { to: email, ...codeMail(made.body.code, purpose) });
 }
 // POST /org/auth/verify { email, code, purpose, device: { did, sign, dh, kind }, at, proof } → { token, exp, ah, in?, invitations }.
 // `proof` is the device's signature over 'vdex-org auth v1\n' + canon({ email, purpose, did, at }), with the email as sent.

@@ -15,7 +15,7 @@
 //  - Log entries are never queued signed: log() builds, signs and sends one now, on this device's own head, and builds
 //    it again if another device got there first.
 import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind } from './proto.js';
-import { b64u, blindOf, newScope, kcOf } from './keys.js';
+import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
 import { sealRecord, sealMessage, pvOf, EnvelopeError } from './envelope.js';
 import { check } from './shape.js';
@@ -33,7 +33,7 @@ function wire(team) {
   const x = team._;
   if (!x.out) {
     Object.assign(x, { items: new Map(), byRid: new Map(), byMsg: new Map(), dirty: new Set(), going: new Set(), flushing: false, lastKey: 0, tries: 0, timer: 0, lapsed: new Map() });
-    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: first => load(x, first), busy: () => x.dirty.size > 0 || x.flushing || x.going.size > 0, mine: rid => x.dirty.has(rid) || x.going.has(rid), drain: () => doDrain(x), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
+    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: first => load(x, first), busy: () => x.dirty.size > 0 || x.flushing || x.going.size > 0, mine: rid => x.dirty.has(rid) || x.going.has(rid), drain: () => doDrain(x), rekey: (s, e) => rotate(x, s, st => st.scopes[s].e === e && roleOf(st, x.me.did) === 'admin'), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
   }
   cur = team;
   return x;
@@ -180,26 +180,25 @@ async function dueWork(x) {
       if (Date.now() - (x.lapsed.get(d.mid) || 0) < 60e3) continue;
       x.lapsed.set(d.mid, Date.now());
       try { await doLog(x, s => (s.members[d.mid] && s.members[d.mid].state === 'invited' ? { op: 'lapse', body: { mid: d.mid } } : null)); } catch (e) { if (!(e instanceof ApiError) || NET.includes(e.code)) throw e; }   // the server's clock is not past it yet: later
-    } else await rotate(x, d.s);
+    } else { try { await rotate(x, d.s); } catch (e) { if (!(e instanceof ApiError) || !REFUSED_KEY.includes(e.code)) throw e; } }   // the server would not take this device's new key: another holder changes it, and what else waits here still goes
   }
 }
-async function rotate(x, s) {
-  if (!x.ring[s]) return;                                          // no key of this scope yet: another holder changes it
-  const key = newScope().key, kc = await kcOf(key); let e = 0, rest = [];
+const REFUSED_KEY = ['bad-wrap', 'wrap-refused', 'bad-entry', 'bad-request', 'busy'];
+// `why(state)`: asked instead of "is the scope due" (an admin's device may change a key at any time, by the log's rule 8).
+async function rotate(x, s, why = null) {
+  if (!x.ring[s]) return false;                                    // no key of this scope yet: another holder changes it
+  const key = newScope().key, blind = x.ring[s].blind, kc = await kcOf(key, blind); let e = 0;   // a new key; the scope's blind key stays
   const did = x.me.did;
   const took = await doLog(x, st => {
-    if (!st.scopes[s].due || !scopesOf(st, did).includes(s)) return null;
+    if (!(why ? why(st) : st.scopes[s].due) || !scopesOf(st, did).includes(s)) return null;
     e = st.scopes[s].e + 1;
-    return { op: 'rotate', body: { s, e, kc }, extra: { wraps: async next => {
-      const to = holders(next, s), first = [did, 'recovery'].filter(id => to.includes(id)), order = [...first, ...to.filter(id => !first.includes(id))];
-      const all = await x.sync.wrapsFor(next, order.map(id => ({ s, e, to: id })), { [s]: { blind: x.ring[s].blind, keys: { [e]: key } } });
-      rest = all.slice(LIMITS.wrapsBatch); return all.slice(0, LIMITS.wrapsBatch);
-    } } };
+    // The server takes a new key only with a wrap for every holder after the entry (§6.4): all of them go with it.
+    return { op: 'rotate', body: { s, e, kc }, extra: { wraps: next => x.sync.wrapsFor(next, holders(next, s).map(id => ({ s, e, to: id })), { [s]: { blind, keys: { [e]: key } } }) } };
   });
-  if (!took) return;
-  x.ring[s] = { blind: x.ring[s].blind, keys: { ...x.ring[s].keys, [e]: key } };
+  if (!took) return false;
+  x.ring[s] = ringWith(x.ring[s], e, key, blind);
   await x.db.put('meta', 'ring', x.ringOut());
-  for (let i = 0; i < rest.length; i += LIMITS.wrapsBatch) { try { await x.req('wraps', { body: { wraps: rest.slice(i, i + LIMITS.wrapsBatch) } }); } catch (err) { if (!(err instanceof ApiError) || NET.includes(err.code)) throw err; } }
+  return true;
 }
 
 /* ------------------------------------------------------ messages ------------------------------------------------------ */
