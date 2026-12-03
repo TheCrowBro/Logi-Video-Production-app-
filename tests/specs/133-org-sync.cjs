@@ -7,7 +7,8 @@
 // blocked. Every record of the test team carries the word TEAM-SECRET, so a leak shows wherever it lands.
 // ORG133S=<letters> runs some groups only (a: the cache and the request helper, b: one device, c: two and three
 // devices, d: the outbox, the gate and the lock, e: the socket and polling, f: chat and files, g: a hostile server,
-// h: two tabs, i: ways in and the recovery key, j: what a member's device cannot do to the others).
+// h: two tabs, i: ways in and the recovery key, j: what a member's device cannot do to the others, k: a room's cache
+// and a page nothing verifies).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const { acceptTerms } = require('../helpers.cjs');
@@ -1542,6 +1543,48 @@ async function memberGroup(browser, org) {
   return { a, b, c, c2, d, jb, jc, jd, dids, tid, stand };
 }
 
+/* ===== k: a room's cache and a page nothing verifies ===== */
+async function keysGroup(browser, org) {
+  const a = await newDevice(browser), b = await newDevice(browser);
+  const { tid } = await startTeam(org, a, 'ada.k@example.com');
+  for (const p of [a, b]) { await p.page.evaluate(recTools); await p.page.evaluate(chatTools); await p.page.evaluate(badTools); }
+  await a.page.evaluate(async () => { O.space.show(true); O.store.update(db => { db.gear.push({ id: 'g1', name: 'TEAM-SECRET camera', category: 'Camera', qty: 1, updatedAt: Date.now() }); }); await O.settle(); for (let i = 1; i <= 5; i++) await O.say('g', 'TEAM-SECRET m' + i); });
+  await joinTeam(org, a, b, 'bea.k@example.com', ['gear']);
+  for (const p of [a, b]) await p.page.evaluate(() => O.wait(async () => O.live.state() === 'socket' && O.team.db.gear.length === 1 && (await O.room('g')).length >= 5));
+  await even(a, b);
+
+  // --- the cache of a room, and a newest page that does not join it ---
+  // What b holds of the general chat: the messages shown, the rows kept, the part it holds, the anchor.
+  const heldB = () => b.page.evaluate(async () => { const x = O.team._, c = x.chats.get('g'), rows = (await x.db.all('msgs', { from: ['g', 0], to: ['g', Number.MAX_SAFE_INTEGER] })).filter(r => r.value.ok).length; return { room: (await O.room('g')).map(m => [m.seq, m.id, m.text.slice(12)]), rows, lo: c.lo, hi: c.hi, anchor: c.anchor || null, alerts: O.alerts(), gone: x.gone }; });
+  const was = await heldB(), top = was.hi, topId = was.room[was.room.length - 1][1];
+  // The server says the room went on by a hundred, and shows a newest page far above what b holds: b's own messages
+  // again under other numbers, and one that is nobody's. Nothing in it verifies.
+  let shown = 0;
+  let undo1 = await rewrite(b, p => p.endsWith('/sync'), body => { for (const r of body.rooms || []) if (r.room === 'g') r.seq += 100; return body; });
+  let undo2 = await rewrite(b, p => p.endsWith('/room/g'), (body, url) => { if (url.searchParams.get('before') || !(body.msgs || []).length) return body; shown++; return { ...body, msgs: [...body.msgs.map(m => ({ ...m, seq: m.seq + 100 })), { ...body.msgs[0], seq: top + 150, id: 'Z'.repeat(22) }] }; });
+  await b.page.evaluate(async () => { await O.pullNow(); await O.settle(); });
+  const kept = await heldB();
+  await undo1(); await undo2();
+  ok('a newest page far above what a device holds, of which nothing verifies, changes nothing: every message it held is still held and shown, and it goes on syncing', was.room.length >= 5 && was.rows === was.room.length && shown >= 1 && JSON.stringify(kept.room) === JSON.stringify(was.room) && kept.rows === was.rows && kept.lo === was.lo && kept.hi === was.hi && !kept.anchor && !kept.gone && !kept.alerts.length, JSON.stringify([shown, was.rows, kept.rows, kept.lo, kept.hi, kept.room.length, kept.alerts]).slice(0, 300));
+  // The room really goes on by more than a page while b is away: 60 messages. Back, b is shown the newest 50, which
+  // do not join what it holds. They verify: what it held before them is let go, and the last of it is kept as an anchor.
+  await b.page.evaluate(() => O.live.close());
+  await a.page.evaluate(async () => { for (let i = 1; i <= 60; i++) await O.say('g', 'TEAM-SECRET n' + i); });
+  await b.page.evaluate(async () => { await O.pullNow(); await O.settle(); O.live.connect(O.team); await O.wait(() => O.live.state() === 'socket'); });
+  const moved = await heldB();
+  ok('when the room has really gone on by more than a page, the newest page verifies: what was held before it is let go, and the last message held is kept as an anchor (its number and id)', moved.room.length === 50 && moved.rows === 50 && moved.lo === top + 11 && moved.hi === top + 60 && moved.room[0][2] === 'n11' && moved.room[49][2] === 'n60' && !!moved.anchor && moved.anchor.seq === top && moved.anchor.id === topId && !moved.gone && !moved.alerts.length, JSON.stringify([moved.room.length, moved.rows, moved.lo, moved.hi, moved.anchor, top, topId]));
+  // Going back, the server shows another message where the anchor is: the two at and below that place, swapped.
+  undo1 = await rewrite(b, p => p.endsWith('/room/g'), (body, url) => { if (!url.searchParams.get('before')) return body; const at = n => (body.msgs || []).find(m => m.seq === n); const x = at(top), y = at(top - 1); if (!x || !y) return body; return { ...body, msgs: body.msgs.map(m => (m.seq === top ? { ...y, seq: top } : m.seq === top - 1 ? { ...x, seq: top - 1 } : m)) }; });
+  const swapped = await b.page.evaluate(async before => { const room = await O.room('g', { before }); return { at: room.map(m => m.seq), alerts: O.alerts(), gone: O.team._.gone }; }, top + 11);
+  await undo1();
+  ok('…another message at the anchor\'s place, in a page fetched later, is the history alert: what was let go cannot be swapped behind the device\'s back', swapped.alerts.join() === 'chain' && swapped.gone === 'alert' && !swapped.at.includes(top), JSON.stringify(swapped));
+  const back = await b.page.evaluate(async before => { const ok = await O.team.recheck(); const room = await O.room('g', { before }); return { ok, room: room.map(m => [m.seq, m.id, m.text.slice(12)]), gone: O.team._.gone, live: await O.wait(() => O.live.state() === 'socket'), chain: O.refusals().filter(r => r.room === 'g' && (r.why === 'chain' || r.why === 'hole')).length }; }, top + 11);
+  ok('…and with the server\'s own page (after the log was checked again) the messages before join what is held, the first of them naming the anchor as the message before it: nothing is refused for its place and no alert is raised', back.ok === true && !back.gone && back.live === true && back.room.some(m => m[0] === top + 1 && m[2] === 'n1') && back.room[back.room.length - 1][0] === top + 10 && back.room[back.room.length - 1][2] === 'n10' && back.chain === 0, JSON.stringify(back).slice(0, 300));
+  await even(a, b);
+
+  return { a, b };
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' }, limits: LIMITS });
@@ -1556,6 +1599,7 @@ async function memberGroup(browser, org) {
     if (want('h')) await tabsGroup(browser, org);
     if (want('f')) { const f = await chatGroup(browser, org); await f.a.ctx.close(); await f.b.ctx.close(); }
     if (want('j')) { const j = await memberGroup(browser, org); for (const p of [j.a, j.b, j.c, j.c2, j.d]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
+    if (want('k')) { const k = await keysGroup(browser, org); for (const p of [k.a, k.b]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
 })();

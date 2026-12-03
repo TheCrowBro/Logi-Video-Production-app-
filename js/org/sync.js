@@ -551,13 +551,13 @@ function doAssemble(x) {
 // A room as this device keeps it: its read mark, the server's count of unread, the part of it that is held ([lo, hi]),
 // the highest version seen of every message (floors: never dropped while the room is held, §9.5), and, in memory, the
 // messages that were opened.
-const chatOf = (x, room) => { let c = x.chats.get(room); if (!c) { c = { read: 0, n: 0, seq: 0, lo: 0, hi: 0, floors: {}, mention: false, msgs: new Map(), ids: new Map(), bad: new Map(), loaded: false }; x.chats.set(room, c); } return c; };
-const chatOut = c => ({ read: c.read, n: c.n, seq: c.seq, lo: c.lo, hi: c.hi, floors: c.floors, mention: c.mention });
+const chatOf = (x, room) => { let c = x.chats.get(room); if (!c) { c = { read: 0, n: 0, seq: 0, lo: 0, hi: 0, floors: {}, mention: false, anchor: null, msgs: new Map(), ids: new Map(), bad: new Map(), loaded: false }; x.chats.set(room, c); } return c; };
+const chatOut = c => ({ read: c.read, n: c.n, seq: c.seq, lo: c.lo, hi: c.hi, floors: c.floors, mention: c.mention, ...(c.anchor ? { anchor: c.anchor } : {}) });
 const saveChat = (x, room, t = null) => (t ? t.put('meta', 'chat:' + room, chatOut(chatOf(x, room))) : x.db.put('meta', 'chat:' + room, chatOut(chatOf(x, room))));
 const shown = (x, room, row, inner) => ({ room, seq: row.seq, id: row.id, ver: row.ver, mid: row.mid, at: inner.at, text: inner.text === undefined ? '' : inner.text, mentions: inner.mentions || [], files: inner.files || [], reply: inner.reply || null, edited: inner.edited || null, gone: !has(inner, 'text') && !has(inner, 'files'), sys: inner.sys || null, mine: row.mid === x.mid(), pending: false, failed: false, after: inner.after, by: inner.by });
 const msgCtx = (x, room, over = {}) => { const c = chatOf(x, room); return { tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: () => 0, held: () => null,
   // null: this device has that part of the room and nothing is there. undefined: it has not fetched that part.
-  heldAt: (r, seq) => { const m = c.msgs.get(seq) || c.bad.get(seq); return m ? { id: m.id, mid: m.mid } : (c.lo > 0 && seq >= c.lo && seq <= c.hi) || (c.span && seq >= c.span[0] && seq <= c.span[1]) ? null : undefined; },
+  heldAt: (r, seq) => { const m = c.msgs.get(seq) || c.bad.get(seq) || (c.anchor && c.anchor.seq === seq ? c.anchor : null); return m ? { id: m.id, mid: m.mid } : (c.lo > 0 && seq >= c.lo && seq <= c.hi) || (c.span && seq >= c.span[0] && seq <= c.span[1]) ? null : undefined; },
   heldMsg: id => { const seq = c.ids.get(id), m = seq ? c.msgs.get(seq) : null; return m ? { ver: m.ver, mid: m.mid, after: m.after } : null; },
   floorMsg: id => c.floors[id] || 0, ...over }; };
 // The messages this device keeps of a room, opened again from its own cache (once a visit).
@@ -582,6 +582,7 @@ async function takeMsg(x, room, m, again = false) {
   if (known && bad.why !== 'hole') return null;                                   // refused before, and said once (one that only lacked the message before it is tried again)
   // Another message where this device holds one: the server reordered or swapped (§3.4).
   if (held && held.id !== m.id) raise(x, 'chain', 'another message at a place this device holds');
+  if (!held && c.anchor && c.anchor.seq === m.seq && c.anchor.id !== m.id) raise(x, 'chain', 'another message at a place this device held');   // the anchor of what was let go
   let inner;
   try { inner = await openMessage({ room, ...row }, msgCtx(x, room)); } catch (e) {
     if (!(e instanceof EnvelopeError)) throw e;
@@ -620,12 +621,26 @@ async function fetchPage(x, room, before, again = false) {
   let r;
   try { r = await x.req('room', { params: { room }, query: { ...(before ? { before } : {}), limit: LIMITS.roomPage }, quiet: true }); } catch (e) { if (e instanceof ApiError && e.code === 'not-found') return []; throw e; }
   const c = await loadRoom(x, room), list = (Array.isArray(r.msgs) ? r.msgs : []).filter(m => m && Number.isSafeInteger(m.seq)).sort((a, b) => a.seq - b.seq), out = [];
-  // A page that does not join what is held: the newest part is what is kept, and what was held before it is let go.
-  if (!before && list.length && c.hi && list[0].seq > c.hi + 1) { await forgetBelow(x, room, list[0].seq); c.lo = c.hi = 0; }
+  // A newest page that does not join what is held: the room went on by more than a page (§9.9). The numbers are the
+  // server's word, so what is held stays until the page has shown itself. Its messages are taken as a part of their
+  // own, and only when one of them has opened and verified (signed by a member's device under the room's key, and
+  // new to this device: nothing a server can make or play again) is what was held before it let go. The last message held is kept as an anchor (its number, id and
+  // writer): another message at that place, or one that names another there, is still caught. A page of which nothing
+  // verifies changes nothing: what is held stays, and the page is asked for again at the next sync.
+  const apart = !before && list.length > 0 && c.hi > 0 && list[0].seq > c.hi + 1, was = apart ? { lo: c.lo, hi: c.hi } : null;
+  if (apart) c.lo = c.hi = 0;
   const joins = list.length && c.lo > 0 && list[list.length - 1].seq >= c.lo - 1;
   const outer = c.span;
   if (list.length) c.span = [Math.min(list[0].seq, outer ? outer[0] : Infinity), Math.max(list[list.length - 1].seq, outer ? outer[1] : 0)];   // within the pages in hand, a number they do not hold is a hole
-  try { for (const m of list) { if (again && c.msgs.has(m.seq)) continue; const msg = await takeMsg(x, room, m, again); if (msg) out.push(msg); } } finally { c.span = outer || null; }
+  try { for (const m of list) { if (again && c.msgs.has(m.seq)) continue; const msg = await takeMsg(x, room, m, again); if (msg) out.push(msg); } } finally {
+    c.span = outer || null;
+    if (apart && (x.gone || !list.some(m => { const h = c.msgs.get(m.seq); return !!h && h.id === m.id; }))) { c.lo = was.lo; c.hi = was.hi; await saveChat(x, room); }   // nothing of it verified (or syncing stopped: then nothing is deleted)
+    else if (apart) {
+      const last = c.msgs.get(was.hi) || c.bad.get(was.hi);
+      if (last) c.anchor = { seq: was.hi, id: last.id, mid: last.mid };
+      await forgetBelow(x, room, list[0].seq); await saveChat(x, room);
+    }
+  }
   if (joins && list[0].seq < c.lo) { c.lo = list[0].seq; await saveChat(x, room); }
   return out;
 }
