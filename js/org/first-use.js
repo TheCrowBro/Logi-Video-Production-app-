@@ -1,0 +1,412 @@
+// Vdex for Organisations: the first-use question, starting a team, joining one, and the recovery key's screens
+// (docs/organisations-design.md §11, §15.1). Everything here is one sheet whose content changes step by step, so
+// Escape and its ✕ always leave the whole thing, and what waits on the server (a start that got no answer, a join
+// nobody has let in yet) carries on behind it and at the next start.
+//
+// The question itself is light: this file, js/org/where.js and a stylesheet. The team's engine (api.js, space.js and
+// what they need) is fetched only when someone goes on to start or join.
+import { h, sheet, toast } from '../util.js';
+import { app, mayStart, maySell, keep, css } from './where.js';
+
+const ASKED = 'vdex-org-asked';
+const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* blocked storage */ } } };
+const inTeam = () => !!ls.get('logi-space');
+let M = null;      // the engine's modules, once fetched
+const load = async () => M || (M = await Promise.all([import('./api.js'), import('./space.js'), import('./shell.js'), import('./idb.js'), import('./keys.js')]).then(([api, space, shell, idb, keys]) => ({ api, space, shell, idb, keys })));
+
+/* ------------------------------------------------ words ------------------------------------------------ */
+const CONNECT = 'Check the connection and try again.';
+const WORDS = {
+  offline: 'Vdex could not reach its server. ' + CONNECT, timeout: 'Vdex’s server took too long to answer. ' + CONNECT,
+  busy: 'Vdex is busy just now. Wait a minute and try again.', 'busy-day': 'That is as often as this can be done in one day. Try again tomorrow.',
+  'mail-cap': 'Vdex has sent all the emails it can for today. Try again tomorrow.',
+  beta: 'Teams are not open to everyone yet, and this address is not on the list.',
+  apps: 'A team can’t be started in this app. Start it in Vdex on a computer, then join it here.',
+  terms: 'This Vdex is out of date for teams. Close it, open it again so it updates, and try once more.',
+  proto: 'This Vdex is out of date for teams. Close it, open it again so it updates, and try once more.',
+  code: 'That code is not right. Check the email and type it again.',
+  tries: 'That was too many wrong codes. Ask for a new code.',
+  'other-team': 'This address is already in a team. Leave it first (Settings → Account).',
+  'in-team': 'This address is in a team. Leave it first (Settings → Account).',
+  devices: 'You already use this team on 5 devices. Remove one first: Team → My devices, on one of them. Or ask your admin to remove one.',
+  'not-invited': 'No invitation was found for this address. Ask your admin to check the address they typed.',
+  expired: 'This invitation has run out. Ask your admin to invite you again.',
+  'not-found': 'That invitation is not there any more. Ask your admin to invite you again.',
+  seats: 'Every seat of this team is taken. Ask your admin.', 'over-seats': 'This team has more members than seats. Ask your admin.',
+  'read-only': 'This team is read-only: its subscription has ended. Ask your admin.',
+  'not-ready': 'Teams are switched off for now. Try again later.', closed: 'Teams are switched off for now. Try again later.',
+  unauthorised: 'Your sign-in has run out. Close this and start again.',
+  removed: 'You are no longer in this team.', ended: 'This team has been deleted.',
+};
+// Why something failed, in words with a next step; never a code name alone.
+export const why = e => (e && e.name === 'ApiError' && WORDS[e.code]) || (e && e.name === 'CacheError' && e.code === 'locked' && 'Unlock Vdex first, then try again.') || 'Vdex could not do that. ' + CONNECT;
+const NO_CODES = 'That was the last code for today. A code can take a few minutes: check your spam folder. You can ask again tomorrow.';
+const FIRST = 'Vdex needs a connection the first time you set up a team.';
+
+/* ------------------------------------------------ the sheet ------------------------------------------------ */
+let flow = null;   // the one flow that is open: { closed: Promise, alive }
+function begin(title) {
+  let done; const closed = new Promise(r => { done = r; });
+  const body = h('div', { class: 'org-flow stack' }), said = h('p', { class: 'org-say', role: 'alert' });
+  const F = {
+    alive: true, closed, S: {},
+    // One step replaces the last: its title is the dialog's name, and the focus goes to its first box, else to the dialog.
+    step(name, ...kids) {
+      if (!F.alive) return;
+      F.sheet.el.setAttribute('aria-label', name); F.sheet.el.querySelector('.sheet-head h2').textContent = name;
+      said.textContent = '';
+      body.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false), said);
+      const first = body.querySelector('input:not([type=checkbox]), textarea');
+      if (first) first.focus(); else { F.sheet.el.tabIndex = -1; F.sheet.el.focus({ preventScroll: true }); }
+    },
+    say(text) { said.textContent = ''; setTimeout(() => { said.textContent = text || ''; }, 30); },
+    close() { if (F.alive) F.sheet.close(); },
+  };
+  F.sheet = sheet(title, body, { dismissOnBackdrop: false, onClose: () => { F.alive = false; if (flow === F) flow = null; done(); } });
+  F.sheet.el.classList.add('org-sheet');
+  flow = F;
+  return F;
+}
+// A button that does something that takes a while: out of reach meanwhile, and a failure is said under the step.
+const act = (F, label, fn, cls = 'btn primary') => {
+  const b = h('button', { class: cls, type: 'button', onclick: async () => {
+    if (b.disabled) return; b.disabled = true; F.say('');
+    try { await fn(); } catch (e) { console.warn('org:', e); F.say(e && e.said ? e.message : why(e)); } finally { b.disabled = false; }
+  } }, label);
+  return b;
+};
+const said = text => Object.assign(new Error(text), { said: true });   // a refusal that is already in words
+const field = (id, label, input, hint) => h('div', { class: 'field wide' }, h('label', { for: id }, label), input, hint ? h('span', { class: 'muted small' }, hint) : null);
+const onEnter = (input, btn) => input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); btn.click(); } });
+const closeBtn = (F, label = 'Close') => h('button', { class: 'btn ghost', type: 'button', onclick: () => F.close() }, label);
+// A safety code: five groups of five digits, read out digit by digit.
+const codeEl = code => h('p', { class: 'org-code', role: 'img', 'aria-label': 'Safety code: ' + code.replace(/\s+/g, ', ').replace(/\d/g, d => d + ' ') }, code.split(' ').map(g => h('span', { 'aria-hidden': 'true' }, g)));
+
+/* ------------------------------------------------ the question ------------------------------------------------ */
+function question(F, apps) {
+  const start = mayStart(apps);
+  const choice = (name, text, onclick) => h('button', { class: 'card tap org-choice', type: 'button', onclick }, h('strong', null, name), h('span', { class: 'muted' }, text));
+  F.step('How will you use Vdex?',
+    choice('Personal', 'Your own bookings, crew and equipment, on this device. Vdex as it is.', () => F.close()),
+    start ? choice('Organisation', 'A team that shares bookings, with a chat for each one.', () => choose(F, apps))
+      : choice('Join a team', 'With an email invitation from a team’s admin: shared bookings, with a chat for each one.', () => signin(F, 'join')));
+}
+function choose(F, apps) {
+  const choice = (name, text, onclick) => h('button', { class: 'card tap org-choice', type: 'button', onclick }, h('strong', null, name), h('span', { class: 'muted' }, text));
+  F.step('Organisation',
+    choice('Start a team', 'You become its admin. 14 days free.', () => signin(F, 'start')),
+    choice('Join a team', 'With an email invitation.', () => signin(F, 'join')),
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => question(F, apps) }, 'Back')));
+}
+
+/* ------------------------------------------------ signing in ------------------------------------------------ */
+// The address, the organisation terms, and a 6-digit code by email. `purpose`: 'start' | 'join'.
+function signin(F, purpose) {
+  const S = F.S; S.purpose = purpose;
+  const email = h('input', { id: 'org-email', type: 'email', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: false, value: S.email || '', maxlength: 254 });
+  const agree = h('input', { id: 'org-agree', type: 'checkbox' });
+  const send = act(F, 'Email me a code', async () => {
+    const to = email.value.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { email.focus(); throw said('Type your email address first.'); }
+    if (!agree.checked) { agree.focus(); throw said('Tick the box to agree to the terms first.'); }
+    let m; try { m = await load(); } catch { throw said(FIRST + ' ' + CONNECT); }
+    m.api.signIn.kind = app();
+    const r = await m.api.signIn.start(to, purpose);
+    S.email = to; S.left = r.left;
+    code(F);
+  });
+  onEnter(email, send);
+  F.step(purpose === 'start' ? 'Start a team' : 'Join a team',
+    h('p', null, purpose === 'start' ? 'First, your email address. Vdex emails you a 6-digit code to check it is yours. You will be the team’s admin.'
+      : S.link ? 'Type the email address this link was sent to. Vdex emails you a 6-digit code to check it is yours.'
+        : 'Type the email address your admin invited. Vdex emails you a 6-digit code to check it is yours.'),
+    field('org-email', 'Your email address', email),
+    h('label', { class: 'check org-agree' }, agree, h('span', null, 'I agree to the ', h('a', { href: 'org-terms.html', target: '_blank', rel: 'noopener' }, 'Vdex for Organisations terms'), ' and have read its ', h('a', { href: 'org-privacy.html', target: '_blank', rel: 'noopener' }, 'privacy notice'), '.')),
+    h('div', { class: 'actions' }, send, closeBtn(F, 'Not now')));
+}
+function code(F) {
+  const S = F.S, box = h('input', { id: 'org-code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 8, spellcheck: false });
+  const go = act(F, 'Continue', async () => {
+    const typed = box.value.replace(/\D/g, '');
+    if (typed.length !== 6) { box.focus(); throw said('Type the 6 digits from the email.'); }
+    const m = await load();
+    S.session = await m.api.signIn.verify(S.email, typed, S.purpose);
+    // During the beta the licence's status answer says nothing: a device that has signed in keeps the switch itself.
+    if (S.mode === 'beta') keep('beta', S.apps);
+    try { (await import('./boot.js')).told(); } catch { /* Account shows at the next start */ }
+    if (S.purpose === 'start') await afterStart(F); else await afterJoin(F);
+  });
+  const again = act(F, 'Send a new code', async () => { const m = await load(); const r = await m.api.signIn.start(S.email, S.purpose); S.left = r.left; code(F); F.say(r.left > 0 ? 'A new code is on its way.' : NO_CODES); }, 'btn ghost');
+  onEnter(box, go);
+  F.step('Check your email',
+    h('p', null, `Vdex sent a 6-digit code to ${S.email}. It can take a few minutes: check your spam folder too.`),
+    S.purpose === 'join' ? h('p', { class: 'muted small' }, 'If no email comes, there may be no invitation for this address: ask your admin to check the address they typed.') : null,
+    S.left === 0 ? h('p', { class: 'org-last', role: 'status' }, NO_CODES) : null,
+    field('org-code', 'The 6-digit code', box),
+    h('div', { class: 'actions' }, go, S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => signin(F, S.purpose) }, 'Use another address')));
+}
+
+/* ------------------------------------------------ starting a team ------------------------------------------------ */
+const TRIAL = {
+  free: 'Your team is free for 14 days.',
+  used: 'This address has had its free trial. You can start the team and pay to use it.',
+  full: 'All free trials are taken just now. You can start and pay, or try again in a few days.',
+};
+// In the Google Play and iPhone apps nothing is said about buying but the one sentence of §12.9.
+const NOT_HERE = 'This team’s subscription is managed by its admin. It can’t be bought or changed in this app.';
+const STORE = { used: 'This address has had its free trial. ' + NOT_HERE, full: 'All free trials are taken just now. ' + NOT_HERE };
+async function afterStart(F) {
+  const S = F.S, m = await load();
+  if (S.session.tid) return already(F);
+  if (await m.space.start.pending()) return send(F);            // a start that was sealed and never answered: it goes on
+  const c = await m.api.request('teamsCheck', { body: {} });
+  if (!mayStart(c.apps)) throw said(WORDS.apps);
+  const name = h('input', { id: 'org-name', type: 'text', maxlength: 80, autocomplete: 'organization' });
+  const go = act(F, 'Continue', async () => {
+    const n = name.value.trim(); if (!n) { name.focus(); throw said('Give your team a name first.'); }
+    const d = await m.space.start.draft({ name: n, email: S.email });
+    key(F, d.secret, { confirm: typed => m.space.start.confirm(typed), next: () => send(F), fresh: true });
+  });
+  onEnter(name, go);
+  F.step('Name your team',
+    h('p', { class: 'org-trial' }, c.trial === 'free' || maySell() ? TRIAL[c.trial] || TRIAL.used : STORE[c.trial] || STORE.used),
+    field('org-name', 'Your team’s name', name, 'Your business or crew’s name. Only your team can read it.'),
+    h('div', { class: 'actions' }, go, closeBtn(F, 'Not now')));
+}
+// This address is in a team already: it can only add this device to that team (§11.2).
+function already(F) {
+  const s = F.S.session;
+  F.step('This address is already in a team',
+    h('p', null, 'An address can be in one team. You can add this device to the team it is in.'),
+    h('div', { class: 'actions' }, act(F, 'Add this device', () => joinNow(F, { tid: s.tid, mid: s.mid })), closeBtn(F)));
+}
+// The recovery key, shown once: selectable text in eight groups, with Copy and Print, then typed back (§11.5, §19).
+// `confirm(typed)` → { ok } | { ok: false, group }; `next()` when it matched. `fresh`: nothing has been sent yet.
+function key(F, secret, o) {
+  const groups = secret.split(' ');
+  const print = () => { document.body.classList.add('org-print'); const done = () => { document.body.classList.remove('org-print'); removeEventListener('afterprint', done); }; addEventListener('afterprint', done); try { window.print(); } catch { done(); } setTimeout(done, 60e3); };
+  F.step('Your recovery key',
+    h('p', null, 'This key is the only way back in if you lose every device you use the team on.'),
+    h('div', { class: 'org-key', role: 'group', 'aria-label': 'Recovery key, eight groups of four' }, groups.map((g, i) => h('span', { class: 'org-key-group', 'aria-label': `Group ${i + 1}: ${g.split('').join(' ')}` }, g))),
+    h('div', { class: 'actions org-noprint' },
+      h('button', { class: 'btn ghost', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(secret); toast('Recovery key copied'); } catch { toast('Could not copy. Select the key and copy it yourself.'); } } }, 'Copy'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: print }, 'Print')),
+    h('p', { class: 'warn' }, 'Write it down. Vdex cannot show it again. Without it, losing your devices loses the team’s admin rights for good.'),
+    o.fresh ? h('p', { class: 'muted small org-noprint' }, 'Nothing has been sent yet. If you close or reload Vdex now, this key is thrown away and you start again with a new one.') : null,
+    h('div', { class: 'actions org-noprint' }, h('button', { class: 'btn primary', type: 'button', onclick: () => typeBack(F, secret, o) }, 'I have written it down')));
+}
+function typeBack(F, secret, o) {
+  const box = h('input', { id: 'org-key-back', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, maxlength: 80 });
+  const go = act(F, 'Check it', async () => {
+    const r = await o.confirm(box.value);
+    if (!r.ok) { box.focus(); throw said(`Group ${r.group} of 8 is not right. Check it against what you wrote down.`); }
+    await o.next();
+  });
+  onEnter(box, go);
+  F.step('Type the recovery key back',
+    h('p', null, 'This checks that what you wrote down is right. Any spacing, and capitals or small letters, will do.'),
+    field('org-key-back', 'Your recovery key', box),
+    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => key(F, secret, o) }, 'Show the key again')));
+}
+// The start is sent, and sent again until the server has answered (§11.5, §11.6): with this sheet open, closed, or at
+// the next start. The team's id is made from its first entry, so sending twice can never make two teams.
+const HELD = 'Could not reach Vdex. Your team is saved on this device and Vdex will finish starting it when the connection is back.';
+let starting = null;   // the one start on its way: { F, done }
+async function send(F) {
+  const m = await load(), line = h('p', { class: 'org-wait', role: 'status' }, 'Starting your team…');
+  F.step('Starting your team', line, h('div', { class: 'actions' }, closeBtn(F)));
+  const slow = () => { if (F.alive && starting) line.textContent = HELD; };
+  const timer = setTimeout(slow, 8000), off = m.api.on('offline', slow);
+  try { await finishStart(m, F); } finally { clearTimeout(timer); off(); }
+}
+// A refusal that sending the same start again can never turn into a yes: the start is thrown away, so the person can
+// start again (under the terms as they now are) or join a team. Not `forbidden` or `unauthorised`: signed in with the
+// address the start was made with, it may still go through.
+const NEVER = ['terms', 'beta', 'apps', 'ended', 'bad-entry', 'bad-request', 'bad-wrap', 'other-team', 'in-team'];
+const dropDraft = async m => { try { if (await m.idb.exists()) await (await m.idb.open()).del('meta', 'draft'); } catch { /* locked: it is looked at again at the next start */ } };
+function finishStart(m, F, { atStart = false } = {}) {
+  if (starting) { if (F) starting.F = F; return starting.done; }
+  const w = starting = { F, done: null, held: m.space.start.send() };
+  w.done = w.held.done.then(async t => {
+    // Shown at once while its screen is still open. Behind a screen that was closed the person may be typing in their
+    // own Vdex, and a team put on show under them would take what they save (§5.6): the switch is there for them
+    // instead. At the next start it is shown as the switch would show it, when nothing is open over the app.
+    const open = !!(w.F && w.F.alive);
+    if (open) { await m.shell.open(t, { front: true }); w.F.close(); }
+    const shown = open || (atStart && !w.F && await m.shell.bring(t));
+    if (!open && !shown) await m.shell.open(t);
+    toast(shown ? `${t.name || 'Your team'} is ready.` : `${t.name || 'Your team'} is ready. Use the switch at the top to open it.`);
+  }, async e => {
+    if (e && e.code === 'cancelled') return;
+    const never = !!(e && e.name === 'ApiError' && NEVER.includes(e.code));
+    if (never) { await dropDraft(m); dispatchEvent(new Event('org-change')); }
+    const more = never ? ' Nothing of it was kept: you can start a team again, or join one.' : '';
+    if (w.F && w.F.alive) w.F.step('Your team could not be started', h('p', { role: 'alert' }, why(e) + more), h('div', { class: 'actions' }, closeBtn(w.F)));
+    else toast('Your team could not be started. ' + why(e) + more);
+  }).finally(() => { if (starting === w) starting = null; });
+  return w.done;
+}
+// discard(): Account's "Discard this team": a start that waits for the server is stopped and thrown away.
+export async function discard() {
+  const m = await load();
+  if (starting) { const w = starting; starting = null; await w.held.cancel(); }
+  await dropDraft(m);
+}
+
+/* ------------------------------------------------ joining ------------------------------------------------ */
+async function afterJoin(F) {
+  const S = F.S, s = S.session;
+  if (S.link) return joinNow(F, { link: S.link });
+  if (s.tid) return joinNow(F, { tid: s.tid, mid: s.mid });                // a member's further device
+  const list = s.invitations || [];
+  if (!list.length) return F.step('No invitation found', h('p', null, WORDS['not-invited']), h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signin(F, 'join') }, 'Use another address'), closeBtn(F)));
+  const until = i => (i.exp ? ` It runs until ${new Date(i.exp).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.` : '');
+  if (list.length === 1) return F.step('You are invited', h('p', null, 'You are invited to a team on Vdex.' + until(list[0])), h('div', { class: 'actions' }, act(F, 'Join', () => joinNow(F, list[0])), closeBtn(F, 'Not now')));
+  // Several teams invited this address. An invitation names no one (the server knows no names), so they are told apart by their dates.
+  let pick = list[0];
+  F.step('You are invited to more than one team',
+    h('p', null, 'This address has more than one invitation, and an address can be in one team. Ask whoever invited you which is theirs, then choose it.'),
+    h('div', { class: 'org-invites', role: 'radiogroup', 'aria-label': 'Invitations' }, list.map((i, n) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'org-invite', checked: n === 0, onchange: () => { pick = i; } }), h('span', null, `Invitation ${n + 1}.${until(i)}`)))),
+    h('div', { class: 'actions' }, act(F, 'Join', () => joinNow(F, pick)), closeBtn(F, 'Not now')));
+}
+async function joinNow(F, target) {
+  const m = await load(), S = F.S;
+  let r;
+  try { r = await m.space.join(target.link ? { link: target.link } : { tid: target.tid, mid: target.mid }); } catch (e) {
+    if (e && e.name === 'KeyError') throw said('This link does not open the invitation it was made for. Ask your admin for a new one.');
+    if (target.link && e && e.name === 'ApiError' && e.code === 'not-found') throw said('This link has been used or cancelled. A link works once. Ask your admin for a new one.');
+    if (target.link && e && e.name === 'ApiError' && (e.code === 'not-invited' || e.code === 'forbidden')) throw said('This link was made for another address. Use the address your admin invited.');
+    throw e;
+  }
+  if (r && typeof r === 'object') return arrived(m, F, r);
+  const role = S.session && S.session.role, dev = await (await m.idb.open()).get('meta', 'device');
+  const safety = dev ? await m.keys.safetyCode(target.tid, dev.did) : '';
+  const cancel = act(F, 'Cancel my request', async () => { if (waitingIn) waitingIn.off = true; await m.space.join.cancel(); F.close(); toast('Your request was cancelled.'); }, 'btn ghost');
+  if (role === 'admin') {
+    F.step('Approve this device',
+      h('p', null, 'Open Vdex on a device where you are already in the team, and approve this one there (Team → Devices).'),
+      safety ? h('p', null, 'Check that it shows this safety code:') : null, safety ? codeEl(safety) : null,
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => recover(F, target.tid) }, 'I have the recovery key'), cancel, closeBtn(F)));
+  } else if (r === 'strict') {
+    F.step('Waiting for your admin',
+      h('p', { role: 'status' }, 'Waiting for your admin. They let each new device in themselves. You can close this: you will be let in when they do.'),
+      safety ? h('p', null, 'Your admin will ask you to read them this safety code:') : null, safety ? codeEl(safety) : null,
+      h('div', { class: 'actions' }, cancel, closeBtn(F)));
+  } else {
+    F.step('Waiting to be let in',
+      h('p', { role: 'status' }, 'Waiting for someone in your team to open Vdex. You can close this: you will be let in the next time one of them does.'),
+      h('div', { class: 'actions' }, cancel, closeBtn(F)));
+  }
+  waitIn(m, F);
+}
+// Let in: with the screen still open the team shows at once; behind a closed one it opens and a line says so.
+let waitingIn = null;
+function waitIn(m, F) {
+  if (waitingIn) { waitingIn.F = F; return; }
+  const w = waitingIn = { F };
+  m.space.join.wait().then(t => { if (t && !w.off) return arrived(m, w.F, t); }, e => {
+    if (w.off || (e && e.code === 'cancelled')) return;
+    const text = e && e.name === 'ApiError' && e.code === 'not-invited' ? 'This device was not let in to the team. Ask your admin.' : why(e);
+    if (w.F && w.F.alive) w.F.step('Not let in', h('p', { role: 'alert' }, text), h('div', { class: 'actions' }, closeBtn(w.F))); else toast(text);
+  }).finally(() => { if (waitingIn === w) waitingIn = null; });
+}
+async function arrived(m, F, t) {
+  const open = !!(F && F.alive);
+  await m.shell.open(t, { front: open });
+  if (open) F.close();
+  toast(open ? `You are in ${t.name || 'your team'} now.` : `You are in ${t.name || 'your team'} now. Use the switch at the top to open it.`);
+}
+
+/* ------------------------------------------------ the recovery key ------------------------------------------------ */
+// The admin's way back in with no device left: the key lets this device in as the admin and shuts every other admin
+// device out, and a new key is made at once (until it is, the team takes nothing else: §6.6).
+function recover(F, tid) {
+  const box = h('input', { id: 'org-recover', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, maxlength: 80 });
+  const go = act(F, 'Use the recovery key', async () => {
+    const m = await load();
+    if (waitingIn) waitingIn.off = true;                        // the request to be let in is not what lets this device in now
+    let t; try { await m.space.join.cancel(); t = await m.space.recover({ tid }, box.value); } catch (e) { if (e && e.name === 'KeyError') { box.focus(); throw said('That is not this team’s recovery key. Check what you wrote down and type it again.'); } throw e; }
+    await m.shell.open(t, { front: true });
+    await newKey(t, F);
+  });
+  onEnter(box, go);
+  F.step('Your recovery key',
+    h('p', null, 'Type your team’s recovery key. This device becomes your admin device, and every other device you used the team on as its admin is shut out of it.'),
+    field('org-recover', 'Recovery key', box, 'Any spacing, and capitals or small letters, will do.'),
+    h('div', { class: 'actions' }, go, closeBtn(F)));
+}
+// newKey(team, F?): a new recovery key for a team whose key has just been used. Shown, typed back, then sent.
+export async function newKey(t, F) {
+  await css('shell');
+  F = F && F.alive ? F : begin('A new recovery key');
+  const d = await t.admin.newRecovery.draft();
+  F.step('The old key is used up',
+    h('p', null, `You are back in ${t.name || 'your team'} as its admin. The recovery key you typed works once, so Vdex has made a new one. Until you have written it down and typed it back, your team cannot save anything.`),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => key(F, d.secret, { confirm: typed => t.admin.newRecovery.confirm(typed), next: () => { F.close(); toast('Your new recovery key is set.'); } }) }, 'Show the new key')));
+  return F.closed;
+}
+
+/* ------------------------------------------------ ways in ------------------------------------------------ */
+// ask() → Promise, settled when the question (and whatever followed it) is closed. Once per device.
+export async function ask() {
+  if (flow) return flow.closed;
+  if (inTeam() || ls.get(ASKED) !== null) return undefined;
+  await css('shell');
+  if (flow) return flow.closed;
+  ls.set(ASKED, '1');
+  const F = begin('How will you use Vdex?');
+  question(F);
+  return F.closed;
+}
+// open(at, { mode, apps }) → Promise, settled when the screens are closed. `at`: 'start', 'join', 'choose' (Start or
+// Join, as Account offers), or a join link's fragment. `mode` and `apps`: the server's switches as just heard.
+export async function open(at, { mode = '', apps = '' } = {}) {
+  if (flow) return flow.closed;
+  if (inTeam()) { toast('This device is already in a team. Leave it first (Settings → Account).'); return undefined; }
+  await css('shell');
+  if (flow) return flow.closed;
+  let link = null;
+  if (at !== 'start' && at !== 'join' && at !== 'choose') {
+    try { link = (await import('./keys.js')).readLink('#team=' + at); } catch { toast(FIRST); return undefined; }
+    if (!link) { toast('That is not a Vdex team link. Ask whoever sent it for a new one.'); return undefined; }
+  }
+  ls.set(ASKED, '1');
+  const F = begin(at === 'start' ? 'Start a team' : 'Join a team');
+  Object.assign(F.S, { mode, apps, link });
+  if (at === 'choose') choose(F, apps);
+  else if (at === 'start' && !mayStart(apps)) F.step('Start a team', h('p', null, WORDS.apps), h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signin(F, 'join') }, 'Join a team'), closeBtn(F)));
+  else signin(F, at === 'start' ? 'start' : 'join');
+  return F.closed;
+}
+// carryOn(): at a start on a device that is in no team but has a team's cache: a start that was sealed and not yet
+// answered is sent again, and a join that was waiting waits again. Nothing is shown unless one of them finishes.
+// A join the server refuses at the next start for a reason that waiting will not change: the request is taken back
+// and the person told, once (offline, busy, seats and the like keep it waiting).
+const NOT_IN = ['not-invited', 'expired', 'not-found', 'other-team', 'in-team', 'devices', 'terms', 'ended'];
+export async function carryOn() {
+  if (inTeam()) return;
+  const m = await load();
+  // (not waited for: a start that cannot reach the server yet must not keep a join that was waiting from going on)
+  const started = await m.space.start.pending();
+  if (started && await m.api.session()) finishStart(m, null, { atStart: true });
+  const j = await m.space.join.pending();
+  // A team's copy on a device that is in no team, with nothing waiting in it (an erase made in a tab of an older
+  // build leaves one behind) is an orphan, and is deleted at this start (§5.4): resume() does that by the engine's own
+  // rule before it finds no team. A cache that only holds a sign-in is not one, and keeps it.
+  if (!j) { if (!started && !flow && !inTeam()) { try { await m.space.resume(); } catch { /* locked, or gone already */ } } return; }
+  if (!(await m.api.session())) return;
+  try { const r = await m.space.join(j); if (r && typeof r === 'object') await arrived(m, null, r); else waitIn(m, null); } catch (e) {
+    if (!(e && e.name === 'ApiError')) throw e;
+    if (!NOT_IN.includes(e.code)) return;
+    await m.space.join.cancel();
+    toast(e.code === 'not-invited' ? 'This device was not let in to the team. Ask your admin.' : 'Your request to join the team has ended. ' + why(e));
+    dispatchEvent(new Event('org-change'));
+  }
+}
+// pending() → 'start' | 'join' | '': what of this kind waits on this device (for Account).
+export async function pending() {
+  if (inTeam()) return '';
+  const there = await new Promise(res => { let made = false; const r = indexedDB.open('logi-team'); r.onupgradeneeded = () => { made = true; try { r.transaction.abort(); } catch { /* gone */ } }; r.onsuccess = () => { try { r.result.close(); } catch { /* closed */ } res(!made); }; r.onerror = e => { if (e && e.preventDefault) e.preventDefault(); res(false); }; });
+  if (!there) return '';
+  try { const m = await load(); return (await m.space.start.pending()) ? 'start' : (await m.space.join.pending()) ? 'join' : ''; } catch { return ''; }
+}
