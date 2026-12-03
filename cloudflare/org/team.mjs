@@ -732,10 +732,14 @@ export class Team {
   // A booking's room once the booking is archived (§14.2): nothing more is written or read there. Its row stays with its
   // last number, so the room is never numbered again from 1 under places devices still hold.
   archived(room) { return typeof room === 'string' && room.startsWith('b.') && !!this.one('SELECT 1 AS x FROM arch WHERE k = ?', room.slice(2)); }
-  roomsFor(me) {
+  // `quiet`: also the rooms that have had no message yet but whose change counter an upload moved, at number 0 (the
+  // export lists them, so a device can confirm a booking's copy at that counter: rulings-7, 9).
+  roomsFor(me, { quiet = false } = {}) {
     const unread = Object.fromEntries(this.all('SELECT m.room AS room, COUNT(*) AS n FROM msgs m LEFT JOIN reads r ON r.room = m.room AND r.mid = ? WHERE m.seq > COALESCE(r.seq, 0) AND m.mid != ? AND (m.f & 1) = 0 GROUP BY m.room', me.mid, me.mid).map(r => [r.room, r.n]));
     const read = Object.fromEntries(this.all('SELECT room, seq FROM reads WHERE mid = ?', me.mid).map(r => [r.room, r.seq]));
-    return this.all("SELECT room, s, seq FROM rooms WHERE NOT (room LIKE 'b.%' AND substr(room, 3) IN (SELECT k FROM arch))").filter(r => me.scopes.includes(r.s)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread[r.room] || 0 }));
+    const live = "NOT (room LIKE 'b.%' AND substr(room, 3) IN (SELECT k FROM arch))";
+    const list = [...this.all('SELECT room, s, seq FROM rooms WHERE ' + live), ...(quiet ? this.all('SELECT room, 0 AS seq FROM roomv WHERE room NOT IN (SELECT room FROM rooms) AND ' + live).map(r => ({ ...r, s: scopeOfRoom(r.room) })) : [])];
+    return list.filter(r => me.scopes.includes(r.s)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread[r.room] || 0 }));
   }
   // What a write must pass before it is looked at (§8.5, §9.3), once its writer is known to hold the scope: the team may be written;
   // the scope is not due and the epoch is its current one; the sealed size is a size class within the limit; the bytes
@@ -934,10 +938,7 @@ export class Team {
       out.more = false; out.cursor = '';
       // Each room with its change counter; and every finished file, also an upload no message names yet (`msg` null),
       // which goes with its room when a booking's copy is confirmed: so a device sees it first (rulings-7, 9).
-      // (a room with no message yet whose counter an upload moved is listed too, at number 0)
-      out.rooms = this.roomsFor(me).map(r => ({ ...r, v: this.roomV(r.room) }));
-      const listed = new Set(out.rooms.map(r => r.room));
-      for (const r of this.all('SELECT room, v FROM roomv')) { const sc = scopeOfRoom(r.room); if (!listed.has(r.room) && sc && me.scopes.includes(sc) && !this.archived(r.room)) out.rooms.push({ room: r.room, seq: 0, read: 0, n: 0, v: r.v }); }
+      out.rooms = this.roomsFor(me, { quiet: true }).map(r => ({ ...r, v: this.roomV(r.room) }));
       out.files = this.all('SELECT fid, room, msg, size, n FROM files WHERE done = 1').filter(f => me.scopes.includes(scopeOfRoom(f.room)));
     }
     return out;
