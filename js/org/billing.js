@@ -6,8 +6,9 @@
 import { h, toast, announce } from '../util.js';
 import * as api from './api.js';
 import { BILLING, TIMES } from './proto.js';
-import { STORE, dateOf, lastDay, plural, say, flow, act, said, pinOk } from './members.js';
-import { css, storeApp } from './where.js';
+import { STORE, dateOf, lastDay, plural, say, flow, act, said, pinOk, refusedOut } from './members.js';
+import { css, storeApp, app } from './where.js';
+import { SITE } from '../version.js';
 
 const DAY = TIMES.day;
 const name = team => (team && team.name) || 'Your team';
@@ -69,10 +70,15 @@ export function closedLine(team) {
 // One at a time, the most serious first (§15.4): the team deleted from the server, its last week, read-only, more
 // members than seats (members, once read-only), the card failing (the admin), more members than seats (the admin), and
 // teams paused. The device being out of its team (the history alert among them) is drawn above them by the page.
-const lastWeek = b => (b.state === 'readonly' || b.state === 'unpaid') && b.deleteOn && Number(b.deleteOn) - Date.now() <= 7 * DAY;
+// The last week runs up to the deletion: once the day has passed, the team is deleted (the server sends no view of a
+// deleted team, so the device keeps the last one it held), and nothing may say it "will be", or offer to pay.
+const lastWeek = b => (b.state === 'readonly' || b.state === 'unpaid') && !!b.deleteOn && Number(b.deleteOn) - Date.now() <= 7 * DAY;
+export const deletedNow = team => { const b = team && team.billing; return !!b && (b.state === 'ended' || ((b.state === 'readonly' || b.state === 'unpaid') && !!b.deleteOn && Number(b.deleteOn) <= Date.now())); };
+const goneOf = team => (team && team._ && team._.gone) || '';
 export function bannerKind(team) {
-  const b = team.billing, admin = team.can('admin');
-  if (b && b.state === 'ended') return 'deleted';
+  const b = team.billing, admin = team.can('admin'), gone = goneOf(team);
+  if (gone === 'removed' || gone === 'ended') return '';   // the out-of-team note above says it, with Remove from this device
+  if (deletedNow(team)) return 'deleted';
   if (b && lastWeek(b)) return 'last-week';
   if (b && (b.state === 'readonly' || b.state === 'unpaid')) return 'read-only';
   if (b && !admin && b.over && Number(b.over.readonlyOn) <= Date.now()) return 'over-seats';
@@ -91,8 +97,8 @@ export function banner(team) {
   const box = (cls, ...kids) => h('div', { class: 'card org-banner ' + cls, role: kind === 'paused' ? 'status' : 'alert', 'data-banner': kind }, kids);
   const waits = team.pending().n, waiting = waits ? h('p', null, `${plural(waits, 'change')} made on this device ${waits === 1 ? 'waits' : 'wait'}, and cannot be sent while the team is read-only.`) : null;
   switch (kind) {
-    case 'deleted': return box('danger', h('p', null, h('strong', null, `${n} has been deleted from Vdex’s server.`)), h('p', null, 'This device keeps its copy, read-only, until you remove it.'),
-      h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => import('./shell.js').then(m => m.removeAsk()) }, 'Remove from this device')));
+    case 'deleted': return box('danger', h('p', null, h('strong', null, `${n} has been deleted from Vdex’s server.`)), h('p', null, 'This device keeps its copy, read-only, until you remove it. Download everything still saves what is on this device.'),
+      goneOf(team) ? null : h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => import('./shell.js').then(m => m.removeAsk()) }, 'Remove from this device')));   // (under the alert, its note has the button)
     case 'last-week': {
       const offers = admin && v ? h('div', { class: 'org-offers' }) : null; if (offers) v.offers(offers);
       return box('danger', h('p', null, h('strong', null, `${n} will be deleted from Vdex’s server after ${lastDay(b.deleteOn)}. Download everything now.`)),
@@ -106,7 +112,7 @@ export function banner(team) {
       h('div', { class: 'actions' }, admin ? payBtn(team) : null, v ? v.everythingButton() : null));
     case 'over-seats': return box('warn', h('p', null, h('strong', null, `${n} has more members than seats, so it is read-only for members until your admin sorts it out.`)), waiting);
     case 'late': return box('warn', h('p', null, h('strong', null, storeApp() ? `The last payment for ${n} did not go through.` : `The card for ${n} was declined. Stripe will try again. Update the card to keep the team editable.`)),
-      storeApp() ? storeLine() : h('p', null, `Update it at Link, where you paid.${b.lateEnds ? ` The team stays editable until ${dateOf(b.lateEnds)} while Stripe tries.` : ''}`));
+      storeApp() ? [b.lateEnds ? h('p', null, editable(b)) : null, storeLine()] : h('p', null, `Update it at Link, where you paid.${b.lateEnds ? ' ' + editable(b) : ''}`));
     case 'seats': {
       const after = Number(b.over.readonlyOn) <= Date.now(), fix = storeApp() ? 'Remove someone' : 'Remove someone or add seats';
       return box('warn', h('p', null, h('strong', null, `${plural(b.members, 'member')} and ${plural(b.invitations, 'invitation')} for ${plural(b.seats, 'seat')}.`)),
@@ -122,7 +128,7 @@ export function banner(team) {
 // Pay and Archive now. Here: once each time the Team page is opened in a visit.
 const told = new WeakSet();
 export function lastWeekSheet(team) {
-  const b = team.billing; if (!b || !lastWeek(b) || told.has(team)) return null;
+  const b = team.billing; if (!b || !lastWeek(b) || goneOf(team) || deletedNow(team) || told.has(team)) return null;
   told.add(team);
   const admin = team.can('admin'), v = V(), n = name(team);
   const F = flow(`${n} will be deleted`);
@@ -136,14 +142,24 @@ export function lastWeekSheet(team) {
 }
 
 /* ------------------------------------------------ the subscription (the admin's) ------------------------------------------------ */
+// The days a trial has left, counted to the last day the emails name (its end is at 12:00 UTC on the day after):
+// today counts, so on that day it is the last; in the half day after it, it ends at noon.
+function trialLine(b) {
+  const lastDate = Math.floor((Number(b.trialEnds) - DAY) / DAY), today = Math.floor(Date.now() / DAY), left = lastDate - today + 1;
+  if (left <= 0) return 'Free trial: it ends today at 12:00 UTC.';
+  return `Free trial: ${left === 1 ? 'its last day is today' : plural(left, 'day') + ' left'}. It ends after ${lastDay(b.trialEnds)}.`;
+}
+// Late: the moment the team turns read-only is exact (§12.5), so the day named is the last whole day before it.
+const editable = b => (b.lateEnds ? `The team stays editable through ${lastDay(b.lateEnds)}.` : '');
 export function stateLine(team, b = bill(team)) {
   const n = name(team);
+  if (deletedNow({ billing: b })) return `${n} has been deleted from Vdex’s server.`;
   if (!b) return 'Vdex has not heard about the subscription from its server yet. It will when this device next syncs.';
   const store = storeApp();
   switch (b.state) {
-    case 'trial': { const left = Math.max(0, Math.ceil((Number(b.trialEnds) - Date.now()) / DAY)); return `Free trial: ${plural(left, 'day')} left. It ends after ${lastDay(b.trialEnds)}.`; }
+    case 'trial': return trialLine(b);
     case 'paid': return `Paid until ${dateOf(b.paidUntil)}.${b.base && b.base.cancelAtEnd ? ' It will not renew: it ends then.' : ''}`;
-    case 'late': return `Paid until ${dateOf(b.paidUntil)}. The last payment did not go through${store ? '.' : `, and Stripe will try again${b.lateEnds ? ` until ${dateOf(b.lateEnds)}` : ''}.`}`;
+    case 'late': return [Number(b.paidUntil) > 0 ? `Paid until ${dateOf(b.paidUntil)}. The last payment did not go through${store ? '.' : ', and Stripe will try again.'}` : `The first payment has not gone through yet${store ? '.' : ', and Stripe will try again.'}`, editable(b)].filter(Boolean).join(' ');
     case 'readonly': return `Read-only since ${dateOf(b.readonlySince)}. ${n} will be deleted from Vdex’s server after ${lastDay(b.deleteOn)}${store ? '.' : ', unless it is paid for before then.'}`;
     case 'unpaid': return `Not paid for yet, so ${n} is read-only. It will be deleted from Vdex’s server after ${lastDay(b.deleteOn)}${store ? '.' : ', unless it is paid for before then.'}`;
     case 'ended': return `${n} has been deleted from Vdex’s server.`;
@@ -155,7 +171,8 @@ export function subscriptionCard(team, redraw) {
   const kids = [h('p', { class: 'org-state' }, stateLine(team, b))];
   if (b) kids.push(h('p', null, `${plural(b.members, 'member')} and ${plural(b.invitations, 'invitation')} waiting, for ${plural(b.seats, 'seat')}.${b.over ? ' That is more than the seats.' : ''}`));
   if (b && Array.isArray(b.seatSubs) && b.seatSubs.length && !storeApp()) kids.push(h('ul', { class: 'org-list' }, b.seatSubs.map(s => h('li', null, `${plural(s.qty, 'extra seat')}, paid until ${dateOf(s.until)}`))));
-  if (sell) {
+  if (sell && deletedNow({ billing: b })) kids.push(h('p', { class: 'muted small' }, 'There is nothing left to pay for: the team is no longer on Vdex’s server.'));
+  else if (sell) {
     const priced = h('p', { class: 'org-price muted small' }, `Vdex for Organisations: ${fallback(BILLING.basePrice, 'a year')}, for the admin and ${BILLING.baseSeats} seats. Each extra seat: ${fallback(BILLING.seatPrice, 'a year')}.`);
     priceOf().then(p => { if (p && p.base) priced.textContent = `Vdex for Organisations: ${money(p.base, 'a year')}, for the admin and ${BILLING.baseSeats} seats. Each extra seat: ${money(p.seat, 'a year')}.`; });
     kids.push(priced);
@@ -186,7 +203,9 @@ export async function buy(team, kind) {
     F.step(what, h('p', { role: 'status' }, 'Getting the payment page ready…'));
     let r;
     try { r = await team._.req('buyTicket', { body: { kind } }); } catch (e) { F.step(what, h('p', { class: 'org-say', role: 'alert' }, say(e, { team, admin: true })), h('div', { class: 'actions' }, act(F, 'Try again', get, 'btn primary'), close())); return; }
-    const url = new URL(r.url, location.href).href;
+    // In the desktop app the page is served from the app's own local address, which passes /org/ on but never a
+    // redirect: the payment page is the site's own address there, which the app opens in the web browser (§9.8).
+    const url = new URL(r.url, app() === 'desktop' ? SITE : location.href).href;
     F.step('Pay at Stripe',
       h('p', null, kind === 'seats' ? 'The payment page opens in a new tab. Choose how many seats to add there.' : 'The payment page opens in a new tab.'),
       h('p', { class: 'muted small' }, 'The link works for 10 minutes. When you have paid, come back to Vdex: it checks the payment.'),
@@ -238,12 +257,14 @@ export function follow(team, redraw) {
 // Delete this team (§11.7, §12.3): the team's name typed, a fresh code (purpose `forget`), and the PIN. The server
 // cancels the team's subscriptions at Stripe first; nothing is refunded by itself.
 export function deleteSheet(team) {
+  if (refusedOut(team)) return null;
   css('people');
   const n = name(team), me = team.member(team.me.mid) || {}, v = V();
   const F = flow(`Delete ${n}?`, { keeps: true });
   const typed = h('input', { id: 'org-end-name', type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 200 });
   const email = h('input', { id: 'org-end-email', type: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: false, maxLength: 254, value: me.email || '' });
   const ask = act(F, 'Email me a code', async () => {
+    if (refusedOut(team)) return;
     if (typed.value.trim() !== String(team.name || '').trim()) { typed.focus(); throw said(`Type the team’s name exactly as it is: ${n}.`); }
     const address = email.value.trim().toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) { email.focus(); throw said('Type the address you use for the team.'); }
     let r;
@@ -257,7 +278,7 @@ export function deleteSheet(team) {
     const box = h('input', { id: 'org-end-code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxLength: 8, spellcheck: false });
     const go = act(F, `Delete ${n}`, async () => {
       if (!/^\d{6}$/.test(box.value.trim())) { box.focus(); throw said('Type the 6-digit code from the email.'); }
-      if (!(await pinOk(`delete ${n}`))) return;
+      if (refusedOut(team) || !(await pinOk(`delete ${n}`))) return;
       try { await team.admin.end(box.value.trim()); } catch (e) {
         if (e && e.code === 'server') throw said('Vdex could not reach Stripe to cancel the subscriptions, so nothing has ended. Try again in a few minutes.');
         throw e;

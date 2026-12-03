@@ -207,6 +207,18 @@ const dateOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', mo
     await tryFor(async () => /for 15 seats/.test((await sub(page)).text) && /5 extra seats, paid until/.test((await sub(page)).text), 30000);
     s = await sub(page);
     ok('…and the Subscription lists the purchase of seats with its own year', /for 15 seats\./.test(s.text) && new RegExp(`5 extra seats, paid until ${dateOf(seats.s.until)}`).test(s.text), s);
+    // ---- in the desktop app the payment page is the site's own address, which the app opens in the web browser ----
+    // (the app's page is served from its local address, which passes /org/ on but never a redirect: §9.8)
+    const desk = await page.evaluate(async () => {
+      const B = await import('./js/org/billing.js'), T = window.vdexTeam.team;
+      window.vdexDesktop = { platform: 'linux', org: true };
+      try { const F = await B.buy(T, 'seats'); const a = document.querySelector('.sheet a.btn'), href = a ? a.href : ''; if (F) F.close(); return { href, here: location.origin }; } finally { delete window.vdexDesktop; }
+    });
+    await noSheet(page).catch(() => {});
+    ok('in the desktop app, Add seats links to https://vdex.crowmade.app/org/buy?p=…, never to the app’s own address', /^https:\/\/vdex\.crowmade\.app\/org\/buy\?p=/.test(desk.href) && !desk.href.startsWith(desk.here), desk);
+    const web = await page.evaluate(async () => { const B = await import('./js/org/billing.js'); const F = await B.buy(window.vdexTeam.team, 'seats'); const a = document.querySelector('.sheet a.btn'), href = a ? a.href : ''; if (F) F.close(); return { href, here: location.origin }; });
+    await noSheet(page).catch(() => {});
+    ok('…while on the website it stays the site the page came from', web.href.startsWith(web.here + '/org/buy?p='), web);
     // ---- the refusals of Buy, in words ----
     await holdState(page, { state: 'readonly', readonlySince: Date.now() - 10 * DAY, deleteOn: Date.now() + 80 * DAY, seats: 10, members: 2, invitations: 0, sell: true });
     await page.evaluate(async () => { (await import('./js/org/billing.js')); });
@@ -225,7 +237,8 @@ const dateOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', mo
     const states = [
       ['a trial ending in 2 days', { state: 'trial', trialEnds: now + 2 * DAY }, { sub: new RegExp(`Free trial: 2 days left\\. It ends after ${lastDayOf(now + 2 * DAY)}\\.`), buttons: 'Buy' }],
       ['paid, not renewing', { state: 'paid', paidUntil: now + 30 * DAY, base: { sub: 'sub_x', cancelAtEnd: true } }, { sub: new RegExp(`Paid until ${dateOf(now + 30 * DAY)}\\. It will not renew: it ends then\\.`), buttons: 'Add seats' }],
-      ['late', { state: 'late', paidUntil: now - 2 * DAY, lateSince: now - 2 * DAY, lateEnds: now + 5 * DAY }, { sub: /The last payment did not go through, and Stripe will try again until/, banner: new RegExp(`The card for Copper Lens was declined\\. Stripe will try again\\. Update the card to keep the team editable\\. Update it at Link, where you paid\\. The team stays editable until ${dateOf(now + 5 * DAY)} while Stripe tries\\.`), buttons: 'Add seats' }],
+      ['late', { state: 'late', paidUntil: now - 2 * DAY, lateSince: now - 2 * DAY, lateEnds: now + 5 * DAY }, { sub: new RegExp(`Paid until ${dateOf(now - 2 * DAY)}\\. The last payment did not go through, and Stripe will try again\\. The team stays editable through ${lastDayOf(now + 5 * DAY)}\\.`), banner: new RegExp(`The card for Copper Lens was declined\\. Stripe will try again\\. Update the card to keep the team editable\\. Update it at Link, where you paid\\. The team stays editable through ${lastDayOf(now + 5 * DAY)}\\.`), not: /Stripe will try again until|editable until/, buttons: 'Add seats' }],
+      ['late, its first payment not through yet', { state: 'late', paidUntil: null, lateSince: now - 2 * DAY, lateEnds: now + 28 * DAY }, { sub: new RegExp(`The first payment has not gone through yet, and Stripe will try again\\. The team stays editable through ${lastDayOf(now + 28 * DAY)}\\.`), not: /1970|Paid until/, buttons: 'Add seats' }],
       ['read-only', { state: 'readonly', readonlySince: now - 10 * DAY, deleteOn: now + 80 * DAY }, { sub: new RegExp(`Read-only since ${dateOf(now - 10 * DAY)}\\. Copper Lens will be deleted from Vdex’s server after ${lastDayOf(now + 80 * DAY)}, unless it is paid for before then\\.`), banner: /Copper Lens is read-only\. Nothing can be changed, and everything can still be read\. It will be deleted from Vdex’s server after .*, unless it is paid for before then\. Pay to carry on/, buttons: 'Pay to carry on' }],
       ['unpaid, its last week', { state: 'unpaid', deleteOn: now + 3 * DAY }, { sub: /Not paid for yet, so Copper Lens is read-only\./, banner: new RegExp(`Copper Lens will be deleted from Vdex’s server after ${lastDayOf(now + 3 * DAY)}\\. Download everything now\\. After that day it cannot be brought back, unless it is paid for before then\\. Pay`), sheet: 'Copper Lens will be deleted', buttons: 'Pay to carry on' }],
       ['more members than seats, within the 14 days', { state: 'paid', paidUntil: now + 99 * DAY, seats: 1, members: 2, invitations: 0, over: { since: now - 2 * DAY, readonlyOn: now + 12 * DAY } }, { banner: new RegExp(`2 members and 0 invitations for 1 seat\\. Remove someone or add seats by ${lastDayOf(now + 12 * DAY)}, or members become read-only on the day after\\. Add seats`), sub: /That is more than the seats\./, buttons: 'Add seats' }],
@@ -237,8 +250,17 @@ const dateOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', mo
       if (want.sheet) { await sheetIs(page, want.sheet, 5000).catch(() => {}); s = await top(page); ok(`${name}: the sheet "${want.sheet}" opens, with Pay and Download everything`, !!s && s.name === want.sheet && s.buttons.includes('Pay') && s.buttons.includes('Download everything'), [s, await page.evaluate(() => window.vdexTeam.team.billing)]); await page.keyboard.press('Escape'); await noSheet(page).catch(() => {}); }
       const banner = await partText(page, 'banner'), su = await page.evaluate(async () => { const B = await import('./js/org/billing.js'); return B.stateLine(window.vdexTeam.team, window.vdexTeam.team.billing); });
       const btns = await page.evaluate(async () => { const B = await import('./js/org/billing.js'), box = document.createElement('div'); box.append(B.subscriptionCard(window.vdexTeam.team, () => {})); return [...box.querySelectorAll('button')].map(b => b.textContent).join(); });
-      ok(`${name}: the words of the subscription${want.banner ? ' and of the banner' : ''}, and its button`, (!want.sub || want.sub.test(su + ' ' + (await sub(page) || {}).text)) && (!want.banner || want.banner.test(banner)) && btns === want.buttons, [su, banner, btns]);
+      ok(`${name}: the words of the subscription${want.banner ? ' and of the banner' : ''}, and its button`, (!want.sub || want.sub.test(su + ' ' + (await sub(page) || {}).text)) && (!want.banner || want.banner.test(banner)) && (!want.not || !want.not.test(su + ' ' + banner)) && btns === want.buttons, [su, banner, btns]);
     }
+    // ---- the trial's days counted to the last day named (it ends at 12:00 UTC on the day after it) ----
+    const trial = await page.evaluate(async () => {
+      const B = await import('./js/org/billing.js'), T = window.vdexTeam.team, real = Date.now, out = {}, ends = Date.UTC(2026, 11, 4, 12);
+      try {
+        for (const [k, at] of [['2 Dec 11:00', Date.UTC(2026, 11, 2, 11)], ['3 Dec 11:00', Date.UTC(2026, 11, 3, 11)], ['3 Dec 23:00', Date.UTC(2026, 11, 3, 23)], ['4 Dec 11:00', Date.UTC(2026, 11, 4, 11)]]) { Date.now = () => at; out[k] = B.stateLine(T, { state: 'trial', trialEnds: ends, seats: 10, members: 1, invitations: 0 }); }
+      } finally { Date.now = real; }
+      return out;
+    });
+    ok('a trial that ends after 3 December: 2 days left on the 2nd, its last day on the 3rd (morning or night), and at noon UTC on the 4th', trial['2 Dec 11:00'] === 'Free trial: 2 days left. It ends after 3 December 2026.' && trial['3 Dec 11:00'] === 'Free trial: its last day is today. It ends after 3 December 2026.' && trial['3 Dec 23:00'] === trial['3 Dec 11:00'] && trial['4 Dec 11:00'] === 'Free trial: it ends today at 12:00 UTC.', trial);
     // the member is told the right words for more members than seats past the 14 days
     await holdState(wen.page, { ...base, state: 'paid', paidUntil: now + 99 * DAY, seats: 1, members: 2, invitations: 0, over: { since: now - 20 * DAY, readonlyOn: now - DAY } });
     await openTeam(wen.page);

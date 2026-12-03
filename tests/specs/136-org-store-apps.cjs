@@ -153,7 +153,8 @@ const STATES = now => [
   ['more members than seats, read-only for members', { state: 'paid', paidUntil: now + 200 * DAY, seats: 1, over: { since: now - 20 * DAY, readonlyOn: now - DAY } }],
   ['read-only', { state: 'readonly', readonlySince: now - 10 * DAY, deleteOn: now + 80 * DAY }],
   ['unpaid, in its last week', { state: 'unpaid', readonlySince: now - 85 * DAY, deleteOn: now + 3 * DAY }],
-  ['deleted from the server', { state: 'ended' }],
+  // (the server never answers a state 'ended': the device keeps the last view it held, whose deletion day has passed)
+  ['deleted from the server', { state: 'readonly', readonlySince: now - 95 * DAY, deleteOn: now - 2 * DAY }],
 ].map(([n, b]) => [n, { seats: 10, members: 2, invitations: 1, sell: true, ...b }]);
 
 (async () => {

@@ -49,7 +49,9 @@ export const team = {
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
         h('p', { class: 'muted small' }, 'One file with everything of the team that you can see: bookings, chats and their files. It is the team’s backup: keep it somewhere safe.'),
         h('div', { class: 'actions' }, V.everythingButton())),
-      part('settings', () => (admin() ? settingsCard(T, all) : null)),
+      // (out of the team, under the history alert or after it: the device cannot sign for the team, so the admin's
+      // settings, every one of which signs, give way to a line that says why: §7.6, §11.7)
+      part('settings', () => (!admin() ? null : goneWhy() ? h('section', { class: 'card org-card', 'aria-labelledby': 'org-settings-h' }, h('h2', { id: 'org-settings-h' }, 'Team settings'), h('p', { class: 'org-out-line' }, M.outWords(T))) : settingsCard(T, all))),
       part('leave', () => (admin() || goneWhy() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
         h('p', { class: 'muted small' }, 'Leaving takes the team’s bookings and chats off this device. Your own Vdex is not touched.'),
         h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => openSettings('Account') }, 'Leave team…'))))),
@@ -59,8 +61,8 @@ export const team = {
       T.on('notice', () => again('notices', 'devices', 'banner')),
       T.on('conflict', () => again('notices')),
       T.on('refused', () => again('notices')),
-      T.on('alert', () => again('out', 'banner', 'leave')),
-      T.on('gone', () => again('out', 'banner', 'leave')),
+      T.on('alert', all),   // (what may be pressed follows whether this device is in its team)
+      T.on('gone', all),
       T.on('sync', () => again('usage', 'banner', 'devices')),
       T.on('change', e => { if (e && e.log) all(); else if (e && e.rids && e.rids.length) again('head', 'members', 'devices', 'notices'); }),
       B.follow(T, () => again('banner', 'settings', 'usage')));

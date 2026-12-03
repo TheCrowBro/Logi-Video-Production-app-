@@ -6,7 +6,8 @@
 // member sees (DOC-8), the PIN before the five acts, the words for every notice, alert and refusal, and the page at
 // 320 px with Extra large text and at desktop width.
 // ORG134P=<letters> runs some groups only (a: the page, admin and member; b: inviting; c: pages, devices, strict mode,
-// removing, the recovery key; d: notices, alerts, conflicts and words; e: read-only; f: small screens and desktop width).
+// removing, the recovery key; d: notices, alerts, conflicts and words; e: read-only; f: small screens and desktop width;
+// g: two tabs of one browser).
 const { chromium } = require('playwright');
 const path = require('path');
 const { acceptTerms } = require('../helpers.cjs');
@@ -307,6 +308,30 @@ async function peopleGroup(browser, org, { ad, ben }) {
   const refused = await tryFor(async () => (await top(hal.page) || {}).name === 'Not let in', 40000);
   ok('Refuse: the request leaves the admin’s page, and Hal’s device is told it was not let in', refused && !/Hal asks/.test(await partText(page, 'devices')) && /This device was not let in to the team\. Ask your admin\./.test((await top(hal.page)).text), await top(hal.page));
   await hal.ctx.close();
+  // a request whose invitation is cancelled while it waits (from the admin's other device, or as it runs out): the
+  // server forgets it, so it must leave the page by itself; and Let in, pressed on a sheet opened before, says so
+  await invite(ad, 'jay@example.com', { name: 'Jay' });
+  const jay = await joiner(browser, org, 'jay@example.com');
+  await sheetIs(jay.page, 'You are invited'); await tap(jay.page, 'Join'); await sheetIs(jay.page, 'Waiting for your admin', 30000);
+  await tryFor(async () => /Jay asks to add a device/.test(await partText(page, 'devices')), 30000);
+  await page.evaluate(m => window.vdexTeam.team.admin.uninvite(m), (await member(page, 'jay@example.com')).mid);
+  await tryFor(async () => !/Jay asks/.test(await partText(page, 'devices')) && !/Jay asks/.test(await partText(page, 'notices')), 10000);
+  ok('a request whose invitation is cancelled while it waits leaves Devices and Notices by itself, and is not counted', !/Jay asks/.test(await partText(page, 'devices')) && !/Jay asks/.test(await partText(page, 'notices')) && await page.evaluate(() => window.vdexTeam.team.notices().filter(n => n.kind === 'join' && !n.seen).length === 0), [await partText(page, 'devices'), await partText(page, 'notices')]);
+  await jay.ctx.close();
+  await invite(ad, 'ivy@example.com', { name: 'Ivy' });
+  const ivy = await joiner(browser, org, 'ivy@example.com');
+  await sheetIs(ivy.page, 'You are invited'); await tap(ivy.page, 'Join'); await sheetIs(ivy.page, 'Waiting for your admin', 30000);
+  await tryFor(async () => /Ivy asks to add a device/.test(await partText(page, 'devices')), 30000);
+  await press(page, '[data-part="devices"]', 'Let in or refuse'); await sheetIs(page, 'Let Ivy’s device in?');
+  await page.evaluate(m => window.vdexTeam.team.admin.uninvite(m), (await member(page, 'ivy@example.com')).mid);
+  await tap(page, 'Let in');
+  await tryFor(async () => /no longer there/.test(((await top(page)) || {}).text || ''), 10000);
+  s = await top(page);
+  ok('…and Let in, pressed on a sheet opened before: "That request is no longer there", the notice read, nothing let in', !!s && /That request is no longer there/.test(s.text) && await page.evaluate(() => window.vdexTeam.team.notices().filter(n => n.kind === 'join' && !n.seen).length === 0) && !(await member(page, 'ivy@example.com')), s);
+  if (s) await page.keyboard.press('Escape');
+  await noSheet(page).catch(() => {});
+  ok('…and it is listed no more', !/Ivy asks/.test(await partText(page, 'devices')) && !/Ivy asks/.test(await partText(page, 'notices')), [await partText(page, 'devices'), await partText(page, 'notices')]);
+  await ivy.ctx.close();
   // strict mode off: the PIN, a wrong one first
   await page.uncheck('#org-strict');
   await typePin(page, '000000');
@@ -392,8 +417,9 @@ async function wordsGroup(browser, org) {
   const N = [
     [{ kind: 'history', mid: jmid, did: jdid }, 'Jo’s device and this device do not agree about the team’s history. If Jo did not do this on purpose, tell your admin.'],
     [{ kind: 'ahead', mid: jmid, did: jdid }, 'Jo’s device sent something that names team history the server has not shown this device. Tell your admin.'],
-    [{ kind: 'device', mid: jmid, did: jdid, via: 'auto', safety: jsafe }, `A new device joined as Jo. Its safety code is ${jsafe}. If you did not expect this, tell your admin.`],
-    [{ kind: 'gave-keys', mid: jmid, did: jdid, safety: jsafe }, `This device let Jo’s new device in and gave it the keys to their pages. Its safety code is ${jsafe}.`],
+    // (the admin reads these: they are the one who can shut a device out, so they are never told to tell their admin)
+    [{ kind: 'device', mid: jmid, did: jdid, via: 'auto', safety: jsafe }, `A new device joined as Jo. Its safety code is ${jsafe}. If you did not expect it, compare its safety code with Jo, and remove it if it is not theirs.`],
+    [{ kind: 'gave-keys', mid: jmid, did: jdid, safety: jsafe }, `This device let Jo’s new device in and gave it the keys to their pages. Its safety code is ${jsafe}. If you did not expect a new device for Jo, compare its safety code with them, and remove it if it is not theirs: that changes the keys and shuts it out.`],
     [{ kind: 'deleted-over', rid: 'booking:x' }, 'Something you deleted had been changed by someone else. It stays deleted.'],
     [{ kind: 'lost-key', s: 'crew', e: 2, did: jdid, mid: jmid }, 'A new key for Crew never reached this device. Vdex is making another.'],
     [{ kind: 'wrap-refusals', by: amid, to: jmid, n: 3 }, 'Jo’s Vdex refused keys sent by ida@example.com’s 3 times.'],
@@ -419,6 +445,13 @@ async function wordsGroup(browser, org) {
   ok('…Done marks a notice read: it moves to Earlier notices, never dropped', await page.evaluate(() => window.vdexTeam.team.notices().find(n => n.kind === 'deleted-over').seen) && /Earlier notices/.test(await partText(page, 'notices')));
   // the device notice offers Remove for the admin
   ok('…a new-device notice offers the admin Remove it', (await pageButtons(page, '[data-part="notices"] .org-notice[data-kind="device"]')).includes('Remove it'));
+  const devRows = await page.evaluate(() => [...document.querySelectorAll('[data-part="notices"] .org-notice[data-kind="device"], [data-part="notices"] .org-notice[data-kind="gave-keys"]')].map(li => li.innerText).join(' | '));
+  ok('…and no device notice tells the admin to "tell your admin"', /joined as Jo/.test(devRows) && /let Jo’s new device in/.test(devRows) && !/tell your admin|only your admin/i.test(devRows), devRows);
+  // a member reads the same notices with "tell your admin": only the admin can shut a device out
+  await jo.page.evaluate(([m, d, c]) => { const x = window.vdexTeam.team._; x.sync.notice({ id: 'test-jo-device', kind: 'device', mid: m, did: d, safety: c }); x.sync.notice({ id: 'test-jo-gave', kind: 'gave-keys', mid: m, did: d, safety: c }); }, [jmid, jdid, jsafe]);
+  await openTeam(jo.page);
+  const jt = await partText(jo.page, 'notices');
+  ok('…a member is told to tell their admin, who can shut it out', jt.includes(`A new device joined as Jo. Its safety code is ${jsafe}. If you did not expect this, tell your admin.`) && jt.includes('tell your admin: only your admin can shut it out.'), jt);
   // conflicts on one record add up; Use theirs, Keep mine
   await page.evaluate(() => window.vdexTeam.show('team'));
   const bid = await page.evaluate(async () => { const s = await import('./js/store.js'); const id = 'bk' + Date.now(); s.update(d => { d.bookings.push({ id, title: 'Harbour shoot', date: '2027-03-01', client: 'Port' }); }); return id; });
@@ -434,6 +467,16 @@ async function wordsGroup(browser, org) {
   await page.locator('[data-part="notices"] .org-fields li', { hasText: 'client' }).locator('button', { hasText: 'Keep mine' }).click();
   await sleep(300);
   ok('…Keep mine settles it on this device: the notice goes, the booking keeps its client', !/met\./.test(await partText(page, 'notices')) && await page.evaluate(id => window.vdexTeam.team.db.bookings.find(b => b.id === id).client === 'Port', bid));
+  const stored = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
+  ok('…and nothing of the record is kept in plain in the browser’s storage (no value, no record id)', !Object.values(stored).some(v => /Port Authority/.test(v) || String(v).includes(bid)), Object.entries(stored).filter(([, v]) => /Port Authority/.test(v) || String(v).includes(bid)));
+  // a change of this device that the server refused is said under Not saved, and is not one of the admin's Problems
+  await page.evaluate(id => { const x = window.vdexTeam.team._; return x.run(() => x.out.fail('booking:' + id, 'too-large')); }, bid);
+  await page.evaluate(d => window.vdexTeam.team._.emit('refused', { k: 'k-test', rid: 'booking:from-jo', why: 'sig', by: d }), jdid);
+  await sleep(400);
+  c = await partText(page, 'notices');
+  ok('a change of this device refused by the server shows under Not saved only, never as a Problem "that did not check out"', /” was not saved: That is too large to send\./.test(c) && !/A change was not taken/.test(c), c.slice(Math.max(0, c.search(/not saved|problems/i))));
+  ok('…while a change another device wrote, refused here, is still one of the admin’s Problems, naming its device', /A change from Jo’s device was not taken: it was not signed by a device of the team\./.test(c), c);
+  await page.evaluate(async () => { const T = window.vdexTeam.team; for (const i of T.notSaved()) await T.discard(i.id); });
   // what was not saved
   await page.evaluate(() => { const T = window.vdexTeam.team; T.notSaved = () => [{ id: 'q1', kind: 'rec', what: 'Harbour shoot', error: 'bad-entry', rid: 'booking:x', text: '{"title":"Harbour shoot"}' }]; T._.emit('conflict', {}); });
   await sleep(300);
@@ -449,9 +492,42 @@ async function wordsGroup(browser, org) {
     shownWhy[why] = await partText(page, 'out');
   }
   ok('the history alert: each why in words, above the shell’s note, with Check again and Remove from this device', Object.entries(whys).every(([w, words]) => shownWhy[w].includes(words) && /Check again/.test(shownWhy[w]) && /Remove Lantern from this device/.test(shownWhy[w])), shownWhy);
+  // under the alert the device cannot sign for the team: nothing that would is offered, and nothing is sent
+  const markAlert = ad.requests.length;
+  await page.evaluate(() => window.vdexTeam.team._.sync.notice({ id: 'test-alert-device', kind: 'device', mid: window.vdexTeam.team.members().find(m => m.role !== 'admin').mid, did: window.vdexTeam.team.members().find(m => m.role !== 'admin').devices[0].did }));
+  await sleep(300);
+  const underAlert = await pageButtons(page), alertText = await text(page);
+  const offered = ['Invite', 'Make a new recovery key', 'Delete this team', 'Save the name', 'Business details', 'Remove it', 'Rename', 'I have looked', 'Use theirs', 'Let in or refuse'].filter(b => underAlert.includes(b));
+  ok('under the history alert the Team page offers none of the acts that sign for the team, and says why', offered.length === 0 && !(await page.evaluate(() => !!document.getElementById('org-strict'))) && /Vdex has stopped syncing with Lantern on this device, so nothing about the team can be changed here/.test(alertText), [offered, alertText.slice(0, 600)]);
+  await openMember(page, 'Jo'); s = await top(page);
+  ok('…Jo’s sheet shows his pages and devices with nothing to press but Close', !!s && JSON.stringify(s.buttons) === '["Close"]' && /Devices/i.test(s.text), s);
+  await page.keyboard.press('Escape'); await noSheet(page);
+  await page.evaluate(async m => { const M = await import('./js/org/members.js'), T = window.vdexTeam.team; await M.removeMember(T, m); M.pagesSheet(T, m); M.removeDevice(T, m, T.member(m).devices[0].did); await M.recoverySheet(T); M.inviteSheet(T); (await import('./js/org/billing.js')).deleteSheet(T); }, jmid);
+  await sleep(600);
+  const said = await page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '));
+  ok('…called anyway, each act is refused before any PIN, sheet or request, in words', !(await page.evaluate(() => !!document.querySelector('.sheet'))) && /nothing about the team can be changed here/.test(said) && !ad.requests.slice(markAlert).some(q => /^POST \/org\/(t\/[^/]+\/(log|end|invite\/prepare|wraps\/refuse)|auth\/start)\b/.test(q)) && (await member(page, 'jo@example.com') || {}).state === 'member', [said, ad.requests.slice(markAlert)]);
+  for (let i = 0; i < 8 && await page.evaluate(() => !!document.querySelector('.sheet')); i++) { await page.keyboard.press('Escape'); await sleep(150); }
   await page.locator('[data-part="out"] button', { hasText: 'Check again' }).click();
   await tryFor(async () => /The history checks out now/.test(await partText(page, 'out')) || !(await partText(page, 'out')), 20000);
   ok('…Check again (recheck): the history checks out, the alert goes and syncing goes on', await page.evaluate(() => !window.vdexTeam.team._.gone), await partText(page, 'out'));
+  await tryFor(async () => (await pageButtons(page)).includes('Invite'), 8000);
+  ok('…and the admin’s acts are offered again', (await pageButtons(page)).includes('Invite') && (await pageButtons(page)).includes('Delete this team'), await pageButtons(page));
+  // keysChange waits only for what this device can change: a member without Money is not held up by Money's key
+  const waited = await jo.page.evaluate(async () => {
+    const M = await import('./js/org/members.js'), T = window.vdexTeam.team, sc = T.state.scopes;
+    const fake = { state: { ...T.state, scopes: { ...sc, money: { ...sc.money, due: true } } }, me: T.me, _: T._, head: () => T.head(), can: w => T.can(w) };
+    const t0 = Date.now(), r = await Promise.race([M.keysChange(fake, null), new Promise(res => setTimeout(() => res('still waiting'), 4000))]);
+    return { r, ms: Date.now() - t0, holds: T.me.pages.includes('money') };
+  });
+  ok('a member without Money who removes a device does not wait for Money’s key, which only the admin can change', !waited.holds && waited.r !== 'still waiting' && waited.ms < 3000, waited);
+  const stopped = await jo.page.evaluate(async () => {
+    const M = await import('./js/org/members.js'), T = window.vdexTeam.team, sc = T.state.scopes;
+    const fake = { state: { ...T.state, scopes: { ...sc, bookings: { ...sc.bookings, due: true } } }, me: T.me, _: { ...T._, gone: 'alert' }, head: () => T.head(), can: w => T.can(w) };
+    return Promise.race([M.keysChange(fake, null), new Promise(res => setTimeout(() => res('still waiting'), 4000))]);
+  });
+  ok('…and when the device stops syncing with the team meanwhile, the screen stops waiting and says so ("stopped")', stopped === 'stopped', stopped);
+  const dates = await page.evaluate(async () => { const M = await import('./js/org/members.js'); return [M.dateOf(null), M.dateOf(0), M.lastDay(null), M.dateOf(Date.UTC(2027, 0, 1, 3)), M.lastDay(Date.UTC(2027, 0, 1, 3))]; });
+  ok('a missing time names no date (never 1 January 1970); a time names its UTC date, and its last day the day before', JSON.stringify(dates) === JSON.stringify(['', '', '', '1 January 2027', '31 December 2026']), dates);
   // every refusal in words
   const words = await page.evaluate(async () => {
     const M = await import('./js/org/members.js'), P = await import('./js/org/proto.js'), { ApiError } = await import('./js/org/api.js'), T = window.vdexTeam.team;
@@ -495,6 +571,30 @@ async function readOnlyGroup(browser, org) {
   await openTeam(ad.page);
   let b = await partText(ad.page, 'banner');
   ok('the admin’s read-only banner: no "Ask your admin", the day after which it is deleted, and Download everything', /Northlight is read-only\./.test(b) && !/Ask your admin/.test(b) && /deleted from Vdex’s server after 9 June 2027/.test(b) && /Download everything/.test(b), [b, await ad.page.evaluate(() => ({ b: window.vdexTeam.team.billing, k: window.vdexTeam.team._.closed }))]);
+  // the deletion day has passed (the last view this device held stays): the team is deleted, never "will be", and no Pay
+  const sheetName = page => page.evaluate(() => { const all = document.querySelectorAll('.sheet'); return all.length ? all[all.length - 1].getAttribute('aria-label') : ''; });
+  // (the admin's own look at the server's billing answers with the view held here, as the server would)
+  await ad.page.evaluate(() => { const x = window.vdexTeam.team._; if (!x.realReq) { x.realReq = x.req; x.req = (what, ...more) => (what === 'billing' ? Promise.resolve(x.billing) : x.realReq(what, ...more)); } });
+  await holdBilling(ad.page, { state: 'readonly', readonlySince: Date.now() - 90 * 864e5, deleteOn: Date.now() - 2 * 864e5, seats: 10, members: 2, invitations: 0 }, { sell: true });
+  await openTeam(ad.page); await sleep(300);
+  b = await partText(ad.page, 'banner');
+  let st = await ad.page.evaluate(async () => (await import('./js/org/billing.js')).stateLine(window.vdexTeam.team));
+  let subText = await partText(ad.page, 'settings');
+  ok('past the deletion day: "<team> has been deleted from Vdex’s server.", with Remove from this device, and no Pay, no "will be deleted", no last-week sheet', /Northlight has been deleted from Vdex’s server\./.test(b) && /Remove from this device/.test(b) && !/will be deleted|unless it is paid|\bPay\b/.test(b) && !/will be deleted/.test(await sheetName(ad.page)) && /has been deleted from Vdex’s server\./.test(st) && !/Pay to carry on|\bBuy\b/.test(subText), [b, st, await sheetName(ad.page), subText.slice(-400)]);
+  for (let i = 0; i < 4 && await ad.page.evaluate(() => !!document.querySelector('.sheet')); i++) { await ad.page.keyboard.press('Escape'); await sleep(120); }
+  // …and the server then says the team has ended, with no entries to prove it (a team deleted for want of payment)
+  await ad.page.evaluate(() => { const x = window.vdexTeam.team._; x.gone = 'alert'; x.alert = { why: 'ended-unproven', detail: '', at: Date.now() }; x.emit('alert', { ...x.alert }); });
+  await sleep(500);
+  for (let i = 0; i < 4 && await ad.page.evaluate(() => !!document.querySelector('.sheet')); i++) { await ad.page.keyboard.press('Escape'); await sleep(120); }
+  b = await partText(ad.page, 'banner');
+  const removes = await ad.page.evaluate(() => [...document.querySelectorAll('#page button')].filter(x => /Remove .*from this device/.test(x.innerText)).length);
+  ok('…and once the server says it has ended: the same words, no Pay, and Remove from this device once on the page', /Northlight has been deleted from Vdex’s server\./.test(b) && !/will be deleted|\bPay\b/.test(b) && removes === 1, [b, removes]);
+  await holdBilling(ad.page, { state: 'readonly', readonlySince: Date.now() - 90 * 864e5, deleteOn: Date.now() + 3 * 864e5, seats: 10, members: 2, invitations: 0 }, { sell: true });
+  await openTeam(ad.page); await sleep(400);
+  ok('…while this device is out of its team, no last-week sheet opens, even in what would be its last week', !/will be deleted/.test(await sheetName(ad.page)), await sheetName(ad.page));
+  for (let i = 0; i < 4 && await ad.page.evaluate(() => !!document.querySelector('.sheet')); i++) { await ad.page.keyboard.press('Escape'); await sleep(120); }
+  await holdBilling(ad.page, { state: 'readonly', readonlySince: Date.now() - 864e5, deleteOn, seats: 10, members: 2, invitations: 0 });
+  await ad.page.evaluate(() => { const x = window.vdexTeam.team._; x.gone = ''; x.alert = null; if (x.realReq) { x.req = x.realReq; delete x.realReq; } x.emit('change', { log: true, rids: [] }); });
   await holdBilling(lu.page, { state: 'paid', paidUntil: Date.now() + 9e10, seats: 1, members: 2, invitations: 0, over: { since: Date.now() - 20 * 864e5, readonlyOn: Date.now() - 864e5 } });
   await openTeam(lu.page);
   b = await partText(lu.page, 'banner');
@@ -558,6 +658,41 @@ async function smallGroup(browser, org) {
   await nia.ctx.close(); await ad.ctx.close();
 }
 
+/* ============================== g: two tabs of one browser ============================== */
+// The tab that follows hands the admin's acts to the tab that leads, which signs them, sends them and changes the keys.
+// The screen in the following tab must wait for the keys as the leader's would, and say they are changed only once they are.
+async function tabsGroup(browser, org) {
+  const ad = await adminDevice(browser, org, 'pia@example.com', 'Two Tabs');
+  const quin = await memberDevice(browser, org, ad, 'quin@example.com', { name: 'Quin' });
+  await settle(ad.page); await pull(ad.page);
+  const p2 = await ad.ctx.newPage(), errs = [];
+  p2.on('dialog', x => x.accept()); p2.on('pageerror', e => errs.push('pageerror: ' + e.message));
+  await p2.goto(URL0); await p2.waitForSelector('#orgSwitch', { timeout: 30000 });
+  await tryFor(() => p2.evaluate(() => !!(window.vdexTeam && window.vdexTeam.team)), 20000);
+  const lead = [await ad.page.evaluate(() => window.vdexTeam.team._.leader), await p2.evaluate(() => window.vdexTeam.team._.leader)];
+  ok('(two tabs of the admin’s browser: the first leads, the second follows)', lead[0] === true && lead[1] === false, lead);
+  // every entry after the removal (the new keys) reaches the server 4 seconds late
+  let logs = 0;
+  await ad.ctx.route('**/org/t/*/log', async r => { if (r.request().method() === 'POST' && ++logs > 1) await sleep(4000); return r.continue(); });
+  const sc0 = await scopes(ad.page);
+  await openTeam(p2);
+  await openMember(p2, 'Quin'); await tap(p2, 'Remove from the team'); await sheetIs(p2, 'Remove Quin?');
+  await tap(p2, 'Remove');
+  await sleep(2000);
+  let s = await top(p2);
+  ok('removing a member from the tab that follows: while the new keys have not reached the server, its screen still waits for them', !!s && s.name === 'Changing the keys' && !/The keys are changed/.test(s.text), [s, await scopes(ad.page)]);
+  await sheetIs(p2, 'Quin is removed', 80000).catch(() => {});
+  s = await top(p2);
+  const sc1 = await scopes(ad.page), f1 = await scopes(p2);
+  ok('…then it says the keys are changed, once they are: up one epoch and none due, in both tabs', !!s && /Quin is no longer in the team\. The keys are changed/.test(s.text) && ['bookings', 'crew', 'gear', 'venues'].every(p => sc1[p].e === sc0[p].e + 1 && !sc1[p].due && f1[p].e === sc1[p].e && !f1[p].due), [s, sc0, sc1, f1]);
+  if (s) { await tap(p2, 'Done'); await noSheet(p2).catch(() => {}); }
+  await tryFor(async () => !/Quin/.test(await partText(p2, 'members')), 8000);
+  ok('…and the following tab’s Members card no longer lists Quin', !/Quin/.test(await partText(p2, 'members')), await partText(p2, 'members'));
+  await ad.ctx.unroute('**/org/t/*/log');
+  ok('no script error (two tabs)', real(ad).length === 0 && errs.length === 0, real(ad).concat(errs));
+  await quin.ctx.close(); await ad.ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: VARS, limits: LIMITS });
@@ -571,6 +706,7 @@ async function smallGroup(browser, org) {
     if (want('d')) { const d = await wordsGroup(browser, org); await d.ctx.close(); }
     if (want('e')) await readOnlyGroup(browser, org);
     if (want('f')) await smallGroup(browser, org);
+    if (want('g')) await tabsGroup(browser, org);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
 })();

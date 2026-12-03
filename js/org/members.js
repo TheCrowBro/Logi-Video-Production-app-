@@ -7,7 +7,8 @@
 // can give: a person never sees a code name alone. Reached only by import(), from js/pages/team.js.
 import { h, sheet, toast, announce } from '../util.js';
 import { enabled as pinSet, askSecret, checkPin } from '../lock.js';
-import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES } from './proto.js';
+import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES, STORAGE } from './proto.js';
+import { scopesOf } from './log.js';
 import * as outbox from './outbox.js';
 import { safetyCode } from './keys.js';
 import { css, storeApp } from './where.js';
@@ -17,8 +18,9 @@ export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 // Dates as the server's emails write them (cloudflare/org/notices.mjs): a deadline takes effect at 12:00 UTC on the day
 // after the date named, so `lastDay` names the day before the moment (§12.5).
-export const dateOf = t => { const d = new Date(Number(t)); return isNaN(d) ? '' : d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); };
-export const lastDay = t => dateOf(Number(t) - TIMES.day);
+// A missing time (null, 0) names no date: never 1 January 1970.
+export const dateOf = t => { if (t == null || !Number(t)) return ''; const d = new Date(Number(t)); return isNaN(d) ? '' : d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); };
+export const lastDay = t => (Number(t) ? dateOf(Number(t) - TIMES.day) : '');
 export const STORE = 'This team’s subscription is managed by its admin. It can’t be bought or changed in this app.';
 const JOIN_AT = 'vdex.crowmade.app/index.html#team=join';
 const CONNECT = 'Check the connection and try again.';
@@ -156,6 +158,14 @@ const BUY_WHY = {
   'base-first': 'Seats are added to a team that is paid for. Buy the subscription first.',
 };
 
+/* ------------------------------------------------ out of the team ------------------------------------------------ */
+// While this device is out of its team (the history alert, removed, or the team deleted) it cannot sign for the team
+// (§7.6, §11.7): nothing that would is offered, and an act called anyway is refused before any PIN, sheet or request.
+export const out = team => (team && team._ && team._.gone) || '';
+export const outWords = team => (out(team) === 'alert' ? `Vdex has stopped syncing with ${teamName(team)} on this device, so nothing about the team can be changed here. Use Check again first, or ask your admin.`
+  : `${teamName(team)} cannot be changed from this device any more.`);
+export const refusedOut = team => { if (!out(team)) return false; toast(outWords(team)); return true; };
+
 /* ------------------------------------------------ the PIN ------------------------------------------------ */
 // Asked before the five acts of §22.5: letting an admin device in, a new recovery key, turning strict mode off,
 // removing a member, deleting the team. A device with no PIN has nothing to ask. → true to go on.
@@ -207,21 +217,33 @@ async function copy(text, what) { try { await navigator.clipboard.writeText(text
 
 /* ------------------------------------------------ the keys change ------------------------------------------------ */
 // After a member or a device is removed, or a page taken away, each key they held is replaced (§7.4), so what is
-// written from now on cannot be read with the old one. The admin's device does it at once: this waits until no key
-// is due any more (a minute at most) and says how it went.
-const anyDue = team => { const sc = (team.state && team.state.scopes) || {}; return Object.keys(sc).some(s => sc[s] && sc[s].due); };
-export async function keysChange(team, F) {
-  if (!anyDue(team)) return true;
+// written from now on cannot be read with the old one. This device changes the keys it holds at once (a key of pages
+// it does not hold is changed by a device that holds it): this waits until none of those is due any more (a minute at
+// most) and says how it went. In a tab that follows another, the leading tab signs the entry and changes the keys, and
+// this tab's copy follows only when it reads the cache again: it asks every tab to, on the channel the tabs share, and
+// judges by what it reads: first the entry itself (the history past `since`, its number before the act), then the keys.
+// → 'done' | 'later' | 'stopped' (this device stopped syncing with the team meanwhile).
+const dueMine = team => { const st = team.state, sc = (st && st.scopes) || {}; return scopesOf(st, team.me.did).filter(s => sc[s] && sc[s].due); };
+const reread = () => { try { const bc = new BroadcastChannel(STORAGE.lock); bc.postMessage({ t: 'in', log: true }); setTimeout(() => bc.close(), 1000); } catch { /* no channel: one tab only */ } };
+export async function keysChange(team, F, since = -1) {
+  const x = team._ || {}, until = Date.now() + 60000; let kick = 0;
   if (F) F.say('');
-  const until = Date.now() + 60000; let kick = 0;
-  while (anyDue(team) && Date.now() < until) {
-    if (Date.now() >= kick) { kick = Date.now() + 5000; try { outbox.drain(team).catch(() => {}); } catch { /* another tab leads: it changes them */ } }
+  for (;;) {
+    if (x.gone) return 'stopped';
+    const follows = x.leader === false;
+    if ((!follows || team.head().n > since) && !dueMine(team).length) return 'done';
+    if (Date.now() >= until) return 'later';
+    if (Date.now() >= kick) {
+      kick = Date.now() + (follows ? 1000 : 5000);
+      if (follows) reread(); else { try { outbox.drain(team).catch(() => {}); } catch { /* the outbox is not there yet */ } }
+    }
     await wait(250);
   }
-  return !anyDue(team);
 }
 const KEYS_DONE = 'The keys are changed: what is written from now on is closed to them.';
 const KEYS_LATER = 'The keys are not changed yet. Vdex changes them as soon as it can reach its server: keep Vdex open, or open it again soon.';
+const KEYS_STOPPED = 'The keys are not changed yet: Vdex stopped syncing with the team on this device meanwhile. Use Check again on the Team page; the keys are changed once it syncs again.';
+const keysSaid = (r, whom) => (r === 'done' ? KEYS_DONE.replace('them', whom) : r === 'stopped' ? KEYS_STOPPED : KEYS_LATER);
 
 /* ------------------------------------------------ notices ------------------------------------------------ */
 // The notices of §22.5, each in words, with what can be done about it. A kind this build has no words for is shown
@@ -232,8 +254,11 @@ export function noticeWords(team, n) {
   switch (n.kind) {
     case 'history': return `${name}’s device and this device do not agree about the team’s history. If ${nameOf(team, n.mid) || 'they'} did not do this on purpose, tell your admin.`;
     case 'ahead': return `${name}’s device sent something that names team history the server has not shown this device. Tell your admin.`;
-    case 'device': return `A new device joined as ${name}.${code} If you did not expect this, tell your admin.`;
-    case 'gave-keys': return `This device let ${name}’s new device in and gave it the keys to their pages.${code} If you did not expect a new device for ${nameOf(team, n.mid) || 'them'}, tell your admin: only your admin can shut it out.`;
+    // (the admin is the one who can shut a device out: a member is told to tell them, the admin what to do)
+    case 'device': return team.can('admin') ? `A new device joined as ${name}.${code} If you did not expect it, compare its safety code with ${nameOf(team, n.mid) || 'them'}, and remove it if it is not theirs.`
+      : `A new device joined as ${name}.${code} If you did not expect this, tell your admin.`;
+    case 'gave-keys': return team.can('admin') ? `This device let ${name}’s new device in and gave it the keys to their pages.${code} If you did not expect a new device for ${nameOf(team, n.mid) || 'them'}, compare its safety code with them, and remove it if it is not theirs: that changes the keys and shuts it out.`
+      : `This device let ${name}’s new device in and gave it the keys to their pages.${code} If you did not expect a new device for ${nameOf(team, n.mid) || 'them'}, tell your admin: only your admin can shut it out.`;
     case 'join': return `${name} asks to add a device. Compare the code${n.safety ? ' ' + n.safety : ''} with them, then Let in or Refuse.`;
     case 'deleted-over': return 'Something you deleted had been changed by someone else. It stays deleted.';
     case 'lost-key': return `A new key for ${PAGE_LABEL[n.s] || 'the team'} never reached this device. Vdex is making another.`;
@@ -260,7 +285,8 @@ const problems = new WeakMap();
 export function watch(team) {
   if (problems.has(team)) return;
   const list = []; problems.set(team, list);
-  team.on('refused', d => { if (!d || d.item || d.room) return; list.push({ ...d, at: Date.now() }); if (list.length > 50) list.shift(); });  // (Not saved and the chat say their own)
+  // (Not saved says this device's own refused changes: an outbox key `id` and no `k`; the chat says its own messages)
+  team.on('refused', d => { if (!d || d.item || d.room || (d.id !== undefined && !d.k)) return; list.push({ ...d, at: Date.now() }); if (list.length > 50) list.shift(); });
 }
 const problemText = (team, p) => {
   const by = p.by ? team.members().find(m => m.devices.some(d => d.did === p.by)) : null;
@@ -270,14 +296,23 @@ const problemText = (team, p) => {
 
 // The Notices card: notices to read, conflicts to settle, what was not saved, and (for the admin) problems.
 // `redraw()` draws the card again after something here changed it.
+// A request to join is live while its member may still be let in: invited (and not run out) or a member, with a
+// device the team has never seen. The server forgets a request when the invitation is cancelled or runs out, the
+// member is removed, or another of the admin's devices answered it: then its notice is read here too, never left
+// standing with two buttons that can only fail.
+const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+const joinLive = (team, n) => { const st = team.state, m = st && has(st.members, n.mid) ? st.members[n.mid] : null; return !!m && (m.state === 'member' || (m.state === 'invited' && !(Number(m.exp) && Date.now() > Number(m.exp)))) && !has(st.seen, n.did); };
+const tidyJoins = team => { for (const n of team.notices()) if (n.kind === 'join' && !n.seen && !joinLive(team, n)) { try { Promise.resolve(team.seen(n.id)).catch(() => {}); } catch { /* read next time */ } } };
+const joinsWaiting = team => team.notices().filter(n => n.kind === 'join' && !n.seen && n.req && joinLive(team, n));
 export function noticesCard(team, redraw) {
-  watch(team);
-  const all = team.notices(), fresh = all.filter(n => !n.seen).sort((a, b) => b.at - a.at), old = all.filter(n => n.seen).sort((a, b) => b.at - a.at).slice(0, 20);
-  const admin = team.can('admin'), me = team.me;
+  watch(team); tidyJoins(team);
+  const all = team.notices().filter(n => !(n.kind === 'join' && !n.seen && !joinLive(team, n))), fresh = all.filter(n => !n.seen).sort((a, b) => b.at - a.at), old = all.filter(n => n.seen).sort((a, b) => b.at - a.at).slice(0, 20);
+  const admin = team.can('admin'), me = team.me, acts = !out(team);
   const seenBtn = n => h('button', { class: 'btn ghost small', type: 'button', onclick: () => { team.seen(n.id); redraw(); } }, 'Done');
   const row = n => {
     const btns = [];
-    if (n.kind === 'join' && admin && n.req) btns.push(h('button', { class: 'btn primary small', type: 'button', onclick: () => letIn(team, n, redraw) }, 'Let in or refuse'));
+    if (!acts) { if (n.kind !== 'join') btns.push(seenBtn(n)); }   // (out of the team: nothing that signs)
+    else if (n.kind === 'join' && admin && n.req) btns.push(h('button', { class: 'btn primary small', type: 'button', onclick: () => letIn(team, n, redraw) }, 'Let in or refuse'));
     else if ((n.kind === 'device' || n.kind === 'gave-keys') && n.did && (admin || n.mid === me.mid) && n.did !== me.did && stillThere(team, n.did)) btns.push(h('button', { class: 'btn danger small', type: 'button', onclick: () => removeDevice(team, n.mid, n.did, redraw) }, 'Remove it'), seenBtn(n));
     else if (n.kind === 'wrap-refusals' && admin) btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team._.req('wrapRefuse', { body: { clear: { by: n.by, to: n.to } } }); team.seen(n.id); redraw(); } catch (er) { e.target.disabled = false; toast(say(er, { team })); } } }, 'I have looked'));
     else if (n.kind === 'mail-failed' && n.what === 'invite' && admin && n.mid && (team.member(n.mid) || {}).state === 'invited') btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: () => memberSheet(team, n.mid, redraw) }, 'Open the invitation'), seenBtn(n));
@@ -289,8 +324,8 @@ export function noticesCard(team, redraw) {
   const probs = admin ? (problems.get(team) || []).slice(-10).reverse() : [];
   const kids = [];
   if (fresh.length) kids.push(h('ul', { class: 'org-list' }, fresh.map(row)));
-  if (conflicts.length) kids.push(h('h3', null, 'Changes that met'), h('ul', { class: 'org-list' }, conflicts.map(c => conflictRow(team, c, redraw))));
-  if (notSaved.length) kids.push(h('h3', null, 'Not saved'), h('ul', { class: 'org-list' }, notSaved.map(i => notSavedRow(team, i, redraw))));
+  if (conflicts.length) kids.push(h('h3', null, 'Changes that met'), h('ul', { class: 'org-list' }, conflicts.map(c => conflictRow(team, c, redraw, acts))));
+  if (notSaved.length) kids.push(h('h3', null, 'Not saved'), h('ul', { class: 'org-list' }, notSaved.map(i => notSavedRow(team, i, redraw, acts))));
   if (probs.length) kids.push(h('h3', null, 'Problems'), h('ul', { class: 'org-list' }, probs.map(p => h('li', null, h('p', null, problemText(team, p))))));
   if (!kids.length) kids.push(h('p', { class: 'muted' }, 'Nothing new.'));
   if (old.length) kids.push(h('details', { class: 'org-earlier' }, h('summary', null, 'Earlier notices'), h('ul', { class: 'org-list' }, old.map(n => h('li', null, h('p', { class: 'muted' }, noticeWords(team, n)))))));
@@ -308,27 +343,30 @@ function recordName(team, rid) {
 }
 const show = v => (v === undefined ? 'nothing (it was taken out)' : v === null || v === '' ? 'empty' : typeof v === 'object' ? (v.title || v.name || v.label || JSON.stringify(v)).toString().slice(0, 120) : String(v).slice(0, 120));
 const fieldName = path => path.filter(p => typeof p === 'string' && !/^[a-z0-9]{8,}$/i.test(p)).join(' → ') || 'a part';
-const keptKey = 'vdex-org-kept-mine';
-const keptMine = () => { try { return new Set(JSON.parse(localStorage.getItem(keptKey)) || []); } catch { return new Set(); } };
-const keepMine = k => { const s = keptMine(); s.add(k); try { localStorage.setItem(keptKey, JSON.stringify([...s].slice(-500))); } catch { /* kept for this visit */ } };
-function conflictRow(team, c, redraw) {
-  const kept = keptMine(), fields = c.fields.filter(f => !kept.has(c.rid + '|' + JSON.stringify(f.path) + '|' + JSON.stringify(f.theirs)));
+// Keep mine is remembered for this visit only, in memory: a conflict holds another member's values, and nothing of a
+// team is ever written in plain (§5.4), so it never goes to the browser's storage. (The engine has no way yet to settle
+// a conflict for good: asked of it.)
+const kept = new WeakMap();   // team → Set of 'rid|path|theirs'
+const keptMine = team => { if (!kept.has(team)) kept.set(team, new Set()); return kept.get(team); };
+const keepMine = (team, k) => keptMine(team).add(k);
+function conflictRow(team, c, redraw, acts = true) {
+  const done = keptMine(team), fields = c.fields.filter(f => !done.has(c.rid + '|' + JSON.stringify(f.path) + '|' + JSON.stringify(f.theirs)));
   if (!fields.length) return null;
   return h('li', { class: 'org-notice' },
     h('p', null, `Your change to ${recordName(team, c.rid)} and someone else’s met. ${fields.length === 1 ? 'Yours stands.' : `Yours stand, in ${fields.length} places.`}`),
     h('ul', { class: 'org-fields' }, fields.map(f => h('li', null,
       h('p', null, h('strong', null, fieldName(f.path) + ': '), `yours: ${show(f.mine)}; theirs: ${show(f.theirs)}.`),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team.useTheirs(c.rid, f.path); announce('Their change is back.'); } catch (er) { toast(say(er, { team })); } redraw(); } }, 'Use theirs'),
-        h('button', { class: 'btn ghost small', type: 'button', onclick: () => { keepMine(c.rid + '|' + JSON.stringify(f.path) + '|' + JSON.stringify(f.theirs)); redraw(); } }, 'Keep mine'))))));
+        acts ? h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team.useTheirs(c.rid, f.path); announce('Their change is back.'); } catch (er) { toast(say(er, { team })); } redraw(); } }, 'Use theirs') : null,
+        h('button', { class: 'btn ghost small', type: 'button', onclick: () => { keepMine(team, c.rid + '|' + JSON.stringify(f.path) + '|' + JSON.stringify(f.theirs)); redraw(); } }, 'Keep mine'))))));
 }
-function notSavedRow(team, i, redraw) {
+function notSavedRow(team, i, redraw, acts = true) {
   const what = i.kind === 'msg' ? 'A message' : `“${String(i.what).slice(0, 80)}”`;
   return h('li', { class: 'org-notice' },
     h('p', null, `${what} was not saved: ${say(i.error, { team })}`),
     i.text ? h('details', null, h('summary', null, 'What was typed'), h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text)) : null,
     h('div', { class: 'actions' },
-      h('button', { class: 'btn ghost small', type: 'button', onclick: async () => { await team.retry(i.id); redraw(); } }, 'Try again'),
+      acts ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => { await team.retry(i.id); redraw(); } }, 'Try again') : null,
       i.text ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => copy(i.text, 'Text') }, 'Copy') : null,
       h('button', { class: 'btn ghost small', type: 'button', onclick: async () => { await team.discard(i.id); redraw(); } }, 'Discard')));
 }
@@ -338,15 +376,15 @@ const stateWords = m => (m.role === 'admin' ? 'Admin' : m.state === 'invited' ? 
 const until = m => (m.exp ? ` · waits until ${dateOf(m.exp)}` : '');
 // The Members card: everyone's name and role, for every member (DOC-8); the admin also sees invitations, and Invite.
 export function membersCard(team, redraw) {
-  const admin = team.can('admin'), all = team.members(), people = all.filter(m => m.state !== 'invited'), invited = all.filter(m => m.state === 'invited');
+  const admin = team.can('admin') && !out(team), all = team.members(), people = all.filter(m => m.state !== 'invited'), invited = all.filter(m => m.state === 'invited');
   const open = m => h('button', { class: 'org-person', type: 'button', 'aria-label': `${m.name || m.email || 'A member'}, ${stateWords(m)}${m.state === 'invited' ? '' : ', ' + plural(m.devices.length, 'device')}. Open`, onclick: () => memberSheet(team, m.mid, redraw) },
     h('span', { class: 'org-person-name' }, m.name || m.email || 'A member', m.mid === team.me.mid ? h('span', { class: 'muted' }, ' (you)') : null),
     h('span', { class: 'org-person-sub muted small' }, [stateWords(m) + (m.state === 'invited' ? until(m) : ''), m.state === 'invited' ? '' : plural(m.devices.length, 'device'), m.role === 'admin' ? 'every page' : pageList(m.pages)].filter(Boolean).join(' · ')));
   return h('section', { class: 'card org-card', 'aria-labelledby': 'org-members-h' },
     h('div', { class: 'card-row wraps' }, h('h2', { id: 'org-members-h' }, 'Members'), admin ? h('button', { class: 'btn primary', type: 'button', onclick: () => inviteSheet(team, redraw) }, 'Invite') : null),
     h('ul', { class: 'org-people-list' }, people.map(m => h('li', null, open(m)))),
-    admin && invited.length ? [h('h3', null, 'Invitations'), h('ul', { class: 'org-people-list' }, invited.map(m => h('li', null, open(m))))] : null,
-    admin ? null : h('p', { class: 'muted small' }, 'Every member of the team can see who is in it, their pages and their devices.'));
+    team.can('admin') && invited.length ? [h('h3', null, 'Invitations'), h('ul', { class: 'org-people-list' }, invited.map(m => h('li', null, open(m))))] : null,
+    team.can('admin') ? null : h('p', { class: 'muted small' }, 'Every member of the team can see who is in it, their pages and their devices.'));
 }
 
 // One member: pages and devices with safety codes, for everyone; Change pages, Remove, Send again and Cancel for the admin.
@@ -356,7 +394,7 @@ export function memberSheet(team, mid, redraw = () => {}) {
   const draw = () => {
     const m = team.member(mid);
     if (!m || m.state === 'gone') { F.step('Member', h('p', null, 'This person is not in the team any more.'), h('div', { class: 'actions' }, closeBtn(F))); return; }
-    const admin = team.can('admin'), mine = m.mid === team.me.mid, title = m.name || m.email || 'A member';
+    const admin = team.can('admin') && !out(team), mine = m.mid === team.me.mid && !out(team), title = m.name || m.email || 'A member';
     const devices = m.devices.map(d => h('li', { class: 'org-device' },
       h('p', null, h('strong', null, deviceName(d)), d.me ? ' (this device)' : '', d.label && KIND[d.kind] ? h('span', { class: 'muted' }, ' · ' + KIND[d.kind]) : null),
       safetyEl(team, d.did, d.safety),
@@ -431,6 +469,7 @@ const ticks = (chosen, idp) => {
   return { el: h('fieldset', { class: 'org-pages' }, h('legend', null, 'Pages they can see'), els), get: () => PAGES.filter(p => boxes[p].checked) };
 };
 export function inviteSheet(team, redraw = () => {}) {
+  if (refusedOut(team)) return null;
   css('people');
   const F = flow('Invite someone', { keeps: true });
   const email = h('input', { id: 'org-invite-email', type: 'email', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, maxLength: 254 });
@@ -492,6 +531,7 @@ const memberSheetFrom = (F, team, mid, redraw) => { F.close(); setTimeout(() => 
 
 /* ------------------------------------------------ pages ------------------------------------------------ */
 export function pagesSheet(team, mid, after = () => {}) {
+  if (refusedOut(team)) return null;
   css('people');
   const m = team.member(mid); if (!m) return null;
   const F = flow('Change pages', { keeps: true }), who = m.name || m.email || 'this member', pages = ticks(m.pages, 'org-pages-');
@@ -500,13 +540,13 @@ export function pagesSheet(team, mid, after = () => {}) {
     m.state === 'invited' ? null : h('p', { class: 'muted small' }, `Taking a page away changes its key, so ${who}’s devices cannot read what is written there from then on. What they had is still on their devices.`),
     h('div', { class: 'actions' }, act(F, 'Save', async () => {
       const now = pages.get(); if (!now.length) throw said('Tick at least one page.');
-      const lost = m.pages.filter(p => !now.includes(p));
+      const lost = m.pages.filter(p => !now.includes(p)), since = team.head().n;
       await team.admin.pages(mid, now);
       after();
       if (lost.length && m.state !== 'invited') {
         F.step('Changing the keys', h('p', { role: 'status' }, `${who} no longer has ${lost.map(p => PAGE_LABEL[p]).join(', ')}. Changing the keys…`));
-        const ok = await keysChange(team, F);
-        F.step('Pages changed', h('p', { role: 'status' }, `${who} no longer has ${lost.map(p => PAGE_LABEL[p]).join(', ')}. ${ok ? KEYS_DONE.replace('them', who) : KEYS_LATER}`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
+        const r = await keysChange(team, F, since);
+        F.step('Pages changed', h('p', { role: 'status' }, `${who} no longer has ${lost.map(p => PAGE_LABEL[p]).join(', ')}. ${keysSaid(r, who)}`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
       } else { toast(`${who}’s pages are changed.`); F.close(); }
     }, 'btn primary', { team, name: who }), closeBtn(F, 'Cancel')));
   return F;
@@ -514,6 +554,7 @@ export function pagesSheet(team, mid, after = () => {}) {
 
 /* ------------------------------------------------ removing ------------------------------------------------ */
 export async function removeMember(team, mid, from, redraw = () => {}) {
+  if (refusedOut(team)) return;
   const m = team.member(mid); if (!m) return;
   const who = m.name || m.email || 'this member';
   if (from) from.close();
@@ -523,16 +564,18 @@ export async function removeMember(team, mid, from, redraw = () => {}) {
     h('p', null, `${who} leaves the team, with every device. Their devices stop syncing; what is already on them stays there, as it was.`),
     h('p', null, `Then the keys of ${who}’s pages are changed, so nothing written from then on can be read with the keys they had. That takes a few seconds, and this screen waits for it.`),
     h('div', { class: 'actions' }, act(F, 'Remove', async () => {
-      if (!(await pinOk(`remove ${who} from the team`))) return;
+      if (refusedOut(team) || !(await pinOk(`remove ${who} from the team`))) return;
+      const since = team.head().n;
       await team.admin.remove(mid);
       redraw();
       F.step('Changing the keys', h('p', { role: 'status' }, `${who} is removed. Changing the keys…`));
-      const ok = await keysChange(team, F);
-      F.step(`${who} is removed`, h('p', { role: 'status' }, `${who} is no longer in the team. ${ok ? KEYS_DONE.replace('them', who) : KEYS_LATER}`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
+      const r = await keysChange(team, F, since);
+      F.step(`${who} is removed`, h('p', { role: 'status' }, `${who} is no longer in the team. ${keysSaid(r, who)}`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
       announce(`${who} is no longer in the team.`);
     }, 'btn danger', { team, name: who }), closeBtn(F, 'Keep them')));
 }
 export async function removeDevice(team, mid, did, after = () => {}) {
+  if (refusedOut(team)) return;
   const m = team.member(mid), d = m ? m.devices.find(x => x.did === did) : null;
   const whose = m && m.mid !== team.me.mid ? `${m.name || m.email || 'this member'}’s` : 'your', name = deviceName(d);
   css('people');
@@ -542,32 +585,47 @@ export async function removeDevice(team, mid, did, after = () => {}) {
     safetyEl(team, did, d && d.safety),
     h('p', null, 'Then the keys of its pages are changed, so nothing written from then on can be read on it. This screen waits for that.'),
     h('div', { class: 'actions' }, act(F, 'Remove it', async () => {
+      if (refusedOut(team)) return;
+      const since = team.head().n;
       if (team.can('admin') && mid !== team.me.mid) await team.admin.drop(did); else await team.my.drop(did);
       after();
       F.step('Changing the keys', h('p', { role: 'status' }, `${name} is removed. Changing the keys…`));
-      const ok = await keysChange(team, F);
-      F.step('Device removed', h('p', { role: 'status' }, `${name} is no longer in the team. ${ok ? KEYS_DONE.replace('them', 'it') : KEYS_LATER}`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
+      const r = await keysChange(team, F, since);
+      F.step('Device removed', h('p', { role: 'status' }, `${name} is no longer in the team. ${keysSaid(r, 'it')}`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
     }, 'btn danger', { team }), closeBtn(F, 'Keep it')));
 }
 
 /* ------------------------------------------------ devices ------------------------------------------------ */
 // Letting a device in (strict mode, and the admin's own second device, §11.3, §11.4): the codes are compared first.
+// The request is no longer there (the invitation cancelled or run out, the person removed, or answered on another of
+// the admin's devices): said, and its notice read.
+const REQUEST_GONE = ['not-found', 'forbidden', 'not-invited', 'member', 'expired', 'known-device'];
 export function letIn(team, n, after = () => {}) {
+  if (refusedOut(team)) return null;
   css('people');
   const name = who(team, n.mid, 'Someone'), adminDev = n.mid === team.state.admin;
   const F = flow('Let this device in?', { keeps: true });
+  const answer = async fn => {
+    try { await fn(); return true; } catch (e) {
+      if (!(e && REQUEST_GONE.includes(e.code))) throw e;
+      try { await team.seen(n.id); } catch { /* read next time it is drawn */ }
+      after();
+      F.step('That request is no longer there', h('p', { role: 'status' }, 'That request is no longer there: the invitation was cancelled or ran out, the person was removed, or the request was answered on another device. Nothing was changed.'), h('div', { class: 'actions' }, closeBtn(F)));
+      return false;
+    }
+  };
   F.step(adminDev ? 'Let your new device in?' : `Let ${name}’s device in?`,
     h('p', null, adminDev ? 'Look at the code on your new device’s screen. Let it in only if it is the same as this one.' : `Ask ${name} to read you the code on their screen. Let them in only if it is the same as this one.`),
     codeEl(n.safety || ''),
     h('p', { class: 'muted small' }, adminDev ? 'Your new device gets the admin’s keys: every page of the team.' : `It gets the keys of ${name}’s pages: ${pageList((team.member(n.mid) || {}).pages)}.`),
     h('div', { class: 'actions' },
       act(F, 'Let in', async () => {
-        if (adminDev && !(await pinOk('let your new device in'))) return;
-        await team.admin.admit(n.req);
+        if (refusedOut(team) || (adminDev && !(await pinOk('let your new device in')))) return;
+        if (!(await answer(() => team.admin.admit(n.req)))) return;
         after(); toast(adminDev ? 'Your new device is in.' : `${name}’s device is in.`); F.close();
       }, 'btn primary', { team, name }),
       act(F, 'Refuse', async () => {
-        await team.admin.refuse(n.did);
+        if (refusedOut(team) || !(await answer(() => team.admin.refuse(n.did)))) return;
         after(); toast(`That device was refused. It cannot ask again.`); F.close();
       }, 'btn danger', { team, name }),
       closeBtn(F, 'Not now')),
@@ -577,12 +635,13 @@ export function letIn(team, n, after = () => {}) {
 // The Devices card: this member's own devices with their safety codes, the team's history as this device holds it
 // (to compare, §7.6), and for the admin the devices waiting to be let in.
 export function devicesCard(team, redraw) {
-  const me = team.member(team.me.mid) || { devices: [] }, head = team.head(), admin = team.can('admin');
-  const waiting = admin ? team.notices().filter(n => n.kind === 'join' && !n.seen && n.req) : [];
+  const me = team.member(team.me.mid) || { devices: [] }, head = team.head(), acts = !out(team), admin = team.can('admin') && acts;
+  tidyJoins(team);
+  const waiting = admin ? joinsWaiting(team) : [];
   const mine = me.devices.slice().sort((a, b) => (a.me ? -1 : b.me ? 1 : 0)).map(d => h('li', { class: 'org-device' },
     h('p', null, h('strong', null, deviceName(d)), d.me ? ' (this device)' : ''),
     safetyEl(team, d.did, d.safety),
-    h('div', { class: 'actions' }, d.me ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => renameSheet(team, d, redraw) }, 'Rename') : h('button', { class: 'btn danger small', type: 'button', 'aria-label': `Remove ${deviceName(d)}`, onclick: () => removeDevice(team, team.me.mid, d.did, redraw) }, 'Remove'))));
+    acts ? h('div', { class: 'actions' }, d.me ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => renameSheet(team, d, redraw) }, 'Rename') : h('button', { class: 'btn danger small', type: 'button', 'aria-label': `Remove ${deviceName(d)}`, onclick: () => removeDevice(team, team.me.mid, d.did, redraw) }, 'Remove')) : null));
   return h('section', { class: 'card org-card', 'aria-labelledby': 'org-devices-h' },
     h('h2', { id: 'org-devices-h' }, 'Devices'),
     waiting.length ? [h('h3', null, 'Waiting to be let in'), h('ul', { class: 'org-list' }, waiting.map(n => h('li', { class: 'org-device' }, h('p', null, noticeWords(team, n)), h('div', { class: 'actions' }, h('button', { class: 'btn primary small', type: 'button', onclick: () => letIn(team, n, redraw) }, 'Let in or refuse')))))] : null,
@@ -592,6 +651,7 @@ export function devicesCard(team, redraw) {
     h('p', { class: 'small org-head' }, `The team’s history on this device: entry ${head.n}, ${String(head.h || '').slice(0, 8)}. Your admin may ask you to read this out, to compare.`));
 }
 function renameSheet(team, d, after) {
+  if (refusedOut(team)) return;
   css('people');
   const F = flow('Rename this device', { keeps: true }), box = h('input', { id: 'org-device-name', type: 'text', maxLength: LIMITS.labelChars, value: d.label || '' });
   const go = act(F, 'Save', async () => { const v = box.value.trim(); if (!v) throw said('Type a name for this device.'); await team.my.label(v); after(); toast('This device is renamed.'); F.close(); }, 'btn primary', { team });
@@ -607,6 +667,7 @@ export function strictRow(team, redraw) {
   box.addEventListener('change', async () => {
     const want = box.checked; box.disabled = true;
     try {
+      if (refusedOut(team)) { box.checked = !want; return; }
       if (!want && !(await pinOk('stop approving each device yourself'))) { box.checked = true; return; }
       await team.admin.settings({ admit: want ? 'strict' : 'auto' });
       toast(want ? 'You now approve each new device yourself.' : 'New devices are let in by any member’s Vdex again.');
@@ -618,7 +679,7 @@ export function strictRow(team, redraw) {
 }
 // A new recovery key (§6.6): asked for with the PIN, shown once, typed back; only then sent. Until then the old one works.
 export async function recoverySheet(team) {
-  if (!(await pinOk('make a new recovery key'))) return;
+  if (refusedOut(team) || !(await pinOk('make a new recovery key'))) return;
   await Promise.all([css('people'), css('shell')]);
   const F = flow('A new recovery key', { keeps: true });
   F.step('A new recovery key',
