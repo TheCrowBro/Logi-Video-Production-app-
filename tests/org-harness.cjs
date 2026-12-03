@@ -38,6 +38,7 @@
 // org.cpu({ entries, wraps })          processor time for reduce() and checkWrap(), measured inside workerd
 // org.hooks({ mayWrite: 'read-only' | 'over-seats', maySeat, seats, state, quota } | { reset: true })
 //                                      stands in for S2's billing through the same `hooks` object S2 fills (§25.16)
+// org.trialClear(address)              the address's trial name may start a trial again (as the owner's allow-start)
 // org.socket(tid, ticket, { ip })      → { ws, frames, wait(type, ms), send(obj), close(), opened } a WebSocket on /org/t/<tid>/live
 // org.person(email, { kind, ip })      → a Person: a device with K's modules as its client (below)
 // org.K                                { keys, log, envelope, proto }: js/org/*.js as loaded here
@@ -135,6 +136,7 @@ async function startOrg(options = {}) {
     alarm: what => org.fetch('/_test/alarm?' + new URLSearchParams(what), { method: 'POST' }).then(r => r.body),
     cpu: body => org.fetch('/_test/cpu', { method: 'POST', body }).then(r => r.body),
     hooks: body => org.fetch('/_test/hooks', { method: 'POST', body }).then(r => r.body),
+    trialClear: name => org.fetch('/_test/trial-clear?' + new URLSearchParams({ name }), { method: 'POST' }).then(r => r.body),
     async settle(ms = 150) { let n = -1; while (n !== mail.length) { n = mail.length; await sleep(ms); } },
     async codeFor(email, { after = 0, wait = 3000 } = {}) {
       const until = Date.now() + wait, to = String(email).toLowerCase();

@@ -272,8 +272,11 @@ async function cacheGroup(browser, org) {
 }
 
 /* ============================== b: one device ============================== */
-// Starts a team on a device: sign-in, the draft, the recovery key typed back, the start sent.
+// Starts a team on a device: sign-in, the draft, the recovery key typed back, the start sent. Each starts on a free
+// trial, as a team of its own company would: the addresses here share one trial name (@example.com), so the trial
+// that name has had is let go first, as the owner's `allow-start` does (a team with none would start read-only).
 async function startTeam(org, d, email, name = 'TEAM-SECRET films') {
+  await org.trialClear(email);
   await signIn(org, d, email, 'start');
   return d.page.evaluate(async ([n, e]) => {
     const { secret } = await O.space.start.draft({ name: n, email: e });

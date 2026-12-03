@@ -12,8 +12,10 @@
 //   POST /_test/hooks  { mayWrite, maySeat, seats, state, quota, reset }: stands in for S2 through the same `hooks`
 //                      object S2 fills (cloudflare/org/index.mjs), so S1's read-only and seat rules can be met before
 //                      billing exists
+//   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
+//                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
-import { testing, stubOf, trialName, thOf, ahOf } from '../cloudflare/org/secrets.mjs';
+import { testing, stubOf, trialName, thOf, ahOf, trialbox } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
 const standIn = { ...hooks };
@@ -67,6 +69,7 @@ async function test(url, request, env) {
     for (const [k, v] of Object.entries(b.limits || {})) { if (v === null) delete testing.limits[k]; else testing.limits[k] = v; }
     return json({ skew: testing.skew, vars: testing.vars, limits: testing.limits });
   }
+  if (p === '/_test/trial-clear') { const r = await trialbox(env, await thOf(env, q.get('name') || ''), 'trial-clear', {}); return json(r.body, r.status); }
   if (p === '/_test/hooks') {
     const b = await request.json();
     Object.assign(hooks, standIn);
