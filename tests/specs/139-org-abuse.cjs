@@ -331,15 +331,16 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
 
     /* --------------------------------------- oversized, everything (§10.8) --------------------------------------- */
     {
-      const big = 'x'.repeat(70 * KiB), raw = (p, init) => fetch(org.url + '/org' + p, init);
+      const big = 'x'.repeat(70 * KiB);
       // A body over its limit is refused from its length, before it is read: the server may answer and close while the
       // body is still on its way. So each goes on a connection of its own (`alone`), and the refusal is the 413 or a
       // connection the server closed without reading on.
       const tooLarge = r => r.cut === true ? r.status === 0 || r.status === 413 : r.status === 413;
       const j1 = await org.fetch('/org/auth/verify', { method: 'POST', ip: '10.80.0.1', body: { email: 'a@b.example', pad: big }, alone: true });
-      // no Content-Length: the body is read through a counter that stops at the limit
-      const stream = new ReadableStream({ start(c) { for (let i = 0; i < 20; i++) c.enqueue(new TextEncoder().encode('{"pad":"' + 'y'.repeat(8 * KiB))); c.close(); } });
-      const j2 = await raw('/auth/verify', { method: 'POST', body: stream, duplex: 'half', headers: { 'Content-Type': 'application/json', 'X-Test-IP': '10.80.0.2' } }).then(r => r, () => ({ cut: true, status: 0 }));
+      // no Content-Length: the body is read through a counter that stops at the limit. (On a connection of its own too:
+      // sent on the shared pool, the connection the server closed at the limit was handed to the next request, which
+      // then failed as "fetch failed": X3a, 10.)
+      const j2 = await org.fetch('/org/auth/verify', { method: 'POST', ip: '10.80.0.2', headers: { 'Content-Type': 'application/json' }, parts: Array.from({ length: 20 }, () => '{"pad":"' + 'y'.repeat(8 * KiB)) });
       const j3 = await bob.api('POST', T + '/read', { marks: { g: 1 }, pad: big }, { alone: true }), notJson = await bob.api('POST', T + '/read', 'not json', { headers: { 'Content-Type': 'application/json' } }), list = await bob.api('POST', T + '/read', '[1,2]', { headers: { 'Content-Type': 'application/json' } });
       ok('a JSON body over 64 KiB is refused from its length before it is read (413), and one with no length is cut off at the limit (413); what is not a JSON object is 400', tooLarge(j1) && tooLarge(j2) && tooLarge(j3) && notJson.status === 400 && list.status === 400, J([j1.status, j2.status, j3.status, notJson.status, list.status]));
       await bob.sync(); await cy.sync();
