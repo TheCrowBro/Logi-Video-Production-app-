@@ -692,17 +692,29 @@ async function smallGroup(browser, org) {
   });
   ok('the rule: drawn at once when nothing is pressed; once after the release however often asked; at most 0.7 s held by a press that goes on', JSON.stringify(rule) === JSON.stringify({ now: 1, held: 1, atUp: 1, afterUp: 2, oneAfterUp: 3, noDouble: 3, at400: 3, at800: 4, pastHold: 5, end: 5 }), rule);
   // Two fingers: a press that begins while another is held keeps the draw back for its own 0.7 s (the hold is timed from
-  // the latest press), and the draw comes when the last finger is lifted, not when the first one is.
+  // the latest press), and after a lift that can be a tap the draw comes when the last finger is lifted.
   const two = await page.evaluate(async () => {
     const { unpressed } = await import(new URL('js/util.js', document.baseURI).href);
     let n = 0; const f = () => { n++; }, wait = ms => new Promise(r => setTimeout(r, ms)), ev = (t, id, primary) => document.dispatchEvent(new PointerEvent(t, { pointerId: id, isPrimary: primary, pointerType: 'touch' }));
     const out = {};
     ev('pointerdown', 1, true); unpressed(f); await wait(500); ev('pointerdown', 2, false); await wait(300); out.secondHeld = n;   // 0: the first press's 0.7 s are over, the second's are not
-    ev('pointercancel', 2, false); await wait(30); out.oneLeft = n;                                                                 // 0: a finger is still down
-    ev('pointercancel', 1, true); await wait(30); out.lifted = n;                                                                   // 1
+    ev('pointercancel', 2, false); ev('pointercancel', 1, true); await wait(30); out.firstDone = n;                                 // 1
+    // a still lift (it can be a tap) of the second finger: held past its 0.3 s wait for a click while the first is down
+    ev('pointerdown', 1, true); unpressed(f); await wait(100); ev('pointerdown', 2, false); await wait(100);
+    ev('pointerup', 2, false); await wait(350); out.oneLeft = n;                                                                    // 1: a finger is still down
+    ev('pointercancel', 1, true); await wait(30); out.lifted = n;                                                                   // 2
     return out;
   });
-  ok('two fingers: a second press keeps the draw back for its own 0.7 s, and the draw comes when the last finger is lifted', JSON.stringify(two) === JSON.stringify({ secondHeld: 0, oneLeft: 0, lifted: 1 }), two);
+  ok('two fingers: a second press keeps the draw back for its own 0.7 s, and the draw comes when the last finger is lifted', JSON.stringify(two) === JSON.stringify({ secondHeld: 0, firstDone: 1, oneLeft: 1, lifted: 2 }), two);
+  // …but a finger that drags while a thumb rests on the screen brings no click (nor does any touch while another is
+  // down): what was held is drawn as it is lifted, not when the thumb is (a drop on the stripboard would snap back).
+  const rested = await page.evaluate(async () => {
+    const { unpressed } = await import(new URL('js/util.js', document.baseURI).href);
+    let n = 0; const f = () => { n++; }, wait = ms => new Promise(r => setTimeout(r, ms)), ev = (t, id, primary, y) => document.dispatchEvent(new PointerEvent(t, { pointerId: id, isPrimary: primary, pointerType: 'touch', clientX: 50, clientY: y }));
+    ev('pointerdown', 1, true, 600); await wait(100); ev('pointerdown', 2, false, 50); unpressed(f); await wait(50); ev('pointerup', 2, false, 200); await wait(30);
+    const out = { dragLifted: n }; ev('pointercancel', 1, true); await wait(30); out.end = n; return out;
+  });
+  ok('a finger that drags and is lifted while a thumb rests: what was held is drawn at once', JSON.stringify(rested) === JSON.stringify({ dragLifted: 1, end: 1 }), rested);
   // …and once the 0.7 s from the press are over, a draw asked while still waiting for a tap's click comes at once (the
   // page was busy, so the wait's own timer is late).
   const capped = await page.evaluate(async () => {
@@ -732,8 +744,17 @@ async function smallGroup(browser, org) {
     await sleep(400);
     taps.push((await page.evaluate(() => window.__taps)).join('>'));
   }
-  // A lift that cannot be a tap (moved more than 15 px, or held 0.5 s or more) brings no click: what was held is drawn
-  // at once, not 0.3 s later. A tap whose click never comes (here the page cancels it) is held 0.7 s from its press at most.
+  // A still finger held 0.5 to 0.7 s still brings a click: the draw waits for it too.
+  for (const hold of [550, 550, 620, 620]) {
+    await page.evaluate(() => window.__tapReset());
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 30 }] });
+    await page.evaluate(() => window.__tapAsk()); await sleep(hold);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(400);
+    taps.push(hold + ': ' + (await page.evaluate(() => window.__taps)).join('>'));
+  }
+  // A lift that cannot be a tap (moved more than 15 px) brings no click: what was held is drawn at once, not 0.3 s later.
+  // A still press whose click never comes (here the page cancels it) is held 0.7 s from its press at most.
   await page.evaluate(async () => {
     const U = await import(new URL('js/util.js', document.baseURI).href), box = document.getElementById('tap-test'), t = window.__t = { noClick: false };
     box.style.touchAction = 'none';   // a move is a drag (as on the stripboard's handles), not a scroll that cancels the press
@@ -755,13 +776,13 @@ async function smallGroup(browser, org) {
   const swipe = await touchPress({ hold: 240, moveTo: 180 });
   ok('a finger that moves (a swipe) and is lifted within 0.5 s: no click comes, and what was held is drawn at once, not 0.3 s later', swipe.drawnAfterLift != null && swipe.drawnAfterLift <= 100 && swipe.held < 500 && !/click/.test(swipe.taps), swipe);
   const long = await touchPress({ hold: 560, noClick: true });
-  ok('a finger held still for over 0.5 s (a long press) and lifted with no click: what was held is drawn at once', long.drawnAfterLift != null && long.drawnAfterLift <= 100 && long.held >= 500 && !/click/.test(long.taps), long);
+  ok('a finger held still for over 0.5 s (a long press) and lifted with no click: what was held waits for a click only until 0.7 s from the press', long.drawnAfterLift != null && long.drawnAfterLift >= 50 && long.drawnAfterPress <= 740 && long.held >= 500 && !/click/.test(long.taps), long);
   let late;
   for (let i = 0; i < 4; i++) { late = await touchPress({ hold: 465, noClick: true }); if (late.held >= 455 && late.held < 498) break; }
   ok('a tap whose click never comes: what was held is drawn 0.7 s after the press, not later', late.held >= 455 && late.held < 498 && late.drawnAfterPress != null && late.drawnAfterPress <= 740 && late.drawnAfterLift >= 150 && !/click/.test(late.taps), late);
   await page.evaluate(() => { const t = window.__t; document.removeEventListener('pointerdown', t.dn, true); document.removeEventListener('pointerup', t.up_, true); });
   await page.evaluate(() => document.getElementById('tap-test').remove()); await cdp.detach();
-  ok('a tap: what was held under the finger is drawn after the tap\'s click, so the click goes to the control that was tapped', taps.every(x => x === 'click:pressed>draw'), taps);
+  ok('a tap, also one held still 0.55 or 0.62 s: what was held under the finger is drawn after the tap\'s click, so the click goes to the control that was tapped', taps.length === 16 && taps.every(x => x.replace(/^\d+: /, '') === 'click:pressed>draw'), taps);
   // Space on a button clicks it when the key comes up: a part drawn again between the key going down and up would take
   // the button away and the click with it. Here Team settings is drawn again (the billing answer) under the key.
   await page.fill('#org-team-name', 'Wide Angle Crew');

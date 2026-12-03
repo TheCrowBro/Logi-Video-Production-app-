@@ -295,27 +295,37 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   await tp.locator('.sb-tools2 button', { hasText: 'Spread' }).click(); await sleep(400);
   const tcdp = await tctx.newCDPSession(tp);
   const tstored = () => tp.evaluate(() => import('./js/store.js').then(s => s.byId('bookings', window.__id).board.list.filter(x => x.type === 'scene').map(x => x.scene).join()));
-  const tdrag = async (num, toIndex) => {
+  // rest: a thumb resting on the screen (holding the phone) while another finger drags; that finger alone is lifted
+  const tdrag = async (num, toIndex, rest) => {
     const hd = tp.locator('.sb-strip', { has: tp.locator('.sb-num', { hasText: new RegExp(`^${num}$`) }) }).locator('.sb-handle');
     const f = await hd.boundingBox(), t = await tp.locator('.sb-strip').nth(toIndex).boundingBox(), x = f.x + f.width / 2, y0 = f.y + f.height / 2;
-    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
-    for (let i = 1; i <= 8; i++) { await tcdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y0 + (t.y + 4 - y0) * i / 8 }] }); await sleep(25); }
-    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const at = y => rest ? [rest, { id: 1, x, y }] : [{ x, y }];
+    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(y0) });
+    for (let i = 1; i <= 8; i++) { await tcdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(y0 + (t.y + 4 - y0) * i / 8) }); await sleep(25); }
+    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: rest ? [{ id: 1, x, y: t.y + 4 }] : [] });
   };
-  const runs = [];
-  for (let run = 0; run < 3; run++) {   // run 0 drags A alone; runs 1 and 2 drag B 0.15 s after A
+  const runs = [], REST = { id: 9, x: 340, y: 790 };
+  // run 0 drags A alone; runs 1 and 2 drag B 0.15 s after A; runs 3 and 4 do that with a thumb resting from 1 s and from
+  // 0.1 s before (no click comes while another finger is down, so the drop is not held for the thumb)
+  for (let run = 0; run < 5; run++) {
+    const rest = run >= 3 ? REST : null;
     await tp.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
     const nums = (await tstored()).split(','), A = nums[nums.length - 1], B = nums[nums.length - 2];
     await tp.locator('.sb-strip').last().scrollIntoViewIfNeeded(); await sleep(200);
     // the time from the finger's lift to the board showing A first
     await tp.evaluate(A => { const r = window.__lift = { up: 0, drawn: 0 }; addEventListener('pointerup', () => { if (!r.up) r.up = performance.now(); }, true); const o = new MutationObserver(() => { const n = document.querySelector('.sb-page .sb-strip .sb-num'); if (r.up && !r.drawn && n && n.textContent === A) { r.drawn = performance.now(); o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); }, A);
-    await tdrag(A, 0); await sleep(150);
-    if (run) await tdrag(B, 1); await sleep(1200);
+    if (rest) { await tcdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [rest] }); await sleep(run === 3 ? 1000 : 100); }
+    await tdrag(A, 0, rest); await sleep(150);
+    if (run) await tdrag(B, 1, rest);
+    if (rest) { await sleep(100); await tcdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+    await sleep(1200);
     const lifted = await tp.evaluate(() => window.__lift), st = (await tstored()).split(',');
-    runs.push({ A, B, stored: st.join(), drawnAfter: lifted.drawn ? Math.round(lifted.drawn - lifted.up) : null });
+    runs.push({ A, B, rest: !!rest, stored: st.join(), drawnAfter: lifted.drawn ? Math.round(lifted.drawn - lifted.up) : null });
   }
-  ok('a strip dragged with a finger is drawn in its new place at once (within 0.1 s of the lift), not snapped back first', runs.every(r => r.drawnAfter != null && r.drawnAfter <= 100), JSON.stringify(runs));
-  ok('a second finger drag started 0.15 s after the first keeps both moves (both strips at the top)', runs.slice(1).every(r => [...r.stored.split(',').slice(0, 2)].sort().join() === [r.A, r.B].sort().join()), JSON.stringify(runs));
+  const both = r => [...r.stored.split(',').slice(0, 2)].sort().join() === [r.A, r.B].sort().join();
+  ok('a strip dragged with a finger is drawn in its new place at once (within 0.1 s of the lift), not snapped back first', runs.slice(0, 3).every(r => r.drawnAfter != null && r.drawnAfter <= 100), JSON.stringify(runs));
+  ok('a second finger drag started 0.15 s after the first keeps both moves (both strips at the top)', runs.slice(1, 3).every(both), JSON.stringify(runs));
+  ok('with a thumb resting on the screen: the strip another finger drags is drawn at once, and a second drag 0.15 s later keeps both moves', runs.slice(3).every(r => r.drawnAfter != null && r.drawnAfter <= 100 && both(r)), JSON.stringify(runs.slice(3)));
   ok('no drag leftovers stay on screen after the finger drags', (await tp.locator('.sb-ghost, .sb-placeholder, .sb-drop').count()) === 0 && (await tp.locator('.sheet').count()) === 0);
   await tcdp.detach(); await tctx.close();
   ok('no errors', !errors.length, errors.slice(0, 3).join(' | '));
