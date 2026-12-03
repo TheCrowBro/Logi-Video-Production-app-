@@ -25,6 +25,8 @@ const HOUR = 3600e3, MIN = 60e3;
 const KEPT_AFTER_END = 7 * DAY; // how long an ended team's log stays, so its devices can verify the `end` entry (§7.6)
 // While a team is read-only, only these operations are taken (§7.5 step 3).
 const READONLY_OPS = ['drop', 'remove', 'leave', 'uninvite', 'lapse', 'rotate', 'recovery', 'end'];
+// The membership changes an admin's device is never refused for the team's day of requests (count()).
+const DAY_FREE_OPS = ['drop', 'remove', 'lapse', 'uninvite', 'rotate', 'pages'];
 const B22 = /^[A-Za-z0-9_-]{22}$/, FID = /^[A-Za-z0-9_-]{1,64}$/, MID = /^m_[A-Za-z0-9_-]{16}$/, DID = /^d_[A-Za-z0-9_-]{22}$/;
 const isInt = v => Number.isSafeInteger(v);
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -122,11 +124,14 @@ export class Team {
     return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages), sign: m.devices[x.did].sign, st };
   }
   admin(x) { const me = this.device(x); if (!me.admin) refuse('forbidden'); return me; }
-  // A request by a device of the team: counted against the team's day, and against that device's quarter of it.
-  count(me) {
+  // A request by a device of the team: counted against the team's day, and against its member's quarter of it (all
+  // of a member's devices together, so more devices are not more of the day). `needed`: what an admin's device needs
+  // to take a device or a member out or to change a key (its `sync`, its reading of the log, and those entries
+  // themselves): counted, and never refused for the day, so a team that has used its day can still be put right.
+  count(me, needed = false) {
     const d = this.daily(), max = limit('requestsDay', hooks.quota(this.face()).requestsDay);
-    if (d.n >= max || (d.by[me.did] || 0) >= Math.max(1, Math.floor(max * LIMITS.deviceShareOfDay)) || this.braked('requests')) refuse('busy-day', { retry: untilTomorrow() });
-    d.n++; d.by[me.did] = (d.by[me.did] || 0) + 1;
+    if (!(needed && me.admin) && (d.n >= max || (d.by[me.mid] || 0) >= Math.max(1, Math.floor(max * LIMITS.deviceShareOfDay)) || this.braked('requests'))) refuse('busy-day', { retry: untilTomorrow() });
+    d.n++; d.by[me.mid] = (d.by[me.mid] || 0) + 1;
     if (d.n % 50 === 1) this.state.waitUntil(this.wake(Date.now() + HOUR).catch(() => {})); // the hourly report, only while there is something to report
     if (d.n % 50 === 0) { this.put('daily', d); this.state.waitUntil(this.report().catch(() => {})); } // written, and told to the Meter, every 50
     return me;
@@ -354,20 +359,33 @@ export class Team {
     const st = this.alive(), mid = memberOf(st, x.did), from = Math.max(0, Number(p.from) || 0);
     // Devices of the team; and a device that was one, up to the entry that took it out (so it can verify its removal).
     if (!mid || st.ended) { if (!Object.prototype.hasOwnProperty.call(st.seen, String(x.did))) refuse('forbidden'); const pr = this.proof(st, { did: x.did, head: from - 1 }); return { head: pr.head, entries: pr.log, more: pr.more }; }
-    this.count(this.device(x));
+    this.count(this.device(x), true);
     const page = this.entries(from);
     return { head: this.head(st), entries: page.log, more: page.more };
   }
-  op_logPost(b, x) { return this.serial(() => this.append(b, x)); }
+  // (A `head` or `bad-entry` refusal to a caller that is no device of the team is marked for the Worker, which counts
+  // it against that sign-in's day like any other refusal and does not pass the mark on.)
+  op_logPost(b, x) { return this.serial(() => this.append(b, x).catch(e => { if (e instanceof Refusal && x.stranger && (e.code === 'head' || e.code === 'bad-entry')) e.extra = { ...(e.extra || {}), stranger: true }; throw e; })); }
   // §7.5, step by step.
   async append(b, x, opts = {}) {
-    const st0 = this.alive(), t = now(), entries = b.entries;
-    if (!Array.isArray(entries) || !entries.length || entries.length > LIMITS.logBatch || !entries.every(isObj)) refuse('bad-request');
-    // 1. The token's device is in the state. One exception: the single entry that admits this very device by a join
-    // link or by the recovery key, which its token's address must be entitled to (step 4).
+    const st0 = this.alive(), t = now(), entries = b.entries, shaped = Array.isArray(entries) && entries.length > 0 && entries.length <= LIMITS.logBatch && entries.every(isObj);
+    // 1. The token's device is in the state: the log answers nobody else. Anyone else is told what `sync` tells them,
+    // whatever they sent: `forbidden` (as for an id that is no team), or `removed` with the entries up to their
+    // removal. One exception: the single entry that admits this very device by a join link or by the recovery key,
+    // and only when its token's address is the one that admission is for (step 4's check, made here first). Such a
+    // caller is never shown the head or an entry, and what it is refused for counts against its sign-in.
     let me = this.device(x, true);
-    if (!me) { const e = entries[0], d = isObj(e.body) && isObj(e.body.device) ? e.body : null; if (!(entries.length === 1 && e.op === 'admit' && d && (d.via === 'link' || d.via === 'recovery') && d.device.did === x.did)) this.device(x); } else this.count(me);
-    if (b.prev !== st0.head) { const at = typeof b.prev === 'string' ? this.one('SELECT n FROM log WHERE h = ?', b.prev) : null; refuse('head', { head: this.head(st0), ...this.entries(at ? at.n + 1 : isInt(x.head) && me ? x.head + 1 : st0.n + 1) }); }
+    if (!me) {
+      if (!shaped) this.device(x);
+      const e = entries[0], d = isObj(e.body) && isObj(e.body.device) ? e.body : null, own = entries.length === 1 && e.op === 'admit' && !!d && (d.via === 'link' || d.via === 'recovery') && d.device.did === x.did;
+      const fresh = own && !Object.prototype.hasOwnProperty.call(st0.seen, String(x.did));   // a device the log has seen is never let in again
+      const m = fresh && typeof d.mid === 'string' && Object.prototype.hasOwnProperty.call(st0.members, d.mid) ? st0.members[d.mid] : null;
+      const ah = !fresh ? null : d.via === 'recovery' ? st0.members[st0.admin].ah : m && m.state === 'invited' && m.link && !m.link.used ? m.ah : null;
+      if (!ah || typeof x.ah !== 'string' || x.ah !== ah) this.device(x);
+      x.stranger = true;
+    } else this.count(me, shaped && entries.every(e => DAY_FREE_OPS.includes(e.op)));
+    if (!shaped) refuse('bad-request');
+    if (b.prev !== st0.head) { if (!me) refuse('head'); const at = typeof b.prev === 'string' ? this.one('SELECT n FROM log WHERE h = ?', b.prev) : null; refuse('head', { head: this.head(st0), ...this.entries(at ? at.n + 1 : isInt(x.head) ? x.head + 1 : st0.n + 1) }); }
     const byAdmin0 = !!me && me.admin;
     if (st0.n + entries.length > LIMITS.logEntries + (byAdmin0 ? LIMITS.logAdminExtra : 0)) refuse('busy');
     const d = this.daily(), tx = [], after = [], claims = [], invites = [], expect = [];
@@ -646,7 +664,7 @@ export class Team {
   /* ---------------------------------------------------- records ---------------------------------------------------- */
   // GET /t/:t/sync (§8.4): for the scopes this device's member holds at the current head.
   op_sync(b, x, p) {
-    const me = this.count(this.device(x)), cur = cursorIn(p.since), st = me.st;
+    const me = this.count(this.device(x), true), cur = cursorIn(p.since), st = me.st;
     this.seenToday(me);
     const page = this.entries((isInt(x.head) ? x.head : isInt(cur.n) ? cur.n : -1) + 1);
     const wraps = this.wrapsFor(me.did, isInt(cur.w) ? cur.w : 0);
