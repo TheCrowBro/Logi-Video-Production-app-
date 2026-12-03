@@ -106,7 +106,8 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       // 3 running at once here (ORG_TRIALS_MAX): the 4th is full; a place is freed the day a trial ends.
       const more = []; for (const d of ['u1', 'u2', 'u3']) { const p = await adminOf(org, `ann@${d}.example`); more.push((await made(p)).why); }
       const full = await org.person('late@u9.example'); await full.signIn('start'); const c4 = await full.api('POST', '/teams/check');
-      await org.skew(15 * DAY); await full.signIn('start'); const c5 = await full.api('POST', '/teams/check'); await org.skew(0);
+      // (A trial ends at 12:00 UTC on the day after its 14th, up to 15.5 days after it began: 16 days on, every one of them has.)
+      await org.skew(16 * DAY); await full.signIn('start'); const c5 = await full.api('POST', '/teams/check'); await org.skew(0);
       ok('trial places are limited at once (here 3): past them a start is `full`; a place is free again once a trial\'s 14 days are over', J(more) === J(['free', 'free', 'full']) && c4.body.trial === 'full' && c5.body.trial === 'free', J([more, c4.body, c5.body]));
       // 20 trial starts in any 30 days for everyone while on Workers Free (here the count so far is the limit).
       const so = (await org.peek({ meter: 1 })).trials.length; await org.set({ vars: { ORG_TRIALS_PER_30_DAYS: String(so), ORG_TRIALS_MAX: '50' } });
