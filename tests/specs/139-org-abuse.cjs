@@ -62,6 +62,18 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       await a4.invite('j1@other.example'); await org.settle();
       const otherTeam = await start('j1@other.example', 'join', '10.50.2.9'); await org.settle();
       ok('codes for the addresses of one trial team are 3 a day (SEC-04): the 4th is answered the same and gets no email; a member of another team is not touched by it', joins.every(r => r.status === 200 && r.body.sent === true) && J([1, 2, 3, 4].map(i => sentTo(`i${i}@guest${i}.example`))) === J([1, 1, 1, 0]) && otherTeam.status === 200 && sentTo('j1@other.example') === 1, J([1, 2, 3, 4].map(i => sentTo(`i${i}@guest${i}.example`))));
+      // The team's three are used. An address of it that holds a code asks again: answered the same and sent nothing.
+      // That ask spends nothing of the address's: the code it holds stays the code, with its tries, and nothing is
+      // counted against what the address may be sent in an hour and a day. (Whoever knows an address can ask for it.)
+      const ahOf = k => a1.state.members[invs[k].mid].ah, boxOf = async k => (await org.peek({ mailbox: ahOf(k) })).m;
+      const code1st = org.mail.find(m => m.to === 'i1@guest1.example' && / is your Vdex code$/.test(m.subject)).subject.slice(0, 6), held = await boxOf(0);
+      const reasks = []; for (let i = 0; i < 3; i++) { reasks.push(await start('i1@guest1.example', 'join', '10.50.2.2' + i)); await org.settle(); }
+      const kept = await boxOf(0), i1 = await org.person('i1@guest1.example', { ip: '10.50.3.1' }), in1 = await sign(i1, 'join', code1st);
+      ok('an ask that is sent nothing for want of room in the day\'s emails spends nothing of the address\'s: the code it was sent is still its code (it signs in with it), and nothing is counted against what it may be sent', reasks.every(r => r.status === 200 && r.body.sent === true) && sentTo('i1@guest1.example') === 1 && !!held.code.h && kept.code.h === held.code.h && kept.code.salt === held.code.salt && kept.code.exp === held.code.exp && held.sent.length === 1 && kept.sent.length === 1 && in1.status === 200, J([reasks.map(r => r.status), sentTo('i1@guest1.example'), kept.code.h === held.code.h, kept.sent.length, in1.status]));
+      // The address that was sent none holds a code nothing matches, as an address that is never sent any does: typing
+      // codes at it is answered the same, and nothing was counted against what it may be sent either.
+      const none = await boxOf(3), i4 = await org.person('i4@guest4.example', { ip: '10.50.3.4' }), typed = []; for (let i = 0; i < 6; i++) typed.push((await sign(i4, 'join', '12345' + i)).body.error);
+      ok('…and an address that was sent none for want of room: nothing counted against it, and typing codes at it is `code` five times and then `tries`, as for any address', !!none.code && none.code.h === '' && !(none.sent || []).length && J(typed) === J(['code', 'code', 'code', 'code', 'code', 'tries']), J([none.code && none.code.h, none.sent, typed]));
       // One requester: 5 code asks a day in all, whatever the addresses, known or not.
       const r9 = []; for (let i = 1; i <= 6; i++) r9.push(await start(`nobody${i}@nowhere.example`, 'join', '10.50.3.1'));
       ok('one requester may ask for 5 codes a day in all; the 6th is `busy` (so one requester cannot use up the day)', J(r9.map(r => r.status)) === J([200, 200, 200, 200, 200, 429]) && r9[5].body.error === 'busy', J(r9.map(r => r.status)));
@@ -128,7 +140,16 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       const victim = await org.person('victim@far.example'), v = await victim.signIn('start'), me = await victim.api('GET', '/me'), check = await victim.api('POST', '/teams/check');
       const own = await victim.startTeam(), box = await org.peek({ mailbox: victim.ah });
       ok('an address others invite is in no team and blocked from nothing: it still has its own free trial and starts its own team', invs.every(i => i.res.status === 200) && v.status === 200 && !v.body.in && !me.body.in && check.body.trial === 'free' && own.status === 201 && box.m.in.tid === victim.tid && box.m.in.role === 'admin', J([me.body.in, check.body, own.status]));
-      ok('…and holds 5 open invitations at most: the 6th inviter is told nothing, and its email is not sent', v.body.invitations.length === 5 && invs[5].res.body.mail === 'sent' && org.mail.filter(m => m.to === 'victim@far.example' && /invited/.test(m.subject)).length === 5, J([v.body.invitations.length, invs[5].res.body]));
+      const sixthMails = () => org.mail.filter(m => m.to === 'victim@far.example' && /invited/.test(m.subject)).length;
+      ok('…and holds 5 open invitations at most: the 6th is not shown to them and its email is not sent, and that inviter is told so (`mail: "full"`), since their invitation is not where the person will look', v.body.invitations.length === 5 && !v.body.invitations.some(i => i.tid === admins[5].tid) && J(invs.map(i => i.res.body.mail)) === J(['sent', 'sent', 'sent', 'sent', 'sent', 'full']) && sixthMails() === 5 && admins[5].state.members[invs[5].mid].state === 'invited', J([v.body.invitations.length, invs.map(i => i.res.body.mail)]));
+      // Asked for without an email, it is told the same; sending it again says so and sends nothing, without using up a send.
+      const seventh = await adminOf(org, 'boss@claim6.example'), quiet6 = await seventh.invite('victim@far.example', undefined, { mail: false }), again6 = await admins[5].api('POST', '/t/' + admins[5].tid + '/invite/resend', { mid: invs[5].mid, email: 'victim@far.example' }); await org.settle();
+      ok('…an invitation without an email is told the same, and sending the 6th again says `full` and sends nothing', quiet6.res.status === 200 && quiet6.res.body.mail === 'full' && again6.status === 200 && again6.body.sent === false && again6.body.mail === 'full' && again6.body.left === 3 && sixthMails() === 5, J([quiet6.res.body, again6.body]));
+      // One of the five is taken back: there is room, and sending the 6th again lists it and emails it.
+      const back = await admins[1].post('uninvite', { mid: invs[1].mid }); await org.settle(); await org.skew(11 * MIN);
+      const now6 = await admins[5].api('POST', '/t/' + admins[5].tid + '/invite/resend', { mid: invs[5].mid, email: 'victim@far.example' }); await org.settle(); await org.skew(0);
+      const listed6 = (await org.peek({ mailbox: victim.ah })).m.invitations;
+      ok('…once one of the five is taken back there is room: sent again, the 6th is listed and emailed', back.status === 200 && now6.status === 200 && now6.body.sent === true && sixthMails() === 6 && listed6.length === 5 && listed6.some(i => i.tid === admins[5].tid && i.mid === invs[5].mid) && !listed6.some(i => i.tid === admins[1].tid), J([back.status, now6.body, sixthMails(), listed6.length]));
       // Now in a team of its own, it cannot be pulled into another: a join it never made cannot be forged for it.
       const forged = await ada.post('admit', { mid: invs[0].mid, device: { did: victim.did, sign: victim.dev.pub.sign, dh: victim.dev.pub.dh }, via: 'auto', req: await victim.request(tid, invs[0].mid) });
       ok('…and only its own join could put it in a team: an admission no join request of its own stands behind is 403', forged.status === 403 && (await org.peek({ mailbox: victim.ah })).m.in.tid === victim.tid, J(forged.body));
@@ -200,6 +221,50 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       ok('a signed-in stranger who has only the team\'s id is `forbidden` 20 times, then answered by the Worker alone, for that team and any other; nothing was counted against the team', J([...new Set(zs.slice(0, 20))]) === J(['forbidden']) && zs[21] === 'busy-day' && ghost.status === 429 && (await peek()).counted === before.counted && (await org.peek({ team: 't_' + 'N'.repeat(22) })).calls === 0, J([zs[0], zs[21], ghost.status]));
       const anon = []; for (let i = 0; i < 35; i++) anon.push((await org.fetch('/org' + T + '/sync', { ip: '10.70.0.1', token: 'v1.AAAA.' + 'B'.repeat(43) })).status);
       ok('with no sign-in at all a requester is answered 401 by the Worker, 30 times a minute, then `busy`', anon.slice(0, 30).every(s => s === 401) && anon.slice(30).every(s => s === 429) && (await peek()).calls === mid.calls + 20, J([anon[0], anon[34]]));
+      // The log is posted to by the team's devices only. A device that was removed, posting an admission of itself by
+      // the recovery key or a link (nothing about it is checked before the head, so it once drew the whole log since):
+      // it is told `removed` with exactly what sync tells it, the entries up to its own removal and none after.
+      const moe = await memberOf(org, ada, 'moe@eight.example'); await moe.sync();
+      const moeHead = moe.state.head, moeN = moe.state.n;
+      await ada.sync(); await ada.post('remove', { mid: moe.mid }); const outAt = ada.state.n;
+      const later = await memberOf(org, ada, 'later@eight.example'); await later.sync(); await ada.sync();   // the team goes on
+      const mSync = await moe.api('GET', T + '/sync'), posts = [];
+      for (const body of [{ via: 'recovery', device: { did: moe.did } }, { via: 'link', mid: moe.mid, device: { did: moe.did } }, { via: 'link', mid: later.mid, device: { did: moe.did } }]) for (const prev of [moeHead, 'x', ada.state.head]) posts.push(await moe.api('POST', T + '/log', { prev, entries: [{ op: 'admit', body }] }));
+      posts.push(await moe.api('POST', T + '/log', { prev: moeHead, entries: 'junk' }));
+      const shown = r => (r.body.log || []).map(e => e.n);
+      ok('a removed device that posts to the log is told `removed` with exactly what sync tells it (the entries up to its removal), never the head or an entry after it, whatever it sends', ada.state.n > outAt + 1 && mSync.status === 403 && mSync.body.error === 'removed' && mSync.body.head.n === outAt && J(shown(mSync)) === J([outAt].filter(n => n > moeN)) && shown(mSync).length === 1
+        && posts.length === 10 && posts.every(r => r.status === 403 && JSON.stringify(r.body) === JSON.stringify(mSync.body)), J([outAt, ada.state.n, mSync.body.head, shown(mSync), posts.map(r => [r.status, r.body.error, r.body.head && r.body.head.n, shown(r)])]));
+      // …and so is a device of the admin's own address that was taken out: its address is the one a recovery admission
+      // is for, but a device the log has seen is never let in again, so it is answered as any removed device is.
+      const ada2 = await org.person(ada.email); await ada2.signIn('join'); await ada2.join(tid, ada.mid); await ada.sync(); const let2 = await ada.admit(ada2.req, 'admin'); await ada2.joined(); await ada2.sync();
+      const drop2 = await ada.post('drop', { did: ada2.did }), sync2 = await ada2.api('GET', T + '/sync'), posts2 = [];
+      for (const prev of [ada2.state.head, 'x', ada.state.head]) posts2.push(await ada2.api('POST', T + '/log', { prev, entries: [{ op: 'admit', body: { via: 'recovery', mid: ada.mid, device: { did: ada2.did } } }] }));
+      ok('…a device of the admin\'s own address that was taken out is answered the same way when it posts a recovery admission of itself', let2.status === 200 && drop2.status === 200 && sync2.status === 403 && sync2.body.error === 'removed' && posts2.every(r => r.status === 403 && JSON.stringify(r.body) === JSON.stringify(sync2.body)), J([let2.status, drop2.status, sync2.body.error, posts2.map(r => [r.status, r.body.error])]));
+      // A stranger with a sign-in and the team's id: the same refusal for this team as for an id that is no team, for
+      // whatever is sent, and each one counts against that sign-in: 20 a day, then the Worker answers alone.
+      const yan = await org.person('yan@nine.example'); await yan.signIn('start');
+      const own = { op: 'admit', body: { via: 'link', mid: later.mid, device: { did: yan.did } } }, byKey = { op: 'admit', body: { via: 'recovery', device: { did: yan.did } } }, noTeam = '/t/t_' + 'M'.repeat(22);
+      const c1 = (await peek()).calls, k1 = (await peek()).counted, ys = [], ns = [];
+      for (const entries of [[own], [byKey], [own, byKey], 'junk', [{ op: 'invite', body: {} }]]) for (const prev of ['x', ada.state.head]) { ys.push(await yan.api('POST', T + '/log', { prev, entries })); }
+      for (const entries of [[own], [byKey], 'junk']) ns.push(await yan.api('POST', noTeam + '/log', { prev: 'x', entries }));
+      const more = []; for (let i = 0; i < 10; i++) more.push(await yan.api('POST', T + '/log', { prev: 'x', entries: [own] }));
+      const plain = r => r.status === 403 && JSON.stringify(r.body) === JSON.stringify({ error: 'forbidden' });
+      ok('a signed-in stranger who posts to the log is `forbidden` and nothing more (no head, no entry), exactly as for an id that is no team, whatever it sends', ys.length === 10 && ys.every(plain) && ns.every(plain), J([ys.map(r => [r.status, r.body]), ns.map(r => [r.status, r.body])]));
+      ok('…each of those counts against that sign-in: 20 a day, then the Worker answers alone (`busy-day`) and the team\'s object is not called', more.slice(0, 7).every(plain) && more.slice(7).every(r => r.status === 429 && r.body.error === 'busy-day') && (await peek()).calls === c1 + 10 + 7 && (await peek()).counted === k1, J([more.map(r => r.body.error), (await peek()).calls - c1]));
+      // The one caller the log answers that is none of its devices: the address an open invitation is for, admitting
+      // its own device by the invitation's link (or the admin's address, by the recovery key). With another head than
+      // the log's it is told `head` and nothing with it, and that counts against its sign-in too.
+      const invL = await ada.invite('ned@ten.example', undefined, { mail: false, link: true }), ned = await org.person('ned@ten.example'); await ned.signIn('join');
+      const k2 = (await peek()).counted, nedOwn = { op: 'admit', body: { via: 'link', mid: invL.mid, device: { did: ned.did } } }, heads = [];
+      for (let i = 0; i < 22; i++) heads.push(await ned.api('POST', T + '/log', { prev: i % 2 ? 'x' : moeHead, entries: [nedOwn] }));
+      const nedOther = await ned.api('POST', T + '/log', { prev: 'x', entries: [nedOwn] });
+      ok('the address an invitation is for, admitting its own device by the link with another head than the log\'s: `head` and nothing with it (no head, no entry), 20 times; then the Worker answers alone', heads.slice(0, 20).every(r => r.status === 409 && JSON.stringify(r.body) === JSON.stringify({ error: 'head' })) && heads.slice(20).every(r => r.status === 429 && r.body.error === 'busy-day') && nedOther.status === 429 && (await peek()).counted === k2, J(heads.map(r => [r.status, r.body])));
+      // …an entry of that kind that does not hold (here: nothing the link's key signed) is `bad-entry`, counted the same.
+      const una = await org.person('una@ten.example'), invU = await ada.invite('una@ten.example', undefined, { mail: false, link: true }); await una.signIn('join'); await ada.sync(); const k3 = (await peek()).counted;
+      const bads = []; for (let i = 0; i < 22; i++) bads.push(await una.api('POST', T + '/log', { prev: ada.state.head, entries: [{ op: 'admit', body: { via: 'link', mid: invU.mid, device: { did: una.did } } }] }));
+      ok('…and with the log\'s head, an admission that does not hold is `bad-entry` without the head or an entry, counted the same: 20, then the Worker alone', bads.slice(0, 20).every(r => r.status === 422 && r.body.error === 'bad-entry' && !('head' in r.body) && !('log' in r.body) && !('stranger' in r.body)) && bads.slice(20).every(r => r.status === 429 && r.body.error === 'busy-day') && (await peek()).counted === k3, J(bads.slice(0, 2).concat(bads.slice(20)).map(r => [r.status, r.body])));
+      for (const i of [invL, invU]) await ada.post('uninvite', { mid: i.mid });
+      await ada.post('remove', { mid: later.mid });
     }
 
     /* ---------------------------- sockets without a ticket never reach the object (SEC-05) ---------------------------- */
@@ -245,27 +310,31 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
     /* --------------------------------------- oversized, everything (§10.8) --------------------------------------- */
     {
       const big = 'x'.repeat(70 * KiB), raw = (p, init) => fetch(org.url + '/org' + p, init);
-      const j1 = await org.fetch('/org/auth/verify', { method: 'POST', ip: '10.80.0.1', body: { email: 'a@b.example', pad: big } });
+      // A body over its limit is refused from its length, before it is read: the server may answer and close while the
+      // body is still on its way. So each goes on a connection of its own (`alone`), and the refusal is the 413 or a
+      // connection the server closed without reading on.
+      const tooLarge = r => r.cut === true ? r.status === 0 || r.status === 413 : r.status === 413;
+      const j1 = await org.fetch('/org/auth/verify', { method: 'POST', ip: '10.80.0.1', body: { email: 'a@b.example', pad: big }, alone: true });
       // no Content-Length: the body is read through a counter that stops at the limit
       const stream = new ReadableStream({ start(c) { for (let i = 0; i < 20; i++) c.enqueue(new TextEncoder().encode('{"pad":"' + 'y'.repeat(8 * KiB))); c.close(); } });
-      const j2 = await raw('/auth/verify', { method: 'POST', body: stream, duplex: 'half', headers: { 'Content-Type': 'application/json', 'X-Test-IP': '10.80.0.2' } });
-      const j3 = await bob.api('POST', T + '/read', { marks: { g: 1 }, pad: big }), notJson = await bob.api('POST', T + '/read', 'not json', { headers: { 'Content-Type': 'application/json' } }), list = await bob.api('POST', T + '/read', '[1,2]', { headers: { 'Content-Type': 'application/json' } });
-      ok('a JSON body over 64 KiB is refused from its length before it is read (413), and one with no length is cut off at the limit (413); what is not a JSON object is 400', j1.status === 413 && j2.status === 413 && j3.status === 413 && notJson.status === 400 && list.status === 400, J([j1.status, j2.status, j3.status, notJson.status, list.status]));
+      const j2 = await raw('/auth/verify', { method: 'POST', body: stream, duplex: 'half', headers: { 'Content-Type': 'application/json', 'X-Test-IP': '10.80.0.2' } }).then(r => r, () => ({ cut: true, status: 0 }));
+      const j3 = await bob.api('POST', T + '/read', { marks: { g: 1 }, pad: big }, { alone: true }), notJson = await bob.api('POST', T + '/read', 'not json', { headers: { 'Content-Type': 'application/json' } }), list = await bob.api('POST', T + '/read', '[1,2]', { headers: { 'Content-Type': 'application/json' } });
+      ok('a JSON body over 64 KiB is refused from its length before it is read (413), and one with no length is cut off at the limit (413); what is not a JSON object is 400', tooLarge(j1) && tooLarge(j2) && tooLarge(j3) && notJson.status === 400 && list.status === 400, J([j1.status, j2.status, j3.status, notJson.status, list.status]));
       await bob.sync(); await cy.sync();
       const first = await bob.push('booking:x1', { id: 'x1', title: 'x', date: '2026-12-10' }), rawCt = Buffer.from(first.item.ct, 'base64url');
       const sized = n => Buffer.concat([rawCt, Buffer.alloc(n - rawCt.length)]).toString('base64url'), res = async it => (await bob.api('POST', T + '/push', { items: [it] })).body.results[0];
       const rec = await res({ ...first.item, base: 1, ver: 2, ct: sized(LIM.recordSealed + 64 * KiB) }), atLimit = await res({ ...first.item, base: 1, ver: 2, ct: sized(LIM.recordSealed) });
-      const m = await bob.say('g', 'hello'), mRaw = Buffer.from(m.msg.ct, 'base64url'), bigMsg = await bob.api('POST', T + '/msg', { ...m.msg, id: 'M'.repeat(22), ct: Buffer.concat([mRaw, Buffer.alloc(LIM.messageSealed + 64 * KiB - mRaw.length)]).toString('base64url'), files: [] });
+      const m = await bob.say('g', 'hello'), mRaw = Buffer.from(m.msg.ct, 'base64url'), bigMsg = await bob.api('POST', T + '/msg', { ...m.msg, id: 'M'.repeat(22), ct: Buffer.concat([mRaw, Buffer.alloc(LIM.messageSealed + 64 * KiB - mRaw.length)]).toString('base64url'), files: [] }, { alone: true });
       const tooManyFiles = await bob.api('POST', T + '/msg', { ...m.msg, id: 'N'.repeat(22), files: Array(11).fill('f') });
-      ok('a sealed record over 1 MiB is `too-large` (one of exactly 1 MiB is a size class and is taken); a message over 64 KiB is `too-large` (413); 11 files in a message are 400', rec.error === 'too-large' && atLimit.ok === true && bigMsg.status === 413 && bigMsg.body.error === 'too-large' && tooManyFiles.status === 400, J([rec, atLimit, bigMsg.body, tooManyFiles.status]));
+      ok('a sealed record over 1 MiB is `too-large` (one of exactly 1 MiB is a size class and is taken); a message over 64 KiB is `too-large` (413); 11 files in a message are 400', rec.error === 'too-large' && atLimit.ok === true && tooLarge(bigMsg) && (bigMsg.cut || bigMsg.body.error === 'too-large') && tooManyFiles.status === 400, J([rec, atLimit, bigMsg.status, tooManyFiles.status]));
       const wrap1 = (await bob.wraps([{ s: 'team', e: bob.state.scopes.team.e, to: cy.did }]))[0], wraps = await bob.api('POST', T + '/wraps', { wraps: Array(LIM.wrapsBatch + 1).fill(wrap1) }), fat = await bob.api('POST', T + '/wraps', { wraps: [{ ...wrap1, ct: wrap1.ct + 'A'.repeat(400) }] });
       const made = await (await org.person('gil@eleven.example').then(async p => { await p.signIn('start'); return p; })), t = await made.makeTeam();
-      const fatBundle = await made.api('POST', '/teams', { ...t, bundle: Buffer.concat([Buffer.from('VXB1'), Buffer.alloc(LIM.bundleSealed)]).toString('base64url') }), fatStart = await made.api('POST', '/teams', { ...t, pad: 'x'.repeat(300 * KiB) });
+      const fatBundle = await made.api('POST', '/teams', { ...t, bundle: Buffer.concat([Buffer.from('VXB1'), Buffer.alloc(LIM.bundleSealed)]).toString('base64url') }), fatStart = await made.api('POST', '/teams', { ...t, pad: 'x'.repeat(300 * KiB) }, { alone: true });
       await ada.sync(); const invE = await ada.entry('invite', { mid: 'm_' + 'P'.repeat(16), ah: 'P'.repeat(22), pages: ['bookings'], exp: ada.state.at + DAY, link: (await keys.newLink({ tid, mid: 'm_' + 'P'.repeat(16) })).pub });
       const fatPack = await ada.api('POST', T + '/log', { prev: ada.state.head, entries: [invE], pack: Buffer.concat([Buffer.from('VXP1'), Buffer.alloc(LIM.packSealed)]).toString('base64url') }), noPack = await ada.api('POST', T + '/log', { prev: ada.state.head, entries: [invE] });
-      ok('more than 50 wraps in a request (400), a wrap that is not 166 bytes (422), a bundle or a link\'s package over 4 KiB (400), a link invitation without its package (400), and a start over 256 KiB (413) are refused', wraps.status === 400 && fat.status === 422 && fat.body.error === 'bad-wrap' && fatBundle.status === 400 && fatStart.status === 413 && fatPack.status === 400 && noPack.status === 400, J([wraps.status, fat.body, fatBundle.status, fatStart.status, fatPack.status, noPack.status]));
-      const chunk = await bob.api('PUT', T + '/files/abc/0', Buffer.alloc(LIM.chunkSealed + 1), { headers: { 'Content-Type': 'application/octet-stream' } }), fileBig = await bob.api('POST', T + '/files', { room: 'g', size: LIM.fileBytes + 1, n: 51 }), chunks = await bob.api('POST', T + '/files', { room: 'g', size: 100, n: 60 });
-      ok('a chunk over 4 MiB + 16 is 413 from its length alone, a file over 200 MiB `file-size`, a chunk count that is not the size\'s 400', chunk.status === 413 && fileBig.status === 413 && fileBig.body.error === 'file-size' && chunks.status === 400, J([chunk.status, fileBig.body, chunks.status]));
+      ok('more than 50 wraps in a request (400), a wrap that is not 166 bytes (422), a bundle or a link\'s package over 4 KiB (400), a link invitation without its package (400), and a start over 256 KiB (413) are refused', wraps.status === 400 && fat.status === 422 && fat.body.error === 'bad-wrap' && fatBundle.status === 400 && tooLarge(fatStart) && fatPack.status === 400 && noPack.status === 400, J([wraps.status, fat.body, fatBundle.status, fatStart.status, fatPack.status, noPack.status]));
+      const chunk = await bob.api('PUT', T + '/files/abc/0', Buffer.alloc(LIM.chunkSealed + 1), { headers: { 'Content-Type': 'application/octet-stream' }, alone: true }), fileBig = await bob.api('POST', T + '/files', { room: 'g', size: LIM.fileBytes + 1, n: 51 }), chunks = await bob.api('POST', T + '/files', { room: 'g', size: 100, n: 60 });
+      ok('a chunk over 4 MiB + 16 is 413 from its length alone, a file over 200 MiB `file-size`, a chunk count that is not the size\'s 400', tooLarge(chunk) && fileBig.status === 413 && fileBig.body.error === 'file-size' && chunks.status === 400, J([chunk.status, fileBig.body, chunks.status]));
     }
 
     /* ----------------------------- the invitation email carries no supplied text (SEC-11) ----------------------------- */
@@ -290,13 +359,28 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
     {
       // A team of its own, so the day's count starts near nothing: an admin and two members who have asked for nothing yet.
       const quin = await adminOf(org, 'quin@sixteen.example'), m1 = await memberOf(org, quin, 'm1@sixteen1.example'), m2 = await memberOf(org, quin, 'm2@sixteen2.example'), Q = '/t/' + quin.tid, qpeek = () => org.peek({ team: quin.tid });
+      // m1 has four devices. The quarter of the day is a member's, for all its devices together: more devices are not more of the day.
+      const again = async first => { const d = await org.person(first.email); await d.signIn('join'); await d.join(quin.tid, first.mid); await quin.sync(); await quin.admit(d.req); await d.joined(); d.cursor = ''; return d; };
+      const devs = [m1, await again(m1), await again(m1), await again(m1)], waiting = await quin.invite('late@sixteen3.example', undefined, { mail: false });
+      await quin.sync(); await m2.sync();
       await org.set({ limits: { requestsDay: 60 } });
-      const c0 = (await qpeek()).counted, mine = []; for (let i = 0; i < 18; i++) mine.push((await m1.api('GET', Q + '/joins')).status);
+      const c0 = (await qpeek()).counted, mine = []; for (let i = 0; i < 24; i++) mine.push((await devs[i % 4].api('GET', Q + '/joins')).status);
       const other = await m2.api('GET', Q + '/joins');
-      ok('one device may use a quarter of its team\'s requests for the day (here 15 of 60): then it is `busy-day`, and the others carry on', c0 < 40 && mine.slice(0, 15).every(s => s === 200) && mine.slice(15).every(s => s === 429) && other.status === 200 && (await qpeek()).counted === c0 + 16, J([c0, mine, other.status]));
+      ok('one member may use a quarter of its team\'s requests for the day (here 15 of 60), all its devices together: with four devices it is `busy-day` after 15 all the same, on each of them, and the others carry on', c0 < 40 && new Set(devs.map(d => d.did)).size === 4 && mine.slice(0, 15).every(s => s === 200) && mine.slice(15).every(s => s === 429) && other.status === 200 && (await qpeek()).counted === c0 + 16, J([c0, mine, other.status]));
       await org.set({ limits: { requestsDay: (await qpeek()).counted + 2 } });
       const last = [await m2.api('GET', Q + '/joins'), await m2.api('GET', Q + '/joins'), await m2.api('GET', Q + '/joins')];
       ok('…and the team\'s own day is bounded: past it every device is `busy-day` with when to try again', J(last.map(r => r.status)) === J([200, 200, 429]) && last[2].body.error === 'busy-day' && last[2].body.retry > 0 && last[2].body.retry <= DAY, J(last.map(r => r.body.error)));
+      // The day is used up (and m1's quarter with it). The admin's device can still put the team right: what takes a
+      // device or a member out or changes a key, and the reading it needs for that, are counted and never refused.
+      const c1 = (await qpeek()).counted, n1 = quin.state.n;
+      const aSync = await quin.api('GET', Q + '/sync'), aLog = await quin.api('GET', Q + '/log?from=' + n1);
+      const aDrop = await quin.post('drop', { did: devs[1].did }), aPages = await quin.post('pages', { mid: m2.mid, pages: ['bookings'] }), aUninvite = await quin.post('uninvite', { mid: waiting.mid }), aRemove = await quin.post('remove', { mid: m1.mid }), aRotate = await quin.rotate('gear');
+      const needed = [aSync, aLog, aDrop, aPages, aUninvite, aRemove, aRotate];
+      ok('with the team\'s day used up, an admin device still syncs, reads the log, takes out a device, changes a member\'s pages, takes back an invitation, removes a member and changes a key: each is counted and none is refused', needed.every(r => r.status === 200) && quin.state.n === n1 + 5 && (await qpeek()).counted === c1 + needed.length && quin.state.members[m1.mid].state === 'gone' && !quin.state.members[m2.mid].devices[devs[1].did], J([needed.map(r => [r.status, r.body.error]), quin.state.n - n1, (await qpeek()).counted - c1]));
+      // …and nothing else: the admin's other requests and entries, and every request of a member, are still `busy-day`.
+      const c2 = (await qpeek()).counted, inviteE = await quin.entry('invite', { mid: 'm_' + 'Q'.repeat(16), ah: 'Q'.repeat(22), pages: ['bookings'], exp: quin.state.at + DAY }), mixed = [await quin.entry('settings', { admit: 'admin' })];
+      const still = [await quin.api('GET', Q + '/joins'), await quin.api('POST', Q + '/push', { items: [] }), await quin.api('POST', Q + '/log', { prev: quin.state.head, entries: [inviteE] }), await quin.api('POST', Q + '/log', { prev: quin.state.head, entries: mixed }), await quin.api('POST', Q + '/wraps', { wraps: [] }), await m2.api('GET', Q + '/sync'), await m2.api('GET', Q + '/log'), await m2.api('POST', Q + '/log', { prev: quin.state.head, entries: [await m2.entry('leave', {})] })];
+      ok('…while everything else stays refused: the admin\'s other requests and other entries, and a member\'s sync, log and entries (`busy-day`, uncounted)', still.every(r => r.status === 429 && r.body.error === 'busy-day') && (await qpeek()).counted === c2, J(still.map(r => [r.status, r.body.error])));
       await org.set({ limits: { requestsDay: null, deviceBurst: 12, bulkPerMinute: 3 } });
       const fresh = await memberOf(org, ada, 'hank@fourteen.example'), burst = []; for (let i = 0; i < 16; i++) burst.push(await fresh.api('GET', T + '/joins'));
       const firstBusy = burst.find(r => r.status === 429), bulk = []; for (let i = 0; i < 5; i++) bulk.push((await bob.api('GET', T + '/export')).status);

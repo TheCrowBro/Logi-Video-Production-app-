@@ -64,6 +64,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
 
 const REPO = path.resolve(__dirname, '..');
 const NM = path.join(REPO, 'cloudflare/node_modules');
@@ -106,10 +107,23 @@ async function startOrg(options = {}) {
   const org = {
     url, mail, logs, K, mailStatus: 200, mf,
     now: () => Date.now() + skew,
-    async fetch(p, { method = 'GET', body, token, ip, head, headers = {}, raw = false } = {}) {
+    // `alone`: for a body the server refuses from its length, before reading it. It may answer and close while the
+    // body is still on its way, which a shared connection reports as a failed fetch. So the request goes on a
+    // connection of its own, and a connection the server closed is an answer too: { cut: true }, with the status if
+    // one came (0 if none).
+    async fetch(p, { method = 'GET', body, token, ip, head, headers = {}, raw = false, alone = false } = {}) {
       const h = { ...(ip ? { 'X-Test-IP': ip } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(head !== undefined && head !== null ? { 'X-Org-Head': String(head) } : {}), ...headers };
       let data = body;
       if (body !== undefined && !(body instanceof Uint8Array) && typeof body !== 'string') { data = JSON.stringify(body); h['Content-Type'] = h['Content-Type'] || 'application/json'; }
+      if (alone) return new Promise(done => {
+        const u = new URL(url + p), bytes = data === undefined ? Buffer.alloc(0) : Buffer.from(data);
+        const req = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method, agent: false, headers: { ...h, 'Content-Length': bytes.length, Connection: 'close' } }, res => {
+          const parts = [], cut = () => done({ cut: true, status: res.statusCode || 0, body: null, headers: res.headers });
+          res.on('data', d => parts.push(d)); res.on('error', cut); res.on('close', cut);
+          res.on('end', () => { const buf = Buffer.concat(parts); let out = buf; if (!raw) { const text = buf.toString('utf8'); try { out = JSON.parse(text); } catch { out = text; } } done({ status: res.statusCode, body: out, headers: res.headers }); });
+        });
+        req.on('error', () => done({ cut: true, status: 0, body: null })); req.end(bytes);
+      });
       const res = await fetch(url + p, { method, headers: h, body: data, redirect: 'manual' });
       const buf = Buffer.from(await res.arrayBuffer());
       let out = buf; if (!raw) { const text = buf.toString('utf8'); try { out = JSON.parse(text); } catch { out = text; } }
@@ -187,7 +201,7 @@ class Person {
   // this device and for the recovery key.
   async makeTeam() {
     const { keys, log, proto } = this.org.K, mid = 'm_' + rid22().slice(0, 16), recovery = await keys.newRecovery(), ring = {}, kcs = {};
-    for (const s of proto.SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key); }
+    for (const s of proto.SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key, k.blind); }
     const g = await log.genesis({ me: this.dev, admin: { mid, ah: this.ah }, recovery: { sign: recovery.pub.sign, dh: recovery.pub.dh, kc: recovery.kc }, kcs, terms: proto.ORG_TERMS_VERSION, at: this.org.now() });
     const wraps = [];
     for (const s of proto.SCOPES) for (const [to, toDh] of [[this.did, this.dev.pub.dh], ['recovery', recovery.pub.dh]]) wraps.push(await keys.wrap({ tid: g.tid, s, e: 1, key: ring[s].keys[1], blind: ring[s].blind, to, toDh, by: this.dev }));
@@ -205,7 +219,7 @@ class Person {
     const { keys } = this.org.K; let kept = 0;
     for (const w of wraps || []) {
       if (w.to !== this.did) continue;
-      try { const k = await keys.unwrap(w, { tid: this.tid, me: this.dev, byPub: this.signer(w.by), kc: (this.state.kcs[w.s] || {})[w.e] }); this.ring[w.s] = this.ring[w.s] || { blind: k.blind, keys: {} }; this.ring[w.s].keys[w.e] = k.key; kept++; } catch (e) { (this.refusedWraps = this.refusedWraps || []).push({ w, why: e.code }); }
+      try { const k = await keys.unwrap(w, { tid: this.tid, me: this.dev, byPub: this.signer(w.by), kc: (this.state.kcs[w.s] || {})[w.e] }); this.ring[w.s] = keys.ringWith(this.ring[w.s], w.e, k.key, k.blind); kept++; } catch (e) { (this.refusedWraps = this.refusedWraps || []).push({ w, why: e.code }); }
     }
     return kept;
   }
@@ -226,7 +240,7 @@ class Person {
   }
   async wraps(list, state = this.state) {
     const { keys, log } = this.org.K, out = [];
-    for (const n of list) { const to = log.recipient(state, n.to), k = this.ring[n.s]; if (!to || !k || !k.keys[n.e]) continue; out.push(await keys.wrap({ tid: this.tid, s: n.s, e: n.e, key: k.keys[n.e], blind: k.blind, to: n.to, toDh: to.dh, by: this.dev })); }
+    for (const n of list) { const to = log.recipient(state, n.to), k = this.ring[n.s]; if (!to || !k || !k.keys[n.e]) continue; out.push(await keys.wrap({ tid: this.tid, s: n.s, e: n.e, key: k.keys[n.e], blind: keys.blindAt(k, n.e), to: n.to, toDh: to.dh, by: this.dev })); }
     return out;
   }
   async supply() {
@@ -279,9 +293,9 @@ class Person {
     return r;
   }
   async rotate(s) {
-    const { keys, log } = this.org.K, key = keys.newScope().key, e = this.state.scopes[s].e + 1, kc = await keys.kcOf(key);
+    const { keys, log } = this.org.K, key = keys.newScope().key, e = this.state.scopes[s].e + 1, kc = await keys.kcOf(key, this.ring[s].blind);
     const entry = await this.entry('rotate', { s, e, kc }), next = await log.reduce(this.state, entry), was = this.ring[s];
-    this.ring[s] = { blind: was.blind, keys: { ...was.keys, [e]: key } };
+    this.ring[s] = keys.ringWith(was, e, key, was.blind);
     const wraps = await this.wraps(log.holders(next, s).map(to => ({ s, e, to })), next);
     const r = await this.api('POST', '/t/' + this.tid + '/log', { prev: this.state.head, entries: [entry], wraps });
     if (r.status === 200) await this.take([entry]); else this.ring[s] = was;
