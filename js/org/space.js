@@ -746,12 +746,12 @@ export function leave() {
     const t = team || (await resume()); if (!t) return true;
     const x = t._;
     x.leaving = true;
-    // "Stay in the team" in another tab takes away the mark every tab reads (and tells them, below): looked at last
-    // thing before the leave is signed, so a tab that was not told in time does not send it either.
-    if (w.stop || !(await stillHeld('leave'))) { if (leaving === w) leaving = null; x.leaving = false; throw new ApiError('cancelled'); }
     // (stopped before it was signed: nothing is sent; once the server has taken it, this device is out whatever came after)
-    const took = x.gone ? null : await x.run(() => x.out.log(s => (w.stop ? null : memberOf(s, x.me.did) ? { op: 'leave', body: {} } : null)));
-    if (!took && w.stop) throw new ApiError('cancelled');
+    // "Stay in the team" in another tab takes away the mark every tab reads (and tells them, below): it is looked at
+    // once the leave is signed, just before it is sent, so a tab that was not told in time does not send it either.
+    const still = async () => { if (!w.stop && !(await stillHeld('leave'))) w.stop = true; return !w.stop; };
+    const took = x.gone ? null : await x.run(() => x.out.log(s => (w.stop ? null : memberOf(s, x.me.did) ? { op: 'leave', body: {}, extra: { still } } : null)));
+    if (!took && w.stop) { if (leaving === w) leaving = null; x.leaving = false; throw new ApiError('cancelled'); }
     await removeLocal();
     return true;
   });

@@ -1543,10 +1543,13 @@ async function twoTabGroup(browser, org) {
   B.on('console', x => { if (x.type() === 'error') errs.push(x.text()); }); A.on('console', x => { if (x.type() === 'error') errs.push(x.text()); });
   await B.goto(URL0); await B.waitForSelector('#rolodex .drum-btn'); await B.waitForSelector('#orgSwitch', { timeout: 20000 });
   await mount(A); await mount(B); await B.evaluate(async () => { await import('./js/org/space.js'); await import('./js/org/account.js'); });
+  // (each leave is taken back only once its first try has failed for want of the connection: one taken back while it
+  // is being signed and sent is the server's, as it would be with one tab)
+  let logFails = 0; m.ctx.on('requestfailed', q => { if (/\/org\/t\/[^/]+\/log$/.test(q.url()) && q.method() === 'POST') logFails++; });
   await m.ctx.setOffline(true);
   await press(A, 'Leave team'); await sheetIs(A, 'Leave Two Tab Team?');
   await A.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click();
-  await tryFor(async () => (await heldNames(A)).includes('leave'), 5000);
+  await tryFor(async () => (await heldNames(A)).includes('leave') && logFails > 0, 8000);
   await mount(B); const shown = await tryFor(async () => { const a = await account(B); return a && a.buttons.includes('Stay in the team') && a; }, 5000);
   await press(B, 'Stay in the team');
   const toast = await tryFor(async () => { const t = (await look(B)).toast; return /still in/.test(t || '') && t; }, 5000);
@@ -1560,9 +1563,10 @@ async function twoTabGroup(browser, org) {
   ok('two tabs: a leave held offline in one tab is stopped by "Stay in the team" in the other: neither tab sends it once the connection is back, the member is still in the team on the server and on this device, and nothing waits any more (review of X2)', !!shown && /The leave was cancelled/.test(toast || '') && !aWaits && !!(me && me.in) && kept.every(k => k && k.space === true && k.held.length === 0 && k.waits === false) && !errs.some(e => /CacheError|closed or deleted/.test(e)), [shown, toast, aWaits, me, kept, errs.slice(0, 3)]);
   // A tab that is not told (its message lost, or it was asleep): the mark is what it reads before it signs.
   await m.ctx.setOffline(true);
+  const fails0 = logFails;
   await press(A, 'Leave team'); await sheetIs(A, 'Leave Two Tab Team?');
   await A.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click();
-  await tryFor(async () => (await heldNames(A)).includes('leave'), 5000);
+  await tryFor(async () => (await heldNames(A)).includes('leave') && logFails > fails0, 8000);
   await B.evaluate(async () => { const db = await (await import('./js/org/idb.js')).open(), held = (await db.get('meta', 'held')) || {}; delete held.leave; await db.put('meta', 'held', held); });   // (as "Stay in the team" does, with no word to the other tab)
   await m.ctx.setOffline(false);
   await A.evaluate(() => dispatchEvent(new Event('online'))).catch(() => {});
