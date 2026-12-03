@@ -150,8 +150,12 @@ async function fail(x, rid, why) {
 export function log(team, op, body, extra = {}) { const x = wire(team); return x.run(() => doLog(x, () => ({ op, body, extra }))).then(r => r && r.entry); }
 // build(state) → { op, body, extra } | null (nothing to do any more), asked again each time the head has moved.
 // extra.still(): asked once the entry is signed, just before it is sent; false sends nothing (→ null).
+// Nothing is signed for a team this device is out of (the history alert, removed, or the team deleted): the screens
+// offer nothing that would, and the engine refuses it too (§7.6, §11.7), with the reason the device has.
+export const outError = x => new ApiError(x.gone === 'ended' ? 'ended' : x.gone === 'removed' ? 'removed' : 'alert', { status: x.gone === 'ended' ? 410 : 403 });
 async function doLog(x, build) {
   for (let i = 0; i < 5; i++) {
+    if (x.gone) throw outError(x);
     const st = x.state, plan = await build(st);
     if (!plan) return null;
     const entry = await append(st, x.me, plan.op, plan.body, Date.now());
@@ -163,7 +167,7 @@ async function doLog(x, build) {
       if (!(e instanceof ApiError) || e.code !== 'head') throw e;
       const was = x.head.n;                                        // another device got there first: its entries, verified, then again
       await x.sync.takeLog(e.body && e.body.log, e.body && e.body.head);
-      if (x.gone) throw new ApiError(x.gone === 'ended' ? 'ended' : 'removed', { status: 403 });
+      if (x.gone) throw outError(x);
       if (x.head.n === was) throw e;
       continue;
     }
@@ -248,6 +252,10 @@ async function sendMsg(x, key, it) {
     if (SHUT.includes(e.code)) { shut(x, e.code); return 'shut'; }
     if (e.code === 'epoch') { p.sealed = null; await x.db.put('msgs', pk, p); return 'epoch'; }
     if (e.code === 'replay') { await x.sync.tail(it.room); const s2 = c.ids.get(it.id), h2 = s2 ? c.msgs.get(s2) : null; if (h2 && h2.ver >= p.ver) { await x.db.tx(['msgs', 'out'], async t => { t.del('msgs', pk); await dropItem(x, key, t); }); return 'sent'; } }
+    // A file it names is no longer on the server: an upload no message names is deleted 7 days after it finished
+    // (team.mjs), so a message held here longer names a file that is gone. Never lost without a word: it goes to Not
+    // saved as `file-gone`, naming the files, and the person sends them again.
+    if (e.code === 'not-found' && e.body && e.body.why === 'file') { const gone = new Set(Array.isArray(e.body.fids) ? e.body.fids : []); it.lost = p.lost = (p.files || []).filter(f => gone.has(f.fid)).map(f => String(f.name || 'a file').slice(0, 200)); return failed('file-gone'); }
     return failed(e.code);
   }
   await x.db.tx(['msgs', 'out'], async t => { t.del('msgs', pk); await dropItem(x, key, t); });
@@ -356,13 +364,23 @@ export function pause() { paused = true; }
 export function resume() { paused = false; if (cur) kick(cur); }
 
 /* ------------------------------------------------ what the person sees ------------------------------------------------ */
-// list(team) → [{ id, kind, what, tries, error, rid?, room?, text? }]: everything that waits to be sent, and (with an
-// `error`) everything the server refused for good. `text` is what was typed, so that it can be copied.
+// list(team) → [{ id, kind, what, title, of, tries, error, rid?, room?, text?, files? }]: everything that waits to be
+// sent, and (with an `error`) everything the server refused for good. A record is named as the person knows it, never
+// by its id: `what` is “its title” (its kind), or its kind alone ("a booking") when it has no title on this device;
+// `title` and `of` are the two parts. A message is `what` 'a message'; one refused for a file the server no longer has
+// (`file-gone`) lists the files' names in `files`. `text` is what was typed, so that it can be copied.
+const OF = { booking: ['a booking', 'booking'], bmoney: ['a booking’s money', 'booking’s money'], crew: ['a crew member', 'crew member'], cmoney: ['a crew member’s rate', 'crew member’s rate'], gear: ['an item of equipment', 'equipment'], kit: ['a kit', 'kit'], venue: ['a venue', 'venue'], policy: ['an insurance policy', 'insurance policy'], log: ['a timecode log', 'timecode log'], tpl: ['a project template', 'project template'], chk: ['the checklist templates', 'checklist templates'], billing: ['the billing settings', 'billing settings'], pricelist: ['the price list', 'price list'], team: ['the team’s details', 'team’s details'], dir: ['a member’s details', 'member’s details'], dev: ['a device’s name', 'device’s name'], role: ['a crew role', 'crew role'], arch: ['an archived booking’s note', 'archived booking’s note'] };
+const titleOf = b => (b && typeof b === 'object' ? String(b.title || b.name || b.label || '').trim() : '');
+function named(x, rid) {
+  const kind = kindOf(rid), core = { bmoney: 'booking', cmoney: 'crew' }[kind], seen = r => { const l = x.local.get(r), k = x.ridKey.get(r), row = k ? x.rows.get(k) : null; return titleOf(l && l.body) || titleOf(row && row.ok ? row.body : null) || titleOf(l && l.base && l.base.body); };
+  const title = seen(rid) || (core ? seen(core + ':' + rid.slice(kind.length + 1)) : ''), [a, of] = OF[kind] || ['a record', 'record'];
+  return { what: title ? `“${title.slice(0, 80)}” (${of})` : a, title, of };
+}
 export function list(team) {
   const x = wire(team), out = [];
   for (const [key, it] of x.items) {
-    if (it.kind === 'rec') { const loc = x.local.get(it.rid), b = loc && loc.body; out.push({ id: key, kind: 'rec', what: (b && (b.title || b.name || b.label)) || it.rid, tries: it.tries || 0, error: it.error || '', rid: it.rid, text: b ? JSON.stringify(b) : '' }); }
-    else if (it.kind === 'msg') out.push({ id: key, kind: 'msg', what: 'message', tries: it.tries || 0, error: it.error || '', room: it.room });
+    if (it.kind === 'rec') { const loc = x.local.get(it.rid), b = loc && loc.body; out.push({ id: key, kind: 'rec', ...named(x, it.rid), tries: it.tries || 0, error: it.error || '', rid: it.rid, text: b ? JSON.stringify(b) : '' }); }
+    else if (it.kind === 'msg') out.push({ id: key, kind: 'msg', what: 'a message', title: '', of: 'message', tries: it.tries || 0, error: it.error || '', room: it.room, ...(it.lost ? { files: [...it.lost] } : {}) });
   }
   return out;
 }
@@ -370,7 +388,7 @@ export function list(team) {
 // it is dropped, and the record shows again as the server holds it.
 export function retry(id) {
   if (!cur) return Promise.resolve(false); const team = cur, x = team._;
-  return x.run(async () => { const it = x.items.get(id); if (!it) return false; it.error = ''; it.tries = 0; await putItem(x, id); if (it.kind === 'msg') { const p = await x.db.get('msgs', [it.room, 'p', it.id]); if (p) { delete p.failed; await x.db.put('msgs', [it.room, 'p', it.id], p); } } return true; }).then(v => { if (v) kick(team); return v; });
+  return x.run(async () => { const it = x.items.get(id); if (!it) return false; it.error = ''; it.tries = 0; delete it.lost; await putItem(x, id); if (it.kind === 'msg') { const p = await x.db.get('msgs', [it.room, 'p', it.id]); if (p) { delete p.failed; delete p.lost; await x.db.put('msgs', [it.room, 'p', it.id], p); } } return true; }).then(v => { if (v) kick(team); return v; });
 }
 export function discard(id) {
   if (!cur) return Promise.resolve(false); const team = cur, x = team._;
