@@ -650,7 +650,13 @@ async function smallGroup(browser, org) {
   await press(page, '[data-part="settings"]', 'Business details'); await sheetIs(page, 'Business details');
   await page.fill('#org-profile-business', 'Wide Angle Ltd'); await tap(page, 'Save'); await noSheet(page); await settle(page);
   ok('Business details are saved as the team’s (team:profile), for its documents', await page.evaluate(() => window.vdexTeam.team.db.profile.business === 'Wide Angle Ltd'));
-  // the team's name
+  // the team's name. Team settings is drawn again whenever the admin's look at the billing comes back (a sync after the
+  // Business details brings one): a name selected to be typed over, as that happens, is still typed over, not added to.
+  await page.focus('#org-team-name'); await page.evaluate(() => document.querySelector('#org-team-name').select());
+  const drawn = await page.evaluate(() => { const was = document.querySelector('#org-team-name'), x = window.vdexTeam.team._; x.emit('billing', x.billing); const box = document.querySelector('#org-team-name'); return { anew: box !== was, focus: document.activeElement === box, sel: [box.selectionStart, box.selectionEnd, box.value.length] }; });
+  await page.keyboard.insertText('Wide Angle');
+  const typedOver = await page.evaluate(() => document.querySelector('#org-team-name').value);
+  ok('a name selected to be typed over while a sync draws Team settings again is typed over: the new name replaces it', drawn.anew && drawn.focus && typedOver === 'Wide Angle', { drawn, typedOver });
   await page.fill('#org-team-name', 'Wide Angle'); await press(page, '[data-part="settings"]', 'Save the name');
   await tryFor(() => nia.page.evaluate(() => window.vdexTeam.name === 'Wide Angle'), 20000);
   ok('the admin renames the team from Team settings, and a member’s Vdex follows', await nia.page.evaluate(() => window.vdexTeam.name === 'Wide Angle'));
