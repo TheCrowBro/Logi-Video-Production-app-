@@ -1502,6 +1502,13 @@ async function memberGroup(browser, org) {
   await even(c, c2); st = await stand([c, c2]);
   ok('(the member\'s own devices, which hold the same log, refuse those items as every device does)', st.every(x => x.gone === '' && !x.forged && x.hist.length === 1), st);
 
+  // another member's item that disagrees about a place in a room, not about the log: its notice, and no step toward the alert
+  r = await d.page.evaluate(m => O.badMsg('g', 'TEAM-SECRET forged place by another member', { after: [1, 'B'.repeat(22), m] }), adaMid);
+  await even(a, b); await even(a, b);
+  st = await stand([a, b]);
+  const counted = []; for (const p of [a, b]) counted.push(await p.page.evaluate(() => Object.keys(O.team._.settings.differ || {})));
+  ok('a second member whose message names another message before it, and no other hash for the log: refused, with a notice for that member too, and not counted toward the history alert, which is for the log', r.seq === 6 && st.every(x => x.gone === '' && x.alerts.length === 0 && x.live === 'socket' && !x.forged && x.room === 'one|two|three' && x.hist.length === 2 && x.hist.some(h => h.mid === jd.mid)) && counted.every(c => c.join() === jc.mid), [r, st, counted, jc.mid, jd.mid]);
+
   // --- two members: that is how a split history shown by the server would look, so it is the alert ---
   r = await d.page.evaluate(() => O.badRec('gear', 'gx2', { name: 'TEAM-SECRET forged by another member', category: 'Camera', qty: 1 }, { hh: true }));
   for (const p of [a, b]) await p.page.evaluate(async () => { await O.pullNow().catch(() => {}); await O.wait(() => O.alerts().length > 0, 8000); });
@@ -1535,6 +1542,9 @@ async function memberGroup(browser, org) {
   r.after = await b.page.evaluate(async () => ({ gone: O.team._.gone, why: O.team._.alert && O.team._.alert.why, live: O.live.state(), there: await O.idb.exists(), gear: O.team.db.gear.length }));
   ok('recheck() with a log that does not verify, a head that is not the end of the log shown, or a log that stops below this device\'s head: false each time, and the alert stays with everything kept', r.entry === false && r.head === false && r.short === false && r.after.gone === 'alert' && r.after.why === 'fork' && r.after.live === 'off' && r.after.there && r.after.gear === 3, r);
   how = ''; await undo();
+  // (the head this device holds, set to another for the length of one check: the server's log verifies, and does not hold it)
+  r = await b.page.evaluate(async () => { const x = O.team._, was = x.head.h; x.head.h = 'B'.repeat(43); try { return { res: await O.team.recheck(), gone: x.gone, why: x.alert && x.alert.why }; } finally { x.head.h = was; } });
+  ok('recheck() with a log that verifies from its first entry and does not hold this device\'s own head at its number: false, and the alert stays', r.res === false && r.gone === 'alert' && r.why === 'fork', r);
   r = await b.page.evaluate(async () => { const res = await O.team.recheck(); return { res, gone: O.team._.gone }; });
   await b.page.close(); await openPage(b); for (const tl of [recTools, chatTools, badTools]) await b.page.evaluate(tl);
   r.restart = await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await O.wait(() => O.live.state() === 'socket', 8000); return { gone: O.team._.gone, live: O.live.state(), hist: O.hist().length, differ: Object.keys(O.team._.settings.differ || {}).length }; });
