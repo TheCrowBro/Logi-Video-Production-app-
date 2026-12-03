@@ -1,0 +1,130 @@
+// The Team page (docs/organisations-design.md §15.4: track U2): a section of the team's drum, where Me stands in the
+// person's own Vdex. Top to bottom: why this device is out of its team, if it is (the shell's note, with Check again);
+// one banner, the most serious; the General chat; notices; members; devices; the archive; Download everything; the
+// team's settings (the admin's); and the room the team has used. Each part is drawn again by itself when the team says
+// it changed, so what is being typed in another part is never lost. js/org/shell.js loads this page by import() only
+// while a team is open, and stands in for it while it cannot be fetched.
+import { h, redrawKeeping, sheet, toast } from '../util.js';
+import * as store from '../store.js';
+import * as M from '../org/members.js';
+import * as B from '../org/billing.js';
+import { outNote, goneWhy } from '../org/shell.js';
+import { css, storeApp } from '../org/where.js';
+
+const teamOf = () => (window.vdexTeam && window.vdexTeam.team) || null;
+
+export const team = {
+  id: 'team', label: 'Team', icon: '🤝',
+  // line() → why changes made on this device cannot go to the team now ('' while they can), for the shell and the
+  // other pages to show where a member would otherwise type (§12.7).
+  line() { const T = teamOf(); return T ? B.closedLine(T) : ''; },
+  render(root) {
+    const V = window.vdexTeam, T = teamOf();
+    if (!V || !T) { root.append(h('div', { class: 'page-head' }, h('h1', null, 'Team')), h('p', { class: 'muted' }, 'No team is open on this device.')); return null; }
+    css('people'); css('shell');
+    M.watch(T);
+    const offs = [], parts = {};
+    // A part of the page, drawn again by itself (the focus and anything typed in it are kept).
+    const part = (key, draw) => {
+      const el = h('div', { class: 'org-part', 'data-part': key });
+      parts[key] = () => { if (el.isConnected) redrawKeeping(el, () => el.replaceChildren(...[draw()].flat(Infinity).filter(Boolean))); };
+      el.replaceChildren(...[draw()].flat(Infinity).filter(Boolean));
+      return el;
+    };
+    const again = (...keys) => { for (const k of keys) if (parts[k]) parts[k](); };
+    const all = () => again('head', 'out', 'banner', 'notices', 'members', 'devices', 'settings', 'leave', 'usage');
+    const admin = () => T.can('admin');
+
+    const chat = h('div', { class: 'org-chat-slot' }), arch = h('div', { class: 'org-arch-slot' });
+    offs.push(V.chatCard(chat), V.archiveCard(arch));
+    root.append(
+      part('head', () => h('div', { class: 'page-head org-head' }, h('div', null, h('h1', null, T.name || 'Your team'), h('p', { class: 'muted small' }, admin() ? 'You are its admin.' : 'You are a member.')))),
+      part('out', () => outPart(T)),
+      part('banner', () => B.banner(T)),
+      chat,
+      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'))),
+      part('members', () => M.membersCard(T, all)),
+      part('devices', () => M.devicesCard(T, all)),
+      arch,
+      h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
+        h('p', { class: 'muted small' }, 'One file with everything of the team that you can see: bookings, chats and their files. It is the team’s backup: keep it somewhere safe.'),
+        h('div', { class: 'actions' }, V.everythingButton())),
+      part('settings', () => (admin() ? settingsCard(T, all) : null)),
+      part('leave', () => (admin() || goneWhy() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
+        h('p', { class: 'muted small' }, 'Leaving takes the team’s bookings and chats off this device. Your own Vdex is not touched.'),
+        h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => openSettings('Account') }, 'Leave team…'))))),
+      part('usage', () => B.usageCard(T)));
+
+    offs.push(
+      T.on('notice', () => again('notices', 'devices', 'banner')),
+      T.on('conflict', () => again('notices')),
+      T.on('refused', () => again('notices')),
+      T.on('alert', () => again('out', 'banner', 'leave')),
+      T.on('gone', () => again('out', 'banner', 'leave')),
+      T.on('sync', () => again('usage', 'banner', 'devices')),
+      T.on('change', e => { if (e && e.log) all(); else if (e && e.rids && e.rids.length) again('head', 'members', 'devices', 'notices'); }),
+      B.follow(T, () => again('banner', 'settings', 'usage')));
+    // The last week (§12.7): a sheet as the page opens, once a visit.
+    setTimeout(() => { if (root.isConnected) B.lastWeekSheet(T); }, 0);
+    return () => { for (const off of offs) { try { if (typeof off === 'function') off(); } catch { /* gone */ } } };
+  },
+};
+
+// Why this device is out of its team, if it is: the history alert's own reason first, then the shell's note (with
+// Check again and Remove from this device). Nothing else of the team's state is drawn twice.
+function outPart(T) {
+  const why = goneWhy(); if (!why) return null;
+  const note = outNote(); if (!note) return null;
+  const reason = why === 'alert' && T._ && T._.alert ? h('p', { class: 'org-alert-why' }, M.alertWords(T._.alert.why)) : null;
+  if (reason) note.insertBefore(reason, note.children[1] || null);
+  return h('section', { class: 'card org-card org-out-card', role: 'alert' }, note);
+}
+
+function openSettings(title) { return import('./settings.js').then(m => m.openSettingsSection(title)).catch(() => toast('Settings could not be opened. Check the connection and try again.')); }
+
+// Team settings, the admin's (§15.4 point 8).
+function settingsCard(T, redraw) {
+  const nameBox = h('input', { id: 'org-team-name', type: 'text', maxLength: 80, value: T.name || '', autocomplete: 'off' });
+  const save = h('button', { class: 'btn ghost', type: 'button', onclick: async () => {
+    const v = nameBox.value.trim(); if (!v) { toast('Type a name for the team.'); nameBox.focus(); return; }
+    if (v === T.name) return;
+    if (!T.gate()) return;
+    try { await T.admin.rename(v); toast('The team’s name is changed.'); redraw(); } catch (e) { toast(M.say(e, { team: T })); }
+  } }, 'Save the name');
+  const link = (label, title) => h('button', { class: 'btn ghost', type: 'button', onclick: () => openSettings(title) }, label);
+  return h('section', { class: 'card org-card org-settings', 'aria-labelledby': 'org-settings-h' },
+    h('h2', { id: 'org-settings-h' }, 'Team settings'),
+    h('div', { class: 'field wide' }, h('label', { for: 'org-team-name' }, 'The team’s name'), nameBox), h('div', { class: 'actions' }, save),
+    h('h3', null, 'For documents'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => profileSheet(T) }, 'Business details'), link('Quotes, invoices and the price list', 'Quotes & invoices'), link('Project templates', 'Project templates'), link('Checklists', 'Workflow templates')),
+    h('h3', null, 'New devices'),
+    M.strictRow(T, redraw),
+    h('h3', null, 'Recovery key'),
+    h('p', { class: 'muted small' }, 'The recovery key brings back the admin’s rights if every device you use the team on is lost. Make a new one if the old one may have been seen, or is lost.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => M.recoverySheet(T) }, 'Make a new recovery key')),
+    h('h3', null, 'Subscription'),
+    B.subscriptionCard(T, redraw),
+    h('h3', null, 'Delete this team'),
+    h('p', { class: 'muted small' }, storeApp() ? 'Deletes the team from Vdex’s server for everyone in it.' : 'Deletes the team from Vdex’s server for everyone in it, and cancels its subscriptions.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => B.deleteSheet(T) }, 'Delete this team')));
+}
+
+// The team's business details, which its quotes and invoices carry (team:profile, the admin's).
+const PROFILE = [['business', 'Business name', 'text'], ['name', 'Contact name', 'text'], ['phone', 'Phone', 'tel'], ['email', 'Email', 'email'], ['website', 'Website', 'url'], ['location', 'Address or town', 'text']];
+function profileSheet(T) {
+  const p = (store.db && store.db.profile) || {}, boxes = {};
+  const fields = PROFILE.map(([k, label, type]) => { boxes[k] = h('input', { id: 'org-profile-' + k, type, value: p[k] || '', autocomplete: 'off', maxLength: 200 }); return h('div', { class: 'field wide' }, h('label', { for: 'org-profile-' + k }, label), boxes[k]); });
+  const s = sheet('Business details', h('div', { class: 'stack org-people' },
+    h('p', { class: 'muted small' }, 'The team’s quotes and invoices carry these. Only you, the admin, can change them.'),
+    fields,
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: () => {
+        if (!T.gate()) return;
+        const v = Object.fromEntries(PROFILE.map(([k]) => [k, boxes[k].value.trim()]));
+        store.update(d => { d.profile = { ...(d.profile || {}), ...v, updatedAt: Date.now() }; });
+        toast('The business details are saved.'); s.close();
+      } }, 'Save'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'))), { dismissOnBackdrop: false });
+  boxes.business.focus();
+  return s;
+}
