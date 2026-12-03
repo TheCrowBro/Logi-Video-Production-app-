@@ -500,7 +500,7 @@ written nowhere in the repository.
 | `ORG_MAIL_FROM` | variable | The sender of organisation email. Default: the `teams` mailbox at vdex.crowmade.app |
 | `ORG_SECRET` | secret | 32 random bytes or more, base64. Never changed: address hashes and the mail queue's seal are made from it |
 | `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-in tokens and tickets are signed with keys made from it. It can be changed: every device then signs in again |
-| `ORG_STRIPE_SECRET_KEY` | secret | A restricted Stripe key of its own: Checkout Sessions: Read, Invoices: Read, Subscriptions: Write. Write is for one thing only: the server cancels a subscription that pays for nothing, and every subscription of a team being deleted (§12.3). If Stripe refuses a cancellation the server goes on as if it could only read, and says so to the owner and in its emails. Not the licence's key, so a sandbox run never touches licences |
+| `ORG_STRIPE_SECRET_KEY` | secret | A restricted Stripe key of its own, with exactly the permissions of §22.4 B step 2 (Subscriptions: Write is what lets the server cancel, §12.3). Not the licence's key, so a sandbox run never touches licences |
 | `ORG_STRIPE_WEBHOOK_SECRET` | secret | The signing secret of the endpoint `/org/stripe-webhook` |
 | `RESEND_API_KEY` | secret | Already there |
 | owner keys 1 and 9 | already there | The owner's tools are signed with the owner's licence key, as `/licence/admin` is, as an organisation request (§10.12). No secret travels |
@@ -1181,9 +1181,8 @@ codes, before the reducer runs (§12.8).
 5. for a member's first `admit`, the Mailbox claims the address for this team (`other-team` if another team has it);
 6. the wraps are checked against the state **after** the entries (§6.4); a `recovery` entry must come with a wrap for
    every scope and epoch; a dropped or removed device's wraps are deleted; `lapse` needs the server's own clock past
-   `exp`; the member's entries a day (§7.1). A request whose entries are all `drop`, `remove`, `lapse`, `uninvite`,
-   `rotate`, `pages` or `end` (`DAY_FREE_OPS`) is counted as needed: an admin's device is never refused it for the
-   team's day of requests (§10.8);
+   `exp`; the member's entries a day (§7.1). How the request counts against the team's day, and which an admin's
+   device is never refused (`DAY_FREE_OPS`), is §10.8's;
 7. **a `drop` of an older device of the same member, by a device admitted less than 24 hours ago by the server's own
    clock, is refused (`too-new`).** A device that was just let in cannot at once put the member's real devices out.
    This is the server's check, not the reducer's: the reducer has no clock. It protects only with an honest server;
@@ -1193,6 +1192,10 @@ codes, before the reducer runs (§12.8).
    `busy`. An `end` entry is not taken here: it has its own route, which asks for a code (§10.2);
 9. everything is stored in one transaction, and a `sync` frame goes to every socket. A socket whose member's pages
    changed, or who was dropped, is closed (`bye`), and opens again with its new grants.
+
+As built, an append is two steps (rulings-7, 10): `verify()` runs steps 1 to 8 and changes nothing, and `commit()`
+stores what it checked (step 9). The admin's `POST end` runs S2's `onEnd` between the two (§10.2), so the
+subscriptions are cancelled only for an entry the log will take, and `onEnd` repeats none of the checks.
 
 The server never signs an entry and cannot make one that verifies.
 
@@ -1656,12 +1659,14 @@ time away, the first sync's rooms with new messages are fetched and scanned, new
 **The socket.**
 
 1. `POST /org/t/:t/live-ticket` (signed in) → `{ k }`: a ticket good for 30 seconds and one use, signed with
-   `k_ticket`, naming the team, the device and a random id.
+   `k_ticket`, naming the team, the device, the device's kind as its token gives it (the kind of its latest sign-in),
+   and a random id. The Worker hands the kind on to the team's object, so the socket shows that device what its
+   latest sign-in may see (§12.9), not what it was admitted as.
 2. `new WebSocket('wss://<host>/org/t/<tid>/live?k=<ticket>')`. The Worker checks the ticket's signature and time
    **before** it calls the team's object, so a request without one costs the team nothing. The object checks the
    ticket's id has not been used, and that the device is still in the log.
 3. The object accepts with the WebSocket Hibernation API (`ctx.acceptWebSocket(ws, [did, mid])`), keeps
-   `{ did, mid, scopes }` as the socket's attachment, and sets
+   `{ did, mid, admin, scopes, kind }` as the socket's attachment, and sets
    `setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))`, so pings never wake it. It sleeps
    between events and is not billed for the time connected.
 4. The server sends `hello` (`{ head, cursor, billing }`). The device counts the socket as up only from then.
@@ -1672,12 +1677,12 @@ Frames are JSON text, `{ t: <a name from FRAMES>, … }`:
 
 | From the server | Carries | The device then |
 |---|---|---|
-| `hello` | `head`, `c`, `cursor` (the same number as text), `billing` | Pulls if it is behind `c` |
+| `hello` | `head`, `c`, `cursor` (the same number as text), `billing` (this device's view, §12.5) | Pulls if it is behind `c` |
 | `sync` | `c` | Pulls |
 | `msg` | `room, seq, id, ver, mid, e, f, at, ct` | Opens it, shows it, counts unread, looks for a mention |
 | `read` | `room, seq` | Moves its read mark (another of this member's devices read) |
 | `join` | the join request | Admits, or shows it to the admin (§11.3) |
-| `bill` | `billing` | Updates the gate and the banners |
+| `bill` | `billing`: this device's own view (§12.5; one frame is made for each pair of role and device kind) | Updates the gate and the banners |
 | `bye` | `code` | `replaced`: stops, without reconnecting. `closed`: shows teams paused. Any other code only makes the device pull: it believes the log, not the frame (§7.6). The server sends `removed` both to a dropped device and to a member whose pages changed (there is no other code): either way the device pulls, and decides from the verified log alone |
 
 From the device: `mark` (`{ room, seq }`) only. Everything else a device sends goes over HTTPS, so there is one way to
@@ -1794,7 +1799,7 @@ This section is **as tracks S1 and S2 built it**. `buy`, `price`, `stripe-webhoo
 | `GET /me` | → `{ ah, in?, invitations, trial: 'free' \| 'used' }` | `unauthorised` |
 | `POST /auth/forget` | `{ code }` → `{ ok: true, kept: ['trial-mark'] }` | `in-team`, `code` |
 | `POST /teams/check` | → `{ trial: 'free' \| 'used' \| 'full', apps }` | `beta`, `other-team` |
-| `POST /teams` | `{ genesis, bundle, wraps, terms, email? }` (`email`: the admin's own address, checked against the token and kept sealed, for notices) → `201 { tid, billing }`; the same genesis again, from the same address → `200`, the same answer. Never refused for a used or full trial: the team then starts `unpaid` (§12.2) | `bad-entry`, `other-team`, `apps`, `terms`, `beta`, `busy` |
+| `POST /teams` | `{ genesis, bundle, wraps, terms, email? }` (`email`: the admin's own address, checked against the token and kept sealed, for notices) → `201 { tid, billing }` (the device's view, §12.5); the same genesis again, from the same address → `200`, the same answer. Never refused for a used or full trial: the team then starts `unpaid` (§12.2) | `bad-entry`, `other-team`, `apps`, `terms`, `beta`, `busy` |
 | `POST /join` | `{ tid, mid, req: { t, mid, did, sign, dh, at, terms, sig }, email? }` (`email`: the joiner's own address, checked and sealed, for the one new-device email; a device always sends it) → `{ state: 'waiting' \| 'admitted' \| 'strict' }`. `req.did` must be the token's device. A device id that was ever in the log, or that the admin refused, answers `not-invited`. Too many waiting (3 a member, 30 a team) answers `busy` | `not-invited`, `expired`, `devices`, `other-team`, `seats`, `terms`, `busy` |
 | `GET /join?tid=&from=` | the asker's own request, by its device id → `{ state: 'waiting' \| 'strict' }`, or `{ state: 'admitted', log, wraps, head, more }` (how a waiting device learns it is in; `from` pages a long log) | `not-invited` |
 
@@ -1804,7 +1809,7 @@ Only after that does a request count against the team's day (§10.8).
 
 | Method and path | Request → answer | Refusals besides `unauthorised`, `forbidden`, `busy` |
 |---|---|---|
-| `GET /t/:t/sync?since=` | §8.4. Also `c`, the team's change counter (what `hello` and `sync` frames carry; the cursor is the server's own text and is never read by a device), and for the admin `notes` and `refusals`. Waiting join requests go to every member's device, but in strict mode, and for a device of the admin's own, to the admin only | — |
+| `GET /t/:t/sync?since=` | §8.4; its `billing` is this device's view (§12.5). Also `c`, the team's change counter (what `hello` and `sync` frames carry; the cursor is the server's own text and is never read by a device), and for the admin `notes` and `refusals`. Waiting join requests go to every member's device, but in strict mode, and for a device of the admin's own, to the admin only | — |
 | `POST /t/:t/push` | §8.5 | per item: `conflict`, `epoch`, `forbidden`, `read-only`, `over-seats`, `quota-text`, `too-large` |
 | `GET /t/:t/log?from=` | → `{ head, entries, more }` (as built the list is `entries`, not `log`). For devices in the team only: someone invited who never joins cannot read who is in it. A removed device is served up to its removal. An admin's read is counted as needed (§10.8). `team.recheck()` reads the log this way from 0 | — |
 | `GET /t/:t/recovery` | a sign-in with the admin's address (no device in the team needed) → `{ bundle, wraps, head, log, more }` (`?from=` pages a long log); 5 a day for a team | `forbidden`, `busy` |
@@ -1817,7 +1822,7 @@ Only after that does a request count against the team's day (§10.8).
 | `POST /t/:t/invite/prepare` | admin: `{ email }` → `{ ah, mail: true \| false }` (`mail: false`: the day's invitation emails are used up; the invitation can still be made, §11.1) | `self`, `member`, `invited`, `seats`, `over-seats`, `read-only` |
 | `POST /t/:t/invite/resend` | admin: `{ mid, email }` → `{ sent: true, left }`, or `{ sent: false, mail: 'full', left }` when the address holds too many open invitations (nothing went) | `not-found`, `mail-cap`, `expired` |
 | `POST /t/:t/msg` | §9.3 → `{ seq, at }` | `epoch`, `read-only`, `over-seats`, `quota-text`, `too-large`, `forbidden`, `not-found` (an archived booking's room) |
-| `GET /t/:t/room/:room?before=&limit=` | → `{ msgs: [ { seq, id, ver, mid, e, f, at, ct } ], more }`, newest first | `not-found` (also for a room whose booking was archived) |
+| `GET /t/:t/room/:room?before=&limit=` | → `{ msgs: [ { seq, id, ver, mid, e, f, at, ct } ], more, v }`, newest first; `v` is the room's change counter (§10.4). A room with no message yet whose counter an upload moved answers `{ msgs: [], more: false, v }` | `not-found` (a room never used, or one whose booking was archived) |
 | `POST /t/:t/read` | `{ marks: { <room>: seq } }` → `{ ok: true }` | — |
 | `POST /t/:t/files` | `{ room, size, n }` → `{ fid, have }` | `quota-files`, `quota-free`, `file-size`, `read-only`, `over-seats`, `not-found` (an archived booking's room) |
 | `GET /t/:t/files/:fid` | → `{ size, n, have, done }` | `not-found` |
@@ -1828,11 +1833,11 @@ Only after that does a request count against the team's day (§10.8).
 | `POST /t/:t/number` | `{ kind }` or admin `{ kind, set }` → `{ n }` | `forbidden`, `read-only` |
 | `POST /t/:t/live-ticket` | → `{ k }` | — |
 | `GET /t/:t/live?k=` | the WebSocket | `unauthorised` (no upgrade) |
-| `GET /t/:t/billing` | → the billing state (§12.5) and `sell`: true only for an admin's device that is not a store app, while the base is on sale. Members, and the store apps, get the state without Stripe's ids (the sync answer and `hello` still carry them to an admin's store-app device, §12.9). An admin's look is never refused for the team's day; a member's counts and can be refused (§10.8) | `busy-day` (a member) |
+| `GET /t/:t/billing` | → this device's view of the billing state (§12.5), made as on every other road. An admin's look is never refused for the team's day; a member's counts and can be refused (§10.8) | `busy-day` (a member) |
 | `POST /t/:t/buy` | admin: `{ kind: 'base' \| 'seats' }` → `{ url }` (`/org/buy?p=<ticket>`, good for 10 minutes). Never refused for the team's day | `apps` (403, a store-app device), `forbidden`, `not-ready`, `bad-request` with `why`: `paid` (a base runs on), `link` (one can still be paid for), `base-first` (seats before a base) |
-| `GET /t/:t/export?cursor=` | → a page of everything this member holds: records, rooms, messages, file lists | — (allowed while read-only) |
-| `POST /t/:t/archive` | admin: `{ k, how: 'drive' \| 'device', size, at, sig }`, signed by the device over `'vdex-org archive v1\n' + canon({ t, k, how, size, at })` (it deletes a chat: a token alone is not enough) → `{ ok: true, freed }` | `not-found`, `forbidden` |
-| `POST /t/:t/end` | admin: `{ entry, code }`, the code one asked for with purpose `forget` → `{ ok: true }`. Before the log takes the entry the server cancels every subscription of the team at Stripe (§12.3), inside the team's queue, with 5 seconds for each call to Stripe; then the `end` entry goes through the same append as any other, and is never refused for the team's day | `code`, `bad-entry`, `server` (Stripe could not be reached: nothing has ended) |
+| `GET /t/:t/export?cursor=` | → a page of everything this member holds: records, then messages. The last page also carries `rooms` (each with its change counter `v`, the rooms with no message yet among them at `seq` 0) and `files`: every finished upload of a room this member reads, `{ fid, room, msg, size, n }`, with `msg` null for an upload no message names | — (allowed while read-only) |
+| `POST /t/:t/archive` | admin: `{ k, how: 'drive' \| 'device', size, at, v, sig }`, signed by the device over `'vdex-org archive v1\n' + canon({ t, k, how, size, at, v })` (it deletes a chat: a token alone is not enough). `v` is the room's change counter the copy was made at. → `{ ok: true, freed }`: the room's messages and every file of it, those no message names included, are deleted, and its `rooms` row stays | `not-found`, `forbidden`, `bad-request`; `409 conflict` with `why: 'moved'` when the room's counter is no longer `v` (nothing is deleted; `moved` is not a code of `ERR`, which is frozen, so it rides in `why`) |
+| `POST /t/:t/end` | admin: `{ entry, code }`, the code one asked for with purpose `forget` → `{ ok: true }`. The entry is checked first like any other (`verify()`, §7.5); then the server cancels every subscription of the team at Stripe (§12.3), inside the team's queue, with 5 seconds for each call to Stripe; then the log takes the entry (`commit()`). It is never refused for the team's day | `code`, `bad-entry`, `server` (Stripe could not be reached: nothing has ended) |
 
 While a team is read-only these still work: every `GET`, read marks, the socket, `export`, `archive`, `buy`, `end`,
 and the log operations §7.5 lists. Records and messages are not taken, tombstones included: a read-only team's
@@ -1879,9 +1884,10 @@ One per team, named by the team id. SQLite storage:
 | `log` | `n INTEGER PRIMARY KEY, h BLOB, entry TEXT` | The log. The reducer's state is kept in memory and in `kv.state` |
 | `wraps` | `s, e, did, by, ct, sig, at, PRIMARY KEY (s, e, did, by)` | One wrap per key, device and sender (`did` may be `recovery` or `link:<mid>`). A dropped device's rows are deleted |
 | `refused` | `s, e, did, by, bymid, tomid, why, at` | Wraps a device refused, counted by sending member and refusing member (§6.4) |
-| `devs` | `did PRIMARY KEY, mid, kind, seen, since, out` | Each device's kind and last day of use; `since`: the server's own time when it took the admission (for the 24-hour rule, §7.5); `out`: when it left |
+| `devs` | `did PRIMARY KEY, mid, kind, seen, since, out` | Each device's kind as it was admitted (a request uses the kind its token carries, which follows the latest sign-in; this column only stands in where there is none) and last day of use; `since`: the server's own time when it took the admission (for the 24-hour rule, §7.5); `out`: when it left |
 | `recs` | `s, k, ver, e, f, size, c, at, ct BLOB, PRIMARY KEY (s, k)`; an index on `c` | The newest version of each record |
 | `rooms` | `room PRIMARY KEY, s, seq` | Each room's last `seq`. An archived booking's row stays, so its numbers are never given again; the room itself answers `not-found` |
+| `roomv` | `room PRIMARY KEY, v` | Each room's change counter (rulings-7, 9): one more for every message taken or changed, every file linked or freed, and every upload of the room finished. `GET room` and the export give it; `POST archive` must name it (§10.2). A room can have a counter before its first message (an upload) |
 | `msgs` | `room, seq, id, ver, mid, e, f, size, at, ct BLOB, PRIMARY KEY (room, seq)`; unique `(room, id)` | The newest version of each message |
 | `reads` | `mid, room, seq, PRIMARY KEY (mid, room)` | Read marks |
 | `files` | `fid PRIMARY KEY, room, msg, mid, size, n, have BLOB, done, at` | Uploads and files |
@@ -1942,7 +1948,9 @@ One in all, named `meter`. Counters only, no content and no addresses:
 - **`lastweek`**: the teams in their last 7 days before deletion (with an address to write to), so the day's notices
   can hold places back for them (§10.9);
 - **`owed`**: the subscriptions the server cancelled whose buyer should have money back, and those Stripe would not
-  let it cancel, which are still being charged. The owner's tools list it (§10.12); the server refunds nothing.
+  let it cancel, which are still being charged. The owner's tools list it (§10.12); the server refunds nothing. When a
+  later cancellation of a subscription listed as `uncancelled` succeeds (`owed-cancelled`), its entry is dropped, or,
+  where money is owed for it, kept with the new reason (rulings-7, 5).
 
 The Meter is one object, so it must not sit on every request's path: per-requester limits for ordinary requests are
 counted in the Worker's own memory and in the address's Mailbox, and reach the Meter only in batches. Only what must
@@ -2009,8 +2017,7 @@ and nothing a user typed.
 - **The `deleted` email goes before the team does** (it cannot wait in a queue that goes with the team): with no place
   today the deletion waits for the next day's, for at most 7 days; then the team goes all the same, and the log says
   the email did not.
-- **Dates in notices are last days.** What a notice warns of happens at 12:00 UTC on the day after the date it names
-  (`dayAfter()`), so nowhere on earth is it before that date is over.
+- **Dates in notices are last days**, by the noon rule of §12.5.
 - **A member cannot sign in five new devices in one day**: an address gets 4 codes a day (3 for an unpaid team's
   addresses). The screens say so when the codes run out, and when to try again.
 - **One trial team cannot use up the join codes.** Codes to addresses that are in, or invited to, one trial team: at
@@ -2048,7 +2055,7 @@ and nothing a user typed.
 | `org owed <tid>` | Something a buyer should have back went on the owner's list, or a cancellation could not be made | Open "Money to give back" in the owner's tool; refund in Stripe by hand, or stop the subscription, and mark it taken care of |
 | `org subscription-outlives-team <tid>` | A team was deleted (or is being) with a subscription Stripe would not cancel | Cancel it in Stripe's Dashboard; refund what is owed |
 | `org stripe <status> cancel` | Stripe refused or did not answer a cancellation (`403`: the key lacks Subscriptions: Write) | Check the restricted key's permissions; see the `owed` line beside it |
-| `org alarm subscription-missing <tid>` | A deletion is held, day after day, by a subscription Stripe shows nothing of | Look the team up; check that the key is of the right account and mode |
+| `org alarm subscription-missing <tid>` | A deletion is held, a day at a time, by a subscription Stripe has shown nothing of for less than 7 days (§10.11). It ends by itself once that subscription is taken as ended | Look the team up; check that the key is of the right account and mode |
 | `org alarm deleted-untold <tid>` | A team was deleted after a week without a place for its `deleted` email | Tell the admin by hand if it matters |
 | `org webhook mode` | The key's mode and the events' mode differ (a sandbox key with live events, or the other way) | Put in the key of the same mode as the webhook |
 | `org webhook no-ticket <tid>`, `org webhook second-base <tid>` | A payment came that bought nothing (no good ticket, or a second base); it was cancelled and listed | Refund it by hand (see `owed`) |
@@ -2074,10 +2081,15 @@ deletion with no entry, one mark remains (the team id and the day), and every as
 
 **Before a team is deleted** its subscriptions are cancelled at Stripe (§12.3), and on the deletion day Stripe is asked
 first about every subscription that could still be alive: a team is never deleted on old news. If Stripe cannot be
-asked, the deletion waits an hour. A subscription Stripe shows nothing of holds the deletion (a key of the wrong mode
-is shown nothing too). A purchase begun before the deletion day holds it for 24 hours and a minute after its ticket's
-use. Every team with a deadline wakes at least once a day, and asks Stripe about each subscription that is not over
-once a day.
+asked, the deletion waits an hour. A subscription Stripe shows nothing of (a `404`; a key of the wrong account or
+mode is shown nothing too) is in doubt: the day Stripe first showed nothing is noted (`missing`), and while it is in
+doubt it holds the deletion, a day at a time, with the log line of §10.10. **It never holds it for ever** (rulings-7,
+6): one still shown nothing 7 days on, and past the period it paid for (one that never paid: 7 days past its start), is
+taken as ended (`gone`, the day it was first missing; `missing` is dropped), and holds nothing more. The deletion
+day asks Stripe about it once more: if Stripe still shows nothing it goes on the owner's list as not cancelled
+(`uncancelled`), the team is deleted, and its last email says a subscription may still be charged. A refunded base that is cancelled for a new one is taken as ended the same way. A purchase begun before
+the deletion day holds it for 24 hours and a minute after its ticket's use. Every team with a deadline wakes at least
+once a day, and asks Stripe about each subscription that is not over once a day.
 
 **`ORG=closed`, and `ORG` unset after it was set**, is the emergency stop. Exactly:
 
@@ -2100,7 +2112,9 @@ note made for a licence never counts here, nor the other way round; it is good f
 one, the answer is the same `unauthorised`. No secret travels: the key never leaves the owner's page. The operations:
 
 - `look`: a team found **by the admin's address** (the page never asks for a team id, which Vdex never shows): its
-  state, dates, seats, usage, and Stripe's ids for its subscriptions;
+  state, dates, seats, usage, and Stripe's ids for its subscriptions, each flagged `missing` (since when) while Stripe
+  shows nothing of it. As built, one taken as ended after 7 days of that (`gone`, §10.11) is no longer flagged; X3a
+  adds that flag (§22.5);
 - `owed`: the Meter's list, "Money to give back" (subscriptions the server cancelled whose buyer should have money
   back) and those it could not cancel, still being charged; `owed-done` takes one off ("Taken care of"). The owner
   refunds by hand, in Stripe;
@@ -2291,8 +2305,9 @@ answer's shape does not follow the account's own setting.
 **The one write: the server cancels a subscription**, at once, with no refund, in two cases: every subscription of a
 team that is being deleted (by its admin's `end`, or by a deadline), before the team's data goes; and a subscription
 that pays for nothing (it came for a team that is gone, under a ticket that had paid already or was never good, or as
-a second base beside one that runs on). This is wider than the ruling, which named the deletion only (§22.5). The
-server never refunds: what a buyer should have back goes on the owner's list (`owed`, §10.6, §10.12), and the owner
+a second base beside one that runs on, or an older base that was refunded). The lead confirmed this wider rule
+(rulings-7, 7), and the organisation terms say it (§21.2). This is the one place the rule is stated. The server
+never refunds: what a buyer should have back goes on the owner's list (`owed`, §10.6, §10.12), and the owner
 refunds by hand. Stripe's answer to a cancellation: `200`, or `404` (nothing running), is done; `408`, `409`, `429`, a
 `5xx` or no answer is tried again; any other `4xx` (`403` when the key lacks Subscriptions: Write) is a refusal: the
 server goes on as if it could only read, puts the subscription on the owner's list as still charged, and the admin's
@@ -2301,8 +2316,8 @@ server goes on as if it could only read, puts the subscription on the owner's li
 **Every call to Stripe is given 5 seconds** (`stripeMs`); no answer in time is `server`, as no answer at all is
 (ruling C18). Webhooks and alarms read Stripe outside the team's queue, so a slow Stripe holds up no write. The
 cancellations of the admin's `end` and of the deletion day still run inside the team's queue (only in part what C18
-asked; §22.5), each bounded at 5 seconds: `POST end` can take about 5 seconds per subscription and answer `500
-server` when Stripe does not answer.
+asked; left for the final review, §22.5), each bounded at 5 seconds: `POST end` can take about 5 seconds per
+subscription and answer `500 server` when Stripe does not answer.
 
 1. The admin taps **Buy** (or **Add seats**) on the Team page, on the website or in the desktop app.
 2. `POST /org/t/:t/buy` `{ kind }` → `{ url: '/org/buy?p=<ticket>' }`. The ticket is signed and names the team, the
@@ -2336,13 +2351,21 @@ subscription that ends takes its seats away on its last day (§12.8).
 billing = { state: 'trial' | 'paid' | 'late' | 'readonly' | 'unpaid' | 'ended',
             trialEnds, paidUntil, readonlySince, deleteOn, lateSince,
             seats: 10 + extra, members, invitations, over: { since, readonlyOn }?,
-            base: { sub, cancelAtEnd }?, seatSubs: [ { sub, qty, until } ],       // Stripe's ids only for the admin
+            base: { sub, cancelAtEnd }?, seatSubs: [ { sub, qty, until } ],       // Stripe's ids: §12.9's devices only
             lateEnds?,                                  // the admin's, while late: the day a failing payment stops counting
-            sell }                                      // GET billing's answer only (§10.2, §12.9)
+            sell }                                      // true only where a price and Buy may be drawn (§12.9)
 ```
 
-`paidUntil` is the end of the last period actually paid for, never of one nobody has paid for yet (ruling D). `sell`
-is added by the `GET billing` route alone; the sync answer, `hello` and `bill` send the state without it (§5.6).
+`paidUntil` is the end of the last period actually paid for, never of one nobody has paid for yet (ruling D).
+
+**Every device sees its own view, on every road.** One function (`deviceBilling()` in `billing.mjs`, the hook of the
+same name, §25.16) makes what a device is shown, and every road uses it: the answer to `POST /teams`, the sync answer,
+`hello`, the `bill` frame and `GET billing` (rulings-7, 1 and 2). Stripe's ids (`base`, `seatSubs`) go only to an
+admin's device that is not a store app; `sell` is true only for such a device, and only while the base is on sale
+(the link, the key and the webhook all set). A store app is the kind the request's token carries (`play` or `ios`),
+also over a socket (§9.8). `lateEnds` is a date, not an id, and goes to every admin's device, the store apps' too; no
+screen draws it there. As built `lateEnds` is the end of the last period paid plus 30 days to the millisecond, not
+moved to noon by `dayAfter()` as every other deadline is; X3a is putting that right (§22.5).
 
 | Event | Effect |
 |---|---|
@@ -2350,7 +2373,7 @@ is added by the `GET billing` route alone; the sync answer, `hello` and `bill` s
 | `checkout.session.completed`, seats link | A seat subscription is added |
 | `invoice.paid` | `paidUntil` moves on; `late` clears |
 | `invoice.payment_failed` on the base | `late`: still fully usable; the admin is told at once, by banner and email (decision 22). Stripe goes on retrying |
-| `customer.subscription.updated` / `deleted`, base, status `unpaid` or `canceled`, or its period ended | `readonly` from that day; `deleteOn` = that day + 183 days. A subscription has ended only when Stripe says so: one Stripe shows nothing of (`404`) is taken as ended only after 7 days of that, and only past its paid period |
+| `customer.subscription.updated` / `deleted`, base, status `unpaid` or `canceled`, or its period ended | `readonly` from that day; `deleteOn` = that day + 183 days. A subscription has ended only when Stripe says so: one Stripe shows nothing of (`404`) is taken as ended only after 7 days of that, and only past its paid period (§10.11) |
 | the same, for a seat subscription | Its seats go. If members then outnumber seats: the over-seats case (§12.8). Nothing is deleted |
 | `charge.refunded` (in full; a part refund changes nothing), `charge.dispute.created`, `.updated`, `.funds_withdrawn` | The payment is found through its invoice (`/v1/invoice_payments`, which a restricted key may read with Invoices: Read). A base payment undone puts the team back where it would be without it: a trial still inside its 14 days runs on to its own end; otherwise `readonly`, and with no trial the 183 days run from then. A seat payment undone removes those seats. A refund in full, or a dispute lost, lets the team buy again |
 | `charge.dispute.closed` or `.funds_reinstated`, won | What the dispute undid is put back, also after it was first lost (a late win) |
@@ -2372,9 +2395,11 @@ is added by the `GET billing` route alone; the sync answer, `hello` and `bill` s
 - The state is always read back from Stripe's subscription, never taken from the event's own fields, so events out of
   order cannot leave a wrong state.
 - Paying again at any time before deletion makes a read-only team fully editable again (decision 3).
-- **Deadlines take effect at 12:00 UTC on the day after the date the emails name** (`dayAfter()`), so nowhere on earth
-  does a deadline come before its date is over. The deletion day is never less than 8 days from the moment it is set,
-  so the whole last week of warnings is always sent.
+- **The noon rule.** Deadlines take effect at 12:00 UTC on the day after the date the emails and screens name
+  (`dayAfter()`), so nowhere on earth does a deadline come before its date is over. The emails name that last day,
+  and so do the screens (`lastDay()` in `members.js`: "deleted from Vdex's server after <date>"). This is the one
+  place the rule is stated; §10.9, §21.2 and §24 point here. The deletion day is never less than 8 days from the
+  moment it is set, so the whole last week of warnings is always sent.
 
 ### 12.6 Tax
 
@@ -2390,9 +2415,9 @@ this with Stripe in writing before stage C (§24). `download.html`'s price table
 | When | What members see | What the admin sees and gets |
 |---|---|---|
 | A payment fails (`late`) | Nothing | A banner on the Team page: "The card for <team> was declined. Stripe will try again. Update the card to keep the team editable." and one email |
-| The base subscription ends unpaid, or the trial ends unpaid (`readonly`) | A banner on every team screen: "<team> is read-only: its subscription has ended. Ask your admin." Nothing can be changed; everything can be read, and Download everything works | The same banner with **Pay to carry on** (not in the store apps), the date of deletion, and one email |
+| The base subscription ends unpaid, the trial ends unpaid, or a payment is undone (`readonly`) | A banner on the Team page: "<team> is read-only. Ask your admin." (and the line of §15.4 near the switch and where members type). Nothing can be changed; everything can be read, and Download everything works | "<team> is read-only.", the last day before deletion ("deleted from Vdex's server after <date>"), **Pay to carry on** (not in the store apps: §12.9's sentence instead), and one email |
 | The six months | The same | The same |
-| **The last 7 days** | A stronger banner on every team screen: "<team> will be deleted on <date>. Download everything now." A sheet each time the team space is opened, with Download everything | The same banner and sheet, with Pay, Download everything and Archive now; **an email each day** |
+| **The last 7 days** | A stronger banner on the Team page: "<team> will be deleted from Vdex's server after <date>. Download everything now." A sheet (`lastWeekSheet()`) when the last week begins, with Download everything | The same banner and sheet, with Pay, Download everything and Archive now; **an email each day** |
 | The deletion day | "<team> has been deleted from Vdex's server." The device keeps its copy, read-only, and offers **Remove from this device** (a deletion for non-payment has no log entry to prove it, §11.7) | An email. The team is deleted on the server (§10.11) |
 
 Read-only is enforced twice: the server refuses writes (`read-only`), and the team's gate refuses `update()` with a
@@ -2400,8 +2425,18 @@ sentence, so no page pretends to save.
 
 A team is also read-only when a payment was **undone** (a refund in full or a dispute, §12.5). Its read-only email
 says "the payment was undone", not "your subscription has ended" (ruling C9). The billing state does not say which
-cause made a team read-only, so U2's banner must not say "its subscription has ended" for every read-only team: its
-words fit every cause ("<team> is read-only. Ask your admin.", with the date of deletion for the admin).
+cause made a team read-only, so no screen names a cause: the words above fit every one (`closedLine()` and `banner()`
+in `js/org/billing.js`; members' refusals in `members.js` `say()`). One place still names one: the team's gate in
+`space.js` (`WORDS['read-only']`, the toast when a change is refused) says "its subscription has ended"; X3a is
+changing it (§22.5).
+
+As built (U2): the read-only line also counts what waits on this device ("<n> changes made on this device wait, and
+cannot be sent while it is read-only."). The last week's sheet opens when the Team page opens in that week, once a
+visit, and when the week begins while the page is open; X3b makes the shell show it when the team space opens
+(§22.5). A team past its deletion day (or `ended`) shows "<team> has been deleted from Vdex's server." with
+**Remove from this device**, once on the page, and nothing to pay for (`deletedNow()`). A team whose first payment
+has not gone through says so, never a date of 1970. Neither banner nor sheet is shown while the device is out of the
+team (removed, or under the history alert).
 
 ### 12.8 More members than seats (decisions 10 and 20)
 
@@ -2429,14 +2464,18 @@ show this one sentence, and it is the only wording about buying in the store app
 
 > "This team's subscription is managed by its admin. It can't be bought or changed in this app."
 
-- `billing.js` builds every price, Buy and seats control through one function, `window.vdexTeam.sell()`, which is
-  false in a store app, and elsewhere true only while the server's billing answer says `sell: true` (§10.2). As built
-  it is always false, because `sell` reaches only the `GET billing` answer and nothing stores it in `team.billing`
-  (§5.6; open, §22.5). `GET billing` takes Stripe's ids out of its answer for a store app, but the sync answer and the
-  socket's `hello` frame still carry them (`base`, `seatSubs`, `lateEnds`) to an admin's store-app device, since both
-  send the admin's view whatever the device's kind (open, §22.5). Where a store app's address has used its trial, the
-  first-use screens say the same sentence. The server refuses `/t/:t/buy` and `/teams` (while `ORG_APPS` is `join`)
-  for a device of kind `play` or `ios` as well.
+- `billing.js` builds every price, Buy and seats control through one function, `window.vdexTeam.sell()` (its
+  `sells()`), which is false in a store app, and elsewhere true only while the device's billing view says
+  `sell: true`. Every road a device hears billing by carries that view (§12.5), so the device stores `sell` with the
+  rest; and no road gives a store-app device, or a member's, a Stripe id. Spec 138 reads every answer and frame a
+  store-app admin's device gets, also after it signed in again from the web as a store app, and finds none. Where a
+  store app's address has used its trial, the first-use screens say the same sentence. The server refuses
+  `/t/:t/buy` (`apps`) and `/teams` (while `ORG_APPS` is `join`) for a device of kind `play` or `ios` as well.
+- In the store apps the admin's words leave out what would steer to a payment (U2): over seats says "Remove someone
+  first." with no "or add seats"; the late banner and the subscription line drop Stripe, Link and the card and say
+  §12.9's sentence; Delete this team does not name Link.
+- In the desktop app **Buy** and **Add seats** open `https://vdex.crowmade.app/org/buy?p=…` (`SITE` in
+  `js/version.js`) in the system browser, never the app's local address.
 - Members of a paid team sign in and use it in the store apps exactly as elsewhere.
 - With `ORG_APPS=join` the store apps' first-use question offers Personal and Join a team. `ORG_APPS=on` adds Start a
   team (a trial; still no price). That switch needs no app release.
@@ -2445,8 +2484,11 @@ show this one sentence, and it is the only wording about buying in the store app
   app: it can join and use a team, and shows no price. The guides and the organisation terms say so ("on an Android
   phone with the Vdex app, buy on a computer").
 - **The personal licence's bar** (`js/licence.js`) is not the organisation's: on the iPhone it can carry the App
-  Store's price for the personal licence. While a team shows it is hidden when the personal licence is fine, and
-  otherwise reads "Your own Vdex is read-only. Your team is not affected." with no price and no Buy (U3).
+  Store's price for the personal licence. While a team shows it is drawn only when the person's own Vdex is
+  read-only, and then reads "Your own Vdex is read-only. Your team is not affected." with no price and no Buy (the
+  trial's last week and a pending payment draw no bar there). Its **Details** in a team are one fixed line ("Your own
+  Vdex can still be changed.", or the read-only line), "This is about your own Vdex. Your team is not affected; its
+  licence is separate. Show My Vdex to put this right.", and no buttons (U3).
 - Spec 136 opens every team screen in every billing state on the Play and iPhone stand-ins and fails on any currency
   amount, "Buy", "seats" control, or link to `/org/buy`, `/buy` or `download.html` anywhere on a team screen.
 
@@ -2707,16 +2749,13 @@ to bottom:
 | Devices per person | 5 | 5 |
 | Requests a day | 5,000 | 100,000 (read-only: 1,000) |
 
-**How the day is counted, as built** (§10.8): every request of a team's device counts once; one member's devices
-together may use at most a quarter of the day, so one member cannot use up the team's day. An admin's membership
-changes (`drop`, `remove`, `lapse`, `uninvite`, `rotate`, `pages`), the admin's `end`, and the sync and log reads an
-admin's device needs for them are counted but **never refused for the day**, so a team that has used its day can still
-be put right or deleted. An admin's billing look and Buy's ticket are **never refused for the day** either, so it can
-always pay; a member's billing look counts and can be refused like any other request. The Meter is told at most the
-team's own day, so what goes past it never counts toward the brakes.
+How the day is counted, and what an admin's device is never refused for it (`DAY_FREE_OPS`, `BILL_FREE_HOOKS`, the
+Meter told at most the team's own day), is §10.8's row "A team": so a team that has used its day can still be put
+right, deleted, or paid for.
 
-At 80% of a quota the admin sees a line on the Team page; at 100% uploads (or text writes) are refused with words that
-say what to do: archive old bookings, delete files, or add seats.
+At 80% of a quota the admin sees a line under the Usage meters on the Team page; at 100% uploads (or text writes) are
+refused with words that say what to do: archive old bookings, delete files, or add seats ("add seats" only where
+`sell()` is true).
 
 ### 16.2 Before the first team pays: Workers Paid from the beta on, and nothing beyond it
 
@@ -3010,9 +3049,11 @@ It must say, and may promise no more than:
 
 With the data processing agreement as its own annex. Marked "Draft: not in force" until the lawyer has finished both.
 It covers: who the customer is (the organisation; the admin acts for it); seats; the trial; price, renewal, tax; what
-happens when payment stops (§12.7, with the dates: deadlines fall at 12:00 UTC on the day after the date named, and
-after a maintenance stop every deadline moves on by the time stopped and a day more); deleting a team cancels its
-subscriptions at once and refunds nothing automatically (§12.3); over seats; the archive and that copies are the
+happens when payment stops (§12.7, with the dates: the noon rule of §12.5, and after a maintenance stop every
+deadline moves on by the time stopped and a day more); deleting a team cancels its subscriptions at once and refunds
+nothing automatically, and a subscription that pays for nothing (for a team that is gone, a ticket spent or never
+good, a second base, an older refunded base) is cancelled at once and listed for a refund by hand (§12.3, ruling 7);
+over seats; the archive and that copies are the
 customer's to keep; the recovery key and what losing it means; acceptable use; the end-to-end limit; liability; the
 consumer-law saving clauses where a customer is a consumer. The store apps: §12.9's sentence, word for word (DOC-9).
 The flows show it with a tick box and record `ORG_TERMS_VERSION` (in the log for the admin; in the join request for a
@@ -3145,17 +3186,19 @@ commit; the commit message says what was run.
 **B. Owner beta.**
 - **The account moves to Workers Paid first** (5 USD a month): the server does not fit the free plan's processor
   time (§16.2). `ORG_PLAN` stays `free`: that keeps the brakes on unpaid teams.
-- The owner sets `ORG_PLACE` (before anything else, and tests `eu` live: §20.4 point 5), `ORG_BETA_EMAILS`, the Stripe
-  sandbox's set-up below, then `ORG=beta`, and runs §20.4's checklist.
+- The owner sets `ORG_PLACE` (before anything else, and tests `eu` live: §20.4 point 5), `ORG_BETA_EMAILS`, the
+  sender of team emails (`ORG_MAIL_FROM`: the `teams` mailbox at vdex.crowmade.app verified in Resend, or the
+  licence's sender; §24 item 7), the Stripe sandbox's set-up below, then `ORG=beta`, and runs §20.4's checklist.
 - **Stripe, in the sandbox now and again in live mode at C**, in the Cloudflare dashboard (the `vdex` Worker,
   Variables and Secrets) and in Stripe's:
   1. two Payment Links: the base subscription, yearly; the seats, yearly, with an adjustable quantity; no trial at
      Stripe's end. Their addresses go in `ORG_BUY_URL` and `ORG_SEATS_URL`, their ids in `ORG_PAYMENT_LINKS`
      (`base=plink_…,seats=plink_…`);
   2. a **restricted key** with exactly **Checkout Sessions: Read, Invoices: Read and Subscriptions: Write**, as
-     `ORG_STRIPE_SECRET_KEY`. Write is there for one thing: the server cancels a subscription at once when its team
-     is deleted, or when it pays for nothing (§12.3). It reads subscriptions with the same permission. A sandbox key
-     goes with the sandbox endpoint and a live key with the live one: a key of the other mode is refused;
+     `ORG_STRIPE_SECRET_KEY`. It reads subscriptions with Write, which includes Read. Write is there for one thing:
+     the server cancels a subscription (§12.3). If Stripe refuses a cancellation the server goes on as if it could
+     only read, lists the subscription as still charged, and says so in the admin's email. A sandbox key goes with
+     the sandbox endpoint and a live key with the live one: a key of the other mode is refused;
   3. a webhook endpoint at `https://vdex.crowmade.app/org/stripe-webhook`, with **Snapshot** payloads and API version
      `2025-03-31.basil`, sent the **12 events** of §12.5; its signing secret is `ORG_STRIPE_WEBHOOK_SECRET`;
   4. Billing → Revenue recovery → Retries: "If all retries for a payment fail" → **Cancel the subscription**;
@@ -3529,11 +3572,12 @@ In plain words. Each has a recommendation; nothing here stops the build.
    10 (Cloudflare's own figures, read 2 December 2026). So the 5 dollars a month start with the beta. They are the
    only cost before the first sale, and the first paying team covers them many times over. Leave the setting
    `ORG_PLAN` at `free` until the first team has paid, then set it to `paid`: it keeps the limits on unpaid teams.
-   In the beta, also check that teams are really kept in the EU (the checklist's point 5): no test can.
+   In the beta, set `ORG_PLACE=eu` before anything else and check live that teams are really kept in the EU (the
+   checklist's point 5): no test can.
 3. **Stripe, in writing, before selling**: that the tax code for hosted software for business suits both products;
    how VAT is handled for a business buyer when no VAT number is taken; whether the Billing fee of 0.7% applies.
-4. **The lawyer**: the organisation terms with the data processing annex, and the organisation privacy notice.
-   Nothing is switched on for customers before that.
+4. **The lawyer**: a review of the organisation terms (`org-terms.html`) with the data processing annex, and of the
+   organisation privacy notice (`org-privacy.html`). Nothing is switched on for customers before that.
 5. **An independent security review** of three files (`keys.js`, `log.js`, `envelope.js`) before selling.
    Recommended: every mistake there is a security mistake.
 6. **Apple and Google, in writing**, before teams can be started inside the store apps.
@@ -3543,7 +3587,10 @@ In plain words. Each has a recommendation; nothing here stops the build.
    restricted key with exactly Checkout Sessions: Read, Invoices: Read and Subscriptions: Write; the webhook with
    Snapshot payloads and its 12 events; and Revenue recovery set to cancel a subscription when every retry fails. The
    steps are in §22.4. "Write" is there so the server can stop charging for a team that is deleted, or for a payment
-   that bought nothing; it is used for nothing else.
+   that bought nothing; it is used for nothing else. Two things only Stripe can answer, to find out in the sandbox
+   before selling (§20.4 point 6): **whether a Managed Payments seller may cancel a subscription by the API** (if not,
+   the server goes on as if it could only read, and you stop such subscriptions by hand from your list), and
+   **whether the `charge.*` events (refunds and disputes) reach the webhook** under Managed Payments.
 
 **To know**
 
@@ -3581,8 +3628,8 @@ In plain words. Each has a recommendation; nothing here stops the build.
     Stripe by hand and mark it "Taken care of". If Stripe ever refuses a cancellation, the team is still deleted, the
     subscription is listed as still being charged, and the admin is emailed how to stop it at Link. The log lines
     that need you (§10.10, and `docs/organisations.md`) say when this happened.
-20. **Deadlines fall at noon, UTC, on the day after the date an email names**, so nobody anywhere loses a day. After
-    a maintenance stop, every deadline moves on by the time stopped and one day more.
+20. **Deadlines fall at noon, UTC, on the day after the date an email names** (§12.5), so nobody anywhere loses a
+    day. After a maintenance stop, every deadline moves on by the time stopped and one day more.
 
 ---
 
@@ -3901,15 +3948,20 @@ logiShell = {
 ### 25.16 Between S1 and S2 (`cloudflare/org/index.mjs`), as built
 
 S1's code calls S2's through one object, `hooks`, which S1 fills with stand-ins. S2 replaces them in its marked block
-(`/* ---- org: S2 ---- */`) with `Object.assign(hooks, { billing, mayWrite, maySeat, quota, onStart, onAlarm, mail,
-onEnd, call, routes: { buy, buyTicket, billing: billingRoute, webhook, admin, price } })`, and changed in S1's files
-only what the merge with S1 agreed (§22.5): the notices' reserve and the `lastweek` and `owed` tables of `meter.mjs`,
-`op_end`'s call to `onEnd`, `DAY_FREE_OPS` and `BILL_FREE_HOOKS` in `team.mjs`.
+(`/* ---- org: S2 ---- */`) with `Object.assign(hooks, { billing, deviceBilling, mayWrite, maySeat, quota, onStart,
+onAlarm, mail, onEnd, call, routes: { buy, buyTicket, billing: billingRoute, webhook, admin, price } })`, and changed in
+S1's files only what the merge with S1 agreed (§22.5): the notices' reserve and the `lastweek` and `owed` tables of
+`meter.mjs`, `op_end`'s call to `onEnd`, `DAY_FREE_OPS` and `BILL_FREE_HOOKS` in `team.mjs`. X2 (rulings-7) added
+`deviceBilling`, moved `onEnd` into `billing.mjs`, and split `append()` (below).
 
 ```js
 hooks = {
   billing(team, { admin }) → billing,                 // §12.5's state; members get it without Stripe's ids.
                                                       // Stand-in: { state: 'trial', trialEnds: null, seats: 10, members, invitations }
+  deviceBilling(team, { admin, store }) → billing,    // what one device is shown, on every road (§12.5): Stripe's ids
+                                                      // and `sell` only for an admin's device that is not a store app.
+                                                      // store: the token's kind is play or ios. Stand-in: billing() with
+                                                      // sell: false
   mayWrite(team, mid) → true | 'read-only' | 'over-seats',                  // stand-in: true
   maySeat(team) → true | 'seats' | 'over-seats' | 'read-only',              // stand-in: members + invitations < 10
   quota(team) → { text, files, requestsDay },                               // stand-in: the trial's
@@ -3917,11 +3969,12 @@ hooks = {
   onAlarm(team, now, { paused }) → next time | null,  // S1's alarm calls it after its own work. `paused`: milliseconds the
                                                       // server was closed since the alarm last ran open: add them to
                                                       // every deadline (§10.11)
-  onEnd(team, body),                                  // the admin's POST end, inside the team's queue, before the
-                                                      // entry is taken: cancels the subscriptions; if Stripe cannot
-                                                      // be reached (`server`) the team stays; if Stripe refuses a
-                                                      // cancellation the team is still deleted and the admin is
-                                                      // emailed (§12.3). Stand-in: none
+  onEnd(team, body),                                  // the admin's POST end, inside the team's queue, after the
+                                                      // entry passed verify() and before commit(): cancels the
+                                                      // subscriptions; if Stripe cannot be reached (`server`) the
+                                                      // team stays; if Stripe refuses a cancellation the team is
+                                                      // still deleted and the admin is emailed (§12.3). It repeats
+                                                      // none of the entry's checks. Stand-in: none
   call(team, name, body, me) → { status, body },      // runs inside the team's object, for a route of S2's. The names:
                                                       // buyTicket, buyUse, billing, checkout, subscription, undo, admin
   mail(team, kind, queued) → { subject, text, html } | null,               // the words of a queued notice, made when
@@ -3941,7 +3994,8 @@ team = { tid, env, now(), state,                      // state: the log's state
   made,                                               // { at, place, trial, why: 'free' | 'used' | 'full' }
   kv: { get(k), put(k, v) },                          // S2's own keys in the team's storage
   counts() → { members, invitations },                usage() → { text, files },
-  broadcast(frame, pred),                             billingChanged(),      // a `bill` frame to every socket
+  broadcast(frame, pred),                             billingChanged(),      // a `bill` frame to every socket, each
+                                                                            // with that device's own view
   setAlarm(at),                                       queueMail(kind, data), // to the admin
   adminAddress(),                                     ticket(kind, id, exp),
   destroy({ keepLog }),                               // keepLog: the admin's end (7 days of log); false: nothing kept
@@ -3950,7 +4004,15 @@ team = { tid, env, now(), state,                      // state: the log's state
 
 Also there for S2: `signTicket()` and `readTicket()` in `secrets.mjs`; the Meter's operations `sub-set`, `sub-get`,
 `sub-drop`, `trial-end`, `trial-clear`, `team-gone`, `totals`, and S2's own `last-week`, `owed-put`, `owed-list`,
-`owed-drop`, and `mail-take` with the notice's `kind`; the `events` and `tickets` tables. The Meter counts team kinds
+`owed-drop`, `owed-cancelled` (`{ sub, why }`: an `uncancelled` entry a later cancellation put right, §10.6), and
+`mail-take` with the notice's `kind`; the `events` and `tickets` tables.
+
+`team.mjs` as built by X2, beside S1's (internals, not hooks): `verify(b, x, opts)` → what `commit()` takes, with
+`hooks.onEnd` between them for `end` (§7.5); `device(x)` gives `kind`, from the token (`kindOf(x)`; the `devs` row
+only where the token has none), and a socket's attachment is `{ did, mid, admin, scopes, kind }`; `billingFor(me)`
+calls `deviceBilling`; `billFrames()` sends each socket its own `bill` frame; `bump(room)` and `roomV(room)` keep the
+`roomv` counters (§10.4); `roomsFor(me, { quiet })` lists rooms through one scope test, with the rooms that have a
+counter and no message when `quiet`. The Meter counts team kinds
 `paid` and `late` as paid, and everything else as under the brakes.
 
 S2's modules export, as built:
@@ -3958,6 +4020,7 @@ S2's modules export, as built:
 ```js
 // billing.mjs
 PAYING, OVER, HOLD                                    // Stripe's paying states; those never come back from; a held purchase
+deviceBilling(team, { admin, store }), onEnd(team)    // the hooks of those names (X2)
 lateGrace() → ms                                      dayAfter(t) → 12:00 UTC on the day after t's date
 moved(t, add)                                         shop(env) → { base, seats, sells(kind) }
 stripe(env, path) → body | null                       cancel(env, id) → 'done' | 'refused' (or throws 'server')
@@ -3972,7 +4035,8 @@ price, buyTicket, buy, billingRoute, webhook          // the routes
 dateOf(t), NOTICES (the 8 kinds), noticeMail(kind, data), stale(team, kind, data), mail(team, kind, queued),
 noticesDue(bill, view, t), nextNotice(bill, view, t)
 // alarms.mjs
-onStart(team), onEnd(team, body), onAlarm(team, t, { paused })
+onStart(team), onAlarm(team, t, { paused })           // (its old onEnd(team, body) is still exported and called by
+                                                      // nothing: X3a takes it out)
 // admin.mjs
 admin (the route), adminCall(team, body)              // ops: look, owed, owed-done, trial-days, allow-start, totals
 ```
@@ -3999,9 +4063,16 @@ org.set({ vars, limits, skew, reset })                org.skew(ms)           org
 org.mail                                              // every email "sent": { to, from, subject, text, html, key, at }
 org.codeFor(email, { after }) → code | null           org.settle()           org.mailStatus
 org.logs                                              // every line the Worker logged: { level, message }
-org.peek({ team | mailbox | trial | meter | name })   org.alarm({ team | mailbox | meter })
+org.peek({ team | mailbox | trial | meter | name })   org.alarm({ team | mailbox | meter })    // the Meter's peek
+                                                      // includes `lastweek` and `owed`
 org.cpu({ entries, wraps })                           // processor time of reduce() and checkWrap(), inside workerd
 org.hooks({ mayWrite, maySeat, seats, state, quota } | { reset: true })      // stands in for S2 through the real `hooks`
+                                                      // (deviceBilling too)
+org.flush(within = 6000) → { ran }                    // POST /_test/flush: runs now every object's alarm that is due
+                                                      // within that many ms, up to 10 rounds (each object also answers
+                                                      // /_due?within). A spec calls it before it moves the clock, so an
+                                                      // alarm set for before the jump runs at its own time. One
+                                                      // object's alarms run one at a time, as on Cloudflare (rulings-7, 15)
 org.trialClear(name)                                  // POST /_test/trial-clear: the trial name may start a trial again
 org.socket(tid, ticket, { ip }) → { ws, frames, wait(type, ms), send(obj), close(), opened }
 org.person(email, { kind, ip }) → Person              org.K                  // { keys, log, envelope, proto }
