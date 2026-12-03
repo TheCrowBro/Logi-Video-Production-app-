@@ -39,7 +39,7 @@ const textOf = (kind, body) => { if (body === null || body === undefined) return
 
 function wire(team) {
   const x = team._;
-  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), archived: () => dropArchived(x), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), Stop };
+  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), keepConflict: (rid, fields) => keepConflict(x, rid, fields), archived: () => dropArchived(x), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), Stop };
   return x;
 }
 
@@ -355,11 +355,16 @@ async function merge(x, rid, kind, loc, row) {
   if (m.merged !== null && text.startsWith('bad:')) return fail('merge');
   if (text === theirText) { x.local.delete(rid); await x.out.done(rid); }
   else { loc.body = m.merged === null ? null : check(kind, m.merged).body; loc.text = text; }
-  if (m.conflicts.length) {
-    const c = { rid, by: row.by, at: Date.now(), fields: m.conflicts.map(f => ({ path: f.path, ...(f.mine === undefined ? {} : { mine: f.mine }), ...(f.theirs === undefined ? {} : { theirs: f.theirs }) })) };
-    x.conflicts.set(row.k, c); await x.db.put('meta', 'conflict:' + row.k, c);
-    x.emit('conflict', { rid, fields: c.fields });
-  }
+  if (m.conflicts.length) await keepConflict(x, rid, m.conflicts, row);
+}
+// The fields of a record to settle (§8.6), kept under its blind key: what is noted now is added to what was noted
+// before and not yet settled, and a field noted again takes the newer note. Nothing noted is ever dropped here.
+async function keepConflict(x, rid, fields, row = null) {
+  const k = row ? row.k : x.ridKey.get(rid), held = row || (k ? x.rows.get(k) : null); if (!k) return;
+  const same = (f, g) => JSON.stringify(f.path) === JSON.stringify(g.path), had = x.conflicts.get(k);
+  const c = { rid, by: held ? held.by : undefined, at: Date.now(), fields: (had ? had.fields.filter(f => !fields.some(g => same(f, g))) : []).concat(fields.map(f => ({ path: f.path, ...(f.mine === undefined ? {} : { mine: f.mine }), ...(f.theirs === undefined ? {} : { theirs: f.theirs }) }))) };
+  x.conflicts.set(k, c); await x.db.put('meta', 'conflict:' + k, c);
+  x.emit('conflict', { rid, fields: clone(c.fields) });
 }
 // An edit that started from an older version than this device now holds (it was made in another tab): merged with
 // the newer one, exactly as if that had arrived while the edit waited.

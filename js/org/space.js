@@ -11,7 +11,7 @@
 // The engine, `team._`, is what the modules of this track share. Each hangs its own part on it (`_.sync`, `_.out`):
 //   tid, db (the cache), me (this Device), api          state, head { n, h }, states (Map n → state), safety (did → code)
 //   ring { scope: { blind, keys: { epoch: bytes } } }    rows (Map blind → the version this device holds, opened)
-//   ridKey (Map rid → blind)                             local (Map rid → an edit that waits: { body, text, base, over, at })
+//   ridKey (Map rid → blind)                             local (Map rid → an edit that waits: { body, text, base, over, at, from })
 //   raw (Map rid → the text of what assemble() last put in the database)   texts (rid → canonical text, kept)
 //   cursor, full { scope: epoch }, floors { blind: ver } billing, usage, closed ('' | 'read-only' | 'over-seats')
 //   gone ('' | 'removed' | 'ended' | 'alert')            notices [], conflicts (Map blind → { rid, fields })
@@ -72,7 +72,13 @@ const EVENTS = ['change', 'unread', 'billing', 'refused', 'conflict', 'notice', 
 // Everything the cache holds of the team, read into the engine. At a start; and again whenever another tab of this
 // browser has written to the cache (§5.7). A record that is unchanged since it was last opened is not opened again;
 // an edit of this tab that is still on its way into the cache is kept.
+// While it reads, the engine's maps are part-way (emptied, then filled and opened again): an edit made on the page in
+// that time is taken only once they are whole, against what the device then holds (changed() waits for it).
 async function load(x) {
+  x.loading = true;
+  try { await loadNow(x); } finally { x.loading = false; }
+}
+async function loadNow(x) {
   const db = x.db, state = await db.get('meta', 'state'), head = await db.get('meta', 'head');
   if (!state || !head) throw new CacheError('gone', 'this device\'s copy of the team is not there');
   const cur = (await db.get('meta', 'cursor')) || {}, bill = (await db.get('meta', 'billing')) || {}, settings = (await db.get('meta', 'settings')) || {};
@@ -100,6 +106,8 @@ async function load(x) {
   const first = !x.out;
   if (first) outbox.list(x.team);                     // (hangs `_.out`)
   await x.out.load(first);
+  x.loading = false;
+  if (x.recheck) { x.recheck = false; changed(x, x.team); }   // what was typed while the cache was read
   sync.assemble(x.team);
   if (x.gone && x.gone !== was) x.emit(x.gone === 'alert' ? 'alert' : 'gone', x.gone === 'alert' ? { ...x.alert } : { why: x.gone });
 }
@@ -260,17 +268,12 @@ function makeTeam(x) {
 const baseOf = (x, rid) => { const had = x.local.get(rid); if (had) return had.base; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return row && row.ok && row.ver > 0 ? { ver: row.ver, body: row.body } : null; };
 // What the device holds of a record now: the edit that waits, or the version the server confirmed.
 const effOf = (x, rid) => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return row && row.ok && row.body ? row.body : null; };
+const rowOf = (x, rid) => { const k = x.ridKey.get(rid); return k ? x.rows.get(k) || null : null; };
 const confirmedText = (x, rid) => { if (has(x.texts, rid)) return x.texts[rid]; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return (x.texts[rid] = row && row.ok && row.ver > 0 ? x.sync.text(kindOf(rid), row.body) : 'gone'); };
 
 // A field the person typed over without having seen the value another device had just put there: theirs is kept as
-// it would be by a merge (§8.6), so that the person can still use it.
-function unseen(x, rid, fields) {
-  const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; if (!row) return;
-  const had = x.conflicts.get(k), c = { rid, by: row.by, at: Date.now(), fields: had ? had.fields.filter(f => !fields.some(g => JSON.stringify(g.path) === JSON.stringify(f.path))) : [] };
-  for (const f of fields) c.fields.push({ path: f.path, ...(f.mine === undefined ? {} : { mine: f.mine }), ...(f.theirs === undefined ? {} : { theirs: f.theirs }) });
-  x.conflicts.set(k, c); x.db.put('meta', 'conflict:' + k, c).catch(oops);
-  x.emit('conflict', { rid, fields: clone(c.fields) });
-}
+// it would be by a merge (§8.6), beside whatever was noted of the record before, so that the person can still use it.
+function unseen(x, rid, fields) { if (rowOf(x, rid)) x.sync.keepConflict(rid, fields).catch(oops); }
 
 /* ------------------------------------------- what changed (store.update) ------------------------------------------- */
 // Runs after every update() on the team's database (§8.8). Each record that differs from what the server holds is
@@ -279,20 +282,35 @@ function unseen(x, rid, fields) {
 // lacks are taken from the copy before the edit, whatever a form wrote.
 const BLANKS = (() => { const b = store.blankDb ? store.blankDb() : {}; return Object.fromEntries(Object.entries(SINGLE_KIND).map(([field, rid]) => [rid, b[field]])); })();
 function changed(x, t) {
+  if (x.loading) { x.recheck = true; return; }                                         // taken when the cache has been read (load())
   if (x.gone) return;
   const d = t.db, role = x.role(), scopes = x.scopes(), money = scopes.includes('money'), touched = []; let back = false, refused = false;
   const note = (rid, kind, body) => {
     // The page may show a record as it was before a version taken in a moment ago (a pull, or a push's answer,
     // takes a version in before the database is drawn again from it). Then only what the person changed of what
     // they saw is their edit, put on top of what the device holds now: never the older fields they did not touch.
-    const drawn = x.drawn && x.drawn.get(rid), now = effOf(x, rid); let over = false;
+    // A tab that follows hands its edit over with what its page showed (`from`), and the tab that leads merges it the
+    // same way (js/org/outbox.js); the two cases below that need the server's side are the leader's to say.
+    const drawn = x.drawn && x.drawn.get(rid), now = effOf(x, rid); let over = false, from = drawn !== undefined ? drawn : now;
     if (drawn && now && body !== null && drawn !== now) {
-      try { const m = merge3(kind, drawn, body, now); if (!m.gone && m.merged !== null) { body = m.merged; over = back = true; if (m.conflicts.length) unseen(x, rid, m.conflicts); } } catch (e) { if (!(e instanceof MergeError)) throw e; }
+      try { const m = merge3(kind, drawn, body, now); if (!m.gone && m.merged !== null) { body = m.merged; from = now; over = back = true; if (m.conflicts.length) unseen(x, rid, m.conflicts); } } catch (e) { if (!(e instanceof MergeError)) throw e; }
+    } else if (x.leader && drawn && now && body === null && drawn !== now) {
+      // deleted from the page while the device held a newer version than it showed: the deletion wins, and it is said
+      try { if (merge3(kind, drawn, null, now).gone === 'mine') { const row = rowOf(x, rid); x.sync.notice({ id: 'kept-deleted:' + rid + ':' + (row ? row.ver : 0), kind: 'deleted-over', rid }); } } catch (e) { if (!(e instanceof MergeError)) throw e; }
+    } else if (x.leader && drawn && body !== null && now === null && !x.local.has(rid)) {
+      // edited on the page while the device held another device's deletion of it: asked, never brought back silently
+      const row = rowOf(x, rid);
+      if (row && row.ok && row.ver > 0 && row.body === null) {
+        x.local.set(rid, { body: clone(body), text: x.sync.text(kind, body), base: { ver: row.ver, body: null }, at: Date.now() });
+        x.out.fail(rid, 'deleted').catch(oops);                                      // (marked at once: the outbox never sends it unasked)
+        if (x.drawn) x.drawn.set(rid, x.local.get(rid).body);
+        touched.push(rid); return;
+      }
     }
     const text = x.sync.text(kind, body), cur = x.local.get(rid);
     if (text === confirmedText(x, rid) || (!cur && has(BLANKS, rid) && confirmedText(x, rid) === 'gone' && text === x.sync.text(kind, BLANKS[rid]))) { if (cur) { x.local.delete(rid); touched.push(rid); if (x.drawn && !over) x.drawn.set(rid, effOf(x, rid)); } return; } // as the server holds it: nothing waits
     if (cur && cur.text === text && !cur.over) return;
-    x.local.set(rid, { body: body === null ? null : clone(body), text, base: baseOf(x, rid), at: Date.now() });
+    x.local.set(rid, { body: body === null ? null : clone(body), text, base: baseOf(x, rid), at: Date.now(), ...(x.leader ? {} : { from: cur && has(cur, 'from') && x.dirty && x.dirty.has(rid) ? cur.from : from }) });   // (edits not yet handed over: from what the page showed before the first)
     if (x.drawn && !over) { if (body === null) x.drawn.delete(rid); else x.drawn.set(rid, x.local.get(rid).body); }   // what the page shows now
     touched.push(rid);
   };
