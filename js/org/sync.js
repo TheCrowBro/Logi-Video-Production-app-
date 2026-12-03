@@ -145,8 +145,11 @@ async function afterLog(x, before, entries) {
   // A page given (back) to this device: the server's cursor may still stand where this device last read that page
   // (it learned of the loss outside a pull, from a record or a message naming a newer head, and dropped its records),
   // so the pulls start again from the first page, and every record of the page comes again (§8.4).
-  if (before && x.cursor && now.some(s => !had.includes(s))) { x.cursor = ''; await x.db.put('meta', 'cursor', { c: '', full: x.full }); }
-  if (lost.length || now.some(s => !had.includes(s))) doAssemble(x);
+  // A page gained has no mark "read whole up to this key" yet: a mark left from before the page was lost (a cache an
+  // older Vdex wrote) would refuse the page's older records for good.
+  const gained = now.filter(s => !had.includes(s));
+  if (before && gained.length) { for (const s of gained) delete x.full[s]; if (x.cursor) x.cursor = ''; await x.db.put('meta', 'cursor', { c: x.cursor, full: x.full }); }
+  if (lost.length || gained.length) doAssemble(x);
   if (x.out) x.out.kick();                                           // a scope may have fallen due: this device changes its key (§7.4)
   const admin = st.members[mid].role === 'admin';
   for (const e of entries) {
@@ -196,7 +199,7 @@ async function dropScopes(x, lost) {
   }
   for (const s of lost) { delete x.ring[s]; delete x.full[s]; }
   const rooms = lost.includes('bookings') ? [...x.chats.keys()].filter(r => scopeOfRoom(r) === 'bookings') : [];
-  await x.db.tx(['recs', 'meta'], t => { for (const k of dels) t.del('recs', k); t.put('meta', 'floors', x.floors); t.put('meta', 'ring', x.ringOut()); });
+  await x.db.tx(['recs', 'meta'], t => { for (const k of dels) t.del('recs', k); t.put('meta', 'floors', x.floors); t.put('meta', 'ring', x.ringOut()); t.put('meta', 'cursor', { c: x.cursor, full: x.full }); }); // the page's mark goes with it
   for (const r of rooms) await dropRoom(x, r);
 }
 

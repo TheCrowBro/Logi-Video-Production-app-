@@ -842,17 +842,27 @@ async function manyGroup(browser, org) {
   // back the same way.
   // The server's cursor still stands where this device last read the page: the pull starts again from the first page.
   const SYNCP = u => /\/org\/t\/[^/]+\/sync$/.test(u.pathname);
+  const markBefore = await b.page.evaluate(() => O.team._.full.crew || 0);
   await b.ctx.route(SYNCP, route => route.abort('connectionrefused'));
   const say = (d, text) => d.page.evaluate(async t => { await O.outbox.message(O.team, { room: 'g', text: t }); await O.settle(); }, text);
   await a.page.evaluate(async mid => { await O.team.admin.pages(mid, ['bookings', 'gear', 'venues']); await O.settle(); }, j.mid);
   await say(a, 'TEAM-SECRET crew is away for now');
   const lostOut = await b.page.evaluate(async () => ({ gone: await O.wait(async () => { await O.team._.tail('g').catch(() => null); return !O.team.me.pages.includes('crew'); }, 12000), crew: O.team.db.crew.length, cursor: !!O.team._.cursor }));
+  // Vdex on b is closed and opened again before the page comes back (its pulls still fail). The page's mark ("read
+  // whole up to this key") goes with the page, on the disk too, or the records older than it would be refused for good
+  // once the page is back (X3a review, 2). A cache written by an older Vdex can still carry such a mark: it is planted
+  // here, and the page given back must still come whole.
+  const lostMark = await b.page.evaluate(async () => { const cur = (await O.team._.db.get('meta', 'cursor')) || {}; return { mem: 'crew' in O.team._.full, disk: 'crew' in (cur.full || {}) }; });
+  await b.page.evaluate(async mark => { const db = O.team._.db, cur = (await db.get('meta', 'cursor')) || {}; await db.put('meta', 'cursor', { c: cur.c || '', full: { ...(cur.full || {}), crew: mark } }); }, markBefore);
+  await b.page.close(); await openPage(b); await b.page.evaluate(recTools);
+  await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); });
   await a.page.evaluate(async mid => { await O.team.admin.pages(mid, ['bookings', 'crew', 'gear', 'venues']); await O.settle(); }, j.mid);
   await say(a, 'TEAM-SECRET crew is back');
   const backOut = await b.page.evaluate(async () => ({ back: await O.wait(async () => { await O.team._.tail('g').catch(() => null); return O.team.me.pages.includes('crew'); }, 12000), crew: O.team.db.crew.length }));
   await b.ctx.unroute(SYNCP);
   r = await b.page.evaluate(async () => { await O.wait(async () => { await O.pullNow().catch(() => null); return O.team.db.crew.length === 2; }, 15000); const t = O.team; return { crew: t.db.crew.map(x => x.id).sort().join(), name: (O.get('crew', 'c9') || {}).name, keys: t._.ring.crew ? Object.keys(t._.ring.crew.keys).length : 0 }; });
   ok('a page taken away and given back while the device learned both outside a pull (a message naming a newer head) comes back whole: the pull starts again from the first page (X3a, 8)', lostOut.gone && lostOut.crew === 0 && lostOut.cursor && backOut.back && r.crew === 'c1,c9' && r.name === 'TEAM-SECRET new person' && r.keys >= 2, [lostOut, backOut, r]);
+  ok('…and the lost page\'s mark leaves the disk with it, and a mark left there (by an older Vdex) is dropped when the page comes back, even after Vdex was closed and opened again in between: no record of the page is refused as too old', markBefore >= 2 && !lostMark.mem && !lostMark.disk && r.crew === 'c1,c9', [markBefore, lostMark, r]);
 
   // --- a booking whose last day is 12 months back leaves every list; nothing is deleted ---
   await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'old1', title: 'TEAM-SECRET long ago', date: O.today(-400), endDate: O.today(-399), status: 'Completed', crew: [], gear: [], kits: [] }); O.store.upsert('bookings', { id: 'old2', title: 'TEAM-SECRET edited last month', date: O.today(-500), editDays: [{ id: 'e1', date: O.today(-30) }], status: 'Completed', crew: [], gear: [], kits: [] }); await O.settle(); O.sync.assemble(O.team); });
