@@ -631,14 +631,15 @@ async function filesGroup(browser, org) {
     }
     list[0].thumb = 'data:text/html;base64,PGgxPmhpPC9oMT4='; list.push({ ...list[2], name: 'TEAM-SECRET odd thumb.jpg', thumb: 'javascript:document.title="ran in Vdex"' });
     list.push({ ...list[2], name: 'TEAM-SECRET drawn thumb.jpg', thumb: 'data:image/svg+xml;base64,' + btoa(drawing) });
+    list.push({ ...list[0], name: 'TEAM-SECRET ../../where:it*goes?.html', thumb: '' });
     await O.outbox.message(O.team, { room: 'g', text: 'TEAM-SECRET mixed files', files: list }); await O.settle();
     return list.map(f => f.type);
   });
   r = await until(async () => { const m = (await msgs(a)).pop(); return m.text === 'TEAM-SECRET mixed files' && m; }, 20000);
-  ok('a file sent as a web page or as an SVG drawing is shown by name and size only, never as a picture, whatever thumbnail its message carries; a thumbnail that is not a JPEG data address is not used', r && r.files.length === 5 && !r.files[0].pic && r.files[0].thumb === '' && !r.files[1].pic && r.files[1].thumb === '' && r.files[2].pic && /^data:image\/jpeg/.test(r.files[2].thumb) && !r.files[3].pic && r.files[3].thumb === '' && r.files[0].name === 'TEAM-SECRET page.html', r && r.files);
+  ok('a file sent as a web page or as an SVG drawing is shown by name and size only, never as a picture, whatever thumbnail its message carries; a thumbnail that is not a JPEG data address is not used', r && r.files.length === 6 && !r.files[0].pic && r.files[0].thumb === '' && !r.files[1].pic && r.files[1].thumb === '' && r.files[2].pic && /^data:image\/jpeg/.test(r.files[2].thumb) && !r.files[3].pic && r.files[3].thumb === '' && r.files[0].name === 'TEAM-SECRET page.html', r && r.files);
   ok('…nor is a thumbnail that is a data address of another kind (an SVG drawing), even on a JPEG: no picture is drawn from it', r && r.files[4].name === 'TEAM-SECRET drawn thumb.jpg' && !r.files[4].pic && r.files[4].thumb === '' && (await a.page.evaluate(s => [...document.querySelectorAll(s + ' img')].every(i => /^(data:image\/jpeg;base64,|blob:)/.test(i.src)), S)), r && r.files[4]);
-  await a.page.evaluate(() => { window.__made = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = b => { window.__made.push(String(b && b.type)); return make(b); }; });
-  for (const [i, name] of [[0, 'TEAM-SECRET page.html'], [1, 'TEAM-SECRET drawing.svg']]) {
+  await a.page.evaluate(() => { window.__made = []; window.__names = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = b => { window.__made.push(String(b && b.type)); return make(b); }; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { window.__names.push(this.hasAttribute('download') ? this.getAttribute('download') : null); return click.call(this); }; });
+  for (const [i, name] of [[0, 'TEAM-SECRET page.html'], [1, 'TEAM-SECRET drawing.svg'], [5, 'TEAM-SECRET .._.._where_it_goes_.html']]) {
     const pagesBefore = a.ctx.pages().length;
     [dl] = await Promise.all([a.page.waitForEvent('download'), a.page.evaluate(([s, i]) => { [...document.querySelectorAll(s + ' .org-msg')].pop().querySelectorAll('.org-file')[i].click(); }, [S, i])]);
     saved = fs.readFileSync(await dl.path()); await sleep(300);
@@ -646,7 +647,9 @@ async function filesGroup(browser, org) {
     ok(`a tap on ${name} offers it only as a file to save: no viewer, no frame, no new page, no navigation, and nothing in it runs in Vdex`, dl.suggestedFilename() === name && /TEAM-SECRET/.test(saved.toString()) && !r.view && r.frames === 0 && r.title !== 'ran in Vdex' && a.ctx.pages().length === pagesBefore && r.href === URL0, [dl.suggestedFilename(), r]);
   }
   r = await a.page.evaluate(() => window.__made);
-  ok('…and what is handed to the browser to save is a plain file each time: it never carries "web page" or "SVG drawing" as its kind, whatever the sender said', r.length === 2 && r.every(t => t === 'application/octet-stream'), r);
+  ok('…and what is handed to the browser to save is a plain file each time: it never carries "web page" or "SVG drawing" as its kind, whatever the sender said', r.length === 3 && r.every(t => t === 'application/octet-stream'), r);
+  r = await a.page.evaluate(() => window.__names);
+  ok('…through a link that only saves (it carries the download attribute), under the sent name cleaned of what would make it a path or a name a disk refuses', r.join('|') === 'TEAM-SECRET page.html|TEAM-SECRET drawing.svg|TEAM-SECRET .._.._where_it_goes_.html', r);
   await a.page.evaluate(s => { [...document.querySelectorAll(s + ' .org-msg')].pop().querySelectorAll('.org-file')[2].click(); }, S);
   await a.page.waitForSelector('.sheet .org-view');
   ok('…while a JPEG, however its type is spelt, is shown in an <img>', await a.page.evaluate(() => document.querySelector('.sheet .org-view').tagName === 'IMG'));
