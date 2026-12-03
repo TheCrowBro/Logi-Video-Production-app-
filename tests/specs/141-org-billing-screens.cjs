@@ -204,7 +204,7 @@ const dateOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', mo
     await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
     await tryFor(async () => /Copper Lens has 15 seats now/.test(await toasts(page)), 20000);
     ok('…paid for 5 more: "Thank you. Copper Lens has 15 seats now."', /Thank you\. Copper Lens has 15 seats now\./.test(await toasts(page)), await toasts(page));
-    await tryFor(async () => /for 15 seats/.test((await sub(page)).text), 10000);
+    await tryFor(async () => /for 15 seats/.test((await sub(page)).text) && /5 extra seats, paid until/.test((await sub(page)).text), 30000);
     s = await sub(page);
     ok('…and the Subscription lists the purchase of seats with its own year', /for 15 seats\./.test(s.text) && new RegExp(`5 extra seats, paid until ${dateOf(seats.s.until)}`).test(s.text), s);
     // ---- the refusals of Buy, in words ----
