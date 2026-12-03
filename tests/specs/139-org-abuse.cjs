@@ -20,6 +20,18 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
   // The honest path, as in spec 132: an admin with a team, and a member invited, signed in, let in and given keys.
   const adminOf = async (org, email, opts) => { const a = await org.person(email, opts); await a.signIn('start'); const r = await a.startTeam(); if (r.status !== 201) throw new Error('no team: ' + J(r.body)); return a; };
   const memberOf = async (org, admin, email, pages, opts) => { const inv = await admin.invite(email, pages, { mail: false }), p = await org.person(email, opts); await p.signIn('join'); await p.join(admin.tid, inv.mid); await admin.sync(); await admin.admit(p.req); await p.joined(); p.cursor = ''; return Object.assign(p, { inv }); };
+  // The Worker counts a requester with no sign-in by the minute of its clock (30 in each): a minute that turned among a
+  // case's tries would rightly count the rest afresh. So such a case makes its tries from the start of a minute of the
+  // Worker's clock, and makes them again from another address (k = 2, 3) should one turn all the same; the clock is put
+  // back after. → { v, tries, turned }
+  const inOneMinute = async (org, run) => {
+    const skew0 = org.now() - Date.now(); let v, tries = 0, turned = true;
+    while (turned && tries < 3) {
+      await org.skew(org.now() - Date.now() + MIN - (org.now() % MIN) + 300);
+      const minute = Math.floor(org.now() / MIN); v = await run(++tries); turned = Math.floor(org.now() / MIN) !== minute;
+    }
+    await org.skew(skew0); return { v, tries, turned };
+  };
   try {
     /* ============ code emails: the requester, the address, a trial team, the day's shares (SEC-04) ============ */
     {
@@ -222,8 +234,8 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       for (let i = 0; i < 22; i++) zs.push((await zed.api('GET', T + '/sync')).body.error);
       const fresh = '/t/t_' + 'N'.repeat(22), ghost = await zed.api('GET', fresh + '/sync');
       ok('a signed-in stranger who has only the team\'s id is `forbidden` 20 times, then answered by the Worker alone, for that team and any other; nothing was counted against the team', J([...new Set(zs.slice(0, 20))]) === J(['forbidden']) && zs[21] === 'busy-day' && ghost.status === 429 && (await peek()).counted === before.counted && (await org.peek({ team: 't_' + 'N'.repeat(22) })).calls === 0, J([zs[0], zs[21], ghost.status]));
-      const anon = []; for (let i = 0; i < 35; i++) anon.push((await org.fetch('/org' + T + '/sync', { ip: '10.70.0.1', token: 'v1.AAAA.' + 'B'.repeat(43) })).status);
-      ok('with no sign-in at all a requester is answered 401 by the Worker, 30 times a minute, then `busy`', anon.slice(0, 30).every(s => s === 401) && anon.slice(30).every(s => s === 429) && (await peek()).calls === mid.calls + 20, J([anon[0], anon[34]]));
+      const { v: anon, tries: anonTries, turned: anonTurned } = await inOneMinute(org, async k => { const st = []; for (let i = 0; i < 35; i++) st.push((await org.fetch('/org' + T + '/sync', { ip: '10.70.0.' + k, token: 'v1.AAAA.' + 'B'.repeat(43) })).status); return st; });
+      ok('with no sign-in at all a requester is answered 401 by the Worker, 30 times a minute, then `busy`', !anonTurned && anon.slice(0, 30).every(s => s === 401) && anon.slice(30).every(s => s === 429) && (await peek()).calls === mid.calls + 20, J([anon[0], anon[34], anonTries]));
       // The log is posted to by the team's devices only. A device that was removed, posting an admission of itself by
       // the recovery key or a link (nothing about it is checked before the head, so it once drew the whole log since):
       // it is told `removed` with exactly what sync tells it, the entries up to its own removal and none after.
@@ -271,13 +283,20 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
     }
 
     /* ---------------------------- sockets without a ticket never reach the object (SEC-05) ---------------------------- */
+    let outsiderTries = 0; // (from how many addresses the outsider's sockets came: one, unless a minute turned among them)
     {
       const live = await bob.live(); await live.wait('hello');
-      const before = await peek(), socks = [];
-      for (let i = 0; i < 40; i++) socks.push(org.socket(tid, i % 2 ? '' : 'v1.' + 'A'.repeat(30 + i) + '.' + 'B'.repeat(43), { ip: '10.71.0.1' }));
-      await Promise.all(socks.map(s => s.opened)); await sleep(400);
-      const after = await peek(), last = await org.fetch('/org' + T + '/live?k=x', { ip: '10.71.0.1' });
-      ok('an outsider with the team\'s id opens 40 sockets: none opens, the team\'s object is never called, no member is pushed off the live connection, and past 30 in a minute the Worker says `busy`', socks.every(s => s.ws.readyState !== 1 && !s.frames.length) && after.calls === before.calls && after.sockets === 1 && live.ws.readyState === 1 && last.status === 429 && last.body.error === 'busy', J([after.calls - before.calls, after.sockets, last.body]));
+      // (in one minute of the Worker's clock: had one turned among them, the 41st would rightly be `unauthorised`)
+      let before, after, last, later, socks;
+      const { tries, turned } = await inOneMinute(org, async k => {
+        const ip = '10.71.0.' + k; socks = []; before = await peek();
+        for (let i = 0; i < 40; i++) socks.push(org.socket(tid, i % 2 ? '' : 'v1.' + 'A'.repeat(30 + i) + '.' + 'B'.repeat(43), { ip }));
+        await Promise.all(socks.map(s => s.opened)); await sleep(400);
+        after = await peek(); last = await org.fetch('/org' + T + '/live?k=x', { ip });
+        await org.skew(org.now() - Date.now() + 20e3); later = await org.fetch('/org' + T + '/live?k=x', { ip }); // (20 s on: the same minute)
+      });
+      outsiderTries = tries;
+      ok('an outsider with the team\'s id opens 40 sockets: none opens, the team\'s object is never called, no member is pushed off the live connection, and past 30 in a minute the Worker says `busy`', !turned && socks.every(s => s.ws.readyState !== 1 && !s.frames.length) && after.calls === before.calls && after.sockets === 1 && live.ws.readyState === 1 && last.status === 429 && last.body.error === 'busy' && later.status === 429 && later.body.error === 'busy', J([after.calls - before.calls, after.sockets, last.body, later.body, outsiderTries, turned]));
       // A member's own sockets: a new one replaces only that device's older one, so their number is bounded by devices.
       const more = []; for (let i = 0; i < 5; i++) more.push(await bob.live()); await sleep(300);
       ok('…and a signed-in device that opens socket after socket has one: each new one closes its own older one', (await peek()).sockets === 1 && more[4].ws.readyState === 1 && more.slice(0, 4).every(s => !!s.closed) && !!live.closed);
@@ -435,7 +454,9 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       // (workerd itself notes a connection the other side dropped, as when a body is refused unread; those are not the Worker's lines.)
       const every = stops.flatMap(h => h.logs.map(l => l.message)), lines = every.filter(l => l.startsWith('org ')), all = lines.join('\n');
       ok('through all of it the Worker logged refusals and nothing else: the route, the code, the team id; no address, no token, and no server error', lines.length > 50 && lines.every(l => /^org [A-Za-z]+ [a-z0-9-]+( t_[A-Za-z0-9_-]{22})?$/.test(l)) && !/@|example|v1\.|10\.\d+\.\d+/.test(all) && !/ server/.test(all) && every.every(l => l.startsWith('org ') || /disconnected|Broken pipe|kj::/.test(l)), J(lines.filter(l => !/^org [A-Za-z]+ [a-z0-9-]+( t_[A-Za-z0-9_-]{22})?$/.test(l) || / server/.test(l)).slice(0, 5)));
-      ok('…and a flood of requests that are refused for being too many is one line a minute for a requester, not one each', lines.filter(l => l === 'org live busy ' + tid).length === 1 && lines.filter(l => /^org sync busy-day/.test(l)).length <= 4, J([lines.filter(l => l === 'org live busy ' + tid).length, lines.filter(l => /busy-day/.test(l)).length]));
+      // (one line for the outsider's address; were its sockets made again from another, up to two for each before it)
+      const liveBusy = lines.filter(l => l === 'org live busy ' + tid).length;
+      ok('…and a flood of requests that are refused for being too many is one line a minute for a requester, not one each', liveBusy >= 1 && liveBusy <= 2 * outsiderTries - 1 && lines.filter(l => /^org sync busy-day/.test(l)).length <= 4, J([lines.filter(l => l === 'org live busy ' + tid).length, lines.filter(l => /busy-day/.test(l)).length]));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
