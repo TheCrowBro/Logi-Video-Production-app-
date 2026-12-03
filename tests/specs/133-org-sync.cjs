@@ -449,6 +449,8 @@ async function joinTeam(org, a, b, email, pages = ['bookings', 'crew', 'gear', '
 const recTools = () => {
   O.set = (list, id, patch) => O.store.update(db => { const r = db[list].find(x => x.id === id); Object.assign(r, patch); r.updatedAt = Date.now(); });
   O.get = (list, id) => { const r = O.team.db[list].find(x => x.id === id); return r ? JSON.parse(JSON.stringify(r)) : null; };
+  // A booking's room's change counter on the server, as the archive reads it before it makes the copy (rulings-7, 9).
+  O.vOf = async id => { const room = 'b.' + O.team._.ridKey.get('booking:' + id); try { return Number((await O.team._.req('room', { params: { room }, query: { limit: 1 }, quiet: true })).v) || 0; } catch { return 0; } };
   O.text = (lists = ['bookings', 'crew', 'gear', 'kits', 'venues', 'insurance', 'logs', 'projectTemplates', 'myRoles']) => { const d = O.team.db, o = {}; for (const l of lists) o[l] = [...d[l]].sort((x, y) => (x.id < y.id ? -1 : 1)); o.deleted = Object.keys(d.deleted).sort(); return JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v)); };
   O.canon = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x));
   O.pullNow = () => O.sync.pull(O.team, { why: 'test' });
@@ -1018,7 +1020,7 @@ async function chatGroup(browser, org) {
   r = await b.page.evaluate(async room => { const tried = await O.try(() => O.team.admin.archive('b1', { how: 'device', size: 10 })); return { tried, rooms: O.team.rooms().length, held: (await O.team._.db.all('msgs', { from: [room], to: [room, []], keys: true })).length }; }, broom);
   ok('a member cannot archive: the server refuses, and nothing leaves the member\'s device', r.tried.err && r.tried.err.code === 'forbidden' && r.rooms === 2 && r.held >= 1, r);
   peek = await org.peek({ team: tid }); const msgsBefore = peek.count.msgs;
-  r = await a.page.evaluate(async room => { const none = await O.try(() => O.team.admin.archive('nothing', { how: 'device', size: 1 })); const done = await O.team.admin.archive('b1', { how: 'device', size: 4321, where: 'TEAM-SECRET folder on this computer' }); await O.settle(); const t = O.team; return { none, done, bookings: t.db.bookings.length, note: t.archived(), rooms: t.rooms().map(x => x.room).join(), held: (await t._.db.all('msgs', { from: [room], to: [room, []], keys: true })).length, row: [...t._.rows.values()].find(x => x.rid === 'booking:b1').f }; }, broom);
+  r = await a.page.evaluate(async room => { const none = await O.try(() => O.team.admin.archive('nothing', { how: 'device', size: 1 })); const done = await O.team.admin.archive('b1', { how: 'device', size: 4321, where: 'TEAM-SECRET folder on this computer', v: await O.vOf('b1') }); await O.settle(); const t = O.team; return { none, done, bookings: t.db.bookings.length, note: t.archived(), rooms: t.rooms().map(x => x.room).join(), held: (await t._.db.all('msgs', { from: [room], to: [room, []], keys: true })).length, row: [...t._.rows.values()].find(x => x.rid === 'booking:b1').f }; }, broom);
   peek = await org.peek({ team: tid });
   ok('the admin\'s archive() tells the server (signed by the device), which deletes the booking\'s chat and frees its bytes', r.done.ok === true && r.done.freed > 0 && peek.count.msgs < msgsBefore && r.none.err && r.none.err.code === 'not-found', [r.done, peek.count.msgs, msgsBefore]);
   ok('…the booking gets its tombstone, a note stays (what it was, when, where the copy went), and the chat leaves the admin\'s cache', r.bookings === 0 && r.row === 1 && r.note.length === 1 && r.note[0].title === 'TEAM-SECRET shoot' && r.note[0].where === 'TEAM-SECRET folder on this computer' && r.note[0].size === 4321 && r.rooms === 'g' && r.held === 0, r);
@@ -2033,7 +2035,7 @@ async function laterGroup(browser, org) {
 
   // --- an archived booking's room: nothing more is written there, and a device that was away drops it ---
   await away();
-  await a.page.evaluate(async () => { await O.team.admin.archive('b1', { how: 'device', size: 10, where: 'TEAM-SECRET here' }); await O.settle(); });
+  await a.page.evaluate(async () => { await O.team.admin.archive('b1', { how: 'device', size: 10, where: 'TEAM-SECRET here', v: await O.vOf('b1') }); await O.settle(); });
   let r = await b.page.evaluate(async room => { await O.wait(async () => { await O.pullNow(); return O.team.archived().length === 1; }, 8000); const shown = O.team.rooms().map(z => z.room), sent = []; for (let i = 0; i < 4; i++) sent.push(await O.try(() => O.badMsg(room, 'TEAM-SECRET late ' + i))); return { sent, rooms: shown }; }, rooms[0]);
   ok('a member writes into an archived booking\'s room, as a screen that has not caught up would: the server takes nothing there (404), so the room is never numbered again from 1', r.sent.every(x => x.err && x.err.code === 'not-found') && !r.rooms.includes(rooms[0]), r);
   await home();
@@ -2042,7 +2044,7 @@ async function laterGroup(browser, org) {
   // A server that still shows an archived booking's room, with other messages at the places this device held: the
   // device asks it nothing about that room, by a pull or by a frame, and holds nothing of it again.
   await away();
-  await a.page.evaluate(async () => { await O.team.admin.archive('b2', { how: 'device', size: 10, where: 'TEAM-SECRET here' }); await O.settle(); });
+  await a.page.evaluate(async () => { await O.team.admin.archive('b2', { how: 'device', size: 10, where: 'TEAM-SECRET here', v: await O.vOf('b2') }); await O.settle(); });
   await home();
   let asked = 0;
   const fake = { msgs: [3, 2, 1].map(seq => ({ seq, id: 'Z'.repeat(21) + seq, ver: 1, mid: jb.mid, e: 1, f: 0, at: 1, ct: 'AAAA' })), more: false };
@@ -2059,7 +2061,7 @@ async function laterGroup(browser, org) {
   // at a place this device holds in the general chat). Once the log is checked again, the next pull brings no new
   // record: the archived booking's room goes all the same, and nothing of it is asked for.
   await away();
-  await a.page.evaluate(async () => { await O.team.admin.archive('b3', { how: 'device', size: 10, where: 'TEAM-SECRET here' }); await O.settle(); });
+  await a.page.evaluate(async () => { await O.team.admin.archive('b3', { how: 'device', size: 10, where: 'TEAM-SECRET here', v: await O.vOf('b3') }); await O.settle(); });
   await home();
   asked = 0;
   const undo3 = await rewrite(c, p => p.endsWith('/sync'), body => ({ ...body, rooms: (body.rooms || []).map(z => (z.room === 'g' ? { ...z, seq: z.seq + 1 } : z)) }));

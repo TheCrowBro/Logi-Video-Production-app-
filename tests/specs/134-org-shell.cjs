@@ -1300,21 +1300,30 @@ async function heldGroup(browser, org) {
   // A leave held when Vdex was last closed goes on by itself at the next start; while it still waits there, Account's
   // "Stay in the team" stops it too (the engine's leave.cancel()) (rulings-7, 3).
   await part('a leave held from an earlier start, taken back', async () => {
-  const isLog = u => u.pathname.startsWith('/org/') && u.pathname.endsWith('/log');
-  let stopped = 0; const noLeave = route => (route.request().method() === 'POST' ? (stopped++, route.abort('internetdisconnected')) : route.continue());   // (the member writes nothing else meanwhile)
+  // (the leave cannot reach the server meanwhile, as without a connection: the page's own requests to the log fail,
+  // whatever answers them; the member writes nothing else meanwhile)
+  await m.ctx.addInitScript(() => {
+    const f0 = window.fetch;
+    window.fetch = function (input, init) {
+      const url = String((input && input.url) || input).split('?')[0], method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      if (method === 'POST' && /\/org\/.*\/log$/.test(url) && localStorage.getItem('test-no-log')) { localStorage.setItem('test-no-log', String(Number(localStorage.getItem('test-no-log')) + 1)); return Promise.reject(new TypeError('Failed to fetch')); }
+      return f0.apply(this, arguments);
+    };
+  });
   await mount(m.page); await tryFor(async () => (await account(m.page)).buttons.includes('Leave team'), 10000);
   await leaveOffline();
   await closeSheet(m.page); await noSheet(m.page);
-  await m.ctx.route(isLog, noLeave); await m.ctx.setOffline(false);
+  await m.page.evaluate(() => localStorage.setItem('test-no-log', '1')); await m.page.close();   // (Vdex is closed while the leave waits)
+  await m.ctx.setOffline(false);
   await openPage(m); await m.page.waitForSelector('#orgSwitch', { timeout: 20000 }).catch(() => {});
   await mount(m.page);
   await tryFor(async () => /waiting for the connection/.test((await account(m.page)).text), 10000);
-  a = await account(m.page);
+  a = await account(m.page); const stopped = await m.page.evaluate(() => Number(localStorage.getItem('test-no-log')) - 1);
   ok('a leave held when Vdex was last closed, still waiting at this start: Account says so, with "Stay in the team" where Leave team was (rulings-7, 3)', stopped >= 1 && /Leaving Stay Team is waiting for the connection\. You will leave it when the connection is back\./.test(a.text) && a.buttons.includes('Stay in the team') && !a.buttons.includes('Leave team'), [stopped, a]);
   await press(m.page, 'Stay in the team');
   await tryFor(async () => /still in/.test((await look(m.page)).toast), 5000);
   s = await look(m.page);
-  await m.ctx.unroute(isLog, noLeave);
+  await m.page.evaluate(() => localStorage.removeItem('test-no-log'));
   r = await stillIn();
   ok('…and it stops that leave: it says so, and with the connection back the member is still in the team, on this device and on Vdex’s server, and nothing waits to leave', /You are still in Stay Team\. The leave was cancelled\./.test(s.toast) && r.space && r.sw && !r.held.includes('leave') && !!(r.me && r.me.in), [s.toast, r]);
   });
