@@ -16,6 +16,7 @@
 // The shell (js/org/shell.js) calls start() once the team is open and fills its slots with card(), everythingButton()
 // and offers(); pages ask waiting() and bannerText().
 import { h, sheet, toast, announce } from '../util.js';
+import * as U from '../util.js';
 import * as native from '../native.js';
 import * as providers from '../providers.js';
 import * as space from './space.js';
@@ -25,6 +26,8 @@ import { join as joinMoney } from './split.js';
 import { blindOf } from './keys.js';
 import { BILLING, LIMITS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, ROOM_GENERAL, roomOfBooking, scopeOfKind, scopeOfRoom } from './proto.js';
 import { zipWriter, zipSize, planParts, safeName } from '../zip-write.js';
+// unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
+const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
 const MB = 1000 * 1000, MiB = 1024 * 1024;
 const PART = 500 * MB;                  // a zip made where no stream to disk exists is at most this large (§22.5)
@@ -535,7 +538,7 @@ export function card(el, opts = {}) {
     const key = due.map(b => b.id).join();
     if (admin && due.length && key !== shownDue) { shownDue = key; estimate(T, due, drawKept).catch(e => console.warn('org:', e)); }
   };
-  const drawKept = () => { if (T && !dead) draw(); };
+  const drawNow = () => { if (T && !dead) draw(); }, drawKept = () => unpressed(drawNow);   // (not under a press: a run that moves must not take Stop away)
   cards.add(drawKept);
   const offs = T ? [T.on('change', drawKept), T.on('billing', drawKept), T.on('gone', drawKept)] : [];
   el.append(box);
@@ -740,7 +743,7 @@ export function offers(el, opts = {}) {
       } }, 'Archive now')) : null,
       h('div', { class: 'org-offer' }, h('p', null, 'Keep a copy of everything you can read in this team.'), everythingButton(opts)));
   };
-  if (T) off = T.on('change', draw);
+  if (T) off = T.on('change', () => unpressed(draw));
   el.append(box); css().then(draw);
   return () => { off(); if (closeCard) closeCard(); box.remove(); };
 }

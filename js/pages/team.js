@@ -5,11 +5,14 @@
 // it changed, so what is being typed in another part is never lost. js/org/shell.js loads this page by import() only
 // while a team is open, and stands in for it while it cannot be fetched.
 import { h, redrawKeeping, sheet, toast } from '../util.js';
+import * as U from '../util.js';
 import * as store from '../store.js';
 import * as M from '../org/members.js';
 import * as B from '../org/billing.js';
 import { outNote, goneWhy } from '../org/shell.js';
 import { css, storeApp } from '../org/where.js';
+// unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
+const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
 const teamOf = () => (window.vdexTeam && window.vdexTeam.team) || null;
 
@@ -24,10 +27,12 @@ export const team = {
     css('people'); css('shell');
     M.watch(T);
     const offs = [], parts = {};
-    // A part of the page, drawn again by itself (the focus and anything typed in it are kept).
+    // A part of the page, drawn again by itself (the focus and anything typed in it are kept), and not under a press: a
+    // sync or a billing answer must not take away the button being pressed (Save the name after typing a name).
     const part = (key, draw) => {
       const el = h('div', { class: 'org-part', 'data-part': key });
-      parts[key] = () => { if (el.isConnected) redrawKeeping(el, () => el.replaceChildren(...[draw()].flat(Infinity).filter(Boolean))); };
+      const again = () => { if (el.isConnected) redrawKeeping(el, () => el.replaceChildren(...[draw()].flat(Infinity).filter(Boolean))); };
+      parts[key] = () => unpressed(again);
       el.replaceChildren(...[draw()].flat(Infinity).filter(Boolean));
       return el;
     };

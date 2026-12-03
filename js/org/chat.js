@@ -10,6 +10,7 @@
 // card(); pages ask unread(). A room is named by its id (`g`, or `b.<the booking's scrambled id>`), or by its booking:
 // wherever `room` is taken, `{ booking: <a booking or its id> }` does too.
 import { h, sheet, toast, announce, hold, fmtTime, covered } from '../util.js';
+import * as U from '../util.js';
 import * as native from '../native.js';
 import * as space from './space.js';
 import * as sync from './sync.js';
@@ -21,6 +22,8 @@ import * as idb from './idb.js';
 import * as api from './api.js';
 import { blindOf } from './keys.js';
 import { LIMITS, ROOM_GENERAL, roomOfBooking, scopeOfRoom } from './proto.js';
+// unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
+const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
 const KEEP_FULL = 8 * 1024 * 1024;     // a downloaded file up to this size is kept (sealed) for offline reading
 const NET = ['offline', 'timeout', 'server', 'not-ready', 'closed', 'busy', 'busy-day', 'cancelled'];
@@ -486,7 +489,9 @@ function mount(el, opts = {}) {
   }
 
   /* ---- drawing ---- */
-  function render() {
+  // (not under a press: a message arriving must not take away the button being pressed, Try again or a message's menu)
+  function render() { unpressed(drawNow); }
+  function drawNow() {
     if (dead) return;
     if (menu) { stale = true; return; }
     // The keyboard's place is kept across a redraw: on the same message, or on its menu button.
