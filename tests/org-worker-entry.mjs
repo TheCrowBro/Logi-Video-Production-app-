@@ -14,6 +14,8 @@
 //                      billing exists
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
 //                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
+//   POST /_test/bill   ?team=<tid> { sub, set }: changes fields of one subscription in a team's billing record, as no
+//                      route can (a state an older server could leave behind, to show a guard that stands against it)
 //   POST /_test/flush  ?within=<ms>: runs now every team's alarm that is set to go off within that many milliseconds
 //                      (the ones a change sets a second or two ahead), as Cloudflare would have run it by then; again
 //                      for any that sets another, until none is left. A spec that moves the server's clock calls it
@@ -25,6 +27,7 @@
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
 import { testing, stubOf, trialName, thOf, ahOf, trialbox } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
+import { load, save } from '../cloudflare/org/billing.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
 const standIn = { ...hooks };
 
@@ -54,6 +57,13 @@ export class Team extends RealTeam {
       if (at === null || at > Date.now() + within) { if (at === null) alarms.delete(this.state.id.toString()); return json({ ran: false }); }
       await this.alarm(); if ((await this.state.storage.getAlarm()) === at) await this.state.storage.deleteAlarm();
       return json({ ran: true });
+    }
+    if (p === '/_bill') {
+      const b = await request.json(), face = this.face(), bill = load(face), s = bill.subs[b.sub];
+      if (!s) return json({ error: 'not-found' }, 404);
+      for (const [k, v] of Object.entries(b.set || {})) { if (v === null) delete s[k]; else s[k] = v; }
+      save(face, bill);
+      return json({ ok: true, sub: s });
     }
     if (p === '/_peek') {
       const t = tables(this); if (!t.includes('kv')) return json({ exists: false, tables: t, calls: this.calls || 0 });
@@ -115,6 +125,7 @@ async function test(url, request, env) {
     if (!env[binding]) return json({ exists: false, bound: false });
     return stubOf(env, binding, name).fetch('https://object' + path, { method: 'POST' });
   }
+  if (p === '/_test/bill') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_bill', { method: 'POST', body: await request.text() });
   if (p === '/_test/flush') {
     const within = Number(q.get('within')) || 6000; let ran = 0;
     for (let round = 0; round < 10; round++) {
