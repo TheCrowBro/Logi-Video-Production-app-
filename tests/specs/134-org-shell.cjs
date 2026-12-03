@@ -885,14 +885,14 @@ async function accountGroup(browser, org) {
 // at its end whatever happens (the specs after it, 135 and 137, run on the same copy).
 const STUBS = {
   'js/org/chat.js': `const c = (window.__chat = window.__chat || { start: 0, slot: [], open: [], card: 0, gone: 0 });
-export function start() { c.start++; }
+export function start() { c.start++; return Promise.reject(new Error('STUB chat start refused')); }
 export function slot(el, opts) { c.slot.push(opts); el.textContent = 'STUB thread ' + opts.room; return () => { c.gone++; }; }
 export function open(opts) { c.open.push(opts); }
 export function card(el) { c.card++; el.textContent = 'STUB general chat'; }
 export function unread(room) { return { n: 7, mention: true }; }
 `,
   'js/org/archive.js': `const c = (window.__arch = window.__arch || { start: 0, card: 0, offers: 0 });
-export function start() { c.start++; }
+export async function start() { c.start++; throw new Error('STUB archive start refused'); }
 export function card(el) { c.card++; el.textContent = 'STUB archive'; }
 export function everythingButton() { const b = document.createElement('button'); b.className = 'btn ghost'; b.type = 'button'; b.textContent = 'Download everything'; return b; }
 export function offers(el) { c.offers++; el.textContent = 'STUB offers'; }
@@ -952,6 +952,7 @@ async function parts(browser, org) {
     r = await page.evaluate(async () => { for (const id of ['t-thread', 't-arch', 't-all']) document.querySelector('#' + id + ' button').click(); await new Promise(x => setTimeout(x, 1200)); const T = window.vdexTeam; T.chatCard(document.getElementById('t-card')); T.offers(document.getElementById('t-offers')); await T.openChat({ room: 'g', title: 'General' }); await new Promise(x => setTimeout(x, 300)); return { thread: document.getElementById('t-thread').innerText, card: document.getElementById('t-card').innerText, arch: document.getElementById('t-arch').innerText, offers: document.getElementById('t-offers').innerText, all: document.getElementById('t-all').innerText, chat: window.__chat, archive: window.__arch, un: T.unread('g'), tot: T.unread() }; });
     ok('"Try again" fetches the module and fills the place: the thread with its options, the cards, the offers, the Download everything button', r.thread === 'STUB thread g' && r.card === 'STUB general chat' && r.arch === 'STUB archive' && r.offers === 'STUB offers' && r.all === 'Download everything' && JSON.stringify(r.chat.slot) === '[{"room":"g","compact":true}]' && JSON.stringify(r.chat.open) === '[{"room":"g","title":"General"}]', r);
     ok('…a module that arrives after the team opened is started, once', r.chat.start === 1 && r.archive.start === 1, [r.chat.start, r.archive.start]);
+    ok('…a module whose start() fails (a Promise that is refused) is caught: said as a warning, never an error of the page', !d.errors.some(e => /STUB (chat|archive) start refused/.test(e)) && d.said.some(t => /^org: .*STUB chat start refused/.test(t)) && d.said.some(t => /^org: .*STUB archive start refused/.test(t)), [d.errors, d.said.filter(t => /STUB/.test(t))]);
     ok('…a room’s unread count is then the chat’s own; the totals stay the shell’s', r.un.n === 7 && r.un.mention === true && r.tot.n === 0, [r.un, r.tot]);
     r = await page.evaluate(() => { window.__off(); return window.__chat.gone; });
     ok('what chatSlot() gives back takes the thread away again', r === 1, r);

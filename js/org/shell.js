@@ -232,7 +232,7 @@ const parts = {};
 const part = which => parts[which] || (parts[which] = (which === 'chat' ? import('./chat.js') : import('./archive.js')).catch(() => import(`./${which}.js?again=${++tries}`)).then(m => { parts[which].mod = m; begin(which, m); return m; }, e => { delete parts[which]; throw e; }));
 // Each module's start() is called once for a team that is open: when the team opens, or when the module arrives later.
 const begun = {};
-function begin(which, m) { if (!team || begun[which] === team || !m.start) return; begun[which] = team; try { m.start(); } catch (e) { console.warn('org:', e); } }
+function begin(which, m) { if (!team || begun[which] === team || !m.start) return; begun[which] = team; try { Promise.resolve(m.start()).catch(e => console.warn('org:', e)); } catch (e) { console.warn('org:', e); } }
 const WHAT = { chat: 'The chat', archive: 'The archive' };
 function missing(el, which, again) {
   el.replaceChildren(h('p', { class: 'org-missing muted', role: 'status' }, `${WHAT[which]} ${MISSING} `, h('button', { class: 'btn ghost small', type: 'button', onclick: () => { el.replaceChildren(); again(); } }, 'Try again')));
