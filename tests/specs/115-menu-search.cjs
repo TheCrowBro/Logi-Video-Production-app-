@@ -708,7 +708,11 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     d.projectTemplates = [{ id: 'pt0', name: 'Aerial survey', icon: '🚁', base: 'brand', deliverables: [], shots: '', schedule: [], notes: '' }, ...d.projectTemplates, { id: 'pt2', name: 'Charity gala', icon: '🎗️', base: 'event', deliverables: [], shots: '', schedule: [], notes: '' }];
     d.priceList = { ...d.priceList, list: [...Array.from({ length: 36 }, (_, i) => ({ id: 'fill' + i, key: '', desc: `Filming line ${i + 1}`, unit: 'day', price: 100 + i, cat: ['Filming and crew', 'Planning', 'Travel'][i % 3] })), ...d.priceList.list], updatedAt: Date.now() };
   }))); await sleep(300);
+  // …with Settings → Account drawn above them, as on a device told that teams are on (js/org/boot.js): the sections
+  // found are found all the same.
+  await page.evaluate(() => import('./js/org/boot.js').then(m => m.told()));
   at = await pick(page, 'teaser', 'settings', 'Brewery promo');
+  ok('(Settings has Account first, under Report a problem)', await page.evaluate(() => { const t = [...document.querySelectorAll('#page details > summary .ss-title')].map(x => x.textContent); return t[0] === 'Account' && !!document.querySelector('#page details[data-s="Account"]'); }));
   const section = await page.evaluate(() => { const d = [...document.querySelectorAll('#page details.settings-section')].find(x => x.querySelector(':scope > summary .ss-title').textContent === 'Project templates'); return { open: !!d && d.open, groupOpen: !!d && d.parentElement.closest('details').open, text: d ? d.innerText : '', cards: d ? d.querySelectorAll('.list > .card').length : 0 }; });
   ok('a project template opens Settings on Project templates', at.tab === 'settings' && section.open && section.groupOpen && /Brewery promo/.test(section.text), JSON.stringify({ tab: at.tab, open: section.open }));
   ok('…on that template’s own card among the others: in view, outlined and focused', section.cards === 3 && /Brewery promo/.test(at.found) && !/Aerial survey|Charity gala/.test(at.found) && /\bcard\b/.test(at.foundClass) && at.inView && at.focusOnFound, JSON.stringify({ cards: section.cards, found: at.found, cls: at.foundClass, inView: at.inView, focus: at.focusOnFound }));

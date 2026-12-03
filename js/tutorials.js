@@ -377,7 +377,7 @@ export const TUTORIALS = {
     T('Markers for the edit', 'A file for Avid Media Composer, DaVinci Resolve, Premiere Pro or Final Cut Pro, with every note that has the camera’s timecode as a marker there: takes with their rating, ⚑ marks, notes, and the script line each is pinned to. Under each, where to import it.', '.tc-markers'),
   ] },
   settings: { name: 'Settings', page: 'settings', dynamic: () => {
-    const blurbs = { 'General': 'Display & accessibility, your profile, and About & Licence: open it to see the three.', 'Work & billing': 'Project and workflow templates, quotes and invoices, hours and breaks.', 'Storage, sync & backups': 'Link one cloud storage and every device shares one database; below it, export and import backups, restore an automatic cloud backup, load sample data, erase everything.', 'Security': 'A PIN, fingerprint or face unlock, and encrypted data whenever Vdex is locked or in the background.', 'Calendar & email': 'Send bookings to your calendar once, subscribe to a live feed, or keep a two-way sync.', 'Display & accessibility': 'Text size, bigger buttons, contrast, animation and the colour theme, including camera-brand themes.', 'Field tool defaults': 'Your location, units, range-finder camera height and noise-meter calibration.', 'Hours & breaks': 'Standard day, break notifications, default approved break.', 'Quotes & invoices': 'Your rates, price list, tax, numbering, payment terms and bank details.', 'Project templates': 'Your own job types: what a new booking of that kind starts with.', 'Workflow templates': 'The checklists for each job type and each stage.', 'Profile': 'Your name, business and contact details for call sheets, quotes, invoices and the Me page: the one place to change them.', 'Install': 'Add Vdex to your home screen or desktop.', 'About & Licence': 'Version, updates, your licence, the tour and the legal pages.' };
+    const blurbs = { 'Account': 'Whether this Vdex is your own or in a team: start or join a team here, and in a team switch between the two, download everything, see your devices or leave.', 'General': 'Display & accessibility, your profile, and About & Licence: open it to see the three.', 'Work & billing': 'Project and workflow templates, quotes and invoices, hours and breaks.', 'Storage, sync & backups': 'Link one cloud storage and every device shares one database; below it, export and import backups, restore an automatic cloud backup, load sample data, erase everything.', 'Security': 'A PIN, fingerprint or face unlock, and encrypted data whenever Vdex is locked or in the background.', 'Calendar & email': 'Send bookings to your calendar once, subscribe to a live feed, or keep a two-way sync.', 'Display & accessibility': 'Text size, bigger buttons, contrast, animation and the colour theme, including camera-brand themes.', 'Field tool defaults': 'Your location, units, range-finder camera height and noise-meter calibration.', 'Hours & breaks': 'Standard day, break notifications, default approved break.', 'Quotes & invoices': 'Your rates, price list, tax, numbering, payment terms and bank details.', 'Project templates': 'Your own job types: what a new booking of that kind starts with.', 'Workflow templates': 'The checklists for each job type and each stage.', 'Profile': 'Your name, business and contact details for call sheets, quotes, invoices and the Me page: the one place to change them.', 'Install': 'Add Vdex to your home screen or desktop.', 'About & Licence': 'Version, updates, your licence, the tour and the legal pages.' };
     // Groups first, then the sections inside each (the group is opened so they can be pointed at), then the rest.
     // Looked up when the step runs, not when the steps were made: a redraw in between replaces every section.
     const openUp = sel => () => { const live = document.querySelector(sel); for (let p = live && live.parentElement && live.parentElement.closest('details'); p; p = p.parentElement && p.parentElement.closest('details')) p.open = true; };
@@ -404,8 +404,24 @@ export function currentContext() {
   return TUTORIALS[page] ? page : 'around';
 }
 export const stepsFor = key => { const t = TUTORIALS[key]; return t.dynamic ? t.dynamic() : t.steps; };
+// In a team, the set-up walkthrough, the two courses and their practice job and log run in the person's own Vdex
+// (docs/organisations-design.md §5.3): never a sample or practice record in the team's. Asked first; → true once the
+// person's own Vdex shows (at once when it does already, or when teams are not on this device).
+export function personalFirst(what) {
+  const T = window.vdexTeam, sp = store.spaceShown ? store.spaceShown() : null;
+  if (!T || !sp) return Promise.resolve(true);
+  return new Promise(res => {
+    let going = false;
+    const s = sheet('Switch to My Vdex?', h('div', { class: 'stack org-personal-first' },
+      h('p', null, `${what} runs in your own Vdex, not in your team’s, so nothing it makes or changes reaches your team.`),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn primary', type: 'button', onclick: () => { going = true; s.close(); Promise.resolve(T.show('personal')).then(ok => res(ok === true), () => res(false)); } }, 'Switch to My Vdex'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now'))), { onClose: () => { if (!going) res(false); } });
+  });
+}
 // The set-up walkthrough (the first-run tour, and Take the tour again): remembered as seen when it ends.
-export function openSetup(from = 0) {
+export async function openSetup(from = 0) {
+  if (!(await personalFirst('The set-up walkthrough'))) return undefined;
   const steps = stepsFor('setup');
   return runTour(steps, { remember: true, from, footer: (n, stop) => (steps[n] && steps[n].footer ? steps[n].footer(stop) : null) });
 }
@@ -427,6 +443,7 @@ async function reach(key) {
   const click = sel => { const el = document.querySelector(sel); if (el) { el.click(); return true; } return false; };
   // A course works on a practice job or a practice log that it makes: while Vdex is read-only it can make neither, and
   // would pass over every card about it without a word. It says so instead, as the set-up walkthrough does.
+  if (t.course && !(await personalFirst('This walkthrough'))) return false;
   if (t.course && !store.canChangeQuietly()) { toast('This walkthrough works on a practice job or log, which Vdex cannot make while it is read-only. The 📖 guides can be read meanwhile.'); return false; }
   if (t.page) { await window.logiGo?.(t.page); await wait(650); }
   if (key === 'tcnotes' && document.querySelector('.tc-log-head')) { click('.tc-log-head .btn.ghost.small'); await wait(300); }

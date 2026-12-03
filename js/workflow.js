@@ -1,7 +1,7 @@
 // Project pipeline: every booking moves through stages, each with a checklist from a template for its job type.
 // Also the smaller post/pre lists that hang off a booking: hires, shot list, media offload log, deliverables, licences.
 import { h, sheet, toast, uid, fmtShort, daysUntil, telUrl, nodes, parseISO, personRate, rateText, hasUnit, keepTypedRate, typedRateHint, shortHash } from './util.js';
-import { db, byId, update, upsert, remove, subscribe, endOf, splitHires } from './store.js';
+import { db, byId, update, upsert, remove, subscribe, endOf, splitHires, can } from './store.js';
 import { openForm } from './form.js';
 import { boardPlan } from './board.js';
 
@@ -84,9 +84,9 @@ export function editProjectTemplate(t, onDone) {
       { key: 'base', label: 'Checklists start from', type: 'select', options: TYPES, hint: 'The pre- and post-production checklists of this built-in type; edit them for this template under Workflow templates.' },
       { key: 'start', label: 'Usual start', type: 'time' }, { key: 'end', label: 'Usual finish', type: 'time' },
       { key: 'breakMinutes', label: 'Approved break per day (minutes)', type: 'number', min: 0 }, { key: 'breakNote', label: 'Break terms' },
-      ...(db.kits.length ? [{ key: 'kits', label: 'Kits', type: 'checks', options: db.kits.map(k => ({ value: k.id, label: k.name, hint: k.description })) }] : []),
-      { key: 'gear', qtyKey: 'gearQty', label: 'Equipment', type: 'checks', options: db.gear.map(g => ({ value: g.id, label: g.name, group: g.category || 'Other', qtyMax: Math.max(1, Number(g.qty) || 1) })), empty: 'Add items on the Equipment page first.' },
-      { key: 'crew', label: 'Usual crew', type: 'checks', options: db.crew.map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add people on the Crew page first.' },
+      ...(can('gear') && db.kits.length ? [{ key: 'kits', label: 'Kits', type: 'checks', options: db.kits.map(k => ({ value: k.id, label: k.name, hint: k.description })) }] : []),
+      ...(can('gear') ? [{ key: 'gear', qtyKey: 'gearQty', label: 'Equipment', type: 'checks', options: db.gear.map(g => ({ value: g.id, label: g.name, group: g.category || 'Other', qtyMax: Math.max(1, Number(g.qty) || 1) })), empty: 'Add items on the Equipment page first.' }] : []),
+      ...(can('crew') ? [{ key: 'crew', label: 'Usual crew', type: 'checks', options: db.crew.map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add people on the Crew page first.' }] : []),
       { key: 'deliverables', label: 'Deliverables', type: 'rows', columns: [{ key: 'name', label: 'Deliverable' }, { key: 'duration', label: 'Duration' }, { key: 'dueDays', label: 'Due (days after shoot)', type: 'number' }] },
       { key: 'shots', label: 'Shot list', type: 'textarea', rows: 4, placeholder: 'One shot per line' },
       { key: 'schedule', label: 'Call sheet schedule', type: 'rows', columns: [{ key: 'time', label: 'Time', type: 'time' }, { key: 'item', label: 'What happens' }] },
@@ -113,7 +113,7 @@ export function pickTemplate(onPick) {
   const body = h('div', { class: 'stack' },
     list.length ? h('div', { class: 'list' }, ...list.map(t => h('button', { class: 'card tap', type: 'button', onclick: () => { close(); onPick(t); } },
       h('div', { class: 'card-row' }, h('div', null, h('strong', null, `${t.icon || '📐'} ${t.name}`), h('div', { class: 'muted small' }, [t.start && `${t.start}${t.end ? '–' + t.end : ''}`, (t.kits || []).length && `${t.kits.length} kit${t.kits.length === 1 ? '' : 's'}`, (t.gear || []).length && `${t.gear.length} items`, (t.crew || []).length && `${t.crew.length} crew`, (t.deliverables || []).length && `${t.deliverables.length} deliverables`].filter(Boolean).join(' · ') || typeLabel(t.base))))))) : h('p', { class: 'muted' }, 'No templates yet. Make one here, or open a booking that went well and tap “Save as template”.'),
-    h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => { close(); editProjectTemplate(null, t => t && onPick(t)); } }, '+ New template')));
+    can('admin') && h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => { close(); editProjectTemplate(null, t => t && onPick(t)); } }, '+ New template')));
   ({ close } = sheet('New booking from a template', body));
 }
 export function projectTemplatesPanel() {
@@ -123,12 +123,14 @@ export function projectTemplatesPanel() {
     wrap.replaceChildren(...nodes(
       h('p', { class: 'small muted' }, 'Your own kinds of job. A template fills a new booking in: usual times and break, kits, equipment, crew, deliverables with their due dates, a shot list and the call sheet’s schedule. Its checklists start from a built-in type and can be edited under Workflow templates. Pick a template with “From template” on the Bookings page, or save any booking as one.'),
       list.length ? h('div', { class: 'list' }, ...list.map(t => h('div', { class: 'card card-row' }, h('div', null, h('strong', null, `${t.icon || '📐'} ${t.name}`), h('div', { class: 'muted small' }, `checklists: ${typeLabel(t.base)}${t.start ? ' · ' + t.start + (t.end ? '–' + t.end : '') : ''}${(t.crew || []).length ? ' · ' + t.crew.length + ' crew' : ''}${(t.deliverables || []).length ? ' · ' + t.deliverables.length + ' deliverables' : ''}`)),
-        h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => editProjectTemplate(t, draw) }, 'Edit'), h('button', { class: 'btn ghost small', onclick: () => { upsert('projectTemplates', { ...t, id: 'tpl-' + uid(), name: t.name + ' (copy)' }); draw(); } }, 'Duplicate'))))) : null,
-      h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => editProjectTemplate(null, draw) }, '+ New template'))));
+        ro() ? null : h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => editProjectTemplate(t, draw) }, 'Edit'), h('button', { class: 'btn ghost small', onclick: () => { upsert('projectTemplates', { ...t, id: 'tpl-' + uid(), name: t.name + ' (copy)' }); draw(); } }, 'Duplicate'))))) : null,
+      ro() ? h('p', { class: 'small muted' }, ADMIN) : h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => editProjectTemplate(null, draw) }, '+ New template'))));
   };
   draw();
   return wrap;
 }
+// A team's templates are its admin's to change (§13.2): a member uses them.
+const ro = () => !can('admin'), ADMIN = 'These are your team’s. Only your admin can change them.';
 
 // Default checklists. An entry is "text" or { t: text, a: action } where the action opens the matching tool.
 const BASE = {
@@ -289,24 +291,24 @@ export const shootDaysOf = b => Math.max(1, Math.round((parseISO(endOf(b)) - par
 export function hiresBlock(b) {
   // An older entry holds the rate as typed: the form shows the amount and the unit it reads and saves a number and a
   // unit; the typed text is shown under the box, and what it cannot read stays until an amount replaces it (util.js).
-  const rateValues = hr => { const r = personRate(hr); return { ...hr, rate: r.amount === '' ? '' : r.amount, rateUnit: hasUnit(hr) ? hr.rateUnit : r.hourly ? 'hour' : 'day' }; };
-  const edit = hr => openForm({ title: hr ? 'Edit hired person' : 'Hire someone for this job', values: hr ? rateValues(hr) : { name: '', role: '', rate: '', rateUnit: 'day', days: shootDaysOf(b), phone: '', email: '', notes: '' },
-    fields: [{ key: 'name', label: 'Name', required: true }, { key: 'role', label: 'Role', type: 'role' }, { key: 'rate', label: 'Rate', type: 'number', min: 0, step: 'any', placeholder: 'e.g. 450', hint: typedRateHint(hr) + 'Feeds the budget and the suggested quote lines: a day rate per day, or an hourly rate for a standard day’s hours (Settings → Work & billing → Hours & breaks). Never goes to the crew.' }, { key: 'rateUnit', label: 'Per', type: 'select', options: [['day', 'Day'], ['hour', 'Hour']] }, { key: 'days', label: 'Days', type: 'number', min: 0, step: 'any' }, { key: 'phone', label: 'Phone', type: 'tel' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'notes', label: 'Notes', type: 'textarea', rows: 2 }],
-    onSave: v => patch(b, x => { splitHires(x); x.hires = x.hires || []; const kept = keepTypedRate(hr, v); const i = x.hires.findIndex(y => y.id === (hr && hr.id)); if (i >= 0) x.hires[i] = { ...kept, id: hr.id }; else x.hires.push({ ...kept, id: uid() }); }),
+  const m = can('money'), rateValues = hr => { if (!m) return hr; const r = personRate(hr); return { ...hr, rate: r.amount === '' ? '' : r.amount, rateUnit: hasUnit(hr) ? hr.rateUnit : r.hourly ? 'hour' : 'day' }; };
+  const edit = hr => openForm({ title: hr ? 'Edit hired person' : 'Hire someone for this job', values: hr ? rateValues(hr) : { name: '', role: '', ...(m ? { rate: '', rateUnit: 'day', days: shootDaysOf(b) } : {}), phone: '', email: '', notes: '' },
+    fields: [{ key: 'name', label: 'Name', required: true }, { key: 'role', label: 'Role', type: 'role' }, ...[{ key: 'rate', label: 'Rate', type: 'number', min: 0, step: 'any', placeholder: 'e.g. 450', hint: typedRateHint(hr) + 'Feeds the budget and the suggested quote lines: a day rate per day, or an hourly rate for a standard day’s hours (Settings → Work & billing → Hours & breaks). Never goes to the crew.' }, { key: 'rateUnit', label: 'Per', type: 'select', options: [['day', 'Day'], ['hour', 'Hour']] }, { key: 'days', label: 'Days', type: 'number', min: 0, step: 'any' }].filter(() => m), { key: 'phone', label: 'Phone', type: 'tel' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'notes', label: 'Notes', type: 'textarea', rows: 2 }],
+    onSave: v => patch(b, x => { splitHires(x); x.hires = x.hires || []; const kept = m ? keepTypedRate(hr, v) : v; const i = x.hires.findIndex(y => y.id === (hr && hr.id)); if (i >= 0) x.hires[i] = { ...kept, id: hr.id }; else x.hires.push({ ...kept, id: uid() }); }),
     onDelete: hr ? () => patch(b, x => { splitHires(x); x.hires = (x.hires || []).filter(y => y.id !== hr.id); if (x.crewStatus) delete x.crewStatus[hr.id]; if (x.crewCall) delete x.crewCall[hr.id]; }) : null });
   const hires = hiredPeople(b);
   return h('div', { class: 'sub', id: 'bk-hires' }, h('h4', null, `Hires (${hires.length})`),
-    hires.length ? hires.map(hr => crewRow(b, hr, { sub: [rateText(hr, db.profile.currency || '$'), hr.days && `${hr.days} day${Number(hr.days) === 1 ? '' : 's'}`].filter(Boolean).join(' · '), onEdit: () => edit(hr) })) : h('p', { class: 'muted small' }, 'People hired in for this job: they go on the call sheet and the crew link like your own crew, and their cost goes in the budget.'),
+    hires.length ? hires.map(hr => crewRow(b, hr, { sub: [m && rateText(hr, db.profile.currency || '$'), m && hr.days && `${hr.days} day${Number(hr.days) === 1 ? '' : 's'}`].filter(Boolean).join(' · '), onEdit: () => edit(hr) })) : h('p', { class: 'muted small' }, 'People hired in for this job: they go on the call sheet and the crew link like your own crew, and their cost goes in the budget.'),
     h('button', { class: 'btn ghost small', onclick: () => edit(null) }, '+ Hire someone'));
 }
 export function rentalsBlock(b) {
-  const edit = hr => openForm({ title: hr ? 'Edit rented item' : 'Add rented item', values: hr || { item: '', from: '', cost: '', pickup: b.date, return: '', booked: 'no' },
-    fields: [{ key: 'item', label: 'Item', required: true }, { key: 'from', label: 'Rental house / owner' }, { key: 'cost', label: 'Cost', type: 'number' }, { key: 'pickup', label: 'Pick up', type: 'date' }, { key: 'return', label: 'Return', type: 'date' }, { key: 'booked', label: 'Booked', type: 'select', options: [['no', 'Not yet'], ['yes', 'Booked'], ['back', 'Returned']] }],
+  const m = can('money'), edit = hr => openForm({ title: hr ? 'Edit rented item' : 'Add rented item', values: hr || { item: '', from: '', ...(m ? { cost: '' } : {}), pickup: b.date, return: '', booked: 'no' },
+    fields: [{ key: 'item', label: 'Item', required: true }, { key: 'from', label: 'Rental house / owner' }, ...(m ? [{ key: 'cost', label: 'Cost', type: 'number' }] : []), { key: 'pickup', label: 'Pick up', type: 'date' }, { key: 'return', label: 'Return', type: 'date' }, { key: 'booked', label: 'Booked', type: 'select', options: [['no', 'Not yet'], ['yes', 'Booked'], ['back', 'Returned']] }],
     onSave: v => patch(b, x => { splitHires(x); x.rentals = x.rentals || []; const i = x.rentals.findIndex(y => y.id === (hr && hr.id)); if (i >= 0) x.rentals[i] = { ...v, id: hr.id }; else x.rentals.push({ ...v, id: uid() }); }),
     onDelete: hr ? () => patch(b, x => { splitHires(x); x.rentals = (x.rentals || []).filter(y => y.id !== hr.id); }) : null });
   const rentals = rentalsOf(b);
   return h('div', { class: 'sub', id: 'bk-rentals' }, h('h4', null, `Rented (${rentals.length})`),
-    rentals.map(hr => h('button', { class: 'card tap', type: 'button', onclick: () => edit(hr) }, h('div', { class: 'card-row' }, h('div', null, h('strong', null, hr.item), h('div', { class: 'muted small' }, [hr.from, hr.pickup && `pick up ${fmtShort(hr.pickup)}`, hr.return && `back ${fmtShort(hr.return)}`, hr.cost !== '' && hr.cost != null && money() + hr.cost].filter(Boolean).join(' · '))), h('span', { class: 'pill ' + (hr.booked === 'yes' ? 'st-confirmed' : hr.booked === 'back' ? 'st-delivered' : 'st-enquiry') }, hr.booked === 'yes' ? 'Booked' : hr.booked === 'back' ? 'Returned' : 'Not yet')))),
+    rentals.map(hr => h('button', { class: 'card tap', type: 'button', onclick: () => edit(hr) }, h('div', { class: 'card-row' }, h('div', null, h('strong', null, hr.item), h('div', { class: 'muted small' }, [hr.from, hr.pickup && `pick up ${fmtShort(hr.pickup)}`, hr.return && `back ${fmtShort(hr.return)}`, m && hr.cost !== '' && hr.cost != null && money() + hr.cost].filter(Boolean).join(' · '))), h('span', { class: 'pill ' + (hr.booked === 'yes' ? 'st-confirmed' : hr.booked === 'back' ? 'st-delivered' : 'st-enquiry') }, hr.booked === 'yes' ? 'Booked' : hr.booked === 'back' ? 'Returned' : 'Not yet')))),
     h('button', { class: 'btn ghost small', onclick: () => edit(null) }, '+ Add rented item'));
 }
 
@@ -366,13 +368,13 @@ export function deliverablesBlock(b) {
 }
 
 export function licencesBlock(b) {
-  const edit = lc => openForm({ title: lc ? 'Edit licence' : 'Add licence', values: lc || { kind: 'Music', title: '', licence: '', source: '', cost: '' },
-    fields: [{ key: 'kind', label: 'Kind', type: 'select', options: ['Music', 'Stock footage', 'Stock photo', 'Font', 'Sound effects', 'Other'] }, { key: 'title', label: 'Title / track', required: true }, { key: 'licence', label: 'Licence number / plan' }, { key: 'source', label: 'Source (site or receipt link)', type: 'url' }, { key: 'cost', label: 'Cost', type: 'number' }],
+  const m = can('money'), edit = lc => openForm({ title: lc ? 'Edit licence' : 'Add licence', values: lc || { kind: 'Music', title: '', licence: '', source: '', ...(m ? { cost: '' } : {}) },
+    fields: [{ key: 'kind', label: 'Kind', type: 'select', options: ['Music', 'Stock footage', 'Stock photo', 'Font', 'Sound effects', 'Other'] }, { key: 'title', label: 'Title / track', required: true }, { key: 'licence', label: 'Licence number / plan' }, { key: 'source', label: 'Source (site or receipt link)', type: 'url' }, ...(m ? [{ key: 'cost', label: 'Cost', type: 'number' }] : [])],
     onSave: v => patch(b, x => { x.licences = x.licences || []; const i = x.licences.findIndex(y => y.id === (lc && lc.id)); if (i >= 0) x.licences[i] = { ...v, id: lc.id }; else x.licences.push({ ...v, id: uid() }); }),
     onDelete: lc ? () => patch(b, x => { x.licences = (x.licences || []).filter(y => y.id !== lc.id); }) : null });
   const list = b.licences || [];
   return h('div', { class: 'sub' }, h('h4', null, `Music & stock licences (${list.length})`),
-    list.map(lc => h('button', { class: 'card tap', type: 'button', onclick: () => edit(lc) }, h('div', { class: 'card-row' }, h('div', null, h('strong', null, lc.title), h('div', { class: 'muted small' }, [lc.kind, lc.licence && '№ ' + lc.licence, lc.cost !== '' && lc.cost != null && money() + lc.cost].filter(Boolean).join(' · '))), h('span', { class: 'muted small' }, lc.source ? '🔗' : '')))),
+    list.map(lc => h('button', { class: 'card tap', type: 'button', onclick: () => edit(lc) }, h('div', { class: 'card-row' }, h('div', null, h('strong', null, lc.title), h('div', { class: 'muted small' }, [lc.kind, lc.licence && '№ ' + lc.licence, m && lc.cost !== '' && lc.cost != null && money() + lc.cost].filter(Boolean).join(' · '))), h('span', { class: 'muted small' }, lc.source ? '🔗' : '')))),
     h('button', { class: 'btn ghost small', onclick: () => edit(null) }, '+ Add licence'));
 }
 
@@ -402,10 +404,10 @@ const TPL_OPEN = new Set();
 export function templatesPanel() {
   const wrap = h('div', { class: 'stack' });
   const draw = () => {
-    wrap.replaceChildren(...nodes(h('p', { class: 'small muted' }, 'One checklist item per line. Items with an arrow in the app (call sheet, kit, media…) keep their shortcut if you leave their wording as it is. Changes apply to every booking of that type.'),
+    wrap.replaceChildren(...nodes(ro() && h('p', { class: 'small muted' }, ADMIN), h('p', { class: 'small muted' }, 'One checklist item per line. Items with an arrow in the app (call sheet, kit, media…) keep their shortcut if you leave their wording as it is. Changes apply to every booking of that type.'),
       [...projectTemplates().map(t => [t.id, `${t.icon || '📐'} ${t.name} (yours)`]), ...TYPES].map(([type, label]) => h('details', { class: 'twirl', open: TPL_OPEN.has(type), ontoggle: e => { if (!e.target.isConnected) return; if (e.target.open) TPL_OPEN.add(type); else TPL_OPEN.delete(type); } }, h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, '📋'), h('span', null, h('span', { class: 'twirl-name' }, label), h('span', { class: 'twirl-sub' }, db.templates && db.templates[type] ? 'customised' : 'default'))),
-        h('div', { class: 'twirl-body' }, STAGES.map(([stage]) => { const lines = templateFor(type)[stage].map(x => x.t); const ta = h('textarea', { rows: Math.min(8, lines.length + 1), value: lines.join('\n'), 'aria-label': `${label}: ${stage} checklist` }); ta.addEventListener('change', () => { const v = ta.value; setTimeout(() => update(d => { d.templates = d.templates || {}; d.templates[type] = { ...(d.templates[type] || {}), [stage]: v.split('\n').map(s => s.trim()).filter(Boolean) }; d.templates.updatedAt = Date.now(); }), 0); }); return h('div', { class: 'field' }, h('label', null, stage), ta); }),
-          h('button', { class: 'btn ghost small', onclick: () => { update(d => { if (d.templates) { delete d.templates[type]; d.templates.updatedAt = Date.now(); } }); toast('Reset to defaults'); draw(); } }, 'Reset this type to defaults'))))));
+        h('div', { class: 'twirl-body' }, STAGES.map(([stage]) => { const lines = templateFor(type)[stage].map(x => x.t); const ta = h('textarea', { rows: Math.min(8, lines.length + 1), value: lines.join('\n'), readOnly: ro(), 'aria-label': `${label}: ${stage} checklist` }); ta.addEventListener('change', () => { const v = ta.value; setTimeout(() => update(d => { d.templates = d.templates || {}; d.templates[type] = { ...(d.templates[type] || {}), [stage]: v.split('\n').map(s => s.trim()).filter(Boolean) }; d.templates.updatedAt = Date.now(); }), 0); }); return h('div', { class: 'field' }, h('label', null, stage), ta); }),
+          !ro() && h('button', { class: 'btn ghost small', onclick: () => { update(d => { if (d.templates) { delete d.templates[type]; d.templates.updatedAt = Date.now(); } }); toast('Reset to defaults'); draw(); } }, 'Reset this type to defaults'))))));
   };
   draw();
   return wrap;

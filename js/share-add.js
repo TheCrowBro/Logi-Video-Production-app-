@@ -66,7 +66,17 @@ export async function arrived(link) {
   if (problem) return void dialog('Nothing was added', h('div', { class: 'stack' }, h('p', null, problem.message), h('p', { class: 'small muted' }, 'Nothing in the link was added to Vdex.')));
   return preview(snap);
 }
-function preview(snap) { return snap.kind === 'crew' ? previewBooking(snap) : snap.kind === 'contact' ? previewContact(snap) : previewGear(snap); }
+// What a link holds goes to the person's own Vdex, never to a team's (docs/organisations-design.md §5.3): while a
+// team shows, a sheet says so and shows their own first, so the preview compares the link with their own records.
+const teamShows = () => !!(window.vdexTeam && store.spaceShown && store.spaceShown());
+const toOwn = then => new Promise(res => {
+  const sh = dialog('This goes to your own Vdex', h('div', { class: 'stack add-own' },
+    h('p', null, 'What a shared link holds is added to your own Vdex, never to your team’s. Vdex shows your own Vdex first, then what the link holds.'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => { sh.close(); res((await window.vdexTeam.show('personal')) ? then() : null); } }, 'Show My Vdex'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => { sh.close(); res(null); } }, 'Cancel'))));
+});
+function preview(snap) { if (teamShows()) return toOwn(() => preview(snap)); return snap.kind === 'crew' ? previewBooking(snap) : snap.kind === 'contact' ? previewContact(snap) : previewGear(snap); }
 
 // The foot of every preview, which stays in view while a long list scrolls above it: what would happen in a line
 // (sum, where there is one), a place for the sentence when it cannot be done (refuse), then the buttons and Cancel.
@@ -247,6 +257,12 @@ export function openAddFromLink() {
   const go = async ({ scanned = false } = {}) => {
     msg.hidden = true;
     if (!area.value.trim()) { msg.textContent = 'Paste the link first, or scan its QR code.'; msg.hidden = false; area.focus(); return; }
+    // A team's link (an invitation, a join link) goes where the same link on the address goes (js/org/boot.js). It is
+    // kept nowhere: the box is emptied, and the link is never put in the address or the history.
+    if (/#team=/.test(area.value)) {
+      const link = area.value.trim(); area.value = ''; sh.close();
+      return import('./org/boot.js').then(m => m.boot(link)).catch(() => toast('That team link could not be opened. Check the connection and try again.'));
+    }
     let snap; try { snap = await readShared(area.value, { scanned }); } catch (e) { msg.textContent = e.message; msg.hidden = false; area.focus(); return; }
     if (!(await reachable(snap))) { msg.textContent = NOT_OPENED; msg.hidden = false; return; }
     sh.close(); await ready(); preview(snap).catch(e => { console.error(e); toast(NOT_OPENED); });

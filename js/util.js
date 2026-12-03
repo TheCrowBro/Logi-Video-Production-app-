@@ -113,7 +113,9 @@ export function redrawKeeping(root, draw, { typed: keep = true } = {}) {
   const now = [...root.querySelectorAll(CONTROLS)].filter(x => controlKey(x) === key), sure = now.length === twins.length && at >= 0, again = sure ? now[at] : now[0];
   if (!again) return;
   again.focus({ preventScroll: true });
-  if (typed && sure && again.value !== typed.value) { again.value = typed.value; if (typed.start != null) try { again.setSelectionRange(typed.start, typed.end); } catch { /* no cursor in this kind of box */ } }
+  // The cursor and the selection come back also when the text is the same: a new box has neither, so a name selected
+  // to be typed over would otherwise be added to (a box chosen with Tab, or tapped and selected, as a sync redraws it).
+  if (typed && sure) { if (again.value !== typed.value) again.value = typed.value; if (typed.start != null) try { again.setSelectionRange(typed.start, typed.end); } catch { /* no cursor in this kind of box */ } }
 }
 
 const sheetStack = []; // open sheets, newest last: only the top one answers Escape and keeps Tab inside it
