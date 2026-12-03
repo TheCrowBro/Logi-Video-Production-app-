@@ -971,6 +971,39 @@ async function partsGroup(browser, org) {
   ok('…and one that verifies says the team is syncing again, and the button goes', await said() === 'The history checks out now. North Quay is syncing again on this device.' && !s.buttons.includes('Check again') && await d.page.evaluate(() => window.__checks.join()) === 'false,throw,true', [await said(), s.buttons]);
   ok('no script error (kit@example.com)', real(d).length === 0, real(d));
   await d.ctx.close();
+
+  // --- two tabs of Vdex in a team, a browser that cannot share it, and a copy that has gone ---
+  const two = await adminDevice(browser, org, 'tess@example.com', 'Two Tabs');
+  await addBooking(two, 'b1', 'TEAM-ONLY first tab'); await settle(two.page);
+  const first = two.page, tab2 = await two.ctx.newPage();
+  await tab2.goto(URL0 + 'index.html'); await tab2.waitForSelector('#orgSwitch', { timeout: 20000 });
+  s = await look(tab2);
+  ok('a second tab of the same browser opens the team too', s.sw.name === 'Two Tabs' && s.tabs.includes('Team') && await tab2.evaluate(async () => (await import('./js/store.js')).db.bookings.some(b => b.id === 'b1')), s);
+  await addBooking(two, 'b2', 'TEAM-ONLY typed in the first tab');
+  r = await tryFor(() => tab2.evaluate(async () => (await import('./js/store.js')).db.bookings.some(b => b.id === 'b2')), 10000);
+  ok('…and what one tab writes the other shows', r === true);
+  await tab2.close(); await first.close();
+  // the copy gone (the browser cleared it): said at the next start, and the person's own Vdex opens
+  const blank = await two.ctx.newPage(); await blank.goto(URL0 + 'privacy.html');
+  await blank.evaluate(() => new Promise((res, rej) => { const q = indexedDB.deleteDatabase('logi-team'); q.onsuccess = () => res(); q.onerror = () => rej(q.error); q.onblocked = () => rej(new Error('blocked')); }));
+  await blank.close();
+  await openPage(two);
+  await sheetIs(two.page, 'Your team’s copy is gone', 20000);
+  s = await look(two.page);
+  ok('a team’s copy that has gone from the device is said in words, with the two ways on', /This device’s copy of your team is gone\. Join again to get it back\./.test(s.text) && s.buttons.join() === 'Join again,Use my own Vdex' && !s.sw && s.tabs.includes('Me'), s);
+  await tap(two.page, 'Use my own Vdex'); await noSheet(two.page);
+  r = await tryFor(() => two.page.evaluate(() => localStorage.getItem('logi-space') === null), 5000);
+  ok('"Use my own Vdex" takes the device out of the team: the next start is a personal one', r === true);
+  ok('no script error (two tabs)', real(two).length === 0, real(two));
+  await two.ctx.close();
+  // a browser without Web Locks: one tab at a time
+  const old = await adminDevice(browser, org, 'una@example.com', 'Old Browser', { init: () => { try { Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined, configurable: true }); } catch (e) { /* as it is */ } } });
+  const other = await old.ctx.newPage();
+  await other.goto(URL0 + 'index.html'); await other.waitForSelector('#rolodex .drum-btn');
+  await sheetIs(other, 'Your team is open in another tab', 20000);
+  s = await look(other);
+  ok('where the browser cannot share a team between tabs, the second tab says so and shows the person’s own Vdex', /Your team is open in another tab of this browser\. This tab shows your own Vdex\./.test(s.text) && !s.sw && s.tabs.includes('Me') && !!(await look(old.page)).sw, s);
+  await old.ctx.close();
 }
 
 /* ============================== g: small screens, large text, and the store and desktop apps ============================== */
