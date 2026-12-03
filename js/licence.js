@@ -8,6 +8,7 @@
 // equipment needs the trial or a licence. A device a paid licence stopped covering keeps Export backup for 30 days.
 import { h, sheet, toast, announce, muteToasts } from './util.js';
 import { setGate, redraw, setPaid, importChecked } from './store.js';
+import * as store from './store.js';
 
 let P = null; // the licence: the desktop app's bridge, or the website's own
 let ready = null;
@@ -216,23 +217,27 @@ export function licencePanel() {
 }
 
 /* ---------------------------------- the bar ---------------------------------- */
-// A bar at the bottom while the trial is in its last week, and whenever Vdex is read-only.
+// What read-only means for each state, in a line with no price in it.
+const roLine = s => ({
+  ended: 'Your free trial has ended: Vdex is read-only.', offline: `Read-only until Vdex can check your ${web() ? 'sign-in' : 'licence'} online.`,
+  pending: `Read-only until your licence is ${web() ? 'added to this phone' : 'activated on this computer'}.`, released: `Read-only: this ${here()} is not on your licence.`,
+  cancelled: 'Read-only: this licence has been cancelled.', expired: 'Read-only: your licence has ended.',
+})[s.mode] || 'Vdex is read-only.';
+// A bar at the bottom while the trial is in its last week, and whenever Vdex is read-only. While a team shows, only
+// when the person's own Vdex is read-only, saying the team is not affected, with no price and no Buy (§12.9).
+const team = () => (store.spaceShown ? store.spaceShown() : null);
+if (store.subscribe) store.subscribe(r => { if (r === 'space') paintBar(); });
 function paintBar() {
-  const s = S.cur, d = s && describe(s);
+  const s = S.cur, d = s && describe(s), t = !!team();
   const urgent = s && s.canEdit === false;
-  const show = d && (urgent || (s.mode === 'trial' && s.trialLeft <= 7) || (s.mode === 'pending' && s.daysLeft <= 7 && !web()));
-  const key = s ? s.mode + (urgent ? '!' : '') : '';
+  const show = d && (urgent || (!t && ((s.mode === 'trial' && s.trialLeft <= 7) || (s.mode === 'pending' && s.daysLeft <= 7 && !web()))));
+  const key = s ? s.mode + (urgent ? '!' : '') + (t ? 't' : '') : '';
   if (!show || S.hide === key) { if (S.bar) { S.bar.remove(); S.bar = null; document.body.classList.remove('has-licence-bar'); } return; }
-  const URGENT = {
-    ended: 'Your free trial has ended: Vdex is read-only.', offline: `Read-only until Vdex can check your ${web() ? 'sign-in' : 'licence'} online.`,
-    pending: `Read-only until your licence is ${web() ? 'added to this phone' : 'activated on this computer'}.`, released: `Read-only: this ${here()} is not on your licence.`,
-    cancelled: 'Read-only: this licence has been cancelled.', expired: 'Read-only: your licence has ended.',
-  };
-  const text = urgent ? URGENT[s.mode] || 'Vdex is read-only.' : s.mode === 'trial' ? `Free trial: ${plural(s.trialLeft, 'day')} left.` : 'Your licence is not activated on this computer yet.';
+  const text = t ? 'Your own Vdex is read-only. Your team is not affected.' : urgent ? roLine(s) : s.mode === 'trial' ? `Free trial: ${plural(s.trialLeft, 'day')} left.` : 'Your licence is not activated on this computer yet.';
   const small = (label, onclick, primary) => h('button', { class: `btn ${primary ? 'primary' : 'ghost'} small`, onclick }, label);
   const enter = () => (web() ? signIn() : enterCode());
   // Each state's own next step: someone who has paid is never asked to buy again.
-  const buttons = d.retry ? [small('Try again', e => retry(e.target), true), small('Details', () => detailsSheet())]
+  const buttons = t ? [small('Details', () => detailsSheet(), true)] : d.retry ? [small('Try again', e => retry(e.target), true), small('Details', () => detailsSheet())]
     : d.again ? [small(web() ? 'Add this phone' : 'Activate here again', async () => (web() ? addPhone() : enterCode(await L().code())), true), small('Details', () => detailsSheet())]
     : d.buy ? [small(ios() ? `Buy${price() ? ' · ' + price() : ' a licence'}` : `Buy · ${tag()}`, e => (ios() ? buyInApp(e.target) : L().buy()), true), small(web() ? 'Sign in' : 'Enter code', enter)]
     : d.enter ? [small('Sign in', enter, true)]
@@ -306,6 +311,8 @@ function needsLicence(what) {
 }
 function detailsSheet() {
   const s = S.cur, d = describe(s); if (!d) return;
+  // While a team shows this is about the person's own Vdex, put right from there: no Buy or price here (§12.9).
+  if (team()) return void sheet('Licence', h('div', { class: 'stack licence-team' }, h('p', null, s.canEdit === false ? roLine(s) : 'Your own Vdex can still be changed.'), h('p', { class: 'small muted' }, 'This is about your own Vdex. Your team is not affected; its licence is separate. Show My Vdex to put this right.')));
   const sh = sheet('Licence', h('div', { class: 'stack' }, h('p', null, d.line), h('div', { class: 'actions' }, ...actions(s, d, () => sh.close())), buyNote(d)));
 }
 

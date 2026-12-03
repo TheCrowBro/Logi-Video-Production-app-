@@ -53,6 +53,12 @@ async function decode(code, kind) {
 }
 
 /* ------------------------------- connection ------------------------------- */
+// Which Vdex a message is about (docs/organisations-design.md §5.3): 'personal', or the id of the team this device
+// shows. The page that uses the link says how to know it (js/pages/tcnotes.js, spaceFrom). Every message carries it,
+// and one about another Vdex than the one shown here is refused, with OTHER in link.error, and never handed on.
+let spaceOf = () => 'personal';
+export const spaceFrom = fn => { spaceOf = fn; };
+export const OTHER = 'The linked device is showing another Vdex than this one (your own, or a team’s), so its changes were not taken in. Show the same one on both devices.';
 export const link = { status: 'idle', peer: null, offset: null, rtt: null, role: null, error: '' }; // idle | offering | answering | connected
 const subs = new Set(), handlers = new Set();
 export const onChange = fn => { subs.add(fn); return () => subs.delete(fn); };
@@ -117,7 +123,7 @@ export function unlink(silent) {
 const CHUNK = 48000; const parts = new Map();
 export function send(obj) {
   if (!ch || ch.readyState !== 'open') return false;
-  const s = JSON.stringify(obj);
+  const s = JSON.stringify({ ...obj, sp: spaceOf() });
   if (s.length <= CHUNK) { ch.send(s); return true; }
   const k = Math.random().toString(36).slice(2), n = Math.ceil(s.length / CHUNK);
   for (let i = 0; i < n; i++) ch.send(JSON.stringify({ t: 'c', k, i, n, d: s.slice(i * CHUNK, (i + 1) * CHUNK) }));
@@ -134,6 +140,9 @@ function receive(raw) {
   if (m.t === 'hello') { link.peer = { id: m.id, name: m.name }; emit(); return; }
   if (m.t === 'ping') { send({ t: 'pong', a: m.a, b: Date.now() }); return; }
   if (m.t === 'pong') { samples.push({ rtt: Date.now() - m.a, off: m.b - (m.a + Date.now()) / 2 }); return; }
+  const other = (m.sp || 'personal') !== spaceOf();
+  if (other !== (link.error === OTHER)) { link.error = other ? OTHER : ''; emit(); }
+  if (other) return;
   handlers.forEach(fn => fn(m));
 }
 

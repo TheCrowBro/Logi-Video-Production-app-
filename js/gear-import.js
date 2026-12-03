@@ -8,6 +8,7 @@
 // Nothing here draws anything. Loaded on first use.
 import { uid } from './util.js';
 import { db, update, serialize } from './store.js';
+import * as store from './store.js';
 
 // What describes an item. Not here on purpose: its service log, and which bookings and kits use it.
 export const GEAR_FIELDS = ['name', 'category', 'serial', 'location', 'qty', 'value', 'purchased', 'warranty', 'serviceEvery', 'firmware', 'notes'];
@@ -141,6 +142,8 @@ const bytes = text => new TextEncoder().encode(text).length;
 const sealedSize = text => Math.ceil((bytes(JSON.stringify(text)) + 16) / 3) * 4;
 function noise(n) { let s = ''; const buf = new Uint8Array(30000); while (s.length < n) { crypto.getRandomValues(buf); s += btoa(String.fromCharCode.apply(null, buf)); } return s.slice(0, n); }
 export function roomFor(change) {
+  // A team's records are kept on its server, not in this storage: there the team's text quota answers (§5.3).
+  if (store.spaceShown && store.spaceShown()) return store.can ? store.can('room') : true;
   let plain, vault;
   try { plain = localStorage.getItem(STORED); vault = localStorage.getItem(VAULT); } catch { return true; } // storage is blocked: there is nothing to ask, and the store says so itself when a save fails
   const now = serialize(), copy = JSON.parse(now);

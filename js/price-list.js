@@ -5,6 +5,7 @@
 // itself: a change to the other billing settings on another device never undoes it. Loaded on first use.
 import { h, sheet, toast, uid, parseISO } from './util.js';
 import { db, endOf, update } from './store.js';
+import * as store from './store.js';
 import { openForm } from './form.js';
 import { billing, fmtMoney } from './money.js';
 import { knownCode } from './pay.js';
@@ -106,12 +107,14 @@ const shootDays = b => (b && b.date ? Math.max(1, Math.round((parseISO(endOf(b))
 const qtyFor = (i, days) => (i.key === 'shoot_hour' ? 2 : i.unit === 'day' && i.cat !== CATS[3] ? days : 1);
 const disclaimer = region => `The starting prices are typical freelance rates for ${region ? regionText(region) : 'your region'} from published rate guides, crew rate cards, surveys and price lists (${RATES_AS_OF}). They are a starting point, not advice: your market, experience, kit and the job decide your price.`;
 // When the list came from a region whose currency is not the person's, until they say the prices are now theirs.
+// A team's price list is its admin's (§13.2): a member picks lines from it and changes nothing in it.
+const ro = () => (store.can ? !store.can('admin') : false), ADMIN = 'This is your team’s price list. Only your admin can change it.';
 function currencyNote(onDone) {
   const { list, region, own, checked } = priceList(), cur = curCode(), rc = regionCode(region);
   if (!region && !own) return h('p', { class: 'warn' }, `There are no typical rates for ${curLabel()} yet, so the prices are blank: type in yours, or start from one of the regions in Settings → Work & billing → Quotes & invoices → Price list and change the prices into ${curLabel()}.`);
   if (!region || rc === cur || (cur && checked === cur) || !list.some(i => priceOk(i.price))) return null;
   return h('div', { class: 'warn' }, h('p', { style: 'margin:0 0 6px' }, `This list started from typical rates for ${regionText(region)}, which are in ${rc}, but your currency is ${curLabel()}. Check every price is in ${curLabel()} before you use it.`),
-    own && cur && h('button', { class: 'btn ghost small', type: 'button', onclick: () => { update(d => { d.priceList = { ...d.priceList, checked: cur, updatedAt: Date.now() }; }); toast('Noted'); onDone && onDone(); } }, `✓ My prices are in ${cur}`));
+    own && cur && !ro() && h('button', { class: 'btn ghost small', type: 'button', onclick: () => { update(d => { d.priceList = { ...d.priceList, checked: cur, updatedAt: Date.now() }; }); toast('Noted'); onDone && onDone(); } }, `✓ My prices are in ${cur}`));
 }
 
 // The editor: Settings → Work & billing → Quotes & invoices → Price list.
@@ -149,14 +152,15 @@ export function openPriceList() {
     };
     body.replaceChildren(...[
       h('p', { class: 'small' }, 'The lines you charge for again and again. Pick them into a quote or an invoice with ＋ From the price list, then change the quantities.'),
+      ro() && h('p', { class: 'small muted price-ro' }, ADMIN),
       currencyNote(() => draw({ focus: 'add' })),
       ...grouped(list).map(([cat, items]) => h('details', { class: 'twirl budget-cat', open: shown.has(cat), 'data-cat': cat },
         h('summary', null, h('span', null, h('span', { class: 'twirl-name' }, cat), h('span', { class: 'twirl-sub' }, `${items.length} line${items.length === 1 ? '' : 's'}`))),
-        h('div', { class: 'twirl-body stack' }, items.map(i => h('button', { class: 'card tap price-item', type: 'button', 'data-id': i.id, onclick: () => edit(i) },
-          h('strong', null, i.desc || '—'), h('div', { class: 'muted small' }, priceText(i))))))),
-      h('div', { class: 'actions' }, h('button', { class: 'btn primary', 'data-id': 'add', onclick: () => edit(null) }, '+ Add a line')),
-      h('div', { class: 'field' }, h('label', { for: 'pl-region' }, 'Typical rates from'), pick),
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', 'data-id': 'restart', onclick: restart }, own ? '↺ Start again from these rates' : 'Use these rates')),
+        h('div', { class: 'twirl-body stack' }, items.map(i => (ro() ? h('div', { class: 'card price-item', 'data-id': i.id }, h('strong', null, i.desc || '—'), h('div', { class: 'muted small' }, priceText(i))) : h('button', { class: 'card tap price-item', type: 'button', 'data-id': i.id, onclick: () => edit(i) },
+          h('strong', null, i.desc || '—'), h('div', { class: 'muted small' }, priceText(i)))))))),
+      ...(ro() ? [] : [h('div', { class: 'actions' }, h('button', { class: 'btn primary', 'data-id': 'add', onclick: () => edit(null) }, '+ Add a line')),
+        h('div', { class: 'field' }, h('label', { for: 'pl-region' }, 'Typical rates from'), pick),
+        h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', 'data-id': 'restart', onclick: restart }, own ? '↺ Start again from these rates' : 'Use these rates'))]),
       h('p', { class: 'small muted' }, disclaimer(region))].filter(Boolean));
     // Keyboard and screen-reader focus stays on the line just changed (or the next sensible button), not lost.
     if (focus) setTimeout(() => { const el = body.querySelector(`[data-id="${CSS.escape(focus)}"]`) || body.querySelector('[data-id="add"]'); if (el && el.isConnected) el.focus(); }, 0);
@@ -196,5 +200,5 @@ export function pickFromPriceList(b, onPick) {
     currencyNote(),
     list.length ? [search, status, ...groups, none] : h('p', { class: 'muted' }, 'Your price list is empty.'),
     h('p', { class: 'small muted' }, `Prices come from your price list${region ? `, which started from typical rates for ${regionText(region)}` : ''}: check them before you send. Change the list in Settings → Work & billing → Quotes & invoices → Price list.`),
-    h('div', { class: 'form-actions' }, add, h('button', { class: 'btn ghost', type: 'button', onclick: () => { close(); openPriceList(); } }, 'Edit the price list')))));
+    h('div', { class: 'form-actions' }, add, h('button', { class: 'btn ghost', type: 'button', onclick: () => { close(); openPriceList(); } }, ro() ? 'See the price list' : 'Edit the price list')))));
 }

@@ -21,6 +21,13 @@ import { csvText } from '../backup.js';
 const S = { id: null, pending: null, draft: '', draftFor: null, quiet: false, view: 'notes', target: null, shared: null, redraw: () => {}, cleanupScript: null };
 const WIDE = matchMedia('(min-width: 1000px)'); // laptop: script and notes side by side
 try { S.id = localStorage.getItem('logi-tclog') || null; } catch { /* ignore */ }
+// Another Vdex shown (the person's own, or a team): its logs are other ones, and a timecode link ends (the other
+// device still shows the Vdex it showed; the shell's own check misses link.js once the browser's resource list is full).
+subscribe(r => { if (r !== 'space') return; if (link.link.status !== 'idle') link.unlink(true); Object.assign(S, { id: null, pending: null, draft: '', draftFor: null, view: 'notes', target: null, shared: null, peerLog: null }); });
+// The link says which Vdex each message is about, and refuses one about another (js/link.js).
+link.spaceFrom(() => (store.spaceShown ? store.spaceShown() : null) || 'personal');
+let toldOther = false;
+link.onChange(l => { const other = l.error === link.OTHER; if (other && !toldOther) toast(l.error); toldOther = other; });
 
 const current = () => (S.id && byId('logs', S.id)) || null;
 const MODES = [['free', 'Free run (camera clock always counts)'], ['record', 'Record run (counts only while recording)']];
@@ -586,7 +593,9 @@ function dropLine(logId, paraId) {
 
 // A practice log for the walkthrough and for trying things out: synced ten minutes ago at 01:00:00:00, with a few
 // notes and the sample script, so every part of the page can be used without a camera. Delete it from ⚙ when done.
-export function openPracticeLog() {
+// In a team it is made in the person's own Vdex, after asking (js/tutorials.js personalFirst).
+export async function openPracticeLog() {
+  if (!(await (await import('../tutorials.js')).personalFirst('The practice log'))) return;
   let log = db.logs.find(l => l.practice);
   if (!log) {
     const r = rate('23.976'), now = Date.now(), base = tcToFrames('01:00:00:00', r), fps = r.nominal * r.scale;
