@@ -725,13 +725,93 @@ async function rulesGroup(browser, org) {
   ok('…nor is a chat for which the server holds a file that no message names: it would be deleted unseen', r && /^The server holds 1 file of the chat of “TEAM-SECRET odd one” that no message names, so a copy would not be whole\. Nothing was deleted\./.test(r.bad) && (await org.peek({ team: tid })).count.files === 2, r && r.bad);
   r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c; });
   ok('…and that does not stop the run either: the booking after it is archived', r && /^1 booking archived/.test(r.done) && archives(a) === 4 && r.count === '1 booking is ready to archive.', r && [r.done, r.bad, r.count, archives(a)]);
+
+  // --- the final clearing (rulings-7, 8): a booking skipped for holes or missing files on two runs at least a day
+  //     apart is offered to the admin to archive without them, naming exactly what is left out; asked once ---
+  const FAKE = 'AAAAAAAAAAAAAAAAAAAAAA', files0 = (await org.peek({ team: tid })).count.files;
+  ok('a booking skipped on two runs the same day is not yet offered to be archived without what is missing', r && !r.buttons.includes('Archive without them') && r.list.join() === 'TEAM-SECRET odd one', r && r.buttons);
+  const skips = await a.page.evaluate(async () => { const x = O.team._, s = JSON.parse(JSON.stringify(x.settings.archSkips || {})); x.settings.archSkips.old5.first -= 864e5 + 1000; await x.db.put('meta', 'settings', x.settings); return s; });   // (as if the first run was a day ago)
+  const nf8 = g.files.length;
+  await press(a, 'Archive now');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c.bad && c; }, 60000);
+  ok('skipped again a day or more after it was first, it is offered to be archived without what is missing; this run deleted and copied nothing', r && /no message names/.test(r.bad) && r.buttons.includes('Archive without them') && archives(a) === 4 && g.files.length === nf8 && (await org.peek({ team: tid })).count.files === files0 && skips.old5 && skips.old5.leftOut.files.map(f => f.id).join() === FAKE, r && [r.bad, r.buttons, archives(a), skips]);
+  await press(a, 'Archive without them');
+  r = await card(a);
+  ok('…"Archive without them" asks once, naming exactly what would be left out (a file no message names, by its id and size), with Archive without them and Not now; nothing is sent before the answer', r && /^Archive “TEAM-SECRET odd one” without 1 file that no message names \(file A{22}, 10 bytes\)\? They are left out of the copy and deleted from the team’s server with the chat\. The copy’s README and chat\.json list them\.$/.test(r.ask) && r.buttons.filter(x => x === 'Archive without them').length === 1 && r.buttons.includes('Not now') && archives(a) === 4, r && [r.ask, r.buttons]);
+  await press(a, 'Not now');
+  r = await card(a);
+  ok('…"Not now" archives nothing, and the offer stays', r && r.ask === '' && r.buttons.includes('Archive without them') && archives(a) === 4 && g.files.length === nf8, r && [r.ask, r.buttons]);
+  // (rulings-7, 9) While it is being copied, a teammate's upload for that chat finishes and names no message: the
+  // device sees no new message, but the room changed on the server, which refuses the confirmation. Nothing is deleted.
+  let loose = null;
+  g.beforeLast = async () => { loose = await b.page.evaluate(rm => O.files.upload(O.team, { room: rm, blob: new Blob([O.bytes(700, 3)], { type: 'image/jpeg' }), name: 'TEAM-SECRET never sent.jpg', type: 'image/jpeg' }).then(f => f.fid), room5); };
+  await press(a, 'Archive without them'); await press(a, 'Archive without them');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && (c.bad || c.done) && c; }, 60000);
+  ok('a copy made at one change of the chat on the server is not confirmed at another: an upload for it that finished during the run (no message names it) has the server refuse, the card says so, and nothing is deleted (rulings-7, 9)', r && loose && /^The chat of “TEAM-SECRET odd one” changed on the team’s server while it was being archived/.test(r.bad) && /Nothing was deleted/.test(r.bad) && r.done === '' && archives(a) === 5 && (await org.peek({ team: tid })).count.files === files0 + 1 && r.count === '1 booking is ready to archive.', r && [r.bad, r.done, archives(a), loose]);
+  // The next run sees that upload too (the server lists it, with no message), and the offer names both files.
+  await press(a, 'Archive now');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c.bad && c; }, 60000);
+  await press(a, 'Archive without them');
+  r = await card(a);
+  ok('…the next run is skipped for both files no message names, and the offer, which still counts from the first skip, names them both', r && new RegExp('^Archive “TEAM-SECRET odd one” without 2 files that no message names \\(file ' + loose + ', \\d+ bytes; file A{22}, 10 bytes\\)\\?').test(r.ask), r && [r.ask, r.bad, loose]);
+  // Between the question and the yes, another upload for that chat finishes with no message. The yes was to the two
+  // files the question named, not to whatever the next run finds: nothing is archived, and the card asks again,
+  // naming all three (rulings-7, 8: it names exactly what is left out; review of X2).
+  const loose2 = await b.page.evaluate(rm => O.files.upload(O.team, { room: rm, blob: new Blob([O.bytes(900, 4)], { type: 'image/jpeg' }), name: 'TEAM-SECRET never sent either.jpg', type: 'image/jpeg' }).then(f => f.fid), room5);
+  const nf10 = g.files.length, files10 = (await org.peek({ team: tid })).count.files;
+  await press(a, 'Archive without them');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && (c.bad || c.done) && c; }, 60000);
+  ok('…a yes to the files the question named does not leave out one that came since: nothing is archived, copied or deleted, and the card says more was found and offers again', r && loose2 && r.done === '' && archives(a) === 5 && g.files.length === nf10 && (await org.peek({ team: tid })).count.files === files10 && /^More of the chat of “TEAM-SECRET odd one” could not be copied since you were asked/.test(r.bad) && /Nothing was deleted/.test(r.bad) && r.buttons.includes('Archive without them'), r && [r.bad, r.done, r.buttons, archives(a), g.files.length - nf10]);
+  await press(a, 'Archive without them');
+  r = await card(a);
+  ok('…and the question now names all three', r && new RegExp('^Archive “TEAM-SECRET odd one” without 3 files that no message names \\(').test(r.ask) && r.ask.includes(loose) && r.ask.includes(loose2) && r.ask.includes(FAKE), r && [r.ask, loose, loose2]);
+  const nf9 = g.files.length;
+  await press(a, 'Archive without them');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && (c.bad || c.done) && c; }, 60000);
+  const z8 = g.files[nf9] ? unzipAll(g.files[nf9].bytes) : { files: {}, names: [] }, chat8 = JSON.parse(z8.files['chat.json'] || '{}'), readme8 = String(z8.files['README.txt'] || '');
+  ok('"Archive without them" then archives it: the copy is confirmed and the chat, its files and the uploads no message named are gone from the server', r && /^1 booking archived/.test(r.done) && archives(a) === 6 && (await org.peek({ team: tid })).count.files === 0 && r.count === 'No booking is ready to archive.' && opens(z8), r && [r.done, r.bad, r.count, archives(a)]);
+  ok('…its chat.json lists what was left out (the files by id and size; no message), and its README says so in words', chat8.leftOut && chat8.leftOut.messages.length === 0 && chat8.leftOut.files.map(f => f.id).sort().join() === [loose, loose2, FAKE].sort().join() && chat8.messages.length === 1 && /Left out, as you chose \(“Archive without them”\): 3 files that no message names \(file /.test(readme8) && readme8.includes(FAKE) && readme8.includes(loose) && readme8.includes(loose2), [chat8.leftOut, readme8.slice(0, 1500)]);
+  ok('…and nothing is noted any more as skipped for it', await a.page.evaluate(() => !(O.team._.settings.archSkips || {}).old5), null);
   await a.ctx.unroute(/\/org\/.*\/export/);
+  // A message this device could not read and check (a hole) can be left out too: the server still holds it, and the
+  // check before anything is deleted takes it as the one left out, not as a message changed during the run (review of X2).
+  await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'old9', title: 'TEAM-SECRET unread one', date: O.day(-3), status: 'Done', crew: [], gear: [], kits: [] }); await O.settle(); });
+  const room9 = await a.page.evaluate(() => O.roomOf('old9'));
+  await a.page.evaluate(async rm => { await O.say(rm, 'TEAM-SECRET the one nobody can read'); await O.say(rm, 'TEAM-SECRET the one we can'); O.set('bookings', 'old9', { date: O.day(-460) }); await O.settle(); }, room9);
+  await until(async () => (await card(a)).count === '1 booking is ready to archive.');
+  const hide9 = new Set([1]);
+  await a.ctx.route(/\/org\/.*\/export/, async route => { const res = await route.fetch(), body = await res.json(); body.msgs = (body.msgs || []).filter(m => !(m.room === room9 && hide9.has(m.seq))); route.fulfill({ response: res, json: body }); });
+  const msgs9 = (await org.peek({ team: tid })).count.msgs;
+  await press(a, 'Archive now');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c.bad && c; }, 60000);
+  await a.page.evaluate(async () => { const x = O.team._; x.settings.archSkips.old9.first -= 864e5 + 1000; await x.db.put('meta', 'settings', x.settings); });   // (as if the first run was a day ago)
+  await press(a, 'Archive now');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c.bad && c; }, 60000);
+  const offered9 = r && r.buttons.includes('Archive without them') && /^1 message in the chat of “TEAM-SECRET unread one” could not be read and checked/.test(r.bad);
+  await press(a, 'Archive without them');
+  r = await card(a);
+  const asked9 = r && /^Archive “TEAM-SECRET unread one” without 1 message this device could not read and check \(number 1 of the chat\)\?/.test(r.ask);
+  // (before the yes, another message comes that this device cannot read either: the yes was not to that one)
+  await b.page.evaluate(rm => O.say(rm, 'TEAM-SECRET another nobody can read'), room9); hide9.add(3);
+  await press(a, 'Archive without them');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && (c.bad || c.done) && c; }, 60000);
+  ok('…a yes to the message the question named does not leave out one that came since: nothing is archived, and the card says so and offers again', r && r.done === '' && archives(a) === 6 && /^More of the chat of “TEAM-SECRET unread one” could not be copied since you were asked: 2 messages this device could not read and check \(numbers 1, 3 of the chat\)\. Nothing was deleted\.$/.test(r.bad) && r.buttons.includes('Archive without them'), r && [r.bad, r.done, archives(a)]);
+  await press(a, 'Archive without them');
+  const nf11 = g.files.length;
+  await press(a, 'Archive without them');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && (c.bad || c.done) && c; }, 60000);
+  const z9 = g.files[nf11] ? unzipAll(g.files[nf11].bytes) : { files: {}, names: [] }, chat9 = JSON.parse(z9.files['chat.json'] || '{}'), peek9 = await org.peek({ team: tid });
+  ok('a booking skipped for a message this device could not read, on two runs a day apart, is archived through "Archive without them": the copy is confirmed (the server\'s rows for those messages are the ones left out), chat.json lists it, and the chat is gone from the server', offered9 && asked9 && r && /^1 booking archived/.test(r.done) && r.bad === '' && archives(a) === 7 && opens(z9) && chat9.leftOut && JSON.stringify(chat9.leftOut.messages) === '[1,3]' && chat9.messages.length === 1 && chat9.messages[0].text === 'TEAM-SECRET the one we can' && peek9.count.msgs === msgs9 + 1 - 3 && r.count === 'No booking is ready to archive.', [offered9, asked9, r && [r.done, r.bad, r.count], archives(a), chat9.leftOut, peek9.count.msgs, msgs9]);
+  await a.ctx.unroute(/\/org\/.*\/export/);
+  // (one more booking, whose chat is whole, for the banner)
+  await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'old8', title: 'TEAM-SECRET the last one', date: O.day(-405), status: 'Done', crew: [], gear: [], kits: [] }); await O.settle(); });
+  await until(async () => (await card(a)).count === '1 booking is ready to archive.');
 
   // --- the banner's Archive now ---
   await press(a, 'Archive now', '#org-stub-offers');
   r = await until(async () => a.page.evaluate(() => { const s = document.querySelector('.sheet .org-arch'); return s && s.querySelector('.org-arch-done') && { done: s.querySelector('.org-arch-done').textContent, title: s.closest('.sheet').textContent.slice(0, 20) }; }), 60000);
-  ok('the banner\'s Archive now starts the run from that tap and shows the Archive card in a sheet', r && /^1 booking archived to ada\.personal@example\.com’s Google Drive/.test(r.done) && archives(a) === 5, r);
-  const z5 = unzipAll(g.files[g.files.length - 1].bytes), c5 = JSON.parse(z5.files['chat.json'] || '{"messages":[]}'), named = c5.messages.flatMap(m => m.files || []);
+  ok('the banner\'s Archive now starts the run from that tap and shows the Archive card in a sheet', r && /^1 booking archived to ada\.personal@example\.com’s Google Drive/.test(r.done) && archives(a) === 8, r);
+  const z5 = z8, c5 = JSON.parse(z5.files['chat.json'] || '{"messages":[]}'), named = c5.messages.flatMap(m => m.files || []);
   ok('every file chat.json names is in the zip under that very name, also one whose name was cut short just after a dot', named.length === 2 && named.every(n => z5.files[n]) && sha(z5.files[named[1]] || '') === sha(bytesOf(DOTTED.n, DOTTED.seed)), [named, z5.names]);
   r = await until(async () => { const x = await a.page.evaluate(() => [...document.querySelectorAll('#org-stub-offers .org-offer')].map(o => o.textContent)); return x.length === 1 && x; });
   ok('…and once nothing waits, the banner offers only Download everything', r && /Download everything$/.test(r[0]), r);

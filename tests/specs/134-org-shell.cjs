@@ -1285,7 +1285,9 @@ async function heldGroup(browser, org) {
   await n.ctx.unroute('**/org/teams', lose);
   await n.page.evaluate(() => dispatchEvent(new Event('online'))); await sleep(2500);
   a = await account(n.page); s = await look(n.page);
+  const cache = await n.page.evaluate(async () => { const idb = await import('./js/org/idb.js'); return { exists: await idb.exists(), names: (await indexedDB.databases()).map(d => d.name).filter(x => /^logi-team/.test(x)) }; });
   ok('…then nothing waits, nothing more is sent or said, and Account offers Start a team again', await startPending(n.page) === false && startsSent(n) === sent && !s.sw && !/could not be started/.test(s.toast) && /^This Vdex is personal\./.test(a.text) && a.buttons.includes('Start a team'), [startsSent(n), sent, s.toast, a]);
+  ok('…and the team\'s cache on this device, which held nothing but that start, is deleted with it (the engine\'s start.discard()) (rulings-7, 3)', cache.exists === false && cache.names.length === 0, cache);
   ok('no script error (starts refused)', real(n).length === 0, real(n));
   await n.ctx.close();
   });
@@ -1317,6 +1319,36 @@ async function heldGroup(browser, org) {
   await openPage(m); await sleep(3000);
   r.after = await m.page.evaluate(() => !!localStorage.getItem('logi-space') && !!document.getElementById('orgSwitch'));
   ok('…and "Stay in the team" there takes it back too, for this start and the next', r.space && r.sw && r.after && !r.held.includes('leave') && !!(r.me && r.me.in), r);
+  });
+  // A leave held when Vdex was last closed goes on by itself at the next start; while it still waits there, Account's
+  // "Stay in the team" stops it too (the engine's leave.cancel()) (rulings-7, 3).
+  await part('a leave held from an earlier start, taken back', async () => {
+  // (the leave cannot reach the server meanwhile, as without a connection: the page's own requests to the log fail,
+  // whatever answers them; the member writes nothing else meanwhile)
+  await m.ctx.addInitScript(() => {
+    const f0 = window.fetch;
+    window.fetch = function (input, init) {
+      const url = String((input && input.url) || input).split('?')[0], method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      if (method === 'POST' && /\/org\/.*\/log$/.test(url) && localStorage.getItem('test-no-log')) { localStorage.setItem('test-no-log', String(Number(localStorage.getItem('test-no-log')) + 1)); return Promise.reject(new TypeError('Failed to fetch')); }
+      return f0.apply(this, arguments);
+    };
+  });
+  await mount(m.page); await tryFor(async () => (await account(m.page)).buttons.includes('Leave team'), 10000);
+  await leaveOffline();
+  await closeSheet(m.page); await noSheet(m.page);
+  await m.page.evaluate(() => localStorage.setItem('test-no-log', '1')); await m.page.close();   // (Vdex is closed while the leave waits)
+  await m.ctx.setOffline(false);
+  await openPage(m); await m.page.waitForSelector('#orgSwitch', { timeout: 20000 }).catch(() => {});
+  await mount(m.page);
+  await tryFor(async () => /waiting for the connection/.test((await account(m.page)).text), 10000);
+  a = await account(m.page); const stopped = await m.page.evaluate(() => Number(localStorage.getItem('test-no-log')) - 1);
+  ok('a leave held when Vdex was last closed, still waiting at this start: Account says so, with "Stay in the team" where Leave team was (rulings-7, 3)', stopped >= 1 && /Leaving Stay Team is waiting for the connection\. You will leave it when the connection is back\./.test(a.text) && a.buttons.includes('Stay in the team') && !a.buttons.includes('Leave team'), [stopped, a]);
+  await press(m.page, 'Stay in the team');
+  await tryFor(async () => /still in/.test((await look(m.page)).toast), 5000);
+  s = await look(m.page);
+  await m.page.evaluate(() => localStorage.removeItem('test-no-log'));
+  r = await stillIn();
+  ok('…and it stops that leave: it says so, and with the connection back the member is still in the team, on this device and on Vdex’s server, and nothing waits to leave', /You are still in Stay Team\. The leave was cancelled\./.test(s.toast) && r.space && r.sw && !r.held.includes('leave') && !!(r.me && r.me.in), [s.toast, r]);
   });
   await m.ctx.setOffline(false);
   if (!(await m.page.evaluate(() => !!window.vdexTeam).catch(() => false))) { await openPage(m); await m.page.waitForSelector('#orgSwitch', { timeout: 20000 }).catch(() => {}); }
@@ -1523,6 +1555,87 @@ async function smallGroup(browser, org) {
   await on.ctx.close(); await d.ctx.close();
 }
 
+// Two tabs of one device (review of X2): a leave held in one tab, and "Stay in the team" pressed in the other. The
+// mark both tabs read is the one that is stopped: neither tab sends the leave once the connection is back.
+async function twoTabGroup(browser, org) {
+  const ad = await adminDevice(browser, org, 'zed@example.com', 'Two Tab Team');
+  const m = await memberDevice(browser, org, ad, 'yan@example.com', { name: 'Yan' });
+  await tryFor(async () => (await look(m.page)).sw.name === 'Two Tab Team', 15000);
+  const token = await m.page.evaluate(async () => (await (await import('./js/org/api.js')).session()).token);
+  const A = m.page, B = await m.ctx.newPage(), errs = [];
+  B.on('console', x => { if (x.type() === 'error') errs.push(x.text()); }); A.on('console', x => { if (x.type() === 'error') errs.push(x.text()); });
+  await B.goto(URL0); await B.waitForSelector('#rolodex .drum-btn'); await B.waitForSelector('#orgSwitch', { timeout: 20000 });
+  await mount(A); await mount(B); await B.evaluate(async () => { await import('./js/org/space.js'); await import('./js/org/account.js'); });
+  // (each leave is taken back only once its first try has failed for want of the connection: one taken back while it
+  // is being signed and sent is the server's, as it would be with one tab)
+  let logFails = 0; m.ctx.on('requestfailed', q => { if (/\/org\/t\/[^/]+\/log$/.test(q.url()) && q.method() === 'POST') logFails++; });
+  await m.ctx.setOffline(true);
+  await press(A, 'Leave team'); await sheetIs(A, 'Leave Two Tab Team?');
+  await A.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click();
+  await tryFor(async () => (await heldNames(A)).includes('leave') && logFails > 0, 8000);
+  await mount(B); const shown = await tryFor(async () => { const a = await account(B); return a && a.buttons.includes('Stay in the team') && a; }, 5000);
+  await press(B, 'Stay in the team');
+  const toast = await tryFor(async () => { const t = (await look(B)).toast; return /still in/.test(t || '') && t; }, 5000);
+  // (the tab that asked for the leave hears of it at once: its own leave no longer waits)
+  const aWaits = !(await tryFor(async () => (await A.evaluate(async () => (await import('./js/org/space.js')).leave.pending())) === false, 5000));
+  await m.ctx.setOffline(false);
+  for (const p of [A, B]) await p.evaluate(() => dispatchEvent(new Event('online'))).catch(() => {});
+  await sleep(8000);
+  const me = (await org.fetch('/org/me', { token })).body, kept = [];
+  for (const p of [A, B]) kept.push(await p.evaluate(async () => ({ space: !!localStorage.getItem('logi-space'), held: await (await import('./js/org/api.js')).held.names(), waits: await (await import('./js/org/space.js')).leave.pending() })).catch(e => String(e)));
+  ok('two tabs: a leave held offline in one tab is stopped by "Stay in the team" in the other: neither tab sends it once the connection is back, the member is still in the team on the server and on this device, and nothing waits any more (review of X2)', !!shown && /The leave was cancelled/.test(toast || '') && !aWaits && !!(me && me.in) && kept.every(k => k && k.space === true && k.held.length === 0 && k.waits === false) && !errs.some(e => /CacheError|closed or deleted/.test(e)), [shown, toast, aWaits, me, kept, errs.slice(0, 3)]);
+  // A tab that is not told (its message lost, or it was asleep): the mark is what it reads before it signs.
+  await m.ctx.setOffline(true);
+  const fails0 = logFails;
+  await press(A, 'Leave team'); await sheetIs(A, 'Leave Two Tab Team?');
+  await A.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click();
+  await tryFor(async () => (await heldNames(A)).includes('leave') && logFails > fails0, 8000);
+  await B.evaluate(async () => { const db = await (await import('./js/org/idb.js')).open(), held = (await db.get('meta', 'held')) || {}; delete held.leave; await db.put('meta', 'held', held); });   // (as "Stay in the team" does, with no word to the other tab)
+  await m.ctx.setOffline(false);
+  await A.evaluate(() => dispatchEvent(new Event('online'))).catch(() => {});
+  await sleep(6000);
+  const me2 = (await org.fetch('/org/me', { token })).body, kept2 = await A.evaluate(async () => ({ space: !!localStorage.getItem('logi-space'), waits: await (await import('./js/org/space.js')).leave.pending() })).catch(e => String(e));
+  ok('…and a tab that was not told reads the mark before it signs: once the mark is gone it sends nothing, and the member is still in the team', !!(me2 && me2.in) && kept2 && kept2.space === true && kept2.waits === false, [me2, kept2]);
+  await m.ctx.close(); await ad.ctx.close();
+  // The same for a start: held in two tabs (each tab's start sends it again), thrown away in one. The other tab sends
+  // nothing once the connection is back, and says nothing either: it was thrown away, not refused.
+  const n = await newDevice(browser, { at: 'index.html#team=start' });
+  await toStarting(org, n, 'thea@example.com', 'Two Tab Start', lose);
+  const B2 = await n.ctx.newPage(), toasts = []; B2.on('console', () => {}); await B2.exposeFunction('__toastSeen', t => toasts.push(t));
+  await B2.addInitScript(() => { new MutationObserver(() => { for (const el of document.querySelectorAll('.toast')) if (!el.__seen) { el.__seen = 1; window.__toastSeen(el.textContent); } }).observe(document, { childList: true, subtree: true }); });
+  await B2.goto(URL0); await B2.waitForSelector('#rolodex .drum-btn'); await tryFor(async () => (await heldNames(B2)).includes('start'), 8000); await sleep(1000);
+  await mount(n.page); await press(n.page, 'Discard this team'); await sheetIs(n.page, 'Throw away this team?');
+  await tap(n.page, 'Throw it away'); await noSheet(n.page);
+  const sent2 = startsSent(n);
+  await n.ctx.unroute('**/org/teams', lose);
+  for (const p of [n.page, B2]) await p.evaluate(() => dispatchEvent(new Event('online'))).catch(() => {});
+  await sleep(4000);
+  const bSays = toasts.filter(t => /could not be started|is ready/.test(t)), bWaits = await startPending(B2).catch(() => 'gone');
+  ok('two tabs: a start held in both and thrown away in one is not sent by the other once the connection is back, and that tab says nothing of it (review of X2)', startsSent(n) === sent2 && bSays.length === 0 && bWaits === false && !(await look(B2)).sw, [startsSent(n), sent2, bSays, bWaits]);
+  await n.ctx.close();
+  // "Throw it away" tapped while the start is on its way and the server takes it: it is not thrown away, and is not
+  // said to be. The team is open, and that is all that is said (review of X2).
+  const v = await newDevice(browser, { at: 'index.html#team=start' });
+  await toStarting(org, v, 'wren@example.com', 'Late Throw', lose);
+  // (a second tab, open on My Vdex while the start waits; its own tries at the start never get through)
+  const v2 = await v.ctx.newPage(); await v2.route('**/org/teams', r0 => r0.abort()); await v2.goto(URL0); await v2.waitForSelector('#rolodex .drum-btn'); await tryFor(async () => (await heldNames(v2)).includes('start'), 8000);
+  await v.page.evaluate(() => { window.__toasts = []; new MutationObserver(() => { for (const el of document.querySelectorAll('.toast')) if (!el.__seen) { el.__seen = 1; window.__toasts.push(el.textContent); } }).observe(document, { childList: true, subtree: true }); });
+  let release = null, caught = false; const gate = new Promise(res => { release = res; });
+  await v.ctx.unroute('**/org/teams', lose); await v.ctx.route('**/org/teams', async r0 => { caught = true; await gate; await r0.continue(); });
+  await mount(v.page);
+  await v.page.evaluate(() => dispatchEvent(new Event('online'))); await tryFor(async () => caught, 8000);
+  await press(v.page, 'Discard this team'); await sheetIs(v.page, 'Throw away this team?');
+  await tap(v.page, 'Throw it away'); await sleep(500); release();
+  await noSheet(v.page).catch(() => {}); await tryFor(async () => (await v.page.evaluate(() => window.__toasts)).some(t => /is ready/.test(t)), 10000); await sleep(1500);
+  const said = await v.page.evaluate(() => window.__toasts), opened = await v.page.evaluate(async () => !!(await import('./js/org/space.js')).current());
+  ok('…"Throw it away" tapped while the start is on its way, which the server then takes: the team is open, it says once that it is ready, and never that it was thrown away', caught && opened && said.filter(t => /^Late Throw is ready/.test(t)).length === 1 && !said.some(t => /thrown away|already reached/.test(t)), [caught, opened, said]);
+  // The second tab, still on My Vdex, is asked to throw away the start the first tab has opened: it says the team is
+  // open, and keeps it.
+  const fu = await v2.evaluate(async () => { const was = !!(await import('./js/org/space.js')).current(), m = await import('./js/org/first-use.js'); return [was, await m.discard()]; }), still = await v2.evaluate(async () => { const db = await (await import('./js/org/idb.js')).open(); return !!(await db.get('meta', 'head')); });
+  ok('…and a tab where that team is not open yet, asked to throw the start away, says the team is open and keeps it', fu[0] === false && fu[1] === 'open' && still, [fu, still]);
+  await v.ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: VARS, limits: LIMITS });
@@ -1533,7 +1646,7 @@ async function smallGroup(browser, org) {
     if (want('e')) await accountGroup(browser, org);
     if (want('f')) await partsGroup(browser, org);
     if (want('g')) await smallGroup(browser, org);
-    if (want('h')) await heldGroup(browser, org);
+    if (want('h')) { await heldGroup(browser, org); await twoTabGroup(browser, org); }
     if (want('c')) { const c = await joinGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();

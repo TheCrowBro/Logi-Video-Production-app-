@@ -45,18 +45,25 @@ function askDiscard() {
     h('p', null, 'The team you started on this device is thrown away, and Vdex stops trying to send it. Your own Vdex is not touched.'),
     h('p', { class: 'muted small' }, 'If it did reach Vdex’s server after all, the recovery key you wrote down still lets you back in to it.'),
     h('div', { class: 'actions' },
-      act('Throw it away', async () => { await discard(); s.close(); toast('The team you started was thrown away.'); changed(); }, 'btn danger'),
+      act('Throw it away', async () => {
+        const r = await discard(); s.close();
+        // (one that had reached the server is not thrown away: its own start says it is ready, or it is said here)
+        if (r === 'gone') toast('The team you started was thrown away.');
+        else if (r === 'open') toast('It had already reached Vdex’s server: your team is open.');
+        else if (r === 'kept') toast('Nothing was thrown away. Try again.');
+        changed();
+      }, 'btn danger'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Keep it'))));
 }
 
 // The leave that waits for the connection, on this page: kept so that "Stay in the team" can take it back.
 let leaving = null;   // { held, name }
-async function stay() {
-  const w = leaving; if (!w) return false;
-  leaving = null;
-  await w.held.cancel();
-  const t = window.vdexTeam && window.vdexTeam.team; if (t && t._) t._.leaving = false;
-  toast(`You are still in ${w.name}. The leave was cancelled.`); changed();
+// It stops the leave this page asked for, or one held from an earlier start (the engine's leave.cancel()).
+async function stay(name) {
+  const w = leaving; leaving = null;
+  const space = await import('./space.js');
+  if (!(await space.leave.cancel())) { if (!w) { toast(`You have left ${name}.`); changed(); } return false; }   // the server had taken it already (this page's own Leave says so)
+  toast(`You are still in ${(w && w.name) || name}. The leave was cancelled.`); changed();
   return true;
 }
 
@@ -66,8 +73,8 @@ async function team(T) {
   const out = h('div', { class: 'org-account-out' });
   import('./shell.js').then(m => { const note = m.outNote(); if (note) out.replaceChildren(note); }).catch(() => {});
   // A leave can wait here (this page, or one held when Vdex was last closed, which goes on by itself at the start).
-  let held = []; try { held = await (await import('./api.js')).held.names(); } catch { /* none known */ }
-  const waits = !!leaving || held.includes('leave');
+  let held = false; try { held = await (await import('./space.js')).leave.pending(); } catch { /* none known */ }
+  const waits = !!leaving || held;
   return [
     h('p', { class: 'org-account-name' }, h('strong', null, T.name), ' ', h('span', { class: 'muted' }, role)),
     out,
@@ -79,7 +86,7 @@ async function team(T) {
     h('div', { class: 'actions' },
       T.everythingButton(),
       act('My devices', async () => { if (await T.show('team')) window.logiGo('team'); }),
-      leaving ? act('Stay in the team', stay) : T.me.role === 'admin' || gone || waits ? null : act('Leave team', () => leave(T), 'btn danger')),
+      waits ? act('Stay in the team', () => stay(T.name)) : T.me.role === 'admin' || gone ? null : act('Leave team', () => leave(T), 'btn danger')),
     T.me.role === 'admin' ? h('p', { class: 'muted small' }, 'An admin cannot leave. To delete the team: Team → Team settings → Delete this team.') : null,
     forget(),
   ];
@@ -107,7 +114,7 @@ function leave(T) {
     h('p', { class: 'muted small' }, 'To keep a copy of what you can see in the team, download it first.'),
     h('div', { class: 'actions' }, T.everythingButton()),
     said,
-    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { s.close(); await stay(); } }, 'Stay in the team'))), { onClose: () => { if (leaving) changed(); } });
+    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { s.close(); if (leaving) await stay(name); } }, 'Stay in the team'))), { onClose: () => { if (leaving) changed(); } });
 }
 
 // Delete my organisation sign-in: what Vdex's server keeps for the address (that it signed in, and its invitations).

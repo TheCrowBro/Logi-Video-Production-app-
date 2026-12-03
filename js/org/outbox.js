@@ -149,6 +149,7 @@ async function fail(x, rid, why) {
 // refuses the entry, and it is never sent. ApiError: the server's refusal.
 export function log(team, op, body, extra = {}) { const x = wire(team); return x.run(() => doLog(x, () => ({ op, body, extra }))).then(r => r && r.entry); }
 // build(state) → { op, body, extra } | null (nothing to do any more), asked again each time the head has moved.
+// extra.still(): asked once the entry is signed, just before it is sent; false sends nothing (→ null).
 async function doLog(x, build) {
   for (let i = 0; i < 5; i++) {
     const st = x.state, plan = await build(st);
@@ -156,6 +157,7 @@ async function doLog(x, build) {
     const entry = await append(st, x.me, plan.op, plan.body, Date.now());
     const next = await reduce(st, entry), extra = plan.extra || {};
     const wraps = typeof extra.wraps === 'function' ? await extra.wraps(next) : extra.wraps;
+    if (extra.still && !(await extra.still())) return null;      // (asked last thing before it is sent: still wanted?)
     let res;
     try { res = await x.req('log', { body: { prev: st.head, entries: [entry], ...(wraps && wraps.length ? { wraps } : {}), ...(extra.bundle ? { bundle: extra.bundle } : {}), ...(extra.pack ? { pack: extra.pack } : {}), ...(extra.mail ? { mail: extra.mail } : {}) } }); } catch (e) {
       if (!(e instanceof ApiError) || e.code !== 'head') throw e;

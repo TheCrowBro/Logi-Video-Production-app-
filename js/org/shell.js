@@ -311,7 +311,8 @@ const V = {
   member: mid => team.member(mid), members: () => team.members(),
   billing: () => team.billing,
   // sell() → true only where Buy, prices and seats may be drawn: never in a store app (§12.9), and elsewhere only while
-  // the server's last billing answer (GET billing, or a `bill` frame) says `sell: true` (an admin, while it is on sale).
+  // the billing this device was last shown (a pull, `hello`, a `bill` frame or GET billing: each made for this device)
+  // says `sell: true` (an admin on the website, while it is on sale).
   sell: () => maySell() && !!(team.billing && team.billing.sell === true),
   on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); return team.on(event, fn); },
   unread,

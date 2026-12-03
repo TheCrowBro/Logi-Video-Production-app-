@@ -14,6 +14,14 @@
 //                      billing exists
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
 //                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
+//   POST /_test/flush  ?within=<ms>: runs now every team's alarm that is set to go off within that many milliseconds
+//                      (the ones a change sets a second or two ahead), as Cloudflare would have run it by then; again
+//                      for any that sets another, until none is left. A spec that moves the server's clock calls it
+//                      first, so that no such alarm goes off later, by the moved clock, in the middle of what the
+//                      spec measures next (rulings-7, 15).
+//
+// As on Cloudflare, a team's alarm never runs twice at once: /_alarm, /_test/flush and the runtime's own alarm take
+// turns (one alarm at a time, in the order they came).
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
 import { testing, stubOf, trialName, thOf, ahOf, trialbox } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
@@ -24,12 +32,29 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 const tables = o => [...o.state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\'")].map(r => r.name);
 const rows = (o, q, ...a) => [...o.state.storage.sql.exec(q, ...a)];
 
-// The objects, each with two more addresses of its own: /_alarm runs its alarm, /_peek reads what it holds.
+// When each team's alarm is set to go off (real time), as its object last set it: for /_test/flush.
+const alarms = new Map();
+// The objects, each with more addresses of its own: /_alarm runs its alarm, /_due runs it if it goes off soon,
+// /_peek reads what it holds.
 export class Team extends RealTeam {
+  constructor(state, env) {
+    super(state, env);
+    const st = state.storage, key = state.id.toString(), set = st.setAlarm.bind(st), del = st.deleteAlarm.bind(st);
+    try { st.setAlarm = (at, o) => { alarms.set(key, Number(at)); return set(at, o); }; st.deleteAlarm = o => { alarms.delete(key); return del(o); }; } catch { /* then flush finds nothing */ }
+  }
+  // One alarm at a time, whoever asks for it.
+  alarm() { const run = () => super.alarm(); const p = (this.alarmQ || Promise.resolve()).then(run, run); this.alarmQ = p.catch(() => {}); return p; }
   async fetch(request) {
     const p = new URL(request.url).pathname;
     if (!p.startsWith('/_')) this.calls = (this.calls || 0) + 1; // how often the Worker called this object (it must not, for a socket without a ticket)
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true, next: await this.state.storage.getAlarm() }); }
+    if (p === '/_due') {
+      // As the runtime does it: the alarm runs, and is then gone unless the run set another.
+      const at = await this.state.storage.getAlarm(), within = Number(new URL(request.url).searchParams.get('within')) || 0;
+      if (at === null || at > Date.now() + within) { if (at === null) alarms.delete(this.state.id.toString()); return json({ ran: false }); }
+      await this.alarm(); if ((await this.state.storage.getAlarm()) === at) await this.state.storage.deleteAlarm();
+      return json({ ran: true });
+    }
     if (p === '/_peek') {
       const t = tables(this); if (!t.includes('kv')) return json({ exists: false, tables: t, calls: this.calls || 0 });
       const kv = k => { const r = rows(this, 'SELECT v FROM kv WHERE k = ?', k)[0]; return r ? JSON.parse(r.v) : null; }, st = kv('state');
@@ -54,7 +79,7 @@ export class Meter extends RealMeter {
   async fetch(request) {
     const p = new URL(request.url).pathname;
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true }); }
-    if (p === '/_peek') return json({ mail: rows(this, 'SELECT * FROM mail'), req: rows(this, 'SELECT * FROM req'), trials: rows(this, 'SELECT * FROM trials'), teams: rows(this, 'SELECT * FROM teams'), subs: rows(this, 'SELECT * FROM subs') });
+    if (p === '/_peek') return json({ mail: rows(this, 'SELECT * FROM mail'), req: rows(this, 'SELECT * FROM req'), trials: rows(this, 'SELECT * FROM trials'), teams: rows(this, 'SELECT * FROM teams'), subs: rows(this, 'SELECT * FROM subs'), lastweek: rows(this, 'SELECT * FROM lastweek'), owed: rows(this, 'SELECT * FROM owed') });
     return super.fetch(request);
   }
 }
@@ -77,7 +102,7 @@ async function test(url, request, env) {
       // over-seats is read-only for members only; the admin can still edit (§12.8)
       if (b.mayWrite) hooks.mayWrite = (team, mid) => (b.mayWrite === 'over-seats' && mid === team.state.admin ? true : b.mayWrite);
       if (b.maySeat) hooks.maySeat = () => b.maySeat;
-      if (b.seats || b.state) hooks.billing = (team, who) => ({ ...standIn.billing(team, who), ...(b.seats ? { seats: b.seats } : {}), ...(b.state ? { state: b.state } : {}) });
+      if (b.seats || b.state) { const over = { ...(b.seats ? { seats: b.seats } : {}), ...(b.state ? { state: b.state } : {}) }; hooks.billing = (team, who) => ({ ...standIn.billing(team, who), ...over }); hooks.deviceBilling = (team, who) => ({ ...standIn.deviceBilling(team, who), ...over }); }
       if (b.seats && !b.maySeat) hooks.maySeat = team => { const c = team.counts(); return c.members + c.invitations < b.seats ? true : 'seats'; };
       if (b.quota) hooks.quota = team => ({ ...standIn.quota(team), ...b.quota });
     }
@@ -89,6 +114,15 @@ async function test(url, request, env) {
     const [binding, name] = q.get('team') ? ['TEAM', q.get('team')] : q.get('mailbox') ? ['MAILBOX', 'a:' + q.get('mailbox')] : q.get('trial') ? ['MAILBOX', 'n:' + q.get('trial')] : ['METER', 'meter'];
     if (!env[binding]) return json({ exists: false, bound: false });
     return stubOf(env, binding, name).fetch('https://object' + path, { method: 'POST' });
+  }
+  if (p === '/_test/flush') {
+    const within = Number(q.get('within')) || 6000; let ran = 0;
+    for (let round = 0; round < 10; round++) {
+      const due = [...alarms].filter(([, at]) => at <= Date.now() + within).map(([key]) => key); let now = 0;
+      for (const key of due) { const r = await (await env.TEAM.get(env.TEAM.idFromString(key)).fetch('https://object/_due?within=' + within, { method: 'POST' })).json(); if (r.ran) now++; }
+      ran += now; if (!now) break;
+    }
+    return json({ ran });
   }
   if (p === '/_test/cpu') {
     // Processor time as workerd's own clock shows it: nothing here waits on the network or storage, so the time that

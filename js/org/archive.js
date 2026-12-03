@@ -117,7 +117,7 @@ async function readServer(team, { rooms = null, recs = true, signal, onProgress 
 }
 // A chat as a file: every message in order (who, when, the words, its files by the names they have in the zip), and
 // the files themselves. `name`: gives each file a name of its own. → { json, files: [{ name, size, file }] }
-function chatOf(msgs, name, title) {
+function chatOf(msgs, name, title, leftOut = null) {
   const list = [], out = [];
   let n = 0;
   for (const m of msgs) {
@@ -130,8 +130,27 @@ function chatOf(msgs, name, title) {
     }
     list.push(row);
   }
-  return { json: JSON.stringify({ chat: title, messages: list }, null, 2), files: out };
+  return { json: JSON.stringify({ chat: title, messages: list, ...(leftOut ? { leftOut } : {}) }, null, 2), files: out };
 }
+// What a copy made without them leaves out (rulings-7, 8): the numbers of the messages this device could not read and
+// check, and the files the server holds that no message here names (by id and size: only a message carries a name).
+const leftOutOf = plan => ({ messages: plan.holeSeqs, files: plan.missing.map(f => ({ id: f.fid, size: Number(f.size) || 0 })) });
+// Is all that a copy would leave out among what the admin was asked about (`agreed`, a leftOut)?
+const within = (l, agreed) => { if (!agreed) return false; const seqs = new Set(agreed.messages || []), ids = new Set((agreed.files || []).map(f => f.id)); return l.messages.every(n => seqs.has(n)) && l.files.every(f => ids.has(f.id)); };
+const leftOutWords = l => [l.messages.length ? `${plural(l.messages.length, 'message', 'messages')} this device could not read and check (number${l.messages.length > 1 ? 's' : ''} ${l.messages.join(', ')} of the chat)` : '',
+  l.files.length ? `${plural(l.files.length, 'file', 'files')} that no message names (${l.files.map(f => 'file ' + f.id + ', ' + sizeText(f.size)).join('; ')})` : ''].filter(Boolean).join(' and ');
+// A booking skipped because the copy would not be whole: when that was first and last seen, on this device, in the
+// team's cache. After two runs at least a day apart the card offers to archive it without what is missing.
+const skipsOf = team => { const x = team._ || {}; return { ...((x.settings && x.settings.archSkips) || {}) }; };
+async function keepSkips(team, skips) { const x = team._; if (!x || !x.db) return; x.settings = { ...(x.settings || {}), archSkips: skips }; await x.db.put('meta', 'settings', x.settings).catch(() => {}); }
+async function noteSkip(team, id, leftOut) {
+  const skips = skipsOf(team), was = skips[id], now = Date.now();
+  skips[id] = { first: was ? was.first : now, last: now, leftOut };
+  await keepSkips(team, skips);
+  return now - skips[id].first >= DAY_MS;
+}
+async function dropSkip(team, id) { const skips = skipsOf(team); if (!skips[id]) return; delete skips[id]; await keepSkips(team, skips); }
+const DAY_MS = 864e5;
 // Every file the server holds for a room must be in the copy: a file no message here names would be deleted unseen.
 const missingFiles = (server, room, entries) => { const have = new Set(entries.map(e => e.file.fid)); return server.filter(f => f.room === room && !have.has(f.fid)); };
 const utf8 = s => new TextEncoder().encode(s);
@@ -299,7 +318,7 @@ async function toDrive(drive, name, signal) {
 }
 
 /* ------------------------------------------------------ the archive ------------------------------------------------------ */
-const ARCHIVE_README = (team, b, when, n, of) => [
+const ARCHIVE_README = (team, b, when, n, of, leftOut = null) => [
   'Vdex: the archive of one booking',
   '',
   `Booking: ${titleOf(b)}${b.date ? ' (' + b.date + (b.endDate && b.endDate > b.date ? ' to ' + b.endDate : '') + ')' : ''}`,
@@ -310,6 +329,8 @@ const ARCHIVE_README = (team, b, when, n, of) => [
   'booking.json   The booking as Vdex held it, with its quote, invoice and budget where there were any.',
   'chat.json      Every message of the booking’s chat, in order: who wrote it, when, the words, and the names of its files.',
   'files/         The photos and files sent in the chat, under the names chat.json gives them.',
+  ...(leftOut ? ['', `Left out, as you chose (“Archive without them”): ${leftOutWords(leftOut)}. They are not in this copy and were`,
+    'deleted from the team’s server with the chat. chat.json lists them under "leftOut".'] : []),
   '',
   'This is an ordinary zip file: any unzip tool opens it. Twelve months after its last day the booking left Vdex’s',
   'lists. When this copy is confirmed (on Google Drive by its size, on a device by your “Yes”), Vdex deletes the',
@@ -319,13 +340,18 @@ const ARCHIVE_README = (team, b, when, n, of) => [
 ].join('\r\n');
 // What one booking's zip holds: its texts, and the chat's files, with the names they will have. → { name, texts,
 // files, missing }.
-function planBooking(team, b, room, server, pickName) {
-  const msgs = server.msgs.get(room) || [], inZip = uniquer(), chat = chatOf(msgs, n => inZip('files/' + n), titleOf(b));
+function planBooking(team, b, room, server, pickName, without = false) {
+  const msgs = server.msgs.get(room) || [], inZip = uniquer();
   const name = pickName(fileName('Vdex archive ' + (lastDay(b) || 'undated') + ' ' + titleOf(b), 80));
   // The server numbers a chat's messages 1, 2, 3… and keeps a deleted one's place, so a number with no message here
   // is a message this device could not verify (or one that came while the pages were read): the copy is not whole.
   const top = Math.max((server.rooms.find(r => r.room === room) || { seq: 0 }).seq, msgs.reduce((n, m) => Math.max(n, m.seq), 0));
-  return { name, room, msgs, texts: [['booking.json', JSON.stringify(b, null, 2)], ['chat.json', chat.json]], files: chat.files, missing: room ? missingFiles(server.files, room, chat.files) : [], top, holes: top - new Set(msgs.map(m => m.seq)).size };
+  const have = new Set(msgs.map(m => m.seq)), holeSeqs = []; for (let n = 1; n <= top; n++) if (!have.has(n)) holeSeqs.push(n);
+  const named = chatOf(msgs, () => '', ''), missing = room ? missingFiles(server.files, room, named.files) : [];
+  const plan = { name, room, msgs, top, holes: holeSeqs.length, holeSeqs, missing, v: server.v ? server.v.get(room) || 0 : 0 };
+  plan.leftOut = without && (plan.holes || missing.length) ? leftOutOf(plan) : null;
+  const chat = chatOf(msgs, n => inZip('files/' + n), titleOf(b), plan.leftOut);
+  return { ...plan, texts: [['booking.json', JSON.stringify(b, null, 2)], ['chat.json', chat.json]], files: chat.files };
 }
 // A chat as the server holds it now, every message's number, id and version, read page by page from the newest.
 async function serverRoom(team, room) {
@@ -351,7 +377,7 @@ async function archiveRun(how, opts = {}) {
   if (!due.length) return;
   const ctl = new AbortController(), signal = ctl.signal;
   const run = R = { on: true, how, n: due.length, i: 0, title: '', step: how === 'drive' ? 'Signing in to Google…' : 'Getting ready…', got: 0, of: 0, done: [], saved: [], skipped: [], freed: 0, account: '', error: '', ask: null, parts: 0, stop: () => ctl.abort() };
-  const skip = (b, e) => { run.skipped.push({ id: b.id, title: titleOf(b), words: e.message }); tell(); };
+  const skip = (b, e) => { run.skipped.push({ id: b.id, title: titleOf(b), words: e.message, without: e.without || null }); tell(); };
   const step = (text, got = 0, of = 0) => { run.step = text; run.got = got; run.of = of; tell(); };
   tell();
   const confirmOne = async (b, plan, size, where) => {
@@ -362,10 +388,15 @@ async function archiveRun(how, opts = {}) {
     try { now = await serverRoom(team, plan.room); }
     catch (e) { throw new Trouble('The team’s server could not be asked whether the chat of “' + titleOf(b) + '” is still as it was copied. Nothing was deleted.', 'net'); }
     if (now.some(m => m.seq > plan.top)) throw new Skip('A new message arrived in the chat of “' + titleOf(b) + '” while it was being archived. Tap again to archive it with that message.', 'moved');
-    const copied = new Map(plan.msgs.map(m => [m.seq, m]));
-    if (now.some(m => { const c = copied.get(m.seq); return !c || c.id !== m.id || c.ver !== m.ver; })) throw new Skip('A message in the chat of “' + titleOf(b) + '” was changed while it was being archived, so this copy is not the chat as it is now. Nothing was deleted. Tap again to archive it as it is now.', 'moved');
-    const r = await team.admin.archive(b.id, { how, size, where });
-    run.freed += Number(r && r.freed) || 0; freed.delete(plan.room); roomIds.delete(b.id);
+    // A message the admin chose to leave out (one this device could not read and check) is still on the server, and is
+    // not in the copy: that is the one left out, not a change. (A change to it moves the room's counter, below.)
+    const copied = new Map(plan.msgs.map(m => [m.seq, m])), left = new Set(plan.leftOut ? plan.leftOut.messages : []);
+    if (now.some(m => { const c = copied.get(m.seq); return c ? c.id !== m.id || c.ver !== m.ver : !left.has(m.seq); })) throw new Skip('A message in the chat of “' + titleOf(b) + '” was changed while it was being archived, so this copy is not the chat as it is now. Nothing was deleted. Tap again to archive it as it is now.', 'moved');
+    // The server takes it only at the room's change counter the copy was made at (rulings-7, 9).
+    let r;
+    try { r = await team.admin.archive(b.id, { how, size, where, v: plan.v }); }
+    catch (e) { if (e && e.name === 'ApiError' && e.code === 'conflict' && e.body && e.body.why === 'moved') throw new Skip('The chat of “' + titleOf(b) + '” changed on the team’s server while it was being archived (a message, or a file), so this copy is not the chat as it is now. Nothing was deleted. Tap again to archive it as it is now.', 'moved'); throw e; }
+    run.freed += Number(r && r.freed) || 0; freed.delete(plan.room); roomIds.delete(b.id); await dropSkip(team, b.id);
     run.done.push({ id: b.id, title: titleOf(b), name: plan.name, size });
   };
   try {
@@ -375,7 +406,13 @@ async function archiveRun(how, opts = {}) {
     else if (canPickFolder()) { try { folder = await window.showDirectoryPicker({ id: 'vdex-archive', mode: 'readwrite' }); } catch (e) { if (e && e.name === 'AbortError') throw new Stopped(); throw e; } }
     step('Reading the chats of ' + plural(due.length, 'booking', 'bookings') + ' from the team’s server…');
     const rooms = new Map(); for (const b of due) { const room = await roomOfId(team, b.id); if (!room) throw new Trouble('This device does not hold the key to the chat of “' + titleOf(b) + '”. Nothing was deleted.', 'key'); rooms.set(b.id, room); }
-    const server = await readServer(team, { rooms: new Set(rooms.values()), recs: false, signal });
+    // Each room's change counter before its messages are read: a change after it, even while they are read, makes the
+    // server refuse the confirmation, and nothing is deleted (rulings-7, 9).
+    const vs = new Map();
+    for (const room of new Set(rooms.values())) { let v = 0; try { v = Number((await team._.req('room', { params: { room }, query: { limit: 1 }, quiet: true })).v) || 0; } catch (e) { if (!(e && e.name === 'ApiError' && e.code === 'not-found')) throw e; } vs.set(room, v); }
+    const server = await readServer(team, { rooms: new Set(rooms.values()), recs: false, signal }); server.v = vs;
+    // The bookings the admin said yes to archiving without what was missing, each with what the question named.
+    const without = opts.without instanceof Map ? opts.without : new Map();
     const pickName = (() => { const u = uniquer(); return n => u(n + '.zip').slice(0, -4); })(), when = dayText(new Date());
     for (const b of due) {
       if (signal.aborted) throw new Stopped();
@@ -383,10 +420,25 @@ async function archiveRun(how, opts = {}) {
       try { await one(b); } catch (e) { if (!(e instanceof Skip)) throw e; skip(b, e); }
     }
     async function one(b) {
-      const plan = planBooking(team, b, rooms.get(b.id), server, pickName);
-      if (plan.holes > 0) throw new Skip(`${plural(plan.holes, 'message', 'messages')} in the chat of “${titleOf(b)}” could not be read and checked on this device, so a copy would not be whole. Nothing was deleted. Tap again in a minute; if it stays, tell support@crowmade.app.`, 'holes');
-      if (plan.missing.length) throw new Skip(`The server holds ${plural(plan.missing.length, 'file', 'files')} of the chat of “${titleOf(b)}” that no message names, so a copy would not be whole. Nothing was deleted. Tell support@crowmade.app.`, 'missing');
-      const texts = (n, of) => [textEntry('README.txt', ARCHIVE_README(team, b, when, n, of)), ...plan.texts.map(([name, text]) => textEntry(name, text))];
+      const plan = planBooking(team, b, rooms.get(b.id), server, pickName, without.has(b.id));
+      if (plan.leftOut && !within(plan.leftOut, without.get(b.id))) {
+        // More is missing than the question named (an upload or a message came between it and the yes): the yes was
+        // not to that. Nothing is left out unasked: the card asks again, naming it all (rulings-7, 8).
+        const leftOut = leftOutOf(plan), ready = await noteSkip(team, b.id, leftOut);
+        const e = new Skip(`More of the chat of “${titleOf(b)}” could not be copied since you were asked: ${leftOutWords(leftOut)}. Nothing was deleted.`, 'more');
+        if (ready) e.without = leftOut;
+        throw e;
+      }
+      if ((plan.holes > 0 || plan.missing.length) && !plan.leftOut) {
+        // Not whole: skipped, and noted. Skipped again a day or more after the first time, the card offers to archive
+        // it without what is missing, naming it (rulings-7, 8). Nothing is ever left out without that yes.
+        const leftOut = leftOutOf(plan), ready = await noteSkip(team, b.id, leftOut);
+        const e = plan.holes > 0 ? new Skip(`${plural(plan.holes, 'message', 'messages')} in the chat of “${titleOf(b)}” could not be read and checked on this device, so a copy would not be whole. Nothing was deleted. Tap again in a minute; if it stays, tell support@crowmade.app.`, 'holes')
+          : new Skip(`The server holds ${plural(plan.missing.length, 'file', 'files')} of the chat of “${titleOf(b)}” that no message names, so a copy would not be whole. Nothing was deleted. Tell support@crowmade.app.`, 'missing');
+        if (ready) e.without = leftOut;
+        throw e;
+      }
+      const texts = (n, of) => [textEntry('README.txt', ARCHIVE_README(team, b, when, n, of, plan.leftOut)), ...plan.texts.map(([name, text]) => textEntry(name, text))];
       const total = zipBytes([...texts(1, 1), ...plan.files]);
       const onBytes = n => { run.got += n; if (run.got - (run.told || 0) > MiB || run.got >= run.of) { run.told = run.got; tell(); } };
       if (how === 'drive') {
@@ -472,8 +524,18 @@ async function estimate(team, due, draw) {
 // A booking the run left waiting: why, in words, and the way into its chat (where the admin can delete a message whose
 // file does not open, and see what came while it was being archived).
 const openChat = (id, title) => import('./chat.js').then(async c => { await c.start(); c.open({ booking: id, title }); }).catch(e => console.warn('org:', e));
-const skippedEls = run => run.skipped.map(s => h('div', { class: 'org-arch-skipped' }, h('p', { class: 'org-arch-bad small', role: 'alert' }, s.words),
-  h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Open the chat of “${s.title}”`, 'data-fk': 'org-arch-chat-' + s.id, onclick: () => openChat(s.id, s.title) }, 'Open its chat')));
+// A booking skipped for the same reason on two runs a day or more apart can be archived without what is missing: the
+// card names it and asks once (rulings-7, 8).
+let askWithout = '';
+const skippedEls = (run, opts = {}) => run.skipped.map(s => h('div', { class: 'org-arch-skipped' }, h('p', { class: 'org-arch-bad small', role: 'alert' }, s.words),
+  h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Open the chat of “${s.title}”`, 'data-fk': 'org-arch-chat-' + s.id, onclick: () => openChat(s.id, s.title) }, 'Open its chat'),
+  s.without && !run.on && !run.ask ? (askWithout === s.id
+    ? h('div', { class: 'org-arch-without', role: 'group', 'aria-label': 'Archive without them' },
+      h('p', { class: 'small org-arch-ask' }, `Archive “${s.title}” without ${leftOutWords(s.without)}? They are left out of the copy and deleted from the team’s server with the chat. The copy’s README and chat.json list them.`),
+      h('div', { class: 'org-actions' },
+        h('button', { class: 'btn danger small', type: 'button', 'data-fk': 'org-arch-without-yes-' + s.id, onclick: () => { askWithout = ''; archiveRun(run.how || 'drive', { ...opts, without: new Map([[s.id, s.without]]) }); } }, 'Archive without them'),
+        h('button', { class: 'btn ghost small', type: 'button', 'data-fk': 'org-arch-without-no-' + s.id, onclick: () => { askWithout = ''; tell(); } }, 'Not now')))
+    : h('button', { class: 'btn ghost small', type: 'button', 'data-fk': 'org-arch-without-' + s.id, onclick: () => { askWithout = s.id; tell(); } }, 'Archive without them')) : null));
 // card(el, opts) → destroy(): the Team page's Archive card. For the admin: what waits, the two ways to archive, the run
 // and its progress; for everyone: the bookings that were archived. opts is for tests ({ partBytes }: the size of a part).
 export function card(el, opts = {}) {
@@ -524,7 +586,7 @@ export function card(el, opts = {}) {
         if (!run.on && !run.ask) {
           if (run.done.length) live.append(h('p', { class: 'org-arch-done', role: 'status' }, `${plural(run.done.length, 'booking', 'bookings')} archived` + (run.how === 'drive' && run.account ? ` to ${run.account}’s Google Drive` : '') + (run.freed ? `: ${sizeText(run.freed)} of the team’s storage freed.` : '.')));
           if (run.kept) live.append(h('p', { class: 'org-arch-kept', role: 'status' }, 'Nothing was deleted. The bookings wait here until their copy is confirmed.'));
-          put(live, ...skippedEls(run));
+          put(live, ...skippedEls(run, opts));
           if (run.error && !(run.kept && run.error === 'Stopped.')) live.append(h('p', { class: 'org-arch-bad', role: 'alert' }, run.error + (run.done.length || /Nothing was deleted|nothing was deleted/.test(run.error) ? '' : ' Nothing was deleted.')));
         }
         box.append(live);

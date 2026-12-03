@@ -307,10 +307,10 @@ const asking = new Set(), sure = new Map();
 const countOf = room => { const c = T && T.rooms().find(x => x.room === room); return c ? c.seq : 0; };
 async function fresh(room) {
   const team = T, x = team && team._;
-  if (!x || !x.sync || typeof x.sync.tail !== 'function' || typeof x.run !== 'function' || !x.leader || asking.has(room) || !online()) return;
+  if (!x || typeof x.tail !== 'function' || asking.has(room) || !online()) return;   // (in a tab that follows, the leading tab asks: space.js x.tail)
   asking.add(room);
   const counted = countOf(room); let got = false;
-  try { await x.run(() => x.sync.tail(room)); got = true; } catch (e) { if (!(e && (e.name === 'ApiError' || (x.sync.Stop && e instanceof x.sync.Stop)))) console.warn('org:', e); } finally { asking.delete(room); }
+  try { await x.tail(room); got = true; } catch (e) { if (!(e && (e.name === 'ApiError' || (x.sync.Stop && e instanceof x.sync.Stop)))) console.warn('org:', e); } finally { asking.delete(room); }
   if (team !== T) return;
   if (got) sure.set(room, Math.max(sure.get(room) || 0, counted));
   touch(room);
