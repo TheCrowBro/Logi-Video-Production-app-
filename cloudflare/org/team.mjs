@@ -25,8 +25,11 @@ const HOUR = 3600e3, MIN = 60e3;
 const KEPT_AFTER_END = 7 * DAY; // how long an ended team's log stays, so its devices can verify the `end` entry (§7.6)
 // While a team is read-only, only these operations are taken (§7.5 step 3).
 const READONLY_OPS = ['drop', 'remove', 'leave', 'uninvite', 'lapse', 'rotate', 'recovery', 'end'];
-// The membership changes an admin's device is never refused for the team's day of requests (count()).
-const DAY_FREE_OPS = ['drop', 'remove', 'lapse', 'uninvite', 'rotate', 'pages'];
+// The membership changes an admin's device is never refused for the team's day of requests (count()); and the admin's
+// `end`, whose subscriptions S2 has cancelled at Stripe before the log takes it (op_end), so it must not then be refused.
+const DAY_FREE_OPS = ['drop', 'remove', 'lapse', 'uninvite', 'rotate', 'pages', 'end'];
+// …and S2's calls an admin's device makes to pay: the billing look and the ticket for Buy (op_hook).
+const BILL_FREE_HOOKS = ['billing', 'buyTicket'];
 const B22 = /^[A-Za-z0-9_-]{22}$/, FID = /^[A-Za-z0-9_-]{1,64}$/, MID = /^m_[A-Za-z0-9_-]{16}$/, DID = /^d_[A-Za-z0-9_-]{22}$/;
 const isInt = v => Number.isSafeInteger(v);
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -151,9 +154,12 @@ export class Team {
   // paid (§16.2). They hold only while the account is on Workers Free, and never for a team that has paid.
   async report() {
     if (!this.log()) return;
-    const u = this.usage(), r = await meter(this.env, 'team-report', { tid: this.tid, kind: this.billing().state, text: u.text, files: u.files, reqs: this.daily().n });
-    if (r.status === 200) { this.brake = { ...r.body.brake, day: dayOf() }; this.put('brake', this.brake); this.put('reported', { text: u.text, files: u.files, reqs: this.daily().n, day: dayOf() }); this.put('daily', this.daily()); }
+    const u = this.usage(), reqs = this.reqs(), r = await meter(this.env, 'team-report', { tid: this.tid, kind: this.billing().state, text: u.text, files: u.files, reqs });
+    if (r.status === 200) { this.brake = { ...r.body.brake, day: dayOf() }; this.put('brake', this.brake); this.put('reported', { text: u.text, files: u.files, reqs, day: dayOf() }); this.put('daily', this.daily()); }
   }
+  // The requests the Meter is told of: never more than the team's own day. What an admin's device is let through past
+  // it (count(), `needed`) is still counted here, but must not use up the day every unpaid team shares (§16.2).
+  reqs() { return Math.min(this.daily().n, limit('requestsDay', hooks.quota(this.face()).requestsDay)); }
   braked(kind) {
     if (planOf(this.env) !== 'free') return false;
     const s = this.billing().state; if (s === 'paid' || s === 'late') return false;
@@ -585,7 +591,8 @@ export class Team {
       const ok = !!to && !!mail && (await send(this.env, { to, ...mail, key: 'vdex-org-' + r.id }));
       if (ok || !to || !mail || r.tries + 1 >= EMAILS.tries) {
         this.sql.exec('DELETE FROM mailq WHERE id = ?', r.id);
-        if (!ok) { const notes = this.kv('notes') || []; notes.push({ kind: 'mail-failed', what: r.kind, mid: data.mid || null, at: t }); this.put('notes', notes.slice(-20)); this.changed(); }
+        // (A notice S2 no longer finds true when its turn comes, hooks.mail's null, is dropped without a word.)
+        if (!ok && mail) { const notes = this.kv('notes') || []; notes.push({ kind: 'mail-failed', what: r.kind, mid: data.mid || null, at: t }); this.put('notes', notes.slice(-20)); this.changed(); }
       }
     }
   }
@@ -921,6 +928,7 @@ export class Team {
       if (!isObj(b.entry) || b.entry.op !== 'end') refuse('bad-request');
       const code = await mailbox(this.env, x.ah, 'code', { ah: x.ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });
       if (code.status !== 200) refuse(code.body.error === 'tries' ? 'tries' : 'code');
+      await hooks.onEnd?.(this.face(), b); // S2 (§12): the team's subscriptions are cancelled at Stripe before its data goes
       await this.append({ prev: b.entry.prev, entries: [b.entry] }, x, { end: true });
       this.bye(() => true, 'ended'); // each pulls, and believes the entry it then verifies
       await this.destroy({ keepLog: true, members: st });
@@ -955,10 +963,13 @@ export class Team {
   /* --------------------------------------------------- S2's door --------------------------------------------------- */
   // A call S2's routes make into this team's object (§25.16): `auth` decides who may ('device', 'admin', or nothing
   // for the webhook and the owner's tools, which the Worker has checked).
+  // An admin's billing look and Buy are counted like `needed` (count()): paying is how a team is put right, so they
+  // are never refused for the day, nor for the admin's share of it that the device's own syncs have used.
   async op_hook(b, x, p) {
     this.alive();
-    const me = p.auth === 'admin' ? this.count(this.admin(x)) : p.auth === 'device' ? this.count(this.device(x)) : null;
-    return hooks.call(this.face(), String(p.name), b, me);
+    const name = String(p.name), pay = BILL_FREE_HOOKS.includes(name);
+    const me = p.auth === 'admin' ? this.count(this.admin(x), pay) : p.auth === 'device' ? this.count(this.device(x), pay) : null;
+    return hooks.call(this.face(), name, b, me);
   }
 
   /* ---------------------------------------------------- alarms ---------------------------------------------------- */
@@ -989,7 +1000,7 @@ export class Team {
     for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'invited' && t > m.exp) this.closeInvitation(mid); }
     this.sql.exec('DELETE FROM tickets WHERE exp < ?', t - LIMITS.ticketKeptHours * HOUR);
     const told = this.kv('reported') || {}, u = this.usage(), d = this.daily();
-    if (told.text !== u.text || told.files !== u.files || told.reqs !== d.n || told.day !== d.day) await this.report().catch(() => {});
+    if (told.text !== u.text || told.files !== u.files || told.reqs !== this.reqs() || told.day !== d.day) await this.report().catch(() => {});
     let next = Infinity; const due = at => { if (at && at < next) next = at; };
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d);
     const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0 OR msg IS NULL') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
