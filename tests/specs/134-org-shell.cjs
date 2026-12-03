@@ -722,6 +722,18 @@ async function switchGroup(browser, org) {
   ok('while My Vdex shows, the switch carries a dot and says how much is unread in the team; the drum has no counts and the person’s own bookings get no Chat button', s.sw.dot && /^Showing My Vdex\. Switch between My Vdex and Reel North\. Reel North has 3 unread messages\. \d notices? to read on the Team page$/.test(s.sw.label) && rowSub === 'Your team: 3 unread messages' && Object.keys(r).length === 0 && none === 0, [s.sw, rowSub, r, none]);
   await showSpace(d, 'team');
   ok('…and back in the team the counts are on the drum again', Object.keys(await badges(d.page)).length === 2);
+  // A booking that leaves the lists (its last day 12 months back: due for archive) takes its chat's count with it (the
+  // real chat.js, §9.4, §14.1).
+  await addBooking(d, 'b9', 'TEAM-ONLY the long-ago reel'); await settle(d.page);
+  await hasBooking(flo, 'b9'); await tryFor(() => flo.page.evaluate(() => !!window.vdexTeam.roomOf({ id: 'b9' })), 10000);
+  await flo.page.evaluate(async () => { const o = await import('./js/org/outbox.js'), T = window.vdexTeam; await o.message(T.team, { room: T.roomOf({ id: 'b9' }), text: 'TEAM-ONLY about the old reel' }); });
+  await tryFor(async () => (await d.page.evaluate(() => window.vdexTeam.unread().n)) === 4, 15000);
+  r = await badges(d.page);
+  ok('(a message in a second booking’s chat is counted: 4 on Team, 3 on Bookings)', /^4\|Team, 4 unread, section 6 of 9$/.test(r.Team || '') && /^3\|Bookings, 3 unread, section 1 of 9$/.test(r.Bookings || ''), r);
+  await d.page.evaluate(async x => { const st = await import('./js/store.js'); st.upsert('bookings', { ...st.byId('bookings', 'b9'), date: x, endDate: x }); }, today(-400)); await settle(d.page);
+  r = await tryFor(async () => { const b = await badges(d.page); return /^3\|/.test(b.Team || '') && b; }, 8000) || await badges(d.page);
+  const due = await d.page.evaluate(() => ({ all: window.vdexTeam.unread(), lists: window.vdexTeam.team.db.bookings.some(b => b.id === 'b9'), due: window.vdexTeam.team.archiveDue().length }));
+  ok('a booking that has left the lists counts nothing on the drum', r.Team === '3|Team, 3 unread, section 6 of 9' && /^2\|Bookings, 2 unread, section 1 of 9$/.test(r.Bookings || '') && due.all.n === 3 && due.all.bookings === 2 && !due.lists && due.due === 1, [r, due]);
 
   // --- the admin gives and takes pages: the member's drum follows ---
   const mid = await d.page.evaluate(() => window.vdexTeam.members().find(m => m.email === 'flo@example.com').mid);
@@ -884,12 +896,12 @@ async function accountGroup(browser, org) {
 // aside in that copy while it runs, so the shell is seen without them and then with the stand-ins, and puts them back
 // at its end whatever happens (the specs after it, 135 and 137, run on the same copy).
 const STUBS = {
-  'js/org/chat.js': `const c = (window.__chat = window.__chat || { start: 0, slot: [], open: [], card: 0, gone: 0 });
+  'js/org/chat.js': `const c = (window.__chat = window.__chat || { start: 0, slot: [], open: [], card: 0, gone: 0, total: { n: 5, mention: false, general: 2, bookings: 3 } });
 export function start() { c.start++; return Promise.reject(new Error('STUB chat start refused')); }
 export function slot(el, opts) { c.slot.push(opts); el.textContent = 'STUB thread ' + opts.room; return () => { c.gone++; }; }
 export function open(opts) { c.open.push(opts); }
 export function card(el) { c.card++; el.textContent = 'STUB general chat'; }
-export function unread(room) { return { n: 7, mention: true }; }
+export function unread(room) { return room === undefined ? { ...c.total } : { n: 7, mention: true }; }
 `,
   'js/org/archive.js': `const c = (window.__arch = window.__arch || { start: 0, card: 0, offers: 0 });
 export async function start() { c.start++; throw new Error('STUB archive start refused'); }
@@ -953,7 +965,11 @@ async function parts(browser, org) {
     ok('"Try again" fetches the module and fills the place: the thread with its options, the cards, the offers, the Download everything button', r.thread === 'STUB thread g' && r.card === 'STUB general chat' && r.arch === 'STUB archive' && r.offers === 'STUB offers' && r.all === 'Download everything' && JSON.stringify(r.chat.slot) === '[{"room":"g","compact":true}]' && JSON.stringify(r.chat.open) === '[{"room":"g","title":"General"}]', r);
     ok('…a module that arrives after the team opened is started, once', r.chat.start === 1 && r.archive.start === 1, [r.chat.start, r.archive.start]);
     ok('…a module whose start() fails (a Promise that is refused) is caught: said as a warning, never an error of the page', !d.errors.some(e => /STUB (chat|archive) start refused/.test(e)) && d.said.some(t => /^org: .*STUB chat start refused/.test(t)) && d.said.some(t => /^org: .*STUB archive start refused/.test(t)), [d.errors, d.said.filter(t => /STUB/.test(t))]);
-    ok('…a room’s unread count is then the chat’s own; the totals stay the shell’s', r.un.n === 7 && r.un.mention === true && r.tot.n === 0, [r.un, r.tot]);
+    ok('…a room’s unread count is then the chat’s own, and so are the totals', r.un.n === 7 && r.un.mention === true && r.tot.n === 5 && r.tot.general === 2 && r.tot.bookings === 3, [r.un, r.tot]);
+    r = await badges(page);
+    ok('…and the drum’s counts are the chat’s totals the moment it arrives: all of them on Team, the bookings’ on Bookings', /^5\|Team, 5 unread, section 6 of 9$/.test(r.Team || '') && /^3\|Bookings, 3 unread, section 1 of 9$/.test(r.Bookings || '') && Object.keys(r).length === 2, r);
+    r = await page.evaluate(async () => { const st = await import('./js/store.js'), b = st.byId('bookings', 'b1'), root = document.createElement('div'), row = document.createElement('div'); window.logiHook('booking', root, b, () => {}); window.logiHook('booking-row', row, b); const btn = root.querySelector('.org-chat-btn'), n = row.querySelector('.org-row-n'); return { btn: btn && btn.getAttribute('aria-label'), n: n && n.textContent }; });
+    ok('…a booking’s Chat button and its row in a list count with the chat’s own unread(room)', r.btn === 'Chat, 7 unread' && r.n === '7', r);
     r = await page.evaluate(() => { window.__off(); return window.__chat.gone; });
     ok('what chatSlot() gives back takes the thread away again', r === 1, r);
     r = await page.evaluate(async () => { const st = await import('./js/store.js'), root = document.createElement('div'); document.body.append(root); window.logiHook('booking', root, st.byId('bookings', 'b1'), () => {}); await new Promise(x => setTimeout(x, 300)); root.querySelector('.org-chat-btn').click(); await new Promise(x => setTimeout(x, 300)); const line = root.querySelector('.org-archive-line'); return { line: line.hidden ? '' : line.textContent, open: window.__chat.open[window.__chat.open.length - 1], room: window.vdexTeam.roomOf({ id: 'b1' }) }; });

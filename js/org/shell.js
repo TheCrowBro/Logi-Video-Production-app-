@@ -107,9 +107,12 @@ function wrapGo() {
 }
 
 /* ------------------------------------------------ unread counts ------------------------------------------------ */
-// What is unread, from what this device holds of each room: { n, mention } for a room; with none, the totals, with
-// `bookings`, the part of n that is in booking chats.
+// What is unread: { n, mention } for a room; with none, the totals, with `bookings`, the part of n that is in booking
+// chats. The chat's own count once js/org/chat.js has arrived (it leaves out a booking that has left the lists, and a
+// room of a page this member lacks); until then, this sum of what the device holds of each room.
 function unread(room) {
+  const c = parts.chat && parts.chat.mod;
+  if (c && c.unread) { try { return c.unread(room); } catch (e) { console.warn('org:', e); } }
   const all = team ? team.rooms() : [];
   if (room) { const r = all.find(x => x.room === room); return { n: r ? r.n : 0, mention: !!(r && r.mention) }; }
   return { n: all.reduce((s, r) => s + r.n, 0), mention: all.some(r => r.mention && r.n), bookings: all.filter(r => r.room.startsWith('b.')).reduce((s, r) => s + r.n, 0) };
@@ -229,7 +232,7 @@ async function go(to) {
 // Track C's modules (js/org/chat.js, js/org/archive.js). Each is fetched once; where it cannot be, the place it was
 // to fill says so, with a way to try again.
 const parts = {};
-const part = which => parts[which] || (parts[which] = (which === 'chat' ? import('./chat.js') : import('./archive.js')).catch(() => import(`./${which}.js?again=${++tries}`)).then(m => { parts[which].mod = m; begin(which, m); return m; }, e => { delete parts[which]; throw e; }));
+const part = which => parts[which] || (parts[which] = (which === 'chat' ? import('./chat.js') : import('./archive.js')).catch(() => import(`./${which}.js?again=${++tries}`)).then(m => { parts[which].mod = m; begin(which, m); paint(); return m; }, e => { delete parts[which]; throw e; }));
 // Each module's start() is called once for a team that is open: when the team opens, or when the module arrives later.
 const begun = {};
 function begin(which, m) { if (!team || begun[which] === team || !m.start) return; begun[which] = team; try { Promise.resolve(m.start()).catch(e => console.warn('org:', e)); } catch (e) { console.warn('org:', e); } }
@@ -282,7 +285,7 @@ const V = {
   // the server's last billing answer (GET billing, or a `bill` frame) says `sell: true` (an admin, while it is on sale).
   sell: () => maySell() && !!(team.billing && team.billing.sell === true),
   on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); return team.on(event, fn); },
-  unread(room) { const c = parts.chat && parts.chat.mod; return c && room ? c.unread(room) : unread(room); },
+  unread,
   chatSlot: (el, opts) => slot('chat', el, m => m.slot(el, opts)),
   openChat: opts => part('chat').then(m => m.open(opts), () => toast('The chat ' + MISSING)),
   chatCard: el => slot('chat', el, m => m.card(el)),
