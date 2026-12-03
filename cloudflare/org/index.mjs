@@ -41,6 +41,8 @@ export { Meter } from './meter.mjs';
 //                   `bill` frame to every socket), setAlarm(at), queueMail(kind, data) (to the admin), adminAddress(),
 //                   ticket(kind, id, exp), destroy({ keepLog }), sql, object }
 //   billing(team, { admin }) → §12.5's state; members get it without Stripe's ids
+//   deviceBilling(team, { admin, store }) → what a device is shown of it, on every road (a pull, `hello`, a `bill` frame,
+//                   a start's answer, GET billing): with `sell`; Stripe's ids only on an admin's device outside a store app
 //   mayWrite(team, mid) → true | 'read-only' | 'over-seats'      maySeat(team) → true | 'seats' | 'over-seats' | 'read-only'
 //   quota(team) → { text, files, requestsDay }
 //   onStart(team, { trial })       a team was made: `trial` says whether it took a free trial's place
@@ -54,6 +56,7 @@ export { Meter } from './meter.mjs';
 const notReady = () => no('not-ready');
 export const hooks = {
   billing: team => { const c = team.counts(); return { state: 'trial', trialEnds: null, seats: seatsOf(0), members: c.members, invitations: c.invitations }; },
+  deviceBilling: (team, o) => ({ ...hooks.billing(team, o), sell: false }),
   mayWrite: () => true,
   maySeat: team => { const c = team.counts(); return c.members + c.invitations < seatsOf(0) ? true : 'seats'; },
   quota: () => ({ text: QUOTA.trial.text, files: QUOTA.trial.files, requestsDay: LIMITS.requestsDay.trial }),
@@ -65,14 +68,14 @@ export const hooks = {
 // Billing and time (§12, §10.11, §10.12): the Payment Links, tickets and the webhook (billing.mjs), the notices' words
 // and days (notices.mjs), what the alarm does for a team's deadlines (alarms.mjs) and the owner's tools (admin.mjs).
 // `call` runs inside a team's own object, and only for the names below: no route hands it a name of a device's choosing.
-import { billing, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook } from './billing.mjs';
-import { onStart, onAlarm, onEnd } from './alarms.mjs';
+import { billing, deviceBilling, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook, onEnd } from './billing.mjs';
+import { onStart, onAlarm } from './alarms.mjs';
 import { mail } from './notices.mjs';
 import { admin, adminCall } from './admin.mjs';
 const CALLS = { __proto__: null, ...calls, admin: adminCall }; // the names are this track's own: only billing.mjs and admin.mjs call in
 Object.assign(hooks, {
-  billing, mayWrite, maySeat, quota, onStart, onAlarm, mail,
-  onEnd, // (team, body of POST /t/:t/end): the admin is deleting the team; S1's op_end asks before it takes the `end` entry. A refusal keeps the team
+  billing, deviceBilling, mayWrite, maySeat, quota, onStart, onAlarm, mail,
+  onEnd, // (team, body of POST /t/:t/end): the admin is deleting the team; S1's op_end asks once the `end` entry has passed every test, before it takes it. A refusal keeps the team
   call: (team, name, body, me) => CALLS[name](team, body, me),
   routes: { buy, buyTicket, billing: billingRoute, webhook, admin, price },
 });
@@ -119,7 +122,7 @@ async function live(request, env, params, url, who) {
   const v = await readTicket(env, 'live', url.searchParams.get('k') || '');
   if (!v || v.t !== params.t || typeof v.did !== 'string' || typeof v.id !== 'string') { openLimit(who); refuse('unauthorised'); }
   if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
-  const headers = new Headers(request.headers); headers.set('x-org', JSON.stringify({ tid: params.t, did: v.did, id: v.id }));
+  const headers = new Headers(request.headers); headers.set('x-org', JSON.stringify({ tid: params.t, did: v.did, id: v.id, kind: typeof v.kind === 'string' ? v.kind : '' })); // the kind of the sign-in it was asked under
   return stubOf(env, 'TEAM', params.t).fetch(new Request('https://object/live', { headers }));
 }
 

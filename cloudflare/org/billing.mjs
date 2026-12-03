@@ -44,7 +44,8 @@ import { BILLING, LIMITS, filesQuota, textQuota } from '../../js/org/proto.js';
 import { withTax } from '../../js/tax.js';
 import { now, DAY, conf, limit, reply, no, refuse, ready, same, meter, team as inTeam, signTicket, readTicket, randomId } from './secrets.mjs';
 import { readText, readJson } from './router.mjs';
-import { plainPage } from './mail.mjs';
+import { plainPage, send } from './mail.mjs';
+import { noticeMail } from './notices.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
 // The API version every read asks for, so an answer's shape does not follow the account's own setting. From this
@@ -228,6 +229,15 @@ export function view(team, { admin = false } = {}) {
   return out;
 }
 export const billing = (team, { admin = false } = {}) => view(team, { admin });
+// What a device is shown (§12.5, §12.9), on every road it hears it by: one function, so no road shows more. Stripe's
+// ids only to an admin's device, and never in a Play or iPhone app; `sell` (a price and a Buy may be drawn) only on an
+// admin's device, only while something is on sale, and never in a store app.
+export function deviceBilling(team, { admin = false, store = false } = {}) {
+  const out = view(team, { admin });
+  if (!admin || store) { delete out.base; delete out.seatSubs; }
+  out.sell = !!admin && !store && shop(team.env).sells('base');
+  return out;
+}
 // Read-only is the server's refusal (§12.7): a team that is not paid for and has no trial running takes no writes;
 // with more members than seats for 14 days, members take none and the admin still does (§12.8).
 export function mayWrite(team, mid) {
@@ -311,8 +321,9 @@ export async function ask(team, ids) {
 }
 // A subscription Stripe shows nothing of (a 404) is not thereby over: that is also what a key of the wrong account or
 // mode is answered. What was last known stands, the first time is noted (`missing`), and Stripe is asked again each
-// day. Only one that is still missing 7 days on, and past the period it paid for, is taken as ended (`gone`); and
-// before its team is deleted it is asked about once more (alarms.mjs). One Stripe has shown as over stays over.
+// day. Only one that is still missing 7 days on, and past the period it paid for (one that never paid: 7 days past its
+// start), is taken as ended (`gone`); and before its team is deleted it is asked about once more (alarms.mjs). One
+// Stripe has shown as over stays over. So the doubt has an end, and never holds a deletion for ever (rulings-7, 6).
 export function keep(team, bill, got) {
   for (const id of Object.keys(got || {})) {
     const cur = bill.subs[id], g = got[id];
@@ -320,9 +331,13 @@ export function keep(team, bill, got) {
     if (g.s) { bill.subs[id] = { kind: cur.kind, ...readSub(g.s, cur), at: g.at }; continue; }
     if (!cur.status) refuse('server'); // never yet shown by Stripe: nothing to stand on
     console.error('org stripe 404 subscriptions');
-    if (OVER.includes(cur.status) && !cur.gone) { bill.subs[id] = { ...cur, at: g.at }; continue; } // Stripe showed it over, and nothing brings one back: a 404 casts no doubt on that
-    const missing = cur.missing || g.at, over = g.at >= missing + MISSING_DAYS * DAY && g.at >= (cur.paid || cur.until || 0);
-    bill.subs[id] = over && !OVER.includes(cur.status) ? { ...cur, status: 'canceled', cancelAtEnd: false, endedAt: g.at, missing, gone: true, at: g.at } : { ...cur, missing, at: g.at };
+    // Stripe showed it over, or it was taken as ended below: a 404 casts no doubt on that, and only Stripe showing it
+    // again brings one back. (One taken as ended is out of doubt: it holds no deletion, alarms.mjs.)
+    if (OVER.includes(cur.status)) { const same = { ...cur, at: g.at }; if (cur.gone) delete same.missing; bill.subs[id] = same; continue; }
+    const missing = cur.missing || g.at, over = g.at >= missing + MISSING_DAYS * DAY && g.at >= (cur.paid || (cur.start || 0) + MISSING_DAYS * DAY);
+    if (!over) { bill.subs[id] = { ...cur, missing, at: g.at }; continue; }
+    const ended = { ...cur, status: 'canceled', cancelAtEnd: false, endedAt: g.at, gone: missing, at: g.at }; delete ended.missing; // `gone`: since when Stripe showed nothing of it
+    bill.subs[id] = ended;
   }
 }
 // What a buyer paid for a subscription the server cancels is theirs to have back, and the server refunds nothing: it
@@ -334,6 +349,7 @@ async function stop(env, tid, sub, why, money, owes) {
   if (owes && (await owed(env, tid, sub, why, money)).status !== 200) refuse('server'); // on the list first: a cancellation is never made and then forgotten
   const done = (await cancel(env, sub)) === 'done';
   if (!done) await owed(env, tid, sub, 'uncancelled', owes ? money : null).catch(() => null);
+  else if (!owes) await meter(env, 'owed-cancelled', { sub, why }).catch(() => null); // a try that Stripe refused before is put right on the list
   if (owes || !done) console.warn('org owed ' + tid);
   return done;
 }
@@ -360,6 +376,19 @@ export async function endSubs(team, why) {
   }
   if (!all) console.error('org subscription-outlives-team ' + team.tid);
   return all;
+}
+// The admin deletes the team (POST /t/:t/end). S1's op_end asks here between checking the `end` entry and taking it
+// (team.mjs verify() and commit()), so the log is sure to take it: every subscription is cancelled first (if Stripe
+// cannot be asked this refuses, and the team stays). (alarms.mjs onEnd, which tested the entry again itself, is no
+// longer called: rulings-7, 10.)
+export async function onEnd(team) {
+  if (!Object.keys(load(team).subs).length) return;
+  const all = await endSubs(team, 'ended');
+  await meter(team.env, 'sub-drop', { tid: team.tid }).catch(() => null);
+  if (all) return;
+  // Nobody but the buyer can stop what is still being charged: the admin is told how, now (the team's queue goes with it).
+  const to = await team.adminAddress(), share = to ? await meter(team.env, 'mail-take', { cls: 'notice', kind: 'deleted' }).catch(() => null) : null;
+  if (share && share.status === 200 && share.body.ok) await send(team.env, { to, ...noticeMail('deleted', { byAdmin: true }), key: 'vdex-org-charged-' + team.tid });
 }
 // A Checkout Session, asked of Stripe by its id (outside the team's queue): is it a payment for this team? If it is,
 // Stripe is also asked for its subscription, and for every base the team has that is not over, so that it is judged
@@ -399,10 +428,14 @@ export async function takeSession(team, bill, a) {
   keep(team, bill, { [sub]: got[sub] });
   // An older base whose payment was refunded in full, and which Stripe still runs, would be charged again at its next
   // period for a team that now has another: it pays for nothing from here on, and nothing is owed for it. Tried each
-  // time the new base is taken (again), so one that Stripe would not cancel the first time is tried again.
+  // time the new base is taken (again), so one that Stripe would not cancel the first time is tried again. One that
+  // was in doubt (Stripe showed nothing of it, and so answers its cancellation 404, which counts as done) is over now,
+  // and holds no deletion; it is taken as ended (`gone`), so the deletion day asks about it once more (rulings-7, 6).
   if (kind === 'base') for (const id of Object.keys(bill.subs)) {
     const o = bill.subs[id];
-    if (id !== sub && o.kind === 'base' && PAYING.includes(o.status) && !o.cancelAtEnd && refunded(bill, id, o) && (await stop(team.env, team.tid, id, 'refunded', null, false))) bill.subs[id] = { ...o, status: 'canceled', endedAt: team.now() };
+    if (id !== sub && o.kind === 'base' && PAYING.includes(o.status) && !o.cancelAtEnd && refunded(bill, id, o) && (await stop(team.env, team.tid, id, 'refunded', null, false))) {
+      const c = { ...o, status: 'canceled', endedAt: team.now() }; if (o.missing) { c.gone = o.missing; delete c.missing; } bill.subs[id] = c;
+    }
   }
   if (!fresh) return { sub: kind };
   // Only now, with Stripe's answer in hand, is the ticket spent: it has paid for this, and pays for nothing else. (Had
@@ -491,7 +524,7 @@ export const calls = {
   // is taken by itself, so one that fails (Stripe not answering) takes nothing away from another that was taken.
   async billing(team, b, me) {
     if (me.admin && waiting(team, team.now()).length) { const found = await askClaims(team).catch(() => []); for (const a of found) await team.object.serial(() => change(team, bill => takeSession(team, bill, a))).catch(() => {}); }
-    return { admin: me.admin, billing: view(team, { admin: me.admin }) };
+    return { billing: deviceBilling(team, { admin: me.admin, store: me.kind === 'play' || me.kind === 'ios' }) };
   },
   // checkout.session.completed (or a session found by another road): the session is read back and judged there.
   checkout: (team, b) => event(team, b, () => askSession(team, String(b.session)), (bill, a) => takeSession(team, bill, a)),
@@ -566,14 +599,11 @@ export async function buy(request, env, ctx, info) {
   if (r.body.email) to.searchParams.set('prefilled_email', r.body.email);
   return new Response(null, { status: 302, headers: { Location: to.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
 }
-// GET /org/t/:t/billing → §12.5's state. `sell` says whether this device may be shown a price and a Buy: only an
-// admin's, only where something is on sale, and never a Play or iPhone app, which is told no Stripe id either (§12.9).
+// GET /org/t/:t/billing → §12.5's state, as this device is shown it (deviceBilling: `sell`, and Stripe's ids only
+// where they may go).
 export async function billingRoute(request, env, ctx, info) {
   const r = await info.hook('billing', {}, 'device');
-  if (r.status !== 200) return reply(r.body, r.status);
-  const store = info.auth.kind === 'play' || info.auth.kind === 'ios', out = { ...r.body.billing };
-  if (store) { delete out.base; delete out.seatSubs; }
-  return reply({ ...out, sell: !!r.body.admin && !store && shop(env).sells('base') });
+  return reply(r.status === 200 ? r.body.billing : r.body, r.status);
 }
 
 // A team's answer to a call made for an event. A team that is not there (an id that never was one, or a team that
