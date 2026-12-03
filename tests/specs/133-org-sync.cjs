@@ -8,7 +8,8 @@
 // ORG133S=<letters> runs some groups only (a: the cache and the request helper, b: one device, c: two and three
 // devices, d: the outbox, the gate and the lock, e: the socket and polling, f: chat and files, g: a hostile server,
 // h: two tabs, i: ways in and the recovery key, j: what a member's device cannot do to the others, k: a room's cache
-// and a page nothing verifies, and a new key that nobody was given).
+// and a page nothing verifies, and a new key that nobody was given, l: an archived booking's room, refused messages on
+// top of a room, and messages under a key that has not come yet).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const { acceptTerms } = require('../helpers.cjs');
@@ -1310,11 +1311,12 @@ async function hostileGroup(browser, org) {
   const b3 = await newDevice(browser, { ws: false }); await b3.page.evaluate(recTools); await b3.page.evaluate(chatTools);
   const undo3 = await rewrite(b3, p => p.endsWith('/room/g'), body => ({ ...body, msgs: (body.msgs || []).filter(m => m.seq !== 4) }));
   const s3 = await signIn(org, b3, 'bea.g@example.com', 'join'), adaMid = await a.page.evaluate(() => O.team.me.mid);
-  r = await b3.page.evaluate(async ([t, m]) => { const j = await O.space.join({ tid: t, mid: m }); O.team = typeof j === 'string' ? await O.space.join.wait() : j; O.listen(); await O.wait(() => O.team.notices().some(n => n.kind === 'history'), 12000); await O.pullNow(); const room = await O.room('g'); return { alerts: O.heard.ev.filter(e => e[0] === 'alert').map(e => e[1].why), gone: O.team._.gone, there: await O.idb.exists(), room: room.map(x => x.seq).join(), hist: O.team.notices().filter(n => n.kind === 'history').map(n => n.mid), leak: /TEAM-SECRET five/.test(JSON.stringify(room)) }; }, [s3.tid, s3.mid]);
-  ok('a message left out where a later message names it: fetched again, still missing, so the later message is not shown and a notice names its signer; never the history alert (what a message says of the one before it is its writer\'s word), and the device goes on syncing', r.alerts.length === 0 && r.gone === '' && r.there === true && r.room === '1,2,3' && !r.leak && r.hist.join() === adaMid, [r, adaMid]);
+  r = await b3.page.evaluate(async ([t, m]) => { const j = await O.space.join({ tid: t, mid: m }); O.team = typeof j === 'string' ? await O.space.join.wait() : j; O.listen(); const holes = () => { const c = O.team._.chats.get('g'); return c ? [...c.bad.entries()].filter(([, v]) => v.why === 'hole').map(([k]) => k) : []; }; await O.wait(() => holes().length > 0, 12000); await O.pullNow(); const room = await O.room('g'); return { alerts: O.heard.ev.filter(e => e[0] === 'alert').map(e => e[1].why), gone: O.team._.gone, there: await O.idb.exists(), room: room.map(x => x.seq).join(), holes: holes(), hist: O.team.notices().filter(n => n.kind === 'history').map(n => n.mid), by: O.heard.ev.filter(e => e[0] === 'refused' && e[1].by).length, leak: /TEAM-SECRET five/.test(JSON.stringify(room)) }; }, [s3.tid, s3.mid]);
+  ok('a message left out where a later message names it: fetched again, still missing, so the later message is not shown and its place is kept; never the history alert, and the device goes on syncing', r.alerts.length === 0 && r.gone === '' && r.there === true && r.room === '1,2,3' && !r.leak && r.holes.join() === '5', [r, adaMid]);
+  ok('…and nobody is named for it: the server numbers the messages, so a place left out is never its next writer\'s doing (no notice, no signer on the refusal)', r.hist.length === 0 && r.by === 0, r);
   await undo3();
   r = await b3.page.evaluate(async () => { await O.team._.run(() => O.team._.sync.tail('g')); const room = await O.room('g'); return { room: room.map(x => x.seq + (x.gone ? 'x' : x.text.slice(12))).join(), alerts: O.heard.ev.filter(e => e[0] === 'alert').length, hist: O.team.notices().filter(n => n.kind === 'history').length }; });
-  ok('…and once the server shows the message that was left out, the one that names it opens too', r.room === '1one,2x,3three,4four,5five' && r.alerts === 0 && r.hist === 1, r);
+  ok('…and once the server shows the message that was left out, the one that names it opens too', r.room === '1one,2x,3three,4four,5five' && r.alerts === 0 && r.hist === 0, r);
   await b3.ctx.close();
 
   // --- what only a server can do to records and the log: the history alert, and never a deletion ---
@@ -1684,6 +1686,110 @@ async function keysGroup(browser, org) {
   return { a, b, a2 };
 }
 
+/* ===== l: an archived booking's room; one member's refused messages on top of a room; a key that has not come yet ===== */
+async function laterGroup(browser, org) {
+  const a = await newDevice(browser), b = await newDevice(browser), c = await newDevice(browser);
+  await startTeam(org, a, 'ada.l@example.com');
+  for (const p of [a, b, c]) { await p.page.evaluate(recTools); await p.page.evaluate(chatTools); await p.page.evaluate(badTools); }
+  await a.page.evaluate(async () => { O.space.show(true); for (const id of ['b1', 'b2', 'b3']) O.store.upsert('bookings', { id, title: 'TEAM-SECRET old shoot ' + id, date: O.today(-400), status: 'Confirmed', crew: [], gear: [], kits: [] }); await O.settle(); await O.say('g', 'TEAM-SECRET first'); });
+  const jb = await joinTeam(org, a, b, 'mal.l@example.com', ['bookings']);
+  await joinTeam(org, a, c, 'cy.l@example.com', ['bookings']);
+  const rooms = await a.page.evaluate(async () => { const out = []; for (const id of ['b1', 'b2', 'b3']) { const room = 'b.' + O.team._.ridKey.get('booking:' + id); for (const t of ['one', 'two', 'three']) await O.say(room, 'TEAM-SECRET ' + t); out.push(room); } return out; });
+  for (const p of [a, b, c]) await p.page.evaluate(async rs => { await O.wait(async () => O.live.state() === 'socket' && (await O.room('g')).length === 1 && (await O.room(rs[0])).length === 3 && (await O.room(rs[1])).length === 3 && (await O.room(rs[2])).length === 3, 15000); }, rooms);
+  await even(a, b, c);
+  const OFF = u => u.pathname.startsWith('/org/'), off = r => r.abort('internetdisconnected');
+  const away = async () => { await c.page.evaluate(() => O.live.close()); await c.ctx.route(OFF, off); }, home = () => c.ctx.unroute(OFF, off);
+
+  // --- an archived booking's room: nothing more is written there, and a device that was away drops it ---
+  await away();
+  await a.page.evaluate(async () => { await O.team.admin.archive('b1', { how: 'device', size: 10, where: 'TEAM-SECRET here' }); await O.settle(); });
+  let r = await b.page.evaluate(async room => { await O.wait(async () => { await O.pullNow(); return O.team.archived().length === 1; }, 8000); const shown = O.team.rooms().map(z => z.room), sent = []; for (let i = 0; i < 4; i++) sent.push(await O.try(() => O.badMsg(room, 'TEAM-SECRET late ' + i))); return { sent, rooms: shown }; }, rooms[0]);
+  ok('a member writes into an archived booking\'s room, as a screen that has not caught up would: the server takes nothing there (404), so the room is never numbered again from 1', r.sent.every(x => x.err && x.err.code === 'not-found') && !r.rooms.includes(rooms[0]), r);
+  await home();
+  r = await c.page.evaluate(async room => { for (let i = 0; i < 3; i++) await O.pullNow().catch(() => {}); const x = O.team._; return { gone: x.gone, alerts: O.alerts(), archived: O.team.archived().length, held: x.chats.has(room), rows: (await x.db.all('msgs', { from: [room], to: [room, []], keys: true })).length, rooms: O.team.rooms().map(z => z.room), general: (await O.room('g')).length }; }, rooms[0]);
+  ok('…a device that was away while the booking was archived comes back syncing, with no alert, and the booking\'s chat gone from it', r.gone === '' && r.alerts.length === 0 && r.archived === 1 && !r.held && r.rows === 0 && !r.rooms.includes(rooms[0]) && r.general === 1, r);
+  // A server that still shows an archived booking's room, with other messages at the places this device held: the
+  // device asks it nothing about that room, by a pull or by a frame, and holds nothing of it again.
+  await away();
+  await a.page.evaluate(async () => { await O.team.admin.archive('b2', { how: 'device', size: 10, where: 'TEAM-SECRET here' }); await O.settle(); });
+  await home();
+  let asked = 0;
+  const fake = { msgs: [3, 2, 1].map(seq => ({ seq, id: 'Z'.repeat(21) + seq, ver: 1, mid: jb.mid, e: 1, f: 0, at: 1, ct: 'AAAA' })), more: false };
+  const undo1 = await rewrite(c, p => p.endsWith('/sync'), body => ({ ...body, rooms: [...(body.rooms || []).filter(z => z.room !== rooms[1]), { room: rooms[1], seq: 9, read: 0, n: 9 }] }));
+  const undo2 = await rewrite(c, p => p.endsWith('/room/' + rooms[1]), () => { asked++; return { __status: 200, body: fake }; });
+  r = await c.page.evaluate(async room => { await O.pullNow().catch(() => {}); await O.pullNow().catch(() => {}); const x = O.team._; return { gone: x.gone, alerts: O.alerts(), archived: O.team.archived().length, held: x.chats.has(room), rows: (await x.db.all('msgs', { from: [room], to: [room, []], keys: true })).length }; }, rooms[1]);
+  ok('a server that still lists an archived booking\'s room after the device has the note of its archive: the device does not fetch it, drops what it held of it, and raises nothing', asked === 0 && r.gone === '' && r.alerts.length === 0 && r.archived === 2 && !r.held && r.rows === 0, [asked, r]);
+  r = await c.page.evaluate(async ([room, mid]) => { const x = O.team._; await x.sync.frame({ t: 'msg', room, seq: 10, id: 'Z'.repeat(22), ver: 1, mid, e: 1, f: 0, at: 1, ct: 'AAAA' }); await x.sync.frame({ t: 'msg', room, seq: 1, id: 'Y'.repeat(22), ver: 1, mid, e: 1, f: 0, at: 1, ct: 'AAAA' }); return { gone: x.gone, alerts: O.alerts(), held: x.chats.has(room) }; }, [rooms[1], jb.mid]);
+  ok('…nor for a frame of a message in that room', asked === 0 && r.gone === '' && r.alerts.length === 0 && !r.held, [asked, r]);
+  await undo1(); await undo2();
+  // The pull that brings the note of an archive is cut short by the history alert (here the server shows another message
+  // at a place this device holds in the general chat). Once the log is checked again, the next pull brings no new
+  // record: the archived booking's room goes all the same, and nothing of it is asked for.
+  await away();
+  await a.page.evaluate(async () => { await O.team.admin.archive('b3', { how: 'device', size: 10, where: 'TEAM-SECRET here' }); await O.settle(); });
+  await home();
+  asked = 0;
+  const undo3 = await rewrite(c, p => p.endsWith('/sync'), body => ({ ...body, rooms: (body.rooms || []).map(z => (z.room === 'g' ? { ...z, seq: z.seq + 1 } : z)) }));
+  const undo4 = await rewrite(c, p => p.endsWith('/room/g'), body => ({ ...body, msgs: (body.msgs || []).map(m => (m.seq === 1 ? { ...m, id: 'Y'.repeat(22) } : m)) }));
+  const undo5 = await rewrite(c, p => p.endsWith('/room/' + rooms[2]), body => { asked++; return body; });
+  r = { cut: await c.page.evaluate(async () => { await O.pullNow().catch(() => {}); return { gone: O.team._.gone, alerts: O.alerts(), archived: O.team.archived().length }; }) };
+  await undo3(); await undo4();
+  r.after = await c.page.evaluate(async room => { const ok = await O.team.recheck(); await O.pullNow(); const x = O.team._; return { ok, gone: x.gone, held: x.chats.has(room), rows: (await x.db.all('msgs', { from: [room], to: [room, []], keys: true })).length, rooms: O.team.rooms().map(z => z.room) }; }, rooms[2]);
+  await undo5();
+  ok('a pull that took the note of an archive and was then cut short by the history alert: once the log is checked again, the booking\'s room goes at the next pull, though it brings no new record, and nothing of it is asked for', r.cut.gone === 'alert' && r.cut.alerts.join() === 'chain' && r.after.ok === true && r.after.gone === '' && !r.after.held && r.after.rows === 0 && !r.after.rooms.includes(rooms[2]) && asked === 0, [asked, r]);
+  await c.page.evaluate(() => { O.heard.ev.length = 0; O.live.connect(O.team); return O.wait(() => O.live.state() === 'socket'); });
+
+  // --- one member's refused messages on top of a room hide nothing honest from a device that was away ---
+  await away();
+  await a.page.evaluate(async () => { await O.say('g', 'TEAM-SECRET honest while c was away'); });
+  await b.page.evaluate(async () => { await O.pullNow(); for (let i = 0; i < 50; i++) await O.badMsg('g', 'TEAM-SECRET forged ' + i, { hh: true }); });
+  await home();
+  let fetched = 0; const count = route => { if (new URL(route.request().url()).pathname.endsWith('/room/g')) fetched++; return route.continue(); };
+  await c.ctx.route(u => u.pathname.endsWith('/room/g'), count);
+  r = await c.page.evaluate(async () => { await O.pullNow().catch(() => {}); const ch = O.team._.chats.get('g'); return { room: (await O.room('g')).map(m => m.text.slice(12)), lo: ch.lo, hi: ch.hi, seq: ch.seq, gone: O.team._.gone, alerts: O.alerts(), hist: O.hist() }; });
+  await c.page.evaluate(() => O.pullNow().catch(() => {}));   // (the next pull takes the refused page again, joined now, and counts their places)
+  const first = fetched;
+  const later = await c.page.evaluate(async () => { for (let i = 0; i < 2; i++) await O.pullNow().catch(() => {}); const ch = O.team._.chats.get('g'); return { room: (await O.room('g')).map(m => m.text.slice(12)), hi: ch.hi, seq: ch.seq }; });
+  await c.ctx.unroute(u => u.pathname.endsWith('/room/g'), count);
+  ok('a device away while the admin wrote once and one member then wrote 50 messages that are refused: back, it shows the admin\'s message (the part below the refused page is fetched), with one notice naming that member and no alert', r.room.join('|') === 'first|honest while c was away' && r.gone === '' && r.alerts.length === 0 && r.hist.length === 1 && r.hist[0].mid === jb.mid, r);
+  ok('…and the refused messages are remembered in their places, so the room is not fetched again at every pull', later.room.join('|') === 'first|honest while c was away' && later.hi === later.seq && later.seq === r.seq && fetched === first, [first, fetched, later]);
+  for (const p of [a, b, c]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); }
+
+  // --- a device that has the newer keys of a page and not yet the oldest ---
+  // Admitted, a device is given the newest 50 keys at once and the rest as needs, later. Messages under a key it does
+  // not hold yet wait sealed in their places; the message after them is not judged against a place it cannot open.
+  const p = await newDevice(browser), q = await newDevice(browser);
+  await startTeam(org, p, 'ada.l2@example.com');
+  for (const d of [p, q]) { await d.page.evaluate(recTools); await d.page.evaluate(chatTools); await d.page.evaluate(badTools); }
+  const made = await p.page.evaluate(async () => {
+    O.space.show(true); const x = O.team._;
+    const turn = async () => { const e = O.team.state.scopes.team.e; await x.run(() => x.out.rekey('team', e)); await O.settle(); };
+    await O.say('g', 'TEAM-SECRET m1'); await O.say('g', 'TEAM-SECRET m2'); await turn();
+    await O.say('g', 'TEAM-SECRET m3'); await O.say('g', 'TEAM-SECRET m4');
+    for (let i = 0; i < 49; i++) await turn();
+    return { e: O.team.state.scopes.team.e };
+  });
+  await p.page.evaluate(() => O.live.close());
+  const inv = await p.page.evaluate(() => O.team.admin.invite({ email: 'bea.l2@example.com', name: 'TEAM-SECRET bea', pages: ['gear'] }));
+  const s = await signIn(org, q, 'bea.l2@example.com', 'join'), i2 = s.invitations.find(z => z.mid === inv.mid) || {};
+  await q.page.evaluate(async ([tid, mid]) => { O.joinP = (async () => { const j = await O.space.join({ tid, mid }); O.team = typeof j === 'string' ? await O.space.join.wait() : j; O.listen(); O.space.show(true); return true; })(); O.joinP.catch(e => { O.joinErr = String(e); }); }, [i2.tid, i2.mid]);
+  await p.page.evaluate(async mid => { await O.wait(async () => { await O.pullNow(); const m = O.team.state.members[mid]; return !!m && Object.keys(m.devices).length > 0; }, 15000); await O.settle(); }, inv.mid);   // the admin's device lets it in on a pull, and pulls no more for now
+  r = await q.page.evaluate(async () => {
+    await O.joinP; await O.settle(); await O.pullNow(); const x = O.team._;
+    const room = (await O.room('g')).map(m => m.text.slice(12)), c = x.chats.get('g');
+    return { err: O.joinErr || '', keys: Object.keys(x.ring.team.keys).map(Number), room, lo: c.lo, hi: c.hi, hist: O.hist(), by: O.refusals().filter(e => e.by).length, alerts: O.alerts(), gone: x.gone };
+  });
+  ok('(the device was given the newest 50 keys of the team\'s page and not the oldest)', made.e === 51 && !r.keys.includes(1) && r.keys.includes(2) && r.keys.includes(51), [made, r.keys.length, r.err]);
+  ok('a device that does not hold the key of the messages before a change of key yet: the message after the change, which names one of them, is shown, and nobody is named for anything; the places of those it cannot open yet count as held', r.room.join('|') === 'm3|m4' && r.hist.length === 0 && r.by === 0 && r.alerts.length === 0 && r.gone === '' && r.lo === 1 && r.hi === 4, r);
+  // (the device restarts meanwhile: what waits for a key is remembered in the cache)
+  await q.page.close(); await openPage(q); for (const tl of [recTools, chatTools, badTools]) await q.page.evaluate(tl);
+  await q.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await O.room('g'); });
+  await p.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); });
+  r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); const x = O.team._; return { has1: !!x.ring.team.keys[1], room: (await O.room('g')).map(m => m.text.slice(12)), hist: O.hist(), alerts: O.alerts() }; });
+  ok('…and once the missing key comes, the messages that waited for it open in their places, with no new message in the room', r.has1 && r.room.join('|') === 'm1|m2|m3|m4' && r.hist.length === 0 && r.alerts.length === 0, r);
+  return { p, q };
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' }, limits: LIMITS });
@@ -1699,6 +1805,7 @@ async function keysGroup(browser, org) {
     if (want('f')) { const f = await chatGroup(browser, org); await f.a.ctx.close(); await f.b.ctx.close(); }
     if (want('j')) { const j = await memberGroup(browser, org); for (const p of [j.a, j.b, j.c, j.c2, j.d, j.e]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
     if (want('k')) { const k = await keysGroup(browser, org); for (const p of [k.a, k.b, k.a2]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
+    if (want('l')) { const l = await laterGroup(browser, org); for (const p of [l.p, l.q]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
 })();

@@ -226,7 +226,7 @@ export async function openMessage(item, ctx) {
   if (!(inner.after[0] < item.seq)) differs('chain', 'it names a message at or after its own place', inner.by); // §9.2
   if (inner.after[0] > 0) {
     const before = await ctx.heldAt(inner.room, inner.after[0]);
-    if (before === null) differs('hole', 'this device holds nothing where it names a message', inner.by); // §9.2
+    if (before === null) no('hole', 'this device holds nothing where it names a message');             // §9.2 (the server numbers the messages: a place left out is never its writer's word)
     if (before !== undefined && (before.id !== inner.after[1] || before.mid !== inner.after[2])) differs('chain', 'not the message this device holds there', inner.by); // §9.2
   }
   messageShape(inner, h.gone);                                                                        // 9
