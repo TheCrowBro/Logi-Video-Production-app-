@@ -608,6 +608,7 @@ export const start = {
     if (team) return false;
     if (!(await idb.exists())) return true;
     const db = await idb.open();
+    if (await db.get('meta', 'head')) return false;                     // another tab had it opened: the team is there
     await db.del('meta', 'draft');
     const held = (await db.get('meta', 'held')) || {}; if (held.start) { delete held.start; await db.put('meta', 'held', held); }
     if (!(await db.get('meta', 'head')) && !(await db.get('meta', 'joining'))) { await idb.destroy(); await mark(false); }

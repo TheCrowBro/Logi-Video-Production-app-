@@ -225,7 +225,8 @@ async function send(F) {
 const NEVER = ['terms', 'beta', 'apps', 'ended', 'bad-entry', 'bad-request', 'bad-wrap', 'other-team', 'in-team'];
 // (thrown away by the engine's own start.discard(): the start on its way stopped, the draft deleted, and a cache
 // with nothing else of a team in it deleted too)
-const dropDraft = async m => { try { await m.space.start.discard(); } catch { /* locked: it is looked at again at the next start */ } };
+// → true when it was thrown away; false when it had reached the server first (the team is open); null: locked.
+const dropDraft = async m => { try { return await m.space.start.discard(); } catch { return null; /* locked: it is looked at again at the next start */ } };
 function finishStart(m, F, { atStart = false } = {}) {
   if (starting) { if (F) starting.F = F; return starting.done; }
   const w = starting = { F, done: null, held: m.space.start.send() };
@@ -248,11 +249,17 @@ function finishStart(m, F, { atStart = false } = {}) {
   }).finally(() => { if (starting === w) starting = null; });
   return w.done;
 }
-// discard(): Account's "Discard this team": a start that waits for the server is stopped and thrown away.
+// discard() → 'gone' | 'ready' | 'open' | 'kept': Account's "Discard this team": a start that waits for the server is
+// stopped and thrown away ('gone'). One that reached the server first is not: this tab's own start then says the team
+// is ready ('ready', once it has), or another tab had already opened it ('open'). 'kept': nothing could be done (locked).
 export async function discard() {
-  const m = await load();
+  const m = await load(), w = starting;
   starting = null;
-  await dropDraft(m);
+  const gone = await dropDraft(m);
+  if (gone) return 'gone';
+  if (gone === null) return 'kept';
+  if (w) { await w.done.catch(() => {}); return 'ready'; }
+  return 'open';
 }
 
 /* ------------------------------------------------ joining ------------------------------------------------ */

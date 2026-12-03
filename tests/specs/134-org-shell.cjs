@@ -1586,6 +1586,25 @@ async function twoTabGroup(browser, org) {
   const bSays = toasts.filter(t => /could not be started|is ready/.test(t)), bWaits = await startPending(B2).catch(() => 'gone');
   ok('two tabs: a start held in both and thrown away in one is not sent by the other once the connection is back, and that tab says nothing of it (review of X2)', startsSent(n) === sent2 && bSays.length === 0 && bWaits === false && !(await look(B2)).sw, [startsSent(n), sent2, bSays, bWaits]);
   await n.ctx.close();
+  // "Throw it away" tapped while the start is on its way and the server takes it: it is not thrown away, and is not
+  // said to be. The team is open, and that is all that is said (review of X2).
+  const v = await newDevice(browser, { at: 'index.html#team=start' });
+  await toStarting(org, v, 'vic@example.com', 'Late Throw', lose);
+  await v.page.evaluate(() => { window.__toasts = []; new MutationObserver(() => { for (const el of document.querySelectorAll('.toast')) if (!el.__seen) { el.__seen = 1; window.__toasts.push(el.textContent); } }).observe(document, { childList: true, subtree: true }); });
+  let release = null, caught = false; const gate = new Promise(res => { release = res; });
+  await v.ctx.unroute('**/org/teams', lose); await v.ctx.route('**/org/teams', async r0 => { caught = true; await gate; await r0.continue(); });
+  await mount(v.page);
+  await v.page.evaluate(() => dispatchEvent(new Event('online'))); await tryFor(async () => caught, 8000);
+  await press(v.page, 'Discard this team'); await sheetIs(v.page, 'Throw away this team?');
+  await tap(v.page, 'Throw it away'); await sleep(500); release();
+  await noSheet(v.page).catch(() => {}); await tryFor(async () => (await v.page.evaluate(() => window.__toasts)).some(t => /is ready/.test(t)), 10000); await sleep(1500);
+  const said = await v.page.evaluate(() => window.__toasts), opened = await v.page.evaluate(async () => !!(await import('./js/org/space.js')).current());
+  ok('…"Throw it away" tapped while the start is on its way, which the server then takes: the team is open, it says it is ready, and never that it was thrown away', caught && opened && said.some(t => /^Late Throw is ready/.test(t)) && !said.some(t => /thrown away/.test(t)), [caught, opened, said]);
+  // Another tab had opened the team already: this tab's "Throw it away" does not throw it away, and says it is open.
+  const v2 = await v.ctx.newPage(); await v2.goto(URL0); await v2.waitForSelector('#rolodex .drum-btn');
+  const fu = await v2.evaluate(async () => { const m = await import('./js/org/first-use.js'); return m.discard(); }), still = await v2.evaluate(async () => { const db = await (await import('./js/org/idb.js')).open(); return !!(await db.get('meta', 'head')); });
+  ok('…and asked to throw away a start another tab has opened already, it says the team is open and keeps it', fu === 'open' && still, [fu, still]);
+  await v.ctx.close();
 }
 
 (async () => {

@@ -41,7 +41,14 @@ function askDiscard() {
     h('p', null, 'The team you started on this device is thrown away, and Vdex stops trying to send it. Your own Vdex is not touched.'),
     h('p', { class: 'muted small' }, 'If it did reach Vdex’s server after all, the recovery key you wrote down still lets you back in to it.'),
     h('div', { class: 'actions' },
-      act('Throw it away', async () => { await discard(); s.close(); toast('The team you started was thrown away.'); changed(); }, 'btn danger'),
+      act('Throw it away', async () => {
+        const r = await discard(); s.close();
+        // (one that had reached the server is not thrown away: its own start says it is ready, or it is said here)
+        if (r === 'gone') toast('The team you started was thrown away.');
+        else if (r === 'open') toast('It had already reached Vdex’s server: your team is open.');
+        else if (r === 'kept') toast('Nothing was thrown away. Try again.');
+        changed();
+      }, 'btn danger'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Keep it'))));
 }
 
