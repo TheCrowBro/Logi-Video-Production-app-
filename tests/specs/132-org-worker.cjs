@@ -80,7 +80,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       ok('switched on, /org/status says so: mode, apps, the protocol and the terms', J(st.body) === J({ mode: 'on', apps: 'join', v: proto.PROTO_V, min: proto.PROTO_V, terms: T }) && /max-age=300/.test(st.headers.get('cache-control')), J(st.body));
       const nf = await org.fetch('/org/nothing'), meth = await org.fetch('/org/auth/start'), anon = await org.fetch('/org/me');
       const s2 = await Promise.all([org.fetch('/org/price', { ip: ip() }), org.fetch('/org/buy?p=x', { ip: ip() }), post('/stripe-webhook', { id: 'evt_1' }), post('/admin', { op: 'look' })]);
-      ok('what track S2 will fill answers 503 not-ready until it does: the price, buy, the Stripe webhook, the owner\'s tools', s2.every(r => r.status === 503 && r.body.error === 'not-ready'), J(s2.map(r => r.status)));
+      ok('with no Stripe setting there is nothing to buy: the price, buy and the Stripe webhook answer 503 not-ready; the owner\'s tools answer a request that is not signed 401 (track S2, spec 138)', s2.slice(0, 3).every(r => r.status === 503 && r.body.error === 'not-ready') && s2[3].status === 401 && s2[3].body.error === 'unauthorised', J(s2.map(r => r.status)));
       ok('an address that is no route is 404, a wrong method 405, a signed-in route without a token 401', nf.status === 404 && nf.body.error === 'not-found' && meth.status === 405 && meth.body.error === 'method' && anon.status === 401 && anon.body.error === 'unauthorised' && /no-store/.test(anon.headers.get('cache-control')) && anon.headers.get('x-content-type-options') === 'nosniff' && !anon.headers.get('access-control-allow-origin'), J([nf.status, meth.status, anon.status]));
     }
 
@@ -201,7 +201,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const s = await ada.sync();
       ok('the first sync: the head, this device\'s own wraps of all eight keys, nothing needed, the billing stand-in, usage', s.status === 200 && s.body.head.n === 0 && s.body.wraps.length === 8 && s.body.wraps.every(w => w.to === ada.did) && s.body.needs.length === 0 && s.body.recs.length === 0 && s.body.billing.state === 'trial' && s.body.usage.text > 0 && s.body.more === false, J([s.body.head, s.body.wraps.length, s.body.needs, s.body.usage]));
       const bill = await ada.api('GET', '/t/' + tid + '/billing'), buy = await ada.api('POST', '/t/' + tid + '/buy', { kind: 'base' });
-      ok('…and a team\'s billing and buy routes are S2\'s too (503 not-ready)', bill.status === 503 && buy.status === 503 && bill.body.error === 'not-ready', J([bill.status, buy.status]));
+      ok('…a team\'s billing route says it is on its trial with nothing for sale, and its buy route answers 503 not-ready (track S2, spec 138)', bill.status === 200 && bill.body.state === 'trial' && bill.body.sell === false && buy.status === 503 && buy.body.error === 'not-ready', J([bill.status, bill.body, buy.status]));
       const stranger = await other.api('GET', '/t/' + tid + '/sync'), nowhere = await other.api('GET', '/t/t_' + 'Z'.repeat(22) + '/sync'), logRead = await other.api('GET', '/t/' + tid + '/log');
       ok('a signed-in stranger with the team\'s id is 403 on every team route, the same as for an id that is no team', stranger.status === 403 && stranger.body.error === 'forbidden' && J(nowhere.body) === J(stranger.body) && logRead.status === 403 && (await org.peek({ team: 't_' + 'Z'.repeat(22) })).exists === false, J([stranger.body, nowhere.body]));
     }

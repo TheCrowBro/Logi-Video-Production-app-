@@ -1,5 +1,5 @@
 // Vdex for Organisations, the server: the Meter object (docs/organisations-design.md §10.6, §10.8, §10.9, §16.2).
-// One in all, named `meter`. Counters only: no content, no address, and a requester only as a tag made with the
+// One in all, named `meter`. Counters and two short lists: no content, no address, and a requester only as a tag made with the
 // server's secret and the day. It is asked each time only for what must be exact for everyone (a trial's place, the
 // day's emails); everything else reaches it in batches, so it never sits on an ordinary request's path.
 //   mail    the day's organisation emails, by class (start, code, invite, notice): each class has its own share
@@ -7,6 +7,9 @@
 //   trials  each trial: when it started, when its place is free again, the requester's 30-day tag
 //   teams   per team: its kind (trial, unpaid, paid…), the bytes it holds, the day's requests and sign-in codes
 //   subs    which team a Stripe subscription or customer belongs to (S2's webhook finds a team by it)
+//   lastweek  the teams in their last 7 days before deletion: each is owed one of the day's notices
+//   owed    the subscriptions S2 cancelled whose buyer should have money back, and those Stripe would not let it
+//           cancel: the owner's list (S2's tools show it; the owner refunds or cancels in Stripe, by hand)
 import { EMAILS, BILLING, QUOTA } from '../../js/org/proto.js';
 import { now, dayOf, DAY, untilTomorrow, reply, no, planOf, numberOf, limit } from './secrets.mjs';
 
@@ -23,6 +26,8 @@ export class Meter {
     sql.exec('CREATE TABLE IF NOT EXISTS trials (tid TEXT PRIMARY KEY, tag TEXT, at INTEGER, ends INTEGER)');
     sql.exec('CREATE TABLE IF NOT EXISTS teams (tid TEXT PRIMARY KEY, kind TEXT, txt INTEGER, files INTEGER, day TEXT, reqs INTEGER, codes INTEGER)');
     sql.exec('CREATE TABLE IF NOT EXISTS subs (id TEXT PRIMARY KEY, tid TEXT, kind TEXT)');
+    sql.exec('CREATE TABLE IF NOT EXISTS lastweek (tid TEXT PRIMARY KEY, since INTEGER, until INTEGER)');
+    sql.exec('CREATE TABLE IF NOT EXISTS owed (sub TEXT PRIMARY KEY, tid TEXT, why TEXT, amount INTEGER, currency TEXT, paid INTEGER, at INTEGER)');
   }
   get sql() { return this.state.storage.sql; }
   one(q, ...a) { return [...this.sql.exec(q, ...a)][0] || null; }
@@ -56,9 +61,12 @@ export class Meter {
   op_mail_take(b, t) {
     const day = dayOf(t), cls = CLASSES.includes(b.cls) ? b.cls : 'notice';
     if (this.mailUsed(day, cls) >= shareOf(this.env, cls)) return reply({ ok: false, why: 'share' });
-    // Of the notices' share, 7 a day are kept for the last week's warnings (§22.5): no other notice can use them up.
-    const other = cls === 'notice' && b.kind !== 'last-week';
-    if (other && this.mailUsed(day, 'notice:other') >= Math.max(1, shareOf(this.env, 'notice') - Math.floor(EMAILS.lastWeekReserved * shareOf(this.env, 'notice') / EMAILS.classes.notice))) return reply({ ok: false, why: 'reserved' });
+    // Within the notices' share the last week's warnings go first, and the email that says a team has been deleted
+    // with them: one is held back for each team in its last week that has not had today's (at most 7 of the 8), so
+    // no other notice can use them up, and with none due the whole share is free. Of what is left, the new-device
+    // email goes before the other notices: it is a security notice, so the last free place is always kept for one.
+    const lastWeek = cls === 'notice' && (b.kind === 'last-week' || b.kind === 'deleted'), other = cls === 'notice' && !lastWeek;
+    if (other && shareOf(this.env, 'notice') - this.mailUsed(day, 'notice') - this.lastWeekDue(day, t) < (b.kind === 'device' ? 1 : 2)) return reply({ ok: false, why: 'reserved' });
     if (cls === 'code' && Array.isArray(b.teams) && b.teams.length) {
       const rows = b.teams.slice(0, 8).map(tid => this.one('SELECT tid, kind, day, codes FROM teams WHERE tid = ?', tid) || { tid, kind: 'trial', day, codes: 0 });
       if (!rows.some(r => r.kind === 'paid' || r.kind === 'late')) {
@@ -68,9 +76,32 @@ export class Meter {
       }
     }
     this.sql.exec('INSERT INTO mail VALUES (?, ?, 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1', day, cls);
-    if (other) this.sql.exec("INSERT INTO mail VALUES (?, 'notice:other', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
+    if (lastWeek) this.sql.exec("INSERT INTO mail VALUES (?, 'notice:lw', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
     return reply({ ok: true });
   }
+  // The last-week warnings still due today: the teams whose last week includes today (S2 tells the Meter of a team
+  // with an address to write to when its week has begun, and when it is over: alarms.mjs), less those sent today.
+  lastWeekDue(day, t) {
+    const teams = [...this.sql.exec('SELECT until FROM lastweek')].filter(r => day <= dayOf(r.until)).length; // the last warning goes the day before the deletion day, and the email that says it is deleted on that day
+    const kept = Math.floor(EMAILS.lastWeekReserved * shareOf(this.env, 'notice') / EMAILS.classes.notice);
+    return Math.max(0, Math.min(kept, teams) - this.mailUsed(day, 'notice:lw'));
+  }
+  // A team enters its last week before deletion ({ tid, since, until }), or leaves it (paid, or deleted: until 0).
+  op_last_week(b) {
+    if (typeof b.tid !== 'string') return no('bad-request');
+    if (Number.isFinite(b.since) && Number.isFinite(b.until) && b.until > b.since) this.sql.exec('INSERT OR REPLACE INTO lastweek VALUES (?, ?, ?)', b.tid, b.since, b.until);
+    else this.sql.exec('DELETE FROM lastweek WHERE tid = ?', b.tid);
+    return reply({ ok: true });
+  }
+  // S2's list for the owner (billing.mjs): one row for a subscription, the latest word on it.
+  op_owed_put(b, t) {
+    if (typeof b.sub !== 'string' || typeof b.tid !== 'string') return no('bad-request');
+    const was = this.one('SELECT amount, currency, paid FROM owed WHERE sub = ?', b.sub.slice(0, 200)) || {}, n = v => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+    this.sql.exec('INSERT OR REPLACE INTO owed VALUES (?, ?, ?, ?, ?, ?, ?)', b.sub.slice(0, 200), b.tid.slice(0, 40), String(b.why || '').slice(0, 20), n(b.amount) || was.amount || 0, String(b.currency || was.currency || '').slice(0, 8), n(b.paid) || was.paid || 0, t);
+    return reply({ ok: true });
+  }
+  op_owed_list() { return reply({ owed: [...this.sql.exec('SELECT sub, tid, why, amount, currency, paid, at FROM owed ORDER BY at DESC LIMIT 200')] }); }
+  op_owed_drop(b) { this.sql.exec('DELETE FROM owed WHERE sub = ?', String(b.sub)); return reply({ ok: true }); }
   op_mail_peek(b, t) { return reply({ room: this.mailUsed(dayOf(t), b.cls) < shareOf(this.env, b.cls) }); }
 
   /* ---------------------------------------------------- trials ---------------------------------------------------- */
@@ -133,6 +164,7 @@ export class Meter {
     this.sql.exec('DELETE FROM mail WHERE day < ?', keep);
     this.sql.exec('DELETE FROM req WHERE day < ?', keep);
     this.sql.exec('DELETE FROM trials WHERE at < ? AND ends < ?', t - 31 * DAY, t);
+    this.sql.exec('DELETE FROM lastweek WHERE until < ?', t - DAY);
     await this.state.storage.setAlarm(Date.now() + DAY);
   }
 }

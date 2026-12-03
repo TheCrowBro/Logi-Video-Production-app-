@@ -1,0 +1,86 @@
+// Vdex for Organisations, the server: the owner's tools (docs/organisations-design.md §10.12). POST /org/admin takes
+// requests from the owner's own page (tools/licence-generator.html, a file on their computer), each one a note signed
+// with the owner's key (key 1, or the spare 9: the keys /licence/admin trusts) and good for 10 minutes. A note is
+// signed as an organisation request, so one made for a licence never counts here, nor the other way round.
+//
+// Whatever is wrong with a request (not signed, another key, an old one, not a request at all) the answer is the same
+// `unauthorised`, which tells nothing. No secret travels: the key never leaves the owner's page.
+//
+//   look           a team, found by its admin's address (the page never asks for a team id): its state, dates, seats,
+//                  usage, and Stripe's ids for its subscriptions
+//   owed           the owner's list (every answer to `look` carries it too): the subscriptions the
+//                  server cancelled whose buyer should have money back, and those it could not cancel, which are
+//                  still being charged. The server refunds nothing: the owner does, in Stripe, by hand
+//   owed-done      take one subscription off that list (it has been seen to)
+//   trial-days     give that team's trial more days (1 to 90). The same note sent twice gives them once
+//   allow-start    clear an address's trial mark, so it can start one more team with a free trial
+//   totals         the Meter's totals: trials, the day's emails, what teams hold, the brakes; and what is on sale
+// New trials are stopped with the variable ORG_TRIALS_MAX=0 (§4.4), which needs no tool. No tool reads content: the
+// server holds none it could read.
+import codes from '../../desktop/licence-codes.js';
+import KEYS from '../../desktop/licence-keys.json';
+import { BILLING, ERR } from '../../js/org/proto.js';
+import { now, DAY, reply, refuse, meter, mailbox, trialbox, team as inTeam, ahOf, thOf } from './secrets.mjs';
+import { readJson } from './router.mjs';
+import { cleanEmail } from '../worker.mjs';
+import { load, view, quota, change, shop, dayAfter } from './billing.mjs';
+
+const MIN = 60e3;
+// The owner's page is a local file, so these answers (and no others under /org) may be read from another origin.
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' };
+const out = (body, status = 200) => reply(body, status, CORS);
+
+export async function admin(request, env) {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  const refused = () => out({ error: 'unauthorised' }, ERR.unauthorised);
+  let b; try { b = await readJson(request, 8000); } catch { return refused(); }
+  const v = await codes.readNote('org-admin', b, { keys: KEYS, signers: codes.OWNER_KIDS });
+  if (!v || !Number.isFinite(v.at) || Math.abs(now() - v.at) > 10 * MIN) return refused();
+  if (v.op === 'owed-done') {
+    if (typeof v.sub !== 'string' || !/^sub_[A-Za-z0-9]{6,250}$/.test(v.sub)) return out({ error: 'bad-request' }, ERR['bad-request']);
+    await meter(env, 'owed-drop', { sub: v.sub });
+  }
+  const list = await meter(env, 'owed-list', {}), owed = list.status === 200 ? list.body.owed : null;
+  if (v.op === 'owed' || v.op === 'owed-done') return owed ? out({ ok: true, owed }) : out({ error: 'server' }, ERR.server);
+  if (v.op === 'totals') {
+    const r = await meter(env, 'totals', {}), s = shop(env);
+    return r.status === 200 ? out({ ok: true, ...r.body, sells: { base: s.sells('base'), seats: s.sells('seats') } }) : out({ error: 'server' }, ERR.server);
+  }
+  const email = cleanEmail(v.email);
+  if (!email || !['look', 'trial-days', 'allow-start'].includes(v.op)) return out({ error: 'bad-request' }, ERR['bad-request']);
+  const ah = await ahOf(env, email), th = await thOf(env, email);
+  if (v.op === 'allow-start') await trialbox(env, th, 'trial-clear', {});
+  // The address's own Mailbox says which team it is in (§10.5); its trial mark lives under its trial name.
+  const box = await mailbox(env, ah, 'peek', { iat: Number.MAX_SAFE_INTEGER }), mark = await trialbox(env, th, 'trial-peek', {});
+  const at = box.status === 200 ? box.body.in : null, trial = mark.status === 200 && mark.body.trial === 'used' ? 'used' : 'free';
+  if (!at || at.role !== 'admin') return v.op === 'trial-days' ? out({ error: 'not-found' }, ERR['not-found']) : out({ ok: true, trial, team: null, member: !!at, owed });
+  const r = await inTeam(env, at.tid, 'hook', { x: { tid: at.tid }, b: { op: v.op, days: v.days, at: v.at }, p: { name: 'admin', auth: '' } });
+  return r.status === 200 ? out({ ok: true, trial, team: r.body, owed }) : out(r.body && r.body.error ? r.body : { error: 'server' }, r.status);
+}
+
+// Inside the team's own object.
+export function adminCall(team, b) {
+  return team.object.serial(async () => {
+    if (b.op === 'trial-days') {
+      const days = Number(b.days), v = view(team);
+      if (!Number.isInteger(days) || days < 1 || days > 90) refuse('bad-request');
+      if (v.state === 'paid' || v.state === 'late') refuse('bad-request', { why: 'paid' });
+      let ends = null;
+      await change(team, async bill => {
+        if (!(b.at > (bill.adminAt || 0))) return; // this note was acted on already
+        const t = team.now();
+        bill.trialEnds = ends = bill.trialEnds > t ? bill.trialEnds + days * DAY : dayAfter(t + days * DAY); // a trial that has ended starts again from today
+        // (a warning of the old days that still waits in the queue goes with them: change() drops what is no longer true)
+        bill.readonlySince = null; bill.deleteOn = null; bill.stop = null; bill.lw = null; bill.adminAt = b.at;
+        delete bill.told.stopped; delete bill.told.unpaidEnding;
+      });
+      if (ends && load(team).trial) await meter(team.env, 'trial-end', { tid: team.tid, at: ends }).catch(() => null); // its place among the trials is held until the new end
+    }
+    const bill = load(team), made = team.made || {};
+    return {
+      tid: team.tid, made: { at: made.at, trial: !!made.trial, why: made.why }, billing: view(team, { admin: true }), usage: team.usage(), quota: quota(team),
+      subs: Object.keys(bill.subs).map(id => { const s = bill.subs[id]; return { sub: id, kind: s.kind, status: s.status, until: s.until, paid: s.paid || 0, qty: s.qty, ...(s.missing ? { missing: s.missing } : {}) }; }), // `missing`: since when Stripe has shown nothing of it (the key may be of another account or mode)
+      undone: Object.keys(bill.undone).length, trialDays: BILLING.trialDays,
+    };
+  });
+}

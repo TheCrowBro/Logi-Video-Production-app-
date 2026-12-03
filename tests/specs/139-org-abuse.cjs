@@ -106,7 +106,8 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       // 3 running at once here (ORG_TRIALS_MAX): the 4th is full; a place is freed the day a trial ends.
       const more = []; for (const d of ['u1', 'u2', 'u3']) { const p = await adminOf(org, `ann@${d}.example`); more.push((await made(p)).why); }
       const full = await org.person('late@u9.example'); await full.signIn('start'); const c4 = await full.api('POST', '/teams/check');
-      await org.skew(15 * DAY); await full.signIn('start'); const c5 = await full.api('POST', '/teams/check'); await org.skew(0);
+      // (A trial ends at 12:00 UTC on the day after its 14th, up to 15.5 days after it began: 16 days on, every one of them has.)
+      await org.skew(16 * DAY); await full.signIn('start'); const c5 = await full.api('POST', '/teams/check'); await org.skew(0);
       ok('trial places are limited at once (here 3): past them a start is `full`; a place is free again once a trial\'s 14 days are over', J(more) === J(['free', 'free', 'full']) && c4.body.trial === 'full' && c5.body.trial === 'free', J([more, c4.body, c5.body]));
       // 20 trial starts in any 30 days for everyone while on Workers Free (here the count so far is the limit).
       const so = (await org.peek({ meter: 1 })).trials.length; await org.set({ vars: { ORG_TRIALS_PER_30_DAYS: String(so), ORG_TRIALS_MAX: '50' } });
@@ -125,8 +126,10 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
     }
 
     /* ===================================== teams under attack ===================================== */
-    // (The code limits were shown above; this run signs in more devices than they allow in a day.)
-    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });
+    // (The code limits were shown above; this run signs in more devices than they allow in a day. It also starts more
+    // teams than the 10 trials that may run at once, and a team past them starts unpaid, which is read-only: here every
+    // one gets its trial, so each takes the writes its case sends.)
+    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });
     const { keys, log, proto } = org.K, TERMS = proto.ORG_TERMS_VERSION, LIM = proto.LIMITS;
     const ada = await adminOf(org, 'ada@one.example'), T = '/t/' + ada.tid, tid = ada.tid;
     const bob = await memberOf(org, ada, 'bob@two.example'), cy = await memberOf(org, ada, 'cy@three.example', ['bookings', 'crew', 'gear', 'venues', 'money']);
@@ -408,6 +411,21 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       await org.set({ vars: { ORG_PLAN: 'paid' } }); const lifted = await other.api('GET', OT + '/joins'), paidFiles = await bob.api('POST', T + '/files', { room: 'g', size: 100, n: 1 });
       await org.set({ vars: { ORG_PLAN: null }, limits: { freeAllRequests: null } });
       ok('the request brake: all unpaid teams together have so many requests a day, then `busy-day`; none of the three holds once the account is on Workers Paid (ORG_PLAN=paid)', rBraked.status === 429 && rBraked.body.error === 'busy-day' && lifted.status === 200 && paidFiles.status === 200, J([rBraked.body, lifted.status, paidFiles.status]));
+      // An admin's device is never refused its sync, even past its team's day; but the Meter is told no more than the
+      // team's own day, so one team's admin syncing all day cannot brake every other team that has not paid (nor stop
+      // them paying).
+      {
+        const free = rows => rows.filter(r => r.kind !== 'paid' && r.kind !== 'late'), today = new Date(org.now()).toISOString().slice(0, 10);
+        const sum0 = free((await org.peek({ meter: 1 })).teams).filter(r => r.day === today).reduce((n, r) => n + r.reqs, 0);
+        const syncer = await adminOf(org, 'sam@seventeen.example');
+        await org.set({ limits: { requestsDay: 20, freeAllRequests: sum0 + 40 } });
+        const syncs = []; for (let i = 0; i < 60; i++) syncs.push((await syncer.api('GET', '/t/' + syncer.tid + '/sync')).status);
+        await org.alarm({ team: syncer.tid }); await other.sync(); await org.alarm({ team: other.tid });
+        await org.set({ limits: { requestsDay: null } }); // (so the other team's own admin has its share of the day again)
+        const told = (await org.peek({ meter: 1 })).teams.find(r => r.tid === syncer.tid), brake = (await org.peek({ team: other.tid })).brake, still = await other.api('GET', OT + '/joins');
+        await org.set({ limits: { freeAllRequests: null } });
+        ok('an admin\'s syncs past its own team\'s day are let through, and the Meter is told no more than that day (here 20): another team that has not paid is not braked by them', syncs.every(s => s === 200) && !!told && told.reqs <= 20 && !!brake && brake.requests === false && still.status === 200, J([syncs.filter(s => s !== 200).length, told && told.reqs, brake, still.status, still.body.error]));
+      }
       const totals = (await org.peek({ meter: 1 })).teams;
       ok('…and what the Meter keeps for it is counts for each team id, nothing else', totals.length >= 2 && totals.every(t => J(Object.keys(t).sort()) === J(['codes', 'day', 'files', 'kind', 'reqs', 'tid', 'txt'])), J(totals[0]));
     }
