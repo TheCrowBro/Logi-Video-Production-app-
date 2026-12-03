@@ -182,7 +182,11 @@ async function signIn(org, d, email, purpose) {
   const code = await org.codeFor(email, { after });
   return d.page.evaluate(([e, c, p]) => O.api.signIn.verify(e, c, p), [email, code, purpose]);
 }
+// Every address here shares one trial name (@example.com), and the server gives a trial name one trial: each team
+// started here is a company's first, so the name's trial is let go first, as the owner's `allow-start` does (a team
+// with no trial starts read-only, and refuses the writes these cases make).
 async function startTeam(org, d, email, name = 'TEAM-SECRET films') {
+  await org.trialClear(email);
   await signIn(org, d, email, 'start');
   return d.page.evaluate(async ([n, e]) => { const { secret } = await O.space.start.draft({ name: n, email: e }); await O.space.start.confirm(secret); O.team = await O.space.start.send().done; O.space.show(true); await O.settle(); return { tid: O.team.tid, mid: O.team.me.mid }; }, [name, email]);
 }

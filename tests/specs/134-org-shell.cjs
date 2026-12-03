@@ -78,9 +78,14 @@ async function signIn(org, d, email, { tick = true } = {}) {
   await tap(page, 'Continue');
   return code;
 }
+// Every address here shares one trial name (@example.com), and the server gives a trial name one trial: each team
+// started here is a company's first, so the name's trial is let go before each start, as the owner's `allow-start`
+// does (a team with no trial starts read-only, and refuses the writes these cases make).
+const freshTrial = (org, email) => org.trialClear(email);
 // Starts a team through the screens, from the Start a team sign-in step. → the recovery key it was shown.
 async function startTeam(org, d, email, name) {
   const page = d.page;
+  await freshTrial(org, email);
   await signIn(org, d, email);
   await sheetIs(page, 'Name your team');
   await page.fill('#org-name', name);
@@ -208,6 +213,7 @@ async function questionGroup(browser, org) {
 /* ============================== b: starting a team ============================== */
 async function startGroup(browser, org) {
   // --- from the question, all the way: the code by email, the terms, the name, the recovery key typed back ---
+  await freshTrial(org, 'ada.b@example.com');
   const d = await newDevice(browser, { tour: false });
   const page = d.page;
   await sheetIs(page, 'How will you use Vdex?');
@@ -268,6 +274,7 @@ async function startGroup(browser, org) {
   // …and starting again gives a new key
   await d.page.evaluate(() => import('./js/org/first-use.js').then(m => { m.open('start'); }));
   await sheetIs(d.page, 'Start a team');
+  await freshTrial(org, 'ada.b@example.com');
   await signIn(org, d, 'ada.b@example.com');
   await sheetIs(d.page, 'Name your team');
   await d.page.fill('#org-name', 'Harbour Films'); await tap(d.page, 'Continue');
@@ -313,6 +320,7 @@ async function startGroup(browser, org) {
   // --- closed while the start waited: the next start finishes it ---
   const e = await newDevice(browser, { at: 'index.html#team=start' });
   await sheetIs(e.page, 'Start a team');
+  await freshTrial(org, 'eve.c@example.com');
   await signIn(org, e, 'eve.c@example.com');
   await sheetIs(e.page, 'Name your team');
   await e.page.fill('#org-name', 'Night Shift'); await tap(e.page, 'Continue');
@@ -1080,7 +1088,7 @@ const startPending = page => page.evaluate(async () => (await import('./js/org/s
 const heldNames = page => page.evaluate(async () => (await import('./js/org/api.js')).held.names());
 // Through the screens to "Starting your team", with POST /org/teams answered by `answer`; `close`: then Close.
 async function toStarting(org, d, email, name, answer, { close = true } = {}) {
-  await sheetIs(d.page, 'Start a team'); await signIn(org, d, email);
+  await sheetIs(d.page, 'Start a team'); await freshTrial(org, email); await signIn(org, d, email);
   await sheetIs(d.page, 'Name your team'); await d.page.fill('#org-name', name); await tap(d.page, 'Continue');
   await sheetIs(d.page, 'Your recovery key');
   const key = await d.page.evaluate(() => [...document.querySelectorAll('.org-key-group')].map(g => g.textContent).join(' '));
@@ -1313,6 +1321,7 @@ async function smallGroup(browser, org) {
   await step(d, 'How will you use Vdex?');
   await tap(d.page, 'Organisation'); await sheetIs(d.page, 'Organisation'); await step(d, 'Organisation');
   await tap(d.page, 'Start a team'); await sheetIs(d.page, 'Start a team'); await step(d, 'Start a team');
+  await freshTrial(org, 'mia@example.com');
   let after = Date.now();
   await d.page.fill('#org-email', 'mia@example.com'); await d.page.check('#org-agree'); await tap(d.page, 'Email me a code');
   await sheetIs(d.page, 'Check your email'); await step(d, 'Check your email');
