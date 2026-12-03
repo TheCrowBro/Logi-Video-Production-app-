@@ -1577,7 +1577,7 @@ async function twoTabGroup(browser, org) {
   // The same for a start: held in two tabs (each tab's start sends it again), thrown away in one. The other tab sends
   // nothing once the connection is back, and says nothing either: it was thrown away, not refused.
   const n = await newDevice(browser, { at: 'index.html#team=start' });
-  await toStarting(org, n, 'una@example.com', 'Two Tab Start', lose);
+  await toStarting(org, n, 'thea@example.com', 'Two Tab Start', lose);
   const B2 = await n.ctx.newPage(), toasts = []; B2.on('console', () => {}); await B2.exposeFunction('__toastSeen', t => toasts.push(t));
   await B2.addInitScript(() => { new MutationObserver(() => { for (const el of document.querySelectorAll('.toast')) if (!el.__seen) { el.__seen = 1; window.__toastSeen(el.textContent); } }).observe(document, { childList: true, subtree: true }); });
   await B2.goto(URL0); await B2.waitForSelector('#rolodex .drum-btn'); await tryFor(async () => (await heldNames(B2)).includes('start'), 8000); await sleep(1000);
@@ -1593,7 +1593,7 @@ async function twoTabGroup(browser, org) {
   // "Throw it away" tapped while the start is on its way and the server takes it: it is not thrown away, and is not
   // said to be. The team is open, and that is all that is said (review of X2).
   const v = await newDevice(browser, { at: 'index.html#team=start' });
-  await toStarting(org, v, 'vic@example.com', 'Late Throw', lose);
+  await toStarting(org, v, 'wren@example.com', 'Late Throw', lose);
   // (a second tab, open on My Vdex while the start waits; its own tries at the start never get through)
   const v2 = await v.ctx.newPage(); await v2.route('**/org/teams', r0 => r0.abort()); await v2.goto(URL0); await v2.waitForSelector('#rolodex .drum-btn'); await tryFor(async () => (await heldNames(v2)).includes('start'), 8000);
   await v.page.evaluate(() => { window.__toasts = []; new MutationObserver(() => { for (const el of document.querySelectorAll('.toast')) if (!el.__seen) { el.__seen = 1; window.__toasts.push(el.textContent); } }).observe(document, { childList: true, subtree: true }); });
