@@ -93,7 +93,7 @@ async function load(x) {
   }
   for (const [rid, l] of mine) x.local.set(rid, l);
   x.conflicts = new Map(); for (const { key, value } of await db.all('meta', { from: 'conflict:', to: 'conflict:￿' })) x.conflicts.set(key.slice(9), value);
-  x.chats = new Map(); for (const { key, value } of await db.all('meta', { from: 'chat:', to: 'chat:￿' })) x.chats.set(key.slice(5), { ...value, msgs: new Map(), ids: new Map(), loaded: false });
+  x.chats = new Map(); for (const { key, value } of await db.all('meta', { from: 'chat:', to: 'chat:￿' })) x.chats.set(key.slice(5), { ...value, msgs: new Map(), ids: new Map(), bad: new Map(), loaded: false });
   if (!x.sync) sync.assemble(x.team);                 // (hangs `_.sync` on the engine)
   await x.sync.reopen();
   for (const [rid, l] of x.local) if (!l.text) l.text = x.sync.text(kindOf(rid), l.body);
@@ -171,6 +171,11 @@ function makeTeam(x) {
     on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); x.listeners[event].add(fn); return () => x.listeners[event].delete(fn); },
     notices: () => x.notices.map(n => ({ ...n })),
     seen(id) { const n = x.notices.find(o => o.id === id); if (n && !n.seen) { n.seen = true; x.db.put('meta', 'notices', x.notices).catch(() => {}); } },
+    // "Check again" on the history alert (§7.6). The whole log is asked for once more, from its first entry, and
+    // verified against the team's id and against what this device holds. → true: it verifies and holds this device's
+    // own head: the alert is cleared and syncing goes on. false: it does not (or a pull right after raised the alert
+    // again), and the alert stays. ApiError when the server cannot be asked. Without an alert: whether the team syncs.
+    recheck: () => x.run(() => recheck(x, t)),
     conflicts: () => [...x.conflicts.values()].map(c => ({ rid: c.rid, fields: clone(c.fields) })),
     useTheirs: (rid, path) => x.run(() => useTheirs(x, t, rid, path)),
     notSaved: () => outbox.list(t).filter(i => i.error),
@@ -251,10 +256,34 @@ function makeTeam(x) {
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
   const through = (obj, prefix, names) => { for (const n of names) obj[n] = viaLeader(x, prefix + n, obj[n]); };
-  through(t, '', ['useTheirs', 'retry', 'discard', 'seen']); through(t.numbers, 'numbers.', ['next', 'set']);
+  through(t, '', ['useTheirs', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
   through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
+}
+async function recheck(x, t) {
+  if (x.gone !== 'alert') return !x.gone;
+  const entries = []; let head = null, state = null, mine = false;
+  for (let i = 0; i < 5000; i++) {
+    const r = await api.request('log', { params: { t: x.tid }, query: { from: entries.length }, quiet: true });
+    if (!r || !Array.isArray(r.entries)) return false;
+    entries.push(...r.entries); head = r.head;
+    if (!r.more || !r.entries.length) break;
+  }
+  try {
+    for (const e of entries) { state = await reduce(state, e); if (state.tid !== x.tid) return false; if (state.n === x.head.n) mine = state.head === x.head.h; }
+  } catch { return false; }                                            // an entry that does not verify: the alert stays
+  // The log as the server has it now: every entry verifies from the first, it is this team's, it holds this device's
+  // own head at its number, and the head the server names is the end of what it showed, not below this device's.
+  if (!state || !mine || !head || head.n !== state.n || head.h !== state.head || state.n < x.head.n) return false;
+  x.alert = null; x.gone = ''; x.stopped = false;
+  x.settings = { ...(x.settings || {}) }; delete x.settings.alert;
+  await x.db.put('meta', 'settings', x.settings);
+  x.emit('change', { log: true, rids: [] }); x.tell({ t: 'in', log: true });
+  // Syncing goes on from where it stopped. What was refused stays refused; a fault that is still there is found again.
+  try { await x.sync.pull('recheck'); } catch (e) { if (!(e instanceof ApiError)) throw e; }
+  if (!x.gone && x.leader && !x.locked) { live.connect(t); outbox.drain(t).catch(oops); }
+  return !x.gone;
 }
 // What an edit of a record starts from: the version this device holds, or null for a record made here.
 const baseOf = (x, rid) => { const had = x.local.get(rid); if (had) return had.base; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return row && row.ok && row.ver > 0 ? { ver: row.ver, body: row.body } : null; };
@@ -345,7 +374,7 @@ const errIn = o => { if (o.name === 'ApiError') return new ApiError(o.code, o); 
 const pathOf = (t, path) => path.split('.').reduce((o, k) => (o ? o[k] : undefined), t);
 function onTab(t, m) {
   const x = t._;
-  if (!m || typeof m !== 'object' || x.stopped) return;
+  if (!m || typeof m !== 'object' || (x.stopped && !(m.t === 'call' && m.path === 'recheck' && x.gone === 'alert' && team === t))) return;   // (a paused team still answers "Check again")
   if (m.t === 'gone') { end(); x.emit('gone', { why: 'left' }); return; }                              // left, removed from this device, or erased: every tab lets go at once
   if (m.t === 'in' && !x.leader) x.run(() => load(x)).then(() => { x.emit('change', { rids: m.recs || [], rooms: m.rooms || [], log: !!m.log }); for (const r of m.rooms || []) x.emit('unread', { room: r, ...(t.rooms().find(o => o.room === r) || {}) }); if (m.billing) x.emit('billing', x.billing); }).catch(oops);
   else if (m.t === 'out' && x.leader) x.run(async () => { await x.out.load(); sync.assemble(t); }).then(() => { x.emit('change', { rids: [] }); x.tell({ t: 'in' }); outbox.drain(t).catch(oops); }).catch(oops);
