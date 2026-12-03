@@ -199,7 +199,7 @@ const holds = (bill, id, s) => s.kind === 'base' && (PAYING.includes(s.status) |
 const lastDay = (t, since, state) => dayAfter(Math.max(since + (state === 'unpaid' ? BILLING.unpaidDays : BILLING.readonlyDays) * DAY, t + (BILLING.lastWeekDays + 1) * DAY));
 const NEVER = ['', 'incomplete', 'incomplete_expired'];                // a subscription whose first payment never came
 // §12.5's state. Asked on every request, so it only reads; the one thing it writes, once, is the day a team was first
-// seen with more members than seats (the 14 days' notice of §12.8 runs from then).
+// seen with more members than seats (the 14 days' notice of §12.8 runs from then), and only from the committed log.
 export function view(team, { admin = false } = {}) {
   const bill = load(team), t = clock(team), c = team.counts(), subs = Object.entries(bill.subs);
   const base = subs.filter(([id, s]) => s.kind === 'base' && live(bill, id, s, t)), extra = subs.filter(([id, s]) => s.kind === 'seats' && live(bill, id, s, t));
@@ -211,12 +211,16 @@ export function view(team, { admin = false } = {}) {
   const seats = limit('baseSeats', BILLING.baseSeats) + Math.min(LIMITS.extraSeatsMax, extra.reduce((n, [, s]) => n + (s.qty || 0), 0)); // 10, and the seats of each seat subscription that is paid for
   const readonlySince = state === 'readonly' ? bill.readonlySince || (bill.trialEnds && bill.trialEnds <= t ? bill.trialEnds : t) : null;
   const deleteOn = !stopped ? null : bill.deleteOn || lastDay(t, state === 'unpaid' ? t : readonlySince, state);
-  const isOver = !stopped && c.members > seats;
-  if (isOver && !bill.over) { bill.over = { since: t, readonlyOn: dayAfter(t + BILLING.overSeatsNoticeDays * DAY) }; save(team, bill); soon(team); }
-  else if (!isOver && bill.over) { bill.over = null; delete bill.told.over0; delete bill.told.over11; delete bill.told.overOn; save(team, bill); team.sql.exec("DELETE FROM mailq WHERE kind = 'over-seats'"); } // (a warning still waiting to be sent is no longer true)
+  const isOver = !stopped && c.members > seats, fresh = () => ({ since: t, readonlyOn: dayAfter(t + BILLING.overSeatsNoticeDays * DAY) });
+  // Only the committed log moves the over-seats days. While a batch of entries is being checked (`pending`), the
+  // counts are of entries the log may yet refuse: they are answered from, and nothing is written.
+  let over = bill.over;
+  if (team.object && team.object.pending) over = isOver ? bill.over || fresh() : null;
+  else if (isOver && !bill.over) { over = bill.over = fresh(); save(team, bill); soon(team); }
+  else if (!isOver && bill.over) { over = bill.over = null; delete bill.told.over0; delete bill.told.over11; delete bill.told.overOn; save(team, bill); team.sql.exec("DELETE FROM mailq WHERE kind = 'over-seats'"); } // (a warning still waiting to be sent is no longer true)
   // `paidUntil` is the end of the last period that was paid for, never of one nobody has paid for yet.
   const out = { state, trialEnds: state === 'trial' ? bill.trialEnds : null, paidUntil: paying ? top[1].paid || null : null, readonlySince, deleteOn, lateSince: state === 'late' ? bill.lateSince || t : null, seats, members: c.members, invitations: c.invitations };
-  if (bill.over) out.over = { since: bill.over.since, readonlyOn: bill.over.readonlyOn };
+  if (over) out.over = { since: over.since, readonlyOn: over.readonlyOn };
   if (admin) { // Stripe's ids only for the admin
     if (paying) { out.base = { sub: top[0], cancelAtEnd: !!top[1].cancelAtEnd }; if (lateEnd(top[1]) < Infinity) out.lateEnds = lateEnd(top[1]); } // (the day a payment that has not come stops counting)
     out.seatSubs = extra.map(([id, s]) => ({ sub: id, qty: s.qty, until: s.until }));

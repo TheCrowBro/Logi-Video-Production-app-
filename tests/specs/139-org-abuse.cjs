@@ -411,6 +411,21 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       await org.set({ vars: { ORG_PLAN: 'paid' } }); const lifted = await other.api('GET', OT + '/joins'), paidFiles = await bob.api('POST', T + '/files', { room: 'g', size: 100, n: 1 });
       await org.set({ vars: { ORG_PLAN: null }, limits: { freeAllRequests: null } });
       ok('the request brake: all unpaid teams together have so many requests a day, then `busy-day`; none of the three holds once the account is on Workers Paid (ORG_PLAN=paid)', rBraked.status === 429 && rBraked.body.error === 'busy-day' && lifted.status === 200 && paidFiles.status === 200, J([rBraked.body, lifted.status, paidFiles.status]));
+      // An admin's device is never refused its sync, even past its team's day; but the Meter is told no more than the
+      // team's own day, so one team's admin syncing all day cannot brake every other team that has not paid (nor stop
+      // them paying).
+      {
+        const free = rows => rows.filter(r => r.kind !== 'paid' && r.kind !== 'late'), today = new Date(org.now()).toISOString().slice(0, 10);
+        const sum0 = free((await org.peek({ meter: 1 })).teams).filter(r => r.day === today).reduce((n, r) => n + r.reqs, 0);
+        const syncer = await adminOf(org, 'sam@seventeen.example');
+        await org.set({ limits: { requestsDay: 20, freeAllRequests: sum0 + 40 } });
+        const syncs = []; for (let i = 0; i < 60; i++) syncs.push((await syncer.api('GET', '/t/' + syncer.tid + '/sync')).status);
+        await org.alarm({ team: syncer.tid }); await other.sync(); await org.alarm({ team: other.tid });
+        await org.set({ limits: { requestsDay: null } }); // (so the other team's own admin has its share of the day again)
+        const told = (await org.peek({ meter: 1 })).teams.find(r => r.tid === syncer.tid), brake = (await org.peek({ team: other.tid })).brake, still = await other.api('GET', OT + '/joins');
+        await org.set({ limits: { freeAllRequests: null } });
+        ok('an admin\'s syncs past its own team\'s day are let through, and the Meter is told no more than that day (here 20): another team that has not paid is not braked by them', syncs.every(s => s === 200) && !!told && told.reqs <= 20 && !!brake && brake.requests === false && still.status === 200, J([syncs.filter(s => s !== 200).length, told && told.reqs, brake, still.status, still.body.error]));
+      }
       const totals = (await org.peek({ meter: 1 })).teams;
       ok('…and what the Meter keeps for it is counts for each team id, nothing else', totals.length >= 2 && totals.every(t => J(Object.keys(t).sort()) === J(['codes', 'day', 'files', 'kind', 'reqs', 'tid', 'txt'])), J(totals[0]));
     }

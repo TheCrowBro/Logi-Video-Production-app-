@@ -356,6 +356,13 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const t5 = await newTeam(), k5 = await ticket(t5), reload = await org.fetch(k5.p), sameRef = reload.headers.get('location') ? new URL(reload.headers.get('location')).searchParams.get('client_reference_id') : null;
       const p5 = S.pay({ ref: k5.ref, link: links.base, kind: 'base', tid: t5.tid, at: org.now() }); await deliver(t5, p5.events[0]); const reuse = await org.fetch(k5.p);
       ok('/org/buy opened twice within the 10 minutes leads to the same payment; once a payment under that ticket has been taken it sends nobody on to Stripe again (a page: "This payment is done."), so nobody pays twice under it', reload.status === 302 && sameRef === k5.ref && reuse.status === 409 && !reuse.headers.get('location') && /<h1>This payment is done\.<\/h1>/.test(String(reuse.body)) && (await bill(t5)).state === 'paid', J([reload.status, sameRef === k5.ref, reuse.status, String(reuse.body).slice(0, 300)]));
+      // The admin's own device syncs all day, and those syncs are never refused; nor are its billing look and its Buy,
+      // however much of its share of the day the syncs have used: paying is how a team is put right.
+      { const t6 = await newTeam(); await org.set({ limits: { requestsDay: 40 } });
+        const syncs = []; for (let i = 0; i < 14; i++) syncs.push((await t6.admin.sync()).status);
+        const look = await t6.admin.api('GET', t6.T + '/billing'), buy = await t6.admin.api('POST', t6.T + '/buy', { kind: 'base' }), other = await t6.admin.api('GET', t6.T + '/joins');
+        await org.set({ limits: { requestsDay: null } });
+        ok('an admin whose syncs have used its share of the day (here 10 of 40) may still look at billing and buy; its other requests wait for tomorrow (`busy-day`)', syncs.every(s => s === 200) && look.status === 200 && buy.status === 200 && !!buy.body.url && other.status === 429 && other.body.error === 'busy-day', J([syncs, look.status, look.body.error, buy.status, buy.body.error, other.status])); }
       paidTeam.sub = slow.s; paidTeam.mel = mel;
     }
 
@@ -616,6 +623,19 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('…a member is told the same days', !!memberView.over && memberView.over.readonlyOn === over.over.readonlyOn && memberView.sell === false);
       await tick(t); await tick(t); const first = mailTo(t, /more members than seats/);
       ok('the admin gets an email on day 0 that words them apart: "2 members and 1 invitation for 1 seat", and the day', first.length === 1 && first[0].text.includes('2 members and 1 invitation for 1 seat') && first[0].text.includes(dateWords(over.over.readonlyOn - DAY)) && /Nobody is removed and nothing is deleted/.test(first[0].text), J(first.map(m => m.text.slice(0, 120))));
+      { // A batch the log refuses changes nothing: one that would bring the members within the seats (a removal, then a
+        // key change without its wraps) neither ends the 14 days nor starts them again, and sends no new email.
+        await go(2 * DAY); await t.admin.sync();
+        const e1 = await t.admin.entry('remove', { mid: ben.mid }), st1 = await org.K.log.reduce(t.admin.state, e1), s = proto.SCOPES.find(x => st1.scopes[x].due) || proto.SCOPES[0];
+        const e2 = await org.K.log.append(st1, t.admin.dev, 'rotate', { s, e: st1.scopes[s].e + 1, kc: await org.K.keys.kcOf(org.K.keys.newScope().key, t.admin.ring[s].blind) }, org.now());
+        const refused = await t.admin.api('POST', t.T + '/log', { prev: t.admin.state.head, entries: [e1, e2] }), still = await bill(t); await tick(t); await tick(t);
+        ok('a batch the log refuses leaves the over-seats days as they were and sends no second email (it would have brought the members within the seats)', refused.status === 422 && refused.body.error === 'bad-wrap' && still.members === 2 && !!still.over && still.over.since === over.over.since && still.over.readonlyOn === over.over.readonlyOn && mailTo(t, /more members than seats/).length === 1, J([refused.status, refused.body.error, still.over, mailTo(t, /more members than seats/).length]));
+        // …while the entries of a batch are still judged by what the ones before them would make: after a removal the
+        // team is within its members, so an invitation behind it is refused for want of a seat (`seats`), not `over-seats`.
+        const mid = 'm_' + 'D'.repeat(16), e3 = await org.K.log.append(st1, t.admin.dev, 'invite', { mid, ah: 'D'.repeat(22), pages: ['bookings'], exp: org.now() + 14 * DAY }, org.now());
+        const seatless = await t.admin.api('POST', t.T + '/log', { prev: t.admin.state.head, entries: [e1, e3] }), still2 = await bill(t);
+        ok('…and an invitation behind a removal in the same batch is judged by the members the removal leaves (402 `seats`, the open invitation holds the one seat); nothing changes', seatless.status === 402 && seatless.body.error === 'seats' && still2.members === 2 && still2.over.since === over.over.since, J([seatless.status, seatless.body, still2.over]));
+      }
       await to(over.over.since + 11 * DAY - HOUR); await tick(t); const ten = mailTo(t, /more members than seats/).length;
       await to(over.over.since + 11 * DAY + MIN); await tick(t); await tick(t); const second = mailTo(t, /more members than seats/);
       ok('…and one more on day 11, three days before', ten === 1 && second.length === 2 && second[1].text.includes('3 days from now'), J([ten, second.length]));
@@ -974,8 +994,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       // the log takes the `end`, so the log must not then refuse it for the day and leave the team without it.
       const hd = await newTeam(), phd = await pays(hd); await all(hd, phd.events); await hd.admin.sync();
       const entryD = await hd.admin.entry('end', {}); await org.set({ limits: { requestsDay: 4 } });
-      const lookD = await hd.admin.api('GET', hd.T + '/billing'), endD = await endTeam(hd, entryD); await org.set({ limits: { requestsDay: null } });
-      ok('an admin whose share of the team\'s day is used up is refused the billing look (`busy-day`) and still deletes the team: the `end` is not refused for the day once its subscription has been cancelled', lookD.status === 429 && lookD.body.error === 'busy-day' && endD.status === 200 && phd.s.status === 'canceled' && (await org.peek({ team: hd.tid })).going !== undefined, J([lookD.status, lookD.body, endD.status, endD.body, phd.s.status]));
+      const joinsD = await hd.admin.api('GET', hd.T + '/joins'), lookD = await hd.admin.api('GET', hd.T + '/billing'), endD = await endTeam(hd, entryD); await org.set({ limits: { requestsDay: null } });
+      ok('an admin whose share of the team\'s day is used up is refused what does not put the team right (`busy-day`), still has the billing look, and still deletes the team: the `end` is not refused for the day once its subscription has been cancelled', joinsD.status === 429 && joinsD.body.error === 'busy-day' && lookD.status === 200 && endD.status === 200 && phd.s.status === 'canceled' && (await org.peek({ team: hd.tid })).going !== undefined, J([joinsD.status, lookD.status, lookD.body.error, endD.status, endD.body, phd.s.status]));
 
       // The alarm finds a payment whose event is late, and Stripe fails the cancellation of the older base that was
       // refunded: nothing of that payment is kept, so when its event comes the payment is taken whole, the old base is
