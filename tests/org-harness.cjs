@@ -64,6 +64,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
 
 const REPO = path.resolve(__dirname, '..');
 const NM = path.join(REPO, 'cloudflare/node_modules');
@@ -106,10 +107,23 @@ async function startOrg(options = {}) {
   const org = {
     url, mail, logs, K, mailStatus: 200, mf,
     now: () => Date.now() + skew,
-    async fetch(p, { method = 'GET', body, token, ip, head, headers = {}, raw = false } = {}) {
+    // `alone`: for a body the server refuses from its length, before reading it. It may answer and close while the
+    // body is still on its way, which a shared connection reports as a failed fetch. So the request goes on a
+    // connection of its own, and a connection the server closed is an answer too: { cut: true }, with the status if
+    // one came (0 if none).
+    async fetch(p, { method = 'GET', body, token, ip, head, headers = {}, raw = false, alone = false } = {}) {
       const h = { ...(ip ? { 'X-Test-IP': ip } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(head !== undefined && head !== null ? { 'X-Org-Head': String(head) } : {}), ...headers };
       let data = body;
       if (body !== undefined && !(body instanceof Uint8Array) && typeof body !== 'string') { data = JSON.stringify(body); h['Content-Type'] = h['Content-Type'] || 'application/json'; }
+      if (alone) return new Promise(done => {
+        const u = new URL(url + p), bytes = data === undefined ? Buffer.alloc(0) : Buffer.from(data);
+        const req = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method, agent: false, headers: { ...h, 'Content-Length': bytes.length, Connection: 'close' } }, res => {
+          const parts = [], cut = () => done({ cut: true, status: res.statusCode || 0, body: null, headers: res.headers });
+          res.on('data', d => parts.push(d)); res.on('error', cut); res.on('close', cut);
+          res.on('end', () => { const buf = Buffer.concat(parts); let out = buf; if (!raw) { const text = buf.toString('utf8'); try { out = JSON.parse(text); } catch { out = text; } } done({ status: res.statusCode, body: out, headers: res.headers }); });
+        });
+        req.on('error', () => done({ cut: true, status: 0, body: null })); req.end(bytes);
+      });
       const res = await fetch(url + p, { method, headers: h, body: data, redirect: 'manual' });
       const buf = Buffer.from(await res.arrayBuffer());
       let out = buf; if (!raw) { const text = buf.toString('utf8'); try { out = JSON.parse(text); } catch { out = text; } }

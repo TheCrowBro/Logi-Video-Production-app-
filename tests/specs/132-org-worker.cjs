@@ -12,6 +12,9 @@ const REPO = path.resolve(__dirname, '../..');
 const ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const J = v => String(JSON.stringify(v)).slice(0, 300);
+// A body over its limit is refused from its length, before it is read: sent on a connection of its own (`alone`), and
+// the refusal is the 413 or a connection the server closed without reading on.
+const refused413 = r => r.cut === true ? r.status === 0 || r.status === 413 : r.status === 413 && (!r.body || typeof r.body !== 'object' || r.body.error === 'too-large');
 const DAY = 86400e3, MIN = 60e3, HOUR = 3600e3, MiB = 1024 * 1024;
 const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])) : []);
 
@@ -84,8 +87,8 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
     /* ---------------------------------------------- signing in (§10.3) ---------------------------------------------- */
     const ada = await org.person('ada@one.example');
     {
-      const bad1 = await post('/auth/start', { email: 'nobody', purpose: 'start', terms: T }, { ip: ip() }), bad2 = await post('/auth/start', { email: 'x@one.example', purpose: 'steal', terms: T }, { ip: ip() }), noTerms = await post('/auth/start', { email: 'x@one.example', purpose: 'start' }, { ip: ip() }), big = await post('/auth/start', { email: 'x@one.example', purpose: 'start', terms: T, pad: 'x'.repeat(70000) }, { ip: ip() });
-      ok('auth/start refuses what is not an address or a purpose (400), terms not agreed (409), a body over 64 KiB (413)', bad1.status === 400 && bad2.status === 400 && noTerms.status === 409 && noTerms.body.error === 'terms' && big.status === 413 && big.body.error === 'too-large', J([bad1.status, bad2.status, noTerms.body, big.status]));
+      const bad1 = await post('/auth/start', { email: 'nobody', purpose: 'start', terms: T }, { ip: ip() }), bad2 = await post('/auth/start', { email: 'x@one.example', purpose: 'steal', terms: T }, { ip: ip() }), noTerms = await post('/auth/start', { email: 'x@one.example', purpose: 'start' }, { ip: ip() }), big = await post('/auth/start', { email: 'x@one.example', purpose: 'start', terms: T, pad: 'x'.repeat(70000) }, { ip: ip(), alone: true });
+      ok('auth/start refuses what is not an address or a purpose (400), terms not agreed (409), a body over 64 KiB (413)', bad1.status === 400 && bad2.status === 400 && noTerms.status === 409 && noTerms.body.error === 'terms' && refused413(big), J([bad1.status, bad2.status, noTerms.body, big.status]));
       // Uniform answers and timing: an address the server knows (its device is signed in) and one it never heard of,
       // both asking for a code to delete a sign-in, which only a known address is sent.
       const kay = await org.person('kay@one.example'); note((await kay.signIn('start')).body);
@@ -565,11 +568,11 @@ async function second(org, c) {
     const u0 = await usage(), bytes = new Uint8Array(LIM.chunk + 1000); for (let i = 0; i < bytes.length; i += 4096) bytes[i] = i % 251;
     const up = await cy.upload('g', bytes, { stopAfter: 1, done: false }), F = T + '/files/' + up.fid, put = (who, i, body) => who.api('PUT', F + '/' + i, body, { headers: { 'Content-Type': 'application/octet-stream' } });
     const st1 = await cy.api('GET', F), early = await cy.api('POST', F + '/done'), unfinished = await cy.say('g', 'photo', { files: [up.meta] });
-    const short = await put(cy, 1, up.chunks[1].subarray(0, 500)), long = await put(cy, 1, Buffer.concat([up.chunks[1], Buffer.alloc(8)])), tooBig = await put(cy, 1, Buffer.alloc(LIM.chunkSealed + 1)), notMine = await put(bob, 1, up.chunks[1]), noChunk = await put(cy, 2, up.chunks[1]);
+    const short = await put(cy, 1, up.chunks[1].subarray(0, 500)), long = await put(cy, 1, Buffer.concat([up.chunks[1], Buffer.alloc(8)])), tooBig = await cy.api('PUT', F + '/1', Buffer.alloc(LIM.chunkSealed + 1), { headers: { 'Content-Type': 'application/octet-stream' }, alone: true }), notMine = await put(bob, 1, up.chunks[1]), noChunk = await put(cy, 2, up.chunks[1]);
     const peekEarly = await bob.api('GET', F + '/0'), doneByOther = await bob.api('POST', F + '/done');
     const good = await put(cy, 1, up.chunks[1]), st2 = await cy.api('GET', F), done = await cy.api('POST', F + '/done'), doneAgain = await cy.api('POST', F + '/done'), lateChunk = await put(cy, 1, up.chunks[1]);
     ok('a file is reserved against the quota, then sent as sealed chunks: which are there can be asked after a break, and `done` is refused while one is missing (400)', up.res.status === 200 && up.n === 2 && J(st1.body) === J({ size: bytes.length, n: 2, have: [0], done: false }) && early.status === 400 && unfinished.status === 403 && good.status === 200 && J(st2.body.have) === J([0, 1]) && done.status === 200 && doneAgain.status === 200 && lateChunk.status === 403, J([st1.body, early.body, st2.body, done.body]));
-    ok('a chunk of the wrong size (400), over 4 MiB + 16 (413), from another member (403) or past the file\'s end (404) is refused', short.status === 400 && long.status === 413 && tooBig.status === 413 && notMine.status === 403 && noChunk.status === 404, J([short.status, long.status, tooBig.status, notMine.status, noChunk.status]));
+    ok('a chunk of the wrong size (400), over 4 MiB + 16 (413), from another member (403) or past the file\'s end (404) is refused', short.status === 400 && long.status === 413 && refused413(tooBig) && notMine.status === 403 && noChunk.status === 404, J([short.status, long.status, tooBig.status, notMine.status, noChunk.status]));
     ok('an unfinished upload is its uploader\'s alone: another member can neither read its chunks (404) nor finish it (403)', peekEarly.status === 404 && doneByOther.status === 403, J([peekEarly.status, doneByOther.status]));
     const c0 = await bob.api('GET', F + '/0', undefined, { raw: true }), c1 = await bob.api('GET', F + '/1', undefined, { raw: true });
     const plain = Buffer.concat([await envelope.openChunk(up.file, up.fid, 0, 2, new Uint8Array(c0.body)), await envelope.openChunk(up.file, up.fid, 1, 2, new Uint8Array(c1.body))]);
