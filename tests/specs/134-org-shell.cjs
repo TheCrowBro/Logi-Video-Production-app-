@@ -689,6 +689,10 @@ async function switchGroup(browser, org) {
   r = await flo.page.evaluate(async () => { const at = window.logiPage(); window.logiGo('gear'); await new Promise(x => setTimeout(x, 300)); return { at, now: window.logiPage(), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join('|') }; });
   s = await look(flo.page);
   ok('a member with Bookings only has Bookings, Team, Field and Settings; asking for a section that is not theirs stays put and says why', s.tabs.join() === 'Bookings,Team,Field,Settings' && r.now === r.at && /Equipment isn't part of Reel North for you\./.test(r.toast), [s.tabs, r]);
+  await flo.page.evaluate(async () => { window.logiGo('bookings'); (await import('./js/pages/bookings.js')).openBooking('b1'); });
+  await d.page.evaluate(async () => { const st = await import('./js/store.js'); st.upsert('bookings', { ...st.byId('bookings', 'b1'), title: 'TEAM-ONLY reel, retitled by the admin' }); }); await settle(d.page);
+  r = await tryFor(() => flo.page.evaluate(() => /retitled by the admin/.test(document.getElementById('app').innerText)), 15000);
+  ok('what a teammate changes is redrawn on the page a member has open, without a tap', r === true, await flo.page.evaluate(() => document.getElementById('app').innerText.slice(0, 300)));
   await tryFor(() => flo.page.evaluate(() => !!window.vdexTeam.roomOf({ id: 'b1' })), 10000);
   await say(flo, 'g', 'TEAM-ONLY hello all'); await say(flo, 'b1', 'TEAM-ONLY about the reel'); await say(flo, 'b1', 'TEAM-ONLY and one more');
   await tryFor(async () => (await d.page.evaluate(() => window.vdexTeam.unread().n)) === 3, 15000);
