@@ -545,7 +545,7 @@ async function loadRoom(x, room) {
   }
   return c;
 }
-const unreadOf = (x, room) => { const c = chatOf(x, room); if (!c.loaded || c.hi < c.seq || c.lo > c.read + 1) return c.n; let n = 0; for (const m of c.msgs.values()) if (m.seq > c.read && !m.mine && !m.gone) n++; return n; };
+const unreadOf = (x, room) => { const c = chatOf(x, room); if (c.read >= Math.max(c.seq, c.hi)) return 0; if (!c.loaded || c.hi < c.seq || c.lo > c.read + 1) return c.n; let n = 0; for (const m of c.msgs.values()) if (m.seq > c.read && !m.mine && !m.gone) n++; return n; };
 const tellUnread = (x, room) => { const c = chatOf(x, room); x.emit('unread', { room, n: unreadOf(x, room), mention: c.mention, seq: Math.max(c.seq, c.hi), read: c.read }); };
 // One message from the server (a frame, or a row of a room's page). → the message as it is shown, or null.
 async function takeMsg(x, room, m, again = false) {
