@@ -428,10 +428,14 @@ export async function takeSession(team, bill, a) {
   keep(team, bill, { [sub]: got[sub] });
   // An older base whose payment was refunded in full, and which Stripe still runs, would be charged again at its next
   // period for a team that now has another: it pays for nothing from here on, and nothing is owed for it. Tried each
-  // time the new base is taken (again), so one that Stripe would not cancel the first time is tried again.
+  // time the new base is taken (again), so one that Stripe would not cancel the first time is tried again. One that
+  // was in doubt (Stripe showed nothing of it, and so answers its cancellation 404, which counts as done) is over now,
+  // and holds no deletion; it is taken as ended (`gone`), so the deletion day asks about it once more (rulings-7, 6).
   if (kind === 'base') for (const id of Object.keys(bill.subs)) {
     const o = bill.subs[id];
-    if (id !== sub && o.kind === 'base' && PAYING.includes(o.status) && !o.cancelAtEnd && refunded(bill, id, o) && (await stop(team.env, team.tid, id, 'refunded', null, false))) bill.subs[id] = { ...o, status: 'canceled', endedAt: team.now() };
+    if (id !== sub && o.kind === 'base' && PAYING.includes(o.status) && !o.cancelAtEnd && refunded(bill, id, o) && (await stop(team.env, team.tid, id, 'refunded', null, false))) {
+      const c = { ...o, status: 'canceled', endedAt: team.now() }; if (o.missing) { c.gone = o.missing; delete c.missing; } bill.subs[id] = c;
+    }
   }
   if (!fresh) return { sub: kind };
   // Only now, with Stripe's answer in hand, is the ticket spent: it has paid for this, and pays for nothing else. (Had

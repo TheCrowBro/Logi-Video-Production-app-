@@ -1327,6 +1327,20 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const known = new RegExp(`^org webhook (no-ticket ${TID}|second-base ${TID}|team-ended ${TID}|shape|mode|unauthorised|too-large|server|not-ready)$|^org stripe (\\d{3}|unreachable) (checkout|subscriptions|invoices|invoice_payments|cancel)$|^org alarm (subscription-missing|deleted-untold) ${TID}$|^org (owed|subscription-outlives-team) ${TID}$|^org (buyTicket|billing) (forbidden|apps|bad-request|not-ready|closed|removed|ended|unauthorised|busy|busy-day)( ${TID})?$|^org (buy|price|admin) (not-ready|closed|busy|unauthorised|bad-request|not-found)$`);
       ok('…and every line billing wrote is a refusal or an error by its name and, at most, a team\'s id: never a line for an event that was simply taken', mine.length > 5 && mine.every(l => known.test(l)), J([...new Set(mine.filter(l => !known.test(l)))].slice(0, 8)));
     }
+    {
+      // A refunded older base that Stripe shows nothing of (marked in doubt) is cancelled when a new base is taken, and
+      // Stripe's 404 to the cancellation counts as done: it is over, so it holds no deletion; it is asked about once more
+      // on the deletion day instead, like any other taken as ended (rulings-7, 6: never a deletion held for ever).
+      const pt = await newTeam({ trial: false }), p5 = await pays(pt); await all(pt, p5.events); await deliver(pt, S.refund(p5.i).events[0]);
+      p5.s.erased = true; await deliver(pt, S.ev('customer.subscription.updated', S.out.subOut(p5.s), p5.s.id));
+      const look0 = ((await adminLook(pt)).team.subs || []).find(x => x.sub === p5.s.id) || {};
+      const k6 = await ticket(pt), p6 = S.pay({ ref: k6.ref, link: links.base, kind: 'base', tid: pt.tid, at: org.now() }); await all(pt, p6.events);
+      const look1 = ((await adminLook(pt)).team.subs || []).find(x => x.sub === p5.s.id) || {};
+      await all(pt, S.end(p6.s, 'canceled', org.now()).events); const ro = await bill(pt), logs0 = org.logs.length, calls0 = S.calls.length;
+      await to(ro.deleteOn + MIN); await tick(pt); await sleep(300); await org.settle(); const gone = await org.peek({ team: pt.tid });
+      const held = org.logs.slice(logs0).filter(l => l.message === 'org alarm subscription-missing ' + pt.tid).length, askedAgain = S.calls.slice(calls0).some(c => c.path === 'subscriptions/' + p5.s.id);
+      ok('a refunded older base in doubt (Stripe shows nothing of it) that is cancelled when a new base is taken holds no deletion: the team goes on its deletion day, the old base asked about once more first (rulings-7, 6; review of X2)', !!look0.missing && look1.status === 'canceled' && !look1.missing && ro.state === 'readonly' && gone.head === null && held === 0 && askedAgain, J([look0, look1, ro.state, gone.head, held, askedAgain]));
+    }
 
     function dateWords(t) { const d = new Date(t); return d.getUTCDate() + ' ' + ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][d.getUTCMonth()] + ' ' + d.getUTCFullYear(); }
     // A notice as §10.9 wants it: to the admin, from the teams sender, the same words in text and HTML, the one link,
