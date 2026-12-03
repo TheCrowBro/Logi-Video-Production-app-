@@ -76,7 +76,7 @@ export function bannerKind(team) {
   if (b && lastWeek(b)) return 'last-week';
   if (b && (b.state === 'readonly' || b.state === 'unpaid')) return 'read-only';
   if (b && !admin && b.over && Number(b.over.readonlyOn) <= Date.now()) return 'over-seats';
-  if (!b && why(team) === 'read-only') return 'read-only';
+  if (why(team) === 'read-only') return 'read-only';
   if (why(team) === 'over-seats' && !admin) return 'over-seats';
   if (b && admin && b.state === 'late') return 'late';
   if (b && admin && b.over) return 'seats';

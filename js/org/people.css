@@ -46,3 +46,7 @@
 .org-settings .actions .btn { flex: 1 1 auto; }
 .org-head { font-variant-numeric: tabular-nums; }
 .org-offers:empty { display: none; }
+
+/* A long name in a sheet's title wraps instead of pushing its buttons off a small screen. */
+.sheet:has(.org-people) .sheet-head { gap: 8px; }
+.sheet:has(.org-people) .sheet-head h2 { min-width: 0; overflow-wrap: anywhere; }

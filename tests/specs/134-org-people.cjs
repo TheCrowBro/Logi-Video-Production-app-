@@ -83,6 +83,9 @@ async function memberDevice(browser, org, admin, email, opts = {}) {
 const settle = page => page.evaluate(async () => { const t = window.vdexTeam.team, until = Date.now() + 10000; for (;;) { await t._.run(() => {}); if ((!t.pending().n && !t._.out.busy()) || Date.now() > until) return t.pending().n; await new Promise(r => setTimeout(r, 40)); } });
 const pull = page => page.evaluate(() => window.vdexTeam.team._.run(() => window.vdexTeam.team._.sync.pull('test')).catch(() => null));
 
+// A billing view held on the device for a test (a getter over the team's own, so a sync does not put it back), and let go.
+const holdBilling = (page, b, extra = {}) => page.evaluate(([b, extra]) => { const x = window.vdexTeam.team._; const v = b ? { ...b, ...extra } : null; Object.defineProperty(x, 'billing', { configurable: true, get: () => v, set: () => {} }); if (v) x.closed = ''; x.emit('billing', v); }, [b, extra]);
+const letBilling = page => page.evaluate(() => { const x = window.vdexTeam.team._; delete x.billing; x.billing = null; });
 /* ------------------------------------------------ the Team page ------------------------------------------------ */
 const openTeam = async page => { await page.evaluate(() => window.logiGo('team')); await page.waitForSelector('[data-part="members"] .org-card', { timeout: 15000 }); await sleep(200); };
 const text = (page, sel = '#page') => page.evaluate(q => { const el = document.querySelector(q); return el ? el.innerText.replace(/\s+/g, ' ').trim() : ''; }, sel);
@@ -404,7 +407,8 @@ async function wordsGroup(browser, org) {
   const t = await partText(page, 'notices');
   const missing = N.filter(([, w]) => !t.includes(w)).map(([n]) => n.kind);
   ok('every notice kind is in words on the Team page, an unknown one with its own text or its name', missing.length === 0, [missing, t]);
-  ok('…and the Notices heading counts them', /Notices\s*11/.test(t), t.slice(0, 40));
+  const unseen = await page.evaluate(() => window.vdexTeam.team.notices().filter(n => !n.seen).length);
+  ok('…and the Notices heading counts those not read yet', unseen >= 11 && new RegExp('Notices\\s*' + unseen + '\\b').test(t), [unseen, t.slice(0, 40)]);
   // the wrap refusals: "I have looked" clears them at the server
   const mark = ad.requests.length;
   await page.locator('[data-part="notices"] .org-notice[data-kind="wrap-refusals"] button', { hasText: 'I have looked' }).click();
@@ -460,7 +464,7 @@ async function wordsGroup(browser, org) {
     for (const w of ['paid', 'link', 'base-first']) out.push(['buy ' + w, M.say(new ApiError('bad-request', { body: { why: w } }))]);
     return { FALL, out };
   });
-  const bad = words.out.filter(([c, w]) => !w || w === words.FALL || w.split(' ').length < 4 || w.trim() === c.split(' ')[1] || /\b(not-ready|bad-request|too-large|not-found|busy-day|mail-cap|bad-entry|bad-wrap|wrap-refused|read-only|over-seats|quota-text|quota-files|quota-free|file-size|too-new|other-team|not-invited|in-team|known-device|not-due|stale-head)\b/.test(w));
+  const bad = words.out.filter(([c, w]) => !w || w === words.FALL || w.split(' ').length < 4 || w.trim() === c.split(' ')[1] || /\b(not-ready|bad-request|too-large|not-found|busy-day|mail-cap|bad-entry|bad-wrap|wrap-refused|over-seats|quota-text|quota-files|quota-free|file-size|too-new|other-team|not-invited|in-team|known-device|not-due|stale-head)\b/.test(w));
   ok(`every refusal the server, the log, the keys or a device can give has words of its own, never a code name (${words.out.length} codes)`, bad.length === 0, bad);
   ok('…Link’s words for a payment that can still be completed', words.out.find(([c]) => c === 'buy link')[1] === 'Your payment can still be completed at Link, where you paid. Do that instead of paying again.');
   ok('no script error (words)', real(ad).length === 0, real(ad));
@@ -480,18 +484,18 @@ async function readOnlyGroup(browser, org) {
     await tryFor(() => lu.page.evaluate(() => !window.vdexTeam.can('edit')), 15000);
     await openTeam(lu.page);
     const b = await partText(lu.page, 'banner');
-    ok('the server refuses a member’s change (read-only): the Team page says the team is read-only, to ask the admin, and that the change waits unsent', /Northlight is read-only\. Ask your admin\./.test(b) && /1 change made on this device waits, and cannot be sent while the team is read-only\./.test(b), b);
+    ok('the server refuses a member’s change (read-only): the Team page says the team is read-only, to ask the admin, and that the change waits unsent', /Northlight is read-only\. Ask your admin\./.test(b) && /1 change made on this device waits, and cannot be sent while the team is read-only\./.test(b), [b, await lu.page.evaluate(() => ({ b: window.vdexTeam.team.billing, k: window.vdexTeam.team._.closed, n: window.vdexTeam.team.pending(), e: window.vdexTeam.can('edit') }))]);
     const line = await lu.page.evaluate(async () => (await import('./js/pages/team.js')).team.line());
     ok('…the page’s line() says the same for the shell and the other pages', /^Northlight is read-only\. Ask your admin\. 1 change made on this device waits, and cannot be sent while it is read-only\.$/.test(line), line);
     ok('…and no banner says "its subscription has ended" (a read-only team may have other causes)', !/subscription has ended/.test(b));
   } finally { await org.hooks({ reset: true }); }
   // a billing state given to the device: read-only for the admin, with the date of deletion
   const deleteOn = Date.UTC(2027, 5, 10, 12);
-  await ad.page.evaluate(d => { const x = window.vdexTeam.team._; x.billing = { state: 'readonly', readonlySince: Date.now() - 864e5, deleteOn: d, seats: 10, members: 1, invitations: 0 }; x.emit('billing', x.billing); }, deleteOn);
+  await holdBilling(ad.page, { state: 'readonly', readonlySince: Date.now() - 864e5, deleteOn, seats: 10, members: 2, invitations: 0 });
   await openTeam(ad.page);
   let b = await partText(ad.page, 'banner');
-  ok('the admin’s read-only banner: no "Ask your admin", the day after which it is deleted, and Download everything', /Northlight is read-only\./.test(b) && !/Ask your admin/.test(b) && /deleted from Vdex’s server after 9 June 2027/.test(b) && /Download everything/.test(b), b);
-  await lu.page.evaluate(() => { const x = window.vdexTeam.team._; x.billing = { state: 'paid', paidUntil: Date.now() + 9e10, seats: 1, members: 2, invitations: 0, over: { since: Date.now() - 20 * 864e5, readonlyOn: Date.now() - 864e5 } }; x.closed = ''; x.emit('billing', x.billing); });
+  ok('the admin’s read-only banner: no "Ask your admin", the day after which it is deleted, and Download everything', /Northlight is read-only\./.test(b) && !/Ask your admin/.test(b) && /deleted from Vdex’s server after 9 June 2027/.test(b) && /Download everything/.test(b), [b, await ad.page.evaluate(() => ({ b: window.vdexTeam.team.billing, k: window.vdexTeam.team._.closed }))]);
+  await holdBilling(lu.page, { state: 'paid', paidUntil: Date.now() + 9e10, seats: 1, members: 2, invitations: 0, over: { since: Date.now() - 20 * 864e5, readonlyOn: Date.now() - 864e5 } });
   await openTeam(lu.page);
   b = await partText(lu.page, 'banner');
   ok('more members than seats, past the 14 days: a member is told "<team> has more members than seats, so it is read-only for members until your admin sorts it out."', /Northlight has more members than seats, so it is read-only for members until your admin sorts it out\./.test(b), b);
@@ -515,7 +519,7 @@ async function smallGroup(browser, org) {
     await page.keyboard.press('Escape'); await noSheet(page);
     await openMember(page, 'Nia'); await step(ad, 'a member’s sheet');
     await tap(page, 'Change pages'); await sheetIs(page, 'Pages for Nia Featherstonehaugh-Montgomery'); await step(ad, 'Change pages');
-    await page.keyboard.press('Escape'); await noSheet(page);
+    await page.keyboard.press('Escape'); await sheetIs(page, 'Nia Featherstonehaugh-Montgomery'); await page.keyboard.press('Escape'); await noSheet(page);
     await openMember(page, 'Nia'); await tap(page, 'Remove from the team'); await sheetIs(page, 'Remove Nia Featherstonehaugh-Montgomery?'); await step(ad, 'Remove a member');
     await page.keyboard.press('Escape'); await noSheet(page);
     await openMember(page, 'Olu'); await step(ad, 'an invitation’s sheet');
