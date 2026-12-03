@@ -63,6 +63,14 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   for (const [tab, name, min] of [['crew', 'Crew', 3], ['gear', 'Equipment', 5], ['venues', 'Venues', 3], ['insurance', 'Insurance', 3], ['me', 'Me', 3], ['field', 'Field', 2], ['settings', 'Settings', 10]]) {
     await page.evaluate(t => window.logiGo(t), tab); await sleep(450); await expect(name, min, '#helpBtn', MUST[name]);
   }
+  // Settings → Account, drawn once a device is told that teams are on (js/org/boot.js): the Settings walkthrough points
+  // at it with words of its own, and the set-up walkthrough, with no team on the device, starts without a question.
+  await page.evaluate(() => import('./js/org/boot.js').then(m => m.told()));
+  await page.evaluate(() => window.logiGo('crew')); await sleep(300);
+  await page.evaluate(() => window.logiGo('settings')); await sleep(600); await expect('Settings with Account', 11, '#helpBtn', ['Account']);
+  await page.evaluate(() => import('./js/tour.js').then(m => { m.startTour(); })); await page.waitForSelector('.tour-card', { timeout: 8000 });
+  ok('with no team on the device, Take the tour starts at once: nothing asks to switch', (await page.locator('.sheet').count()) === 0);
+  await page.locator('.tour-actions button', { hasText: 'Skip' }).click(); await sleep(300);
   // Timecode notes: the logs list, then a log made through the UI, then the sheets' own ? buttons
   await page.evaluate(() => window.logiGo('tcnotes')); await sleep(450); await expect('Timecode logs', 3);
   await page.getByRole('button', { name: '+ New log' }).first().click(); await page.waitForSelector('.sheet form');

@@ -1081,11 +1081,14 @@ const ODD_XLSX = zip({
     // Settings with every section open: titles and their buttons, the month and Today, the Field tools, the figures on
     // Insurance and the choices in Settings all keep inside the screen, whatever font the device draws them in.
     const bigger = {};
+    // Settings → Account is in the sweep too, as it is drawn once a device is told that teams are on (js/org/boot.js).
+    await N.page.evaluate(() => import('./js/org/boot.js').then(m => m.told()));
+    let account = false;
     for (const text of ['large', 'xlarge']) for (const width of [320, 360]) {
       await N.page.setViewportSize({ width, height: 640 }); await N.page.evaluate(t => { document.documentElement.dataset.text = t; }, text);
       for (const p of ['gear', 'bookings', 'crew', 'venues', 'insurance', 'me', 'field', 'tcnotes', 'settings']) {
         await N.page.evaluate(p => window.logiGo(p), p); await sleep(500);
-        if (p === 'settings') { await N.page.evaluate(() => document.querySelectorAll('#page details').forEach(d => { d.open = true; })); await sleep(300); }
+        if (p === 'settings') { await N.page.evaluate(() => document.querySelectorAll('#page details').forEach(d => { d.open = true; })); await sleep(300); account = account || await N.page.waitForFunction(() => /This Vdex is personal/.test((document.querySelector('#page .org-account') || {}).innerText || ''), null, { timeout: 5000 }).then(() => true, () => false); }
         const o = await over(); if (o > 0) bigger[`${text} ${width} ${p}`] = o;
       }
       for (const view of [{}, { view: 'day' }]) {
@@ -1094,7 +1097,7 @@ const ODD_XLSX = zip({
       }
       await N.page.evaluate(() => import('./js/pages/bookings.js').then(m => m.showMonth()));
     }
-    ok('…nor with Large or Extra large text, at 320 or 360 px: each page, a booking and its day, and Settings opened up', Object.keys(bigger).length === 0, JSON.stringify(bigger));
+    ok('…nor with Large or Extra large text, at 320 or 360 px: each page, a booking and its day, and Settings opened up, Account among its sections', Object.keys(bigger).length === 0 && account, JSON.stringify({ bigger, account }));
     await N.ctx.close(); }
   // …and where the row does fit, it is laid out as it always was: the name beside the booked mark and the buttons.
   { const M = await open({ width: 360, height: 740 });

@@ -39,6 +39,7 @@
 .org-account { display: grid; gap: 10px; overflow-wrap: anywhere; }
 .org-account p { margin: 0; }
 .org-account-out:empty { display: none; }
+.org-account .actions .btn { flex: 0 1 auto; } /* a long label wraps rather than pass the screen's edge (Extra large text, 320 px) */
 .org-out { padding: 10px 12px; border: 1px solid var(--danger); border-radius: 10px; }
 .org-out p { margin: 0; }
 .org-waiting ul { margin: 6px 0 0; padding-left: 1.2em; }

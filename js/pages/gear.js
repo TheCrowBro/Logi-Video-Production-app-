@@ -1,10 +1,11 @@
 import { h, groupBy, empty, fmtShort, todayISO, money, parseISO, ymd, daysUntil, sheet, toast, nodes, uid } from '../util.js';
 import { exportAssetRegister } from '../backup.js';
-import { db, upsert, remove, gearBookings, endOf, qtyOf, usedQty, totalValue, byId, touch } from '../store.js';
+import { db, upsert, remove, gearBookings, endOf, qtyOf, usedQty, totalValue, byId, touch, subscribe, personalDb, spaceShown, can } from '../store.js';
 import { openForm } from '../form.js';
 
 export const CATEGORIES = ['Camera', 'Lens', 'Lighting', 'Audio', 'Support', 'Grip', 'Drone', 'Monitoring', 'Power', 'Media', 'Accessories', 'Other'];
 const S = { q: '', cat: '', loc: '', view: 'items' };
+subscribe(r => { if (r === 'space') Object.assign(S, { q: '', cat: '', loc: '' }); });
 // A category typed as one of the list's own, but for its capitals or a plural s ("drones", "LENS"), is that one: the
 // page files items by it, and a venue's rules go by it (js/pages/venues.js).
 const fold = c => String(c || '').trim().toLowerCase();
@@ -79,7 +80,9 @@ function kitsView(sym) {
 
 // Sharing the list with a workmate, adding one a workmate shared, and importing a list kept somewhere else: each loads
 // on first use (js/share-out.js, js/share-add.js, js/gear-import-ui.js).
-const importList = () => import('../gear-import-ui.js').then(m => m.openGearImport()).catch(e => toast('Could not open the import: ' + (e.message || e)));
+// A team's storage is its server's text quota: when it is full, that is said here (not the import's words about this device).
+const importList = () => (spaceShown() && !can('room') ? toast(`Your team’s storage is full, so nothing can be imported until room is made${can('admin') ? '' : ': ask your admin'}.`)
+  : import('../gear-import-ui.js').then(m => m.openGearImport()).catch(e => toast('Could not open the import: ' + (e.message || e))));
 const shareList = () => import('../share-out.js').then(m => m.openGearShare()).catch(e => toast('Could not open sharing: ' + (e.message || e)));
 const addFromLink = () => import('../share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e)));
 // Opens the Items list with nothing filtered away, on the items given: where equipment that was just added lands.
@@ -160,7 +163,7 @@ export function serviceState(g) {
   if (g.warranty) { const d = daysUntil(g.warranty); if (d < 0 && d >= -30) out.push({ level: 'soon', text: `Warranty ended ${fmtShort(g.warranty)}` }); else if (d >= 0 && d <= 60) out.push({ level: 'soon', text: `Warranty ends ${fmtShort(g.warranty)}` }); }
   return out;
 }
-export const serviceAlerts = () => db.gear.map(g => ({ g, states: serviceState(g) })).filter(x => x.states.length);
+export const serviceAlerts = (list = db.gear) => list.map(g => ({ g, states: serviceState(g) })).filter(x => x.states.length);
 function addLogEntry(g, onDone) {
   openForm({ title: 'Log entry: ' + g.name, values: { date: todayISO(), kind: 'service', note: '', cost: '', firmware: '' },
     fields: [{ key: 'date', label: 'Date', type: 'date', required: true }, { key: 'kind', label: 'What', type: 'select', options: LOG_KINDS }, { key: 'note', label: 'Notes', type: 'textarea', rows: 2, placeholder: 'Where, what was done, who did it…' }, { key: 'cost', label: 'Cost', type: 'number', min: 0, step: 'any' }, { key: 'firmware', label: 'Firmware now (optional)', placeholder: 'Updates the item’s firmware version' }],
@@ -185,7 +188,7 @@ export function serviceSheet(g0) {
 }
 // A quiet reminder at most every three days when something is overdue.
 export function serviceNudge() {
-  const due = serviceAlerts().filter(x => x.states.some(s => s.level === 'due'));
+  const due = serviceAlerts(personalDb().gear).filter(x => x.states.some(s => s.level === 'due')); // the person's own kit (§22.5)
   if (!due.length) return;
   let last = 0; try { last = Number(localStorage.getItem('logi-service-nudge')) || 0; } catch { /* ignore */ }
   if (Date.now() - last < 3 * 864e5) return;
