@@ -55,6 +55,8 @@ async function mark(on) {
 const oops = e => { if (!(e instanceof ApiError)) console.error('org:', e); };
 let team = null;      // the team this device is in, once its cache is open
 let starting = null;  // a team being started: everything made locally, nothing sent (§11.5)
+let sending = null;   // that start on its way to the server, from this tab: { stop, held }
+let leaving = null;   // a leave on its way to the server, from this tab: { stop, held }
 export const current = () => team;
 
 /* ---------------------------------------------------- the engine ---------------------------------------------------- */
@@ -108,7 +110,7 @@ async function loadNow(x) {
   if (first) outbox.list(x.team);                     // (hangs `_.out`)
   await x.out.load(first);
   x.loading = false;
-  if (x.recheck) { x.recheck = false; changed(x, x.team); }   // what was typed while the cache was read
+  if (x.typed) { x.typed = false; changed(x, x.team); }   // what was typed while the cache was read
   sync.assemble(x.team);
   if (x.gone && x.gone !== was) x.emit(x.gone === 'alert' ? 'alert' : 'gone', x.gone === 'alert' ? { ...x.alert } : { why: x.gone });
 }
@@ -156,6 +158,9 @@ function makeTeam(x) {
     get me() { const m = mine(); return { mid: x.mid(), did: x.me.did, role: m ? m.role : null, pages: m ? (m.role === 'admin' ? [...PAGES] : [...m.pages]) : [], safety: x.safety.get(x.me.did) || '' }; },
     get state() { return x.state; },
     get billing() { return x.billing; },
+    // GET billing (§12.5): the server's answer for this device, kept as a pull's is. → the billing. (The admin's look
+    // also asks Stripe about a payment whose event has not come.)
+    async lookBilling() { const b = await x.req('billing'); await x.run(() => sync.keepBilling(x, b)); return x.billing; },
     // The store's contract (§25.9): gate() explains itself when it refuses, unless asked quietly.
     gate(opts) { const why = shut(); if (!why) return true; if (!(opts && opts.quiet)) toast(WORDS[why](name())); return false; },
     can(what) {
@@ -228,10 +233,12 @@ function makeTeam(x) {
       // A booking's copy is confirmed (§14.2): the server is told, signed by this device, and deletes the booking's chat
       // and files; then the booking and its money part get their tombstones, and a note stays (arch:<id>): what it was,
       // when, and where the copy went. Never called by anything but the admin's own tap.
-      async archive(id, { how, size, where = '' }) {
+      // `v`: the room's change counter as the copy was made (archive.js): a room changed since is refused (409
+      // `conflict`, why `moved`) and nothing is deleted.
+      async archive(id, { how, size, where = '', v = 0 }) {
         const rid = 'booking:' + id, k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null, b = row && row.ok ? row.body : null;
         if (!b) throw new ApiError('not-found', { status: 404 });
-        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at }) } });
+        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, v, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v }) } });
         write('arch:' + id, { id, title: b.title || '', client: b.client || '', date: b.date || '', endDate: b.endDate || '', where: String(where).slice(0, 200), at, size, updatedAt: at });
         for (const gone of [rid, 'bmoney:' + id]) { const gk = x.ridKey.get(gone), g = gk ? x.rows.get(gk) : null; if (g && g.ok && g.body) { x.local.set(gone, { body: null, text: 'gone', base: { ver: g.ver, body: g.body }, at }); outbox.record(t, gone); } }
         sync.assemble(t); await x.run(() => x.sync.archived());
@@ -267,6 +274,9 @@ function makeTeam(x) {
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
   const through = (obj, prefix, names) => { for (const n of names) obj[n] = viaLeader(x, prefix + n, obj[n]); };
+  // A room's newest page, asked again (chat.js, a thread or the General card): by the leading tab, which tells every tab
+  // when it brought something (an edit or a deletion moves no number, so no pull would say so).
+  x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
   through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
@@ -314,7 +324,7 @@ function unseen(x, rid, fields) { if (rowOf(x, rid)) x.sync.keepConflict(rid, fi
 // lacks are taken from the copy before the edit, whatever a form wrote.
 const BLANKS = (() => { const b = store.blankDb ? store.blankDb() : {}; return Object.fromEntries(Object.entries(SINGLE_KIND).map(([field, rid]) => [rid, b[field]])); })();
 function changed(x, t) {
-  if (x.loading) { x.recheck = true; return; }                                         // taken when the cache has been read (load())
+  if (x.loading) { x.typed = true; return; }                                         // taken when the cache has been read (load())
   if (x.gone) return;
   const d = t.db, role = x.role(), scopes = x.scopes(), money = scopes.includes('money'), touched = []; let back = false, refused = false;
   const note = (rid, kind, body) => {
@@ -323,8 +333,10 @@ function changed(x, t) {
     // they saw is their edit, put on top of what the device holds now: never the older fields they did not touch.
     // A tab that follows hands its edit over with what its page showed (`from`), and the tab that leads merges it the
     // same way (js/org/outbox.js); the two cases below that need the server's side are the leader's to say.
-    const drawn = x.drawn && x.drawn.get(rid), now = effOf(x, rid); let over = false, from = drawn !== undefined ? drawn : now;
-    if (drawn && now && body !== null && drawn !== now) {
+    // A booking's money part may have been drawn as none at all (null) and made since by another device: that too is
+    // a version the page did not show, merged the same way (from nothing), never written over (rulings-7, 13).
+    const drawn = x.drawn && x.drawn.get(rid), now = effOf(x, rid), shown = drawn || (drawn === null && x.drawn.has(rid)); let over = false, from = drawn !== undefined ? drawn : now;
+    if (shown && now && body !== null && drawn !== now) {
       try { const m = merge3(kind, drawn, body, now); if (!m.gone && m.merged !== null) { body = m.merged; from = now; over = back = true; if (m.conflicts.length) unseen(x, rid, m.conflicts); } } catch (e) { if (!(e instanceof MergeError)) throw e; }
     } else if (x.leader && drawn && now && body === null && drawn !== now) {
       // deleted from the page while the device held a newer version than it showed: the deletion wins, and it is said
@@ -418,6 +430,7 @@ function onTab(t, m) {
   if (!m || typeof m !== 'object' || (x.stopped && !(m.t === 'call' && m.path === 'recheck' && x.gone === 'alert' && team === t))) return;   // (a paused team still answers "Check again")
   if (m.t === 'gone') { end(); x.emit('gone', { why: 'left' }); return; }                              // left, removed from this device, or erased: every tab lets go at once
   if (m.t === 'in' && !x.leader) x.run(() => load(x)).then(() => { x.emit('change', { rids: m.recs || [], rooms: m.rooms || [], log: !!m.log }); for (const r of m.rooms || []) x.emit('unread', { room: r, ...(t.rooms().find(o => o.room === r) || {}) }); if (m.billing) x.emit('billing', x.billing); }).catch(oops);
+  else if (m.t === 'sync' && !x.leader) x.emit('sync', { why: String(m.why || ''), recs: [], rooms: [] });
   else if (m.t === 'out' && x.leader) x.run(async () => { await x.out.load(); sync.assemble(t); }).then(() => { x.emit('change', { rids: [] }); x.tell({ t: 'in' }); outbox.drain(t).catch(oops); }).catch(oops);
   else if (m.t === 'call' && x.leader) Promise.resolve().then(() => { const fn = x.direct.get(m.path); if (!fn) throw new Error('no such call: ' + m.path); return fn(...(m.args || [])); }).then(v => x.tell({ t: 'done', id: m.id, ok: true, value: PLAIN(v) }), e => x.tell({ t: 'done', id: m.id, ok: false, err: errOut(e) }));
   else if (m.t === 'done' && x.calls.has(m.id)) { const c = x.calls.get(m.id); x.calls.delete(m.id); clearTimeout(c.timer); if (m.ok) c.res(m.value); else c.rej(errIn(m.err)); }
@@ -441,7 +454,8 @@ async function begin(t) {
   await mark(true);
   x.offs.push(live.on('msg', f => x.run(() => x.sync.frame(f)).catch(oops)), live.on('read', f => x.run(() => x.sync.frame(f)).catch(oops)),
     live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req }])).catch(oops)),
-    live.on('bill', f => { if (f.billing) { x.billing = f.billing; x.closed = ''; x.db.put('meta', 'billing', { billing: x.billing, usage: x.usage }).catch(() => {}); x.emit('billing', x.billing); x.tell({ t: 'in', billing: true }); outbox.drain(t).catch(oops); } }),
+    live.on('hello', f => { if (f.billing) x.run(() => sync.keepBilling(x, f.billing)).catch(oops); }),
+    live.on('bill', f => { if (f.billing) x.run(() => sync.keepBilling(x, f.billing, { frame: true })).then(() => outbox.drain(t)).catch(oops); }),
     api.on('online', () => { if (x.leader && !x.gone && !x.locked) outbox.drain(t).catch(oops); }));
   const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (x.leader && !x.gone && !x.stopped) { live.connect(t); outbox.drain(t).catch(oops); } } }) : () => {};
   x.offs.push(onLock);
@@ -574,8 +588,29 @@ export const start = {
     starting = null;
     return { ok: true };
   },
-  send: () => api.held('start', sendDraft),
+  send() {
+    if (sending) return sending.held;
+    const w = sending = { stop: false, held: null };
+    w.held = api.held('start', () => { if (w.stop) throw new ApiError('cancelled'); return sendDraft(); });
+    w.held.done.catch(() => {}).finally(() => { if (sending === w) sending = null; });
+    return w.held;
+  },
   async pending() { try { return (await idb.exists()) && !!(await (await idb.open()).get('meta', 'draft')); } catch { return false; } },
+  // discard() → true when the start was thrown away; false when it had reached the server first (the team is open).
+  // The start on its way is stopped, the sealed draft deleted, and a cache that then holds no team and no join that
+  // waits is deleted with it (and with it the sign-in it holds).
+  async discard() {
+    starting = null;
+    const w = sending; sending = null;
+    if (w) { w.stop = true; await w.held.cancel(); try { if (await w.held.done) return false; } catch { /* stopped, or refused */ } }
+    if (team) return false;
+    if (!(await idb.exists())) return true;
+    const db = await idb.open();
+    await db.del('meta', 'draft');
+    const held = (await db.get('meta', 'held')) || {}; if (held.start) { delete held.start; await db.put('meta', 'held', held); }
+    if (!(await db.get('meta', 'head')) && !(await db.get('meta', 'joining'))) { await idb.destroy(); await mark(false); }
+    return true;
+  },
 };
 
 /* ----------------------------------------------------- joining ----------------------------------------------------- */
@@ -698,13 +733,31 @@ async function removeLocal() {
 export const remove = () => removeLocal();
 // leave() → held: the member leaves the team. The `leave` entry is signed and sent; once the server has taken it
 // this device's copy is deleted. Offline, it is held and sent when the connection is back.
+// One leave at a time: asking again while one waits gives the same. leave.pending() says whether one waits on this
+// device (from this visit, or held when Vdex was last closed); leave.cancel() stops it ("Stay in the team").
 export function leave() {
-  return api.held('leave', async () => {
+  if (leaving) return leaving.held;
+  const w = leaving = { stop: false, held: null };
+  w.held = api.held('leave', async () => {
+    if (w.stop) throw new ApiError('cancelled');
     const t = team || (await resume()); if (!t) return true;
     const x = t._;
     x.leaving = true;
-    if (!x.gone) await x.run(() => x.out.log(s => (memberOf(s, x.me.did) ? { op: 'leave', body: {} } : null)));
+    // (stopped before it was signed: nothing is sent; once the server has taken it, this device is out whatever came after)
+    const took = x.gone ? null : await x.run(() => x.out.log(s => (w.stop ? null : memberOf(s, x.me.did) ? { op: 'leave', body: {} } : null)));
+    if (!took && w.stop) throw new ApiError('cancelled');
     await removeLocal();
     return true;
   });
+  w.held.done.catch(() => {}).finally(() => { if (leaving === w) leaving = null; });
+  return w.held;
 }
+leave.pending = async () => !!leaving || (await api.held.names()).includes('leave');
+// → true when the leave was stopped; false when the server had taken it first (this device is out of the team).
+leave.cancel = async () => {
+  const w = leaving; leaving = null;
+  if (w) { w.stop = true; await w.held.cancel(); try { if (await w.held.done) return false; } catch { /* stopped */ } }
+  else { try { if (await idb.exists()) { const db = await idb.open(), held = (await db.get('meta', 'held')) || {}; if (held.leave) { delete held.leave; await db.put('meta', 'held', held); } } } catch { /* locked: the next start asks again */ } }
+  if (team) team._.leaving = false;
+  return true;
+};

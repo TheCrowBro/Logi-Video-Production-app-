@@ -286,7 +286,9 @@ const saveRow = (x, row, t = null) => (t ? t.put('recs', row.k, rowOut(x, row)) 
 const OVER = ['format', 'sig', 'writer', 'kind', 'shape', 'stale-head', 'size', 'epoch-old'];
 
 // One record from the server. → its rid when what this device shows may have changed.
-async function takeRec(x, rec) {
+// `served`: a version this device was served before and kept sealed (no key for it yet, or ahead of its log), taken
+// again now: it was looked at against what the device had had in full when it came, and is not looked at again.
+async function takeRec(x, rec, { served = false } = {}) {
   if (!rec || typeof rec !== 'object' || typeof rec.k !== 'string' || !SCOPES.includes(rec.s)) return null;
   const row = x.rows.get(rec.k);
   if (row && row.ver === rec.ver && row.ct === rec.ct) return null;                       // what this device holds already (its own push, coming back)
@@ -301,7 +303,8 @@ async function takeRec(x, rec) {
     // A version at or under what this device has seen of the record: an old one served again (§8.9).
     if (Number.isSafeInteger(rec.ver) && rec.ver <= floorOf(x, rec.k)) throw new EnvelopeError('replay', 'not newer than what this device has seen');
     // Once this device has had everything past a change of key, a version it had not seen under the older key is refused (§22.5).
-    if (x.full[rec.s] && rec.e < x.full[rec.s]) throw new EnvelopeError('epoch', 'old');
+    // A version served before the device held its older key is not one of those: a whole pull may come between (rulings-7, 12).
+    if (!served && x.full[rec.s] && rec.e < x.full[rec.s]) throw new EnvelopeError('epoch', 'old');
     inner = await openRecord(rec, ctxFor(x));
   } catch (e) {
     if (!(e instanceof EnvelopeError)) throw e;
@@ -426,13 +429,13 @@ async function retryHeld(x) {
   try {
     if (again) { x.ridKey.clear(); x.texts = {}; await reopen(x); }
     for (const row of [...x.rows.values()]) {
-      if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format'))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }); if (rid) out.push(rid); }
+      if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format'))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }, { served: true }); if (rid) out.push(rid); }
       else if (!row.ok && row.ver > 0 && row.ct) { if (await reopenRow(x, row)) out.push(row.rid); }
     }
     // A field to settle was kept under the place the record was filed at then: it goes with the record.
     if (again) for (const [k, c] of [...x.conflicts]) { const to = x.ridKey.get(c.rid); if (to && to !== k) { x.conflicts.delete(k); await x.db.del('meta', 'conflict:' + k); await keepConflict(x, c.rid, c.fields); } }
   } finally {
-    if (again) { x.loading = false; if (x.recheck) { x.recheck = false; x.team.changed(); } }
+    if (again) { x.loading = false; if (x.typed) { x.typed = false; x.team.changed(); } }
   }
   return out;
 }
@@ -488,7 +491,7 @@ async function doPull(x, why) {
   } catch (e) { if (!(e instanceof Stop)) { if (out.recs.length) { doAssemble(x); x.emit('change', { rids: out.recs }); } throw e; } }
   out.log = x.head.n;
   if (out.recs.length) { doAssemble(x); await tidyMoney(x); if (!x.gone) await dropArchived(x); x.emit('change', { rids: out.recs }); x.tell({ t: 'in', recs: out.recs }); }
-  x.emit('sync', { why, ...out });
+  x.emit('sync', { why, ...out }); x.tell({ t: 'sync', why });                // (a tab that follows hears of each pull too: its threads ask for their newest page as the leader's do)
   if (x.out && x.local.size) x.out.kick();                               // (something to send came of it: a good version put back on top of a bad one)
   return out;
 }
@@ -514,7 +517,18 @@ async function lostKeys(x) {
 }
 async function takeBilling(x, a) {
   if (a.usage && typeof a.usage === 'object') x.usage = { text: Number(a.usage.text) || 0, files: Number(a.usage.files) || 0 };
-  if (a.billing && typeof a.billing === 'object' && JSON.stringify(a.billing) !== JSON.stringify(x.billing)) { x.billing = a.billing; x.closed = ''; await x.db.put('meta', 'billing', { billing: x.billing, usage: x.usage }); x.emit('billing', x.billing); x.tell({ t: 'in', billing: true }); if (x.out) x.out.kick(); }
+  await keepBilling(x, a.billing);
+}
+// Billing as the server made it for this device (§12.5, §12.9): from a pull, `hello`, a `bill` frame or GET billing,
+// kept whole, `sell` with the rest, so that every road leaves the same thing on the device. A `bill` frame (`frame`)
+// also lifts what a refusal had closed, as a change does.
+export async function keepBilling(x, b, { frame = false } = {}) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return false;
+  if (JSON.stringify(b) === JSON.stringify(x.billing) && !(frame && x.closed)) return false;
+  x.billing = b; x.closed = '';
+  await x.db.put('meta', 'billing', { billing: x.billing, usage: x.usage });
+  x.emit('billing', x.billing); x.tell({ t: 'in', billing: true }); if (x.out) x.out.kick();
+  return true;
 }
 // What the server tells the admin beside the data: an email it could not send, and whose Vdex refused whose keys.
 function adminNotes(x, a) {

@@ -315,6 +315,8 @@ async function oneGroup(browser, org) {
     return { pend, resumed, tid: t.tid, id: t.id, name: t.name, me: t.me, head: t.head(), members: m, space: JSON.parse(localStorage.getItem('logi-space')), pendAfter: await O.space.start.pending(), cur: O.space.current() === t, billing: t.billing && t.billing.state, usage: t.usage(), held: await O.api.held.names(), mark: await caches.has('logi-org') };
   });
   ok('after a reload the confirmed start is still pending, and start.send() opens the team', r.pend === true && r.resumed === null && /^t_[A-Za-z0-9_-]{22}$/.test(r.tid) && r.id === r.tid && r.cur && r.pendAfter === false && r.held.length === 0, r);
+  r = await d.page.evaluate(async () => ({ gone: await O.space.start.discard(), cur: !!O.space.current(), head: !!(await (await O.idb.open()).get('meta', 'head')) }));
+  ok('start.discard() once the team is open throws nothing away: it answers false, and the team and its cache stay', r.gone === false && r.cur === true && r.head === true, r);
   ok('logi-space names the team and nothing else; the offline mark is made', r.space && r.space.v === 1 && r.space.tid === r.tid && r.space.show === 'team' && Object.keys(r.space).sort().join() === 'show,tid,v' && r.mark === true, r.space);
   ok('the team has its name, this device as its admin with every page, its safety code, and a head at entry 0', r.name === 'TEAM-SECRET films' && r.me.role === 'admin' && r.me.pages.length === 7 && /^(\d{5} ){4}\d{5}$/.test(r.me.safety) && r.head.n === 0 && r.head.h.length === 43, [r.name, r.me, r.head]);
   ok('members() lists the admin with the address typed, and this device with its kind', r.members.length === 1 && r.members[0].email === 'ada@example.com' && r.members[0].role === 'admin' && r.members[0].devices.length === 1 && r.members[0].devices[0].me === true && r.members[0].devices[0].kind === 'web', r.members);
@@ -413,7 +415,24 @@ async function oneGroup(browser, org) {
   await d.page.close(); await openPage(d);
   r = await d.page.evaluate(async () => { const tried = await O.try(() => O.space.resume()); return { tried, there: await O.idb.exists() }; });
   ok('logi-space with no cache behind it: resume() says the copy is gone (CacheError gone) and makes nothing', r.tried.err && r.tried.err.name === 'CacheError' && r.tried.err.code === 'gone' && r.there === false, r);
-  ok('no script error on the page', d.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, d.errors);
+  // --- a start that waits for the server, thrown away (Account's "Discard this team"): start.discard() ---
+  const d2 = await newDevice(browser);
+  await signIn(org, d2, 'dora@example.com', 'start');
+  await d2.ctx.route(ORGP, route => route.abort('internetdisconnected'));
+  r = await d2.page.evaluate(async () => {
+    const { secret } = await O.space.start.draft({ name: 'TEAM-SECRET never sent', email: 'dora@example.com' });
+    await O.space.start.confirm(secret);
+    const h = O.space.start.send(); let end = null; h.done.then(() => { end = 'opened'; }, e => { end = e.code; });
+    await new Promise(res => setTimeout(res, 400));
+    const names0 = await O.api.held.names(), pend0 = await O.space.start.pending(), same = O.space.start.send() === h;
+    const gone = await O.space.start.discard(); await new Promise(res => setTimeout(res, 50));
+    return { names0, pend0, same, gone, end, pend: await O.space.start.pending(), names: await O.api.held.names(), there: await O.idb.exists(), team: await O.space.resume() };
+  });
+  ok('start.discard() stops a start that waits for the server, deletes its draft, and a cache with no team and no join in it goes too', r.names0.join() === 'start' && r.pend0 === true && r.same === true && r.gone === true && r.end === 'cancelled' && r.pend === false && r.names.length === 0 && r.there === false && r.team === null, r);
+  const n2 = d2.requests.length; await d2.ctx.unroute(ORGP); await d2.page.evaluate(() => window.dispatchEvent(new Event('online'))); await sleep(1500);
+  ok('…and once the connection is back nothing of it is sent', !d2.requests.slice(n2).some(q => /\/org\/teams/.test(q)), d2.requests.slice(n2));
+  ok('no script error on the page', d.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0 && d2.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, [d.errors, d2.errors]);
+  await d2.ctx.close();
   return { d, tid };
 }
 
@@ -1065,6 +1084,15 @@ async function outboxGroup(browser, org) {
   await even(a, b);
   const seen = await a.page.evaluate(() => O.get('gear', 'g1').notes);
   ok('paid again, the gate opens, what waited is sent, and editing works', r.left === 0 && r.state === 'trial' && r.gate === true && r.again === true && seen === 'TEAM-SECRET written once it could be again', [r, seen]);
+  // `sell` (rulings-7, 1): with something on sale (these settings are stand-ins that open nothing), the admin's device
+  // on the website is told so by a pull alone and keeps it with the rest of billing; a member's device never is.
+  const fake = n => require('crypto').randomBytes(n).toString('hex');
+  await org.set({ vars: { ORG_PAYMENT_LINKS: 'base=plink_' + fake(8), ORG_BUY_URL: 'https://buy.example/base', ORG_STRIPE_SECRET_KEY: 'rk_test_' + fake(12), ORG_STRIPE_WEBHOOK_SECRET: 'whsec_' + fake(12) } });
+  const sold = async d => d.page.evaluate(async () => { await O.pullNow(); const t = O.team, kept = await t._.db.get('meta', 'billing'); return { sell: t.billing.sell, kept: kept && kept.billing ? kept.billing.sell : null, ids: 'base' in t.billing }; });
+  const soldA = await sold(a), soldB = await sold(b);
+  await org.set({ vars: { ORG_PAYMENT_LINKS: null, ORG_BUY_URL: null, ORG_STRIPE_SECRET_KEY: null, ORG_STRIPE_WEBHOOK_SECRET: null } });
+  const unsold = await a.page.evaluate(async () => { const got = await O.team.lookBilling(); const kept = await O.team._.db.get('meta', 'billing'); return { sell: got.sell, now: O.team.billing.sell, kept: kept.billing.sell }; });
+  ok('an admin on the website is told by a pull alone that something is for sale (`sell`), and keeps it with the rest of billing; a member\'s device is told it is not; GET billing (lookBilling) is kept the same way', soldA.sell === true && soldA.kept === true && soldB.sell === false && soldB.kept === false && !soldB.ids && unsold.sell === false && unsold.now === false && unsold.kept === false, [soldA, soldB, unsold]);
 
   // --- the server cannot be reached though the browser has a network: tried again by itself, with a growing wait ---
   const tries = []; const down = route => { const u = new URL(route.request().url()); if (/\/(push|log)$/.test(u.pathname)) tries.push(Date.now()); return route.abort('connectionrefused'); };
@@ -1117,6 +1145,15 @@ async function outboxGroup(browser, org) {
   await b.page.evaluate(recTools);
   r = await b.page.evaluate(async () => { O.team = await O.space.resume(); O.heard.why = []; O.team.on('gone', g => O.heard.why.push(g.why)); await new Promise(res => setTimeout(res, 500)); return { names: await O.api.held.names(), there: await O.idb.exists(), gear: O.team.db.gear.length, why: O.heard.why.join() }; });
   ok('…also across a restart: the team opens from its cache, and the leave is still held and taken up again', r.names.join() === 'leave' && r.there === true && r.gear === 1 && r.why === '', r);
+  // "Stay in the team" for a leave held from an earlier start: the engine's own leave.cancel()
+  r = await b.page.evaluate(async () => { const p0 = await O.space.leave.pending(), stopped = await O.space.leave.cancel(); return { p0, stopped, p1: await O.space.leave.pending(), names: await O.api.held.names(), leaving: O.team._.leaving, cur: !!O.space.current() }; });
+  ok('a leave held from an earlier start can be stopped: leave.pending() says it waits, leave.cancel() stops it, and nothing of it stays held', r.p0 === true && r.stopped === true && r.p1 === false && r.names.length === 0 && r.leaving === false && r.cur === true, r);
+  await b.ctx.unroute(ORGP);
+  r = await b.page.evaluate(async () => { window.dispatchEvent(new Event('online')); await new Promise(res => setTimeout(res, 1500)); await O.pullNow(); return { why: O.heard.why.join(), there: await O.idb.exists(), me: O.team.state.members[O.team.me.mid].state, cur: !!O.space.current() }; });
+  ok('…and once the connection is back it is not sent: the member is still in the team, on the server and on this device', r.why === '' && r.there === true && r.me === 'member' && r.cur === true, r);
+  // (then left again, offline, as before)
+  await b.ctx.route(ORGP, route => route.abort('internetdisconnected'));
+  await b.page.evaluate(async () => { await O.try(() => O.api.request('me')); O.space.leave(); await new Promise(res => setTimeout(res, 300)); });
   await b.ctx.unroute(ORGP);
   r = await b.page.evaluate(async () => { const mine = localStorage.getItem('logi-db-v1'); window.dispatchEvent(new Event('online')); await O.wait(() => O.heard.why.length > 0, 10000); await O.wait(async () => !(await O.idb.exists()), 5000); return { left: O.heard.why.join(), there: await O.idb.exists(), space: localStorage.getItem('logi-space'), mark: await caches.has('logi-org'), cur: O.space.current() && 'still open', shown: O.store.spaceShown(), mine: localStorage.getItem('logi-db-v1') === mine, names: (await O.api.held.names()).length }; });
   ok('back online the leave goes through by itself, and then logi-team, logi-space and the offline mark are gone and nothing else is touched', r.left === 'left' && r.there === false && r.space === null && r.mark === false && r.cur === null && r.shown === null && r.mine === true && r.names === 0, r);
@@ -1926,6 +1963,57 @@ async function keysGroup(browser, org) {
   ok('a new key the server refuses does not hold up the rest: the scopes stay due, and a record of another page is sent all the same', refusedKeys >= 1 && held.due.join() === 'gear,team' && held.left === 0 && held.notSaved === 0 && held.sent === 1, JSON.stringify([refusedKeys, held]));
   await a.page.evaluate(async () => { await O.outbox.drain(O.team); await O.settle(); });
   for (const p of [b, a2]) await p.page.evaluate(() => O.outbox.resume());
+  await even(a, a2);
+  // --- a page drawn before another device's change to a booking's money part, edited in that instant (admin only:
+  //     the money part has a key of its own, and only an admin's devices hold it) (rulings-7, 13) ---
+  // The other admin device's pull is held just after it took in the new money part, before its page is drawn again;
+  // the person then changes another money field of what the page shows. Only that field is their edit. Twice: when
+  // the page showed no money part at all, and when it showed an older one.
+  await a2.page.evaluate(() => O.space.show(true));                                  // (the team's database is the one the page edits)
+  const moneyGap = async (budget, quote) => {
+    await a2.page.evaluate(want => {
+      const x = O.team._, db = x.db, put0 = db.put; let open; O.gapHold = new Promise(res => { open = res; }); O.gapOpen = open; O.gapAt = null;
+      db.put = async (s, k, val) => { const row = [...x.rows.values()].find(r => r.rid === 'bmoney:kb1'); if (!O.gapAt && s === 'meta' && k === 'cursor' && row && row.body && JSON.stringify(row.body.budget || null).includes(want)) { O.gapAt = { shown: ((O.get('bookings', 'kb1') || {}).budget || { lines: [{}] }).lines[0].desc || null }; await O.gapHold; } return put0.call(db, s, k, val); };
+      O.gapDone = () => { db.put = put0; };
+    }, budget);
+    await a.page.evaluate(async v => { O.set('bookings', 'kb1', { budget: { lines: [{ desc: v, qty: 1, rate: 1200 }], updatedAt: Date.now() } }); await O.settle(); }, budget);
+    const r = await a2.page.evaluate(async q => {
+      const reached = await O.wait(() => O.gapAt, 15000);
+      try { if (reached) { O.set('bookings', 'kb1', { quote: { number: 'Q-7', notes: q } }); reached.drawn = (O.get('bookings', 'kb1').budget || { lines: [{}] }).lines[0].desc || null; } }   // the person types into the booking as the page shows it
+      finally { O.gapOpen(); }
+      await O.team._.run(() => {}); O.gapDone(); await O.settle(); return reached;
+    }, quote);
+    await even(a, a2); await even(a, a2);
+    const ends = []; for (const d of [a, a2]) ends.push(await d.page.evaluate(() => { const k = O.get('bookings', 'kb1'); return [((k.budget || { lines: [{}] }).lines[0] || {}).desc || null, (k.quote || {}).notes || null, O.team.conflicts().filter(c => /kb1/.test(c.rid)).length, O.team.pending().n]; }));
+    return { r, ends, kept: ends.every(e => e[0] === budget && e[1] === quote && e[2] === 0 && e[3] === 0) };
+  };
+  let mg = await moneyGap('TEAM-SECRET budget from ada', 'TEAM-SECRET quote from the other admin device, in the gap');
+  const bSees = await b.page.evaluate(() => (O.team.db.bookings || []).length);
+  ok('an edit to a booking\'s money made while an admin device\'s page did not yet show the money part the other admin device had just given it keeps both: the other device\'s budget stays, on both devices (on the page at once), and nobody is asked; a member holds none of it (rulings-7, 13)', mg.r && mg.r.shown === null && mg.r.drawn === 'TEAM-SECRET budget from ada' && mg.kept && bSees === 0, JSON.stringify([mg, bSees]));
+  mg = await moneyGap('TEAM-SECRET budget from ada, changed', 'TEAM-SECRET quote from the other admin device, in the gap again');
+  ok('…and the same when the page showed an older money part: the newer budget stays, with the quote typed in the instant', mg.r && mg.r.shown === 'TEAM-SECRET budget from ada' && mg.r.drawn === 'TEAM-SECRET budget from ada, changed' && mg.kept, JSON.stringify(mg));
+  // --- a version served while this device did not yet hold the older key it was sealed with, and taken once that key
+  //     came: the whole pull in between marked the scope as had in full, and a version it had NOT seen under an older
+  //     key is refused after that (`epoch-old`); one it was served before is not (rulings-7, 12) ---
+  const old = await b.page.evaluate(() => {
+    const x = O.team._, k = [...x.rows.keys()].find(k => { const w = x.rows.get(k); return w.ok && w.s === 'gear' && w.rid && w.rid.startsWith('gear:') && w.e < x.state.scopes.gear.e && x.ring.gear.keys[w.e]; });
+    if (!k) return null;
+    const row = x.rows.get(k); O.oldRec = { k, rid: row.rid, e: row.e, key: x.ring.gear.keys[row.e], refused: [] }; O.team.on('refused', f => O.oldRec.refused.push(f.why));
+    // (as on a device let in after that key was made, before it was given it: it has had no whole pull yet)
+    delete x.ring.gear.keys[row.e]; x.rows.delete(k); x.ridKey.delete(row.rid); delete x.floors[k]; delete x.full.gear; x.cursor = '';
+    return row.e;
+  });
+  const keepWrap = await rewrite(b, p => p.endsWith('/sync'), body => { body.wraps = (body.wraps || []).filter(w => !(w.s === 'gear' && w.e === old)); return body; });
+  const held12 = old === null ? null : await b.page.evaluate(async () => { const x = O.team._; await O.pullNow(); const w = x.rows.get(O.oldRec.k) || {}; return { why: w.bad ? w.bad.why : null, ok: !!w.ok, full: x.full.gear, e1: O.oldRec.e, has: !!x.ring.gear.keys[O.oldRec.e] }; });
+  await keepWrap();
+  r = old === null ? { none: true } : await b.page.evaluate(async () => {
+    const x = O.team._; x.ring.gear.keys[O.oldRec.e] = O.oldRec.key;                    // the older key comes (as a wrap that opens puts it)
+    await O.pullNow(); await O.settle();
+    const after = x.rows.get(O.oldRec.k) || {};
+    return { has: !!x.ring.gear.keys[O.oldRec.e], ok: !!after.ok, bad: after.bad ? after.bad.why : null, refused: O.oldRec.refused, shown: !!O.get('gear', O.oldRec.rid.slice(5)), pending: O.team.pending().n, notSaved: O.team.notSaved().length };
+  });
+  r.held = held12;
+  ok('a version this device was served before it held the older key it is sealed with is opened when that key comes, although a whole pull came in between: never refused as an old key\'s (rulings-7, 12)', !r.none && r.held.why === 'epoch' && !r.held.ok && !r.held.has && r.held.full > r.held.e1 && r.has && r.ok && r.bad === null && !r.refused.length && r.shown && r.pending === 0 && r.notSaved === 0, JSON.stringify(r));
   return { a, b, a2 };
 }
 

@@ -223,7 +223,9 @@ async function send(F) {
 // start again (under the terms as they now are) or join a team. Not `forbidden` or `unauthorised`: signed in with the
 // address the start was made with, it may still go through.
 const NEVER = ['terms', 'beta', 'apps', 'ended', 'bad-entry', 'bad-request', 'bad-wrap', 'other-team', 'in-team'];
-const dropDraft = async m => { try { if (await m.idb.exists()) await (await m.idb.open()).del('meta', 'draft'); } catch { /* locked: it is looked at again at the next start */ } };
+// (thrown away by the engine's own start.discard(): the start on its way stopped, the draft deleted, and a cache
+// with nothing else of a team in it deleted too)
+const dropDraft = async m => { try { await m.space.start.discard(); } catch { /* locked: it is looked at again at the next start */ } };
 function finishStart(m, F, { atStart = false } = {}) {
   if (starting) { if (F) starting.F = F; return starting.done; }
   const w = starting = { F, done: null, held: m.space.start.send() };
@@ -249,7 +251,7 @@ function finishStart(m, F, { atStart = false } = {}) {
 // discard(): Account's "Discard this team": a start that waits for the server is stopped and thrown away.
 export async function discard() {
   const m = await load();
-  if (starting) { const w = starting; starting = null; await w.held.cancel(); }
+  starting = null;
   await dropDraft(m);
 }
 

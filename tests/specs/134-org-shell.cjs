@@ -1262,7 +1262,9 @@ async function heldGroup(browser, org) {
   await n.ctx.unroute('**/org/teams', lose);
   await n.page.evaluate(() => dispatchEvent(new Event('online'))); await sleep(2500);
   a = await account(n.page); s = await look(n.page);
+  const cache = await n.page.evaluate(async () => { const idb = await import('./js/org/idb.js'); return { exists: await idb.exists(), names: (await indexedDB.databases()).map(d => d.name).filter(x => /^logi-team/.test(x)) }; });
   ok('…then nothing waits, nothing more is sent or said, and Account offers Start a team again', await startPending(n.page) === false && startsSent(n) === sent && !s.sw && !/could not be started/.test(s.toast) && /^This Vdex is personal\./.test(a.text) && a.buttons.includes('Start a team'), [startsSent(n), sent, s.toast, a]);
+  ok('…and the team\'s cache on this device, which held nothing but that start, is deleted with it (the engine\'s start.discard()) (rulings-7, 3)', cache.exists === false && cache.names.length === 0, cache);
   ok('no script error (starts refused)', real(n).length === 0, real(n));
   await n.ctx.close();
   });
@@ -1294,6 +1296,27 @@ async function heldGroup(browser, org) {
   await openPage(m); await sleep(3000);
   r.after = await m.page.evaluate(() => !!localStorage.getItem('logi-space') && !!document.getElementById('orgSwitch'));
   ok('…and "Stay in the team" there takes it back too, for this start and the next', r.space && r.sw && r.after && !r.held.includes('leave') && !!(r.me && r.me.in), r);
+  });
+  // A leave held when Vdex was last closed goes on by itself at the next start; while it still waits there, Account's
+  // "Stay in the team" stops it too (the engine's leave.cancel()) (rulings-7, 3).
+  await part('a leave held from an earlier start, taken back', async () => {
+  const isLog = u => u.pathname.startsWith('/org/') && u.pathname.endsWith('/log');
+  let stopped = 0; const noLeave = route => (route.request().method() === 'POST' ? (stopped++, route.abort('internetdisconnected')) : route.continue());   // (the member writes nothing else meanwhile)
+  await mount(m.page); await tryFor(async () => (await account(m.page)).buttons.includes('Leave team'), 10000);
+  await leaveOffline();
+  await closeSheet(m.page); await noSheet(m.page);
+  await m.ctx.route(isLog, noLeave); await m.ctx.setOffline(false);
+  await openPage(m); await m.page.waitForSelector('#orgSwitch', { timeout: 20000 }).catch(() => {});
+  await mount(m.page);
+  await tryFor(async () => /waiting for the connection/.test((await account(m.page)).text), 10000);
+  a = await account(m.page);
+  ok('a leave held when Vdex was last closed, still waiting at this start: Account says so, with "Stay in the team" where Leave team was (rulings-7, 3)', stopped >= 1 && /Leaving Stay Team is waiting for the connection\. You will leave it when the connection is back\./.test(a.text) && a.buttons.includes('Stay in the team') && !a.buttons.includes('Leave team'), [stopped, a]);
+  await press(m.page, 'Stay in the team');
+  await tryFor(async () => /still in/.test((await look(m.page)).toast), 5000);
+  s = await look(m.page);
+  await m.ctx.unroute(isLog, noLeave);
+  r = await stillIn();
+  ok('…and it stops that leave: it says so, and with the connection back the member is still in the team, on this device and on Vdex’s server, and nothing waits to leave', /You are still in Stay Team\. The leave was cancelled\./.test(s.toast) && r.space && r.sw && !r.held.includes('leave') && !!(r.me && r.me.in), [s.toast, r]);
   });
   await m.ctx.setOffline(false);
   if (!(await m.page.evaluate(() => !!window.vdexTeam).catch(() => false))) { await openPage(m); await m.page.waitForSelector('#orgSwitch', { timeout: 20000 }).catch(() => {}); }
