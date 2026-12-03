@@ -152,7 +152,7 @@ export function log(team, op, body, extra = {}) { const x = wire(team); return x
 // extra.still(): asked once the entry is signed, just before it is sent; false sends nothing (→ null).
 // Nothing is signed for a team this device is out of (the history alert, removed, or the team deleted): the screens
 // offer nothing that would, and the engine refuses it too (§7.6, §11.7), with the reason the device has.
-export const outError = x => new ApiError(x.gone === 'ended' ? 'ended' : x.gone === 'removed' ? 'removed' : 'alert', { status: x.gone === 'ended' ? 410 : 403 });
+const outError = x => new ApiError(x.gone === 'ended' ? 'ended' : x.gone === 'removed' ? 'removed' : 'alert', { status: x.gone === 'ended' ? 410 : 403 });
 async function doLog(x, build) {
   for (let i = 0; i < 5; i++) {
     if (x.gone) throw outError(x);

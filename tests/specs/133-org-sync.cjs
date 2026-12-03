@@ -1876,6 +1876,10 @@ async function memberGroup(browser, org) {
   ok('when a second member\'s device also names another hash for the log, every device that sees both raises the history alert (fork): it stops syncing, deletes nothing, and its gate refuses', r.ok && st.every(x => x.alerts.join() === 'fork' && x.gone === 'alert' && x.live === 'off' && x.gate === false && x.gear === 'g1,g2,g3' && x.room === 'one|two|three' && !x.forged), st);
   ok('…with a notice for each of the two members', st.every(x => x.hist.length === 2 && x.hist.map(h => h.mid).sort().join() === [jc.mid, jd.mid].sort().join()), st.map(x => x.hist));
 
+  // (deleting the team is no log operation of the outbox, and is refused the same way, before it is signed: X3a, 3)
+  const nEnd = a.requests.length;
+  r = await a.page.evaluate(async () => ({ end: await O.try(() => O.team.admin.end('123456')), head: O.team.head().n }));
+  ok('…and under the alert the admin\'s device signs nothing, not even the deletion of the team: refused (`alert`), and the server is not asked (X3a, 3)', r.end.err && r.end.err.code === 'alert' && !a.requests.slice(nEnd).some(q => /\/end$/.test(q)), [r, a.requests.slice(nEnd)]);
   // --- "Check again": the alert is not for ever ---
   // (asked from a second tab of the admin's browser: the tab that leads does it, paused as it is)
   const two = await a.ctx.newPage(); await two.goto(URL0); await two.waitForSelector('#rolodex .drum-btn'); await two.evaluate(tools);
