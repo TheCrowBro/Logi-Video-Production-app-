@@ -873,6 +873,14 @@ async function third(org, c) {
     const into = await cy.say('b.' + k, 'TEAM-SECRET into an archived room'), upload = await cy.api('POST', T + '/files', { room: 'b.' + k, size: 100, n: 1 });
     const marked = await cy.api('POST', T + '/read', { marks: { ['b.' + k]: 2 } }), listed = (await cy.api('GET', T + '/sync?since=')).body.rooms.map(r => r.room), p2 = await org.peek({ team: tid });
     ok('…and nothing more is written in an archived booking\'s room: a message or a file there is 404, a read mark there is not kept, nobody is shown the room, and its numbering is kept, never begun again from 1', into.status === 404 && into.body.error === 'not-found' && upload.status === 404 && marked.status === 200 && p2.count.reads === p.count.reads && !listed.includes('b.' + k) && listed.includes('g') && p.count.rooms === roomsBefore && p2.count.rooms === roomsBefore, J([into.status, into.body, upload.status, marked.status, p.count.reads, p2.count.reads, listed, roomsBefore, p.count.rooms, p2.count.rooms]));
+    // A booking whose chat never had a message, where an upload was begun and given back: its counter moved, and a
+    // device can read it in op_room and the export all the same, so its copy can be confirmed (review of X2).
+    { const pb = await ada.push('booking:b9', { id: 'b9', title: 'TEAM-SECRET quiet one', date: '2025-01-01' }), k9 = await keys.blindOf(ada.ring.bookings.blind, 'booking:b9'), room9 = 'b.' + k9;
+      const begun = await cy.api('POST', T + '/files', { room: room9, size: 100, n: 1 }), given = await cy.api('DELETE', T + '/files/' + begun.body.fid);
+      const asRoom = await ada.api('GET', T + '/room/' + room9 + '?limit=1'), e9 = await everything(ada), inExport = e9.rooms.find(r => r.room === room9) || null;
+      const done9 = await ada.api('POST', T + '/archive', await signed(ada, { k: k9, how: 'drive', size: 10, at: org.now(), v: asRoom.status === 200 ? asRoom.body.v : 0 }));
+      const after9 = await ada.api('GET', T + '/room/' + room9 + '?limit=1');
+      ok('a booking whose chat never had a message but whose counter moved (an upload begun and given back) answers op_room with no messages and its counter, the export lists it with the same, and its copy is confirmed at that counter; once archived it is not found', pb.result.ok && begun.status === 200 && given.status === 200 && asRoom.status === 200 && asRoom.body.msgs.length === 0 && asRoom.body.more === false && asRoom.body.v >= 1 && !!inExport && inExport.v === asRoom.body.v && inExport.seq === 0 && done9.status === 200 && after9.status === 404, J([pb.result, begun.status, given.status, asRoom.status, asRoom.body, inExport, done9.status, done9.body, after9.status])); }
   }
 
   /* ----------------------------------------- the emergency stop (§10.11) ----------------------------------------- */

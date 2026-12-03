@@ -840,10 +840,12 @@ export class Team {
   bump(room) { this.sql.exec('INSERT INTO roomv VALUES (?, 1) ON CONFLICT (room) DO UPDATE SET v = v + 1', String(room)); }
   roomV(room) { return (this.one('SELECT v FROM roomv WHERE room = ?', String(room)) || { v: 0 }).v; }
   // GET /t/:t/room/:room?before=&limit=: a page of a room, newest first below `before`. A room the member does not
-  // hold answers as one that is not there.
+  // hold, or where nothing has happened yet, answers as one that is not there (its counter is 0). One that has had no
+  // message yet but whose counter an upload moved answers with no messages and that counter: a booking's copy is
+  // confirmed at it (rulings-7, 9).
   op_room(b, x, p) {
     const me = this.count(this.device(x)), scope = scopeOfRoom(String(p.room));
-    if (!scope || !me.scopes.includes(scope) || !this.one('SELECT 1 AS x FROM rooms WHERE room = ?', p.room) || this.archived(String(p.room))) refuse('not-found');
+    if (!scope || !me.scopes.includes(scope) || (!this.one('SELECT 1 AS x FROM rooms WHERE room = ?', p.room) && !this.roomV(p.room)) || this.archived(String(p.room))) refuse('not-found');
     const limitN = Math.min(LIMITS.roomPage, Math.max(1, Number(p.limit) || LIMITS.roomPage)), before = Number(p.before) > 0 ? Number(p.before) : Number.MAX_SAFE_INTEGER;
     const rows = this.all('SELECT seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room = ? AND seq < ? ORDER BY seq DESC LIMIT ?', p.room, before, limitN + 1);
     return { msgs: rows.slice(0, limitN).map(r => ({ seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct: b64u.enc(new Uint8Array(r.ct)) })), more: rows.length > limitN, v: this.roomV(p.room) };
@@ -932,7 +934,10 @@ export class Team {
       out.more = false; out.cursor = '';
       // Each room with its change counter; and every finished file, also an upload no message names yet (`msg` null),
       // which goes with its room when a booking's copy is confirmed: so a device sees it first (rulings-7, 9).
+      // (a room with no message yet whose counter an upload moved is listed too, at number 0)
       out.rooms = this.roomsFor(me).map(r => ({ ...r, v: this.roomV(r.room) }));
+      const listed = new Set(out.rooms.map(r => r.room));
+      for (const r of this.all('SELECT room, v FROM roomv')) { const sc = scopeOfRoom(r.room); if (!listed.has(r.room) && sc && me.scopes.includes(sc) && !this.archived(r.room)) out.rooms.push({ room: r.room, seq: 0, read: 0, n: 0, v: r.v }); }
       out.files = this.all('SELECT fid, room, msg, size, n FROM files WHERE done = 1').filter(f => me.scopes.includes(scopeOfRoom(f.room)));
     }
     return out;
