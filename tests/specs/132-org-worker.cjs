@@ -532,6 +532,20 @@ async function second(org, c) {
     const otherScope = await res(item(raw, { s: 'crew', e: bob.state.scopes.crew.e })), flag = await res(item(raw, { f: 1 })), noMagic = await res(item(Buffer.concat([Buffer.from('VXM1'), raw.subarray(4)])));
     const many = await bob.api('POST', T + '/push', { items: Array(51).fill(first.item) });
     ok('a sealed size that is not a size class (400), a record over 1 MiB (too-large), bytes whose header is another scope\'s, another flag\'s or not a record\'s (400), and 51 items in one push (400) are refused', odd.error === 'bad-request' && huge.error === 'too-large' && otherScope.error === 'bad-request' && flag.error === 'bad-request' && noMagic.error === 'bad-request' && many.status === 400, J([odd, huge, otherScope, flag, noMagic, many.status]));
+    // A push of 50 items moves the team's counter by exactly 50, each item with a number of its own in the order sent,
+    // and a device that syncs from where it stood is given all 50. (The counter's row is written once for the request.)
+    await bob.sync(); await cy.sync();
+    const stood = cy.cursor, c50 = (await cy.api('GET', T + '/sync?since=' + encodeURIComponent(stood))).body.c, fifty = [];
+    for (let i = 0; i < 50; i++) fifty.push(await bob.seal('booking:w' + i, { id: 'w' + i, title: 'Shoot ' + i, date: '2026-12-11' }));
+    const held0 = (await org.peek({ team: tid })).usage.text, size50 = fifty.reduce((n, it) => n + Buffer.from(it.ct, 'base64url').length, 0);
+    const push50 = await bob.api('POST', T + '/push', { items: fifty }), pull50 = await cy.api('GET', T + '/sync?since=' + encodeURIComponent(stood)), held50 = (await org.peek({ team: tid })).usage.text;
+    const nums = push50.body.results.map(r => r.c), got50 = pull50.body.recs.map(r => r.k);
+    ok('a push of 50 items leaves the counter exactly 50 higher, each item numbered in the order sent, and a sync from the counter before it returns all 50; what the team holds is written with them', held50 === held0 + size50 && size50 > 0 && push50.status === 200 && push50.body.results.every(r => r.ok === true) && J(nums) === J(fifty.map((x, i) => c50 + 1 + i)) && pull50.body.c === c50 + 50 && pull50.body.recs.length === 50 && J(pull50.body.recs.map(r => r.c)) === J(nums) && fifty.every(it => got50.includes(it.k)), J([c50, nums.slice(0, 3), pull50.body.c, pull50.body.recs.length]));
+    // …an item that is not taken has no number and moves nothing: of three, with the middle one a conflict, the counter is 2 higher.
+    const trio = [await bob.seal('booking:v1', { id: 'v1', title: 'One', date: '2026-12-12' }), { ...(await bob.seal('booking:v2', { id: 'v2', title: 'Two', date: '2026-12-12' })), base: 4, ver: 5 }, await bob.seal('booking:v3', { id: 'v3', title: 'Three', date: '2026-12-12' })];
+    const push3 = await bob.api('POST', T + '/push', { items: trio }), again3 = await bob.api('POST', T + '/push', { items: trio }), c53 = (await cy.api('GET', T + '/sync?since=' + encodeURIComponent(stood))).body;
+    ok('…an item that is not taken has no number and moves nothing; the same push again answers the same and moves nothing', J(push3.body.results.map(r => r.ok ? r.c : r.error)) === J([c50 + 51, 'conflict', c50 + 52]) && J(again3.body.results.map(r => r.ok ? r.c : r.error)) === J([c50 + 51, 'conflict', c50 + 52]) && c53.c === c50 + 52 && c53.recs.length === 52, J([push3.body.results.map(r => r.ok ? r.c : r.error), again3.body.results.map(r => r.ok ? r.c : r.error), c53.c, c53.recs.length]));
+    await bob.sync(); await cy.sync();
     await bob.sync();
     const gone = await bob.push('booking:b1', null, { gone: true }), back = await bob.push('booking:b1', { id: 'b1', title: 'Harbour shoot again', date: '2026-12-10' });
     ok('a deletion is a version like any other, and what is written after it carries on from its number', gone.result.ok && gone.item.f === 1 && gone.item.ver === 4 && back.result.ok && back.item.ver === 5, J([gone.result, back.item.ver]));

@@ -718,7 +718,10 @@ export class Team {
   op_push(b, x) {
     const me = this.count(this.device(x)), items = b.items, t = now();
     if (!Array.isArray(items) || !items.length || items.length > LIMITS.pushItems) refuse('bad-request');
-    const results = [], scopes = new Set(); let delta = 0, bytes = 0;
+    const results = [], scopes = new Set(), c0 = this.counter(); let delta = 0, bytes = 0;
+    // Every item taken has a number of its own, as before; the counter's row (and what the team holds) is written once
+    // for the request, with the records, in one transaction: all of it is kept or none of it.
+    try { this.state.storage.transactionSync(() => {
     for (const it of items) {
       try {
         if (!isObj(it) || !SCOPES.includes(it.s) || !B22.test(it.k) || !isInt(it.base) || it.base < 0 || !isInt(it.ver) || !isInt(it.e)) refuse('bad-request');
@@ -731,13 +734,15 @@ export class Team {
         if ((cur ? cur.ver : 0) !== it.base || it.ver !== it.base + 1) {
           results.push({ error: 'conflict', cur: cur ? { ver: cur.ver, e: cur.e, f: cur.f, ct: b64u.enc(new Uint8Array(cur.ct)) } : null }); continue;
         }
-        const c = this.changed();
+        const c = (this.c += 1);
         this.sql.exec('INSERT OR REPLACE INTO recs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', it.s, it.k, it.ver, it.e, it.f, ct.length, c, t, ct);
         delta += ct.length - (cur ? cur.size : 0); scopes.add(it.s);
         results.push({ ok: true, c });
       } catch (e) { if (!(e instanceof Refusal)) throw e; results.push({ error: e.code, ...e.extra }); }
     }
+    if (this.c !== c0) this.put('counter', this.c);
     if (delta) this.addUsage(delta, 0);
+    }); } catch (e) { this.c = c0; this.use = undefined; throw e; }   // nothing was kept: the numbers are as they were
     if (scopes.size) { const c = this.counter(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did && a.scopes.some(s => scopes.has(s))); }
     return { results };
   }
