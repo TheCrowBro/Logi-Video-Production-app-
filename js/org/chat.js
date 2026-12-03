@@ -678,7 +678,8 @@ export function open(opts = {}) {
   const s = sheet(title, host, { onClose: () => { if (t) t.destroy(); } });
   s.el.classList.add('org-chat-sheet');
   t = mount(host, { ...opts, compact: false });
-  setTimeout(() => { if (t && s.el.isConnected) t.focus(); }, 60);
+  // The keyboard starts in the composer, unless the person is already somewhere in the thread by then.
+  setTimeout(() => { if (t && s.el.isConnected && !host.contains(document.activeElement)) t.focus(); }, 60);
   return { close: s.close };
 }
 // card(el) → destroy(): the Team page's General chat card: the latest lines, a composer, and the way into the thread.

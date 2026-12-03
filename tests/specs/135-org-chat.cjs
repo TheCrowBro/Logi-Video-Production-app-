@@ -59,7 +59,7 @@ const tools = async () => {
   O.try = async fn => { try { return { ok: await fn() }; } catch (e) { return { err: { name: e && e.name, code: e && e.code, message: e && e.message } }; } };
   O.room = async (room, opts) => (await O.sync.room(O.team, room, opts)).map(m => ({ seq: m.seq, id: m.id, ver: m.ver, text: m.text, mine: m.mine, pending: m.pending, gone: m.gone, edited: m.edited, mid: m.mid, files: m.files, mentions: m.mentions }));
   O.count = room => (O.team.rooms().find(x => x.room === room) || { n: 0, read: 0, seq: 0, mention: false });
-  O.bytes = (n, seed = 7) => { const b = new Uint8Array(n); let v = seed; for (let i = 0; i < n; i++) { v = (v * 1103515245 + 12345) & 0x7fffffff; b[i] = v >>> 16; } b.set(new TextEncoder().encode('TEAM-SECRET file body'), 100); return b; };
+  O.bytes = (n, seed = 7) => { const b = new Uint8Array(n); let v = (seed * 2654435761) >>> 0 || 1; for (let i = 0; i < n; i++) { v ^= v << 13; v ^= v >>> 17; v ^= v << 5; b[i] = v & 255; } b.set(new TextEncoder().encode('TEAM-SECRET file body'), 100); return b; };
   // Everything the page said to a screen reader or in a toast, in order.
   O.said = []; O.toasts = [];
   new MutationObserver(ms => { for (const m of ms) { const el = m.target.nodeType === 1 ? m.target : m.target.parentElement, live = el && el.closest && el.closest('[aria-live], [role=status], [role=alert]'); if (live && !live.closest('#org-stub, .sheet') && live.textContent.trim()) O.said.push(live.textContent.trim()); for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList && n.classList.contains('toast')) O.toasts.push(n.textContent); } }).observe(document.body, { childList: true, subtree: true, characterData: true });
@@ -253,7 +253,7 @@ async function threadsGroup(browser, org) {
   ok('Edit puts the message in the composer, says what is being edited, and Send becomes Save (no files can be added)', r.value === 'TEAM-SECRET hello team' && /Editing your message/.test(r.bar) && r.send === 'Save' && r.attach === true, r);
   await a.page.fill(S + ' .org-input', 'TEAM-SECRET hello team, edited'); await a.page.click(S + ' .org-send');
   r = await until(async () => { const m = (await msgs(b))[0]; return m.text === 'TEAM-SECRET hello team, edited' && m.note === 'Edited' && m; });
-  const mine = (await msgs(a))[0];
+  const mine = await until(async () => { const m = (await msgs(a))[0]; return m.note === 'Edited' && m; }) || (await msgs(a))[0];
   ok('the edit reaches everyone: the same message at its place with the new words, marked Edited, on both screens', r && r.seq === 1 && mine.text === 'TEAM-SECRET hello team, edited' && mine.note === 'Edited' && mine.id === r.id, [r, mine]);
   r = await menuOf(b, 'TEAM-SECRET hello team, edited');
   ok('a member is offered nothing but Copy text on someone else\'s message', r.join() === 'Copy text', r);
@@ -263,7 +263,7 @@ async function threadsGroup(browser, org) {
   await pickMenu(a, 'Edit TEAM-SECRET bea’s message');
   await a.page.fill(S + ' .org-input', 'TEAM-SECRET put right by the admin'); await a.page.press(S + ' .org-input', 'Enter');
   r = await until(async () => { const m = (await msgs(b))[1]; return /put right/.test(m.text) && m; });
-  ok('…and the member sees their message changed, still theirs, with who edited it', r && r.mine && r.note === 'Edited by ada.a' && (await msgs(a))[1].note === 'Edited by ada.a', r);
+  ok('…and the member sees their message changed, still theirs, with who edited it', r && r.mine && r.note === 'Edited by ada.a' && !!(await until(async () => (await msgs(a))[1].note === 'Edited by ada.a')), r);
   // a member forcing an edit of another's message (not offered on screen): refused, shown where it was written, nothing changes
   await b.page.evaluate(async id => { await O.outbox.message(O.team, { room: 'g', id, text: 'TEAM-SECRET bea was here' }); await O.settle(); }, mine.id);
   r = await until(async () => { const m = (await msgs(b))[0]; return m.failed && m; });
@@ -280,7 +280,7 @@ async function threadsGroup(browser, org) {
   ok('Keep it changes nothing', (await texts(b))[3] === 'TEAM-SECRET and again' && !(await b.page.$('.org-ask')));
   await menuOf(b, 'TEAM-SECRET and again'); await pickMenu(b, 'Delete'); await b.page.click('.org-ask .btn.danger');
   r = await until(async () => { const m = (await msgs(a))[3]; return m.gone && m; });
-  const gb = (await msgs(b))[3];
+  const gb = await until(async () => { const m = (await msgs(b))[3]; return m.gone && m; }) || (await msgs(b))[3];
   ok('the deletion reaches everyone: "Message deleted" in its place on both screens, with nothing of its words and no menu', r && r.text === 'Message deleted' && !r.menu && gb.gone && gb.text === 'Message deleted' && !/and again/.test(JSON.stringify([r, gb])), [r, gb]);
   await menuOf(a, 'TEAM-SECRET second from ada'); await pickMenu(a, 'Delete'); await a.page.click('.org-ask .btn.danger');
   await menuOf(a, 'TEAM-SECRET put right by the admin'); await pickMenu(a, 'Delete TEAM-SECRET bea’s message');
@@ -375,6 +375,7 @@ async function threadsGroup(browser, org) {
   // --- earlier messages, a page at a time ---
   await a.page.evaluate(async () => { for (let i = 0; i < 70; i++) await O.outbox.message(O.team, { room: 'g', text: 'TEAM-SECRET line ' + i }); await O.settle(O.team, 60000); });
   await closeChat(a); await openGeneral(b);
+  await until(async () => { const x = (await thread(b)).filter(m => !m.line); return x.length === 50 && x[49].seq === 78; });
   r = await thread(b);
   ok('a long room opens on its newest 50 messages, under a "Show earlier messages" button', r[0].line === 'older' && r.filter(x => !x.line).length === 50 && r.filter(x => !x.line)[0].seq === 29 && r.filter(x => !x.line).pop().seq === 78, [r[0], r.filter(x => !x.line).length]);
   r = await b.page.evaluate(s => { const l = document.querySelector(s + ' .org-chat-list'); return l.scrollHeight - l.scrollTop - l.clientHeight; }, S);
