@@ -160,7 +160,7 @@ function makeTeam(x) {
     get billing() { return x.billing; },
     // GET billing (§12.5): the server's answer for this device, kept as a pull's is. → the billing. (The admin's look
     // also asks Stripe about a payment whose event has not come.)
-    async lookBilling() { const b = await x.req('billing'); await x.run(() => sync.keepBilling(x, b)); return x.billing; },
+    async lookBilling() { const b = await x.req('billing'); await x.run(() => x.sync.billing(b)); return x.billing; },
     // The store's contract (§25.9): gate() explains itself when it refuses, unless asked quietly.
     gate(opts) { const why = shut(); if (!why) return true; if (!(opts && opts.quiet)) toast(WORDS[why](name())); return false; },
     can(what) {
@@ -454,8 +454,8 @@ async function begin(t) {
   await mark(true);
   x.offs.push(live.on('msg', f => x.run(() => x.sync.frame(f)).catch(oops)), live.on('read', f => x.run(() => x.sync.frame(f)).catch(oops)),
     live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req }])).catch(oops)),
-    live.on('hello', f => { if (f.billing) x.run(() => sync.keepBilling(x, f.billing)).catch(oops); }),
-    live.on('bill', f => { if (f.billing) x.run(() => sync.keepBilling(x, f.billing, { frame: true })).then(() => outbox.drain(t)).catch(oops); }),
+    live.on('hello', f => { if (f.billing) x.run(() => x.sync.billing(f.billing)).catch(oops); }),
+    live.on('bill', f => { if (f.billing) x.run(() => x.sync.billing(f.billing, { frame: true })).then(() => outbox.drain(t)).catch(oops); }),
     api.on('online', () => { if (x.leader && !x.gone && !x.locked) outbox.drain(t).catch(oops); }));
   const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (x.leader && !x.gone && !x.stopped) { live.connect(t); outbox.drain(t).catch(oops); } } }) : () => {};
   x.offs.push(onLock);
