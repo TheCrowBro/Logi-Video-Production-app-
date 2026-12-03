@@ -87,6 +87,7 @@ function judge(s) {
   const bad = [];
   const m = s.text.match(MONEY); if (m) bad.push('a currency amount: ' + m[0]);
   if (/\bBuy\b/.test(s.text)) bad.push('Buy in the text');
+  const way = s.text.match(/\b(?:at Link|Stripe|update the card|the card for)\b/i); if (way) bad.push('a way of paying named: ' + way[0]);
   for (const c of s.controls) {
     const all = [c.text, c.label, c.id, c.name].join(' ');
     if (/\bbuy\b|\bpay\b|\bpurchase\b|\bupgrade\b|\bsubscribe\b/i.test(all)) bad.push('a control to pay: ' + all.trim());

@@ -293,5 +293,13 @@ export function usageCard(team) {
     return h('div', { class: 'org-meter' }, h('p', { id }, words), h('meter', { min: 0, max: Math.max(1, Number(of) || 1), value: Math.min(Number(used) || 0, Number(of) || 0), low: 0.8 * (Number(of) || 1), high: 0.95 * (Number(of) || 1), optimum: 0, 'aria-labelledby': id }));
   };
   return h('section', { class: 'card org-card', 'aria-labelledby': 'org-usage-h' }, h('h2', { id: 'org-usage-h' }, 'Usage'),
-    meter('org-usage-text', 'Text', u.text, u.quota.text), meter('org-usage-files', 'Files', u.files, u.quota.files));
+    meter('org-usage-text', 'Text', u.text, u.quota.text), meter('org-usage-files', 'Files', u.files, u.quota.files),
+    team.can('admin') ? fullLine('text', u.text, u.quota.text) : null, team.can('admin') ? fullLine('files', u.files, u.quota.files) : null);
+}
+// At 80% of a quota the admin is told, with what to do (§16.1); at 100% what is refused.
+function fullLine(kind, used, of) {
+  const share = Number(of) > 0 ? Number(used) / Number(of) : 0; if (share < 0.8) return null;
+  const fix = kind === 'files' ? (sells() ? 'Archive old bookings, delete files in chats, or add seats.' : 'Archive old bookings, or delete files in chats.') : 'Archive old bookings, or delete what is no longer needed.';
+  const what = kind === 'files' ? 'files' : 'text';
+  return h('p', { class: 'warn', role: 'status' }, share >= 1 ? `The team’s room for ${what} is full: new ${kind === 'files' ? 'files are' : 'changes are'} refused until there is room. ${fix}` : `The team has used ${Math.floor(share * 100)}% of its room for ${what}. ${fix}`);
 }

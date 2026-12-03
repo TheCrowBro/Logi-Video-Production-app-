@@ -499,6 +499,12 @@ async function readOnlyGroup(browser, org) {
   await openTeam(lu.page);
   b = await partText(lu.page, 'banner');
   ok('more members than seats, past the 14 days: a member is told "<team> has more members than seats, so it is read-only for members until your admin sorts it out."', /Northlight has more members than seats, so it is read-only for members until your admin sorts it out\./.test(b), b);
+  // the room used: at 80% the admin is told, at 100% what is refused; a member is not
+  for (const d of [ad, lu]) await d.page.evaluate(() => { const T = window.vdexTeam.team, real = T.usage.bind(T); T.usage = () => ({ ...real(), text: 85, files: 100, quota: { text: 100, files: 100 } }); T._.emit('sync', {}); });
+  await sleep(300);
+  const u = await partText(ad.page, 'usage'), um = await partText(lu.page, 'usage');
+  ok('Usage: at 85% of the text the admin is told, and what to do; at 100% of the files, that they are refused', /The team has used 85% of its room for text\. Archive old bookings, or delete what is no longer needed\./.test(u) && /The team’s room for files is full: new files are refused until there is room\. Archive old bookings, or delete files in chats\./.test(u), u);
+  ok('…a member sees the meters and no such line', !/room for/.test(um) && /Text:/.test(um), um);
   ok('no script error (read-only)', real(ad).length === 0 && real(lu).length === 0, real(ad).concat(real(lu)));
   await lu.ctx.close(); await ad.ctx.close();
 }
