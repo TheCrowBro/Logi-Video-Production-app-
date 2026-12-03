@@ -12,6 +12,9 @@ const REPO = path.resolve(__dirname, '../..');
 const ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const J = v => String(JSON.stringify(v)).slice(0, 300);
+// A body over its limit is refused from its length, before it is read: sent on a connection of its own (`alone`), and
+// the refusal is the 413 or a connection the server closed without reading on.
+const refused413 = r => r.cut === true ? r.status === 0 || r.status === 413 : r.status === 413 && (!r.body || typeof r.body !== 'object' || r.body.error === 'too-large');
 const DAY = 86400e3, MIN = 60e3, HOUR = 3600e3, MiB = 1024 * 1024;
 const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])) : []);
 
@@ -84,8 +87,8 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
     /* ---------------------------------------------- signing in (§10.3) ---------------------------------------------- */
     const ada = await org.person('ada@one.example');
     {
-      const bad1 = await post('/auth/start', { email: 'nobody', purpose: 'start', terms: T }, { ip: ip() }), bad2 = await post('/auth/start', { email: 'x@one.example', purpose: 'steal', terms: T }, { ip: ip() }), noTerms = await post('/auth/start', { email: 'x@one.example', purpose: 'start' }, { ip: ip() }), big = await post('/auth/start', { email: 'x@one.example', purpose: 'start', terms: T, pad: 'x'.repeat(70000) }, { ip: ip() });
-      ok('auth/start refuses what is not an address or a purpose (400), terms not agreed (409), a body over 64 KiB (413)', bad1.status === 400 && bad2.status === 400 && noTerms.status === 409 && noTerms.body.error === 'terms' && big.status === 413 && big.body.error === 'too-large', J([bad1.status, bad2.status, noTerms.body, big.status]));
+      const bad1 = await post('/auth/start', { email: 'nobody', purpose: 'start', terms: T }, { ip: ip() }), bad2 = await post('/auth/start', { email: 'x@one.example', purpose: 'steal', terms: T }, { ip: ip() }), noTerms = await post('/auth/start', { email: 'x@one.example', purpose: 'start' }, { ip: ip() }), big = await post('/auth/start', { email: 'x@one.example', purpose: 'start', terms: T, pad: 'x'.repeat(70000) }, { ip: ip(), alone: true });
+      ok('auth/start refuses what is not an address or a purpose (400), terms not agreed (409), a body over 64 KiB (413)', bad1.status === 400 && bad2.status === 400 && noTerms.status === 409 && noTerms.body.error === 'terms' && refused413(big), J([bad1.status, bad2.status, noTerms.body, big.status]));
       // Uniform answers and timing: an address the server knows (its device is signed in) and one it never heard of,
       // both asking for a code to delete a sign-in, which only a known address is sent.
       const kay = await org.person('kay@one.example'); note((await kay.signIn('start')).body);
@@ -141,9 +144,12 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       ok('GET /org/me: the address\'s hash, no team, no invitations, the free trial still there', meRes.status === 200 && J(meRes.body) === J({ ah: ada.ah, invitations: [], trial: 'free' }), J(meRes.body));
       const parts = ada.token.split('.'), payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
       const forgedTok = parts[0] + '.' + Buffer.from(JSON.stringify({ ...payload, ah: 'A'.repeat(22) })).toString('base64url') + '.' + parts[2];
-      const k1 = await org.fetch('/org/me', { token: forgedTok }), k2 = await org.fetch('/org/me', { token: ada.token.slice(0, -2) + 'AA' });
+      // signed wrongly: one character in the middle of the signature, changed to another for certain (the last
+      // characters would not do: they may be the ones the token ends in already)
+      const mid = Math.floor(parts[2].length / 2), spoiled = parts[0] + '.' + parts[1] + '.' + parts[2].slice(0, mid) + (parts[2][mid] === 'A' ? 'B' : 'A') + parts[2].slice(mid + 1);
+      const k1 = await org.fetch('/org/me', { token: forgedTok }), k2 = await org.fetch('/org/me', { token: spoiled });
       await org.skew(31 * DAY); const k3 = await ada.api('GET', '/me'); await org.skew(0);
-      ok('a token names its address, device and kind; changed, signed wrongly or run out after 30 days it is 401', J(Object.keys(payload).sort()) === J(['ah', 'did', 'exp', 'iat', 'jti', 'kind']) && payload.did === ada.did && payload.kind === 'web' && k1.status === 401 && k2.status === 401 && k3.status === 401, J([k1.status, k2.status, k3.status]));
+      ok('a token names its address, device and kind; changed, signed wrongly or run out after 30 days it is 401', J(Object.keys(payload).sort()) === J(['ah', 'did', 'exp', 'iat', 'jti', 'kind']) && payload.did === ada.did && payload.kind === 'web' && spoiled !== ada.token && spoiled.length === ada.token.length && k1.status === 401 && k2.status === 401 && k3.status === 401, J([k1.status, k2.status, k3.status]));
       const sign = async (who, token, when) => ({ token, at: when, sig: await who.dev.sign('auth', { token, at: when }) });
       const when = org.now(), fresh = await post('/auth/refresh', await sign(ada, ada.token, when), { ip: ada.ip });
       const replay = await post('/auth/refresh', await sign(ada, ada.token, when), { ip: ada.ip }), thief = await post('/auth/refresh', await sign(other, ada.token, when + 5), { ip: ip() });
@@ -381,16 +387,29 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
     /* ------------------------------------------- wraps and the refuse route (SEC-08) ------------------------------------------- */
     {
       // bob's second device needs every key bob has, at the newest epoch; cy can supply them.
-      // The admin rotates Equipment and wraps the new key for itself and the recovery key only: every other holder now
-      // needs it. cy is given it; bob's second device still lacks it.
-      const b2 = bob.d2, e2 = ada.state.scopes.gear.e + 1, fresh = keys.newScope().key, rot = await ada.entry('rotate', { s: 'gear', e: e2, kc: await keys.kcOf(fresh) }), nextSt = await log.reduce(ada.state, rot);
+      // The admin rotates Equipment. A new key is taken only with a wrap for every device that holds the scope after the
+      // entry (and the recovery key): with one for itself and the recovery key only, every other holder would be left
+      // without the key the server now asks everyone to write with.
+      const b2 = bob.d2, e2 = ada.state.scopes.gear.e + 1, fresh = keys.newScope().key, rot = await ada.entry('rotate', { s: 'gear', e: e2, kc: await keys.kcOf(fresh, ada.ring.gear.blind) }), nextSt = await log.reduce(ada.state, rot);
+      const wasRing = ada.ring.gear, holds = log.holders(nextSt, 'gear'), toAll = holds.map(to => ({ s: 'gear', e: e2, to }));
       ada.ring.gear = { blind: ada.ring.gear.blind, keys: { ...ada.ring.gear.keys, [e2]: fresh } };
-      const bare = await ada.api('POST', '/t/' + tid + '/log', { prev: ada.state.head, entries: [rot], wraps: await ada.wraps([{ s: 'gear', e: e2, to: ada.did }], nextSt) });
-      const rotated = await ada.api('POST', '/t/' + tid + '/log', { prev: ada.state.head, entries: [rot], wraps: await ada.wraps([{ s: 'gear', e: e2, to: ada.did }, { s: 'gear', e: e2, to: 'recovery' }], nextSt) });
+      const rotWith = async list => ada.api('POST', '/t/' + tid + '/log', { prev: ada.state.head, entries: [rot], wraps: await ada.wraps(list, nextSt) });
+      const bare = await rotWith([{ s: 'gear', e: e2, to: ada.did }]), few = await rotWith([{ s: 'gear', e: e2, to: ada.did }, { s: 'gear', e: e2, to: 'recovery' }]);
+      const butOne = [];
+      for (const to of holds.filter(h => h !== ada.did && h !== 'recovery')) butOne.push([to, await rotWith(toAll.filter(w => w.to !== to))]);
+      const unmoved = (await ada.api('GET', '/t/' + tid + '/log?from=' + nextSt.n));
+      // (every holder at once is more than a batch of wraps may be: shown here with a batch of 5)
+      await org.set({ limits: { wrapsBatch: 5 } }); const rotated = await rotWith(toAll); await org.set({ limits: { wrapsBatch: null } });
       await ada.take([rot]);
-      ok('a rotation must come with the new key wrapped for the device that made it and for the recovery key (422 bad-wrap missing); with both it is taken', bare.status === 422 && bare.body.error === 'bad-wrap' && bare.body.why === 'missing' && bare.body.to === 'recovery' && rotated.status === 200, J([bare.body, rotated.body]));
-      await ada.api('POST', '/t/' + tid + '/wraps', { wraps: await ada.wraps([{ s: 'gear', e: e2, to: cy.did }]) });
+      const missing = (r, to) => r.status === 422 && r.body.error === 'bad-wrap' && r.body.why === 'missing' && r.body.s === 'gear' && r.body.e === e2 && (to === undefined ? holds.includes(r.body.to) && r.body.to !== ada.did : r.body.to === to);
+      ok('a rotation must come with the new key wrapped for every device that holds the scope after it and for the recovery key (422 bad-wrap missing, naming one left out): for itself only, for itself and the recovery key only, for all but any one holder', holds.length >= 5 && holds.includes(b2.did) && holds.includes(cy.did) && missing(bare) && missing(few) && few.body.to !== 'recovery' && butOne.length === holds.length - 2 && butOne.every(([to, r]) => missing(r, to)), J([holds.length, bare.body, few.body, butOne.map(([to, r]) => [r.status, r.body.to === to])]));
+      ok('…nothing of a refused rotation is kept (the log has not moved); with a wrap for every holder it is taken, all of them in the one request though they are more than a batch', holds.length > 5 && unmoved.status === 200 && unmoved.body.entries.length === 0 && unmoved.body.head.n === nextSt.n - 1 && rotated.status === 200 && rotated.body.head.n === nextSt.n, J([unmoved.body && unmoved.body.head, rotated.body]));
+      // bob's second device reports the admin's wrap as one it would not take, so it lacks the newest key and the need
+      // shows for the other holders: cy can supply it.
+      const refusal = async (who, w, why, at = org.now()) => ({ s: w.s, e: w.e, by: w.by, why, at, sig: await who.dev.sign('refuse', { t: tid, s: w.s, e: w.e, to: who.did, by: w.by, why, at }) });
+      note(await b2.api('POST', '/t/' + tid + '/wraps/refuse', await refusal(b2, { s: 'gear', e: e2, by: ada.did }, 'kc')));
       await b2.sync(); await bob.sync(); await cy.sync();
+      ok('…and every holder that syncs has the new key at once, with nothing more asked of anyone', !!bob.ring.gear.keys[e2] && !!cy.ring.gear.keys[e2] && !b2.ring.gear.keys[e2] && wasRing !== ada.ring.gear, J([Object.keys(bob.ring.gear.keys), Object.keys(cy.ring.gear.keys), Object.keys(b2.ring.gear.keys)]));
       const need = { s: 'gear', e: e2, to: b2.did };
       const mine = await cy.wraps([need]), notMine = await bob.api('POST', '/t/' + tid + '/wraps', { wraps: mine });
       const badSig = await cy.api('POST', '/t/' + tid + '/wraps', { wraps: [{ ...mine[0], sig: mine[0].sig.slice(0, -4) + 'AAAA' }] });
@@ -402,7 +421,6 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const took = await cy.api('POST', '/t/' + tid + '/wraps', { wraps: [bad] });
       b2.refusedWraps = []; await b2.sync();
       const told = b2.refusedWraps.find(r => r.w.by === cy.did);
-      const refusal = async (who, w, why, at = org.now()) => ({ s: w.s, e: w.e, by: w.by, why, at, sig: await who.dev.sign('refuse', { t: tid, s: w.s, e: w.e, to: who.did, by: w.by, why, at }) });
       const unsigned = await b2.api('POST', '/t/' + tid + '/wraps/refuse', { ...(await refusal(b2, bad, 'kc')), sig: (await refusal(bob, bad, 'kc')).sig });
       const refused = await b2.api('POST', '/t/' + tid + '/wraps/refuse', await refusal(b2, bad, 'kc')), twice = await b2.api('POST', '/t/' + tid + '/wraps/refuse', await refusal(b2, bad, 'kc'));
       ok('the server cannot tell a wrap with the wrong key inside (it takes it); the device it is for can (`kc`), and reports it signed: the wrap is deleted', took.status === 200 && took.body.taken === 1 && !!told && told.why === 'kc' && !b2.ring.gear.keys[e2] && unsigned.status === 403 && refused.status === 200 && J(refused.body) === J({ ok: true, left: 2 }) && twice.status === 404, J([took.body, told && told.why, unsigned.status, refused.body, twice.status]));
@@ -423,9 +441,41 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       await ada.api('POST', '/t/' + tid + '/wraps', { wraps: [adminBad] });
       const refAdmin = await bob.d4.api('POST', '/t/' + tid + '/wraps/refuse', await refusal(bob.d4, adminBad, 'kc')), adminAgain = await ada.api('POST', '/t/' + tid + '/wraps', { wraps: await ada.wraps([{ s: 'venues', e: ada.state.scopes.venues.e, to: bob.d4.did }]) });
       ok('after three refusals between two members that sender\'s wraps are not taken for any device of that receiver; the admin sees the pair counted; an admin device\'s wrap is always taken, even after a refusal', quiet.status === 409 && quiet.body.error === 'wrap-refused' && seen.some(r => r.bymid === cy.mid && r.tomid === bob.mid && r.n === 3) && refAdmin.status === 200 && adminAgain.status === 200 && adminAgain.body.taken === 1, J([quiet.body, seen, refAdmin.body, adminAgain.body]));
+      // A silenced sender still changes a key: its wraps for that receiver are left out (the receiver is given the key
+      // by another holder, as a need), and the rotation is taken. One member's refusals stop nobody else's new key.
+      const invZ = await ada.invite('zed@ten.example', ['gear'], { mail: false }), zed = await org.person('zed@ten.example'); note((await zed.signIn('join')).body);
+      await zed.join(tid, invZ.mid); await ada.sync();
+      note((await ada.post('admit', { mid: invZ.mid, device: { did: zed.did, sign: zed.dev.pub.sign, dh: zed.dev.pub.dh }, via: 'auto', req: zed.req })).body);
+      await zed.joined(); zed.cursor = ''; await zed.sync();
+      const zDrop = await zed.post('drop', { did: zed.did }); await cy.sync();
+      const eZ = cy.state.scopes.gear.e + 1, cyRot = await cy.rotate('gear'); await ada.sync(); await bob.d4.sync();
+      const bobDevs = Object.keys(cy.state.members[bob.mid].devices), keyFirst = !!bob.d4.ring.gear.keys[eZ];
+      const needed = (await ada.sync()).body.needs.filter(n => n.s === 'gear' && n.e === eZ).map(n => n.to);
+      await ada.supply(); await bob.d4.sync();
+      await ada.sync(); note((await ada.rotate('team')).body); for (const d of [bob, cy, bob.d4]) await d.sync();   // (zed's drop made the team's own page due too)
+      ok('a member whose wraps one receiver\'s member has refused three times can still change a key that member holds: the rotation is taken, none of its wraps for that member\'s devices is delivered, and another holder gives them the key', zDrop.status === 200 && cyRot.status === 200 && cy.state.scopes.gear.e === eZ && !!ada.ring.gear.keys[eZ] && bobDevs.length >= 2 && !keyFirst && bobDevs.every(d => needed.includes(d)) && !needed.includes(ada.did) && !!bob.d4.ring.gear.keys[eZ], J([zDrop.status, cyRot.status, cyRot.body, keyFirst, bobDevs.length, needed]));
       const notAdmin = await bob.api('POST', '/t/' + tid + '/wraps/refuse', { clear: { by: cy.mid, to: bob.mid } }), cleared = await ada.api('POST', '/t/' + tid + '/wraps/refuse', { clear: { by: cy.mid, to: bob.mid } }), heard = await cy.api('POST', '/t/' + tid + '/wraps', { wraps: await cy.wraps([{ s: 'gear', e: need.e, to: bob.d4.did }]) });
       ok('…until the admin has looked and cleared the pair (admin only)', notAdmin.status === 403 && cleared.status === 200 && heard.status === 200 && heard.body.taken === 1, J([notAdmin.status, cleared.body, heard.body]));
       await ada.supply();
+      // A holder answers a newcomer's needs first, with the right key and another blind key (what records are filed
+      // under). The log's check covers both, so the newcomer's device refuses it as it refuses a wrong key, reports it
+      // against that sender, and keeps the admin's honest wrap that follows: it reads and writes where everyone does.
+      const invN = await ada.invite('nia@seven.example', ['gear'], { mail: false }), nia = await org.person('nia@seven.example'); note((await nia.signIn('join')).body);
+      await nia.join(tid, invN.mid, { email: nia.email }); await ada.sync();
+      const admN = await ada.post('admit', { mid: invN.mid, device: { did: nia.did, sign: nia.dev.pub.sign, dh: nia.dev.pub.dh }, via: 'auto', req: nia.req });
+      const needsN = (await cy.sync()).body.needs.filter(n => n.to === nia.did && cy.ring[n.s] && cy.ring[n.s].keys[n.e]), other = [];
+      for (const n of needsN) other.push(await keys.wrap({ tid, s: n.s, e: n.e, key: cy.ring[n.s].keys[n.e], blind: keys.newScope().blind, to: nia.did, toDh: nia.dev.pub.dh, by: cy.dev }));
+      const tookN = await cy.api('POST', '/t/' + tid + '/wraps', { wraps: other }), early = await ada.supply();
+      await nia.joined(); nia.cursor = ''; nia.refusedWraps = []; await nia.sync();
+      const badN = nia.refusedWraps.filter(r => r.w.by === cy.did), reportsN = [];
+      for (const r of badN) reportsN.push((await nia.api('POST', '/t/' + tid + '/wraps/refuse', await refusal(nia, r.w, r.why))).status);
+      ok('a wrap with the right key and another blind key: the server takes it (it cannot tell), the device it is for refuses every one of them as `kc`, keeps no key from them, and reports them against their sender', admN.status === 200 && needsN.length >= 2 && tookN.status === 200 && tookN.body.taken === needsN.length && badN.length === needsN.length && badN.every(r => r.why === 'kc') && Object.keys(nia.ring).length === 0 && reportsN.every(c => c === 200), J([admN.status, needsN.length, tookN.body, early.body, badN.map(r => r.why), Object.keys(nia.ring), reportsN]));
+      const late = await ada.supply(); nia.refusedWraps = []; await nia.sync();
+      const rightBlind = ['team', 'gear'].every(sc => nia.ring[sc] && Buffer.from(nia.ring[sc].blind).equals(Buffer.from(ada.ring[sc].blind)) && !nia.ring[sc].blinds);
+      const gid = 'gnia1', wrote = await nia.push('gear:' + gid, { id: gid, name: 'Slider', qty: 1 }), whereN = await keys.blindOf(ada.ring.gear.blind, 'gear:' + gid); await ada.sync();
+      const readN = await ada.openRec(ada.recs['gear|' + whereN]).then(i => i.body.name, e => e.code);
+      ok('…and the honest wrap that follows is taken and never reported for differing: the newcomer holds the scope\'s own blind key, files its record where every holder looks, and the admin opens it', late.status === 200 && late.body.taken >= needsN.length && nia.refusedWraps.length === 0 && rightBlind && !!wrote.result && wrote.result.ok === true && wrote.item.k === whereN && readN === 'Slider', J([late.body, nia.refusedWraps.map(r => r.why), rightBlind, wrote.result, wrote.item && wrote.item.k === whereN, readN]));
+      for (const p of [bob, cy]) await p.sync();
     }
     /* ------------------------ the test server's pass-through, for later tracks' browser specs ------------------------ */
     {
@@ -495,6 +545,20 @@ async function second(org, c) {
     const otherScope = await res(item(raw, { s: 'crew', e: bob.state.scopes.crew.e })), flag = await res(item(raw, { f: 1 })), noMagic = await res(item(Buffer.concat([Buffer.from('VXM1'), raw.subarray(4)])));
     const many = await bob.api('POST', T + '/push', { items: Array(51).fill(first.item) });
     ok('a sealed size that is not a size class (400), a record over 1 MiB (too-large), bytes whose header is another scope\'s, another flag\'s or not a record\'s (400), and 51 items in one push (400) are refused', odd.error === 'bad-request' && huge.error === 'too-large' && otherScope.error === 'bad-request' && flag.error === 'bad-request' && noMagic.error === 'bad-request' && many.status === 400, J([odd, huge, otherScope, flag, noMagic, many.status]));
+    // A push of 50 items moves the team's counter by exactly 50, each item with a number of its own in the order sent,
+    // and a device that syncs from where it stood is given all 50. (The counter's row is written once for the request.)
+    await bob.sync(); await cy.sync();
+    const stood = cy.cursor, c50 = (await cy.api('GET', T + '/sync?since=' + encodeURIComponent(stood))).body.c, fifty = [];
+    for (let i = 0; i < 50; i++) fifty.push(await bob.seal('booking:w' + i, { id: 'w' + i, title: 'Shoot ' + i, date: '2026-12-11' }));
+    const held0 = (await org.peek({ team: tid })).usage.text, size50 = fifty.reduce((n, it) => n + Buffer.from(it.ct, 'base64url').length, 0);
+    const push50 = await bob.api('POST', T + '/push', { items: fifty }), pull50 = await cy.api('GET', T + '/sync?since=' + encodeURIComponent(stood)), peek50 = await org.peek({ team: tid }), held50 = peek50.usage.text;
+    const nums = push50.body.results.map(r => r.c), got50 = pull50.body.recs.map(r => r.k);
+    ok('a push of 50 items leaves the counter exactly 50 higher, each item numbered in the order sent, and a sync from the counter before it returns all 50; what the team holds and the counter\'s own row are written with them', held50 === held0 + size50 && size50 > 0 && peek50.counter === c50 + 50 && push50.status === 200 && push50.body.results.every(r => r.ok === true) && J(nums) === J(fifty.map((x, i) => c50 + 1 + i)) && pull50.body.c === c50 + 50 && pull50.body.recs.length === 50 && J(pull50.body.recs.map(r => r.c)) === J(nums) && fifty.every(it => got50.includes(it.k)), J([c50, nums.slice(0, 3), pull50.body.c, pull50.body.recs.length]));
+    // …an item that is not taken has no number and moves nothing: of three, with the middle one a conflict, the counter is 2 higher.
+    const trio = [await bob.seal('booking:v1', { id: 'v1', title: 'One', date: '2026-12-12' }), { ...(await bob.seal('booking:v2', { id: 'v2', title: 'Two', date: '2026-12-12' })), base: 4, ver: 5 }, await bob.seal('booking:v3', { id: 'v3', title: 'Three', date: '2026-12-12' })];
+    const push3 = await bob.api('POST', T + '/push', { items: trio }), again3 = await bob.api('POST', T + '/push', { items: trio }), c53 = (await cy.api('GET', T + '/sync?since=' + encodeURIComponent(stood))).body;
+    ok('…an item that is not taken has no number and moves nothing; the same push again answers the same and moves nothing', J(push3.body.results.map(r => r.ok ? r.c : r.error)) === J([c50 + 51, 'conflict', c50 + 52]) && J(again3.body.results.map(r => r.ok ? r.c : r.error)) === J([c50 + 51, 'conflict', c50 + 52]) && c53.c === c50 + 52 && c53.recs.length === 52, J([push3.body.results.map(r => r.ok ? r.c : r.error), again3.body.results.map(r => r.ok ? r.c : r.error), c53.c, c53.recs.length]));
+    await bob.sync(); await cy.sync();
     await bob.sync();
     const gone = await bob.push('booking:b1', null, { gone: true }), back = await bob.push('booking:b1', { id: 'b1', title: 'Harbour shoot again', date: '2026-12-10' });
     ok('a deletion is a version like any other, and what is written after it carries on from its number', gone.result.ok && gone.item.f === 1 && gone.item.ver === 4 && back.result.ok && back.item.ver === 5, J([gone.result, back.item.ver]));
@@ -546,11 +610,11 @@ async function second(org, c) {
     const u0 = await usage(), bytes = new Uint8Array(LIM.chunk + 1000); for (let i = 0; i < bytes.length; i += 4096) bytes[i] = i % 251;
     const up = await cy.upload('g', bytes, { stopAfter: 1, done: false }), F = T + '/files/' + up.fid, put = (who, i, body) => who.api('PUT', F + '/' + i, body, { headers: { 'Content-Type': 'application/octet-stream' } });
     const st1 = await cy.api('GET', F), early = await cy.api('POST', F + '/done'), unfinished = await cy.say('g', 'photo', { files: [up.meta] });
-    const short = await put(cy, 1, up.chunks[1].subarray(0, 500)), long = await put(cy, 1, Buffer.concat([up.chunks[1], Buffer.alloc(8)])), tooBig = await put(cy, 1, Buffer.alloc(LIM.chunkSealed + 1)), notMine = await put(bob, 1, up.chunks[1]), noChunk = await put(cy, 2, up.chunks[1]);
+    const short = await put(cy, 1, up.chunks[1].subarray(0, 500)), long = await put(cy, 1, Buffer.concat([up.chunks[1], Buffer.alloc(8)])), tooBig = await cy.api('PUT', F + '/1', Buffer.alloc(LIM.chunkSealed + 1), { headers: { 'Content-Type': 'application/octet-stream' }, alone: true }), notMine = await put(bob, 1, up.chunks[1]), noChunk = await put(cy, 2, up.chunks[1]);
     const peekEarly = await bob.api('GET', F + '/0'), doneByOther = await bob.api('POST', F + '/done');
     const good = await put(cy, 1, up.chunks[1]), st2 = await cy.api('GET', F), done = await cy.api('POST', F + '/done'), doneAgain = await cy.api('POST', F + '/done'), lateChunk = await put(cy, 1, up.chunks[1]);
     ok('a file is reserved against the quota, then sent as sealed chunks: which are there can be asked after a break, and `done` is refused while one is missing (400)', up.res.status === 200 && up.n === 2 && J(st1.body) === J({ size: bytes.length, n: 2, have: [0], done: false }) && early.status === 400 && unfinished.status === 403 && good.status === 200 && J(st2.body.have) === J([0, 1]) && done.status === 200 && doneAgain.status === 200 && lateChunk.status === 403, J([st1.body, early.body, st2.body, done.body]));
-    ok('a chunk of the wrong size (400), over 4 MiB + 16 (413), from another member (403) or past the file\'s end (404) is refused', short.status === 400 && long.status === 413 && tooBig.status === 413 && notMine.status === 403 && noChunk.status === 404, J([short.status, long.status, tooBig.status, notMine.status, noChunk.status]));
+    ok('a chunk of the wrong size (400), over 4 MiB + 16 (413), from another member (403) or past the file\'s end (404) is refused', short.status === 400 && long.status === 413 && refused413(tooBig) && notMine.status === 403 && noChunk.status === 404, J([short.status, long.status, tooBig.status, notMine.status, noChunk.status]));
     ok('an unfinished upload is its uploader\'s alone: another member can neither read its chunks (404) nor finish it (403)', peekEarly.status === 404 && doneByOther.status === 403, J([peekEarly.status, doneByOther.status]));
     const c0 = await bob.api('GET', F + '/0', undefined, { raw: true }), c1 = await bob.api('GET', F + '/1', undefined, { raw: true });
     const plain = Buffer.concat([await envelope.openChunk(up.file, up.fid, 0, 2, new Uint8Array(c0.body)), await envelope.openChunk(up.file, up.fid, 1, 2, new Uint8Array(c1.body))]);
@@ -792,9 +856,15 @@ async function third(org, c) {
     const signed = async (who, body) => ({ ...body, sig: await who.dev.sign('archive', { t: tid, ...body }) });
     const body = { k, how: 'drive', size: 123456, at };
     const unsigned = await ada.api('POST', T + '/archive', { ...body, sig: (await signed(ada, { ...body, size: 1 })).sig }), member = await cy.api('POST', T + '/archive', await signed(cy, body)), unknown = await ada.api('POST', T + '/archive', await signed(ada, { ...body, k: 'Z'.repeat(22) })), how = await ada.api('POST', T + '/archive', await signed(ada, { ...body, how: 'cloud' }));
+    const roomsBefore = (await org.peek({ team: tid })).count.rooms;
     const done = await ada.api('POST', T + '/archive', await signed(ada, body)), u1 = await usage(), p = await org.peek({ team: tid });
     ok('the archive deletes a booking\'s chat and files only on a request the admin\'s device signed: a wrong signature or a member is 403, an unknown booking 404', unsigned.status === 403 && member.status === 403 && unknown.status === 404 && how.status === 400 && done.status === 200 && done.body.ok === true, J([unsigned.status, member.status, unknown.status, done.body]));
     ok('…and frees their bytes: the room, its messages and the file\'s chunks are gone, and the note of the archive stays', done.body.freed === (u0.text - u1.text) + (u0.files - u1.files) && u0.files - u1.files === 3016 && u0.text > u1.text && (await cy.api('GET', T + '/room/b.' + k)).status === 404 && (await cy.api('GET', T + '/files/' + c.bf.fid + '/0')).status === 404 && p.count.arch === 1 && p.files.length === 0, J([done.body, u0, u1]));
+    // Nothing more is written there: a device that has not heard of the archive yet must not begin the room again
+    // from 1 under the numbers other devices still hold (they would see other messages at their places).
+    const into = await cy.say('b.' + k, 'TEAM-SECRET into an archived room'), upload = await cy.api('POST', T + '/files', { room: 'b.' + k, size: 100, n: 1 });
+    const marked = await cy.api('POST', T + '/read', { marks: { ['b.' + k]: 2 } }), listed = (await cy.api('GET', T + '/sync?since=')).body.rooms.map(r => r.room), p2 = await org.peek({ team: tid });
+    ok('…and nothing more is written in an archived booking\'s room: a message or a file there is 404, a read mark there is not kept, nobody is shown the room, and its numbering is kept, never begun again from 1', into.status === 404 && into.body.error === 'not-found' && upload.status === 404 && marked.status === 200 && p2.count.reads === p.count.reads && !listed.includes('b.' + k) && listed.includes('g') && p.count.rooms === roomsBefore && p2.count.rooms === roomsBefore, J([into.status, into.body, upload.status, marked.status, p.count.reads, p2.count.reads, listed, roomsBefore, p.count.rooms, p2.count.rooms]));
   }
 
   /* ----------------------------------------- the emergency stop (§10.11) ----------------------------------------- */

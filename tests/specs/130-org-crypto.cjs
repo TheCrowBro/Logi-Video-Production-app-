@@ -78,7 +78,7 @@ async function cases(arg) {
   /* ------------------------------------------------ a team in memory ------------------------------------------------ */
   async function team() {
     const admin = await dev(), rec = await keys.newRecovery(), ring = {}, kcs = {};
-    for (const s of SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key); }
+    for (const s of SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key, k.blind); }
     const adminMid = newMid();
     const g = await log.genesis({ me: admin, admin: { mid: adminMid, ah: id22() }, recovery: { ...rec.pub, kc: rec.kc }, kcs, terms: TERMS, at: T0 });
     const w = { tid: g.tid, admin, adminMid, rec, ring, kcs, entries: [g.entry], state: await log.reduce(null, g.entry) };
@@ -91,7 +91,7 @@ async function cases(arg) {
       return { mid, d, ring: w.ringFor(['team', ...pages]) };
     };
     w.ringFor = scopes => Object.fromEntries(scopes.map(s => [s, { blind: ring[s].blind, keys: { ...ring[s].keys } }]));
-    w.rotate = async (me, s) => { const k = keys.newScope(), e = w.state.scopes[s].e + 1; await w.add(me, 'rotate', { s, e, kc: await keys.kcOf(k.key) }); ring[s].keys[e] = k.key; };
+    w.rotate = async (me, s) => { const k = keys.newScope(), e = w.state.scopes[s].e + 1; await w.add(me, 'rotate', { s, e, kc: await keys.kcOf(k.key, ring[s].blind) }); ring[s].keys[e] = k.key; };
     w.head = (n = w.state.n) => ({ n, h: w.states[n].head });
     // what a device holds, for opening: its ring, the log's states by number, and nothing seen or held yet
     w.ctx = (over = {}, r = ring) => ({ tid: w.tid, ring: r, stateAt: n => w.states[n] || null, headAt: async n => (w.states[n] ? w.states[n].head : null), floor: () => 0, held: () => null, heldAt: () => undefined, heldMsg: () => null, floorMsg: () => 0, ...over });
@@ -188,7 +188,8 @@ async function cases(arg) {
   {
     const sc = keys.newScope(), sc2 = keys.newScope();
     t('newScope(): 32 random bytes for the key and 32 for the blind key', sc.key.length === 32 && sc.blind.length === 32 && !eq(sc.key, sc.blind) && !eq(sc.key, sc2.key));
-    t('kcOf(): 22 characters, b64u(HKDF-SHA-256(K, no salt, "vdex-org kc v1", 16 bytes))', (await keys.kcOf(sc.key)) === b64u.enc(await hkdf(sc.key, NONE, 'vdex-org kc v1', 16)) && (await keys.kcOf(sc.key)).length === 22 && (await keys.kcOf(sc.key)) !== (await keys.kcOf(sc2.key)) && (await kc(() => keys.kcOf(sc.key.subarray(1)))) === 'format' && (await kc(() => keys.kcOf('k'))) === 'format');
+    t('kcOf(): 22 characters, b64u(HKDF-SHA-256(K ‖ B, no salt, "vdex-org kc v1", 16 bytes)): the check covers the key and the blind key', (await keys.kcOf(sc.key, sc.blind)) === b64u.enc(await hkdf(cat(sc.key, sc.blind), NONE, 'vdex-org kc v1', 16)) && (await keys.kcOf(sc.key, sc.blind)).length === 22 && (await keys.kcOf(sc.key, sc.blind)) !== (await keys.kcOf(sc2.key, sc.blind)) && (await keys.kcOf(sc.key, sc.blind)) !== (await keys.kcOf(sc.key, sc2.blind)) && (await keys.kcOf(sc.key, sc.blind)) !== (await keys.kcOf(sc.blind, sc.key))
+      && (await kc(() => keys.kcOf(sc.key.subarray(1), sc.blind))) === 'format' && (await kc(() => keys.kcOf('k', sc.blind))) === 'format' && (await kc(() => keys.kcOf(sc.key))) === 'format' && (await kc(() => keys.kcOf(sc.key, sc.blind.subarray(1)))) === 'format');
     const mac = async (k, text) => new Uint8Array(await S.sign('HMAC', await S.importKey('raw', k, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), te.encode(text)));
     t('blindOf(): the first 22 characters of b64u(HMAC-SHA-256(B, utf8(rid)))', (await keys.blindOf(sc.blind, 'booking:k3f9')) === b64u.enc(await mac(sc.blind, 'booking:k3f9')).slice(0, 22) && (await keys.blindOf(sc.blind, 'booking:k3f9')) !== (await keys.blindOf(sc.blind, 'booking:k3fa')) && (await keys.blindOf(sc.blind, 'booking:k3f9')) !== (await keys.blindOf(sc2.blind, 'booking:k3f9')) && (await kc(() => keys.blindOf(sc.blind, 'x\ud800'))) === 'format');
     const tid = newTid(), did = newDid(), codeText = await keys.safetyCode(tid, did), h = await sha(te.encode('vdex-org safety v1\n' + tid + '\n' + did));
@@ -197,7 +198,7 @@ async function cases(arg) {
   /* ------------------------------------------------------- wraps ------------------------------------------------------- */
   {
     const a = await keys.newDevice(), A = await keys.openDevice(a.jwk, a.pub), b = await keys.newDevice(), B = await keys.openDevice(b.jwk, b.pub), stranger = await dev();
-    const tid = newTid(), sc = keys.newScope(), kcOk = await keys.kcOf(sc.key), other = keys.newScope();
+    const tid = newTid(), sc = keys.newScope(), kcOk = await keys.kcOf(sc.key, sc.blind), other = keys.newScope();
     const args = { tid, s: 'money', e: 3, key: sc.key, blind: sc.blind, to: B.did, toDh: B.pub.dh, by: A }, w = await keys.wrap(args), ctx = { tid, me: B, byPub: A.pub.sign, kc: kcOk };
     const opened = await keys.unwrap(w, ctx), byHand = await rawUnwrap(w, tid, b.jwk.dh, b.pub.dh);
     t('a wrap opens for its recipient and gives the scope\'s key and blind key', eq(opened.key, sc.key) && eq(opened.blind, sc.blind) && same(Object.keys(w).sort(), ['by', 'ct', 'e', 's', 'sig', 'to']) && w.by === A.did && w.to === B.did && w.s === 'money' && w.e === 3);
@@ -210,14 +211,22 @@ async function cases(arg) {
     const un = (wrap, over = {}) => kc(() => keys.unwrap(wrap, { ...ctx, ...over }));
     t('wrong recipient: another device cannot open it, as it is or relabelled for itself', (await un(w, { me: stranger })) === 'open' && (await un({ ...w, to: stranger.did }, { me: stranger })) === 'sig' && (await un(await resign({ ...w, to: stranger.did }), { me: stranger })) === 'open' && (await un(w, { me: A })) === 'open');
     t('wrong team: a wrap made for one team is refused in another, by its signature and by its sealing', (await un(w, { tid: newTid() })) === 'sig' && (await un(await resign(w, A, 't_other'), { tid: 't_other' })) === 'open');
-    t('wrong scope: relabelled, refused by its signature; signed so by its sender, by its header; made so by a holder, by the log\'s key check', (await un({ ...w, s: 'bookings' })) === 'sig' && (await un(await resign({ ...w, s: 'bookings' }))) === 'open' && (await un(await keys.wrap({ ...args, s: 'bookings' }), { kc: await keys.kcOf(other.key) })) === 'kc');
-    t('wrong epoch: the same three ways', (await un({ ...w, e: 4 })) === 'sig' && (await un(await resign({ ...w, e: 4 }))) === 'open' && (await un(await keys.wrap({ ...args, e: 4 }), { kc: await keys.kcOf(other.key) })) === 'kc');
+    t('wrong scope: relabelled, refused by its signature; signed so by its sender, by its header; made so by a holder, by the log\'s key check', (await un({ ...w, s: 'bookings' })) === 'sig' && (await un(await resign({ ...w, s: 'bookings' }))) === 'open' && (await un(await keys.wrap({ ...args, s: 'bookings' }), { kc: await keys.kcOf(other.key, sc.blind) })) === 'kc');
+    t('wrong epoch: the same three ways', (await un({ ...w, e: 4 })) === 'sig' && (await un(await resign({ ...w, e: 4 }))) === 'open' && (await un(await keys.wrap({ ...args, e: 4 }), { kc: await keys.kcOf(other.key, sc.blind) })) === 'kc');
     const flip = at => { const x = b64u.dec(w.ct); x[at] ^= 1; return b64u.enc(x); };
     const altered = []; for (const at of [0, 4, 8, 20, 80, 100, 165]) altered.push(await un({ ...w, ct: flip(at) }), await un(await resign({ ...w, ct: flip(at) })));
     t('altered bytes: any byte changed is refused by the signature, and, signed again by the sender, does not open', altered.every((c, i) => c === (i % 2 ? 'open' : 'sig')), altered.join());
     t('…and bytes cut short or made longer', (await un(await resign({ ...w, ct: b64u.enc(b64u.dec(w.ct).subarray(0, 165)) }))) === 'open' && (await un(await resign({ ...w, ct: b64u.enc(cat(b64u.dec(w.ct), new Uint8Array(1))) }))) === 'open' && (await un({ ...w, ct: 'not base64url!' })) === 'open' && (await un(null)) === 'open');
-    let leaked = null; const wrongKc = await kc(async () => { leaked = await keys.unwrap(w, { ...ctx, kc: await keys.kcOf(other.key) }); });
+    let leaked = null; const wrongKc = await kc(async () => { leaked = await keys.unwrap(w, { ...ctx, kc: await keys.kcOf(other.key, sc.blind) }); });
     t('wrong kc: a key that is not the one the log names is refused, and no key comes back', wrongKc === 'kc' && leaked === null && (await un(w, { kc: undefined })) === 'kc' && (await un(w, { kc: kcOk.slice(0, 21) })) === 'kc' && (await un(w, { kc: '' })) === 'kc');
+    // the blind key: what the server files records under. The log's check covers it with the key, so no holder can hand on another.
+    let leakedB = null; const wrongBlind = await keys.wrap({ ...args, blind: other.blind }), blindCode = await kc(async () => { leakedB = await keys.unwrap(wrongBlind, ctx); });
+    t('wrong blind key: a wrap with the right key and another blind key is refused like a wrong key, and nothing comes back', blindCode === 'kc' && leakedB === null && (await un(await keys.wrap({ ...args, key: other.key }))) === 'kc' && (await un(await keys.wrap(args))) === 'ok', blindCode);
+    // A device's keys of a scope. The blind key is the one that came with the lowest epoch it holds; an epoch made with another keeps it beside its key, for handing on.
+    const k2 = keys.newScope(), k3 = keys.newScope(), r1 = keys.ringWith(null, 1, sc.key, sc.blind), r2 = keys.ringWith(r1, 2, k2.key, sc.blind), r3 = keys.ringWith(r2, 3, k3.key, k3.blind);
+    const up = keys.ringWith(keys.ringWith(null, 3, k3.key, k3.blind), 1, sc.key, sc.blind);
+    t('ringWith(): each epoch\'s key is added; the scope\'s blind key is the lowest epoch\'s, whatever order they came in; an epoch made with another blind key keeps it for blindAt()', eq(r1.blind, sc.blind) && !r1.blinds && eq(r2.keys[1], sc.key) && eq(r2.keys[2], k2.key) && !r2.blinds && eq(r3.blind, sc.blind) && eq(keys.blindAt(r3, 3), k3.blind) && eq(keys.blindAt(r3, 2), sc.blind) && eq(keys.blindAt(r3, 1), sc.blind) && same(Object.keys(r3.blinds), ['3'])
+      && eq(up.blind, sc.blind) && eq(keys.blindAt(up, 3), k3.blind) && eq(keys.blindAt(up, 1), sc.blind) && eq(r1.keys[1], sc.key) && r1.keys[2] === undefined);
     t('a signature by another than the sender named: refused', (await un(await resign(w, stranger))) === 'sig' && (await un(w, { byPub: stranger.pub.sign })) === 'sig' && (await un({ ...w, by: stranger.did })) === 'sig' && (await un(await resign({ ...w, by: stranger.did }, stranger), { byPub: stranger.pub.sign })) === 'open');
     t('wrap() refuses a scope the protocol does not have, an epoch below 1, keys that are not 32 bytes, a recipient key off the curve, and a sender that is not a Device', (await kc(() => keys.wrap({ ...args, s: 'nope' }))) === 'format' && (await kc(() => keys.wrap({ ...args, e: 0 }))) === 'format' && (await kc(() => keys.wrap({ ...args, key: sc.key.subarray(1) }))) === 'format'
       && (await kc(() => keys.wrap({ ...args, toDh: b64u.enc(new Uint8Array(65).fill(4)) }))) === 'format' && (await kc(() => keys.wrap({ ...args, by: { did: A.did, pub: A.pub, sign: A.sign } }))) === 'format' && (await kc(() => keys.unwrap(w, { ...ctx, me: { did: B.did, pub: B.pub } }))) === 'format');
@@ -237,7 +246,7 @@ async function cases(arg) {
     const paper = await keys.openRecovery(r.secret.toLowerCase().replace(/ /g, '-'), r.bundle, r.pub), thing = { n: 1 };
     t('openRecovery(): the right secret gives a Device named "recovery" that signs as the log\'s recovery key', paper.did === 'recovery' && paper.pub.sign === r.pub.sign && (await keys.verify(r.pub.sign, 'log', thing, await paper.sign('log', thing))) && Object.isFrozen(paper));
     const admin = await dev(), tid = newTid(), sc = keys.newScope(), w = await keys.wrap({ tid, s: 'team', e: 1, key: sc.key, blind: sc.blind, to: 'recovery', toDh: r.pub.dh, by: admin });
-    t('…and opens the wraps made for "recovery"', eq((await keys.unwrap(w, { tid, me: paper, byPub: admin.pub.sign, kc: await keys.kcOf(sc.key) })).key, sc.key));
+    t('…and opens the wraps made for "recovery"', eq((await keys.unwrap(w, { tid, me: paper, byPub: admin.pub.sign, kc: await keys.kcOf(sc.key, sc.blind) })).key, sc.key));
     t('openRecovery(): also with the bundle as bytes, and with the log\'s key check beside the public keys', (await keys.openRecovery(r.secret, b64u.dec(r.bundle), { ...r.pub, kc: r.kc })).did === 'recovery');
     const or = (secret, bundle, p) => kc(() => keys.openRecovery(secret, bundle, p));
     t('a wrong secret does not open the bundle', (await or(r2.secret, r.bundle, r.pub)) === 'open' && (await or(flat.slice(0, 31) + (flat[31] === '0' ? '1' : '0'), r.bundle, r.pub)) === 'open' && (await or('not a secret', r.bundle, r.pub)) === 'open' && (await or(r.secret, r.bundle, { ...r.pub, kc: r2.kc })) === 'open');
@@ -265,7 +274,7 @@ async function cases(arg) {
     t('the package by hand: VXP1, laid out as the bundle, sealed under HKDF(secret, salt, "vdex-org link v1")', byHand.magic === 'VXP1' && byHand.length === 112 && b64u.dec(byHand.dh).length === 32);
     t('openLink(): the link\'s secret gives a Device named link:<mid> that signs as the invitation\'s link key', opened.did === 'link:' + mid && (await keys.verify(l.pub.sign, 'link', thing, await opened.sign('link', thing))) && (await keys.verify(l.pub.sign, 'link', thing, await log.linkProof(l.device, { tid, mid, did: thing.did, prev: 'p' }))) && (await keys.openLink(b64u.enc(read.secret), b64u.dec(l.pack), l.pub, mid)).did === 'link:' + mid);
     const admin = await dev(), sc = keys.newScope(), w = await keys.wrap({ tid, s: 'bookings', e: 2, key: sc.key, blind: sc.blind, to: 'link:' + mid, toDh: l.pub.dh, by: admin });
-    t('…and opens the wraps made for the link', eq((await keys.unwrap(w, { tid, me: opened, byPub: admin.pub.sign, kc: await keys.kcOf(sc.key) })).blind, sc.blind));
+    t('…and opens the wraps made for the link', eq((await keys.unwrap(w, { tid, me: opened, byPub: admin.pub.sign, kc: await keys.kcOf(sc.key, sc.blind) })).blind, sc.blind));
     const ol = (secret, pack, p, m = mid) => kc(() => keys.openLink(secret, pack, p, m));
     t('a wrong secret, another link\'s package, an altered package, or a bundle in its place does not open', (await ol(rndBytes(16), l.pack, l.pub)) === 'open' && (await ol(read.secret, l2.pack, l.pub)) === 'open' && (await ol(read.secret, l.pack.slice(0, -4) + 'AAAA', l.pub)) === 'open' && (await ol(read.secret, 'VXB1' + l.pack.slice(4), l.pub)) === 'open' && (await ol(read.secret.subarray(1), l.pack, l.pub)) === 'open' && (await ol(read.secret, l.pack, l.pub, 'sam')) === 'open');
     t('mismatched public halves: the package\'s numbers must be the private halves of the keys in the log\'s invitation', (await ol(read.secret, l.pack, { sign: l2.pub.sign, dh: l.pub.dh })) === 'open' && (await ol(read.secret, l.pack, { sign: l.pub.sign, dh: l2.pub.dh })) === 'open');
@@ -387,6 +396,15 @@ async function cases(arg) {
     await P('step 7, stale-head: a newer version that names an older head than the version held', 'stale-head', w, { ver: 2, pv: pv1, head: w.head(w.state.n - 1) }, holds, { ver: 2, pv: pv1 });
     await P('step 8, chain: a version 2 that replaces another version 1 than the one this device holds (two version 1s were handed out)', 'chain', w, { ver: 2, pv: pv1b }, holds, { ver: 2, pv: pv1 });
     t('step 8: where the version before is not held, there is nothing to compare', (await ec(async () => env.openRecord(await forge(w, { ver: 3, pv: pv1b }), w.ctx(holds)))) === 'ok' && (await ec(async () => env.openRecord(await forge(w, { ver: 2, pv: pv1b }), w.ctx({ floor: () => 1 })))) === 'ok');
+    // What a record says about history is its writer's word: the signature is checked first, and the refusal names the signer.
+    const errOf = async fn => { try { await fn(); return { code: 'ok' }; } catch (e) { return { code: e.code, detail: e.detail, by: e.by }; } };
+    const wrongHh = { inner: i => { i.hh = id22(); } };
+    const hhSigned = await errOf(async () => env.openRecord(await forge(w, { by: sam.d, ...wrongHh }), w.ctx())), hhForged = await errOf(async () => env.openRecord(await forge(w, { by: sam.d, signer: stranger, ...wrongHh }), w.ctx())), hhAltered = await errOf(async () => env.openRecord(await forge(w, { by: sam.d, signed: i => { i.hh = id22(); } }), w.ctx()));
+    t('a record that names another hash for a number this device holds: with its writer\'s signature it is refused as `writer` (head) and the error names the signing device; with the hash put in by anyone else it is only a bad signature', hhSigned.code === 'writer' && hhSigned.detail === 'head' && hhSigned.by === sam.d.did && hhForged.code === 'sig' && hhForged.by === undefined && hhAltered.code === 'sig' && hhAltered.by === undefined, JSON.stringify([hhSigned, hhForged, hhAltered]));
+    const pvSigned = await errOf(async () => env.openRecord(await forge(w, { by: sam.d, ver: 2, pv: pv1b }), w.ctx(holds))), pvForged = await errOf(async () => env.openRecord(await forge(w, { by: sam.d, ver: 2, pv: pv1b, signer: stranger }), w.ctx(holds)));
+    t('…and a version that replaces another than the one held: `chain`, naming the signing device; without the writer\'s signature, a bad signature', pvSigned.code === 'chain' && pvSigned.by === sam.d.did && pvForged.code === 'sig' && pvForged.by === undefined, JSON.stringify([pvSigned, pvForged]));
+    const plainNo = [await errOf(async () => env.openRecord(await forge(w, { by: stranger }), w.ctx())), await errOf(async () => env.openRecord(await forge(w, { by: pat.d }), w.ctx())), await errOf(async () => env.openRecord(await forge(w, { ver: 2, pv: pv1, head: w.head(w.state.n - 1) }), w.ctx(holds))), await errOf(async () => env.openRecord(await forge(w, { body: { id: 'b1', date: '2026-12-02', crew: 'everyone' } }), w.ctx()))];
+    t('…while a refusal that is not about history names nobody (a stranger, a member without the scope, an older head, a bad body)', plainNo.map(e => e.code).join() === 'writer,writer,stale-head,shape' && plainNo.every(e => e.by === undefined), JSON.stringify(plainNo));
     // step 9
     await P('step 9, shape: a body the kind\'s shape refuses (a booking whose crew is not a list)', 'shape', w, { body: { id: 'b1', date: '2026-12-02', crew: 'everyone' } });
     await P('step 9, shape: a body that is another record than its id names', 'shape', w, { body: { id: 'b2', date: '2026-12-02' } });
@@ -454,6 +472,14 @@ async function cases(arg) {
     await P('after: this device holds another message at that place (swapped or reordered)', 'chain', w, { after: prev }, { heldAt: () => ({ id: id22(), mid: pat.mid }) }, { after: prev }, { heldAt: () => ({ id: prevId, mid: pat.mid }) });
     await P('after: this device holds that message there, by another author', 'chain', w, { after: prev }, { heldAt: () => ({ id: prevId, mid: sam.mid }) }, { after: prev }, { heldAt: () => ({ id: prevId, mid: pat.mid }) });
     await P('after: this device has fetched that part of the room and nothing is there (left out): hole', 'hole', w, { after: prev }, { heldAt: () => null }, { after: prev }, { heldAt: () => undefined });
+    // the same for a message: signature first; then the hash it names, its place and the message before it, each naming the signer
+    const mErr = async (o, over = {}) => { try { await env.openMessage(await forgeMsg(w, o), w.ctx(over)); return { code: 'ok' }; } catch (e) { return { code: e.code, detail: e.detail, by: e.by }; } };
+    const mh = await mErr({ by: sam.d, room: ROOM, inner: i => { i.hh = id22(); } }), mhForged = await mErr({ by: sam.d, room: ROOM, signer: stranger, inner: i => { i.hh = id22(); } });
+    const ma = [await mErr({ by: sam.d, room: ROOM, after: [5, prevId, pat.mid] }), await mErr({ by: sam.d, room: ROOM, after: prev }, { heldAt: () => ({ id: id22(), mid: pat.mid }) }), await mErr({ by: sam.d, room: ROOM, after: prev }, { heldAt: () => null }), await mErr({ by: sam.d, ver: 2, edited: { by: sam.mid, at }, after: [3, MSG.slice(1) + 'A', pat.mid] }, seen)];
+    const maForged = [await mErr({ by: sam.d, room: ROOM, after: prev, signer: stranger }, { heldAt: () => ({ id: id22(), mid: pat.mid }) }), await mErr({ by: sam.d, room: ROOM, after: prev, signer: stranger }, { heldAt: () => null })];
+    t('a message that names another hash for a number this device holds, another message before it, or another place than its version before: refused as before (`writer` head, `chain`), and each error names the signing device', mh.code === 'writer' && mh.detail === 'head' && mh.by === sam.d.did && ma.map(e => e.code).join() === 'chain,chain,hole,chain' && [ma[0], ma[1], ma[3]].every(e => e.by === sam.d.did), JSON.stringify([mh, ma]));
+    t('…but one that names a place where this device holds nothing (`hole`) names nobody: the server numbers the messages, so a place left out is never its writer\'s word', ma[2].code === 'hole' && ma[2].by === undefined, JSON.stringify(ma[2]));
+    t('…and without its writer\'s signature each is only a bad signature, naming nobody', mhForged.code === 'sig' && mhForged.by === undefined && maForged.every(e => e.code === 'sig' && e.by === undefined), JSON.stringify([mhForged, maForged]));
     let asked = null; await env.openMessage(await forgeMsg(w, { by: sam.d, room: ROOM, after: prev }), w.ctx({ heldAt: (room, seq) => { asked = [room, seq]; return { id: prevId, mid: pat.mid }; } }));
     t('after: the device is asked for the room and the number the message names', same(asked, [ROOM, 4]));
     await P('after: malformed (a number with no message, or a message at number 0)', 'format', w, { after: [4, '', ''] }, {}, { after: [0, '', ''] });
@@ -656,7 +682,7 @@ async function cases(arg) {
     const file = env.newFile(), plain = rndBytes(40);
     return { device: { did: d.did, pub: d.pub, jwk: d.jwk }, signed: { obj, sig: await me.sign('log', obj), hash: await keys.hashOf(obj), canon: keys.canon(obj) }, safety: await keys.safetyCode(tid, d.did),
       recovery: { secret: r.secret, bundle: r.bundle, pub: r.pub, kc: r.kc }, link: { url: l.url, pack: l.pack, pub: l.pub, tid, mid },
-      scope: { key: b64u.enc(sc.key), blind: b64u.enc(sc.blind), kc: await keys.kcOf(sc.key), rid, k: await keys.blindOf(sc.blind, rid) },
+      scope: { key: b64u.enc(sc.key), blind: b64u.enc(sc.blind), kc: await keys.kcOf(sc.key, sc.blind), rid, k: await keys.blindOf(sc.blind, rid) },
       wrap: await keys.wrap({ tid, s: 'money', e: 3, key: sc.key, blind: sc.blind, to: d.did, toDh: d.pub.dh, by: tm.admin }), wrapBy: tm.admin.pub.sign,
       wrapR: await keys.wrap({ tid, s: 'team', e: 1, key: sc.key, blind: sc.blind, to: 'recovery', toDh: r.pub.dh, by: tm.admin }),
       team: { tid, genesis: tm.entries[0], ring: Object.fromEntries(SCOPES.map(s => [s, { blind: b64u.enc(tm.ring[s].blind), keys: { 1: b64u.enc(tm.ring[s].keys[1]) } }])), rid, body, record, tomb, msg: { ...msg, seq: 1, mid: tm.adminMid } },
@@ -672,7 +698,7 @@ async function cases(arg) {
     await run('the recovery bundle', async () => { const p = await keys.openRecovery(f.recovery.secret, f.recovery.bundle, { ...f.recovery.pub, kc: f.recovery.kc }); const k = await keys.unwrap(f.wrapR, { tid: f.team.tid, me: p, byPub: f.wrapBy, kc: f.scope.kc }); return p.did === 'recovery' && b64u.enc(k.key) === f.scope.key && (await keys.verify(f.recovery.pub.sign, 'log', f.signed.obj, await p.sign('log', f.signed.obj))); });
     await run('the recovery bundle, by hand', async () => { const p = await rawPair(f.recovery.bundle, uncrock(f.recovery.secret), 'vdex-org recovery v1'); return p.magic === 'VXB1' && eq((await rawUnwrap(f.wrapR, f.team.tid, privJwk(p.dh, f.recovery.pub.dh), f.recovery.pub.dh)).blind, b64u.dec(f.scope.blind)); });
     await run('the join link and its package', async () => { const rl = keys.readLink(f.link.url.slice(f.link.url.indexOf('#'))); const p = await keys.openLink(rl.secret, f.link.pack, f.link.pub, rl.mid); return rl.tid === f.link.tid && rl.mid === f.link.mid && p.did === 'link:' + f.link.mid && (await keys.verify(f.link.pub.sign, 'link', f.signed.obj, await p.sign('link', f.signed.obj))); });
-    await run('the scope\'s key check and blind id', async () => (await keys.kcOf(b64u.dec(f.scope.key))) === f.scope.kc && (await keys.blindOf(b64u.dec(f.scope.blind), f.scope.rid)) === f.scope.k);
+    await run('the scope\'s key check and blind id', async () => (await keys.kcOf(b64u.dec(f.scope.key), b64u.dec(f.scope.blind))) === f.scope.kc && (await keys.blindOf(b64u.dec(f.scope.blind), f.scope.rid)) === f.scope.k);
     await run('the wrap', async () => { const k = await keys.unwrap(f.wrap, { tid: f.team.tid, me: await keys.openDevice(f.device.jwk, f.device.pub), byPub: f.wrapBy, kc: f.scope.kc }); return b64u.enc(k.key) === f.scope.key && b64u.enc(k.blind) === f.scope.blind; });
     await run('the wrap, by hand', async () => { const k = await rawUnwrap(f.wrap, f.team.tid, privJwk(f.device.jwk.dh.d, f.device.pub.dh), f.device.pub.dh); return k.magic === 'VXW1' && k.scope === 5 && k.epoch === 3 && k.length === 166 && b64u.enc(k.key) === f.scope.key; });
     const ring = Object.fromEntries(Object.entries(f.team.ring).map(([s, r]) => [s, { blind: b64u.dec(r.blind), keys: { 1: b64u.dec(r.keys[1]) } }]));
@@ -758,7 +784,7 @@ const VECTORS = [
       "pub": {"sign": "BM42EyT9sBUqEnWxmOrXjhM_M37b3DTorHWs7dUvvYzuz4J1WQz2CdAMQDN3VpSvUnoVzQa__zcCoHNcTYWxgvY", "dh": "BHQAwRIrtgGf8oRAFwtr6qvyPahCSiN9zlVf_gJBsuXuLTXovF4QtkYHrab7rbqoGngMzRyTAKYqz7NUQglwZXQ"},
       "tid": "t_DSC1roFRlrTCmW5sgf2Xs7",
       "mid": "m_94nUzbnbU9KXlkrZ" },
-    "scope": {"key": "x3b2K3vN4FxINwGHjycCchjZN4WisDlBM5fMP4YDch8", "blind": "UHnmI5o7ljOg852wWuMP8EBJpE1I8k74YzIzd0ykmFM", "kc": "c0Ny6MME0FFS-OLjV-e5tA", "rid": "booking:k3f9", "k": "Ckae-znqkEWs3P1vCFoB5X"},
+    "scope": {"key": "x3b2K3vN4FxINwGHjycCchjZN4WisDlBM5fMP4YDch8", "blind": "UHnmI5o7ljOg852wWuMP8EBJpE1I8k74YzIzd0ykmFM", "kc": "_gV3FU8eusyw2xUWU6Bb2w", "rid": "booking:k3f9", "k": "Ckae-znqkEWs3P1vCFoB5X"},
     "wrap": {
       "s": "money",
       "e": 3,
@@ -807,7 +833,7 @@ const VECTORS = [
       "pub": {"sign": "BNgjwYkPeOo8UjXmqm5K5ff48cc2XZ93yJ1Q4GQU64K-XawRTBsigxt_GAHg30HtY6dTQpgxrCMwBgvR-nO4Yaw", "dh": "BF7IFB554_NRkL8H9gxupWAlLnv9ptQ9vL4XyFmeERTtgWsJxxuu7CIHCahKgnG-xkd9HmuTSP5aXOY-GVMcswY"},
       "tid": "t_au6PtPQ5oc43ucMhZ7R8V6",
       "mid": "m_n1tPRzbsGJdyFAju" },
-    "scope": {"key": "DG0hGEqPrmplu_gl-aZeflwHQUPOwFEwaw0N9p1e868", "blind": "xsFWnBuuwT2rRQKc_GJcbHLPBXpT-xYdI_7eb0Q0-6A", "kc": "q5eX1F9y3OJCvbUjmfiucg", "rid": "booking:k3f9", "k": "6664ROSKIwayt8BtldOFkm"},
+    "scope": {"key": "DG0hGEqPrmplu_gl-aZeflwHQUPOwFEwaw0N9p1e868", "blind": "xsFWnBuuwT2rRQKc_GJcbHLPBXpT-xYdI_7eb0Q0-6A", "kc": "hgJvGHBglRC8gdKqebCWzQ", "rid": "booking:k3f9", "k": "6664ROSKIwayt8BtldOFkm"},
     "wrap": {
       "s": "money",
       "e": 3,
