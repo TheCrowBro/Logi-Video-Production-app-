@@ -26,7 +26,7 @@ import * as sync from './sync.js';
 import * as outbox from './outbox.js';
 import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf } from './proto.js';
-import { b64u, newScope, kcOf, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
+import { b64u, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
 
@@ -37,8 +37,9 @@ const ls = { get: k => { try { return localStorage.getItem(k); } catch { return 
 const spaceMark = () => { try { const v = JSON.parse(ls.get(STORAGE.space)); return v && v.v === 1 && /^t_[A-Za-z0-9_-]{22}$/.test(v.tid) ? v : null; } catch { return null; } };
 const random = n => crypto.getRandomValues(new Uint8Array(n));
 const newMid = () => 'm_' + b64u.enc(random(12));
-const ringOut = ring => Object.fromEntries(Object.entries(ring).map(([s, r]) => [s, { blind: b64u.enc(r.blind), keys: Object.fromEntries(Object.entries(r.keys).map(([e, k]) => [e, b64u.enc(k)])) }]));
-const ringIn = kept => Object.fromEntries(Object.entries(kept || {}).map(([s, r]) => [s, { blind: b64u.dec(r.blind), keys: Object.fromEntries(Object.entries(r.keys).map(([e, k]) => [e, b64u.dec(k)])) }]));
+const b64s = (o, f) => Object.fromEntries(Object.entries(o).map(([e, k]) => [e, f(k)]));
+const ringOut = ring => Object.fromEntries(Object.entries(ring).map(([s, r]) => [s, { blind: b64u.enc(r.blind), keys: b64s(r.keys, b64u.enc), ...(r.blinds ? { blinds: b64s(r.blinds, b64u.enc) } : {}) }]));
+const ringIn = kept => Object.fromEntries(Object.entries(kept || {}).map(([s, r]) => [s, { blind: b64u.dec(r.blind), keys: b64s(r.keys, b64u.dec), ...(r.blinds ? { blinds: b64s(r.blinds, b64u.dec) } : {}) }]));
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 // The mark that keeps the team's files offline (sw.js): an empty cache whose presence says "this device is in a team".
@@ -232,7 +233,7 @@ function makeTeam(x) {
           const r = x.newRec; if (!r) throw new Error('no new recovery key was made');
           const got = typedBack(r.secret, typed); if (!got.ok) return got;
           await logOp(() => ({ op: 'recovery', body: { sign: r.pub.sign, dh: r.pub.dh, kc: r.kc },
-            extra: { bundle: r.bundle, wraps: async next => { const out = []; for (const s of SCOPES) for (const e of Object.keys((x.ring[s] || { keys: {} }).keys).map(Number)) out.push(await wrap({ tid: x.tid, s, e, key: x.ring[s].keys[e], blind: x.ring[s].blind, to: 'recovery', toDh: next.recovery.dh, by: x.me })); return out; } } }));
+            extra: { bundle: r.bundle, wraps: async next => { const out = []; for (const s of SCOPES) for (const e of Object.keys((x.ring[s] || { keys: {} }).keys).map(Number)) out.push(await wrap({ tid: x.tid, s, e, key: x.ring[s].keys[e], blind: blindAt(x.ring[s], e), to: 'recovery', toDh: next.recovery.dh, by: x.me })); return out; } } }));
           x.newRec = null; outbox.drain(t).catch(oops);      // every scope is due now: the new keys follow at once
           return { ok: true };
         },
@@ -490,7 +491,7 @@ export const start = {
     const s = await api.session(); if (!s) throw new ApiError('unauthorised', { status: 401 });
     const db = await idb.open(), dev = await db.get('meta', 'device'), me = await openDevice(dev.jwk, dev.pub), mid = newMid(), rec = await newRecovery(), ring = {}, kcs = {}, wraps = [];
     const signedIn = ((await db.get('meta', 'session')) || {}).email;           // the address the code went to: the one the team's directory gets
-    for (const sc of SCOPES) { const k = newScope(); ring[sc] = { blind: k.blind, keys: { 1: k.key } }; kcs[sc] = await kcOf(k.key); }
+    for (const sc of SCOPES) { const k = newScope(); ring[sc] = { blind: k.blind, keys: { 1: k.key } }; kcs[sc] = await kcOf(k.key, k.blind); }
     const g = await genesis({ me, admin: { mid, ah: s.ah }, recovery: { sign: rec.pub.sign, dh: rec.pub.dh, kc: rec.kc }, kcs, terms: ORG_TERMS_VERSION, at: Date.now() });
     for (const sc of SCOPES) for (const [to, toDh] of [[me.did, me.pub.dh], ['recovery', rec.pub.dh]]) wraps.push(await wrap({ tid: g.tid, s: sc, e: 1, key: ring[sc].keys[1], blind: ring[sc].blind, to, toDh, by: me }));
     starting = { secret: rec.secret, sealed: { genesis: g.entry, tid: g.tid, mid, bundle: rec.bundle, wraps, ring: ringOut(ring), name: String(name || ''), email: signedIn || String(email || '').trim().toLowerCase(), terms: ORG_TERMS_VERSION } };
@@ -521,7 +522,7 @@ async function openWraps(tid, state, wraps, as, ring = {}) {
     try {
       await checkWrap(state, w);
       const m = memberOf(state, w.by), k = await unwrap(w, { tid, me: as, byPub: state.members[m].devices[w.by].sign, kc: (state.kcs[w.s] || {})[w.e] });
-      ring[w.s] = { blind: ring[w.s] ? ring[w.s].blind : k.blind, keys: { ...(ring[w.s] ? ring[w.s].keys : {}), [w.e]: k.key } };
+      ring[w.s] = ringWith(ring[w.s], w.e, k.key, k.blind);
     } catch { /* not a wrap this device takes: another holder's will do */ }
   }
   return ring;
@@ -530,7 +531,7 @@ async function myDevice() { const db = await idb.open(), dev = await db.get('met
 // Wraps of every key in `ring` for this device itself: how it gets them back after its cache is lost (§6.4).
 async function wrapsToSelf(tid, state, ring, me) {
   const out = [];
-  for (const s of scopesOf(state, me.did)) for (const e of Object.keys((ring[s] || { keys: {} }).keys).map(Number)) out.push(await wrap({ tid, s, e, key: ring[s].keys[e], blind: ring[s].blind, to: me.did, toDh: me.pub.dh, by: me }));
+  for (const s of scopesOf(state, me.did)) for (const e of Object.keys((ring[s] || { keys: {} }).keys).map(Number)) out.push(await wrap({ tid, s, e, key: ring[s].keys[e], blind: blindAt(ring[s], e), to: me.did, toDh: me.pub.dh, by: me }));
   return out;
 }
 async function postSelf(t, wraps) { for (let i = 0; i < wraps.length; i += LIMITS.wrapsBatch) { try { await t._.req('wraps', { body: { wraps: wraps.slice(i, i + LIMITS.wrapsBatch) } }); } catch (e) { if (!(e instanceof ApiError)) throw e; } } }

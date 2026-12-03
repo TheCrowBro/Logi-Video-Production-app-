@@ -17,7 +17,7 @@
 // engine, `team._` (described at the top of space.js); this file hangs its own part there as `team._.sync`.
 import * as store from '../store.js';
 import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, scopeOfKind, scopeOfRoom, mayWriteKind, roomOfBooking, WRAP_REFUSALS } from './proto.js';
-import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, canon, safetyCode, KeyError } from './keys.js';
+import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, blindAt, ringWith, canon, safetyCode, KeyError } from './keys.js';
 import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError } from './log.js';
 import { openRecord, openMessage, EnvelopeError } from './envelope.js';
 import { merge3, MergeError } from './merge3.js';
@@ -186,8 +186,9 @@ async function takeWraps(x, wraps, as = null) {
     try {
       await checkWrap(state, w);
       const k = await unwrap(w, { tid: x.tid, me, byPub: signKeyOf(state, w.by), kc: (state.kcs[w.s] || {})[w.e] });
-      if (held && !same(held.blind, k.blind)) why = 'open';             // a scope has one blind key for good: a second is not this scope's
-      else { x.ring[w.s] = { blind: held ? held.blind : k.blind, keys: { ...(held ? held.keys : {}), [w.e]: k.key } }; got++; }
+      // The log's check covers the blind key too, so a wrap that opens is never reported for differing from another.
+      x.ring[w.s] = ringWith(held, w.e, k.key, k.blind); got++;
+      if (held && !same(held.blind, x.ring[w.s].blind)) x.reblind = true;   // a lower epoch came with the scope's own blind key: places are worked out again
     } catch (e) { why = e instanceof OrgLogError ? e.why || 'writer' : e instanceof KeyError && WRAP_REFUSALS.includes(e.code) ? e.code : 'open'; }
     if (why && !as) await refuseWrap(x, w, why);
   }
@@ -210,7 +211,7 @@ async function wrapsFor(x, state, list, ring = x.ring) {
   for (const n of list) {
     const to = recipient(state, n.to), k = ring[n.s];
     if (!to || !k || !k.keys[n.e] || !holders(state, n.s).includes(n.to) || !(n.e >= 1 && n.e <= state.scopes[n.s].e)) continue;
-    out.push(await wrap({ tid: x.tid, s: n.s, e: n.e, key: k.keys[n.e], blind: k.blind, to: n.to, toDh: to.dh, by: x.me }));
+    out.push(await wrap({ tid: x.tid, s: n.s, e: n.e, key: k.keys[n.e], blind: blindAt(k, n.e), to: n.to, toDh: to.dh, by: x.me }));
   }
   return out;
 }
@@ -389,9 +390,10 @@ async function confirm(x, rid, sent) {
 }
 // Records that could not be opened for want of a key or of a log entry are tried again when either has come.
 async function retryHeld(x) {
-  const out = [];
+  const out = [], again = x.reblind;
+  if (again) { x.reblind = false; x.ridKey.clear(); await reopen(x); }   // the scope's blind key was put right: what is filed where is read again
   for (const row of [...x.rows.values()]) {
-    if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead')) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }); if (rid) out.push(rid); }
+    if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format'))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }); if (rid) out.push(rid); }
     else if (!row.ok && row.ver > 0 && row.ct) { if (await reopenRow(x, row)) out.push(row.rid); }
   }
   return out;

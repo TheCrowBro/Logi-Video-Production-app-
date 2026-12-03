@@ -15,7 +15,7 @@
 //  - Log entries are never queued signed: log() builds, signs and sends one now, on this device's own head, and builds
 //    it again if another device got there first.
 import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind } from './proto.js';
-import { b64u, blindOf, newScope, kcOf } from './keys.js';
+import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
 import { sealRecord, sealMessage, pvOf, EnvelopeError } from './envelope.js';
 import { check } from './shape.js';
@@ -157,7 +157,7 @@ async function dueWork(x) {
 }
 async function rotate(x, s) {
   if (!x.ring[s]) return;                                          // no key of this scope yet: another holder changes it
-  const key = newScope().key, kc = await kcOf(key); let e = 0, rest = [];
+  const key = newScope().key, blind = x.ring[s].blind, kc = await kcOf(key, blind); let e = 0, rest = [];   // a new key of the same scope: its blind key stays
   const did = x.me.did;
   const took = await doLog(x, st => {
     if (!st.scopes[s].due || !scopesOf(st, did).includes(s)) return null;
@@ -169,7 +169,7 @@ async function rotate(x, s) {
     } } };
   });
   if (!took) return;
-  x.ring[s] = { blind: x.ring[s].blind, keys: { ...x.ring[s].keys, [e]: key } };
+  x.ring[s] = ringWith(x.ring[s], e, key, blind);
   await x.db.put('meta', 'ring', x.ringOut());
   for (let i = 0; i < rest.length; i += LIMITS.wrapsBatch) { try { await x.req('wraps', { body: { wraps: rest.slice(i, i + LIMITS.wrapsBatch) } }); } catch (err) { if (!(err instanceof ApiError) || NET.includes(err.code)) throw err; } }
 }

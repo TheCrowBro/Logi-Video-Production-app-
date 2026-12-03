@@ -187,7 +187,7 @@ class Person {
   // this device and for the recovery key.
   async makeTeam() {
     const { keys, log, proto } = this.org.K, mid = 'm_' + rid22().slice(0, 16), recovery = await keys.newRecovery(), ring = {}, kcs = {};
-    for (const s of proto.SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key); }
+    for (const s of proto.SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key, k.blind); }
     const g = await log.genesis({ me: this.dev, admin: { mid, ah: this.ah }, recovery: { sign: recovery.pub.sign, dh: recovery.pub.dh, kc: recovery.kc }, kcs, terms: proto.ORG_TERMS_VERSION, at: this.org.now() });
     const wraps = [];
     for (const s of proto.SCOPES) for (const [to, toDh] of [[this.did, this.dev.pub.dh], ['recovery', recovery.pub.dh]]) wraps.push(await keys.wrap({ tid: g.tid, s, e: 1, key: ring[s].keys[1], blind: ring[s].blind, to, toDh, by: this.dev }));
@@ -205,7 +205,7 @@ class Person {
     const { keys } = this.org.K; let kept = 0;
     for (const w of wraps || []) {
       if (w.to !== this.did) continue;
-      try { const k = await keys.unwrap(w, { tid: this.tid, me: this.dev, byPub: this.signer(w.by), kc: (this.state.kcs[w.s] || {})[w.e] }); this.ring[w.s] = this.ring[w.s] || { blind: k.blind, keys: {} }; this.ring[w.s].keys[w.e] = k.key; kept++; } catch (e) { (this.refusedWraps = this.refusedWraps || []).push({ w, why: e.code }); }
+      try { const k = await keys.unwrap(w, { tid: this.tid, me: this.dev, byPub: this.signer(w.by), kc: (this.state.kcs[w.s] || {})[w.e] }); this.ring[w.s] = keys.ringWith(this.ring[w.s], w.e, k.key, k.blind); kept++; } catch (e) { (this.refusedWraps = this.refusedWraps || []).push({ w, why: e.code }); }
     }
     return kept;
   }
@@ -226,7 +226,7 @@ class Person {
   }
   async wraps(list, state = this.state) {
     const { keys, log } = this.org.K, out = [];
-    for (const n of list) { const to = log.recipient(state, n.to), k = this.ring[n.s]; if (!to || !k || !k.keys[n.e]) continue; out.push(await keys.wrap({ tid: this.tid, s: n.s, e: n.e, key: k.keys[n.e], blind: k.blind, to: n.to, toDh: to.dh, by: this.dev })); }
+    for (const n of list) { const to = log.recipient(state, n.to), k = this.ring[n.s]; if (!to || !k || !k.keys[n.e]) continue; out.push(await keys.wrap({ tid: this.tid, s: n.s, e: n.e, key: k.keys[n.e], blind: keys.blindAt(k, n.e), to: n.to, toDh: to.dh, by: this.dev })); }
     return out;
   }
   async supply() {
@@ -279,9 +279,9 @@ class Person {
     return r;
   }
   async rotate(s) {
-    const { keys, log } = this.org.K, key = keys.newScope().key, e = this.state.scopes[s].e + 1, kc = await keys.kcOf(key);
+    const { keys, log } = this.org.K, key = keys.newScope().key, e = this.state.scopes[s].e + 1, kc = await keys.kcOf(key, this.ring[s].blind);
     const entry = await this.entry('rotate', { s, e, kc }), next = await log.reduce(this.state, entry), was = this.ring[s];
-    this.ring[s] = { blind: was.blind, keys: { ...was.keys, [e]: key } };
+    this.ring[s] = keys.ringWith(was, e, key, was.blind);
     const wraps = await this.wraps(log.holders(next, s).map(to => ({ s, e, to })), next);
     const r = await this.api('POST', '/t/' + this.tid + '/log', { prev: this.state.head, entries: [entry], wraps });
     if (r.status === 200) await this.take([entry]); else this.ring[s] = was;
