@@ -982,20 +982,20 @@ async function partsGroup(browser, org) {
   await sheetIs(d.page, 'North Quay is paused on this device', 15000);
   s = await look(d.page);
   ok('the history alert says what happened, that nothing was deleted, and whom to tell', /This team’s history on the server does not match what this device saw\. Vdex has stopped syncing with it and has deleted nothing\. Tell your admin/.test(s.text) && s.buttons.includes('Remove North Quay from this device'), s);
-  ok('…without a way to check again in the engine, the screen is as it was', !s.buttons.includes('Check again'), s.buttons);
-  await closeSheet(d.page); await noSheet(d.page);
-  await d.page.evaluate(() => { window.__checks = []; window.vdexTeam.team.recheck = async () => { const say = window.__answers.shift(); window.__checks.push(say); if (say === 'throw') throw new Error('offline'); if (say === true) window.vdexTeam.team._.gone = ''; return say; }; window.__answers = [false, 'throw', true]; });
-  await raise(); await sheetIs(d.page, 'North Quay is paused on this device', 15000);
-  s = await look(d.page);
-  ok('with one, the alert has "Check again"', s.buttons.join() === 'Check again,Remove North Quay from this device', s.buttons);
+  ok('…and it has "Check again", the engine’s own recheck()', s.buttons.join() === 'Check again,Remove North Quay from this device' && await d.page.evaluate(() => typeof window.vdexTeam.team.recheck === 'function'), s.buttons);
+  // A watch on the engine's own recheck(). It answers by itself only when the case puts an answer in __force: a history
+  // that still does not match needs a server that lies, which this spec has not got (spec 133 proves recheck() itself).
+  await d.page.evaluate(() => { const t = window.vdexTeam.team, own = t.recheck; window.__checks = []; window.__force = [false]; t.recheck = async () => { if (window.__force.length) { const v = window.__force.shift(); window.__checks.push('forced ' + v); return v; } try { const v = await own(); window.__checks.push(v); return v; } catch (e) { window.__checks.push(e.name + ' ' + e.code); throw e; } }; });
   const said = () => d.page.evaluate(() => { const e = document.querySelector('.sheet .org-out-said'); return e ? e.textContent : null; });
   await tap(d.page, 'Check again'); await tryFor(async () => /still does not match/.test(await said() || ''), 5000);
-  ok('…a history that still does not match is said plainly, and nothing changes', await said() === 'It still does not match. Nothing was deleted. Tell your admin.' && (await look(d.page)).buttons.includes('Check again'), await said());
-  await tap(d.page, 'Check again'); await tryFor(async () => /could not check/.test(await said() || ''), 5000);
-  ok('…a check that could not be made says so', await said() === 'Vdex could not check just now. Check the connection and try again.', await said());
-  await tap(d.page, 'Check again'); await tryFor(async () => /checks out/.test(await said() || ''), 5000);
+  ok('…a history that still does not match is said plainly, and nothing changes', await said() === 'It still does not match. Nothing was deleted. Tell your admin.' && (await look(d.page)).buttons.includes('Check again') && await d.page.evaluate(() => window.vdexTeam.team._.gone) === 'alert', await said());
+  await d.ctx.setOffline(true);
+  await tap(d.page, 'Check again'); await tryFor(async () => /could not check/.test(await said() || ''), 8000);
+  ok('…a check that could not be made (no connection: the engine throws) says so, and the alert stays', await said() === 'Vdex could not check just now. Check the connection and try again.' && await d.page.evaluate(() => window.__checks[1] === 'ApiError offline' && window.vdexTeam.team._.gone === 'alert'), [await said(), await d.page.evaluate(() => window.__checks)]);
+  await d.ctx.setOffline(false);
+  await tap(d.page, 'Check again'); await tryFor(async () => /checks out/.test(await said() || ''), 15000);
   s = await look(d.page);
-  ok('…and one that verifies says the team is syncing again, and the button goes', await said() === 'The history checks out now. North Quay is syncing again on this device.' && !s.buttons.includes('Check again') && await d.page.evaluate(() => window.__checks.join()) === 'false,throw,true', [await said(), s.buttons]);
+  ok('…and one that verifies (the engine asks for the whole history and finds this device’s own in it) says the team is syncing again, the button goes, and the alert is cleared', await said() === 'The history checks out now. North Quay is syncing again on this device.' && !s.buttons.includes('Check again') && await d.page.evaluate(() => window.__checks.join() === 'forced false,ApiError offline,true' && window.vdexTeam.team._.gone === ''), [await said(), s.buttons, await d.page.evaluate(() => window.__checks)]);
   ok('no script error (kit@example.com)', real(d).length === 0, real(d));
   await d.ctx.close();
 
@@ -1009,6 +1009,17 @@ async function partsGroup(browser, org) {
   await addBooking(two, 'b2', 'TEAM-ONLY typed in the first tab');
   r = await tryFor(() => tab2.evaluate(async () => (await import('./js/store.js')).db.bookings.some(b => b.id === 'b2')), 10000);
   ok('…and what one tab writes the other shows', r === true);
+  // the history alert in both tabs, and "Check again" in the second: the engine's own recheck() goes through the tab
+  // that leads, and the first tab, told only by a change of the log, puts its sheet away and says why
+  const alarm = p => p.evaluate(() => { const x = window.vdexTeam.team._; x.gone = 'alert'; x.alert = { why: 'test', detail: '', at: Date.now() }; x.emit('alert', { ...x.alert }); });
+  await alarm(first); await alarm(tab2);
+  await sheetIs(first, 'Two Tabs is paused on this device', 15000); await sheetIs(tab2, 'Two Tabs is paused on this device', 15000);
+  await tap(tab2, 'Check again');
+  r = await tryFor(async () => { const t = await tab2.evaluate(() => { const e = document.querySelector('.sheet .org-out-said'); return e ? e.textContent : ''; }); return /checks out/.test(t) && t; }, 15000);
+  ok('the alert in two tabs: "Check again" in one says the history checks out', r === 'The history checks out now. Two Tabs is syncing again on this device.', r);
+  await noSheet(first, 15000).catch(() => {});
+  s = await look(first);
+  ok('…and the other tab’s sheet goes by itself, with a line that says so, and both are in the team again', !s.sheet && /The history checks out now\. Two Tabs is syncing again on this device\./.test(s.toast) && await first.evaluate(() => window.vdexTeam.team._.gone === '') && await tab2.evaluate(() => window.vdexTeam.team._.gone === ''), s);
   await tab2.close(); await first.close();
   // the copy gone (the browser cleared it): said at the next start, and the person's own Vdex opens
   const blank = await two.ctx.newPage(); await blank.goto(URL0 + 'privacy.html');
@@ -1351,7 +1362,7 @@ async function smallGroup(browser, org) {
   await tap(d2.page, 'I have the recovery key'); await sheetIs(d2.page, 'Your recovery key'); await step(d2, 'Your recovery key (typing it in)');
   await d2.ctx.close();
   // an out-of-team sheet at 320 px
-  await d.page.evaluate(() => { const x = window.vdexTeam.team._; x.gone = 'alert'; x.alert = { why: 'test', detail: '', at: Date.now() }; window.vdexTeam.team.recheck = async () => false; x.emit('alert', { ...x.alert }); });
+  await d.page.evaluate(() => { const x = window.vdexTeam.team._; x.gone = 'alert'; x.alert = { why: 'test', detail: '', at: Date.now() }; x.emit('alert', { ...x.alert }); });
   await sheetIs(d.page, 'Wide Angle Weddings & Corporate Films is paused on this device', 15000); await step(d, 'the history alert');
   ok('no script error (320 px)', real(d).length === 0, real(d));
 

@@ -31,6 +31,7 @@ let drumFor = 'personal';   // whose sections the drum holds: js/app.js makes th
 let switching = false;      // this module is changing the space right now
 let offs = [];              // what to undo when the team is let go
 let sw = null, popup = null, rows = [], paused = false;
+let outSheet = null, checking = false;   // the out-of-team sheet on show; a "Check again" of this tab under way
 const name = () => (team && team.name) || 'Your team';
 const shown = () => !!team && !!(store.spaceShown ? store.spaceShown() : null) && store.spaceShown() === team.id;
 // Why this device is out of its team, if it is: 'removed' | 'ended' | 'alert' | ''. (The engine's own word: the Team
@@ -315,8 +316,8 @@ export function outNote() {
   const said = h('p', { class: 'org-out-said', role: 'status' });
   const again = why === 'alert' && typeof t.recheck === 'function' && h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     again.disabled = true; said.textContent = 'Checking the team’s history…';
-    let ok = null; try { ok = await t.recheck(); } catch { ok = null; }
-    again.disabled = false;
+    let ok = null; checking = true; try { ok = await t.recheck(); } catch { ok = null; } finally { checking = false; }
+    again.disabled = false; if (ok === true) outSheet = null;   // (this sheet says it itself, and stays until it is closed)
     said.textContent = ok === true ? `The history checks out now. ${name()} is syncing again on this device.` : ok === false ? 'It still does not match. Nothing was deleted. Tell your admin.' : 'Vdex could not check just now. Check the connection and try again.';
     if (ok === true) { again.closest('.actions').remove(); follow(); }
   } }, 'Check again');
@@ -324,11 +325,17 @@ export function outNote() {
     waiting.length ? h('div', { class: 'org-waiting' }, h('p', null, 'These changes had not been sent, so the team does not have them. Copy what you need:'), h('ul', null, waiting.map(i => h('li', null, h('strong', null, String(i.what)), i.text ? h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text) : null)))) : null,
     h('div', { class: 'actions' }, again, h('button', { class: 'btn danger', type: 'button', onclick: removeAsk }, `Remove ${name()} from this device`)));
 }
+// The alert cleared by a "Check again" of another tab (or of Account's note): the engine says so only with a change of
+// the log, and this tab's sheet goes with a line that says it.
+function cleared(e) {
+  if (!e || !e.log || checking || goneWhy() || !outSheet || !outSheet.el.isConnected) return;
+  outSheet.close(); outSheet = null; toast(`The history checks out now. ${name()} is syncing again on this device.`);
+}
 async function sayOut() {
   await clear();
   const why = goneWhy(); if (!why || !team) return;
   await css('shell');
-  sheet(OUT[why](name())[0], outNote());
+  outSheet = sheet(OUT[why](name())[0], outNote());
 }
 
 function letGo() {
@@ -336,7 +343,7 @@ function letGo() {
   for (const off of offs.splice(0)) { try { off(); } catch { /* gone */ } }
   if (sw) sw.remove(); sw = null;
   for (const [row] of rows) row.remove(); rows = [];
-  team = null; window.vdexTeam = null; window.logiHook = null;
+  team = null; window.vdexTeam = null; window.logiHook = null; outSheet = null;
   follow();
   dispatchEvent(new Event('org-change'));          // Settings → Account draws itself again
 }
@@ -350,7 +357,7 @@ export async function open(t, { front = false } = {}) {
     css('shell');
     drawSwitch(); wrapGo();
     let soon = 0;                                // (a change is said before it is in the queue: what waits is counted a moment later)
-    const redraw = e => { if (shown() && e && ((e.rids && e.rids.length) || e.log)) store.touch(); follow(); clearTimeout(soon); soon = setTimeout(paint, 400); };   // the store has no redraw for a team's change: this is it
+    const redraw = e => { if (shown() && e && ((e.rids && e.rids.length) || e.log)) store.touch(); cleared(e); follow(); clearTimeout(soon); soon = setTimeout(paint, 400); };   // the store has no redraw for a team's change: this is it
     offs.push(t.on('change', redraw), t.on('unread', () => paint()), t.on('sync', () => follow()),          // (a page's key can come with a sync that brings nothing else: the drum follows)
       t.on('billing', () => paint()), t.on('notice', () => paint()),
       t.on('gone', ({ why }) => { if (why === 'left') letGo(); else { follow(); sayOut(); } }), t.on('alert', () => { follow(); sayOut(); }));
