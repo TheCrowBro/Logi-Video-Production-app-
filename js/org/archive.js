@@ -132,6 +132,8 @@ function chatOf(msgs, name, title, leftOut = null) {
 // What a copy made without them leaves out (rulings-7, 8): the numbers of the messages this device could not read and
 // check, and the files the server holds that no message here names (by id and size: only a message carries a name).
 const leftOutOf = plan => ({ messages: plan.holeSeqs, files: plan.missing.map(f => ({ id: f.fid, size: Number(f.size) || 0 })) });
+// Is all that a copy would leave out among what the admin was asked about (`agreed`, a leftOut)?
+const within = (l, agreed) => { if (!agreed) return false; const seqs = new Set(agreed.messages || []), ids = new Set((agreed.files || []).map(f => f.id)); return l.messages.every(n => seqs.has(n)) && l.files.every(f => ids.has(f.id)); };
 const leftOutWords = l => [l.messages.length ? `${plural(l.messages.length, 'message', 'messages')} this device could not read and check (number${l.messages.length > 1 ? 's' : ''} ${l.messages.join(', ')} of the chat)` : '',
   l.files.length ? `${plural(l.files.length, 'file', 'files')} that no message names (${l.files.map(f => 'file ' + f.id + ', ' + sizeText(f.size)).join('; ')})` : ''].filter(Boolean).join(' and ');
 // A booking skipped because the copy would not be whole: when that was first and last seen, on this device, in the
@@ -383,8 +385,10 @@ async function archiveRun(how, opts = {}) {
     try { now = await serverRoom(team, plan.room); }
     catch (e) { throw new Trouble('The team’s server could not be asked whether the chat of “' + titleOf(b) + '” is still as it was copied. Nothing was deleted.', 'net'); }
     if (now.some(m => m.seq > plan.top)) throw new Skip('A new message arrived in the chat of “' + titleOf(b) + '” while it was being archived. Tap again to archive it with that message.', 'moved');
-    const copied = new Map(plan.msgs.map(m => [m.seq, m]));
-    if (now.some(m => { const c = copied.get(m.seq); return !c || c.id !== m.id || c.ver !== m.ver; })) throw new Skip('A message in the chat of “' + titleOf(b) + '” was changed while it was being archived, so this copy is not the chat as it is now. Nothing was deleted. Tap again to archive it as it is now.', 'moved');
+    // A message the admin chose to leave out (one this device could not read and check) is still on the server, and is
+    // not in the copy: that is the one left out, not a change. (A change to it moves the room's counter, below.)
+    const copied = new Map(plan.msgs.map(m => [m.seq, m])), left = new Set(plan.leftOut ? plan.leftOut.messages : []);
+    if (now.some(m => { const c = copied.get(m.seq); return c ? c.id !== m.id || c.ver !== m.ver : !left.has(m.seq); })) throw new Skip('A message in the chat of “' + titleOf(b) + '” was changed while it was being archived, so this copy is not the chat as it is now. Nothing was deleted. Tap again to archive it as it is now.', 'moved');
     // The server takes it only at the room's change counter the copy was made at (rulings-7, 9).
     let r;
     try { r = await team.admin.archive(b.id, { how, size, where, v: plan.v }); }
@@ -404,7 +408,8 @@ async function archiveRun(how, opts = {}) {
     const vs = new Map();
     for (const room of new Set(rooms.values())) { let v = 0; try { v = Number((await team._.req('room', { params: { room }, query: { limit: 1 }, quiet: true })).v) || 0; } catch (e) { if (!(e && e.name === 'ApiError' && e.code === 'not-found')) throw e; } vs.set(room, v); }
     const server = await readServer(team, { rooms: new Set(rooms.values()), recs: false, signal }); server.v = vs;
-    const without = opts.without instanceof Set ? opts.without : new Set();
+    // The bookings the admin said yes to archiving without what was missing, each with what the question named.
+    const without = opts.without instanceof Map ? opts.without : new Map();
     const pickName = (() => { const u = uniquer(); return n => u(n + '.zip').slice(0, -4); })(), when = dayText(new Date());
     for (const b of due) {
       if (signal.aborted) throw new Stopped();
@@ -413,6 +418,14 @@ async function archiveRun(how, opts = {}) {
     }
     async function one(b) {
       const plan = planBooking(team, b, rooms.get(b.id), server, pickName, without.has(b.id));
+      if (plan.leftOut && !within(plan.leftOut, without.get(b.id))) {
+        // More is missing than the question named (an upload or a message came between it and the yes): the yes was
+        // not to that. Nothing is left out unasked: the card asks again, naming it all (rulings-7, 8).
+        const leftOut = leftOutOf(plan), ready = await noteSkip(team, b.id, leftOut);
+        const e = new Skip(`More of the chat of “${titleOf(b)}” could not be copied since you were asked: ${leftOutWords(leftOut)}. Nothing was deleted.`, 'more');
+        if (ready) e.without = leftOut;
+        throw e;
+      }
       if ((plan.holes > 0 || plan.missing.length) && !plan.leftOut) {
         // Not whole: skipped, and noted. Skipped again a day or more after the first time, the card offers to archive
         // it without what is missing, naming it (rulings-7, 8). Nothing is ever left out without that yes.
@@ -517,7 +530,7 @@ const skippedEls = (run, opts = {}) => run.skipped.map(s => h('div', { class: 'o
     ? h('div', { class: 'org-arch-without', role: 'group', 'aria-label': 'Archive without them' },
       h('p', { class: 'small org-arch-ask' }, `Archive “${s.title}” without ${leftOutWords(s.without)}? They are left out of the copy and deleted from the team’s server with the chat. The copy’s README and chat.json list them.`),
       h('div', { class: 'org-actions' },
-        h('button', { class: 'btn danger small', type: 'button', 'data-fk': 'org-arch-without-yes-' + s.id, onclick: () => { askWithout = ''; archiveRun(run.how || 'drive', { ...opts, without: new Set([s.id]) }); } }, 'Archive without them'),
+        h('button', { class: 'btn danger small', type: 'button', 'data-fk': 'org-arch-without-yes-' + s.id, onclick: () => { askWithout = ''; archiveRun(run.how || 'drive', { ...opts, without: new Map([[s.id, s.without]]) }); } }, 'Archive without them'),
         h('button', { class: 'btn ghost small', type: 'button', 'data-fk': 'org-arch-without-no-' + s.id, onclick: () => { askWithout = ''; tell(); } }, 'Not now')))
     : h('button', { class: 'btn ghost small', type: 'button', 'data-fk': 'org-arch-without-' + s.id, onclick: () => { askWithout = s.id; tell(); } }, 'Archive without them')) : null));
 // card(el, opts) → destroy(): the Team page's Archive card. For the admin: what waits, the two ways to archive, the run
