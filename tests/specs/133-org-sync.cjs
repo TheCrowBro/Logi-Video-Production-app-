@@ -1369,7 +1369,10 @@ async function hostileGroup(browser, org) {
   // --- a wrap that was tampered with is refused and reported; a wrap kept back means waiting, never garbage ---
   let bend = 1, refusedPosts = 0; b.ctx.on('request', q => { if (/wraps\/refuse$/.test(new URL(q.url()).pathname)) refusedPosts++; });
   undo = await rewrite(b, p => p.endsWith('/sync'), body => (bend > 0 && (body.wraps || []).length && bend-- ? { ...body, wraps: body.wraps.map(w => ({ ...w, ct: w.ct.slice(0, 60) + (w.ct[60] === 'A' ? 'B' : 'A') + w.ct.slice(61) })) } : null));
-  const rotate = () => a.page.evaluate(async () => { const e = O.team.state.scopes.gear.e, inv = await O.team.admin.invite({ email: 'tmp' + e + '.g@example.com', pages: ['gear'], link: true, mail: false }); await O.team.admin.uninvite(inv.mid); await O.settle(); await O.wait(() => O.team.state.scopes.gear.e === e + 1 && !O.team.state.scopes.gear.due, 8000); return O.team.state.scopes.gear.e; });
+  // (the admin's device changes the key: b's outbox waits meanwhile, or b, which holds the page too, may change it first and
+  // hold the new key without any wrap, which is what these cases take away: by every sign that is how one run after the shell's merge held it)
+  const rotate = async () => { await b.page.evaluate(() => O.outbox.pause()); return rotateNow(); };
+  const rotateNow = () => a.page.evaluate(async () => { const e = O.team.state.scopes.gear.e, inv = await O.team.admin.invite({ email: 'tmp' + e + '.g@example.com', pages: ['gear'], link: true, mail: false }); await O.team.admin.uninvite(inv.mid); await O.settle(); await O.wait(() => O.team.state.scopes.gear.e === e + 1 && !O.team.state.scopes.gear.due, 8000); return O.team.state.scopes.gear.e; });
   await b.page.evaluate(() => { O.heard.atRefusal = []; O.team.on('refused', d => { if (d.wrap) O.heard.atRefusal.push(!!(O.team._.ring[d.wrap.s] && O.team._.ring[d.wrap.s].keys[d.wrap.e])); }); });
   const e2 = await rotate();
   await a.page.evaluate(async () => { O.store.upsert('gear', { id: 'g3', name: 'TEAM-SECRET under the second key', category: 'Audio', qty: 1 }); await O.settle(); });
@@ -1386,7 +1389,7 @@ async function hostileGroup(browser, org) {
   ok('a key the server keeps back: what is sealed under it waits, sealed and unseen; no alarm, no garbage, and syncing goes on', r.key === false && r.g4 === false && r.waiting === true && r.alerts.length === 0 && r.gone === '' && r.n === 3 && kept.length >= 1, r);
   keep = false;
   r = await b.page.evaluate(async e => { await O.pullNow(); return { key: !!O.team._.ring.gear.keys[e], name: (O.get('gear', 'g4') || {}).name }; }, e3);
-  await undo();
+  await undo(); await b.page.evaluate(() => O.outbox.resume());
   ok('…and the moment the wrap comes, it opens', r.key === true && r.name === 'TEAM-SECRET under the third key', r);
 
   // --- a need the server made up: keys are wrapped only for what this device's own log shows ---
@@ -1413,7 +1416,7 @@ async function hostileGroup(browser, org) {
   const kx = await a.page.evaluate(async () => O.keys.blindOf(O.team._.ring.gear.blind, 'gear:gx'));
   keptBack.add(kx);
   await a.page.evaluate(async () => { O.store.upsert('gear', { id: 'gx', name: 'TEAM-SECRET delivered late, under an old key', category: 'Grip', qty: 1 }); await O.settle(); });
-  const e4 = await rotate();
+  const e4 = await rotateNow();
   await b.page.evaluate(async e => { await O.wait(async () => { await O.pullNow(); return !!O.team._.ring.gear.keys[e]; }, 10000); await O.pullNow(); O.heard.ev.length = 0; }, e4);
   keptBack.delete(kx);
   const late = heldRecs.find(x => x.k === kx);
