@@ -7,7 +7,9 @@
 // blocked. Every record of the test team carries the word TEAM-SECRET, so a leak shows wherever it lands.
 // ORG133S=<letters> runs some groups only (a: the cache and the request helper, b: one device, c: two and three
 // devices, d: the outbox, the gate and the lock, e: the socket and polling, f: chat and files, g: a hostile server,
-// h: two tabs, i: ways in and the recovery key).
+// h: two tabs, i: ways in and the recovery key, j: what a member's device cannot do to the others, k: a room's cache
+// and a page nothing verifies, and a new key that nobody was given, l: an archived booking's room, refused messages on
+// top of a room, and messages under a key that has not come yet).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const { acceptTerms } = require('../helpers.cjs');
@@ -602,6 +604,99 @@ async function manyGroup(browser, org) {
     ok('…each device\'s own field holds the last thing it wrote there, and the one field they all wrote holds one of the values written', Object.keys(last).every(f => bk[f] === last[f]) && Object.keys(last).length >= 2 && (!shared.length || shared.includes(bk.breakNote)), [last, bk.client, bk.address, bk.type, bk.breakNote, shared]);
   }
 
+  // --- an edit made in the instant between a pull taking in another device's version and the page being drawn again
+  //     from it: the person changed one field of what they saw, and only that field is their edit ---
+  // (held there on purpose: the pull is stopped just after the record is taken in, until the edit has been made)
+  const gap = async (d, armed, edit) => {
+    await d.page.evaluate(([rid, f, v]) => {
+      const x = O.team._, db = x.db, put0 = db.put; let open; O.gapHold = new Promise(res => { open = res; }); O.gapOpen = open; O.gapAt = null;
+      db.put = async (s, k, val) => { const row = [...x.rows.values()].find(r => r.rid === rid); if (!O.gapAt && s === 'meta' && k === 'cursor' && row && row.body && row.body[f] === v) { O.gapAt = { shown: (O.get('bookings', rid.slice(8)) || {})[f] }; await O.gapHold; } return put0.call(db, s, k, val); };
+      O.gapDone = () => { db.put = put0; };
+    }, armed);
+    await edit();
+    return d.page.evaluate(async ([f0, f, v]) => {
+      const reached = await O.wait(() => O.gapAt, 15000);
+      if (reached) { O.set('bookings', 'b2', { [f]: v }); reached.drawn = O.get('bookings', 'b2')[f0]; }   // the person types into the booking as the page shows it
+      O.gapOpen(); await O.team._.run(() => {}); O.gapDone(); return reached;   // the pull is through, and the edit queued
+    }, [armed[1], ...armed.slice(3)]);
+  };
+  const asked = async () => { const n = []; for (const d of [a, b, c]) n.push(await d.page.evaluate(() => O.canon(O.team.conflicts().filter(x => x.rid === 'booking:b2')))); return n.join('|'); };   // (the drawn rounds above may have left some)
+  const asked0 = await asked();
+  r = await gap(b, ['booking:b2', 'type', 'TEAM-SECRET type from ada, in the gap', 'client', 'TEAM-SECRET client from bea, in the gap'], () => a.page.evaluate(async () => { O.set('bookings', 'b2', { type: 'TEAM-SECRET type from ada, in the gap' }); await O.settle(); }));
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => { const k = O.get('bookings', 'b2'); return [k.type, k.client]; }));
+    const asked1 = await asked();
+    ok('an edit made while the page still showed the version before another device\'s (taken in, not yet drawn) changes only what the person changed: the other device\'s field stays, on every device (on the page at once), and nobody is asked', r && r.shown !== 'TEAM-SECRET type from ada, in the gap' && r.drawn === 'TEAM-SECRET type from ada, in the gap' && ends.every(e => e[0] === 'TEAM-SECRET type from ada, in the gap' && e[1] === 'TEAM-SECRET client from bea, in the gap') && asked1 === asked0, [r, ends, asked0, asked1]); }
+  // the same with an edit of this device still waiting on the record (the merge happened underneath it)
+  await b.page.evaluate(() => O.outbox.pause()); await b.page.evaluate(() => O.set('bookings', 'b2', { address: 'TEAM-SECRET address from bea, waiting' }));
+  r = await gap(b, ['booking:b2', 'type', 'TEAM-SECRET type from ada, again', 'notes', 'TEAM-SECRET notes from bea, in the gap'], () => a.page.evaluate(async () => { O.set('bookings', 'b2', { type: 'TEAM-SECRET type from ada, again' }); await O.settle(); }));
+  await b.page.evaluate(() => O.outbox.resume());
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => { const k = O.get('bookings', 'b2'); return [k.type, k.address, k.notes, O.team.pending().n]; }));
+    ok('…and with this device\'s own edit waiting on the record: its edit, the other device\'s and the one typed in the instant are all kept', r && ends.every(e => e[0] === 'TEAM-SECRET type from ada, again' && e[1] === 'TEAM-SECRET address from bea, waiting' && e[2] === 'TEAM-SECRET notes from bea, in the gap' && e[3] === 0), [r, ends]); }
+  // the one field typed over without having seen the other device's value: the person's stands, and theirs is offered
+  r = await gap(b, ['booking:b2', 'type', 'TEAM-SECRET type from ada, unseen', 'type', 'TEAM-SECRET type from bea, typed over'], () => a.page.evaluate(async () => { O.set('bookings', 'b2', { type: 'TEAM-SECRET type from ada, unseen' }); await O.settle(); }));
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => O.get('bookings', 'b2').type));
+    const cf = await b.page.evaluate(() => O.team.conflicts().filter(x => x.rid === 'booking:b2').map(x => x.fields.filter(f => f.path.join() === 'type').map(f => f.path.join() + '=' + f.theirs + '/' + f.mine).join()).join());   // (the drawn rounds may have left one on another field)
+    ok('…and a field the person typed over while the other device\'s value was not yet shown keeps what they typed, on every device, and theirs is offered to use instead', r && r.drawn === 'TEAM-SECRET type from bea, typed over' && ends.every(e => e === 'TEAM-SECRET type from bea, typed over') && cf === 'type=TEAM-SECRET type from ada, unseen/TEAM-SECRET type from bea, typed over', [r, ends, cf]); }
+  await b.page.evaluate(async () => { await O.team.useTheirs('booking:b2', ['type']); await O.settle(); });
+  await even(a, b, c);
+  // the same instant while a pull reads every record again because a scope's blind key was put right (the engine's
+  // record map is emptied and filled again): an edit made then waits until the map is whole, and starts from the
+  // version this device holds, never from nothing
+  r = await b.page.evaluate(async () => {
+    const x = O.team._, s = crypto.subtle, dec0 = s.decrypt; let seen = null;
+    s.decrypt = function (...args) {
+      if (!seen && x.ridKey.size === 0) { O.set('bookings', 'b2', { notes: 'TEAM-SECRET notes from bea, while read again' }); const l = x.local.get('booking:b2'); seen = { waited: !l, base: l ? l.base : undefined }; }
+      return dec0.apply(this, args);
+    };
+    O.outbox.pause();                                                                   // (so the edit is still waiting when it is looked at)
+    try { x.reblind = true; await O.pullNow(); } finally { s.decrypt = dec0; }
+    const l = x.local.get('booking:b2'), k = x.ridKey.get('booking:b2'), row = k ? x.rows.get(k) : null;
+    const after = { base: l && l.base ? l.base.ver : null, held: row ? row.ver : null };
+    O.outbox.resume(); await O.settle(); return { seen, after };
+  });
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => { const k = O.get('bookings', 'b2'); return [k.notes, k.type, O.team.pending().n, O.team.notSaved().length]; }));
+    ok('…and an edit made while a pull reads every record again (a blind key put right) waits until they are read, then starts from the version held: it reaches every device, and nothing else of the booking changes', r.seen && r.seen.waited && r.after.base !== null && r.after.base === r.after.held && ends.every(e => e[0] === 'TEAM-SECRET notes from bea, while read again' && e[1] === ends[0][1] && e[2] === 0 && e[3] === 0), [r, ends]); }
+  // The same, as it really comes about: this device was given the scope's blind key wrong, so its own older version of
+  // the booking was filed (and opened) under another place, and the other devices' newer version, filed where it
+  // belongs, was refused as not the record it is filed as. A field noted to settle was kept under the wrong place too.
+  // With the right blind key its own version opens no more, and the other one is taken again; an edit made meanwhile
+  // waits for both, so it changes only what the person typed and never brings back the older fields; the field to
+  // settle moves to the booking's right place, where "Use theirs" finds it.
+  r = await b.page.evaluate(async () => {
+    const x = O.team._, s = crypto.subtle, dec0 = s.decrypt, rid = 'booking:b2', k = x.ridKey.get(rid), row0 = x.rows.get(k), cur = row0.body;
+    const old = { ...cur, title: 'TEAM-SECRET second job, as bea had it', client: 'TEAM-SECRET client, as bea had it' };
+    const wrong = { ...x.ring, bookings: { blind: O.keys.newScope().blind, keys: x.ring.bookings.keys } };
+    const mine = await O.envelope.sealRecord({ tid: x.tid, me: x.me, head: { n: x.head.n, h: x.head.h }, ring: wrong, rid, ver: 1, pv: '', body: old, at: Date.now() });
+    x.rows.set(mine.k, { s: mine.s, k: mine.k, rid, ver: 1, e: mine.e, f: mine.f, hn: x.head.n, at: Date.now(), by: x.me.did, ct: mine.ct, ok: true, body: old });
+    x.rows.set(k, { s: row0.s, k, rid: '', ver: 0, ct: '', ok: false, bad: { ver: row0.ver, e: row0.e, f: row0.f, ct: row0.ct, why: 'format', at: Date.now() } });
+    x.ridKey.set(rid, mine.k); delete x.texts[rid]; x.texts['booking:bx'] = 'bad:held under the wrong place';   // (a text kept of a record that opens no more)
+    const noted = { rid, at: Date.now(), fields: [{ path: ['address'], mine: 'TEAM-SECRET address, mine', theirs: cur.address }] };
+    x.conflicts.set(mine.k, noted); await x.db.put('meta', 'conflict:' + mine.k, noted);
+    O.sync.assemble(O.team);                                                            // the page shows this device's older version
+    const shown = O.get('bookings', 'b2').title; let seen = null;
+    s.decrypt = function (...args) {
+      if (!seen && x.ridKey.size === 0) { O.set('bookings', 'b2', { notes: 'TEAM-SECRET notes from bea, after the blind key' }); seen = { waited: !x.local.get(rid) }; }
+      return dec0.apply(this, args);
+    };
+    O.outbox.pause();
+    try { x.reblind = true; await O.pullNow(); } finally { s.decrypt = dec0; }
+    const l = x.local.get(rid), held = x.rows.get(x.ridKey.get(rid));
+    const out = { shown, seen, at: x.ridKey.get(rid) === k, base: l && l.base ? l.base.ver : null, held: held ? held.ver : null, body: l ? { title: l.body.title, client: l.body.client, notes: l.body.notes } : null, cur: { title: cur.title, client: cur.client },
+      moved: !x.conflicts.has(mine.k) && !(await x.db.get('meta', 'conflict:' + mine.k)) && x.conflicts.has(k) && JSON.stringify(x.conflicts.get(k).fields.map(f => f.path)) === '[["address"]]' };
+    out.stale = 'booking:bx' in x.texts;
+    out.used = await O.team.useTheirs(rid, ['address']);
+    x.rows.delete(mine.k);                                                              // (what the wrong place held is not looked at again here)
+    O.outbox.resume(); await O.settle(); return out;
+  });
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => { const k = O.get('bookings', 'b2'); return [k.notes, k.title, k.client, O.team.pending().n, O.team.notSaved().length, O.team.conflicts().filter(c => c.rid === 'booking:b2').length]; }));
+    ok('…and when this device\'s blind key was wrong and is put right, an edit made while the records are read again waits until the version refused for its place is taken again: it changes only what was typed, never brings back this device\'s older fields, and a field to settle moves to the record\'s right place', r.shown === 'TEAM-SECRET second job, as bea had it' && r.seen && r.seen.waited && r.at && r.base !== null && r.base === r.held && r.body && r.body.notes === 'TEAM-SECRET notes from bea, after the blind key' && r.body.title === r.cur.title && r.body.client === r.cur.client && r.moved && r.used === true && r.stale === false
+      && ends.every(e => e[0] === 'TEAM-SECRET notes from bea, after the blind key' && e[1] === r.cur.title && e[2] === r.cur.client && e[3] === 0 && e[4] === 0) && ends[1][5] === 0, [r, ends]); }
+
   // --- deleting: a tombstone, and what named the deleted thing is tidied on every device ---
   // (deleted as a device without Bookings would: the item goes, and the booking that names it is not touched)
   await a.page.evaluate(async () => { O.store.update(db => { db.gear = db.gear.filter(g => g.id !== 'g1'); db.deleted.g1 = Date.now(); }); await O.settle(); O.sync.assemble(O.team); });
@@ -634,6 +729,68 @@ async function manyGroup(browser, org) {
     return { ns: ns.map(i => i.rid + ':' + i.error).join(), shown, after: O.get('crew', 'c1').notes, left: O.team.notSaved().length + O.team.pending().n };
   });
   ok('an edit that cannot be sealed (a shape no reader would take) is never sent: Not saved, with its reason; Discard shows the record as the server holds it', r.ns === 'crew:c1:shape' && r.shown === 600000 && r.after === undefined && r.left === 0, r);
+
+  // --- deletions in the instant between a pull taking a version in and the page being drawn again from it: the same
+  //     rules as when an edit waits (held there on purpose, as gap() above does) ---
+  // (b4 and b5 are made for these cases and end deleted, so the later cases see the bookings they expect)
+  await a.page.evaluate(async () => { for (const id of ['b4', 'b5']) O.store.upsert('bookings', { id, title: 'TEAM-SECRET job ' + id, date: O.today(13), status: 'Enquiry', crew: [], gear: [], kits: [] }); await O.settle(); });
+  await even(a, b, c);
+  const holdAt = (d, rid, address) => d.page.evaluate(([id, v]) => {   // (address undefined: until the record is a tombstone)
+    const x = O.team._, db = x.db, put0 = db.put, test1 = row => (v === undefined ? row.body === null : !!row.body && row.body.address === v); let open; O.gHold = new Promise(res => { open = res; }); O.gOpen = open; O.gAt = null;
+    db.put = async (s, k, val) => { const row = [...x.rows.values()].find(q => q.rid === id); if (!O.gAt && s === 'meta' && k === 'cursor' && row && row.ok && test1(row)) { O.gAt = { shown: O.get('bookings', id.slice(8)), drawn: !!(x.drawn && x.drawn.get(id)) }; await O.gHold; } return put0.call(db, s, k, val); };
+    O.gDone = () => { db.put = put0; };
+  }, [rid, address]);
+  // deleted by another device, edited here while the page still showed it: Not saved (deleted), never a silent restore
+  await holdAt(b, 'booking:b4');
+  await a.page.evaluate(async () => { O.store.remove('bookings', 'b4'); await O.settle(); });
+  r = await b.page.evaluate(async () => {
+    const reached = await O.wait(() => O.gAt, 15000);
+    if (reached) O.set('bookings', 'b4', { notes: 'TEAM-SECRET notes typed over a deletion' });
+    O.gOpen(); await O.team._.run(() => {}); O.gDone(); await O.settle();
+    const ns = O.team.notSaved().filter(i => i.rid === 'booking:b4');
+    return { reached, ns: ns.map(i => i.rid + ':' + i.error), id: ns[0] && ns[0].id, text: ns[0] && ns[0].text, pending: O.team.pending().n, shown: (O.get('bookings', 'b4') || {}).notes };
+  });
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, c]) ends.push(await d.page.evaluate(() => ({ b4: !!O.get('bookings', 'b4'), dead: !!O.team.db.deleted.b4 })));
+    ok('a record another device deleted, edited here while the page still showed it (the deletion taken in, not yet drawn), goes to Not saved (deleted) with what was typed; nothing is sent and it stays deleted for the others', r.reached && r.reached.shown && r.reached.drawn && r.ns.join() === 'booking:b4:deleted' && /typed over a deletion/.test(r.text) && r.pending === 0 && r.shown === 'TEAM-SECRET notes typed over a deletion' && ends.every(e => !e.b4 && e.dead), [r, ends]); }
+  await b.page.evaluate(async id => { await O.team.retry(id); await O.settle(); }, r.id);
+  await even(a, b, c);
+  r = await a.page.evaluate(() => (O.get('bookings', 'b4') || {}).notes);
+  ok('…and Try again restores it for everyone, on top of the deletion', r === 'TEAM-SECRET notes typed over a deletion', r);
+  // edited by another device, deleted here while the page still showed the version before: the deletion wins, and it is said
+  const PV = 'TEAM-SECRET address from ada, not yet shown to bea';
+  await holdAt(b, 'booking:b5', PV);
+  await a.page.evaluate(async v => { O.set('bookings', 'b5', { address: v }); await O.settle(); }, PV);
+  r = await b.page.evaluate(async () => {
+    const reached = await O.wait(() => O.gAt, 15000);
+    if (reached) O.store.remove('bookings', 'b5');
+    O.gOpen(); await O.team._.run(() => {}); O.gDone(); await O.settle(); return reached;
+  });
+  await even(a, b, c);
+  { const ends = []; for (const d of [a, b, c]) ends.push(await d.page.evaluate(() => ({ b5: !!O.get('bookings', 'b5'), over: O.team.notices().filter(n => n.kind === 'deleted-over' && n.rid === 'booking:b5').length, ns: O.team.notSaved().length })));
+    ok('a record deleted here while the page still showed the version before another device\'s edit stays deleted on every device, and a notice says their edit went with it', r && r.shown && r.shown.address !== PV && r.drawn && ends.every(e => !e.b5 && e.ns === 0) && ends[1].over === 1, [r && { shown: r.shown && r.shown.address || '(none)', drawn: r.drawn }, ends]); }
+  await a.page.evaluate(async () => { O.store.remove('bookings', 'b4'); await O.settle(); });
+  // --- two conflicts on one record, one after the other, neither settled: both are offered ---
+  await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'b6', title: 'TEAM-SECRET job b6', date: O.today(14), status: 'Enquiry', crew: [], gear: [], kits: [] }); await O.settle(); });
+  await even(a, b);
+  const both = async (f, va, vb) => {
+    await a.page.evaluate(() => O.outbox.pause()); await b.page.evaluate(() => O.outbox.pause());
+    await b.page.evaluate(([k, v]) => O.set('bookings', 'b6', { [k]: v }), [f, vb]);
+    await a.page.evaluate(([k, v]) => O.set('bookings', 'b6', { [k]: v }), [f, va]);
+    await a.page.evaluate(async () => { O.outbox.resume(); await O.settle(); });
+    await b.page.evaluate(async () => { O.outbox.resume(); await O.settle(); });
+    await even(a, b);
+    return b.page.evaluate(async () => ({ list: O.team.conflicts().filter(x => x.rid === 'booking:b6').flatMap(x => x.fields.map(g => g.path.join() + '=' + g.mine + '/' + g.theirs)).sort().join('|'), kept: (await O.team._.db.all('meta', { from: 'conflict:', to: 'conflict:￿' })).filter(e => e.value.rid === 'booking:b6').flatMap(e => e.value.fields.map(g => g.path.join())).sort().join() }));
+  };
+  const c1 = await both('client', 'TEAM-SECRET client from ada', 'TEAM-SECRET client from bea');
+  const c2 = await both('address', 'TEAM-SECRET address from ada', 'TEAM-SECRET address from bea');
+  ok('a second conflict on another field of the same record keeps the first: both are offered, in memory and in the cache', c1.list === 'client=TEAM-SECRET client from bea/TEAM-SECRET client from ada' && c1.kept === 'client' && c2.list === 'address=TEAM-SECRET address from bea/TEAM-SECRET address from ada|client=TEAM-SECRET client from bea/TEAM-SECRET client from ada' && c2.kept === 'address,client', [c1, c2]);
+  r = await b.page.evaluate(async () => { const first = await O.team.useTheirs('booking:b6', ['client']), second = await O.team.useTheirs('booking:b6', ['address']); await O.settle(); const k = O.get('bookings', 'b6'); return { first, second, k: [k.client, k.address], left: O.team.conflicts().filter(x => x.rid === 'booking:b6').length }; });
+  await even(a, b);
+  const b6a = await a.page.evaluate(() => { const k = O.get('bookings', 'b6'); return [k.client, k.address]; });
+  ok('…and Use theirs works on each of them', r.first === true && r.second === true && r.left === 0 && r.k.join() === 'TEAM-SECRET client from ada,TEAM-SECRET address from ada' && b6a.join() === r.k.join(), [r, b6a]);
+  await a.page.evaluate(async () => { O.store.remove('bookings', 'b6'); await O.settle(); });
+  await even(a, b, c);
 
   // --- quote and invoice numbers: the server's counter ---
   r = await a.page.evaluate(async () => { const n = O.team.numbers; return { q1: await n.next('quote'), q2: await n.next('quote'), set: await n.set('invoice', 100), i: await n.next('invoice'), back: await O.try(() => n.set('invoice', 5)) }; });
@@ -1309,10 +1466,14 @@ async function hostileGroup(browser, org) {
   await a.page.evaluate(async () => { O.ids.push(await O.say('g', 'TEAM-SECRET four')); O.ids.push(await O.say('g', 'TEAM-SECRET five')); });
   // a fresh device of the member sees the room with message 4 left out, though message 5 names it
   const b3 = await newDevice(browser, { ws: false }); await b3.page.evaluate(recTools); await b3.page.evaluate(chatTools);
-  await rewrite(b3, p => p.endsWith('/room/g'), body => ({ ...body, msgs: (body.msgs || []).filter(m => m.seq !== 4) }));
-  const s3 = await signIn(org, b3, 'bea.g@example.com', 'join');
-  r = await b3.page.evaluate(async ([t, m]) => { const j = await O.space.join({ tid: t, mid: m }); O.team = typeof j === 'string' ? await O.space.join.wait() : j; O.listen(); await O.wait(() => O.heard.ev.some(e => e[0] === 'alert'), 12000); return { alerts: O.heard.ev.filter(e => e[0] === 'alert').map(e => e[1].why), gone: O.team._.gone, there: await O.idb.exists() }; }, [s3.tid, s3.mid]);
-  ok('a message left out where a later message names it: fetched again, still missing, the history alert; nothing is deleted', r.alerts.join() === 'chain' && r.gone === 'alert' && r.there === true, r);
+  const undo3 = await rewrite(b3, p => p.endsWith('/room/g'), body => ({ ...body, msgs: (body.msgs || []).filter(m => m.seq !== 4) }));
+  const s3 = await signIn(org, b3, 'bea.g@example.com', 'join'), adaMid = await a.page.evaluate(() => O.team.me.mid);
+  r = await b3.page.evaluate(async ([t, m]) => { const j = await O.space.join({ tid: t, mid: m }); O.team = typeof j === 'string' ? await O.space.join.wait() : j; O.listen(); const holes = () => { const c = O.team._.chats.get('g'); return c ? [...c.bad.entries()].filter(([, v]) => v.why === 'hole').map(([k]) => k) : []; }; await O.wait(() => holes().length > 0, 12000); await O.pullNow(); const room = await O.room('g'); return { alerts: O.heard.ev.filter(e => e[0] === 'alert').map(e => e[1].why), gone: O.team._.gone, there: await O.idb.exists(), room: room.map(x => x.seq).join(), holes: holes(), hist: O.team.notices().filter(n => n.kind === 'history').map(n => n.mid), by: O.heard.ev.filter(e => e[0] === 'refused' && e[1].by).length, leak: /TEAM-SECRET five/.test(JSON.stringify(room)) }; }, [s3.tid, s3.mid]);
+  ok('a message left out where a later message names it: fetched again, still missing, so the later message is not shown and its place is kept; never the history alert, and the device goes on syncing', r.alerts.length === 0 && r.gone === '' && r.there === true && r.room === '1,2,3' && !r.leak && r.holes.join() === '5', [r, adaMid]);
+  ok('…and nobody is named for it: the server numbers the messages, so a place left out is never its next writer\'s doing (no notice, no signer on the refusal)', r.hist.length === 0 && r.by === 0, r);
+  await undo3();
+  r = await b3.page.evaluate(async () => { await O.team._.run(() => O.team._.sync.tail('g')); const room = await O.room('g'); return { room: room.map(x => x.seq + (x.gone ? 'x' : x.text.slice(12))).join(), alerts: O.heard.ev.filter(e => e[0] === 'alert').length, hist: O.team.notices().filter(n => n.kind === 'history').length }; });
+  ok('…and once the server shows the message that was left out, the one that names it opens too', r.room === '1one,2x,3three,4four,5five' && r.alerts === 0 && r.hist === 0, r);
   await b3.ctx.close();
 
   // --- what only a server can do to records and the log: the history alert, and never a deletion ---
@@ -1328,24 +1489,26 @@ async function hostileGroup(browser, org) {
   fake = false; await b.ctx.unroute(isPush, fakePush);
   await a.page.evaluate(async () => { O.set('gear', 'g3', { notes: 'TEAM-SECRET the version the server really took' }); await O.settle(); });
   stall = false;
-  r = await b.page.evaluate(async () => { O.heard.ev.length = 0; await O.pullNow().catch(() => {}); return { alerts: O.alerts(), notes: O.get('gear', 'g3').notes }; });
-  ok('the server shows this device another version under the number of the one it holds: the history alert, and the device keeps showing what it held', r.alerts.join() === 'chain' && r.notes === 'TEAM-SECRET a version only this device was told is in', r);
-  stall = true; await b.page.evaluate(() => O.clearAlert());
+  r = await b.page.evaluate(async () => { O.heard.ev.length = 0; await O.pullNow().catch(() => {}); return { alerts: O.alerts(), gone: O.team._.gone, live: O.live.state(), notes: O.get('gear', 'g3').notes, upd: O.store.update(db => { db.gear[0].qty = 5; }), words: document.body.textContent.includes('its history on the server does not match what this device saw') }; });
+  ok('the server shows this device another version under the number of the one it holds: the history alert, and the device keeps showing what it held', r.alerts.join() === 'chain' && r.gone === 'alert' && r.notes === 'TEAM-SECRET a version only this device was told is in', r);
+  ok('…it stops syncing, and its gate refuses with the alert\'s own sentence', r.live === 'off' && r.upd === false && r.words, r);
+  ok('…and deletes nothing', (await intact()).there === true);
+  r = await b.page.evaluate(async () => { const res = await O.team.recheck(); O.heard.ev.length = 0; await O.pullNow(); return { res, gone: O.team._.gone, alerts: O.alerts(), notes: O.get('gear', 'g3').notes }; });
+  ok('…Check again clears it (the log itself is whole), and the same answer from the server does not raise it a second time: that version is remembered as refused', r.res === true && r.gone === '' && r.alerts.length === 0 && r.notes === 'TEAM-SECRET a version only this device was told is in', r);
+  stall = true;
   await a.page.evaluate(async () => { O.set('gear', 'g3', { notes: 'TEAM-SECRET and the one after it' }); await O.settle(); });
   stall = false;
-  r = await b.page.evaluate(async () => { O.heard.ev.length = 0; await O.pullNow().catch(() => {}); return { alerts: O.alerts(), gone: O.team._.gone, live: O.live.state(), notes: O.get('gear', 'g3').notes, upd: O.store.update(db => { db.gear[0].qty = 5; }), words: document.body.textContent.includes('its history on the server does not match what this device saw') }; });
-  ok('…and when it is sent only the version after: that one names the bytes it replaced (pv), which are not the bytes this device holds: the history alert', r.alerts.join() === 'chain' && r.gone === 'alert', r);
-  ok('…it stops syncing, shows what it held, and its gate refuses with the alert\'s own sentence', r.live === 'off' && r.notes === 'TEAM-SECRET a version only this device was told is in' && r.upd === false && r.words, r);
+  r = await b.page.evaluate(async () => { O.heard.ev.length = 0; const before = O.team.notices().filter(n => n.kind === 'history').length; await O.pullNow().catch(() => {}); const t = O.team; return { alerts: O.alerts(), gone: t._.gone, live: O.live.state(), notes: O.get('gear', 'g3').notes, why: O.refusals(), hist: t.notices().filter(n => n.kind === 'history').map(n => n.mid).slice(before), admin: t.state.admin }; });
+  ok('…and when it is sent only the version after, which names the bytes it replaced (pv) and those are not the bytes this device holds: that is its writer\'s word, so it is refused (chain) with a notice naming the writer, never the alert; the device keeps what it held and goes on syncing', r.alerts.length === 0 && r.gone === '' && r.live !== 'off' && r.why.join() === 'chain' && r.hist.join() === r.admin && r.notes === 'TEAM-SECRET a version only this device was told is in', r);
   await undo();
-  ok('…and deletes nothing', (await intact()).there === true);
   // (that record is put right for the rest of this group: the device takes the server's copy afresh)
   await b.page.evaluate(async () => { const x = O.team._, k = x.ridKey.get('gear:g3'); x.rows.delete(k); x.ridKey.delete('gear:g3'); await x.db.del('recs', k); x.cursor = ''; await O.clearAlert(); await O.pullNow(); });
   // a record whose named head is not this device's own entry at that number
   r = await b.page.evaluate(async () => { const x = O.team._, n = x.head.n, real = x.states.get(n); x.states.set(n, Object.freeze({ ...real, head: 'A'.repeat(43) })); O.heard.ev.length = 0; return n; });
   await a.page.evaluate(async () => { O.set('gear', 'g4', { notes: 'TEAM-SECRET names the head' }); await O.settle(); });
-  r = await b.page.evaluate(async () => { await O.wait(() => O.alerts().length > 0, 8000); return { alerts: O.alerts(), notes: O.get('gear', 'g4').notes }; });
-  ok('a record that names, at a number this device holds, another head than its own entry there: the history alert (two histories were shown)', r.alerts.join() === 'head' && r.notes === undefined, r);
-  await b.page.evaluate(async () => { const x = O.team._; x.states.clear(); x.states.set(x.state.n, x.state); await O.clearAlert(); await O.pullNow(); });
+  r = await b.page.evaluate(async () => { await O.wait(() => O.refusals().includes('writer'), 8000); const t = O.team, ev = O.heard.ev.filter(e => e[0] === 'refused').map(e => e[1]); return { alerts: O.alerts(), gone: t._.gone, notes: O.get('gear', 'g4').notes, why: O.refusals(), by: ev.map(e => e.by), hist: t.notices().filter(n => n.kind === 'history').map(n => n.mid), admin: t.state.admin, adminDid: Object.keys(t.state.members[t.state.admin].devices)[0], differ: Object.keys(t._.settings.differ || {}) }; });
+  ok('a record that names, at a number this device holds, another head than its own entry there: refused (writer), with the signing device named, and not shown; from one member it is a notice and never the history alert', r.alerts.length === 0 && r.gone === '' && r.notes === undefined && r.why.join() === 'writer' && r.by.join() === r.adminDid && r.hist.includes(r.admin) && r.differ.join() === r.admin, r);
+  await b.page.evaluate(async () => { const x = O.team._; x.states.clear(); x.states.set(x.state.n, x.state); x.local.clear(); await O.pullNow(); });
   // removed, or ended, with nothing that proves it
   undo = await rewrite(b, p => /\/t\//.test(p), () => ({ __status: 403, body: { error: 'removed' } }));
   r = await b.page.evaluate(async () => { await O.pullNow().catch(() => {}); return { alerts: O.alerts(), gone: O.team._.gone, events: O.heard.ev.filter(e => e[0] === 'gone').length }; });
@@ -1411,6 +1574,86 @@ async function tabsGroup(browser, org) {
   r = await b.page.evaluate(async () => { await O.wait(() => O.team.db.gear.length === 2); O.set('gear', 'g1', { name: 'TEAM-SECRET camera, renamed elsewhere' }); await O.settle(); return O.team.db.gear.length; });
   r = await two.evaluate(async () => { const got = await O.wait(() => (O.get('gear', 'g1') || {}).name === 'TEAM-SECRET camera, renamed elsewhere', 8000); return { got, ev: O.heard.ev.filter(e => e[0] === 'change').length }; });
   ok('what the leader takes in from another device reaches the following tab, which reads the cache again', r.got === true && r.ev >= 1, r);
+  // --- an edit made in the following tab before it has read what the leading tab holds: only what the person changed
+  //     of what they saw is taken over, merged into what the leading tab holds (held there on purpose) ---
+  const g1 = async () => { const o = { one: await one.evaluate(() => ({ g1: O.get('gear', 'g1'), cf: O.team.conflicts().filter(x => x.rid === 'gear:g1') })), two: await two.evaluate(() => ({ g1: O.get('gear', 'g1'), cf: O.team.conflicts().filter(x => x.rid === 'gear:g1') })), b: await b.page.evaluate(() => ({ g1: O.get('gear', 'g1'), cf: O.team.conflicts().filter(x => x.rid === 'gear:g1') })) }; return o; };
+  const holdTwo = () => two.evaluate(() => { const x = O.team._; O.hHeld = []; O.hOrig = x.bc.onmessage; x.bc.onmessage = e => O.hHeld.push(e); });
+  const freeTwo = () => two.evaluate(() => { const x = O.team._; x.bc.onmessage = O.hOrig; for (const e of O.hHeld) O.hOrig(e); });
+  const through = async () => { await one.evaluate(async () => { O.outbox.resume(); await O.settle(); }); await b.page.evaluate(async () => { await O.even(); }); await one.evaluate(async () => { await O.even(); }); await two.evaluate(() => new Promise(res => setTimeout(res, 1200))); };
+  // 1. the leading tab's own edit waits on the record; the following tab changes another field
+  await one.evaluate(() => O.outbox.pause()); await holdTwo();
+  await one.evaluate(async () => { O.set('gear', 'g1', { notes: 'TEAM-SECRET notes from tab one' }); await O.team._.run(() => {}); });
+  await two.evaluate(async () => { O.set('gear', 'g1', { qty: 7 }); O.set('gear', 'g1', { serial: 'TEAM-SECRET serial from tab two' }); await O.team._.run(() => {}); });   // (two edits, handed over as one)
+  r = await one.evaluate(async () => { await O.wait(() => { const l = O.team._.local.get('gear:g1'); return l && l.body.serial === 'TEAM-SECRET serial from tab two'; }, 8000); const l = O.team._.local.get('gear:g1'); return l && l.body; });
+  await freeTwo(); await through();
+  { const e = await g1();
+    ok('the leading tab\'s own waiting edit survives the following tab\'s edit of another field, made before it had read it: both are kept, in both tabs and on the other device, and nobody is asked', r && r.notes === 'TEAM-SECRET notes from tab one' && r.qty === 7 && [e.one, e.two, e.b].every(d => d.g1.notes === 'TEAM-SECRET notes from tab one' && d.g1.qty === 7 && d.g1.serial === 'TEAM-SECRET serial from tab two' && d.cf.length === 0), [r, e]); }
+  // 2. the leading tab's waiting edit has another device's version merged in, mid-pull, when the following tab edits
+  await one.evaluate(() => O.outbox.pause());
+  await one.evaluate(async () => { O.set('gear', 'g1', { notes: 'TEAM-SECRET notes from tab one, again' }); await O.team._.run(() => {}); });
+  await two.evaluate(() => O.wait(() => (O.get('gear', 'g1') || {}).notes === 'TEAM-SECRET notes from tab one, again', 8000));
+  await one.evaluate(() => {
+    const x = O.team._, db = x.db, put0 = db.put; let open; O.gHold = new Promise(res => { open = res; }); O.gOpen = open; O.gAt = null;
+    db.put = async (s, k, val) => { const row = [...x.rows.values()].find(q => q.rid === 'gear:g1'); if (!O.gAt && s === 'meta' && k === 'cursor' && row && row.body && row.body.category === 'TEAM-SECRET category from bea') { const l = x.local.get('gear:g1'); O.gAt = { merged: l && l.body.category }; await O.gHold; } return put0.call(db, s, k, val); };
+    O.gDone = () => { db.put = put0; };
+  });
+  await b.page.evaluate(async () => { O.set('gear', 'g1', { category: 'TEAM-SECRET category from bea' }); await O.settle(); });
+  const held = await one.evaluate(() => O.wait(() => O.gAt, 15000));
+  await two.evaluate(async () => { O.set('gear', 'g1', { qty: 9 }); await O.team._.run(() => {}); await new Promise(res => setTimeout(res, 300)); });
+  await one.evaluate(async () => { O.gOpen(); await O.team._.run(() => {}); O.gDone(); await O.wait(async () => { await O.team._.run(() => {}); const l = O.team._.local.get('gear:g1'); return l && l.body.qty === 9; }, 8000); });
+  await through();
+  { const e = await g1();
+    ok('…and when the leading tab had just merged another device\'s version into its waiting edit: that device\'s change, the leading tab\'s and the following tab\'s are all kept everywhere, and nobody is asked', held && held.merged === 'TEAM-SECRET category from bea' && [e.one, e.two, e.b].every(d => d.g1.category === 'TEAM-SECRET category from bea' && d.g1.notes === 'TEAM-SECRET notes from tab one, again' && d.g1.qty === 9 && d.cf.length === 0), [held, e]); }
+  // 3. the same field in both tabs: the later one stands, and the other is offered
+  await one.evaluate(() => O.outbox.pause()); await holdTwo();
+  await one.evaluate(async () => { O.set('gear', 'g1', { notes: 'TEAM-SECRET notes typed in tab one' }); await O.team._.run(() => {}); });
+  await two.evaluate(async () => { O.set('gear', 'g1', { notes: 'TEAM-SECRET notes typed in tab two' }); await O.team._.run(() => {}); });
+  await one.evaluate(() => O.wait(() => { const l = O.team._.local.get('gear:g1'); return l && l.body.notes === 'TEAM-SECRET notes typed in tab two'; }, 8000));
+  await freeTwo(); await through();
+  { const e = await g1(), cf = e.one.cf.map(x => x.fields.map(f => f.path.join() + '=' + f.mine + '/' + f.theirs).join()).join();
+    ok('…the same field typed in both tabs: the later stands everywhere, and the other tab\'s value is offered to use instead', [e.one, e.two, e.b].every(d => d.g1.notes === 'TEAM-SECRET notes typed in tab two') && cf === 'notes=TEAM-SECRET notes typed in tab two/TEAM-SECRET notes typed in tab one', [cf, e]); }
+  await one.evaluate(async () => { await O.team.useTheirs('gear:g1', ['notes']); await O.settle(); });
+  await through();
+  r = await g1();
+  ok('…and Use theirs on it works', [r.one, r.two, r.b].every(d => d.g1.notes === 'TEAM-SECRET notes typed in tab one' && d.cf.length === 0), r);
+  // 4. the following tab is part-way through reading the cache again (its rows not yet read) when the person edits
+  await two.evaluate(() => {
+    const x = O.team._, all0 = x.db.all; O.lHold = new Promise(res => { O.lOpen = res; }); O.lAt = null; O.lArmed = true;
+    x.db.all = async function (s, o) { if (O.lArmed && s === 'recs') { O.lArmed = false; O.lAt = { shown: O.get('gear', 'g1').category }; await O.lHold; } return all0.call(this, s, o); };
+    O.lDone = () => { x.db.all = all0; };
+  });
+  await b.page.evaluate(async () => { O.set('gear', 'g1', { category: 'TEAM-SECRET category from bea, while tab two reads' }); await O.settle(); });
+  const lat = await two.evaluate(async () => {
+    const at = await O.wait(() => O.lAt, 15000); if (at) O.set('gear', 'g1', { qty: 11 }); O.lOpen(); await O.team._.run(() => {}); O.lDone();
+    const x = O.team._, l = x.local.get('gear:g1'), k = [...x.rows.values()].find(q => q.rid === 'gear:g1');   // (the read is through; nothing handed over yet)
+    if (at) Object.assign(at, { page: O.get('gear', 'g1'), base: l && l.base ? l.base.ver : null, held: k && k.ver });
+    await O.team._.run(() => {}); return at;
+  });
+  await through();
+  { const e = await g1();
+    ok('an edit made in the following tab while it reads the cache again changes only what the person changed: on that tab\'s page at once, on top of the version it now holds; the other device\'s change stays, in both tabs and on that device, and nobody is asked', lat && lat.shown !== 'TEAM-SECRET category from bea, while tab two reads' && lat.page.category === 'TEAM-SECRET category from bea, while tab two reads' && lat.page.qty === 11 && lat.base === lat.held && [e.one, e.two, e.b].every(d => d.g1.category === 'TEAM-SECRET category from bea, while tab two reads' && d.g1.qty === 11 && d.cf.length === 0), [lat, e]); }
+  // 5. the following tab edits a record another device has just deleted, before it has read that: asked, as on one device
+  await holdTwo();
+  await b.page.evaluate(async () => { O.store.remove('gear', 'g2'); await O.settle(); });
+  await one.evaluate(() => O.wait(() => { const k = [...O.team._.rows.values()].find(q => q.rid === 'gear:g2'); return k && k.ok && k.body === null; }, 8000));
+  await two.evaluate(async () => { O.set('gear', 'g2', { name: 'TEAM-SECRET lens, renamed in tab two' }); await O.team._.run(() => {}); });
+  r = await one.evaluate(async () => { await O.wait(() => O.team.notSaved().some(i => i.rid === 'gear:g2'), 8000); await O.settle(); const ns = O.team.notSaved().filter(i => i.rid === 'gear:g2'); return { ns: ns.map(i => i.rid + ':' + i.error), id: ns[0] && ns[0].id, text: ns[0] && ns[0].text, pending: O.team.pending().n }; });
+  await freeTwo(); await through();
+  { const gone = await b.page.evaluate(() => !O.get('gear', 'g2'));
+    ok('…an edit in the following tab of a record another device deleted (taken in by the leading tab, not yet read there) goes to Not saved (deleted) with what was typed, and is not sent', r.ns.join() === 'gear:g2:deleted' && /renamed in tab two/.test(r.text) && r.pending === 0 && gone, [r, gone]); }
+  await one.evaluate(async id => { await O.team.discard(id); await O.settle(); }, r.id);
+  await through();
+  // 6. the following tab deletes a record another device has just changed, before it has read that: deleted, and said
+  await one.evaluate(async () => { O.store.upsert('gear', { id: 'g4', name: 'TEAM-SECRET stand', category: 'Grip', qty: 1 }); await O.settle(); });
+  await b.page.evaluate(() => O.wait(() => !!O.get('gear', 'g4'), 8000)); await two.evaluate(() => O.wait(() => !!O.get('gear', 'g4'), 8000));
+  await holdTwo();
+  await b.page.evaluate(async () => { O.set('gear', 'g4', { name: 'TEAM-SECRET stand, renamed by bea' }); await O.settle(); });
+  await one.evaluate(() => O.wait(() => (O.get('gear', 'g4') || {}).name === 'TEAM-SECRET stand, renamed by bea', 8000));
+  await two.evaluate(async () => { O.store.remove('gear', 'g4'); await O.team._.run(() => {}); });
+  await one.evaluate(() => O.wait(() => !O.get('gear', 'g4'), 8000));
+  await freeTwo(); await through();
+  { const e = { one: await one.evaluate(() => ({ g4: !!O.get('gear', 'g4'), over: O.team.notices().filter(n => n.kind === 'deleted-over' && n.rid === 'gear:g4').length })), two: await two.evaluate(() => !!O.get('gear', 'g4')), b: await b.page.evaluate(() => !!O.get('gear', 'g4')) };
+    ok('…a record deleted in the following tab after another device changed it (not yet read there) stays deleted everywhere, and a notice says that device\'s change went with it', !e.one.g4 && !e.two && !e.b && e.one.over === 1, e); }
   // what needs the server's answer in a follower is done by the leader
   r = await two.evaluate(async () => { const n = await O.team.numbers.next('quote'), n2 = await O.team.numbers.next('quote'); await O.team.admin.rename('TEAM-SECRET films, renamed in tab two'); await O.settle(); const bad = await O.try(() => O.team.numbers.set('quote', 0)); return { n, n2, bad }; });
   const reqs2 = a.requests.filter(q => /\/number/.test(q)).length;
@@ -1436,6 +1679,374 @@ async function tabsGroup(browser, org) {
   await b.ctx.close(); await a.ctx.close();
 }
 
+/* ============================== j: what a member's device cannot do to the others ============================== */
+// A device that misbehaves, with the app's own modules: it seals what an honest Vdex never would, with its own keys.
+const badTools = () => {
+  const id22 = () => O.keys.b64u.enc(crypto.getRandomValues(new Uint8Array(16))).slice(0, 22), WRONG = 'A'.repeat(43);
+  // A record: a new one, or the next version of one this device holds. hh: the log's real number with another hash.
+  // pv: it names another version before it than the one everyone holds.
+  O.badRec = async (list, id, patch, { hh = false, pv = false } = {}) => {
+    const x = O.team._, rid = O.proto.LIST_KIND[list] + ':' + id, k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null;
+    const item = await O.envelope.sealRecord({ tid: x.tid, me: x.me, head: hh ? { n: x.head.n, h: WRONG } : x.head, ring: x.ring, rid, ver: row ? row.ver + 1 : 1, pv: row ? (pv ? 'A'.repeat(16) : await O.envelope.pvOf(row.ct)) : '', body: { ...(row ? row.body : { id }), ...patch, updatedAt: Date.now() }, at: Date.now() });
+    return (await x.req('push', { body: { items: [{ ...item, base: row ? row.ver : 0 }] } })).results[0];
+  };
+  // A message. hh: as above. after: the message it says it follows.
+  O.badMsg = async (room, text, { hh = false, after = null } = {}) => {
+    const x = O.team._, c = await x.sync.chat(room), top = Math.max(0, ...c.msgs.keys()), last = top ? c.msgs.get(top) : null, id = id22();
+    const m = await O.envelope.sealMessage({ tid: x.tid, me: x.me, head: hh ? { n: x.head.n, h: WRONG } : x.head, ring: x.ring, room, id, ver: 1, after: after || (last ? [last.seq, last.id, last.mid] : [0, '', '']), mid: O.team.me.mid, text, at: Date.now() });
+    return { id, seq: (await x.req('msg', { body: { room, id, ver: 1, e: m.e, f: m.f, ct: m.ct, files: [] } })).seq };
+  };
+  O.alerts = () => O.heard.ev.filter(e => e[0] === 'alert').map(e => e[1].why);
+  O.refusals = () => O.heard.ev.filter(e => e[0] === 'refused').map(e => e[1]);
+  O.hist = () => O.team.notices().filter(n => n.kind === 'history').map(n => ({ mid: n.mid, did: n.did }));
+  // how this device stands: whether it syncs, what it was told, and whether anything forged is shown
+  O.stands = async () => { const t = O.team, room = await O.room('g'); return { gone: t._.gone, alerts: O.alerts(), live: O.live.state(), hist: O.hist(), why: [...new Set(O.refusals().map(r => r.why))].sort().join(), by: [...new Set(O.refusals().map(r => r.by).filter(Boolean))], forged: /TEAM-SECRET forged/.test(JSON.stringify(t.db) + JSON.stringify(room)), gear: t.db.gear.map(g => g.id).sort().join(), room: room.map(m => m.text.slice(12)).join('|'), gate: t.gate({ quiet: true }) }; };
+};
+async function memberGroup(browser, org) {
+  const a = await newDevice(browser), b = await newDevice(browser), c = await newDevice(browser), c2 = await newDevice(browser), d = await newDevice(browser), all = [a, b, c, c2, d];
+  const { tid } = await startTeam(org, a, 'ada.j@example.com');
+  for (const p of all) { await p.page.evaluate(recTools); await p.page.evaluate(chatTools); await p.page.evaluate(badTools); }
+  await a.page.evaluate(async () => { O.space.show(true); O.store.update(db => { for (const [id, name] of [['g1', 'camera'], ['g2', 'lens'], ['g3', 'tripod']]) db.gear.push({ id, name: 'TEAM-SECRET ' + name, category: 'Camera', qty: 1, updatedAt: Date.now() }); }); await O.settle(); await O.say('g', 'TEAM-SECRET one'); });
+  const jb = await joinTeam(org, a, b, 'bea.j@example.com', ['gear']), jc = await joinTeam(org, a, c, 'cal.j@example.com', ['gear']), jd = await joinTeam(org, a, d, 'dee.j@example.com', ['gear']);
+  const s2 = await signIn(org, c2, 'cal.j@example.com', 'join');   // the same member's second device
+  await c2.page.evaluate(async ([t, m]) => { const j = await O.space.join({ tid: t, mid: m }); O.team = typeof j === 'string' ? await O.space.join.wait() : j; O.listen(); O.space.show(true); await O.settle(); }, [s2.tid, s2.mid]);
+  for (const p of all) await p.page.evaluate(() => O.wait(async () => O.live.state() === 'socket' && O.team.db.gear.length === 3 && (await O.room('g')).length === 1));
+  await even(...all);
+  const dids = {}; for (const [n, p] of [['a', a], ['b', b], ['c', c], ['c2', c2], ['d', d]]) dids[n] = await p.page.evaluate(() => O.team.me.did);
+  const honest = [a, b, d], stand = async ps => { const out = []; for (const p of ps) out.push(await p.page.evaluate(() => O.stands())); return out; };
+
+  // --- one member, two devices: everything a signed item can say wrong about history ---
+  const adaMid = await a.page.evaluate(() => O.team.me.mid);
+  let r = { rec: await c.page.evaluate(() => O.badRec('gear', 'gx1', { name: 'TEAM-SECRET forged item', category: 'Camera', qty: 1 }, { hh: true })), edit: await c.page.evaluate(() => O.badRec('gear', 'g1', { notes: 'TEAM-SECRET forged edit' }, { hh: true })),
+    msg: await c2.page.evaluate(() => O.badMsg('g', 'TEAM-SECRET forged message', { hh: true })), pv: await c2.page.evaluate(() => O.badRec('gear', 'g2', { notes: 'TEAM-SECRET forged version' }, { pv: true })) };
+  r.after = await c.page.evaluate(m => O.badMsg('g', 'TEAM-SECRET forged place', { after: [1, 'B'.repeat(22), m] }), adaMid);
+  ok('(the server takes all of it: it cannot read what a sealed record or message says about history)', r.rec.ok && r.edit.ok && r.pv.ok && r.msg.seq === 2 && r.after.seq === 3, r);
+  await even(...honest); await even(...honest);
+  let st = await stand(honest);
+  ok('one member\'s two devices send a record and a message naming another hash for the log, a record naming another version before it, and a message naming another message before it: no other device raises the history alert, and each goes on syncing', st.every(x => x.gone === '' && x.alerts.length === 0 && x.live === 'socket' && x.gate === true), st);
+  ok('…each refuses every one of them (`writer` for the hash, `chain` for the version and the place) and shows none: not the new item, not the edits, not the messages', st.every(x => x.why === 'chain,writer' && !x.forged && x.gear === 'g1,g2,g3' && x.room === 'one'), st);
+  ok('…and each raises one notice for it, naming the member and one of that member\'s devices: one a day for a member, however many devices and items', st.every(x => x.hist.length === 1 && x.hist[0].mid === jc.mid && [dids.c, dids.c2].includes(x.hist[0].did) && x.by.length === 2 && x.by.every(id => [dids.c, dids.c2].includes(id))), [st.map(x => [x.hist, x.by]), jc.mid, dids]);
+  // what the honest devices do after it is not held up by it: the same records, the same room
+  await a.page.evaluate(async () => { O.set('gear', 'g1', { notes: 'TEAM-SECRET honest one' }); O.set('gear', 'g2', { notes: 'TEAM-SECRET honest two' }); await O.settle(); await O.say('g', 'TEAM-SECRET two'); });
+  await even(...honest);
+  await b.page.evaluate(async () => { O.set('gear', 'g2', { location: 'TEAM-SECRET shelf' }); await O.settle(); await O.say('g', 'TEAM-SECRET three'); });
+  await even(...honest); await even(...honest);
+  st = await stand(honest);
+  const g = []; for (const p of honest) g.push(await p.page.evaluate(() => [O.get('gear', 'g1').notes, O.get('gear', 'g2').notes, O.get('gear', 'g2').location, O.team.pending().n, O.team.notSaved().length].join('|')));
+  ok('a refused record does not hold its record up: the edits honest devices make after it, on the same records, reach every honest device', g.every(x => x === 'TEAM-SECRET honest one|TEAM-SECRET honest two|TEAM-SECRET shelf|0|0') && (await same(honest, ['gear'])) === true, g);
+  ok('…and a refused message does not hold its room up: the messages after it are shown in order on every honest device, with nothing forged among them', st.every(x => x.room === 'one|two|three' && !x.forged && x.alerts.length === 0 && x.hist.length === 1), st);
+  r = await b.page.evaluate(async () => { const before = O.refusals().length, n = O.team.notices().length; await O.team._.run(() => O.team._.sync.tail('g')); await O.pullNow(); const c = O.team._.chats.get('g'); return { again: O.refusals().length - before, notices: O.team.notices().length - n, hi: c.hi, seq: c.seq, unread: O.team.rooms().find(x => x.room === 'g').n }; });
+  ok('…a refused message is remembered at its place: served again it is not judged or said again, and the room is not fetched over and over for it', r.again === 0 && r.notices === 0 && r.hi === 5 && r.seq === 5, r);
+  // the member's own devices run an honest Vdex underneath: they refuse what the other one forged, too
+  await even(c, c2); st = await stand([c, c2]);
+  ok('(the member\'s own devices, which hold the same log, refuse those items as every device does)', st.every(x => x.gone === '' && !x.forged && x.hist.length === 1), st);
+
+  // another member's item that disagrees about a place in a room, not about the log: its notice, and no step toward the alert
+  r = await d.page.evaluate(m => O.badMsg('g', 'TEAM-SECRET forged place by another member', { after: [1, 'B'.repeat(22), m] }), adaMid);
+  await even(a, b); await even(a, b);
+  st = await stand([a, b]);
+  const counted = []; for (const p of [a, b]) counted.push(await p.page.evaluate(() => Object.keys(O.team._.settings.differ || {})));
+  ok('a second member whose message names another message before it, and no other hash for the log: refused, with a notice for that member too, and not counted toward the history alert, which is for the log', r.seq === 6 && st.every(x => x.gone === '' && x.alerts.length === 0 && x.live === 'socket' && !x.forged && x.room === 'one|two|three' && x.hist.length === 2 && x.hist.some(h => h.mid === jd.mid)) && counted.every(c => c.join() === jc.mid), [r, st, counted, jc.mid, jd.mid]);
+
+  // --- two members: that is how a split history shown by the server would look, so it is the alert ---
+  r = await d.page.evaluate(() => O.badRec('gear', 'gx2', { name: 'TEAM-SECRET forged by another member', category: 'Camera', qty: 1 }, { hh: true }));
+  for (const p of [a, b]) await p.page.evaluate(async () => { await O.pullNow().catch(() => {}); await O.wait(() => O.alerts().length > 0, 8000); });
+  st = await stand([a, b]);
+  ok('when a second member\'s device also names another hash for the log, every device that sees both raises the history alert (fork): it stops syncing, deletes nothing, and its gate refuses', r.ok && st.every(x => x.alerts.join() === 'fork' && x.gone === 'alert' && x.live === 'off' && x.gate === false && x.gear === 'g1,g2,g3' && x.room === 'one|two|three' && !x.forged), st);
+  ok('…with a notice for each of the two members', st.every(x => x.hist.length === 2 && x.hist.map(h => h.mid).sort().join() === [jc.mid, jd.mid].sort().join()), st.map(x => x.hist));
+
+  // --- "Check again": the alert is not for ever ---
+  // (asked from a second tab of the admin's browser: the tab that leads does it, paused as it is)
+  const two = await a.ctx.newPage(); await two.goto(URL0); await two.waitForSelector('#rolodex .drum-btn'); await two.evaluate(tools);
+  r = await two.evaluate(async () => { O.team = await O.space.resume(); const was = { gone: O.team._.gone, leader: O.team._.leader }; const res = await O.try(() => O.team.recheck()); await O.wait(() => O.team._.gone === '', 5000); return { was, res, gone: O.team._.gone, gate: O.team.gate({ quiet: true }) }; });
+  await two.close();
+  ok('recheck() asks for the whole log again and verifies it against what this device holds: it does, so the alert is cleared, in the tab that asked and in the tab that leads', r.was.gone === 'alert' && r.was.leader === false && r.res.ok === true && r.gone === '' && r.gate === true, r);
+  r = await a.page.evaluate(async () => { await O.wait(() => O.live.state() === 'socket', 8000); const x = O.team._; O.heard.ev.length = 0; O.set('gear', 'g3', { notes: 'TEAM-SECRET after the check' }); await O.settle(); return { gone: x.gone, alert: x.alert, kept: (await x.db.get('meta', 'settings')).alert, live: O.live.state(), pending: O.team.pending().n, gear: O.team.db.gear.map(g => g.id).sort().join(), forged: /TEAM-SECRET forged/.test(JSON.stringify(O.team.db)), differ: Object.keys(x.settings.differ).length }; });
+  ok('…syncing goes on (the socket is up, an edit is sent), nothing of the alert is kept, and what was refused stays refused', r.gone === '' && r.alert === null && r.kept === undefined && r.live === 'socket' && r.pending === 0 && r.gear === 'g1,g2,g3' && !r.forged && r.differ === 2, r);
+  r = await b.page.evaluate(async () => { const res = await O.team.recheck(); await O.wait(() => O.live.state() === 'socket', 8000); O.heard.ev.length = 0; await O.even(); return { res, notes: O.get('gear', 'g3').notes, gone: O.team._.gone }; });
+  ok('…on the other member\'s device too: it takes what the admin wrote after the check', r.res === true && r.gone === '' && r.notes === 'TEAM-SECRET after the check', r);
+  // the two members who caused it are remembered: more of the same from them does not raise it again
+  await c.page.evaluate(() => O.badRec('gear', 'gx3', { name: 'TEAM-SECRET forged again', category: 'Camera', qty: 1 }, { hh: true }));
+  await d.page.evaluate(() => O.badMsg('g', 'TEAM-SECRET forged again', { hh: true }));
+  await even(a, b); st = await stand([a, b]);
+  ok('…the members who caused it are remembered: more such items from them are refused and raise no alert again', st.every(x => x.gone === '' && x.alerts.length === 0 && !x.forged && x.gear === 'g1,g2,g3' && x.hist.length === 2), st);
+  // …a further member does. (b's own device runs an honest Vdex underneath: it sees its member's forged item as the admin's does.)
+  await b.page.evaluate(() => O.badRec('gear', 'gx4', { name: 'TEAM-SECRET forged by a third member', category: 'Camera', qty: 1 }, { hh: true }));
+  for (const p of [a, b]) await p.page.evaluate(async () => { await O.pullNow().catch(() => {}); await O.wait(() => O.alerts().length > 0, 8000); });
+  st = await stand([a, b]);
+  ok('…a further member\'s device naming another hash raises it again', st.every(x => x.alerts.join() === 'fork' && x.gone === 'alert' && x.hist.length === 3), st);
+  // recheck() against a server whose log is not the one this device holds: the alert stays
+  let how = 'entry', undo = await rewrite(b, p => p.endsWith('/log'), body => (how === 'entry' ? { ...body, entries: (body.entries || []).map((e, i) => (i === 1 ? { ...e, at: e.at + 1 } : e)) } : how === 'head' ? { ...body, head: { n: body.head.n, h: 'B'.repeat(43) } } : how === 'short' ? { ...body, entries: (body.entries || []).slice(0, 2), more: false } : how === 'extra' && (body.entries || []).length ? { ...body, entries: [...body.entries, { ...body.entries[body.entries.length - 1], n: body.entries[body.entries.length - 1].n + 1, at: body.entries[body.entries.length - 1].at + 1 }], more: false } : null));
+  r = { entry: await b.page.evaluate(() => O.team.recheck()) }; how = 'head'; r.head = await b.page.evaluate(() => O.team.recheck()); how = 'short'; r.short = await b.page.evaluate(() => O.team.recheck()); how = 'extra'; r.extra = await b.page.evaluate(() => O.team.recheck());
+  r.after = await b.page.evaluate(async () => ({ gone: O.team._.gone, why: O.team._.alert && O.team._.alert.why, live: O.live.state(), there: await O.idb.exists(), gear: O.team.db.gear.length }));
+  ok('recheck() with a log that does not verify, a head that is not the end of the log shown, a log that stops below this device\'s head, or one with an entry after the head it names that does not verify: false each time, and the alert stays with everything kept', r.entry === false && r.head === false && r.short === false && r.extra === false && r.after.gone === 'alert' && r.after.why === 'fork' && r.after.live === 'off' && r.after.there && r.after.gear === 3, r);
+  how = ''; await undo();
+  // (the head this device holds, set to another for the length of one check: the server's log verifies, and does not hold it)
+  r = await b.page.evaluate(async () => { const x = O.team._, was = x.head.h; x.head.h = 'B'.repeat(43); try { return { res: await O.team.recheck(), gone: x.gone, why: x.alert && x.alert.why }; } finally { x.head.h = was; } });
+  ok('recheck() with a log that verifies from its first entry and does not hold this device\'s own head at its number: false, and the alert stays', r.res === false && r.gone === 'alert' && r.why === 'fork', r);
+  r = await b.page.evaluate(async () => { const res = await O.team.recheck(); return { res, gone: O.team._.gone }; });
+  await b.page.close(); await openPage(b); for (const tl of [recTools, chatTools, badTools]) await b.page.evaluate(tl);
+  r.restart = await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await O.wait(() => O.live.state() === 'socket', 8000); return { gone: O.team._.gone, live: O.live.state(), hist: O.hist().length, differ: Object.keys(O.team._.settings.differ || {}).length }; });
+  ok('…and with the server\'s own log again it clears; after a restart the device syncs, with its notices and who was counted still there', r.res === true && r.gone === '' && r.restart.gone === '' && r.restart.live === 'socket' && r.restart.hist === 3 && r.restart.differ === 3, r);
+  await a.page.evaluate(() => O.team.recheck());
+  // Who was counted and has left the team counts no more. With the three members who were counted taken out, a
+  // further member naming another hash for the log is that member's notice, not the alert: one member never raises it alone.
+  for (const m of [jb.mid, jc.mid, jd.mid]) await a.page.evaluate(mid => O.team.admin.remove(mid), m);
+  const e = await newDevice(browser), je = await joinTeam(org, a, e, 'eve.j@example.com', ['gear']);
+  for (const tl of [recTools, chatTools, badTools]) await e.page.evaluate(tl);
+  await e.page.evaluate(() => O.wait(() => O.team.db.gear.length === 3));
+  r = { rec: await e.page.evaluate(() => O.badRec('gear', 'gx5', { name: 'TEAM-SECRET forged by a new member', category: 'Camera', qty: 1 }, { hh: true })) };
+  r.a = await a.page.evaluate(async m => { await O.pullNow().catch(() => {}); await O.wait(() => O.hist().some(h => h.mid === m), 8000); const x = O.team._; return { gone: x.gone, live: O.live.state(), seen: O.hist().some(h => h.mid === m), counted: Object.keys(x.settings.differ || {}).length, gear: O.team.db.gear.map(g => g.id).sort().join() }; }, je.mid);
+  ok('a member who was counted toward the alert and has left counts no more: with those members taken out, one further member naming another hash for the log is refused with its notice and raises no alert', r.rec.ok && r.a.gone === '' && r.a.live === 'socket' && r.a.seen && r.a.counted === 4 && r.a.gear === 'g1,g2,g3', r);
+  return { a, b, c, c2, d, e, jb, jc, jd, dids, tid, stand };
+}
+
+/* ===== k: a room's cache and a page nothing verifies; a new key that nobody was given ===== */
+async function keysGroup(browser, org) {
+  const a = await newDevice(browser), b = await newDevice(browser);
+  const { tid } = await startTeam(org, a, 'ada.k@example.com');
+  for (const p of [a, b]) { await p.page.evaluate(recTools); await p.page.evaluate(chatTools); await p.page.evaluate(badTools); }
+  await a.page.evaluate(async () => { O.space.show(true); O.store.update(db => { db.gear.push({ id: 'g1', name: 'TEAM-SECRET camera', category: 'Camera', qty: 1, updatedAt: Date.now() }); }); await O.settle(); for (let i = 1; i <= 5; i++) await O.say('g', 'TEAM-SECRET m' + i); });
+  await joinTeam(org, a, b, 'bea.k@example.com', ['gear']);
+  for (const p of [a, b]) await p.page.evaluate(() => O.wait(async () => O.live.state() === 'socket' && O.team.db.gear.length === 1 && (await O.room('g')).length >= 5));
+  await even(a, b);
+  const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 100)); } };
+
+  // --- the cache of a room, and a newest page that does not join it ---
+  // What b holds of the general chat: the messages shown, the rows kept, the part it holds, the anchor.
+  const heldB = () => b.page.evaluate(async () => { const x = O.team._, c = x.chats.get('g'), rows = (await x.db.all('msgs', { from: ['g', 0], to: ['g', Number.MAX_SAFE_INTEGER] })).filter(r => r.value.ok).length; return { room: (await O.room('g')).map(m => [m.seq, m.id, m.text.slice(12)]), rows, lo: c.lo, hi: c.hi, anchor: c.anchor || null, alerts: O.alerts(), gone: x.gone }; });
+  const was = await heldB(), top = was.hi, topId = was.room[was.room.length - 1][1];
+  // The server says the room went on by a hundred, and shows a newest page far above what b holds: b's own messages
+  // again under other numbers, and one that is nobody's. Nothing in it verifies.
+  let shown = 0;
+  let undo1 = await rewrite(b, p => p.endsWith('/sync'), body => { for (const r of body.rooms || []) if (r.room === 'g') r.seq += 100; return body; });
+  let undo2 = await rewrite(b, p => p.endsWith('/room/g'), (body, url) => { if (url.searchParams.get('before') || !(body.msgs || []).length) return body; shown++; return { ...body, msgs: [...body.msgs.map(m => ({ ...m, seq: m.seq + 100 })), { ...body.msgs[0], seq: top + 150, id: 'Z'.repeat(22) }] }; });
+  await b.page.evaluate(async () => { await O.pullNow(); await O.settle(); });
+  const kept = await heldB();
+  await undo1(); await undo2();
+  ok('a newest page far above what a device holds, of which nothing verifies, changes nothing: every message it held is still held and shown, and it goes on syncing', was.room.length >= 5 && was.rows === was.room.length && shown >= 1 && JSON.stringify(kept.room) === JSON.stringify(was.room) && kept.rows === was.rows && kept.lo === was.lo && kept.hi === was.hi && !kept.anchor && !kept.gone && !kept.alerts.length, JSON.stringify([shown, was.rows, kept.rows, kept.lo, kept.hi, kept.room.length, kept.alerts]).slice(0, 300));
+  // The room really goes on by more than a page while b is away: 60 messages. Back, b is shown the newest 50, which
+  // do not join what it holds. They verify: what it held before them is let go, and the last of it is kept as an anchor.
+  await b.page.evaluate(() => O.live.close());
+  await a.page.evaluate(async () => { for (let i = 1; i <= 60; i++) await O.say('g', 'TEAM-SECRET n' + i); });
+  // First the server shows that newest page with another message beside its last, at the same number. The messages
+  // before it verify, and then the history alert is raised: syncing stops, and what was held is not let go (§7.6).
+  undo1 = await rewrite(b, p => p.endsWith('/room/g'), (body, url) => { if (url.searchParams.get('before') || !(body.msgs || []).length) return body; const last = body.msgs.reduce((m, n) => (n.seq > m.seq ? n : m)); return { ...body, msgs: [...body.msgs, { ...last, id: 'Y'.repeat(22) }] }; });
+  const stopped = await b.page.evaluate(async () => { await O.pullNow().catch(() => {}); const x = O.team._, c = x.chats.get('g'), rows = (await x.db.all('msgs', { from: ['g', 0], to: ['g', Number.MAX_SAFE_INTEGER] })).filter(r => r.value.ok).map(r => [r.value.seq, r.value.id]); return { rows, msgs: [...c.msgs.values()].map(m => [m.seq, m.id]), lo: c.lo, hi: c.hi, anchor: c.anchor || null, alerts: O.alerts(), gone: x.gone }; });
+  await undo1();
+  const keptAll = was.room.every(([seq, id]) => stopped.rows.some(r => r[0] === seq && r[1] === id) && stopped.msgs.some(m => m[0] === seq && m[1] === id));
+  ok('a newest page whose messages verify and then show another message at a place it holds raises the history alert, and lets go of nothing that was held: every message and row is still there, its part of the room as it was, no anchor', stopped.gone === 'alert' && stopped.alerts.join() === 'chain' && keptAll && stopped.rows.length > was.rows && stopped.lo === was.lo && stopped.hi === was.hi && !stopped.anchor, JSON.stringify([stopped.gone, stopped.alerts, keptAll, stopped.rows.length, stopped.lo, stopped.hi, stopped.anchor]));
+  const cleared = await b.page.evaluate(async () => { const ok = await O.team.recheck(); O.live.close(); O.heard.ev.length = 0; return ok; });
+  ok('…and once the log is checked again, syncing goes on', cleared === true, cleared);
+  await b.page.evaluate(async () => { await O.pullNow(); await O.settle(); O.live.connect(O.team); await O.wait(() => O.live.state() === 'socket'); });
+  const moved = await heldB();
+  ok('when the room has really gone on by more than a page, the newest page verifies: what was held before it is let go, and the last message held is kept as an anchor (its number and id)', moved.room.length === 50 && moved.rows === 50 && moved.lo === top + 11 && moved.hi === top + 60 && moved.room[0][2] === 'n11' && moved.room[49][2] === 'n60' && !!moved.anchor && moved.anchor.seq === top && moved.anchor.id === topId && !moved.gone && !moved.alerts.length, JSON.stringify([moved.room.length, moved.rows, moved.lo, moved.hi, moved.anchor, top, topId]));
+  // Going back, the server shows another message where the anchor is: the two at and below that place, swapped.
+  undo1 = await rewrite(b, p => p.endsWith('/room/g'), (body, url) => { if (!url.searchParams.get('before')) return body; const at = n => (body.msgs || []).find(m => m.seq === n); const x = at(top), y = at(top - 1); if (!x || !y) return body; return { ...body, msgs: body.msgs.map(m => (m.seq === top ? { ...y, seq: top } : m.seq === top - 1 ? { ...x, seq: top - 1 } : m)) }; });
+  const swapped = await b.page.evaluate(async before => { const room = await O.room('g', { before }); return { at: room.map(m => m.seq), alerts: O.alerts(), gone: O.team._.gone }; }, top + 11);
+  await undo1();
+  ok('…another message at the anchor\'s place, in a page fetched later, is the history alert: what was let go cannot be swapped behind the device\'s back', swapped.alerts.join() === 'chain' && swapped.gone === 'alert' && !swapped.at.includes(top), JSON.stringify(swapped));
+  const back = await b.page.evaluate(async before => { const ok = await O.team.recheck(); const room = await O.room('g', { before }); return { ok, room: room.map(m => [m.seq, m.id, m.text.slice(12)]), gone: O.team._.gone, live: await O.wait(() => O.live.state() === 'socket'), chain: O.refusals().filter(r => r.room === 'g' && (r.why === 'chain' || r.why === 'hole')).length }; }, top + 11);
+  ok('…and with the server\'s own page (after the log was checked again) the messages before join what is held, the first of them naming the anchor as the message before it: nothing is refused for its place and no alert is raised', back.ok === true && !back.gone && back.live === true && back.room.some(m => m[0] === top + 1 && m[2] === 'n1') && back.room[back.room.length - 1][0] === top + 10 && back.room[back.room.length - 1][2] === 'n10' && back.chain === 0, JSON.stringify(back).slice(0, 300));
+  await even(a, b);
+
+  // --- a new key that nobody was given ---
+  // mal: a member with two devices (neither is a browser: they are driven by hand).
+  const inv = await a.page.evaluate(() => O.team.admin.invite({ email: 'mal.k@example.com', name: 'TEAM-SECRET mal', pages: ['gear'] }));
+  const { keys, log } = org.K, devs = [];
+  for (let i = 0; i < 2; i++) { const p = await org.person('mal.k@example.com'); await p.signIn('join'); await p.join(tid, inv.mid); await until(async () => (await p.joined()).body.state === 'admitted'); await until(async () => { await p.sync(); return !!p.ring.gear && !!p.ring.gear.keys[p.state.scopes.gear.e] && !!p.ring.team; }); devs.push(p); }
+  const [mal, mal2] = devs;
+  await even(a, b); await mal.sync();
+  const e0 = mal.state.scopes.gear.e, dids = { a: await a.page.evaluate(() => O.team.me.did), b: await b.page.evaluate(() => O.team.me.did) };
+  // what each device tells the server about a wrap it would not take
+  const told = { a: [], b: [] };
+  for (const [n, p] of [['a', a], ['b', b]]) await p.ctx.route(u => u.pathname.endsWith('/wraps/refuse'), route => { try { const r = route.request().postDataJSON(); told[n].push({ s: r.s, e: r.e, by: r.by, why: r.why }); } catch (e) { /* not JSON */ } return route.continue(); });
+  // mal takes its own second device out, which makes its scopes due, and in the same request changes Equipment's key:
+  // a wrap for every holder, as the server asks, but only its own holds the key. The admin's device is given another
+  // key, the member's the right key with another blind key, the recovery key another key.
+  const drop = await log.append(mal.state, mal.dev, 'drop', { did: mal2.did }, org.now()), st1 = await log.reduce(mal.state, drop);
+  const fresh = keys.newScope().key, rot = await log.append(st1, mal.dev, 'rotate', { s: 'gear', e: e0 + 1, kc: await keys.kcOf(fresh, mal.ring.gear.blind) }, org.now() + 1), st2 = await log.reduce(st1, rot);
+  const holders = log.holders(st2, 'gear'), wraps = [];
+  for (const to of holders) wraps.push(await keys.wrap({ tid, s: 'gear', e: e0 + 1, key: to === mal.did || to === dids.b ? fresh : keys.newScope().key, blind: to === dids.b ? keys.newScope().blind : mal.ring.gear.blind, to, toDh: log.recipient(st2, to).dh, by: mal.dev }));
+  const posted = await mal.api('POST', '/t/' + tid + '/log', { prev: mal.state.head, entries: [drop, rot], wraps });
+  await a.page.evaluate(async e => { await O.wait(async () => { await O.pullNow(); await O.settle(); return O.team.state.scopes.gear.e >= e + 2 && !O.team.state.scopes.gear.due; }, 15000); }, e0);
+  await even(a, b); await even(a, b);
+  const seenA = await a.page.evaluate(() => ({ e: O.team.state.scopes.gear.e, due: O.team.state.scopes.gear.due, has: Object.keys(O.team._.ring.gear.keys).map(Number), lost: O.team.notices().filter(n => n.kind === 'lost-key').map(n => ({ s: n.s, e: n.e, did: n.did, mid: n.mid })), gone: O.team._.gone }));
+  ok('a member\'s device changes a key and gives it to nobody else (a wrap for every holder, none that opens to the key): the server cannot tell and takes it', posted.status === 200 && holders.includes(dids.a) && holders.includes(dids.b) && holders.includes('recovery') && !holders.includes(mal2.did), JSON.stringify([posted.status, posted.body.error, holders.length]));
+  ok('…the admin\'s device, given no wrap that opens, makes the next key itself, once, with a wrap for every holder, and raises a notice naming the device that made the key it could not open', seenA.e === e0 + 2 && seenA.due === false && seenA.has.includes(e0 + 2) && !seenA.has.includes(e0 + 1) && JSON.stringify(seenA.lost) === JSON.stringify([{ s: 'gear', e: e0 + 1, did: mal.did, mid: inv.mid }]) && !seenA.gone, JSON.stringify(seenA));
+  ok('…each device reported the wrap it was given, against the device that sent it: a wrong key and a right key with another blind key alike (`kc`)', told.a.some(r => r.s === 'gear' && r.e === e0 + 1 && r.by === mal.did && r.why === 'kc') && told.b.some(r => r.s === 'gear' && r.e === e0 + 1 && r.by === mal.did && r.why === 'kc') && [...told.a, ...told.b].every(r => r.by === mal.did), JSON.stringify(told));
+  // everyone can write Equipment again: the member's edit reaches the admin, the admin's the member, and mal's device has the new key too
+  await b.page.evaluate(async () => { O.set('gear', 'g1', { notes: 'TEAM-SECRET written with the next key' }); await O.settle(); });
+  await even(a, b);
+  await a.page.evaluate(async () => { O.set('gear', 'g1', { serial: 'TEAM-SECRET 77' }); await O.settle(); });
+  await even(a, b); await mal.sync();
+  const after = { a: await a.page.evaluate(() => ({ g: O.get('gear', 'g1'), e: O.team.state.scopes.gear.e, pending: O.team.pending().n })), b: await b.page.evaluate(() => ({ g: O.get('gear', 'g1'), has: Object.keys(O.team._.ring.gear.keys).map(Number), lost: O.team.notices().filter(n => n.kind === 'lost-key').length, pending: O.team.pending().n, gone: O.team._.gone })) };
+  ok('…and everyone writes there again: the member\'s edit reaches the admin and the admin\'s the member, under the new key, which every holder has (the member\'s device raised nothing and changed no key)', after.a.g.notes === 'TEAM-SECRET written with the next key' && after.b.g.serial === 'TEAM-SECRET 77' && after.a.e === e0 + 2 && after.b.has.includes(e0 + 2) && !after.b.has.includes(e0 + 1) && after.b.lost === 0 && !after.a.pending && !after.b.pending && !after.b.gone && !!mal.ring.gear.keys[e0 + 2], JSON.stringify([after.a.g.notes, after.b.g.serial, after.a.e, after.b.has, after.b.lost, Object.keys(mal.ring.gear.keys)]));
+  // A device of the admin's let in after that key was made does not hold it at first: it is given it as a need, by
+  // any holder. Holding older keys of the scope and not yet the newest is not "a key nobody was given": it changes no
+  // key and blames nobody. (Shown here by taking the newest key out of its memory before a whole pull.)
+  const a2 = await newDevice(browser); await a2.page.evaluate(recTools);
+  const s2 = await signIn(org, a2, 'ada.k@example.com', 'join');
+  await a2.page.evaluate(([t, m]) => O.space.join({ tid: t, mid: m }), [s2.tid, s2.mid]);
+  await a.page.evaluate(async () => { await O.wait(async () => { await O.pullNow(); return O.team.notices().some(n => n.kind === 'join' && !n.seen); }, 8000); await O.team.admin.admit(O.team.notices().find(n => n.kind === 'join' && !n.seen).req); await O.settle(); });
+  const late = await a2.page.evaluate(async e => {
+    O.team = await O.space.join.wait(); O.listen(); const t = O.team, x = t._;
+    await O.wait(async () => { await O.pullNow(); return !!x.ring.gear && !!x.ring.gear.keys[e] && !!x.ring.gear.keys[e - 2]; }, 10000);
+    const had = Object.keys(x.ring.gear.keys).map(Number), key = x.ring.gear.keys[e];
+    delete x.ring.gear.keys[e];
+    await O.pullNow(); await O.settle();
+    const out = { role: t.me.role, had, e: t.state.scopes.gear.e, lost: t.notices().filter(n => n.kind === 'lost-key').length, gone: x.gone };
+    x.ring.gear.keys[e] = key;
+    return out;
+  }, e0 + 2);
+  await even(a, b);
+  const still = await a.page.evaluate(() => ({ e: O.team.state.scopes.gear.e, lost: O.team.notices().filter(n => n.kind === 'lost-key').length }));
+  ok('a device of the admin\'s that was let in after a key was made, and does not hold it yet, changes no key and blames nobody: it is given the key as a need', late.role === 'admin' && late.had.includes(e0 + 2) && late.had.includes(e0) && late.e === e0 + 2 && late.lost === 0 && !late.gone && still.e === e0 + 2 && still.lost === 1, JSON.stringify([late, still]));
+  // A new key the server will not take from this device does not hold up what else it has to send: taking mal out
+  // makes Equipment and the team's own page due, the admin's device is refused each new key it makes, and its
+  // booking (another page) still goes. (The other devices wait meanwhile, so that only this one changes the keys.)
+  for (const p of [b, a2]) await p.page.evaluate(() => O.outbox.pause());
+  let refusedKeys = 0;
+  const noKey = route => { const body = route.request().postData() || ''; if (route.request().method() !== 'POST' || !/"op":"rotate"/.test(body)) return route.continue(); refusedKeys++; return route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'bad-wrap', why: 'missing' }) }); };
+  const isLog = u => u.pathname.startsWith('/org/') && u.pathname.endsWith('/log');
+  await a.ctx.route(isLog, noKey);
+  const held = await a.page.evaluate(async m => {
+    await O.team.admin.remove(m);
+    O.store.update(db => { db.bookings.push({ id: 'kb1', title: 'TEAM-SECRET shoot while a key waits', date: O.today(2), status: 'Confirmed', crew: [], gear: [], kits: [], updatedAt: Date.now() }); });
+    const left = await O.settle(O.team, 8000), t = O.team;
+    return { left, notSaved: t.notSaved().length, due: ['gear', 'team'].filter(s => t.state.scopes[s].due), sent: (t._.rows.get(t._.ridKey.get('booking:kb1')) || {}).ver || 0 };
+  }, inv.mid);
+  await a.ctx.unroute(isLog, noKey);
+  ok('a new key the server refuses does not hold up the rest: the scopes stay due, and a record of another page is sent all the same', refusedKeys >= 1 && held.due.join() === 'gear,team' && held.left === 0 && held.notSaved === 0 && held.sent === 1, JSON.stringify([refusedKeys, held]));
+  await a.page.evaluate(async () => { await O.outbox.drain(O.team); await O.settle(); });
+  for (const p of [b, a2]) await p.page.evaluate(() => O.outbox.resume());
+  return { a, b, a2 };
+}
+
+/* ===== l: an archived booking's room; one member's refused messages on top of a room; a key that has not come yet ===== */
+async function laterGroup(browser, org) {
+  const a = await newDevice(browser), b = await newDevice(browser), c = await newDevice(browser);
+  await startTeam(org, a, 'ada.l@example.com');
+  for (const p of [a, b, c]) { await p.page.evaluate(recTools); await p.page.evaluate(chatTools); await p.page.evaluate(badTools); }
+  await a.page.evaluate(async () => { O.space.show(true); for (const id of ['b1', 'b2', 'b3']) O.store.upsert('bookings', { id, title: 'TEAM-SECRET old shoot ' + id, date: O.today(-400), status: 'Confirmed', crew: [], gear: [], kits: [] }); await O.settle(); await O.say('g', 'TEAM-SECRET first'); });
+  const jb = await joinTeam(org, a, b, 'mal.l@example.com', ['bookings']);
+  await joinTeam(org, a, c, 'cy.l@example.com', ['bookings']);
+  const rooms = await a.page.evaluate(async () => { const out = []; for (const id of ['b1', 'b2', 'b3']) { const room = 'b.' + O.team._.ridKey.get('booking:' + id); for (const t of ['one', 'two', 'three']) await O.say(room, 'TEAM-SECRET ' + t); out.push(room); } return out; });
+  for (const p of [a, b, c]) await p.page.evaluate(async rs => { await O.wait(async () => O.live.state() === 'socket' && (await O.room('g')).length === 1 && (await O.room(rs[0])).length === 3 && (await O.room(rs[1])).length === 3 && (await O.room(rs[2])).length === 3, 15000); }, rooms);
+  await even(a, b, c);
+  const OFF = u => u.pathname.startsWith('/org/'), off = r => r.abort('internetdisconnected');
+  const away = async () => { await c.page.evaluate(() => O.live.close()); await c.ctx.route(OFF, off); }, home = () => c.ctx.unroute(OFF, off);
+
+  // --- an archived booking's room: nothing more is written there, and a device that was away drops it ---
+  await away();
+  await a.page.evaluate(async () => { await O.team.admin.archive('b1', { how: 'device', size: 10, where: 'TEAM-SECRET here' }); await O.settle(); });
+  let r = await b.page.evaluate(async room => { await O.wait(async () => { await O.pullNow(); return O.team.archived().length === 1; }, 8000); const shown = O.team.rooms().map(z => z.room), sent = []; for (let i = 0; i < 4; i++) sent.push(await O.try(() => O.badMsg(room, 'TEAM-SECRET late ' + i))); return { sent, rooms: shown }; }, rooms[0]);
+  ok('a member writes into an archived booking\'s room, as a screen that has not caught up would: the server takes nothing there (404), so the room is never numbered again from 1', r.sent.every(x => x.err && x.err.code === 'not-found') && !r.rooms.includes(rooms[0]), r);
+  await home();
+  r = await c.page.evaluate(async room => { for (let i = 0; i < 3; i++) await O.pullNow().catch(() => {}); const x = O.team._; return { gone: x.gone, alerts: O.alerts(), archived: O.team.archived().length, held: x.chats.has(room), rows: (await x.db.all('msgs', { from: [room], to: [room, []], keys: true })).length, rooms: O.team.rooms().map(z => z.room), general: (await O.room('g')).length }; }, rooms[0]);
+  ok('…a device that was away while the booking was archived comes back syncing, with no alert, and the booking\'s chat gone from it', r.gone === '' && r.alerts.length === 0 && r.archived === 1 && !r.held && r.rows === 0 && !r.rooms.includes(rooms[0]) && r.general === 1, r);
+  // A server that still shows an archived booking's room, with other messages at the places this device held: the
+  // device asks it nothing about that room, by a pull or by a frame, and holds nothing of it again.
+  await away();
+  await a.page.evaluate(async () => { await O.team.admin.archive('b2', { how: 'device', size: 10, where: 'TEAM-SECRET here' }); await O.settle(); });
+  await home();
+  let asked = 0;
+  const fake = { msgs: [3, 2, 1].map(seq => ({ seq, id: 'Z'.repeat(21) + seq, ver: 1, mid: jb.mid, e: 1, f: 0, at: 1, ct: 'AAAA' })), more: false };
+  const undo1 = await rewrite(c, p => p.endsWith('/sync'), body => ({ ...body, rooms: [...(body.rooms || []).filter(z => z.room !== rooms[1]), { room: rooms[1], seq: 9, read: 0, n: 9 }] }));
+  const undo2 = await rewrite(c, p => p.endsWith('/room/' + rooms[1]), () => { asked++; return { __status: 200, body: fake }; });
+  r = await c.page.evaluate(async room => { await O.pullNow().catch(() => {}); await O.pullNow().catch(() => {}); const x = O.team._; return { gone: x.gone, alerts: O.alerts(), archived: O.team.archived().length, held: x.chats.has(room), rows: (await x.db.all('msgs', { from: [room], to: [room, []], keys: true })).length }; }, rooms[1]);
+  ok('a server that still lists an archived booking\'s room after the device has the note of its archive: the device does not fetch it, drops what it held of it, and raises nothing', asked === 0 && r.gone === '' && r.alerts.length === 0 && r.archived === 2 && !r.held && r.rows === 0, [asked, r]);
+  r = await c.page.evaluate(async ([room, mid]) => { const x = O.team._; await x.sync.frame({ t: 'msg', room, seq: 10, id: 'Z'.repeat(22), ver: 1, mid, e: 1, f: 0, at: 1, ct: 'AAAA' }); await x.sync.frame({ t: 'msg', room, seq: 1, id: 'Y'.repeat(22), ver: 1, mid, e: 1, f: 0, at: 1, ct: 'AAAA' }); return { gone: x.gone, alerts: O.alerts(), held: x.chats.has(room) }; }, [rooms[1], jb.mid]);
+  ok('…nor for a frame of a message in that room', asked === 0 && r.gone === '' && r.alerts.length === 0 && !r.held, [asked, r]);
+  await undo1(); await undo2();
+  // The pull that brings the note of an archive is cut short by the history alert (here the server shows another message
+  // at a place this device holds in the general chat). Once the log is checked again, the next pull brings no new
+  // record: the archived booking's room goes all the same, and nothing of it is asked for.
+  await away();
+  await a.page.evaluate(async () => { await O.team.admin.archive('b3', { how: 'device', size: 10, where: 'TEAM-SECRET here' }); await O.settle(); });
+  await home();
+  asked = 0;
+  const undo3 = await rewrite(c, p => p.endsWith('/sync'), body => ({ ...body, rooms: (body.rooms || []).map(z => (z.room === 'g' ? { ...z, seq: z.seq + 1 } : z)) }));
+  const undo4 = await rewrite(c, p => p.endsWith('/room/g'), body => ({ ...body, msgs: (body.msgs || []).map(m => (m.seq === 1 ? { ...m, id: 'Y'.repeat(22) } : m)) }));
+  const undo5 = await rewrite(c, p => p.endsWith('/room/' + rooms[2]), body => { asked++; return body; });
+  r = { cut: await c.page.evaluate(async () => { await O.pullNow().catch(() => {}); return { gone: O.team._.gone, alerts: O.alerts(), archived: O.team.archived().length }; }) };
+  await undo3(); await undo4();
+  r.after = await c.page.evaluate(async room => { const ok = await O.team.recheck(); await O.pullNow(); const x = O.team._; return { ok, gone: x.gone, held: x.chats.has(room), rows: (await x.db.all('msgs', { from: [room], to: [room, []], keys: true })).length, rooms: O.team.rooms().map(z => z.room) }; }, rooms[2]);
+  await undo5();
+  ok('a pull that took the note of an archive and was then cut short by the history alert: once the log is checked again, the booking\'s room goes at the next pull, though it brings no new record, and nothing of it is asked for', r.cut.gone === 'alert' && r.cut.alerts.join() === 'chain' && r.after.ok === true && r.after.gone === '' && !r.after.held && r.after.rows === 0 && !r.after.rooms.includes(rooms[2]) && asked === 0, [asked, r]);
+  await c.page.evaluate(() => { O.heard.ev.length = 0; O.live.connect(O.team); return O.wait(() => O.live.state() === 'socket'); });
+
+  // --- one member's refused messages on top of a room hide nothing honest from a device that was away ---
+  await away();
+  await a.page.evaluate(async () => { await O.say('g', 'TEAM-SECRET honest while c was away'); });
+  await b.page.evaluate(async () => { await O.pullNow(); for (let i = 0; i < 50; i++) await O.badMsg('g', 'TEAM-SECRET forged ' + i, { hh: true }); });
+  await home();
+  let fetched = 0; const count = route => { if (new URL(route.request().url()).pathname.endsWith('/room/g')) fetched++; return route.continue(); };
+  await c.ctx.route(u => u.pathname.endsWith('/room/g'), count);
+  r = await c.page.evaluate(async () => { await O.pullNow().catch(() => {}); const ch = O.team._.chats.get('g'); return { room: (await O.room('g')).map(m => m.text.slice(12)), lo: ch.lo, hi: ch.hi, seq: ch.seq, gone: O.team._.gone, alerts: O.alerts(), hist: O.hist() }; });
+  await c.page.evaluate(() => O.pullNow().catch(() => {}));   // (the next pull takes the refused page again, joined now, and counts their places)
+  const first = fetched;
+  const later = await c.page.evaluate(async () => { for (let i = 0; i < 2; i++) await O.pullNow().catch(() => {}); const ch = O.team._.chats.get('g'); return { room: (await O.room('g')).map(m => m.text.slice(12)), hi: ch.hi, seq: ch.seq }; });
+  await c.ctx.unroute(u => u.pathname.endsWith('/room/g'), count);
+  ok('a device away while the admin wrote once and one member then wrote 50 messages that are refused: back, it shows the admin\'s message (the part below the refused page is fetched), with one notice naming that member and no alert', r.room.join('|') === 'first|honest while c was away' && r.gone === '' && r.alerts.length === 0 && r.hist.length === 1 && r.hist[0].mid === jb.mid, r);
+  ok('…and the refused messages are remembered in their places, so the room is not fetched again at every pull', later.room.join('|') === 'first|honest while c was away' && later.hi === later.seq && later.seq === r.seq && fetched === first, [first, fetched, later]);
+  // More than a page of honest messages below the refused ones: the page below them does not join what is held either.
+  // It verifies, so it is taken as the newest part held (what was held before it is let go, as for any newest page
+  // that verifies), and the honest messages below it are there when the room is read back.
+  await away();
+  await a.page.evaluate(async () => { for (let i = 1; i <= 60; i++) await O.say('g', 'TEAM-SECRET n' + i); });
+  await b.page.evaluate(async () => { await O.pullNow(); for (let i = 0; i < 50; i++) await O.badMsg('g', 'TEAM-SECRET forged again ' + i, { hh: true }); });
+  await home();
+  r = await c.page.evaluate(async () => { await O.pullNow().catch(() => {}); const top = await O.room('g'), older = top.length ? await O.room('g', { before: top[0].seq }) : []; return { top: top.map(m => m.text.slice(12)), older: older.map(m => m.text.slice(12)), alerts: O.alerts(), gone: O.team._.gone }; });
+  const nn = (from, to) => Array.from({ length: to - from + 1 }, (v, i) => 'n' + (from + i)).join('|');
+  ok('…and with more than a page of honest messages below the refused ones, the newest of them are shown, and the ones before them are there when the room is read back', r.top.join('|') === nn(11, 60) && r.older.join('|').endsWith(nn(1, 10)) && r.alerts.length === 0 && r.gone === '', JSON.stringify(r).slice(0, 400));
+  for (const p of [a, b, c]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); }
+
+  // --- a device that has the newer keys of a page and not yet the oldest ---
+  // Admitted, a device is given the newest 50 keys at once and the rest as needs, later. Messages under a key it does
+  // not hold yet wait sealed in their places; the message after them is not judged against a place it cannot open.
+  const p = await newDevice(browser), q = await newDevice(browser);
+  await startTeam(org, p, 'ada.l2@example.com');
+  for (const d of [p, q]) { await d.page.evaluate(recTools); await d.page.evaluate(chatTools); await d.page.evaluate(badTools); }
+  const made = await p.page.evaluate(async () => {
+    O.space.show(true); const x = O.team._;
+    const turn = async () => { const e = O.team.state.scopes.team.e; await x.run(() => x.out.rekey('team', e)); await O.settle(); };
+    await O.say('g', 'TEAM-SECRET m1'); await O.say('g', 'TEAM-SECRET m2'); await turn();
+    await O.say('g', 'TEAM-SECRET m3'); await O.say('g', 'TEAM-SECRET m4');
+    for (let i = 0; i < 49; i++) await turn();
+    return { e: O.team.state.scopes.team.e };
+  });
+  await p.page.evaluate(() => O.live.close());
+  const inv = await p.page.evaluate(() => O.team.admin.invite({ email: 'bea.l2@example.com', name: 'TEAM-SECRET bea', pages: ['gear'] }));
+  const s = await signIn(org, q, 'bea.l2@example.com', 'join'), i2 = s.invitations.find(z => z.mid === inv.mid) || {};
+  await q.page.evaluate(async ([tid, mid]) => { O.joinP = (async () => { const j = await O.space.join({ tid, mid }); O.team = typeof j === 'string' ? await O.space.join.wait() : j; O.listen(); O.space.show(true); return true; })(); O.joinP.catch(e => { O.joinErr = String(e); }); }, [i2.tid, i2.mid]);
+  await p.page.evaluate(async mid => { await O.wait(async () => { await O.pullNow(); const m = O.team.state.members[mid]; return !!m && Object.keys(m.devices).length > 0; }, 15000); await O.settle(); }, inv.mid);   // the admin's device lets it in on a pull, and pulls no more for now
+  r = await q.page.evaluate(async () => {
+    await O.joinP; await O.settle(); await O.pullNow(); const x = O.team._;
+    const room = (await O.room('g')).map(m => m.text.slice(12)), c = x.chats.get('g');
+    return { err: O.joinErr || '', keys: Object.keys(x.ring.team.keys).map(Number), room, lo: c.lo, hi: c.hi, hist: O.hist(), by: O.refusals().filter(e => e.by).length, alerts: O.alerts(), gone: x.gone };
+  });
+  ok('(the device was given the newest 50 keys of the team\'s page and not the oldest)', made.e === 51 && !r.keys.includes(1) && r.keys.includes(2) && r.keys.includes(51), [made, r.keys.length, r.err]);
+  ok('a device that does not hold the key of the messages before a change of key yet: the message after the change, which names one of them, is shown, and nobody is named for anything; the places of those it cannot open yet count as held', r.room.join('|') === 'm3|m4' && r.hist.length === 0 && r.by === 0 && r.alerts.length === 0 && r.gone === '' && r.lo === 1 && r.hi === 4, r);
+  // (the device restarts meanwhile: what waits for a key is remembered in the cache)
+  await q.page.close(); await openPage(q); for (const tl of [recTools, chatTools, badTools]) await q.page.evaluate(tl);
+  await q.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await O.room('g'); });
+  await p.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); });
+  r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); const x = O.team._; return { has1: !!x.ring.team.keys[1], room: (await O.room('g')).map(m => m.text.slice(12)), hist: O.hist(), alerts: O.alerts() }; });
+  ok('…and once the missing key comes, the messages that waited for it open in their places, with no new message in the room', r.has1 && r.room.join('|') === 'm1|m2|m3|m4' && r.hist.length === 0 && r.alerts.length === 0, r);
+  // A message that waits sealed at the top of the room counts as held in its place: the room is not fetched at every pull for it.
+  let roomAsks = 0; const countRoom = route => { roomAsks++; return route.continue(); }, isRoom = u => u.pathname.endsWith('/room/g');
+  const e51 = await q.page.evaluate(() => { const x = O.team._, e = O.team.state.scopes.team.e; O.held51 = x.ring.team.keys[e]; delete x.ring.team.keys[e]; return e; });
+  await p.page.evaluate(() => O.say('g', 'TEAM-SECRET m5'));
+  await q.page.evaluate(() => O.pullNow());
+  await q.ctx.route(isRoom, countRoom);
+  r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); const c = O.team._.chats.get('g'); return { hi: c.hi, seq: c.seq, sealed: [...c.sealed.keys()] }; });
+  await q.ctx.unroute(isRoom, countRoom);
+  await q.page.evaluate(e => { O.team._.ring.team.keys[e] = O.held51; }, e51);
+  ok('…and a message that waits for its key at the top of the room counts as held in its place: the room is not fetched again at every pull for it', roomAsks === 0 && r.hi === 5 && r.seq === 5 && r.sealed.join() === '5', [roomAsks, r]);
+  return { p, q };
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' }, limits: LIMITS });
@@ -1449,6 +2060,9 @@ async function tabsGroup(browser, org) {
     if (want('g')) await hostileGroup(browser, org);
     if (want('h')) await tabsGroup(browser, org);
     if (want('f')) { const f = await chatGroup(browser, org); await f.a.ctx.close(); await f.b.ctx.close(); }
+    if (want('j')) { const j = await memberGroup(browser, org); for (const p of [j.a, j.b, j.c, j.c2, j.d, j.e]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
+    if (want('k')) { const k = await keysGroup(browser, org); for (const p of [k.a, k.b, k.a2]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
+    if (want('l')) { const l = await laterGroup(browser, org); for (const p of [l.p, l.q]) { ok('no script error on a device', p.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, p.errors); await p.ctx.close(); } }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
 })();

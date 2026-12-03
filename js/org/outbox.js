@@ -15,10 +15,11 @@
 //  - Log entries are never queued signed: log() builds, signs and sends one now, on this device's own head, and builds
 //    it again if another device got there first.
 import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind } from './proto.js';
-import { b64u, blindOf, newScope, kcOf } from './keys.js';
+import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
 import { sealRecord, sealMessage, pvOf, EnvelopeError } from './envelope.js';
 import { check } from './shape.js';
+import { merge3, MergeError } from './merge3.js';
 import { ApiError } from './api.js';
 import * as live from './live.js';
 
@@ -32,7 +33,7 @@ function wire(team) {
   const x = team._;
   if (!x.out) {
     Object.assign(x, { items: new Map(), byRid: new Map(), byMsg: new Map(), dirty: new Set(), going: new Set(), flushing: false, lastKey: 0, tries: 0, timer: 0, lapsed: new Map() });
-    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: first => load(x, first), busy: () => x.dirty.size > 0 || x.flushing || x.going.size > 0, mine: rid => x.dirty.has(rid) || x.going.has(rid), drain: () => doDrain(x), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
+    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: first => load(x, first), busy: () => x.dirty.size > 0 || x.flushing || x.going.size > 0, mine: rid => x.dirty.has(rid) || x.going.has(rid), drain: () => doDrain(x), rekey: (s, e) => rotate(x, s, st => st.scopes[s].e === e && roleOf(st, x.me.did) === 'admin'), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
   }
   cur = team;
   return x;
@@ -56,17 +57,44 @@ async function load(x, first = false) {
     x.items.set(key, value); if (value.kind === 'rec') x.byRid.set(value.rid, key); if (value.kind === 'msg') x.byMsg.set(value.id, key);
   }
   if (!x.leader) { for (const [, it] of edits) { if (it.edit) x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kindOf(it.rid), it.edit.body), base: it.edit.base || null, at: it.at }); else x.local.delete(it.rid); } for (const [k, it] of mine) x.items.set(k, it); return; }
-  const taken = [];
+  const taken = [], asked = [];
   for (const [, it] of edits) {
     const had = x.local.get(it.rid), kind = kindOf(it.rid);
     if (!it.edit) x.local.delete(it.rid);
+    else if (has(it.edit, 'from')) { const why = await takeOver(x, it, had); if (why) asked.push([it.rid, why]); }
     else { x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kind, it.edit.body), base: had ? had.base : it.edit.base || null, at: it.at }); if (!had) await x.sync.rebase(it.rid); }   // (a version this tab took in meanwhile: merged, as from any device)
     if (!taken.includes(it.rid)) taken.push(it.rid);
   }
   for (const [, it] of reads) await readNow(x, it.room, it.seq);
   if (first) for (const rid of x.local.keys()) if (!x.byRid.has(rid) && !taken.includes(rid)) taken.push(rid);   // (an edit whose place in the queue was never written: queued again)
   if (taken.length) await queue(x, taken);
+  for (const [rid, why] of asked) await fail(x, rid, why);
   if (edits.length || reads.length) await x.db.tx(['out'], t => { for (const [key] of [...edits, ...reads]) t.del('out', key); });
+}
+// An edit handed over by a tab that follows: what the person changed of what that tab's page showed (`from`), put on
+// top of what this tab holds now (its own edit that waits, or the version it holds), exactly as a version from another
+// device would be merged with it (§5.7, §8.6). A field both tabs changed keeps the later (the follower's) and offers the
+// other; a record deleted meanwhile goes to Not saved; one deleted there over a newer version stays deleted, said.
+async function takeOver(x, it, had) {
+  const rid = it.rid, kind = kindOf(rid), text = x.sync.text, k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null;
+  const held = row && row.ok && row.ver > 0 ? { ver: row.ver, body: row.body } : null;
+  const now = had ? had.body : held ? held.body : null, base = had ? had.base : held || it.edit.base || null;
+  let body = it.edit.body, why = '';
+  if (text(kind, it.edit.from) !== text(kind, now)) {
+    try {
+      const m = merge3(kind, it.edit.from, body, now);
+      if (m.gone === 'theirs') why = 'deleted';
+      else if (m.gone === 'mine') { body = null; x.sync.notice({ id: 'kept-deleted:' + rid + ':' + (held ? held.ver : 0), kind: 'deleted-over', rid }); }
+      else {
+        const t2 = text(kind, m.merged);
+        if (t2.startsWith('bad:') && !text(kind, body).startsWith('bad:')) why = 'merge';
+        else { body = m.merged === null || t2.startsWith('bad:') ? m.merged : check(kind, m.merged).body; if (m.conflicts.length) await x.sync.keepConflict(rid, m.conflicts); }
+      }
+    } catch (e) { if (!(e instanceof MergeError)) throw e; why = 'merge'; }
+  }
+  if (!why && held && text(kind, body) === text(kind, held.body)) { x.local.delete(rid); return ''; }   // as this tab holds it: nothing waits
+  x.local.set(rid, { body, text: text(kind, body), base, at: it.at });
+  return why;
 }
 
 /* ------------------------------------------------ records that wait ------------------------------------------------ */
@@ -82,7 +110,7 @@ export function record(team, rid) {
 // In a tab that follows: each edit goes into the queue as it is, for the tab that leads to take in.
 async function hand(x, rids) {
   const keys = [];
-  for (const rid of rids) { const loc = x.local.get(rid), key = nextKey(x); x.items.set(key, { kind: 'rec', rid, edit: loc ? { body: loc.body, base: loc.base || null } : null, tries: 0, error: '', at: Date.now() }); x.byRid.set(rid, key); keys.push(key); }
+  for (const rid of rids) { const loc = x.local.get(rid), key = nextKey(x); x.items.set(key, { kind: 'rec', rid, edit: loc ? { body: loc.body, base: loc.base || null, ...(has(loc, 'from') ? { from: loc.from } : {}) } : null, tries: 0, error: '', at: Date.now() }); x.byRid.set(rid, key); keys.push(key); }
   await x.db.tx(['out'], t => { for (const key of keys) putItem(x, key, t); });
 }
 async function queue(x, rids) {
@@ -152,26 +180,25 @@ async function dueWork(x) {
       if (Date.now() - (x.lapsed.get(d.mid) || 0) < 60e3) continue;
       x.lapsed.set(d.mid, Date.now());
       try { await doLog(x, s => (s.members[d.mid] && s.members[d.mid].state === 'invited' ? { op: 'lapse', body: { mid: d.mid } } : null)); } catch (e) { if (!(e instanceof ApiError) || NET.includes(e.code)) throw e; }   // the server's clock is not past it yet: later
-    } else await rotate(x, d.s);
+    } else { try { await rotate(x, d.s); } catch (e) { if (!(e instanceof ApiError) || !REFUSED_KEY.includes(e.code)) throw e; } }   // the server would not take this device's new key: another holder changes it, and what else waits here still goes
   }
 }
-async function rotate(x, s) {
-  if (!x.ring[s]) return;                                          // no key of this scope yet: another holder changes it
-  const key = newScope().key, kc = await kcOf(key); let e = 0, rest = [];
+const REFUSED_KEY = ['bad-wrap', 'wrap-refused', 'bad-entry', 'bad-request', 'busy'];
+// `why(state)`: asked instead of "is the scope due" (an admin's device may change a key at any time, by the log's rule 8).
+async function rotate(x, s, why = null) {
+  if (!x.ring[s]) return false;                                    // no key of this scope yet: another holder changes it
+  const key = newScope().key, blind = x.ring[s].blind, kc = await kcOf(key, blind); let e = 0;   // a new key; the scope's blind key stays
   const did = x.me.did;
   const took = await doLog(x, st => {
-    if (!st.scopes[s].due || !scopesOf(st, did).includes(s)) return null;
+    if (!(why ? why(st) : st.scopes[s].due) || !scopesOf(st, did).includes(s)) return null;
     e = st.scopes[s].e + 1;
-    return { op: 'rotate', body: { s, e, kc }, extra: { wraps: async next => {
-      const to = holders(next, s), first = [did, 'recovery'].filter(id => to.includes(id)), order = [...first, ...to.filter(id => !first.includes(id))];
-      const all = await x.sync.wrapsFor(next, order.map(id => ({ s, e, to: id })), { [s]: { blind: x.ring[s].blind, keys: { [e]: key } } });
-      rest = all.slice(LIMITS.wrapsBatch); return all.slice(0, LIMITS.wrapsBatch);
-    } } };
+    // The server takes a new key only with a wrap for every holder after the entry (§6.4): all of them go with it.
+    return { op: 'rotate', body: { s, e, kc }, extra: { wraps: next => x.sync.wrapsFor(next, holders(next, s).map(id => ({ s, e, to: id })), { [s]: { blind, keys: { [e]: key } } }) } };
   });
-  if (!took) return;
-  x.ring[s] = { blind: x.ring[s].blind, keys: { ...x.ring[s].keys, [e]: key } };
+  if (!took) return false;
+  x.ring[s] = ringWith(x.ring[s], e, key, blind);
   await x.db.put('meta', 'ring', x.ringOut());
-  for (let i = 0; i < rest.length; i += LIMITS.wrapsBatch) { try { await x.req('wraps', { body: { wraps: rest.slice(i, i + LIMITS.wrapsBatch) } }); } catch (err) { if (!(err instanceof ApiError) || NET.includes(err.code)) throw err; } }
+  return true;
 }
 
 /* ------------------------------------------------------ messages ------------------------------------------------------ */

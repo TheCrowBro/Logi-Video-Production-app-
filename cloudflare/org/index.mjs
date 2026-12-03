@@ -93,6 +93,8 @@ async function teamRoute(request, env, ctx, name, params, auth, url) {
   else { op = TEAM_OPS[name].op; Object.assign(p, query(url, TEAM_OPS[name].q || [])); }
   const b = request.method === 'POST' ? await readJson(request, TABLE[name].max) : {};
   const r = await team(env, params.t, op, { x, b, p });
+  // The team's own mark on a refusal to a caller that is none of its devices: counted like `forbidden`, and not passed on.
+  if (r.status >= 400 && r.body && r.body.stranger === true) { delete r.body.stranger; countRefused(auth); }
   return reply(r.body, r.status);
 }
 // GET /org/t/:t/live?k=: the ticket's signature, team and time are checked here, before the team's object is touched,
