@@ -184,11 +184,13 @@ const WHY = {
   forbidden: 'You can’t write in this chat any more.', 'too-large': 'It is too long to send as one message.',
   removed: 'You are no longer in this team.', ended: 'This team has been deleted.',
 };
-// members.js words what the chat shares with the Team page (a file the server no longer has): fetched when the chat
-// starts, with words of this file's own until it has arrived.
-let M = null;
-const helpers = () => { if (!M) import('./members.js').then(m => { M = m; }, () => {}); };
+// members.js and billing.js word what they share with the Team page (a file the server no longer has; the team's
+// closed line, team.line()): fetched when the chat starts, with words of this file's own until they have arrived.
+let M = null, B = null;
+const helpers = () => { if (!M) import('./members.js').then(m => { M = m; }, () => {}); if (!B) import('./billing.js').then(m => { B = m; }, () => {}); };
 const whyText = (code, files) => (code === 'file-gone' && M && M.fileGone && files && files.length ? M.fileGone(files) : WHY[code]) || 'The server did not take it (' + code + ').';
+// What a member is told where they would type, while changes cannot go to the team: team.line()'s words.
+const closedLine = () => { try { return (T && B && B.closedLine(T)) || ''; } catch { return ''; } };
 
 function runJob(j) {
   if (j.running || !T) return;
@@ -668,7 +670,7 @@ function mount(el, opts = {}) {
   // In a read-only team the composer is replaced by one line that says why; reading and downloading still work (§9.9).
   let footState = null;
   function drawFoot(shut) {
-    const full = !shut && T && !T.can('room') ? WHY['quota-text'] : '', why = shut || full;
+    const full = !shut && T && !T.can('room') ? WHY['quota-text'] : '', why = (shut && closedLine()) || shut || full;
     if (footState === why) return; footState = why;
     if (why) foot.replaceChildren(h('p', { class: 'org-chat-shut', role: 'status' }, why + (shut ? ' You can still read messages and open files.' : '')));
     else { foot.replaceChildren(form); if (!input.value && drafts.get(room)) input.value = drafts.get(room); grow(); }

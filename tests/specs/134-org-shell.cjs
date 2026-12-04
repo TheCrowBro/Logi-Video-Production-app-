@@ -7,7 +7,8 @@
 // while their module is missing, and are filled by a stand-in module written into the test's copy of the app).
 // ORG134=<letters> runs some groups only (a: the question, b: starting, c: joining and recovery, d: the switch,
 // e: Account and leaving, f: what other parts fill, and a device out of its team, g: small screens and the store apps,
-// h: what waits on the server, and what the person does meanwhile).
+// h: what waits on the server, and what the person does meanwhile, i: the team's closed line, its last week, and
+// signing in again).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const { acceptTerms } = require('../helpers.cjs');
@@ -1646,6 +1647,105 @@ async function twoTabGroup(browser, org) {
   await v.ctx.close();
 }
 
+/* ======================= i: the team's closed line, its last week, and signing in again ======================= */
+// Run last: it changes the server's token secret, so every sign-in made before it is refused from then on.
+async function lineGroup(browser, org) {
+  const d = await adminDevice(browser, org, 'lia@example.com', 'Line Team');
+  const m = await memberDevice(browser, org, d, 'mo@example.com', { name: 'Mo' });
+  await tryFor(async () => ((await look(m.page)).sw || {}).name === 'Line Team', 15000);
+  const DAY = 86400000, now = Date.now(), base = { seats: 10, members: 2, invitations: 0 };
+  // the team's billing as the server would say it, held in the page (as spec 141 does)
+  const hold = (page, b) => page.evaluate(b => { const x = window.vdexTeam.team._; Object.defineProperty(x, 'billing', { configurable: true, get: () => b, set: () => {} }); x.emit('billing', b); }, b);
+  const free = page => page.evaluate(async () => { const x = window.vdexTeam.team._; delete x.billing; x.billing = null; await x.run(() => x.sync.pull('test')).catch(() => null); x.emit('billing', x.billing); });
+  const line = page => page.evaluate(() => { const el = document.getElementById('orgLine'); return el ? { text: el.querySelector('.org-line-text') ? el.querySelector('.org-line-text').textContent : '', shown: !el.hidden && el.offsetParent !== null, under: el.previousElementSibling && el.previousElementSibling.matches('header.top') && !!el.previousElementSibling.querySelector('#orgSwitch'), buttons: [...el.querySelectorAll('button')].map(b => b.textContent) } : null; });
+  const READ_ONLY = 'Line Team is read-only. Ask your admin.';
+
+  // --- the closed line near the switch, while the team shows ---
+  ok('(no line under the top bar while the team takes changes)', !((await line(m.page)) || {}).shown, await line(m.page));
+  await hold(m.page, { ...base, state: 'readonly', readonlySince: now - 10 * DAY, deleteOn: now + 80 * DAY });
+  let r = await tryFor(async () => { const l = await line(m.page); return l && l.shown && l; }, 5000);
+  ok('a read-only team says so in one line under the top bar, by the switch, in the Team page’s words (team.line())', !!r && r.text === READ_ONLY && r.under && await m.page.evaluate(async () => (await import('./js/pages/team.js')).team.line()) === READ_ONLY, r);
+  await m.page.evaluate(() => window.vdexTeam.show('personal')); await tryFor(async () => !(await look(m.page)).tabs.includes('Team'), 5000);
+  r = await line(m.page);
+  ok('…and not while the person’s own Vdex shows (nothing of the team is changed there)', !!r && !r.shown, r);
+  await m.page.evaluate(() => window.vdexTeam.show('team')); await tryFor(async () => (await look(m.page)).tabs.includes('Team'), 5000);
+
+  // --- the forms of a read-only team say it at their top ---
+  await m.page.evaluate(() => window.logiGo('crew'));
+  await m.page.waitForSelector('#page .page-head .btn.primary', { timeout: 10000 });
+  await m.page.evaluate(() => document.querySelector('#page .page-head .btn.primary').click());
+  await m.page.waitForSelector('.sheet .sheet-body input', { timeout: 10000 });
+  r = await m.page.evaluate(() => { const b = [...document.querySelectorAll('.sheet')].pop().querySelector('.sheet-body'), l = b.querySelector('.org-closed-line'); return { line: l ? l.textContent : '', first: l === b.firstElementChild, role: l && l.getAttribute('role') }; });
+  ok('a form opened in a read-only team has the line at its top: what is saved there waits on this device', r.line === READ_ONLY && r.first && r.role === 'status', r);
+  await closeSheet(m.page); await noSheet(m.page).catch(() => {});
+  await m.page.evaluate(() => window.logiGo('bookings'));
+
+  // --- where the admin types: the chat's composer ---
+  await hold(d.page, { ...base, state: 'readonly', readonlySince: now - 10 * DAY, deleteOn: now + 80 * DAY });
+  await d.page.evaluate(() => window.vdexTeam.openChat({ room: 'g', title: 'General' }));
+  r = await tryFor(() => d.page.evaluate(() => { const f = document.querySelector('.sheet .org-chat-shut'); return f && f.textContent; }), 10000);
+  ok('…and the chat says it where a message would be typed, in the same words (the admin’s here)', r === 'Line Team is read-only: nothing can be changed, and everything can still be read. You can still read messages and open files.', r);
+  await d.page.keyboard.press('Escape'); await noSheet(d.page).catch(() => {});
+  await free(d.page);
+
+  // --- the last week: its sheet once, when the team's space opens ---
+  await hold(m.page, { ...base, state: 'unpaid', deleteOn: now + 3 * DAY });
+  await m.page.evaluate(() => window.vdexTeam.show('personal')); await tryFor(async () => !(await look(m.page)).tabs.includes('Team'), 5000);
+  await m.page.evaluate(() => localStorage.setItem('logi-team-tab', 'bookings'));
+  await m.page.evaluate(() => window.vdexTeam.show('team'));
+  await sheetIs(m.page, 'Line Team will be deleted', 8000).catch(() => {});
+  let s = await look(m.page);
+  ok('opened in its last week, the team’s space shows the sheet that says when it will be deleted (on Bookings, not only on the Team page)', s.sheet === 'Line Team will be deleted' && s.page === 'bookings' && s.buttons.includes('Download everything'), s);
+  if (s.sheet) { await m.page.keyboard.press('Escape'); await noSheet(m.page).catch(() => {}); }
+  await m.page.evaluate(() => window.vdexTeam.show('personal')); await tryFor(async () => !(await look(m.page)).tabs.includes('Team'), 5000);
+  await m.page.evaluate(() => window.vdexTeam.show('team')); await tryFor(async () => (await look(m.page)).tabs.includes('Team'), 5000); await sleep(1500);
+  s = await look(m.page);
+  ok('…once a visit: switching away and back does not show it again', s.sheet === '', s);
+  await free(m.page);
+  r = await tryFor(async () => { const l = await line(m.page); return l && !l.shown; }, 8000);
+  ok('…and when the team takes changes again the line goes', !!r, await line(m.page));
+
+  // --- the sign-in refused by the server: told once, signed in again, and what waited goes ---
+  await org.set({ vars: { ORG_TOKEN_SECRET: require('crypto').randomBytes(32).toString('base64') } });
+  await addBooking(m, 'si1', 'TEAM-ONLY made while signed out');
+  await sheetIs(m.page, 'Sign in again', 30000).catch(() => {});
+  s = await look(m.page);
+  r = await m.page.evaluate(() => ({ n: window.vdexTeam.team.pending().n }));
+  ok('a sign-in the server no longer takes: the person is told in plain words, and that what they changed waits here', s.sheet === 'Sign in again' && /This device is signed out of Line Team/.test(s.text) && /1 change made here waits on this device, and goes to the team once you have signed in\./.test(s.text) && s.buttons.join() === 'Sign in again,Not now' && r.n >= 1, [s, r]);
+  await tap(m.page, 'Not now'); await noSheet(m.page);
+  const before = m.requests.length;
+  await m.page.evaluate(async () => { const t = window.vdexTeam.team; await t._.run(() => t._.sync.pull('test')).catch(() => null); await t._.run(() => t._.sync.pull('test')).catch(() => null); });
+  await sleep(4000);
+  s = await look(m.page);
+  const asked = m.requests.slice(before).filter(q => /\/org\//.test(q));
+  r = await line(m.page);
+  ok('…asked once a visit, never again by itself, and nothing asks the server over and over: the line by the switch says it, with Sign in again', s.sheet === '' && asked.length <= 2 && !!r && r.shown && /This device is signed out of Line Team/.test(r.text) && r.buttons.join() === 'Sign in again' && /signed out of Line Team/.test(s.sw.label) && s.sw.dot, [s.sheet, asked, r, s.sw]);
+  await mount(m.page); let a = await account(m.page);
+  ok('…Account says it too, with Sign in again', !!a && /This device is signed out of Line Team\./.test(a.text) && a.buttons.includes('Sign in again'), a);
+  // another member's address is not this device's: not kept, and said
+  await m.page.evaluate(() => document.querySelector('#orgLine button').click());
+  await sheetIs(m.page, 'Sign in again');
+  r = await m.page.evaluate(() => document.getElementById('org-email').value);
+  ok('Sign in again asks for the address, filled in with the member’s own', r === 'mo@example.com', r);
+  let after = Date.now();
+  await m.page.fill('#org-email', 'lia@example.com'); await tap(m.page, 'Email me a code'); await sheetIs(m.page, 'Check your email');
+  await m.page.fill('#org-code', await org.codeFor('lia@example.com', { after }) || ''); await tap(m.page, 'Continue');
+  await sheetIs(m.page, 'Sign in again'); await tryFor(async () => (await look(m.page)).said, 5000);
+  s = await look(m.page);
+  r = await m.page.evaluate(async () => ({ session: await (await import('./js/org/api.js')).session(), n: window.vdexTeam.team.pending().n }));
+  ok('…another address is refused with why, and its sign-in is not kept; what waits still waits', s.said === 'lia@example.com is not the address this device is in Line Team with. Sign in with mo@example.com.' && r.session === null && r.n >= 1, [s.said, r]);
+  after = Date.now();
+  await m.page.fill('#org-email', 'mo@example.com'); await tap(m.page, 'Email me a code'); await sheetIs(m.page, 'Check your email');
+  await m.page.fill('#org-code', await org.codeFor('mo@example.com', { after }) || ''); await tap(m.page, 'Continue');
+  await noSheet(m.page).catch(() => {});
+  r = await tryFor(() => m.page.evaluate(() => window.vdexTeam.team.pending().n === 0), 20000);
+  s = await look(m.page);
+  ok('signed in again with the member’s address: what waited is sent, and the line goes', r === true && /You are signed in to Line Team again\./.test(s.toast) && !((await line(m.page)) || {}).shown && !/signed out/.test(s.sw.label), [r, s.toast, s.sw]);
+  await d.page.keyboard.press('Escape').catch(() => {});
+  for (const x of [d, m]) ok('no script error (' + x.email + ')', real(x).length === 0, real(x));
+  await d.ctx.close(); await m.ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: VARS, limits: LIMITS });
@@ -1658,6 +1758,7 @@ async function twoTabGroup(browser, org) {
     if (want('g')) await smallGroup(browser, org);
     if (want('h')) { await heldGroup(browser, org); await twoTabGroup(browser, org); }
     if (want('c')) { const c = await joinGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
+    if (want('i')) await lineGroup(browser, org);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
 })();
