@@ -93,8 +93,10 @@ async function team(T) {
 }
 
 // Leave team (§11.7): what goes is named, a copy is offered first, and offline the leaving waits for the connection,
-// where "Stay in the team" (here, or in Account while it waits) takes it back.
-function leave(T) {
+// where "Stay in the team" (here, or in Account while it waits) takes it back. T: window.vdexTeam. Exported for the
+// Team page's "Leave team…" (js/pages/team.js), so there is one way to leave.
+export function leave(T = window.vdexTeam) {
+  if (!T) return;
   const name = T.name;
   const said = h('p', { class: 'org-say', role: 'status' });
   const go = act('Leave team', async () => {

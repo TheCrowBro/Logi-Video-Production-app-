@@ -870,6 +870,16 @@ async function accountGroup(browser, org) {
   ok('Leave team says what goes and what is not touched, offers a copy first, and has a way back', /The team’s bookings and chats leave this device\. Your own Vdex is not touched\./.test(s.text) && /To keep a copy of what you can see in the team, download it first\./.test(s.text) && s.buttons.includes('Leave team') && s.buttons.includes('Stay in the team'), s);
   await tap(m.page, 'Stay in the team'); await noSheet(m.page);
   ok('"Stay in the team" leaves everything as it was', !!(await look(m.page)).sw && await hasBooking(m, 'b1', 500) === true);
+  // the Team page's "Leave team…" opens the same leaving (account.js leave(T)), not Settings
+  await m.page.evaluate(() => window.logiGo('team'));
+  await m.page.waitForSelector('#page .org-part[data-part=leave] button', { timeout: 10000 });
+  await m.page.evaluate(() => document.querySelector('#page .org-part[data-part=leave] button').click());
+  await sheetIs(m.page, 'Leave Low Tide?', 8000).catch(() => {});
+  s = await look(m.page);
+  const lv = await m.page.evaluate(async () => ({ sheets: [...document.querySelectorAll('.sheet')].map(x => x.getAttribute('aria-label')), leave: typeof (await import('./js/org/account.js')).leave }));
+  ok('the Team page’s "Leave team…" opens the leaving itself (account.js leave), with its way back, and no Settings under it', lv.leave === 'function' && lv.sheets.join() === 'Leave Low Tide?' && s.buttons.includes('Stay in the team'), [lv, s.buttons]);
+  if (lv.sheets.join() === 'Leave Low Tide?') await tap(m.page, 'Stay in the team'); else for (const x of lv.sheets) await closeSheet(m.page);
+  await noSheet(m.page);
   await m.ctx.setOffline(true);
   await press(m.page, 'Leave team'); await sheetIs(m.page, 'Leave Low Tide?');
   await m.page.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click();
