@@ -124,7 +124,7 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       await org.set({ limits: { writesDay: null, writeBytesDay: 4000 } });
       const bytes = [await batch('e', 2, ivy), await batch('f', 20, ivy)];
       await org.set({ limits: { writeBytesDay: null } });
-      ok('a push counts its items against the team\'s day of writes (here 120): two of 50 are taken, a third is `busy-day`, a smaller one that fits is taken', J(w.map(r => r.status)) === J([200, 200, 429, 200]) && w[2].body.error === 'busy-day' && w[2].body.retry > 0 && w[0].body.results.every(x => x.ok), J(w.map(r => r.body.error || r.status)));
+      ok('a push counts its items against the team\'s day of writes (here 120): two of 50 are taken, a third is `busy-day` (why `writes`), a smaller one that fits is taken', J(w.map(r => r.status)) === J([200, 200, 429, 200]) && w[2].body.error === 'busy-day' && w[2].body.why === 'writes' && w[2].body.retry > 0 && w[0].body.results.every(x => x.ok), J(w.map(r => r.body.error || r.status)));
       ok('…and its bytes against the day\'s bytes written (here 4,000)', J(bytes.map(r => r.status)) === J([200, 429]) && bytes[1].body.error === 'busy-day', J(bytes.map(r => r.body.error || r.status)));
     }
 
@@ -141,6 +141,20 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       const page = sync.r.body.recs || [];
       ok('a sync from the start loads into memory only the records its page holds (here 600 KiB of 12 records of 256 KiB), not every record it looks at', sync.r.status === 200 && page.length >= 1 && page.length <= 3 && sync.r.body.more === true && sync.bytes <= 3 * 256 * KiB, J([sync.r.status, page.length, sync.bytes]));
       ok('…and so does a page of the export', exp.r.status === 200 && exp.r.body.recs.length >= 1 && exp.r.body.recs.length <= 3 && exp.bytes <= 3 * 256 * KiB, J([exp.r.status, (exp.r.body.recs || []).length, exp.bytes]));
+    }
+
+    /* --------------------- a device past the day is answered by the Worker, not the object (review 11) --------------------- */
+    {
+      const kim = await adminOf(org, 'kim@cost11.example'), K = '/t/' + kim.tid, lou = await memberOf(org, kim, 'lou@cost12.example'), kpeek = () => org.peek({ team: kim.tid });
+      await org.set({ limits: { requestsDay: (await kpeek()).counted, busyKeptMs: 2000 } });
+      const c0 = (await kpeek()).calls, tries = []; for (let i = 0; i < 6; i++) tries.push(await lou.api('GET', K + '/joins'));
+      const c1 = (await kpeek()).calls;
+      // …for a while (here 2 s), then the object is asked again; and what the admin may still do is never held back.
+      const fix = await kim.post('drop', { did: lou.did }); await sleep(2100);
+      const later = await lou.api('GET', K + '/joins'), c2 = (await kpeek()).calls;
+      await org.set({ limits: { requestsDay: null, busyKeptMs: null } });
+      ok('a device told `busy-day` is answered `busy-day` by the Worker after that, without calling the team\'s object (each call is billed)', tries.every(r => r.status === 429 && r.body.error === 'busy-day' && r.body.retry > 0) && c1 === c0 + 1, J([tries.map(r => r.status), c1 - c0]));
+      ok('…for a while only (then the object is asked again); and the admin\'s entries that put the team right are never held back by it', fix.status === 200 && later.status === 403 && c2 === c1 + 2, J([fix.status, later.status, later.body.error, c2 - c1]));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));

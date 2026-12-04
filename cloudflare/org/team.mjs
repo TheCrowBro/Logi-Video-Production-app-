@@ -800,7 +800,7 @@ export class Team {
     // A push counts its work against the team's day: its items, and its bytes, each with a budget of its own (one push
     // of 50 records writes some 150 rows; the day's requests alone would not bound that).
     const d = this.daily(), q = hooks.quota(this.face()).requestsDay, wire = Math.ceil(items.reduce((n, it) => n + (isObj(it) && typeof it.ct === 'string' ? it.ct.length : 0), 0) * 3 / 4);
-    if ((d.w || 0) + items.length > limit('writesDay', q * LIMITS.writesPerRequest) || (d.wb || 0) + wire > limit('writeBytesDay', q * LIMITS.writeBytesPerRequest)) refuse('busy-day', { retry: untilTomorrow() });
+    if ((d.w || 0) + items.length > limit('writesDay', q * LIMITS.writesPerRequest) || (d.wb || 0) + wire > limit('writeBytesDay', q * LIMITS.writeBytesPerRequest)) refuse('busy-day', { why: 'writes', retry: untilTomorrow() }); // (`why`: the Worker does not hold the device back for it: a smaller push may fit)
     d.w = (d.w || 0) + items.length; d.wb = (d.wb || 0) + wire;
     const results = [], scopes = new Set(), c0 = this.counter(); let delta = 0, bytes = 0;
     // Every item taken has a number of its own, as before; the counter's row (and what the team holds) is written once

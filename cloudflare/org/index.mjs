@@ -24,7 +24,7 @@
 //   end                 the code is one asked for with purpose `forget`
 import { PROTO_V, ORG_TERMS_VERSION, PREFIX, QUOTA, LIMITS, seatsOf } from '../../js/org/proto.js';
 import { modeOf, appsOf, ready, reply, no, Refusal, refuse, team, readTicket, stubOf } from './secrets.mjs';
-import { TABLE, match, requester, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal } from './router.mjs';
+import { TABLE, match, requester, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal, busyKnown, busyNoted } from './router.mjs';
 import { bearer, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
 import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
 export { Team } from './team.mjs';
@@ -169,10 +169,11 @@ export async function handleOrg(request, env, ctx) {
       else if (name === 'teams') res = await teamsStart(request, env, ctx, auth, who);
       else if (name === 'join') res = await join(request, env, ctx, auth, who);
       else if (name === 'billing' || name === 'buyTicket') res = await hooks.routes[name](request, env, ctx, info);
-      else res = await teamRoute(request, env, ctx, name, params, auth, url);
+      else { busyKnown(auth, params.t, name, request.method); res = await teamRoute(request, env, ctx, name, params, auth, url); }
     }
     if (res.status >= 400 && res.status !== 101) {
-      let code = ''; try { code = (await res.clone().json()).error || ''; } catch { /* a page, or a stream */ }
+      let code = '', retry = 0; try { const body = await res.clone().json(); code = body.error || ''; retry = body.why ? 0 : body.retry; } catch { /* a page, or a stream */ }
+      if (code === 'busy-day' && auth && params.t && name !== 'billing' && name !== 'buyTicket') busyNoted(auth, params.t, name, request.method, retry);
       if (code) { logRefusal(name, code, params.t, who); if (auth && (code === 'removed' || code === 'forbidden' || code === 'unauthorised' || code === 'not-invited')) countRefused(auth); }
     }
     return res;
