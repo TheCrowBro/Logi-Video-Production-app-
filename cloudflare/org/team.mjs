@@ -239,13 +239,25 @@ export class Team {
     }
   }
   // From a device: `mark` only (§9.8). Anything else is ignored; a frame too large to be one closes the socket.
+  // Every frame but `ping` wakes this object and is billed, so a socket has a budget of frames (a bucket that refills),
+  // and is closed (1008) past it; and a mark counts against the team's day and the member's quarter, as POST read does:
+  // once they are used, the mark is refused by closing the socket (the device then polls, and its ticket waits too).
   webSocketMessage(ws, text) {
     if (modeOf(this.env) !== 'on' && modeOf(this.env) !== 'beta') { this.frame(ws, { t: FRAMES.bye, code: 'closed' }); try { ws.close(1000, 'closed'); } catch { /* gone */ } return; }
+    if (!this.frameOk(ws)) { try { ws.close(1008, 'busy'); } catch { /* gone */ } return; }
     if (typeof text !== 'string' || text.length > 200) { try { ws.close(1009, 'too large'); } catch { /* gone */ } return; }
     let f, a; try { f = JSON.parse(text); a = ws.deserializeAttachment(); } catch { return; }
     if (!f || f.t !== FRAMES.mark || !a) return;
     const st = this.log(); if (!st || st.ended || memberOf(st, a.did) !== a.mid) return;
+    try { this.count({ mid: a.mid, admin: false }); } catch (e) { if (!(e instanceof Refusal)) throw e; try { ws.close(1008, 'busy-day'); } catch { /* gone */ } return; }
     this.marks(a, { [f.room]: f.seq });
+  }
+  // A socket's bucket of frames, in memory (an object kept awake by frames keeps it; one that slept starts afresh).
+  frameOk(ws) {
+    const t = now(), max = limit('socketFramesBurst'), all = this.frames || (this.frames = new WeakMap()), b = all.get(ws) || { n: max, at: t };
+    b.n = Math.min(max, b.n + Math.max(0, t - b.at) / 1e3 * limit('socketFramesPerSecond')); b.at = t;
+    if (b.n < 1) { all.set(ws, b); return false; }
+    b.n -= 1; all.set(ws, b); return true;
   }
   webSocketClose(ws) { try { ws.close(); } catch { /* closed */ } }
   webSocketError() {}

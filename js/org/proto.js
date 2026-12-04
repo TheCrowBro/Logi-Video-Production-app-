@@ -221,6 +221,7 @@ export const LIMITS = freeze({
   deviceShareOfDay: 0.25,           // one device may use this part of its team's requests for the day
   refusedPerSignInDay: 20,          // refusals after which the Worker answers a sign-in without calling the object
   socketsPerDevice: 1,
+  socketFramesBurst: 60, socketFramesPerSecond: 1, // frames a socket may send (every one wakes the team's object and is billed): 60 at once, then one a second
 });
 export const QUOTA = freeze({
   trial: { files: 500 * MiB, text: 50 * MiB },
