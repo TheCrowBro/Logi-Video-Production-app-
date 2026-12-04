@@ -365,10 +365,14 @@ async function threadsGroup(browser, org) {
   const back = await a.page.evaluate(s => ({ menu: !!document.querySelector(s + ' .org-menu'), on: document.activeElement.classList.contains('org-msg-more'), sheet: !!document.querySelector(s) }), S);
   ok('the menu of a message is reached and worked with the keyboard: Tab to its button, Enter opens it on its first item, arrows move, Escape closes it and gives the button the focus back (the thread stays open)', onMore === 'Actions for this message' && inMenu.role === 'menuitem' && inMenu.text === 'Copy text' && inMenu.expanded && second === 'Edit' && !back.menu && back.on && back.sheet, [onMore, inMenu, second, back]);
   const box = await a.page.evaluate(s => { const m = [...document.querySelectorAll(s + ' .org-msg')].pop().querySelector('.org-msg-text').getBoundingClientRect(); return { x: m.x + 10, y: m.y + m.height / 2 }; }, S);
-  await a.page.mouse.move(box.x, box.y); await a.page.mouse.down(); await sleep(750);
+  // (held until the menu is there, not for a fixed time: a page busy past the hold's 0.55 s runs its timer after a read
+  // made at a set moment, and the release that follows the read would then cancel the hold before it ran)
+  await a.page.mouse.move(box.x, box.y); await a.page.mouse.down(); await sleep(300);
+  const early = await a.page.evaluate(s => !!document.querySelector(s + ' .org-menu'), S);
+  await a.page.waitForSelector(S + ' .org-menu [role=menuitem]', { timeout: 5000 }).catch(() => {});
   r = await a.page.evaluate(s => [...document.querySelectorAll(s + ' .org-menu [role=menuitem]')].map(x => x.textContent).join(), S);
   await a.page.mouse.up();
-  ok('a long press on a message opens the same menu as its button', r === 'Copy text,Edit,Delete', r);
+  ok('a long press on a message opens the same menu as its button (not at once: after the hold)', !early && r === 'Copy text,Edit,Delete', [early, r]);
   await pickMenu(a, 'Copy text');
   r = await until(() => a.page.evaluate(() => navigator.clipboard.readText().then(t => t === 'TEAM-SECRET look @TEAM-SECRET bea at this' && t, () => 'no clipboard here')));
   ok('Copy text copies the words of the message', r === 'TEAM-SECRET look @TEAM-SECRET bea at this' || r === 'no clipboard here', r);
