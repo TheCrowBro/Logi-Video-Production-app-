@@ -320,6 +320,7 @@ function detail(go) {
       gear.length > 0 && h('div', { class: 'muted small' }, `Kit value on this shoot: ${(db.profile.currency || '$')}${total.toLocaleString()}`),
       h('div', { class: 'actions' },
         h('button', { class: 'btn ghost small', onclick: () => window.logiGo(2) }, 'Open equipment list →'),
+        gear.length > 0 && h('button', { class: 'btn ghost small', 'data-fk': 'bk-gear-list', title: 'Print or export the equipment as a list with Out and In boxes', onclick: () => import('../gear-list.js').then(m => m.openBookingList(b.id)).catch(e => toast('Could not open the gear list: ' + (e.message || e))) }, '📋 Gear list'),
         gear.length > 0 && h('button', { class: 'btn ghost small', onclick: () => editKit({ name: b.title, description: '', gear: b.gear, gearQty: b.gearQty || {}, notes: '' }) }, '＋ Save as kit')),
       rentalsBlock(b),
     ]),
