@@ -1,17 +1,17 @@
-import { h, pad, ymd, todayISO, parseISO, fmtLong, fmtShort, fmtTime, groupBy, mapsUrl, telUrl, empty, uid, toast, backBtn, sheet, hold, wasHeld, redrawKeeping } from '../util.js';
+import { h, ymd, todayISO, parseISO, fmtLong, fmtShort, fmtTime, groupBy, mapsUrl, telUrl, empty, uid, toast, backBtn, sheet, hold, wasHeld, redrawKeeping, unpressed } from '../util.js';
 import { haptic } from '../a11y.js';
-import { db, byId, bookingsOn, gearClash, upsert, remove, update, endOf, covers, onDay, isEditDay, editDaysOf, qtyOf, usedQty, subscribe, can, spaceShown } from '../store.js';
+import { db, byId, gearClash, upsert, remove, update, endOf, covers, onDay, editDaysOf, qtyOf, usedQty, subscribe, can, spaceShown } from '../store.js';
 import { openForm } from '../form.js';
 import { editKit } from './gear.js';
 import { venueWarnings, openVenue, chips as venueChips } from './venues.js';
 import { mapButtons } from '../map.js';
-import { openCalendarSheet, openAddToCalendar, shareBooking, mailtoLink } from '../calendar.js';
+import { openAddToCalendar, shareBooking, mailtoLink } from '../calendar.js';
 import { openHoursSheet, editShift, stats, fmtHm, defaultBreak, kindOf } from '../hours.js';
 import { clockCard } from '../clock.js';
-import { STATUSES as WF_STATUSES, STAGES, typeOptions, templateById, applyTemplateDefaults, applyTemplateExtras, saveBookingAsTemplate, pickTemplate, typeLabel, slugStatus, workflowBlock, openPipeline, hiresBlock, rentalsBlock, hiredPeople, shotsBlock, mediaBlock, deliverablesBlock, licencesBlock, crewRow, progress } from '../workflow.js';
-import { callSheetPage, openCallSheets, sheetState, commitDraft } from '../callsheet.js';
-import { moneyPage, openMoney, moneyBlock, budgetBlock, budgetTotals, docOf, totals, isOverdue, fmtMoney } from '../money.js';
-import { forecastCard, forecastLine, locationFor } from '../weather.js';
+import { STATUSES as WF_STATUSES, STAGES, typeOptions, templateById, applyTemplateDefaults, applyTemplateExtras, saveBookingAsTemplate, pickTemplate, typeLabel, slugStatus, workflowBlock, hiresBlock, rentalsBlock, rentalsOf, hiredPeople, shotsBlock, mediaBlock, deliverablesBlock, licencesBlock, crewRow, progress } from '../workflow.js';
+import { callSheetPage, sheetState, commitDraft } from '../callsheet.js';
+import { moneyPage, moneyBlock, budgetBlock, budgetTotals, docOf, totals, isOverdue, fmtMoney } from '../money.js';
+import { forecastCard, locationFor } from '../weather.js';
 import { getTimes, sunClock } from '../suncalc.js';
 import { boardPlan, fmtEighths } from '../board.js';
 
@@ -25,7 +25,7 @@ const stripsView = (b, go) => {
   return host;
 };
 const sceneCount = b => (b.board && Array.isArray(b.board.list) ? b.board.list.filter(x => x && x.type === 'scene').length : 0);
-const S = { view: 'month', cursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1), day: todayISO(), id: null };
+const S = { view: 'month', day: todayISO(), id: null }; // the calendar adds mode (its view) and only (its chips)
 let GO = null; // the current render's navigation, so a walkthrough can open a booking by id
 // Another space shown (the person's own, or a team): its bookings are other ones, so the page starts at the month.
 subscribe(r => { if (r === 'space') { S.view = 'month'; S.id = null; } });
@@ -33,11 +33,10 @@ subscribe(r => { if (r === 'space') { S.view = 'month'; S.id = null; } });
 // section must be the one on screen: window.logiGo('bookings') first.
 export function openBooking(id, patch = {}) {
   const b = byId('bookings', id); if (!b || !GO) return false;
-  const d = parseISO(b.date);
-  GO({ view: 'booking', id, day: b.date, cursor: new Date(d.getFullYear(), d.getMonth(), 1), kind: 'quote', ...patch });
+  GO({ view: 'booking', id, day: b.date, kind: 'quote', ...patch });
   return true;
 }
-export function showMonth() { if (GO) GO({ view: 'month', cursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1) }); }
+export function showMonth() { if (GO) GO({ view: 'month', day: todayISO() }); } // the calendar, in its view, at today
 
 const dateRange = (b, f) => endOf(b) > b.date ? `${f(b.date)} → ${f(endOf(b))}` : f(b.date);
 const pill = s => h('span', { class: 'pill st-' + slugStatus(s) }, s);
@@ -50,11 +49,11 @@ export const bookings = {
     // it, as the redraw after every change does: a keyboard or a screen reader is not sent back to the top of the page.
     // What was being typed stays only when the same booking and view are drawn again: opened from the search with a
     // half-typed shot in the box, another booking would otherwise show that text in its own box.
-    const go = patch => { if (patch.view && patch.view !== 'callsheet') commitDraft(); const same = (patch.id == null || patch.id === S.id) && (patch.view == null || patch.view === S.view); Object.assign(S, patch); redrawKeeping(root, draw, { typed: same }); window.scrollTo({ top: 0 }); };
+    const go = (patch, { top = true } = {}) => { if (patch.view && patch.view !== 'callsheet') commitDraft(); const same = (patch.id == null || patch.id === S.id) && (patch.view == null || patch.view === S.view); Object.assign(S, patch); redrawKeeping(root, draw, { typed: same }); if (top) window.scrollTo({ top: 0 }); };
     GO = go;
     const draw = () => {
       if ((S.view === 'booking' || S.view === 'callsheet' || S.view === 'money' || S.view === 'strips') && !byId('bookings', S.id)) S.view = 'day';
-      root.replaceChildren(S.view === 'month' ? month(go) : S.view === 'day' ? day(go) : S.view === 'callsheet' ? callSheetPage(byId('bookings', S.id), go) : S.view === 'money' ? moneyPage(byId('bookings', S.id), S.kind || 'quote', go) : S.view === 'strips' ? stripsView(byId('bookings', S.id), go) : detail(go));
+      root.replaceChildren(S.view === 'month' || S.view === 'day' ? calView(go) : S.view === 'callsheet' ? callSheetPage(byId('bookings', S.id), go) : S.view === 'money' ? moneyPage(byId('bookings', S.id), S.kind || 'quote', go) : S.view === 'strips' ? stripsView(byId('bookings', S.id), go) : detail(go));
       // The back button's shine runs when a page is arrived at, not on the redraw every change causes.
       const key = [S.view, S.id, S.day, S.kind].join('|');
       if (key !== S.drawn) root.querySelectorAll('.back-btn').forEach(el => el.classList.add('shine'));
@@ -118,7 +117,7 @@ function editBooking(b, go) {
       item.gearQty = Object.fromEntries(Object.entries(item.gearQty || {}).filter(([id]) => (item.gear || []).includes(id)));
       upsert('bookings', item);
       if (isNew) { const t = templateById(item.type); if (t) { const n = applyTemplateExtras(item.id, t); if (n) toast(`Template applied: ${n} item${n === 1 ? '' : 's'} added`); } }
-      go({ view: 'booking', id: item.id, day: item.date, cursor: new Date(parseISO(item.date).getFullYear(), parseISO(item.date).getMonth(), 1) });
+      go({ view: 'booking', id: item.id, day: item.date });
     },
     onDelete: isNew ? null : () => { remove('bookings', b.id); go({ view: 'day' }); },
   });
@@ -126,63 +125,18 @@ function editBooking(b, go) {
 
 const blankBooking = date => ({ title: '', client: '', type: 'brand', date, endDate: '', status: 'Enquiry', start: '', end: '', address: '', stakeholders: [], crew: [], gear: [], notes: '' });
 
-/* ------------------------------- month ------------------------------- */
-function month(go) {
-  const y = S.cursor.getFullYear(), m = S.cursor.getMonth();
-  const prefix = `${y}-${pad(m + 1)}-`;
-  const byDay = new Map();
-  for (const b of db.bookings) for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) { const iso = prefix + pad(d); if (onDay(b, iso)) { if (!byDay.has(iso)) byDay.set(iso, []); byDay.get(iso).push(b); } }
-  const lead = (new Date(y, m, 1).getDay() + 6) % 7; // Monday first
-  const total = new Date(y, m + 1, 0).getDate();
-  const today = todayISO();
-  // An edit day (and not also a shoot day) is marked in the edit colour, so it is never taken for a shoot.
-  const editOn = (b, iso) => isEditDay(b, iso) && !covers(b, iso);
-
-  const cells = [];
-  for (let i = 0; i < lead; i++) cells.push(h('div', { class: 'day blank' }));
-  for (let d = 1; d <= total; d++) {
-    const iso = prefix + pad(d);
-    const list = (byDay.get(iso) || []).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
-    cells.push(h('button', {
-      class: 'day' + (iso === today ? ' today' : '') + (list.length ? ' has' : '') + (list.length && list.every(b => editOn(b, iso)) ? ' edit-day' : ''), type: 'button',
-      'aria-label': `${fmtLong(iso)}, ${list.length} booking${list.length === 1 ? '' : 's'}${list.some(b => editOn(b, iso)) ? ', edit day' : ''}`,
-      onclick: () => go({ view: 'day', day: iso }),
-    },
-      h('span', { class: 'num' }, d),
-      list.slice(0, 2).map(b => h('span', { class: 'mini st-' + slugStatus(b.status) + (editOn(b, iso) ? ' edit' : '') }, (editOn(b, iso) ? '✂ ' : '') + b.title)),
-      list.length > 2 && h('span', { class: 'more' }, `+${list.length - 2}`),
-      list.length > 0 && h('span', { class: 'dots' }, list.slice(0, 4).map(b => h('i', { class: 'st-' + slugStatus(b.status) + (editOn(b, iso) ? ' edit' : '') })))));
-  }
-
-  // The next date that matters for a booking: its shoot, or, once the shoot is over, its next edit day.
-  const nextOf = b => (endOf(b) >= today ? b.date : (editDaysOf(b).find(d => d.date >= today) || {}).date || b.date);
-  const upcoming = db.bookings.filter(b => (endOf(b) >= today || editDaysOf(b).some(d => d.date >= today)) && b.status !== 'Cancelled')
-    .sort((a, b) => (nextOf(a) + (a.start || '')).localeCompare(nextOf(b) + (b.start || ''))).slice(0, 4);
-
-  return h('div', { class: 'bk-month' },
-    h('div', { class: 'page-head' },
-      h('h1', null, 'Bookings'),
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => pickTemplate(t => editBooking(applyTemplateDefaults(blankBooking(today), t), go)) }, '📐 From template'), h('button', { class: 'btn primary', onclick: () => editBooking(blankBooking(today), go) }, '+ New'))),
-    // The tools for every shoot as a grid of even tiles: three to a row on a phone, all five on a wider screen.
-    h('div', { class: 'subactions bk-tiles' }, ...[['🗂', 'Pipeline', () => openPipeline(b => go({ view: 'booking', id: b.id, day: b.date }))], ['📋', 'Call sheets', () => openCallSheets(b => go({ view: 'callsheet', id: b.id, day: b.date }))], can('money') && ['💰', 'Money', () => openMoney(b => go({ view: 'money', id: b.id, kind: b.invoice && !b.quote ? 'invoice' : 'quote', day: b.date }))], !spaceShown() && ['📊', 'Hours & statistics', () => openHoursSheet()], !spaceShown() && ['📆', 'Calendar & email', openCalendarSheet]].filter(Boolean)
-      .map(([ico, label, onclick]) => h('button', { class: 'btn ghost small tile', onclick }, h('span', { class: 'tile-ico', 'aria-hidden': 'true' }, ico), h('span', { class: 'tile-label' }, label)))),
-    // A booking someone shared (their "Share with crew" link), pasted or scanned: for the desktop and iPhone apps, which a link cannot open.
-    h('div', { class: 'subactions bk-add-link' }, h('button', { class: 'btn ghost small', title: 'Add a booking someone shared with you from Vdex', onclick: () => import('../share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e))) }, '🔗 Add from a link')),
-    // The calendar in a frame of its own, apart from the list of what is next.
-    h('section', { class: 'cal-panel box-dark', 'aria-label': 'Calendar' },
-      h('div', { class: 'cal-nav' },
-        h('button', { class: 'icon-btn', 'aria-label': 'Previous month', onclick: () => go({ cursor: new Date(y, m - 1, 1) }) }, '‹'),
-        // The month and Today between the arrows: Today goes under the month where the two do not fit side by side.
-        h('div', { class: 'cal-mid' },
-          h('div', { class: 'cal-title' }, new Date(y, m, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })),
-          h('button', { class: 'btn ghost small', onclick: () => go({ cursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1) }) }, 'Today')),
-        h('button', { class: 'icon-btn', 'aria-label': 'Next month', onclick: () => go({ cursor: new Date(y, m + 1, 1) }) }, '›')),
-      h('div', { class: 'cal' },
-        ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(w => h('div', { class: 'wd' }, w)), cells)),
-    h('h3', null, 'Next up'),
-    upcoming.length
-      ? h('div', { class: 'list' }, upcoming.map(b => bookingCard(b, () => go({ view: 'booking', id: b.id, day: nextOf(b) }), true, endOf(b) >= today ? null : nextOf(b))))
-      : empty('Nothing upcoming. Tap a date or “+ New” to add a booking.'));
+/* ------------------------------- the calendar ------------------------------- */
+// Month, 2 weeks, Week, 3 days and Day (js/bookings-cal.js): fetched as this page loads, apart from the start-up modules.
+let cal = null, calP = null;
+const loadCal = () => calP || (calP = import('../bookings-cal.js').then(m => (cal = m), e => { calP = null; throw e; }));
+loadCal().catch(() => {});
+const calCtx = go => ({ S, go, bookingCard, holdToDelete, sunText, can, spaceShown, newBooking: d => editBooking(blankBooking(d), go), fromTemplate: d => pickTemplate(t => editBooking(applyTemplateDefaults(blankBooking(d), t), go)) });
+function calView(go) {
+  if (cal) return cal.calendarView(calCtx(go));
+  // The page's heading stays put while the calendar arrives (a few milliseconds after start-up, longer on a slow first visit).
+  const host = h('div', { class: 'bk-cal-wait' }, h('div', { class: 'page-head' }, h('h1', null, 'Bookings')), h('p', { class: 'muted' }, 'Opening the calendar…'));
+  loadCal().then(() => unpressed(() => { if (host.isConnected) host.replaceWith(cal.calendarView(calCtx(go))); }), e => host.replaceChildren(h('p', { class: 'warn' }, 'The calendar could not be loaded. Check the connection and try again. ' + (e.message || ''))));
+  return host;
 }
 
 // A booking in a list. On a day view the day is given, so an edit day says so and shows its own times.
@@ -216,31 +170,8 @@ function bookingCard(b, onclick, showDate, day = null) {
 
 /* -------------------------------- day -------------------------------- */
 const sunText = (iso, b) => { const loc = locationFor(b || null); if (!loc) return ''; const noon = new Date(parseISO(iso).getTime() + 12 * 36e5), t = getTimes(noon, loc.lat, loc.lon), f = loc.venue ? sunClock(noon, loc.lon).fmt : fmtTime; return `☀ Rise ${f(t.sunrise)} · Set ${f(t.sunset)} · Golden hour ${f(t.goldenHour)}`; }; // a venue on another clock: the times name their zone
-function sunLine(iso, b) {
-  const loc = locationFor(b || null);
-  if (!loc) return null;
-  return [h('div', { class: 'sunline muted' }, sunText(iso, b)), forecastLine(loc, iso)];
-}
 // The day's weather and sun on a booking: a card that fills itself in once the forecast arrives.
 const dayCard = b => forecastCard(locationFor(b), b.date, { sun: sunText(b.date, b), when: fmtLong(b.date) });
-
-function day(go) {
-  const list = bookingsOn(S.day);
-  const d = parseISO(S.day);
-  const shift = n => go({ day: ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)) });
-  return h('div', null,
-    h('div', { class: 'page-head' },
-      backBtn('Calendar', () => go({ view: 'month', cursor: new Date(d.getFullYear(), d.getMonth(), 1) })),
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => pickTemplate(t => editBooking(applyTemplateDefaults(blankBooking(S.day), t), go)) }, '📐 From template'), h('button', { class: 'btn primary', onclick: () => editBooking(blankBooking(S.day), go) }, '+ New'))),
-    h('div', { class: 'cal-nav' },
-      h('button', { class: 'icon-btn', 'aria-label': 'Previous day', onclick: () => shift(-1) }, '‹'),
-      h('div', { class: 'cal-title' }, fmtLong(S.day)),
-      h('button', { class: 'icon-btn', 'aria-label': 'Next day', onclick: () => shift(1) }, '›')),
-    sunLine(S.day),
-    list.length
-      ? h('div', { class: 'list' }, list.map(b => bookingCard(b, () => go({ view: 'booking', id: b.id }), false, S.day)))
-      : empty('No bookings on this day.', h('button', { class: 'btn primary', onclick: () => editBooking(blankBooking(S.day), go) }, 'Add one')));
-}
 
 /* ------------------------------- detail ------------------------------- */
 // Long lists fold after five: the rest shows on "Show all", and the choice survives the redraw every change causes.
@@ -320,6 +251,7 @@ function detail(go) {
       gear.length > 0 && h('div', { class: 'muted small' }, `Kit value on this shoot: ${(db.profile.currency || '$')}${total.toLocaleString()}`),
       h('div', { class: 'actions' },
         h('button', { class: 'btn ghost small', onclick: () => window.logiGo(2) }, 'Open equipment list →'),
+        (gear.length > 0 || rentalsOf(b).length > 0) && h('button', { class: 'btn ghost small', 'data-fk': 'bk-gear-list', title: 'Print or export the equipment as a list with Out and In boxes', onclick: () => import('../gear-list.js').then(m => m.openBookingList(b.id)).catch(e => toast('Could not open the gear list: ' + (e.message || e))) }, '📋 Gear list'),
         gear.length > 0 && h('button', { class: 'btn ghost small', onclick: () => editKit({ name: b.title, description: '', gear: b.gear, gearQty: b.gearQty || {}, notes: '' }) }, '＋ Save as kit')),
       rentalsBlock(b),
     ]),

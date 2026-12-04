@@ -70,6 +70,7 @@ function kitsView(sym) {
         return h('div', { class: 'card kit-card', 'data-id': k.id },
           h('div', { class: 'card-row' },
             h('div', { class: 'grow' }, h('strong', null, k.name), h('div', { class: 'muted small' }, [k.description, `${units} item${units === 1 ? '' : 's'}`, money(value, sym)].filter(Boolean).join(' · '))),
+            h('button', { class: 'icon-btn', 'aria-label': 'Print or export a gear list of ' + k.name, title: 'Print / export', 'data-fk': 'kit-list-' + k.id, onclick: () => gearList('openKitList', k.id) }, '🖨'),
             h('button', { class: 'icon-btn', 'aria-label': 'Duplicate ' + k.name, onclick: () => dupe(k) }, '⧉'),
             h('button', { class: 'icon-btn', 'aria-label': 'Edit ' + k.name, onclick: () => editKit(k) }, '✎')),
           [...groups].map(([cat, list]) => h('div', { class: 'kit-line' }, h('b', null, cat + ': '), list.map(g => g.name + (kitQty(k, g) > 1 ? ` ×${kitQty(k, g)}` : '')).join(', '))),
@@ -84,6 +85,8 @@ function kitsView(sym) {
 const importList = () => (spaceShown() && !can('room') ? toast(`Your team’s storage is full, so nothing can be imported until room is made${can('admin') ? '' : ': ask your admin'}.`)
   : import('../gear-import-ui.js').then(m => m.openGearImport()).catch(e => toast('Could not open the import: ' + (e.message || e))));
 const shareList = () => import('../share-out.js').then(m => m.openGearShare()).catch(e => toast('Could not open sharing: ' + (e.message || e)));
+// Gear lists to print or export, with Out and In boxes (js/gear-list.js): the builder, and each kit's own.
+const gearList = (fn, ...args) => import('../gear-list.js').then(m => m[fn](...args)).catch(e => toast('Could not open the gear list: ' + (e.message || e)));
 const addFromLink = () => import('../share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e)));
 // Opens the Items list with nothing filtered away, on the items given: where equipment that was just added lands.
 // drawn: the caller changed the data a moment ago, so this page is about to be redrawn anyway and is not drawn twice
@@ -118,6 +121,7 @@ export const gear = {
         h('div', { class: 'page-head' }, h('h1', null, 'Equipment'), h('button', { class: 'btn primary', onclick: () => (S.view === 'kits' ? editKit() : edit()) }, S.view === 'kits' ? '+ New kit' : '+ Add')),
         h('div', { class: 'subactions' }, h('button', { class: 'btn ghost small', onclick: () => exportAssetRegister() }, '🧾 Asset register (CSV)'),
           h('button', { class: 'btn ghost small', 'data-fk': 'gear-import', onclick: importList, title: 'Bring in a kit list you already keep: a spreadsheet, an export from another app, or pasted text' }, '📥 Import…'),
+          db.gear.length > 0 && h('button', { class: 'btn ghost small', 'data-fk': 'gear-list', onclick: () => gearList('openGearListBuilder'), title: 'A list to print or export with Out and In boxes: whole kits, single items, or the whole inventory' }, '📋 Gear list…'),
           db.gear.length > 0 && h('button', { class: 'btn ghost small', onclick: shareList, title: 'Share the list, a kit or chosen items with a workmate, by link or QR code' }, '📤 Share…'),
           h('button', { class: 'btn ghost small', onclick: addFromLink, title: 'Add an equipment list someone shared with you from Vdex' }, '🔗 Add from a link')),
         h('div', { class: 'seg', role: 'tablist' },

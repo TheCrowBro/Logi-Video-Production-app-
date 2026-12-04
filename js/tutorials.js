@@ -147,16 +147,20 @@ export const TUTORIALS = {
     T('The running clock', 'While the clock runs, this strip shows the time on every page: stop work or take a timed break from anywhere. Start it in the Hours box of the booking.', '#clockbar:not([hidden])'),
   ]; } },
   bookings: { name: 'Bookings calendar', page: 'bookings', steps: [
-    T('Your calendar', 'Every booking on its days; today is outlined, multi-day shoots span their dates, and edit days show in their own colour. Tap a day to open it.', '.bk-month .cal-panel', '.bk-month .cal'),
-    T('Month to month', 'Previous, next, and Today.', '.bk-month .cal-nav'),
-    T('New bookings', '+ New starts a blank booking. From template fills one in from a project template you made, with its kit, crew, deliverables and schedule.', '.bk-month .page-head .actions', '.bk-month .page-head'),
-    T('Tools for all your shoots', 'Pipeline shows every project by stage. Call sheets lists each shoot’s sheet. Money has quotes and invoices. Hours & statistics and Calendar & email do what they say.', '.bk-month .bk-tiles', '.bk-month .subactions'),
-    T('Add from a link', 'Did someone share a booking with you from their Vdex? Paste the link here, or scan its QR code. You see what it holds before anything is added, and adding it again later updates it.', '.bk-month .bk-add-link'),
-    T('Next up', 'The next few shoots: tap one to open it, or press and hold it for three seconds to delete it.', '.bk-month h3 + .list', '.bk-month .list', '.bk-month .empty'),
+    T('Your calendar', 'Every booking on its days; today is outlined, multi-day shoots show on each of their days, and edit days show in their own colour. Tap a day to open it.', '.bk-home .cal-panel', '.bk-home .cal'),
+    T('Views', 'Month, 2 weeks, Week, 3 days or Day. 3 days and Day lay the bookings out on the hours of the day, with golden hour shaded gold and the hours of darkness darker. Vdex opens on the view you picked here last, on this device.', '.bk-home .bk-views'),
+    T('Moving through it', '‹ and › (or a swipe across the calendar) move by the view: a month, two weeks, a week, three days or a day. Today comes back to today.', '.bk-home .cal-nav'),
+    T('Shoot days and edit days', 'All shows everything. Shoot days or Edit days keeps only those, on the calendar, a day’s list and Next up.', '.bk-home .bk-filters'),
+    T('New bookings', '+ New starts a blank booking. From template fills one in from a project template you made, with its kit, crew, deliverables and schedule.', '.bk-home .page-head .actions', '.bk-home .page-head'),
+    T('Tools for all your shoots', 'Pipeline shows every project by stage. Call sheets lists each shoot’s sheet. Money has quotes and invoices. Hours & statistics and Calendar & email do what they say.', '.bk-home .bk-tiles', '.bk-home .subactions'),
+    T('Add from a link', 'Did someone share a booking with you from their Vdex? Paste the link here, or scan its QR code. You see what it holds before anything is added, and adding it again later updates it.', '.bk-home .bk-add-link'),
+    T('Next up', 'The next few shoots: tap one to open it, or press and hold it for three seconds to delete it.', '.bk-home .bk-next-head + .list', '.bk-home .bk-next-head + .empty'),
   ] },
   day: { name: 'A day', page: 'bookings', steps: [
-    T('The day', 'Step to the previous or next day; ‹ Calendar goes back to the month.', '.cal-nav'),
+    T('The day', 'Step to the previous or next day, or swipe across the hours; Today comes back to today. On a day opened from the calendar, ‹ Calendar goes back to it.', '.cal-nav'),
     T('Sun and weather', 'Sunrise, sunset and golden hour for your location, with the forecast when the day is within two weeks.', '.sunline', '.wxline'),
+    T('The hours', 'Each booking at its time, edit days in their own colour; anything without a time sits in the All day row. Golden hour is shaded gold and the hours of darkness darker, for the venue of the day’s shoot or your saved location. Hours after midnight are marked +1.', '.bk-dayview .bk-grid'),
+    T('Views', 'Month, 2 weeks, Week, 3 days or Day.', '.bk-dayview .bk-views'),
     T('Bookings that day', 'Tap one to open it, or press and hold it for three seconds to delete it. Add another with + New or From template.', '.list', '.empty'),
   ] },
   booking: { name: 'A booking', page: 'bookings', steps: [
@@ -173,7 +177,7 @@ export const TUTORIALS = {
     T('Venue', 'The venue’s rules, access, parking and map, with a warning if your kit breaks a rule.', '#bk-venue'),
     T('People', 'The client’s contacts, your crew with their call times and confirmations, and anyone hired in for the job. Hired people go on the call sheet and the crew link like crew, and their cost into the budget; their role comes from the same menu of roles as on the Crew page. Long lists fold after five.', '#bk-people'),
     T('Stripboard & shot list', 'Where the board stands, and the shot list to tick off on the day. Import a shot list and its scene headings fill the board as well: check what it guessed.', '#bk-shots'),
-    T('Equipment', 'The kit on this shoot, grouped by category, with a warning when an item is also booked elsewhere, and the items rented in with who they come from. Save the set as a kit for next time.', '#bk-kit'),
+    T('Equipment', 'The kit on this shoot, grouped by category, with a warning when an item is also booked elsewhere, and the items rented in with who they come from. Gear list prints it, or saves it as a PDF or a spreadsheet, with Out and In boxes to tick as it goes and comes back. Save the set as a kit for next time.', '#bk-kit'),
     T('Media & backups', 'One row per card: tick as it reaches drive 1, drive 2, offsite and verified. A card can only be cleared once it is on two drives.', '#bk-media'),
     T('Deliverables', 'What the client gets, with due dates that appear in your calendar, status and links.', '#bk-deliverables'),
     T('Licences', 'Music and stock licences kept with the project.', '#bk-licences'),
@@ -236,13 +240,13 @@ export const TUTORIALS = {
   ] },
   gear: { name: 'Equipment', page: 'gear', steps: [
     T('Items and kits', 'Items is everything you own. Kits are named sets of gear for the shoots you do most; tick a kit on a booking to load its gear.', '.seg[role=tablist]'),
-    T('Asset register, importing, sharing and adding', 'Asset register exports everything with serial numbers, values, warranty and last service: for the insurer, and for the police if kit goes missing. Import… brings in the kit list you already keep, from a CSV or Excel file or pasted text: Vdex shows what it takes each column for, you correct it, and nothing is added until you say so. Share… hands the whole list, a kit or the items you tick to a workmate as a link or QR code, serial numbers and values included. Add from a link takes in a list someone shared with you, and asks what to do with serial numbers you already have.', '.subactions'),
+    T('Asset register, importing, sharing and adding', 'Asset register exports everything with serial numbers, values, warranty and last service: for the insurer, and for the police if kit goes missing. Gear list… makes a list to print, save as a PDF or open as a spreadsheet, with an Out box and an In box on every line: pick whole kits, single items and how many, or the whole inventory. Import… brings in the kit list you already keep, from a CSV or Excel file or pasted text: Vdex shows what it takes each column for, you correct it, and nothing is added until you say so. Share… hands the whole list, a kit or the items you tick to a workmate as a link or QR code, serial numbers and values included. Add from a link takes in a list someone shared with you, and asks what to do with serial numbers you already have.', '.subactions'),
     T('Due for service', 'Items whose service is overdue or whose warranty is about to end.', '#page .warn'),
     T('Totals', 'How many items, what they are worth, and how many are booked ahead.', '.stats'),
     T('Find an item', 'Search by name, serial number or place; the chips filter by category, and the 📍 chips by where things are.', '.search', '.chips'),
     T('An item', 'Quantity, serial, value, where it is and which shoots it is booked on. Tap the 📍 place to move it (loading the van, lending a lens, off to the repair shop). 🔧 opens its service log; ✎ edits it (service interval, warranty, firmware).', '.gear-card'),
     T('Service log', 'Services, cleans, calibrations, repairs and firmware updates, with dates and costs. Set a service interval and Vdex reminds you.', 'button[aria-label^="Service log for"]'),
-    T('Kits', 'Each kit lists its gear and notes. New kit makes one; a booking can also be saved as a kit.', '#page .list .card'),
+    T('Kits', 'Each kit lists its gear and notes. New kit makes one; a booking can also be saved as a kit. 🖨 prints or exports the kit as a gear list, with Out and In boxes.', '#page .list .card'),
   ] },
   venues: { name: 'Venues', page: 'venues', steps: [
     T('Places you shoot', '+ Add saves a venue: address, map pin, contact, equipment rules, permit needs, access, parking, power and the nearest hospital.', '#venues .page-head', '.page-head'),
@@ -448,11 +452,13 @@ async function reach(key) {
   if (t.page) { await window.logiGo?.(t.page); await wait(650); }
   if (key === 'tcnotes' && document.querySelector('.tc-log-head')) { click('.tc-log-head .btn.ghost.small'); await wait(300); }
   if (key === 'tclog' && !document.querySelector('.tc-log-head')) { if (!click('#page .list .card.tap')) { toast('Create a log first with + New log, then open the menu and tap Tutorial for this page inside it.'); return false; } await wait(350); }
-  if (['booking', 'callsheet', 'money', 'day', 'strips'].includes(key)) {
-    // from wherever the Bookings page is, go to the month view first
-    for (let i = 0; i < 3 && !document.querySelector('.bk-month'); i++) { if (!(click('.cs-page .page-head button') || click('.money-page .page-head button') || click('.sb-page .page-head button') || click('.bk-detail .page-head button') || click('button.btn.ghost.small'))) break; await wait(300); }
-    if (key === 'day') { click('.bk-month .cal .day.today') || click('.bk-month .cal .day.has') || click('.bk-month .cal .day'); await wait(300); return true; }
-    if (!(click('.bk-month h3 + .list .card.tap') || click('.bk-month .list .card.tap'))) { toast('Add a booking first, then open this tutorial from the booking.'); return false; }
+  if (['bookings', 'booking', 'callsheet', 'money', 'day', 'strips'].includes(key)) {
+    // from wherever the Bookings page is, go back to the calendar in the view chosen with its buttons (.bk-home: the
+    // page with its heading and tools, in any view, Day included) first
+    for (let i = 0; i < 3 && !document.querySelector('.bk-home'); i++) { if (!(click('.cs-page .page-head button') || click('.money-page .page-head button') || click('.sb-page .page-head button') || click('.bk-detail .page-head button') || click('.bk-dayview .page-head .back-btn') || click('button.btn.ghost.small'))) break; await wait(300); }
+    if (key === 'bookings') return true;
+    if (key === 'day') { if (!document.querySelector('.bk-home.bk-mode-day')) { click('.bk-home .cal .day.today') || click('.bk-home .cal .day.has') || click('.bk-home .cal .day') || click('.bk-home .bk-grid-head'); await wait(300); } return true; }
+    if (!(click('.bk-home h3 + .list .card.tap') || click('.bk-home .list .card.tap'))) { toast('Add a booking first, then open this tutorial from the booking.'); return false; }
     await wait(350);
     if (key === 'callsheet') { click('.bk-tools button'); await wait(350); }
     if (key === 'strips') { click('.bk-tools .sb-open'); await wait(600); }
