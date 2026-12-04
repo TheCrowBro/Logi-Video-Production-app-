@@ -87,7 +87,7 @@ export const KINDS = freeze({
   dir: 'team',         // dir:<mid>  a member's name and address, written by the admin
   dev: 'team',         // dev:<did>  a device's own label ("Sam's phone") and kind, written by that device
   role: 'team',        // role:<id>  a crew role someone typed (db.myRoles)
-  arch: 'team',        // arch:<id>  the note an archived booking leaves (title, dates, where the copy went)
+  arch: 'bookings',    // arch:<id>  the note an archived booking leaves (title, client, dates, where the copy went): the booking's, so its page's
   booking: 'bookings', // booking:<id>  a booking without its money
   tpl: 'bookings',     // tpl:<id>   a project template (db.projectTemplates)
   chk: 'bookings',     // chk:main   the checklist templates (db.templates)

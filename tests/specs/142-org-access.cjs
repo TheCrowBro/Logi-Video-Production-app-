@@ -110,6 +110,18 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       const live = await pat.live(), hello = await live.wait('hello'); live.close();
       ok('…so the team cannot be deleted from it with a code sent to that other address; the admin\'s own sign-in still works, socket and all', end.status === 401 && still.status === 200 && !!hello, J([end.status, end.body, still.status, !!hello]));
     }
+    /* ============ e: an archived booking's note is the Bookings page's (review item 9) ============ */
+    if (want('e')) {
+      const org = await open({ vars: VARS, limits: ROOMY }), { proto } = org.K;
+      const pat = await adminOf(org, 'pat@arch.example');
+      const memberOf = async (email, pages) => { const inv = await pat.invite(email, pages, { mail: false }), p = await org.person(email); await p.signIn('join'); await p.join(pat.tid, inv.mid); await pat.sync(); await pat.admit(p.req); await p.joined(); p.cursor = ''; return p; };
+      const bea = await memberOf('bea@arch.example', ['bookings']), cy = await memberOf('cy@arch.example', ['crew']);
+      // The note an archived booking leaves (js/org/space.js archive()) is sealed under the scope its kind names.
+      const put = await pat.push('arch:old1', { id: 'old1', title: 'TEAM-SECRET harbour shoot', client: 'TEAM-SECRET client', date: '2025-01-02', endDate: '2025-01-03', where: 'Google Drive', at: org.now(), size: 10, updatedAt: org.now() });
+      await bea.sync(); await cy.sync();
+      const seen = p => Object.values(p.recs).filter(r => r.s === put.item.s && r.k === put.item.k).length;
+      ok('an archived booking\'s note (its title, client and dates) is sealed under the Bookings page\'s key: a member with Bookings gets it, a member with Crew only never does', proto.scopeOfRid('arch:old1') === 'bookings' && put.result && put.result.ok && seen(bea) === 1 && seen(cy) === 0 && !(cy.ring.bookings), J([proto.scopeOfRid('arch:old1'), put.result, seen(bea), seen(cy)]));
+    }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
     process.exitCode = 1;

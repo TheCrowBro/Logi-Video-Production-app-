@@ -1311,8 +1311,8 @@ is `rid = <kind>:<id>`.
 
 | Scope | Who holds it | Kinds | From the store's |
 |---|---|---|---|
-| `team` | Every member | `team` (`team:main`: the name and notes; `team:profile`: the business details documents carry), `dir` (one per member: name, address), `dev` (one per device: its label and kind), `role`, `arch` | `profile`, `myRoles` |
-| `bookings` | Members with Bookings | `booking`, `tpl`, `chk` (`chk:main`) | `bookings`, `projectTemplates`, `templates` |
+| `team` | Every member | `team` (`team:main`: the name and notes; `team:profile`: the business details documents carry), `dir` (one per member: name, address), `dev` (one per device: its label and kind), `role` | `profile`, `myRoles` |
+| `bookings` | Members with Bookings | `booking`, `tpl`, `chk` (`chk:main`), `arch` (the note an archived booking leaves: its title, client and dates are the booking's, so only members with Bookings read it) | `bookings`, `projectTemplates`, `templates` |
 | `crew` | Members with Crew | `crew` | `crew` |
 | `gear` | Members with Equipment | `gear`, `kit` | `gear`, `kits` |
 | `venues` | Members with Venues | `venue` | `venues` |
