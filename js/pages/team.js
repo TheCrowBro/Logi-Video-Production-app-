@@ -9,7 +9,7 @@ import * as U from '../util.js';
 import * as store from '../store.js';
 import * as M from '../org/members.js';
 import * as B from '../org/billing.js';
-import { outNote, goneWhy } from '../org/shell.js';
+import { outNote, goneWhy, signedOut } from '../org/shell.js';
 import { css, storeApp } from '../org/where.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
@@ -57,7 +57,8 @@ export const team = {
       // (out of the team, under the history alert or after it: the device cannot sign for the team, so the admin's
       // settings, every one of which signs, give way to a line that says why: §7.6, §11.7)
       part('settings', () => (!admin() ? null : goneWhy() ? h('section', { class: 'card org-card', 'aria-labelledby': 'org-settings-h' }, h('h2', { id: 'org-settings-h' }, 'Team settings'), h('p', { class: 'org-out-line' }, M.outWords(T))) : settingsCard(T, all))),
-      part('leave', () => (admin() || goneWhy() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
+      // (signed out, a Leave could not be sent: Account's note and the line offer Sign in again and Remove from this device)
+      part('leave', () => (admin() || goneWhy() || signedOut() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
         h('p', { class: 'muted small' }, 'Leaving takes the team’s bookings and chats off this device. Your own Vdex is not touched.'),
         h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => import('../org/account.js').then(a => a.leave(window.vdexTeam)).catch(() => toast('Leaving could not be opened. Check the connection and try again.')) }, 'Leave team…'))))),
       part('usage', () => B.usageCard(T)));
@@ -71,6 +72,9 @@ export const team = {
       T.on('sync', () => again('usage', 'banner', 'devices')),
       T.on('change', e => { if (e && e.log) all(); else if (e && e.rids && e.rids.length) again('head', 'members', 'devices', 'notices'); }),
       B.follow(T, () => again('banner', 'settings', 'usage')));
+    // signed out, or signed in again (js/org/shell.js says so with this event): the Leave follows
+    const signed = () => again('leave');
+    addEventListener('org-change', signed); offs.push(() => removeEventListener('org-change', signed));
     // The last week (§12.7): a sheet as the page opens, once a visit.
     setTimeout(() => { if (root.isConnected) B.lastWeekSheet(T); }, 0);
     return () => { for (const off of offs) { try { if (typeof off === 'function') off(); } catch { /* gone */ } } };
