@@ -1654,6 +1654,8 @@ async function twoTabGroup(browser, org) {
 
 /* ======================= i: the team's closed line, its last week, and signing in again ======================= */
 // Run last: it changes the server's token secret, so every sign-in made before it is refused from then on.
+// The line under the top bar, as the cases ask about it.
+const line = page => page.evaluate(() => { const el = document.getElementById('orgLine'); return el ? { text: el.querySelector('.org-line-text') ? el.querySelector('.org-line-text').textContent : '', shown: !el.hidden && el.offsetParent !== null, under: el.previousElementSibling && el.previousElementSibling.matches('header.top') && !!el.previousElementSibling.querySelector('#orgSwitch'), buttons: [...el.querySelectorAll('button')].map(b => b.textContent) } : null; });
 async function lineGroup(browser, org) {
   const d = await adminDevice(browser, org, 'lia@example.com', 'Line Team');
   const m = await memberDevice(browser, org, d, 'mo@example.com', { name: 'Mo' });
@@ -1662,7 +1664,6 @@ async function lineGroup(browser, org) {
   // the team's billing as the server would say it, held in the page (as spec 141 does)
   const hold = (page, b) => page.evaluate(b => { const x = window.vdexTeam.team._; Object.defineProperty(x, 'billing', { configurable: true, get: () => b, set: () => {} }); x.emit('billing', b); }, b);
   const free = page => page.evaluate(async () => { const x = window.vdexTeam.team._; delete x.billing; x.billing = null; await x.run(() => x.sync.pull('test')).catch(() => null); x.emit('billing', x.billing); });
-  const line = page => page.evaluate(() => { const el = document.getElementById('orgLine'); return el ? { text: el.querySelector('.org-line-text') ? el.querySelector('.org-line-text').textContent : '', shown: !el.hidden && el.offsetParent !== null, under: el.previousElementSibling && el.previousElementSibling.matches('header.top') && !!el.previousElementSibling.querySelector('#orgSwitch'), buttons: [...el.querySelectorAll('button')].map(b => b.textContent) } : null; });
   const READ_ONLY = 'Line Team is read-only. Ask your admin.';
 
   // --- the closed line near the switch, while the team shows ---
@@ -1719,7 +1720,7 @@ async function lineGroup(browser, org) {
   s = await look(m.page);
   r = await m.page.evaluate(() => ({ n: window.vdexTeam.team.pending().n }));
   ok('a sign-in the server no longer takes: the person is told in plain words, and that what they changed waits here', s.sheet === 'Sign in again' && /This device is signed out of Line Team/.test(s.text) && /1 change made here waits on this device until you sign in again\./.test(s.text) && s.buttons.join() === 'Sign in again,Not now,Remove Line Team from this device' && r.n >= 1, [s, r]);
-  ok('…and, as no code comes for an address no longer in the team, that the team’s copy can be removed instead (review of X3b)', /If you are no longer in Line Team, or it was deleted, no code will come: you can remove its copy from this device\. Your own Vdex is not touched\./.test(s.text) && !/goes to the team once/.test(s.text), s.text);
+  ok('…and, as no code comes for an address no longer in the team, that the team’s copy can be removed instead (review of X3b)', /If you are no longer in Line Team, or it was deleted, signing in again cannot work, and a code may not come: you can remove its copy from this device\. Your own Vdex is not touched\./.test(s.text) && !/goes to the team once/.test(s.text), s.text);
   await tap(m.page, 'Not now'); await noSheet(m.page);
   const before = m.requests.length;
   await m.page.evaluate(async () => { const t = window.vdexTeam.team; await t._.run(() => t._.sync.pull('test')).catch(() => null); await t._.run(() => t._.sync.pull('test')).catch(() => null); });
@@ -1728,14 +1729,29 @@ async function lineGroup(browser, org) {
   const asked = m.requests.slice(before).filter(q => /\/org\//.test(q));
   r = await line(m.page);
   ok('…asked once a visit, never again by itself, and nothing asks the server over and over: the line by the switch says it, with Sign in again', s.sheet === '' && asked.length <= 2 && !!r && r.shown && /This device is signed out of Line Team/.test(r.text) && r.buttons.join() === 'Sign in again' && /signed out of Line Team/.test(s.sw.label) && s.sw.dot, [s.sheet, asked, r, s.sw]);
+  r = await m.page.evaluate(async () => (await import('./js/org/members.js')).say({ name: 'ApiError', code: 'unauthorised' }));
+  ok('…a refusal met on a team screen says the same, and points to the Sign in again that is there (review of X3b)', r === 'This device is signed out of the team. Use Sign in again, under the top bar or in Settings → Account, then try once more.', r);
+  await m.page.evaluate(() => window.logiGo('team'));
+  r = await tryFor(() => m.page.evaluate(() => { const p = document.querySelector('#page .org-part[data-part=leave]'); return p ? { leave: [...p.querySelectorAll('button')].map(b => b.textContent) } : null; }), 8000);
+  ok('…the Team page offers no Leave team while the device is signed out, as Account does not (review of X3b)', !!r && r.leave.length === 0, r);
+  await m.page.evaluate(() => window.logiGo('bookings'));
   // in the person's own Vdex the line says only what is true there: nothing of theirs waits for the team (review of X3b)
   await m.page.evaluate(() => window.vdexTeam.show('personal')); await tryFor(async () => !(await look(m.page)).tabs.includes('Team'), 5000);
   const pl = await tryFor(async () => { const l = await line(m.page); return l && l.shown && /not affected/.test(l.text) && l; }, 5000) || await line(m.page);
+  await mount(m.page); const pa = await account(m.page);
   await m.page.evaluate(() => window.vdexTeam.show('team')); await tryFor(async () => (await look(m.page)).tabs.includes('Team'), 5000);
   const tl = await tryFor(async () => { const l = await line(m.page); return l && l.shown && /waits on this device/.test(l.text) && l; }, 5000) || await line(m.page);
   ok('…while My Vdex shows, the line says the device is signed out of the team and that the person’s own Vdex is not affected, with Sign in again, and nothing about changes waiting; back in the team the whole sentence is back (review of X3b)', !!pl && pl.shown && pl.text === 'This device is signed out of Line Team, so nothing goes to the team or comes from it. Your own Vdex is not affected.' && pl.buttons.join() === 'Sign in again' && !!tl && tl.shown && /What you change here waits on this device until you sign in again\./.test(tl.text), [pl, tl]);
+  ok('…Account says the same while My Vdex shows: the person’s own Vdex is not affected, and nothing about what is changed there waiting (review of X3b)', !!pa && /Showing: My Vdex/.test(pa.text) && /This device is signed out of Line Team\. Until you sign in again, nothing goes to the team or comes from it\. Your own Vdex is not affected\./.test(pa.text) && !/What you change here/.test(pa.text), pa);
   await mount(m.page); let a = await account(m.page);
   ok('…Account says it too, with Sign in again, and Remove from this device in place of a Leave that could not be sent (review of X3b)', !!a && /This device is signed out of Line Team\./.test(a.text) && a.buttons.includes('Sign in again') && a.buttons.includes('Remove Line Team from this device') && !a.buttons.includes('Leave team'), a);
+  ok('…in the team it says what is changed there waits on this device (review of X3b)', !!a && /What you change here waits on this device\./.test(a.text) && !/not affected/.test(a.text), a);
+  // Remove from this device while a change waits to be sent: it is named, so it can be copied, and the team never gets it
+  await m.page.evaluate(() => [...document.querySelectorAll('#test-account button')].find(b => b.textContent === 'Remove Line Team from this device').click());
+  await sheetIs(m.page, 'Remove Line Team from this device?', 8000).catch(() => {});
+  s = await look(m.page);
+  ok('…Remove from this device, while a change waits to be sent, names it so it can be copied, and says the team does not have it (review of X3b)', s.sheet === 'Remove Line Team from this device?' && /1 change made on this device has not been sent, so the team does not have it, and removing the copy deletes it\. Copy what you need first:/.test(s.text) && /TEAM-ONLY made while signed out/.test(s.text) && s.buttons.join() === 'Remove it,Keep it', s);
+  if (s.sheet) { await tap(m.page, 'Keep it'); await noSheet(m.page).catch(() => {}); }
   // a Leave opened before the device knew it was signed out (the Team page's, or Account's): it says why it cannot go
   // yet and what to do, never "start again" (review of X3b)
   await m.page.evaluate(async () => (await import('./js/org/account.js')).leave(window.vdexTeam));
@@ -1766,37 +1782,69 @@ async function lineGroup(browser, org) {
   r = await tryFor(() => m.page.evaluate(() => window.vdexTeam.team.pending().n === 0), 20000);
   s = await look(m.page);
   ok('signed in again with the member’s address: what waited is sent, and the line goes', r === true && /You are signed in to Line Team again\./.test(s.toast) && !((await line(m.page)) || {}).shown && !/signed out/.test(s.sw.label), [r, s.toast, s.sw]);
+  // a Leave sent while the device does not know yet that its sign-in has lapsed: refused on its way, it says the same as
+  // a Leave while signed out, and the copy stays (review of X3b)
+  await m.page.evaluate(async () => (await import('./js/org/account.js')).leave(window.vdexTeam));
+  await sheetIs(m.page, 'Leave Line Team?');
+  await newSecret(org);
+  const knew = await m.page.evaluate(async () => { const was = (await import('./js/org/shell.js')).signedOut(); [...document.querySelectorAll('.sheet')].pop().querySelector('.sheet-body button.btn.danger').click(); return was; });
+  await sheetIs(m.page, 'Sign in again first', 15000).catch(() => {});
+  s = await look(m.page);
+  r = await tryFor(() => m.page.evaluate(async () => (await import('./js/org/shell.js')).signedOut()), 5000);
+  ok('a Leave refused on its way (the sign-in lapsed, and the device did not know yet): Sign in again first, the copy stays, and the device now says it is signed out (review of X3b)', knew === false && s.sheet === 'Sign in again first' && !!s.space && r === true && !/run out|start again/.test(s.toast), [knew, s, r]);
+  for (let i = 0; i < 3 && (await look(m.page)).sheet; i++) await closeSheet(m.page);
   await d.page.keyboard.press('Escape').catch(() => {});
   for (const x of [d, m]) ok('no script error (' + x.email + ')', real(x).length === 0, real(x));
   await d.ctx.close(); await m.ctx.close();
   await goneAwayCase(browser, org, line);
+  await goneAwayCase(browser, org, line, { reinvite: true });
   await twoTabSignIn(browser, org, line);
+  await earlyTabCase(browser, org, line);
 }
 const newSecret = org => org.set({ vars: { ORG_TOKEN_SECRET: require('crypto').randomBytes(32).toString('base64') } });
 // Removed from the team while Vdex was closed, and the sign-in ran out before the device heard (review of X3b): the
-// device can only say it is signed out, and no code ever comes for an address that is in no team. It says so, and the
-// team's copy can be removed from the device.
-async function goneAwayCase(browser, org, line) {
-  const d = await adminDevice(browser, org, 'gia@example.com', 'Gone Team');
-  const m = await memberDevice(browser, org, d, 'gmo@example.com', { name: 'Gmo' });
-  await tryFor(async () => ((await look(m.page)).sw || {}).name === 'Gone Team', 15000);
+// device can only say it is signed out, and no code comes for an address that is in no team. It says so, and the
+// team's copy can be removed from the device; what was still waiting to be sent is named first, so it can be copied.
+// reinvite: the admin invited the address again meanwhile, so a code does come: after it the person is told that the
+// address is no longer in the team and that the invitation waits, and can remove the copy from there.
+async function goneAwayCase(browser, org, line, { reinvite = false } = {}) {
+  const T = reinvite ? 'Back Team' : 'Gone Team', me = reinvite ? 'bmo@example.com' : 'gmo@example.com';
+  const d = await adminDevice(browser, org, reinvite ? 'bia@example.com' : 'gia@example.com', T);
+  const m = await memberDevice(browser, org, d, me, { name: 'Gmo' });
+  await tryFor(async () => ((await look(m.page)).sw || {}).name === T, 15000);
   await addBooking(m, 'ga0', 'TEAM-ONLY before'); await settle(m.page);
+  // (invited again: the person last showed their own Vdex, where the sheet says only what is true there)
+  if (reinvite) { await m.page.evaluate(() => window.vdexTeam.show('personal')); await tryFor(async () => !(await look(m.page)).tabs.includes('Team'), 5000); }
   await m.page.close(); m.page = null;                                        // Vdex closed on the member's device
-  const mid = await d.page.evaluate(() => window.vdexTeam.members().find(x => x.email === 'gmo@example.com').mid);
+  const mid = await d.page.evaluate(e => window.vdexTeam.members().find(x => x.email === e).mid, me);
   await d.page.evaluate(x => window.vdexTeam.team.admin.remove(x), mid); await settle(d.page);
+  if (reinvite) { await invite(d, me, { name: 'Gmo' }); await settle(d.page); }
   await newSecret(org);                                                       // (its token has run out meanwhile)
   await openPage(m);
   await tryFor(async () => !!(await look(m.page)).sw, 20000);
+  if (!reinvite) { await tryFor(async () => (await look(m.page)).tabs.includes('Team'), 10000); await addBooking(m, 'ga1', 'TEAM-ONLY typed while away'); }
   await sheetIs(m.page, 'Sign in again', 20000).catch(() => {});
   let s = await look(m.page);
-  ok('removed while Vdex was closed, its sign-in run out: the sheet says no code will come if the person is no longer in the team, and offers Remove from this device (review of X3b)', s.sheet === 'Sign in again' && /If you are no longer in Gone Team, or it was deleted, no code will come/.test(s.text) && s.buttons.includes('Remove Gone Team from this device'), s);
+  ok('removed while Vdex was closed, its sign-in run out: the sheet says signing in again cannot work if the person is no longer in the team, and offers Remove from this device (review of X3b)', s.sheet === 'Sign in again' && new RegExp(`If you are no longer in ${T}, or it was deleted, signing in again cannot work, and a code may not come`).test(s.text) && s.buttons.includes(`Remove ${T} from this device`), s);
+  if (reinvite) ok('…with the person’s own Vdex showing, the sheet says it is not affected, and nothing about what is changed there waiting (review of X3b)', !s.tabs.includes('Team') && /Your own Vdex is not affected\./.test(s.text) && !/Anything you change here|made here/.test(s.text), s);
   if (s.sheet === 'Sign in again') await tap(m.page, 'Sign in again'); else await m.page.evaluate(() => { const b = document.querySelector('#orgLine button'); if (b) b.click(); });
   await sheetIs(m.page, 'Sign in again', 8000).catch(() => {});
+  const after = Date.now();
   await tap(m.page, 'Email me a code').catch(() => {}); await sheetIs(m.page, 'Check your email', 10000).catch(() => {});
   s = await look(m.page);
-  ok('…waiting for a code that will not come, the person is told why it may not, and can remove the copy from there (review of X3b)', s.sheet === 'Check your email' && /If no email comes, you may no longer be in Gone Team, or it was deleted: then no code is sent\./.test(s.text) && s.buttons.includes('Remove Gone Team from this device'), s);
-  if (s.buttons.includes('Remove Gone Team from this device')) {
-    await tap(m.page, 'Remove Gone Team from this device'); await sheetIs(m.page, 'Remove Gone Team from this device?', 8000).catch(() => {});
+  ok('…waiting for a code, the person is told why one may not come, and can remove the copy from there (review of X3b)', s.sheet === 'Check your email' && new RegExp(`If no email comes, you may no longer be in ${T}, or it may have been deleted\\.`).test(s.text) && s.buttons.includes(`Remove ${T} from this device`), s);
+  if (reinvite) {
+    const code = await org.codeFor(me, { after });
+    await m.page.fill('#org-code', code || ''); await tap(m.page, 'Continue');
+    await sheetIs(m.page, `You are no longer in ${T}`, 10000).catch(() => {});
+    s = await look(m.page);
+    const sess = await m.page.evaluate(async () => (await import('./js/org/api.js')).session());
+    ok('…invited again, a code does come; after it the person is told the address is no longer in the team, that the invitation waits and how to use it, and can remove the copy there, never asked for the same address again (review of X3b)', !!code && s.sheet === `You are no longer in ${T}` && new RegExp(`${me.replace('.', '\\.')} is no longer in ${T}, so this device cannot sign in to it again\\.`).test(s.text) && /has an invitation waiting\. To use it, remove .* from this device, then join with the invitation/.test(s.text) && s.buttons.join() === `Remove ${T} from this device,Not now` && sess === null, [!!code, s, sess]);
+  }
+  if (s.buttons.includes(`Remove ${T} from this device`)) {
+    await tap(m.page, `Remove ${T} from this device`); await sheetIs(m.page, `Remove ${T} from this device?`, 8000).catch(() => {});
+    s = await look(m.page);
+    if (!reinvite) ok('…the Remove sheet names the change that was never sent, so it can be copied (review of X3b)', s.sheet === `Remove ${T} from this device?` && /1 change made on this device has not been sent/.test(s.text) && /TEAM-ONLY typed while away/.test(s.text), s);
     await tap(m.page, 'Remove it').catch(() => {}); await noSheet(m.page).catch(() => {});
   }
   const gone = await tryFor(async () => { const x = await look(m.page); return !x.space && !x.sw && x; }, 10000);
@@ -1849,6 +1897,51 @@ async function twoTabSignIn(browser, org, line) {
   await d.ctx.close(); await n.ctx.close();
 }
 
+// Two tabs open when the sign-in lapses (review of X3b): the tab that leads is refused and signs out, and the tab
+// beside it is told at once (its line, its Account), not only after a reload. A sign-in in either tab as another
+// member is not taken for this device's own. Signed in again in the tab that leads, both tabs carry on.
+async function earlyTabCase(browser, org, line) {
+  const d = await adminDevice(browser, org, 'eia@example.com', 'Early Team');
+  const n = await memberDevice(browser, org, d, 'emo@example.com', { name: 'Emo' });
+  await tryFor(async () => ((await look(n.page)).sw || {}).name === 'Early Team', 15000);
+  const A = n.page, B = await n.ctx.newPage(); B.on('pageerror', e => n.errors.push('pageerror: ' + e.message));
+  await B.goto(URL0); await B.waitForSelector('#rolodex .drum-btn'); await B.waitForSelector('#orgSwitch', { timeout: 20000 });
+  const roles = [await A.evaluate(() => !!window.vdexTeam.team._.leader), await B.evaluate(() => !!window.vdexTeam.team._.leader)];
+  const out = p => p.evaluate(async () => (await import('./js/org/shell.js')).signedOut());
+  await sleep(3000);                                                          // (B has settled: it asks the server nothing)
+  const bAsked = []; B.on('request', q => { const u = new URL(q.url()); if (/^\/org\//.test(u.pathname)) bAsked.push(q.method() + ' ' + u.pathname); });
+  await newSecret(org);
+  await addBooking({ page: A }, 'eb1', 'TEAM-ONLY early');
+  const aOut = await tryFor(() => out(A), 20000);
+  const bOut = await tryFor(() => out(B), 10000);
+  const bl = await tryFor(async () => { const l = await line(B); return l && l.shown && l; }, 5000) || await line(B);
+  await mount(B); const ba = await account(B);
+  ok('two tabs open when the sign-in lapses: the tab beside the one refused is told at once, by its line and its Account, with Sign in again and no Leave (review of X3b)', roles[0] && !roles[1] && aOut === true && bOut === true && !!bl && bl.shown && /This device is signed out of Early Team/.test(bl.text) && bl.buttons.join() === 'Sign in again' && !!ba && /This device is signed out of Early Team\./.test(ba.text) && ba.buttons.includes('Sign in again') && !ba.buttons.includes('Leave team'), [roles, aOut, bOut, bl, ba, bAsked]);
+  for (const p of [A, B]) if ((await look(p)).sheet === 'Sign in again') { await tap(p, 'Not now'); await noSheet(p).catch(() => {}); }
+  // another member's address signed in from the tab that follows (kept, for this case): neither tab takes it for its own
+  let at = Date.now();
+  await B.evaluate(async () => (await import('./js/org/api.js')).signIn.start('eia@example.com', 'join'));
+  const other = await org.codeFor('eia@example.com', { after: at }) || '';
+  await B.evaluate(async c => { await (await import('./js/org/api.js')).signIn.verify('eia@example.com', c, 'join'); }, other);
+  for (const p of [A, B]) await p.evaluate(() => window.vdexTeam.team._.emit('change', { rids: [] }));
+  await sleep(1500);
+  const still = [await out(A), await out(B), ((await line(A)) || {}).shown, ((await line(B)) || {}).shown];
+  ok('…a sign-in as another member of the team, heard in either tab, is not taken for this device’s own: both tabs stay signed out (review of X3b)', still.every(x => x === true), still);
+  await B.evaluate(async () => (await import('./js/org/api.js')).signOut());
+  // signed in again in the tab that leads: it sends what waited, and the tab beside it carries on too
+  await A.evaluate(() => document.querySelector('#orgLine button').click());
+  await sheetIs(A, 'Sign in again');
+  at = Date.now();
+  await tap(A, 'Email me a code'); await sheetIs(A, 'Check your email');
+  await A.fill('#org-code', await org.codeFor('emo@example.com', { after: at }) || ''); await tap(A, 'Continue');
+  await noSheet(A).catch(() => {});
+  const sent = await tryFor(() => A.evaluate(() => window.vdexTeam.team.pending().n === 0), 20000);
+  const back = await tryFor(async () => !(await out(B)) && !((await line(B)) || {}).shown && !((await line(A)) || {}).shown, 10000);
+  ok('…signed in again in the tab that leads: what waited is sent, and neither tab says it is signed out (review of X3b)', sent === true && back === true, [sent, back, await line(A), await line(B)]);
+  ok('no script error (two tabs open when the sign-in lapses)', real(n).length === 0, real(n));
+  await d.ctx.close(); await n.ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: VARS, limits: LIMITS });
@@ -1861,7 +1954,12 @@ async function twoTabSignIn(browser, org, line) {
     if (want('g')) await smallGroup(browser, org);
     if (want('h')) { await heldGroup(browser, org); await twoTabGroup(browser, org); }
     if (want('c')) { const c = await joinGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
-    if (want('i')) await lineGroup(browser, org);
+    if (want('i')) {
+      // ORG134I=gone,back,tabs,early runs only those parts of group i (when trying a change; the whole group is the test)
+      const only = (process.env.ORG134I || '').split(',').filter(Boolean);
+      if (!only.length) await lineGroup(browser, org);
+      else for (const k of only) await ({ gone: () => goneAwayCase(browser, org, line), back: () => goneAwayCase(browser, org, line, { reinvite: true }), tabs: () => twoTabSignIn(browser, org, line), early: () => earlyTabCase(browser, org, line) })[k]();
+    }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
 })();
