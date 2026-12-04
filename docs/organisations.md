@@ -43,7 +43,9 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `REVIEW_EMAIL`, `REVIEW_CODE` | already set | The app stores' reviewers sign in to a team with these, as for licences |
 
 While any Stripe setting is unset nothing can be bought, and every team stays as it is (on its trial, or as Stripe
-last said). The owner's tools are signed with your licence key (key 1, or the spare 9) in
+last said): no trial runs out, no team turns read-only or is deleted for not being paid for, and no warning is sent.
+The time stands still for those deadlines, as during the emergency stop, and is added to each of them once everything
+is set and something is on sale. The owner's tools are signed with your licence key (key 1, or the spare 9) in
 `tools/licence-generator.html`, as an organisation request: no secret travels.
 
 ## Going live, step by step

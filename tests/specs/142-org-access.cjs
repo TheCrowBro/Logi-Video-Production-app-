@@ -164,6 +164,20 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       ok('an alarm that fails is logged (`org alarm server <tid>`) and set again for within the hour, so a team is never left without one', p3.alarm !== null && p3.alarm > Date.now() + 30 * 60e3 && p3.alarm <= Date.now() + HOUR + 60e3 && org.logs.some(l => l.message === 'org alarm server ' + pat.tid), J([failed, p3.alarm, org.logs.slice(-3)]));
       await org.skew(0);
     }
+    if (want('d')) {
+      // 15. Nothing on sale (a Stripe setting unset): no team can pay, so no trial runs out and nothing is deleted;
+      // the time is added to the deadlines once something is on sale.
+      const DAY_ = 86400e3, org = await open({ vars: VARS, limits: ROOMY, outbound: async request => (new URL(request.url).hostname === 'api.stripe.com' ? new Response('{}', { status: 404 }) : undefined) });
+      const pat = await adminOf(org, 'pat@nosale.example'), T = '/t/' + pat.tid, ends0 = (await pat.api('GET', T + '/billing')).body.trialEnds;
+      await org.flush(); await org.alarm({ team: pat.tid });
+      await org.skew(20 * DAY_); await org.alarm({ team: pat.tid }); await org.alarm({ team: pat.tid });
+      const b20 = (await pat.api('GET', T + '/billing')).body, p20 = await org.peek({ team: pat.tid });
+      ok('while nothing is on sale a team\'s trial does not run out: 20 days on it is still on its trial, the time is noted, and nobody is warned', b20.state === 'trial' && Number.isFinite(p20.pausedAt) && !org.mail.some(m => m.to === pat.email && /trial/i.test(m.subject)), J([ends0, b20, p20.pausedAt, org.mail.map(m => m.subject)]));
+      await org.set({ vars: SHOP }); await org.alarm({ team: pat.tid });
+      const on = (await pat.api('GET', T + '/billing')).body, p21 = await org.peek({ team: pat.tid });
+      ok('…and once something is on sale the time that stood still is added: the trial ends about 20 days later than it would have (a stop is given back with a day more), and the clock runs again', on.state === 'trial' && on.trialEnds >= ends0 + 19 * DAY_ && on.trialEnds <= ends0 + 23 * DAY_ && !p21.pausedAt, J([ends0, on, p21.pausedAt]));
+      await org.skew(0);
+    }
 
     /* ============ e: an archived booking's note is the Bookings page's (review item 9) ============ */
     if (want('e')) {

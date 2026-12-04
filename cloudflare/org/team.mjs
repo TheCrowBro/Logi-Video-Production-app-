@@ -1054,9 +1054,13 @@ export class Team {
       await this.state.storage.setAlarm(Date.now() + HOUR);
       return;
     }
-    const pausedAt = this.kv('pausedAt'), paused = pausedAt ? Math.max(0, t - pausedAt) : 0;
-    if (pausedAt) { this.sql.exec('UPDATE files SET at = at + ? WHERE done = 0 OR msg IS NULL', paused); const g = this.kv('going'); if (g) this.put('going', { ...g, wipe: g.wipe + paused }); }
-    if (this.kv('going')) { if (pausedAt) this.put('pausedAt', null); await this.destroy({ keepLog: true }); return; }
+    // Nothing on sale (a Stripe setting unset, §12): no team can pay, so no billing deadline runs (no trial ends, no
+    // team is deleted, nobody is warned). The time is noted as for a stop, and added to every deadline once something
+    // is on sale again; everything else the alarm does goes on. It looks again each hour.
+    const frozen = !!hooks.onSale && !hooks.onSale(this.env);
+    const pausedAt = this.kv('pausedAt'), thaw = !!pausedAt && !frozen, paused = thaw ? Math.max(0, t - pausedAt) : 0;
+    if (thaw) { this.sql.exec('UPDATE files SET at = at + ? WHERE done = 0 OR msg IS NULL', paused); const g = this.kv('going'); if (g) this.put('going', { ...g, wipe: g.wipe + paused }); }
+    if (this.kv('going')) { if (thaw) this.put('pausedAt', null); await this.destroy({ keepLog: true }); return; }
     const st = this.log(); if (!st) return;
     await this.drain();
     // Uploads not finished in 24 hours, and finished ones no message has named in 7 days, are deleted and their bytes
@@ -1076,8 +1080,9 @@ export class Team {
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d);
     const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
     const unnamed = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 1 AND msg IS NULL') || {}).a; if (unnamed) due(unnamed + UNNAMED_KEPT + MIN);
-    due(await hooks.onAlarm(this.face(), t, { paused }));
-    if (pausedAt) this.put('pausedAt', null);
+    if (frozen) { if (!pausedAt) this.put('pausedAt', t); due(t + HOUR); }
+    else due(await hooks.onAlarm(this.face(), t, { paused }));
+    if (thaw) this.put('pausedAt', null);
     if (next !== Infinity) await this.state.storage.setAlarm(Date.now() + Math.max(1e3, next - t));
   }
 }
