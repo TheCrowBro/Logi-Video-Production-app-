@@ -59,9 +59,11 @@ Who publishes what on crowmade.app:
 
 ## laurenceofcinema.com (the owner's videography website)
 
-On 4 December 2026 the owner put the "Cloudflare Website Maintenance" session in charge of laurenceofcinema.com as well, with the
-final say on its design (look, layout and structure), as for crowmade.app. The session that builds it ("Videography Website",
-session_016kxM2zx2mu2wzDUdkGRDkk) keeps its content right and asks before changing the design.
+Who decides what (the owner, 4 December 2026): the "Videography Website" session (session_016kxM2zx2mu2wzDUdkGRDkk) decides
+laurenceofcinema.com's design and content. The "Cloudflare Website Maintenance" session publishes it and reviews it: that session
+commits and pushes to `main`, messages this one with what changed, and this one runs `tools/deploy.sh` and checks the live site.
+This is the one exception: the "Cloudflare Website Maintenance" session has the final say on the design of all the owner's other
+websites (crowmade.app and every app page on it, and any new site).
 
 - Source: TheCrowBro/laurenceofcinema-site (`main` is what is live); its CLAUDE.md and README.md are the rules. Hosting: the
   Cloudflare Pages project `laurenceofcinema` and the mail Worker `laurenceofcinema-mail`. Domains: laurenceofcinema.com (www and
@@ -71,5 +73,5 @@ session_016kxM2zx2mu2wzDUdkGRDkk) keeps its content right and asks before changi
 - The owner's rules there: Workday content only on the hidden /portfolio (the build fails otherwise); prices only on Weddings;
   no test inquiries to the owner's inbox without asking; US spelling.
 - Cloudflare's edge keeps PDFs for 4 hours: after changing the collections PDF, bump the date on `COLLECTIONS_PDF` in `src/App.tsx`.
-- Include it in every site review: read the Videography Website session, fetch the repository, read the live site and its
+- Include it in every site review, and publish what the Videography Website session pushes once it says so: read the Videography Website session, fetch the repository, read the live site and its
   Cloudflare deployments, and tell the owner what changed before editing or publishing.
