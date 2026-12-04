@@ -152,7 +152,7 @@ const readPdf = buf => {
     ok('2b. the title and date go at the top', /Van load/.test(pv) && /Date\s*Saturday,? 12 December 2026|Date\s*Saturday, December 12, 2026/.test(pv), pv.split('\n').slice(0, 5).join(' | '));
     ok('1. the builder’s quantity shows as ×4', /Gaffer tape ×4/.test(pv));
     const heads = (await page.locator('.gl-preview .gl-cat th').allInnerTexts()).map(x => x.toLowerCase());
-    ok('5. categories in the Equipment page’s order (Other where it stands there)', heads.join(',') === 'camera,lens,drone,monitoring,other,added on the day', heads.join(','));
+    ok('5. categories in the Equipment page’s order (Other last)', heads.join(',') === 'camera,lens,drone,monitoring,other,added on the day', heads.join(','));
     await page.screenshot({ path: `${shots}/builder-light-420.png` });
     const pdf = readPdf((await download(page, () => page.getByRole('button', { name: 'Save PDF' }).click())).buf);
     ok('10. on a device set to the United States the gear list’s paper is US Letter', pdf.box.length >= 1 && pdf.box.every(([w, hh]) => w === 612 && hh === 792), JSON.stringify(pdf.box[0]));
@@ -172,7 +172,7 @@ const readPdf = buf => {
     const csv = (await download(page, () => page.getByRole('button', { name: 'Spreadsheet (CSV)' }).click())).buf.toString('utf8').replace(/^﻿/, '');
     const rows = csv.split('\r\n'), at = rows.findIndex(l => l.startsWith('"Out"'));
     ok('3/4. the whole inventory as a spreadsheet, serial numbers in their own column before In', rows[at] === '"Out","Item","Qty","Category","Serial number","In"' && rows.includes('"","Sony FX6 body","1","Camera","FX6-120934",""') && rows.includes('"","Gaffer tape","6","Other","",""'), rows[at]);
-    ok('5. the spreadsheet keeps the order too: a category of one’s own after the Equipment page’s', rows.findIndex(l => /"Other"/.test(l)) < rows.findIndex(l => /"Vehicles"/.test(l)) && rows.findIndex(l => /"Camera"/.test(l)) < rows.findIndex(l => /"Lens"/.test(l)));
+    ok('5. the spreadsheet keeps the order too: a category of one’s own after the Equipment page’s, then Other', rows.findIndex(l => /"Other"/.test(l)) > rows.findIndex(l => /"Vehicles"/.test(l)) && rows.findIndex(l => /"Vehicles"/.test(l)) > rows.findIndex(l => /"Monitoring"/.test(l)) && rows.findIndex(l => /"Camera"/.test(l)) < rows.findIndex(l => /"Lens"/.test(l)));
     ok('9. a name that looks like a formula stays text', rows.includes('"","\'=SUM(A1)","1","Accessories","",""'));
     ok('12. no values in the whole inventory’s list', !MONEY.test(csv) && !/30000/.test(csv));
     await page.keyboard.press('Escape'); await sleep(200);

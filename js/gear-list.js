@@ -23,9 +23,9 @@ const can = what => (store.can ? store.can(what) : true);
 const ADDED = 'Added on the day', SIGN = ['Packed by', 'Checked in by'], RENTED = 'Rented';
 
 /* ------------------------------------ the list ------------------------------------ */
-// Categories in the order the Equipment page offers them, then any other, A to Z (a rented item last of all).
+// Categories in the order the Equipment page offers them, then one's own, A to Z, then Other (a rented item last of all).
 const catOf = g => tidyCategory(g.category) || 'Other';
-const rank = c => (c === RENTED ? 1e4 : CATEGORIES.includes(c) ? CATEGORIES.indexOf(c) : CATEGORIES.length);
+const rank = c => (c === RENTED ? 1e4 : c === 'Other' ? CATEGORIES.length + 1 : CATEGORIES.includes(c) ? CATEGORIES.indexOf(c) : CATEGORIES.length);
 // Names in the order one counts them: "card 2" before "card 10".
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 export const byCategory = (a, b) => rank(a) - rank(b) || natural(a, b);
