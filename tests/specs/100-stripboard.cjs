@@ -272,6 +272,115 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   const merged = await page.evaluate(() => import('./js/store.js').then(s => { const local = JSON.parse(s.serialize()), remote = JSON.parse(s.serialize()); const rb = remote.bookings.find(x => x.id === window.__id); rb.title = 'Renamed elsewhere'; rb.updatedAt = Date.now() + 5000; rb.board = { list: [], cast: [], updatedAt: 1 }; const out = s.mergeDb(local, remote).bookings.find(x => x.id === window.__id); return { title: out.title, scenes: out.board.list.filter(x => x.type === 'scene').length }; }));
   ok('a newer edit to the booking on another device keeps the newer stripboard', merged.title === 'Renamed elsewhere' && merged.scenes === 7, JSON.stringify(merged));
   ok('the booking page counts the scenes on its Stripboard button', await (async () => { await page.locator('.sb-page .page-head button').click(); await page.waitForSelector('.bk-detail'); return /Stripboard & shot list · 7 scenes/.test(await page.locator('.bk-tools .sb-open').innerText()); })());
+
+  // ---- dragging with a finger ----
+  // A drag is not a tap: no click follows it, so the moved strip is drawn in its new place at once (js/util.js
+  // unpressed waits for a click only after a lift that can be a tap). A second drag started straight after works on
+  // the new board, so both moves are kept.
+  const tctx = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block', hasTouch: true, isMobile: true });
+  await tctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
+  await tctx.addInitScript(() => { localStorage.setItem('logi-tour', 'done'); });
+  await tctx.addInitScript(acceptTerms());
+  const tp = await tctx.newPage();
+  tp.on('pageerror', e => errors.push(e.message)); tp.on('dialog', d => d.accept());
+  await tp.goto(BASE); await tp.waitForSelector('#rolodex .drum-btn');
+  await tp.evaluate(() => import('./js/store.js').then(s => { s.loadSample(); const b = s.db.bookings.find(x => /Harbour/.test(x.title)) || s.db.bookings[0]; const [y, m, d] = b.date.split('-').map(Number), e = new Date(y, m - 1, d + 1); s.update(D => { const x = D.bookings.find(z => z.id === b.id); delete x.board; x.endDate = `${e.getFullYear()}-${String(e.getMonth() + 1).padStart(2, '0')}-${String(e.getDate()).padStart(2, '0')}`; x.updatedAt = Date.now(); }); window.__id = b.id; }));
+  await tp.evaluate(() => window.logiGo('bookings')); await sleep(300);
+  const topen = () => tp.evaluate(() => import('./js/store.js').then(s => { const t = s.byId('bookings', window.__id).title, c = [...document.querySelectorAll('.card.tap')].find(x => x.textContent.includes(t)); if (c) c.click(); return !!c; }));
+  if (!(await topen())) { await tp.getByRole('button', { name: 'Calendar' }).click(); await sleep(300); await topen(); }
+  await tp.waitForSelector('.bk-detail');
+  await tp.locator('.bk-tools .sb-open').click(); await tp.waitForSelector('.sb-page .sb-board');
+  await tp.locator('.sb-tools button', { hasText: 'Scenes from a script' }).click(); await tp.waitForSelector('.sheet input[type=file]', { state: 'attached' });
+  await tp.locator('.sheet input[type=file]').setInputFiles(file); await tp.waitForSelector('.sb-strip'); await sleep(300);
+  await tp.locator('.sb-tools2 button', { hasText: 'Spread' }).click(); await sleep(400);
+  const tcdp = await tctx.newCDPSession(tp);
+  const tstored = () => tp.evaluate(() => import('./js/store.js').then(s => s.byId('bookings', window.__id).board.list.filter(x => x.type === 'scene').map(x => x.scene).join()));
+  // rest: a thumb resting on the screen (holding the phone) while another finger drags; that finger alone is lifted
+  const tdrag = async (num, toIndex, rest) => {
+    const hd = tp.locator('.sb-strip', { has: tp.locator('.sb-num', { hasText: new RegExp(`^${num}$`) }) }).locator('.sb-handle');
+    const f = await hd.boundingBox(), t = await tp.locator('.sb-strip').nth(toIndex).boundingBox(), x = f.x + f.width / 2, y0 = f.y + f.height / 2;
+    const at = y => rest ? [rest, { id: 1, x, y }] : [{ x, y }];
+    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(y0) });
+    for (let i = 1; i <= 8; i++) { await tcdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(y0 + (t.y + 4 - y0) * i / 8) }); await sleep(25); }
+    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: rest ? [{ id: 1, x, y: t.y + 4 }] : [] });
+  };
+  const runs = [], REST = { id: 9, x: 340, y: 790 };
+  // run 0 drags A alone; runs 1 and 2 drag B 0.15 s after A; runs 3 and 4 do that with a thumb resting from 1 s and from
+  // 0.1 s before (no click comes while another finger is down, so the drop is not held for the thumb)
+  for (let run = 0; run < 5; run++) {
+    const rest = run >= 3 ? REST : null;
+    await tp.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+    const nums = (await tstored()).split(','), A = nums[nums.length - 1], B = nums[nums.length - 2];
+    await tp.locator('.sb-strip').last().scrollIntoViewIfNeeded(); await sleep(200);
+    // the time from the finger's lift to the board showing A first
+    await tp.evaluate(A => { const r = window.__lift = { up: 0, drawn: 0 }; addEventListener('pointerup', () => { if (!r.up) r.up = performance.now(); }, true); const o = new MutationObserver(() => { const n = document.querySelector('.sb-page .sb-strip .sb-num'); if (r.up && !r.drawn && n && n.textContent === A) { r.drawn = performance.now(); o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); }, A);
+    if (rest) { await tcdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [rest] }); await sleep(run === 3 ? 1000 : 100); }
+    await tdrag(A, 0, rest); await sleep(150);
+    if (run) await tdrag(B, 1, rest);
+    if (rest) { await sleep(100); await tcdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+    await sleep(1200);
+    const lifted = await tp.evaluate(() => window.__lift), st = (await tstored()).split(',');
+    runs.push({ A, B, rest: !!rest, stored: st.join(), drawnAfter: lifted.drawn ? Math.round(lifted.drawn - lifted.up) : null });
+  }
+  const both = r => [...r.stored.split(',').slice(0, 2)].sort().join() === [r.A, r.B].sort().join();
+  ok('a strip dragged with a finger is drawn in its new place at once (within 0.1 s of the lift), not snapped back first', runs.slice(0, 3).every(r => r.drawnAfter != null && r.drawnAfter <= 100), JSON.stringify(runs));
+  ok('a second finger drag started 0.15 s after the first keeps both moves (both strips at the top)', runs.slice(1, 3).every(both), JSON.stringify(runs));
+  ok('with a thumb resting on the screen: the strip another finger drags is drawn at once, and a second drag 0.15 s later keeps both moves', runs.slice(3).every(r => r.drawnAfter != null && r.drawnAfter <= 100 && both(r)), JSON.stringify(runs.slice(3)));
+  // A drag into the bottom edge (the board scrolls under the finger) and back out to near where it started: the finger
+  // left its tap circle, so no click comes, and the drop is drawn at once; a second drag 0.15 s later keeps both moves.
+  const backs = [];
+  for (let run = 0; run < 2; run++) {
+    await tp.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+    const before = await tstored(), A = before.split(',')[1];
+    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(); window.scrollBy(0, r.top + r.height / 2 - (innerHeight - 75)); }, A); await sleep(300);
+    const f = await tp.locator('.sb-strip', { has: tp.locator('.sb-num', { hasText: new RegExp(`^${A}$`) }) }).locator('.sb-handle').boundingBox(), x = f.x + f.width / 2, y0 = f.y + f.height / 2;
+    await tp.evaluate(() => { const r = window.__lift = { up: 0, drawn: 0, order: [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join() }; addEventListener('pointerup', () => { if (!r.up) r.up = performance.now(); }, true); const o = new MutationObserver(() => { const now = [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join(); if (r.up && !r.drawn && now && now !== r.order) { r.drawn = performance.now(); o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); });
+    const tm = y => tcdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
+    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
+    for (let i = 1; i <= 4; i++) { await tm(y0 + 35 * i / 4); await sleep(15); }
+    await sleep(200); await tm(y0 + 20); await sleep(15); await tm(y0 + 5); await sleep(30);
+    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const afterA = await tstored(); await sleep(150);
+    const b = await tp.evaluate(() => { let best = null; for (const s of document.querySelectorAll('.sb-strip')) { const r = s.querySelector('.sb-handle').getBoundingClientRect(), c = r.top + r.height / 2; if (!best || Math.abs(c - 300) < Math.abs(best.c - 300)) best = { n: s.querySelector('.sb-num').textContent, x: r.left + r.width / 2, c }; } return best; });
+    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: b.x, y: b.c }] });
+    for (let i = 1; i <= 6; i++) { await tcdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: b.x, y: b.c + 220 * i / 6 }] }); await sleep(20); }
+    await tcdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(1200);
+    const lifted = await tp.evaluate(() => window.__lift), fin = await tstored(), less = o => o.split(',').filter(n => n !== b.n).join();
+    backs.push({ A, B: b.n, before, afterA, final: fin, kept: afterA !== before && fin !== afterA && b.n !== A && less(fin) === less(afterA), drawnAfter: lifted.drawn ? Math.round(lifted.drawn - lifted.up) : null });
+  }
+  ok('a finger drag into the bottom edge and back to near its start: drawn at once (within 0.1 s), and a second drag 0.15 s later keeps both moves', backs.every(r => r.kept && r.drawnAfter != null && r.drawnAfter <= 100), JSON.stringify(backs));
+  // A strip dragged only 7 px, held in the bottom edge so the board scrolls under the finger and the strip moves, while
+  // a thumb rests on the screen: the finger stayed in its tap circle, but the page took its moves for a drag and no
+  // click comes while another finger is down, so the drop is drawn at once; a second drag 0.12 s later keeps both moves.
+  const edges = [], THUMB = { id: 9, x: 340, y: 200 };
+  for (let run = 0; run < 2; run++) {
+    await tp.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+    const before = await tstored(), A = before.split(',')[1];
+    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(); window.scrollBy(0, r.top + r.height / 2 - (innerHeight - 40)); }, A); await sleep(300);
+    const f = await tp.locator('.sb-strip', { has: tp.locator('.sb-num', { hasText: new RegExp(`^${A}$`) }) }).locator('.sb-handle').boundingBox(), x = f.x + f.width / 2, y0 = f.y + f.height / 2;
+    await tp.evaluate(() => { const r = window.__lift = { up: 0, drawn: 0, order: [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join() }; addEventListener('pointerup', () => { if (!r.up) r.up = performance.now(); }, true); const o = new MutationObserver(() => { const now = [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join(); if (r.up && !r.drawn && now && now !== r.order) { r.drawn = performance.now(); o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); });
+    const T = (type, touchPoints) => tcdp.send('Input.dispatchTouchEvent', { type, touchPoints }), pts = (id, px, y) => [THUMB, { id, x: px, y }];
+    await T('touchStart', [THUMB]); await sleep(300);
+    await T('touchStart', pts(1, x, y0));
+    for (let i = 1; i <= 2; i++) { await T('touchMove', pts(1, x, y0 + 7 * i / 2)); await sleep(15); }
+    // held in the edge until the board has scrolled under it far enough to move the strip a place (at most 0.6 s)
+    const moved = () => tp.evaluate(n => { const l = document.querySelector('.sb-page .sb-board'), num = c => [...c.querySelectorAll('.sb-num')].map(x => x.textContent), shown = [...l.children].flatMap(num), then = [...l.children].flatMap(c => c.classList.contains('sb-drop') ? [n] : c.classList.contains('sb-placeholder') ? [] : num(c)); return !!l.querySelector('.sb-drop') && then.join() !== shown.join(); }, A);
+    for (let w = 0; w < 30 && !(await moved()); w++) await sleep(20);
+    await T('touchMove', pts(1, x, y0 + 7)); await sleep(10);
+    await T('touchEnd', [{ id: 1, x, y: y0 + 7 }]);   // (the points a touchEnd lists are the ones lifted)
+    const afterA = await tstored(); await sleep(120);
+    const b = await tp.evaluate(() => { let best = null; for (const s of document.querySelectorAll('.sb-strip')) { const r = s.querySelector('.sb-handle').getBoundingClientRect(), c = r.top + r.height / 2; if (!best || Math.abs(c - 300) < Math.abs(best.c - 300)) best = { n: s.querySelector('.sb-num').textContent, x: r.left + r.width / 2, c }; } return best; });
+    await T('touchStart', pts(2, b.x, b.c));
+    for (let i = 1; i <= 6; i++) { await T('touchMove', pts(2, b.x, b.c + 220 * i / 6)); await sleep(20); }
+    await T('touchEnd', [{ id: 2, x: b.x, y: b.c + 220 }]); await sleep(300); await T('touchEnd', []);
+    await sleep(1000);
+    const lifted = await tp.evaluate(() => window.__lift), fin = await tstored(), less = o => o.split(',').filter(n => n !== b.n).join();
+    edges.push({ A, B: b.n, before, afterA, final: fin, kept: afterA !== before && fin !== afterA && b.n !== A && less(fin) === less(afterA), drawnAfter: lifted.drawn ? Math.round(lifted.drawn - lifted.up) : null });
+  }
+  ok('a strip dragged 7 px into the bottom edge under a resting thumb: drawn at once (within 0.1 s), and a second drag 0.12 s later keeps both moves', edges.every(r => r.kept && r.drawnAfter != null && r.drawnAfter <= 100), JSON.stringify(edges));
+  ok('no drag leftovers stay on screen after the finger drags', (await tp.locator('.sb-ghost, .sb-placeholder, .sb-drop').count()) === 0 && (await tp.locator('.sheet').count()) === 0);
+  await tcdp.detach(); await tctx.close();
   ok('no errors', !errors.length, errors.slice(0, 3).join(' | '));
   fs.rmSync(file, { force: true });
   await browser.close();

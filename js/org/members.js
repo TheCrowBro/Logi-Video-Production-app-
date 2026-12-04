@@ -6,12 +6,15 @@
 // recovery key. The notices of §22.5, every one in words, and the words for every refusal the server or this device
 // can give: a person never sees a code name alone. Reached only by import(), from js/pages/team.js.
 import { h, sheet, toast, announce } from '../util.js';
+import * as U from '../util.js';
 import { enabled as pinSet, askSecret, checkPin } from '../lock.js';
 import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES } from './proto.js';
 import { scopesOf } from './log.js';
 import * as outbox from './outbox.js';
 import { safetyCode } from './keys.js';
 import { css, storeApp } from './where.js';
+// unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
+const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -417,7 +420,7 @@ export function memberSheet(team, mid, redraw = () => {}) {
       h('div', { class: 'actions' }, closeBtn(F)));
   };
   draw();
-  const off = team.on('change', e => { if (F.alive && e && e.log) draw(); });
+  const live = () => { if (F.alive) draw(); }, off = team.on('change', e => { if (F.alive && e && e.log) unpressed(live); });
   F.onClose = off;
   return F;
 }

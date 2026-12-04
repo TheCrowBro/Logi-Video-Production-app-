@@ -583,13 +583,24 @@ async function everythingGroup(browser, org) {
   await closeSheet(c);
 
   // --- Stop ---
-  await c.ctx.route(CHUNK, async route => { await sleep(1200); route.continue(); });
+  // The files' chunks are held here and let through one at a time, so the run's progress comes while Stop is pressed.
+  const chunks = [];
+  await c.ctx.route(CHUNK, route => { chunks.push(route); });
   c.downloads.length = 0;
   await press(c, 'Download everything', '#org-stub-all');
-  r = await until(async () => { const s = await sheetOf(c); return s && s.buttons.includes('Stop') && /Making/.test(s.step) && s; }, 30000);
+  r = await until(async () => { const s = await sheetOf(c); return s && s.buttons.includes('Stop') && /Making/.test(s.step) && chunks.length && s; }, 30000);
   const sheets = await c.page.evaluate(async s => { window.vdexTeam.everythingButton().click(); await new Promise(res => setTimeout(res, 100)); return document.querySelectorAll(s).length; }, SH);
-  await tap(c, 'Stop', SH);
-  sc = await until(async () => { const s = await sheetOf(c); return s && s.bad && s; }, 30000);
+  // Stop pressed with the mouse; two chunks arrive and the run moves on (part 1 is saved) while it is held down (a
+  // press of under 0.7 s). Parts 2 and 3 are still to come.
+  const at = await c.page.evaluate(s => { const b = [...document.querySelectorAll(s + ' button')].find(x => x.textContent === 'Stop'); b.scrollIntoView({ block: 'center' }); const q = b.getBoundingClientRect(); window.__stop = b; window.__redrawn = 0; new MutationObserver(rs => { if (rs.some(x => x.removedNodes.length)) window.__redrawn++; }).observe(b.closest('.org-everything'), { childList: true }); return { x: q.x + q.width / 2, y: q.y + q.height / 2 }; }, SH);
+  await c.page.mouse.move(at.x, at.y); await c.page.mouse.down();
+  let let_ = 0; for (const t0 = Date.now(); Date.now() - t0 < 400;) { if (chunks.length && let_ < 2) { chunks.shift().continue().catch(() => {}); let_++; } await sleep(25); }
+  const underPress = await c.page.evaluate(() => ({ redrawn: window.__redrawn, kept: window.__stop.isConnected }));
+  underPress.chunks = let_;
+  await c.page.mouse.up();
+  await c.ctx.unroute(CHUNK); for (const q of chunks.splice(0)) q.continue().catch(() => {});
+  sc = await until(async () => { const s = await sheetOf(c); return s && (s.bad || s.done) && s; }, 30000);
+  ok('Stop pressed as the download moves on (its progress draws the sheet again) still stops it: the sheet is not drawn under the press', underPress.redrawn === 0 && underPress.kept && sc && /^Stopped/.test(sc.bad), [underPress, sc && [sc.bad, sc.done]]);
   ok('a download shows its progress and can be stopped: it says it stopped and that what was saved is not the whole download', r && sc && sc.bad === 'Stopped. What was saved so far is not the whole download.' && sc.done === '' && c.downloads.length < 3, [r && r.step, sc]);
   ok('…and a second tap on a Download everything button while one runs starts no second download and opens no second sheet', sheets === 1 && c.requests.filter(x => /^GET .*\/export/.test(x)).length <= 4, sheets);
   for (const d of [a, b, c]) ok(`(${d === a ? 'the admin' : d === b ? 'a member' : 'another member'}) nothing went to the organisation\'s server in plain, and no error was written`, d.plainSent.length === 0 && d.errors.length === 0, [d.plainSent, d.errors]);
