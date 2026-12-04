@@ -10,7 +10,7 @@
 //   d  the alarms: not-ready is closed; a failed alarm comes back; nothing runs down while nothing is on sale
 //   e  the archived-booking note is sealed for the bookings page
 //   f  a removed device is shown nothing after its removal, also once the team has ended; Delete my organisation
-//      sign-in voids old tokens for starting and joining too
+//      sign-in voids old tokens for starting and joining too, and keeps "Don't invite this address again"
 // ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -187,6 +187,15 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       const org = await open({ vars: VARS, limits: ROOMY });
       const pat = await adminOf(org, 'pat@lows.example'), T = '/t/' + pat.tid;
       const memberOf = async (email, pages = ['bookings']) => { const inv = await pat.invite(email, pages, { mail: false }), p = await org.person(email); await p.signIn('join'); await p.join(pat.tid, inv.mid); await pat.sync(); await pat.admit(p.req); await p.joined(); p.cursor = ''; return p; };
+      // "Don't invite this address again" outlasts Delete my organisation sign-in: it is the person's word, not their sign-in.
+      const qi = await pat.invite('quin@lows.example', ['bookings']); await org.settle();
+      const stop = org.mail.filter(m => m.to === 'quin@lows.example').pop().text.match(/\/org\/no-invites\?k=(\S+)/)[1];
+      await org.fetch('/org/no-invites', { method: 'POST', body: 'k=' + encodeURIComponent(stop), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, raw: true });
+      const quin = await org.person('quin@lows.example'); await quin.signIn('start');
+      const after2 = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: quin.ip, body: { email: quin.email, purpose: 'forget' } }); await org.settle();
+      const forgot = await quin.api('POST', '/auth/forget', { code: await org.codeFor(quin.email, { after: after2 }) }), kept = await org.peek({ mailbox: quin.ah });
+      await org.skew(11 * 60e3); const n0 = org.mail.length, again = await pat.api('POST', T + '/invite/resend', { mid: qi.mid, email: 'quin@lows.example' }); await org.settle(); const quiet = org.mail.length === n0; await org.skew(0);
+      ok('"Don\'t invite this address again" outlasts Delete my organisation sign-in: the next invitation is not emailed', forgot.status === 200 && !!kept.m && kept.m.noInvites === true && !(kept.m.floor > 0 && kept.m.sess) && again.status === 200 && quiet, J([forgot.status, kept.m, again.status, again.body, quiet]));
       // A removed member's device is shown the log up to the entry that took it out, and never what came after, also
       // once the team has ended (its token is good for up to 30 days, and the log is kept a week after the end).
       const mo = await memberOf('mo@lows.example'); await pat.sync(); const rm = await pat.post('remove', { mid: mo.mid }), out = pat.state.n;

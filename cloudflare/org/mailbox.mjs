@@ -145,7 +145,8 @@ export class Mailbox {
     const m = this.load(); if (!this.alive(m, b.iat)) return no('unauthorised');
     if (m && m.in) return no('in-team');
     const r = await this.judge(m, { ...b, purpose: 'forget' }, t); if (r !== 'ok') return no(r);
-    this.save({ floor: t + 1 });
+    // "Don't invite this address again" is the person's word, not part of their sign-in: it stays.
+    this.save({ floor: t + 1, ...(m && m.noInvites ? { noInvites: true } : {}) });
     await this.tidyLater(t);
     return reply({ ok: true });
   }

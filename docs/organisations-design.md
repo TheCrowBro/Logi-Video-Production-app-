@@ -1987,7 +1987,8 @@ One per address, named by `ah`. It holds:
 
 **Delete my organisation sign-in** (`/auth/forget`, with a fresh `forget` code): refused with `in-team` while the
 address is in a team ("Leave the team first"). Otherwise the Mailbox is emptied at once: codes, invitations, floor
-raised to now. What stays is the trial mark, and nothing else. What a **team** keeps is separate and is said plainly:
+raised to now. What stays is the trial mark and, if the person chose it, `noInvites` (their word that no invitation
+emails go to the address is not part of their sign-in), and nothing else. What a **team** keeps is separate and is said plainly:
 a team's log keeps the scrambled address of everyone who was ever in it, until the team itself is deleted (DOC-1).
 
 ### 10.6 The Meter object (`meter.mjs`)
@@ -3208,7 +3209,7 @@ It must say, and may promise no more than:
 - how long: while the team exists; after the admin deletes a team, its membership log alone for 7 more days; an unpaid team six months, then deleted; an archived booking's chat and files when
   its copy is confirmed; unfinished uploads a day; Stripe event ids 30 days;
 - after **Delete my organisation sign-in**: outside every team everything goes but the mark that this address had a
-  free trial; a team's membership history keeps a member's scrambled address until the team is deleted (DOC-1);
+  free trial and, if chosen, "Don't invite this address again"; a team's membership history keeps a member's scrambled address until the team is deleted (DOC-1);
 - the emails Vdex sends, and that an invitation goes to someone who did not ask, with how to stop them ("Don't
   invite this address again" means no more invitation emails; an invitation can still be waiting when that person
   chooses to sign in);
