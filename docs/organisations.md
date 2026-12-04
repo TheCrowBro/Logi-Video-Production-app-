@@ -38,6 +38,7 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `ORG_STRIPE_SECRET_KEY` | secret | A **restricted** Stripe key of its own (stage B, step 2). Not the licence shop's key |
 | `ORG_STRIPE_WEBHOOK_SECRET` | secret | The signing secret (`whsec_…`) of the endpoint `/org/stripe-webhook` |
 | `RESEND_API_KEY` | secret | Already set for the licence emails; teams use it too |
+| `REPLY_TO` | variable, already set | Where replies to the licence emails and the team emails go (the support address) |
 | `REVIEW_EMAIL`, `REVIEW_CODE` | already set | The app stores' reviewers sign in to a team with these, as for licences |
 
 While any Stripe setting is unset nothing can be bought, and every team stays as it is (on its trial, or as Stripe
@@ -71,14 +72,15 @@ You approve every step that publishes. Each later step needs the one before.
 1. **Move the Cloudflare account to Workers Paid first** (5 US dollars a month): **Workers & Pages** → **Plans**. The
    team server was measured: its heavier requests need 13 to 15 thousandths of a second of processor time and more,
    where the free plan allows 10. Leave `ORG_PLAN` at `free`: that keeps the limits on unpaid teams.
-2. **`ORG_PLACE=eu`, before anything else**, and test it live (checklist point 5): no test in the repository can,
+2. **`ORG_PLACE=eu`, before anything else**, and test it live (checklist point 8): no test in the repository can,
    because the local runtime cannot place objects in a jurisdiction.
 3. `ORG_BETA_EMAILS`: your own addresses for the beta.
 4. **The sender of team emails**: verify the `teams` mailbox at vdex.crowmade.app in Resend (**Domains** already has
    vdex.crowmade.app if licence emails go from it), or set `ORG_MAIL_FROM` to the licence emails' sender.
 5. **Stripe, in the sandbox now** (again in live mode at stage C). In Stripe's Dashboard:
    1. **Two Payment Links** (Managed Payments): the base subscription, yearly, 1,000 USD; the seats, yearly, 100 USD,
-      with **an adjustable quantity**. No trial at Stripe's end, no proration. Both products with the tax code
+      with **an adjustable quantity**, its maximum set to 200 (a team counts at most 200 extra seats; seats bought past
+      that add nothing, and you refund them by hand). No trial at Stripe's end, no proration. Both products with the tax code
       `txcd_10103001`. Put their addresses in `ORG_BUY_URL` and `ORG_SEATS_URL`, and their ids in `ORG_PAYMENT_LINKS`
       as `base=plink_…,seats=plink_…`.
    2. **A restricted key** (**Developers** → **API keys** → **Create restricted key**) with exactly these permissions
@@ -103,7 +105,7 @@ You approve every step that publishes. Each later step needs the one before.
       `ORG_STRIPE_WEBHOOK_SECRET`. (Thin payloads are ignored, with the log line `org webhook shape`.)
    4. **Billing** → **Revenue recovery** → **Retries**: "If all retries for a payment fail" → **Cancel the
       subscription**. (The server stops counting a failing payment 30 days after the last period paid in any case.)
-   5. **Two questions only the sandbox can answer** (checklist point 6), before selling:
+   5. **Two questions only the sandbox can answer** (checklist point 10), before selling:
       - **May a Managed Payments seller cancel a subscription by the API?** Delete a test team that has a
         subscription and see it cancelled. If Stripe refuses, the server goes on as if it could only read, and you
         stop such subscriptions by hand from your list.
@@ -268,8 +270,9 @@ one of the day's notice emails was free at that moment.)
 
 **The emergency stop: `ORG=closed`.** Every `/org` address answers `closed`, and each team's live connection closes at
 its next alarm or frame. Stripe's webhook is still taken in and acted on, so no payment, refund or cancellation is
-lost. Alarms delete nothing and send nothing; when the server opens again, every deadline (trials, read-only,
-deletion, the seats' notice) moves on by the time it was closed and one day more. Devices keep showing the team from
+lost. Alarms delete nothing and send nothing; when the server opens again, the trial's end, the deletion day, the last
+week and the end of the seats' notice move on by the time it was closed and one day more. (A failing payment's 30
+days are not moved: a team whose 30 days ran out while closed is read-only on the day they ran out.) Devices keep showing the team from
 their own copy, read-only, with "Teams are paused for maintenance. Your work on this device is safe and will be sent
 when they are back." Unsetting `ORG` after it was set does the same, except that the addresses answer `not-ready`.
 
@@ -302,18 +305,29 @@ most a team id), never an address, a code, a token, a key, a record or a message
 - **How new devices are let in.** By default any open teammate's Vdex lets a signed-in device in. A dishonest server
   could use that to let in a device of its own under a teammate's name and read that teammate's pages until the admin
   changes the keys; only the Vdex that let it in would show a notice. Admin rights and pages only the admin has are
-  never exposed this way. Teams that want certainty use the join link, or **Approve each device myself** with the
-  code read out.
+  never exposed this way. It could also give a person joining without the join link a team of its own making, and
+  read what they write in it. Teams that want certainty use the join link, which closes both; **Approve each device
+  myself**, with the code read out, closes only the first.
 - **A person can add at most about 4 devices in one day**: each new device needs a sign-in code, and an address gets 4
-  codes a day (for a team that has not paid, its addresses together get 3 codes a day). The screens say so, and when to
-  try again.
+  codes a day (for a team that has not paid, its addresses together get 3 codes a day), and the service's share of
+  codes for the day can run out for everyone. The screens say so, and when to try again.
 - **On an Android phone where the Vdex app from Google Play has been opened, Chrome counts as that app too** (they
   share the mark the app leaves): a team can be joined and used there, but not bought. Buying is on a computer, or on a phone without the app.
 - **"Don't invite this address again"** in an invitation email stops invitation emails to that address, from every
   team. If that person later chooses to sign in to join, an invitation waiting for them still works, and signing in
   lifts the mark.
-- **After an admin deletes a team, its signed membership log alone is kept 7 more days**, so teammates' devices can
-  check the team really ended. Content, files and keys go at once. Then only the team's id and the day remain.
+- **After an admin deletes a team, some of it is kept 7 more days**, so teammates' devices can check the team really
+  ended: the signed membership log, the list of devices and the team's small records (the admin's sealed address, the
+  sealed recovery bundle, join-link packages, Stripe's ids and dates, counts, notes, the start record). Content, files
+  and the sealed page keys go at once. Then only the team's id and the day remain. A team deleted for not being paid
+  for has everything deleted at once.
+- **A subscription Stripe shows nothing of holds a deletion** until it is taken as ended: 7 days of that, and past
+  the period it paid for.
+- **Download everything counts against the team's requests for the day.** While a team is read-only, one member can
+  save about 1 GiB of files a day: tell an admin with a large team to start early, and to share the work.
+- **"Archive without them".** A booking whose chat or files cannot all go into the copy is skipped; after a second try
+  at least a day later the admin may archive it without them. The copy names what was left out, and the server
+  deletes that with the rest.
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.
@@ -326,4 +340,5 @@ most a team id), never an address, a code, a token, a key, a record or a message
 - **Behind a web proxy, the desktop app has no live connection to a team.** Its requests follow the computer's proxy
   settings, but the live connection cannot (`desktop/main.js`), so behind a proxy the app asks the server at intervals
   instead: chat and changes arrive within a minute rather than at once.
-- **Extra seats count up to 200** a team.
+- **Extra seats count up to 200** a team. Nothing stops a purchase past that (set the seats link's maximum quantity
+  to 200, stage B step 5.1): seats past 200 add nothing, and you refund them by hand.
