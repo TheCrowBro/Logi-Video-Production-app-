@@ -516,7 +516,7 @@ written nowhere in the repository.
 |---|---|---|
 | `ORG` | variable | unset: off. `beta`: only addresses in `ORG_BETA_EMAILS`, and addresses a beta team invited, can sign in. `on`: everyone. `closed`: the emergency stop (§10.11) |
 | `ORG_APPS` | variable | `join` (default): the Play and iPhone apps can join and use a team, not start one. `on`: they can start one too (decision 1) |
-| `ORG_PLACE` | variable | `eu` or `auto`. **Set once, before `ORG` is, and never changed**, as `ORG_SECRET`: it decides where every object is looked for (§10.1) |
+| `ORG_PLACE` | variable | `eu`, exactly: anything else (unset, `EU`, `auto`) leaves organisations off (not-ready). **Set once, before `ORG` is, and never changed**, as `ORG_SECRET`: it decides where every object is looked for (§10.1) |
 | `ORG_BETA_EMAILS` | variable | Addresses, separated by commas, for `ORG=beta` |
 | `ORG_PLAN` | variable | `free` (default) or `paid`. `free` keeps the brakes on unpaid teams and the two extra trial limits on (§16.2). The owner sets `paid` when the first team has paid. (The account itself is on Workers Paid from stage B; this variable is about the brakes, not about that) |
 | `ORG_EMAILS_PER_DAY` | variable | Default 30 (decision 15). Raised with Resend Pro |
@@ -525,7 +525,7 @@ written nowhere in the repository.
 | `ORG_BUY_URL`, `ORG_SEATS_URL` | variables | The two Payment Links' addresses |
 | `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…`: only payments through these count |
 | `ORG_MAIL_FROM` | variable | The sender of organisation email. Default: the `teams` mailbox at vdex.crowmade.app |
-| `ORG_SECRET` | secret | 32 random bytes or more, base64. Never changed: address hashes and the mail queue's seal are made from it |
+| `ORG_SECRET` | secret | 32 random bytes or more, base64. Never changed: address hashes and the mail queue's seal are made from it. Its fingerprint (a MAC of a fixed text under `k_addr`) is kept by the first server that runs, in a Mailbox named `fingerprint`; a server whose secret gives another is not ready and logs `org secret changed` |
 | `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-in tokens and tickets are signed with keys made from it. It can be changed: every device then signs in again |
 | `ORG_STRIPE_SECRET_KEY` | secret | A restricted Stripe key of its own, with exactly the permissions of §22.4 B step 2 (Subscriptions: Write is what lets the server cancel, §12.3). Not the licence's key, so a sandbox run never touches licences |
 | `ORG_STRIPE_WEBHOOK_SECRET` | secret | The signing secret of the endpoint `/org/stripe-webhook` |
@@ -1816,9 +1816,11 @@ The device sends `ping` as soon as a socket opens (Miniflare delivers nothing to
   plainly when it is `auto` (`Mailbox` and `Meter` the same). The two are different objects, and the place has to be
   known before an object can be found, so **`ORG_PLACE` is set once and never changed**: changing it would orphan
   every team, sign-in and trial mark. A team's row records the place it was made in only as a check (a mismatch is
-  logged and refused). The bucket's jurisdiction is the line above. If the account cannot make an EU bucket at
-  stage A, the `jurisdiction` member is taken out and `ORG_PLACE` is `auto` (§24). workerd does not have
-  jurisdictions, so every test runs `auto`; `eu` is proven in the owner beta.
+  logged and refused). The bucket's jurisdiction is the line above. The privacy notice promises the EU, so the server
+  is ready only when `ORG_PLACE` is exactly `eu`: unset, `EU`, ` eu ` or `auto` leave organisations off. (If the
+  account cannot make an EU bucket at stage A, organisations stay off until it can: the notice would not be true.)
+  workerd does not have jurisdictions, so the tests run `auto` under a test-only switch (`testing.anyPlace`); `eu` is
+  proven in the owner beta.
 - The bucket must exist before the first publish that carries this file, or that publish fails.
 
 ### 10.2 Routes

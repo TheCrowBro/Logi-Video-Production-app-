@@ -13,6 +13,7 @@
 //      sign-in voids old tokens for starting and joining too, and keeps "Don't invite this address again"
 //   g  the admin's end cancels a payment whose Stripe event has not come; a $0 or trialing subscription is not paid;
 //      a key that may not cancel sells nothing
+//   h  a changed ORG_SECRET is noticed: the server stays off until the old value is back
 // ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -286,6 +287,17 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       } });
       const ida = await adminOf(ro, 'ida@key.example', { ip: '10.142.8.1' }), tk = await ida.api('POST', '/t/' + ida.tid + '/buy', { kind: 'base' }), go = tk.status === 200 ? await ro.fetch(tk.body.url, { ip: ida.ip, raw: true }) : null;
       ok('a Stripe key that may not cancel sells nothing: /org/buy sends nobody to pay ("Not on sale just now"), and the log says why', !!go && go.status === 503 && !go.headers.get('location') && tried.some(c => /^DELETE \/v1\/subscriptions\/sub_\w+$/.test(c)) && ro.logs.some(l => l.message === 'org stripe key-cannot-cancel'), J([tk.status, go && go.status, tried, ro.logs.map(l => l.message)]));
+    }
+    /* ============ h: the secrets ============ */
+    if (want('h')) {
+      // ORG_SECRET is never changed: a server that finds another value than the one it started with is not ready (every
+      // address's hash would differ, and who is in which team would be quietly lost), until the old value is back.
+      const org = await open({ vars: VARS, limits: ROOMY }), T = org.K.proto.ORG_TERMS_VERSION; let n = 0;
+      const asks = async () => ({ status: (await org.fetch('/org/status')).body.mode, start: (await org.fetch('/org/auth/start', { method: 'POST', ip: '10.146.0.' + (++n), body: { email: 's' + n + '@secret.example', purpose: 'start', terms: T } })).status });
+      const first = await asks();
+      await org.set({ vars: { ORG_SECRET: require('crypto').randomBytes(32).toString('base64') } }); const other = await asks();
+      await org.set({ vars: { ORG_SECRET: null } }); const back = await asks();
+      ok('a changed ORG_SECRET leaves the server off (not-ready, and the log says `org secret changed`) until the old value is back', first.status === 'on' && first.start === 200 && other.status === 'off' && other.start === 503 && org.logs.some(l => l.message === 'org secret changed') && back.status === 'on' && back.start === 200, J([first, other, back, org.logs.map(l => l.message)]));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));

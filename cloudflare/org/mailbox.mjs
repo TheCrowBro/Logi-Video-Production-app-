@@ -12,7 +12,8 @@
 //   sess         each signed-in device's public signing key, so a token can be renewed by a signed challenge (kept
 //                while its token could still be good)
 //   th           the hash of the address's trial name, so a team's start can find the trial mark
-// A second kind of Mailbox, named by the trial name's hash, holds only the trial mark { at, tid }.
+// A second kind of Mailbox, named by the trial name's hash, holds only the trial mark { at, tid }; and one named
+// `fingerprint` holds only ORG_SECRET's fingerprint { print } (secrets.mjs sameSecret()).
 // Nothing is stored for an address nobody did anything with: reads never write.
 import { LIMITS } from '../../js/org/proto.js';
 import { b64u, utf8, sha256, verify as verifySig } from '../../js/org/keys.js';
@@ -197,6 +198,12 @@ export class Mailbox {
     if (m.trial && m.trial.tid !== b.tid) return reply({ trial: 'used' });
     if (!m.trial) { m.trial = { at: t, tid: b.tid }; this.save(m); }
     return reply({ trial: 'free' });
+  }
+  // The first fingerprint asked about is kept for good; each later one is answered whether it is the same.
+  op_print(b) {
+    if (typeof b.fp !== 'string' || !b.fp) return no('bad-request');
+    const m = this.load(); if (m && m.print) return reply({ same: same(m.print, b.fp) });
+    this.save({ print: b.fp }); return reply({ same: true });
   }
   op_trial_peek(b) { const m = this.load(); return reply({ trial: m && m.trial && m.trial.tid !== b.tid ? 'used' : 'free' }); }
   // Given back when the team could not have a trial after all (every place was taken): the address had none.

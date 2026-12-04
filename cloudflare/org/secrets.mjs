@@ -90,8 +90,25 @@ function keys(env) {
   }
   return made.get(id);
 }
-// Both secrets are there and long enough, and the place is set. Without them every route answers not-ready.
-export const ready = async env => placeSet(env) && !!(await keys(env)) && !!env.TEAM && !!env.MAILBOX && !!env.METER && !!env.ORG_FILES;
+// Both secrets are there and long enough, the place is set, and ORG_SECRET is the one the server started with.
+// Without them every route answers not-ready.
+export const ready = async env => placeSet(env) && !!(await keys(env)) && !!env.TEAM && !!env.MAILBOX && !!env.METER && !!env.ORG_FILES && (await sameSecret(env));
+// ORG_SECRET is never changed: every address's hash, trial name and sealed address is made from it, so another value
+// would quietly lose who is in which team. Its fingerprint (a MAC of a fixed text under k_addr, which says nothing of
+// the secret) is kept by the first server that runs, in one Mailbox of its own; a server whose secret gives another
+// fingerprint is not ready, and says why in the log, until the old value is put back. Asked once a copy of the Worker
+// (again a minute after an answer that is not the same, or none).
+const printed = new Map();
+async function sameSecret(env, t = now()) {
+  const fp = b64u.enc(await mac((await keys(env)).addr, 'fingerprint|v1')).slice(0, 22), was = printed.get(fp);
+  if (was && (was.same || t < was.until)) return was.same;
+  let same = false;
+  try { const r = await call(env, 'MAILBOX', 'fingerprint', 'print', { fp }); same = r.status === 200 && r.body.same === true; } catch { same = false; }
+  if (!same) console.error('org secret changed');
+  if (printed.size > 4) printed.clear();
+  printed.set(fp, { same, until: t + 60e3 });
+  return same;
+}
 const mac = async (key, text) => new Uint8Array(await subtle().sign('HMAC', key, utf8(text)));
 // Every character is looked at, so the time taken does not say where two values first differ.
 export const same = (a, b) => { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.min(a.length, b.length); i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };

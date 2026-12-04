@@ -64,7 +64,11 @@ You approve every step that publishes. Each later step needs the one before.
    fails with a permission message, edit the token in **My Profile** → **API Tokens** and add **Workers R2 Storage:
    Edit**.
 3. **Two secrets**: `ORG_SECRET` and `ORG_TOKEN_SECRET` (above). Make each with a password manager's generator, or
-   `openssl rand -base64 32` on a computer, and type it straight into the dashboard.
+   `openssl rand -base64 32` on a computer, and type it straight into the dashboard. **Keep both in your password
+   manager for good**: Cloudflare never shows a secret again, and a deleted Worker or a secret typed over by mistake
+   can only be put back from your copy. A different `ORG_SECRET` loses every team's link to its members' addresses
+   (who is in which team, the trial marks, the sealed admin addresses): never change it, and if it was changed by
+   mistake, put the old value back before anything else.
 4. **Leave `ORG` unset.**
 5. The organisation branch goes into the working branch only as a whole, with your go-ahead, after the checks in
    `CLAUDE.md` (every branch, the other sessions, the working branch merged again just before the push). The push
@@ -306,10 +310,33 @@ most a team id), never an address, a code, a token, a key, a record or a message
 | `org webhook mode` | The key's mode and the events' mode differ (a sandbox key with live events, or the other way) | Put in the key of the same mode as the webhook |
 | `org webhook shape` | An event came without its object: the endpoint sends thin events, and every event is ignored | Set the endpoint to **Snapshot** payloads |
 | `org team place <tid>` | A team was found under another `ORG_PLACE` than the one it was made in: every request to it is refused | `ORG_PLACE` was changed: put it back |
+| `org secret changed` | `ORG_SECRET` is not the value the server started with: organisations are off (every address's hash would differ) | Put the old value back from your password manager; never change it |
 | `org <route> not-ready` while `ORG` is set | A secret, a binding or `ORG_PLACE` (exactly `eu`) is missing: organisations are off | Put back what is missing |
 | `org webhook team-unknown <tid>` | A payment names a team the server cannot find (a forged reference, or `ORG_PLACE` changed): nothing is cancelled | If `ORG_PLACE` was changed, put it back; otherwise look the payment up in Stripe and refund it by hand |
 | `org webhook no-ticket <tid>`, `org webhook second-base <tid>` | A payment came that bought nothing (no good ticket, or a second base); it was cancelled and listed | Refund it by hand (see `owed`) |
 | `org webhook team-ended <tid>` | An event came for a team that is gone | Look the team up; refund by hand if it was charged |
+
+**Changing `ORG_TOKEN_SECRET`** (only after it may have leaked) signs every device out at once, and each person signs
+in again with an emailed code. Codes are capped (per internet address, per address, and `ORG_EMAILS_PER_DAY` for the
+whole service), so a large team behind one office connection could need days. Before changing it, raise
+`ORG_EMAILS_PER_DAY` (and Resend's plan if needed) for the days after, and tell the admins.
+
+**How long the emergency stop may last.** While `ORG` is closed or unset nothing is deleted: not a team its admin
+deleted, not an unpaid one, not an address whose owner asked for its sign-in to go (they cannot ask: every address
+answers `closed`). The privacy notice's retention times then stand still. Keep a stop to days, not weeks; for longer,
+wind the service down (below) instead.
+
+**Winding the service down** (the terms promise admins 60 days' notice before the service stops):
+
+1. Decide the last day, at least 60 days ahead. Set `ORG_TRIALS_MAX=0` so no new team starts, and turn off both Payment
+   Links in Stripe so nothing more is sold.
+2. Tell every admin by email, with the last day and how to save a copy (**Export** in Team). Paying teams' addresses
+   are in Stripe's customer list.
+3. Leave `ORG=on` until the last day, so admins can export and delete their own teams. Cancel the remaining
+   subscriptions in Stripe on the last day, refunding the unused part.
+4. On the last day set `ORG=closed`, empty the `vdex-org-files` R2 bucket, and publish a migration that deletes the
+   Team, Mailbox and Meter classes (`deleted_classes` in `cloudflare/wrangler.jsonc`), which erases every object's
+   storage, so nothing is kept past what the privacy notice says.
 
 ## Things to know
 
