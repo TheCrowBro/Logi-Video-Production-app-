@@ -533,9 +533,11 @@ async function stateGroup(browser, org, admin, m) {
     ok('…and the device in the other Vdex is told the same from the member’s hello, though the member sent it nothing', /showing another Vdex than this one/.test(told), told);
     // (as when the browser's list of fetched files is full, and the shell cannot tell link.js was ever loaded)
     await admin.page.evaluate(() => performance.clearResourceTimings());
+    // (which Vdex showed when the link was closed: the shell closes it before the switch, §5.6)
+    await admin.page.evaluate(async () => { const st = await import('./js/store.js'), c0 = RTCPeerConnection.prototype.close; RTCPeerConnection.prototype.close = function () { if (!('__closedIn' in window)) window.__closedIn = st.spaceShown(); return c0.call(this); }; });
     await showSpace(admin, 'team'); await sleep(500);
-    r = await admin.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status })));
-    ok('…a switch closes the link', r.status === 'idle', r);
+    r = await admin.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, closedIn: window.__closedIn })));
+    ok('…a switch closes the link, before the switch (also when the browser’s list of fetched files is full)', r.status === 'idle' && r.closedIn === null, r);
   }
   // with both in the same Vdex the link carries a log, and says which
   await m.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));

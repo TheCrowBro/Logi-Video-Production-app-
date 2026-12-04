@@ -238,7 +238,8 @@ async function go(to) {
   await wait(0);
   try { commitDraft(); } catch (e) { console.warn('org:', e); }                                                 // 4
   if (document.querySelector('.prompter')) { try { (await import('../prompter.js')).closePrompter(); } catch { /* not open after all */ } }
-  if (performance.getEntriesByType('resource').some(r => /\/js\/link\.js(\?|$)/.test(r.name))) { try { const l = await import('../link.js'); if (l.link.status !== 'idle') l.unlink(true); } catch { /* no link to close */ } }
+  // a timecode link ends before the switch (js/pages/tcnotes.js flags that link.js is loaded: never fetched here for nothing)
+  if (window.vdexLinkLoaded) { try { const l = await import('../link.js'); if (l.link.status !== 'idle') l.unlink(true); } catch { /* no link to close */ } }
   if (window.logiSearch) window.logiSearch.close(true);                                                         // 5
   if (!team) return false;
   switching = true; try { space.show(on); } finally { switching = false; }      // the store says 'space': follow() makes the drum
