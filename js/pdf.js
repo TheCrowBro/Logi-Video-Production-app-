@@ -1,6 +1,21 @@
-// A small PDF writer with no library: A4 pages, Helvetica and Helvetica-Bold, word wrapping, simple tables and page
-// numbers. Enough for a call sheet. Emoji are dropped; a letter of another script becomes '?'.
-const W = 595.28, H = 841.89, M = 42, FOOT = 24;
+// A small PDF writer with no library: A4 pages (or US Letter, asked for by name), Helvetica and Helvetica-Bold, word
+// wrapping, simple tables, check lists with drawn boxes and page numbers. Enough for a call sheet or a gear list. Emoji
+// are dropped; a letter of another script becomes '?'.
+const PAPER = { a4: [595.28, 841.89], letter: [612, 792] }, M = 42, FOOT = 24;
+// Where US Letter is the usual paper (CLDR's paper sizes: the United States, Canada, Mexico, the Philippines and some
+// of Central and South America); A4 everywhere else.
+const LETTER = new Set(['US', 'CA', 'MX', 'PH', 'PR', 'BZ', 'CL', 'CO', 'CR', 'GT', 'NI', 'PA', 'PE', 'SV', 'VE']);
+// The region this device is set to, from its languages ("en-CA" says Canada); a language alone ("en") stands for the
+// region it is most used in. '' when nothing says.
+export function deviceRegion(tags = [...(typeof navigator !== 'undefined' ? [...(navigator.languages || []), navigator.language] : []), Intl.DateTimeFormat().resolvedOptions().locale]) {
+  const list = tags.filter(Boolean);
+  for (const pass of [t => new Intl.Locale(t).region, t => new Intl.Locale(t).maximize().region]) {
+    for (const t of list) { try { const r = pass(t); if (r) return r.toUpperCase(); } catch { /* not a language tag */ } }
+  }
+  return '';
+}
+export const paperFor = (region = deviceRegion()) => (LETTER.has(String(region).toUpperCase()) ? 'letter' : 'a4');
+export const paperName = paper => (paper === 'letter' ? 'US Letter' : 'A4');
 // Helvetica glyph widths for codes 32–126 (per 1000 units); bold is a touch wider, so it is scaled when measuring.
 const WIDTHS = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584];
 const MAP = { '—': 0x97, '–': 0x96, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '…': 0x85, '€': 0x80, '™': 0x99, ' ': 0x20, '→': 0x3e, '×': 0xd7,
@@ -53,8 +68,10 @@ function wrap(str, size, bold, width) {
   return lines.length ? lines : [''];
 }
 
-// blocks: { type: 'title'|'subtitle'|'heading'|'text'|'kv'|'times'|'table'|'space', ... }
-export function makePdf({ title = '', blocks = [], footer = '' }) {
+// blocks: { type: 'title'|'subtitle'|'heading'|'text'|'kv'|'times'|'table'|'checklist'|'sign'|'space', ... }
+// paper: 'a4' (the default) or 'letter'.
+export function makePdf({ title = '', blocks = [], footer = '', paper = 'a4' }) {
+  const [W, H] = PAPER[paper] || PAPER.a4;
   const pages = []; let ops = []; let y = H - M;
   const newPage = () => { pages.push(ops); ops = []; y = H - M; };
   const ensure = need => { if (y - need < M + FOOT) newPage(); };
@@ -99,6 +116,44 @@ export function makePdf({ title = '', blocks = [], footer = '' }) {
         y -= hgt; rule(M, y + 2, W - M, 0.85);
       }
       y -= 2;
+    }
+    else if (b.type === 'checklist') {
+      // One line per thing: a box to tick on the left as it goes out, the words, a box on the right as it comes back.
+      // The boxes are drawn (Helvetica has no ballot box). groups: [{ heading, rows: [{ text, note }] }]; blank: lines
+      // with boxes and nothing written, for what is added on the day, under blankHeading.
+      const box = 11, gap = 10, tx = M + box + gap, tw = innerW - 2 * (box + gap), [outL, itemL, inL] = b.head || ['Out', 'Item', 'In'];
+      const head = () => { ensure(22); y -= 12; text(M, y, String(outL).toUpperCase(), 7, true, 0.4); text(tx, y, String(itemL).toUpperCase(), 7, true, 0.4); text(W - M - textWidth(enc(String(inL).toUpperCase()), 7, true), y, String(inL).toUpperCase(), 7, true, 0.4); y -= 4; rule(M, y, W - M, 0.55, 0.8); };
+      const square = top => { ops.push(`0 G 0.9 w ${fx(M + 0.5)} ${fx(top - box)} ${box} ${box} re S`); ops.push(`0 G 0.9 w ${fx(W - M - box - 0.5)} ${fx(top - box)} ${box} ${box} re S`); };
+      const measure = r => { const lines = wrap(r.text, 10, false, tw), notes = r.note ? wrap(r.note, 8, false, tw) : []; return { lines, notes, hgt: Math.max(r.blank ? 26 : box + 9, 4 + 11 + (lines.length - 1) * 13 + notes.length * 10 + 6) }; };
+      const row = r => {
+        const m = measure(r);
+        if (y - m.hgt < M + FOOT) { newPage(); head(); }
+        const top = y - 5; square(top);
+        let base = top - box + 1.5;
+        m.lines.forEach((ln, k) => { if (ln) text(tx, base - k * 13, ln, 10); });
+        base -= (m.lines.length - 1) * 13;
+        m.notes.forEach((ln, k) => text(tx, base - 10 * (k + 1), ln, 8, false, 0.4));
+        y -= m.hgt; rule(M, y, W - M, 0.8);
+      };
+      const heading = (str, first) => { // kept with the line under it: never alone at the foot of a page
+        if (y - (22 + first) < M + FOOT) { newPage(); head(); }
+        y -= 16; text(M, y, String(str).toUpperCase(), 8.5, true, 0.2); y -= 4; rule(M, y, W - M, 0.3, 0.8);
+      };
+      y -= 6; head();
+      for (const g of b.groups || []) { if (!(g.rows || []).length) continue; if (g.heading) heading(g.heading, measure(g.rows[0]).hgt); g.rows.forEach(row); }
+      if (b.blank) { if (b.blankHeading) heading(b.blankHeading, 26); for (let i = 0; i < b.blank; i++) row({ text: '', blank: true }); }
+      y -= 4;
+    }
+    else if (b.type === 'sign') {
+      // Lines to sign: each label, then a name and a date to write on. Kept together on one page.
+      const items = b.items || [], lh = 30; ensure(items.length * lh + 14); y -= 8;
+      const nameX = M + 96, dateX = M + innerW * 0.68;
+      for (const label of items) {
+        y -= lh; text(M, y, label, 9.5, true);
+        text(nameX, y, b.name || 'Name', 8, false, 0.45); rule(nameX + 30, y - 2, dateX - 14, 0.35, 0.7);
+        text(dateX, y, b.date || 'Date', 8, false, 0.45); rule(dateX + 26, y - 2, W - M, 0.35, 0.7);
+      }
+      y -= 6;
     }
   }
   newPage();
