@@ -423,6 +423,9 @@ async function joinGroup(browser, org) {
   ok('a join link is the published address with the secret in its fragment only', /^https:\/\/vdex\.crowmade\.app\/index\.html#team=[A-Za-z0-9_-]{70,}$/.test(made.link), made.link);
   const fay = await newDevice(browser, { init: () => { window.__h0 = history.length; } });
   await fay.page.evaluate(async p => { await (await import('./js/lock.js')).setPin(p); }, PIN);
+  // (the page the PIN was set on goes first: its own first start may still be fetching the team's part of Vdex, as a
+  // first start where teams are on does once the licence has answered, and that is no request of the locked page's)
+  await fay.page.close(); fay.page = null;
   const mark = fay.requests.length;
   await openPage(fay, { at: 'index.html' + frag, wait: '.lock' });
   r = await fay.page.evaluate(() => ({ href: location.href, n: history.length, h0: window.__h0, org: !!window.vdexTeam, state: JSON.stringify(history.state) }));
