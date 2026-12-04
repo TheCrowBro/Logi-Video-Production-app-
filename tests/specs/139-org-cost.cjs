@@ -75,6 +75,21 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       const big = await cost();
       ok('a sync reads no table whole: with 150 more messages (all read) and 12 more keys, a device\'s sync reads about as many rows as before', big - small < 15, J([small, big]));
     }
+
+    /* ------------------------------ Buy tickets: one unused at a time, so many a day (review 4) ------------------------------ */
+    {
+      // A shop that sells (nothing here calls Stripe: a ticket is made by the team alone).
+      const rnd = n => 'x'.repeat(n), SHOP = { ORG_BUY_URL: 'https://buy.stripe.example/b/' + rnd(8), ORG_SEATS_URL: 'https://buy.stripe.example/s/' + rnd(8), ORG_PAYMENT_LINKS: 'base=plink_' + 'B'.repeat(12) + ', seats=plink_' + 'S'.repeat(12), ORG_STRIPE_SECRET_KEY: 'key_' + rnd(24), ORG_STRIPE_WEBHOOK_SECRET: 'whsec_' + rnd(24) };
+      await org.set({ vars: SHOP });
+      const fay = await adminOf(org, 'fay@cost6.example'), F = '/t/' + fay.tid, fpeek = () => org.peek({ team: fay.tid });
+      const buys = []; for (let i = 0; i < 6; i++) buys.push(await fay.api('POST', F + '/buy', { kind: 'base' }));
+      const held = (await fpeek()).count.tickets;
+      ok('each Buy replaces the admin\'s unused ticket of that kind: six taps leave one ticket, not six', buys.every(r => r.status === 200 && /^\/org\/buy\?p=/.test(r.body.url)) && held === 1, J([buys.map(r => r.status), held]));
+      await org.set({ limits: { buyTicketsDay: 8 } });
+      const more = []; for (let i = 0; i < 3; i++) more.push(await fay.api('POST', F + '/buy', { kind: 'base' }));
+      await org.set({ limits: { buyTicketsDay: null }, vars: Object.fromEntries(Object.keys(SHOP).map(k => [k, null])) });
+      ok('…and a team is given so many Buy tickets a day (here 8): then `busy`, with when to try again', J(more.map(r => r.status)) === J([200, 200, 429]) && more[2].body.error === 'busy' && more[2].body.retry > 0, J(more.map(r => r.body.error || r.status)));
+    }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
     process.exitCode = 1;

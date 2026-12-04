@@ -42,7 +42,7 @@
 // device is shown is worked out from those and the clock each time it is asked (view()).
 import { BILLING, LIMITS, filesQuota, textQuota } from '../../js/org/proto.js';
 import { withTax } from '../../js/tax.js';
-import { now, DAY, conf, limit, reply, no, refuse, ready, same, meter, team as inTeam, signTicket, readTicket, randomId } from './secrets.mjs';
+import { now, DAY, conf, limit, reply, no, refuse, ready, same, meter, team as inTeam, signTicket, readTicket, randomId, untilTomorrow } from './secrets.mjs';
 import { readText, readJson } from './router.mjs';
 import { plainPage, send } from './mail.mjs';
 import { noticeMail } from './notices.mjs';
@@ -449,7 +449,7 @@ export async function takeSession(team, bill, a) {
 // A ticket was used at /org/buy and no payment has come for it: the event may have been lost, so Stripe is asked for
 // the payments made through that link since. At most once a minute for a team. → the sessions found, for takeSession.
 const claimed = new WeakMap();
-const waiting = (team, t) => rows(team, "SELECT id, kind, used FROM tickets WHERE kind LIKE 'buy:%' AND used > ?", t - LIMITS.ticketKeptHours * HOUR);
+const waiting = (team, t) => rows(team, "SELECT id, kind, used FROM tickets WHERE kind >= 'buy:' AND kind < 'buy;' AND used > ?", t - LIMITS.ticketKeptHours * HOUR); // (a range, so the index tickets_kind finds them)
 export async function askClaims(team, { force = false } = {}) {
   const t = team.now(), open = waiting(team, t), s = shop(team.env), found = [];
   if (!open.length || !s.key || (!force && t - (claimed.get(team.object) || 0) < MIN)) return found;
@@ -466,7 +466,7 @@ export async function askClaims(team, { force = false } = {}) {
   return found;
 }
 // The purchases begun before a day (a ticket taken to /org/buy) that may still be on Stripe's page: until when.
-export const heldUntil = (team, before) => Math.max(0, ...rows(team, "SELECT used FROM tickets WHERE kind LIKE 'buy:%' AND used > 0 AND used < ?", before).map(r => r.used + HOLD));
+export const heldUntil = (team, before) => Math.max(0, ...rows(team, "SELECT used FROM tickets WHERE kind >= 'buy:' AND kind < 'buy;' AND used > 0 AND used < ?", before).map(r => r.used + HOLD));
 // When a used ticket first asks Stripe by itself: 5 minutes after its use. After that it asks whenever the team's
 // alarm runs for anything, and whenever the admin looks at billing.
 export function nextClaim(team, t) {
@@ -507,8 +507,11 @@ export const calls = {
     const v = view(team), paying = v.state === 'paid' || v.state === 'late', why = kind === 'base' ? noBase(team) : '';
     if (why) refuse('bad-request', { why });                                        // never a second subscription beside one that runs on, or that can still be paid for
     if (kind === 'seats' && !paying) refuse('bad-request', { why: 'base-first' }); // seats are added to a team that is paid for
-    const t = team.now(), id = randomId(12), until = t + LIMITS.buyTicketMinutes * MIN;
-    team.ticket('buy:' + kind, id, until);
+    // One unused ticket of a kind at a time (a new one replaces it), and so many a day: each is a row kept 48 hours.
+    const t = team.now(), id = randomId(12), until = t + LIMITS.buyTicketMinutes * MIN, d = team.object.daily();
+    if ((d.buy || 0) >= limit('buyTicketsDay')) refuse('busy', { retry: untilTomorrow(t) });
+    team.sql.exec('DELETE FROM tickets WHERE kind = ? AND used = 0', 'buy:' + kind);
+    team.ticket('buy:' + kind, id, until); d.buy = (d.buy || 0) + 1; team.object.put('daily', d);
     return { url: '/org/buy?p=' + (await signTicket(team.env, 'buy', { t: team.tid, k: kind, id, until })) };
   },
   // GET /org/buy (the Worker has checked the ticket's signature and its 10 minutes): the ticket is one this team

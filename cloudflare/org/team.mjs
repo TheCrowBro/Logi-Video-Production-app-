@@ -73,8 +73,8 @@ export class Team {
     this.has = true;
   }
   // Indexes added after the first teams were made: made by schema(), and once by any object that finds them missing.
-  // A device's wraps are found by the device (a sync, a join), never by reading every wrap.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.indexed = true; }
+  // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
