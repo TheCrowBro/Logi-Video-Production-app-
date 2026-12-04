@@ -383,16 +383,19 @@ async function askOut() {
   await css('shell');
   const n = name(), waits = team.pending().n, s = sheet('Sign in again', h('div', { class: 'stack' },
     h('p', null, `This device is signed out of ${n}: its sign-in ran out, or was ended on Vdex’s server. Until you sign in again, nothing goes to the team or comes from it.`),
-    h('p', null, waits ? `${plural(waits, 'change')} made here ${waits === 1 ? 'waits' : 'wait'} on this device until you sign in again.` : 'Anything you change here waits on this device until you sign in again.'),
+    // (in the person's own Vdex nothing of theirs waits for the team: only what was made in the team, if anything)
+    h('p', null, shown() ? (waits ? `${plural(waits, 'change')} made here ${waits === 1 ? 'waits' : 'wait'} on this device until you sign in again.` : 'Anything you change here waits on this device until you sign in again.')
+      : 'Your own Vdex is not affected.' + (waits ? ` ${plural(waits, 'change')} made in ${n} ${waits === 1 ? 'waits' : 'wait'} on this device until you sign in again.` : '')),
     h('div', { class: 'actions' },
       h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); signInAgain(); } }, 'Sign in again'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now')),
     noCode(), h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); removeAsk(); } }, `Remove ${n} from this device`))));
 }
 // A member who was removed, who left from another device, or whose team was deleted while this device was away is
-// signed out too, and the device cannot tell (it hears no more from the team): no code comes for that address, so the
-// way out that needs none is offered beside Sign in again.
-const noCode = () => h('p', { class: 'muted small' }, `If you are no longer in ${name()}, or it was deleted, no code will come: you can remove its copy from this device. Your own Vdex is not touched.`);
+// signed out too, and the device cannot tell (it hears no more from the team): signing in again cannot bring it back,
+// and no code comes unless the address was invited again, so the way out that needs none is offered beside Sign in again.
+export const noCodeText = n => `If you are no longer in ${n}, or it was deleted, signing in again cannot work, and a code may not come: you can remove its copy from this device. Your own Vdex is not touched.`;
+const noCode = () => h('p', { class: 'muted small' }, noCodeText(name()));
 // signInAgain(): the screens of js/org/first-use.js; signedIn() when they are done.
 export function signInAgain() { if (!team) return; const t = team; import('./first-use.js').then(m => m.signInAgain(t), () => toast('Signing in ' + MISSING)); }
 // signedIn(t): this device is signed in again: what waited is sent, the team is pulled, the live connection made again.
@@ -411,24 +414,30 @@ const OUT = {
   ended: n => [`${n} has been deleted`, `Its admin deleted ${n}. Nothing was deleted here: the team’s copy stays on this device, as it was, until you remove it.`],
   alert: n => [`${n} is paused on this device`, `This team’s history on the server does not match what this device saw. Vdex has stopped syncing with it and has deleted nothing. Tell your admin: they can compare safety codes and the history’s number with you (Team → Devices). After that you can join again, which takes the team’s history afresh.`],
 };
-// removeAsk(): "Remove <team> from this device", asked once more because nothing brings the copy back.
+// removeAsk(): "Remove <team> from this device", asked once more because nothing brings the copy back. What still waits
+// to be sent goes with the copy (signed out, or out of the team), so it is named first, to be copied (§8, §11.7).
 export function removeAsk() {
   if (!team) return;
-  const n = name(), ask = sheet(`Remove ${n} from this device?`, h('div', { class: 'stack' },
+  const n = name(), waiting = unsent(), k = waiting.length, ask = sheet(`Remove ${n} from this device?`, h('div', { class: 'stack' },
+    k ? h('div', { class: 'org-waiting' }, h('p', null, `${plural(k, 'change')} made on this device ${k === 1 ? 'has' : 'have'} not been sent, so the team does not have ${k === 1 ? 'it' : 'them'}, and removing the copy deletes ${k === 1 ? 'it' : 'them'}. Copy what you need first:`), waitList(waiting)) : null,
     h('p', null, 'The team’s bookings and chats leave this device. Your own Vdex is not touched.'),
     h('div', { class: 'actions' },
       h('button', { class: 'btn danger', type: 'button', onclick: async () => { ask.close(); await space.remove(); toast(`${n} was removed from this device.`); dispatchEvent(new Event('org-change')); } }, 'Remove it'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => ask.close() }, 'Keep it'))));
 }
 const capital = s => s.charAt(0).toUpperCase() + s.slice(1);   // (outbox.list() names one "a booking": it starts a line here)
+// What was made on this device and never sent (a message too: it is read in its chat). None under the history alert,
+// whose Check again may yet send it.
+const unsent = () => { if (!team || goneWhy() === 'alert') return []; try { return outbox.list(team).filter(i => i.kind === 'rec' || i.kind === 'msg'); } catch (e) { console.warn('org:', e); return []; } };
+const waitList = items => h('ul', null, items.map(i => h('li', null, h('strong', null, capital(String(i.what))), i.kind === 'msg' ? ' (open its chat to copy it)' : null, i.text ? h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text) : null)));
 // outNote() → what Account and the sheet below show while this device is out of its team; null while it is in.
 export function outNote() {
   if (signedOut()) return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, `This device is signed out of ${name()}.`)),
-    h('p', null, 'Until you sign in again, nothing goes to the team or comes from it. What you change here waits on this device.'),
+    h('p', null, 'Until you sign in again, nothing goes to the team or comes from it. ' + (shown() ? 'What you change here waits on this device.' : 'Your own Vdex is not affected.')),
     noCode(),
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signInAgain() }, 'Sign in again'), h('button', { class: 'btn ghost', type: 'button', onclick: removeAsk }, `Remove ${name()} from this device`)));
   const why = goneWhy(); if (!why || !team) return null;
-  const t = team, [title, text] = OUT[why](name()), waiting = why === 'alert' ? [] : outbox.list(team).filter(i => i.kind === 'rec');
+  const t = team, [title, text] = OUT[why](name()), waiting = unsent();
   // The alert is not for ever: "Check again" has the device fetch the team's whole history afresh and verify it.
   const said = h('p', { class: 'org-out-said', role: 'status' });
   const again = why === 'alert' && typeof t.recheck === 'function' && h('button', { class: 'btn primary', type: 'button', onclick: async () => {
@@ -439,7 +448,7 @@ export function outNote() {
     if (ok === true) { again.closest('.actions').remove(); follow(); }
   } }, 'Check again');
   return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, title + '.')), h('p', null, text), said,
-    waiting.length ? h('div', { class: 'org-waiting' }, h('p', null, 'These changes had not been sent, so the team does not have them. Copy what you need:'), h('ul', null, waiting.map(i => h('li', null, h('strong', null, capital(String(i.what))), i.text ? h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text) : null)))) : null,
+    waiting.length ? h('div', { class: 'org-waiting' }, h('p', null, 'These changes had not been sent, so the team does not have them. Copy what you need:'), waitList(waiting)) : null,
     h('div', { class: 'actions' }, again, h('button', { class: 'btn danger', type: 'button', onclick: removeAsk }, `Remove ${name()} from this device`)));
 }
 // The alert cleared by a "Check again" of another tab (or of Account's note): the engine says so only with a change of

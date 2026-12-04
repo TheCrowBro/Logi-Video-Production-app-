@@ -129,13 +129,14 @@ export function leave(T = window.vdexTeam) {
 
 // A Leave while this device is signed out of its team: it cannot be sent, so the person is told what to do instead
 // (never "start again"); the team's copy stays until they choose.
-function signInFirst(name) {
+async function signInFirst(name) {
+  const shell = await import('./shell.js');
   const s = sheet('Sign in again first', h('div', { class: 'stack' },
     h('p', null, `This device is signed out of ${name}, so it cannot leave the team yet. Sign in again, then leave.`),
-    h('p', { class: 'muted small' }, `If you are no longer in ${name}, or it was deleted, no code will come: you can remove its copy from this device. Your own Vdex is not touched.`),
+    h('p', { class: 'muted small' }, shell.noCodeText(name)),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn primary', type: 'button', onclick: async () => { s.close(); (await import('./shell.js')).signInAgain(); } }, 'Sign in again'),
-      h('button', { class: 'btn ghost', type: 'button', onclick: async () => { s.close(); (await import('./shell.js')).removeAsk(); } }, `Remove ${name} from this device`),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); shell.signInAgain(); } }, 'Sign in again'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); shell.removeAsk(); } }, `Remove ${name} from this device`),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now'))));
 }
 
