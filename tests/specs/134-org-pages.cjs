@@ -471,6 +471,26 @@ async function stateGroup(browser, org, admin, m) {
   r = await m.page.evaluate(async () => { const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); document.querySelectorAll('.toast').forEach(x => x.remove()); try { document.querySelector('#page [data-fk="gear-import"]').click(); await new Promise(x => setTimeout(x, 800)); return { toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), sheet: [...document.querySelectorAll('.sheet')].map(s => s.getAttribute('aria-label')).join() }; } finally { t.usage = was; } });
   ok('…Import over the team’s quota says the team’s storage is full, and opens nothing that would speak of this device', /team’s storage is full/.test(r.toast) && !/Import equipment/.test(r.sheet), r);
   await closeAll(m.page);
+  // …a kit list another app hands to Vdex (Kit list for Equipment) says the same
+  r = await m.page.evaluate(async () => {
+    const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); document.querySelectorAll('.toast').forEach(x => x.remove());
+    try {
+      await (await import('./js/share-in.js')).arrived(new File(['name,serial\nTEAM-ONLY shared cam,SC1\n'], 'kit.csv', { type: 'text/csv' }));
+      const b = [...document.querySelectorAll('.sheet button')].find(x => /Kit list for Equipment/.test(x.textContent)); if (b) b.click();
+      await new Promise(x => setTimeout(x, 1200));
+      return { button: !!b, toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), sheet: [...document.querySelectorAll('.sheet')].map(x => x.getAttribute('aria-label')).join() };
+    } finally { t.usage = was; }
+  });
+  ok('…a kit list handed over by another app (Kit list for Equipment) says the team’s storage is full, in the same words, and opens no import', r.button && r.toast === 'Your team’s storage is full, so nothing can be imported until room is made: ask your admin.' && !/Import equipment/.test(r.sheet), r);
+  await closeAll(m.page);
+  // …and a team's storage that fills while the import is open: Add says so in the team's words
+  await m.page.evaluate(async () => { await (await import('./js/gear-import-ui.js')).openGearImport(); });
+  await m.page.waitForSelector('#gi-paste');
+  await m.page.fill('#gi-paste', 'TEAM-ONLY pasted cam\nTEAM-ONLY pasted light');
+  await m.page.click('.gi-use'); await m.page.waitForSelector('.gi-go');
+  r = await m.page.evaluate(async () => { const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); try { document.querySelector('.gi-go').click(); await new Promise(x => setTimeout(x, 400)); const f = [...document.querySelectorAll('.sheet .warn[role=alert]')].find(x => !x.hidden); return { full: f ? f.textContent : '', added: window.vdexTeam.team.db.gear.some(g => /TEAM-ONLY pasted/.test(g.name)) }; } finally { t.usage = was; } });
+  ok('…a team’s storage full when Add is pressed: the import says the team’s storage is full and whom to ask, not the space on this device; nothing is added', r.full === 'Your team’s storage is full, so nothing was added. Ask your admin to make room.' && !r.added, r);
+  await closeAll(m.page);
 
   // the workflow's "Hours logged" line has no arrow on a team's booking: hours are the person's own (§5.3), and nothing
   // of a team booking goes into the person's own copy through them
@@ -508,12 +528,23 @@ async function stateGroup(browser, org, admin, m) {
 
   // an import's Undo belongs to the Vdex it went into: in the other one it says so and stays, and back there it works
   r = await m.page.evaluate(async () => { const M = await import('./js/gear-import.js'), UI = await import('./js/gear-import-ui.js'), st = await import('./js/store.js'); const done = M.applyGearImport(M.planGearImport([{ name: 'TEAM-ONLY imported cam', serial: 'TI1' }])); UI.offerUndo(done, 'list.csv'); return { added: done.added, team: st.db.gear.some(g => g.name === 'TEAM-ONLY imported cam') }; });
+  const barThere = () => m.page.evaluate(() => !!document.querySelector('.undo-bar'));
+  const bar0 = await barThere();
   await showSpace(m, 'personal'); await sleep(300);
-  const undoIn = () => m.page.evaluate(async () => { document.querySelectorAll('.toast').forEach(x => x.remove()); const b = document.querySelector('.undo-bar .btn'); if (b) b.click(); await new Promise(x => setTimeout(x, 400)); const st = await import('./js/store.js'); return { bar: !!b, toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), still: !!document.querySelector('.undo-bar'), team: window.vdexTeam.team.db.gear.some(g => g.name === 'TEAM-ONLY imported cam'), shown: st.spaceShown() }; });
-  const away = await undoIn();
+  // Import… in each Vdex: its "Undo that import" line, and what pressing it does
+  const undoLine = () => m.page.evaluate(async () => {
+    document.querySelectorAll('.toast').forEach(x => x.remove());
+    await (await import('./js/gear-import-ui.js')).openGearImport();
+    const l = document.querySelector('.sheet .gi-last'), b = l && l.querySelector('button'); if (b) b.click();
+    await new Promise(x => setTimeout(x, 400));
+    const st = await import('./js/store.js'), out = { line: !!l, toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), team: window.vdexTeam.team.db.gear.some(g => g.name === 'TEAM-ONLY imported cam'), shown: st.spaceShown() };
+    document.querySelectorAll('.sheet').forEach(x => { const c = x.querySelector('.sheet-tools button:last-child'); if (c) c.click(); });
+    return out;
+  });
+  const away = { bar: await barThere(), ...(await undoLine()) };
   await showSpace(m, 'team'); await sleep(300);
-  const home = await undoIn();
-  ok('an import’s Undo tapped in the other Vdex says where the import went and stays; tapped back there it undoes it', r.team && away.bar && /went into your team’s Vdex/.test(away.toast) && !/nothing left to undo/.test(away.toast) && away.still && away.team && home.bar && /Import undone/.test(home.toast) && !home.team, { r, away, home });
+  const home = { bar: await barThere(), ...(await undoLine()) };
+  ok('an import’s Undo belongs to the Vdex it went into: its bar goes at a switch, the other Vdex’s Import… offers no Undo of it, and back there Import… undoes it', r.team && bar0 && !away.bar && !away.line && away.team && !home.bar && home.line && /Import undone/.test(home.toast) && !home.team, { r, bar0, away, home });
   await settle(m.page);
 
   // the timecode link: every message says which Vdex it is about; one about another is refused with a sentence
