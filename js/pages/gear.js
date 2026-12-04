@@ -120,8 +120,8 @@ export const gear = {
       root.replaceChildren(h('div', { class: db.gear.length > 200 ? 'gear-many' : null }, // a long list is laid out as it scrolls into view (styles.css)
         h('div', { class: 'page-head' }, h('h1', null, 'Equipment'), h('button', { class: 'btn primary', onclick: () => (S.view === 'kits' ? editKit() : edit()) }, S.view === 'kits' ? '+ New kit' : '+ Add')),
         h('div', { class: 'subactions' }, h('button', { class: 'btn ghost small', onclick: () => exportAssetRegister() }, '🧾 Asset register (CSV)'),
-          db.gear.length > 0 && h('button', { class: 'btn ghost small', 'data-fk': 'gear-list', onclick: () => gearList('openGearListBuilder'), title: 'A list to print or export with Out and In boxes: whole kits, single items, or the whole inventory' }, '📋 Gear list…'),
           h('button', { class: 'btn ghost small', 'data-fk': 'gear-import', onclick: importList, title: 'Bring in a kit list you already keep: a spreadsheet, an export from another app, or pasted text' }, '📥 Import…'),
+          db.gear.length > 0 && h('button', { class: 'btn ghost small', 'data-fk': 'gear-list', onclick: () => gearList('openGearListBuilder'), title: 'A list to print or export with Out and In boxes: whole kits, single items, or the whole inventory' }, '📋 Gear list…'),
           db.gear.length > 0 && h('button', { class: 'btn ghost small', onclick: shareList, title: 'Share the list, a kit or chosen items with a workmate, by link or QR code' }, '📤 Share…'),
           h('button', { class: 'btn ghost small', onclick: addFromLink, title: 'Add an equipment list someone shared with you from Vdex' }, '🔗 Add from a link')),
         h('div', { class: 'seg', role: 'tablist' },
