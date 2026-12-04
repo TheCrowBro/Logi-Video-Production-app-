@@ -76,7 +76,7 @@ export function renderList(L, { paged = false } = {}) {
   const blankRows = () => Array.from({ length: BLANK_LINES }, () => h('tr', { class: 'gl-blank' }, box(), h('td', { class: 'gl-item' }), box()));
   const tables = paged
     ? [...L.groups.map(([cat, rows], i) => h('table', { class: 'gl-table', 'aria-label': cat }, colgroup(), h('thead', null, i === 0 && cols(), catRow(cat)), h('tbody', null, itemRows(rows)))),
-      h('table', { class: 'gl-table', 'aria-label': ADDED }, colgroup(), h('thead', null, !L.groups.length && cols(), catRow(ADDED)), h('tbody', { class: 'gl-extra' }, blankRows()))]
+      h('table', { class: 'gl-table gl-keep', 'aria-label': ADDED }, colgroup(), h('thead', null, !L.groups.length && cols(), catRow(ADDED)), h('tbody', { class: 'gl-extra' }, blankRows()))]
     : h('table', { class: 'gl-table', 'aria-label': 'Gear list: ' + L.title }, colgroup(),
       h('thead', null, cols()),
       L.groups.map(([cat, rows]) => h('tbody', null, catRow(cat), itemRows(rows))),
@@ -106,7 +106,7 @@ const RULES = [
   ['.gl-table .gl-cat th', 'padding-top:14px;font-size:.74em;font-weight:700;letter-spacing:.14em;text-transform:uppercase;border-bottom:1.5px solid currentColor'],
   ['.gl-tick', 'display:inline-block;width:15px;height:15px;border:1.5px solid currentColor;border-radius:2px;box-sizing:border-box;vertical-align:middle'],
   ['.gl-item', 'overflow-wrap:anywhere'], ['.gl-qty', 'white-space:nowrap'], ['.gl-note', 'display:block;font-size:.8em;opacity:.75'],
-  ['.gl-blank td', 'height:30px'], ['.gl-table tr', 'break-inside:avoid'], ['.gl-table thead', 'display:table-header-group'],
+  ['.gl-blank td', 'height:30px'], ['.gl-table tr', 'break-inside:avoid'], ['.gl-table thead', 'display:table-header-group'], ['.gl-keep', 'break-inside:avoid'], // the blank lines together on one page
   ['.gl-sign', 'margin-top:18px;display:grid;gap:16px;break-inside:avoid'],
   ['.gl-sign-row', 'display:grid;grid-template-columns:auto 1fr auto minmax(6em,.6fr);gap:4px 8px;align-items:end'], ['.gl-sign-row b', 'grid-column:1/-1'],
   ['.gl-sign-row span', 'font-size:.85em;opacity:.8'], ['.gl-sign-row .gl-line', 'border-bottom:1px solid currentColor;height:1.3em;opacity:1'],

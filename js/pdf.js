@@ -150,7 +150,8 @@ export function makePdf({ title = '', blocks = [], footer = '', paper = 'a4' }) 
       };
       y -= 6; head();
       for (const g of b.groups || []) { if (!(g.rows || []).length) continue; current = g.heading || ''; if (current) heading(current, measure(g.rows[0]).hgt); g.rows.forEach(row); }
-      if (b.blank) { current = b.blankHeading || ''; if (current) heading(current, 26); for (let i = 0; i < b.blank; i++) row({ text: '', blank: true }); }
+      // The blank lines are kept together: the heading moves to the next page with all of them rather than leave one behind.
+      if (b.blank) { current = b.blankHeading || ''; if (current) heading(current, 26 * b.blank); else if (y - 26 * b.blank < M + FOOT) { newPage(); head(); } for (let i = 0; i < b.blank; i++) row({ text: '', blank: true }); }
       y -= 4;
     }
     else if (b.type === 'sign') {
