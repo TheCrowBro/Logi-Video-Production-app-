@@ -177,10 +177,10 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       await org.flush(); await org.alarm({ team: pat.tid });
       await org.skew(20 * DAY_); await org.alarm({ team: pat.tid }); await org.alarm({ team: pat.tid });
       const b20 = (await pat.api('GET', T + '/billing')).body, p20 = await org.peek({ team: pat.tid });
-      ok('while nothing is on sale a team\'s trial does not run out: 20 days on it is still on its trial, the time is noted, and nobody is warned', b20.state === 'trial' && Number.isFinite(p20.pausedAt) && !org.mail.some(m => m.to === pat.email && /trial/i.test(m.subject)), J([ends0, b20, p20.pausedAt, org.mail.map(m => m.subject)]));
+      ok('while nothing is on sale a team\'s trial does not run out: 20 days on it is still on its trial, the time is noted, and nobody is warned', b20.state === 'trial' && Number.isFinite(p20.unsoldAt) && !p20.pausedAt && !org.mail.some(m => m.to === pat.email && /trial/i.test(m.subject)), J([ends0, b20, p20.unsoldAt, p20.pausedAt, org.mail.map(m => m.subject)]));
       await org.set({ vars: SHOP }); await org.alarm({ team: pat.tid });
       const on = (await pat.api('GET', T + '/billing')).body, p21 = await org.peek({ team: pat.tid });
-      ok('…and once something is on sale the time that stood still is added: the trial ends about 20 days later than it would have (a stop is given back with a day more), and the clock runs again', on.state === 'trial' && on.trialEnds >= ends0 + 19 * DAY_ && on.trialEnds <= ends0 + 23 * DAY_ && !p21.pausedAt, J([ends0, on, p21.pausedAt]));
+      ok('…and once something is on sale the time that stood still is added: the trial ends about 20 days later than it would have (a stop is given back with a day more), and the clock runs again', on.state === 'trial' && on.trialEnds >= ends0 + 19 * DAY_ && on.trialEnds <= ends0 + 23 * DAY_ && !p21.unsoldAt && !p21.pausedAt, J([ends0, on, p21.unsoldAt]));
       await org.skew(0);
     }
 

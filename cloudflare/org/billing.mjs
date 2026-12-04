@@ -190,7 +190,10 @@ export const soon = team => team.object.state.waitUntil(team.setAlarm(Date.now()
 const pauses = new WeakMap();
 export function clock(team) {
   const t = team.now(); let p = pauses.get(team.object);
-  if (!p || t - p.at > MIN || t < p.at) { p = { at: t, since: team.object.kv('pausedAt') || 0 }; pauses.set(team.object, p); }
+  if (!p || t - p.at > MIN || t < p.at) { // stood still since a stop (`pausedAt`), or since nothing was on sale (`unsoldAt`)
+    const since = Math.min(team.object.kv('pausedAt') || Infinity, team.object.kv('unsoldAt') || Infinity);
+    p = { at: t, since: since === Infinity ? 0 : since }; pauses.set(team.object, p);
+  }
   return p.since ? Math.min(t, p.since) : t;
 }
 export const awake = (team, t) => pauses.set(team.object, { at: t, since: 0 }); // the open alarm has added the time: the clock runs again
