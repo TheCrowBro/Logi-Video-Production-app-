@@ -549,6 +549,17 @@ async function stateGroup(browser, org, admin, m) {
 
   // the timecode link: every message says which Vdex it is about; one about another is refused with a sentence
   await m.page.evaluate(() => import('./js/pages/tcnotes.js')); await admin.page.evaluate(() => import('./js/pages/tcnotes.js'));
+  // (each hello, sent or taken in, with the Vdex showing at that moment: what a failure of the two hello cases below
+  // reports, since each failed once under load with the link still up and no sentence, and did not come back in loops)
+  const hellos = d => d.page.evaluate(async () => {
+    if (window.__hellos) return; window.__hellos = [];
+    const st = await import('./js/store.js'), note = (dir, s) => { try { const x = JSON.parse(s); if (x.t === 'hello') window.__hellos.push(dir + ' ' + x.sp + ', showing ' + st.spaceShown()); } catch (e) { /* not ours */ } };
+    const s0 = RTCDataChannel.prototype.send, a0 = RTCDataChannel.prototype.addEventListener;
+    RTCDataChannel.prototype.send = function (s) { note('out', s); return s0.call(this, s); };
+    RTCDataChannel.prototype.addEventListener = function (type, fn, o) { if (type === 'message') { const f = fn; fn = e => { note('in', e.data); return f(e); }; } return a0.call(this, type, fn, o); };
+  });
+  const heardSaid = d => d.page.evaluate(() => window.__hellos || []);
+  await hellos(m); await hellos(admin);
   await showSpace(admin, 'personal');
   const offer = await admin.page.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
   const answer = await m.page.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), offer);
@@ -561,7 +572,7 @@ async function stateGroup(browser, org, admin, m) {
     r = await m.page.evaluate(async () => { const st = await import('./js/store.js'), l = await import('./js/link.js'); return { team: st.db.logs.some(x => x.id === 'lk1'), mine: st.personalDb().logs.some(x => x.id === 'lk1'), error: l.link.error, toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|') }; });
     ok('a log from a device showing another Vdex is refused: kept in neither of the member’s, with a sentence', !r.team && !r.mine && /showing another Vdex than this one/.test(r.error) && /showing another Vdex than this one/.test(r.toast), r);
     const told = await admin.page.evaluate(() => import('./js/link.js').then(l => l.link.error));
-    ok('…and the device in the other Vdex is told the same from the member’s hello, though the member sent it nothing', /showing another Vdex than this one/.test(told), told);
+    ok('…and the device in the other Vdex is told the same from the member’s hello, though the member sent it nothing', /showing another Vdex than this one/.test(told), { told, admin: await heardSaid(admin), m: await heardSaid(m) });
     // (as when the browser's list of fetched files is full, and the shell cannot tell link.js was ever loaded)
     await admin.page.evaluate(() => performance.clearResourceTimings());
     // (which Vdex showed when the link was closed: the shell closes it before the switch, §5.6)
@@ -598,7 +609,7 @@ async function stateGroup(browser, org, admin, m) {
   await m.page.evaluate(code => import('./js/link.js').then(l => l.acceptAnswer(code)), a3);
   const heard = await tryFor(() => older.page.evaluate(() => window.__raw.includes('hello')), 15000);
   await sleep(2500);
-  r = { heard, got: await older.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), toast: await m.page.evaluate(() => [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|')) };
+  r = { heard, got: await older.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), hellos: await heardSaid(m), toast: await m.page.evaluate(() => [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|')) };
   ok('a linked device that does not say which Vdex it shows (an older Vdex) gets no log, script or prompter message of the team; the link ends, saying why', heard && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error) && /older Vdex/.test(r.toast), r);
   await m.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));
   await older.ctx.close();
