@@ -101,8 +101,9 @@ export class Mailbox extends RealMailbox {
 export class Meter extends RealMeter {
   async fetch(request) {
     const p = new URL(request.url).pathname;
+    if (!p.startsWith('/_')) this.calls = (this.calls || 0) + 1; // how often anything called the one Meter
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true }); }
-    if (p === '/_peek') return json({ mail: rows(this, 'SELECT * FROM mail'), req: rows(this, 'SELECT * FROM req'), trials: rows(this, 'SELECT * FROM trials'), teams: rows(this, 'SELECT * FROM teams'), subs: rows(this, 'SELECT * FROM subs'), lastweek: rows(this, 'SELECT * FROM lastweek'), owed: rows(this, 'SELECT * FROM owed') });
+    if (p === '/_peek') return json({ calls: this.calls || 0, mail: rows(this, 'SELECT * FROM mail'), req: rows(this, 'SELECT * FROM req'), trials: rows(this, 'SELECT * FROM trials'), teams: rows(this, 'SELECT * FROM teams'), subs: rows(this, 'SELECT * FROM subs'), lastweek: rows(this, 'SELECT * FROM lastweek'), owed: rows(this, 'SELECT * FROM owed') });
     return super.fetch(request);
   }
 }

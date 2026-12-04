@@ -156,6 +156,14 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       ok('a device told `busy-day` is answered `busy-day` by the Worker after that, without calling the team\'s object (each call is billed)', tries.every(r => r.status === 429 && r.body.error === 'busy-day' && r.body.retry > 0) && c1 === c0 + 1, J([tries.map(r => r.status), c1 - c0]));
       ok('…for a while only (then the object is asked again); and the admin\'s entries that put the team right are never held back by it', fix.status === 200 && later.status === 403 && c2 === c1 + 2, J([fix.status, later.status, later.body.error, c2 - c1]));
     }
+
+    /* ------------------------- the team check does not reach the one Meter each time (review 12) ------------------------- */
+    {
+      const mo = await org.person('mo@cost13.example'); await mo.signIn('start');
+      const m0 = (await org.peek({ meter: 1 })).calls, checks = []; for (let i = 0; i < 10; i++) checks.push(await mo.api('POST', '/teams/check'));
+      const m1 = (await org.peek({ meter: 1 })).calls;
+      ok('a signed-in device that asks again and again whether it may start a team reaches the one Meter at most once a minute, not each time', checks.every(r => r.status === 200 && r.body.trial === 'free') && m1 - m0 <= 1, J([checks.map(r => r.body.trial), m1 - m0]));
+    }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
     process.exitCode = 1;

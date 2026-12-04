@@ -95,7 +95,9 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
 
     /* ==================================== trials: +tags, dots, places (SEC-03) ==================================== */
     {
-      const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '3' }, limits: { authStartMs: 0, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50 } });
+      // (The Worker keeps the Meter's answer to a team check for a minute, spec 139-org-cost; here the cases change the
+      // trial settings between checks from one requester, so it is asked each time: trialPeekMs 0.)
+      const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '3' }, limits: { authStartMs: 0, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, trialPeekMs: 0 } });
       // An address is sent 4 codes a day, whoever asks: the 5th asker is answered the same and nothing is sent.
       const T0 = org.K.proto.ORG_TERMS_VERSION, asks = [];
       for (let i = 1; i <= 5; i++) { asks.push(await org.fetch('/org/auth/start', { method: 'POST', ip: '10.61.0.' + i, body: { email: 'many@asks.example', purpose: 'start', terms: T0 } })); await org.settle(); }
