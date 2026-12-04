@@ -602,7 +602,8 @@ async function stateGroup(browser, org, admin, m) {
   const olderInit = () => {
     window.__raw = [];
     const send0 = RTCDataChannel.prototype.send, add0 = RTCDataChannel.prototype.addEventListener;
-    RTCDataChannel.prototype.send = function (s) { try { const x = JSON.parse(s); if (x.t === 'hello') { delete x.sp; s = JSON.stringify(x); } } catch (e) { /* as it is */ } return send0.call(this, s); };
+    // (window.__noSp: no message names a Vdex, as from a Vdex older than the link's Vdex check; otherwise only the hello)
+    RTCDataChannel.prototype.send = function (s) { try { const x = JSON.parse(s); if (x.t === 'hello' || window.__noSp) { delete x.sp; s = JSON.stringify(x); } } catch (e) { /* as it is */ } return send0.call(this, s); };
     RTCDataChannel.prototype.addEventListener = function (type, fn, o) { if (type === 'message') { const f = fn; fn = e => { try { const x = JSON.parse(e.data); window.__raw.push(x.t === 'c' ? 'chunk' : x.t); } catch (er) { /* not ours */ } return f(e); }; } return add0.call(this, type, fn, o); };
   };
   const older = await newDevice(browser, { init: olderInit });
@@ -610,25 +611,31 @@ async function stateGroup(browser, org, admin, m) {
   const o3 = await m.page.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
   const a3 = await older.page.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), o3);
   await m.page.evaluate(code => import('./js/link.js').then(l => l.acceptAnswer(code)), a3);
-  const heard = await tryFor(() => older.page.evaluate(() => window.__raw.includes('hello')), 15000);
+  // (the member may end the link before its own hello has gone out: it heard the older Vdex's first, and the older
+  // Vdex then hears nothing at all. That the link was made shows in the sentence, which only a hello brings.)
+  const heard = await tryFor(async () => (await older.page.evaluate(() => window.__raw.includes('hello'))) || (await m.page.evaluate(() => import('./js/link.js').then(l => l.link.status === 'idle'))), 15000);
   await sleep(2500);
   r = { heard, got: await older.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), hellos: await heardSaid(m), toast: await m.page.evaluate(() => [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|')) };
-  ok('a linked device that does not say which Vdex it shows (an older Vdex) gets no log, script or prompter message of the team; the link ends, saying why', heard && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error) && /older Vdex/.test(r.toast), r);
+  ok('a linked device that does not say which Vdex it shows (an older Vdex) gets no log, script or prompter message of the team; the link ends, saying why', !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error) && /older Vdex/.test(r.toast), r);
   await m.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));
   await older.ctx.close();
   // the same, when the member's browser loses the older Vdex's hello (it came before the member's own channel had opened,
-  // as on a busy machine): the first hello each device hears is answered with its own once more, so the link still ends
-  const older2 = await newDevice(browser, { init: olderInit });
-  await m.page.evaluate(() => { window.__loseHello = 1; });
-  const o4 = await m.page.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
-  const a4 = await older2.page.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), o4);
-  await m.page.evaluate(code => import('./js/link.js').then(l => l.acceptAnswer(code)), a4);
-  const heard2 = await tryFor(() => older2.page.evaluate(() => window.__raw.includes('hello')), 15000);
-  await sleep(2500);
-  r = { heard: heard2, got: await older2.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), lost: await m.page.evaluate(() => window.__loseHello), hellos: await heardSaid(m) };
-  ok('…also when the member’s browser loses the older Vdex’s first hello: the older Vdex answers the member’s hello with its own again, and the link ends, saying why', heard2 && r.lost === 0 && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error), r);
-  await m.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));
-  await older2.ctx.close();
+  // as on a busy machine): a hello that asks is answered; and from a Vdex older than the check, whose hellos are all
+  // lost, the first message that names no Vdex ends the link as its hello would have
+  for (const [lose, noSp, name] of [[1, false, 'the member’s browser loses the older Vdex’s first hello: the member’s hello asks for another'], [99, true, 'every hello of a Vdex that names no Vdex in any message is lost: its first other message']]) {
+    const older2 = await newDevice(browser, { init: olderInit });
+    if (noSp) await older2.page.evaluate(() => { window.__noSp = true; });
+    await m.page.evaluate(n => { window.__loseHello = n; }, lose);
+    const o4 = await m.page.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
+    const a4 = await older2.page.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), o4);
+    await m.page.evaluate(code => import('./js/link.js').then(l => l.acceptAnswer(code)), a4);
+    const heard2 = await tryFor(async () => (await older2.page.evaluate(() => window.__raw.includes('hello'))) || (await m.page.evaluate(() => import('./js/link.js').then(l => l.link.status === 'idle'))), 15000);
+    await sleep(2500);
+    r = { heard: heard2, got: await older2.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), lost: await m.page.evaluate(() => window.__loseHello), hellos: (await heardSaid(m)).slice(-4) };
+    ok('…also when ' + name + ': no log, script or prompter message of the team, and the link ends, saying why', r.lost < lose && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error), r);
+    await m.page.evaluate(() => { window.__loseHello = 0; return import('./js/link.js').then(l => l.unlink(true)); });
+    await older2.ctx.close();
+  }
   for (const d of [admin, m]) ok('no script error, walkthroughs and the link (' + d.email + ')', real(d).length === 0, real(d));
 }
 
