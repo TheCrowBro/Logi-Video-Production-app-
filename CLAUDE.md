@@ -56,3 +56,20 @@ Who publishes what on crowmade.app:
 - `/journee/` (and the old `/littlelog/` addresses): Little Journee's own Worker, published from the Children-Schedule-App repository.
   Never publish Little Journee's pages from here.
 - Vdex itself: https://vdex.crowmade.app, a Worker of its own, published from this repository's main branch by CI (point 3 above).
+
+## laurenceofcinema.com (the owner's videography website)
+
+On 4 December 2026 the owner put the "Cloudflare Website Maintenance" session in charge of laurenceofcinema.com as well, with the
+final say on its design (look, layout and structure), as for crowmade.app. The session that builds it ("Videography Website",
+session_016kxM2zx2mu2wzDUdkGRDkk) keeps its content right and asks before changing the design.
+
+- Source: TheCrowBro/laurenceofcinema-site (`main` is what is live); its CLAUDE.md and README.md are the rules. Hosting: the
+  Cloudflare Pages project `laurenceofcinema` and the mail Worker `laurenceofcinema-mail`. Domains: laurenceofcinema.com (www and
+  lawrenceofcinema.com redirect there).
+- Publish with its `tools/deploy.sh` after committing; check with `node scripts/check-site.cjs https://laurenceofcinema.com <folder>`
+  (every check should pass; it never sends a real email).
+- The owner's rules there: Workday content only on the hidden /portfolio (the build fails otherwise); prices only on Weddings;
+  no test inquiries to the owner's inbox without asking; US spelling.
+- Cloudflare's edge keeps PDFs for 4 hours: after changing the collections PDF, bump the date on `COLLECTIONS_PDF` in `src/App.tsx`.
+- Include it in every site review: read the Videography Website session, fetch the repository, read the live site and its
+  Cloudflare deployments, and tell the owner what changed before editing or publishing.
