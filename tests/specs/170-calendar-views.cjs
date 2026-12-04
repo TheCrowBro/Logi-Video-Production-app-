@@ -90,6 +90,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('3 days pressed shows the day and the two after it, and is kept on this device', (await title()) === '12–14 Jan 2027' && (await views()).includes('3 days*') && (await page.evaluate(() => localStorage.getItem('logi-cal-view'))) === 'three', await title());
   const span = await page.evaluate(() => { const el = document.querySelector('#bk-ev-cv-c-any'); return el && { col: el.style.gridColumn, from: el.classList.contains('bk-any-from') }; });
   ok('a booking over several days with no time is one pill across its days, marked as begun before the first day shown', span && /1 \/ 3/.test(span.col) && span.from, JSON.stringify(span));
+  ok('three days: each day shaded for its own venue, and the legend names a day it could not shade', (await page.locator('.bk-col[data-day="2027-01-12"] .bk-sun').count()) > 0 && (await page.locator('.bk-col[data-day="2027-01-14"] .bk-sun').count()) === 0 && /No sun shading on Thu,? 14 Jan/.test(await page.locator('.bk-sun-legend').innerText()), await page.locator('.bk-sun-legend').innerText());
   ok('every view stays inside a 360 px phone', await wide());
   await step(1);
   ok('› steps three days', (await title()) === '15–17 Jan 2027');

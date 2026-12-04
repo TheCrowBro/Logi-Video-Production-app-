@@ -430,7 +430,7 @@ function sunShade(iso, from, to, hh) {
 }
 // The shading in words, under the grid: what each tint is, whose sun it is, and what "+1" on an hour means.
 function sunLegend(R, past) {
-  const places = R.days.map(iso => ({ iso, ...sunPlace(iso) })), shaded = places.filter(p => p.loc && !otherClock(p.iso, p.loc)), far = places.filter(p => otherClock(p.iso, p.loc));
+  const places = R.days.map(iso => ({ iso, ...sunPlace(iso) })), shaded = places.filter(p => p.loc && !otherClock(p.iso, p.loc)), far = places.filter(p => otherClock(p.iso, p.loc)), none = places.filter(p => !p.loc);
   const venue = p => { const v = p.b && p.b.venueId && db.venues.find(x => x.id === p.b.venueId); return v ? v.name : 'the venue'; };
   const whose = shaded.length === 0 ? '' : R.days.length === 1 ? (shaded[0].loc.venue ? `Sun at ${venue(shaded[0])}.` : 'Sun at your saved location.')
     : shaded.every(p => !p.loc.venue) ? 'Sun at your saved location.' : 'Sun at each day’s venue, or your saved location.';
@@ -438,5 +438,6 @@ function sunLegend(R, past) {
     shaded.length > 0 && [h('span', null, h('i', { class: 'bk-swatch bk-sun-gold', 'aria-hidden': 'true' }), ' Golden hour'), h('span', null, h('i', { class: 'bk-swatch bk-sun-dark', 'aria-hidden': 'true' }), ' Sun down'), h('span', null, whose)],
     far.length > 0 && h('span', null, `No sun shading ${R.days.length === 1 ? 'here' : 'on ' + far.map(p => fmtShort(p.iso)).join(', ')}: the venue is on another clock.`),
     !shaded.length && !far.length && h('span', null, 'No sun shading: no place to reckon it for. Pin the venue on its map, or set your location in Settings → Field tool defaults.'),
+    shaded.length > 0 && none.length > 0 && h('span', null, `No sun shading on ${none.map(p => fmtShort(p.iso)).join(', ')}: no venue pinned on its map, and no location saved.`),
     past && h('span', null, h('b', null, '+1'), ' after midnight: the next morning.'));
 }

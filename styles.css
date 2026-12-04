@@ -930,7 +930,7 @@ html[data-motion=off] .back-btn::after, html[data-motion=bar] .back-btn::after {
 .bk-view:focus-visible { outline-offset: -3px; } /* inside the button: the row would clip a ring around it */
 /* What a view draws: a swipe across it steps on or back, a scroll up or down is the page's. */
 .bk-body { min-width: 0; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
-.bk-filters { margin: 10px 0 0; padding-bottom: 0; }
+.bk-filters { flex-wrap: wrap; margin: 10px 0 0; padding-bottom: 0; } /* three chips: they wrap rather than scroll out of sight at large text */
 .bk-day-head { margin-top: 4px; }
 .bk-cal-wait { min-height: 60vh; }
 /* two weeks and the week: taller squares with each booking's time and name on every screen. A square is a container:
