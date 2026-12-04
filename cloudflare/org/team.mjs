@@ -126,6 +126,10 @@ export class Team {
     if (st.ended) refuse(known ? 'ended' : 'forbidden', known ? this.proof(st, x) : {});
     if (!mid) { if (soft) return null; refuse(known ? 'removed' : 'forbidden', known ? this.proof(st, x) : {}); }
     const m = st.members[mid];
+    // A sign-in acts only for its own address: someone who signs in on a member's device with an address of their own
+    // (a shared or unlocked computer) is not that member, and signs in again with the member's address to be one.
+    // (A socket's ticket was given to a request that passed this check: its device is all the ticket names.)
+    if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
     return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
   // The device's kind ('web', 'play', 'ios', 'desktop'): its latest sign-in's, from its token (a socket's ticket carries
@@ -222,7 +226,7 @@ export class Team {
     let x; try { x = JSON.parse(request.headers.get('x-org') || '{}'); } catch { x = {}; }
     this.tid = x.tid || this.tid;
     try {
-      const me = this.device({ did: x.did, kind: x.kind }), t = now();
+      const me = this.device({ did: x.did, kind: x.kind, ticketed: true }), t = now();
       if (this.one('SELECT id FROM tickets WHERE id = ?', String(x.id))) refuse('unauthorised');
       this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?, 1)', String(x.id), 'live', t + 2 * LIMITS.ticketSeconds * 1e3);
       if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
@@ -974,7 +978,8 @@ export class Team {
     return this.serial(async () => {
       const me = this.admin(x), st = me.st;
       if (!isObj(b.entry) || b.entry.op !== 'end') refuse('bad-request');
-      const code = await mailbox(this.env, x.ah, 'code', { ah: x.ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });
+      const ah = st.members[me.mid].ah; // the code is the admin's own, from the admin's own mailbox (device() holds x.ah to it)
+      const code = await mailbox(this.env, ah, 'code', { ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });
       if (code.status !== 200) refuse(code.body.error === 'tries' ? 'tries' : 'code');
       // The entry is checked first, as any is; then S2 (§12) cancels the team's subscriptions at Stripe, before its data
       // goes (a refusal there keeps the team); then the log takes it (rulings-7, 10).

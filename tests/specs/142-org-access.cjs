@@ -92,6 +92,24 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       ok('one requester is sent at most 3 of an address\'s 4 codes a day, answered the same each time; the 4th goes to an ask from elsewhere', asks.every(r => r.status === 200 && r.body.sent === true) && mine === 3 && other.status === 200 && sentTo(victim) - before === 4, J([asks.map(r => r.body), mine, sentTo(victim)]));
       void pat;
     }
+    /* ============ b: a sign-in acts only for its own address (review item 8) ============ */
+    if (want('b')) {
+      const org = await open({ vars: VARS, limits: ROOMY });
+      const pat = await adminOf(org, 'pat@shared.example'), T = '/t/' + pat.tid;
+      const before = await pat.api('GET', T + '/sync');
+      // Someone else at the admin's unlocked computer signs in there with their own address: the device's keys are
+      // the admin's device's, the token is for another address.
+      const sam = Object.assign(Object.create(Object.getPrototypeOf(pat)), pat, { email: 'sam@shared.example', token: null });
+      const signed = await sam.signIn('start');
+      const sync = await sam.api('GET', T + '/sync'), ticket = await sam.api('POST', T + '/live-ticket'), log = await sam.api('GET', T + '/log');
+      ok('a team refuses a token for another address on a device it knows (`unauthorised`): it acts only for the address its member was let in with', signed.status === 200 && before.status === 200 && [sync, ticket, log].every(r => r.status === 401 && r.body.error === 'unauthorised'), J([signed.status, sync.status, sync.body, ticket.status, log.status]));
+      // Deleting the team: the code must come from the admin's own mailbox, never from the address the token is for.
+      await org.fetch('/org/auth/start', { method: 'POST', ip: sam.ip, body: { email: sam.email, purpose: 'forget' } }); await org.settle();
+      const samCode = await org.codeFor(sam.email), entry = await sam.entry('end', {});
+      const end = await sam.api('POST', T + '/end', { entry, code: samCode || '000000' }), still = await pat.api('GET', T + '/sync');
+      const live = await pat.live(), hello = await live.wait('hello'); live.close();
+      ok('…so the team cannot be deleted from it with a code sent to that other address; the admin\'s own sign-in still works, socket and all', end.status === 401 && still.status === 200 && !!hello, J([end.status, end.body, still.status, !!hello]));
+    }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
     process.exitCode = 1;
