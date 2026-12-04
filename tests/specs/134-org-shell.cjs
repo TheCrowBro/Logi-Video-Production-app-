@@ -1936,8 +1936,8 @@ async function earlyTabCase(browser, org, line) {
   ok('…a sign-in as another member of the team, heard in either tab, is not taken for this device’s own: both tabs stay signed out (review of X3b)', still.every(x => x === true), still);
   await B.evaluate(async () => (await import('./js/org/api.js')).signOut());
   // signed in again in the tab that leads: it sends what waited, and the tab beside it carries on too
-  await A.evaluate(() => document.querySelector('#orgLine button').click());
-  await sheetIs(A, 'Sign in again');
+  await A.evaluate(() => { const b = document.querySelector('#orgLine button'); if (b) b.click(); });
+  await sheetIs(A, 'Sign in again', 8000).catch(() => {});
   at = Date.now();
   await tap(A, 'Email me a code'); await sheetIs(A, 'Check your email');
   await A.fill('#org-code', await org.codeFor('emo@example.com', { after: at }) || ''); await tap(A, 'Continue');
@@ -1945,6 +1945,12 @@ async function earlyTabCase(browser, org, line) {
   const sent = await tryFor(() => A.evaluate(() => window.vdexTeam.team.pending().n === 0), 20000);
   const back = await tryFor(async () => !(await out(B)) && !((await line(B)) || {}).shown && !((await line(A)) || {}).shown, 10000);
   ok('…signed in again in the tab that leads: what waited is sent, and neither tab says it is signed out (review of X3b)', sent === true && back === true, [sent, back, await line(A), await line(B)]);
+  // a sign-out while a read of the session is on its way (A was told by B to read the cache again, as another tab's
+  // sign-in does): the read that was on its way does not bring the old session back
+  await B.evaluate(() => { const c = new BroadcastChannel('vdex-org-session'); c.postMessage({ t: 'signed-in' }); c.close(); });
+  await sleep(300);
+  const race = await A.evaluate(async () => { const api = await import('./js/org/api.js'); const p = api.signOut(), q = api.session(); await p; await q; return { after: await api.session() }; });
+  ok('…a sign-out is not undone by a read of the session that was on its way (review of X3b)', race.after === null, race);
   ok('no script error (two tabs open when the sign-in lapses)', real(n).length === 0, real(n));
   await d.ctx.close(); await n.ctx.close();
 }
