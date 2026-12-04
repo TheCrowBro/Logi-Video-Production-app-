@@ -17,6 +17,14 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.6.1', date: '2026-12-04', big: false,
+    fixed: [
+      'A tap, click or press is no longer lost when the page is drawn again at that moment (when a sync or a change from another device arrives): the page waits until you let go.',
+      'On a phone or tablet, the page is drawn again after your tap, not just before it, so the tap lands on what was under your finger.',
+      'A box whose text you selected to type over keeps the selection when the page is drawn again, so what you type replaces it.',
+    ],
+  },
+  {
     version: '1.6.0', date: '2026-12-02', big: true,
     new: [
       'The teleprompter is run by three buttons at its top: Edit, Prompt and Controls. Beside them: how many words there are and how long they take at your speed, the camera’s timecode, the shortcuts (?) and full screen.',
