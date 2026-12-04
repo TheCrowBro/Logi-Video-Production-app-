@@ -89,7 +89,17 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const DAYS = ms => ms / 864e5, MiB = 1024 * 1024, GiB = 1024 * MiB;
   const walkDir = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.name === 'node_modules' ? [] : e.isDirectory() ? walkDir(d + '/' + e.name) : /\.(m?js|cjs)$/.test(e.name) ? [d + '/' + e.name] : []));
   const has = (f, re) => ({ f, re }), lacks = (dir, re) => ({ dir, re, lacks: true });
+  // Numbers read from the code where they are not a named constant: the sign-in code's digits (from the smallest and
+  // largest code sixDigits() can make), how long an address's empty record waits (every alarm the Mailbox sets: two
+  // different ones read as NaN, so the page's one number cannot match both), and the newest-N lists the server keeps.
+  const DIGITS = (() => { const m = /const sixDigits = \(\) => String\((\d+) \+ \([^%]*% (\d+)\)\)/.exec(src(MB)); if (!m) return NaN; const lo = String(Number(m[1])), hi = String(Number(m[1]) + Number(m[2]) - 1); return lo.length === hi.length ? lo.length : NaN; })();
+  const MB_WAIT = (() => { const all = [...src(MB).matchAll(/setAlarm\(Date\.now\(\) \+ (\d+) \* DAY\)/g)].map(m => Number(m[1])); return all.length && all.every(n => n === all[0]) ? all[0] : NaN; })();
+  const newest = (f, re) => Number((re.exec(src(f)) || [])[1]);
+  // Exactly one use of a name in a file: a promise that rests on something the code does NOT do yet (it fails, and the
+  // page is read again, the day the code adds a second use).
+  const once = (f, word) => has(f, new RegExp(`^(?![\\s\\S]*${word}[\\s\\S]*${word})[\\s\\S]*${word}`));
   // [pattern in the sentence with one number captured per group, the value(s) the code gives]
+  const KEEP = [/and (\d+) days after the admin deletes it/, DAYS(constOf(T, 'KEPT_AFTER_END'))]; // a thing the server keeps for a week after the admin deletes a team (destroy())
   const MAP = {
     sealed: { sec: '§3.1, §8.3', code: [has(ENV, /encrypt\(\{ name: 'AES-GCM'/), has(P, /dir: 'team',\s+\/\/ dir:<mid>  a member's name and address/), has(P, /team: 'team',\s+\/\/ team:main \(name/)] },
     'sealed-short': { sec: '§3.1', code: [has(ENV, /encrypt\(\{ name: 'AES-GCM'/)] },
@@ -101,33 +111,38 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'pages-keys': { sec: '§13.2', code: [has(P, /export const scopesFor = \(role, pages\) =>/), has(LOGJS, /pages/)] },
     sizes: { sec: '§3.3, §3.4 point 8', code: [has(P, /export const padTo = /)] },
     'limit-code': { sec: '§3.4 point 1', code: [has('package.json', /"js\/\*\*"/)] },
-    'limit-auto': { sec: '§3.4 point 2, §11.3', code: [has(LOGJS, /an admin device is never let in automatically/), has(MA, /A new device joined your team on Vdex/), has(T, /'device'/), has(P, /ADMIT_VIA = freeze\(\['auto', 'admin', 'link', 'recovery'\]\)/), has(P, /ADMISSION = freeze\(\['auto', 'strict'\]\)/)] },
+    'limit-auto': { sec: '§3.4 point 2, §11.3', code: [has(LOGJS, /an admin device is never let in automatically/), has(MA, /A new device joined your team on Vdex/), has(T, /'device'/), has(P, /ADMIT_VIA = freeze\(\['auto', 'admin', 'link', 'recovery'\]\)/), has(P, /ADMISSION = freeze\(\['auto', 'strict'\]\)/)], num: [[/the (\d+)-digit code/, DIGITS]] },
+    'limit-fake': { sec: '§3.4 point 2, §6.7', code: [has(P, /pack: '\/t\/:t\/pack\/:mid',/), has(P, /pack: 'VXP1'/), has('js/org/keys.js', /against the log/)] },
     'limit-removed': { sec: '§3.4 point 3, §7.4', code: [has(P, /rotate: 'rotate',/)] },
     'limit-server': { sec: '§3.4 point 6, §7.6', code: [has(P, /pv: 16/), has(ENV, /pv/)] },
     'limit-device': { sec: '§3.2, §5.4', code: [has(MEM, /'Remove'/)] },
     'server-intro': { sec: '§3.3, §10.3', code: [has(SE, /export async function sealText/), has(SE, /HMAC/), has(WR, /"class_name": "Team"/)] },
-    't-log': { sec: '§10.4 log', code: [has(T, /CREATE TABLE IF NOT EXISTS log \(n INTEGER PRIMARY KEY, h TEXT, entry TEXT\)/), has(P, /terms: 'terms',/), has(LOGJS, /JOIN_KEYS = \[[^\]]*'terms'/)], num: [[/(\d+) more days/, DAYS(constOf(T, 'KEPT_AFTER_END'))]] },
+    't-log': { sec: '§10.4 log', code: [has(T, /CREATE TABLE IF NOT EXISTS log \(n INTEGER PRIMARY KEY, h TEXT, entry TEXT\)/), has(P, /terms: 'terms',/), has(LOGJS, /JOIN_KEYS = \[[^\]]*'terms'/)], num: [KEEP] },
     't-wraps': { sec: '§10.4 wraps, refused', code: [has(T, /CREATE TABLE IF NOT EXISTS wraps \(s TEXT, e INTEGER, did TEXT, by TEXT/), has(T, /CREATE TABLE IF NOT EXISTS refused \(s TEXT, e INTEGER, did TEXT, by TEXT, bymid TEXT, tomid TEXT/)] },
     't-recs': { sec: '§10.4 recs', code: [has(T, /CREATE TABLE IF NOT EXISTS recs \(s TEXT, k TEXT, ver INTEGER, e INTEGER, f INTEGER, size INTEGER, c INTEGER, at INTEGER, ct BLOB/)] },
     't-msgs': { sec: '§10.4 msgs, rooms, roomv, reads', code: [has(T, /CREATE TABLE IF NOT EXISTS msgs/), has(T, /CREATE TABLE IF NOT EXISTS rooms/), has(T, /CREATE TABLE IF NOT EXISTS roomv/), has(T, /CREATE TABLE IF NOT EXISTS reads \(mid TEXT, room TEXT, seq INTEGER/)] },
     't-files': { sec: '§9.6, §10.4 files, §10.7', code: [has(T, /CREATE TABLE IF NOT EXISTS files \(fid TEXT PRIMARY KEY, room TEXT, msg TEXT, mid TEXT, size INTEGER/), has('cloudflare/org/files.mjs', /t\/\$\{tid\}\/f\//)], num: [[/not finished in (\d+) hours/, LIMITS.uploadHours], [/no message within (\d+) days/, DAYS(constOf(T, 'UNNAMED_KEPT'))]] },
-    't-devs': { sec: '§10.4 devs', code: [has(T, /CREATE TABLE IF NOT EXISTS devs \(did TEXT PRIMARY KEY, mid TEXT, kind TEXT, seen TEXT, since INTEGER, out INTEGER\)/)] },
-    't-joins': { sec: '§10.4 joins', code: [has(T, /CREATE TABLE IF NOT EXISTS joins \(did TEXT PRIMARY KEY, mid TEXT, req TEXT, at INTEGER, kind TEXT, mail TEXT\)/), has(T, /DELETE FROM joins WHERE did = \?/)], num: [[/the newest (\d+)\)/, Number((/this\.put\('blocked',[^\n]*\.slice\(-(\d+)\)\)/.exec(src(T)) || [])[1])]] },
-    't-admin': { sec: '§3.3, §10.9', code: [has(T, /this\.put\('admin', await sealText\(this\.env, email\)\)/)] },
+    't-devs': { sec: '§10.4 devs', code: [has(T, /CREATE TABLE IF NOT EXISTS devs \(did TEXT PRIMARY KEY, mid TEXT, kind TEXT, seen TEXT, since INTEGER, out INTEGER\)/)], num: [KEEP] },
+    't-joins': { sec: '§10.4 joins', code: [has(T, /CREATE TABLE IF NOT EXISTS joins \(did TEXT PRIMARY KEY, mid TEXT, req TEXT, at INTEGER, kind TEXT, mail TEXT\)/), has(T, /DELETE FROM joins WHERE did = \?/)], num: [[/the newest (\d+)\)/, newest(T, /this\.put\('blocked',[^\n]*\.slice\(-(\d+)\)\)/)], KEEP] },
+    't-admin': { sec: '§3.3, §10.9', code: [has(T, /this\.put\('admin', await sealText\(this\.env, email\)\)/)], num: [KEEP] },
+    't-bundle': { sec: '§6.6, §10.4 kv', code: [has(T, /this\.put\('bundle', b\.bundle\)/), has(T, /return \{ bundle: this\.kv\('bundle'\)/), has(P, /bundle: 'VXB1'/)], num: [KEEP] },
+    't-pack': { sec: '§6.7, §10.4 kv', code: [has(T, /tx\.push\(\(\) => this\.put\('pack:' \+ body\.mid/), has(T, /this\.put\('pack:' \+ mid, null\)/)], num: [KEEP] },
+    't-notes': { sec: '§10.4 kv, §10.9', code: [has(T, /notes\.push\(\{ kind: 'mail-failed', what: r\.kind, mid: data\.mid \|\| null, at: t \}\)/), has(T, /notes = me\.admin \? this\.kv\('notes'\)/)], num: [[/the newest (\d+)\)/, newest(T, /this\.put\('notes', notes\.slice\(-(\d+)\)\)/)], KEEP] },
+    't-made': { sec: '§10.1, §10.4 kv, §12.2', code: [has(T, /this\.put\('made', \{ at: t, place: placeOf\(this\.env\), trial, why \}\)/), has(T, /made\.place === placeOf\(this\.env\)/)], num: [KEEP] },
     't-mailq': { sec: '§10.4 mailq, §10.9', code: [has(T, /CREATE TABLE IF NOT EXISTS mailq \(id TEXT PRIMARY KEY, kind TEXT, to_sealed TEXT/)], num: [[/tried (\d+) times/, EMAILS.tries]] },
-    't-counts': { sec: '§10.4 kv, num', code: [has(T, /this\.put\('usage', u\)/), has(T, /this\.put\('daily', d\)/), has(T, /this\.put\('inv:' \+ inv\.mid/), has(T, /CREATE TABLE IF NOT EXISTS num \(kind TEXT PRIMARY KEY, n INTEGER\)/)] },
+    't-counts': { sec: '§10.4 kv, num', code: [has(T, /this\.put\('usage', u\)/), has(T, /this\.put\('daily', d\)/), has(T, /this\.put\('inv:' \+ inv\.mid/), has(T, /CREATE TABLE IF NOT EXISTS num \(kind TEXT PRIMARY KEY, n INTEGER\)/)], num: [KEEP] },
     't-arch': { sec: '§10.4 arch, §14.2', code: [has(T, /CREATE TABLE IF NOT EXISTS arch \(k TEXT PRIMARY KEY, how TEXT, size INTEGER, at INTEGER\)/)] },
-    't-bill': { sec: '§10.4 x:bill, §12.5', code: [has(T, /self\.put\('x:' \+ k, v\)/), has(B, /trialEnds/), has(B, /deleteOn/)] },
+    't-bill': { sec: '§10.4 x:bill, §12.5', code: [has(T, /self\.put\('x:' \+ k, v\)/), has(B, /trialEnds/), has(B, /deleteOn/), has(T, /this\.put\('pausedAt', t\)/)], num: [KEEP] },
     't-tickets': { sec: '§10.4 tickets, §12.3', code: [has(T, /CREATE TABLE IF NOT EXISTS tickets/), has(T, /DELETE FROM tickets WHERE exp < \?', t - LIMITS\.ticketKeptHours \* HOUR/)], num: [[/\((\d+) days, then (\d+) hours more\)/, [DAYS(constOf(B, 'TICKET_KEPT')), LIMITS.ticketKeptHours]]] },
     't-events': { sec: '§10.4 events', code: [has(AL, /DELETE FROM events WHERE at < \?', t - BILLING\.eventDays \* DAY/)], num: [[/(\d+) days/, BILLING.eventDays]] },
     't-gone': { sec: '§10.11', code: [has(T, /this\.put\('tid', tid\); this\.put\('gone', \{ at: t \}\)/)] },
     'm-code': { sec: '§10.3, §10.5', code: [has(MB, /h: await codeHash\(salt, b\.ah, code\)/), has(MB, /asks\.by\[b\.tag\]/)], num: [[/A code (\d+) minutes/, LIMITS.codeMinutes]] },
     'm-in': { sec: '§10.5', code: [has(MB, /m\.in = \{ tid: b\.tid, mid: b\.mid, role: b\.role, since: t \}/), has(MB, /m\.invitations = \[\.\.\.open, \{ tid: b\.tid, mid: b\.mid, exp: b\.exp \}\]/)], num: [[/up to (\d+) open invitations/, LIMITS.invitationsPerAddress]] },
-    'm-sess': { sec: '§10.5', code: [has(MB, /sess\[b\.did\] = \{ sign: b\.sign, kind: b\.kind, at: t/)], num: [[/(\d+) days after its last renewal/, LIMITS.tokenDays]] },
+    'm-sess': { sec: '§10.5', code: [has(MB, /sess\[b\.did\] = \{ sign: b\.sign, kind: b\.kind, at: t/), has(MB, /if \(t - sess\[d\]\.at > LIMITS\.tokenDays \* DAY\) delete sess\[d\]/)], num: [[/(\d+) days after its last renewal/, LIMITS.tokenDays], [/the (\d+) newest/, newest(MB, /\.slice\(0, -(\d+)\)\) delete sess\[d\]/)]] },
     'm-floor': { sec: '§10.5', code: [has(MB, /this\.save\(\{ floor: t \+ 1 \}\)/), has(MB, /t - m\.floor < \(LIMITS\.tokenDays \+ 1\) \* DAY/)] },
     'm-noinv': { sec: '§10.5 (ruling 12)', code: [has(MB, /if \(b\.purpose === 'join'\) delete m\.noInvites/), has(MB, /mail: !m\.noInvites/)] },
     'm-trial': { sec: '§10.5, §12.2', code: [has(MB, /m\.trial = \{ at: t, tid: b\.tid \}/), has(SE, /return '@' \+ domain/), has(MB, /op_trial_clear/), has(AD, /trial-clear/)] },
-    'm-empty': { sec: '§10.5', code: [has(MB, /setAlarm\(Date\.now\(\) \+ 2 \* DAY\)/), has(MB, /deleteAll\(\)/)] },
+    'm-empty': { sec: '§10.5', code: [has(MB, /setAlarm\(Date\.now\(\) \+ \d+ \* DAY\)/), has(MB, /deleteAll\(\)/)], num: [[/about (\w+) days later/, MB_WAIT]] },
     'c-mail': { sec: '§10.6', code: [has(ME, /CREATE TABLE IF NOT EXISTS req \(tag TEXT, day TEXT, codes INTEGER, starts INTEGER/), has(SE, /export async function tagOf\(env, who, salt\)/)], num: [[/^.*?(\d+) days$/, DAYS(864e5 * Number((/keep = dayOf\(t - (\d+) \* DAY\)/.exec(src(ME)) || [])[1]))]] },
     'c-trials': { sec: '§10.6, §12.2', code: [has(ME, /CREATE TABLE IF NOT EXISTS trials \(tid TEXT PRIMARY KEY, tag TEXT, at INTEGER, ends INTEGER\)/)], num: [[/At most (\d+) trials at once/, BILLING.trialsAtOnce], [/Until (\d+) days after/, Number((/DELETE FROM trials WHERE at < \? AND ends < \?', t - (\d+) \* DAY/.exec(src(ME)) || [])[1])]] },
     'c-teams': { sec: '§10.6', code: [has(ME, /CREATE TABLE IF NOT EXISTS teams \(tid TEXT PRIMARY KEY, kind TEXT, txt INTEGER, files INTEGER, day TEXT, reqs INTEGER, codes INTEGER\)/), has(ME, /op_team_gone/)] },
@@ -136,12 +151,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     memory: { sec: '§10.6', code: [has(RO, /const open = new Map\(\)/), has(RO, /const buckets = new Map\(\)/)] },
     'members-see-log': { sec: '§3.3 (DOC-8)', code: [has(P, /dir: 'team',/), has(P, /dev: 'team',/)] },
     'members-see-chat': { sec: '§9.1, §9.5', code: [has(P, /export const scopeOfRoom = /), has(T, /if \(cur && cur\.mid !== me\.mid && !me\.admin\) refuse\('forbidden'\)/)] },
-    where: { sec: '§10.1, §24 item 1', code: [has(WR, /"bucket_name": "vdex-org-files", "jurisdiction": "eu"/), has(SE, /ns\.jurisdiction\('eu'\)/)] },
+    where: { sec: '§10.1, §24 item 1', code: [has(WR, /"bucket_name": "vdex-org-files", "jurisdiction": "eu"/)] },
+    'where-place': { sec: '§10.1, §22.4 B.2, §24 item 1', code: [has(SE, /ns\.jurisdiction\('eu'\)/), has(SE, /=== 'eu' \? PLACES\[0\] : PLACES\[1\]/), has('docs/organisations.md', /\*\*`ORG_PLACE=eu`, before anything else\*\*/), has(T, /console\.error\('org team place/)] },
     'long-team': { sec: '§21.1', code: [has(T, /async destroy\(/)] },
-    'long-end': { sec: '§10.11', code: [has(T, /wipe: keepLog \? t \+ KEPT_AFTER_END : t/)], num: [[/kept (\d+) more days/, DAYS(constOf(T, 'KEPT_AFTER_END'))]] },
-    'dpa-end': { sec: '§10.11', code: [has(T, /wipe: keepLog \? t \+ KEPT_AFTER_END : t/), has(AL, /team\.destroy\(\{ keepLog: false \}\)/)], num: [[/kept (\d+) more days/, DAYS(constOf(T, 'KEPT_AFTER_END'))]] },
+    'long-end': { sec: '§10.11', code: [has(T, /wipe: keepLog \? t \+ KEPT_AFTER_END : t/), has(T, /for \(const table of \['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv'\]\)/)], num: [[/kept (\d+) more days/, DAYS(constOf(T, 'KEPT_AFTER_END'))]] },
+    'dpa-end': { sec: '§10.11', code: [has(T, /wipe: keepLog \? t \+ KEPT_AFTER_END : t/), has(AL, /team\.destroy\(\{ keepLog: false \}\)/), has(T, /for \(const table of \['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv'\]\)/)], num: [[/kept (\d+) more days/, DAYS(constOf(T, 'KEPT_AFTER_END'))]] },
     'long-unpaid': { sec: '§12.2, §12.7', code: [has(AL, /team\.destroy\(\{ keepLog: false \}\)/)], num: [[/deleted (\d+) days/, BILLING.readonlyDays], [/each of the last (\d+) days/, BILLING.lastWeekDays], [/deleted after (\d+) days/, BILLING.unpaidDays]] },
-    'long-arch': { sec: '§14', code: [has(T, /POST \/t\/:t\/archive|op_archive/)], num: [[/^(\w+) months/, BILLING.archiveMonths]] },
+    'long-arch': { sec: '§14 (rulings-7, 8)', code: [has(T, /POST \/t\/:t\/archive|op_archive/), has(ARC, /'Archive without them'/), has(ARC, /return now - skips\[id\]\.first >= DAY_MS/), has(T, /this\.sql\.exec\('DELETE FROM msgs WHERE room = \?', room\)/)], num: [[/^(\w+) months/, BILLING.archiveMonths]] },
     'long-uploads': { sec: '§9.6', code: [has(T, /\(done = 0 AND at < \?\) OR \(done = 1 AND msg IS NULL AND at < \?\)/)], num: [[/in (\d+) hours/, LIMITS.uploadHours], [/within (\d+) days/, DAYS(constOf(T, 'UNNAMED_KEPT'))]] },
     'long-events': { sec: '§10.4 events', code: [has(AL, /DELETE FROM events/)], num: [[/(\d+) days/, BILLING.eventDays]] },
     'long-recovery': { sec: '§10.11', code: [lacks('cloudflare', /Bookmark/)] },
@@ -149,14 +165,14 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'invite-stop': { sec: '§10.5, §10.9 (ruling 12)', code: [has(MA, /Don't invite this address again/), has(MA, /The invitation runs out on/), has(MB, /mail: !m\.noInvites/), has(MB, /if \(b\.purpose === 'join'\) delete m\.noInvites/)] },
     leave: { sec: '§11.7', code: [has(P, /leave: 'leave',/), has('js/org/idb.js', /indexedDB\.deleteDatabase\(NAME\)/)] },
     removed: { sec: '§11.7', code: [has('js/org/shell.js', /export function removeAsk\(\)/)] },
-    download: { sec: '§14.3', code: [has(ARC, /'Download everything'/), has(P, /exportAll: '\/t\/:t\/export'/)] },
-    'download-any': { sec: '§14.3, §12.7', code: [has(ARC, /'Download everything'/), has(BJS, /Download everything/)] },
+    download: { sec: '§14.3, §10.8', code: [has(ARC, /'Download everything'/), has(P, /exportAll: '\/t\/:t\/export'/), has(T, /op_chunkGet\(b, x, p\) \{ const me = this\.count\(this\.device\(x\)\)/), has(T, /op_exportAll\(b, x, p\) \{\n\s+const me = this\.count\(this\.device\(x\)\)/)], num: [[/about (\d+) GiB of files a day/, Math.round(LIMITS.requestsDay.readonly * LIMITS.deviceShareOfDay * LIMITS.chunk / GiB)]] },
+    'download-any': { sec: '§14.3, §12.7, §10.8', code: [has(ARC, /'Download everything'/), has(BJS, /Download everything/), has(T, /op_chunkGet\(b, x, p\) \{ const me = this\.count\(this\.device\(x\)\)/), has(T, /op_exportAll\(b, x, p\) \{\n\s+const me = this\.count\(this\.device\(x\)\)/)], num: [[/about (\d+) GiB of files a day/, Math.round(LIMITS.requestsDay.readonly * LIMITS.deviceShareOfDay * LIMITS.chunk / GiB)]] },
     forget: { sec: '§10.5', code: [has(MB, /if \(m && m\.in\) return no\('in-team'\)/), has(MB, /this\.save\(\{ floor: t \+ 1 \}\)/)] },
     'o-cloudflare': { sec: '§10.1', code: [has(WR, /"durable_objects"/), has(WR, /"r2_buckets"/)] },
     'o-resend': { sec: '§10.9', code: [has(MA, /https:\/\/api\.resend\.com\/emails/)] },
     'o-stripe': { sec: '§12.3', code: [has(B, /prefilled_email/), has(B, /client_reference_id/)] },
     'o-drive': { sec: '§14.2', code: [has(ARC, /https:\/\/www\.googleapis\.com\/auth\/drive\.file/)] },
-    logs: { sec: '§10.10 (decisions 19 and 23)', code: [has(WR, /"observability": \{ "enabled": true/), has(RO, /never an address|a key, a record or a message/)] },
+    logs: { sec: '§10.10 (decisions 19 and 23)', code: [has(WR, /"observability": \{ "enabled": true/), has(RO, /never an address|a key, a record or a message/), has(T, /'\/org\/no-invites\?k=' \+/), has(B, /'\/org\/buy\?p=' \+/), has('js/org/live.js', /'\?k=' \+ encodeURIComponent\(k\)/)] },
     // ---- the terms ----
     price: { sec: '§12.1, §12.2', code: [has(P, /baseSeats: 10, basePrice: 1000, seatPrice: 100, currency: 'USD'/)], num: [[/costs ([\d,]+) US dollars/, BILLING.basePrice], [/and (\d+) seats/, BILLING.baseSeats], [/and ([\d,]+) US dollars a year for each extra seat/, BILLING.seatPrice], [/(\d+)-day free trial/, BILLING.trialDays]] },
     'unpaid-short': { sec: '§12.7', code: [has(NO, /'last-week'/)], num: [[/read-only for (\d+) days/, BILLING.readonlyDays]] },
@@ -165,9 +181,9 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     what: { sec: '§1, §9, decision 7', code: [has(P, /TEAM_TABS = freeze/), has(MB, /no\('other-team'\)/), has(WR, /"class_name": "Team"/)] },
     pages: { sec: '§13, decision 4', code: [has(P, /PAGE_LABEL = freeze\(\{ bookings: 'Bookings', crew: 'Crew', gear: 'Equipment', venues: 'Venues', money: 'Money', insurance: 'Insurance', tcnotes: 'TC Notes' \}\)/), has(P, /DEFAULT_PAGES = freeze\(\['bookings', 'crew', 'gear', 'venues'\]\)/)] },
     'one-admin': { sec: '§7.3, §11.7', code: [has(LOGJS, /the admin cannot be removed and cannot leave/), has(P, /end: 'end',/)] },
-    joining: { sec: '§11', code: [has(MA, /export function codeMail/), has(P, /ADMIT_VIA = freeze\(\['auto', 'admin', 'link', 'recovery'\]\)/), has(P, /ADMISSION = freeze\(\['auto', 'strict'\]\)/)], num: [[/(\d+)-digit code/, 6]] },
-    devices: { sec: '§10.8, §10.9 (ruling 16)', code: [has(MB, /limit\('codesPerAddressDay'\)/)], num: [[/up to (\d+) devices/, LIMITS.devicesPerMember], [/at most (\d+) sign-in codes a day/, LIMITS.codesPerAddressDay], [/about (\d+) devices in one day/, LIMITS.codesPerAddressDay]] },
-    seats: { sec: '§12.1, §12.4', code: [has(P, /export const seatsOf = /), has(B, /Math\.min\(LIMITS\.extraSeatsMax, extra\.reduce/)], num: [[/and (\d+) seats/, BILLING.baseSeats], [/up to (\d+) in all/, LIMITS.extraSeatsMax]] },
+    joining: { sec: '§11', code: [has(MA, /export function codeMail/), has(P, /ADMIT_VIA = freeze\(\['auto', 'admin', 'link', 'recovery'\]\)/), has(P, /ADMISSION = freeze\(\['auto', 'strict'\]\)/)], num: [[/(\d+)-digit code/, DIGITS]] },
+    devices: { sec: '§10.8, §10.9 (ruling 16)', code: [has(MB, /limit\('codesPerAddressDay'\)/), has(ME, /limit\('codesPerTrialTeamDay', EMAILS\.codesPerTrialTeamDay\)/), has(ME, /if \(!rows\.some\(r => r\.kind === 'paid' \|\| r\.kind === 'late'\)\)/), has(ME, /return reply\(\{ ok: false, why: 'share' \}\)/)], num: [[/up to (\d+) devices/, LIMITS.devicesPerMember], [/at most (\d+) sign-in codes a day/, LIMITS.codesPerAddressDay], [/about (\d+) devices in one day/, LIMITS.codesPerAddressDay], [/together get (\d+) codes a day/, EMAILS.codesPerTrialTeamDay]] },
+    seats: { sec: '§12.1, §12.4', code: [has(P, /export const seatsOf = /), has(B, /Math\.min\(LIMITS\.extraSeatsMax, extra\.reduce/), once(B, 'extraSeatsMax')], num: [[/and (\d+) seats/, BILLING.baseSeats], [/at most (\d+) extra seats/, LIMITS.extraSeatsMax], [/past (\d+) add nothing/, LIMITS.extraSeatsMax]] },
     trial: { sec: '§12.2', code: [has(B, /trialEnds/), has(B, /checkout\.session\.completed/)], num: [[/of (\d+) days/, BILLING.trialDays]] },
     'trial-one': { sec: '§10.5, §12.2', code: [has(SE, /export function trialName\(email\)/), has(SE, /return '@' \+ domain/), has(NO, /'unpaid-ending'/)], num: [[/after (\d+) days/, BILLING.unpaidDays], [/(\d+) days before/, BILLING.unpaidWarnDays]] },
     'trial-end': { sec: '§12.2, §12.7', code: [has(NO, /'trial-ended'/)] },
@@ -179,10 +195,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'chrome-play': { sec: '§12.9', code: [has('js/org/where.js', /kept\.play\) return 'play'/)] },
     late: { sec: '§12.5, §12.7 (ruling D)', code: [has(B, /export const lateGrace = \(\) => limit\('lateGraceDays', 30\) \* DAY/), has(NO, /'card-failing'/)], num: [[/for (\d+) days after the last period/, 30]] },
     readonly: { sec: '§12.7 (ruling C9)', code: [has(NO, /undone: \['The payment for your team/), has(P, /'read-only': 402/)] },
-    deletion: { sec: '§12.5, §12.7 (ruling C1)', code: [has(B, /t \+ \(BILLING\.lastWeekDays \+ 1\) \* DAY/)], num: [[/deleted from the server (\d+) days/, BILLING.readonlyDays], [/never less than (\d+) days away/, BILLING.lastWeekDays + 1], [/In the last (\d+) days/, BILLING.lastWeekDays]] },
+    deletion: { sec: '§12.5, §12.7 (ruling C1; rulings-6)', code: [has(B, /t \+ \(BILLING\.lastWeekDays \+ 1\) \* DAY/), has(B, /g\.at >= missing \+ MISSING_DAYS \* DAY && g\.at >= \(cur\.paid/)], num: [[/only after (\d+) days of that/, constOf(B, 'MISSING_DAYS')], [/deleted from the server (\d+) days/, BILLING.readonlyDays], [/never less than (\d+) days away/, BILLING.lastWeekDays + 1], [/In the last (\d+) days/, BILLING.lastWeekDays]] },
     noon: { sec: '§12.5 (ruling C13)', code: [has(B, /export const dayAfter = x => Math\.floor\(x \/ DAY\) \* DAY \+ 36 \* HOUR/)], num: [[/at (\d+):00 UTC/, 12]] },
     'pay-again': { sec: '§12.5, decision 3', code: [has(B, /export const PAYING = \['active', 'trialing', 'past_due'\]/)] },
-    maintenance: { sec: '§10.11 (DOC-6, ruling C7)', code: [has(AL, /const add = paused > 0 \? paused \+ DAY : 0/), has(T, /if \(mode !== 'on' && mode !== 'beta'\)/)] },
+    maintenance: { sec: '§10.11 (DOC-6, ruling C7)', code: [has(AL, /const add = paused > 0 \? paused \+ DAY : 0/), has(T, /if \(mode !== 'on' && mode !== 'beta'\)/), has(AL, /bill\.trialEnds = on\(bill\.trialEnds\); bill\.deleteOn = on\(bill\.deleteOn\)/), has(AL, /if \(bill\.over\) bill\.over\.readonlyOn = on\(bill\.over\.readonlyOn\)/), has(AL, /if \(bill\.lw\) bill\.lw\.on = on\(bill\.lw\.on\)/), has(B, /const lateEnd = s => \(s\.until && \(s\.paid \|\| 0\) >= s\.until \? Infinity : dayAfter\(\(s\.paid \|\| s\.start \|\| 0\) \+ lateGrace\(\)\)\)/)], num: [[/The (\d+) days a failing payment/, 30]] },
     'device-copies': { sec: '§12.7, §11.7', code: [has(BJS, /This device keeps its copy, read-only/)] },
     'cancel-link': { sec: '§12.5', code: [has(B, /cancelAtEnd: !!s\.cancel_at_period_end/), has(NO, /Payments for Vdex teams are handled by Link/)] },
     'end-team': { sec: '§11.7, §12.3', code: [has(BJS, /Type the team’s name exactly as it is/), has(BJS, /a fresh code \(purpose `forget`\)/), has(B, /export async function onEnd\(team\)/)] },
@@ -192,9 +208,9 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'consumer-cancel': { sec: '§21.2', code: [has(B, /charge\.refunded/)], num: [[/within (\d+) days/, 14]] },
     over: { sec: '§12.8 (decision 10)', code: [has(NO, /'over-seats'/), has(P, /'over-seats': 402/)], num: [[/After (\d+) days' notice/, BILLING.overSeatsNoticeDays]] },
     quota: { sec: '§10.8, §16.1 (decision 13)', code: [has(P, /export const filesQuota/)], num: [[/hold (\d+) GiB of files/, QUOTA.paid.files / GiB], [/plus (\d+) GiB for each extra seat/, QUOTA.paid.filesPerExtraSeat / GiB], [/and (\d+) MiB of other data\. A team/, QUOTA.paid.text / MiB], [/can hold (\d+) MiB of files/, QUOTA.trial.files / MiB], [/and (\d+) MiB of other data\. One/, QUOTA.trial.text / MiB], [/up to (\d+) MiB\./, LIMITS.fileBytes / MiB]] },
-    requests: { sec: '§10.8', code: [has(T, /LIMITS\.deviceShareOfDay/), has(T, /DAY_FREE_OPS/)], num: [[/\(([\d,]+) on its trial, ([\d,]+) paid, ([\d,]+) read-only\)/, [LIMITS.requestsDay.trial, LIMITS.requestsDay.paid, LIMITS.requestsDay.readonly]], [/may use a (quarter)/, LIMITS.deviceShareOfDay]] },
+    requests: { sec: '§10.8', code: [has(T, /LIMITS\.deviceShareOfDay/), has(T, /DAY_FREE_OPS = \['drop', 'remove', 'lapse', 'uninvite', 'rotate', 'pages', 'end'\]/), has(T, /BILL_FREE_HOOKS = \['billing', 'buyTicket'\]/), has(B, /requestsDay: LIMITS\.requestsDay\[paid \? 'paid' : v\.state === 'readonly' \? 'readonly' : 'trial'\]/)], num: [[/: ([\d,]+) on its trial and for a team started unpaid, ([\d,]+) paid, and ([\d,]+) once it is read-only/, [LIMITS.requestsDay.trial, LIMITS.requestsDay.paid, LIMITS.requestsDay.readonly]], [/may use a (quarter)/, LIMITS.deviceShareOfDay]] },
     'emails-day': { sec: '§10.9', code: [has(T, /return \{ code: 'mail-cap'/), has(MEM, /the email could not be sent today/)] },
-    archive: { sec: '§14 (decision 11)', code: [has(ARC, /drive\.file/), has(T, /CREATE TABLE IF NOT EXISTS arch/)], num: [[/^(\w+) months/, BILLING.archiveMonths]] },
+    archive: { sec: '§14 (decision 11; rulings-7, 8)', code: [has(ARC, /drive\.file/), has(T, /CREATE TABLE IF NOT EXISTS arch/), has(ARC, /'Archive without them'/), has(ARC, /return now - skips\[id\]\.first >= DAY_MS/), has(T, /this\.sql\.exec\('DELETE FROM msgs WHERE room = \?', room\)/)], num: [[/^(\w+) months/, BILLING.archiveMonths]] },
     'copies-own': { sec: '§14.2', code: [has(ARC, /https:\/\/www\.googleapis\.com/)] },
     'recovery-key': { sec: '§6.6 (decision 18)', code: [has(FU, /'Type the recovery key back'/), has(FU, /'I have the recovery key'/)] },
     'recovery-lost': { sec: '§3.4 point 7', code: [has(P, /recovery: 'recovery',/)] },
@@ -204,7 +220,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'contact-terms': { sec: '§21', code: [] },
     'dpa-instructions': { sec: '§21.2 annex', code: [] },
     'dpa-confidential': { sec: '§21.2 annex', code: [] },
-    'dpa-security': { sec: '§3, §6, §10.10', code: [has(ENV, /name: 'AES-GCM'/), has(SE, /HMAC/), has(SE, /export async function sealText/)] },
+    'dpa-security': { sec: '§3, §6, §10.10', code: [has(ENV, /name: 'AES-GCM'/), has(SE, /HMAC/), has(SE, /export async function sealText/), has(RO, /never an address|a key, a record or a message/), has(T, /'\/org\/no-invites\?k=' \+/), has(B, /'\/org\/buy\?p=' \+/), has('js/org/live.js', /'\?k=' \+ encodeURIComponent\(k\)/)] },
     'dpa-breach': { sec: '§21.2 annex', code: [] },
     'dpa-assist': { sec: '§14.3', code: [has(ARC, /'Download everything'/)] },
     'dpa-info': { sec: '§21.2 annex', code: [] },
@@ -224,6 +240,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'dpa-breach': 'breach notice by email without undue delay', 'dpa-info': 'information to show compliance',
     'dpa-assist': 'help with people\'s requests (Download everything is the code part)', 'dpa-subs-change': '30 days\' notice of a new sub-processor',
     tax: 'no VAT number under Managed Payments: Stripe\'s, to confirm in writing (§24 item 3)',
+    'where-place': 'the team server keeps a team in the EU only with ORG_PLACE=eu, which the owner sets before teams open (docs/organisations.md, B.2): unset, Cloudflare places it',
+    seats: 'seats bought past the 200 a team counts are refunded by the owner, by hand (the server neither refuses nor lists them)',
   };
   const docs = {};
   for (const f of ['org-privacy.html', 'org-terms.html']) {
@@ -248,7 +266,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const unknown = [...used.keys()].filter(id => !MAP[id]), unused = Object.keys(MAP).filter(id => !used.has(id));
   ok('every promise in the two documents is in the promise map, and every promise in the map is in a document', !unknown.length && !unused.length, `not in the map: ${unknown.join(', ')}; in no document: ${unused.join(', ')}`);
   const fileHas = c => (c.lacks ? !walkDir(ROOT + '/' + c.dir).some(f => c.re.test(fs.readFileSync(f, 'utf8'))) : c.re.test(src(c.f)));
-  const WORDNUM = { Twelve: 12, quarter: 0.25 };
+  const WORDNUM = { Twelve: 12, quarter: 0.25, two: 2 };
   const numOk = (texts, [re, want]) => texts.length > 0 && texts.every(t => { const m = re.exec(t); if (!m) return false; const got = m.slice(1).map(x => (x in WORDNUM ? WORDNUM[x] : Number(x.replace(/,/g, '')))), w = [].concat(want); return got.length === w.length && got.every((g, i) => g === w[i]); });
   const failures = [];
   for (const [id, e] of Object.entries(MAP)) {
@@ -260,6 +278,20 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     if (!/^§\d/.test(e.sec)) failures.push(`${id}: no design section`);
   }
   ok('every promise has a design section and code behind it, and every number it gives is the one the code uses', failures.length === 0, failures.join(' | '));
+  // What the server keeps, read from team.mjs: every table, and every key of its kv table, has a row in section 3. What
+  // destroy() does not empty at once (the tables outside its list, and every kv key but the deletion's own marks) is
+  // kept a week longer after the admin deletes the team: its row says so, and section 6 names it.
+  { const t = src(T), tables = [...t.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) /g)].map(m => m[1]);
+    const cleared = ((/for \(const table of \[([^\]]+)\]\) this\.sql\.exec\('DELETE FROM ' \+ table\)/.exec(t) || [])[1] || '').match(/\w+/g) || [];
+    const keys = [...new Set([...t.matchAll(/(?:this|self)\.put\('([\w-]+:?)'/g)].map(m => m[1]))];
+    const ROW = { log: 't-log', state: 't-log', wraps: 't-wraps', refused: 't-wraps', recs: 't-recs', rooms: 't-msgs', msgs: 't-msgs', reads: 't-msgs', roomv: 't-msgs', files: 't-files', devs: 't-devs', joins: 't-joins', blocked: 't-joins', mailq: 't-mailq', tickets: 't-tickets', events: 't-events', arch: 't-arch', num: 't-counts', usage: 't-counts', daily: 't-counts', counter: 't-counts', brake: 't-counts', reported: 't-counts', 'inv:': 't-counts', admin: 't-admin', bundle: 't-bundle', 'pack:': 't-pack', notes: 't-notes', made: 't-made', 'x:': 't-bill', pausedAt: 't-bill', tid: 't-gone', gone: 't-gone', going: 'long-end', released: 'long-end' };
+    const MARKS = ['tid', 'gone', 'going', 'released'];   // the deletion's own: its progress, then the mark left for good
+    const NAMED = { 't-log': /member list/, 't-devs': /list of devices/, 't-joins': /refused device ids/, 't-admin': /admin's sealed address/, 't-bundle': /recovery bundle/, 't-pack': /join-link packages/, 't-notes': /notes/, 't-made': /start record/, 't-bill': /billing/, 't-counts': /counts/ };
+    const all = [...tables.filter(x => x !== 'kv'), ...keys], norow = all.filter(k => !ROW[k] || !used.has(ROW[k]));
+    const kept = [...new Set([...tables.filter(x => x !== 'kv' && !cleared.includes(x)), ...keys.filter(k => !MARKS.includes(k))].map(k => ROW[k]).filter(Boolean))];
+    const days = DAYS(constOf(T, 'KEPT_AFTER_END')), says = new RegExp(`and ${days} days after the admin deletes it`), end = (used.get('long-end') || []).join(' ');
+    const unsaid = kept.filter(r => !(used.get(r) || []).some(x => says.test(x)) || !NAMED[r] || !NAMED[r].test(end));
+    ok('every table and stored key of the team server has its row in section 3, and what stays a week after the admin deletes a team says so there and in section 6', cleared.length > 0 && tables.length > 0 && keys.length > 0 && !norow.length && !unsaid.length, `no row: ${norow.join(', ')}; kept but not said: ${unsaid.join(', ')}`); }
   ok(`…except the publisher's own undertakings, done by hand, which are listed (${Object.keys(HAND).length})`, Object.keys(HAND).every(id => MAP[id]) && Object.keys(MAP).filter(id => !MAP[id].code.length).every(id => HAND[id]), Object.keys(HAND).join(', '));
   // The map catches what it is for: a retention in a page that differs from the code's constant, and a promise of
   // something the code does not do.
