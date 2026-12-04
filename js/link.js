@@ -145,10 +145,16 @@ function receive(raw) {
     parts.delete(m.k); try { m = JSON.parse(p.d.join('')); } catch { return; }
   }
   if (m.t === 'hello') {
+    const first = peerSp === undefined;
     link.peer = { id: m.id, name: m.name }; peerSp = m.sp || null;
     const mine = spaceOf();
     if (mine !== 'personal' && !peerSp) { unlink(true); link.error = OLDER; emit(); return; }
     if (peerSp && peerSp !== mine) link.error = OTHER;
+    // The first hello heard is answered with this device's own once more. The device whose channel opens first sends
+    // its hello at once, and on a busy machine it can reach the other end before that end's channel has opened, where
+    // the browser drops it (the messages after it arrive). Without the second hello, that end would never learn which
+    // Vdex the other shows: no sentence, and a link that stays up while carrying nothing of a team.
+    if (first) send({ t: 'hello', id: me.id, name: me.name });
     emit(); return;
   }
   if (m.t === 'ping') { send({ t: 'pong', a: m.a, b: Date.now() }); return; }

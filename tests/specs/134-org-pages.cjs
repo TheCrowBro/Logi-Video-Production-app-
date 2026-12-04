@@ -553,10 +553,12 @@ async function stateGroup(browser, org, admin, m) {
   // reports, since each failed once under load with the link still up and no sentence, and did not come back in loops)
   const hellos = d => d.page.evaluate(async () => {
     if (window.__hellos) return; window.__hellos = [];
-    const st = await import('./js/store.js'), note = (dir, s) => { try { const x = JSON.parse(s); if (x.t === 'hello') window.__hellos.push(dir + ' ' + x.sp + ', showing ' + st.spaceShown()); } catch (e) { /* not ours */ } };
+    // (window.__loseHello = n: the next n hellos are lost on the way in, as a browser loses a channel's first message
+    // when it comes before this end's own channel has opened, which a busy machine makes happen)
+    const st = await import('./js/store.js'), note = (dir, s) => { try { const x = JSON.parse(s); if (x.t !== 'hello') return false; const lose = dir === 'in' && window.__loseHello > 0; if (lose) window.__loseHello--; window.__hellos.push(dir + ' ' + x.sp + ', showing ' + st.spaceShown() + (lose ? ' (lost)' : '')); return lose; } catch (e) { return false; } };
     const s0 = RTCDataChannel.prototype.send, a0 = RTCDataChannel.prototype.addEventListener;
     RTCDataChannel.prototype.send = function (s) { note('out', s); return s0.call(this, s); };
-    RTCDataChannel.prototype.addEventListener = function (type, fn, o) { if (type === 'message') { const f = fn; fn = e => { note('in', e.data); return f(e); }; } return a0.call(this, type, fn, o); };
+    RTCDataChannel.prototype.addEventListener = function (type, fn, o) { if (type === 'message') { const f = fn; fn = e => (note('in', e.data) ? undefined : f(e)); } return a0.call(this, type, fn, o); };
   });
   const heardSaid = d => d.page.evaluate(() => window.__hellos || []);
   await hellos(m); await hellos(admin);
@@ -597,12 +599,13 @@ async function stateGroup(browser, org, admin, m) {
   } else ok('(the second link)', false);
   // a linked device that does not say which Vdex it shows (an older Vdex, which would take a team's log into its own) is
   // sent nothing of the team: the link ends, with a sentence
-  const older = await newDevice(browser, { init: () => {
+  const olderInit = () => {
     window.__raw = [];
     const send0 = RTCDataChannel.prototype.send, add0 = RTCDataChannel.prototype.addEventListener;
     RTCDataChannel.prototype.send = function (s) { try { const x = JSON.parse(s); if (x.t === 'hello') { delete x.sp; s = JSON.stringify(x); } } catch (e) { /* as it is */ } return send0.call(this, s); };
     RTCDataChannel.prototype.addEventListener = function (type, fn, o) { if (type === 'message') { const f = fn; fn = e => { try { const x = JSON.parse(e.data); window.__raw.push(x.t === 'c' ? 'chunk' : x.t); } catch (er) { /* not ours */ } return f(e); }; } return add0.call(this, type, fn, o); };
-  } });
+  };
+  const older = await newDevice(browser, { init: olderInit });
   await m.page.evaluate(async () => { document.querySelectorAll('.toast').forEach(x => x.remove()); await (await import('./js/pages/tcnotes.js')).openLog('t1'); });
   const o3 = await m.page.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
   const a3 = await older.page.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), o3);
@@ -613,6 +616,19 @@ async function stateGroup(browser, org, admin, m) {
   ok('a linked device that does not say which Vdex it shows (an older Vdex) gets no log, script or prompter message of the team; the link ends, saying why', heard && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error) && /older Vdex/.test(r.toast), r);
   await m.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));
   await older.ctx.close();
+  // the same, when the member's browser loses the older Vdex's hello (it came before the member's own channel had opened,
+  // as on a busy machine): the first hello each device hears is answered with its own once more, so the link still ends
+  const older2 = await newDevice(browser, { init: olderInit });
+  await m.page.evaluate(() => { window.__loseHello = 1; });
+  const o4 = await m.page.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
+  const a4 = await older2.page.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), o4);
+  await m.page.evaluate(code => import('./js/link.js').then(l => l.acceptAnswer(code)), a4);
+  const heard2 = await tryFor(() => older2.page.evaluate(() => window.__raw.includes('hello')), 15000);
+  await sleep(2500);
+  r = { heard: heard2, got: await older2.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), lost: await m.page.evaluate(() => window.__loseHello), hellos: await heardSaid(m) };
+  ok('…also when the member’s browser loses the older Vdex’s first hello: the older Vdex answers the member’s hello with its own again, and the link ends, saying why', heard2 && r.lost === 0 && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error), r);
+  await m.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));
+  await older2.ctx.close();
   for (const d of [admin, m]) ok('no script error, walkthroughs and the link (' + d.email + ')', real(d).length === 0, real(d));
 }
 
