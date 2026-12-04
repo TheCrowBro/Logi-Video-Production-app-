@@ -18,6 +18,8 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
 const want = g => !process.env.ORG142 || process.env.ORG142.includes(g);
 const DAY = 86400e3;
 const ROOMY = { authStartMs: 0, codesPerRequesterDay: 500, startCodesPerRequesterDay: 500, codesPerTrialTeamDay: 500, openPerMinute: 5000, openPerDay: 50000 };
+// Stripe's settings, made up: with them something is on sale (the Payment Links, the key, the webhook's secret).
+const SHOP = { ORG_BUY_URL: 'https://buy.stripe.example/b/1', ORG_SEATS_URL: 'https://buy.stripe.example/s/1', ORG_PAYMENT_LINKS: 'base=plink_basebase1, seats=plink_seatseat1', ORG_STRIPE_SECRET_KEY: 'rk_test_' + 'k'.repeat(20), ORG_STRIPE_WEBHOOK_SECRET: 'whsec_' + 'x'.repeat(32) };
 const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' };
 
 (async () => {
@@ -122,8 +124,7 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       ok('organisations stay off unless ORG_PLACE is exactly `eu`: unset, `EU`, ` eu `, another place or `auto` say `off` and answer not-ready, so no team is ever made outside the EU', Object.values(seen).every(s => s.status === 'off' && s.start === 503), J(seen));
       // A Stripe event for a team the server cannot find (403: an id that is no team, as after a changed place) is
       // never a reason to cancel: only a team that is gone (410) is.
-      const whsec = 'whsec_' + 'x'.repeat(32), calls = [], tid = 't_' + 'Q'.repeat(22), ref = tid + 'R'.repeat(16), sub = 'sub_' + 'S'.repeat(14);
-      const SHOP = { ORG_BUY_URL: 'https://buy.stripe.example/b/1', ORG_SEATS_URL: 'https://buy.stripe.example/s/1', ORG_PAYMENT_LINKS: 'base=plink_basebase1, seats=plink_seatseat1', ORG_STRIPE_SECRET_KEY: 'rk_test_' + 'k'.repeat(20), ORG_STRIPE_WEBHOOK_SECRET: whsec };
+      const whsec = SHOP.ORG_STRIPE_WEBHOOK_SECRET, calls = [], tid = 't_' + 'Q'.repeat(22), ref = tid + 'R'.repeat(16), sub = 'sub_' + 'S'.repeat(14);
       const stripe = await open({ vars: { ...VARS, ...SHOP }, limits: ROOMY, outbound: async request => {
         const u = new URL(request.url); if (u.hostname !== 'api.stripe.com') return undefined;
         calls.push(request.method + ' ' + u.pathname);
@@ -137,6 +138,26 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       const sig = 't=' + at + ',v1=' + require('crypto').createHmac('sha256', whsec).update(at + '.' + raw).digest('hex');
       const hook = await stripe.fetch('/org/stripe-webhook', { method: 'POST', body: raw, headers: { 'Content-Type': 'application/json', 'Stripe-Signature': sig } });
       ok('a payment for a team the server cannot find (403) cancels nothing at Stripe: it is answered, and logged for the owner', hook.status === 200 && !calls.some(c => c.startsWith('DELETE')) && stripe.logs.some(l => l.message === 'org webhook team-unknown ' + tid), J([hook.status, hook.body, calls, stripe.logs.map(l => l.message)]));
+    }
+
+    /* ============ d: the alarms (review items 13, 14, 15) ============ */
+    if (want('d')) {
+      const HOUR = 3600e3;
+      const org = await open({ vars: { ...VARS, ...SHOP }, limits: ROOMY, outbound: async request => (new URL(request.url).hostname === 'api.stripe.com' ? new Response('{}', { status: 404 }) : undefined) });
+      const pat = await adminOf(org, 'pat@alarm.example'), T = '/t/' + pat.tid;
+      const peek = () => org.peek({ team: pat.tid });
+      // An upload never finished: the alarm deletes it 24 hours on (a deadline like any other).
+      const up = await pat.api('POST', T + '/files', { room: 'g', size: 1000, n: 1 }); await org.flush();
+      await org.skew(25 * HOUR);
+      // 13. A secret that is broken (or a binding, or the place, missing): the Worker answers not-ready to everyone,
+      // and the alarm must do as it does while closed: nothing deleted, nothing sent, the time noted.
+      await org.set({ vars: { ORG_SECRET: 'too-short' } });
+      const refused = await pat.api('GET', T + '/sync'), run = await org.alarm({ team: pat.tid }), p1 = await peek();
+      ok('while the server is not ready (a broken secret) the alarm does what it does while closed: nothing is deleted, the time is noted, and it looks again in an hour', refused.status === 503 && up.status === 200 && p1.files.some(f => f.fid === up.body.fid) && Number.isFinite(p1.pausedAt) && p1.alarm > Date.now() + HOUR - 60e3, J([refused.status, up.body, p1.files, p1.pausedAt, p1.alarm, run]));
+      await org.set({ vars: { ORG_SECRET: null } });
+      await org.alarm({ team: pat.tid }); const p2 = await peek();
+      ok('…and once it is ready again the alarm runs: the stale upload goes, and the stop is over', !p2.files.some(f => f.fid === up.body.fid) && !p2.pausedAt, J([p2.files, p2.pausedAt]));
+      await org.skew(0);
     }
 
     /* ============ e: an archived booking's note is the Bookings page's (review item 9) ============ */

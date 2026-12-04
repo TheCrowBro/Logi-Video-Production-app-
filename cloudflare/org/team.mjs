@@ -16,7 +16,7 @@
 import { LIMITS, EMAILS, SCOPES, SCOPE_ID, MAGIC, ORG_TERMS_ACCEPTED, WRAP_REFUSALS, FRAMES, padSizes, scopeOfRoom, scopesFor } from '../../js/org/proto.js';
 import { b64u, verify as verifySig, hashOf } from '../../js/org/keys.js';
 import { reduce, checkWrap, checkJoin, needs, holders, memberOf, roleOf, OrgLogError } from '../../js/org/log.js';
-import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, modeOf, planOf, placeOf, mailbox, trialbox, meter, ahOf, sealText, openText, signTicket, randomId, same } from './secrets.mjs';
+import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, modeOf, ready, planOf, placeOf, mailbox, trialbox, meter, ahOf, sealText, openText, signTicket, randomId, same } from './secrets.mjs';
 import { send, inviteMail, deviceMail, SITE } from './mail.mjs';
 import { removePrefix, removeFile, chunkSize, chunksOf } from './files.mjs';
 import { hooks } from './index.mjs';
@@ -1038,8 +1038,9 @@ export class Team {
     this.tid = this.tid || this.kv('tid');
     const mode = modeOf(this.env), t = now();
     // The emergency stop (§10.11): while closed or unset, alarms delete nothing and send nothing. The time is noted
-    // once and added to every deadline when the alarm first fires open again (DOC-6).
-    if (mode !== 'on' && mode !== 'beta') {
+    // once and added to every deadline when the alarm first fires open again (DOC-6). A server that is not ready (a
+    // secret, a binding or the place missing) is closed too: it refuses everyone, so nobody could act on a warning.
+    if ((mode !== 'on' && mode !== 'beta') || !(await ready(this.env))) {
       this.bye(() => true, 'closed');
       if (this.log() && !this.kv('pausedAt')) this.put('pausedAt', t);
       await this.state.storage.setAlarm(Date.now() + HOUR);
