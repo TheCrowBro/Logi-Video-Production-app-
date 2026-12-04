@@ -42,8 +42,19 @@ export async function signOut() {
   const had = await read(); kept = null; me = undefined;
   const f = forgetting = meta('session', null).catch(() => { /* no cache to forget it in */ }).finally(() => { if (forgetting === f) forgetting = null; });
   await f;
-  if (had) emit('signed-out');
+  if (had) { emit('signed-out'); tabs('signed-out'); }
 }
+// The other tabs of this browser keep their own copy of the session in memory: a sign-out or a sign-in here tells
+// them to read the cache again, and a sign-out is said in each of them too (its shell then says the device is signed
+// out, as the tab that was refused does).
+let chan = null;
+try {
+  if (typeof BroadcastChannel === 'function') {
+    chan = new BroadcastChannel('vdex-org-session');
+    chan.onmessage = e => { const t = e && e.data && e.data.t; if (t !== 'signed-out' && t !== 'signed-in') return; kept = undefined; if (t === 'signed-out') { me = undefined; emit('signed-out'); } };
+  }
+} catch { chan = null; }
+const tabs = t => { try { if (chan) chan.postMessage({ t }); } catch { /* the channel is closed */ } };
 // This device: its keys are made once, at its first sign-in, and rest sealed in the cache.
 let me;
 async function device(make) {
@@ -133,6 +144,7 @@ export async function request(name, o = {}) {
         kept = undefined; const now = await read();                    // (another tab of this browser may hold a newer token)
         if (now && now.token !== s.token && !reread) { reread = true; continue; }
         if (now && now.token === s.token) await signOut();
+        else if (!now) emit('signed-out');                           // (another tab signed out first: this one says it too)
       }
       throw e;
     }
@@ -160,7 +172,7 @@ export const signIn = {
     const proof = await dev.sign('auth', { email, purpose, did: dev.did, at });
     const r = await request('authVerify', { body: { email, code: String(code), purpose, device: { did: dev.did, sign: dev.pub.sign, dh: dev.pub.dh, kind: kindOf() }, at, proof } });
     kept = { token: r.token, exp: r.exp, ah: r.ah, mid: r.in ? r.in.mid : null, tid: r.in ? r.in.tid : null, email: String(email).trim().toLowerCase(), did: dev.did };
-    await meta('session', kept);
+    await meta('session', kept); tabs('signed-in');
     return { ...pub(kept), role: r.in ? r.in.role : null, invitations: r.invitations || [] };
   },
 };
