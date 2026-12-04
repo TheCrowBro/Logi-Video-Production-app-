@@ -62,7 +62,7 @@
   <h2 id="sealed">2. Sealed on your devices, and the limits of that</h2>
   <p data-p="sealing">Each team device makes its own keys. What a team writes is sealed on the device with AES-256-GCM before it is sent, with page keys that only the devices of the members who have that page hold. A new device gets those keys from a teammate's device, never from the server. Every record, chat message and change to the member list is also signed by the device that made it, so the server cannot change it without the team's devices noticing.</p>
   <p data-p="pages-keys">A member who does not have a page (for example Money) is never sent what is on it, and their devices are never given its key.</p>
-  <p data-p="sizes">The server stores sealed things padded up to a size class, so it learns only roughly how big each is. It sees when each thing was written.</p>
+  <p data-p="sizes">The server stores sealed records and messages padded up to a size class, so it learns only roughly how big each is. A file's exact size is stored with it. It sees when each thing was written.</p>
   <p data-p="-">This protection has limits, and you should know them:</p>
   <ul>
     <li data-p="limit-code">The Vdex web app's code comes from our website each time. Sealing protects a team against someone reading the server's storage, including us. It does not protect against harmful code served from the website, by us or by someone who took over our hosting account. The desktop app, whose code comes inside its installer, is the stronger case.</li>
