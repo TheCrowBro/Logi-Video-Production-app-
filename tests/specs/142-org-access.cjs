@@ -11,7 +11,8 @@
 //   e  the archived-booking note is sealed for the bookings page
 //   f  a removed device is shown nothing after its removal, also once the team has ended; Delete my organisation
 //      sign-in voids old tokens for starting and joining too, and keeps "Don't invite this address again"
-//   g  the admin's end cancels a payment whose Stripe event has not come; a $0 or trialing subscription is not paid
+//   g  the admin's end cancels a payment whose Stripe event has not come; a $0 or trialing subscription is not paid;
+//      a key that may not cancel sells nothing
 // ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -274,6 +275,17 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
         states[name] = { hook: hook.status, was, bill: (await a.api('GET', TT + '/billing')).body };
       }
       ok('a $0 invoice or a Stripe-side trial pays for nothing: the team is not paid, has no paid-until date, and a trial runs on', Object.values(states).every(x => x.hook === 200 && x.bill.state !== 'paid' && x.bill.state !== 'late' && !x.bill.paidUntil && (x.was !== 'trial' || x.bill.state === 'trial')), J(states));
+      // A key that may not cancel (no "Subscriptions: Write") sells nothing: the server tries the one write it needs on a
+      // subscription that does not exist (404: it may; 403: it may not) before sending anyone to pay.
+      const tried = [];
+      const ro = await open({ vars: { ...VARS, ...SHOP }, limits: ROOMY, outbound: async request => {
+        const u = new URL(request.url); if (u.hostname !== 'api.stripe.com') return undefined;
+        tried.push(request.method + ' ' + u.pathname);
+        if (request.method === 'DELETE') return new Response(JSON.stringify({ error: { type: 'invalid_request_error', message: 'The provided key does not have the required permissions for this endpoint.' } }), { status: 403 });
+        return new Response(JSON.stringify({ error: { message: 'none' } }), { status: 404 });
+      } });
+      const ida = await adminOf(ro, 'ida@key.example', { ip: '10.142.8.1' }), tk = await ida.api('POST', '/t/' + ida.tid + '/buy', { kind: 'base' }), go = tk.status === 200 ? await ro.fetch(tk.body.url, { ip: ida.ip, raw: true }) : null;
+      ok('a Stripe key that may not cancel sells nothing: /org/buy sends nobody to pay ("Not on sale just now"), and the log says why', !!go && go.status === 503 && !go.headers.get('location') && tried.some(c => /^DELETE \/v1\/subscriptions\/sub_\w+$/.test(c)) && ro.logs.some(l => l.message === 'org stripe key-cannot-cancel'), J([tk.status, go && go.status, tried, ro.logs.map(l => l.message)]));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));

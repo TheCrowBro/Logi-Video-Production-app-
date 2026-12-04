@@ -119,6 +119,20 @@ export async function cancel(env, id) {
   console.error('org stripe ' + (s || 'unreachable') + ' cancel');
   return s >= 400 && s < 500 && !AGAIN.includes(s) ? 'refused' : refuse('server');
 }
+// Whether the key may do that one write, asked of Stripe by trying it on a subscription that does not exist: 404 means it
+// may (Stripe looked for it), a refusal of Stripe's own (403: no "Subscriptions: Write", or the other mode's key) that it
+// may not. 'yes' | 'no' | 'unknown' (Stripe not reached), kept a while in this copy of the Worker. A key that may not
+// cancel sells nothing (buy()), since a team deleted under it would be charged on; the owner's totals show it.
+const probed = new Map(), PROBE = 'sub_probe000000';
+export async function mayCancel(env, t = Date.now()) {
+  const key = shop(env).key; if (!key) return 'unknown';
+  const was = probed.get(key); if (was && t < was.until) return was.may;
+  const { res } = await talk(env, 'subscriptions/' + PROBE, 'DELETE'), s = res ? res.status : 0;
+  const may = s === 404 ? 'yes' : s >= 400 && s < 500 && !AGAIN.includes(s) ? 'no' : 'unknown';
+  if (may === 'no') console.error('org stripe key-cannot-cancel');
+  probed.set(key, { may, until: t + (may === 'yes' ? HOUR : MIN) });
+  return may;
+}
 // Stripe signs each event: the header `Stripe-Signature` holds `t=<seconds>` and one or more `v1=<HMAC-SHA-256, in hex,
 // of "<t>.<the body exactly as sent>" with the endpoint's secret>` (more than one while a secret is being changed),
 // among entries to ignore (`v0`, and others Stripe may add). Every v1 is compared, each in constant time; then the
@@ -607,7 +621,7 @@ export async function buy(request, env, ctx, info) {
   const gone = () => page(404, 'This link does not work', 'Go back to Vdex, open Team and choose Buy again.');
   if (!v || typeof v.t !== 'string' || typeof v.id !== 'string' || (v.k !== 'base' && v.k !== 'seats') || !Number.isFinite(v.until)) return gone();
   if (!(now() < v.until)) return page(410, 'This link has run out', 'It worked for 10 minutes. Nothing was charged. Go back to Vdex, open Team and choose Buy again.');
-  if (!s.sells(v.k)) return page(503, 'Not on sale just now', 'Nothing was charged. Try again later.');
+  if (!s.sells(v.k) || (await mayCancel(env)) === 'no') return page(503, 'Not on sale just now', 'Nothing was charged. Try again later.');
   const r = await inTeam(env, v.t, 'hook', { x: { tid: v.t }, b: { id: v.id, kind: v.k }, p: { name: 'buyUse', auth: '' } });
   if (r.status !== 200) return gone();
   if (r.body.stop) return page(409, ...STOPS[r.body.stop]);

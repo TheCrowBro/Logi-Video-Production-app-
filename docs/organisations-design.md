@@ -2483,6 +2483,10 @@ days to the millisecond, not moved to noon by `dayAfter()` as every other deadli
 - Only money paid counts. A subscription Stripe shows in a trial of its own (`trialing`) counts for nothing until an
   invoice is paid, and one whose paid invoices are all of 0 USD (a promotion code) counts for nothing (`free`). The
   Payment Links have neither (§22.4); this keeps a mistake in their settings from making a team paid that was not.
+- The key's one write is checked before anything is sold: `/org/buy` first tries a cancellation of a subscription
+  that does not exist (`sub_probe000000`; Stripe answers 404 to a key that may cancel and 403 to one that may not).
+  While it is refused nothing is sold, the log says `org stripe key-cannot-cancel`, and the owner's `totals` show
+  `cancels: no`. The answer is kept an hour (a minute when it is not yes) in each copy of the Worker.
 - The state is always read back from Stripe's subscription, never taken from the event's own fields, so events out of
   order cannot leave a wrong state.
 - Paying again at any time before deletion makes a read-only team fully editable again (decision 3).

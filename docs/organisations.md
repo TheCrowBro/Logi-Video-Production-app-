@@ -96,7 +96,10 @@ You approve every step that publishes. Each later step needs the one before.
         pays for is deleted (by its admin, or for not being paid for), and when a payment through your links paid for
         nothing (for a team that is gone, under a purchase already paid or never valid, a second base subscription
         beside one that runs on, or an older base that was refunded). If Stripe refuses a cancellation, the server
-        goes on as if it could only read, and lists the subscription for you as still being charged.
+        goes on as if it could only read, and lists the subscription for you as still being charged. So before it
+        sends anyone to pay, the server tries a cancellation of a subscription that does not exist: while Stripe
+        refuses it, nothing is sold ("Not on sale just now"), the log says `org stripe key-cannot-cancel`, and the
+        owner's `totals` show `cancels: no`. Check that they show `cancels: yes` once the key is in.
 
       Type it into `ORG_STRIPE_SECRET_KEY`. A sandbox key goes with the sandbox endpoint, a live key with the live
       one: a key of the other mode is refused, with the log line `org webhook mode`.
@@ -296,6 +299,7 @@ most a team id), never an address, a code, a token, a key, a record or a message
 |---|---|---|
 | `org owed <tid>` | Something a buyer should have back went on your list, or a cancellation could not be made | Open **Money to give back**; refund in Stripe by hand, or stop the subscription; mark it **Taken care of** |
 | `org subscription-outlives-team <tid>` | A team was deleted (or is being) with a subscription Stripe would not cancel | Cancel it in Stripe's Dashboard; refund what is owed |
+| `org stripe key-cannot-cancel` | The Stripe key may not cancel (tried on a subscription that does not exist, and refused): nothing is sold until it may | Give the restricted key Subscriptions: Write, in the same mode as the key; the owner's `totals` show `cancels` |
 | `org stripe <status> cancel` | Stripe refused or did not answer a cancellation (`403`: the key lacks Subscriptions: Write) | Check the restricted key's permissions; see the `owed` line beside it |
 | `org alarm subscription-missing <tid>` | A deletion is held, a day at a time, by a subscription Stripe shows nothing of, until it is taken as ended (7 days of that and past its paid period; one that never paid, its start plus 7 days). It ends by itself | Look the team up; check the key is of the right account and mode |
 | `org alarm deleted-untold <tid>` | A team was deleted after a week with no place for its last email | Tell the admin by hand if it matters |
