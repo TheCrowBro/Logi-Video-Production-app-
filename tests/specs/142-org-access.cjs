@@ -157,6 +157,11 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       await org.set({ vars: { ORG_SECRET: null } });
       await org.alarm({ team: pat.tid }); const p2 = await peek();
       ok('…and once it is ready again the alarm runs: the stale upload goes, and the stop is over', !p2.files.some(f => f.fid === up.body.fid) && !p2.pausedAt, J([p2.files, p2.pausedAt]));
+      // 14. An alarm that fails is not the end of the team's clock: it is logged and comes back within the hour.
+      await org.fetch('/_test/hooks', { method: 'POST', body: { alarmFails: true } });
+      const failed = await org.alarm({ team: pat.tid }), p3 = await peek();
+      await org.hooks({ reset: true });
+      ok('an alarm that fails is logged (`org alarm server <tid>`) and set again for within the hour, so a team is never left without one', p3.alarm !== null && p3.alarm > Date.now() + 30 * 60e3 && p3.alarm <= Date.now() + HOUR + 60e3 && org.logs.some(l => l.message === 'org alarm server ' + pat.tid), J([failed, p3.alarm, org.logs.slice(-3)]));
       await org.skew(0);
     }
 

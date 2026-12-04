@@ -11,7 +11,7 @@
 //                      creating anything; ?name=<address>: an address's trial name
 //   POST /_test/alarm  ?team=<tid> | ?mailbox=<ah> | ?meter=1: runs that object's alarm now
 //   POST /_test/cpu    { entries, wraps }: reduce() over the entries and checkWrap() over the wraps, timed inside workerd
-//   POST /_test/hooks  { mayWrite, maySeat, seats, state, quota, reset }: stands in for S2 through the same `hooks`
+//   POST /_test/hooks  { mayWrite, maySeat, seats, state, quota, alarmFails, reset }: stands in for S2 through the same `hooks`
 //                      object S2 fills (cloudflare/org/index.mjs), so S1's read-only and seat rules can be met before
 //                      billing exists
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
@@ -124,6 +124,7 @@ async function test(url, request, env) {
       if (b.seats || b.state) { const over = { ...(b.seats ? { seats: b.seats } : {}), ...(b.state ? { state: b.state } : {}) }; hooks.billing = (team, who) => ({ ...standIn.billing(team, who), ...over }); hooks.deviceBilling = (team, who) => ({ ...standIn.deviceBilling(team, who), ...over }); }
       if (b.seats && !b.maySeat) hooks.maySeat = team => { const c = team.counts(); return c.members + c.invitations < b.seats ? true : 'seats'; };
       if (b.quota) hooks.quota = team => ({ ...standIn.quota(team), ...b.quota });
+      if (b.alarmFails) hooks.onAlarm = () => { throw new Error('an alarm that fails (a test)'); };
     }
     return json({ ok: true });
   }

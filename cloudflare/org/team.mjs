@@ -1033,9 +1033,17 @@ export class Team {
   /* ---------------------------------------------------- alarms ---------------------------------------------------- */
   // One alarm, set to the next thing due. wake() only ever brings it nearer.
   async wake(at) { const cur = await this.state.storage.getAlarm(); if (cur === null || at < cur) await this.state.storage.setAlarm(Math.max(at, Date.now() + 1e3)); }
+  // One run that fails (storage, R2, the Meter, Stripe) never ends a team's clock: it is logged and the alarm is set
+  // again for an hour on, so the team is still deleted on time and its storage does not outlive the promise.
   async alarm() {
     if (!this.exists()) return;
     this.tid = this.tid || this.kv('tid');
+    try { await this.tick(); } catch (e) {
+      console.error('org alarm server ' + (this.tid || ''));
+      try { const at = await this.state.storage.getAlarm(); if (at === null || at > Date.now() + HOUR) await this.state.storage.setAlarm(Date.now() + HOUR); } catch { /* the runtime tries again */ }
+    }
+  }
+  async tick() {
     const mode = modeOf(this.env), t = now();
     // The emergency stop (§10.11): while closed or unset, alarms delete nothing and send nothing. The time is noted
     // once and added to every deadline when the alarm first fires open again (DOC-6). A server that is not ready (a
