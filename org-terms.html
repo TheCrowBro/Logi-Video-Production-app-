@@ -65,12 +65,12 @@
   <ul>
     <li data-p="one-admin">Each team has one admin. The admin invites members by email address, chooses their pages, can remove them, and pays. The admin cannot leave the team; the admin can delete it.</li>
     <li data-p="joining">An invited person joins by signing in with their address and a 6-digit code Vdex emails them. They are let in by any teammate's Vdex that is open, or at once with the join link the admin can send. The admin can choose to approve each new device themselves.</li>
-    <li data-p="devices">A member can use the team on up to 5 devices. An address gets at most 4 sign-in codes a day, so a member can add at most about 4 devices in one day.</li>
+    <li data-p="devices">A member can use the team on up to 5 devices. An address gets at most 4 sign-in codes a day, so a member can add at most about 4 devices in one day. In a team that is not paid for, its addresses together get 3 codes a day. Vdex also sends a limited number of codes a day across the whole service: on a busy day they can run out for everyone until the next day.</li>
     <li data-p="-">The customer is responsible for whom its admin lets in, for what its members put in the team, and for having the right to put it there (section 15).</li>
   </ul>
 
   <h2 id="seats">4. Seats</h2>
-  <p data-p="seats">A team's price includes the admin and 10 seats. A seat is a place for one member; an invitation that waits holds a seat. Extra seats are bought in any number up to 200 in all, each purchase its own yearly subscription with its own renewal day. There is no proration: a seat bought part way through the year runs a full year from the day it is bought.</p>
+  <p data-p="seats refund-hand">A team's price includes the admin and 10 seats. A seat is a place for one member; an invitation that waits holds a seat. Extra seats are bought in any number, each purchase its own yearly subscription with its own renewal day. A team can use at most 200 extra seats in all: seats bought past 200 add nothing, and we refund them by hand. There is no proration: a seat bought part way through the year runs a full year from the day it is bought.</p>
 
   <h2 id="trial">5. The free trial</h2>
   <ul>
@@ -95,10 +95,10 @@
   <ul>
     <li data-p="late">If a renewal payment fails, the team stays fully usable. Stripe tries again, and the admin is told by a banner and an email from the first failure. A payment that keeps failing counts as paid for 30 days after the last period that was paid.</li>
     <li data-p="readonly">When the subscription ends unpaid, the trial ends unpaid, or a payment is refunded in full or taken back by the bank, the team becomes read-only: everyone can still read everything and use Download everything, and nothing can be changed. The admin is emailed.</li>
-    <li data-p="deletion">A read-only team is deleted from the server 183 days (about six months) after it became read-only. The deletion day is never less than 8 days away when it is set, so that the whole last week of warnings is sent. In the last 7 days every member sees a warning, and the admin is emailed each day.</li>
+    <li data-p="deletion">A read-only team is deleted from the server 183 days (about six months) after it became read-only. The deletion day is never less than 8 days away when it is set, so that the whole last week of warnings is sent. In the last 7 days every member sees a warning, and the admin is emailed each day. A subscription that Stripe shows nothing of holds the deletion: it is taken as ended only after 7 days of that, and past the period it paid for.</li>
     <li data-p="noon">Each date we give is a last day. A deadline named as a date takes effect at 12:00 UTC on the day after, so it falls after that date everywhere in the world.</li>
     <li data-p="pay-again">Paying again at any time before the deletion makes the team fully editable again.</li>
-    <li data-p="maintenance">If we stop the team server for maintenance, nothing is deleted and no email is sent while it is stopped, and every deadline (the trial's end, read-only, deletion, the seats' notice) moves on by the time it was stopped and one day more.</li>
+    <li data-p="maintenance">If we stop the team server for maintenance, nothing is deleted and no email is sent while it is stopped. These deadlines then move on by the time it was stopped and one day more: the trial's end, the deletion day, the last week's warnings, and the end of the seats' notice. The 30 days a failing payment counts as paid are not moved.</li>
     <li data-p="device-copies">When a team is deleted, the copies on its devices stay there, read-only, until each person chooses Remove from this device.</li>
   </ul>
 
@@ -107,7 +107,7 @@
     <li data-p="cancel-link">The admin cancels a subscription at Link, signing in with the address they paid with. A cancelled subscription runs to the end of the year paid for, and the team then becomes read-only, as section 7 says.</li>
     <li data-p="end-team">The admin can delete the team (Team settings, Delete this team), with the team's name typed and a fresh code. Before the team is deleted, every subscription of it is cancelled at once, with no refund made automatically. Its content and files go from the server at once.</li>
     <li data-p="end-team-refused">If Stripe does not let us cancel a subscription, the team is deleted all the same, we list the subscription to stop it by hand, and the admin may be emailed how to stop it at Link.</li>
-    <li data-p="pays-nothing">A payment through our links that pays for nothing is cancelled at once: one for a team that is gone, one under a purchase that has already been paid for or was never valid, a second base subscription beside one that runs on, or an older base that was refunded. Whatever its buyer should have back is listed, and we refund it by hand.</li>
+    <li data-p="pays-nothing">A payment through our links that pays for nothing is cancelled at once. That is a payment for a team that is gone, or under a purchase that has already been paid for or was never valid. It is also a second base subscription beside one that runs on, or an older base that was refunded. Whatever its buyer should have back is listed, and we refund it by hand.</li>
     <li data-p="refund-hand">Refunds are made by us, by hand, through Stripe. Email <!--email_off--><a href="mailto:support@crowmade.app">support@crowmade.app</a><!--/email_off--> with the admin's address.</li>
     <li data-p="consumer-cancel">If the customer is a consumer (buying for themselves, not for a business), they can cancel within 14 days of a payment, for any reason, and get that payment back in full. A full refund undoes the payment: the team becomes read-only, as section 7 says, unless its trial is still running.</li>
   </ul>
@@ -118,14 +118,14 @@
   <h2 id="limits">10. Limits</h2>
   <ul>
     <li data-p="quota">A paid team can hold 25 GiB of files, plus 2 GiB for each extra seat, and 500 MiB of other data. A team on its trial, or unpaid, can hold 500 MiB of files and 50 MiB of other data. One file can be up to 200 MiB.</li>
-    <li data-p="requests">A team has a daily number of requests to the server (5,000 on its trial, 100,000 paid, 1,000 read-only), and one member's devices together may use a quarter of it. The admin's own changes to the team and paying are never refused for this.</li>
+    <li data-p="requests">A team has a daily number of requests to the server: 5,000 on its trial and for a team started unpaid, 100,000 paid, and 1,000 once it is read-only after its trial or its payment ended. One member's devices together may use a quarter of it. The admin's changes to who is in the team and which pages they have, deleting the team, and paying are never refused for this.</li>
     <li data-p="emails-day">Vdex sends a limited number of team emails a day across the whole service. When the day's invitation emails are used up, the invitation is still made, and the invited person can join by signing in.</li>
   </ul>
 
   <h2 id="archive">11. The archive, and your copies</h2>
   <ul>
-    <li data-p="archive">Twelve months after a booking ends, it leaves everyone's lists. The admin's Team page then offers to archive it: a zip with the booking, its chat and its files, saved to the admin's Google Drive or to the admin's device. Only once that copy is confirmed does the server delete the booking's chat and files. Archiving never starts by itself.</li>
-    <li data-p="download-any">Anyone in the team can use Download everything at any time, also while the team is read-only.</li>
+    <li data-p="archive">Twelve months after a booking ends, it leaves everyone's lists. The admin's Team page then offers to archive it: a zip with the booking, its chat and its files, saved to the admin's Google Drive or to the admin's device. Only once that copy is confirmed does the server delete the booking's chat and files. Archiving never starts by itself. Some messages or files may not go into the copy: ones the admin's device cannot read and check, or files no message names. Then the booking is skipped. After a second try at least a day later, the admin may choose "Archive without them". The copy then names what was left out, and the server deletes that too, with the rest of the booking's chat and files.</li>
+    <li data-p="download-any">Anyone in the team can use Download everything at any time, also while the team is read-only. Its downloads count against the team's daily requests (section 10), so while a team is read-only one member can save about 1 GiB of files a day. Start early, and share the work between members.</li>
     <li data-p="copies-own">Archive copies and downloads are the customer's to keep. They go from the admin's device straight to the admin's Google Drive or device; we do not keep a copy of them, and we cannot restore a team or a booking once it is deleted from the server.</li>
   </ul>
 
@@ -135,7 +135,8 @@
     <li data-p="recovery-key">When the admin starts a team, Vdex shows a recovery key once and asks for it to be typed back. It is never stored or shown again. With it, the admin can take back the team from a new device if all their devices are lost.</li>
     <li data-p="recovery-lost">If the admin loses every one of their devices and the recovery key, the team's admin rights and every page only the admin had are lost for good. We cannot get them back: we never hold the keys.</li>
     <li data-p="limit-code">The web app's code comes from our website each time. Sealing protects a team against someone reading the server's storage, including us. It does not protect against harmful code served from the website. The desktop app is the stronger case.</li>
-    <li data-p="limit-auto">By default, a new device is let in by any teammate's Vdex that is open, trusting the server about which address signed in. The organisation privacy notice says what a dishonest server could do then; the join link and approving each device yourself close that gap.</li>
+    <li data-p="limit-auto">By default, a new device is let in by any teammate's Vdex that is open, once its owner has signed in with the 6-digit code, trusting the server about which address signed in. The organisation privacy notice says what a dishonest server could do then. The join link and approving each device yourself close that gap.</li>
+    <li data-p="limit-fake">A dishonest server could also give a person who joins without the join link a team of its own making, and read what they write in it. Only the join link closes this.</li>
     <li data-p="limit-removed">A removed member keeps what their devices already had.</li>
     <li data-p="-">Remove a lost device from the team at once. A short PIN does not protect a copied device for long.</li>
   </ul>
@@ -173,20 +174,20 @@
   <ul>
     <li data-p="dpa-instructions">We process the team's data only to provide the team service as these terms describe, which is the customer's instruction, and as the team's own devices ask. We do not use it for anything else, and we cannot read what is sealed.</li>
     <li data-p="dpa-confidential">Anyone we allow to work on the team service is bound to keep what they see confidential.</li>
-    <li data-p="dpa-security">Security: content is sealed on the devices with keys only the team's devices hold, and signed by the device that wrote it; addresses are kept scrambled, or sealed where an email must be sent; the server logs no addresses, tokens or content; files are kept sealed; each request is checked against the sender's sign-in and the team's signed log.</li>
+    <li data-p="dpa-security">Security: content is sealed on the devices with keys only the team's devices hold, and signed by the device that wrote it; addresses are kept scrambled, or sealed where an email must be sent; the team server's own log lines hold no addresses, tokens or content (Cloudflare's request logs show each request's address, with any short-lived ticket in it, as section 10 of the organisation privacy notice says); files are kept sealed; each request is checked against the sender's sign-in and the team's signed log.</li>
     <li data-p="dpa-breach">If we become aware of a breach of the team's data, we tell the admin by email without undue delay, with what we know.</li>
     <li data-p="dpa-assist">We help the customer answer people's requests about their data, and with its security and data protection duties, as far as we can: we cannot open the team's sealed data, but the team's own devices can, and Download everything gives the admin a copy.</li>
     <li data-p="dpa-info">We give the customer, on request, the information needed to show that we keep to this annex.</li>
   </ul>
   <h3>C. Sub-processors</h3>
   <ul>
-    <li data-p="dpa-subs">The customer agrees that we use: Cloudflare (the team server, its storage and its files, in Cloudflare's European Union jurisdiction) and Resend (sending Vdex's emails). Stripe and Link handle payments as their own controllers. Google Drive is the admin's own, used only when the admin archives there.</li>
+    <li data-p="dpa-subs where-place">The customer agrees that we use: Cloudflare (the team server, its storage and its files, in Cloudflare's European Union jurisdiction) and Resend (sending Vdex's emails). Stripe and Link handle payments as their own controllers. Google Drive is the admin's own, used only when the admin archives there.</li>
     <li data-p="dpa-subs-change">We tell the admin by email at least 30 days before adding or replacing a sub-processor. If the customer objects and we cannot resolve it, the customer can delete the team and we refund the unused part of the year paid for.</li>
   </ul>
   <h3>D. Transfers</h3>
   <p data-p="-">Our sub-processors are companies based in the United States. Where data protection law needs it for a transfer, the standard contractual clauses approved for that law apply, and this annex is the customer's agreement to them.</p>
   <h3>E. At the end</h3>
-  <p data-p="dpa-end">When a team is deleted (by its admin, or because it was not paid for), the server deletes its content, files and keys at once. After the admin's deletion the signed member list alone is kept 7 more days; then only the team's id and the day remain. Before that, the admin can save everything with Download everything.</p>
+  <p data-p="dpa-end">When a team is deleted because it was not paid for, the server deletes everything it holds for the team at once. When its admin deletes it, the content, the files and the sealed page keys go at once. The member list, the list of devices and the team's other small records (section 6 of the organisation privacy notice lists them) are kept 7 more days. Then only the team's id and the day remain. Before that, the admin can save everything with Download everything.</p>
 
   <p data-p="-"><a href="org-privacy.html">Organisation privacy notice (draft)</a> · <a href="terms.html">Vdex terms of service</a></p>
   <a class="back" href="./" data-p="-">← Back to Vdex</a>
