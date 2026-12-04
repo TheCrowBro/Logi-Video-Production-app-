@@ -127,6 +127,21 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       ok('a push counts its items against the team\'s day of writes (here 120): two of 50 are taken, a third is `busy-day`, a smaller one that fits is taken', J(w.map(r => r.status)) === J([200, 200, 429, 200]) && w[2].body.error === 'busy-day' && w[2].body.retry > 0 && w[0].body.results.every(x => x.ok), J(w.map(r => r.body.error || r.status)));
       ok('…and its bytes against the day\'s bytes written (here 4,000)', J(bytes.map(r => r.status)) === J([200, 429]) && bytes[1].body.error === 'busy-day', J(bytes.map(r => r.body.error || r.status)));
     }
+
+    /* ------------------- a sync or an export loads no more than its page into memory (review 7) ------------------- */
+    {
+      const jo = await adminOf(org, 'jo@cost10.example'), JT = '/t/' + jo.tid, jpeek = () => org.peek({ team: jo.tid }), KiB = 1024;
+      // (Records of 256 KiB: the server judges a record by its header and its size class, never its sealed content.)
+      const pad = ct => { const raw = Buffer.from(ct, 'base64url'); return Buffer.concat([raw, Buffer.alloc(256 * KiB - raw.length)]).toString('base64url'); };
+      for (let i = 0; i < 12; i++) { const it = await jo.seal('booking:big' + i, { id: 'big' + i, title: 'x', date: '2026-12-10' }), r = await jo.api('POST', JT + '/push', { items: [{ ...it, ct: pad(it.ct) }] }); if (r.status !== 200 || !r.body.results[0].ok) throw new Error('push ' + J(r.body)); }
+      await org.set({ limits: { syncBytes: 600 * KiB } });
+      const loaded = async run => { const b0 = (await jpeek()).tally.bytes, r = await run(); return { r, bytes: (await jpeek()).tally.bytes - b0 }; };
+      const sync = await loaded(() => jo.api('GET', JT + '/sync')), exp = await loaded(() => jo.api('GET', JT + '/export'));
+      await org.set({ limits: { syncBytes: null } });
+      const page = sync.r.body.recs || [];
+      ok('a sync from the start loads into memory only the records its page holds (here 600 KiB of 12 records of 256 KiB), not every record it looks at', sync.r.status === 200 && page.length >= 1 && page.length <= 3 && sync.r.body.more === true && sync.bytes <= 3 * 256 * KiB, J([sync.r.status, page.length, sync.bytes]));
+      ok('…and so does a page of the export', exp.r.status === 200 && exp.r.body.recs.length >= 1 && exp.r.body.recs.length <= 3 && exp.bytes <= 3 * 256 * KiB, J([exp.r.status, (exp.r.body.recs || []).length, exp.bytes]));
+    }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
     process.exitCode = 1;

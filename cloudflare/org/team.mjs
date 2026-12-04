@@ -741,12 +741,13 @@ export class Team {
     const wraps = this.wrapsFor(me.did, isInt(cur.w) ? cur.w : 0);
     // Records, in the order of the change counter. A scope the member newly holds is pulled from the start.
     const since = isObj(cur.s) ? cur.s : {}, from = Math.min(...me.scopes.map(s => (isInt(since[s]) ? since[s] : 0)));
-    const rows = this.all('SELECT s, k, ver, e, f, c, ct FROM recs WHERE c > ? ORDER BY c LIMIT ?', from, LIMITS.syncItems * 4), recs = [];
+    // Their sizes first, and the sealed bytes only of the ones the page takes: a page never loads more than it holds.
+    const rows = this.all('SELECT s, k, ver, e, f, c, size FROM recs WHERE c > ? ORDER BY c LIMIT ?', from, LIMITS.syncItems * 4), recs = [];
     let size = 0, upTo = rows.length < LIMITS.syncItems * 4 ? this.counter() : from, more = page.more;
     for (const r of rows) {
       if (me.scopes.includes(r.s) && r.c > (isInt(since[r.s]) ? since[r.s] : 0)) {
-        if (recs.length >= LIMITS.syncItems || (recs.length && size + r.ct.byteLength > LIMITS.syncBytes)) { more = true; upTo = recs[recs.length - 1].c; break; }
-        size += r.ct.byteLength; recs.push({ s: r.s, k: r.k, ver: r.ver, e: r.e, f: r.f, c: r.c, ct: b64u.enc(new Uint8Array(r.ct)) });
+        if (recs.length >= LIMITS.syncItems || (recs.length && size + r.size > limit('syncBytes'))) { more = true; upTo = recs[recs.length - 1].c; break; }
+        size += r.size; recs.push({ s: r.s, k: r.k, ver: r.ver, e: r.e, f: r.f, c: r.c, ct: b64u.enc(new Uint8Array(this.one('SELECT ct FROM recs WHERE s = ? AND k = ?', r.s, r.k).ct)) });
       }
       upTo = Math.max(upTo, r.c);
     }
@@ -973,14 +974,15 @@ export class Team {
   op_exportAll(b, x, p) {
     const me = this.count(this.device(x)), cur = cursorIn(p.cursor), phase = cur.p === 1 ? 1 : 0, after = isInt(cur.a) ? cur.a : 0, room0 = typeof cur.r === 'string' ? cur.r : '';
     const out = { recs: [], msgs: [], rooms: [], files: [], more: true }; let size = 0, last = after, lastRoom = room0;
-    const rows = phase === 0 ? this.all('SELECT s, k, ver, e, f, c, ct FROM recs WHERE c > ? ORDER BY c LIMIT ?', after, LIMITS.exportPage * 4)
-      : this.all('SELECT seq AS c, room, seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room > ? OR (room = ? AND seq > ?) ORDER BY room, seq LIMIT ?', room0, room0, after, LIMITS.exportPage * 4);
+    // (sizes first, as in a sync: the sealed bytes are read only for what the page takes)
+    const rows = phase === 0 ? this.all('SELECT s, k, ver, e, f, c, size FROM recs WHERE c > ? ORDER BY c LIMIT ?', after, LIMITS.exportPage * 4)
+      : this.all('SELECT seq AS c, room, seq, id, ver, mid, e, f, at, size FROM msgs WHERE room > ? OR (room = ? AND seq > ?) ORDER BY room, seq LIMIT ?', room0, room0, after, LIMITS.exportPage * 4);
     let full = false;
     for (const r of rows) {
       const scope = phase === 0 ? r.s : scopeOfRoom(r.room);
       if (me.scopes.includes(scope)) {
-        if (out.recs.length + out.msgs.length >= LIMITS.exportPage || (size && size + r.ct.byteLength > LIMITS.syncBytes)) { full = true; break; }
-        size += r.ct.byteLength; const ct = b64u.enc(new Uint8Array(r.ct));
+        if (out.recs.length + out.msgs.length >= LIMITS.exportPage || (size && size + r.size > limit('syncBytes'))) { full = true; break; }
+        size += r.size; const ct = b64u.enc(new Uint8Array(phase === 0 ? this.one('SELECT ct FROM recs WHERE s = ? AND k = ?', r.s, r.k).ct : this.one('SELECT ct FROM msgs WHERE room = ? AND seq = ?', r.room, r.seq).ct));
         if (phase === 0) out.recs.push({ s: r.s, k: r.k, ver: r.ver, e: r.e, f: r.f, c: r.c, ct }); else out.msgs.push({ room: r.room, seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct });
       }
       last = r.c; if (phase === 1) lastRoom = r.room;
