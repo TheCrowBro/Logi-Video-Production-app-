@@ -383,6 +383,9 @@ export async function signInAgain(t) {
       if (s.tid !== t.tid || s.mid !== t.me.mid) {
         // (signed in as somebody else, or as an address that is not in this team: that sign-in is not kept)
         await m.api.signOut();
+        // The member's own address, no longer this device's member in this team (removed, then invited again: the
+        // invitation is why a code came): asking for the same address again would go round, so the way out is said.
+        if (mine && F.S.email === mine) return noLonger(s);
         return address(`${F.S.email} is not the address this device is in ${n} with.${mine ? ` Sign in with ${mine}.` : ' Sign in with the address your admin invited.'}`);
       }
       F.close();
@@ -396,7 +399,24 @@ export async function signInAgain(t) {
       h('p', null, `Vdex sent a 6-digit code to ${F.S.email}. It can take a few minutes: check your spam folder too.`),
       F.S.left === 0 ? h('p', { class: 'org-last', role: 'status' }, NO_CODES) : null,
       field('org-code', 'The 6-digit code', box),
-      h('div', { class: 'actions' }, go, F.S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => address() }, 'Use another address')));
+      h('div', { class: 'actions' }, go, F.S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => address() }, 'Use another address')),
+      // (a removed member, or one whose team was deleted, gets no code unless invited again: the way out that needs none)
+      h('p', { class: 'muted small' }, `If no email comes, you may no longer be in ${n}, or it may have been deleted.`),
+      h('div', { class: 'actions' }, removeBtn()));
+  };
+  const removeBtn = () => h('button', { class: 'btn ghost', type: 'button', onclick: async () => { F.close(); (await load()).shell.removeAsk(); } }, `Remove ${n} from this device`);
+  // s: the sign-in just made with the member's own address, and not kept. In this team again as a new member (joined
+  // again on another device), or not in it at all, with or without an invitation.
+  const noLonger = s => {
+    const again = s.tid === t.tid, invited = !again && (s.invitations || []).length > 0, who = F.S.email;
+    F.step(again ? `Join ${n} again` : `You are no longer in ${n}`,
+      h('p', null, again ? `${who} is in ${n} again, as a new member, so this device’s copy of ${n} is from before and cannot sign in again.`
+        : `${who} is no longer in ${n}, so this device cannot sign in to it again.`),
+      h('p', null, again ? `To use ${n} here, remove it from this device, then join again (Settings → Account → Join a team).`
+        : invited ? `${who} has an invitation waiting. To use it, remove ${n} from this device, then join with the invitation (Settings → Account → Join a team).`
+          : `If your admin invites you again, remove ${n} from this device, then join with the invitation.`),
+      h('p', { class: 'muted small' }, 'Your own Vdex is not touched.'),
+      h('div', { class: 'actions' }, removeBtn(), closeBtn(F, 'Not now')));
   };
   address();
   return F.closed;

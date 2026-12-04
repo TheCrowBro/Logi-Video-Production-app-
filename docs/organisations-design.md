@@ -151,7 +151,8 @@ Each brought in from what D2, X1, S2, U1 and C built, or from the lead's rulings
 - §9.2, §9.3, §9.4, §9.6, §9.8: a hole raises nothing and is retried; sealed messages wait for their key; archived
   rooms answer `not-found`; `readable()`'s read marks; chat jobs; seven file types shown; the poll's timings.
 - §10.4, §10.6: `bill` in `kv`; the Meter maps subscriptions only, and keeps `lastweek` and `owed`.
-- §10.8, §16.1: the day is shared per member; an admin's membership changes and `end` are never refused for the day;
+- §10.8, §16.1: the day is shared per member; an admin's log entries in `DAY_FREE_OPS` (`drop`, `remove`, `uninvite`,
+  `lapse`, `rotate`, `pages`, `end`; not `invite` or `admit`) are never refused for the day;
   nor are an admin's billing look and Buy (a member's billing look counts and can be refused).
 - §10.9: the notices' reserve as built; `deleted` counts with the last week's and waits up to 7 days; a notice is
   worded when sent and dropped if no longer true; dates are last days (12:00 UTC the day after).
