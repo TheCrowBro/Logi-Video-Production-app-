@@ -14,6 +14,7 @@
 //   POST /_test/hooks  { mayWrite, maySeat, seats, state, quota, reset }: stands in for S2 through the same `hooks`
 //                      object S2 fills (cloudflare/org/index.mjs), so S1's read-only and seat rules can be met before
 //                      billing exists
+//   GET  /_test/bucket ?prefix=: the keys in the file bucket; POST ?key=: an object put there by hand
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
 //                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
 //   POST /_test/bill   ?team=<tid> { sub, set }: changes fields of one subscription in a team's billing record, as no
@@ -116,6 +117,11 @@ async function test(url, request, env) {
     for (const [k, v] of Object.entries(b.vars || {})) { if (v === null) delete testing.vars[k]; else testing.vars[k] = v; }
     for (const [k, v] of Object.entries(b.limits || {})) { if (v === null) delete testing.limits[k]; else testing.limits[k] = v; }
     return json({ skew: testing.skew, vars: testing.vars, limits: testing.limits });
+  }
+  if (p === '/_test/bucket') { // GET ?prefix=: the keys in the bucket; POST ?key=: an object put there by hand (as a failed deletion leaves one)
+    if (request.method === 'POST') { await env.ORG_FILES.put(q.get('key'), new Uint8Array(16)); return json({ ok: true }); }
+    const keys = []; let cursor; do { const page = await env.ORG_FILES.list({ prefix: q.get('prefix') || '', cursor }); keys.push(...page.objects.map(o => o.key)); cursor = page.truncated ? page.cursor : undefined; } while (cursor);
+    return json({ keys });
   }
   if (p === '/_test/trial-clear') { const r = await trialbox(env, await thOf(env, q.get('name') || ''), 'trial-clear', {}); return json(r.body, r.status); }
   if (p === '/_test/hooks') {

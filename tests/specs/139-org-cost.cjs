@@ -5,7 +5,7 @@
 // reads past the day have an allowance of their own, and a sync reads no table whole; Buy tickets are one at a time;
 // no chunk is left in the bucket that no file row counts; a push counts its items; a sync loads no more than its page.
 // Needs `npm ci --prefix cloudflare`. The attacks of SEC-01 to SEC-06 are spec 139-org-abuse.
-const path = require('path');
+const path = require('path'), http = require('http');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
 const REPO = path.resolve(__dirname, '../..');
 const ROOT = process.env.VDEX_ROOT || REPO;
@@ -89,6 +89,28 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       const more = []; for (let i = 0; i < 3; i++) more.push(await fay.api('POST', F + '/buy', { kind: 'base' }));
       await org.set({ limits: { buyTicketsDay: null }, vars: Object.fromEntries(Object.keys(SHOP).map(k => [k, null])) });
       ok('…and a team is given so many Buy tickets a day (here 8): then `busy`, with when to try again', J(more.map(r => r.status)) === J([200, 200, 429]) && more[2].body.error === 'busy' && more[2].body.retry > 0, J(more.map(r => r.body.error || r.status)));
+    }
+
+    /* ------------------------ no chunk is left in the bucket that no file row counts (review 5) ------------------------ */
+    {
+      const gil = await adminOf(org, 'gil@cost7.example'), G = '/t/' + gil.tid, bucket = async () => (await org.fetch('/_test/bucket?prefix=' + encodeURIComponent('t/' + gil.tid + '/'))).body.keys;
+      // A chunk whose body is still on its way when its file is deleted: the team said yes before the delete, the bucket
+      // takes it after the delete listed the file's chunks. The Worker asks the team again once it is in, and takes it out.
+      const res = await gil.api('POST', G + '/files', { room: 'g', size: 100, n: 1 }), fid = res.body.fid, body = Buffer.alloc(116, 7);
+      const put = new Promise(done => {
+        const u = new URL(org.url + '/org' + G + '/files/' + fid + '/0');
+        const req = http.request({ host: u.hostname, port: u.port, path: u.pathname, method: 'PUT', agent: false, headers: { Authorization: 'Bearer ' + gil.token, 'X-Test-IP': gil.ip, 'Content-Type': 'application/octet-stream', 'Content-Length': body.length } }, r => { let t = ''; r.on('data', d => { t += d; }); r.on('end', () => done({ status: r.statusCode, body: t })); r.on('error', () => done({ cut: true })); });
+        req.on('error', () => done({ cut: true })); req.write(body.subarray(0, 50));
+        setTimeout(async () => { const del = await gil.api('DELETE', G + '/files/' + fid); put.del = del; setTimeout(() => req.end(body.subarray(50)), 300); }, 500);
+      });
+      const r = await put; await sleep(300); const left = await bucket();
+      ok('a chunk that lands after its file was deleted is taken out of the bucket again (and answered 404): nothing is left there that no file row counts', res.status === 200 && r.status === 404 && put.del.status === 200 && !left.some(k => k.includes(fid)), J([res.status, r.status, left]));
+      // What a deletion that failed leaves behind (or anything under the team's files with no file row) goes at the
+      // team's alarm; a file that has a row stays.
+      const kept = await gil.upload('g', Buffer.alloc(300, 1)), orphan = 't/' + gil.tid + '/f/' + 'Z'.repeat(22) + '/0';
+      await org.fetch('/_test/bucket?key=' + encodeURIComponent(orphan), { method: 'POST' });
+      const before = await bucket(); await org.alarm({ team: gil.tid }); const after = await bucket();
+      ok('…and the team\'s alarm takes out of the bucket what no file row names (a deletion that failed), and nothing else', before.includes(orphan) && !after.includes(orphan) && kept.fin.status === 200 && after.some(k => k.includes(kept.fid)), J([before, after]));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));

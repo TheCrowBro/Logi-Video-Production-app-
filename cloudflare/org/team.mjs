@@ -18,7 +18,7 @@ import { b64u, verify as verifySig, hashOf } from '../../js/org/keys.js';
 import { reduce, checkWrap, checkJoin, needs, holders, memberOf, roleOf, OrgLogError } from '../../js/org/log.js';
 import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, modeOf, planOf, placeOf, mailbox, trialbox, meter, ahOf, sealText, openText, signTicket, randomId, same } from './secrets.mjs';
 import { send, inviteMail, deviceMail, SITE } from './mail.mjs';
-import { removePrefix, removeFile, chunkSize, chunksOf } from './files.mjs';
+import { removePrefix, removeFile, sweepFiles, chunkSize, chunksOf } from './files.mjs';
 import { hooks } from './index.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
@@ -869,7 +869,7 @@ export class Team {
       this.bump(b.room);
     });
     this.addUsage(ct.length - (cur ? cur.size : 0), -freed);
-    if (gone.length) this.state.waitUntil(Promise.all(gone.map(fid => removeFile(this.env, this.tid, fid))).catch(() => {})); // a deleted message's files are freed
+    if (gone.length) this.state.waitUntil(Promise.all(gone.map(fid => removeFile(this.env, this.tid, fid))).catch(() => this.sweepSoon())); // a deleted message's files are freed (or, failing that, swept)
     this.changed();
     this.broadcast({ t: FRAMES.msg, room: b.room, seq, id: b.id, ver: b.ver, mid: cur ? cur.mid : me.mid, e: b.e, f: b.f, at: t, ct: b.ct }, a => a.scopes.includes(scope) && a.did !== me.did);
     return { seq, at: t };
@@ -938,6 +938,8 @@ export class Team {
     if (p.len !== chunkSize(f.size, f.n, p.i)) refuse(p.len > chunkSize(f.size, f.n, p.i) ? 'too-large' : 'bad-request');
     return { ok: true };
   }
+  // After a chunk is in the bucket (files.mjs putChunk): is its file still there? Counted with the put.
+  op_chunkKept(b, x, p) { this.device(x); return { kept: FID.test(String(p.fid)) && !!this.one('SELECT 1 AS y FROM files WHERE fid = ?', String(p.fid)) }; }
   // A chunk can be read by a member who holds its room, once the upload is finished (or by its uploader before).
   op_chunkGet(b, x, p) { const me = this.count(this.device(x)), f = this.file(me, p.fid); if ((!f.done && f.mid !== me.mid) || !isInt(p.i) || p.i < 0 || p.i >= f.n) refuse('not-found'); return { ok: true }; }
   op_fileDone(b, x, p) { const me = this.device(x), f = this.file(me, p.fid); if (f.mid !== me.mid) refuse('forbidden'); this.sql.exec('UPDATE files SET done = 1, at = ? WHERE fid = ?', now(), f.fid); if (!f.done) this.bump(f.room); return { ok: true }; }
@@ -946,9 +948,20 @@ export class Team {
     const me = this.count(this.device(x)), f = this.file(me, p.fid);
     if (f.mid !== me.mid || f.done) refuse('not-found');
     this.addUsage(0, -this.forgetFile(f.fid));
-    await removeFile(this.env, this.tid, f.fid);
+    await removeFile(this.env, this.tid, f.fid).catch(() => this.sweepSoon()); // the row is gone: what is left in the bucket goes at the sweep
     return { ok: true };
   }
+
+  // The bucket under the team's files, against the files table (sweepFiles): once a day when the alarm runs, a few
+  // pages at a time, and soon after a deletion failed. → when to go on (only while a sweep is half done), or null.
+  async sweep(t) {
+    const s = this.kv('sweep') || { next: 0, cursor: null };
+    if (t < s.next) return s.cursor ? s.next : null;
+    const r = await sweepFiles(this.env, this.tid, s.cursor, fid => FID.test(fid) && !!this.one('SELECT 1 AS y FROM files WHERE fid = ?', fid));
+    this.put('sweep', { next: r.cursor ? t + MIN : t + DAY, cursor: r.cursor });
+    return r.cursor ? t + MIN : null;
+  }
+  sweepSoon() { this.put('sweep', { next: 0, cursor: null }); this.state.waitUntil(this.wake(Date.now() + HOUR).catch(() => {})); }
 
   /* ------------------------------------------ export, archive, the end ------------------------------------------ */
   // GET /t/:t/export?cursor=: everything this member holds, page by page (§14.3). Allowed while read-only.
@@ -1088,6 +1101,7 @@ export class Team {
     for (const f of old) await removeFile(this.env, this.tid, f.fid);
     // A join link's package and wraps go at its expiry, by this clock, whether or not a device has signed `lapse` yet.
     for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'invited' && t > m.exp) this.closeInvitation(mid); }
+    const swept = await this.sweep(t).catch(() => t + HOUR);
     this.sql.exec('DELETE FROM tickets WHERE exp < ?', t - LIMITS.ticketKeptHours * HOUR);
     const told = this.kv('reported') || {}, u = this.usage(), d = this.daily();
     if (told.text !== u.text || told.files !== u.files || told.reqs !== this.reqs() || told.day !== d.day) await this.report().catch(() => {});
@@ -1095,6 +1109,7 @@ export class Team {
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d);
     const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
     const unnamed = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 1 AND msg IS NULL') || {}).a; if (unnamed) due(unnamed + UNNAMED_KEPT + MIN);
+    due(swept);
     due(await hooks.onAlarm(this.face(), t, { paused }));
     if (pausedAt) this.put('pausedAt', null);
     if (next !== Infinity) await this.state.storage.setAlarm(Date.now() + Math.max(1e3, next - t));
