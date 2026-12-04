@@ -205,6 +205,7 @@ export const LIMITS = freeze({
   recoveryTriesDay: 5,
   // the log
   logEntries: 20000, logAdminExtra: 2000, logBatch: 20,
+  rotatesPerDay: 60,                // keys an admin changes in a day that are not due (a due key is always changed): each is a wrap for every holder, kept
   logPerMemberDay: 30,              // drop and leave by a member's devices, and admits of that member's devices; never rotate or lapse; never an admin device (§7.1)
   admitsPerMemberDay: 5,            // of those, admissions of one member's devices
   dropOlderHours: 24,               // a device admitted less than this ago cannot drop its member's older devices (the server's check, `too-new`)
@@ -212,15 +213,20 @@ export const LIMITS = freeze({
   wrapRefusals: 3,                  // refusals, per sending member and refusing member, after which that sender's wraps are not taken for that receiver (§6.4)
   // sync
   pushItems: 50, pushBytes: 8 * MiB, syncItems: 200, syncBytes: 4 * MiB, roomPage: 50, exportPage: 200, jsonBody: 64 * KiB,
+  unreadCounted: 1000,              // a room's unread count looks at its newest this many messages at most
   // sign-in
   codeMinutes: 15, codeTries: 5, codesPerAddressHour: 5, codesPerAddressDay: 4, codesPerRequesterDay: 5, startCodesPerRequesterDay: 3,
   tokenDays: 30, ticketSeconds: 30, buyTicketMinutes: 10, ticketKeptHours: 48, verifyAgainMinutes: 10,
+  buyTicketsDay: 20,                // Buy tickets a team is given in a day (one unused of a kind at a time)
   // requests
   requestsDay: { trial: 5000, paid: 100000, readonly: 1000 },
   deviceBurst: 240, devicePerSecond: 4, bulkPerMinute: 60, openPerMinute: 30, openPerDay: 300, // open: requests with no sign-in, per requester
   deviceShareOfDay: 0.25,           // one device may use this part of its team's requests for the day
+  writesPerRequest: 2, writeBytesPerRequest: 64 * KiB, // a team's day of pushed records: twice its requests in items, and 64 KiB a request in bytes (a push counts its work, not one request)
+  adminReadsDay: 2000,              // an admin's syncs and log reads past the team's day (or its quarter): an allowance of their own, then `busy-day`
   refusedPerSignInDay: 20,          // refusals after which the Worker answers a sign-in without calling the object
   socketsPerDevice: 1,
+  socketFramesBurst: 60, socketFramesPerSecond: 1, // frames a socket may send (every one wakes the team's object and is billed): 60 at once, then one a second
 });
 export const QUOTA = freeze({
   trial: { files: 500 * MiB, text: 50 * MiB },

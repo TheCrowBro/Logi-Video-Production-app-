@@ -8,7 +8,7 @@
 // The code's own record (hash, expiry, tries) is the address's Mailbox (mailbox.mjs).
 import { ORG_TERMS_ACCEPTED, DEVICE_KINDS, LIMITS } from '../../js/org/proto.js';
 import { didOf, hashOf, verify as verifySig } from '../../js/org/keys.js';
-import { dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
+import { now, dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
 import { readJson, readText, joinLimit } from './router.mjs';
 import { send, codeMail, plainPage } from './mail.mjs';
 import { cleanEmail, isReview, checkReview, requesterOf } from '../worker.mjs';
@@ -117,6 +117,17 @@ export async function authForget(request, env, ctx, auth) {
   if (r.status !== 200) refuse(['in-team', 'code', 'tries', 'unauthorised'].includes(r.body.error) ? r.body.error : 'server');
   return reply({ ok: true, kept: ['trial-mark'] });
 }
+// The Meter's answer to a trial-peek, kept a minute in each running copy of the Worker for each requester's tags:
+// the check is only shown before a start, and may be asked again and again, while the one Meter must not sit on that
+// path (§10.6). The start itself asks the Meter, exactly (team.mjs).
+const peeked = new Map();
+async function trialRoom(env, tags) {
+  const key = tags.join('|'), t = now(), r = peeked.get(key);
+  if (r && t - r.at >= 0 && t - r.at < limit('trialPeekMs', 60e3)) return r.trial;
+  const room = await meter(env, 'trial-peek', { tags }), trial = room.status === 200 && room.body.trial === 'free' ? 'free' : 'full';
+  if (room.status === 200) { if (peeked.size > 20000) peeked.clear(); peeked.set(key, { at: t, trial }); }
+  return trial;
+}
 // POST /org/teams/check → { trial: 'free' | 'used' | 'full', apps }.
 export async function teamsCheck(request, env, ctx, auth, who) {
   if (!(await betaListed(env, auth.ah))) refuse('beta');
@@ -125,7 +136,7 @@ export async function teamsCheck(request, env, ctx, auth, who) {
   if (r.body.in) refuse('other-team');
   const mark = r.body.th ? await trialbox(env, r.body.th, 'trial-peek', {}) : null;
   let trial = !mark || mark.body.trial === 'used' ? 'used' : 'free';
-  if (trial === 'free') { const room = await meter(env, 'trial-peek', { tags: await trialTags(env, who) }); if (room.status !== 200 || room.body.trial !== 'free') trial = 'full'; }
+  if (trial === 'free') trial = await trialRoom(env, await trialTags(env, who));
   return reply({ trial, apps: appsOf(env) });
 }
 // POST /org/teams { genesis, bundle, wraps, terms, email? } → 201 { tid, billing }; the same genesis again → 200.

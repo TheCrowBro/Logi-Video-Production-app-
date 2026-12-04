@@ -113,6 +113,21 @@ export function countRefused(auth) {
   if (!r || r.day !== day) { r = { day, n: 0 }; refused.set(key, r); }
   r.n++;
 }
+// A device its team's object has told `busy-day` (the team's day, the member's quarter, the brake) is told so by the
+// Worker for a while after (10 minutes, never past the retry it was given), for that route, without calling the
+// object: every call that reaches it is billed. Not a log post: an admin's entries that put a team right are never
+// refused for the day, whatever else was. (Per running copy of the Worker, as every count here: the Cloudflare rate
+// limiting rule on /org/* in docs/organisations.md is the bound across them.)
+const busy = new Map();
+const busyKey = (auth, tid, name, method) => (name === 'log' && method !== 'GET' ? '' : auth.did + '|' + tid + '|' + name);
+export function busyKnown(auth, tid, name, method) {
+  const key = busyKey(auth, tid, name, method), r = key ? busy.get(key) : null, t = now();
+  if (r && r.until > t) refuse('busy-day', { retry: r.retry - (t - r.at) });
+}
+export function busyNoted(auth, tid, name, method, retry) {
+  const key = busyKey(auth, tid, name, method), t = now();
+  if (key && Number.isFinite(retry) && retry > 0) bounded(busy).set(key, { at: t, retry, until: t + Math.min(retry, limit('busyKeptMs', 10 * 60e3)) });
+}
 // Join requests, per requester: 3 an hour and 6 a day. Only a request the team had not seen is counted: the same
 // device asking again is the same request (§11.4).
 const joins = new Map();
