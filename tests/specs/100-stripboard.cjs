@@ -350,6 +350,35 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
     backs.push({ A, B: b.n, before, afterA, final: fin, kept: afterA !== before && fin !== afterA && b.n !== A && less(fin) === less(afterA), drawnAfter: lifted.drawn ? Math.round(lifted.drawn - lifted.up) : null });
   }
   ok('a finger drag into the bottom edge and back to near its start: drawn at once (within 0.1 s), and a second drag 0.15 s later keeps both moves', backs.every(r => r.kept && r.drawnAfter != null && r.drawnAfter <= 100), JSON.stringify(backs));
+  // A strip dragged only 7 px, held in the bottom edge so the board scrolls under the finger and the strip moves, while
+  // a thumb rests on the screen: the finger stayed in its tap circle, but the page took its moves for a drag and no
+  // click comes while another finger is down, so the drop is drawn at once; a second drag 0.12 s later keeps both moves.
+  const edges = [], THUMB = { id: 9, x: 340, y: 200 };
+  for (let run = 0; run < 2; run++) {
+    await tp.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+    const before = await tstored(), A = before.split(',')[1];
+    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(); window.scrollBy(0, r.top + r.height / 2 - (innerHeight - 40)); }, A); await sleep(300);
+    const f = await tp.locator('.sb-strip', { has: tp.locator('.sb-num', { hasText: new RegExp(`^${A}$`) }) }).locator('.sb-handle').boundingBox(), x = f.x + f.width / 2, y0 = f.y + f.height / 2;
+    await tp.evaluate(() => { const r = window.__lift = { up: 0, drawn: 0, order: [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join() }; addEventListener('pointerup', () => { if (!r.up) r.up = performance.now(); }, true); const o = new MutationObserver(() => { const now = [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join(); if (r.up && !r.drawn && now && now !== r.order) { r.drawn = performance.now(); o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); });
+    const T = (type, touchPoints) => tcdp.send('Input.dispatchTouchEvent', { type, touchPoints }), pts = (id, px, y) => [THUMB, { id, x: px, y }];
+    await T('touchStart', [THUMB]); await sleep(300);
+    await T('touchStart', pts(1, x, y0));
+    for (let i = 1; i <= 2; i++) { await T('touchMove', pts(1, x, y0 + 7 * i / 2)); await sleep(15); }
+    // held in the edge until the board has scrolled under it far enough to move the strip a place (at most 0.6 s)
+    const moved = () => tp.evaluate(n => { const l = document.querySelector('.sb-page .sb-board'), num = c => [...c.querySelectorAll('.sb-num')].map(x => x.textContent), shown = [...l.children].flatMap(num), then = [...l.children].flatMap(c => c.classList.contains('sb-drop') ? [n] : c.classList.contains('sb-placeholder') ? [] : num(c)); return !!l.querySelector('.sb-drop') && then.join() !== shown.join(); }, A);
+    for (let w = 0; w < 30 && !(await moved()); w++) await sleep(20);
+    await T('touchMove', pts(1, x, y0 + 7)); await sleep(10);
+    await T('touchEnd', [{ id: 1, x, y: y0 + 7 }]);   // (the points a touchEnd lists are the ones lifted)
+    const afterA = await tstored(); await sleep(120);
+    const b = await tp.evaluate(() => { let best = null; for (const s of document.querySelectorAll('.sb-strip')) { const r = s.querySelector('.sb-handle').getBoundingClientRect(), c = r.top + r.height / 2; if (!best || Math.abs(c - 300) < Math.abs(best.c - 300)) best = { n: s.querySelector('.sb-num').textContent, x: r.left + r.width / 2, c }; } return best; });
+    await T('touchStart', pts(2, b.x, b.c));
+    for (let i = 1; i <= 6; i++) { await T('touchMove', pts(2, b.x, b.c + 220 * i / 6)); await sleep(20); }
+    await T('touchEnd', [{ id: 2, x: b.x, y: b.c + 220 }]); await sleep(300); await T('touchEnd', []);
+    await sleep(1000);
+    const lifted = await tp.evaluate(() => window.__lift), fin = await tstored(), less = o => o.split(',').filter(n => n !== b.n).join();
+    edges.push({ A, B: b.n, before, afterA, final: fin, kept: afterA !== before && fin !== afterA && b.n !== A && less(fin) === less(afterA), drawnAfter: lifted.drawn ? Math.round(lifted.drawn - lifted.up) : null });
+  }
+  ok('a strip dragged 7 px into the bottom edge under a resting thumb: drawn at once (within 0.1 s), and a second drag 0.12 s later keeps both moves', edges.every(r => r.kept && r.drawnAfter != null && r.drawnAfter <= 100), JSON.stringify(edges));
   ok('no drag leftovers stay on screen after the finger drags', (await tp.locator('.sb-ghost, .sb-placeholder, .sb-drop').count()) === 0 && (await tp.locator('.sheet').count()) === 0);
   await tcdp.detach(); await tctx.close();
   ok('no errors', !errors.length, errors.slice(0, 3).join(' | '));
