@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark light">
+<title>Vdex for Organisations privacy notice (draft)</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #14110f; --card: #25201b; --line: #3a332b; --text: #f1e6cf; --muted: #a09584; --accent: #e0a43a; --warn: #e07a3a; color-scheme: dark; }
+  @media (prefers-color-scheme: light) { :root { --bg: #efe8da; --card: #fbf7ec; --line: #d4c9b0; --text: #2a2118; --muted: #756a58; --accent: #b87a10; --warn: #b4501a; color-scheme: light; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+  header img { width: 56px; height: 56px; border-radius: 14px; flex: none; }
+  h1 { font-size: 1.7rem; line-height: 1.2; margin: 0; }
+  .meta { color: var(--muted); margin: 0 0 16px; font-size: 0.95rem; }
+  .draft { border: 2px solid var(--warn); border-radius: 14px; padding: 12px 16px; margin: 0 0 16px; }
+  h2 { font-size: 1.25rem; margin: 36px 0 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.05rem; margin: 22px 0 6px; }
+  p, li { max-width: 68ch; }
+  ul { padding-left: 1.2em; }
+  li { margin: 6px 0; }
+  a { color: var(--accent); overflow-wrap: anywhere; }
+  .summary { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin: 0 0 8px; }
+  .summary h2 { border: 0; margin: 0 0 8px; padding: 0; font-size: 1.1rem; }
+  .summary ul { margin: 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.95rem; margin: 12px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  @media (max-width: 560px) { table, thead, tbody, tr, th, td { display: block; } thead { display: none; } tr { padding: 10px 0; border-bottom: 1px solid var(--line); } td { border: 0; padding: 2px 0; } td[data-h]::before { content: attr(data-h) ": "; color: var(--muted); } }
+  .back { display: inline-block; margin-top: 32px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icons/icon.svg" alt="">
+    <h1>Vdex for Organisations privacy notice</h1>
+  </header>
+  <p class="draft" data-p="-"><strong>Draft: not in force.</strong> Vdex for Organisations is not open yet. This notice is a draft for review by a lawyer and may change before teams open. It does not cover your own Vdex: the <a href="privacy.html">Vdex privacy policy</a> does.</p>
+  <p class="meta" data-p="-">Draft of 4 December 2026. For teams in Vdex for Organisations: the team space of the Vdex web app, the desktop app and the Android and iPhone apps. Section numbers below are this notice's own.</p>
+
+  <section class="summary">
+    <h2>The short version</h2>
+    <ul>
+      <li data-p="sealed">What a team writes is sealed on the team's own devices before it is sent: its bookings, crew, equipment, venues, money, insurance and timecode notes, its chat, photos and files, the names and addresses in its member list, and the team's name. The keys that open it stay on those devices. Vdex's server never has them, so we cannot read any of it.</li>
+      <li data-p="server-sees">The server still sees some facts about a team: who is in it (as scrambled addresses), which pages each member has, when things were written and roughly how big they are, and who posted each chat message. <a href="#server">Section 3</a> lists all of it.</li>
+      <li data-p="members-see">Everyone in a team can see who else is in it, which pages each member has, and how many devices each member has.</li>
+      <li data-p="own-vdex">Your own Vdex stays separate. Being in a team sends nothing from your own Vdex to the team or to us.</li>
+    </ul>
+  </section>
+
+  <h2 id="who">1. Who is responsible</h2>
+  <p data-p="-">A team is started by its admin for an organisation: a business, a production or a group (the "organisation"). The organisation decides who is in the team and what it holds. For what the team writes and for its member list, the organisation is responsible (it is the "controller"), and we, the publisher of Vdex named in section 2 of the <a href="terms.html">Vdex terms of service</a> ("we"), keep it for the organisation under the data processing agreement in the <a href="org-terms.html#dpa">organisation terms</a>.</p>
+  <p data-p="-">For what we need to run the service ourselves (sign-in codes and their limits, the emails Vdex sends, payments, keeping the service safe from abuse, and the server's logs), we are responsible ourselves.</p>
+  <p data-p="contact">Questions about this notice, and requests about your information, go to <!--email_off--><a href="mailto:support@crowmade.app">support@crowmade.app</a><!--/email_off-->. Where a law needs our postal address, it is available on request from that address. If your request is about what a team holds, we pass it to the team's organisation, because only its devices can open it.</p>
+
+  <h2 id="sealed">2. Sealed on your devices, and the limits of that</h2>
+  <p data-p="sealing">Each team device makes its own keys. What a team writes is sealed on the device with AES-256-GCM before it is sent, with page keys that only the devices of the members who have that page hold. A new device gets those keys from a teammate's device, never from the server. Every record, chat message and change to the member list is also signed by the device that made it, so the server cannot change it without the team's devices noticing.</p>
+  <p data-p="pages-keys">A member who does not have a page (for example Money) is never sent what is on it, and their devices are never given its key.</p>
+  <p data-p="sizes">The server stores sealed things padded up to a size class, so it learns only roughly how big each is. It sees when each thing was written.</p>
+  <p data-p="-">This protection has limits, and you should know them:</p>
+  <ul>
+    <li data-p="limit-code">The Vdex web app's code comes from our website each time. Sealing protects a team against someone reading the server's storage, including us. It does not protect against harmful code served from the website, by us or by someone who took over our hosting account. The desktop app, whose code comes inside its installer, is the stronger case.</li>
+    <li data-p="limit-auto">By default a new device is let into the team automatically, by any teammate's Vdex that is open, once that device's owner has signed in with the 6-digit code emailed to them. While that is so, the team trusts the server to say truthfully which address signed in. A dishonest server could let in a device of its own under a teammate's name and read the pages that teammate has, until the admin changes the keys. The Vdex that let the device in shows a notice when it does, and that notice may be the only sign of it: the new-device email comes from the server, so a dishonest server need not send it. The admin's own devices are never let in this way. The join link, and "Approve each device myself" with the safety code read out, close this gap.</li>
+    <li data-p="limit-fake">A dishonest server could also give a person who joins without the join link a team of its own making in place of the real one, and read what they then write in it. "Approve each device myself" does not close this. Only the join link does: it carries the real team's keys from the admin's device.</li>
+    <li data-p="limit-removed">A member who is removed keeps what their devices already had. Keys are changed after a removal, so they cannot open anything written after that.</li>
+    <li data-p="limit-server">The server can hold back the newest records and messages from a device, or delay them. It cannot change or forge them, and it cannot show two devices two different member lists without the next record or message passed between them showing it.</li>
+    <li data-p="limit-device">On your device the team's copy is protected by Vdex's PIN lock. Someone who copies a device's storage can try every short PIN quickly, so a lost device should be removed from the team at once (Team, My devices, Remove).</li>
+  </ul>
+
+  <h2 id="server">3. Exactly what the server keeps</h2>
+  <p data-p="server-intro">The team server runs on Cloudflare, in our Cloudflare account. It keeps only what is below. Addresses are scrambled with a secret key of the server's own (an HMAC), so the server can recognise an address it is given again but cannot turn the scrambled form back into the address. Where the server must be able to write to someone, it keeps the address sealed with a key of its own, which it can open: the table says where.</p>
+
+  <h3>For each team</h3>
+  <table>
+    <thead><tr><th>What</th><th>Why</th><th>How long</th></tr></thead>
+    <tbody>
+      <tr data-p="t-log"><td data-h="What">The member list as a signed log: each member's id and scrambled address, their role (admin or member), which pages they have, each of their devices' public keys and kind (web browser, Android app, iPhone app or desktop app), invitations with their expiry, when each entry was made and which device signed it, and the version of the organisation terms the admin and each member agreed to</td><td data-h="Why">So every device can check who is in the team and who may write what</td><td data-h="How long">While the team exists, and 7 days after the admin deletes it</td></tr>
+      <tr data-p="t-wraps"><td data-h="What">Sealed copies of the page keys, one for each device that has the page ("wraps"), with which device made each; and the wraps a device refused as wrong, with which members' devices sent and refused them</td><td data-h="Why">So a device can get its keys from a teammate's device</td><td data-h="How long">While the team exists; a removed device's go when it is taken out</td></tr>
+      <tr data-p="t-recs"><td data-h="What">The newest version of each record, sealed: its page, a scrambled id, a version number, its size class, when it was written and which key sealed it</td><td data-h="Why">To keep the team's work and pass it between its devices</td><td data-h="How long">While the team exists</td></tr>
+      <tr data-p="t-msgs"><td data-h="What">Each chat message, sealed, with its room (the team's general chat, or a booking's chat by the booking's scrambled id), the member who posted it, when, and its size class; each room's last message number and a count of its changes; how far each member has read each room</td><td data-h="Why">To keep the chat and the unread counts</td><td data-h="How long">While the team exists; a booking's chat until its archive copy is confirmed</td></tr>
+      <tr data-p="t-files"><td data-h="What">Photos and files, sealed, in Cloudflare's file storage (R2), with each file's size, room and the member who sent it. Never a file name</td><td data-h="Why">To keep what members send in chat</td><td data-h="How long">While the team exists; a booking's files until its archive copy is confirmed; an upload not finished in 24 hours, or finished but sent in no message within 7 days, is deleted then</td></tr>
+      <tr data-p="t-devs"><td data-h="What">Each device's kind, the last day it was used, when it was let in, and when it left</td><td data-h="Why">Store apps cannot buy; limits on new devices</td><td data-h="How long">While the team exists, and 7 days after the admin deletes it</td></tr>
+      <tr data-p="t-joins"><td data-h="What">Requests to join that are waiting, with the device's kind and the address it signed in with, sealed; the device ids the admin refused (the newest 500)</td><td data-h="Why">So a waiting device can be let in, and the admin can approve each device in strict mode</td><td data-h="How long">Until the request is answered; refused ids while the team exists, and 7 days after the admin deletes it</td></tr>
+      <tr data-p="t-admin"><td data-h="What">The admin's address, sealed</td><td data-h="Why">To email the admin about the trial, payments and the team's deletion</td><td data-h="How long">While the team exists, and 7 days after the admin deletes it</td></tr>
+      <tr data-p="t-bundle"><td data-h="What">The recovery bundle: the team's recovery keys, sealed with the recovery key that only the admin has, on paper. We cannot open it</td><td data-h="Why">So the admin can take back the team from a new device with the recovery key</td><td data-h="How long">While the team exists, and 7 days after the admin deletes it</td></tr>
+      <tr data-p="t-pack"><td data-h="What">For an invitation sent with a join link: the link's package, sealed with the secret in the link. We cannot open it</td><td data-h="Why">So the invited person's device can be let in at once</td><td data-h="How long">Until the invitation is used, cancelled or runs out: at most while the team exists, and 7 days after the admin deletes it</td></tr>
+      <tr data-p="t-notes"><td data-h="What">The admin's notes: each email that could not be sent (the newest 20), with its kind, the member id it was about and when</td><td data-h="Why">So the admin's Vdex can say an email did not go</td><td data-h="How long">While the team exists, and 7 days after the admin deletes it</td></tr>
+      <tr data-p="t-made"><td data-h="What">The team's start record: when it was started, where its storage is kept, and whether it began on a free trial (and if not, why: the trial was used, or none was free)</td><td data-h="Why">So the team is always looked for where it was made; limits on trials</td><td data-h="How long">While the team exists, and 7 days after the admin deletes it</td></tr>
+      <tr data-p="t-mailq"><td data-h="What">Emails waiting to be sent, with the address sealed</td><td data-h="Why">Invitations, new-device notices and the admin's notices</td><td data-h="How long">Until sent; one that fails is tried 3 times, then dropped</td></tr>
+      <tr data-p="t-counts"><td data-h="What">Counts: bytes held, the day's requests in all and by member, invitation emails sent, quote and invoice numbers given out</td><td data-h="Why">Quotas, fair limits and the team's numbering</td><td data-h="How long">While the team exists, and 7 days after the admin deletes it; the day's counts are replaced each day</td></tr>
+      <tr data-p="t-arch"><td data-h="What">For each archived booking: its scrambled id, whether its copy went to Google Drive or to a device, its size and the day</td><td data-h="Why">So the server never deletes a booking's chat without a confirmed copy, and never takes it twice</td><td data-h="How long">While the team exists</td></tr>
+      <tr data-p="t-bill"><td data-h="What">Billing: the trial's end, Stripe's ids for the team's subscriptions with their dates and state, and the dates that follow from them (read-only since, the deletion day, more members than seats since), and when a maintenance stop began. No card details</td><td data-h="Why">To know whether the team is paid for, and to move its deadlines after a stop</td><td data-h="How long">While the team exists, and 7 days after the admin deletes it</td></tr>
+      <tr data-p="t-tickets"><td data-h="What">Tickets: one-time tickets for the live connection, and purchase tickets with the time each was used</td><td data-h="Why">So a payment reaches the right team, once</td><td data-h="How long">A used purchase ticket about a week (5 days, then 48 hours more)</td></tr>
+      <tr data-p="t-events"><td data-h="What">The ids of Stripe's events the team has taken in</td><td data-h="Why">So an event sent twice counts once</td><td data-h="How long">30 days</td></tr>
+      <tr data-p="t-gone"><td data-h="What">After a team is deleted: one mark, its id and the day</td><td data-h="Why">So the team's devices are told it has ended</td><td data-h="How long">For good</td></tr>
+    </tbody>
+  </table>
+
+  <h3>For each address that signs in or is invited</h3>
+  <table>
+    <thead><tr><th>What</th><th>Why</th><th>How long</th></tr></thead>
+    <tbody>
+      <tr data-p="m-code"><td data-h="What">The current sign-in code, stored only as a hash, with its expiry and tries; when codes were sent; how often each requester asked today (as a tag, not their internet address)</td><td data-h="Why">Signing in, and limits on codes</td><td data-h="How long">A code 15 minutes; the counts about a day</td></tr>
+      <tr data-p="m-in"><td data-h="What">The one team the address is in (team id, member id, role, since when), and up to 5 open invitations (team id, member id, expiry)</td><td data-h="Why">One team a person; joining by invitation</td><td data-h="How long">Until the person leaves, is removed or the team is deleted; an invitation until it runs out or is cancelled</td></tr>
+      <tr data-p="m-sess"><td data-h="What">For each device signed in with the address: its public signing key, its kind, and when it last renewed its sign-in</td><td data-h="Why">So a device can renew its sign-in without a new code</td><td data-h="How long">It stops working 30 days after its last renewal. It is then deleted at the address's next sign-in with a code, or when the address's record is emptied; the 20 newest are kept</td></tr>
+      <tr data-p="m-floor"><td data-h="What">A time before which every sign-in of the address is void</td><td data-h="Why">Delete my organisation sign-in, and removals</td><td data-h="How long">About a month, then the address's record is emptied unless it holds something else</td></tr>
+      <tr data-p="m-noinv"><td data-h="What">That the person chose "Don't invite this address again"</td><td data-h="Why">So no more invitation emails go to it</td><td data-h="How long">Until the person signs in to join a team</td></tr>
+      <tr data-p="m-trial"><td data-h="What">That the address (or, for a company's own email domain, the domain) has had its free trial: the day and the team, under a scrambled form of the address</td><td data-h="Why">One free trial for each address, and for each company domain</td><td data-h="How long">With no end set; we can clear it on request</td></tr>
+    </tbody>
+  </table>
+  <p data-p="m-empty">The record of an address that holds nothing else (someone typed it and nothing came of it) is emptied about two days later.</p>
+
+  <h3>Counts for the whole service</h3>
+  <table>
+    <thead><tr><th>What</th><th>Why</th><th>How long</th></tr></thead>
+    <tbody>
+      <tr data-p="c-mail"><td data-h="What">The day's emails by kind, and per requester (as a tag made from the internet address with a secret key and the day) the codes asked for</td><td data-h="Why">The service's daily email limit, and limits per requester</td><td data-h="How long">2 days</td></tr>
+      <tr data-p="c-trials"><td data-h="What">Each running free trial: its team, start and end, and the requester's tag</td><td data-h="Why">At most 10 trials at once, and limits on new trials</td><td data-h="How long">Until 31 days after the trial started, once it has ended</td></tr>
+      <tr data-p="c-teams"><td data-h="What">Each team's kind (trial, paid…), bytes held, and the day's requests and codes</td><td data-h="Why">Limits on unpaid teams</td><td data-h="How long">Until the team is deleted</td></tr>
+      <tr data-p="c-subs"><td data-h="What">Which team each Stripe subscription belongs to; the teams in their last week before deletion</td><td data-h="Why">Stripe's later events name no team; the last week's emails go first</td><td data-h="How long">Until the team is deleted; the last week until it is over</td></tr>
+      <tr data-p="c-owed"><td data-h="What">Subscriptions the server cancelled whose buyer should get money back, and any Stripe would not let it cancel: the team id, Stripe's subscription id, the amount, the currency and the day</td><td data-h="Why">So we refund by hand what is owed</td><td data-h="How long">Until we have dealt with it</td></tr>
+    </tbody>
+  </table>
+  <p data-p="memory">Some limits (requests a minute and a day from one internet address, and from one device) are counted only in the running server's memory, and are gone when it restarts.</p>
+
+  <h2 id="members">4. What everyone in the team can see</h2>
+  <p data-p="members-see-log">Every member's Vdex downloads the team's member list, so every member can see who is in the team, each member's pages, how many devices each member has, and when each joined. The names and addresses in the team's member list are written by the admin and can be read by every member. Each device's label (such as "Sam's phone") can be read by every member.</p>
+  <p data-p="members-see-chat">Everyone who can see a booking can read its chat, and everyone in the team can read the general chat, with who wrote each message and when. The admin can delete any message.</p>
+
+  <h2 id="where">5. Where a team is kept</h2>
+  <p data-p="where">A team's files are kept in Cloudflare's European Union jurisdiction. Requests pass through Cloudflare's network on the way, sealed as section 2 says.</p>
+  <p data-p="where-place">A team's server storage is kept in that jurisdiction too. We set the team server to keep it there before teams open, and that setting is never changed afterwards.</p>
+
+  <h2 id="how-long">6. How long</h2>
+  <ul>
+    <li data-p="long-team">Everything a team holds is kept while the team exists.</li>
+    <li data-p="long-end">When the admin deletes the team, its content, its files and the sealed page keys go at once. Some things are kept 7 more days, so that teammates' devices that were away can check the team really ended. They are the member list (the signed log), the list of devices, the refused device ids, the admin's sealed address, the sealed recovery bundle, any join-link packages, the billing ids and dates, the counts, the admin's notes and the team's start record. Then one mark is left: the team's id and the day.</li>
+    <li data-p="long-unpaid">A team that is not paid for becomes read-only, and is deleted 183 days (about six months) later, with an email to the admin on each of the last 7 days. A team started after its address's free trial was used, and never paid for, is deleted after 14 days. A team deleted this way has everything deleted at once, and leaves only the mark.</li>
+    <li data-p="long-arch">Twelve months after a booking ends it leaves everyone's lists. When the admin saves its archive copy (to their Google Drive or to their device) and the copy is confirmed, the server deletes that booking's chat and files. Some messages or files may not go into the copy: ones the admin's device cannot read and check, or files no message names. Then the booking is skipped. After a second try at least a day later, the admin may choose "Archive without them". The copy then names what was left out, and the server deletes that too, with the rest of the booking's chat and files.</li>
+    <li data-p="long-uploads">An upload not finished in 24 hours is deleted. A finished upload that no message names within 7 days is deleted.</li>
+    <li data-p="long-events">Stripe's event ids: 30 days.</li>
+    <li data-p="long-recovery">Cloudflare's storage can keep a recovery copy of the server's data for up to 30 days after a change, for Cloudflare's own restores. We do not use it to bring anything back.</li>
+  </ul>
+
+  <h2 id="emails">7. The emails Vdex sends</h2>
+  <p data-p="emails">Vdex emails, through Resend: sign-in codes to the address that asked; invitations; a notice to a member when a new device joins with their address; and the admin's notices. Those are about the trial, payments, more members than seats, the team becoming read-only, its last week, and its deletion. Each email is plain, with fixed words and links to vdex.crowmade.app only. It holds nothing a team member typed: no team name and no person's name.</p>
+  <p data-p="invite-stop">An invitation goes to someone who did not ask for it: the admin typed their address. It names the admin's address, says when it runs out, and has a link, "Don't invite this address again". Following it means no more invitation emails go to that address, from any team. An invitation can still be waiting for that person, and it still works if they choose to sign in to join themselves; signing in to join lifts the mark.</p>
+
+  <h2 id="you">8. Leaving, being removed, and deleting your sign-in</h2>
+  <ul>
+    <li data-p="leave">Leave team (Settings, Account) takes the team's copy off your device. Your own Vdex is not touched. The member list keeps that you were in the team.</li>
+    <li data-p="removed">If the admin removes you, your device stops getting the team's updates. Its copy of the team stays on the device, read-only, until you choose Remove from this device. What your device already had, you keep.</li>
+    <li data-p="download">Download everything saves a copy of everything you can see in the team, at any time, also when the team is read-only. Its downloads count against the team's daily requests, so while a team is read-only one member can save about 1 GiB of files a day. Start early, and share the work between members.</li>
+    <li data-p="forget">Delete my organisation sign-in (Settings, Account) works once you are in no team. Everything the server keeps for your address goes, and every sign-in of it is void, except the mark that the address had a free trial. A team you were in keeps your scrambled address in its member list until that team is deleted.</li>
+  </ul>
+
+  <h2 id="others">9. Who else handles information</h2>
+  <table>
+    <thead><tr><th>Service</th><th>What for</th><th>What it receives</th></tr></thead>
+    <tbody>
+      <tr data-p="o-cloudflare"><td data-h="Service"><a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a></td><td data-h="What for">Runs the team server, its storage and its files</td><td data-h="What it receives">Everything in section 3, as we keep it, and every request's internet address</td></tr>
+      <tr data-p="o-resend"><td data-h="Service"><a href="https://resend.com/legal/privacy-policy">Resend</a></td><td data-h="What for">Sends Vdex's emails</td><td data-h="What it receives">The address and the email</td></tr>
+      <tr data-p="o-stripe"><td data-h="Service">Stripe and Link</td><td data-h="What for">Payment for a team, on the website or in the desktop app</td><td data-h="What it receives">What the buyer gives on Stripe's page; the admin's address filled in; the team's id. The seller named on the receipt handles the payment under its own privacy policy. We never see card details</td></tr>
+      <tr data-p="o-drive"><td data-h="Service">Google Drive</td><td data-h="What for">Only when the admin archives bookings there</td><td data-h="What it receives">The archive copies, from the admin's own device to the admin's own Drive</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="logs">10. Logs</h2>
+  <p data-p="logs">Cloudflare's request logs are on for the team server: for each request, the address asked for, the time and the internet address. Cloudflare keeps them for 7 days on the plan we use. Some addresses carry a short-lived signed ticket: for the live connection (the team's and the device's ids), for a purchase (the team's id), and in an invitation's "Don't invite this address again" link (the scrambled address). Those tickets are in the request logs too. The team server itself writes a line only for an error or a refusal: the kind of request, the error and at most the team's id. It never writes an address, a sign-in code, a token, a key, a record or a message.</p>
+
+  <h2 id="rights">11. Your rights</h2>
+  <p data-p="-">Depending on where you live, you may have the right to ask for a copy of your information, to have it corrected or deleted, to object to or limit how it is used, and to complain to your data protection authority. For what a team holds, ask the team's admin first: the organisation is responsible for it, and its devices are the only ones that can open it. Our part is in section 8 and section 1.</p>
+
+  <p data-p="-"><a href="org-terms.html">Vdex for Organisations terms (draft)</a> · <a href="privacy.html">Vdex privacy policy</a></p>
+  <a class="back" href="./" data-p="-">← Back to Vdex</a>
+</main>
+</body>
+</html>

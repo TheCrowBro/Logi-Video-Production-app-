@@ -35,6 +35,8 @@
       "invoice.html",
       "crew.html",
       "prompter.html",
+      "org-terms.html",
+      "org-privacy.html",
       "styles.css",
       "sw.js",
       "manifest.webmanifest",
@@ -46,7 +48,8 @@
       "desktop/updater.js",
       "desktop/licence.js",
       "desktop/licence-codes.js",
-      "desktop/licence-keys.json"
+      "desktop/licence-keys.json",
+      "desktop/org.json"
     ],
     "asar": true,
     "win": {
