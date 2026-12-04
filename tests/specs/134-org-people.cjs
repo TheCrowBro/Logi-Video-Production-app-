@@ -763,18 +763,26 @@ async function smallGroup(browser, org) {
     document.addEventListener('pointerdown', t.dn, true); document.addEventListener('pointerup', t.up_, true);
     window.__tAsk = () => { t.drawn = 0; U.unpressed(() => { t.drawn = performance.now(); }); };
   });
-  const touchPress = async ({ hold, moveTo = null, noClick = false }) => {
+  const touchPress = async ({ hold, moveTo = null, noClick = false, back = null }) => {
     await page.evaluate(n => { window.__tapReset(); window.__t.noClick = n; }, noClick);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 30 }] });
     await page.evaluate(() => window.__tAsk());
     if (moveTo) for (let i = 1; i <= 4; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 100 + (moveTo - 100) * i / 4, y: 30 }] }); await sleep(hold / 4); }
     else await sleep(hold);
+    if (back != null) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: back, y: 30 }] });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await sleep(900);
     return page.evaluate(() => { const t = window.__t; return { held: Math.round(t.up - t.down), drawnAfterLift: t.drawn ? Math.round(t.drawn - t.up) : null, drawnAfterPress: t.drawn ? Math.round(t.drawn - t.down) : null, taps: window.__taps.join('>') }; });
   };
   const swipe = await touchPress({ hold: 240, moveTo: 180 });
   ok('a finger that moves (a swipe) and is lifted within 0.5 s: no click comes, and what was held is drawn at once, not 0.3 s later', swipe.drawnAfterLift != null && swipe.drawnAfterLift <= 100 && swipe.held < 500 && !/click/.test(swipe.taps), swipe);
+  // Whether it can be a tap is the finger's whole way: one that went 40 px out and came back to 4 px from its press left its
+  // tap circle (no click comes), and one that went 12 px is past Android's (8 px; there no click comes, as here noClick):
+  // both are drawn at once.
+  const outBack = await touchPress({ hold: 240, moveTo: 140, back: 104 });
+  ok('a finger that goes 40 px out and comes back to 4 px from its press, lifted within 0.5 s: no click comes, and what was held is drawn at once', outBack.drawnAfterLift != null && outBack.drawnAfterLift <= 100 && outBack.held < 500 && !/click/.test(outBack.taps), outBack);
+  const wander = await touchPress({ hold: 240, moveTo: 112, noClick: true });
+  ok('a finger that moves 12 px (past a phone\'s tap circle) and is lifted: what was held is drawn at once, not held for a click', wander.drawnAfterLift != null && wander.drawnAfterLift <= 100, wander);
   const long = await touchPress({ hold: 560, noClick: true });
   ok('a finger held still for over 0.5 s (a long press) and lifted with no click: what was held waits for a click only until 0.7 s from the press', long.drawnAfterLift != null && long.drawnAfterLift >= 50 && long.drawnAfterPress <= 740 && long.held >= 500 && !/click/.test(long.taps), long);
   let late;

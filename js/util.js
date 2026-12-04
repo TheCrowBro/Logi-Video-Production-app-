@@ -122,8 +122,8 @@ export function redrawKeeping(root, draw, { typed: keep = true } = {}) {
 // click never comes (and a box that saves as it is left, left by that press, shows what is stored). unpressed(draw)
 // draws now, or once the press has ended, once however often it was asked; never held past 0.7 s from the latest press
 // (the timer belongs to its press). A press is each pointer down and Space held on a button. A lift that can be a tap
-// (finger or pen, within 15 px) clicks after it, where it was: the draw waits for that click (or 0.3 s) and for the other
-// fingers, so it cannot move another control under the finger first. Any other lift releases at once.
+// (finger or pen kept within 8 px, Android's tap slop) clicks after it, where it was: the draw waits for that click (or
+// 0.3 s) and for the other fingers, so it cannot move another control under the finger first. Any other lift releases at once.
 let downAt = 0, heldTimer = 0, tapWait = 0; const held = new Set(), down = new Map();
 const drawHeld = () => { for (const f of [...held]) { held.delete(f); try { unpressed(f); } catch (e) { setTimeout(() => { throw e; }); } } };
 const release = () => { downAt = 0; down.clear(); clearTimeout(heldTimer); heldTimer = 0; clearTimeout(tapWait); tapWait = 0; if (held.size) setTimeout(drawHeld, 0); };
@@ -132,13 +132,15 @@ const press = (id, first, e) => {
   down.set(id, e ? [e.clientX, e.clientY] : []); downAt = Date.now();
   if (held.size) { clearTimeout(heldTimer); heldTimer = setTimeout(release, 700); }
 };
+const far = (e, p) => Math.hypot(e.clientX - p[0], e.clientY - p[1]) > 8;
 const lift = (id, e) => {
   const p = down.get(id); if (!down.delete(id) && id === 'key') return;
-  if (!e || !/touch|pen/.test(e.pointerType) || !p || Math.hypot(e.clientX - p[0], e.clientY - p[1]) > 15) return release();
+  if (!e || !/touch|pen/.test(e.pointerType) || !p?.length || far(e, p)) return release();
   if (down.size) return;
   clearTimeout(heldTimer); heldTimer = 0; clearTimeout(tapWait); tapWait = setTimeout(release, Math.min(300, 700 - (Date.now() - downAt)));
 };
 document.addEventListener('pointerdown', e => press(e.pointerId, e.isPrimary, e), true);
+document.addEventListener('pointermove', e => { const p = down.get(e.pointerId); if (p && far(e, p)) p.length = 0; }, true);
 document.addEventListener('pointerup', e => lift(e.pointerId, e), true);
 document.addEventListener('pointercancel', e => lift(e.pointerId), true);
 document.addEventListener('click', () => { if (tapWait) release(); }, true);
