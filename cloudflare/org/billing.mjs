@@ -615,8 +615,11 @@ export async function billingRoute(request, env, ctx, info) {
 const call = async (env, tid, name, b) => {
   const r = await inTeam(env, tid, 'hook', { x: { tid }, b, p: { name, auth: '' } });
   if (r.status === 200) return r.body;
-  if (r.status === 410) console.error('org webhook team-ended ' + tid);
-  return r.status === 403 || r.status === 404 || r.status === 410 ? { ignored: 'no-team' } : refuse(r.body && r.body.error === 'not-ready' ? 'not-ready' : 'server');
+  if (r.status === 410) { console.error('org webhook team-ended ' + tid); return { ignored: 'no-team' }; }
+  // A team the server cannot find (an id that is no team: a forged reference, or every team after a place was changed)
+  // is never a reason to cancel what was paid: only one that is gone is. The owner is told by the log.
+  if (r.status === 403 || r.status === 404) { console.error('org webhook team-unknown ' + tid); return { ignored: 'unknown-team' }; }
+  return refuse(r.body && r.body.error === 'not-ready' ? 'not-ready' : 'server');
 };
 // Which team a subscription belongs to: the Meter's index, written when its checkout completed. With no entry (the
 // checkout's own event has not come yet, or never will) the subscription's Checkout Session is asked of Stripe, and

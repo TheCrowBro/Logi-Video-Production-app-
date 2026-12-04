@@ -110,6 +110,35 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       const live = await pat.live(), hello = await live.wait('hello'); live.close();
       ok('…so the team cannot be deleted from it with a code sent to that other address; the admin\'s own sign-in still works, socket and all', end.status === 401 && still.status === 200 && !!hello, J([end.status, end.body, still.status, !!hello]));
     }
+    /* ============ c: the EU place, and Stripe's 403 (review item 10) ============ */
+    if (want('c')) {
+      const org = await open({ vars: VARS, limits: ROOMY }), T = org.K.proto.ORG_TERMS_VERSION;
+      const asks = async () => ({ status: (await org.fetch('/org/status')).body.mode, start: (await org.fetch('/org/auth/start', { method: 'POST', ip: '10.145.0.' + (++asks.n % 200 + 1), body: { email: 'p' + asks.n + '@place.example', purpose: 'start', terms: T } })).status });
+      asks.n = 0;
+      const seen = {};
+      // (The local runtime cannot place objects in a jurisdiction, so the harness runs on `auto`, allowed only here.)
+      for (const [name, v] of [['unset', ''], ['upper case', 'EU'], ['spaces', ' eu '], ['another', 'us'], ['auto', 'auto']]) { await org.set({ vars: { ORG_PLACE: v }, anyPlace: false }); seen[name] = await asks(); }
+      await org.set({ vars: { ORG_PLACE: null }, anyPlace: true });
+      ok('organisations stay off unless ORG_PLACE is exactly `eu`: unset, `EU`, ` eu `, another place or `auto` say `off` and answer not-ready, so no team is ever made outside the EU', Object.values(seen).every(s => s.status === 'off' && s.start === 503), J(seen));
+      // A Stripe event for a team the server cannot find (403: an id that is no team, as after a changed place) is
+      // never a reason to cancel: only a team that is gone (410) is.
+      const whsec = 'whsec_' + 'x'.repeat(32), calls = [], tid = 't_' + 'Q'.repeat(22), ref = tid + 'R'.repeat(16), sub = 'sub_' + 'S'.repeat(14);
+      const SHOP = { ORG_BUY_URL: 'https://buy.stripe.example/b/1', ORG_SEATS_URL: 'https://buy.stripe.example/s/1', ORG_PAYMENT_LINKS: 'base=plink_basebase1, seats=plink_seatseat1', ORG_STRIPE_SECRET_KEY: 'rk_test_' + 'k'.repeat(20), ORG_STRIPE_WEBHOOK_SECRET: whsec };
+      const stripe = await open({ vars: { ...VARS, ...SHOP }, limits: ROOMY, outbound: async request => {
+        const u = new URL(request.url); if (u.hostname !== 'api.stripe.com') return undefined;
+        calls.push(request.method + ' ' + u.pathname);
+        const j = b => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        if (u.pathname.startsWith('/v1/checkout/sessions/')) return j({ id: 'cs_1', status: 'complete', mode: 'subscription', client_reference_id: ref, payment_link: 'plink_basebase1', subscription: sub });
+        if (u.pathname === '/v1/subscriptions/' + sub && request.method === 'GET') return j({ id: sub, status: 'active', items: { data: [{ current_period_end: 2e9, quantity: 1 }] }, latest_invoice: { status: 'paid', amount_paid: 100000, currency: 'usd', lines: { data: [{ period: { end: 2e9 } }] } } });
+        if (request.method === 'DELETE') return j({ id: sub, status: 'canceled' });
+        return new Response('{}', { status: 404 });
+      } });
+      const raw = JSON.stringify({ id: 'evt_' + 'E'.repeat(14), type: 'checkout.session.completed', livemode: false, data: { object: { id: 'cs_1', client_reference_id: ref } } }), at = Math.floor(stripe.now() / 1000);
+      const sig = 't=' + at + ',v1=' + require('crypto').createHmac('sha256', whsec).update(at + '.' + raw).digest('hex');
+      const hook = await stripe.fetch('/org/stripe-webhook', { method: 'POST', body: raw, headers: { 'Content-Type': 'application/json', 'Stripe-Signature': sig } });
+      ok('a payment for a team the server cannot find (403) cancels nothing at Stripe: it is answered, and logged for the owner', hook.status === 200 && !calls.some(c => c.startsWith('DELETE')) && stripe.logs.some(l => l.message === 'org webhook team-unknown ' + tid), J([hook.status, hook.body, calls, stripe.logs.map(l => l.message)]));
+    }
+
     /* ============ e: an archived booking's note is the Bookings page's (review item 9) ============ */
     if (want('e')) {
       const org = await open({ vars: VARS, limits: ROOMY }), { proto } = org.K;

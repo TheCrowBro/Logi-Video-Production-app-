@@ -108,7 +108,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'members-see': { sec: '§3.3 (DOC-8)', code: [has(P, /log: '\/t\/:t\/log',/), has(MEM, /m\.devices\.length/)] },
     'own-vdex': { sec: '§5.1, §5.2', code: [has(P, /idb: 'logi-team',/), has('js/store.js', /export function showSpace\(next\)/)] },
     contact: { sec: '§21.1', code: [] },
-    'pages-keys': { sec: '§13.2', code: [has(P, /export const scopesFor = \(role, pages\) =>/), has(LOGJS, /pages/)] },
+    'pages-keys': { sec: '§13.2', code: [has(P, /export const scopesFor = \(role, pages\) =>/), has(LOGJS, /pages/), has(P, /arch: 'bookings',/)] },
     sizes: { sec: '§3.3, §3.4 point 8', code: [has(P, /export const padTo = /)] },
     'limit-code': { sec: '§3.4 point 1', code: [has('package.json', /"js\/\*\*"/)] },
     'limit-auto': { sec: '§3.4 point 2, §11.3', code: [has(LOGJS, /an admin device is never let in automatically/), has(MA, /A new device joined your team on Vdex/), has(T, /'device'/), has(P, /ADMIT_VIA = freeze\(\['auto', 'admin', 'link', 'recovery'\]\)/), has(P, /ADMISSION = freeze\(\['auto', 'strict'\]\)/)], num: [[/the (\d+)-digit code/, DIGITS]] },
@@ -152,7 +152,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'members-see-log': { sec: '§3.3 (DOC-8)', code: [has(P, /dir: 'team',/), has(P, /dev: 'team',/)] },
     'members-see-chat': { sec: '§9.1, §9.5', code: [has(P, /export const scopeOfRoom = /), has(T, /if \(cur && cur\.mid !== me\.mid && !me\.admin\) refuse\('forbidden'\)/)] },
     where: { sec: '§10.1, §24 item 1', code: [has(WR, /"bucket_name": "vdex-org-files", "jurisdiction": "eu"/)] },
-    'where-place': { sec: '§10.1, §22.4 B.2, §24 item 1', code: [has(SE, /ns\.jurisdiction\('eu'\)/), has(SE, /=== 'eu' \? PLACES\[0\] : PLACES\[1\]/), has('docs/organisations.md', /\*\*`ORG_PLACE=eu`, before anything else\*\*/), has(T, /console\.error\('org team place/)] },
+    'where-place': { sec: '§10.1, §22.4 B.2, §24 item 1', code: [has(SE, /ns\.jurisdiction\('eu'\)/), has(SE, /=== 'eu' \? PLACES\[0\] : PLACES\[1\]/), has(SE, /export const ready = async env => placeSet\(env\) &&/), has('docs/organisations.md', /\*\*`ORG_PLACE=eu`, before anything else\*\*/), has(T, /console\.error\('org team place/)] },
     'long-team': { sec: '§21.1', code: [has(T, /async destroy\(/)] },
     'long-end': { sec: '§10.11', code: [has(T, /wipe: keepLog \? t \+ KEPT_AFTER_END : t/), has(T, /for \(const table of \['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv'\]\)/)], num: [[/kept (\d+) more days/, DAYS(constOf(T, 'KEPT_AFTER_END'))]] },
     'dpa-end': { sec: '§10.11', code: [has(T, /wipe: keepLog \? t \+ KEPT_AFTER_END : t/), has(AL, /team\.destroy\(\{ keepLog: false \}\)/), has(T, /for \(const table of \['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv'\]\)/)], num: [[/kept (\d+) more days/, DAYS(constOf(T, 'KEPT_AFTER_END'))]] },
@@ -240,7 +240,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'dpa-breach': 'breach notice by email without undue delay', 'dpa-info': 'information to show compliance',
     'dpa-assist': 'help with people\'s requests (Download everything is the code part)', 'dpa-subs-change': '30 days\' notice of a new sub-processor',
     tax: 'no VAT number under Managed Payments: Stripe\'s, to confirm in writing (§24 item 3)',
-    'where-place': 'the team server keeps a team in the EU only with ORG_PLACE=eu, which the owner sets before teams open (docs/organisations.md, B.2): unset, Cloudflare places it',
+    'where-place': 'the team server is on only with ORG_PLACE exactly eu (secrets.mjs ready(), placeSet): the owner sets it before teams open (docs/organisations.md, B.2); unset or anything else keeps organisations off, and Cloudflare\'s own placement of the EU objects is checked live (checklist point 8)',
     seats: 'seats bought past the 200 a team counts are refunded by the owner, by hand (the server neither refuses nor lists them)',
   };
   const docs = {};

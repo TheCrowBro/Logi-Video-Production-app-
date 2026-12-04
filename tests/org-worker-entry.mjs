@@ -3,7 +3,7 @@
 // few things that exist only here and are never published:
 //   X-Test-IP          a request's internet address, so each device, socket and browser context can have its own
 //                      (live, Cloudflare sets CF-Connecting-IP and a visitor cannot)
-//   POST /_test/set    { skew, vars, limits, reset }: the server's clock, its ORG switches and other variables, and
+//   POST /_test/set    { skew, vars, limits, reset, anyPlace }: the server's clock, its ORG switches and other variables, and
 //                      limits made small enough to reach (cloudflare/org/secrets.mjs `testing`: the one seam);
 //                      { r2Wait: ms }: each list of the bucket a team's object makes waits that long first, so a spec
 //                      can send a request while the object waits on R2 (as a slow bucket would let it)
@@ -32,6 +32,7 @@ import { hooks } from '../cloudflare/org/index.mjs';
 import { load, save } from '../cloudflare/org/billing.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
 const standIn = { ...hooks };
+testing.anyPlace = true; // the local runtime places no object in a jurisdiction: ORG_PLACE=auto is allowed here, and only here
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const tables = o => [...o.state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\'")].map(r => r.name);
@@ -107,6 +108,7 @@ async function test(url, request, env) {
     if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; }
     if (typeof b.r2Wait === 'number') r2Wait = b.r2Wait;
     if (typeof b.skew === 'number') testing.skew = b.skew;
+    if (typeof b.anyPlace === 'boolean') testing.anyPlace = b.anyPlace;
     for (const [k, v] of Object.entries(b.vars || {})) { if (v === null) delete testing.vars[k]; else testing.vars[k] = v; }
     for (const [k, v] of Object.entries(b.limits || {})) { if (v === null) delete testing.limits[k]; else testing.limits[k] = v; }
     return json({ skew: testing.skew, vars: testing.vars, limits: testing.limits });

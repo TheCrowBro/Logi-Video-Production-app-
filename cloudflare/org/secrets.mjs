@@ -16,7 +16,8 @@ import { b64u, canon, utf8 } from '../../js/org/keys.js';
 // The one seam the tests reach through (tests/org-worker-entry.mjs, and nothing else, writes to it): a clock that can
 // be moved, Worker variables that can be changed while the Worker runs, and limits that can be made small enough to
 // reach. Live, all three stay empty, and every answer below is the real one.
-export const testing = { skew: 0, vars: {}, limits: {} };
+// `anyPlace`: the local runtime cannot place an object in a jurisdiction, so there (and only there) ORG_PLACE may be `auto`.
+export const testing = { skew: 0, vars: {}, limits: {}, anyPlace: false };
 export const now = () => Date.now() + testing.skew;
 export const conf = (env, name) => (Object.prototype.hasOwnProperty.call(testing.vars, name) ? testing.vars[name] : env[name]);
 export const limit = (name, real) => (Object.prototype.hasOwnProperty.call(testing.limits, name) ? testing.limits[name] : real === undefined ? LIMITS[name] : real);
@@ -27,7 +28,10 @@ export const untilTomorrow = (t = now()) => DAY - (t % DAY);
 export function modeOf(env) { const m = String(conf(env, 'ORG') || '').trim(); return m === 'beta' || m === 'on' || m === 'closed' ? m : 'off'; }
 export const appsOf = env => (String(conf(env, 'ORG_APPS') || '').trim() === 'on' ? 'on' : 'join');
 export const planOf = env => (String(conf(env, 'ORG_PLAN') || '').trim() === 'paid' ? 'paid' : 'free');
-export const placeOf = env => (String(conf(env, 'ORG_PLACE') || '').trim() === 'eu' ? PLACES[0] : PLACES[1]);
+export const placeOf = env => (conf(env, 'ORG_PLACE') === 'eu' ? PLACES[0] : PLACES[1]);
+// The place is part of being ready (§10.1): exactly `eu`, as the privacy notice promises. Unset, `EU`, ` eu ` or any
+// other value keeps organisations off, so no team is ever made outside the EU, and none is stranded by a fix later.
+export const placeSet = env => conf(env, 'ORG_PLACE') === 'eu' || (testing.anyPlace === true && conf(env, 'ORG_PLACE') === 'auto');
 export const numberOf = (env, name, fallback) => { const raw = conf(env, name), v = Number(raw); return raw === undefined || raw === null || raw === '' || !Number.isFinite(v) || v < 0 ? fallback : Math.floor(v); };
 
 /* -------------------------------------------------- answers -------------------------------------------------- */
@@ -43,7 +47,9 @@ export const refuse = (code, extra) => { throw new Refusal(code, extra); };
 // Where an object is looked for (§10.1): in the EU jurisdiction when ORG_PLACE is eu, plainly otherwise. The two are
 // different objects, which is why ORG_PLACE is set once and never changed.
 export function stubOf(env, binding, name) {
-  const ns = env[binding], place = placeOf(env) === 'eu' && typeof ns.jurisdiction === 'function' ? ns.jurisdiction('eu') : ns;
+  const ns = env[binding], eu = placeOf(env) === 'eu';
+  if (eu && typeof ns.jurisdiction !== 'function' && !testing.anyPlace) throw new Error('no jurisdiction'); // never quietly elsewhere
+  const place = eu && typeof ns.jurisdiction === 'function' ? ns.jurisdiction('eu') : ns;
   return place.get(place.idFromName(name));
 }
 // One call into an object: an operation's name and plain data in, { status, body } out.
@@ -84,8 +90,8 @@ function keys(env) {
   }
   return made.get(id);
 }
-// Both secrets are there and long enough. Without them every route answers not-ready.
-export const ready = async env => !!(await keys(env)) && !!env.TEAM && !!env.MAILBOX && !!env.METER && !!env.ORG_FILES;
+// Both secrets are there and long enough, and the place is set. Without them every route answers not-ready.
+export const ready = async env => placeSet(env) && !!(await keys(env)) && !!env.TEAM && !!env.MAILBOX && !!env.METER && !!env.ORG_FILES;
 const mac = async (key, text) => new Uint8Array(await subtle().sign('HMAC', key, utf8(text)));
 // Every character is looked at, so the time taken does not say where two values first differ.
 export const same = (a, b) => { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.min(a.length, b.length); i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };

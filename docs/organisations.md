@@ -24,7 +24,7 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 |---|---|---|
 | `ORG` | variable | Unset: off. `beta`: only the addresses in `ORG_BETA_EMAILS`, and addresses a beta team invited, can sign in. `on`: everyone. `closed`: the emergency stop (below) |
 | `ORG_APPS` | variable | `join` (the default): the Google Play and iPhone apps can join and use a team, not start one. `on`: they can start one too (stage D) |
-| `ORG_PLACE` | variable | `eu` (teams kept in Cloudflare's EU jurisdiction) or unset (Cloudflare's own placement). **Set it once, before `ORG`, and never change it**: it decides where every team is looked for. Changed later, every existing team answers `not-ready` |
+| `ORG_PLACE` | variable | Exactly `eu`: teams kept in Cloudflare's EU jurisdiction, as the privacy notice says. **Organisations stay off until it is**: unset, `EU`, ` eu ` or anything else and `/org/status` says `off` and every route answers `not-ready`, so no team is ever made elsewhere. **Set it before `ORG`, and never change it or unset it**: it decides where every team is looked for, and without it every team, sign-in and payment record is out of reach until it is put back |
 | `ORG_BETA_EMAILS` | variable | The addresses allowed to start teams while `ORG=beta`, separated by commas |
 | `ORG_PLAN` | variable | `free` (the default) or `paid`. `free` keeps the brakes on unpaid teams and the two extra trial limits. Set `paid` when the first team has paid. (The account itself is on Workers Paid from stage B: this setting is about the brakes, not the plan) |
 | `ORG_EMAILS_PER_DAY` | variable | Organisation emails a day for the whole service. Default 30, split 4 / 10 / 8 / 8 between codes to start a team, codes to join, recover or delete, invitations, and notices. Raise it with Resend's paid plan, to what that plan really allows a day, before `ORG=on` (stage C): it is there to bound the bill, and at 30 a few strangers asking for codes use up a day's share for everyone |
@@ -113,8 +113,8 @@ You approve every step that publishes. Each later step needs the one before.
       - **Do the `charge.*` events (refunds and disputes) reach the webhook under Managed Payments?** Refund a test
         payment and see the team turn read-only.
 6. Then `ORG=beta`, and run [the checklist](#your-beta-checklist-stage-b).
-7. Decided at the end of B: the place (`eu`, as the privacy notice names it), and Stripe's written answers on tax
-   (below).
+7. Decided at the end of B: Stripe's written answers on tax (below). (The place is not a decision left for later: it
+   is `eu`, set at step 2 before any team exists, and the server stays off without it.)
 
 ### C. Website and desktop
 
@@ -299,6 +299,8 @@ most a team id), never an address, a code, a token, a key, a record or a message
 | `org webhook mode` | The key's mode and the events' mode differ (a sandbox key with live events, or the other way) | Put in the key of the same mode as the webhook |
 | `org webhook shape` | An event came without its object: the endpoint sends thin events, and every event is ignored | Set the endpoint to **Snapshot** payloads |
 | `org team place <tid>` | A team was found under another `ORG_PLACE` than the one it was made in: every request to it is refused | `ORG_PLACE` was changed: put it back |
+| `org <route> not-ready` while `ORG` is set | A secret, a binding or `ORG_PLACE` (exactly `eu`) is missing: organisations are off | Put back what is missing |
+| `org webhook team-unknown <tid>` | A payment names a team the server cannot find (a forged reference, or `ORG_PLACE` changed): nothing is cancelled | If `ORG_PLACE` was changed, put it back; otherwise look the payment up in Stripe and refund it by hand |
 | `org webhook no-ticket <tid>`, `org webhook second-base <tid>` | A payment came that bought nothing (no good ticket, or a second base); it was cancelled and listed | Refund it by hand (see `owed`) |
 | `org webhook team-ended <tid>` | An event came for a team that is gone | Look the team up; refund by hand if it was charged |
 
