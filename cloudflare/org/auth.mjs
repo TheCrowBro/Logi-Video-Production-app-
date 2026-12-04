@@ -121,6 +121,9 @@ export async function noInvites(request, env) {
 }
 
 /* ------------------------------------------------ signed-in routes ------------------------------------------------ */
+// A token made before its address's floor (Delete my organisation sign-in, a removal) is void: the routes that start
+// something for the address ask its mailbox first, as GET /org/me does.
+async function live(env, auth) { const r = await mailbox(env, auth.ah, 'peek', { iat: auth.iat }); if (r.status !== 200) refuse('unauthorised'); }
 // GET /org/me → { ah, in?, invitations, trial }.
 export async function me(request, env, ctx, auth) {
   const r = await mailbox(env, auth.ah, 'peek', { iat: auth.iat });
@@ -152,6 +155,7 @@ export async function teamsStart(request, env, ctx, auth, who) {
   // Starting a team in the Play and iPhone apps is off until the owner switches it on (decision 1).
   if ((auth.kind === 'play' || auth.kind === 'ios') && appsOf(env) !== 'on') refuse('apps');
   if (!(await betaListed(env, auth.ah))) refuse('beta');
+  await live(env, auth);
   if (!ORG_TERMS_ACCEPTED.includes(b.terms)) refuse('terms');
   if (!isObj(b.genesis)) refuse('bad-request');
   let tid; try { tid = 't_' + (await hashOf(b.genesis)).slice(0, 22); } catch { refuse('bad-request'); }
@@ -164,6 +168,7 @@ export async function join(request, env, ctx, auth, who) {
     const b = await readJson(request);
     if (typeof b.tid !== 'string' || !/^t_[A-Za-z0-9_-]{22}$/.test(b.tid)) refuse('bad-request');
     joinLimit(who, false);
+    await live(env, auth);
     const r = await team(env, b.tid, 'join', { x: { ...auth, tid: b.tid }, b });
     if (r.status === 200 && r.body.fresh) joinLimit(who, true); // a repeat is no new request
     if (r.status === 200) delete r.body.fresh;

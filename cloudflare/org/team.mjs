@@ -116,14 +116,15 @@ export class Team {
   // A removed device is shown the log up to the entry that took it out, and nothing after it.
   proof(st, x) {
     const out = this.one('SELECT out FROM devs WHERE did = ?', String(x.did)), from = isInt(x.head) ? x.head + 1 : 0;
-    const last = out && out.out !== null && !st.ended ? out.out : st.n, page = this.entries(from, last);
+    const last = out && out.out !== null ? out.out : st.n, page = this.entries(from, last);
     return { head: last === st.n ? this.head(st) : { n: last, h: this.one('SELECT h FROM log WHERE n = ?', last).h }, log: page.log, more: page.more };
   }
   // The token's device, as the log has it now. Not in the team: `removed` for a device that once was (with the proof),
-  // `forbidden` for anyone else; an ended team answers `ended` to its devices and `forbidden` to anyone else.
+  // `forbidden` for anyone else; an ended team answers `ended` to its devices and `forbidden` to anyone else. A device
+  // removed before the end is still answered `removed`, with the log up to its removal: it is not told of what came after.
   device(x, soft = false) {
     const st = this.alive(), mid = memberOf(st, x.did), known = Object.prototype.hasOwnProperty.call(st.seen, String(x.did));
-    if (st.ended) refuse(known ? 'ended' : 'forbidden', known ? this.proof(st, x) : {});
+    if (st.ended) refuse(!known ? 'forbidden' : mid ? 'ended' : 'removed', known ? this.proof(st, x) : {});
     if (!mid) { if (soft) return null; refuse(known ? 'removed' : 'forbidden', known ? this.proof(st, x) : {}); }
     const m = st.members[mid];
     // A sign-in acts only for its own address: someone who signs in on a member's device with an address of their own

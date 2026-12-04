@@ -8,6 +8,9 @@
 //      deleting a team takes a code from the admin's own mailbox
 //   c  the EU place: off unless ORG_PLACE is exactly `eu`; Stripe's 403 never cancels a team
 //   d  the alarms: not-ready is closed; a failed alarm comes back; nothing runs down while nothing is on sale
+//   e  the archived-booking note is sealed for the bookings page
+//   f  a removed device is shown nothing after its removal, also once the team has ended; Delete my organisation
+//      sign-in voids old tokens for starting and joining too
 // ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -177,6 +180,30 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       const on = (await pat.api('GET', T + '/billing')).body, p21 = await org.peek({ team: pat.tid });
       ok('…and once something is on sale the time that stood still is added: the trial ends about 20 days later than it would have (a stop is given back with a day more), and the clock runs again', on.state === 'trial' && on.trialEnds >= ends0 + 19 * DAY_ && on.trialEnds <= ends0 + 23 * DAY_ && !p21.pausedAt, J([ends0, on, p21.pausedAt]));
       await org.skew(0);
+    }
+
+    /* ============ f: the review's smaller points that must hold before switch-on ============ */
+    if (want('f')) {
+      const org = await open({ vars: VARS, limits: ROOMY });
+      const pat = await adminOf(org, 'pat@lows.example'), T = '/t/' + pat.tid;
+      const memberOf = async (email, pages = ['bookings']) => { const inv = await pat.invite(email, pages, { mail: false }), p = await org.person(email); await p.signIn('join'); await p.join(pat.tid, inv.mid); await pat.sync(); await pat.admit(p.req); await p.joined(); p.cursor = ''; return p; };
+      // A removed member's device is shown the log up to the entry that took it out, and never what came after, also
+      // once the team has ended (its token is good for up to 30 days, and the log is kept a week after the end).
+      const mo = await memberOf('mo@lows.example'); await pat.sync(); const rm = await pat.post('remove', { mid: mo.mid }), out = pat.state.n;
+      const nia = await memberOf('nia@lows.example'); await pat.sync();
+      const before = await mo.api('GET', T + '/log?from=0', undefined, { head: 0 });
+      await org.fetch('/org/auth/start', { method: 'POST', ip: pat.ip, body: { email: pat.email, purpose: 'forget' } }); await org.settle();
+      const end = await pat.api('POST', T + '/end', { entry: await pat.entry('end', {}), code: await org.codeFor(pat.email) });
+      const log = await mo.api('GET', T + '/log?from=0', undefined, { head: 0 }), sync = await mo.api('GET', T + '/sync', undefined, { head: 0 });
+      const last = r => { const e = (r.body.entries || r.body.log || []); return e.length ? e[e.length - 1].n : -1; };
+      ok('a removed member\'s device is shown the log only up to its removal, before and after the team has ended: nothing of who came after', rm.status === 200 && end.status === 200 && before.status === 200 && last(before) === out && log.status === 200 && last(log) === out && sync.status >= 400 && (sync.body.log || []).every(e => e.n <= out) && !J([log.body, sync.body]).includes(nia.did), J([rm.status, end.status, out, last(before), last(log), sync.status, sync.body.error, (sync.body.log || []).map(e => e.n)]));
+      // Delete my organisation sign-in voids every token made before it: also for starting a team and asking to join one.
+      const kit = await org.person('kit@lows.example'); await kit.signIn('start');
+      const after = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: kit.ip, body: { email: kit.email, purpose: 'forget' } }); await org.settle();
+      const gone = await kit.api('POST', '/auth/forget', { code: await org.codeFor(kit.email, { after }) });
+      const started = await kit.startTeam();
+      const joined = await kit.api('POST', '/join', { tid: 't_' + 'A'.repeat(22), mid: 'm_x', req: {} });
+      ok('after Delete my organisation sign-in an old token starts no team and asks to join none (`unauthorised`)', gone.status === 200 && started.status === 401 && started.body.error === 'unauthorised' && joined.status === 401 && joined.body.error === 'unauthorised', J([gone.status, gone.body, started.status, started.body, joined.status, joined.body]));
     }
 
     /* ============ e: an archived booking's note is the Bookings page's (review item 9) ============ */
