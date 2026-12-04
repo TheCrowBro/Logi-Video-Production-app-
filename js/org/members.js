@@ -8,7 +8,7 @@
 import { h, sheet, toast, announce } from '../util.js';
 import * as U from '../util.js';
 import { enabled as pinSet, askSecret, checkPin } from '../lock.js';
-import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES, STORAGE } from './proto.js';
+import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES } from './proto.js';
 import { scopesOf } from './log.js';
 import * as outbox from './outbox.js';
 import { safetyCode } from './keys.js';
@@ -98,6 +98,8 @@ const SERVER_WORDS = {
   expired: () => 'That invitation has run out. Cancel it and invite them again.',
   'in-team': () => 'That address is in a team already. They have to leave it first.',
   removed: c => `You are no longer in ${teamName(c.team)}.`,
+  alert: c => `Vdex has stopped syncing with ${teamName(c.team)} on this device, so nothing about the team can be changed here. Use Check again first, or ask your admin.`,
+  'file-gone': () => 'A file it named was not kept on the server: send it again.',
   ended: c => `${teamName(c.team)} has been deleted.`,
   offline: () => 'Vdex could not reach its server. ' + CONNECT,
   timeout: () => 'Vdex’s server took too long to answer. ' + CONNECT,
@@ -154,6 +156,8 @@ export function say(e, c = {}) {
   if (REFUSED_WORDS[code]) return 'Vdex did not take it: ' + REFUSED_WORDS[code] + '.';
   return 'Vdex could not do that. ' + CONNECT;
 }
+// A message whose files the server no longer had (an upload no message named for 7 days): which, in words.
+export const fileGone = names => (names.length === 1 ? `The file “${String(names[0]).slice(0, 80)}” was not kept on the server: send it again.` : `The files ${names.slice(0, 5).map(n => `“${String(n).slice(0, 80)}”`).join(', ')} were not kept on the server: send them again.`);
 // POST buy's `why` (§12.3).
 const BUY_WHY = {
   paid: 'The team is paid for already: its subscription runs on. Nothing was charged.',
@@ -223,11 +227,10 @@ async function copy(text, what) { try { await navigator.clipboard.writeText(text
 // written from now on cannot be read with the old one. This device changes the keys it holds at once (a key of pages
 // it does not hold is changed by a device that holds it): this waits until none of those is due any more (a minute at
 // most) and says how it went. In a tab that follows another, the leading tab signs the entry and changes the keys, and
-// this tab's copy follows only when it reads the cache again: it asks every tab to, on the channel the tabs share, and
-// judges by what it reads: first the entry itself (the history past `since`, its number before the act), then the keys.
+// tells every tab to read the cache again each time the log moves (sync.js); this tab judges by what it reads: first
+// the entry itself (the history past `since`, its number before the act), then the keys.
 // → 'done' | 'later' | 'stopped' (this device stopped syncing with the team meanwhile).
 const dueMine = team => { const st = team.state, sc = (st && st.scopes) || {}; return scopesOf(st, team.me.did).filter(s => sc[s] && sc[s].due); };
-const reread = () => { try { const bc = new BroadcastChannel(STORAGE.lock); bc.postMessage({ t: 'in', log: true }); setTimeout(() => bc.close(), 1000); } catch { /* no channel: one tab only */ } };
 export async function keysChange(team, F, since = -1) {
   const x = team._ || {}, until = Date.now() + 60000; let kick = 0;
   if (F) F.say('');
@@ -237,8 +240,8 @@ export async function keysChange(team, F, since = -1) {
     if ((!follows || team.head().n > since) && !dueMine(team).length) return 'done';
     if (Date.now() >= until) return 'later';
     if (Date.now() >= kick) {
-      kick = Date.now() + (follows ? 1000 : 5000);
-      if (follows) reread(); else { try { outbox.drain(team).catch(() => {}); } catch { /* the outbox is not there yet */ } }
+      kick = Date.now() + 5000;
+      if (!follows) { try { outbox.drain(team).catch(() => {}); } catch { /* the outbox is not there yet */ } }
     }
     await wait(250);
   }
@@ -346,30 +349,26 @@ function recordName(team, rid) {
 }
 const show = v => (v === undefined ? 'nothing (it was taken out)' : v === null || v === '' ? 'empty' : typeof v === 'object' ? (v.title || v.name || v.label || JSON.stringify(v)).toString().slice(0, 120) : String(v).slice(0, 120));
 const fieldName = path => path.filter(p => typeof p === 'string' && !/^[a-z0-9]{8,}$/i.test(p)).join(' → ') || 'a part';
-// Keep mine is remembered for this visit only, in memory: a conflict holds another member's values, and nothing of a
-// team is ever written in plain (§5.4), so it never goes to the browser's storage. (The engine has no way yet to settle
-// a conflict for good: asked of it.)
-const kept = new WeakMap();   // team → Set of 'rid|path|theirs'
-const keptMine = team => { if (!kept.has(team)) kept.set(team, new Set()); return kept.get(team); };
-const keepMine = (team, k) => keptMine(team).add(k);
 function conflictRow(team, c, redraw, acts = true) {
-  const done = keptMine(team), fields = c.fields.filter(f => !done.has(c.rid + '|' + JSON.stringify(f.path) + '|' + JSON.stringify(f.theirs)));
+  const fields = c.fields;
   if (!fields.length) return null;
   return h('li', { class: 'org-notice' },
     h('p', null, `Your change to ${recordName(team, c.rid)} and someone else’s met. ${fields.length === 1 ? 'Yours stands.' : `Yours stand, in ${fields.length} places.`}`),
     h('ul', { class: 'org-fields' }, fields.map(f => h('li', null,
       h('p', null, h('strong', null, fieldName(f.path) + ': '), `yours: ${show(f.mine)}; theirs: ${show(f.theirs)}.`),
       h('div', { class: 'actions' },
-        acts ? h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team.useTheirs(c.rid, f.path); announce('Their change is back.'); } catch (er) { toast(say(er, { team })); } redraw(); } }, 'Use theirs') : null,
-        h('button', { class: 'btn ghost small', type: 'button', onclick: () => { keepMine(team, c.rid + '|' + JSON.stringify(f.path) + '|' + JSON.stringify(f.theirs)); redraw(); } }, 'Keep mine'))))));
+        acts ? h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { if (await team.useTheirs(c.rid, f.path, { theirs: f.theirs })) announce('Their change is back.'); } catch (er) { toast(say(er, { team })); } redraw(); } }, 'Use theirs') : null,
+        h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { if (await team.keepMine(c.rid, f.path, { theirs: f.theirs })) announce('Your change stays.'); } catch (er) { toast(say(er, { team })); } redraw(); } }, 'Keep mine'))))));
 }
 function notSavedRow(team, i, redraw, acts = true) {
-  const what = i.kind === 'msg' ? 'A message' : `“${String(i.what).slice(0, 80)}”`;
+  // (the engine names it as the person knows it: “its title” (its kind), or its kind alone, or 'a message')
+  const what = String(i.what || (i.kind === 'msg' ? 'a message' : 'a change')).slice(0, 120), named = what.charAt(0).toUpperCase() + what.slice(1);
+  const why = i.error === 'file-gone' && Array.isArray(i.files) && i.files.length ? fileGone(i.files) : say(i.error, { team });
   return h('li', { class: 'org-notice' },
-    h('p', null, `${what} was not saved: ${say(i.error, { team })}`),
+    h('p', null, `${named} was not saved: ${why}`),
     i.text ? h('details', null, h('summary', null, 'What was typed'), h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text)) : null,
     h('div', { class: 'actions' },
-      acts ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => { await team.retry(i.id); redraw(); } }, 'Try again') : null,
+      acts && i.error !== 'file-gone' ? h('button', { class: 'btn ghost small', type: 'button', onclick: async () => { await team.retry(i.id); redraw(); } }, 'Try again') : null, // (a file gone never comes back)
       i.text ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => copy(i.text, 'Text') }, 'Copy') : null,
       h('button', { class: 'btn ghost small', type: 'button', onclick: async () => { await team.discard(i.id); redraw(); } }, 'Discard')));
 }

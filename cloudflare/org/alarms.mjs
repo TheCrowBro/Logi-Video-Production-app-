@@ -12,9 +12,8 @@
 // While ORG is `closed` or unset the team's alarm never reaches this file: nothing is sent and nothing is deleted. It
 // notes when the stop began; the first alarm that runs open again hands over the time that passed (`paused`), and
 // every deadline is moved on by it (DOC-6).
-import { BILLING, LIMITS } from '../../js/org/proto.js';
-import { reduce } from '../../js/org/log.js';
-import { DAY, meter, limit, untilTomorrow } from './secrets.mjs';
+import { BILLING } from '../../js/org/proto.js';
+import { DAY, meter, untilTomorrow } from './secrets.mjs';
 import { send } from './mail.mjs';
 import { load, save, forget, view, change, ask, keep, askClaims, takeSession, nextClaim, heldUntil, endSubs, moved, awake, real, OVER } from './billing.mjs';
 import { noticesDue, nextNotice, noticeMail, stale, NOTICES } from './notices.mjs';
@@ -32,25 +31,6 @@ export async function onStart(team) {
   if (bill.trial) await meter(team.env, 'trial-end', { tid: team.tid, at: bill.trialEnds }).catch(() => null);
   const next = nextNotice(bill, view(team, { admin: true }), team.now());
   if (next) await team.setAlarm(real(team, Math.min(next, team.now() + DAY)));
-}
-// The admin deletes the team: S1's op_end asks here, inside the team's queue, before it takes the `end` entry and
-// destroys the team. Every subscription is cancelled first (if Stripe cannot be asked this refuses, and the team
-// stays). A cancellation cannot be undone, so an entry the log is going to refuse cancels nothing: it is put to the
-// same tests the log puts it to next (team.mjs append: the time rule, the log's size, and reduce(), which checks its
-// place in the chain, its signature, its time and everything else), and if one fails, nothing is done here and the
-// log refuses it. (op_end has made sure there is an entry, and that it is an `end`.)
-export async function onEnd(team, b) {
-  const e = b.entry, st = team.state;
-  if (Number.isInteger(e.at) && e.at > team.now() + limit('clockSkewMs', 10 * MIN) && e.at !== st.at + 1) return;
-  if (st.n + 1 > LIMITS.logEntries + LIMITS.logAdminExtra) return;
-  try { await reduce(st, e); } catch { return; }
-  if (!Object.keys(load(team).subs).length) return;
-  const all = await endSubs(team, 'ended');
-  await meter(team.env, 'sub-drop', { tid: team.tid }).catch(() => null);
-  if (all) return;
-  // Nobody but the buyer can stop what is still being charged: the admin is told how, now (the team's queue goes with it).
-  const to = await team.adminAddress(), share = to ? await meter(team.env, 'mail-take', { cls: 'notice', kind: 'deleted' }).catch(() => null) : null;
-  if (share && share.status === 200 && share.body.ok) await send(team.env, { to, ...noticeMail('deleted', { byAdmin: true }), key: 'vdex-org-charged-' + team.tid });
 }
 // One alarm at a time. Stripe is asked first, outside the team's queue; the rest is done inside it, so never beside
 // a webhook that is changing the same record.
@@ -103,7 +83,8 @@ async function run(team, t, add, stripe) {
     if (!asked) return t + HOUR;
     // A subscription Stripe shows nothing of may be alive all the same (a key of the wrong account or mode is shown
     // nothing either): no team is deleted while one of its subscriptions is in that doubt.
-    if (Object.values(bill.subs).some(s => s.missing)) { console.error('org alarm subscription-missing ' + tid); return t + DAY; }
+    // (One Stripe has shown as over, or one taken as ended, is out of that doubt whatever mark it still carries.)
+    if (Object.values(bill.subs).some(s => s.missing && !OVER.includes(s.status))) { console.error('org alarm subscription-missing ' + tid); return t + DAY; }
     // A purchase begun before the deletion day may still be on Stripe's page: it holds the deletion until 24 hours
     // and a minute after its ticket was used, and Stripe is asked again then. One begun after that day holds nothing.
     const held = heldUntil(team, v.deleteOn); if (held > t) return held;
