@@ -51,6 +51,12 @@ export class Team extends RealTeam {
     const st = state.storage, key = state.id.toString(), set = st.setAlarm.bind(st), del = st.deleteAlarm.bind(st);
     try { st.setAlarm = (at, o) => { alarms.set(key, Number(at)); return set(at, o); }; st.deleteAlarm = o => { alarms.delete(key); return del(o); }; } catch { /* then flush finds nothing */ }
   }
+  // What this object's own queries read (peek's `tally`): rows read as Cloudflare bills them, and the bytes of blobs
+  // loaded into memory. Every query the object makes goes through `sql`, and is read whole there, as the object reads it.
+  get sql() {
+    const real = this.state.storage.sql, t = this.tally || (this.tally = { rows: 0, bytes: 0 });
+    return this.sqlT || (this.sqlT = { exec: (q, ...a) => { const c = real.exec(q, ...a), out = [...c]; t.rows += c.rowsRead || 0; for (const r of out) for (const v of Object.values(r)) if (v instanceof ArrayBuffer) t.bytes += v.byteLength; return out; } });
+  }
   // One alarm at a time, whoever asks for it.
   alarm() { const run = () => super.alarm(); const p = (this.alarmQ || Promise.resolve()).then(run, run); this.alarmQ = p.catch(() => {}); return p; }
   async fetch(request) {
@@ -75,7 +81,7 @@ export class Team extends RealTeam {
       const t = tables(this); if (!t.includes('kv')) return json({ exists: false, tables: t, calls: this.calls || 0 });
       const kv = k => { const r = rows(this, 'SELECT v FROM kv WHERE k = ?', k)[0]; return r ? JSON.parse(r.v) : null; }, st = kv('state');
       const count = Object.fromEntries(t.filter(n => n !== 'kv').map(n => [n, rows(this, 'SELECT COUNT(*) AS n FROM ' + n)[0].n]));
-      return json({ exists: true, calls: this.calls || 0, counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, tables: t, count, made: kv('made'), usage: kv('usage'), counter: kv('counter'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'),
+      return json({ exists: true, calls: this.calls || 0, counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, tables: t, count, made: kv('made'), usage: kv('usage'), counter: kv('counter'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'), tally: { ...(this.tally || { rows: 0, bytes: 0 }) },
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
         devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
         files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT did, mid, kind FROM joins') : [] });

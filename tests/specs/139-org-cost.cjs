@@ -46,6 +46,35 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       ok('…and once the team\'s day is used up a mark frame is refused: the socket is closed (1008) and nothing more is counted', !!s3.closed && s3.closed.code === 1008 && c3 === c2, J([s3.closed, c2, c3]));
       for (const s of [s1, s2, s3]) s.close();
     }
+
+    /* ------------- an admin's reads past the day have an allowance; a sync reads no table whole (review 2) ------------- */
+    {
+      const cal = await adminOf(org, 'cal@cost3.example'), C = '/t/' + cal.tid, cpeek = () => org.peek({ team: cal.tid }), dee = await memberOf(org, cal, 'dee@cost4.example');
+      // The team's day is used up: the admin's syncs and log reads go on for an allowance of their own (here 3), then
+      // they too are `busy-day`; the entries that put a team right are still taken.
+      await org.set({ limits: { requestsDay: (await cpeek()).counted, adminReadsDay: 3 } });
+      const reads = []; for (let i = 0; i < 3; i++) reads.push((await cal.api('GET', i % 2 ? C + '/log?from=0' : C + '/sync')).status);
+      const past = [await cal.api('GET', C + '/sync'), await cal.api('GET', C + '/log?from=0')], fixes = await cal.rotate('gear');
+      await org.set({ limits: { requestsDay: null, adminReadsDay: null } });
+      ok('past the team\'s day an admin\'s syncs and log reads have an allowance of their own (here 3), then are `busy-day`; changing a key is still taken', J(reads) === J([200, 200, 200]) && past.every(r => r.status === 429 && r.body.error === 'busy-day') && fixes.status === 200, J([reads, past.map(r => r.body), fixes.status]));
+      // Changing a key that is not due is the admin's choice, and has a day's limit of its own (here 2); a due key never does.
+      await org.set({ limits: { rotatesPerDay: 3 } }); await cal.sync(); // (one was changed above, today)
+      const rot = [(await cal.rotate('gear')).status, (await cal.rotate('crew')).status], third = await cal.rotate('venues');
+      await cal.post('remove', { mid: dee.mid }); await cal.sync(); const dueS = org.K.proto.SCOPES.filter(s => cal.state.scopes[s].due), dueR = [];
+      for (const s of dueS) dueR.push((await cal.rotate(s)).status);
+      await org.set({ limits: { rotatesPerDay: null } });
+      ok('an admin changes keys that are not due a limited number of times a day (here 3, then `busy`); keys made due by a removal are always changed', J(rot) === J([200, 200]) && third.status === 429 && third.body.error === 'busy' && dueS.length > 0 && dueR.every(s => s === 200), J([rot, third.body, dueS, dueR]));
+      // What one sync reads does not grow with the team's history: 150 more messages, all read, and 12 more keys.
+      const eve = await memberOf(org, cal, 'eve@cost5.example', ['bookings', 'crew', 'gear', 'venues', 'money']);
+      await cal.say('g', 'first'); await eve.sync(); await eve.api('POST', C + '/read', { marks: { g: 1 } });
+      const cost = async () => { await eve.sync(); const t0 = (await cpeek()).tally.rows; await eve.sync(); return (await cpeek()).tally.rows - t0; };
+      const small = await cost();
+      for (let i = 0; i < 150; i++) await cal.say('g', 'm' + i);
+      await org.set({ limits: { rotatesPerDay: 100 } }); await cal.sync(); for (let i = 0; i < 12; i++) await cal.rotate(['gear', 'crew', 'team'][i % 3]); await org.set({ limits: { rotatesPerDay: null } }); await cal.supply();
+      await eve.sync(); await eve.api('POST', C + '/read', { marks: { g: 1000 } });
+      const big = await cost();
+      ok('a sync reads no table whole: with 150 more messages (all read) and 12 more keys, a device\'s sync reads about as many rows as before', big - small < 15, J([small, big]));
+    }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
     process.exitCode = 1;
