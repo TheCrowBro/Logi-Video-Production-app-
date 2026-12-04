@@ -11,6 +11,7 @@
 //   e  the archived-booking note is sealed for the bookings page
 //   f  a removed device is shown nothing after its removal, also once the team has ended; Delete my organisation
 //      sign-in voids old tokens for starting and joining too, and keeps "Don't invite this address again"
+//   g  the admin's end cancels a payment whose Stripe event has not come
 // ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -226,6 +227,30 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       await bea.sync(); await cy.sync();
       const seen = p => Object.values(p.recs).filter(r => r.s === put.item.s && r.k === put.item.k).length;
       ok('an archived booking\'s note (its title, client and dates) is sealed under the Bookings page\'s key: a member with Bookings gets it, a member with Crew only never does', proto.scopeOfRid('arch:old1') === 'bookings' && put.result && put.result.ok && seen(bea) === 1 && seen(cy) === 0 && !(cy.ring.bookings), J([proto.scopeOfRid('arch:old1'), put.result, seen(bea), seen(cy)]));
+    }
+    /* ============ g: the admin's end and Stripe ============ */
+    if (want('g')) {
+      // The admin pays, and Stripe's event has not come (it failed to be taken, or is late): deleting the team asks
+      // Stripe for that payment too, and cancels it, so nobody is charged for a team that is gone.
+      const st = { refs: [], calls: [] }, sub = 'sub_' + 'G'.repeat(14), made = () => Math.floor(Date.now() / 1000);
+      const j = b => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      const session = () => ({ id: 'cs_g1', object: 'checkout.session', status: 'complete', mode: 'subscription', client_reference_id: st.refs[0], payment_link: 'plink_basebase1', subscription: sub, created: st.at });
+      const org = await open({ vars: { ...VARS, ...SHOP }, limits: ROOMY, outbound: async request => {
+        const u = new URL(request.url); if (u.hostname !== 'api.stripe.com') return undefined;
+        st.calls.push(request.method + ' ' + u.pathname);
+        if (u.pathname === '/v1/checkout/sessions') return j({ object: 'list', has_more: false, data: st.refs.length && u.searchParams.get('payment_link') === 'plink_basebase1' ? [session()] : [] });
+        if (u.pathname === '/v1/checkout/sessions/cs_g1' && st.refs.length) return j(session());
+        if (u.pathname === '/v1/subscriptions/' + sub && request.method === 'GET') return j({ id: sub, object: 'subscription', status: st.cancelled ? 'canceled' : 'active', start_date: st.at, items: { data: [{ current_period_start: st.at, current_period_end: st.at + 365 * 86400, quantity: 1 }] }, latest_invoice: { status: 'paid', amount_paid: 100000, currency: 'usd', created: st.at, status_transitions: { paid_at: st.at }, lines: { data: [{ period: { start: st.at, end: st.at + 365 * 86400 } }] } } });
+        if (u.pathname === '/v1/subscriptions/' + sub && request.method === 'DELETE') { st.cancelled = true; return j({ id: sub, object: 'subscription', status: 'canceled' }); }
+        return new Response(JSON.stringify({ error: { message: 'none' } }), { status: 404 });
+      } });
+      const gil = await adminOf(org, 'gil@end.example'), T = '/t/' + gil.tid;
+      const buy = await gil.api('POST', T + '/buy', { kind: 'base' }), hop = buy.status === 200 ? await org.fetch(buy.body.url, { ip: gil.ip }) : null, loc = hop && hop.headers.get('location');
+      if (!loc) throw new Error('no ticket: ' + J([buy.status, buy.body, hop && hop.status]));
+      st.refs.push(new URL(loc).searchParams.get('client_reference_id')); st.at = made();
+      await org.fetch('/org/auth/start', { method: 'POST', ip: gil.ip, body: { email: gil.email, purpose: 'forget' } }); await org.settle();
+      const end = await gil.api('POST', T + '/end', { entry: await gil.entry('end', {}), code: await org.codeFor(gil.email) });
+      ok('the admin\'s end finds a payment whose Stripe event has not come, and cancels it before the team goes', end.status === 200 && st.calls.includes('DELETE /v1/subscriptions/' + sub), J([end.status, end.body, st.calls]));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));

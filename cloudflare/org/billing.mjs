@@ -383,7 +383,11 @@ export async function endSubs(team, why) {
 // cannot be asked this refuses, and the team stays). (alarms.mjs's old onEnd, which tested the entry again itself, is
 // gone: rulings-7, 10.) When a subscription could not be cancelled the admin is emailed, if the day's notices have a
 // place; with none the email does not go (the team cannot wait for tomorrow), and the log says so as the deletion day's does.
+// If Stripe cannot be asked for the payments begun in the last 48 hours, this refuses (`server`) and the team stays.
 export async function onEnd(team) {
+  // A payment whose event has not been taken (late, or lost) is looked for first, whatever the minute's limit, and
+  // taken as its event would be, so that it is cancelled with the rest (op_end holds the queue: change() runs here).
+  for (const a of await askClaims(team, { force: true })) await change(team, bill => takeSession(team, bill, a));
   if (!Object.keys(load(team).subs).length) return;
   const all = await endSubs(team, 'ended');
   await meter(team.env, 'sub-drop', { tid: team.tid }).catch(() => null);
