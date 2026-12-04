@@ -11,7 +11,7 @@
 //   e  the archived-booking note is sealed for the bookings page
 //   f  a removed device is shown nothing after its removal, also once the team has ended; Delete my organisation
 //      sign-in voids old tokens for starting and joining too, and keeps "Don't invite this address again"
-//   g  the admin's end cancels a payment whose Stripe event has not come
+//   g  the admin's end cancels a payment whose Stripe event has not come; a $0 or trialing subscription is not paid
 // ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -251,6 +251,29 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       await org.fetch('/org/auth/start', { method: 'POST', ip: gil.ip, body: { email: gil.email, purpose: 'forget' } }); await org.settle();
       const end = await gil.api('POST', T + '/end', { entry: await gil.entry('end', {}), code: await org.codeFor(gil.email) });
       ok('the admin\'s end finds a payment whose Stripe event has not come, and cancels it before the team goes', end.status === 200 && st.calls.includes('DELETE /v1/subscriptions/' + sub), J([end.status, end.body, st.calls]));
+      // A subscription counts as paid only for money paid: a $0 invoice (a 100% promotion code) or a Stripe-side trial
+      // pays for nothing: the team is not paid (one on its trial stays on it).
+      const subs = {}, whsec = SHOP.ORG_STRIPE_WEBHOOK_SECRET;
+      const shop = await open({ vars: { ...VARS, ...SHOP }, limits: ROOMY, outbound: async request => {
+        const u = new URL(request.url); if (u.hostname !== 'api.stripe.com') return undefined;
+        const cs = /^\/v1\/checkout\/sessions\/(cs_\w+)$/.exec(u.pathname), sb = /^\/v1\/subscriptions\/(sub_\w+)$/.exec(u.pathname);
+        if (cs && subs[cs[1]]) { const x = subs[cs[1]]; return j({ id: cs[1], object: 'checkout.session', status: 'complete', mode: 'subscription', client_reference_id: x.ref, payment_link: 'plink_basebase1', subscription: x.sub, created: x.at }); }
+        const x = sb && Object.values(subs).find(v => v.sub === sb[1]);
+        if (x && request.method === 'GET') { const inv = x.amount === null ? null : { object: 'invoice', status: 'paid', amount_paid: x.amount, currency: 'usd', created: x.at, status_transitions: { paid_at: x.at }, lines: { data: [{ period: { start: x.at, end: x.at + 365 * 86400 } }] } };
+          return j({ id: x.sub, object: 'subscription', status: x.status, start_date: x.at, items: { data: [{ current_period_start: x.at, current_period_end: x.at + (x.status === 'trialing' ? 30 : 365) * 86400, quantity: 1 }] }, latest_invoice: inv }); }
+        if (u.pathname === '/v1/invoices') return j({ object: 'list', has_more: false, data: [] });
+        if (x && request.method === 'DELETE') return j({ id: x.sub, object: 'subscription', status: 'canceled' });
+        return new Response(JSON.stringify({ error: { message: 'none' } }), { status: 404 });
+      } });
+      const states = {};
+      for (const [name, status, amount, ip] of [['zero', 'active', 0, '10.142.7.1'], ['trialing', 'trialing', null, '10.142.7.2']]) {
+        const a = await adminOf(shop, name + '@paid.example', { ip }), TT = '/t/' + a.tid, was = (await a.api('GET', TT + '/billing')).body.state, tk = await a.api('POST', TT + '/buy', { kind: 'base' }), hp = await shop.fetch(tk.body.url, { ip });
+        const csid = 'cs_' + name, at = Math.floor(Date.now() / 1000); subs[csid] = { ref: new URL(hp.headers.get('location')).searchParams.get('client_reference_id'), sub: 'sub_' + name.toUpperCase().padEnd(14, 'Z'), status, amount, at };
+        const raw = JSON.stringify({ id: 'evt_' + name.padEnd(14, 'E'), type: 'checkout.session.completed', livemode: false, data: { object: { id: csid, client_reference_id: subs[csid].ref } } }), ts = Math.floor(shop.now() / 1000);
+        const hook = await shop.fetch('/org/stripe-webhook', { method: 'POST', body: raw, headers: { 'Content-Type': 'application/json', 'Stripe-Signature': 't=' + ts + ',v1=' + require('crypto').createHmac('sha256', whsec).update(ts + '.' + raw).digest('hex') } });
+        states[name] = { hook: hook.status, was, bill: (await a.api('GET', TT + '/billing')).body };
+      }
+      ok('a $0 invoice or a Stripe-side trial pays for nothing: the team is not paid, has no paid-until date, and a trial runs on', Object.values(states).every(x => x.hook === 200 && x.bill.state !== 'paid' && x.bill.state !== 'late' && !x.bill.paidUntil && (x.was !== 'trial' || x.bill.state === 'trial')), J(states));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));

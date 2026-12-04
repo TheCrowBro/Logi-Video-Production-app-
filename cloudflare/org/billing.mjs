@@ -53,6 +53,9 @@ const HOUR = 3600e3, MIN = 60e3;
 // finds its invoice through /v1/invoice_payments (a charge and a payment intent no longer name one).
 const STRIPE_VERSION = '2025-03-31.basil';
 export const PAYING = ['active', 'trialing', 'past_due']; // Stripe's states in which a subscription is still being paid for
+// …and those in which it counts for its team. A Stripe-side trial is money not yet paid: Vdex's Payment Links have none
+// (docs/organisations.md, the switch-on steps), and one that has counts only once its first invoice is paid.
+const COUNTS = ['active', 'past_due'];
 export const OVER = ['canceled', 'incomplete_expired'];   // …and those it never comes back from
 const TICKET_KEPT = 5 * DAY;                       // a used ticket's row outlives Stripe's three days of sending an event again
 const CLAIM_AFTER = 5 * MIN;                       // how long after a ticket's use, with no payment yet, the team asks Stripe itself
@@ -146,7 +149,7 @@ function readSub(s, cur = {}) {
   const inv = s.paid_invoice && typeof s.paid_invoice === 'object' ? s.paid_invoice : null;
   const paid = Math.max(cur.paid || 0, inv ? periodEnd(inv) : 0), endsOn = Number(s.cancel_at) > 0 ? s.cancel_at * 1000 : 0;
   const money = inv ? { amount: Number(inv.amount_paid) || 0, currency: String(inv.currency || '').slice(0, 8), on: (Number(inv.status_transitions && inv.status_transitions.paid_at) || Number(inv.created) || 0) * 1000 } : cur.money || null;
-  return { status: String(s.status || ''), until, qty, start: (Number(s.start_date) || Number(s.created) || 0) * 1000, paid, money, cancelAtEnd: !!s.cancel_at_period_end || (endsOn > 0 && endsOn <= until), endedAt: Number(s.ended_at) > 0 ? s.ended_at * 1000 : null };
+  return { status: String(s.status || ''), until, qty, start: (Number(s.start_date) || Number(s.created) || 0) * 1000, paid, money, cancelAtEnd: !!s.cancel_at_period_end || (endsOn > 0 && endsOn <= until), endedAt: Number(s.ended_at) > 0 ? s.ended_at * 1000 : null, ...(s.free ? { free: true } : {}) };
 }
 
 /* -------------------------------------------- a team's own record -------------------------------------------- */
@@ -189,7 +192,7 @@ const struck = (bill, id, s) => marks(bill, id).some(u => u.until >= s.until);
 // however long Stripe goes on showing it as running. Like every other deadline, that moment is moved to 12:00 UTC on
 // the day after the date it falls on (dayAfter()), so the date an admin is shown is a whole last day everywhere.
 const lateEnd = s => (s.until && (s.paid || 0) >= s.until ? Infinity : dayAfter((s.paid || s.start || 0) + lateGrace()));
-const live = (bill, id, s, t) => PAYING.includes(s.status) && t < lateEnd(s) && !struck(bill, id, s);
+const live = (bill, id, s, t) => COUNTS.includes(s.status) && !s.free && t < lateEnd(s) && !struck(bill, id, s);
 // A base that is paying, or that can come back by a payment at Link (it is late or unpaid, or its payment is in
 // dispute), and that does not end with its period: no second base is sold beside it, and one that arrives all the
 // same pays for nothing. (A base whose payment went back to the buyer, refunded in full or a dispute lost, is not one
@@ -310,8 +313,15 @@ export async function change(team, fn) {
 async function subscription(env, id) {
   const s = await stripe(env, 'subscriptions/' + encodeURIComponent(id) + '?expand[]=latest_invoice'); if (!s) return null;
   const latest = s.latest_invoice && typeof s.latest_invoice === 'object' ? s.latest_invoice : null;
-  if (latest && latest.status === 'paid') s.paid_invoice = latest;
-  else if (!OVER.includes(String(s.status))) { const list = await stripe(env, 'invoices?subscription=' + encodeURIComponent(id) + '&status=paid&limit=1'); s.paid_invoice = (list && list.data && list.data[0]) || null; }
+  // Only money paid counts: an invoice paid at $0 (a 100% promotion code) pays for nothing, and a subscription that
+  // has had only such invoices is `free`: it counts for nothing (live()).
+  const counts = i => !!i && i.status === 'paid' && Number(i.amount_paid) > 0;
+  if (counts(latest)) s.paid_invoice = latest;
+  else if (!OVER.includes(String(s.status))) {
+    const list = await stripe(env, 'invoices?subscription=' + encodeURIComponent(id) + '&status=paid&limit=10'), data = (list && Array.isArray(list.data) ? list.data : []);
+    s.paid_invoice = data.find(counts) || null;
+    s.free = !s.paid_invoice && (data.length > 0 || (!!latest && latest.status === 'paid'));
+  }
   return s;
 }
 // Ask Stripe what these subscriptions are now (outside the team's queue), and keep its answers (inside it).

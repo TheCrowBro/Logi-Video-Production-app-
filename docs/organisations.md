@@ -83,7 +83,8 @@ You approve every step that publishes. Each later step needs the one before.
 5. **Stripe, in the sandbox now** (again in live mode at stage C). In Stripe's Dashboard:
    1. **Two Payment Links** (Managed Payments): the base subscription, yearly, 1,000 USD; the seats, yearly, 100 USD,
       with **an adjustable quantity**, its maximum set to 200 (a team counts at most 200 extra seats; seats bought past
-      that add nothing, and you refund them by hand). No trial at Stripe's end, no proration. Both products with the tax code
+      that add nothing, and you refund them by hand). No trial at Stripe's end, no proration, and **Allow promotion codes**
+      off: Vdex counts only money paid, so a subscription in a Stripe-side trial, or paid at 0 USD, pays for nothing. Both products with the tax code
       `txcd_10103001`. Put their addresses in `ORG_BUY_URL` and `ORG_SEATS_URL`, and their ids in `ORG_PAYMENT_LINKS`
       as `base=plink_…,seats=plink_…`.
    2. **A restricted key** (**Developers** → **API keys** → **Create restricted key**) with exactly these permissions

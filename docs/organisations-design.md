@@ -2480,6 +2480,9 @@ days to the millisecond, not moved to noon by `dayAfter()` as every other deadli
   the Worker reads with that default; `proto.js` has no such name), however long Stripe goes on showing it as running.
   In Stripe's Dashboard, Billing → Revenue recovery, "if all retries for a payment fail" is set to **cancel the
   subscription** (§22.4).
+- Only money paid counts. A subscription Stripe shows in a trial of its own (`trialing`) counts for nothing until an
+  invoice is paid, and one whose paid invoices are all of 0 USD (a promotion code) counts for nothing (`free`). The
+  Payment Links have neither (§22.4); this keeps a mistake in their settings from making a team paid that was not.
 - The state is always read back from Stripe's subscription, never taken from the event's own fields, so events out of
   order cannot leave a wrong state.
 - Paying again at any time before deletion makes a read-only team fully editable again (decision 3).
