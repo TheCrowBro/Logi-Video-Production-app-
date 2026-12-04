@@ -75,7 +75,7 @@ websites (crowmade.app and every app page on it, and any new site).
 - **Its Vdex page (laurenceofcinema.com/vdex).** The owner (4 December 2026): whenever Vdex or this site changes, review that page
   against Vdex as it is live (vdex.crowmade.app, its README, cloud-config.js, the terms) and suggest the changes it needs. Suggest
   them to the owner (and, once they agree, to the Videography Website session, whose page it is); don't edit it from here. The facts
-  live in `vdexItems`, the Get it section and the FAQ in `src/App.tsx`; `vdex.play` in `OFF_BY_DEFAULT` hides the Google Play link.
+  live in the Vdex page's sections and `vdexFaq` in `src/App.tsx`; `vdex.play` in `OFF_BY_DEFAULT` hides the Google Play link.
 - Cloudflare's edge keeps PDFs for 4 hours: after changing the collections PDF, bump the date on `COLLECTIONS_PDF` in `src/App.tsx`.
 - Include it in every site review, and publish what the Videography Website session pushes once it says so: read the Videography Website session, fetch the repository, read the live site and its
   Cloudflare deployments, and tell the owner what changed before editing or publishing.
