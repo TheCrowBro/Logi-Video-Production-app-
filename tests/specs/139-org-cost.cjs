@@ -112,6 +112,21 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       const before = await bucket(); await org.alarm({ team: gil.tid }); const after = await bucket();
       ok('…and the team\'s alarm takes out of the bucket what no file row names (a deletion that failed), and nothing else', before.includes(orphan) && !after.includes(orphan) && kept.fin.status === 200 && after.some(k => k.includes(kept.fid)), J([before, after]));
     }
+
+    /* -------------------------- a push counts its items and its bytes against the day (review 6) -------------------------- */
+    {
+      const hal = await adminOf(org, 'hal@cost8.example');
+      const batch = async (tag, n, who = hal) => { const items = []; for (let i = 0; i < n; i++) items.push(await who.seal('booking:' + tag + i, { id: tag + i, title: 'x', date: '2026-12-10' })); return who.api('POST', '/t/' + who.tid + '/push', { items }); };
+      // The day's writes are so many items (here 120): a push of 50 is 50 of them, not one request's worth.
+      await org.set({ limits: { writesDay: 120 } });
+      const w = [await batch('a', 50), await batch('b', 50), await batch('c', 50), await batch('d', 20)];
+      const ivy = await adminOf(org, 'ivy@cost9.example'); // (a team whose day has written nothing yet)
+      await org.set({ limits: { writesDay: null, writeBytesDay: 4000 } });
+      const bytes = [await batch('e', 2, ivy), await batch('f', 20, ivy)];
+      await org.set({ limits: { writeBytesDay: null } });
+      ok('a push counts its items against the team\'s day of writes (here 120): two of 50 are taken, a third is `busy-day`, a smaller one that fits is taken', J(w.map(r => r.status)) === J([200, 200, 429, 200]) && w[2].body.error === 'busy-day' && w[2].body.retry > 0 && w[0].body.results.every(x => x.ok), J(w.map(r => r.body.error || r.status)));
+      ok('…and its bytes against the day\'s bytes written (here 4,000)', J(bytes.map(r => r.status)) === J([200, 429]) && bytes[1].body.error === 'busy-day', J(bytes.map(r => r.body.error || r.status)));
+    }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
     process.exitCode = 1;

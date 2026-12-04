@@ -222,6 +222,7 @@ export const LIMITS = freeze({
   requestsDay: { trial: 5000, paid: 100000, readonly: 1000 },
   deviceBurst: 240, devicePerSecond: 4, bulkPerMinute: 60, openPerMinute: 30, openPerDay: 300, // open: requests with no sign-in, per requester
   deviceShareOfDay: 0.25,           // one device may use this part of its team's requests for the day
+  writesPerRequest: 2, writeBytesPerRequest: 64 * KiB, // a team's day of pushed records: twice its requests in items, and 64 KiB a request in bytes (a push counts its work, not one request)
   adminReadsDay: 2000,              // an admin's syncs and log reads past the team's day (or its quarter): an allowance of their own, then `busy-day`
   refusedPerSignInDay: 20,          // refusals after which the Worker answers a sign-in without calling the object
   socketsPerDevice: 1,
