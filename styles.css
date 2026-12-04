@@ -915,6 +915,123 @@ html[data-motion=off] .back-btn::after, html[data-motion=bar] .back-btn::after {
 .cal-panel .cal-nav { margin-bottom: 6px; } .cal-panel .cal-title { font-size: 1.05rem; }
 .bk-month > h3 { margin-top: 0; }
 @media (min-width: 1000px) { .bk-month > .cal-panel { grid-column: 1; grid-row: 2 / span 2; } }
+/* ------------------------------ the calendar's views (js/bookings-cal.js) ------------------------------
+   .bk-calview is the frame in every view (.bk-mode-month, -two, -week, -three, -day); .bk-month is on it in the four
+   views of the Bookings page, .bk-dayview on one day. Theme tokens only. */
+.bk-cal-panel { min-width: 0; }
+.bk-dayview .cal-title { outline: none; }
+/* The row of view buttons: Month, 2 weeks, Week, 3 days, Day. Where it does not fit (a narrow phone, large text) it
+   scrolls sideways inside itself, so the page never does. */
+.bk-views { display: flex; gap: 3px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding: 3px; margin-bottom: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.bk-views::-webkit-scrollbar { display: none; }
+.bk-view { flex: 1 0 auto; min-height: var(--hit); padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: .86rem; white-space: nowrap; cursor: pointer; }
+.bk-view:hover { background: var(--bg2); }
+.bk-view.on { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.bk-view:focus-visible { outline-offset: -3px; } /* inside the button: the row would clip a ring around it */
+/* What a view draws: a swipe across it steps on or back, a scroll up or down is the page's. */
+.bk-body { min-width: 0; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.bk-filters { margin: 10px 0 0; padding-bottom: 0; }
+.bk-day-head { margin-top: 4px; }
+.bk-cal-wait { min-height: 60vh; }
+/* two weeks and the week: taller squares with each booking's time and name on every screen. A square is a container:
+   where the time and the name do not both fit on one line, the name goes under the time, cut short with an ellipsis. */
+.bk-calview .day.bk-day-tall { min-height: 92px; container: bk-square / inline-size; padding-inline: 3px; }
+.bk-minis { display: grid; gap: 2px; min-width: 0; }
+.bk-day-tall .mini { display: flex; gap: .35em; min-width: 0; padding: 0 3px; font-size: clamp(.5rem, 24cqi, .7rem); font-variant-numeric: tabular-nums; }
+.bk-day-tall .mini.edit { background-color: color-mix(in srgb, var(--edit) 16%, transparent); }
+.bk-mini-time { flex: none; font-weight: 600; }
+.bk-mini-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bk-day-tall .more { line-height: 1.2; }
+.bk-mon { font-size: .62rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.day.today .bk-mon { color: inherit; }
+@container bk-square (max-width: 6.5rem) {
+  .bk-day-tall .mini { flex-direction: column; gap: 0; line-height: 1.25; font-size: min(.7rem, calc((100cqi - 4px) / 3.1)); }
+  .bk-day-tall .bk-mini-name { flex: none; }
+}
+@container bk-square (max-width: 32px) { .bk-mini-time + .bk-mini-name { display: none; } }
+@container bk-square (max-width: 3rem) {
+  .bk-more-word { display: none; }
+  .bk-mon { display: block; font-size: clamp(.45rem, 26cqi, .62rem); letter-spacing: 0; }
+}
+@media (max-width: 559px) { .bk-calview .day.bk-day-tall { min-height: 124px; padding-inline: 2px; } .bk-day-tall .mini { padding: 0 1px; border-left-width: 2px; } }
+@media (min-width: 560px) { .bk-calview .day.bk-day-tall { min-height: 120px; } }
+/* the week: its seven squares are one row, as tall as the two weeks' two rows, and hold six lines before "+N" */
+.bk-calview .bk-cal-week .day.bk-day-tall { min-height: 251px; }
+@media (min-width: 1000px) { .bk-calview .bk-cal-week .day.bk-day-tall { min-height: 300px; } }
+
+/* ------------------------------ three days and one day: the time grid ------------------------------ */
+/* --n: the days side by side (1 or 3); --hh: the height of an hour. The hours' gutter is sized in rem. The sun's tints
+   are mixed for each scheme, so golden hour and the dark hours read on a dark and a light card alike. */
+.bk-grid { --gut: 2.9rem; --sun-gold: color-mix(in srgb, #f0a62a 24%, transparent); --sun-dark: color-mix(in srgb, #02061c 46%, transparent); display: grid; min-width: 0; }
+:root[data-scheme=light] .bk-grid, :root[data-scheme=light] .bk-sun-legend { --sun-gold: color-mix(in srgb, #f2a51c 30%, transparent); --sun-dark: color-mix(in srgb, #1f2c55 15%, transparent); }
+.bk-sun-legend { --sun-gold: color-mix(in srgb, #f0a62a 24%, transparent); --sun-dark: color-mix(in srgb, #02061c 46%, transparent); }
+.bk-grid-heads, .bk-grid-body { display: grid; grid-template-columns: var(--gut) repeat(var(--n), minmax(0, 1fr)); }
+.bk-grid-head { display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 0; min-height: var(--hit); padding: 2px 2px 5px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: .72rem; line-height: 1.2; text-transform: uppercase; letter-spacing: .06em; cursor: pointer; }
+.bk-grid-head:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.bk-grid-head .bk-daynum { font-size: 1rem; letter-spacing: 0; color: var(--text); }
+.bk-grid-head.today .bk-daynum { padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); } /* a shape, not only a colour */
+/* the "all day" row: no time yet (one pill across all the days of a shoot over several days) */
+.bk-any { display: grid; grid-template-columns: var(--gut) minmax(0, 1fr); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.bk-any-label { align-self: center; padding-right: 4px; font-size: .64rem; line-height: 1.15; }
+.bk-any-pills { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); grid-auto-flow: row dense; gap: 2px 0; min-width: 0; padding: 3px 0;
+  background-image: linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: calc(100% / var(--n)) 100%; }
+.bk-block, .bk-ev-any { --tone: var(--muted); box-sizing: border-box; display: block; min-width: 0; margin: 0; overflow: hidden; text-align: left; font: inherit; color: var(--text); cursor: pointer; touch-action: pan-y;
+  background: color-mix(in srgb, var(--tone) 24%, var(--card)); background-clip: padding-box; border: 1px solid transparent; border-left: 3px solid var(--tone); border-radius: 6px; }
+.bk-block.st-confirmed, .bk-ev-any.st-confirmed { --tone: var(--ok); }
+.bk-block.st-enquiry, .bk-ev-any.st-enquiry { --tone: var(--accent); }
+.bk-block.st-shot, .bk-ev-any.st-shot { --tone: var(--blue); }
+.bk-block.st-cancelled, .bk-ev-any.st-cancelled { --tone: var(--danger); opacity: .65; }
+.bk-block.st-cancelled .bk-block-title, .bk-ev-any.st-cancelled .bk-any-text { text-decoration: line-through; }
+.bk-block.edit, .bk-ev-any.edit { --tone: var(--edit); border-style: dashed; border-color: var(--edit); border-left-style: solid; } /* edit days: their own colour, and a dashed edge, in every view */
+.bk-ev-any { min-height: calc(var(--hit) * .64); margin: 0 1px 0 2px; padding: 2px 6px; font-size: .74rem; line-height: 1.3; }
+.bk-any-text { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bk-ev-any.bk-any-from { margin-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }  /* it began before the first day shown */
+.bk-ev-any.bk-any-on { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; } /* it runs on after the last */
+/* the hours: a line an hour, each booking a block at its time, the sun's light behind them */
+.bk-grid-body { position: relative; box-sizing: content-box; margin-top: .75rem; border-bottom: 1px solid var(--line); }
+.bk-hours { position: relative; min-width: 0; }
+.bk-hour { position: absolute; right: 5px; transform: translateY(-50%); font-size: .66rem; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bk-next { margin-left: 1px; font-size: .55rem; font-weight: 700; }
+.bk-calview .wd, .bk-grid-head, .bk-hour, .bk-any-label, .bk-none { color: color-mix(in srgb, var(--muted) 70%, var(--text)); } /* small words on the dark panel: 5:1 or better */
+.bk-col { position: relative; min-width: 0; border-left: 1px solid var(--line); background-image: linear-gradient(var(--line) 1px, transparent 1px); background-size: 100% var(--hh); }
+.bk-col.today { background-color: color-mix(in srgb, var(--accent) 7%, transparent); }
+.bk-sun { position: absolute; left: 0; right: 0; pointer-events: none; }
+.bk-sun-gold { background: var(--sun-gold); }
+.bk-sun-dark { background: var(--sun-dark); }
+/* A block is a container: a short one (less than two lines of its own text high) puts its name and its time on one line. */
+.bk-block { position: absolute; padding: 2px 4px; font-size: .72rem; line-height: 1.25; container: bk-entry / size; }
+.bk-col .bk-block.holding { position: absolute; } /* the press-and-hold fill makes a card relative: a block stays where it is */
+.bk-block:focus-visible { z-index: 1; }
+.bk-block-in { display: block; min-width: 0; height: 100%; }
+.bk-block-title, .bk-block-sub { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bk-block-sub { color: color-mix(in srgb, var(--muted) 60%, var(--text)); font-variant-numeric: tabular-nums; }
+@container bk-entry (max-height: 2.45em) {
+  .bk-block-in { display: flex; align-items: baseline; gap: .5em; height: auto; }
+  .bk-block-title { flex: 1 1 auto; min-width: 0; }
+  .bk-block-sub { flex: none; max-width: 60%; }
+}
+@container bk-entry (max-width: 6em) { .bk-block-title, .bk-block-sub { text-overflow: clip; } }
+.bk-mode-day .bk-block { padding: 2px 8px; font-size: .84rem; }
+@media (min-width: 560px) { .bk-mode-three .bk-block { padding: 2px 6px; font-size: .78rem; } .bk-ev-any { font-size: .78rem; } }
+.bk-grid .bk-col .bk-block-slim { padding-left: 1px; padding-right: 0; }
+.bk-grid-note, .bk-none { margin: 8px 2px 0; }
+/* the shading in words */
+.bk-sun-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; padding: 0 2px; color: color-mix(in srgb, var(--muted) 70%, var(--text)); }
+.bk-sun-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.bk-swatch { display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); }
+html[data-contrast=high] .bk-views { border-width: 2px; }
+html[data-contrast=high] .bk-block, html[data-contrast=high] .bk-ev-any { border-color: var(--line); border-left-color: var(--tone); }
+@media (forced-colors: active) {
+  .bk-views, .bk-block, .bk-ev-any { border: 1px solid CanvasText; }
+  .bk-view.on, .bk-grid-head.today .bk-daynum { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+/* wide: one day's hours on the left, its bookings beside them, as the month has Next up */
+@media (min-width: 1000px) {
+  .bk-dayview { display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto auto 1fr; column-gap: 28px; align-items: start; }
+  .bk-dayview > .page-head { grid-column: 1 / -1; }
+  .bk-dayview > .cal-panel { grid-column: 1; grid-row: 2 / span 2; }
+  .bk-dayview > h3 { grid-column: 2; grid-row: 2; margin: 0; align-self: center; } .bk-dayview > .list, .bk-dayview > .empty { grid-column: 2; grid-row: 3; grid-template-columns: 1fr; }
+}
 
 /* the PIN set-up screen (first start, or an existing user's next one), and forms inside a tutorial card */
 .lock-setup .lock-card { text-align: left; }
