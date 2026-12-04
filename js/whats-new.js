@@ -17,6 +17,26 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.0', date: '2026-12-04', big: true,
+    new: [
+      'The calendar has five views: Month, 2 weeks, Week, 3 days and Day. Swipe, or use ‹ ›, to move by the view; Today comes back to today. The view you pick is kept on this device.',
+      '3 days and Day lay your bookings on the hours of the day, from 07:00 to 19:00, widened to fit an early call or a late wrap; an overnight shoot runs on into the next morning (+1).',
+      'Golden hour and the hours after sunset are shaded on 3 days and Day, at the venue of that day’s shoot or your saved location.',
+      'Chips under the calendar show all days, only shoot days or only edit days.',
+      'Gear lists to print and tick off: an Out box on the left and an In box on the right of every line, grouped by category, with lines for what is added on the day and “Packed by” and “Checked in by” with a name and a date.',
+      'Make a gear list from a booking (Gear list, in its Equipment), from any kit (🖨 on the kit), or build one on the Equipment page from whole kits, single items or the whole inventory, with a title and a date.',
+      'Print it, save it as a PDF or as a spreadsheet. Serial numbers when you tick them; values never. The paper follows your region: US Letter in the United States and the other Letter countries, A4 elsewhere.',
+    ],
+  },
+  {
+    version: '1.6.1', date: '2026-12-04', big: false,
+    fixed: [
+      'A tap, click or press is no longer lost when the page is drawn again at that moment (when a sync or a change from another device arrives): the page waits until you let go.',
+      'On a phone or tablet, the page is drawn again after your tap, not just before it, so the tap lands on what was under your finger.',
+      'A box whose text you selected to type over keeps the selection when the page is drawn again, so what you type replaces it.',
+    ],
+  },
+  {
     version: '1.6.0', date: '2026-12-02', big: true,
     new: [
       'The teleprompter is run by three buttons at its top: Edit, Prompt and Controls. Beside them: how many words there are and how long they take at your speed, the camera’s timecode, the shortcuts (?) and full screen.',

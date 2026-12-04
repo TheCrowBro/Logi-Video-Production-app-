@@ -471,6 +471,26 @@ async function stateGroup(browser, org, admin, m) {
   r = await m.page.evaluate(async () => { const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); document.querySelectorAll('.toast').forEach(x => x.remove()); try { document.querySelector('#page [data-fk="gear-import"]').click(); await new Promise(x => setTimeout(x, 800)); return { toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), sheet: [...document.querySelectorAll('.sheet')].map(s => s.getAttribute('aria-label')).join() }; } finally { t.usage = was; } });
   ok('…Import over the team’s quota says the team’s storage is full, and opens nothing that would speak of this device', /team’s storage is full/.test(r.toast) && !/Import equipment/.test(r.sheet), r);
   await closeAll(m.page);
+  // …a kit list another app hands to Vdex (Kit list for Equipment) says the same
+  r = await m.page.evaluate(async () => {
+    const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); document.querySelectorAll('.toast').forEach(x => x.remove());
+    try {
+      await (await import('./js/share-in.js')).arrived(new File(['name,serial\nTEAM-ONLY shared cam,SC1\n'], 'kit.csv', { type: 'text/csv' }));
+      const b = [...document.querySelectorAll('.sheet button')].find(x => /Kit list for Equipment/.test(x.textContent)); if (b) b.click();
+      await new Promise(x => setTimeout(x, 1200));
+      return { button: !!b, toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), sheet: [...document.querySelectorAll('.sheet')].map(x => x.getAttribute('aria-label')).join() };
+    } finally { t.usage = was; }
+  });
+  ok('…a kit list handed over by another app (Kit list for Equipment) says the team’s storage is full, in the same words, and opens no import', r.button && r.toast === 'Your team’s storage is full, so nothing can be imported until room is made: ask your admin.' && !/Import equipment/.test(r.sheet), r);
+  await closeAll(m.page);
+  // …and a team's storage that fills while the import is open: Add says so in the team's words
+  await m.page.evaluate(async () => { await (await import('./js/gear-import-ui.js')).openGearImport(); });
+  await m.page.waitForSelector('#gi-paste');
+  await m.page.fill('#gi-paste', 'TEAM-ONLY pasted cam\nTEAM-ONLY pasted light');
+  await m.page.click('.gi-use'); await m.page.waitForSelector('.gi-go');
+  r = await m.page.evaluate(async () => { const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); try { document.querySelector('.gi-go').click(); await new Promise(x => setTimeout(x, 400)); const f = [...document.querySelectorAll('.sheet .warn[role=alert]')].find(x => !x.hidden); return { full: f ? f.textContent : '', added: window.vdexTeam.team.db.gear.some(g => /TEAM-ONLY pasted/.test(g.name)) }; } finally { t.usage = was; } });
+  ok('…a team’s storage full when Add is pressed: the import says the team’s storage is full and whom to ask, not the space on this device; nothing is added', r.full === 'Your team’s storage is full, so nothing was added. Ask your admin to make room.' && !r.added, r);
+  await closeAll(m.page);
 
   // the workflow's "Hours logged" line has no arrow on a team's booking: hours are the person's own (§5.3), and nothing
   // of a team booking goes into the person's own copy through them
@@ -508,16 +528,40 @@ async function stateGroup(browser, org, admin, m) {
 
   // an import's Undo belongs to the Vdex it went into: in the other one it says so and stays, and back there it works
   r = await m.page.evaluate(async () => { const M = await import('./js/gear-import.js'), UI = await import('./js/gear-import-ui.js'), st = await import('./js/store.js'); const done = M.applyGearImport(M.planGearImport([{ name: 'TEAM-ONLY imported cam', serial: 'TI1' }])); UI.offerUndo(done, 'list.csv'); return { added: done.added, team: st.db.gear.some(g => g.name === 'TEAM-ONLY imported cam') }; });
+  const barThere = () => m.page.evaluate(() => !!document.querySelector('.undo-bar'));
+  const bar0 = await barThere();
   await showSpace(m, 'personal'); await sleep(300);
-  const undoIn = () => m.page.evaluate(async () => { document.querySelectorAll('.toast').forEach(x => x.remove()); const b = document.querySelector('.undo-bar .btn'); if (b) b.click(); await new Promise(x => setTimeout(x, 400)); const st = await import('./js/store.js'); return { bar: !!b, toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), still: !!document.querySelector('.undo-bar'), team: window.vdexTeam.team.db.gear.some(g => g.name === 'TEAM-ONLY imported cam'), shown: st.spaceShown() }; });
-  const away = await undoIn();
+  // Import… in each Vdex: its "Undo that import" line, and what pressing it does
+  const undoLine = () => m.page.evaluate(async () => {
+    document.querySelectorAll('.toast').forEach(x => x.remove());
+    await (await import('./js/gear-import-ui.js')).openGearImport();
+    const l = document.querySelector('.sheet .gi-last'), b = l && l.querySelector('button'); if (b) b.click();
+    await new Promise(x => setTimeout(x, 400));
+    const st = await import('./js/store.js'), out = { line: !!l, toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), team: window.vdexTeam.team.db.gear.some(g => g.name === 'TEAM-ONLY imported cam'), shown: st.spaceShown() };
+    document.querySelectorAll('.sheet').forEach(x => { const c = x.querySelector('.sheet-tools button:last-child'); if (c) c.click(); });
+    return out;
+  });
+  const away = { bar: await barThere(), ...(await undoLine()) };
   await showSpace(m, 'team'); await sleep(300);
-  const home = await undoIn();
-  ok('an import’s Undo tapped in the other Vdex says where the import went and stays; tapped back there it undoes it', r.team && away.bar && /went into your team’s Vdex/.test(away.toast) && !/nothing left to undo/.test(away.toast) && away.still && away.team && home.bar && /Import undone/.test(home.toast) && !home.team, { r, away, home });
+  const home = { bar: await barThere(), ...(await undoLine()) };
+  ok('an import’s Undo belongs to the Vdex it went into: its bar goes at a switch, the other Vdex’s Import… offers no Undo of it, and back there Import… undoes it', r.team && bar0 && !away.bar && !away.line && away.team && !home.bar && home.line && /Import undone/.test(home.toast) && !home.team, { r, bar0, away, home });
   await settle(m.page);
 
   // the timecode link: every message says which Vdex it is about; one about another is refused with a sentence
   await m.page.evaluate(() => import('./js/pages/tcnotes.js')); await admin.page.evaluate(() => import('./js/pages/tcnotes.js'));
+  // (each hello, sent or taken in, with the Vdex showing at that moment: what a failure of the two hello cases below
+  // reports, since each failed once under load with the link still up and no sentence, and did not come back in loops)
+  const hellos = d => d.page.evaluate(async () => {
+    if (window.__hellos) return; window.__hellos = [];
+    // (window.__loseHello = n: the next n hellos are lost on the way in, as a browser loses a channel's first message
+    // when it comes before this end's own channel has opened, which a busy machine makes happen)
+    const st = await import('./js/store.js'), note = (dir, s) => { try { const x = JSON.parse(s); if (x.t !== 'hello') return false; const lose = dir === 'in' && window.__loseHello > 0; if (lose) window.__loseHello--; window.__hellos.push(dir + ' ' + x.sp + ', showing ' + st.spaceShown() + (lose ? ' (lost)' : '')); return lose; } catch (e) { return false; } };
+    const s0 = RTCDataChannel.prototype.send, a0 = RTCDataChannel.prototype.addEventListener;
+    RTCDataChannel.prototype.send = function (s) { note('out', s); return s0.call(this, s); };
+    RTCDataChannel.prototype.addEventListener = function (type, fn, o) { if (type === 'message') { const f = fn; fn = e => (note('in', e.data) ? undefined : f(e)); } return a0.call(this, type, fn, o); };
+  });
+  const heardSaid = d => d.page.evaluate(() => window.__hellos || []);
+  await hellos(m); await hellos(admin);
   await showSpace(admin, 'personal');
   const offer = await admin.page.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
   const answer = await m.page.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), offer);
@@ -530,12 +574,14 @@ async function stateGroup(browser, org, admin, m) {
     r = await m.page.evaluate(async () => { const st = await import('./js/store.js'), l = await import('./js/link.js'); return { team: st.db.logs.some(x => x.id === 'lk1'), mine: st.personalDb().logs.some(x => x.id === 'lk1'), error: l.link.error, toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|') }; });
     ok('a log from a device showing another Vdex is refused: kept in neither of the member’s, with a sentence', !r.team && !r.mine && /showing another Vdex than this one/.test(r.error) && /showing another Vdex than this one/.test(r.toast), r);
     const told = await admin.page.evaluate(() => import('./js/link.js').then(l => l.link.error));
-    ok('…and the device in the other Vdex is told the same from the member’s hello, though the member sent it nothing', /showing another Vdex than this one/.test(told), told);
+    ok('…and the device in the other Vdex is told the same from the member’s hello, though the member sent it nothing', /showing another Vdex than this one/.test(told), { told, admin: await heardSaid(admin), m: await heardSaid(m) });
     // (as when the browser's list of fetched files is full, and the shell cannot tell link.js was ever loaded)
     await admin.page.evaluate(() => performance.clearResourceTimings());
+    // (which Vdex showed when the link was closed: the shell closes it before the switch, §5.6)
+    await admin.page.evaluate(async () => { const st = await import('./js/store.js'), c0 = RTCPeerConnection.prototype.close; RTCPeerConnection.prototype.close = function () { if (!('__closedIn' in window)) window.__closedIn = st.spaceShown(); return c0.call(this); }; });
     await showSpace(admin, 'team'); await sleep(500);
-    r = await admin.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status })));
-    ok('…a switch closes the link', r.status === 'idle', r);
+    r = await admin.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, closedIn: window.__closedIn })));
+    ok('…a switch closes the link, before the switch (also when the browser’s list of fetched files is full)', r.status === 'idle' && r.closedIn === null, r);
   }
   // with both in the same Vdex the link carries a log, and says which
   await m.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));
@@ -553,22 +599,44 @@ async function stateGroup(browser, org, admin, m) {
   } else ok('(the second link)', false);
   // a linked device that does not say which Vdex it shows (an older Vdex, which would take a team's log into its own) is
   // sent nothing of the team: the link ends, with a sentence
-  const older = await newDevice(browser, { init: () => {
+  const olderInit = () => {
     window.__raw = [];
     const send0 = RTCDataChannel.prototype.send, add0 = RTCDataChannel.prototype.addEventListener;
-    RTCDataChannel.prototype.send = function (s) { try { const x = JSON.parse(s); if (x.t === 'hello') { delete x.sp; s = JSON.stringify(x); } } catch (e) { /* as it is */ } return send0.call(this, s); };
+    // (window.__noSp: no message names a Vdex, as from a Vdex older than the link's Vdex check; otherwise only the hello)
+    RTCDataChannel.prototype.send = function (s) { try { const x = JSON.parse(s); if (x.t === 'hello' || window.__noSp) { delete x.sp; s = JSON.stringify(x); } } catch (e) { /* as it is */ } return send0.call(this, s); };
     RTCDataChannel.prototype.addEventListener = function (type, fn, o) { if (type === 'message') { const f = fn; fn = e => { try { const x = JSON.parse(e.data); window.__raw.push(x.t === 'c' ? 'chunk' : x.t); } catch (er) { /* not ours */ } return f(e); }; } return add0.call(this, type, fn, o); };
-  } });
+  };
+  const older = await newDevice(browser, { init: olderInit });
   await m.page.evaluate(async () => { document.querySelectorAll('.toast').forEach(x => x.remove()); await (await import('./js/pages/tcnotes.js')).openLog('t1'); });
   const o3 = await m.page.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
   const a3 = await older.page.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), o3);
   await m.page.evaluate(code => import('./js/link.js').then(l => l.acceptAnswer(code)), a3);
-  const heard = await tryFor(() => older.page.evaluate(() => window.__raw.includes('hello')), 15000);
+  // (the member may end the link before its own hello has gone out: it heard the older Vdex's first, and the older
+  // Vdex then hears nothing at all. That the link was made shows in the sentence, which only a hello brings.)
+  const heard = await tryFor(async () => (await older.page.evaluate(() => window.__raw.includes('hello'))) || (await m.page.evaluate(() => import('./js/link.js').then(l => l.link.status === 'idle'))), 15000);
   await sleep(2500);
-  r = { heard, got: await older.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), toast: await m.page.evaluate(() => [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|')) };
-  ok('a linked device that does not say which Vdex it shows (an older Vdex) gets no log, script or prompter message of the team; the link ends, saying why', heard && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error) && /older Vdex/.test(r.toast), r);
+  r = { heard, got: await older.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), hellos: await heardSaid(m), toast: await m.page.evaluate(() => [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|')) };
+  ok('a linked device that does not say which Vdex it shows (an older Vdex) gets no log, script or prompter message of the team; the link ends, saying why', !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error) && /older Vdex/.test(r.toast), r);
   await m.page.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));
   await older.ctx.close();
+  // the same, when the member's browser loses the older Vdex's hello (it came before the member's own channel had opened,
+  // as on a busy machine): a hello that asks is answered; and from a Vdex older than the check, whose hellos are all
+  // lost, the first message that names no Vdex ends the link as its hello would have
+  // (there the browser itself may lose the first hello before the case does: every hello is lost either way)
+  for (const [lose, noSp, name] of [[1, false, 'the member’s browser loses the older Vdex’s first hello: the member’s hello asks for another'], [99, true, 'every hello of a Vdex that names no Vdex in any message is lost: its first other message']]) {
+    const older2 = await newDevice(browser, { init: olderInit });
+    if (noSp) await older2.page.evaluate(() => { window.__noSp = true; });
+    await m.page.evaluate(n => { window.__loseHello = n; }, lose);
+    const o4 = await m.page.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
+    const a4 = await older2.page.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), o4);
+    await m.page.evaluate(code => import('./js/link.js').then(l => l.acceptAnswer(code)), a4);
+    const heard2 = await tryFor(async () => (await older2.page.evaluate(() => window.__raw.includes('hello'))) || (await m.page.evaluate(() => import('./js/link.js').then(l => l.link.status === 'idle'))), 15000);
+    await sleep(2500);
+    r = { heard: heard2, got: await older2.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), lost: await m.page.evaluate(() => window.__loseHello), hellos: (await heardSaid(m)).slice(-4) };
+    ok('…also when ' + name + ': no log, script or prompter message of the team, and the link ends, saying why', (noSp || r.lost < lose) && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error), r);
+    await m.page.evaluate(() => { window.__loseHello = 0; return import('./js/link.js').then(l => l.unlink(true)); });
+    await older2.ctx.close();
+  }
   for (const d of [admin, m]) ok('no script error, walkthroughs and the link (' + d.email + ')', real(d).length === 0, real(d));
 }
 

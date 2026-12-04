@@ -59,7 +59,7 @@ export const team = {
       part('settings', () => (!admin() ? null : goneWhy() ? h('section', { class: 'card org-card', 'aria-labelledby': 'org-settings-h' }, h('h2', { id: 'org-settings-h' }, 'Team settings'), h('p', { class: 'org-out-line' }, M.outWords(T))) : settingsCard(T, all))),
       part('leave', () => (admin() || goneWhy() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
         h('p', { class: 'muted small' }, 'Leaving takes the team’s bookings and chats off this device. Your own Vdex is not touched.'),
-        h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => openSettings('Account') }, 'Leave team…'))))),
+        h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => import('../org/account.js').then(a => a.leave(window.vdexTeam)).catch(() => toast('Leaving could not be opened. Check the connection and try again.')) }, 'Leave team…'))))),
       part('usage', () => B.usageCard(T)));
 
     offs.push(

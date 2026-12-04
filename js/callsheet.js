@@ -234,7 +234,7 @@ export async function callSheetPdf(b) {
 /* --------------------------------- printing --------------------------------- */
 function ensurePrintCss() {
   if (document.getElementById('cs-print-css')) return;
-  document.head.append(h('style', { id: 'cs-print-css' }, `#print-root{display:none}@media print{@page{margin:14mm}body.print-cs>*:not(#print-root){display:none!important}body.print-cs{background:#fff}body.print-cs #print-root{display:block}${docCss('#print-root ')}#print-root .cs-doc{padding:0;max-width:none}#print-root .pay-btn::after{content:" " attr(href);font-weight:400;font-size:11px;word-break:break-all}}`)); // on paper a Pay button is followed by its address, as on the client's page and the saved web page
+  document.head.append(h('style', { id: 'cs-print-css' }, `#print-root{display:none}@media print{@page{margin:14mm}body.print-cs>*:not(#print-root){display:none!important}body.print-cs{background:#fff}html:has(>body.print-cs){background:#fff;color-scheme:light}body.print-cs #print-root{display:block}${docCss('#print-root ')}#print-root .cs-doc{padding:0;max-width:none}#print-root .pay-btn::after{content:" " attr(href);font-weight:400;font-size:11px;word-break:break-all}}`)); // on paper a Pay button is followed by its address, as on the client's page and the saved web page
 }
 // Prints from the app itself: no pop-up window, so it works in the installed app and the desktop app too.
 export function printCallSheet(b) { printElement(renderDoc(b)); }
