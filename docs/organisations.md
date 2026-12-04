@@ -311,6 +311,7 @@ most a team id), never an address, a code, a token, a key, a record or a message
 | `org webhook shape` | An event came without its object: the endpoint sends thin events, and every event is ignored | Set the endpoint to **Snapshot** payloads |
 | `org team place <tid>` | A team was found under another `ORG_PLACE` than the one it was made in: every request to it is refused | `ORG_PLACE` was changed: put it back |
 | `org secret changed` | `ORG_SECRET` is not the value the server started with: organisations are off (every address's hash would differ) | Put the old value back from your password manager; never change it |
+| `org secret unchecked` | The server could not ask for the fingerprint it keeps of `ORG_SECRET` (a Durable Object did not answer): it is not ready for a minute, then asks again | Nothing if it stops by itself; otherwise look at Cloudflare's status |
 | `org <route> not-ready` while `ORG` is set | A secret, a binding or `ORG_PLACE` (exactly `eu`) is missing: organisations are off | Put back what is missing |
 | `org webhook team-unknown <tid>` | A payment names a team the server cannot find (a forged reference, or `ORG_PLACE` changed): nothing is cancelled | If `ORG_PLACE` was changed, put it back; otherwise look the payment up in Stripe and refund it by hand |
 | `org webhook no-ticket <tid>`, `org webhook second-base <tid>` | A payment came that bought nothing (no good ticket, or a second base); it was cancelled and listed | Refund it by hand (see `owed`) |

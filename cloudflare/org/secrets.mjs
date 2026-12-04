@@ -102,12 +102,12 @@ const printed = new Map();
 async function sameSecret(env, t = now()) {
   const fp = b64u.enc(await mac((await keys(env)).addr, 'fingerprint|v1')).slice(0, 22), was = printed.get(fp);
   if (was && (was.same || t < was.until)) return was.same;
-  let same = false;
-  try { const r = await call(env, 'MAILBOX', 'fingerprint', 'print', { fp }); same = r.status === 200 && r.body.same === true; } catch { same = false; }
-  if (!same) console.error('org secret changed');
+  let ok = false, why = 'unchecked'; // (the Mailbox could not be asked: not ready either, and asked again in a minute)
+  try { const r = await call(env, 'MAILBOX', 'fingerprint', 'print', { fp }); if (r.status === 200) { ok = r.body.same === true; why = 'changed'; } } catch { /* unchecked */ }
+  if (!ok) console.error('org secret ' + why);
   if (printed.size > 4) printed.clear();
-  printed.set(fp, { same, until: t + 60e3 });
-  return same;
+  printed.set(fp, { same: ok, until: t + 60e3 });
+  return ok;
 }
 const mac = async (key, text) => new Uint8Array(await subtle().sign('HMAC', key, utf8(text)));
 // Every character is looked at, so the time taken does not say where two values first differ.
