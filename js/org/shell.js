@@ -414,6 +414,7 @@ export function removeAsk() {
       h('button', { class: 'btn danger', type: 'button', onclick: async () => { ask.close(); await space.remove(); toast(`${n} was removed from this device.`); dispatchEvent(new Event('org-change')); } }, 'Remove it'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => ask.close() }, 'Keep it'))));
 }
+const capital = s => s.charAt(0).toUpperCase() + s.slice(1);   // (outbox.list() names one "a booking": it starts a line here)
 // outNote() → what Account and the sheet below show while this device is out of its team; null while it is in.
 export function outNote() {
   if (signedOut()) return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, `This device is signed out of ${name()}.`)),
@@ -431,7 +432,7 @@ export function outNote() {
     if (ok === true) { again.closest('.actions').remove(); follow(); }
   } }, 'Check again');
   return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, title + '.')), h('p', null, text), said,
-    waiting.length ? h('div', { class: 'org-waiting' }, h('p', null, 'These changes had not been sent, so the team does not have them. Copy what you need:'), h('ul', null, waiting.map(i => h('li', null, h('strong', null, String(i.what)), i.text ? h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text) : null)))) : null,
+    waiting.length ? h('div', { class: 'org-waiting' }, h('p', null, 'These changes had not been sent, so the team does not have them. Copy what you need:'), h('ul', null, waiting.map(i => h('li', null, h('strong', null, capital(String(i.what))), i.text ? h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text) : null)))) : null,
     h('div', { class: 'actions' }, again, h('button', { class: 'btn danger', type: 'button', onclick: removeAsk }, `Remove ${name()} from this device`)));
 }
 // The alert cleared by a "Check again" of another tab (or of Account's note): the engine says so only with a change of

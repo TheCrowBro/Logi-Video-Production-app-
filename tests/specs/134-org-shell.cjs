@@ -1058,6 +1058,7 @@ async function parts(browser, org) {
   await tryFor(async () => /waiting to be sent/.test((await look(m.page)).sw.label), 4000);
   s = await look(m.page);
   ok('a change made offline waits, and the switch says so', /1 change waiting to be sent/.test(s.sw.label) && s.sw.dot, s.sw);
+  await m.page.evaluate(async () => (await import('./js/store.js')).upsert('crew', { id: 'w2', name: '', role: '', phone: '', email: '' }));   // (one with no name: named by its kind)
   const mid = await d.page.evaluate(() => window.vdexTeam.members().find(x => x.email === 'lou@example.com').mid);
   await d.page.evaluate(x => window.vdexTeam.team.admin.remove(x), mid);
   await m.ctx.setOffline(false);
@@ -1065,7 +1066,8 @@ async function parts(browser, org) {
   await sheetIs(m.page, 'You are no longer in North Quay', 30000);
   s = await look(m.page);
   ok('removed by the admin: the device says so, and that nothing was deleted', /Your admin removed you from North Quay, or removed this device\. Nothing was deleted here: the team’s copy stays on this device, as it was, until you remove it\./.test(s.text), s.text);
-  ok('…what had not been sent is listed to copy, by what it was', /These changes had not been sent, so the team does not have them\. Copy what you need:/.test(s.text) && /TEAM-ONLY typed on the train/.test(s.text), s.text);
+  const named = await m.page.evaluate(() => [...document.querySelectorAll('.sheet .org-waiting li > strong')].map(x => x.textContent));
+  ok('…what had not been sent is listed to copy, by what it was, each starting with a capital', /These changes had not been sent, so the team does not have them\. Copy what you need:/.test(s.text) && named.includes('“TEAM-ONLY typed on the train” (booking)') && named.includes('A crew member'), [s.text, named]);
   await closeSheet(m.page); await noSheet(m.page);
   await mount(m.page); let a = await account(m.page);
   ok('…Account says the same, with the way to remove the copy', /You are no longer in North Quay\./.test(a.text) && a.buttons.includes('Remove North Quay from this device'), a);
