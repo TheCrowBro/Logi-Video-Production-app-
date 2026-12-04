@@ -184,6 +184,21 @@ Wrong codes are counted, so that the code cannot be found by trying. After 5 wro
 
 Reviewers also try **Delete my licence records** (Apple checks that it is there and works). For the review address it signs the phone out and deletes what the server knows about the devices as for anyone (each device's place stays held for 90 days by a scrambled tag, so set **Computers** high enough), but the address keeps its licence, so the next reviewer can still sign in. To remove the address's records for good, use the generator page (part 8).
 
+## Part 11. Vdex for Organisations (later: the owner's beta, stage B)
+
+Teams are sold apart from licences, with Stripe things of their own, so a sandbox test never touches licences. The full order of steps is in `docs/organisations.md`; this is the Stripe part. Do it in the sandbox at stage B and again in live mode at stage C. Every value goes into Cloudflare (as in part 2) under the names below, and none is written anywhere else.
+
+1. **Two products** (**Product catalog → Create product**), each with the product tax code `txcd_10103001` (software as a service, business use; confirm it with Stripe in writing before selling):
+   - the **base**: "Vdex for Organisations", a team for a year with its admin and 10 seats; price **Recurring, yearly, 1,000.00 USD**, **Include tax in price: No**;
+   - the **seats**: "Vdex for Organisations: extra seats", price **Recurring, yearly, 100.00 USD** a seat, **Include tax in price: No**.
+2. **Two Payment Links** (Managed Payments ticked), one for each product, with no free trial at Stripe's end (Vdex runs the 14-day trial itself). On the seats link, tick **Let customers adjust quantity**. Nothing is needed after the payment: the team's Vdex shows it by itself. In live mode, once the organisation terms are in force, add near the Pay button: `A yearly subscription for a team in Vdex for Organisations, under its terms: vdex.crowmade.app/org-terms.html`. In Cloudflare: `ORG_BUY_URL` (the base link's address), `ORG_SEATS_URL` (the seats link's address) and `ORG_PAYMENT_LINKS` as `base=plink_…,seats=plink_…`. Only payments through these two links count for a team.
+3. **A restricted key of its own**, not the licence's: **Create restricted key** → start from zero → name "Vdex teams Worker" → exactly **Checkout Sessions: Read**, **Invoices: Read** and **Subscriptions: Write**, everything else None. Checkout Sessions find which team a payment is for; Invoices find the payment a refund or a dispute undoes; Subscriptions: Write includes Read, which tells the server whether a team is paid for, and lets it do one thing more: cancel a subscription at once, with no refund, when the team it pays for is deleted or when it paid for nothing. Add it in Cloudflare as the secret `ORG_STRIPE_SECRET_KEY`. A sandbox key goes with the sandbox webhook, a live key with the live one.
+4. **A webhook of its own**: **Workbench → Webhooks → Create an event destination** → Your account → payload style **Snapshot**, API version `2025-03-31.basil` → these 12 events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.funds_withdrawn`, `charge.dispute.funds_reinstated`, `charge.dispute.closed` → address `https://vdex.crowmade.app/org/stripe-webhook` → **Create**. Its signing secret (`whsec_…`) goes in Cloudflare as `ORG_STRIPE_WEBHOOK_SECRET`.
+5. **Billing → Revenue recovery → Retries**: "If all retries for a payment fail" → **Cancel the subscription**. (This setting is for the whole account; licences are one-off payments and are not affected.)
+6. In the sandbox, before selling: delete a test team that has a subscription and see Stripe cancel it, and refund a test payment and see the team turn read-only. These answer the two questions only Stripe can: whether a Managed Payments seller may cancel by the API, and whether refunds and disputes reach the webhook.
+
+Nothing is ever refunded by the server. What a buyer should have back is listed in the generator page's **5. Teams** section, **Money to give back**: refund it in Stripe by hand, then mark it **Taken care of**.
+
 ## The Cloudflare settings, at a glance
 
 | Name (Secret) | From | Needed for |
@@ -200,5 +215,7 @@ Reviewers also try **Delete my licence records** (Apple checks that it is there 
 | `SIGN_IN_EMAILS_PER_DAY` (optional) | a number, part 9 | more than 60 sign-in emails a day, on a paid Resend plan |
 | `REVIEW_EMAIL` and `REVIEW_CODE` (optional) | you choose them, part 10 | the store reviewers' sign-in, while a review is under way |
 | `FORGET_SECRET` (optional) | you make it up, part 8 | deleting what the server holds for an email address, from the generator page |
+
+For teams, the settings are listed in `docs/organisations.md` ("The settings the Worker reads"): `ORG_BUY_URL`, `ORG_SEATS_URL`, `ORG_PAYMENT_LINKS`, `ORG_STRIPE_SECRET_KEY` and `ORG_STRIPE_WEBHOOK_SECRET` (part 11), beside the `ORG` switch and the rest.
 
 The list of devices for each licence, which email addresses belong to which licences, and the cancelled codes are kept in the KV namespace `vdex-licences`, which Cloudflare made by itself the first time the new version was published.
