@@ -16,7 +16,7 @@
 import { LIMITS, EMAILS, SCOPES, SCOPE_ID, MAGIC, ORG_TERMS_ACCEPTED, WRAP_REFUSALS, FRAMES, padSizes, scopeOfRoom, scopesFor } from '../../js/org/proto.js';
 import { b64u, verify as verifySig, hashOf } from '../../js/org/keys.js';
 import { reduce, checkWrap, checkJoin, needs, holders, memberOf, roleOf, OrgLogError } from '../../js/org/log.js';
-import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, modeOf, planOf, placeOf, mailbox, trialbox, meter, ahOf, sealText, openText, signTicket, randomId, same } from './secrets.mjs';
+import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, modeOf, ready, planOf, placeOf, mailbox, trialbox, meter, ahOf, sealText, openText, signTicket, randomId, same } from './secrets.mjs';
 import { send, inviteMail, deviceMail, SITE } from './mail.mjs';
 import { removePrefix, removeFile, sweepFiles, chunkSize, chunksOf } from './files.mjs';
 import { hooks } from './index.mjs';
@@ -121,16 +121,21 @@ export class Team {
   // A removed device is shown the log up to the entry that took it out, and nothing after it.
   proof(st, x) {
     const out = this.one('SELECT out FROM devs WHERE did = ?', String(x.did)), from = isInt(x.head) ? x.head + 1 : 0;
-    const last = out && out.out !== null && !st.ended ? out.out : st.n, page = this.entries(from, last);
+    const last = out && out.out !== null ? out.out : st.n, page = this.entries(from, last);
     return { head: last === st.n ? this.head(st) : { n: last, h: this.one('SELECT h FROM log WHERE n = ?', last).h }, log: page.log, more: page.more };
   }
   // The token's device, as the log has it now. Not in the team: `removed` for a device that once was (with the proof),
-  // `forbidden` for anyone else; an ended team answers `ended` to its devices and `forbidden` to anyone else.
+  // `forbidden` for anyone else; an ended team answers `ended` to its devices and `forbidden` to anyone else. A device
+  // removed before the end is still answered `removed`, with the log up to its removal: it is not told of what came after.
   device(x, soft = false) {
     const st = this.alive(), mid = memberOf(st, x.did), known = Object.prototype.hasOwnProperty.call(st.seen, String(x.did));
-    if (st.ended) refuse(known ? 'ended' : 'forbidden', known ? this.proof(st, x) : {});
+    if (st.ended) refuse(!known ? 'forbidden' : mid ? 'ended' : 'removed', known ? this.proof(st, x) : {});
     if (!mid) { if (soft) return null; refuse(known ? 'removed' : 'forbidden', known ? this.proof(st, x) : {}); }
     const m = st.members[mid];
+    // A sign-in acts only for its own address: someone who signs in on a member's device with an address of their own
+    // (a shared or unlocked computer) is not that member, and signs in again with the member's address to be one.
+    // (A socket's ticket was given to a request that passed this check: its device is all the ticket names.)
+    if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
     return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
   // The device's kind ('web', 'play', 'ios', 'desktop'): its latest sign-in's, from its token (a socket's ticket carries
@@ -232,7 +237,7 @@ export class Team {
     let x; try { x = JSON.parse(request.headers.get('x-org') || '{}'); } catch { x = {}; }
     this.tid = x.tid || this.tid;
     try {
-      const me = this.device({ did: x.did, kind: x.kind }), t = now();
+      const me = this.device({ did: x.did, kind: x.kind, ticketed: true }), t = now();
       if (this.one('SELECT id FROM tickets WHERE id = ?', String(x.id))) refuse('unauthorised');
       this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?, 1)', String(x.id), 'live', t + 2 * LIMITS.ticketSeconds * 1e3);
       if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
@@ -1026,7 +1031,8 @@ export class Team {
     return this.serial(async () => {
       const me = this.admin(x), st = me.st;
       if (!isObj(b.entry) || b.entry.op !== 'end') refuse('bad-request');
-      const code = await mailbox(this.env, x.ah, 'code', { ah: x.ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });
+      const ah = st.members[me.mid].ah; // the code is the admin's own, from the admin's own mailbox (device() holds x.ah to it)
+      const code = await mailbox(this.env, ah, 'code', { ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });
       if (code.status !== 200) refuse(code.body.error === 'tries' ? 'tries' : 'code');
       // The entry is checked first, as any is; then S2 (§12) cancels the team's subscriptions at Stripe, before its data
       // goes (a refusal there keeps the team); then the log takes it (rulings-7, 10).
@@ -1081,21 +1087,37 @@ export class Team {
   /* ---------------------------------------------------- alarms ---------------------------------------------------- */
   // One alarm, set to the next thing due. wake() only ever brings it nearer.
   async wake(at) { const cur = await this.state.storage.getAlarm(); if (cur === null || at < cur) await this.state.storage.setAlarm(Math.max(at, Date.now() + 1e3)); }
+  // One run that fails (storage, R2, the Meter, Stripe) never ends a team's clock: it is logged and the alarm is set
+  // again for an hour on, so the team is still deleted on time and its storage does not outlive the promise.
   async alarm() {
     if (!this.exists()) return;
     this.tid = this.tid || this.kv('tid');
+    try { await this.tick(); } catch (e) {
+      console.error('org alarm server ' + (this.tid || ''));
+      try { const at = await this.state.storage.getAlarm(); if (at === null || at > Date.now() + HOUR) await this.state.storage.setAlarm(Date.now() + HOUR); } catch { /* the runtime tries again */ }
+    }
+  }
+  async tick() {
     const mode = modeOf(this.env), t = now();
     // The emergency stop (§10.11): while closed or unset, alarms delete nothing and send nothing. The time is noted
-    // once and added to every deadline when the alarm first fires open again (DOC-6).
-    if (mode !== 'on' && mode !== 'beta') {
+    // once and added to every deadline when the alarm first fires open again (DOC-6). A server that is not ready (a
+    // secret, a binding or the place missing) is closed too: it refuses everyone, so nobody could act on a warning.
+    if ((mode !== 'on' && mode !== 'beta') || !(await ready(this.env))) {
       this.bye(() => true, 'closed');
       if (this.log() && !this.kv('pausedAt')) this.put('pausedAt', t);
       await this.state.storage.setAlarm(Date.now() + HOUR);
       return;
     }
-    const pausedAt = this.kv('pausedAt'), paused = pausedAt ? Math.max(0, t - pausedAt) : 0;
-    if (pausedAt) { this.sql.exec('UPDATE files SET at = at + ? WHERE done = 0 OR msg IS NULL', paused); const g = this.kv('going'); if (g) this.put('going', { ...g, wipe: g.wipe + paused }); }
+    // Open again after a stop: its time is given to the uploads and to a deletion under way at once.
+    const pausedAt = this.kv('pausedAt'), stopped = pausedAt ? Math.max(0, t - pausedAt) : 0;
+    if (pausedAt) { this.sql.exec('UPDATE files SET at = at + ? WHERE done = 0 OR msg IS NULL', stopped); const g = this.kv('going'); if (g) this.put('going', { ...g, wipe: g.wipe + stopped }); }
     if (this.kv('going')) { if (pausedAt) this.put('pausedAt', null); await this.destroy({ keepLog: true }); return; }
+    // Nothing on sale (a Stripe setting unset, §12): no team can pay, so no billing deadline runs (no trial ends, no
+    // team is deleted, nobody is warned); everything else the alarm does goes on, and it looks again each hour. The
+    // billing clock has stood still since the stop or the sale ended, whichever came first (`unsoldAt`, which billing's
+    // clock() reads as it reads `pausedAt`), and that time is added to its deadlines once something is on sale again.
+    const frozen = !!hooks.onSale && !hooks.onSale(this.env), unsoldAt = this.kv('unsoldAt');
+    const since = Math.min(pausedAt || Infinity, unsoldAt || Infinity), paused = !frozen && since < t ? t - since : 0;
     const st = this.log(); if (!st) return;
     await this.drain();
     // Uploads not finished in 24 hours, and finished ones no message has named in 7 days, are deleted and their bytes
@@ -1117,7 +1139,8 @@ export class Team {
     const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
     const unnamed = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 1 AND msg IS NULL') || {}).a; if (unnamed) due(unnamed + UNNAMED_KEPT + MIN);
     due(swept);
-    due(await hooks.onAlarm(this.face(), t, { paused }));
+    if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); }
+    else { due(await hooks.onAlarm(this.face(), t, { paused })); if (unsoldAt) this.put('unsoldAt', null); }
     if (pausedAt) this.put('pausedAt', null);
     if (next !== Infinity) await this.state.storage.setAlarm(Date.now() + Math.max(1e3, next - t));
   }

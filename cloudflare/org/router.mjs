@@ -55,15 +55,27 @@ export async function readText(request, max = LIMITS.jsonBody) {
   const all = new Uint8Array(size); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; }
   try { return new TextDecoder('utf-8', { fatal: true }).decode(all); } catch { return refuse('bad-request'); }
 }
+// A body is taken only as JSON (`Content-Type: application/json`): another site's page can send a text or a form with
+// no question asked first, but a browser asks before it sends JSON from another site, and this server never says yes.
 export async function readJson(request, max) {
   const text = await readText(request, max);
   if (!text) return {}; // a POST that needs to say nothing (a ticket, an upload finished)
+  if (!/^application\/json\s*(;|$)/i.test(request.headers.get('Content-Type') || '')) refuse('bad-request');
   let v; try { v = JSON.parse(text); } catch { refuse('bad-request'); }
   if (!v || typeof v !== 'object' || Array.isArray(v)) refuse('bad-request');
   return v;
 }
 
 /* ------------------------------------------------- who is asking ------------------------------------------------- */
+// A browser names the page a request comes from: Sec-Fetch-Site, which no page can set, and Origin. A request that
+// changes something is taken only from Vdex's own page, or from no page at all (the desktop app's way through, a
+// script): so another site cannot make its visitors' browsers ask for codes, each from its own internet address. A
+// browser too old to send Sec-Fetch-Site still sends Origin with a POST from another site.
+export function crossSite(request, url) {
+  const site = request.headers.get('Sec-Fetch-Site'), from = request.headers.get('Origin');
+  if (site !== null) return site !== 'same-origin' && site !== 'none';
+  return from !== null && from !== url.origin;
+}
 // Cloudflare puts the visitor's address in CF-Connecting-IP (a visitor cannot set it). An IPv4 address counts as
 // itself. An IPv6 address counts by its first 56 bits: one home or server is often given a /56 or a /48 whole, and by
 // /64 one /48 would be 65,536 requesters (§22.5).

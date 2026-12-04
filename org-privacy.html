@@ -62,7 +62,7 @@
   <h2 id="sealed">2. Sealed on your devices, and the limits of that</h2>
   <p data-p="sealing">Each team device makes its own keys. What a team writes is sealed on the device with AES-256-GCM before it is sent, with page keys that only the devices of the members who have that page hold. A new device gets those keys from a teammate's device, never from the server. Every record, chat message and change to the member list is also signed by the device that made it, so the server cannot change it without the team's devices noticing.</p>
   <p data-p="pages-keys">A member who does not have a page (for example Money) is never sent what is on it, and their devices are never given its key.</p>
-  <p data-p="sizes">The server stores sealed things padded up to a size class, so it learns only roughly how big each is. It sees when each thing was written.</p>
+  <p data-p="sizes">The server stores sealed records and messages padded up to a size class, so it learns only roughly how big each is. A file's exact size is stored with it. It sees when each thing was written.</p>
   <p data-p="-">This protection has limits, and you should know them:</p>
   <ul>
     <li data-p="limit-code">The Vdex web app's code comes from our website each time. Sealing protects a team against someone reading the server's storage, including us. It does not protect against harmful code served from the website, by us or by someone who took over our hosting account. The desktop app, whose code comes inside its installer, is the stronger case.</li>
@@ -157,7 +157,7 @@
     <li data-p="leave">Leave team (Settings, Account) takes the team's copy off your device. Your own Vdex is not touched. The member list keeps that you were in the team.</li>
     <li data-p="removed">If the admin removes you, your device stops getting the team's updates. Its copy of the team stays on the device, read-only, until you choose Remove from this device. What your device already had, you keep.</li>
     <li data-p="download">Download everything saves a copy of everything you can see in the team, at any time, also when the team is read-only. Its downloads count against the team's daily requests, so while a team is read-only one member can save about 1 GiB of files a day. Start early, and share the work between members.</li>
-    <li data-p="forget">Delete my organisation sign-in (Settings, Account) works once you are in no team. Everything the server keeps for your address goes, and every sign-in of it is void, except the mark that the address had a free trial. A team you were in keeps your scrambled address in its member list until that team is deleted.</li>
+    <li data-p="forget">Delete my organisation sign-in (Settings, Account) works once you are in no team. Everything the server keeps for your address goes, and every sign-in of it is void, except the mark that the address had a free trial and, if you chose it, "Don't invite this address again". A team you were in keeps your scrambled address in its member list until that team is deleted.</li>
   </ul>
 
   <h2 id="others">9. Who else handles information</h2>
