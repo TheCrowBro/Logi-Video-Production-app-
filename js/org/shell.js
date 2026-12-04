@@ -339,7 +339,8 @@ const closedLine = () => { try { return team && B ? B.closedLine(team) : ''; } c
 function drawLine() {
   const top = document.querySelector('header.top');
   if (!team || !top) { if (lineEl) lineEl.remove(); lineEl = null; return; }
-  const out = signedOut(), text = out ? `This device is signed out of ${name()}, so nothing goes to the team or comes from it. What you change here waits on this device until you sign in again.` : shown() ? closedLine() : '';
+  // (signed out, the line shows in both spaces; in the person's own Vdex nothing of theirs waits for the team)
+  const out = signedOut(), text = out ? `This device is signed out of ${name()}, so nothing goes to the team or comes from it. ${shown() ? 'What you change here waits on this device until you sign in again.' : 'Your own Vdex is not affected.'}` : shown() ? closedLine() : '';
   if (!lineEl || !lineEl.isConnected) { lineEl = h('div', { id: 'orgLine', class: 'org-line', role: 'status', hidden: true }); top.after(lineEl); }
   const key = (out ? 'out|' : '') + text, el = lineEl;
   if (el.dataset.said === key) return;
