@@ -1667,6 +1667,8 @@ async function lineGroup(browser, org) {
 
   // --- the closed line near the switch, while the team shows ---
   ok('(no line under the top bar while the team takes changes)', !((await line(m.page)) || {}).shown, await line(m.page));
+  // (under load the member's own first changes can still be on their way: the read-only line would count them)
+  await tryFor(() => m.page.evaluate(() => window.vdexTeam.team.pending().n === 0), 15000);
   await hold(m.page, { ...base, state: 'readonly', readonlySince: now - 10 * DAY, deleteOn: now + 80 * DAY });
   let r = await tryFor(async () => { const l = await line(m.page); return l && l.shown && l; }, 5000);
   ok('a read-only team says so in one line under the top bar, by the switch, in the Team page’s words (team.line())', !!r && r.text === READ_ONLY && r.under && await m.page.evaluate(async () => (await import('./js/pages/team.js')).team.line()) === READ_ONLY, r);
