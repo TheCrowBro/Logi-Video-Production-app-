@@ -959,15 +959,15 @@ export class Team {
   }
 
   // The bucket under the team's files, against the files table (sweepFiles): once a day when the alarm runs, a few
-  // pages at a time, and soon after a deletion failed. → when to go on (only while a sweep is half done), or null.
+  // pages at a time, and again after a deletion failed. Where it stands is the day's (`sw` in the day's counts: the
+  // bucket's own cursor while half done, true once done). → when to go on (only while half done), or null.
   async sweep(t) {
-    const s = this.kv('sweep') || { next: 0, cursor: null };
-    if (t < s.next) return s.cursor ? s.next : null;
-    const r = await sweepFiles(this.env, this.tid, s.cursor, fid => FID.test(fid) && !!this.one('SELECT 1 AS y FROM files WHERE fid = ?', fid));
-    this.put('sweep', { next: r.cursor ? t + MIN : t + DAY, cursor: r.cursor });
+    const d = this.daily(); if (d.sw === true) return null;
+    const r = await sweepFiles(this.env, this.tid, typeof d.sw === 'string' ? d.sw : null, fid => FID.test(fid) && !!this.one('SELECT 1 AS y FROM files WHERE fid = ?', fid));
+    d.sw = r.cursor || true; this.put('daily', d);
     return r.cursor ? t + MIN : null;
   }
-  sweepSoon() { this.put('sweep', { next: 0, cursor: null }); this.state.waitUntil(this.wake(Date.now() + HOUR).catch(() => {})); }
+  sweepSoon() { const d = this.daily(); delete d.sw; this.put('daily', d); this.state.waitUntil(this.wake(Date.now() + HOUR).catch(() => {})); }
 
   /* ------------------------------------------ export, archive, the end ------------------------------------------ */
   // GET /t/:t/export?cursor=: everything this member holds, page by page (§14.3). Allowed while read-only.
