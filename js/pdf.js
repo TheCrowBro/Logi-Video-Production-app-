@@ -5,12 +5,12 @@ const PAPER = { a4: [595.28, 841.89], letter: [612, 792] }, M = 42, FOOT = 24;
 // Where US Letter is the usual paper (CLDR's paper sizes: the United States, Canada, Mexico, the Philippines and some
 // of Central and South America); A4 everywhere else.
 const LETTER = new Set(['US', 'CA', 'MX', 'PH', 'PR', 'BZ', 'CL', 'CO', 'CR', 'GT', 'NI', 'PA', 'PE', 'SV', 'VE']);
-// The region this device is set to, from its languages ("en-CA" says Canada); a language alone ("en") stands for the
-// region it is most used in. '' when nothing says.
+// The region this device is set to, from its first language ("en-CA" says Canada; a language alone, "en", stands for
+// the region it is most used in), else the next one. A region by number (es-419, Latin America) names no country, so
+// the next language is asked. '' when nothing says.
 export function deviceRegion(tags = [...(typeof navigator !== 'undefined' ? [...(navigator.languages || []), navigator.language] : []), Intl.DateTimeFormat().resolvedOptions().locale]) {
-  const list = tags.filter(Boolean);
-  for (const pass of [t => new Intl.Locale(t).region, t => new Intl.Locale(t).maximize().region]) {
-    for (const t of list) { try { const r = pass(t); if (r) return r.toUpperCase(); } catch { /* not a language tag */ } }
+  for (const t of tags.filter(Boolean)) {
+    try { const l = new Intl.Locale(t), r = l.region || l.maximize().region; if (r && /^[A-Za-z]{2}$/.test(r)) return r.toUpperCase(); } catch { /* not a language tag */ }
   }
   return '';
 }
@@ -41,6 +41,14 @@ function enc(str) { // JS string → WinAnsi bytes held in a latin1 string
     }
   }
   return out;
+}
+// Whether a text keeps most of its letters in the PDF: false for one written only in emoji, or in a script the two
+// fonts lack (Cyrillic, Chinese…), which would print as nothing or as a row of '?'.
+export function printable(str) {
+  const want = [...String(str == null ? '' : str).replace(/\s+/g, '')], got = enc(str).replace(/\s+/g, '');
+  if (!want.length) return true;
+  const lost = [...got].filter(c => c === '?').length - want.filter(c => c === '?').length;
+  return got.length > 0 && lost * 2 < want.length;
 }
 const esc = s => s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
 const fx = n => (Math.round(n * 100) / 100).toString();
@@ -125,9 +133,10 @@ export function makePdf({ title = '', blocks = [], footer = '', paper = 'a4' }) 
       const head = () => { ensure(22); y -= 12; text(M, y, String(outL).toUpperCase(), 7, true, 0.4); text(tx, y, String(itemL).toUpperCase(), 7, true, 0.4); text(W - M - textWidth(enc(String(inL).toUpperCase()), 7, true), y, String(inL).toUpperCase(), 7, true, 0.4); y -= 4; rule(M, y, W - M, 0.55, 0.8); };
       const square = top => { ops.push(`0 G 0.9 w ${fx(M + 0.5)} ${fx(top - box)} ${box} ${box} re S`); ops.push(`0 G 0.9 w ${fx(W - M - box - 0.5)} ${fx(top - box)} ${box} ${box} re S`); };
       const measure = r => { const lines = wrap(r.text, 10, false, tw), notes = r.note ? wrap(r.note, 8, false, tw) : []; return { lines, notes, hgt: Math.max(r.blank ? 26 : box + 9, 4 + 11 + (lines.length - 1) * 13 + notes.length * 10 + 6) }; };
+      let current = ''; // the group being drawn: its heading again at the top of a page it runs onto
       const row = r => {
         const m = measure(r);
-        if (y - m.hgt < M + FOOT) { newPage(); head(); }
+        if (y - m.hgt < M + FOOT) { newPage(); head(); if (current) heading(current + (b.cont || ' (cont.)'), m.hgt, true); }
         const top = y - 5; square(top);
         let base = top - box + 1.5;
         m.lines.forEach((ln, k) => { if (ln) text(tx, base - k * 13, ln, 10); });
@@ -135,13 +144,13 @@ export function makePdf({ title = '', blocks = [], footer = '', paper = 'a4' }) 
         m.notes.forEach((ln, k) => text(tx, base - 10 * (k + 1), ln, 8, false, 0.4));
         y -= m.hgt; rule(M, y, W - M, 0.8);
       };
-      const heading = (str, first) => { // kept with the line under it: never alone at the foot of a page
-        if (y - (22 + first) < M + FOOT) { newPage(); head(); }
+      const heading = (str, first, again = false) => { // kept with the line under it: never alone at the foot of a page
+        if (!again && y - (22 + first) < M + FOOT) { newPage(); head(); }
         y -= 16; text(M, y, String(str).toUpperCase(), 8.5, true, 0.2); y -= 4; rule(M, y, W - M, 0.3, 0.8);
       };
       y -= 6; head();
-      for (const g of b.groups || []) { if (!(g.rows || []).length) continue; if (g.heading) heading(g.heading, measure(g.rows[0]).hgt); g.rows.forEach(row); }
-      if (b.blank) { if (b.blankHeading) heading(b.blankHeading, 26); for (let i = 0; i < b.blank; i++) row({ text: '', blank: true }); }
+      for (const g of b.groups || []) { if (!(g.rows || []).length) continue; current = g.heading || ''; if (current) heading(current, measure(g.rows[0]).hgt); g.rows.forEach(row); }
+      if (b.blank) { current = b.blankHeading || ''; if (current) heading(current, 26); for (let i = 0; i < b.blank; i++) row({ text: '', blank: true }); }
       y -= 4;
     }
     else if (b.type === 'sign') {

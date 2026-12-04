@@ -14,7 +14,7 @@ import { CATEGORIES, tidyCategory } from './pages/gear.js';
 import { saveOrShare, csvText, csvCell } from './backup.js';
 import { printElement } from './callsheet.js';
 import { rentalsOf } from './workflow.js';
-import { makePdf, paperFor, paperName, deviceRegion } from './pdf.js';
+import { makePdf, paperFor, paperName, deviceRegion, printable } from './pdf.js';
 
 export const BLANK_LINES = 5;
 // Newer than the start-up modules of a page still running the build before (tools/compat-any.mjs): taken behind a test.
@@ -26,7 +26,9 @@ const ADDED = 'Added on the day', SIGN = ['Packed by', 'Checked in by'], RENTED 
 // Categories in the order the Equipment page offers them, then any other, A to Z (a rented item last of all).
 const catOf = g => tidyCategory(g.category) || 'Other';
 const rank = c => (c === RENTED ? 1e4 : CATEGORIES.includes(c) ? CATEGORIES.indexOf(c) : CATEGORIES.length);
-export const byCategory = (a, b) => rank(a) - rank(b) || a.localeCompare(b);
+// Names in the order one counts them: "card 2" before "card 10".
+const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+export const byCategory = (a, b) => rank(a) - rank(b) || natural(a, b);
 const qtyText = n => (n > 1 ? ` ×${n}` : '');
 const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'list';
 
@@ -34,22 +36,24 @@ const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').repl
 export function makeList({ title, meta = [], lines = [], rented = [], serials = false, file = '' }) {
   const merged = new Map(); // one line per item, however it was chosen twice
   for (const { g, qty } of lines) if (g) merged.set(g.id, { g, qty: Math.max(merged.get(g.id)?.qty || 0, Math.max(1, Math.floor(Number(qty)) || 1)) });
-  const rows = [...merged.values()].map(({ g, qty }) => ({ cat: catOf(g), name: String(g.name || '').trim() || 'Unnamed item', qty, serial: serials ? String(g.serial || '').trim() : '' }));
+  // owned: set when more are asked for than are owned now (a booking made before the count went down), said on the line.
+  const rows = [...merged.values()].map(({ g, qty }) => ({ cat: catOf(g), name: String(g.name || '').trim() || 'Unnamed item', qty, owned: qty > qtyOf(g) ? qtyOf(g) : 0, serial: serials ? String(g.serial || '').trim() : '' }));
   for (const r of rented) if (r && String(r.item || '').trim()) rows.push({ cat: RENTED, name: String(r.item).trim(), qty: 1, serial: '', from: String(r.from || '').trim() });
-  const groups = [...groupBy(rows, r => r.cat)].sort((a, b) => byCategory(a[0], b[0])).map(([cat, list]) => [cat, list.sort((a, b) => a.name.localeCompare(b.name))]);
+  const groups = [...groupBy(rows, r => r.cat)].sort((a, b) => byCategory(a[0], b[0])).map(([cat, list]) => [cat, list.sort((a, b) => natural(a.name, b.name))]);
   return { title: String(title || '').trim() || 'Gear list', meta: meta.filter(([, v]) => v), groups, serials, business: String(db.profile.business || '').trim(), made: new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }), file: file || slug(title), count: rows.reduce((s, r) => s + r.qty, 0) };
 }
-const noteOf = r => [r.serial && 'S/N ' + r.serial, r.from && 'from ' + r.from].filter(Boolean).join(' · ');
+const noteOf = r => [r.owned && `only ${r.owned} owned`, r.serial && 'S/N ' + r.serial, r.from && 'from ' + r.from].filter(Boolean).join(' · ');
 const footerOf = L => [L.business, `Gear list made with Vdex on ${L.made}`].filter(Boolean).join(' · ');
 const countText = L => `${L.count} item${L.count === 1 ? '' : 's'}`;
 
-// The booking's equipment, how many of each, and what is rented for it: with the project, client, dates and venue.
+// The booking's equipment, how many of each (as its page says, also when fewer are owned now: the line says so), and
+// what is rented for it: with the project, client, dates and venue.
 export function bookingList(b, { serials = false } = {}) {
   const v = b.venueId ? byId('venues', b.venueId) : null, address = String(b.address || (v && v.address) || '').replace(/\s*\n\s*/g, ', ').trim();
   const dates = endOf(b) > b.date ? `${fmtLong(b.date)} → ${fmtLong(endOf(b))}` : fmtLong(b.date);
   return makeList({ title: b.title, serials, file: `${slug(b.title)}-${b.date}`,
     meta: [['Client', b.client], [endOf(b) > b.date ? 'Dates' : 'Date', dates], ['Venue', [v && v.name, address].filter(Boolean).join(', ')]],
-    lines: (b.gear || []).map(id => ({ g: byId('gear', id), qty: usedQty(b, id) })).map(l => ({ ...l, qty: l.g ? Math.min(l.qty, qtyOf(l.g)) : l.qty })),
+    lines: (b.gear || []).map(id => ({ g: byId('gear', id), qty: usedQty(b, id) })),
     rented: rentalsOf(b) });
 }
 // A kit: what it holds, never more of an item than is owned now (as its card counts). Its notes stay off the list.
@@ -60,21 +64,30 @@ export function kitList(k, { serials = false } = {}) {
 
 /* ------------------------------------ on screen and on paper ------------------------------------ */
 const box = () => h('td', { class: 'gl-box' }, h('span', { class: 'gl-tick', 'aria-hidden': 'true' }));
-export function renderList(L) {
+// One table on screen. On paper (paged), a table for each category whose head holds its heading (the first one's the
+// column names too): the browser prints a table's head again at the top of each page it runs onto, so a category
+// carried onto the next page keeps its heading there.
+export function renderList(L, { paged = false } = {}) {
+  const cols = () => h('tr', null, h('th', { class: 'gl-out', scope: 'col' }, 'Out'), h('th', { scope: 'col' }, 'Item'), h('th', { class: 'gl-in', scope: 'col' }, 'In'));
+  const catRow = cat => h('tr', { class: 'gl-cat' }, h('th', { colspan: 3, scope: 'colgroup' }, cat));
+  const itemRows = rows => rows.map(r => h('tr', null, box(), h('td', { class: 'gl-item' }, r.name, r.qty > 1 && h('b', { class: 'gl-qty' }, qtyText(r.qty)), noteOf(r) && h('span', { class: 'gl-note' }, noteOf(r))), box()));
+  // the same column widths in every table, whatever its first row holds
+  const colgroup = () => h('colgroup', null, h('col', { class: 'gl-c-box' }), h('col'), h('col', { class: 'gl-c-box' }));
+  const blankRows = () => Array.from({ length: BLANK_LINES }, () => h('tr', { class: 'gl-blank' }, box(), h('td', { class: 'gl-item' }), box()));
+  const tables = paged
+    ? [...L.groups.map(([cat, rows], i) => h('table', { class: 'gl-table', 'aria-label': cat }, colgroup(), h('thead', null, i === 0 && cols(), catRow(cat)), h('tbody', null, itemRows(rows)))),
+      h('table', { class: 'gl-table', 'aria-label': ADDED }, colgroup(), h('thead', null, !L.groups.length && cols(), catRow(ADDED)), h('tbody', { class: 'gl-extra' }, blankRows()))]
+    : h('table', { class: 'gl-table', 'aria-label': 'Gear list: ' + L.title }, colgroup(),
+      h('thead', null, cols()),
+      L.groups.map(([cat, rows]) => h('tbody', null, catRow(cat), itemRows(rows))),
+      h('tbody', { class: 'gl-extra' }, catRow(ADDED), blankRows()));
   return h('div', { class: 'gl-doc' },
     h('div', { class: 'gl-head' },
       h('div', { class: 'gl-kicker' }, ['Gear list', L.business].filter(Boolean).join(' · ')),
       h('h2', null, L.title),
       L.meta.length > 0 && h('dl', { class: 'gl-meta' }, L.meta.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
       h('div', { class: 'gl-count' }, countText(L))),
-    h('table', { class: 'gl-table', 'aria-label': 'Gear list: ' + L.title },
-      h('thead', null, h('tr', null, h('th', { class: 'gl-out', scope: 'col' }, 'Out'), h('th', { scope: 'col' }, 'Item'), h('th', { class: 'gl-in', scope: 'col' }, 'In'))),
-      L.groups.map(([cat, rows]) => h('tbody', null,
-        h('tr', { class: 'gl-cat' }, h('th', { colspan: 3, scope: 'colgroup' }, cat)),
-        rows.map(r => h('tr', null, box(), h('td', { class: 'gl-item' }, r.name, r.qty > 1 && h('b', { class: 'gl-qty' }, qtyText(r.qty)), noteOf(r) && h('span', { class: 'gl-note' }, noteOf(r))), box())))),
-      h('tbody', { class: 'gl-extra' },
-        h('tr', { class: 'gl-cat' }, h('th', { colspan: 3, scope: 'colgroup' }, ADDED)),
-        Array.from({ length: BLANK_LINES }, () => h('tr', { class: 'gl-blank' }, box(), h('td', { class: 'gl-item' }), box())))),
+    tables,
     h('div', { class: 'gl-sign' }, SIGN.map(label => h('div', { class: 'gl-sign-row' }, h('b', null, label), h('span', null, 'Name'), h('span', { class: 'gl-line' }), h('span', null, 'Date'), h('span', { class: 'gl-line' })))),
     h('div', { class: 'gl-foot' }, footerOf(L)));
 }
@@ -86,10 +99,10 @@ const RULES = [
   ['.gl-doc h2', 'margin:4px 0;font-size:1.35em;line-height:1.2'],
   ['.gl-meta', 'display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:4px 0 0'], ['.gl-meta dt', 'opacity:.75'], ['.gl-meta dd', 'margin:0;overflow-wrap:anywhere'],
   ['.gl-count', 'margin-top:4px;font-size:.85em;opacity:.75'],
-  ['.gl-table', 'width:100%;border-collapse:collapse;margin:6px 0 0'],
+  ['.gl-table', 'width:100%;border-collapse:collapse;margin:6px 0 0;table-layout:fixed'], ['.gl-table .gl-c-box', 'width:2.6em'],
   ['.gl-table th,.gl-table td', 'padding:6px 4px;border-bottom:1px solid rgba(128,128,128,.4);text-align:left;vertical-align:middle;font-size:1em;color:inherit;text-transform:none;letter-spacing:normal'],
   ['.gl-table thead th', 'font-size:.68em;letter-spacing:.12em;text-transform:uppercase;opacity:.8;border-bottom:1.5px solid currentColor'],
-  ['.gl-table .gl-out,.gl-table .gl-box', 'width:24px'], ['.gl-table .gl-in,.gl-table td.gl-box:last-child', 'text-align:right'],
+['.gl-table .gl-in,.gl-table td.gl-box:last-child', 'text-align:right'],
   ['.gl-table .gl-cat th', 'padding-top:14px;font-size:.74em;font-weight:700;letter-spacing:.14em;text-transform:uppercase;border-bottom:1.5px solid currentColor'],
   ['.gl-tick', 'display:inline-block;width:15px;height:15px;border:1.5px solid currentColor;border-radius:2px;box-sizing:border-box;vertical-align:middle'],
   ['.gl-item', 'overflow-wrap:anywhere'], ['.gl-qty', 'white-space:nowrap'], ['.gl-note', 'display:block;font-size:.8em;opacity:.75'],
@@ -109,9 +122,10 @@ function ensureCss() {
 // printed next keeps the printer's own size.
 function printList(L, paper) {
   ensureCss();
-  const page = h('style', { id: 'gl-page-css' }, `@media print{@page{size:${paper === 'letter' ? 'letter' : 'A4'};margin:12mm}}`);
+  // The page's number at its foot, as the PDF has it (a browser that cannot draw in the margin leaves it out).
+  const page = h('style', { id: 'gl-page-css' }, `@media print{@page{size:${paper === 'letter' ? 'letter' : 'A4'};margin:12mm;@bottom-right{content:counter(page) " / " counter(pages);font:9px sans-serif;color:#555}}}`);
   document.getElementById('gl-page-css')?.remove(); document.head.append(page);
-  printElement(renderList(L));
+  printElement(renderList(L, { paged: true }));
   // printElement takes its #print-root away when printing ends (or gives up): the paper size goes with it.
   const root = document.getElementById('print-root');
   if (!root) return page.remove();
@@ -119,16 +133,24 @@ function printList(L, paper) {
   watch.observe(document.body, { childList: true });
 }
 
+// The PDF's fonts have Latin letters only: a name in emoji alone, or in another script, would print as nothing or as
+// '???', so it says so instead, and lost (the number of such names) tells the one saving it that Print shows them.
+const UNSHOWN = 'name the PDF can’t show: Print shows it';
 export function listPdf(L, paper = paperFor()) {
-  const groups = L.groups.map(([cat, rows]) => ({ heading: cat, rows: rows.map(r => ({ text: r.name + qtyText(r.qty), note: noteOf(r) })) }));
-  return makePdf({ title: 'Gear list — ' + L.title, paper, footer: footerOf(L), blocks: [
+  let lost = 0;
+  const say = (str, stand) => { if (printable(str)) return str; lost++; return stand; };
+  const groups = L.groups.map(([cat, rows]) => ({ heading: say(cat, 'Category the PDF can’t show'), rows: rows.map(r => ({ text: say(r.name, `(${UNSHOWN})`) + qtyText(r.qty), note: noteOf(r) })) }));
+  const title = say(L.title, 'Gear list');
+  const bytes = makePdf({ title: 'Gear list — ' + title, paper, footer: footerOf(L), blocks: [
     { type: 'subtitle', text: ['GEAR LIST', L.business].filter(Boolean).join('  ·  ') },
-    { type: 'title', text: L.title },
-    ...L.meta.map(([k, v]) => ({ type: 'kv', k, v })),
+    { type: 'title', text: title },
+    { type: 'space', h: 5 },
+    ...L.meta.map(([k, v]) => ({ type: 'kv', k, v: String(v).replace(/ → /g, ' – ') })), // the PDF's fonts have no arrow: '>' would stand in
     { type: 'kv', k: 'Items', v: String(L.count) },
     { type: 'checklist', head: ['Out', 'Item', 'In'], groups, blank: BLANK_LINES, blankHeading: ADDED },
     { type: 'sign', items: SIGN },
   ] });
+  return Object.assign(bytes, { lost });
 }
 
 // A spreadsheet of the same list: Out first and In last, as on paper, an empty cell in each to tick (an x, or a
@@ -137,7 +159,7 @@ export function listCsv(L) {
   const q = csvText, row = cells => cells.map(c => (typeof c === 'number' ? csvCell(c) : q(c))).join(',');
   const head = ['Out', 'Item', 'Qty', 'Category', ...(L.serials ? ['Serial number'] : []), 'In'], blank = head.map(() => '');
   const lines = [row(['Gear list', L.title]), ...L.meta.map(([k, v]) => row([k, v])), row(['Items', L.count]), row([]), row(head)];
-  for (const [cat, rows] of L.groups) for (const r of rows) lines.push(row(['', r.name + (r.from ? ` (from ${r.from})` : ''), r.qty, cat, ...(L.serials ? [r.serial] : []), '']));
+  for (const [cat, rows] of L.groups) for (const r of rows) lines.push(row(['', r.name + [r.owned && `only ${r.owned} owned`, r.from && `from ${r.from}`].filter(Boolean).map(x => ` (${x})`).join(''), r.qty, cat, ...(L.serials ? [r.serial] : []), '']));
   for (let i = 0; i < BLANK_LINES; i++) lines.push(row(blank.map((c, j) => (j === 3 ? ADDED : c))));
   lines.push(row([]), ...SIGN.map(s => row([s, '', 'Date', ''])), row([]), row([footerOf(L)]));
   return '﻿' + lines.join('\r\n');
@@ -153,10 +175,16 @@ function outputPanel(make, { empty = '', folded = false } = {}) {
   const paper = paperFor(), region = deviceRegion();
   const serials = h('input', { type: 'checkbox', 'data-serials': '' });
   const get = (say = true) => { const L = make({ serials: serials.checked }); if (!L && say && empty) toast(empty); return L; };
-  const paperView = h('div', { class: 'cs-paper gl-paper', role: 'region', 'aria-label': 'Preview of the gear list', tabindex: 0 });
+  const paperView = h('div', { class: 'cs-paper gl-paper', role: 'region', 'aria-label': 'Preview of the gear list' });
   const draw = () => { const L = get(false); paperView.replaceChildren(L ? renderList(L) : h('p', { class: 'muted' }, 'Tick kits or items above to see the list here.')); };
   serials.addEventListener('change', draw);
-  const pdf = async () => { const L = get(); if (!L) return; try { if (await saveOrShare(listPdf(L, paper), `gear-list-${L.file}.pdf`, 'application/pdf')) toast('PDF saved'); } catch (e) { toast('Could not make the PDF: ' + (e.message || e)); } };
+  const pdf = async () => {
+    const L = get(); if (!L) return;
+    try {
+      const bytes = listPdf(L, paper);
+      if (await saveOrShare(bytes, `gear-list-${L.file}.pdf`, 'application/pdf')) toast(bytes.lost ? `PDF saved. ${bytes.lost === 1 ? 'One name is' : bytes.lost + ' names are'} in letters the PDF can’t show: Print shows ${bytes.lost === 1 ? 'it' : 'them'} as typed.` : 'PDF saved');
+    } catch (e) { toast('Could not make the PDF: ' + (e.message || e)); }
+  };
   const csv = async () => { const L = get(); if (!L || !requirePaid('export')) return; if (await saveOrShare(listCsv(L), `gear-list-${L.file}.csv`, 'text/csv')) toast('Spreadsheet saved'); };
   const el = h('div', { class: 'stack gl-out-panel' },
     h('label', { class: 'check' }, serials, h('span', null, 'Show serial numbers')),
@@ -193,7 +221,7 @@ export function openKitList(id) {
 // The builder: whole kits, single items and how many of each, or the whole inventory; a title and a date if wanted.
 export function openGearListBuilder() {
   if (!allowed()) return;
-  const gear = [...db.gear].sort((a, b) => byCategory(catOf(a), catOf(b)) || String(a.name).localeCompare(String(b.name)));
+  const gear = [...db.gear].sort((a, b) => byCategory(catOf(a), catOf(b)) || natural(a.name, b.name));
   const items = new Map(); // id → { cb, qty (input or null), max }
   const stepper = (g, cb) => {
     const max = qtyOf(g);
@@ -217,12 +245,19 @@ export function openGearListBuilder() {
     : h('p', { class: 'muted' }, 'Add equipment first, then make lists from it.');
   const pick = (id, n) => { const it = items.get(id); if (!it) return; it.cb.checked = true; it.set(Math.max(it.input ? Number(it.input.value) : 1, n)); };
   const units = db.gear.reduce((s, g) => s + qtyOf(g), 0);
+  // Whole inventory is ticked while every item is, at the number owned; unticked, it clears the list, kits and all.
   const whole = h('input', { type: 'checkbox', 'data-whole': '' });
-  whole.addEventListener('change', () => { for (const [id, it] of items) { if (whole.checked) pick(id, it.max); else { it.cb.checked = false; it.set(1); } } });
+  const kitChecks = [];
+  whole.addEventListener('change', () => {
+    for (const [id, it] of items) { if (whole.checked) pick(id, it.max); else { it.cb.checked = false; it.set(1); } }
+    if (!whole.checked) for (const cb of kitChecks) cb.checked = false;
+  });
+  const wholeNow = () => { whole.checked = items.size > 0 && [...items.values()].every(it => it.cb.checked && (!it.input || Number(it.input.value) >= it.max)); };
   const kitBoxes = db.kits.map(k => {
-    const cb = h('input', { type: 'checkbox', 'data-kit': k.id });
+    const cb = h('input', { type: 'checkbox', 'data-kit': k.id }); kitChecks.push(cb);
     cb.addEventListener('change', () => { if (cb.checked) for (const id of k.gear || []) { const g = byId('gear', id); if (g) pick(id, Math.min(usedQty(k, id), qtyOf(g))); } });
-    const n = (k.gear || []).filter(id => byId('gear', id)).length;
+    // counted as the kit's card counts it: each item as many times as the kit holds it (never more than is owned)
+    const n = (k.gear || []).map(id => byId('gear', id)).filter(Boolean).reduce((s, g) => s + Math.min(usedQty(k, g.id), qtyOf(g)), 0);
     return h('label', { class: 'check' }, cb, h('span', null, k.name, h('em', null, ` ${n} item${n === 1 ? '' : 's'}`)));
   });
   const title = h('input', { type: 'text', id: 'gl-title', placeholder: 'e.g. Van load, Saturday wedding', autocomplete: 'off' });
@@ -236,7 +271,8 @@ export function openGearListBuilder() {
   };
   const out = outputPanel(make, { empty: 'Tick a kit or some items first', folded: true });
   let frame = 0;
-  function changed() { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => out.draw()); }
+  // (not on Whole inventory's own events: a tick box's input comes before its change, before the items are ticked)
+  function changed(e) { if (!e || e.target !== whole) wholeNow(); cancelAnimationFrame(frame); frame = requestAnimationFrame(() => out.draw()); }
   const body = h('div', { class: 'stack gl-builder' },
     h('p', { class: 'small muted' }, 'Pick whole kits, single items and how many of each, or the whole inventory. The list prints with an Out box and an In box on every line.'),
     h('div', { class: 'form' },

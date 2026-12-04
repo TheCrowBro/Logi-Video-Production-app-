@@ -12,6 +12,9 @@
 // 11. the boxes drawn in the PDF and bordered on paper; 12. a team member without the Equipment page sees no gear list,
 //     and money is never on it; 13. files saved as other files are (a download on the web).
 // And the layout at 360 px and 1200 px, light and dark, by keyboard, with roles and names for a screen reader.
+// Then what the first review found: a booking's own quantities (also when fewer are owned now), names the PDF's fonts
+// cannot write, a category carried onto the next page, the builder's Whole inventory and kit boxes, numbered names,
+// a booking with only rented kit, the region from the first language, and the open list redrawn (never under a press).
 const { chromium } = require('playwright');
 const fs = require('fs');
 const { acceptTerms } = require('../helpers.cjs');
@@ -27,7 +30,8 @@ const readPdf = buf => {
   const box = [...t.matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)].map(m => [Number(m[1]), Number(m[2])]);
   const words = [...t.matchAll(/\((.*?)\) Tj/g)].map(m => m[1].replace(/\\([()\\])/g, '$1'));
   const squares = [...t.matchAll(/([\d.]+) ([\d.]+) 11 11 re S/g)].map(m => [Number(m[1]), Number(m[2])]);
-  return { t, box, words, text: words.join('\n'), squares, pages: box.length, wellFormed: /^%PDF-1\.4/.test(t) && /%%EOF\n$/.test(t) };
+  const perPage = [...t.matchAll(/stream\n([\s\S]*?)\nendstream/g)].map(m => [...m[1].matchAll(/\((.*?)\) Tj/g)].map(w => w[1].replace(/\\([()\\])/g, '$1')));
+  return { t, box, words, perPage, text: words.join('\n'), squares, pages: box.length, wellFormed: /^%PDF-1\.4/.test(t) && /%%EOF\n$/.test(t) };
 };
 
 (async () => {
@@ -195,7 +199,9 @@ const readPdf = buf => {
     const r = await page.evaluate(() => import('./js/pdf.js').then(m => ({
       here: m.paperFor(),
       tags: [['en-US'], ['en-CA'], ['fr-CA'], ['es-MX'], ['fil-PH'], ['en-PH'], ['es-CL'], ['en-GB'], ['de-DE'], ['en-AU'], ['fr'], ['en'], ['es']].map(t => [t[0], m.paperFor(m.deviceRegion(t))]),
+      first: m.deviceRegion(['en', 'de-DE']), latam: m.deviceRegion(['es-419']), latamThen: m.deviceRegion(['es-419', 'es-MX']),
     })));
+    ok('10. the first language decides (en, then de-DE: the United States), and a region by number (es-419) names no country', r.first === 'US' && r.latam === '' && r.latamThen === 'MX', JSON.stringify([r.first, r.latam, r.latamThen]));
     const want = { 'en-US': 'letter', 'en-CA': 'letter', 'fr-CA': 'letter', 'es-MX': 'letter', 'fil-PH': 'letter', 'en-PH': 'letter', 'es-CL': 'letter', 'en-GB': 'a4', 'de-DE': 'a4', 'en-AU': 'a4', fr: 'a4', en: 'letter', es: 'a4' };
     ok('10. Letter in the United States, Canada, Mexico, the Philippines and the other Letter countries; A4 elsewhere', r.here === 'a4' && r.tags.every(([t, p]) => want[t] === p), JSON.stringify(r));
     await ctx.close();
@@ -223,6 +229,101 @@ const readPdf = buf => {
     await sleep(200);
     ok('12. …and no gear list opens for them, whatever asks', await page.locator('.gl-doc, .gl-builder').count() === 0);
     await page.evaluate(() => import('./js/store.js').then(s => s.showSpace(null)));
+    await ctx.close();
+  }
+
+  /* ------------------------------ what the first review found ------------------------------ */
+  {
+    const { ctx, page } = await open({ locale: 'en-GB', scheme: 'light' });
+    // A booking for six batteries, made when six were owned; two are owned now. Its page says six: so does its list.
+    await page.evaluate(() => import('./js/store.js').then(s => {
+      s.upsert('gear', { id: 'bat1', name: 'NP-F970 battery', category: 'Power', qty: 2, value: 80 });
+      s.upsert('bookings', { title: 'Battery shoot', client: 'Volt Co.', date: '2026-12-14', endDate: '2026-12-16', status: 'Confirmed', crew: [], gear: ['bat1'], gearQty: { bat1: 6 } });
+      s.upsert('bookings', { title: 'Rentals only', client: 'Hire Co.', date: '2026-12-20', status: 'Confirmed', crew: [], gear: [], rentals: [{ item: 'Hired crane', from: 'Crane Hire' }] });
+    }));
+    await openBooking(page, 'Battery shoot');
+    const shown = await page.locator('#bk-kit').innerText();
+    await page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }).click(); await page.waitForSelector('.sheet .gl-doc');
+    const bt = await page.locator('.sheet .gl-doc').innerText();
+    ok('1/2a. the booking’s quantity as its page shows it (×6), and the line says only two are owned now', /NP-F970 battery ×6/.test(shown) && /NP-F970 battery ×6/.test(bt) && /only 2 owned/.test(bt) && /6 items/.test(bt), bt.split('\n').filter(l => /battery|owned|items/.test(l)).join(' | '));
+    ok('the preview is not a stop for Tab of its own (nothing in it to use)', await page.locator('.sheet .gl-paper').getAttribute('tabindex') === null && await page.getByRole('region', { name: 'Preview of the gear list' }).count() === 1);
+    const bp = readPdf((await download(page, () => page.getByRole('button', { name: 'Save PDF' }).click())).buf);
+    ok('the PDF’s dates read “Monday, 14 December 2026 – Wednesday, 16 December 2026” (an en dash, not “>”)', bp.words.some(w => /14 December 2026 \x96 .*16 December 2026/.test(w)) && !bp.words.some(w => /2026 > /.test(w)), bp.words.find(w => /December/.test(w)));
+    ok('…and its line says ×6, only 2 owned', bp.words.includes('NP-F970 battery \xd76') && bp.words.includes('only 2 owned'));
+
+    // the list redraws as the booking changes elsewhere (a sync, another tab)…
+    await page.evaluate(() => import('./js/store.js').then(s => { const b = s.db.bookings.find(x => x.title === 'Battery shoot'); s.upsert('bookings', { ...b, title: 'Battery shoot moved', gearQty: { [b.gear[0]]: 4 } }); }));
+    await sleep(200);
+    const moved = await page.locator('.sheet .gl-doc').innerText();
+    ok('the open list redraws when the booking changes elsewhere', /Battery shoot moved/.test(moved) && /NP-F970 battery ×4/.test(moved), moved.split('\n').slice(0, 3).join(' | '));
+    // …but not under a press: the redraw waits for it to end
+    const at = await page.locator('.sheet .gl-paper').boundingBox();
+    await page.mouse.move(at.x + 20, at.y + 20); await page.mouse.down();
+    await page.evaluate(() => import('./js/store.js').then(s => { const b = s.db.bookings.find(x => x.title === 'Battery shoot moved'); s.upsert('bookings', { ...b, title: 'Battery shoot again' }); }));
+    await sleep(150);
+    const during = await page.locator('.sheet .gl-doc h2').innerText();
+    await page.mouse.up(); await sleep(400);
+    const after = await page.locator('.sheet .gl-doc h2').innerText();
+    ok('…not while a press is held: it redraws once the press ends', during === 'Battery shoot moved' && after === 'Battery shoot again', `${during} → ${after}`);
+    await page.keyboard.press('Escape'); await sleep(200);
+
+    // a booking whose equipment is all rented still has its list
+    await openBooking(page, 'Rentals only');
+    ok('a booking with only rented equipment has a Gear list button too', await page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }).count() === 1);
+    await page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }).click(); await page.waitForSelector('.sheet .gl-doc');
+    ok('…listing the rented item', /Hired crane\s*\n?\s*from Crane Hire/.test(await page.locator('.sheet .gl-doc').innerText()));
+    await page.keyboard.press('Escape'); await sleep(200);
+
+    // names the PDF's fonts cannot write; numbered names in counting order; a category carried onto the next page
+    const r = await page.evaluate(() => import('./js/gear-list.js').then(m => {
+      const g = (id, name, category, qty = 1) => ({ g: { id, name, category, qty }, qty });
+      const odd = m.listPdf(m.makeList({ title: 'Свадьба 🎉', lines: [g('a', '🎤', 'Audio'), g('b', 'Микрофон петличный', 'Audio'), g('c', '三脚架', 'Grip'), g('d', 'Rode NTG 🎙', 'Audio')] }), 'a4');
+      const cards = m.makeList({ title: 'Cards', lines: Array.from({ length: 12 }, (_, i) => g('k' + i, `Card ${12 - i}`, 'Media')) });
+      const lens = m.listPdf(m.makeList({ title: 'Lenses', lines: Array.from({ length: 80 }, (_, i) => g('l' + i, `Lens number ${i + 1}`, 'Lens')) }), 'a4');
+      const dec = b => Array.from(b, c => String.fromCharCode(c)).join(''); // byte for byte (TextDecoder's latin1 is windows-1252)
+      return { odd: dec(odd), lost: odd.lost, cards: cards.groups[0][1].map(x => x.name), lens: dec(lens) };
+    }));
+    const odd = readPdf(Buffer.from(r.odd, 'latin1'));
+    const items = odd.words.slice(odd.words.indexOf('AUDIO'));
+    ok('a name in emoji alone or in another script prints as a note to use Print, never as a blank line or as ???', !odd.words.some(w => /\?\?/.test(w)) && items.filter(w => /name the PDF can\x92t show: Print shows it/.test(w)).length === 3 && odd.words.includes('Rode NTG') && r.lost === 4, odd.words.join(' | '));
+    ok('…and its title, the same way', odd.words.includes('Gear list') && !odd.words.some(w => /^\?+$/.test(w.trim())));
+    ok('numbered names in counting order (Card 2 before Card 10)', r.cards.join(',') === Array.from({ length: 12 }, (_, i) => `Card ${i + 1}`).join(','), r.cards.join(','));
+    const lens = readPdf(Buffer.from(r.lens, 'latin1'));
+    ok('a category carried onto the next page has its heading again there', lens.pages >= 3 && lens.perPage.slice(1).filter(p => p.some(w => /^Lens number/.test(w))).every(p => p[3] === 'LENS (CONT.)') && lens.perPage[1].some(w => /^Lens number/.test(w)) && lens.perPage[0].includes('LENS'), lens.perPage.map(p => p.slice(0, 5).join(' / ')).join(' || '));
+
+    // the builder: kits counted as their cards count them; Whole inventory follows the items, and unticking it clears the kits too
+    await page.evaluate(() => window.logiGo('gear')); await sleep(400);
+    await page.getByRole('button', { name: 'Gear list…' }).click(); await page.waitForSelector('.gl-builder');
+    const kits = page.getByRole('group', { name: 'Kits' });
+    ok('the builder counts a kit as its card does (Interview set: 8 items, the light ×2)', /Interview set\s*8 items/.test(await kits.innerText()), (await kits.innerText()).replace(/\n/g, ' | '));
+    await kits.getByLabel(/Interview set/).check(); await sleep(100);
+    await page.getByLabel(/Whole inventory/).check(); await sleep(100);
+    await page.locator('.gl-items label').filter({ hasText: 'Sony FX6 body' }).locator('input').uncheck(); await sleep(100);
+    ok('Whole inventory unticks itself when an item is unticked', !(await page.getByLabel(/Whole inventory/).isChecked()));
+    await page.getByLabel(/Whole inventory/).check(); await sleep(100);
+    ok('…and ticks itself again when every item is ticked at the number owned', await page.getByLabel(/Whole inventory/).isChecked());
+    await page.getByLabel(/Whole inventory/).uncheck(); await sleep(150);
+    ok('unticking Whole inventory clears the items and the kits with them', await page.locator('.gl-items input[type=checkbox]:checked').count() === 0 && !(await kits.getByLabel(/Interview set/).isChecked()));
+    await kits.getByLabel(/Interview set/).check(); await sleep(100);
+    ok('…so ticking a kit afterwards loads it again', await page.locator('.gl-items input[type=checkbox]:checked').count() === 7);
+    await page.keyboard.press('Escape'); await sleep(200);
+    await ctx.close();
+  }
+
+  /* ------------------------------ Print: a category carried onto the next page (Chromium's own print) ------------------------------ */
+  {
+    const { ctx, page } = await open({ locale: 'en-GB', scheme: 'dark' });
+    await page.evaluate(() => import('./js/store.js').then(s => { for (let i = 1; i <= 40; i++) s.upsert('gear', { name: `Memory card ${i}`, category: 'Media', qty: 1 }); }));
+    await page.evaluate(() => window.logiGo('gear')); await sleep(400);
+    await page.getByRole('button', { name: 'Gear list…' }).click(); await page.waitForSelector('.gl-builder');
+    await page.getByLabel(/Whole inventory/).check(); await sleep(150);
+    // printing is held open (no afterprint) while Chromium lays the pages out
+    await page.evaluate(() => { window.print = () => {}; });
+    await page.getByRole('button', { name: 'Print' }).click(); await sleep(300);
+    const tables = await page.evaluate(() => [...document.querySelectorAll('#print-root .gl-table')].map(t => ({ head: t.tHead && [...t.tHead.rows].map(r => [...r.cells].map(c => c.textContent).join(' ')).join(' '), rows: t.tBodies[0].rows.length })));
+    ok('on paper each category is a table whose head (printed again on every page it runs onto) carries its heading (the first, the column names too)', tables.length >= 3 && /^Out Item In Camera$/i.test(tables[0].head) && tables.slice(1).every(t => /^\S[^]*$/.test(t.head) && !/^Out Item In/.test(t.head)) && tables.some(t => /Media/i.test(t.head) && t.rows === 40), JSON.stringify(tables.slice(0, 3)));
+    await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
+    fs.writeFileSync(`${shots}/print-dark.pdf`, await page.pdf({ preferCSSPageSize: true, printBackground: true })); // to look at
     await ctx.close();
   }
 
