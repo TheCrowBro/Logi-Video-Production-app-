@@ -1716,7 +1716,8 @@ async function lineGroup(browser, org) {
   await sheetIs(m.page, 'Sign in again', 30000).catch(() => {});
   s = await look(m.page);
   r = await m.page.evaluate(() => ({ n: window.vdexTeam.team.pending().n }));
-  ok('a sign-in the server no longer takes: the person is told in plain words, and that what they changed waits here', s.sheet === 'Sign in again' && /This device is signed out of Line Team/.test(s.text) && /1 change made here waits on this device, and goes to the team once you have signed in\./.test(s.text) && s.buttons.join() === 'Sign in again,Not now' && r.n >= 1, [s, r]);
+  ok('a sign-in the server no longer takes: the person is told in plain words, and that what they changed waits here', s.sheet === 'Sign in again' && /This device is signed out of Line Team/.test(s.text) && /1 change made here waits on this device until you sign in again\./.test(s.text) && s.buttons.join() === 'Sign in again,Not now,Remove Line Team from this device' && r.n >= 1, [s, r]);
+  ok('…and, as no code comes for an address no longer in the team, that the team’s copy can be removed instead (review of X3b)', /If you are no longer in Line Team, or it was deleted, no code will come: you can remove its copy from this device\. Your own Vdex is not touched\./.test(s.text) && !/goes to the team once/.test(s.text), s.text);
   await tap(m.page, 'Not now'); await noSheet(m.page);
   const before = m.requests.length;
   await m.page.evaluate(async () => { const t = window.vdexTeam.team; await t._.run(() => t._.sync.pull('test')).catch(() => null); await t._.run(() => t._.sync.pull('test')).catch(() => null); });
@@ -1725,8 +1726,24 @@ async function lineGroup(browser, org) {
   const asked = m.requests.slice(before).filter(q => /\/org\//.test(q));
   r = await line(m.page);
   ok('…asked once a visit, never again by itself, and nothing asks the server over and over: the line by the switch says it, with Sign in again', s.sheet === '' && asked.length <= 2 && !!r && r.shown && /This device is signed out of Line Team/.test(r.text) && r.buttons.join() === 'Sign in again' && /signed out of Line Team/.test(s.sw.label) && s.sw.dot, [s.sheet, asked, r, s.sw]);
+  // in the person's own Vdex the line says only what is true there: nothing of theirs waits for the team (review of X3b)
+  await m.page.evaluate(() => window.vdexTeam.show('personal')); await tryFor(async () => !(await look(m.page)).tabs.includes('Team'), 5000);
+  const pl = await tryFor(async () => { const l = await line(m.page); return l && l.shown && /not affected/.test(l.text) && l; }, 5000) || await line(m.page);
+  await m.page.evaluate(() => window.vdexTeam.show('team')); await tryFor(async () => (await look(m.page)).tabs.includes('Team'), 5000);
+  const tl = await tryFor(async () => { const l = await line(m.page); return l && l.shown && /waits on this device/.test(l.text) && l; }, 5000) || await line(m.page);
+  ok('…while My Vdex shows, the line says the device is signed out of the team and that the person’s own Vdex is not affected, with Sign in again, and nothing about changes waiting; back in the team the whole sentence is back (review of X3b)', !!pl && pl.shown && pl.text === 'This device is signed out of Line Team, so nothing goes to the team or comes from it. Your own Vdex is not affected.' && pl.buttons.join() === 'Sign in again' && !!tl && tl.shown && /What you change here waits on this device until you sign in again\./.test(tl.text), [pl, tl]);
   await mount(m.page); let a = await account(m.page);
-  ok('…Account says it too, with Sign in again', !!a && /This device is signed out of Line Team\./.test(a.text) && a.buttons.includes('Sign in again'), a);
+  ok('…Account says it too, with Sign in again, and Remove from this device in place of a Leave that could not be sent (review of X3b)', !!a && /This device is signed out of Line Team\./.test(a.text) && a.buttons.includes('Sign in again') && a.buttons.includes('Remove Line Team from this device') && !a.buttons.includes('Leave team'), a);
+  // a Leave opened before the device knew it was signed out (the Team page's, or Account's): it says why it cannot go
+  // yet and what to do, never "start again" (review of X3b)
+  await m.page.evaluate(async () => (await import('./js/org/account.js')).leave(window.vdexTeam));
+  await sheetIs(m.page, 'Leave Line Team?');
+  await m.page.locator('.sheet').last().locator('.sheet-body button.btn.danger', { hasText: 'Leave team' }).click();
+  await sheetIs(m.page, 'Sign in again first', 8000).catch(() => {});
+  s = await look(m.page);
+  ok('a Leave while signed out says the device cannot leave until it has signed in again, offers Sign in again and Remove from this device, and the copy stays (review of X3b)', s.sheet === 'Sign in again first' && /This device is signed out of Line Team, so it cannot leave the team yet\. Sign in again, then leave\./.test(s.text) && s.buttons.join() === 'Sign in again,Remove Line Team from this device,Not now' && !!s.space && !/run out|start again/.test(s.toast), s);
+  for (let i = 0; i < 3 && (await look(m.page)).sheet; i++) await closeSheet(m.page);
+  await noSheet(m.page).catch(() => {});
   // another member's address is not this device's: not kept, and said
   await m.page.evaluate(() => document.querySelector('#orgLine button').click());
   await sheetIs(m.page, 'Sign in again');
@@ -1750,6 +1767,79 @@ async function lineGroup(browser, org) {
   await d.page.keyboard.press('Escape').catch(() => {});
   for (const x of [d, m]) ok('no script error (' + x.email + ')', real(x).length === 0, real(x));
   await d.ctx.close(); await m.ctx.close();
+  await goneAwayCase(browser, org, line);
+  await twoTabSignIn(browser, org, line);
+}
+const newSecret = org => org.set({ vars: { ORG_TOKEN_SECRET: require('crypto').randomBytes(32).toString('base64') } });
+// Removed from the team while Vdex was closed, and the sign-in ran out before the device heard (review of X3b): the
+// device can only say it is signed out, and no code ever comes for an address that is in no team. It says so, and the
+// team's copy can be removed from the device.
+async function goneAwayCase(browser, org, line) {
+  const d = await adminDevice(browser, org, 'gia@example.com', 'Gone Team');
+  const m = await memberDevice(browser, org, d, 'gmo@example.com', { name: 'Gmo' });
+  await tryFor(async () => ((await look(m.page)).sw || {}).name === 'Gone Team', 15000);
+  await addBooking(m, 'ga0', 'TEAM-ONLY before'); await settle(m.page);
+  await m.page.close(); m.page = null;                                        // Vdex closed on the member's device
+  const mid = await d.page.evaluate(() => window.vdexTeam.members().find(x => x.email === 'gmo@example.com').mid);
+  await d.page.evaluate(x => window.vdexTeam.team.admin.remove(x), mid); await settle(d.page);
+  await newSecret(org);                                                       // (its token has run out meanwhile)
+  await openPage(m);
+  await tryFor(async () => !!(await look(m.page)).sw, 20000);
+  await sheetIs(m.page, 'Sign in again', 20000).catch(() => {});
+  let s = await look(m.page);
+  ok('removed while Vdex was closed, its sign-in run out: the sheet says no code will come if the person is no longer in the team, and offers Remove from this device (review of X3b)', s.sheet === 'Sign in again' && /If you are no longer in Gone Team, or it was deleted, no code will come/.test(s.text) && s.buttons.includes('Remove Gone Team from this device'), s);
+  if (s.sheet === 'Sign in again') await tap(m.page, 'Sign in again'); else await m.page.evaluate(() => { const b = document.querySelector('#orgLine button'); if (b) b.click(); });
+  await sheetIs(m.page, 'Sign in again', 8000).catch(() => {});
+  await tap(m.page, 'Email me a code').catch(() => {}); await sheetIs(m.page, 'Check your email', 10000).catch(() => {});
+  s = await look(m.page);
+  ok('…waiting for a code that will not come, the person is told why it may not, and can remove the copy from there (review of X3b)', s.sheet === 'Check your email' && /If no email comes, you may no longer be in Gone Team, or it was deleted: then no code is sent\./.test(s.text) && s.buttons.includes('Remove Gone Team from this device'), s);
+  if (s.buttons.includes('Remove Gone Team from this device')) {
+    await tap(m.page, 'Remove Gone Team from this device'); await sheetIs(m.page, 'Remove Gone Team from this device?', 8000).catch(() => {});
+    await tap(m.page, 'Remove it').catch(() => {}); await noSheet(m.page).catch(() => {});
+  }
+  const gone = await tryFor(async () => { const x = await look(m.page); return !x.space && !x.sw && x; }, 10000);
+  ok('…Remove it takes the team’s copy off the device, and the person’s own Vdex shows (review of X3b)', !!gone && !((await line(m.page)) || {}).shown, [gone, await look(m.page)]);
+  await d.ctx.close(); await m.ctx.close();
+}
+// Signed in again from a second tab (review of X3b). Each tab keeps its own copy of the sign-in: the tab that leads,
+// which sends what waits, must hear it. Where that tab cannot take it up, both tabs say so, and nothing claims what
+// is not true; once it can (taken up, or that tab reloaded), what waited is sent and no line says signed out.
+async function twoTabSignIn(browser, org, line) {
+  const d = await adminDevice(browser, org, 'tia@example.com', 'Tab Team');
+  const n = await memberDevice(browser, org, d, 'tmo@example.com', { name: 'Tmo' });
+  await tryFor(async () => ((await look(n.page)).sw || {}).name === 'Tab Team', 15000);
+  await newSecret(org);
+  const A = n.page;
+  await addBooking(n, 'tb1', 'TEAM-ONLY waits');
+  await sheetIs(A, 'Sign in again', 30000).catch(() => {});
+  if ((await look(A)).sheet) { await tap(A, 'Not now'); await noSheet(A).catch(() => {}); }
+  const B = await n.ctx.newPage(); B.on('pageerror', e => n.errors.push('pageerror: ' + e.message));
+  await B.goto(URL0); await B.waitForSelector('#rolodex .drum-btn'); await B.waitForSelector('#orgSwitch', { timeout: 20000 });
+  await sheetIs(B, 'Sign in again', 15000).catch(() => {});
+  const roles = [await A.evaluate(() => !!window.vdexTeam.team._.leader), await B.evaluate(() => !!window.vdexTeam.team._.leader)];
+  if ((await look(B)).sheet === 'Sign in again') await tap(B, 'Sign in again'); else await B.evaluate(() => { const b = document.querySelector('#orgLine button'); if (b) b.click(); });
+  await sheetIs(B, 'Sign in again', 8000).catch(() => {});
+  const after = Date.now();
+  await tap(B, 'Email me a code'); await sheetIs(B, 'Check your email');
+  await B.fill('#org-code', await org.codeFor('tmo@example.com', { after }) || ''); await tap(B, 'Continue');
+  await noSheet(B).catch(() => {});
+  const toast = await tryFor(async () => (await look(B)).toast, 8000) || '';
+  const sent = await tryFor(() => A.evaluate(() => window.vdexTeam.team.pending().n === 0), 10000);
+  const aLine = await line(A);
+  // what B said is true: plain "signed in" only where the leading tab then sent what waited; otherwise it says that
+  // the other tab must be reloaded, and that tab says it too, with a way to do it
+  const told = /another tab/.test(toast) && !!aLine && aLine.shown && aLine.buttons.includes('Reload this tab') && /signed in again in another tab/.test(aLine.text);
+  ok('signed in again in a second tab, while the first leads: what the second tab says is true, and the first says what to do (review of X3b)', roles[0] && !roles[1] && /^You are signed in to Tab Team again/.test(toast) && (sent === true ? !/another tab/.test(toast) : told), [roles, toast, sent, aLine]);
+  if (sent !== true && aLine && aLine.buttons.includes('Reload this tab')) {
+    await A.evaluate(() => { const b = [...document.querySelectorAll('#orgLine button')].find(x => x.textContent === 'Reload this tab'); if (b) b.click(); });
+    await A.waitForSelector('#orgSwitch', { timeout: 30000 }).catch(() => {});
+  }
+  const done = await tryFor(() => B.evaluate(() => window.vdexTeam.team.pending().n === 0), 20000);
+  const has = await tryFor(() => d.page.evaluate(async () => { const t = window.vdexTeam.team; await t._.run(() => t._.sync.pull('test')).catch(() => null); return (await import('./js/store.js')).db.bookings.some(b => b.id === 'tb1'); }), 15000);
+  const lines = [await line(A), await line(B)];
+  ok('…and what waited reaches the team: the admin has it, and neither tab says it is signed out (review of X3b)', done === true && has === true && lines.every(l => !l || !l.shown), [done, has, lines]);
+  ok('no script error (two tabs signing in again)', real(n).length === 0 && real(d).length === 0, [real(n), real(d)]);
+  await d.ctx.close(); await n.ctx.close();
 }
 
 (async () => {
