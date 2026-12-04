@@ -1,5 +1,6 @@
 import { h, telUrl, safeUrl, empty, money, daysUntil, parseISO } from '../util.js';
 import { db, upsert, remove, totalValue } from '../store.js';
+import * as store from '../store.js';
 import { openForm } from '../form.js';
 
 const TYPES = ['Equipment', 'Public Liability', 'Professional Indemnity', 'Employers Liability', 'Drone', 'Vehicle', 'Travel', 'Business Interruption', 'Other'];
@@ -30,13 +31,14 @@ export const insurance = {
   render(root) {
     const sym = db.profile.currency || '$';
     const list = [...db.insurance].sort((a, b) => (a.renewal || '9999').localeCompare(b.renewal || '9999'));
-    const gearValue = db.gear.reduce((s, g) => s + totalValue(g), 0);
+    // Without Equipment in a team the kit's value is not known here: no figure, and no comparison with the cover.
+    const kit = store.can ? store.can('gear') : true, gearValue = db.gear.reduce((s, g) => s + totalValue(g), 0);
     const eqCover = db.insurance.filter(p => /equip|gear|kit/i.test(p.type) && (!p.renewal || daysUntil(p.renewal) >= 0)).reduce((s, p) => s + (Number(p.cover) || 0), 0);
     const annual = db.insurance.reduce((s, p) => s + (Number(p.premium) || 0), 0);
 
     root.append(h('div', null,
       h('div', { class: 'page-head' }, h('h1', null, 'Insurance'), h('button', { class: 'btn primary', onclick: () => edit() }, '+ Add')),
-      db.insurance.length > 0 && h('div', { class: 'stats' }, stat(db.insurance.length, 'policies'), stat(money(annual, sym), 'premiums / yr'), stat(money(gearValue, sym), 'kit value logged')),
+      db.insurance.length > 0 && h('div', { class: 'stats' }, stat(db.insurance.length, 'policies'), stat(money(annual, sym), 'premiums / yr'), kit && stat(money(gearValue, sym), 'kit value logged')),
       gearValue > 0 && db.insurance.length > 0 && eqCover < gearValue && h('div', { class: 'warn' }, `⚠ Active equipment cover (${money(eqCover, sym)}) is below the value of logged kit (${money(gearValue, sym)}).`),
       db.insurance.length > 0 && h('p', { class: 'small muted' }, 'Vdex only compares the figures you entered. It cannot tell whether a loss would be paid: your policy and your insurer decide that.'),
       list.length

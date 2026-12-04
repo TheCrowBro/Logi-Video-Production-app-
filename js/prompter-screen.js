@@ -3,7 +3,7 @@
 // it holds the log, the script and the takes; this one hears them over a BroadcastChannel and answers with where it
 // is. It never opens the vault, so it has no lock of its own: it shows only the script it is given, while it is open.
 import { h } from './util.js';
-import { makeStage, P } from './prompter-stage.js';
+import { makeStage, P, reload } from './prompter-stage.js';
 
 const bc = new BroadcastChannel('vdex-prompter');
 let loaded = false, hideTimer = 0, moved = null;
@@ -45,10 +45,17 @@ addEventListener('pagehide', () => bc.postMessage({ t: 'closed' }));
 const fullscreen = () => { fill.hidden = !!document.fullscreenElement || !document.fullscreenEnabled; };
 document.addEventListener('fullscreenchange', fullscreen); fullscreen();
 
+addEventListener('storage', e => { if (e.key === 'logi-prompter') reload(); }); // keys taught, or switched off, in the main window meanwhile
 // Keys pressed in this window: the stage's own here; Roll, ⚑ and a rating go to the window that holds the log.
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || !loaded) return;
-  const k = e.key, cmd = { ' ': 'toggle', Enter: 'toggle', k: 'toggle', K: 'toggle', b: 'toggle', B: 'toggle', '.': 'toggle', PageDown: ['step', 1], PageUp: ['step', -1], ArrowUp: ['wpm', -5], ArrowLeft: ['wpm', -5], ArrowDown: ['wpm', 5], ArrowRight: ['wpm', 5], '+': ['size', 1], '=': ['size', 1], '-': ['size', -1], _: ['size', -1], Home: 'home', End: 'end' }[k];
+  const k = e.key;
+  // A pedal, clicker or gamepad key taught on this device (Controls › Pedal / remote keys) goes to the window that holds
+  // the log, which does it as its own prompter would.
+  if (P.usePedal && P.keys && Object.values(P.keys).includes(e.code)) { bc.postMessage({ t: 'key', key: k, code: e.code, shift: e.shiftKey }); e.preventDefault(); return; }
+  if (!P.useKeys && k !== 'Escape') return; // keyboard shortcuts switched off under Control methods
+  if ((k === 'f' || k === 'F') && e.shiftKey) { if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); else document.documentElement.requestFullscreen?.().catch(() => {}); e.preventDefault(); return; }
+  const cmd = { ' ': 'toggle', Enter: 'toggle', k: 'toggle', K: 'toggle', b: 'toggle', B: 'toggle', '.': 'toggle', PageDown: ['step', 1], PageUp: ['step', -1], ArrowUp: 'slower', ArrowLeft: 'slower', ArrowDown: 'faster', ArrowRight: 'faster', '+': ['size', 1], '=': ['size', 1], '-': ['size', -1], _: ['size', -1], Home: 'home', End: 'end', '}': ['chapter', 1], '{': ['chapter', -1], m: 'mirror', M: 'mirror', ...(P.paraKeys ? { ']': ['step', 1], '[': ['step', -1] } : {}), ...(P.presets && /^[1-5]$/.test(k) ? { [k]: ['preset', Number(k)] } : {}) }[k];
   if (cmd) { const [c, a] = Array.isArray(cmd) ? cmd : [cmd]; stage.cmd(c, a); e.preventDefault(); return; }
-  if (/^[rRfFgGnN]$/.test(k)) { bc.postMessage({ t: 'key', key: k }); e.preventDefault(); }
+  if (/^[rRfFgGnN]$/.test(k)) { bc.postMessage({ t: 'key', key: k, code: e.code, shift: e.shiftKey }); e.preventDefault(); }
 });

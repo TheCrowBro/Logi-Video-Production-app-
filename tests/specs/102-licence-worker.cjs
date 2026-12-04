@@ -333,6 +333,11 @@ const { createLicence } = require(path.join(ROOT, 'desktop/licence.js'));
     const web = (path, body, m = mf) => post('/licence/web/' + path, body, m).then(async r => ({ status: r.status, ...(await r.json()) }));
     const onAnswer = await (await get('/licence/web/status')).json();
     ok('the website is told sign-in is on once the owner switches it on, with no note (on needs none)', onAnswer.on === true && !('note' in onAnswer), JSON.stringify(onAnswer));
+    // Vdex for Organisations is off while the Worker's ORG variable is unset (it is in this spec; spec 132 switches it
+    // on): the status answer is then exactly what it was, and the organisation addresses answer and keep nothing.
+    ok('…and, with organisations not switched on, exactly that and nothing more', (await (await get('/licence/web/status')).text()) === '{"on":true}');
+    const orgOff = await get('/org/status'), orgShut = await post('/org/auth/start', { email: 'pat@example.com', purpose: 'start' });
+    ok('with ORG unset, /org/status says off and every other /org address answers 503 not-ready', orgOff.status === 200 && (await orgOff.text()) === '{"mode":"off"}' && orgShut.status === 503 && (await orgShut.json()).error === 'not-ready' && (await get('/org/t/t_0000000000000000000000/sync')).status === 503 && (await get('/org')).status === 503);
     calls.length = 0;
     const stranger1 = await web('start', { email: 'nobody@example.com' });
     ok('an email with no licence gets the same answer, and no email is sent to it', stranger1.status === 200 && stranger1.ok && !stranger1.email && mails().length === 0);
@@ -700,7 +705,11 @@ const { createLicence } = require(path.join(ROOT, 'desktop/licence.js'));
     /* ------------------------------ the config ------------------------------ */
     const wr = JSON.parse(fs.readFileSync(path.join(ROOT, 'cloudflare/wrangler.jsonc'), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
     const { WORKER_ROUTES } = await import(path.join(ROOT, 'tools/site-files.mjs'));
-    ok('only /buy and /licence/… run the script; the rest is served as files', wr.main === 'worker.mjs' && JSON.stringify(wr.assets.run_worker_first) === JSON.stringify(['/buy', '/licence/*']) && JSON.stringify(WORKER_ROUTES) === JSON.stringify(wr.assets.run_worker_first) && wr.assets.binding === 'ASSETS');
+    ok('only /buy and /licence/… run the script; the rest is served as files', wr.main === 'worker.mjs' && JSON.stringify(wr.assets.run_worker_first) === JSON.stringify(['/buy', '/licence/*', '/org', '/org/*']) && JSON.stringify(WORKER_ROUTES) === JSON.stringify(wr.assets.run_worker_first) && wr.assets.binding === 'ASSETS');
+    // Vdex for Organisations (docs/organisations-design.md §10.1): three objects with SQLite storage, under names and
+    // a migration tag that must never change (that would destroy every team), and the bucket for sealed file chunks.
+    ok('the organisation objects are bound under their fixed names, with the migration org-1 and the files bucket', JSON.stringify(wr.durable_objects.bindings) === JSON.stringify([{ name: 'TEAM', class_name: 'Team' }, { name: 'MAILBOX', class_name: 'Mailbox' }, { name: 'METER', class_name: 'Meter' }])
+      && JSON.stringify(wr.migrations) === JSON.stringify([{ tag: 'org-1', new_sqlite_classes: ['Team', 'Mailbox', 'Meter'] }]) && wr.r2_buckets.length === 1 && wr.r2_buckets[0].binding === 'ORG_FILES' && wr.r2_buckets[0].bucket_name === 'vdex-org-files' && wr.observability.enabled === true);
     ok('the licence store is created by Wrangler (no ID to set up), and dashboard secrets survive a publish', JSON.stringify(wr.kv_namespaces) === JSON.stringify([{ binding: 'LICENCES' }]) && wr.keep_vars === true);
 
     /* ------------------------------ the guides ------------------------------ */
@@ -722,7 +731,7 @@ const { createLicence } = require(path.join(ROOT, 'desktop/licence.js'));
     const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []).flatMap(e => (e.name === 'node_modules' || e.name.startsWith('.') ? [] : e.isDirectory() ? walk(path.join(d, e.name)) : /\.(md|mjs|cjs|js|html|json|jsonc)$/.test(e.name) ? [path.join(d, e.name)] : []));
     const ours = [...['docs', 'cloudflare', 'js', 'desktop', 'tools'].flatMap(d => walk(path.join(ROOT, d))), ...walk(path.join(REPO, 'tests/specs')), ...fs.readdirSync(ROOT).filter(f => /\.(html|md|json)$/.test(f)).map(f => path.join(ROOT, f))];
     const atOurs = [...new Set(ours.flatMap(f => (fs.readFileSync(f, 'utf8').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g) || []).map(a => a.toLowerCase())))].filter(a => /[@.]crowmade\.app$/.test(a));
-    ok('no address at crowmade.app is written in the code, the guides or the tests but the support, sending and test reply addresses', ours.length > 100 && atOurs.every(a => ['support@crowmade.app', 'licences@vdex.crowmade.app', 'help@crowmade.app'].includes(a)), atOurs.join(', '));
+    ok('no address at crowmade.app is written in the code, the guides or the tests but the support, sending and test reply addresses', ours.length > 100 && atOurs.every(a => ['support@crowmade.app', 'licences@vdex.crowmade.app', 'teams@vdex.crowmade.app', 'help@crowmade.app'].includes(a)), atOurs.join(', '));
     const google = doc('turn-on-sign-in.md');
     ok('Google\'s sign-in registration is given crowmade.app/vdex/ as the application home page', /application home page `https:\/\/crowmade\.app\/vdex\/`/.test(google) && /\| Application home page \(Google only\) \| `https:\/\/crowmade\.app\/vdex\/` \|/.test(google));
   } catch (e) {

@@ -1,6 +1,6 @@
 // Voice-follow: the prompter keeps pace with the talent's voice instead of a set speed. The browser's own speech
-// recognition turns what the microphone hears into words (Chrome, Edge and the Android app send the sound to
-// Google's speech service to do it, Safari to Apple's); Vdex matches the last few words heard to the script near
+// recognition turns what the microphone hears into words (Chrome and the Android app send the sound to
+// Google's speech service to do it, Edge to Microsoft's, Safari to Apple's); Vdex matches the last few words heard to the script near
 // where the talent is, and aims the stage at that word. Nothing is recorded or kept by Vdex. It is off unless the
 // person turns it on, after a word about where the sound goes (once on each device), and it listens only while the
 // prompter runs. Loaded on first use.
@@ -13,7 +13,7 @@ export const voiceSupported = () => !isApp && !window.vdexDesktop && !!SR();
 const OK = 'logi-voice-ok';
 export const voiceAgreed = () => { try { return localStorage.getItem(OK) === '1'; } catch { return false; } };
 export const agreeVoice = () => { try { localStorage.setItem(OK, '1'); } catch { /* asked again next time */ } };
-export const VOICE_NOTE = 'Voice-follow listens through this device’s microphone while the prompter runs, and moves the script along as the talent reads it. To turn speech into words it uses the browser’s own speech recognition: Chrome, Edge and the Android app send the sound to Google’s speech service for that, and Safari to Apple’s. Vdex records nothing and keeps nothing; it only matches the words to the script. It stops when the prompter pauses or closes, and you can turn it off at any time with 🎙.';
+export const VOICE_NOTE = 'Voice-follow listens through this device’s microphone while the prompter runs, and moves the script along as the talent reads it. To turn speech into words it uses the browser’s own speech recognition: Chrome and the Android app send the sound to Google’s speech service for that, Edge to Microsoft’s, and Safari to Apple’s. Vdex records nothing and keeps nothing; it only matches the words to the script. It stops when the prompter pauses or closes, and you can turn it off at any time with 🎙.';
 
 /* the words of the script, and of what was heard, made comparable */
 const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
@@ -68,19 +68,33 @@ export function align(tokens, cursor, heard) {
   return -1;
 }
 
-// Listens and aims: onAim(lineId, frac) as the talent moves through the script; onStatus({ listening }) or
-// ({ error }) when it cannot (no microphone, no permission, no connection for the speech service). from: the line
-// the talent starts at. Returns { stop }.
-export function listen({ lines, from = null, onAim, onStatus = () => {} }) {
+// Voice commands, said after the wake word ("prompter, pause"), or bare when there is no wake word. The longest
+// phrase heard wins, so "next chapter" is not taken for "next paragraph".
+export const COMMANDS = [['next paragraph', 'next'], ['previous paragraph', 'prev'], ['next chapter', 'chapterNext'], ['previous chapter', 'chapterPrev'], ['back to top', 'home'], ['pause', 'pause'], ['stop', 'pause'], ['play', 'play'], ['go', 'play'], ['faster', 'faster'], ['slower', 'slower'], ['bigger', 'bigger'], ['smaller', 'smaller'], ['mirror', 'mirror']];
+export function commandIn(text, wake = '') {
+  let t = ` ${String(text).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim()} `;
+  const w = String(wake || '').toLowerCase().trim();
+  if (w) { const at = t.lastIndexOf(` ${w} `); if (at < 0) return null; t = t.slice(at + w.length + 1); }
+  let best = null;
+  for (const [phrase, cmd] of COMMANDS) { const at = t.indexOf(` ${phrase} `); if (at >= 0 && (!best || phrase.length > best.len)) best = { cmd, len: phrase.length }; }
+  return best ? best.cmd : null;
+}
+// Listens: onAim(lineId, frac) as the talent moves through the script (follow), onCommand(cmd) for a voice command
+// (commands, after the wake word); onStatus({ listening }) or ({ error }) when it cannot (no microphone, no permission,
+// no connection for the speech service). from: the line the talent starts at; lang: the language heard (the device's
+// when empty). Returns { stop, follow(on) }.
+export function listen({ lines, from = null, onAim, onStatus = () => {}, lang = '', follow = true, commands = false, wake = '', onCommand = () => {} }) {
   const Rec = SR(); if (!Rec) { onStatus({ error: 'unsupported' }); return { stop() {} }; }
   const tokens = tokensOf(lines);
-  let cursor = Math.max(0, from ? tokens.findIndex(t => t.id === from) : 0), on = true, rec = null, restarts = 0;
+  let cursor = Math.max(0, from ? tokens.findIndex(t => t.id === from) : 0), on = true, rec = null, restarts = 0, done = -1;
   const begin = () => {
     rec = new Rec();
     rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
-    rec.lang = navigator.language || 'en-GB';
+    rec.lang = lang || navigator.language || 'en-GB'; done = -1;
     rec.onresult = e => {
       restarts = 0;
+      if (commands) for (let i = Math.max(done + 1, e.resultIndex); i < e.results.length; i++) { if (!e.results[i].isFinal) break; done = i; const c = commandIn(e.results[i][0].transcript, wake); if (c) onCommand(c); }
+      if (!follow) return;
       let text = ''; for (let i = Math.max(0, e.results.length - 3); i < e.results.length; i++) text += ' ' + e.results[i][0].transcript;
       const j = align(tokens, cursor, wordsOf(text));
       if (j >= 0 && j !== cursor) { cursor = j; const t = tokens[j]; onAim(t.id, (t.k + 1) / t.n); }
@@ -91,7 +105,7 @@ export function listen({ lines, from = null, onAim, onStatus = () => {} }) {
     rec.start();
   };
   try { begin(); onStatus({ listening: true }); } catch { on = false; onStatus({ error: 'start' }); }
-  return { stop() { on = false; try { rec && rec.abort(); } catch { /* stopped already */ } } };
+  return { stop() { on = false; try { rec && rec.abort(); } catch { /* stopped already */ } }, follow(v) { follow = !!v; }, from(id) { const k = tokens.findIndex(t => t.id === id); if (k >= 0) cursor = k; } };
 }
 // What to tell the person when it cannot listen.
 export const voiceTrouble = error => ({

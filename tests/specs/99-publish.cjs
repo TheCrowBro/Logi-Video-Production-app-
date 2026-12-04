@@ -21,10 +21,20 @@ try {
   ok('no Android, iPhone, desktop, docs, store, test or tool files, no signing key, and never the licence generator or keys', !files.some(f => /^(android|apple|desktop|docs|store|tests|tools|cloudflare|\.github)\/|keystore|licence-(generator|key|codes)|package(-lock)?\.json$|\.md$/.test(f) && f !== 'vendor/LICENSES.md'), files.filter(f => /keystore|^android|^apple|^docs|licence-/.test(f)).join(', '));
   const shell = [...read('sw.js').match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]).filter(f => f !== './');
   ok('every file the offline copy asks for is published', shell.every(f => files.includes(f)), shell.filter(f => !files.includes(f)).join(', '));
+  // The second list: the files of Vdex for Organisations, which only a device in a team keeps offline (sw.js).
+  const orgShell = [...read('sw.js').match(/const ORG_SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+  const orgFile = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(f);
+  ok('…and so is every file a device in a team keeps offline, which are the files of Vdex for Organisations and no others', orgShell.length > 0 && orgShell.every(f => files.includes(f) && orgFile(f)) && !shell.some(orgFile) && !orgShell.some(f => shell.includes(f)), orgShell.filter(f => !files.includes(f) || !orgFile(f)).concat(shell.filter(orgFile)).join(', '));
   ok('no _headers or _redirects in the plain copy', !files.includes('_headers') && !files.includes('_redirects'));
   const WORKER_ROUTES = JSON.parse(read('tools/site-files.mjs').match(/export const WORKER_ROUTES = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
   const swRoutes = JSON.parse(read('sw.js').match(/const WORKER_ROUTES = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
   ok('the offline copy leaves the Worker\'s addresses (Buy, the code after paying) to the server', JSON.stringify(swRoutes) === JSON.stringify(WORKER_ROUTES) && /workerRoute\(new URL\(req\.url\)\)\) return;/.test(read('sw.js')) && /WORKER_ROUTES/.test(read('tools/stamp-build.mjs')));
+  // Vdex for Organisations' addresses (/org and everything under it) are the Worker's too: the protocol names them, and
+  // the site's list, the service worker's list and Wrangler's rule must all carry them, or a team's requests would be
+  // answered from the offline copy or served as a missing file.
+  const protoRoutes = JSON.parse(read('js/org/proto.js').match(/export const WORKER_ROUTES = freeze\((\[[^\]]*\])\);/)[1].replace(/'/g, '"'));
+  const wrangler = JSON.parse(read('cloudflare/wrangler.jsonc').replace(/^\s*\/\/.*$/gm, ''));
+  ok('…and the organisation addresses with them: /org and /org/* in the site\'s list, the service worker\'s and Wrangler\'s rule', JSON.stringify(protoRoutes) === JSON.stringify(['/org', '/org/*']) && protoRoutes.every(r => WORKER_ROUTES.includes(r) && swRoutes.includes(r)) && JSON.stringify(wrangler.assets.run_worker_first) === JSON.stringify(WORKER_ROUTES), JSON.stringify([WORKER_ROUTES, wrangler.assets.run_worker_first]));
   fs.rmSync(path.join(ROOT, out), { recursive: true, force: true });
   // a page nobody added to the list, or a link to a file that is not published, stops the deploy
   const stray = path.join(ROOT, 'stray-' + process.pid + '.html'); fs.writeFileSync(stray, '<!doctype html>');
@@ -35,6 +45,12 @@ try {
   refused = ''; try { execFileSync(process.execPath, ['tools/stage-site.mjs', out], { cwd: ROOT, stdio: 'pipe' }); } catch (e) { refused = String(e.stderr); }
   fs.writeFileSync(path.join(ROOT, 'privacy.html'), priv); fs.rmSync(path.join(ROOT, out), { recursive: true, force: true });
   ok('a page linking to an unpublished file stops the deploy', /privacy\.html → docs\/nowhere\.md/.test(refused), refused.slice(0, 120));
+  // the same for the second offline list: a file it names that is not published, and a file on the wrong list
+  const swWas = read('sw.js'), stageWith = text => { fs.writeFileSync(path.join(ROOT, 'sw.js'), text); let said = ''; try { execFileSync(process.execPath, ['tools/stage-site.mjs', out], { cwd: ROOT, stdio: 'pipe' }); } catch (e) { said = String(e.stderr); } fs.writeFileSync(path.join(ROOT, 'sw.js'), swWas); fs.rmSync(path.join(ROOT, out), { recursive: true, force: true }); return said; };
+  refused = stageWith(swWas.replace("const ORG_SHELL = [", "const ORG_SHELL = [\n  'js/org/nowhere.js',"));
+  ok('an organisation file on the offline list that is not published stops the deploy', /not published: js\/org\/nowhere\.js/.test(refused), refused.slice(0, 120));
+  refused = stageWith(swWas.replace("const SHELL = [", "const SHELL = [\n  'js/org/proto.js',"));
+  ok('an organisation file on the list everyone downloads stops the deploy', /wrong offline list[^\n]*js\/org\/proto\.js/.test(refused), refused.slice(0, 160));
 
   // ---- the Cloudflare copy ----
   const cf = 'stage-cf-' + process.pid;

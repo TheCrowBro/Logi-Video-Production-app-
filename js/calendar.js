@@ -3,7 +3,7 @@
 //  2. A live .ics feed written into the linked cloud storage, which any calendar app can subscribe to.
 //  3. Two-way sync with Google Calendar or Microsoft 365 / Outlook through their APIs.
 import { h, sheet, toast, parseISO, ymd, fmtLong, fmtShort, icsText, icsFold } from './util.js';
-import { db, byId, update, subscribe, activeBookings, endOf, cloud, editDaysOf } from './store.js';
+import { db, personalDb as own, updatePersonal, subscribe, activeBookings, endOf, cloud, editDaysOf } from './store.js';
 import * as store from './store.js';
 import * as providers from './providers.js';
 import { SWITCH_ON, preloadSignIn } from './storage-ui.js';
@@ -25,16 +25,19 @@ const CAL_NAME = 'Vdex bookings';
 const NAMES = { google: 'Google Calendar', microsoft: 'Microsoft 365 / Outlook', apple: 'This phone’s calendar' };
 
 /* ------------------------------ one event ------------------------------ */
-export function eventOf(b) {
-  const venue = b.venueId && byId('venues', b.venueId);
+// d: the copy the booking is in: what is shown, or the person's own (own()) for the feed, the two-way sync and the push
+// after an edit, which are theirs also while a team shows.
+const byId = (d, list, id) => d[list].find(x => x.id === id), active = d => d.bookings.filter(b => b.status !== 'Cancelled');
+export function eventOf(b, d = db) {
+  const venue = b.venueId && byId(d, 'venues', b.venueId);
   const location = (b.address || (venue && venue.address) || '').replace(/\n/g, ', ');
   const allDay = !b.start;
   const start = allDay ? b.date : localDate(b.date, b.start);
   let end;
   if (allDay) end = nextDay(endOf(b)); // all-day end is exclusive
   else { end = localDate(endOf(b), b.end || b.start); if (end <= start) end = endAfter(start, endOf(b), b.end); }
-  const crew = (b.crew || []).map(id => byId('crew', id)).filter(Boolean).map(c => c.name + (c.role ? ` (${c.role})` : ''));
-  const gearN = (b.gear || []).filter(id => byId('gear', id)).length;
+  const crew = (b.crew || []).map(id => byId(d, 'crew', id)).filter(Boolean).map(c => c.name + (c.role ? ` (${c.role})` : ''));
+  const gearN = (b.gear || []).filter(id => byId(d, 'gear', id)).length;
   const lines = [b.client && 'Client: ' + b.client, 'Status: ' + b.status, venue && 'Venue: ' + venue.name, crew.length && 'Crew: ' + crew.join(', '),
     (b.stakeholders || []).length && 'Contacts: ' + b.stakeholders.map(s => [s.name, s.role, s.phone].filter(Boolean).join(' ')).join('; '),
     gearN > 0 && `Equipment: ${gearN} item${gearN === 1 ? '' : 's'}`, b.notes && '\n' + b.notes, '\nVdex booking ' + b.id].filter(Boolean);
@@ -44,10 +47,10 @@ const hashOf = e => JSON.stringify([e.title, e.allDay, e.allDay ? e.start : e.st
 
 /* --------------------------------- .ics --------------------------------- */
 const esc = icsText, fold = icsFold; // shared with the crew page's calendar file (js/util.js)
-export function icsFor(bookings, extra = [], name = CAL_NAME) {
+export function icsFor(bookings, extra = [], name = CAL_NAME, d = db) {
   const now = utc(new Date());
   const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Vdex//Production Deck//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:' + esc(name), 'X-PUBLISHED-TTL:PT1H', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H'];
-  for (const e of [...bookings.map(eventOf), ...extra]) {
+  for (const e of [...bookings.map(b => eventOf(b, d)), ...extra]) {
     out.push('BEGIN:VEVENT', 'UID:' + e.uid, 'DTSTAMP:' + now, 'LAST-MODIFIED:' + utc(new Date(Number(e.updatedAt) || Date.now())),
       e.allDay ? 'DTSTART;VALUE=DATE:' + dateOnly(e.start) : 'DTSTART:' + utc(e.start), e.allDay ? 'DTEND;VALUE=DATE:' + dateOnly(e.end) : 'DTEND:' + utc(e.end),
       'SUMMARY:' + esc(e.title), e.location && 'LOCATION:' + esc(e.location), 'DESCRIPTION:' + esc(e.description), 'STATUS:' + e.status, 'END:VEVENT');
@@ -56,9 +59,9 @@ export function icsFor(bookings, extra = [], name = CAL_NAME) {
   return out.filter(Boolean).map(fold).join('\r\n') + '\r\n';
 }
 // Deliverable due dates ride along as all-day events.
-export function dueEvents() {
+export function dueEvents(from = db) {
   const out = [];
-  for (const b of activeBookings()) for (const d of b.deliverables || []) if (d.due && d.status !== 'Delivered') out.push({ id: 'del:' + d.id, uid: `vdex-del-${d.id}@vdex.app`, title: `Deliver: ${d.name} — ${b.title}`, allDay: true, start: d.due, end: nextDay(d.due), location: '', description: `${b.title}${b.client ? ' for ' + b.client : ''}\nDeliverable: ${d.name}${d.duration ? ' (' + d.duration + ')' : ''}\nStatus: ${d.status}\n\nVdex booking ${b.id}`, status: 'CONFIRMED', updatedAt: b.updatedAt });
+  for (const b of active(from)) for (const d of b.deliverables || []) if (d.due && d.status !== 'Delivered') out.push({ id: 'del:' + d.id, uid: `vdex-del-${d.id}@vdex.app`, title: `Deliver: ${d.name} — ${b.title}`, allDay: true, start: d.due, end: nextDay(d.due), location: '', description: `${b.title}${b.client ? ' for ' + b.client : ''}\nDeliverable: ${d.name}${d.duration ? ' (' + d.duration + ')' : ''}\nStatus: ${d.status}\n\nVdex booking ${b.id}`, status: 'CONFIRMED', updatedAt: b.updatedAt });
   return out;
 }
 // Edit days ride along too, one event each, labelled so they are never mistaken for the shoot.
@@ -71,9 +74,9 @@ export function editEvents(bookings = activeBookings()) {
   }
   return out;
 }
-export const feedIcs = () => icsFor(activeBookings(), [...dueEvents(), ...editEvents()]);
+export const feedIcs = (d = db) => icsFor(active(d), [...dueEvents(d), ...editEvents(active(d))], CAL_NAME, d);
 export const FEED_NAME = 'vdex-bookings.ics';
-store.setAuxWriter(() => ({ name: FEED_NAME, text: feedIcs(), type: 'text/calendar' }));
+store.setAuxWriter(() => ({ name: FEED_NAME, text: feedIcs(own()), type: 'text/calendar' }));
 
 /* ------------------------------ quick links ------------------------------ */
 const q = o => new URLSearchParams(Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''))).toString();
@@ -121,8 +124,8 @@ const PHONE_KEY = 'logi-cal-phone';
 export const phoneLink = () => { try { const v = JSON.parse(localStorage.getItem(PHONE_KEY)); return v && typeof v === 'object' ? v : null; } catch { return null; } };
 const savePhone = v => { try { if (v) localStorage.setItem(PHONE_KEY, JSON.stringify(v)); else localStorage.removeItem(PHONE_KEY); } catch { /* blocked storage: the link lasts this visit */ } };
 const LINKS = {
-  account: { key: 'account', state: calState, get: () => db.calSync, adapter: () => { const cs = db.calSync; return cs && cs.provider && cs.provider !== 'apple' ? ADAPTERS[cs.provider] : null; }, name: () => NAMES[db.calSync?.provider] || db.calSync?.provider || '',
-    save: (calendarId, events) => update(d => { d.calSync = { ...d.calSync, calendarId, events, updatedAt: Date.now() }; }) },
+  account: { key: 'account', state: calState, get: () => own().calSync, adapter: () => { const cs = own().calSync; return cs && cs.provider && cs.provider !== 'apple' ? ADAPTERS[cs.provider] : null; }, name: () => NAMES[own().calSync?.provider] || own().calSync?.provider || '',
+    save: (calendarId, events) => updatePersonal(d => { d.calSync = { ...d.calSync, calendarId, events, updatedAt: Date.now() }; }) },
   phone: { key: 'phone', state: phoneState, get: phoneLink, adapter: () => (phoneLink() && native.calendar.available() ? apple : null), name: () => NAMES.apple,
     save: (calendarId, events) => savePhone({ ...(phoneLink() || {}), calendarId, events, updatedAt: Date.now() }) },
 };
@@ -133,7 +136,7 @@ const which = w => (w === 'phone' ? [LINKS.phone] : w === 'account' ? [LINKS.acc
 // calendar (an hour for a shoot with no finish, the next morning for an overnight one) is not an edit, and only a
 // start or an end that was moved in the calendar is written back.
 function patchFromEvent(b, r) {
-  const patch = {}, ev = eventOf(b), multi = endOf(b) > b.date;
+  const patch = {}, ev = eventOf(b, own()), multi = endOf(b) > b.date;
   const put = (k, v) => { if ((b[k] || '') !== (v || '')) patch[k] = v || undefined; };
   if (r.allDay) {
     if (!ev.allDay || r.start !== ev.start || r.end !== ev.end) {
@@ -183,11 +186,11 @@ async function runSync(link, interactive) {
   const mapping = { ...(cs.events || {}) }; let calendarId = cs.calendarId;
   try {
     calendarId = await ad.ensureCalendar(calendarId, interactive); link.reached = true;
-    const wanted = () => [...activeBookings().map(b => ({ key: b.id, e: eventOf(b) })), ...dueEvents().map(e => ({ key: e.id, e })), ...editEvents().map(e => ({ key: e.id, e }))];
+    const wanted = () => { const d = own(); return [...active(d).map(b => ({ key: b.id, e: eventOf(b, d) })), ...dueEvents(d).map(e => ({ key: e.id, e })), ...editEvents(active(d)).map(e => ({ key: e.id, e }))]; };
     const remote = await ad.list(calendarId, interactive, spanOf(wanted().map(w => w.e), mapping));
     const byLogi = new Map(remote.filter(r => r.logiId).map(r => [r.logiId, r]));
     // adopt events another device already created, so they are updated rather than duplicated
-    for (const r of remote) if (r.logiId && !mapping[r.logiId] && (byId('bookings', r.logiId) || r.logiId.startsWith('del:') || r.logiId.startsWith('edit:'))) mapping[r.logiId] = { id: r.id, hash: '', at: 0 };
+    for (const r of remote) if (r.logiId && !mapping[r.logiId] && (byId(own(), 'bookings', r.logiId) || r.logiId.startsWith('del:') || r.logiId.startsWith('edit:'))) mapping[r.logiId] = { id: r.id, hash: '', at: 0 };
     // pull: edits made in the calendar. The two clocks are never set against each other (this device's can be seconds or
     // minutes out, and Vdex's own push would then pass for a calendar edit and undo what was just changed here):
     //  - a booking changed in Vdex since its last push (its hash differs), or an event taken over without one, goes out
@@ -198,13 +201,13 @@ async function runSync(link, interactive) {
     const changes = [];
     for (const [bid, m] of Object.entries(mapping)) {
       if (bid.startsWith('del:') || bid.startsWith('edit:')) continue;
-      const r = byLogi.get(bid), b = byId('bookings', bid); if (!r || !b) continue;
-      if (!m.hash || hashOf(eventOf(b)) !== m.hash) continue;
+      const r = byLogi.get(bid), b = byId(own(), 'bookings', bid); if (!r || !b) continue;
+      if (!m.hash || hashOf(eventOf(b, own())) !== m.hash) continue;
       if (m.seen != null && r.updated && r.updated <= m.seen) continue;
       const p = patchFromEvent(b, r); if (p) changes.push([bid, p]);
       if ((m.seen || null) !== (r.updated || null)) mapping[bid] = { ...m, seen: r.updated || null, at: (m.at || 0) + 1 }; // a newer entry: the other devices take it (mergeDb), a device on 1.4.0 too, instead of each keeping its own
     }
-    if (changes.length) update(d => { for (const [bid, p] of changes) { const b = d.bookings.find(x => x.id === bid); if (b) { Object.assign(b, p); for (const k of ['endDate', 'start', 'end']) if (b[k] === undefined || b[k] === '') delete b[k]; b.updatedAt = Date.now(); } } });
+    if (changes.length) updatePersonal(d => { for (const [bid, p] of changes) { const b = d.bookings.find(x => x.id === bid); if (b) { Object.assign(b, p); for (const k of ['endDate', 'start', 'end']) if (b[k] === undefined || b[k] === '') delete b[k]; b.updatedAt = Date.now(); } } });
     // push: what the bookings are now, after the pull
     const want = wanted(), wantIds = new Set(want.map(w => w.key));
     for (const { key, e } of want) {
@@ -258,21 +261,21 @@ export async function connectCalendar(provider) {
   // The calendar Vdex made for this service before a Disconnect is used again (calendarFor names the service its id
   // belongs to): ensureCalendar makes a new one only when that one is gone, as with another account. Without it every
   // Disconnect and Connect left one more "Vdex bookings" calendar behind, with every booking in it.
-  update(d => { const was = d.calSync || {}; d.calSync = { ...was, provider, calendarId: (was.calendarFor || was.provider) === provider ? was.calendarId || null : null, calendarFor: provider, events: {}, updatedAt: Date.now() }; });
+  updatePersonal(d => { const was = d.calSync || {}; d.calSync = { ...was, provider, calendarId: (was.calendarFor || was.provider) === provider ? was.calendarId || null : null, calendarFor: provider, events: {}, updatedAt: Date.now() }; });
   await runSync(LINKS.account, true);
   if (/^Carry on in your web browser/.test(calState.error || '')) { toast(calState.error); return; } // carries on in the web browser (desktop app)
-  if (['error', 'needs-auth'].includes(calState.status) && (!db.calSync?.calendarId || !LINKS.account.reached)) { const msg = calState.error || 'Sign-in did not finish'; update(d => { d.calSync = { ...d.calSync, provider: null, updatedAt: Date.now() }; }); setState(calState, 'idle'); throw new Error(msg); }
+  if (['error', 'needs-auth'].includes(calState.status) && (!own().calSync?.calendarId || !LINKS.account.reached)) { const msg = calState.error || 'Sign-in did not finish'; updatePersonal(d => { d.calSync = { ...d.calSync, provider: null, updatedAt: Date.now() }; }); setState(calState, 'idle'); throw new Error(msg); }
 }
 export function disconnectCalendar(w = 'account') {
   if (w === 'phone') { savePhone(null); setState(phoneState, 'idle'); return; }
-  ADAPTERS[db.calSync?.provider]?.signOut?.(); update(d => { const was = d.calSync || {}; d.calSync = { ...was, provider: null, calendarFor: was.provider || was.calendarFor || null, events: {}, updatedAt: Date.now() }; }); setState(calState, 'idle'); // the calendar's id is kept for the next Connect
+  ADAPTERS[own().calSync?.provider]?.signOut?.(); updatePersonal(d => { const was = d.calSync || {}; d.calSync = { ...was, provider: null, calendarFor: was.provider || was.calendarFor || null, events: {}, updatedAt: Date.now() }; }); setState(calState, 'idle'); // the calendar's id is kept for the next Connect
 }
 
 // Push automatically after booking edits while a link is connected (only when a token is already in hand).
 let lastHash = '', pushTimer = null;
 subscribe(() => {
   if (!LINKS.account.adapter() && !LINKS.phone.adapter()) return;
-  const hsh = JSON.stringify(activeBookings().map(b => [b.id, b.updatedAt, (b.deliverables || []).length]));
+  const hsh = JSON.stringify(active(own()).map(b => [b.id, b.updatedAt, (b.deliverables || []).length]));
   if (hsh === lastHash) return; lastHash = hsh;
   clearTimeout(pushTimer); pushTimer = setTimeout(() => syncCalendar({ interactive: false }), 1500);
 });
@@ -396,7 +399,7 @@ export function calendarPanel() {
       h('button', { class: 'btn primary', disabled: !on, 'aria-label': `Connect ${name}`, onclick: () => connectCalendar(svc).then(draw).catch(e => toast(e.message)) }, 'Connect')); };
   const copy = url => async () => { try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { toast('Select the link and copy it'); } };
   const draw = () => {
-    const cs = db.calSync || {}, n = activeBookings().length, a = cloud.adapter, pl = phoneLink();
+    const cs = own().calSync || {}, n = activeBookings().length, a = cloud.adapter, pl = phoneLink();
     body.replaceChildren(
       h('div', { class: 'card' }, h('strong', null, 'Export once'),
         h('p', { class: 'small muted' }, `Save or share all ${n} active booking${n === 1 ? '' : 's'} as a calendar file. Any calendar app imports it.`),

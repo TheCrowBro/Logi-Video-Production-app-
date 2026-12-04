@@ -7,16 +7,24 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const app = await electron.launch({ args: ['desktop/main.js', '--no-sandbox'], cwd: repo, env: { ...process.env, NODE_OPTIONS: '', VDEX_TEST_NO_BROWSER: '1' }, timeout: 60000 });
-const win = await app.firstWindow({ timeout: 60000 });
+const win = await app.firstWindow({ timeout: 60000 }), app0win = win;
 const bad = []; win.on('console', m => { if (m.type() === 'error' || /Content Security Policy|Refused to/.test(m.text())) bad.push(m.text()); }); win.on('pageerror', e => bad.push('pageerror: ' + e.message));
 await win.waitForLoadState('domcontentloaded');
 const { TERMS_RECORD } = createRequire(import.meta.url)('./helpers.cjs');
-await win.evaluate(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); }, TERMS_RECORD); // no tour, terms agreed, no PIN set-up (a PIN left in the profile still asks below)
+await win.evaluate(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); }, TERMS_RECORD); // no tour, terms agreed, no PIN set-up (a PIN left in the profile still asks below)
 await win.reload();
 // A PIN left in this computer's test profile asks first; one from before longer PINs is then offered a new one, once, and is kept.
-const pastLock = async () => { if (!(await win.locator('.lock').count())) return; await win.keyboard.type('2468'); await win.waitForSelector('.pin-offer, #rolodex .drum-btn', { timeout: 30000 }); if (await win.locator('.pin-offer').count()) await win.getByRole('button', { name: 'Keep my current PIN' }).click(); };
+const pastLock = async (win = app0win) => { if (!(await win.locator('.lock').count())) return; await win.keyboard.type('2468'); await win.waitForSelector('.pin-offer, #rolodex .drum-btn', { timeout: 30000 }); if (await win.locator('.pin-offer').count()) await win.getByRole('button', { name: 'Keep my current PIN' }).click(); };
 await pastLock();
 await win.waitForSelector('#rolodex .drum-btn', { timeout: 30000 });
+// Vdex for Organisations is off in this copy of the app (desktop/org.json says so, and nothing switched it on for this
+// start): the page is told so, and the app's server passes nothing on to the organisation's server. What the page gets
+// at /org/… is what any address without a file gets, the app itself, as before there was a way through.
+const orgOff = await win.evaluate(async () => { const r = await fetch('/org/status', { cache: 'no-store' }); // (not an answer the browser kept from a start with organisations on)
+  return { flag: window.vdexDesktop.org, status: r.status, type: r.headers.get('content-type') || '', app: /<title>/i.test(await r.text()) }; });
+orgOff.post = (await fetch(new URL(win.url()).origin + '/org/auth/start', { method: 'POST', headers: { Origin: new URL(win.url()).origin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' }, body: '{}' })).status; // as the app's own page would send it
+const orgOffOk = orgOff.flag === false && orgOff.status === 200 && /^text\/html/.test(orgOff.type) && orgOff.app && orgOff.post === 405;
+console.log((orgOffOk ? 'PASS' : 'FAIL') + ' organisations are off in the desktop app until its own file switches them on: the page is told so, and nothing is passed on to the organisation\'s server —', JSON.stringify(orgOff));
 const info = await win.evaluate(async () => ({ url: location.href, bridge: !!window.vdexDesktop, state: window.vdexDesktop && (await window.vdexDesktop.updateState()).status, serviceWorkers: (await navigator.serviceWorker.getRegistrations()).length, licence: window.vdexDesktop && window.vdexDesktop.licence && (await window.vdexDesktop.licence.state()) }));
 // Sign-ins open in the web browser and come back through the local server, only for sign-ins the app started.
 const base = new URL(info.url).origin;
@@ -88,7 +96,7 @@ const browser = await chromium.launch();
 const inBrowser = {};
 try {
   const ctx = await browser.newContext();
-  await ctx.addInitScript(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); }, TERMS_RECORD);
+  await ctx.addInitScript(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); }, TERMS_RECORD);
   const tab = await ctx.newPage();
   const look = () => tab.evaluate(() => import('./js/licence.js').then(async m => { await m.initLicence(); const s = m.licenceState(), store = await import('./js/store.js'); return { bridge: !!window.vdexDesktop, mode: s && s.mode, trialLeft: s && s.trialLeft, canEdit: s && s.canEdit, paid: store.isPaid(), changed: store.update(d => { d.profile = { ...d.profile, name: 'Browser ' + Date.now() }; }) }; }));
   await tab.goto(base + '/'); await tab.waitForSelector('#rolodex .drum-btn', { timeout: 30000 });
@@ -124,6 +132,98 @@ await child.close().catch(() => {});
 const signinOk = Object.values(signin).every(Boolean);
 console.log((signinOk ? 'PASS' : 'FAIL') + ' desktop sign-ins open in the web browser and come back only for sign-ins the app started —', JSON.stringify(signin));
 await app.close();
-const ok = licenceOk && signinOk && priceOk && deletionOk && browserOk && oddOk && childOk && /^http:\/\/localhost:4783\d\/$/.test(info.url) && info.bridge && info.state === 'dev' && info.serviceWorkers === 0 && bad.length === 0;
+
+// ---- Vdex for Organisations: the way through the app's own server (desktop/main.js) ----
+// The app is started again with organisations switched on, as the owner's own start is (VDEX_ORG=1), and with a
+// stand-in for the organisation's server, which notes everything that reaches it. The app's own page reaches it at
+// /org/…; nothing else on the computer does, and nothing but /org/… is ever passed on.
+const http = await import('node:http'), cryptoN = await import('node:crypto');
+const seen = [], sockets = [];
+const standIn = http.createServer((req, res) => {
+  let body = ''; req.setEncoding('utf8'); req.on('data', c => { body += c; });
+  req.on('end', () => {
+    const p = new URL(req.url, 'http://x').pathname;
+    seen.push({ method: req.method, url: req.url, auth: req.headers.authorization || null, head: req.headers['x-org-head'] || null, cookie: req.headers.cookie || null, origin: req.headers.origin || null, type: req.headers['content-type'] || null, body });
+    if (p === '/org/status') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' }); return res.end('{"mode":"on","apps":"join"}'); }
+    if (p === '/org/t/x/push') { res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '7', 'Set-Cookie': 'k=v', 'X-Other': 'no' }); return res.end(JSON.stringify({ error: 'busy', retry: 7000 })); }
+    if (p === '/org/buy') { res.writeHead(302, { Location: `http://127.0.0.1:${standIn.address().port}/elsewhere` }); return res.end(); }
+    if (p === '/foreign.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<!doctype html><title>Another site</title>'); }
+    res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{"error":"not-found"}');
+  });
+});
+// The live connection: a WebSocket the stand-in accepts by hand. It greets, and answers "ping" with "pong".
+const frame = text => { const b = Buffer.from(text); return Buffer.concat([Buffer.from([0x81, b.length]), b]); };
+standIn.on('upgrade', (req, socket) => {
+  sockets.push({ url: req.url, origin: req.headers.origin || null, host: req.headers.host, cookie: req.headers.cookie || null });
+  const accept = cryptoN.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  socket.write(frame('hello'));
+  socket.on('data', d => { if ((d[0] & 0x0f) !== 1) return; const len = d[1] & 0x7f, mask = d.subarray(2, 6), text = Buffer.from(d.subarray(6, 6 + len).map((c, i) => c ^ mask[i % 4])).toString(); if (text === 'ping') socket.write(frame('pong')); });
+  socket.on('error', () => {});
+});
+await new Promise(r => standIn.listen(0, '127.0.0.1', r));
+const upstream = `http://127.0.0.1:${standIn.address().port}`;
+const app2 = await electron.launch({ args: ['desktop/main.js', '--no-sandbox'], cwd: repo, env: { ...process.env, NODE_OPTIONS: '', VDEX_TEST_NO_BROWSER: '1', VDEX_ORG: '1', VDEX_LICENCE_SITE: upstream }, timeout: 60000 });
+const win2 = await app2.firstWindow({ timeout: 60000 });
+const policy2 = []; win2.on('console', m => { if (/Content Security Policy|Refused to/.test(m.text())) policy2.push(m.text()); });
+await win2.waitForLoadState('domcontentloaded');
+await pastLock(win2);
+await win2.waitForSelector('#rolodex .drum-btn', { timeout: 30000 });
+const base2 = new URL(win2.url()).origin, org = {};
+const orgSeen = () => seen.filter(s => s.url.startsWith('/org')).length;
+// the app's own page: the answer, its status and the headers the page needs come back; the token and the body go out, a cookie never
+const own = await win2.evaluate(async () => {
+  document.cookie = 'vdex-test=1; path=/';
+  const s = await fetch('/org/status'), p = await fetch('/org/t/x/push?a=1', { method: 'POST', headers: { Authorization: 'Bearer token-1', 'Content-Type': 'application/json', 'X-Org-Head': '7' }, body: '{"items":[1]}' });
+  const buy = await fetch('/org/buy?p=ticket').then(r => 'answered ' + r.status, () => 'failed');
+  const other = await fetch('/licence/web/status').then(async r => ({ status: r.status, type: r.headers.get('content-type') || '' }));
+  const dots = await fetch('/org/../licence/admin', { method: 'POST', body: '{}' }).then(r => r.status, () => 'failed');
+  return { flag: window.vdexDesktop.org, status: await s.json(), cache: s.headers.get('cache-control'), push: p.status, retry: p.headers.get('retry-after'), cookie: p.headers.get('set-cookie'), extra: p.headers.get('x-other'), busy: await p.json(), buy, other, dots };
+});
+const pushed = seen.find(s => s.url === '/org/t/x/push?a=1') || {};
+org.flag = own.flag === true;
+org.passes = own.status.mode === 'on' && own.cache === 'public, max-age=300' && own.push === 429 && own.retry === '7' && own.busy.error === 'busy';
+org.carriesOnlyWhatIsNeeded = pushed.method === 'POST' && pushed.auth === 'Bearer token-1' && pushed.head === '7' && pushed.type === 'application/json' && pushed.body === '{"items":[1]}' && pushed.cookie === null && own.cookie === null && own.extra === null;
+org.noRedirect = own.buy === 'failed' && !seen.some(s => s.url === '/elsewhere'); // the server's redirect is not followed, and not handed to the page
+org.orgOnly = /^text\/html/.test(own.other.type) && own.dots === 405 && !seen.some(s => /^\/licence\/(web|admin)/.test(s.url)); // any other address of the site is the app's own answer, never passed on
+// the live connection, both ways, with the site's own name as its origin and no cookie
+const live = await win2.evaluate(() => new Promise(done => { const got = []; let ws; try { ws = new WebSocket(`ws://${location.host}/org/t/x/live?k=ticket`); } catch (e) { return done({ error: String(e) }); } ws.onmessage = e => { got.push(e.data); if (e.data === 'hello') ws.send('ping'); if (e.data === 'pong') { ws.close(); done({ got }); } }; ws.onerror = () => done({ error: 'error', got }); setTimeout(() => done({ error: 'timed out', got }), 8000); }));
+org.socket = JSON.stringify(live.got) === '["hello","pong"]' && sockets.length === 1 && sockets[0].url === '/org/t/x/live?k=ticket' && sockets[0].origin === upstream && sockets[0].host === new URL(upstream).host && sockets[0].cookie === null && policy2.length === 0;
+// Everything else on the computer: a request that names another page as its origin, one that names none (a program,
+// or an address typed into a browser), one whose Host is another site's (a name pointed at this computer), and a
+// socket from another page. None reaches the organisation's server, and each gets what it got before.
+const before = orgSeen(), socketsBefore = sockets.length;
+const netN = await import('node:net');
+const rawTo = (text, port = Number(new URL(base2).port)) => new Promise(res => { const s = netN.connect(port, '127.0.0.1', () => s.write(text)); let d = ''; s.on('data', c => { d += c; }); s.on('close', () => res(d.split('\r\n')[0] || 'no answer')); s.on('error', e => res('error ' + e.message)); setTimeout(() => { s.destroy(); res(d.split('\r\n')[0] || 'no answer'); }, 4000); });
+const foreign = {
+  otherOrigin: await fetch(base2 + '/org/status', { headers: { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site' } }).then(async r => r.status + ' ' + (/<title>/i.test(await r.text()) ? 'the app' : 'something else')),
+  otherOriginPost: (await fetch(base2 + '/org/t/x/push', { method: 'POST', headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' }, body: '{}' })).status,
+  noOrigin: await fetch(base2 + '/org/status').then(async r => r.status + ' ' + (/<title>/i.test(await r.text()) ? 'the app' : 'something else')),
+  noOriginPost: (await fetch(base2 + '/org/t/x/push', { method: 'POST', body: '{}' })).status,
+  sameSiteOnly: (await fetch(base2 + '/org/t/x/push', { method: 'POST', headers: { 'Sec-Fetch-Site': 'same-site' }, body: '{}' })).status,
+  otherHost: await rawTo(`POST /org/t/x/push HTTP/1.1\r\nHost: evil.example:${new URL(base2).port}\r\nOrigin: ${base2}\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`),
+  socket: await rawTo(`GET /org/t/x/live?k=ticket HTTP/1.1\r\nHost: ${new URL(base2).host}\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`),
+  socketNoOrigin: await rawTo(`GET /org/t/x/live?k=ticket HTTP/1.1\r\nHost: ${new URL(base2).host}\r\nSec-Fetch-Site: same-origin\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`), // a browser always names the page a socket comes from
+  socketElsewhere: await rawTo(`GET /index.html HTTP/1.1\r\nHost: ${new URL(base2).host}\r\nOrigin: ${base2}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`),
+};
+// …and a real page of another site, in a real browser, trying every way a page has
+const other = await chromium.launch();
+try {
+  const tab = await (await other.newContext()).newPage();
+  await tab.goto(upstream + '/foreign.html');
+  foreign.page = await tab.evaluate(async to => {
+    const tryFetch = (path, init) => fetch(to + path, init).then(r => r.type + ' ' + r.status, () => 'failed');
+    const ws = await new Promise(done => { let w; try { w = new WebSocket(to.replace('http', 'ws') + '/org/t/x/live?k=ticket'); } catch (e) { return done('refused'); } w.onopen = () => done('open'); w.onmessage = () => done('message'); w.onerror = () => done('refused'); setTimeout(() => done('nothing'), 5000); });
+    return { get: await tryFetch('/org/status', { mode: 'no-cors' }), post: await tryFetch('/org/t/x/push', { method: 'POST', mode: 'no-cors', body: '{}' }), cors: await tryFetch('/org/t/x/push', { method: 'POST', headers: { Authorization: 'Bearer stolen' }, body: '{}' }), ws };
+  }, base2);
+} finally { await other.close(); }
+org.refusesOthers = orgSeen() === before && sockets.length === socketsBefore
+  && foreign.otherOrigin === '200 the app' && foreign.otherOriginPost === 405 && foreign.noOrigin === '200 the app' && foreign.noOriginPost === 405 && foreign.sameSiteOnly === 405
+  && foreign.otherHost === 'HTTP/1.1 405 Method Not Allowed' && foreign.socket === 'HTTP/1.1 404 Not Found' && foreign.socketNoOrigin === 'HTTP/1.1 404 Not Found' && foreign.socketElsewhere === 'HTTP/1.1 404 Not Found'
+  && foreign.page.ws === 'refused' && foreign.page.cors === 'failed';
+await app2.close(); standIn.close();
+const orgOk = Object.values(org).every(Boolean);
+console.log((orgOk ? 'PASS' : 'FAIL') + ' switched on, the desktop app passes its own page\'s /org/ requests and live connection to the organisation\'s server, and nothing else from anywhere —', JSON.stringify({ org, own, pushed, live, sockets, foreign, policy2 }));
+const ok = orgOffOk && orgOk && licenceOk && signinOk && priceOk && deletionOk && browserOk && oddOk && childOk && /^http:\/\/localhost:4783\d\/$/.test(info.url) && info.bridge && info.state === 'dev' && info.serviceWorkers === 0 && bad.length === 0;
 console.log((ok ? 'PASS' : 'FAIL') + ' desktop app launches, serves locally, exposes the update bridge, keeps no service worker, no errors —', JSON.stringify(info), bad.join(' | '));
 process.exit(ok ? 0 : 1);

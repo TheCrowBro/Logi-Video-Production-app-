@@ -1,5 +1,5 @@
 import { h, empty, fmtShort, safeUrl, telUrl, parseISO, daysUntil, todayISO } from '../util.js';
-import { db, byId, upsert, update, remove, activeBookings, endOf } from '../store.js';
+import { db, byId, upsert, update, remove, activeBookings, endOf, subscribe } from '../store.js';
 import { openForm } from '../form.js';
 import { miniMap, mapButtons, hasGeo } from '../map.js';
 
@@ -11,6 +11,7 @@ export const TYPES = ['Studio', 'Office / corporate', 'Residential', 'Outdoor / 
 const PERM_LABEL = { allowed: 'Allowed', ask: 'Needs approval', no: 'Not allowed' };
 const PERM_ICON = { allowed: '✓', ask: '?', no: '✕' };
 const S = { view: 'list', id: null, q: '' };
+subscribe(r => { if (r === 'space') Object.assign(S, { view: 'list', id: null, q: '' }); });
 
 // Which of your equipment categories each venue permission governs.
 // A category is typed freely, so it is read without its capitals or a plural s: "drones" and "Drone" are one.

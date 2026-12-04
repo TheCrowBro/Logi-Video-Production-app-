@@ -1,8 +1,12 @@
-// A tiny, explicit bridge for the page: the desktop app's version and update controls, sign-ins in the web browser, and
-// the licence. Nothing else from Node.
+// A tiny, explicit bridge for the page: the desktop app's version and update controls, sign-ins in the web browser, the
+// licence, and whether this copy of the app has Vdex for Organisations switched on. Nothing else from Node.
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('vdexDesktop', {
   platform: process.platform,
+  // Vdex for Organisations: false in every installer until desktop/org.json says otherwise (desktop/main.js reads it and
+  // hands it over as an argument: this script is sandboxed and can read no file). It only lets the page ask the server
+  // whether teams are on; nothing shows unless the server says so.
+  org: process.argv.includes('--vdex-org'),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   updateState: () => ipcRenderer.invoke('updates:state'),
   installUpdate: () => ipcRenderer.invoke('updates:install'),

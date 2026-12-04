@@ -113,7 +113,46 @@ export function redrawKeeping(root, draw, { typed: keep = true } = {}) {
   const now = [...root.querySelectorAll(CONTROLS)].filter(x => controlKey(x) === key), sure = now.length === twins.length && at >= 0, again = sure ? now[at] : now[0];
   if (!again) return;
   again.focus({ preventScroll: true });
-  if (typed && sure && again.value !== typed.value) { again.value = typed.value; if (typed.start != null) try { again.setSelectionRange(typed.start, typed.end); } catch { /* no cursor in this kind of box */ } }
+  // The cursor and the selection come back also when the text is the same: a new box has neither, so a name selected
+  // to be typed over would otherwise be added to (a box chosen with Tab, or tapped and selected, as a sync redraws it).
+  if (typed && sure) { if (again.value !== typed.value) again.value = typed.value; if (typed.start != null) try { again.setSelectionRange(typed.start, typed.end); } catch { /* no cursor in this kind of box */ } }
+}
+
+// Not under a press: a page or part drawn again between a press and its release takes the pressed control away, so the
+// click never comes (and a box that saves as it is left, left by that press, shows what is stored). unpressed(draw)
+// draws now, or once the press has ended, once however often it was asked; never held past 0.7 s from the latest press
+// (the timer belongs to its press). A press is each pointer down and Space held on a button. A lift that can be a tap
+// (the only finger or pen down, kept within 8 px, Android's tap slop, its moves not taken by the page for a drag) clicks
+// after it, where it was: the draw waits for that click (or 0.3 s), so it cannot move another control under the finger
+// first. Any other lift releases at once: no click comes for it (Chromium sends none while another finger is down).
+let downAt = 0, heldTimer = 0, tapWait = 0; const held = new Set(), down = new Map();
+const drawHeld = () => { for (const f of [...held]) { held.delete(f); try { unpressed(f); } catch (e) { setTimeout(() => { throw e; }); } } };
+const release = () => { downAt = 0; down.clear(); clearTimeout(heldTimer); heldTimer = 0; clearTimeout(tapWait); tapWait = 0; if (held.size) setTimeout(drawHeld, 0); };
+const press = (id, first, e) => {
+  clearTimeout(tapWait); tapWait = 0; if (first) down.clear();
+  down.set(id, e ? [e.clientX, e.clientY] : []); downAt = Date.now();
+  if (held.size) { clearTimeout(heldTimer); heldTimer = setTimeout(release, 700); }
+};
+const far = (e, p) => Math.hypot(e.clientX - p[0], e.clientY - p[1]) > 8;
+const lift = (id, e) => {
+  const p = down.get(id); if (!down.delete(id) && id === 'key') return;
+  if (!e || !/touch|pen/.test(e.pointerType) || !p?.length || far(e, p) || down.size) return release();
+  clearTimeout(heldTimer); heldTimer = 0; clearTimeout(tapWait); tapWait = setTimeout(release, Math.min(300, 700 - (Date.now() - downAt)));
+};
+document.addEventListener('pointerdown', e => press(e.pointerId, e.isPrimary, e), true);
+// a move the page took for a drag (a strip picked up on the stripboard: its listener on the window runs first) is no tap
+// however little the finger went: the board scrolls under a finger held in the screen's edge
+document.addEventListener('pointermove', e => { const p = down.get(e.pointerId); if (p && (e.defaultPrevented || far(e, p))) p.length = 0; }, true);
+document.addEventListener('pointerup', e => lift(e.pointerId, e), true);
+document.addEventListener('pointercancel', e => lift(e.pointerId), true);
+document.addEventListener('click', () => { if (tapWait) release(); }, true);
+const SPACED = 'button, summary, [role=button], input[type=checkbox], input[type=radio], input[type=button], input[type=submit], input[type=reset], input[type=file], input[type=color]';
+document.addEventListener('keydown', e => { if (e.key === ' ' && !e.repeat && e.target.matches && e.target.matches(SPACED)) press('key'); }, true);
+document.addEventListener('keyup', e => { if (e.key === ' ') lift('key'); }, true);
+document.addEventListener('focusout', () => { if (down.has('key')) lift('key'); }, true);
+export function unpressed(draw) {
+  if ((tapWait || down.size) && Date.now() - downAt < 700) { held.add(draw); if (!heldTimer && !tapWait) heldTimer = setTimeout(release, 700 - (Date.now() - downAt)); return; }
+  held.delete(draw); draw();
 }
 
 const sheetStack = []; // open sheets, newest last: only the top one answers Escape and keeps Tab inside it

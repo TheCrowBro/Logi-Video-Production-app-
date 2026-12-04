@@ -5,7 +5,7 @@ import { uid, ymd, toast, announce } from './util.js';
 import { fileAdapter, dropboxAdapter, gdriveAdapter, icloudAdapter, onedriveAdapter, webdavAdapter, dropboxBegin, dropboxFinish, icloudFinish, microsoftFinish } from './providers.js';
 
 const KEY = 'logi-db-v1';
-const blank = () => ({
+export const blankDb = () => ({
   version: 1, updatedAt: 0,
   profile: { name: '', business: '', title: '', phone: '', email: '', website: '', location: '', currency: '$', bio: '' },
   bookings: [], crew: [], gear: [], insurance: [], kits: [], venues: [], logs: [], shifts: [],
@@ -23,7 +23,7 @@ function load() {
     const raw = JSON.parse(localStorage.getItem(KEY));
     if (raw && typeof raw === 'object') return normalise(raw);
   } catch { /* fall through */ }
-  return blank();
+  return blankDb();
 }
 
 // Older copies kept rented gear under booking.hires; hires are now the people hired for the job and the gear lives
@@ -49,7 +49,7 @@ const recs = v => (Array.isArray(v) ? v.filter(rec) : []);
 // a year does not bring back, on every device, what was deleted while it was away.
 const MARKS_KEPT = 3 * 365 * 864e5;
 function normalise(raw) {
-  const b = blank();
+  const b = blankDb();
   return {
     ...b, ...raw,
     profile: { ...b.profile, ...(raw.profile || {}) },
@@ -71,12 +71,20 @@ function normalise(raw) {
   };
 }
 
-export let db = load();
+// `db` is the person's own copy (`mine`) or, while showSpace() shows one, a team's. Saving, the sync, the vault and
+// backups are always about `mine`.
+let mine = load(), space = null, teamRev = 0;
+export let db = mine;
+const keep = d => { mine = d; if (!space) db = d; };
+export const personalDb = () => mine, personalUpdatedAt = () => Number(mine.updatedAt) || 0, spaceShown = () => (space ? space.id : null);
+// next: { id, db, gate(opts), can(what), allows(what), changed() }, or nothing
+export function showSpace(next) { space = next || null; db = space ? space.db : mine; rev++; teamRev++; emit('space'); }
+export const can = what => !space || !space.can || space.can(what);
 // The app lock seals the plaintext copy while the app is hidden or locked; writes then wait in memory for the unseal.
 let sealed = false, dirty = false, pendingSync = false, rev = 0;
-export const revision = () => rev;
+export const revision = () => rev, vaultRevision = () => rev - teamRev; // the second: `mine` alone (the vault)
 export const isSealed = () => sealed;
-export const serialize = () => JSON.stringify(db);
+export const serialize = () => JSON.stringify(mine);
 // Unlocking runs what waited: deferred work is a full sync, which reads and merges what is in the cloud before writing.
 // A window that was sealed did not hear what another window of Vdex saved meanwhile (the storage listener below skips
 // a sealed window). The plain copy on the disk may hold that work, and nothing else may: with the storage nearly
@@ -86,14 +94,14 @@ export const serialize = () => JSON.stringify(db);
 function takeDisk() {
   if (erased) return;
   let theirs; try { const raw = localStorage.getItem(KEY); if (!raw) return; theirs = normalise(JSON.parse(raw)); } catch { return; }
-  const merged = mergeDb(db, theirs);
-  if (JSON.stringify(merged) === JSON.stringify(db)) return;
-  db = merged; rev++; if (!sameCopy(merged, theirs)) dirty = true;
+  const merged = mergeDb(mine, theirs);
+  if (JSON.stringify(merged) === JSON.stringify(mine)) return;
+  keep(merged); rev++; if (!sameCopy(merged, theirs)) dirty = true;
   emit();
 }
 export function setSealed(on, fresh = false) { const was = sealed; if (on && writeQueued) writeNow(); sealed = on; if (!on) { if (was && !fresh) takeDisk(); if (dirty) { dirty = false; persistLocal(); } if (pendingSync) { pendingSync = false; sync({ quiet: true }); } } }
 export function flush() { rev++; writeNow(); }
-export function reload() { db = load(); rev++; emit(); }
+export function reload() { keep(load()); rev++; emit(); }
 export const touch = () => { rev++; emit(); };
 const subs = new Set();
 export const subscribe = fn => { subs.add(fn); return () => subs.delete(fn); };
@@ -117,7 +125,7 @@ function notSaved(e) {
 function writeNow() {
   writeQueued = false;
   if (sealed) { dirty = true; return; }
-  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { notSaved(e); }
+  try { localStorage.setItem(KEY, JSON.stringify(mine)); } catch (e) { notSaved(e); }
 }
 function persistLocal() {
   rev++;
@@ -132,10 +140,11 @@ let gate = null;
 export const setGate = fn => { gate = typeof fn === 'function' ? fn : null; };
 
 // Whether a change would be accepted now (and, when not, the gate explains why). Forms check it before closing.
-export const canChange = () => !gate || gate({ form: true });
+const ask = o => (space ? space.gate(o) : !gate || gate(o));
+export const canChange = () => ask({ form: true });
 // The same question asked without a word to the person: for side effects of something that is allowed anyway
 // (marking a call sheet sent when it is printed), which are simply skipped when Vdex is read-only.
-export const canChangeQuietly = () => !gate || gate({ quiet: true });
+export const canChangeQuietly = () => ask({ quiet: true });
 
 // Redraws the page from what is stored (after a refused change, so a ticked box or a typed field shows the stored
 // value again). 'stored': the page does not put back what was being typed (js/app.js), as it does after other changes.
@@ -202,16 +211,21 @@ function outrank(d, top, fresh, now) {
 // change made here: the linked device would take the moved copy, send it back, and each would move the other's on
 // for ever. And the copy's own time rises to the newest of them, so that a change made here afterwards counts as
 // later than what came in.
-export function update(fn, { keepTimes = false } = {}) {
-  if (gate && !gate()) return false;
+// A shown team's copy is changed and stamped the same way, behind its own gate, and the team is told (changed()) in
+// place of the save and the sync.
+export function update(fn, opts) { return change(db, fn, opts); }
+export function updatePersonal(fn, opts) { return change(mine, fn, opts); }
+function change(db, fn, { keepTimes = false } = {}) {
+  const own = db === mine;
+  if (own ? gate && !gate() : !space.gate()) return false;
   const seen = Number(db.updatedAt) || 0, ahead = !keepTimes && seen > Date.now();
   const before = ahead ? new Map([...stamps(db)].map(([k, o, f]) => [k, o[f]])) : null, top = ahead ? newestOf(db) : null;
   fn(db);
   const now = Date.now(), high = ahead ? outrank(db, top, (k, v) => before.get(k) !== v, now) : 0;
   db.updatedAt = Math.max(now, Number(db.updatedAt) || 0, high, keepTimes ? newestIn(db) : 0);
-  persistLocal();
+  if (own) persistLocal(); else { rev++; teamRev++; space.changed(); }
   emit();
-  schedulePush();
+  if (own) schedulePush();
   return true;
 }
 
@@ -299,8 +313,9 @@ export const gearClash = (booking, gearId) => {
 // list the file does carry, empty or not, replaces the one here.
 export const carries = (data, k) => { const v = data && typeof data === 'object' ? data[k] : null; return LISTS.includes(k) || k === 'logs' ? Array.isArray(v) : ['profile', 'billing', 'priceList', 'templates', 'calSync', 'deleted'].includes(k) ? !!v && typeof v === 'object' : v != null; };
 export function replaceAll(data) {
+  if (space) showSpace(null); // a backup is the person's own
   const was = db, now = Date.now(), top = newestOf(was), has = k => carries(data, k);
-  db = normalise(data);
+  keep(normalise(data));
   for (const k of Object.keys(was)) if (!has(k) && k !== 'version' && k !== 'updatedAt') db[k] = was[k];
   for (const list of LISTS) if (has(list)) db[list] = (db[list] || []).map(x => (x && typeof x === 'object' ? { ...x, updatedAt: now } : x));
   if (has('bookings')) db.bookings = db.bookings.map(b => {
@@ -338,7 +353,7 @@ function markGone(was, now, at) {
   });
 }
 
-export function exportJSON() { return JSON.stringify(db, null, 2); }
+export function exportJSON() { return JSON.stringify(mine, null, 2); }
 
 // Wipe this device: unlink storage first so the cloud copy is left alone.
 export async function eraseAll() {
@@ -348,7 +363,8 @@ export async function eraseAll() {
   // next is an erase, not a save for that window to merge its own copy into and write back. The plain copy goes
   // before the word does, so that a full storage has room for it.
   lsSet(KEY, null); lsSet(ERASING, String(Date.now()));
-  db = blank(); db.updatedAt = Date.now();
+  if (space) showSpace(null);
+  keep(blankDb()); db.updatedAt = Date.now();
   sealed = false; dirty = false;
   persistLocal(); emit();
   // The lock's vault, PIN and backup marks go too, otherwise the next start would bring the old data back; and so does
@@ -356,14 +372,22 @@ export async function eraseAll() {
   // location caches, the fingerprint or face key), except plain preferences and the terms already agreed to. The
   // licence sign-in stays: Sign out under About & Licence gives it up (terms section 17).
   try { dispatchEvent(new Event('vdex-erased')); } catch { /* ignore */ } // the lock lets go of its key first: no vault rewrite, no seal on the way out
-  const KEEP = new Set(['logi-terms', 'logi-prefs', 'logi-tour', 'logi-tour-at', 'logi-tab', 'logi-units', 'logi-wx-units', 'logi-stdday', 'logi-breakdefault', 'logi-notify', 'logi-hours-range', 'logi-eyeh', 'logi-decl', 'logi-lock-setup']);
+  const KEEP = new Set(['logi-terms', 'logi-prefs', 'logi-tour', 'logi-tour-at', 'logi-tab', 'logi-cal-view', 'logi-units', 'logi-wx-units', 'logi-stdday', 'logi-breakdefault', 'logi-notify', 'logi-hours-range', 'logi-eyeh', 'logi-decl', 'logi-lock-setup']);
   try { const keys = []; for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); keys.filter(k => k && (k.startsWith('logi-') || k.startsWith('msal.')) && !KEEP.has(k)).forEach(k => localStorage.removeItem(k)); } catch { /* blocked storage */ }
   try { await new Promise(res => { const r = indexedDB.deleteDatabase('logi'); r.onsuccess = r.onerror = r.onblocked = () => res(); }); } catch { /* ignore */ }
+  await dropTeam();
   try { sessionStorage.setItem('logi-wiped', 'Everything on this device was erased.'); } catch { /* ignore */ } // the PIN set-up that follows says so, as after Erase this device on the lock screen
   setTimeout(() => location.reload(), 600);
 }
 
+// A team's sealed copy and the mark that keeps its files offline (sw.js) go with an erase, and with a wipe (js/lock.js).
+export async function dropTeam() {
+  try { await new Promise(res => { const r = indexedDB.deleteDatabase('logi-team'); r.onsuccess = r.onerror = r.onblocked = () => res(); }); } catch { /* ignore */ }
+  try { await caches.delete('logi-org'); } catch { /* no cache storage here */ }
+}
+
 export function loadSample() {
+  if (space) showSpace(null);
   const d = new Date(); const iso = (off) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + off); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
   const venueA = uid(), todayJob = uid(), past0 = uid(), past1 = uid(), past2 = uid(), past3 = uid();
   // worked days for the hours chart: [booking, days ago, start h, end h, break min]
@@ -383,7 +407,7 @@ export function loadSample() {
     { id: uid(), name: 'Mika Dahl', role: 'Gaffer', phone: '+1 555 0103', email: '', link: 'https://example.com/mika', rate: 425, rateUnit: 'day', notes: '' },
     { id: uid(), name: 'Priya Nair', role: 'Editor', phone: '', email: 'priya@example.com', link: 'https://example.com/priya', rate: 55, rateUnit: 'hour', notes: '' },
   ];
-  db = normalise({
+  keep(normalise({
     ...db,
     gear, crew,
     bookings: [
@@ -410,7 +434,7 @@ export function loadSample() {
       { id: uid(), type: 'Public Liability', provider: 'ProShield Mutual', policy: 'PL-991302', cover: 2000000, premium: 210, renewal: iso(200), phone: '+1 555 0900', claims: '', link: '', notes: '' },
     ],
     profile: { ...db.profile, name: db.profile.name || 'Your Name', business: db.profile.business || 'Your Studio', title: 'Videographer / DOP', phone: db.profile.phone || '+1 555 0100', email: db.profile.email || 'you@example.com', website: db.profile.website || 'https://example.com', updatedAt: now }, // changed now: a linked device takes it, instead of each keeping its own for ever
-  });
+  }));
   // What the examples replace is marked deleted and the examples count as made now, so a linked device ends with the
   // examples too, not with both (the shifts keep their own times: the hours chart reads them).
   for (const list of ['bookings', 'crew', 'gear', 'kits', 'venues', 'insurance']) db[list] = db[list].map(x => ({ ...x, updatedAt: now }));
@@ -472,7 +496,7 @@ if (lastPaid === 'ro') {
   gate = ({ quiet = false } = {}) => { if (!quiet && Date.now() - input < 3000 && Date.now() - said > 5e3) { said = Date.now(); toast(CHECKING); announce('Vdex is read-only. Nothing was changed.'); } return false; };
 }
 export const isPaid = () => paid;
-export const linksAllowed = () => paid || links;
+export const linksAllowed = () => (space ? space.allows('link') === true : paid || links);
 export const backupsAllowed = () => paid || Date.now() < backupUntil;
 export const backupsUntil = () => (paid ? 0 : backupUntil); // when saving backups stops here, while a licence's 30 days run
 export function setPaid(on, prompt, more = {}) {
@@ -490,6 +514,7 @@ const NO_CHECK = 'Vdex could not load the part of itself that checks the licence
 // True when this device may (licensed, or licences not switched on; for 'link' and 'prompter' also the trial, for 'backup' also the
 // 30 days after a licence ended here); otherwise explains, offering a licence, and false.
 export function requirePaid(what) {
+  if (space) { const a = space.allows(what); if (a !== true && a) toast(a); return a === true; } // a team's own rules and words
   if (may(what)) return true;
   if (paidPrompt) paidPrompt(what);
   else loadLicence().then(() => { if (may(what)) return; if (paidPrompt) paidPrompt(what); else toast(L.waiting ? NO_CHECK : 'This comes with a Vdex licence.'); });
@@ -498,7 +523,7 @@ export function requirePaid(what) {
 // The same for a button that can wait a moment: the licence loads just after Vdex starts, and is known by the answer
 // (the last answer this device saw is not taken on trust here).
 export async function requireLicence(what) {
-  await loadLicence();
+  if (!space) await loadLicence();
   return requirePaid(what);
 }
 
@@ -558,11 +583,11 @@ export async function initCloud() {
   try {
     const intent = await microsoftFinish();
     if (intent === 'onedrive') { lsSet('logi-provider', 'onedrive'); cloud.notice = ''; say('Connected to OneDrive'); }
-    else if (intent === 'calendar') { update(d => { const was = d.calSync || {}; d.calSync = { ...was, provider: 'microsoft', calendarId: (was.calendarFor || was.provider || 'microsoft') === 'microsoft' ? was.calendarId || null : null, calendarFor: 'microsoft', updatedAt: Date.now() }; }); /* a calendar id kept from another service's link is not Outlook's */ say('Connected to Outlook'); import('./calendar.js').then(m => m.syncCalendar({ interactive: false })).catch(() => {}); }
+    else if (intent === 'calendar') { updatePersonal(d => { const was = d.calSync || {}; d.calSync = { ...was, provider: 'microsoft', calendarId: (was.calendarFor || was.provider || 'microsoft') === 'microsoft' ? was.calendarId || null : null, calendarFor: 'microsoft', updatedAt: Date.now() }; }); /* a calendar id kept from another service's link is not Outlook's */ say('Connected to Outlook'); import('./calendar.js').then(m => m.syncCalendar({ interactive: false })).catch(() => {}); }
   } catch (e) {
     cloud.notice = e.message; say(e.message);
     if (e.intent === 'onedrive' && e.first && lsGet('logi-provider') === 'onedrive') lsSet('logi-provider', null);
-    if (e.intent === 'calendar' && !db.calSync?.calendarId) update(d => { d.calSync = { ...d.calSync, provider: null, updatedAt: Date.now() }; });
+    if (e.intent === 'calendar' && !mine.calSync?.calendarId) updatePersonal(d => { d.calSync = { ...d.calSync, provider: null, updatedAt: Date.now() }; });
   }
   try {
     const provider = lsGet('logi-provider');
@@ -610,7 +635,8 @@ let erased = false;
 export function erasedElsewhere() {
   if (erased) return; erased = true;
   clearTimeout(timer); cloud.adapter = null;
-  db = blank(); dirty = false; rev++;
+  if (space) showSpace(null);
+  keep(blankDb()); dirty = false; rev++;
   try { dispatchEvent(new Event('vdex-erased')); } catch { /* ignore */ }
   try { sessionStorage.setItem('logi-wiped', 'Everything on this device was erased.'); } catch { /* ignore */ }
   setTimeout(() => location.reload(), 700);
@@ -620,9 +646,9 @@ try {
     if (e.key === ERASING && e.newValue) return erasedElsewhere();
     if (e.key !== KEY || !e.newValue || sealed || erased) return;
     let theirs; try { theirs = normalise(JSON.parse(e.newValue)); } catch { return; }
-    const merged = mergeDb(db, theirs);
-    if (JSON.stringify(merged) === JSON.stringify(db)) return;
-    db = merged; rev++; emit();
+    const merged = mergeDb(mine, theirs);
+    if (JSON.stringify(merged) === JSON.stringify(mine)) return;
+    keep(merged); rev++; emit();
     if (!sameCopy(merged, theirs)) persistLocal();
   });
 } catch { /* no page */ }
@@ -769,10 +795,10 @@ async function runSync({ ask = false, quiet = false } = {}) {
     cloud.damaged = null;
     if (cloud.paused) return setStatus('paused'); // paused while reading: nothing is merged or written
     if (!remote) return await push();
-    const theirs = normalise(remote), merged = mergeDb(db, theirs);
-    const localChanged = JSON.stringify(merged) !== JSON.stringify(db);
+    const theirs = normalise(remote), merged = mergeDb(mine, theirs);
+    const localChanged = JSON.stringify(merged) !== JSON.stringify(mine);
     const remoteStale = !sameCopy(merged, theirs);
-    if (localChanged) { db = merged; persistLocal(); emit(); }
+    if (localChanged) { keep(merged); persistLocal(); emit(); }
     if (remoteStale) await push();
     else {
       if (localChanged) await writeFeed(a); // what came in from another device goes into the calendar feed this device keeps
@@ -797,7 +823,7 @@ export async function replaceDamagedCopy() {
 }
 // The calendar feed, where this storage keeps one and it is switched on.
 async function writeFeed(a) {
-  if (!a || !(db.calSync?.feed && auxWriter && a.writeAux) || cloud.adapter !== a) return; // (no storage: unlinked while the caller was reading)
+  if (!a || !(mine.calSync?.feed && auxWriter && a.writeAux) || cloud.adapter !== a) return; // (no storage: unlinked while the caller was reading)
   try { await a.writeAux(auxWriter()); cloud.feedError = ''; } catch (e) { cloud.feedError = e.message; }
 }
 
@@ -827,7 +853,7 @@ async function pushNow() {
 export async function setFeed(on) {
   if (on) mustBePaid();
   if (on && cloud.adapter?.enableFeed) await cloud.adapter.enableFeed();
-  update(d => { d.calSync = { ...d.calSync, feed: !!on, updatedAt: Date.now() }; });
+  updatePersonal(d => { d.calSync = { ...d.calSync, feed: !!on, updatedAt: Date.now() }; });
   if (on) await sync();
 }
 export async function createFeedFile() { // local-file storage: pick where the feed file lives (same synced folder)
@@ -928,7 +954,7 @@ export async function eraseCloudCopy() {
   cloud.adapter = a; await unlinkCloud(); return n;
 }
 export async function unlinkCloud() {
-  cloud.adapter?.signOut?.({ keepToken: db.calSync?.provider === 'microsoft' }); // the Outlook link shares the Microsoft sign-in
+  cloud.adapter?.signOut?.({ keepToken: mine.calSync?.provider === 'microsoft' }); // the Outlook link shares the Microsoft sign-in
   cloud.adapter = null; cloud.auxName = ''; cloud.feedUrl = ''; cloud.backupError = ''; cloud.damaged = null; lsSet('logi-feed-url', null);
   await kv('readwrite', s => s.delete('auxHandle'));
   lsSet('logi-provider', null);

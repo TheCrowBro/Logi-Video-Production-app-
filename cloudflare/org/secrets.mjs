@@ -1,0 +1,149 @@
+// Vdex for Organisations, the server: its settings, its clock and the keys it makes from its two secrets
+// (docs/organisations-design.md §4.4, §6.2, §10.3). A leaf module: the Worker and the three objects all import it, and
+// it imports only what devices run too (js/org/proto.js, js/org/keys.js).
+//
+//   ORG_SECRET        never changed. From it: k_addr (address hashes, trial names, requester tags) and k_mail (the seal
+//                     on an address that waits in a mail queue, and on the admin's address).
+//   ORG_TOKEN_SECRET  can be changed (every device then signs in again). From it: k_token (sign-in tokens) and
+//                     k_ticket (socket tickets, purchase tickets, the "don't invite this address again" link).
+//
+// Each is 32 random bytes or more, base64. Their values are written nowhere in the repository; the tests make their
+// own at run time. None of the four keys leaves this module.
+import { ERR, LIMITS, PLACES } from '../../js/org/proto.js';
+import { b64u, canon, utf8 } from '../../js/org/keys.js';
+
+/* ------------------------------------------- settings, clock, limits ------------------------------------------- */
+// The one seam the tests reach through (tests/org-worker-entry.mjs, and nothing else, writes to it): a clock that can
+// be moved, Worker variables that can be changed while the Worker runs, and limits that can be made small enough to
+// reach. Live, all three stay empty, and every answer below is the real one.
+export const testing = { skew: 0, vars: {}, limits: {} };
+export const now = () => Date.now() + testing.skew;
+export const conf = (env, name) => (Object.prototype.hasOwnProperty.call(testing.vars, name) ? testing.vars[name] : env[name]);
+export const limit = (name, real) => (Object.prototype.hasOwnProperty.call(testing.limits, name) ? testing.limits[name] : real === undefined ? LIMITS[name] : real);
+export const DAY = 86400e3;
+export const dayOf = (t = now()) => new Date(t).toISOString().slice(0, 10);
+export const untilTomorrow = (t = now()) => DAY - (t % DAY);
+// ORG: unset (or anything unknown) is off.
+export function modeOf(env) { const m = String(conf(env, 'ORG') || '').trim(); return m === 'beta' || m === 'on' || m === 'closed' ? m : 'off'; }
+export const appsOf = env => (String(conf(env, 'ORG_APPS') || '').trim() === 'on' ? 'on' : 'join');
+export const planOf = env => (String(conf(env, 'ORG_PLAN') || '').trim() === 'paid' ? 'paid' : 'free');
+export const placeOf = env => (String(conf(env, 'ORG_PLACE') || '').trim() === 'eu' ? PLACES[0] : PLACES[1]);
+export const numberOf = (env, name, fallback) => { const raw = conf(env, name), v = Number(raw); return raw === undefined || raw === null || raw === '' || !Number.isFinite(v) || v < 0 ? fallback : Math.floor(v); };
+
+/* -------------------------------------------------- answers -------------------------------------------------- */
+const HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+export const reply = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { ...HEADERS, ...headers } });
+// A refusal: { error: <code>, … } with the status ERR gives. ERR is the only source of status codes.
+export const no = (code, extra = {}) => reply({ error: code, ...extra }, ERR[code] || 500);
+// Thrown anywhere inside a handler, and turned into the refusal at its edge.
+export class Refusal extends Error { constructor(code, extra = {}) { super(code); this.code = code; this.extra = extra; } }
+export const refuse = (code, extra) => { throw new Refusal(code, extra); };
+
+/* ---------------------------------------------------- objects ---------------------------------------------------- */
+// Where an object is looked for (§10.1): in the EU jurisdiction when ORG_PLACE is eu, plainly otherwise. The two are
+// different objects, which is why ORG_PLACE is set once and never changed.
+export function stubOf(env, binding, name) {
+  const ns = env[binding], place = placeOf(env) === 'eu' && typeof ns.jurisdiction === 'function' ? ns.jurisdiction('eu') : ns;
+  return place.get(place.idFromName(name));
+}
+// One call into an object: an operation's name and plain data in, { status, body } out.
+export async function call(env, binding, name, op, body = {}) {
+  const res = await stubOf(env, binding, name).fetch('https://object/' + op, { method: 'POST', body: JSON.stringify(body) });
+  let data = null; try { data = await res.json(); } catch { /* not JSON: an error page from the runtime */ }
+  return { status: res.status, body: data || { error: 'server' } };
+}
+export const mailbox = (env, ah, op, body) => call(env, 'MAILBOX', 'a:' + ah, op, body);
+export const trialbox = (env, th, op, body) => call(env, 'MAILBOX', 'n:' + th, op, body); // the trial mark's own Mailbox (§10.5)
+export const meter = (env, op, body) => call(env, 'METER', 'meter', op, body);
+export const team = (env, tid, op, body) => call(env, 'TEAM', tid, op, body);
+
+/* ------------------------------------------------------ keys ------------------------------------------------------ */
+const subtle = () => crypto.subtle;
+function secretBytes(text) {
+  const t = String(text || '').trim().replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+  if (!t || !/^[A-Za-z0-9+/]+$/.test(t)) return null;
+  let bin; try { bin = atob(t + '='.repeat((4 - (t.length % 4)) % 4)); } catch { return null; }
+  if (bin.length < 32) return null;
+  return Uint8Array.from(bin, c => c.charCodeAt(0));
+}
+const derive = async (secret, label, alg, uses) => {
+  const bits = await subtle().deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: utf8(label) }, await subtle().importKey('raw', secret, 'HKDF', false, ['deriveBits']), 256);
+  return subtle().importKey('raw', bits, alg, false, uses);
+};
+const HMAC = { name: 'HMAC', hash: 'SHA-256' };
+const made = new Map(); // by the two secrets' text: one set of keys an isolate
+function keys(env) {
+  const a = String(conf(env, 'ORG_SECRET') || ''), b = String(conf(env, 'ORG_TOKEN_SECRET') || ''), id = a + '\n' + b;
+  if (!made.has(id)) {
+    if (made.size > 4) made.clear();
+    made.set(id, (async () => {
+      const s = secretBytes(a), t = secretBytes(b);
+      if (!s || !t) return null;
+      return { addr: await derive(s, 'vdex-org k_addr v1', HMAC, ['sign']), mail: await derive(s, 'vdex-org k_mail v1', 'AES-GCM', ['encrypt', 'decrypt']), token: await derive(t, 'vdex-org k_token v1', HMAC, ['sign']), ticket: await derive(t, 'vdex-org k_ticket v1', HMAC, ['sign']) };
+    })());
+  }
+  return made.get(id);
+}
+// Both secrets are there and long enough. Without them every route answers not-ready.
+export const ready = async env => !!(await keys(env)) && !!env.TEAM && !!env.MAILBOX && !!env.METER && !!env.ORG_FILES;
+const mac = async (key, text) => new Uint8Array(await subtle().sign('HMAC', key, utf8(text)));
+// Every character is looked at, so the time taken does not say where two values first differ.
+export const same = (a, b) => { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.min(a.length, b.length); i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
+
+/* ---------------------------------------------------- addresses ---------------------------------------------------- */
+// An address's hash (§6.1): what a team's log and every object know an address by.
+export async function ahOf(env, email) { return b64u.enc(await mac((await keys(env)).addr, 'ah|' + String(email).toLowerCase())).slice(0, 22); }
+// The trial name (§10.5, SEC-03): the address lower-cased with a +tag taken off, and for Gmail's two domains the dots
+// taken out. A domain that is not a public mail service counts as one name whatever stands before the @ (§22.5): its
+// owner can make any number of addresses there.
+const PUBLIC_MAIL = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'pm.me', 'gmx.com', 'gmx.net', 'gmx.de', 'web.de', 'mail.com', 'zoho.com', 'yandex.com', 'yandex.ru', 'fastmail.com', 'hey.com', 'tutanota.com', 'tuta.com', 'qq.com', '163.com', 'btinternet.com', 'orange.fr', 'free.fr', 't-online.de', 'comcast.net', 'verizon.net', 'att.net', 'seznam.cz', 'wp.pl', 'libero.it', 'laposte.net', 'bigpond.com', 'rediffmail.com', 'naver.com', 'mail.ru']);
+export function trialName(email) {
+  const e = String(email).toLowerCase(), at = e.lastIndexOf('@'); let local = e.slice(0, at), domain = e.slice(at + 1);
+  if (domain === 'googlemail.com') domain = 'gmail.com';
+  if (!PUBLIC_MAIL.has(domain)) return '@' + domain;
+  local = local.split('+')[0];
+  if (domain === 'gmail.com') local = local.replace(/\./g, '');
+  return local + '@' + domain;
+}
+export async function thOf(env, email) { return b64u.enc(await mac((await keys(env)).addr, 'trial|' + trialName(email))).slice(0, 22); }
+// A requester, as the Meter and the Mailboxes know it: never the internet address itself. `salt` is the day (most
+// counts) or a 30-day window (trial starts).
+export async function tagOf(env, who, salt) { return b64u.enc(await mac((await keys(env)).addr, 'req|' + salt + '|' + who)).slice(0, 16); }
+
+/* --------------------------------------------- tokens and tickets --------------------------------------------- */
+// v1.<b64u(canon(payload))>.<b64u(HMAC(key, purpose + '\n' + that))>. A token's purpose is 'token'; a ticket's is
+// its kind ('live', 'buy', 'no-invites'), so one never counts as another.
+async function signed(key, purpose, payload) {
+  const body = b64u.enc(utf8(canon(payload)));
+  return 'v1.' + body + '.' + b64u.enc(await mac(key, purpose + '\n' + body));
+}
+async function opened(key, purpose, text) {
+  if (typeof text !== 'string' || text.length > 2000) return null;
+  const m = /^v1\.([A-Za-z0-9_-]{2,1500})\.([A-Za-z0-9_-]{43})$/.exec(text); if (!m) return null;
+  if (!same(b64u.enc(await mac(key, purpose + '\n' + m[1])), m[2])) return null;
+  try { const v = JSON.parse(new TextDecoder().decode(b64u.dec(m[1]))); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
+}
+export const signToken = async (env, payload) => signed((await keys(env)).token, 'token', payload);
+// A token that is whole, signed by this server and not run out. Whether its device is still in a team, and whether it
+// was issued before its address's floor, is for the object that is asked next.
+export async function readToken(env, text) {
+  const v = await opened((await keys(env)).token, 'token', text);
+  return v && typeof v.ah === 'string' && typeof v.did === 'string' && Number.isFinite(v.exp) && now() < v.exp ? v : null;
+}
+export const signTicket = async (env, kind, payload) => signed((await keys(env)).ticket, kind, payload);
+export async function readTicket(env, kind, text) {
+  const v = await opened((await keys(env)).ticket, kind, text);
+  return v && (v.exp === undefined || (Number.isFinite(v.exp) && now() < v.exp)) ? v : null;
+}
+
+/* ------------------------------------------------- the mail seal ------------------------------------------------- */
+// An address that waits (a queued email, the admin's address for notices) is sealed with k_mail: the server can open
+// it, its storage alone cannot be read for it.
+export async function sealText(env, text) {
+  const nonce = crypto.getRandomValues(new Uint8Array(12)), ct = new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv: nonce }, (await keys(env)).mail, utf8(text)));
+  const out = new Uint8Array(12 + ct.length); out.set(nonce); out.set(ct, 12); return b64u.enc(out);
+}
+export async function openText(env, sealed) {
+  try { const b = b64u.dec(sealed); return new TextDecoder().decode(await subtle().decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, (await keys(env)).mail, b.subarray(12))); } catch { return null; }
+}
+export const randomId = (bytes = 16) => b64u.enc(crypto.getRandomValues(new Uint8Array(bytes)));

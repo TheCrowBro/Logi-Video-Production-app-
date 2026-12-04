@@ -51,7 +51,7 @@ const PHONE = { width: 360, height: 740 };
   // An existing user with sample data and a PIN. old: the config as every version before longer PINs wrote it (no max).
   const existing = async ({ pin = OLD, old = false, patch = null, terms = null, options = {} } = {}) => {
     const ctx = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 1, ...options });
-    await ctx.addInitScript(t => { if (!localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); } }, TERMS_RECORD);
+    await ctx.addInitScript(t => { if (!localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); } }, TERMS_RECORD);
     const page = await ctx.newPage(); watch(page);
     await page.goto(BASE); await app(page);
     await page.evaluate(() => import('./js/store.js').then(s => s.loadSample()));
@@ -594,7 +594,7 @@ const PHONE = { width: 360, height: 740 };
     await ctx.close();
     // The first-start set-up has the same two fields and the same moment.
     const c2 = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 1 });
-    await c2.addInitScript(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-terms', t); }, TERMS_RECORD);
+    await c2.addInitScript(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); }, TERMS_RECORD);
     await c2.addInitScript(() => { const mo = new MutationObserver(() => { const f = document.querySelectorAll('.lock-setup .pin-input'); if (f.length === 2) { mo.disconnect(); f[1].focus(); window.__early = document.activeElement === f[1]; } }); mo.observe(document, { childList: true, subtree: true }); });
     const p2 = await c2.newPage(); watch(p2);
     await p2.goto(BASE); await p2.waitForSelector('.lock-setup .pin-input'); await sleep(300);

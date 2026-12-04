@@ -1,0 +1,314 @@
+// Vdex for Organisations: the protocol, as data. FROZEN at step 0, as revised after the two reviews of 2 December
+// (docs/organisations-design.md §0.5, §22.1): every track
+// imports this file and none changes it without every other track's agreement. Pure data and tiny pure helpers; no
+// imports, no DOM, no storage, no clock, no crypto. It loads as it is in a browser, in workerd and in Node.
+// Section numbers (§) are those of docs/organisations-design.md.
+
+const freeze = o => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.values(o).forEach(freeze); Object.freeze(o); } return o; };
+
+/* ------------------------------------------------ versions ------------------------------------------------ */
+export const PROTO_V = 1;                     // what this build speaks; GET /org/status answers the lowest the server takes (min)
+export const LOG_V = 1, ENVELOPE_V = 1, CACHE_V = 1; // a log entry's v, the digit that ends an envelope's magic, IndexedDB logi-team's version
+// The organisation terms a person agrees to when starting or joining a team (org-terms.html). A draft until the
+// owner's lawyer has finished it (decision 2); track W raises it at stage C. The server takes every version listed in
+// ORG_TERMS_ACCEPTED, so an older desktop app can still join; the admin is asked again when the newest is newer.
+export const ORG_TERMS_VERSION = 'draft-2026-12-02';
+export const ORG_TERMS_ACCEPTED = freeze(['draft-2026-12-02']);
+
+/* ------------------------------------------- switches (§4.4) ------------------------------------------- */
+export const MODES = freeze(['off', 'beta', 'on', 'closed']); // GET /org/status → mode ('off' while ORG is unset)
+export const APPS = freeze(['join', 'on']);                   // ORG_APPS: what the Play and iPhone apps may do
+export const PLACES = freeze(['eu', 'auto']);                 // ORG_PLACE: where a team's objects are made
+export const DEVICE_KINDS = freeze(['web', 'play', 'ios', 'desktop']);
+
+/* ------------------------------------------------- routes (§10.2) ------------------------------------------------- */
+export const PREFIX = '/org';
+// Path templates under PREFIX. route(name, params) fills them. `t` is a team id, `fid` a file id, `i` a chunk number.
+export const ROUTES = freeze({
+  status: '/status',                    // GET   public
+  price: '/price',                      // GET   public: the two prices with tax for the request's country
+  authStart: '/auth/start',             // POST  a 6-digit code to an address
+  authVerify: '/auth/verify',           // POST  code → session token
+  authRefresh: '/auth/refresh',         // POST  a new token for a device that signs a challenge
+  authForget: '/auth/forget',           // POST  Delete my organisation sign-in
+  me: '/me',                            // GET   what this sign-in is in, and its invitations
+  teamsCheck: '/teams/check',           // POST  may this address have a free trial?
+  teams: '/teams',                      // POST  start a team (genesis); the same request again answers the same
+  join: '/join',                        // POST  ask to be let in; GET the state of that request
+  buy: '/buy',                          // GET   ?p=<purchase ticket> → 302 to a Payment Link
+  noInvites: '/no-invites',             // GET   ?k=<signed>: a page with one button (changes nothing); POST: the button, "don't invite this address again"
+  webhook: '/stripe-webhook',           // POST  Stripe
+  admin: '/admin',                      // POST  the owner's signed tools
+  sync: '/t/:t/sync',                   // GET   ?since=<cursor>
+  push: '/t/:t/push',                   // POST  records, by compare-and-swap
+  log: '/t/:t/log',                     // GET   ?from=<n>; POST entries (and the wraps that go with them)
+  wraps: '/t/:t/wraps',                 // POST  wraps for devices that lack a key
+  wrapRefuse: '/t/:t/wraps/refuse',     // POST  a device reports a wrap it refused (SEC-08)
+  recovery: '/t/:t/recovery',           // GET   the recovery bundle, its wraps and the log, for the admin's address (§6.6)
+  pack: '/t/:t/pack/:mid',              // GET   a join link's package, its wraps and the log, for the invited address (§6.7)
+  joins: '/t/:t/joins',                 // GET   join requests that wait
+  joinRefuse: '/t/:t/joins/refuse',     // POST  admin, strict mode: refuse a waiting device
+  invitePrepare: '/t/:t/invite/prepare', // POST  an address → its hash, or why it cannot be invited
+  inviteResend: '/t/:t/invite/resend',  // POST
+  msg: '/t/:t/msg',                     // POST  a chat message, an edit or a deletion
+  room: '/t/:t/room/:room',             // GET   ?before=<seq>&limit=
+  read: '/t/:t/read',                   // POST  read marks
+  files: '/t/:t/files',                 // POST  reserve a file
+  file: '/t/:t/files/:fid',             // GET   which chunks are there; DELETE an unfinished upload
+  chunk: '/t/:t/files/:fid/:i',         // PUT, GET  one sealed chunk
+  fileDone: '/t/:t/files/:fid/done',    // POST
+  number: '/t/:t/number',               // POST  the next quote or invoice number
+  ticket: '/t/:t/live-ticket',          // POST  a 30-second ticket for the socket
+  live: '/t/:t/live',                   // GET   ?k=<ticket>, Upgrade: websocket
+  billing: '/t/:t/billing',             // GET
+  buyTicket: '/t/:t/buy',               // POST  admin: a purchase ticket for /org/buy
+  exportAll: '/t/:t/export',            // GET   Download everything, page by page
+  archive: '/t/:t/archive',             // POST  a booking's copy is confirmed: delete its chat and files
+  end: '/t/:t/end',                     // POST  admin: delete the team
+});
+export const route = (name, params = {}) => PREFIX + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => encodeURIComponent(String(params[k])));
+// What the service worker and the Worker's asset rule leave to the server (tools/site-files.mjs WORKER_ROUTES).
+export const WORKER_ROUTES = freeze(['/org', '/org/*']);
+
+/* -------------------------------------- pages, scopes and kinds (§8.1, §13) -------------------------------------- */
+// A page setting is what the admin ticks for a member. Each page is a scope with a key of its own; `team` is the scope
+// every member holds. A scope's number is the byte in an envelope's header.
+export const PAGES = freeze(['bookings', 'crew', 'gear', 'venues', 'money', 'insurance', 'tcnotes']);
+export const DEFAULT_PAGES = freeze(['bookings', 'crew', 'gear', 'venues']); // decision 4
+export const SCOPES = freeze(['team', ...PAGES]);
+export const SCOPE_ID = freeze({ team: 0, bookings: 1, crew: 2, gear: 3, venues: 4, money: 5, insurance: 6, tcnotes: 7 });
+export const MONEY = 'money';
+export const PAGE_LABEL = freeze({ bookings: 'Bookings', crew: 'Crew', gear: 'Equipment', venues: 'Venues', money: 'Money', insurance: 'Insurance', tcnotes: 'TC Notes' });
+// A page that needs another to be of any use: the reducer refuses a grant without it.
+export const PAGE_NEEDS = freeze({ money: ['bookings'] });
+// Record kinds and the scope each lives in. A record's id is `<kind>:<id>` (rid).
+export const KINDS = freeze({
+  team: 'team',        // team:main (name, admission notes), team:profile (the business details documents carry)
+  dir: 'team',         // dir:<mid>  a member's name and address, written by the admin
+  dev: 'team',         // dev:<did>  a device's own label ("Sam's phone") and kind, written by that device
+  role: 'team',        // role:<id>  a crew role someone typed (db.myRoles)
+  arch: 'team',        // arch:<id>  the note an archived booking leaves (title, dates, where the copy went)
+  booking: 'bookings', // booking:<id>  a booking without its money
+  tpl: 'bookings',     // tpl:<id>   a project template (db.projectTemplates)
+  chk: 'bookings',     // chk:main   the checklist templates (db.templates)
+  crew: 'crew',        // crew:<id>  a person without their rate
+  gear: 'gear', kit: 'gear',
+  venue: 'venues',
+  bmoney: 'money',     // bmoney:<booking id>  quote, invoice, budget, hire rates, rental and licence costs
+  cmoney: 'money',     // cmoney:<crew id>     a person's rate
+  billing: 'money',    // billing:main         db.billing
+  pricelist: 'money',  // pricelist:main       db.priceList
+  policy: 'insurance', // policy:<id>
+  log: 'tcnotes',      // log:<id>   a timecode log with its notes and script
+});
+export const PAGE_KINDS = freeze(Object.fromEntries(PAGES.map(p => [p, Object.keys(KINDS).filter(k => KINDS[k] === p)])));
+export const scopeOfKind = kind => KINDS[kind] || null;
+export const scopeOfRid = rid => scopeOfKind(String(rid).split(':')[0]);
+// Kinds only an admin's device may write (the server cannot read a kind: every reader checks this, §8.3).
+export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist']);
+// The store's lists and settings, and the kind each becomes (js/store.js blank()).
+export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role' });
+export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:main', priceList: 'pricelist:main', profile: 'team:profile' });
+// Money split out of a record (§8.2). `fields` leave the core record; `rows` name the fields that leave each row of a
+// list inside it (matched by the row's id).
+export const MONEY_SPLIT = freeze({
+  booking: { into: 'bmoney', fields: ['quote', 'invoice', 'quoteGoneAt', 'invoiceGoneAt', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'], rentals: ['cost'], licences: ['cost'] } },
+  crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
+});
+// Ids a record keeps of things on another page (§8.8, §13.2). A device that lacks that page cannot see what they name:
+// it keeps these fields exactly as they were, whatever a form wrote. One exception inside it: crewStatus and crewCall
+// are keyed by crew ids and also by the ids of the booking's own hired people (hires[].id). Only the entries whose key
+// is not a hire row's id are kept from before; a member's changes to a hired person's status and call time stand.
+export const FOREIGN = freeze({
+  booking: { crew: ['crew', 'crewStatus', 'crewCall'], gear: ['gear', 'gearQty', 'kits'], venues: ['venueId'] },
+  log: { bookings: ['bookingId'] },
+});
+// Grants: the scopes a member's devices hold, from their role and pages.
+export const ROLES = freeze(['admin', 'member']);
+export const cleanPages = pages => PAGES.filter(p => Array.isArray(pages) && pages.includes(p));
+export const pagesOk = pages => { const set = cleanPages(pages); return Array.isArray(pages) && set.length === pages.length && new Set(pages).size === pages.length && set.every(p => (PAGE_NEEDS[p] || []).every(n => set.includes(n))); };
+export const scopesFor = (role, pages) => (role === 'admin' ? [...SCOPES] : ['team', ...cleanPages(pages)]);
+export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' || !ADMIN_KINDS.includes(kind));
+// Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
+export const ROOM_GENERAL = 'g';
+export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
+export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-z0-9_-]{22}$/.test(room) ? 'bookings' : null);
+// The team space's sections, in the drum's order. A page of PAGES shows when it is granted; the rest always show.
+export const TEAM_TABS = freeze(['bookings', 'crew', 'gear', 'venues', 'insurance', 'team', 'field', 'tcnotes', 'settings']);
+export const TAB_PAGE = freeze({ bookings: 'bookings', crew: 'crew', gear: 'gear', venues: 'venues', insurance: 'insurance', tcnotes: 'tcnotes' });
+
+/* ------------------------------------------------ the log (§7) ------------------------------------------------ */
+export const LOG_OPS = freeze({
+  genesis: 'genesis',     // the first entry: the admin, their device, the recovery key, every scope at epoch 1
+  invite: 'invite',       // admin: an address's hash, a member id, pages, an expiry, and a join link's key if one was made
+  uninvite: 'uninvite',   // admin: cancel an invitation
+  lapse: 'lapse',         // any member's device: an invitation ran out (as uninvite; a link's scopes fall due)
+  admit: 'admit',         // let a device in: via auto | admin (with the device's own join request) | link | recovery
+  drop: 'drop',           // take a device out: its own member, or the admin
+  remove: 'remove',       // admin: take a member out
+  leave: 'leave',         // a member's own device: the member leaves
+  pages: 'pages',         // admin: a member's pages
+  rotate: 'rotate',       // a new key (epoch) for a scope
+  settings: 'settings',   // admin: admission auto | strict
+  recovery: 'recovery',   // admin: a new recovery key, with wraps of every scope and epoch for it
+  terms: 'terms',         // admin: agreed to a newer version of the organisation terms
+  end: 'end',             // admin: the team is deleted
+});
+export const ADMIT_VIA = freeze(['auto', 'admin', 'link', 'recovery']);
+export const ADMISSION = freeze(['auto', 'strict']);
+// The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n' });
+// Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
+// head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
+// of the writer's log head, in a record or message. pv: the mark of the version before.
+export const CHARS = freeze({ hash: 43, id: 22, hh: 22, kc: 22, blind: 22, pv: 16 });
+// HKDF info strings and other labels (§6.2).
+export const INFO = freeze({ wrap: 'vdex-org wrap v1', rec: 'vdex-org rec key v1', msg: 'vdex-org msg key v1', blind: 'vdex-org blind v1', kc: 'vdex-org kc v1', recovery: 'vdex-org recovery v1', link: 'vdex-org link v1', cache: 'vdex-org cache v1', safety: 'vdex-org safety v1', file: 'vdex-org file v1' });
+export const MAGIC = freeze({ rec: 'VXR1', msg: 'VXM1', wrap: 'VXW1', bundle: 'VXB1', pack: 'VXP1' }); // the first 4 bytes of each sealed thing
+export const FLAGS = freeze({ gone: 1 }); // envelope flags byte: bit 0, a tombstone
+
+/* ------------------------------------------- socket frames (§9.8) ------------------------------------------- */
+export const FRAMES = freeze({
+  // server → device
+  hello: 'hello',   // { head, cursor, billing }
+  sync: 'sync',     // { c }           something changed: pull
+  msg: 'msg',       // { room, seq, id, ver, mid, e, f, at, ct }
+  read: 'read',     // { room, seq }   another of this member's devices read up to here
+  join: 'join',     // { req }         a device asks to be let in
+  bill: 'bill',     // { billing }
+  bye: 'bye',       // { code }        closed for a reason of ERR (removed, ended, closed, replaced…)
+  // device → server
+  mark: 'mark',     // { room, seq }
+});
+export const PING = 'ping', PONG = 'pong'; // answered by the runtime without waking the object
+export const BYE = freeze(['replaced', 'removed', 'ended', 'closed']); // a bye frame's code
+
+/* ---------------------------------------- limits and quotas (§10.8, §16) ---------------------------------------- */
+const KiB = 1024, MiB = 1024 * KiB, GiB = 1024 * MiB, MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+export const LIMITS = freeze({
+  // sealed sizes (what the server stores and counts), in bytes
+  // (as built: a wrap is 166 bytes, the recovery bundle and a link's package 112, a tombstone 512)
+  recordSealed: 1 * MiB, messageSealed: 64 * KiB, logEntry: 8 * KiB, wrapSealed: 256, bundleSealed: 4 * KiB, packSealed: 4 * KiB,
+  envelopeOverhead: 38,             // header 22 (magic 4, flags 1, scope 1, epoch 4, nonce 12: §8.3) + tag 16
+  // chat
+  // messageText counts characters (code points), not UTF-16 units. thumbsBytes is of the pictures; as the base64 text a
+  // message carries they total at most 41,000 characters, which envelope.js checks.
+  messageText: 4000, messageFiles: 10, thumbsBytes: 30000, thumbMinBytes: 2000, mentions: 50, roomKept: 200,
+  // files
+  // chunks are numbered from 0; one file key seals one sequence of bytes only (§9.6)
+  chunk: 4 * MiB, chunkSealed: 4 * MiB + 16, fileBytes: 200 * MiB, fileChunks: 50, fileName: 200, uploadsOpen: 20, uploadHours: 24,
+  blobsCache: 50 * MiB, drivePiece: 8 * MiB,
+  photoEdge: 2560, photoQuality: 0.85, thumbEdge: 320,
+  // people
+  devicesPerMember: 5, extraSeatsMax: 200, invitationsOpen: 50, invitationDays: 14, invitationsPerAddress: 5,
+  joinWaitingPerMember: 3, joinWaitingPerTeam: 30, joinsPerRequesterHour: 3, joinsPerRequesterDay: 6, nameChars: 80, labelChars: 40,
+  recoveryTriesDay: 5,
+  // the log
+  logEntries: 20000, logAdminExtra: 2000, logBatch: 20,
+  logPerMemberDay: 30,              // drop and leave by a member's devices, and admits of that member's devices; never rotate or lapse; never an admin device (§7.1)
+  admitsPerMemberDay: 5,            // of those, admissions of one member's devices
+  dropOlderHours: 24,               // a device admitted less than this ago cannot drop its member's older devices (the server's check, `too-new`)
+  wrapsBatch: 50,                   // signature checks in one request, inside Workers Free's processor time
+  wrapRefusals: 3,                  // refusals, per sending member and refusing member, after which that sender's wraps are not taken for that receiver (§6.4)
+  // sync
+  pushItems: 50, pushBytes: 8 * MiB, syncItems: 200, syncBytes: 4 * MiB, roomPage: 50, exportPage: 200, jsonBody: 64 * KiB,
+  // sign-in
+  codeMinutes: 15, codeTries: 5, codesPerAddressHour: 5, codesPerAddressDay: 4, codesPerRequesterDay: 5, startCodesPerRequesterDay: 3,
+  tokenDays: 30, ticketSeconds: 30, buyTicketMinutes: 10, ticketKeptHours: 48, verifyAgainMinutes: 10,
+  // requests
+  requestsDay: { trial: 5000, paid: 100000, readonly: 1000 },
+  deviceBurst: 240, devicePerSecond: 4, bulkPerMinute: 60, openPerMinute: 30, openPerDay: 300, // open: requests with no sign-in, per requester
+  deviceShareOfDay: 0.25,           // one device may use this part of its team's requests for the day
+  refusedPerSignInDay: 20,          // refusals after which the Worker answers a sign-in without calling the object
+  socketsPerDevice: 1,
+});
+export const QUOTA = freeze({
+  trial: { files: 500 * MiB, text: 50 * MiB },
+  paid: { files: 25 * GiB, filesPerExtraSeat: 2 * GiB, text: 500 * MiB },
+  warnAt: 0.8,                                // the admin is told at 80% of a quota
+  freeAll: { files: 8 * GiB, text: 3 * GiB, requestsDay: 60000 }, // every unpaid team together, while the account is on Workers Free (§16.2)
+});
+export const filesQuota = (state, extraSeats = 0) => (state === 'trial' || state === 'unpaid' ? QUOTA.trial.files : QUOTA.paid.files + Math.max(0, Math.floor(extraSeats) || 0) * QUOTA.paid.filesPerExtraSeat);
+export const textQuota = state => (state === 'trial' || state === 'unpaid' ? QUOTA.trial.text : QUOTA.paid.text);
+// The sizes a sealed record or message may have: content is padded up to the next of these, so the server learns a
+// size class and no more, and a sealed thing is never over its limit (the limit is itself a size).
+export const padSizes = max => { const out = []; for (let n = 256; n < 64 * KiB && n <= max; n *= 2) out.push(n); for (let n = 64 * KiB; n <= max; n += 64 * KiB) out.push(n); return out; };
+export const padTo = (plainBytes, max) => { const need = plainBytes + 1 + LIMITS.envelopeOverhead; return padSizes(max).find(n => n >= need) || 0; }; // 0: too large
+export const BILLING = freeze({
+  states: ['trial', 'paid', 'late', 'readonly', 'unpaid', 'ended'], // unpaid: started after the free trial was used, not paid yet
+  trialDays: 14, trialsAtOnce: 10, unpaidDays: 14, unpaidWarnDays: 3,
+  trialsPer30Days: 20, trialsPerRequester30Days: 1, // defaults of ORG_TRIALS_PER_30_DAYS and ORG_TRIALS_PER_REQUESTER (ORG_PLAN=free only)
+  readonlyDays: 183,          // decision 3: six months
+  lastWeekDays: 7,            // decision 3: banner, sheet and a daily email
+  overSeatsNoticeDays: 14,    // decision 10
+  baseSeats: 10, basePrice: 1000, seatPrice: 100, currency: 'USD', taxCode: 'txcd_10103001',
+  archiveMonths: 12,          // decision 11
+  archiveNoticeDays: 30,      // a booking says for this long that it will be archived
+  eventDays: 30, webhookSeconds: 300, // Stripe event ids kept; how old a webhook's signature may be
+});
+export const seatsOf = extraSeats => BILLING.baseSeats + Math.max(0, Math.floor(extraSeats) || 0);
+export const EMAILS = freeze({
+  perDay: 30,                                   // decision 15, for all organisation email together
+  classes: { start: 4, code: 10, invite: 8, notice: 8 }, // each has its own share: codes to start a team; codes to join, recover or forget
+  lastWeekReserved: 7,                          // of the notices' share
+  codesPerTrialTeamDay: 3,                      // codes to addresses in, or invited to, one trial team
+  invitePerTeamDay: { trial: 5, paid: 10 }, sendsPerInvitation: 3, resendMinutes: 10,
+  tries: 3, devicePerMemberDay: 1,
+  kinds: ['code', 'invite', 'device', 'trial-ending', 'trial-ended', 'unpaid-ending', 'card-failing', 'readonly', 'last-week', 'over-seats', 'deleted'],
+});
+export const TIMES = freeze({
+  pollMs: 60e3, pollChatMs: 15e3,                 // the polling fallback (§9.8): never reset by a failed reconnect
+  reconnectMinMs: 1e3, reconnectMaxMs: 60e3, socketGiveUpAfter: 3, socketRetryMs: 10 * MIN,
+  helloMs: 5e3, pingMs: 25e3,
+  statusMs: 6 * HOUR, statusTeamMs: HOUR,         // how often a device asks /org/status
+  outboxRetryMs: [2e3, 5e3, 15e3, 60e3, 5 * MIN], heldRetryMs: 30e3, joinPollMs: 3e3, busyWaitMs: 30e3, tabBeatMs: 5e3,
+  earlyMs: 1500,                                  // how long a start may wait for the team's cache (never for the network)
+  firstUseWaitMs: 2000,                           // how long a first start holds the walkthrough for the licence's status answer
+  clockSkewMs: 10 * MIN,                          // how far a log entry's time may be from the server's
+  day: DAY,
+});
+
+/* ------------------------------------------------ error codes ------------------------------------------------ */
+// Every refusal is JSON { error: <code>, … } with the HTTP status given here. `retry` (ms) comes with 429.
+export const ERR = freeze({
+  'not-ready': 503, closed: 503, beta: 403, apps: 403, proto: 426, terms: 409,
+  'bad-request': 400, 'too-large': 413, method: 405, 'not-found': 404, unauthorised: 401, forbidden: 403, server: 500,
+  busy: 429, 'busy-day': 429, 'mail-cap': 429,
+  code: 403, tries: 403,
+  head: 409, conflict: 409, epoch: 409, replay: 409, 'bad-entry': 422, 'bad-wrap': 422, 'wrap-refused': 409,
+  'read-only': 402, 'over-seats': 402, seats: 402, 'quota-text': 402, 'quota-files': 402, 'quota-free': 402, 'file-size': 413,
+  devices: 409, 'too-new': 409, 'other-team': 409, 'not-invited': 403, invited: 409, member: 409, self: 409, expired: 410,
+  'in-team': 409, removed: 403, ended: 410,
+});
+// Refusals a device meets when it opens something another device wrote (never sent by the server).
+// `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.
+// `ahead`: it names a log head the server has not shown this device: pull; if still ahead, refuse it and raise the notice
+// that names its signer, never the history alert (§7.6). `merge` is D2's (a failed three-way merge); K never throws it.
+export const REFUSED = freeze(['format', 'sig', 'writer', 'kind', 'shape', 'stale-head', 'replay', 'chain', 'hole', 'ahead', 'epoch', 'size', 'merge']);
+// What a KeyError and an OrgLogError carry (§25.1, §25.3).
+export const KEY_ERRORS = freeze(['format', 'sig', 'open', 'kc']);
+export const LOG_ERRORS = freeze(['chain', 'time', 'sig', 'signer', 'admin', 'member', 'pages', 'devices', 'known-device', 'expired', 'via', 'req', 'proof', 'not-due', 'epoch', 'recovering', 'ended', 'format', 'bad-wrap']);
+// A wrap a device will not take, as it reports it (POST …/wraps/refuse).
+export const WRAP_REFUSALS = freeze(['sig', 'kc', 'open', 'writer']);
+
+/* ---------------------------------------- what a device keeps (§5) ---------------------------------------- */
+export const STORAGE = freeze({
+  space: 'logi-space',                 // localStorage: { v, tid, show: 'personal' | 'team' }: this device is in a team
+  status: 'vdex-org-status',           // localStorage: { mode, apps, at }: what the server last said (absent: off)
+  asked: 'vdex-org-asked',             // localStorage: the first-use question was answered on this device
+  tab: 'logi-team-tab',                // localStorage: the team space's last section, by id
+  tabLock: 'logi-team-tab-lock',       // localStorage: a heartbeat, where the browser has no Web Locks (§5.7)
+  idb: 'logi-team',                    // IndexedDB
+  stores: ['meta', 'log', 'recs', 'out', 'msgs', 'blobs'],
+  lock: 'vdex-team',                   // navigator.locks, and the BroadcastChannel's name
+  offline: 'logi-org',                 // a cache whose presence tells the service worker to keep the team's files offline
+});
+// meta keys of IndexedDB logi-team (each value sealed, §5.5). `chat:<room>` holds a room's read mark and oldest seq kept.
+export const META_KEYS = freeze(['session', 'device', 'ring', 'state', 'head', 'cursor', 'billing', 'draft', 'joining', 'held', 'notices', 'floors', 'settings', 'standin']);
+export const META_PREFIXES = freeze(['chat:', 'conflict:', 'upload:']);
+export const HASH = freeze({ link: '#team=', start: 'start', join: 'join' }); // index.html#team=start | join | <a join link>
+
+/* ------------------------------------- the personal start's budget (§4.2, §17) ------------------------------------- */
+// Organisations must cost a personal start nothing. The baseline (the start-up modules' bytes) is a constant in spec
+// 50, which the lead raises when a fix to Vdex itself is merged; these are what this build may add to it.
+export const BUDGET = freeze({ startupModules: 35, growth: { D1: 6000, U1: 4000, U3: 6000 }, growthAll: 16000, markerBlockBytes: 1500, bootBytes: 6000 });

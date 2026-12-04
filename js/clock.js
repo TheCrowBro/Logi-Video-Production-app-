@@ -3,7 +3,7 @@
 // be stopped or paused from anywhere. On an edit day the hours are logged as editing. The strip's loop also owns the
 // break countdown's side effects: the notification, the wake lock, the "break's up" and "allowance used" warnings.
 import { h, nodes, toast, announce, todayISO, fmtShort } from './util.js';
-import { db, byId, subscribe, isEditDay, covers } from './store.js';
+import { personalDb as own, spaceShown, subscribe, isEditDay, covers } from './store.js';
 import { running, onBreak, workedMs, breakMs, startShift, stopShift, startBreak, endBreak, currentBreak, BREAK_CHOICES, breakLabel, fmtClock, fmtHm, allowanceFor, openHoursSheet, kindOf } from './hours.js';
 import { sheet } from './util.js';
 import { haptic } from './a11y.js';
@@ -11,12 +11,13 @@ import * as notify from './notify.js';
 
 const S = { warned: null, timesUp: null };
 const cards = new Set(); // the clock cards drawn on booking pages, kept in step with the strip
+const byId = (list, id) => own()[list].find(x => x.id === id); // the person's own, as their hours
 const editToday = b => !!b && isEditDay(b, todayISO()) && !covers(b, todayISO());
 
 // Where the clock stands for one booking right now.
 function stateFor(b) {
   const live = running(), now = Date.now(), mine = live && live.bookingId === b.id ? live : null;
-  const todayShifts = db.shifts.filter(s => s.date === todayISO() && s.bookingId === b.id);
+  const todayShifts = own().shifts.filter(s => s.date === todayISO() && s.bookingId === b.id);
   const workedToday = todayShifts.reduce((t, s) => t + workedMs(s, now), 0), breaksToday = todayShifts.reduce((t, s) => t + breakMs(s, now), 0);
   const allowance = allowanceFor(b), over = breaksToday - allowance * 6e4;
   const breaking = !!(mine && onBreak(mine)), br = breaking ? currentBreak(mine) : null;
@@ -70,7 +71,7 @@ export function initClockBar(root) {
   if (!root) return;
   const draw = () => {
     const live = running(), b = live && byId('bookings', live.bookingId);
-    root.hidden = !live;
+    root.hidden = !live || !!spaceShown(); // not over a team's pages
     if (live) {
       const st = stateFor(b || { id: live.bookingId });
       // Side effects of the break countdown, once per tick, wherever the controls are shown.
@@ -90,7 +91,7 @@ export function initClockBar(root) {
   // or, in the iPhone app, from the phone itself; one pressed before this ran (at the lock screen) was kept for it.
   const breakAction = type => {
     if (type === 'break-end') { if (running() && onBreak(running())) { endBreak(); toast('Back to work'); } }
-    else if (type === 'break-extend') { const s = running(), br = s && currentBreak(s); if (br) { notify.cancelBreak(); const planned = (br.planned || 0) + 5; import('./store.js').then(st => st.update(d2 => { const x = d2.shifts.find(y => y.id === s.id); const b2 = (x.breaks || []).find(y => !y.end); if (b2) b2.planned = planned; })); toast('5 more minutes'); } }
+    else if (type === 'break-extend') { const s = running(), br = s && currentBreak(s); if (br) { notify.cancelBreak(); const planned = (br.planned || 0) + 5; import('./store.js').then(st => st.updatePersonal(d2 => { const x = d2.shifts.find(y => y.id === s.id); const b2 = (x.breaks || []).find(y => !y.end); if (b2) b2.planned = planned; })); toast('5 more minutes'); } }
   };
   notify.onAction(breakAction);
   draw();

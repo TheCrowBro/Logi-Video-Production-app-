@@ -29,7 +29,7 @@ const APP = process.env.VDEX_URL || 'http://localhost:8123/';
     await page.goto(APP); await page.waitForSelector('#rolodex .drum-btn');
     await page.evaluate(() => import('./js/pages/tcnotes.js').then(m => m.openPracticeLog())); await sleep(500);
     await page.evaluate(() => import('./js/pages/tcnotes.js').then(m => m.showView('prompter'))); await sleep(400);
-    await page.locator('.pr-open').click(); await page.waitForSelector('.prompter');
+    await page.locator('.pr-open').click(); await page.waitForSelector('.prompter'); await sleep(300); await page.keyboard.press('Escape'); await sleep(350); // the controls away: the floating bar's 🎙
     return { ctx, page };
   };
   const now = page => page.evaluate(() => document.querySelector('.pr-line.now')?.textContent || '');

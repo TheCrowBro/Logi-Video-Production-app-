@@ -76,6 +76,19 @@ export const settings = {
     let licence = null, gone = false;
     import('../licence.js').then(m => { if (gone) return; licence = m.licencePanel(); licenceSlot.replaceChildren(licence.el); }).catch(() => {});
     const display = displayPanel({ onTour: () => startTour() });
+    // While a team shows (docs/organisations-design.md §15.2): what is the team's and what stays the person's own.
+    const team = store.spaceShown ? store.spaceShown() : null, can = w => (store.can ? store.can(w) : true);
+    // Its contents (js/org/account.js) are fetched when it is first opened, not when Settings is.
+    const account = () => {
+      if (!window.vdexOrg) return null;
+      const body = h('div'), el = section('Account', team ? 'in a team' : 'personal', body);
+      const fill = () => { if (el.open && !body.firstChild) body.append(window.vdexOrg.account()); };
+      el.addEventListener('toggle', fill); fill();
+      return el;
+    };
+    // Told that teams are on while this page is open (a team's link, the first-use question): Account comes in then.
+    const told = () => { const a = !root.querySelector('details[data-s="Account"]') && account(); if (a) root.querySelector('.feedback-card')?.after(a); };
+    addEventListener('org-change', told);
     // Sections and groups remember whether you opened or closed them, so a saved setting or a sync does not fold the
     // page up. Opening a section inside a closed group opens the group too, so a link straight to it always lands.
     const fold = (cls, title, status, body, open) => {
@@ -99,51 +112,95 @@ export const settings = {
     const calStatus = [cs.provider && cs.provider !== 'apple' && `${cs.provider === 'google' ? 'Google' : 'Microsoft'} · ${calState.status}`, phoneLink() && `this phone · ${phoneState.status}`].filter(Boolean).join(', ') || (cs.feed ? 'live feed on' : 'not linked');
     const storageStatus = () => [`${db.bookings.length} bookings · ${db.gear.length} items`, c.adapter ? `${c.adapter.label} · ${c.paused ? 'paused' : c.status}` : 'this device only', !store.isPaid() ? 'backups with a licence' : backupHealth().level === 'ok' ? `copy ${backupHealth().when}` : backupHealth().level === 'empty' ? '' : '⚠ no recent copy'].filter(Boolean).join(' · ');
     const rate = billing().dayRate, nTemplates = projectTemplates().length;
+    // (every box for the setting on screen follows a change, the notes' own included: js/whats-new.js setAutoOpen)
+    const whatsNewAuto = h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-wn-auto': '', checked: LS.get('vdex-whats-new') !== 'off', onchange: e => { LS.set('vdex-whats-new', e.target.checked ? null : 'off'); document.querySelectorAll('input[data-wn-auto]').forEach(i => { i.checked = e.target.checked; }); } }), 'Show what’s new by itself after a big update');
     root.append(
       h('div', { class: 'page-head' }, h('h1', null, 'Settings')),
       // Its own button above the fold-downs, so that nobody has to look for it (js/feedback.js, fetched on the first tap).
       h('div', { class: 'card feedback-card' },
         h('button', { class: 'btn primary feedback-btn', type: 'button', 'data-fk': 'feedback', onclick: () => import('../feedback.js').then(m => m.openFeedback(), e => { console.error(e); toast('Could not open it. Check the connection and try again, or write to support@crowmade.app'); }) }, '💬 Report a problem or send feedback'),
         h('p', { class: 'small muted' }, 'Something not working, or an idea? It opens an email to us with your Vdex version and device already in it.')),
-      group(GENERAL, db.profile.name || 'profile not set', [
+      // Settings → Account: only once this device was told that teams are on (js/org/boot.js), in both Vdexes.
+      account() || '',
+      team ? teamNote() : '',
+      group(GENERAL, team ? prefsSummary() : db.profile.name || 'profile not set', [
         section('Display & accessibility', prefsSummary(), display.el),
-        section('Profile', db.profile.name || 'not set', profilePanel()),
+        !team && section('Profile', db.profile.name || 'not set', profilePanel()),
         section(ABOUT, 'v' + VERSION + (BUILD !== 'dev' ? ' · ' + BUILD : ''), h('div', { class: 'stack' },
           h('p', { class: 'small muted' }, `Vdex ${VERSION}${BUILD !== 'dev' ? ` · build ${BUILD}${BUILT ? ' (' + BUILT + ')' : ''}` : ''}. Bookings, crew, kit, venues, insurance, field tools and timecode notes for freelance videographers. Runs entirely in your browser; your data stays on your device and in the storage you link.`),
           acceptance() && h('p', { class: 'small muted' }, `You agreed to the terms of service on this device on ${new Date(acceptance().at || Date.now()).toLocaleDateString()}.`),
           licenceSlot,
+          team && h('p', { class: 'small muted org-licence-note' }, 'Your team’s licence is separate from this one.'),
           panels[3].el,
+          // What's new (js/whats-new.js): every version's notes, and whether they open by themselves after a big update.
+          whatsNewAuto,
           h('div', { class: 'actions' },
+            h('button', { class: 'btn ghost', type: 'button', 'data-fk': 'whats-new', onclick: () => import('../whats-new.js').then(m => m.openWhatsNew(), e => { console.error(e); toast('Could not open the notes. Check the connection and try again.'); }) }, '📝 What’s new'),
             h('button', { class: 'btn ghost', onclick: () => startTour() }, '🧭 Take the tour'),
             h('a', { class: 'btn ghost', href: 'terms.html', target: '_blank', rel: 'noopener' }, 'Terms of service'),
             h('a', { class: 'btn ghost', href: 'privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy policy'),
             h('a', { class: 'btn ghost', href: 'vendor/LICENSES.md', target: '_blank', rel: 'noopener' }, 'Open-source licences')))),
       ]),
-      group(WORK, [rate ? `day rate ${db.profile.currency || '$'}${rate}` : 'rates not set', nTemplates ? `${nTemplates} template${nTemplates === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '), [
-        section('Project templates', nTemplates ? `${nTemplates} of yours` : 'none yet', projectTemplatesPanel()),
+      group(WORK, [can('money') && (rate ? `day rate ${db.profile.currency || '$'}${rate}` : 'rates not set'), nTemplates ? `${nTemplates} template${nTemplates === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '), [
+        section('Project templates', nTemplates ? `${nTemplates} ${team ? 'in the team' : 'of yours'}` : 'none yet', projectTemplatesPanel()),
         section('Workflow templates', Object.keys(db.templates || {}).filter(k => k !== 'updatedAt').length ? 'customised' : 'defaults', templatesPanel()),
-        section('Quotes & invoices', rate ? `day rate ${db.profile.currency || '$'}${rate}` : 'rates not set', billingPanel()),
-        section('Hours & breaks', `${LS.get('logi-stdday') || 10}h day · ${LS.get('logi-breakdefault') || 30} min break`, h('div', { class: 'stack' },
+        can('money') && section('Quotes & invoices', rate ? `day rate ${db.profile.currency || '$'}${rate}` : 'rates not set', h('div', { class: 'stack' }, billingPanel(), team && can('admin') && numberBoxes())),
+        !team && section('Hours & breaks', `${LS.get('logi-stdday') || 10}h day · ${LS.get('logi-breakdefault') || 30} min break`, h('div', { class: 'stack' },
           h('div', { class: 'field' }, h('label', null, 'Standard day (hours)'), h('input', { type: 'number', min: 1, max: 24, step: 0.5, value: LS.get('logi-stdday') || 10, 'aria-label': 'Standard day in hours', onchange: e => { const n = Number(e.target.value); if (!(n >= 1 && n <= 24)) { e.target.value = LS.get('logi-stdday') || 10; return toast('Between 1 and 24 hours'); } LS.set('logi-stdday', String(n)); toast('Saved'); } }), h('small', { class: 'muted' }, 'Anything beyond this on a day counts as overtime in the statistics, and a crew member with an hourly rate is quoted for this many hours per shoot day.')),
           notifyPanel(),
           h('div', { class: 'field' }, h('label', null, 'Default approved break (minutes per day)'), h('input', { type: 'number', min: 0, step: 5, value: LS.get('logi-breakdefault') || 30, 'aria-label': 'Default approved break in minutes', onchange: e => { LS.set('logi-breakdefault', e.target.value); toast('Saved'); } }), h('small', { class: 'muted' }, 'Used when a booking doesn’t set its own.')))),
       ]),
-      section('Calendar & email', calStatus, panels[1].el),
+      team ? '' : section('Calendar & email', calStatus, panels[1].el),
       section('Field tool defaults', [l ? `${l.lat.toFixed(2)}°, ${l.lon.toFixed(2)}°` : 'no location', LS.get('logi-units') === 'ft' ? 'feet' : 'metres'].join(' · '), fieldDefaults()),
-      section(STORAGE, storageStatus(), h('div', { class: 'stack' }, panels[0].el, h('h3', { class: 'ss-sub' }, 'Backups'), backupPanel())),
+      team ? section(STORAGE, 'on the team’s server', h('div', { class: 'stack org-storage' }, h('p', null, 'Your team’s copy is kept on the team’s server. Your own Vdex’s storage and backups are under My Vdex.'), window.vdexTeam && window.vdexTeam.everythingButton()))
+        : section(STORAGE, storageStatus(), h('div', { class: 'stack' }, panels[0].el, h('h3', { class: 'ss-sub' }, 'Backups'), backupPanel())),
       section('Security', lockEnabled() ? `PIN set${(lockConfig() || {}).bio ? ' · fingerprint / face' : ''}` : '⚠ no PIN', panels[2].el),
       installState().standalone ? '' : section('Install', installState().canPrompt ? 'ready to install' : 'see how', h('div', { class: 'stack' },
         h('p', { class: 'small muted' }, 'Vdex runs in the browser as it is. Installing adds an icon to your home screen or desktop, opens it full-screen and keeps it available offline.'),
         h('button', { class: 'btn primary', onclick: () => { const b = document.getElementById('installBtn'); if (b && !b.hidden) b.click(); else openInstallHelp(); } }, '⤓ Install Vdex'))));
     // A sign-in changes what the backups can do: update that summary in place (the page is not redrawn).
     const unPaid = store.subscribe(reason => {
-      if (reason !== 'licence') return;
+      if (reason !== 'licence' || team) return;
       const s = [...root.querySelectorAll('details.settings-section')].find(x => x.querySelector('.ss-title')?.textContent === STORAGE);
       const st = s && s.querySelector('.ss-status'); if (st) st.textContent = storageStatus();
     });
-    return () => { gone = true; unPaid(); panels.forEach(p => p.destroy && p.destroy()); if (licence) licence.destroy(); };
+    return () => { gone = true; unPaid(); removeEventListener('org-change', told); panels.forEach(p => p.destroy && p.destroy()); if (licence) licence.destroy(); };
   },
 };
+
+// While a team shows: one plain paragraph on what this page changes, the team's or the person's own.
+function teamNote() {
+  return h('div', { class: 'card org-settings-note' },
+    h('p', null, 'You are looking at your team’s Vdex. Its templates, price list, quote and invoice settings and numbers are the team’s, the same for everyone in it: ' + (store.can && store.can('admin') ? 'you change them as its admin.' : 'only your admin changes them.') + ' Its business details are under Team.'),
+    h('p', { class: 'small muted' }, 'The lock, display, field tools and installing are your own on this device, whichever Vdex shows. Your own profile, hours, calendars, storage and backups are under My Vdex, and nothing of the team goes into them.'));
+}
+// The admin's two counters (§8.7): where the team's quote and invoice numbers go on from. The server keeps them, so two
+// members never take the same number; a counter only goes forward.
+// The last answer, for a minute: a sync can redraw the page while the server answers, and the answer must still show.
+let said = { t: '', at: 0 };
+const READONLY = ['read-only', 'over-seats', 'unpaid'];
+function numberBoxes() {
+  const T = window.vdexTeam, msg = h('p', { class: 'small muted', role: 'status' }, Date.now() - said.at < 60000 ? said.t : 'The next number each new quote or invoice in the team takes. A number already taken cannot be given again.');
+  const say = t => { said = { t, at: Date.now() }; for (const m of [msg, ...document.querySelectorAll('.org-numbers [role=status]')]) m.textContent = t; };
+  // A team that cannot be changed (read-only, or this device out of it) is said as that, before the server is asked and
+  // when it refuses: never as a server that could not be reached.
+  const ro = () => `${T.name || 'Your team'} is read-only, so its numbers cannot be changed until it can be edited again.`;
+  const shut = () => { const w = T.team.allows('edit'); if (w === true) return false; say(/read-only/.test(w) ? ro() : w); return true; };
+  const box = (kind, label) => {
+    const el = h('input', { type: 'number', min: 1, step: 1, inputMode: 'numeric', 'aria-label': label, placeholder: 'as it is' });
+    const set = h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+      const n = Math.floor(Number(el.value));
+      if (!(n >= 1)) { say('Type a whole number, 1 or more.'); return el.focus(); }
+      if (shut()) return;
+      set.disabled = true;
+      try { await T.team.numbers.set(kind, n - 1); el.value = ''; say(`The next ${kind} takes number ${n}.`); toast('Saved'); }
+      catch (e) { const c = e && e.code; if (!shut()) say(c === 'bad-request' ? `Number ${n} or a later one has been taken already: type a higher number.` : READONLY.includes(c) ? ro() : c === 'forbidden' ? 'Only your team’s admin can change its numbers.' : c === 'offline' || c === 'timeout' ? 'Vdex could not reach your team’s server. Try again when you are online.' : 'Your team’s server could not do that just now. Try again in a moment.'); }
+      finally { set.disabled = false; }
+    } }, 'Set');
+    return h('div', { class: 'field' }, h('label', null, label), h('div', { class: 'row-edit' }, el, set));
+  };
+  return T && T.team && T.team.numbers ? h('div', { class: 'stack org-numbers' }, h('h4', { class: 'pay-head' }, 'Numbers'), h('div', { class: 'grid2' }, box('quote', 'Next quote number'), box('invoice', 'Next invoice number')), msg) : null;
+}
 
 function notifyPanel() {
   const wrap = h('div', { class: 'stack' });

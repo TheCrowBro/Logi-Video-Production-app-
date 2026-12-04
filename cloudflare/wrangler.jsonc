@@ -1,5 +1,6 @@
 // The website at https://vdex.crowmade.app: a Cloudflare Worker that serves the static files, plus a small script
-// (worker.mjs) that answers only /buy and /licence/… (selling and activating desktop licences); every other address is
+// (worker.mjs) that answers only /buy, /licence/… (selling and activating desktop licences) and /org/… (Vdex for
+// Organisations, off while the ORG variable is unset); every other address is
 // served straight from the files without running it. The address is a Custom Domain: on the first publish Cloudflare
 // creates its DNS record and certificate by itself, in the crowmade.app zone, touching nothing else there. The files
 // come from cloudflare/site, built by tools/stage-site.mjs. html_handling "none" serves /index.html, /invoice.html and the rest by their own names (the
@@ -22,7 +23,15 @@
     "binding": "ASSETS",
     "html_handling": "none",
     "not_found_handling": "none",
-    "run_worker_first": ["/buy", "/licence/*"]
+    "run_worker_first": ["/buy", "/licence/*", "/org", "/org/*"]
   },
-  "observability": { "enabled": true }
+  // Vdex for Organisations (cloudflare/org/, docs/organisations-design.md §10.1). One object for each team, one for
+  // each scrambled address, one meter. The three class names and the tag org-1 are never renamed or removed: that
+  // would destroy every team.
+  "durable_objects": { "bindings": [
+    { "name": "TEAM", "class_name": "Team" }, { "name": "MAILBOX", "class_name": "Mailbox" }, { "name": "METER", "class_name": "Meter" } ] },
+  "migrations": [ { "tag": "org-1", "new_sqlite_classes": ["Team", "Mailbox", "Meter"] } ],
+  // Sealed file chunks. The bucket must exist before the first publish that carries this line.
+  "r2_buckets": [ { "binding": "ORG_FILES", "bucket_name": "vdex-org-files", "jurisdiction": "eu" } ],
+  "observability": { "enabled": true, "head_sampling_rate": 1 }
 }
