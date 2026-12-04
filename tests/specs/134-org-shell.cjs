@@ -1656,7 +1656,7 @@ async function twoTabGroup(browser, org) {
 // Run last: it changes the server's token secret, so every sign-in made before it is refused from then on.
 // The line under the top bar, as the cases ask about it.
 const line = page => page.evaluate(() => { const el = document.getElementById('orgLine'); return el ? { text: el.querySelector('.org-line-text') ? el.querySelector('.org-line-text').textContent : '', shown: !el.hidden && el.offsetParent !== null, under: el.previousElementSibling && el.previousElementSibling.matches('header.top') && !!el.previousElementSibling.querySelector('#orgSwitch'), buttons: [...el.querySelectorAll('button')].map(b => b.textContent) } : null; });
-async function lineGroup(browser, org) {
+async function lineGroup(browser, org, { rest = true } = {}) {
   const d = await adminDevice(browser, org, 'lia@example.com', 'Line Team');
   const m = await memberDevice(browser, org, d, 'mo@example.com', { name: 'Mo' });
   await tryFor(async () => ((await look(m.page)).sw || {}).name === 'Line Team', 15000);
@@ -1796,10 +1796,12 @@ async function lineGroup(browser, org) {
   await d.page.keyboard.press('Escape').catch(() => {});
   for (const x of [d, m]) ok('no script error (' + x.email + ')', real(x).length === 0, real(x));
   await d.ctx.close(); await m.ctx.close();
+  if (!rest) return;
   await goneAwayCase(browser, org, line);
   await goneAwayCase(browser, org, line, { reinvite: true });
   await twoTabSignIn(browser, org, line);
   await earlyTabCase(browser, org, line);
+  await laterLeaderCase(browser, org, line);
 }
 const newSecret = org => org.set({ vars: { ORG_TOKEN_SECRET: require('crypto').randomBytes(32).toString('base64') } });
 // Removed from the team while Vdex was closed, and the sign-in ran out before the device heard (review of X3b): the
@@ -1908,6 +1910,9 @@ async function earlyTabCase(browser, org, line) {
   await B.goto(URL0); await B.waitForSelector('#rolodex .drum-btn'); await B.waitForSelector('#orgSwitch', { timeout: 20000 });
   const roles = [await A.evaluate(() => !!window.vdexTeam.team._.leader), await B.evaluate(() => !!window.vdexTeam.team._.leader)];
   const out = p => p.evaluate(async () => (await import('./js/org/shell.js')).signedOut());
+  await B.evaluate(() => window.logiGo('team'));                              // (B shows the Team page, with its Leave)
+  const leaveOf = p => p.evaluate(() => { const x = document.querySelector('#page .org-part[data-part=leave]'); return x ? [...x.querySelectorAll('button')].map(b => b.textContent) : null; });
+  const hadLeave = await tryFor(async () => { const l = await leaveOf(B); return l && l.length && l; }, 8000);
   await sleep(3000);                                                          // (B has settled: it asks the server nothing)
   const bAsked = []; B.on('request', q => { const u = new URL(q.url()); if (/^\/org\//.test(u.pathname)) bAsked.push(q.method() + ' ' + u.pathname); });
   await newSecret(org);
@@ -1915,8 +1920,10 @@ async function earlyTabCase(browser, org, line) {
   const aOut = await tryFor(() => out(A), 20000);
   const bOut = await tryFor(() => out(B), 10000);
   const bl = await tryFor(async () => { const l = await line(B); return l && l.shown && l; }, 5000) || await line(B);
+  const bLeave = await tryFor(async () => { const l = await leaveOf(B); return l && !l.length && l; }, 5000) || await leaveOf(B);
   await mount(B); const ba = await account(B);
   ok('two tabs open when the sign-in lapses: the tab beside the one refused is told at once, by its line and its Account, with Sign in again and no Leave (review of X3b)', roles[0] && !roles[1] && aOut === true && bOut === true && !!bl && bl.shown && /This device is signed out of Early Team/.test(bl.text) && bl.buttons.join() === 'Sign in again' && !!ba && /This device is signed out of Early Team\./.test(ba.text) && ba.buttons.includes('Sign in again') && !ba.buttons.includes('Leave team'), [roles, aOut, bOut, bl, ba, bAsked]);
+  ok('…and the Team page open in that tab takes its Leave team away as it is told (review of X3b)', !!hadLeave && hadLeave.includes('Leave team…') && Array.isArray(bLeave) && bLeave.length === 0, [hadLeave, bLeave]);
   for (const p of [A, B]) if ((await look(p)).sheet === 'Sign in again') { await tap(p, 'Not now'); await noSheet(p).catch(() => {}); }
   // another member's address signed in from the tab that follows (kept, for this case): neither tab takes it for its own
   let at = Date.now();
@@ -1942,6 +1949,31 @@ async function earlyTabCase(browser, org, line) {
   await d.ctx.close(); await n.ctx.close();
 }
 
+// The same, where the tabs cannot tell each other about the sign-in (each tab's session channel is its own here): the
+// tab that follows learns it once it leads and is refused itself, though the tab that signed out has already emptied
+// the cache (review of X3b).
+async function laterLeaderCase(browser, org, line) {
+  const own = () => { const BC = window.BroadcastChannel; if (BC) window.BroadcastChannel = class extends BC { constructor(n) { super(n === 'vdex-org-session' ? n + '-' + Math.random() : n); } }; };
+  const d = await adminDevice(browser, org, 'lia2@example.com', 'Lead Team');
+  const n = await memberDevice(browser, org, d, 'lmo@example.com', { name: 'Lmo', init: own });
+  await tryFor(async () => ((await look(n.page)).sw || {}).name === 'Lead Team', 15000);
+  const A = n.page, B = await n.ctx.newPage(); B.on('pageerror', e => n.errors.push('pageerror: ' + e.message));
+  await B.goto(URL0); await B.waitForSelector('#rolodex .drum-btn'); await B.waitForSelector('#orgSwitch', { timeout: 20000 });
+  const out = p => p.evaluate(async () => (await import('./js/org/shell.js')).signedOut());
+  await sleep(3000);
+  await newSecret(org);
+  await addBooking({ page: A }, 'lb1', 'TEAM-ONLY lead');
+  const aOut = await tryFor(() => out(A), 20000);
+  await A.close();                                                            // the tab that led is closed: B leads
+  const led = await tryFor(() => B.evaluate(() => !!window.vdexTeam.team._.leader), 15000);
+  await B.evaluate(async () => { const t = window.vdexTeam.team; await t._.run(() => t._.sync.pull('test')).catch(() => null); });
+  const bOut = await tryFor(() => out(B), 10000);
+  const bl = await tryFor(async () => { const l = await line(B); return l && l.shown && l; }, 5000) || await line(B);
+  ok('…where the tabs cannot tell each other, the tab that follows says it is signed out once it leads and is refused, though the other tab emptied the cache first (review of X3b)', aOut === true && led === true && bOut === true && !!bl && bl.shown && bl.buttons.join() === 'Sign in again', [aOut, led, bOut, bl]);
+  ok('no script error (the tab that follows comes to lead)', real(n).length === 0, real(n));
+  await d.ctx.close(); await n.ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const org = await startOrg({ root: ROOT, publish: true, vars: VARS, limits: LIMITS });
@@ -1955,10 +1987,10 @@ async function earlyTabCase(browser, org, line) {
     if (want('h')) { await heldGroup(browser, org); await twoTabGroup(browser, org); }
     if (want('c')) { const c = await joinGroup(browser, org); await c.admin.ctx.close(); await c.member.ctx.close(); }
     if (want('i')) {
-      // ORG134I=gone,back,tabs,early runs only those parts of group i (when trying a change; the whole group is the test)
+      // ORG134I=line,gone,back,tabs,early,lead runs only those parts of group i (when trying a change; the whole group is the test)
       const only = (process.env.ORG134I || '').split(',').filter(Boolean);
       if (!only.length) await lineGroup(browser, org);
-      else for (const k of only) await ({ gone: () => goneAwayCase(browser, org, line), back: () => goneAwayCase(browser, org, line, { reinvite: true }), tabs: () => twoTabSignIn(browser, org, line), early: () => earlyTabCase(browser, org, line) })[k]();
+      else for (const k of only) await ({ line: () => lineGroup(browser, org, { rest: false }), gone: () => goneAwayCase(browser, org, line), back: () => goneAwayCase(browser, org, line, { reinvite: true }), tabs: () => twoTabSignIn(browser, org, line), early: () => earlyTabCase(browser, org, line), lead: () => laterLeaderCase(browser, org, line) })[k]();
     }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await org.stop(); await browser.close();
