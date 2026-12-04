@@ -1,0 +1,101 @@
+// Vdex for Organisations, the server's doors: who may ask it for what, and what it does while it is not ready
+// (docs/organisations-design.md §10.2, §10.3, §10.8, §10.11, §17). The cases of the final review's access and
+// operations items, made through the real routes of the real Worker in workerd (tests/org-harness.cjs):
+//   a  another website cannot make its visitors' browsers ask for codes (a JSON body, from Vdex's own page or none);
+//      the check people pass before a code is sent, off until the owner sets its keys; an address's codes kept from one
+//      requester alone
+//   b  a sign-in acts only for its own address: a team refuses a token for another address on a device it knows, and
+//      deleting a team takes a code from the admin's own mailbox
+//   c  the EU place: off unless ORG_PLACE is exactly `eu`; Stripe's 403 never cancels a team
+//   d  the alarms: not-ready is closed; a failed alarm comes back; nothing runs down while nothing is on sale
+// ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
+const path = require('path');
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
+const REPO = path.resolve(__dirname, '../..');
+const ROOT = process.env.VDEX_ROOT || REPO;
+const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const J = v => String(JSON.stringify(v)).slice(0, 400);
+const want = g => !process.env.ORG142 || process.env.ORG142.includes(g);
+const DAY = 86400e3;
+const ROOMY = { authStartMs: 0, codesPerRequesterDay: 500, startCodesPerRequesterDay: 500, codesPerTrialTeamDay: 500, openPerMinute: 5000, openPerDay: 50000 };
+const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' };
+
+(async () => {
+  const stops = [];
+  const open = async o => { const h = await startOrg({ root: ROOT, ...o }); stops.push(h); return h; };
+  const adminOf = async (org, email, opts) => { const a = await org.person(email, opts); await a.signIn('start'); const r = await a.startTeam(); if (r.status !== 201) throw new Error('no team: ' + J(r.body)); return a; };
+  try {
+    /* ============ a: another site's page, the check before a code, an address's codes (review item 3) ============ */
+    if (want('a')) {
+      const org = await open({ vars: VARS, limits: ROOMY }), T = org.K.proto.ORG_TERMS_VERSION;
+      const ask = (email, headers = {}, raw = false) => org.fetch('/org/auth/start', { method: 'POST', ip: '10.142.0.' + (1 + (ask.n = (ask.n || 0) + 1) % 200), headers, body: raw ? JSON.stringify({ email, purpose: 'start', terms: T }) : { email, purpose: 'start', terms: T } });
+      const sentTo = email => org.mail.filter(m => m.to === email).length;
+      // A page on another site can send a "simple" request with no question asked first (a text/plain body, a form):
+      // the server takes a body only as JSON, which no other site's page can send without the browser asking first.
+      const plain = await ask('plain@cross.example', { 'Content-Type': 'text/plain' }, true), form = await ask('form@cross.example', { 'Content-Type': 'application/x-www-form-urlencoded' }, true), none = await ask('none@cross.example', { 'Content-Type': '' }, true);
+      await org.settle();
+      ok('a code is asked for only with a JSON body: text/plain, a form\'s type or none is `bad-request`, and nothing is sent', [plain, form, none].every(r => r.status === 400 && r.body.error === 'bad-request') && !sentTo('plain@cross.example') && !sentTo('form@cross.example') && !sentTo('none@cross.example'), J([plain, form, none].map(r => [r.status, r.body])));
+      // A browser names the page a request comes from (Origin, and Sec-Fetch-Site, which no page can set).
+      const evil = await ask('evil@cross.example', { Origin: 'https://evil.example' }), cross = await ask('cross@cross.example', { 'Sec-Fetch-Site': 'cross-site' }), sameSite = await ask('sibling@cross.example', { 'Sec-Fetch-Site': 'same-site', Origin: 'https://crowmade.app' }), nul = await ask('null@cross.example', { Origin: 'null' });
+      await org.settle();
+      ok('a request from another site\'s page is refused (`forbidden`) before anything is counted or sent: another origin, a cross-site or same-site fetch, a page with no origin of its own', [evil, cross, sameSite, nul].every(r => r.status === 403 && r.body.error === 'forbidden') && !['evil', 'cross', 'sibling', 'null'].some(n => sentTo(n + '@cross.example')), J([evil, cross, sameSite, nul].map(r => [r.status, r.body])));
+      const own = await ask('own@cross.example', { Origin: org.url, 'Sec-Fetch-Site': 'same-origin' }), typed = await ask('typed@cross.example', { 'Sec-Fetch-Site': 'none' }), bare = await ask('bare@cross.example');
+      await org.settle();
+      ok('…and from Vdex\'s own page, or from no page at all (the desktop app\'s way through, a script), it is taken as before', [own, typed, bare].every(r => r.status === 200 && r.body.sent === true) && sentTo('own@cross.example') === 1 && sentTo('bare@cross.example') === 1, J([own, typed, bare].map(r => [r.status, r.body])));
+      // Signed-in routes too (a token in a header already needs the browser to ask first; the rule is the same).
+      const pat = await adminOf(org, 'pat@cross.example'), tick = await pat.api('POST', '/t/' + pat.tid + '/live-ticket', undefined, { headers: { Origin: 'https://evil.example' } });
+      const tickOwn = await pat.api('POST', '/t/' + pat.tid + '/live-ticket', undefined, { headers: { Origin: org.url } }), pushPlain = await pat.api('POST', '/t/' + pat.tid + '/live-ticket', '{}', { headers: { 'Content-Type': 'text/plain' } });
+      ok('a signed-in request from another site\'s page is refused the same, and a body that is not JSON is `bad-request`; Vdex\'s own page asks as before', tick.status === 403 && tick.body.error === 'forbidden' && tickOwn.status === 200 && pushPlain.status === 400, J([tick.status, tick.body, tickOwn.status, pushPlain.status, pushPlain.body]));
+      // GETs change nothing and stay open to a link (Buy's page, the status); the owner's signed tool keeps its CORS.
+      const status = await org.fetch('/org/status', { headers: { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site' } }), pre = await org.fetch('/org/admin', { method: 'OPTIONS', headers: { Origin: 'null', 'Access-Control-Request-Method': 'POST' } });
+      const adminPost = await org.fetch('/org/admin', { method: 'POST', headers: { Origin: 'null', 'Sec-Fetch-Site': 'cross-site' }, body: { op: 'totals' } });
+      ok('…while a GET, the owner\'s tool (its own signature; a local file) and its preflight are not touched by the rule', status.status === 200 && pre.status === 204 && adminPost.status === 401 && adminPost.body.error === 'unauthorised', J([status.status, pre.status, adminPost.status, adminPost.body]));
+    }
+    if (want('a')) {
+      // The check people pass before a code to start a team is sent (Cloudflare Turnstile), stood in for here at its
+      // real address. Off until the owner sets both its keys; then a start code goes only with a check Cloudflare passed.
+      const checks = [];
+      const outbound = async request => {
+        const u = new URL(request.url);
+        if (u.hostname !== 'challenges.cloudflare.com') return undefined;
+        const b = await request.json().catch(() => ({})); checks.push({ path: u.pathname, ...b });
+        if (b.response === 'down') return new Response('{}', { status: 500 });
+        return new Response(JSON.stringify({ success: b.secret === 'ts-secret' && /^good/.test(b.response || '') }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      };
+      const org = await open({ vars: VARS, limits: ROOMY, outbound }), T = org.K.proto.ORG_TERMS_VERSION;
+      const ask = (email, purpose, check, ip = '10.143.0.' + (1 + (ask.n = (ask.n || 0) + 1) % 200)) => org.fetch('/org/auth/start', { method: 'POST', ip, body: { email, purpose, terms: T, ...(check !== undefined ? { check } : {}) } });
+      const sentTo = email => org.mail.filter(m => m.to === email).length;
+      const off = await ask('off@check.example', 'start'), status0 = (await org.fetch('/org/status')).body;
+      await org.set({ vars: { ORG_TURNSTILE_SECRET: 'ts-secret' } }); const half = await ask('half@check.example', 'start'), status1 = (await org.fetch('/org/status')).body;
+      await org.settle();
+      ok('the check is off while its keys are unset, or only one of them is: a start code goes as before, nothing asks Cloudflare, and the status answer names no check', off.status === 200 && half.status === 200 && sentTo('off@check.example') === 1 && sentTo('half@check.example') === 1 && !checks.length && status0.check === undefined && status1.check === undefined, J([off.body, half.body, checks, status0, status1]));
+      await org.set({ vars: { ORG_TURNSTILE_SITE: '0x4AAAAAAAtestsite' } });
+      const reqs0 = (await org.peek({ meter: 1 })).req.reduce((n, r) => n + r.codes, 0);
+      const missing = await ask('missing@check.example', 'start'), bad = await ask('bad@check.example', 'start', 'forged'), long = await ask('long@check.example', 'start', 'good' + 'x'.repeat(3000)), down = await ask('down@check.example', 'start', 'down');
+      await org.settle();
+      const reqs1 = (await org.peek({ meter: 1 })).req.reduce((n, r) => n + r.codes, 0), status2 = (await org.fetch('/org/status')).body;
+      ok('with both keys set, a start code needs a check Cloudflare passed: none, a forged one or one too long is `forbidden` (`check`), Cloudflare unreachable is `server`; nothing is sent and nothing counted against the day', [missing, bad, long].every(r => r.status === 403 && r.body.error === 'forbidden' && r.body.check === true) && down.status === 500 && ['missing', 'bad', 'long', 'down'].every(n => !sentTo(n + '@check.example')) && reqs1 === reqs0, J([missing, bad, long, down].map(r => [r.status, r.body]).concat([reqs0, reqs1])));
+      ok('…and the status answer names the check\'s site key, so the app can show it', status2.check === '0x4AAAAAAAtestsite', J(status2));
+      const good = await ask('good@check.example', 'start', 'good-token', '10.143.9.9'); await org.settle();
+      const seen = checks.find(c => c.response === 'good-token');
+      ok('a start with a check Cloudflare passed is sent its code; Cloudflare is asked with the secret, the check and the asker\'s internet address, and nothing else', good.status === 200 && sentTo('good@check.example') === 1 && !!seen && seen.path === '/turnstile/v0/siteverify' && seen.secret === 'ts-secret' && seen.remoteip === '10.143.9.9' && J(Object.keys(seen).sort()) === J(['path', 'remoteip', 'response', 'secret']), J([good.body, seen]));
+      // Join, recover and delete codes go only to addresses that are in a team or invited: they need no check (the
+      // desktop app's page cannot show one), and are bounded per address and requester below.
+      const pat = await adminOf(org, 'pat@check.example').catch(e => e), joinAsk = await ask('pat@check.example', 'recover');
+      ok('…while a code to join, recover or delete needs no check', joinAsk.status === 200, J(joinAsk.body));
+      // One requester cannot spend all of an address's codes for the day: the last is kept for anyone else (the person
+      // on another network), so whoever knows an admin's address cannot lock them out of recovery from one place.
+      await org.set({ vars: { ORG_TURNSTILE_SECRET: null, ORG_TURNSTILE_SITE: null } });
+      const victim = 'vic@check.example', before = sentTo(victim), asks = [];
+      for (let i = 0; i < 4; i++) { asks.push(await ask(victim, 'start', undefined, '10.144.0.1')); await org.settle(); }
+      const mine = sentTo(victim) - before, other = await ask(victim, 'start', undefined, '10.144.0.2'); await org.settle();
+      ok('one requester is sent at most 3 of an address\'s 4 codes a day, answered the same each time; the 4th goes to an ask from elsewhere', asks.every(r => r.status === 200 && r.body.sent === true) && mine === 3 && other.status === 200 && sentTo(victim) - before === 4, J([asks.map(r => r.body), mine, sentTo(victim)]));
+      void pat;
+    }
+  } catch (e) {
+    console.log('FAIL spec crashed — ' + (e && e.stack || e));
+    process.exitCode = 1;
+  } finally {
+    for (const h of stops) await h.stop().catch(() => {});
+  }
+})();

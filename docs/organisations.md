@@ -27,7 +27,8 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `ORG_PLACE` | variable | `eu` (teams kept in Cloudflare's EU jurisdiction) or unset (Cloudflare's own placement). **Set it once, before `ORG`, and never change it**: it decides where every team is looked for. Changed later, every existing team answers `not-ready` |
 | `ORG_BETA_EMAILS` | variable | The addresses allowed to start teams while `ORG=beta`, separated by commas |
 | `ORG_PLAN` | variable | `free` (the default) or `paid`. `free` keeps the brakes on unpaid teams and the two extra trial limits. Set `paid` when the first team has paid. (The account itself is on Workers Paid from stage B: this setting is about the brakes, not the plan) |
-| `ORG_EMAILS_PER_DAY` | variable | Organisation emails a day for the whole service. Default 30, split 4 / 10 / 8 / 8 between codes to start a team, codes to join, recover or delete, invitations, and notices. Raise it with Resend's paid plan |
+| `ORG_EMAILS_PER_DAY` | variable | Organisation emails a day for the whole service. Default 30, split 4 / 10 / 8 / 8 between codes to start a team, codes to join, recover or delete, invitations, and notices. Raise it with Resend's paid plan, to what that plan really allows a day, before `ORG=on` (stage C): it is there to bound the bill, and at 30 a few strangers asking for codes use up a day's share for everyone |
+| `ORG_TURNSTILE_SITE`, `ORG_TURNSTILE_SECRET` | variable, secret | Cloudflare Turnstile: the check a person passes before a code to start a team is sent. Off while either is unset. With both set, a start code is sent only with a check Cloudflare passed (codes to join, recover or delete need none). **The app does not show the check yet**: leave both unset until a release that does, or nobody can start a team |
 | `ORG_TRIALS_MAX` | variable | Free trials running at once. Default 10. `0` stops new trials (a new team then starts unpaid) |
 | `ORG_TRIALS_PER_30_DAYS`, `ORG_TRIALS_PER_REQUESTER` | variables | Defaults 20 and 1: trials started in any 30 days for everyone, and from one internet connection. Only while `ORG_PLAN` is `free` |
 | `ORG_MAIL_FROM` | variable | The sender of team emails. Default `Vdex <teams@vdex.crowmade.app>`, which must be verified in Resend; or set it to the licence emails' sender |
@@ -129,10 +130,14 @@ You approve every step that publishes. Each later step needs the one before.
    existing pages, with the compliance release; `desktop/org.json` set to `{ "on": true }`; `js/version.js` raised
    with its entry in `js/whats-new.js`; a desktop release.
 5. **Stripe in live mode**: the links, the restricted key, the webhook and Revenue recovery as at B, typed into the
-   same settings. Then `ORG=on`, with `ORG_APPS=join`.
-6. A section on crowmade.app, only through the "Cloudflare Website Maintenance" session and
+   same settings.
+6. **Before `ORG=on`, the doors**: `ORG_EMAILS_PER_DAY` raised to what Resend's paid plan allows a day, and, once a
+   release shows the check, Turnstile: Cloudflare → **Turnstile** → **Add widget**, hostname `vdex.crowmade.app`,
+   mode **Managed**; its site key in `ORG_TURNSTILE_SITE` and its secret key in `ORG_TURNSTILE_SECRET` (a secret).
+   Then `ORG=on`, with `ORG_APPS=join`.
+7. A section on crowmade.app, only through the "Cloudflare Website Maintenance" session and
    `tools/deploy-crowmade.sh`.
-7. **At the first payment**: `ORG_PLAN=paid`.
+8. **At the first payment**: `ORG_PLAN=paid`.
 
 ### D. Starting teams in the store apps
 

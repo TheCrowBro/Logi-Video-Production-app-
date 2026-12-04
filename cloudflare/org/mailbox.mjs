@@ -3,6 +3,7 @@
 //   code         the current sign-in code: its hash, expiry, tries and purpose (or no hash at all, for an address that
 //                was sent nothing: an unknown address then behaves exactly as a known one)
 //   sent, asks   when codes were recorded for the address, and how often each requester asked today
+//   by           how many of today's codes went to each requester's asks
 //   in           { tid, mid, role, since }: the one team this address is in. Only the person's own verified start or
 //                join writes it (claim), so one team a person is one atomic step, and an invitation claims nothing
 //   invitations  up to 5 open ones { tid, mid, exp }
@@ -53,9 +54,12 @@ export class Mailbox {
   // asks (it is in no team and holds no invitation), a code that nothing matches is recorded at once, and counted: so
   // typing codes at it is answered exactly as at an address that was sent one. For an address that may be sent one,
   // nothing more is written here: its code is made by `issue`, once the email's share of the day has been taken.
+  // One requester is sent at most all but one of the address's codes for a day (`by`): the last is kept for an ask from
+  // anywhere else, so whoever knows an address cannot spend its day from one place and lock its owner out.
   askable(m, b, t) {
     const day = dayOf(t), sent = (Array.isArray(m.sent) ? m.sent : []).filter(x => t - x < DAY);
-    const room = sent.filter(x => t - x < 60 * MIN).length < limit('codesPerAddressHour') && sent.filter(x => dayOf(x) === day).length < limit('codesPerAddressDay');
+    const mine = b.tag && m.by && m.by.day === day ? m.by.n[b.tag] || 0 : 0, perRequester = limit('codesPerAddressPerRequesterDay', limit('codesPerAddressDay') - 1);
+    const room = sent.filter(x => t - x < 60 * MIN).length < limit('codesPerAddressHour') && sent.filter(x => dayOf(x) === day).length < limit('codesPerAddressDay') && mine < perRequester;
     const known = b.purpose === 'start' ? true : b.purpose === 'forget' ? this.holds(m, t) : !!(m.in || this.open(m, t).length);
     return { sent, room, known };
   }
@@ -85,6 +89,7 @@ export class Mailbox {
     const code = sixDigits(), salt = randomId(12);
     m.code = { h: await codeHash(salt, b.ah, code), salt, exp: t + LIMITS.codeMinutes * MIN, tries: 0, purpose: b.purpose };
     m.sent = [...a.sent, t];
+    if (b.tag) { const day = dayOf(t); if (!m.by || m.by.day !== day) m.by = { day, n: {} }; if (Object.keys(m.by.n).length < 50 || m.by.n[b.tag]) m.by.n[b.tag] = (m.by.n[b.tag] || 0) + 1; }
     this.save(m);
     await this.tidyLater(t);
     return reply({ code });

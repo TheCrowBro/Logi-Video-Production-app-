@@ -24,8 +24,8 @@
 //   end                 the code is one asked for with purpose `forget`
 import { PROTO_V, ORG_TERMS_VERSION, PREFIX, QUOTA, LIMITS, seatsOf } from '../../js/org/proto.js';
 import { modeOf, appsOf, ready, reply, no, Refusal, refuse, team, readTicket, stubOf } from './secrets.mjs';
-import { TABLE, match, requester, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal } from './router.mjs';
-import { bearer, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
+import { TABLE, match, requester, crossSite, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal } from './router.mjs';
+import { bearer, checkSite, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
 import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
 export { Team } from './team.mjs';
 export { Mailbox } from './mailbox.mjs';
@@ -135,7 +135,7 @@ export async function handleOrg(request, env, ctx) {
   try {
     if (name === 'status' && request.method === 'GET') {
       const m = await orgMode(env);
-      return m === 'off' ? reply({ mode: 'off' }, 200, STATUS_HEADERS) : reply({ mode: m, apps: appsOf(env), v: PROTO_V, min: PROTO_V, terms: ORG_TERMS_VERSION }, 200, STATUS_HEADERS);
+      return m === 'off' ? reply({ mode: 'off' }, 200, STATUS_HEADERS) : reply({ mode: m, apps: appsOf(env), v: PROTO_V, min: PROTO_V, terms: ORG_TERMS_VERSION, ...(checkSite(env) ? { check: checkSite(env) } : {}) }, 200, STATUS_HEADERS);
     }
     // Stripe's events are taken in whatever ORG says, so no payment, refund or cancellation is lost while closed
     // (§10.11). S2's handler checks the signature before it calls any object; the stand-in answers not-ready.
@@ -147,6 +147,8 @@ export async function handleOrg(request, env, ctx) {
     if (!found) return refusal('not-found');
     const route = TABLE[name];
     if (!route.methods.includes(request.method)) return refusal('method');
+    // Nothing that changes anything from another site's page (router.mjs). The owner's tool is a local file, signed.
+    if (name !== 'admin' && request.method !== 'GET' && request.method !== 'HEAD' && crossSite(request, url)) return refusal('forbidden');
     let res;
     if (name === 'admin') res = await hooks.routes.admin(request, env, ctx, info); // signed with the owner's key, as /licence/admin: S2 checks it
     else if (name === 'live') res = await live(request, env, params, url, who);
