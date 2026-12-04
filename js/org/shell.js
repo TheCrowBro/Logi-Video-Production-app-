@@ -8,6 +8,7 @@
 // restore, the sample data and an erase. So the drum is never rebuilt where the switch is pressed, only where the
 // store says the space changed (follow(), below), and the two can not disagree.
 import { h, sheet, toast, announce } from '../util.js';
+import * as U from '../util.js';
 import * as store from '../store.js';
 import { tourActive } from '../tour.js';
 import { commitDraft } from '../callsheet.js';
@@ -20,6 +21,8 @@ import { css, maySell } from './where.js';
 export { css };
 
 const drumOf = window.logiShell;
+// unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
+const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* blocked storage */ } } };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 // The app is drawn and nothing is over it (a sheet, a walkthrough, the menu, the lock): the moment for a word of ours.
@@ -86,14 +89,17 @@ function follow() {
     drumFor = want;
     if (on) drumOf.retab(sections(), ls.get(STORAGE.tab) || 'bookings'); else drumOf.personal();
     dispatchEvent(new Event('org-change'));               // Settings → Account says which is showing
-  } else if (on) {
-    // The member's pages changed (a page given or taken away): the drum is made again, on the section it was on.
-    const now = sections(), had = drumOf.tabs();
-    if (now.map(t => t.id).join() !== had.map(t => t.id).join()) { const at = drumOf.current(); drumOf.retab(now, now.some(t => t.id === at) ? at : 'team'); }
-  }
+  } else if (on) unpressed(retab);
   // The store went back to the person's own Vdex by itself (a restore, the sample data): the mark says so too.
   if (!on && team && !switching) { let m = null; try { m = JSON.parse(ls.get(STORAGE.space)); } catch { m = null; } if (m && m.show === 'team') { switching = true; try { space.show(false); } finally { switching = false; } } }
   paint();
+}
+// The member's pages changed (a page given or taken away): the drum is made again, on the section it was on. Not under
+// a press: the drum made again draws the page again, and the pressed control would go with its click (unpressed).
+function retab() {
+  if (drumFor !== 'team' || !shown()) return;
+  const now = sections(), had = drumOf.tabs();
+  if (now.map(t => t.id).join() !== had.map(t => t.id).join()) { const at = drumOf.current(); drumOf.retab(now, now.some(t => t.id === at) ? at : 'team'); paint(); }
 }
 store.subscribe(reason => { if (reason === 'space') follow(); });
 

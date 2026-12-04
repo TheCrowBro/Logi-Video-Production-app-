@@ -690,6 +690,180 @@ async function smallGroup(browser, org) {
   await page.keyboard.insertText('Wide Angle');
   const typedOver = await page.evaluate(() => document.querySelector('#org-team-name').value);
   ok('a name selected to be typed over while a sync draws Team settings again is typed over: the new name replaces it', drawn.anew && drawn.focus && typedOver === 'Wide Angle', { drawn, typedOver });
+  // A part of the page is not drawn again under a press (js/util.js unpressed): the pressed button would be taken away, so
+  // the click would never come, and the box left by the press would show the stored name again. It is drawn once the press
+  // has ended. Each event below is a real one that draws that part again (team.js: B.follow; T.on('sync')).
+  const centre = (part, label) => page.evaluate(([p, l]) => { const b = [...document.querySelectorAll(`[data-part="${p}"] button`)].find(x => x.textContent.trim() === l); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, [part, label]);
+  await page.fill('#org-team-name', 'Wide Angle Films'); await page.waitForTimeout(800);   // (the billing look that a sync can bring has come back)
+  let at = await centre('settings', 'Save the name'); await page.mouse.move(at.x, at.y); await page.mouse.down();
+  const kept = await page.evaluate(at => { window.__pressed = document.elementFromPoint(at.x, at.y).closest('button'); const x = window.vdexTeam.team._; x.emit('billing', x.billing); return window.__pressed.isConnected; }, at);
+  await page.mouse.up();
+  await tryFor(() => page.evaluate(() => window.vdexTeam.name === 'Wide Angle Films'), 6000);
+  const raced = await page.evaluate(() => ({ name: window.vdexTeam.name, box: document.querySelector('#org-team-name').value, said: [...document.querySelectorAll('.toast')].some(t => /The team’s name is changed\./.test(t.textContent)) }));
+  ok('Team settings drawn again (the billing answer) between the press on Save the name and its release: the typed name is saved and said', kept && raced.name === 'Wide Angle Films' && raced.box === 'Wide Angle Films' && raced.said, { kept, raced });
+  // the same for this device's Rename in Devices, pressed as a sync draws Devices again: its sheet opens, and Devices is
+  // drawn after the release
+  await page.waitForTimeout(800);   // (what the rename drew again is drawn)
+  at = await centre('devices', 'Rename'); await page.mouse.move(at.x, at.y); await page.mouse.down();
+  const kept2 = await page.evaluate(at => { window.__pressed = document.elementFromPoint(at.x, at.y).closest('button'); const x = window.vdexTeam.team._; window.__draws = 0; new MutationObserver(r => { window.__draws += r.filter(m => m.addedNodes.length).length; }).observe(document.querySelector('[data-part="devices"]'), { childList: true }); x.emit('sync', {}); x.emit('sync', {}); return window.__pressed.isConnected && window.__draws === 0; }, at);
+  await page.mouse.up();
+  const opened = await sheetIs(page, 'Rename this device', 4000).then(() => true, () => false);
+  const after = await tryFor(() => page.evaluate(() => !window.__pressed.isConnected && window.__draws), 3000);
+  ok('…and Devices drawn again (a sync) between the press on Rename and its release: its sheet opens, and Devices is drawn after the release, not lost', kept2 && opened && after >= 1, { kept2, opened, after });
+  await page.keyboard.press('Escape'); await noSheet(page);
+  // the rule itself: drawn at once when nothing is pressed, once after the release however often it was asked for, and
+  // never held for longer than 0.7 s by a press that goes on (a drag, a long press, a press somewhere else)
+  const rule = await page.evaluate(async () => {
+    const { unpressed } = await import(new URL('js/util.js', document.baseURI).href); if (!unpressed) return 'js/util.js has no unpressed';
+    let n = 0; const f = () => { n++; }, down = () => document.dispatchEvent(new PointerEvent('pointerdown')), up = () => document.dispatchEvent(new PointerEvent('pointerup')), wait = ms => new Promise(r => setTimeout(r, ms));
+    const out = {};
+    unpressed(f); out.now = n;                                         // 1
+    down(); unpressed(f); unpressed(f); out.held = n; up(); out.atUp = n; await wait(30); out.afterUp = n;   // 1, 1, 2
+    down(); unpressed(f); up(); unpressed(f); out.oneAfterUp = n; await wait(30); out.noDouble = n;   // 3: drawn at once after the release, and not again
+    down(); unpressed(f); await wait(400); out.at400 = n; await wait(400); out.at800 = n; unpressed(f); out.pastHold = n; up(); await wait(30); out.end = n;   // 3, 4, 5, 5
+    return out;
+  });
+  ok('the rule: drawn at once when nothing is pressed; once after the release however often asked; at most 0.7 s held by a press that goes on', JSON.stringify(rule) === JSON.stringify({ now: 1, held: 1, atUp: 1, afterUp: 2, oneAfterUp: 3, noDouble: 3, at400: 3, at800: 4, pastHold: 5, end: 5 }), rule);
+  // Two fingers: a press that begins while another is held keeps the draw back for its own 0.7 s (the hold is timed from
+  // the latest press); a finger lifted while another is still down brings no click (Chromium sends none then), so even a
+  // still one draws at once.
+  const two = await page.evaluate(async () => {
+    const { unpressed } = await import(new URL('js/util.js', document.baseURI).href);
+    let n = 0; const f = () => { n++; }, wait = ms => new Promise(r => setTimeout(r, ms)), ev = (t, id, primary) => document.dispatchEvent(new PointerEvent(t, { pointerId: id, isPrimary: primary, pointerType: 'touch' }));
+    const out = {};
+    ev('pointerdown', 1, true); unpressed(f); await wait(500); ev('pointerdown', 2, false); await wait(300); out.secondHeld = n;   // 0: the first press's 0.7 s are over, the second's are not
+    ev('pointercancel', 2, false); ev('pointercancel', 1, true); await wait(30); out.firstDone = n;                                 // 1
+    // a still lift of the second finger while the first is down: no click comes for it, so it is drawn at once
+    ev('pointerdown', 1, true); unpressed(f); await wait(100); ev('pointerdown', 2, false); await wait(100);
+    ev('pointerup', 2, false); await wait(30); out.oneLeft = n;                                                                     // 2
+    ev('pointercancel', 1, true); await wait(30); out.lifted = n;                                                                   // 2
+    return out;
+  });
+  ok('two fingers: a second press keeps the draw back for its own 0.7 s, and a still finger lifted while another is down draws at once', JSON.stringify(two) === JSON.stringify({ secondHeld: 0, firstDone: 1, oneLeft: 2, lifted: 2 }), two);
+  // A finger whose moves the page took for a drag (it called preventDefault on them, as the stripboard does once a strip
+  // is picked up) is not a tap however little it went: a strip dragged into the screen edge moves while the finger hardly
+  // does, and a long press brings no click on a phone. What was held is drawn as it is lifted.
+  const taken = await page.evaluate(async () => {
+    const { unpressed } = await import(new URL('js/util.js', document.baseURI).href);
+    let n = 0; const f = () => { n++; }, wait = ms => new Promise(r => setTimeout(r, ms)), ev = (t, y, o = {}) => { take = !!o.taken; document.body.dispatchEvent(new PointerEvent(t, { pointerId: 5, isPrimary: true, pointerType: 'touch', clientX: 50, clientY: y, cancelable: true, bubbles: true })); take = false; };
+    let take = false; const drag = e => { if (take) e.preventDefault(); }; addEventListener('pointermove', drag, { capture: true, passive: false });   // the stripboard's own listener: on the window, in capture
+    const out = {};
+    ev('pointerdown', 100); unpressed(f); ev('pointermove', 103); ev('pointerup', 103); await wait(30); out.still = n;            // 0: it can be a tap
+    await wait(400); out.stillLater = n;                                                                                            // 1
+    ev('pointerdown', 100); unpressed(f); ev('pointermove', 103, { taken: true }); ev('pointerup', 103); await wait(30); out.dragged = n;   // 2
+    removeEventListener('pointermove', drag, { capture: true }); return out;
+  });
+  ok('a finger whose few pixels of move the page took for a drag: what was held is drawn as it is lifted, not held for a click', JSON.stringify(taken) === JSON.stringify({ still: 0, stillLater: 1, dragged: 2 }), taken);
+  // …but a finger that drags while a thumb rests on the screen brings no click (nor does any touch while another is
+  // down): what was held is drawn as it is lifted, not when the thumb is (a drop on the stripboard would snap back).
+  const rested = await page.evaluate(async () => {
+    const { unpressed } = await import(new URL('js/util.js', document.baseURI).href);
+    let n = 0; const f = () => { n++; }, wait = ms => new Promise(r => setTimeout(r, ms)), ev = (t, id, primary, y) => document.dispatchEvent(new PointerEvent(t, { pointerId: id, isPrimary: primary, pointerType: 'touch', clientX: 50, clientY: y }));
+    ev('pointerdown', 1, true, 600); await wait(100); ev('pointerdown', 2, false, 50); unpressed(f); await wait(50); ev('pointerup', 2, false, 200); await wait(30);
+    const out = { dragLifted: n }; ev('pointercancel', 1, true); await wait(30); out.end = n; return out;
+  });
+  ok('a finger that drags and is lifted while a thumb rests: what was held is drawn at once', JSON.stringify(rested) === JSON.stringify({ dragLifted: 1, end: 1 }), rested);
+  // …and once the 0.7 s from the press are over, a draw asked while still waiting for a tap's click comes at once (the
+  // page was busy, so the wait's own timer is late).
+  const capped = await page.evaluate(async () => {
+    const { unpressed } = await import(new URL('js/util.js', document.baseURI).href);
+    let n = 0; const f = () => { n++; }, ev = t => document.dispatchEvent(new PointerEvent(t, { pointerId: 7, isPrimary: true, pointerType: 'touch', clientX: 50, clientY: 50 })), busy = ms => { const e = Date.now() + ms; while (Date.now() < e); };
+    ev('pointerdown'); busy(400); ev('pointerup'); busy(350); unpressed(f); const atOnce = n; await new Promise(r => setTimeout(r, 400)); return { atOnce, after: n };
+  });
+  ok('a draw asked 0.75 s after a tap\'s press, its click not come yet: drawn at once, and once', JSON.stringify(capped) === JSON.stringify({ atOnce: 1, after: 1 }), capped);
+  // A tap (touch): the click of a tap is sent after the finger is lifted, where the finger was. What was held is drawn
+  // after that click, so a draw that moves the page cannot put another control under the finger first.
+  const cdp = await ad.ctx.newCDPSession(page), taps = [];
+  await page.evaluate(async () => {
+    const U = await import(new URL('js/util.js', document.baseURI).href);
+    const box = document.createElement('div'); box.id = 'tap-test'; box.style.cssText = 'position:fixed;left:0;top:0;width:220px;z-index:99999;background:#fff';
+    document.body.append(box);
+    const mk = (label, log) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = 'display:block;width:200px;height:60px;margin:0'; b.onclick = () => window.__taps.push(log); return b; };
+    window.__tapReset = () => { window.__taps = []; box.replaceChildren(mk('Press', 'click:pressed')); };
+    // the held draw puts a new row above the pressed button, as a banner or a new message would
+    window.__tapDraw = () => { window.__taps.push('draw'); box.replaceChildren(mk('Something else', 'click:other'), mk('Press', 'click:pressed')); };
+    window.__tapAsk = () => U.unpressed(window.__tapDraw);
+  });
+  for (let i = 0; i < 12; i++) {
+    await page.evaluate(() => window.__tapReset());
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 30 }] });
+    await page.evaluate(() => window.__tapAsk());
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(400);
+    taps.push((await page.evaluate(() => window.__taps)).join('>'));
+  }
+  // A still finger held 0.5 to 0.7 s still brings a click: the draw waits for it too.
+  for (const hold of [550, 550, 620, 620]) {
+    await page.evaluate(() => window.__tapReset());
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 30 }] });
+    await page.evaluate(() => window.__tapAsk()); await sleep(hold);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(400);
+    taps.push(hold + ': ' + (await page.evaluate(() => window.__taps)).join('>'));
+  }
+  // A lift that cannot be a tap (moved more than 15 px) brings no click: what was held is drawn at once, not 0.3 s later.
+  // A still press whose click never comes (here the page cancels it) is held 0.7 s from its press at most.
+  await page.evaluate(async () => {
+    const U = await import(new URL('js/util.js', document.baseURI).href), box = document.getElementById('tap-test'), t = window.__t = { noClick: false };
+    box.style.touchAction = 'none';   // a move is a drag (as on the stripboard's handles), not a scroll that cancels the press
+    box.addEventListener('touchend', e => { if (t.noClick) e.preventDefault(); }, { passive: false });
+    t.dn = () => { t.down = performance.now(); }; t.up_ = () => { t.up = performance.now(); };
+    document.addEventListener('pointerdown', t.dn, true); document.addEventListener('pointerup', t.up_, true);
+    window.__tAsk = () => { t.drawn = 0; U.unpressed(() => { t.drawn = performance.now(); }); };
+  });
+  const touchPress = async ({ hold, moveTo = null, noClick = false, back = null }) => {
+    await page.evaluate(n => { window.__tapReset(); window.__t.noClick = n; }, noClick);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 30 }] });
+    await page.evaluate(() => window.__tAsk());
+    if (moveTo) for (let i = 1; i <= 4; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 100 + (moveTo - 100) * i / 4, y: 30 }] }); await sleep(hold / 4); }
+    else await sleep(hold);
+    if (back != null) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: back, y: 30 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(900);
+    return page.evaluate(() => { const t = window.__t; return { held: Math.round(t.up - t.down), drawnAfterLift: t.drawn ? Math.round(t.drawn - t.up) : null, drawnAfterPress: t.drawn ? Math.round(t.drawn - t.down) : null, taps: window.__taps.join('>') }; });
+  };
+  const swipe = await touchPress({ hold: 240, moveTo: 180 });
+  ok('a finger that moves (a swipe) and is lifted within 0.5 s: no click comes, and what was held is drawn at once, not 0.3 s later', swipe.drawnAfterLift != null && swipe.drawnAfterLift <= 100 && swipe.held < 500 && !/click/.test(swipe.taps), swipe);
+  // Whether it can be a tap is the finger's whole way: one that went 40 px out and came back to 4 px from its press left its
+  // tap circle (no click comes), and one that went 12 px is past Android's (8 px; there no click comes, as here noClick):
+  // both are drawn at once.
+  const outBack = await touchPress({ hold: 240, moveTo: 140, back: 104 });
+  ok('a finger that goes 40 px out and comes back to 4 px from its press, lifted within 0.5 s: no click comes, and what was held is drawn at once', outBack.drawnAfterLift != null && outBack.drawnAfterLift <= 100 && outBack.held < 500 && !/click/.test(outBack.taps), outBack);
+  const wander = await touchPress({ hold: 240, moveTo: 112, noClick: true });
+  ok('a finger that moves 12 px (past a phone\'s tap circle) and is lifted: what was held is drawn at once, not held for a click', wander.drawnAfterLift != null && wander.drawnAfterLift <= 100, wander);
+  const long = await touchPress({ hold: 560, noClick: true });
+  ok('a finger held still for over 0.5 s (a long press) and lifted with no click: what was held waits for a click only until 0.7 s from the press', long.drawnAfterLift != null && long.drawnAfterLift >= 50 && long.drawnAfterPress <= 740 && long.held >= 500 && !/click/.test(long.taps), long);
+  let late;
+  for (let i = 0; i < 4; i++) { late = await touchPress({ hold: 465, noClick: true }); if (late.held >= 455 && late.held < 498) break; }
+  ok('a tap whose click never comes: what was held is drawn 0.7 s after the press, not later', late.held >= 455 && late.held < 498 && late.drawnAfterPress != null && late.drawnAfterPress <= 740 && late.drawnAfterLift >= 150 && !/click/.test(late.taps), late);
+  await page.evaluate(() => { const t = window.__t; document.removeEventListener('pointerdown', t.dn, true); document.removeEventListener('pointerup', t.up_, true); });
+  await page.evaluate(() => document.getElementById('tap-test').remove()); await cdp.detach();
+  ok('a tap, also one held still 0.55 or 0.62 s: what was held under the finger is drawn after the tap\'s click, so the click goes to the control that was tapped', taps.length === 16 && taps.every(x => x.replace(/^\d+: /, '') === 'click:pressed>draw'), taps);
+  // Space on a button clicks it when the key comes up: a part drawn again between the key going down and up would take
+  // the button away and the click with it. Here Team settings is drawn again (the billing answer) under the key.
+  await page.fill('#org-team-name', 'Wide Angle Crew');
+  await page.evaluate(() => { const b = [...document.querySelectorAll('[data-part="settings"] button')].find(x => x.textContent.trim() === 'Save the name'); b.focus(); window.__pressed = b; });
+  await page.keyboard.down(' ');
+  const keptKey = await page.evaluate(() => { const x = window.vdexTeam.team._; x.emit('billing', x.billing); return window.__pressed.isConnected; });
+  await page.keyboard.up(' ');
+  const spaced = await tryFor(() => page.evaluate(() => window.vdexTeam.name === 'Wide Angle Crew'), 6000);
+  ok('Save the name pressed with Space while Team settings is drawn again (the billing answer): the button stays and the name is saved', keptKey && spaced, { keptKey, spaced, name: await page.evaluate(() => window.vdexTeam.name) });
+  // The same for a file box (Settings' Import backup…) and a colour box: Space opens them when the key comes up.
+  const spacedBoxes = [];
+  for (const kind of ['file', 'color']) {
+    await page.evaluate(async kind => {
+      const U = await import(new URL('js/util.js', document.baseURI).href), box = document.createElement('div');
+      box.id = 'space-test'; box.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#fff'; document.body.append(box);
+      window.__acts = [];
+      const mk = () => { const i = document.createElement('input'); i.type = kind; i.setAttribute('aria-label', 'Choose'); i.addEventListener('click', e => { window.__acts.push('opened'); e.preventDefault(); }); return i; };
+      box.replaceChildren(mk()); box.firstChild.focus();
+      window.__spaceAsk = () => U.unpressed(() => { window.__acts.push('drawn'); U.redrawKeeping(box, () => box.replaceChildren(mk())); });
+    }, kind);
+    await page.keyboard.down(' '); await page.evaluate(() => window.__spaceAsk()); await page.keyboard.up(' '); await sleep(150);
+    spacedBoxes.push(kind + ': ' + await page.evaluate(() => { document.getElementById('space-test').remove(); return window.__acts.join('>'); }));
+  }
+  ok('Space on a file box or a colour box while it is drawn again: it still opens, and is drawn after', spacedBoxes.join() === 'file: opened>drawn,color: opened>drawn', spacedBoxes);
+  await page.waitForTimeout(800);
   await page.fill('#org-team-name', 'Wide Angle'); await press(page, '[data-part="settings"]', 'Save the name');
   await tryFor(() => nia.page.evaluate(() => window.vdexTeam.name === 'Wide Angle'), 20000);
   ok('the admin renames the team from Team settings, and a member’s Vdex follows', await nia.page.evaluate(() => window.vdexTeam.name === 'Wide Angle'));

@@ -6,8 +6,11 @@
 // team. In a team: its name, the person's role, which of the two is showing with Switch, Download everything, My
 // devices, and Leave team. Either way: Delete my organisation sign-in, which a team's member is refused, with why.
 import { h, sheet, toast } from '../util.js';
+import * as U from '../util.js';
 import { app, mayStart, css } from './where.js';
 import { open as openFlow, pending, why, discard } from './first-use.js';
+// unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
+const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
 const inTeam = () => { try { return !!localStorage.getItem('logi-space'); } catch { return false; } };
 const act = (label, fn, cls = 'btn ghost') => { const b = h('button', { class: cls, type: 'button', onclick: async () => { if (b.disabled) return; b.disabled = true; try { await fn(); } catch (e) { console.warn('org:', e); toast(why(e)); } finally { b.disabled = false; } } }, label); return b; };
@@ -23,7 +26,8 @@ export async function draw(el) {
   return undefined;
 }
 // Whatever changes which of these is true (a team opened here, left, removed) draws every Account on the page again.
-addEventListener('org-change', () => { for (const el of document.querySelectorAll('.org-account')) draw(el).catch(() => {}); });
+const drawAll = () => { for (const el of document.querySelectorAll('.org-account')) draw(el).catch(() => {}); };
+addEventListener('org-change', () => unpressed(drawAll));   // (not under a press)
 
 function personal(waits) {
   const kids = [h('p', null, 'This Vdex is personal.')];

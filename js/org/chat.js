@@ -10,6 +10,7 @@
 // card(); pages ask unread(). A room is named by its id (`g`, or `b.<the booking's scrambled id>`), or by its booking:
 // wherever `room` is taken, `{ booking: <a booking or its id> }` does too.
 import { h, sheet, toast, announce, hold, fmtTime, covered } from '../util.js';
+import * as U from '../util.js';
 import * as native from '../native.js';
 import * as space from './space.js';
 import * as sync from './sync.js';
@@ -21,6 +22,8 @@ import * as idb from './idb.js';
 import * as api from './api.js';
 import { blindOf } from './keys.js';
 import { LIMITS, ROOM_GENERAL, roomOfBooking, scopeOfRoom } from './proto.js';
+// unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
+const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
 const KEEP_FULL = 8 * 1024 * 1024;     // a downloaded file up to this size is kept (sealed) for offline reading
 const NET = ['offline', 'timeout', 'server', 'not-ready', 'closed', 'busy', 'busy-day', 'cancelled'];
@@ -319,7 +322,7 @@ function mount(el, opts = {}) {
   const compact = !!opts.compact, id = ++uid;
   let { room, title } = resolve(opts);
   const held = new Map();                                             // seq → a message that has its place
-  let waiting = [], dead = false, turn = 0, noMore = false, mark0 = null, lastSeen = 0, editing = null, tray = [], picks = [], original = false, atEnd = true, endSeen = false, menu = null, drawn = false, loadingOlder = false;
+  let waiting = [], dead = false, turn = 0, noMore = false, mark0 = null, lastSeen = 0, editing = null, tray = [], picks = [], original = false, atEnd = true, endSeen = false, menu = null, drawn = false, loadingOlder = false, keepTop = null;
   const list = h('div', { class: 'org-chat-list', role: 'list', 'aria-label': 'Messages in ' + title, tabindex: '0' });
   const end = h('div', { class: 'org-chat-end', 'aria-hidden': 'true' });
   const foot = h('div', { class: 'org-chat-foot' });
@@ -379,10 +382,10 @@ function mount(el, opts = {}) {
       if (dead) return;
       if (!page.length) noMore = true;
       for (const m of page) held.set(m.seq, m);
-      const was = list.scrollHeight;
+      // The message that was at the top stays where it was, whenever the page is drawn: at once, or after a press (a
+      // scrollbar dragged to the top, a finger on the thread), when the draw comes later than this.
+      keepTop = { focus: document.activeElement === list };
       render();
-      list.scrollTop += list.scrollHeight - was;                      // the message that was at the top stays where it was
-      const firstNow = list.querySelector('.org-msg'); if (firstNow && document.activeElement === list) firstNow.focus({ preventScroll: true });
     } catch (e) { if (!(e && (e.name === 'ApiError' || e.name === 'CacheError'))) throw e; } finally { loadingOlder = false; }
   }
 
@@ -486,13 +489,19 @@ function mount(el, opts = {}) {
   }
 
   /* ---- drawing ---- */
-  function render() {
+  // (not under a press: a message arriving must not take away the button being pressed, Try again or a message's menu)
+  function render() { unpressed(drawNow); }
+  function drawNow() {
     if (dead) return;
     if (menu) { stale = true; return; }
     // The keyboard's place is kept across a redraw: on the same message, or on its menu button.
     const act = list.contains(document.activeElement) ? document.activeElement : null, keeps = [];
     for (let el = act; el && el !== list; el = el.parentElement) if (el.dataset && el.dataset.fk) keeps.push(el.dataset.fk);   // the control itself, else its message
     const wasEnd = atEnd, wasTop = list.scrollTop;
+    // (the page before was brought: the message at the top now is found again after the draw, at the same height)
+    const keep = keepTop, listTop = keep ? list.getBoundingClientRect().top : 0, at = keep ? [...list.querySelectorAll('.org-msg')].find(x => x.getBoundingClientRect().bottom > listTop) : null;
+    const anchor = at ? { id: at.dataset.id, off: at.getBoundingClientRect().top - listTop } : null;
+    keepTop = null;
     const shut = shutWhy(), mayNot = !mayRead(room);
     list.replaceChildren();
     if (mayNot) { list.append(h('p', { class: 'org-chat-empty muted' }, NO_PAGE)); foot.replaceChildren(); drawn = true; return; }
@@ -519,6 +528,11 @@ function mount(el, opts = {}) {
     list.append(end);
     drawFoot(shut);                                                  // (before the scroll is put back: the composer takes room from the list)
     if (!drawn || wasEnd) list.scrollTop = list.scrollHeight; else list.scrollTop = wasTop;
+    if (keep && drawn) {
+      const again = !wasEnd && anchor && [...list.querySelectorAll('.org-msg')].find(x => x.dataset.id === anchor.id);
+      if (again) list.scrollTop += again.getBoundingClientRect().top - list.getBoundingClientRect().top - anchor.off;
+      const firstNow = list.querySelector('.org-msg'); if (keep.focus && firstNow && document.activeElement === list) firstNow.focus({ preventScroll: true });
+    }
     if (act && act !== list) { const all = [...list.querySelectorAll('[data-fk]')]; (keeps.map(fk => all.find(x => x.dataset.fk === fk)).find(Boolean) || list).focus({ preventScroll: true }); }
     // New messages while the thread is open are said once, politely, however many came (§9.4, §19).
     const newest = top(), came = sent.filter(m => m.seq > (t.heard || newest) && !m.mine && !m.gone).length;
