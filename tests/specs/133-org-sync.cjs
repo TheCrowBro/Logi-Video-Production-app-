@@ -690,6 +690,9 @@ async function manyGroup(browser, org) {
   // With the right blind key its own version opens no more, and the other one is taken again; an edit made meanwhile
   // waits for both, so it changes only what the person typed and never brings back the older fields; the field to
   // settle moves to the booking's right place, where "Use theirs" finds it.
+  // (A field to settle that the drawn rounds above happened to leave on this booking, by timing, is settled first with
+  // Keep mine, which changes nothing: this case asks for exactly one, the one it notes itself. X3a, 10.)
+  await b.page.evaluate(async () => { for (const c of O.team.conflicts().filter(x => x.rid === 'booking:b2')) for (const f of c.fields) await O.team.keepMine(c.rid, f.path); });
   r = await b.page.evaluate(async () => {
     const x = O.team._, s = crypto.subtle, dec0 = s.decrypt, rid = 'booking:b2', k = x.ridKey.get(rid), row0 = x.rows.get(k), cur = row0.body;
     const old = { ...cur, title: 'TEAM-SECRET second job, as bea had it', client: 'TEAM-SECRET client, as bea had it' };
@@ -732,7 +735,7 @@ async function manyGroup(browser, org) {
   await b.page.evaluate(() => { O.outbox.pause(); O.set('venues', 'v1', { name: 'TEAM-SECRET hall, renamed by bea' }); });
   await a.page.evaluate(async () => { O.store.remove('venues', 'v1'); await O.settle(); });
   r = await b.page.evaluate(async () => { O.outbox.resume(); await O.settle(); await O.pullNow(); await O.settle(); const ns = O.team.notSaved(); return { ns: ns.map(i => i.rid + ':' + i.error + ':' + i.what), shown: (O.get('venues', 'v1') || {}).name, pending: O.team.pending().n, id: ns[0] && ns[0].id, text: ns[0] && ns[0].text }; });
-  ok('a record deleted by someone else while this device was editing it goes to Not saved (deleted), with what was typed; the edit is still shown and nothing is sent', r.ns.join() === 'venue:v1:deleted:TEAM-SECRET hall, renamed by bea' && r.shown === 'TEAM-SECRET hall, renamed by bea' && r.pending === 0 && /renamed by bea/.test(r.text), r);
+  ok('a record deleted by someone else while this device was editing it goes to Not saved (deleted), named by its name and kind (X3a, 7), with what was typed; the edit is still shown and nothing is sent', r.ns.join() === 'venue:v1:deleted:“TEAM-SECRET hall, renamed by bea” (venue)' && r.shown === 'TEAM-SECRET hall, renamed by bea' && r.pending === 0 && /renamed by bea/.test(r.text), r);
   await b.page.evaluate(async id => { await O.team.retry(id); await O.settle(); }, r.id);
   await even(a, b);
   r = { a: await a.page.evaluate(() => ({ v: (O.get('venues', 'v1') || {}).name, dead: !!O.team.db.deleted.v1 })), b: await b.page.evaluate(() => O.team.notSaved().length) };
@@ -834,6 +837,32 @@ async function manyGroup(browser, org) {
   await a.page.evaluate(async mid => { await O.team.admin.pages(mid, ['bookings', 'crew', 'gear', 'venues']); await O.settle(); await O.pullNow(); }, j.mid);
   r = await b.page.evaluate(async () => { await O.wait(async () => { await O.pullNow(); return O.team.db.crew.length === 2; }, 12000); const t = O.team; return { crew: t.db.crew.map(x => x.id).sort().join(), keys: t._.ring.crew ? Object.keys(t._.ring.crew.keys).join() : '', name: (O.get('crew', 'c9') || {}).name }; });
   ok('given the page back, it gets both keys from a device that holds them and the page whole, the record written under the new key too', r.crew === 'c1,c9' && r.keys === '1,2' && r.name === 'TEAM-SECRET new person', r);
+  // The same when the device learns of both outside a pull (X3a, 8): its pulls fail meanwhile, and a message it reads
+  // (the room's newest page) names a newer head, so it reads the log itself and drops the page; then the page is given
+  // back the same way.
+  // The server's cursor still stands where this device last read the page: the pull starts again from the first page.
+  const SYNCP = u => /\/org\/t\/[^/]+\/sync$/.test(u.pathname);
+  const markBefore = await b.page.evaluate(() => O.team._.full.crew || 0);
+  await b.ctx.route(SYNCP, route => route.abort('connectionrefused'));
+  const say = (d, text) => d.page.evaluate(async t => { await O.outbox.message(O.team, { room: 'g', text: t }); await O.settle(); }, text);
+  await a.page.evaluate(async mid => { await O.team.admin.pages(mid, ['bookings', 'gear', 'venues']); await O.settle(); }, j.mid);
+  await say(a, 'TEAM-SECRET crew is away for now');
+  const lostOut = await b.page.evaluate(async () => ({ gone: await O.wait(async () => { await O.team._.tail('g').catch(() => null); return !O.team.me.pages.includes('crew'); }, 12000), crew: O.team.db.crew.length, cursor: !!O.team._.cursor }));
+  // Vdex on b is closed and opened again before the page comes back (its pulls still fail). The page's mark ("read
+  // whole up to this key") goes with the page, on the disk too, or the records older than it would be refused for good
+  // once the page is back (X3a review, 2). A cache written by an older Vdex can still carry such a mark: it is planted
+  // here, and the page given back must still come whole.
+  const lostMark = await b.page.evaluate(async () => { const cur = (await O.team._.db.get('meta', 'cursor')) || {}; return { mem: 'crew' in O.team._.full, disk: 'crew' in (cur.full || {}) }; });
+  await b.page.evaluate(async mark => { const db = O.team._.db, cur = (await db.get('meta', 'cursor')) || {}; await db.put('meta', 'cursor', { c: cur.c || '', full: { ...(cur.full || {}), crew: mark } }); }, markBefore);
+  await b.page.close(); await openPage(b); await b.page.evaluate(recTools);
+  await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); });
+  await a.page.evaluate(async mid => { await O.team.admin.pages(mid, ['bookings', 'crew', 'gear', 'venues']); await O.settle(); }, j.mid);
+  await say(a, 'TEAM-SECRET crew is back');
+  const backOut = await b.page.evaluate(async () => ({ back: await O.wait(async () => { await O.team._.tail('g').catch(() => null); return O.team.me.pages.includes('crew'); }, 12000), crew: O.team.db.crew.length }));
+  await b.ctx.unroute(SYNCP);
+  r = await b.page.evaluate(async () => { await O.wait(async () => { await O.pullNow().catch(() => null); return O.team.db.crew.length === 2; }, 15000); const t = O.team; return { crew: t.db.crew.map(x => x.id).sort().join(), name: (O.get('crew', 'c9') || {}).name, keys: t._.ring.crew ? Object.keys(t._.ring.crew.keys).length : 0 }; });
+  ok('a page taken away and given back while the device learned both outside a pull (a message naming a newer head) comes back whole: the pull starts again from the first page (X3a, 8)', lostOut.gone && lostOut.crew === 0 && lostOut.cursor && backOut.back && r.crew === 'c1,c9' && r.name === 'TEAM-SECRET new person' && r.keys >= 2, [lostOut, backOut, r]);
+  ok('…and the lost page\'s mark leaves the disk with it, and a mark left there (by an older Vdex) is dropped when the page comes back, even after Vdex was closed and opened again in between: no record of the page is refused as too old', markBefore >= 2 && !lostMark.mem && !lostMark.disk && r.crew === 'c1,c9', [markBefore, lostMark, r]);
 
   // --- a booking whose last day is 12 months back leaves every list; nothing is deleted ---
   await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'old1', title: 'TEAM-SECRET long ago', date: O.today(-400), endDate: O.today(-399), status: 'Completed', crew: [], gear: [], kits: [] }); O.store.upsert('bookings', { id: 'old2', title: 'TEAM-SECRET edited last month', date: O.today(-500), editDays: [{ id: 'e1', date: O.today(-30) }], status: 'Completed', crew: [], gear: [], kits: [] }); await O.settle(); O.sync.assemble(O.team); });
@@ -978,6 +1007,29 @@ async function chatGroup(browser, org) {
   ok('an upload that is stopped stays pending until cancel() drops it, here and on the server', r.how === 'AbortError' && r.pend.join() === 'stopped' && r.after === 0 && r.blobs === 0 && r.gone.err && r.gone.err.code === 'not-found', r);
   peek = await org.peek({ team: tid });
   ok('the server holds one finished file, named by its message, and no trace of the cancelled one', peek.files.length === 1 && peek.files[0].done === 1 && peek.files[0].n === 2 && !!peek.files[0].msg, peek.files);
+  // A message that waited here longer than the server keeps a file no message names (7 days): the server refuses it
+  // (`not-found`, why `file`), and the message goes to Not saved as `file-gone`, naming the file, never lost without
+  // a word (X3a, 11).
+  const isMsg = u => /\/org\/t\/[^/]+\/msg$/.test(u.pathname);
+  r = await a.page.evaluate(async () => { O.lostFile = await O.files.upload(O.team, { room: 'g', blob: new Blob([O.bytes(2000)]), name: 'TEAM-SECRET call sheet.pdf', type: 'application/pdf' }); return O.lostFile.fid; });
+  const lostFid = r;
+  await a.ctx.route(isMsg, route => route.abort('connectionrefused'));
+  await a.page.evaluate(async () => { O.lostMsg = (await O.outbox.message(O.team, { room: 'g', text: 'TEAM-SECRET the call sheet', files: [O.lostFile] })).id; });
+  await org.skew(7 * 86400e3 + 3600e3); await org.alarm({ team: tid }); const swept = await org.peek({ team: tid }); await org.skew(0);
+  await a.ctx.unroute(isMsg);
+  r = await a.page.evaluate(async () => {
+    window.dispatchEvent(new Event('online'));
+    const got = await O.wait(() => O.team.notSaved().some(i => i.kind === 'msg' && i.error === 'file-gone'), 20000), i = O.team.notSaved().find(x => x.kind === 'msg');
+    const shown = (await O.room('g')).find(m => m.id === O.lostMsg);
+    return { got: !!got, i, shown: shown && { failed: shown.failed, pending: shown.pending } };
+  });
+  const bSees = await b.page.evaluate(async () => (await O.room('g')).some(m => /the call sheet/.test(m.text || '')));
+  ok('a message naming a file the server no longer keeps (7 days with no message naming it) goes to Not saved as `file-gone`, with the file\'s name, so the person can send it again; nothing reaches the others (X3a, 11)', !swept.files.some(f => f.fid === lostFid) && r.got && r.i.what === 'a message' && JSON.stringify(r.i.files) === JSON.stringify(['TEAM-SECRET call sheet.pdf']) && r.shown && r.shown.failed === true && !bSees, [swept.files.length, r, bSees]);
+  // Try again cannot bring a file back (the server never has that file again: a new upload is a new file), so it is
+  // refused for such a message, and the item stays as it was, naming the file (X3a review, 4).
+  r = await a.page.evaluate(async () => { const i = O.team.notSaved().find(x => x.kind === 'msg' && x.error === 'file-gone'); const again = i ? await O.team.retry(i.id) : null; await new Promise(res => setTimeout(res, 300)); const j = O.team.notSaved().find(x => x.kind === 'msg'); return { again, j }; });
+  ok('…Try again is refused for it (false) and changes nothing: the item still says which file to send again', r.again === false && r.j && r.j.error === 'file-gone' && JSON.stringify(r.j.files) === JSON.stringify(['TEAM-SECRET call sheet.pdf']), r);
+  await a.page.evaluate(async () => { const i = O.team.notSaved().find(x => x.kind === 'msg' && x.error === 'file-gone'); if (i) await O.team.discard(i.id); await O.settle(); });
 
   // --- photos made smaller, thumbnails within their share, a video's poster ---
   r = await a.page.evaluate(async () => {
@@ -1071,7 +1123,7 @@ async function outboxGroup(browser, org) {
     const t = O.team, first = O.set('gear', 'g1', { notes: 'TEAM-SECRET written as the team turned read-only' });
     await O.wait(() => t._.closed === 'read-only', 8000);
     document.querySelectorAll('.toast').forEach(x => x.remove());
-    const second = O.store.update(db => { db.gear[0].notes = 'never written'; }), words = document.body.textContent.includes('TEAM-SECRET films is read-only: its subscription has ended. Ask your admin.');
+    const second = O.store.update(db => { db.gear[0].notes = 'never written'; }), words = document.body.textContent.includes('TEAM-SECRET films is read-only. Ask your admin.') && !/subscription has ended/.test(document.body.textContent);
     const quietly = O.store.canChangeQuietly();
     return { first, second, words, quietly, shown: O.get('gear', 'g1').notes, pending: t.pending().n, notSaved: t.notSaved().length, can: O.store.can('edit'), allows: t.allows('export'), cloud: t.allows('cloud'), gate: t.gate({ quiet: true }) };
   });
@@ -1081,6 +1133,10 @@ async function outboxGroup(browser, org) {
   await org.hooks({ mayWrite: 'read-only', state: 'readonly' });
   r = await b.page.evaluate(async () => { await O.pullNow(); const t = O.team; return { state: t.billing.state, gate: t.gate({ quiet: true }), ev: O.heard.ev.filter(e => e[0] === 'billing').length }; });
   ok('the billing state the server gives travels with every pull, and is told (billing)', r.state === 'readonly' && r.gate === false && r.ev >= 1, r);
+  // §12.7's words, which fit every cause of read-only (unpaid, a trial over, a payment undone): never "its subscription
+  // has ended"; the admin is not told to ask the admin (X3a, 6).
+  const roA = await a.page.evaluate(async () => { await O.pullNow(); return { state: O.team.billing.state, allows: O.team.allows('export') }; }), roB = await b.page.evaluate(() => O.team.allows('export'));
+  ok('…the team\'s gate says so in the same words for every cause: "<team> is read-only. Ask your admin." to a member, "<team> is read-only." to the admin (X3a, 6)', roA.state === 'readonly' && roA.allows === 'TEAM-SECRET films is read-only.' && roB === 'TEAM-SECRET films is read-only. Ask your admin.', [roA, roB]);
   await org.hooks({ reset: true });
   r = await b.page.evaluate(async () => { await O.pullNow(); const left = await O.settle(O.team, 8000); return { left, state: O.team.billing.state, gate: O.team.gate({ quiet: true }), again: O.set('gear', 'g1', { notes: 'TEAM-SECRET written once it could be again' }) }; });
   await even(a, b);
@@ -1332,6 +1388,17 @@ async function waysGroup(browser, org) {
   const refused = await b2.page.evaluate(async () => { await O.wait(() => O.heard.in, 20000); return { in: O.heard.in, pending: await O.space.join.pending(), cur: O.space.current() && 'still open' }; });
   ok('the admin\'s Refuse ends the wait on the refused device (not invited); it is in no team', r.admit === 'auto' && refused.in && refused.in.code === 'not-invited' && refused.pending === null && refused.cur === null, [r, refused]);
   await b2.ctx.close();
+  // A request the log closes (another admin device let it in) is marked seen on every admin device, and leaves what
+  // waits there (X3a, 5).
+  const refusedDid = r.did;   // (refused through the server only: no entry of the log closes that one)
+  await a.page.evaluate(async () => { await O.team.admin.settings({ admit: 'strict' }); });
+  const b3 = await newDevice(browser), s3 = await signIn(org, b3, 'bea.i@example.com', 'join');
+  await b3.page.evaluate(async ([t, m]) => { O.space.join({ tid: t, mid: m }).catch(() => {}); }, [s3.tid, s3.mid]);
+  const a2Had = await a2.page.evaluate(async old => { const it = x => x.kind === 'join' && !x.seen && x.did !== old; const got = await O.wait(async () => { await O.pullNow(); return O.team.notices().some(it); }, 10000); const n = O.team.notices().find(it); return { got: !!got, did: n && n.did, waits: !!n && O.team._.waiting.has(n.did) }; }, refusedDid);
+  r = await a.page.evaluate(async did => { await O.wait(async () => { await O.pullNow(); return O.team.notices().some(n => n.kind === 'join' && n.did === did); }, 10000); const n = O.team.notices().find(x => x.kind === 'join' && x.did === did); await O.team.admin.admit(n.req); await O.team.admin.settings({ admit: 'auto' }); return { head: O.team.head().n }; }, a2Had.did);
+  const a2After = await a2.page.evaluate(async ([did, head]) => { await O.wait(async () => { await O.pullNow(); return O.team.head().n >= head; }, 10000); const n = O.team.notices().find(x => x.kind === 'join' && x.did === did); const kept = (await O.team._.db.get('meta', 'notices')).find(x => x.id === 'join:' + did); return { seen: n && n.seen, kept: kept && kept.seen, waits: O.team._.waiting.has(did) }; }, [a2Had.did, r.head]);
+  ok('a join request let in by another admin device is marked seen here once the log shows it (in the cache too), and no longer waits here (X3a, 5)', a2Had.got && a2Had.waits && a2After.seen === true && a2After.kept === true && a2After.waits === false, [a2Had, a2After]);
+  await b3.ctx.close();
 
   // --- an invitation that runs out: any member's device signs lapse, and a link's keys are changed (SEC-07) ---
   r = await a.page.evaluate(async () => { const inv = await O.team.admin.invite({ email: 'eve.i@example.com', pages: ['gear'], link: true }); await O.settle(); return { mid: inv.mid, e: O.team.state.scopes.gear.e }; });
@@ -1594,6 +1661,11 @@ async function hostileGroup(browser, org) {
   await b.page.close(); await openPage(b); await b.page.evaluate(recTools);
   r = await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await new Promise(res => setTimeout(res, 700)); const t = O.team; return { gone: t._.gone, why: t._.alert && t._.alert.why, gear: t.db.gear.length, bookings: t.db.bookings.length, live: O.live.state(), gate: t.gate({ quiet: true }), there: await O.idb.exists() }; });
   ok('after a restart the alert still stands: nothing is asked of the server, nothing can be changed, and everything the device held is still there to read', r.gone === 'alert' && r.why === 'rollback' && r.live === 'off' && r.gate === false && r.gear >= 3 && r.bookings === 1 && r.there && b.requests.slice(n0).length === 0, [r, b.requests.slice(n0)]);
+  // Nothing is signed for a team this device is out of: under the history alert the engine itself refuses a log
+  // operation, with the reason (X3a, 3); the server, which would take it, is never asked.
+  const n1 = b.requests.length;
+  r = await b.page.evaluate(async () => { const t = O.team, head = t.head().n; const drop = await O.try(() => t.my.drop(t._.me.did)); return { drop, head, after: t.head().n, kept: (await t._.db.all('out')).length }; });
+  ok('…and under it the engine refuses a log operation (`alert`) before anything is signed: no request, no entry, the head as it was (X3a, 3)', r.drop.err && r.drop.err.code === 'alert' && r.after === r.head && b.requests.slice(n1).filter(u => /\/log$/.test(String(u))).length === 0, [r, b.requests.slice(n1)]);
   for (const d of [a, b]) ok('no script error on a device', d.errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, d.errors);
   await a.ctx.close(); await b.ctx.close();
 }
@@ -1624,6 +1696,16 @@ async function tabsGroup(browser, org) {
   r = await b.page.evaluate(async () => { await O.wait(() => O.team.db.gear.length === 2); O.set('gear', 'g1', { name: 'TEAM-SECRET camera, renamed elsewhere' }); await O.settle(); return O.team.db.gear.length; });
   r = await two.evaluate(async () => { const got = await O.wait(() => (O.get('gear', 'g1') || {}).name === 'TEAM-SECRET camera, renamed elsewhere', 8000); return { got, ev: O.heard.ev.filter(e => e[0] === 'change').length }; });
   ok('what the leader takes in from another device reaches the following tab, which reads the cache again', r.got === true && r.ev >= 1, r);
+  // A change of the log alone (no record with it) reaches the following tab too: the leader tells it, and it needs no
+  // channel of its own to ask (X3a, 2).
+  r = await one.evaluate(async () => { const inv = await O.team.admin.invite({ email: 'cy.h@example.com', name: 'TEAM-SECRET cy', pages: ['gear'], mail: false }); return { mid: inv.mid, n: O.team.head().n }; });
+  const inv2 = r;
+  r = await two.evaluate(async ({ mid, n }) => { const got = await O.wait(() => O.team.head().n === n && !!O.team.members().find(m => m.mid === mid && m.state === 'invited'), 8000); return { got, n: O.team.head().n, logEv: O.heard.ev.filter(e => e[0] === 'change' && e[1] && e[1].log).length }; }, inv2);
+  ok('a change of the log made in the leading tab (an invitation) reaches the following tab by itself: its head and its members follow, and it hears `change` with `log` (X3a, 2)', r.got === true && r.logEv >= 1, [inv2, r]);
+  await two.evaluate(() => { O.heard.ev = []; });
+  r = await one.evaluate(async mid => { await O.team.admin.uninvite(mid); return O.team.head().n; }, inv2.mid);
+  const n2 = r; r = await two.evaluate(async ({ mid, n }) => ({ got: await O.wait(() => O.team.head().n === n && !O.team.members().some(m => m.mid === mid && m.state === 'invited'), 8000), logEv: await O.wait(() => O.heard.ev.filter(e => e[0] === 'change' && e[1] && e[1].log).length, 3000) }), { mid: inv2.mid, n: n2 });
+  ok('…and so does taking the invitation back, an entry of the log and nothing else: the following tab is told it is the log that changed (`change` with `log`)', r.got === true && r.logEv >= 1, [n2, r]);
   // --- an edit made in the following tab before it has read what the leading tab holds: only what the person changed
   //     of what they saw is taken over, merged into what the leading tab holds (held there on purpose) ---
   const g1 = async () => { const o = { one: await one.evaluate(() => ({ g1: O.get('gear', 'g1'), cf: O.team.conflicts().filter(x => x.rid === 'gear:g1') })), two: await two.evaluate(() => ({ g1: O.get('gear', 'g1'), cf: O.team.conflicts().filter(x => x.rid === 'gear:g1') })), b: await b.page.evaluate(() => ({ g1: O.get('gear', 'g1'), cf: O.team.conflicts().filter(x => x.rid === 'gear:g1') })) }; return o; };
@@ -1720,8 +1802,11 @@ async function tabsGroup(browser, org) {
   ok('…nothing typed in either tab was lost: the other device has it', r === true);
   // leaving in one tab: every tab lets go at once
   const three = await a.ctx.newPage(); await three.goto(URL0); await three.waitForSelector('#rolodex .drum-btn'); await three.evaluate(tools);
-  await three.evaluate(async () => { O.team = await O.space.resume(); O.listen(); O.heard.gone = []; O.team.on('gone', g => O.heard.gone.push(g.why)); });
-  r = await two.evaluate(async () => { await O.space.remove(); return { cur: O.space.current() && 'still open', there: await O.idb.exists(), space: localStorage.getItem('logi-space'), shown: O.store.spaceShown(), mark: await caches.has('logi-org') }; });
+  // (Each tab asks at once whether a start or a join waits in the cache, as the screens do when the team goes: an ask
+  // that opened the cache while it was being deleted made it again, empty, and the copy seemed to be still there.
+  // X3a, 10.)
+  await three.evaluate(async () => { O.team = await O.space.resume(); O.listen(); O.heard.gone = []; O.team.on('gone', g => { O.heard.gone.push(g.why); O.space.join.pending(); O.space.start.pending(); }); });
+  r = await two.evaluate(async () => { O.team.on('gone', () => { O.space.join.pending(); O.space.start.pending(); }); await O.space.remove(); await new Promise(res => setTimeout(res, 1500)); return { cur: O.space.current() && 'still open', there: await O.idb.exists(), space: localStorage.getItem('logi-space'), shown: O.store.spaceShown(), mark: await caches.has('logi-org') }; });
   ok('Remove from this device deletes this device\'s copy: the cache, logi-space, the offline mark; the store shows the person\'s own', r.cur === null && r.there === false && r.space === null && r.shown === null && r.mark === false, r);
   r = await three.evaluate(async () => { await O.wait(() => O.heard.gone.length > 0, 5000); return { gone: O.heard.gone, cur: O.space.current() && 'still open', shown: O.store.spaceShown(), tried: await O.try(() => O.team._.db.get('meta', 'head')) }; });
   ok('…and the other tab lets go of the team at once and writes nothing more', r.gone.join() === 'left' && r.cur === null && r.shown === null && r.tried.err && r.tried.err.code === 'gone', r);
@@ -1805,6 +1890,10 @@ async function memberGroup(browser, org) {
   ok('when a second member\'s device also names another hash for the log, every device that sees both raises the history alert (fork): it stops syncing, deletes nothing, and its gate refuses', r.ok && st.every(x => x.alerts.join() === 'fork' && x.gone === 'alert' && x.live === 'off' && x.gate === false && x.gear === 'g1,g2,g3' && x.room === 'one|two|three' && !x.forged), st);
   ok('…with a notice for each of the two members', st.every(x => x.hist.length === 2 && x.hist.map(h => h.mid).sort().join() === [jc.mid, jd.mid].sort().join()), st.map(x => x.hist));
 
+  // (deleting the team is no log operation of the outbox, and is refused the same way, before it is signed: X3a, 3)
+  const nEnd = a.requests.length;
+  r = await a.page.evaluate(async () => ({ end: await O.try(() => O.team.admin.end('123456')), head: O.team.head().n }));
+  ok('…and under the alert the admin\'s device signs nothing, not even the deletion of the team: refused (`alert`), and the server is not asked (X3a, 3)', r.end.err && r.end.err.code === 'alert' && !a.requests.slice(nEnd).some(q => /\/end$/.test(q)), [r, a.requests.slice(nEnd)]);
   // --- "Check again": the alert is not for ever ---
   // (asked from a second tab of the admin's browser: the tab that leads does it, paused as it is)
   const two = await a.ctx.newPage(); await two.goto(URL0); await two.waitForSelector('#rolodex .drum-btn'); await two.evaluate(tools);

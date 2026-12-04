@@ -186,8 +186,9 @@ const marks = (bill, id) => Object.values(bill.undone).filter(u => u.sub === id 
 const struck = (bill, id, s) => marks(bill, id).some(u => u.until >= s.until);
 // How long a subscription that Stripe shows as running counts as paid for: for the whole of a period that was paid;
 // for one that was not, 30 days past the last one that was (past its start, when none ever was), and no longer,
-// however long Stripe goes on showing it as running.
-const lateEnd = s => (s.until && (s.paid || 0) >= s.until ? Infinity : (s.paid || s.start || 0) + lateGrace());
+// however long Stripe goes on showing it as running. Like every other deadline, that moment is moved to 12:00 UTC on
+// the day after the date it falls on (dayAfter()), so the date an admin is shown is a whole last day everywhere.
+const lateEnd = s => (s.until && (s.paid || 0) >= s.until ? Infinity : dayAfter((s.paid || s.start || 0) + lateGrace()));
 const live = (bill, id, s, t) => PAYING.includes(s.status) && t < lateEnd(s) && !struck(bill, id, s);
 // A base that is paying, or that can come back by a payment at Link (it is late or unpaid, or its payment is in
 // dispute), and that does not end with its period: no second base is sold beside it, and one that arrives all the
@@ -379,8 +380,9 @@ export async function endSubs(team, why) {
 }
 // The admin deletes the team (POST /t/:t/end). S1's op_end asks here between checking the `end` entry and taking it
 // (team.mjs verify() and commit()), so the log is sure to take it: every subscription is cancelled first (if Stripe
-// cannot be asked this refuses, and the team stays). (alarms.mjs onEnd, which tested the entry again itself, is no
-// longer called: rulings-7, 10.)
+// cannot be asked this refuses, and the team stays). (alarms.mjs's old onEnd, which tested the entry again itself, is
+// gone: rulings-7, 10.) When a subscription could not be cancelled the admin is emailed, if the day's notices have a
+// place; with none the email does not go (the team cannot wait for tomorrow), and the log says so as the deletion day's does.
 export async function onEnd(team) {
   if (!Object.keys(load(team).subs).length) return;
   const all = await endSubs(team, 'ended');
@@ -389,6 +391,7 @@ export async function onEnd(team) {
   // Nobody but the buyer can stop what is still being charged: the admin is told how, now (the team's queue goes with it).
   const to = await team.adminAddress(), share = to ? await meter(team.env, 'mail-take', { cls: 'notice', kind: 'deleted' }).catch(() => null) : null;
   if (share && share.status === 200 && share.body.ok) await send(team.env, { to, ...noticeMail('deleted', { byAdmin: true }), key: 'vdex-org-charged-' + team.tid });
+  else if (to) console.error('org alarm deleted-untold ' + team.tid); // no place for it today, and the team cannot wait: the log says the admin was not told, as on the deletion day
 }
 // A Checkout Session, asked of Stripe by its id (outside the team's queue): is it a payment for this team? If it is,
 // Stripe is also asked for its subscription, and for every base the team has that is not over, so that it is judged

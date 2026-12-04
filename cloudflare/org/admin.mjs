@@ -79,7 +79,7 @@ export function adminCall(team, b) {
     const bill = load(team), made = team.made || {};
     return {
       tid: team.tid, made: { at: made.at, trial: !!made.trial, why: made.why }, billing: view(team, { admin: true }), usage: team.usage(), quota: quota(team),
-      subs: Object.keys(bill.subs).map(id => { const s = bill.subs[id]; return { sub: id, kind: s.kind, status: s.status, until: s.until, paid: s.paid || 0, qty: s.qty, ...(s.missing ? { missing: s.missing } : {}) }; }), // `missing`: since when Stripe has shown nothing of it (the key may be of another account or mode)
+      subs: Object.keys(bill.subs).map(id => { const s = bill.subs[id]; return { sub: id, kind: s.kind, status: s.status, until: s.until, paid: s.paid || 0, qty: s.qty, ...(s.missing ? { missing: s.missing } : {}), ...(s.gone ? { gone: s.gone } : {}) }; }), // `missing`: since when Stripe has shown nothing of it (the key may be of another account or mode); `gone`: taken as ended for that, since then (§10.11)
       undone: Object.keys(bill.undone).length, trialDays: BILLING.trialDays,
     };
   });

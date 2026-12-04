@@ -60,9 +60,10 @@ let leaving = null;   // a leave on its way to the server, from this tab: { stop
 export const current = () => team;
 
 /* ---------------------------------------------------- the engine ---------------------------------------------------- */
-// What the team's gate says when it refuses a change. Read-only is said by the team, never by the personal licence.
+// What the team's gate says when it refuses a change. Read-only is said by the team, never by the personal licence,
+// in §12.7's words, which fit every cause (unpaid, a trial over, a payment undone): the billing state names none.
 const WORDS = {
-  'read-only': n => `${n} is read-only: its subscription has ended. Ask your admin.`,
+  'read-only': (n, admin) => (admin ? `${n} is read-only.` : `${n} is read-only. Ask your admin.`),
   'over-seats': n => `${n} has more members than seats, so it is read-only for members until your admin sorts it out.`,
   removed: n => `You are no longer in ${n}.`,
   ended: n => `${n} has been deleted from Vdex’s server.`,
@@ -162,7 +163,7 @@ function makeTeam(x) {
     // also asks Stripe about a payment whose event has not come.)
     async lookBilling() { const b = await x.req('billing'); await x.run(() => x.sync.billing(b)); return x.billing; },
     // The store's contract (§25.9): gate() explains itself when it refuses, unless asked quietly.
-    gate(opts) { const why = shut(); if (!why) return true; if (!(opts && opts.quiet)) toast(WORDS[why](name())); return false; },
+    gate(opts) { const why = shut(); if (!why) return true; if (!(opts && opts.quiet)) toast(WORDS[why](name(), admin())); return false; },
     can(what) {
       if (what === 'edit') return !shut();
       if (what === 'admin') return admin();
@@ -170,7 +171,7 @@ function makeTeam(x) {
       if (PAGES.includes(what)) return x.gone === 'removed' ? (x.lastScopes || []).includes(what) : x.scopes().includes(what) && !!x.ring[what]; // a page whose key has not come yet is not shown
       return what === 'team' || what === 'field' || what === 'settings';
     },
-    allows(what) { if (what === 'cloud' || what === 'backup') return WORDS.cloud; const why = shut(); return why ? WORDS[why](name()) : true; },
+    allows(what) { if (what === 'cloud' || what === 'backup') return WORDS.cloud; const why = shut(); return why ? WORDS[why](name(), admin()) : true; },
     changed() { changed(x, t); },
     members() {
       const st = x.state, out = Object.keys(st.members).filter(mid => st.members[mid].state !== 'gone').map(mid => {
@@ -191,7 +192,11 @@ function makeTeam(x) {
     // again), and the alert stays. ApiError when the server cannot be asked. Without an alert: whether the team syncs.
     recheck: () => x.run(() => recheck(x, t)),
     conflicts: () => [...x.conflicts.values()].map(c => ({ rid: c.rid, fields: clone(c.fields) })),
-    useTheirs: (rid, path) => x.run(() => useTheirs(x, t, rid, path)),
+    useTheirs: (rid, path, shown) => x.run(() => useTheirs(x, t, rid, path, shown)),
+    // "Keep mine" (§8.6): this device's value stays and the field is settled for good, in the cache; the record's
+    // conflict no longer lists it. Theirs meeting this device's again later is a new conflict, noted afresh. → true,
+    // or false when the field is not (or no longer) in conflict.
+    keepMine: (rid, path, shown) => x.run(() => keepMine(x, rid, path, shown)),
     notSaved: () => outbox.list(t).filter(i => i.error),
     retry: id => outbox.retry(id), discard: id => outbox.discard(id),
     // What waits to be sent: edits (also those still on their way into the cache) and messages; not what was refused.
@@ -263,7 +268,7 @@ function makeTeam(x) {
       }),
       // Delete this team: the `end` entry, with a fresh code asked for with the purpose `forget`.
       async end(code) {
-        await x.run(async () => { const entry = await append(x.state, x.me, 'end', {}, Date.now()), next = await reduce(x.state, entry); await x.req('end', { body: { entry, code: String(code) } }); await x.sync.applyOwn(entry, next); });
+        await x.run(async () => { if (x.gone) throw new ApiError(x.gone === 'ended' ? 'ended' : x.gone === 'removed' ? 'removed' : 'alert', { status: x.gone === 'ended' ? 410 : 403 }); const entry = await append(x.state, x.me, 'end', {}, Date.now()), next = await reduce(x.state, entry); await x.req('end', { body: { entry, code: String(code) } }); await x.sync.applyOwn(entry, next); });
         return true;
       },
     },
@@ -277,7 +282,7 @@ function makeTeam(x) {
   // A room's newest page, asked again (chat.js, a thread or the General card): by the leading tab, which tells every tab
   // when it brought something (an edit or a deletion moves no number, so no pull would say so).
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
-  through(t, '', ['useTheirs', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
+  through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
   through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
@@ -392,9 +397,17 @@ function changed(x, t) {
   for (const rid of touched) outbox.record(t, rid);
   if (back) sync.assemble(t);                                                        // the assembled copy, put back
 }
+// The field of a record's conflict at `path`. `shown` ({ theirs }, what the notice showed when it was tapped): the field
+// only while it still holds that value. A field noted again takes the newer note, and a tap on a row drawn before it
+// came (a pull ahead of it in the queue, a tab not drawn again yet) must not settle what the person has not seen.
+function fieldAt(x, rid, path, shown) {
+  const k = x.ridKey.get(rid), c = k ? x.conflicts.get(k) : null, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const at = c ? c.fields.findIndex(f => same(f.path, path) && (!shown || typeof shown !== 'object' || same(f.theirs, shown.theirs))) : -1;
+  return { k, c, at };
+}
 // "Use theirs" on a merge notice (§8.6): their value goes where the path points, as an edit of this device.
-async function useTheirs(x, t, rid, path) {
-  const k = x.ridKey.get(rid), c = k ? x.conflicts.get(k) : null, at = c ? c.fields.findIndex(f => JSON.stringify(f.path) === JSON.stringify(path)) : -1;
+async function useTheirs(x, t, rid, path, shown) {
+  const { k, c, at } = fieldAt(x, rid, path, shown);
   if (at < 0) return false;
   const f = c.fields[at], kind = kindOf(rid), l = x.local.get(rid), row = x.rows.get(k), body = clone(l ? l.body : row.body);
   if (body) {
@@ -415,6 +428,18 @@ async function useTheirs(x, t, rid, path) {
   return true;
 }
 
+// "Keep mine" on a merge notice (§8.6): nothing changes in the record; the field is taken out of its conflict in the
+// cache, and every tab of this browser is told. false: that field is not in conflict, or no longer with what was shown.
+async function keepMine(x, rid, path, shown) {
+  const { k, c, at } = fieldAt(x, rid, path, shown);
+  if (at < 0) return false;
+  c.fields.splice(at, 1);
+  if (c.fields.length) await x.db.put('meta', 'conflict:' + k, c); else { x.conflicts.delete(k); await x.db.del('meta', 'conflict:' + k); }
+  x.emit('change', { rids: [rid] }); x.emit('conflict', { rid, fields: clone(c.fields) });
+  x.tell({ t: 'in', recs: [rid] });
+  return true;
+}
+
 /* ------------------------------------------------ opening and closing ------------------------------------------------ */
 // Two tabs of Vdex at once (§5.7). One tab at a time runs the engine: it holds the Web Lock `vdex-team`, and owns the
 // socket, the pulls and the outbox. The others follow: they read the cache, write their own changes into it (an edit
@@ -428,7 +453,7 @@ const pathOf = (t, path) => path.split('.').reduce((o, k) => (o ? o[k] : undefin
 function onTab(t, m) {
   const x = t._;
   if (!m || typeof m !== 'object' || (x.stopped && !(m.t === 'call' && m.path === 'recheck' && x.gone === 'alert' && team === t))) return;   // (a paused team still answers "Check again")
-  if (m.t === 'gone') { end(); x.emit('gone', { why: 'left' }); return; }                              // left, removed from this device, or erased: every tab lets go at once
+  if (m.t === 'gone') { wiping = goneFromDisk(); end(); x.emit('gone', { why: 'left' }); return; }                              // left, removed from this device, or erased: every tab lets go at once
   if (m.t === 'leave-cancel') { const w = leaving; leaving = null; x.leaving = false; if (w) { w.stop = true; w.held.cancel(); } x.emit('change', { rids: [] }); return; }   // "Stay in the team" in another tab
   if (m.t === 'in' && !x.leader) x.run(() => load(x)).then(() => { x.emit('change', { rids: m.recs || [], rooms: m.rooms || [], log: !!m.log }); for (const r of m.rooms || []) x.emit('unread', { room: r, ...(t.rooms().find(o => o.room === r) || {}) }); if (m.billing) x.emit('billing', x.billing); }).catch(oops);
   else if (m.t === 'sync' && !x.leader) x.emit('sync', { why: String(m.why || ''), recs: [], rooms: [] });
@@ -495,8 +520,14 @@ function end() {
 }
 // An orphan (§5.4): a team's cache with no `logi-space`. A tab on an older Vdex that erased the device leaves one
 // behind. A cache that only holds a sign-in, a start or a join that is still on its way is not one.
+// While this device's copy is being deleted (in this tab, or in another that said so), whatever asks whether the cache
+// is there waits until it is gone: an open in that time, queued behind the deletion, would make it again, empty (an
+// open makes what is not there), and the copy would seem to be still on the device (X3a, 10).
+let wiping = Promise.resolve();
+const there = async () => { await wiping; return idb.exists(); };
+const goneFromDisk = async () => { const until = Date.now() + 5000; try { while (Date.now() < until && (await idb.exists())) await new Promise(res => setTimeout(res, 100)); } catch { /* cannot be asked: go on */ } };
 async function tidy() {
-  if (spaceMark() || !(await idb.exists())) return;
+  if (spaceMark() || !(await there())) return;
   let orphan = false;
   try { const db = await idb.open(); orphan = !!(await db.get('meta', 'head')) && !(await db.get('meta', 'draft')) && !(await db.get('meta', 'joining')); } catch (e) { if (!(e instanceof CacheError)) throw e; orphan = e.code === 'gone'; }
   if (orphan) { await idb.destroy(); await mark(false); }
@@ -509,7 +540,7 @@ export function resume() {
   return resuming || (resuming = (async () => {
     await tidy();
     const m = spaceMark(); if (!m) return null;
-    if (!(await idb.exists())) throw new CacheError('gone', 'this device\'s copy of the team is gone');
+    if (!(await there())) throw new CacheError('gone', 'this device\'s copy of the team is gone');
     const db = await idb.open(), t = await build(db);
     if (t.tid !== m.tid) throw new CacheError('gone', 'this device\'s copy is of another team');
     await begin(t);
@@ -597,7 +628,7 @@ export const start = {
     w.held.done.catch(() => {}).finally(() => { if (sending === w) sending = null; });
     return w.held;
   },
-  async pending() { try { return (await idb.exists()) && !!(await (await idb.open()).get('meta', 'draft')); } catch { return false; } },
+  async pending() { try { return (await there()) && !!(await (await idb.open()).get('meta', 'draft')); } catch { return false; } },
   // discard() → true when the start was thrown away; false when it had reached the server first (the team is open).
   // The start on its way is stopped, the sealed draft deleted, and a cache that then holds no team and no join that
   // waits is deleted with it (and with it the sign-in it holds).
@@ -606,7 +637,7 @@ export const start = {
     const w = sending; sending = null;
     if (w) { w.stop = true; await w.held.cancel(); try { if (await w.held.done) return false; } catch { /* stopped, or refused */ } }
     if (team) return false;
-    if (!(await idb.exists())) return true;
+    if (!(await there())) return true;
     const db = await idb.open();
     if (await db.get('meta', 'head')) return false;                     // another tab had it opened: the team is there
     await db.del('meta', 'draft');
@@ -680,9 +711,9 @@ export async function join({ tid, mid, link } = {}) {
   }
   return r.state === 'strict' ? 'strict' : 'waiting';
 }
-join.pending = async () => { try { if (!(await idb.exists())) return null; const j = await (await idb.open()).get('meta', 'joining'); return j ? { tid: j.tid, mid: j.mid } : null; } catch { return null; } };
+join.pending = async () => { try { if (!(await there())) return null; const j = await (await idb.open()).get('meta', 'joining'); return j ? { tid: j.tid, mid: j.mid } : null; } catch { return null; } };
 join.wait = () => (waiter ? waiter.done : Promise.resolve(team));
-join.cancel = async () => { if (waiter) waiter.stop(); waiter = null; try { if (await idb.exists()) await (await idb.open()).del('meta', 'joining'); } catch { /* locked: it stays until the next start */ } };
+join.cancel = async () => { if (waiter) waiter.stop(); waiter = null; try { if (await there()) await (await idb.open()).del('meta', 'joining'); } catch { /* locked: it stays until the next start */ } };
 async function joinByLink(link) {
   if (!link || !link.tid) throw new ApiError('bad-request', { status: 400 });
   const { tid, mid, secret } = link, me = await myDevice();
@@ -724,13 +755,16 @@ export async function recover({ tid }, typed) {
 // This device's copy of the team, deleted: the cache, `logi-space`, the team's tab memory, the offline mark. Nothing
 // else on the device is touched.
 async function removeLocal() {
-  const t = team; if (t && t._.bc) t._.tell({ t: 'gone' });
-  end();
-  if (t) t._.emit('gone', { why: 'left' });                              // this device's copy is going: whoever shows the team lets go of it
-  if (waiter) { waiter.stop(); waiter = null; }
-  await idb.destroy();
-  ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock);
-  await mark(false);
+  let through; wiping = new Promise(res => { through = res; });
+  try {
+    const t = team; if (t && t._.bc) t._.tell({ t: 'gone' });
+    end();
+    if (t) t._.emit('gone', { why: 'left' });                              // this device's copy is going: whoever shows the team lets go of it
+    if (waiter) { waiter.stop(); waiter = null; }
+    await idb.destroy();
+    ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock);
+    await mark(false);
+  } finally { through(); }
 }
 // remove(): on the person's tap ("Remove <team> from this device"; and the end of Leave team).
 export const remove = () => removeLocal();
@@ -763,11 +797,11 @@ leave.pending = async () => !!leaving || (await api.held.names()).includes('leav
 leave.cancel = async () => {
   const w = leaving; leaving = null;
   if (w) { w.stop = true; await w.held.cancel(); try { if (await w.held.done) return false; } catch { /* stopped */ } }
-  else { try { if (await idb.exists()) { const db = await idb.open(), held = (await db.get('meta', 'held')) || {}; if (held.leave) { delete held.leave; await db.put('meta', 'held', held); } } } catch { /* locked: the next start asks again */ } }
+  else { try { if (await there()) { const db = await idb.open(), held = (await db.get('meta', 'held')) || {}; if (held.leave) { delete held.leave; await db.put('meta', 'held', held); } } } catch { /* locked: the next start asks again */ } }
   if (team) { team._.leaving = false; team._.tell({ t: 'leave-cancel' }); }   // every other tab stops the leave it holds too (resume() starts one in each)
   return true;
 };
 // Does `meta.held` still hold this name? (Another tab may have stopped it.) Not known (the cache cannot be read): yes.
 async function stillHeld(name) {
-  try { if (!(await idb.exists())) return false; return !!((await (await idb.open()).get('meta', 'held')) || {})[name]; } catch { return true; }
+  try { if (!(await there())) return false; return !!((await (await idb.open()).get('meta', 'held')) || {})[name]; } catch { return true; }
 }
