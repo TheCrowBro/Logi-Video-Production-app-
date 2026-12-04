@@ -1835,6 +1835,11 @@ async function twoTabSignIn(browser, org, line) {
     await A.waitForSelector('#orgSwitch', { timeout: 30000 }).catch(() => {});
   }
   const done = await tryFor(() => B.evaluate(() => window.vdexTeam.team.pending().n === 0), 20000);
+  // (the new secret signed the admin's device out too: it signs in again, as its own sheet would have it, to look)
+  const at = Date.now();
+  await d.page.evaluate(async () => (await import('./js/org/api.js')).signIn.start('tia@example.com', 'join')).catch(() => {});
+  const ac = await org.codeFor('tia@example.com', { after: at }) || '';
+  await d.page.evaluate(async c => { await (await import('./js/org/api.js')).signIn.verify('tia@example.com', c, 'join'); (await import('./js/org/shell.js')).signedIn(window.vdexTeam.team); }, ac).catch(() => {});
   const has = await tryFor(() => d.page.evaluate(async () => { const t = window.vdexTeam.team; await t._.run(() => t._.sync.pull('test')).catch(() => null); return (await import('./js/store.js')).db.bookings.some(b => b.id === 'tb1'); }), 15000);
   const lines = [await line(A), await line(B)];
   ok('…and what waited reaches the team: the admin has it, and neither tab says it is signed out (review of X3b)', done === true && has === true && lines.every(l => !l || !l.shown), [done, has, lines]);

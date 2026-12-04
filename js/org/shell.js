@@ -484,6 +484,11 @@ export async function open(t, { front = false } = {}) {
     fetchParts(t);
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
+    // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to
+    // send what waits, the others that something came in) and takes it up: its line goes, and if it leads it connects
+    // again and sends what waited. Only a sign-in to this team as this member counts.
+    const heard = () => { if (unsigned && team === t) api.session().then(s => { if (s && unsigned && team === t && s.tid === t.tid && s.mid === t.me.mid) signedIn(t); }, () => {}); };
+    offs.push(t.on('change', heard), t.on('sync', heard));
     const forms = new MutationObserver(formLine); forms.observe(document.body, { childList: true }); offs.push(() => forms.disconnect());
     lookOut(t);
     if (goneWhy()) sayOut();

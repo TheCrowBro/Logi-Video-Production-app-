@@ -31,13 +31,19 @@ if (typeof addEventListener === 'function') {
 }
 
 /* ------------------------------------------------ the session ------------------------------------------------ */
-let kept; // undefined: not read yet; null: signed out
+let kept; // undefined: not read yet; null: signed out (read again each time: another tab may have signed in since)
+let forgetting = null; // a sign-out still being written to the cache: a read waits for it, so it does not bring the old one back
 // Reading never makes the cache: a device that is in no team and has never signed in keeps nothing at all.
 const meta = async (key, value) => { if (value === undefined || value === null) { if (!(await exists())) return undefined; } const db = await open(); if (value === undefined) return db.get('meta', key); if (value === null) return db.del('meta', key); return db.put('meta', key, value); };
-const read = async () => { if (kept === undefined) { try { kept = (await meta('session')) || null; } catch { return null; } } return kept; }; // (a locked or missing cache: no session, and asked again next time)
+const read = async () => { if (forgetting) await forgetting; if (kept === undefined || kept === null) { try { kept = (await meta('session')) || null; } catch { return null; } } return kept; }; // (a locked or missing cache: no session, and asked again next time)
 const pub = s => (s ? { token: s.token, exp: s.exp, ah: s.ah, mid: s.mid || null, tid: s.tid || null } : null);
 export async function session() { return pub(await read()); }
-export async function signOut() { const had = await read(); kept = null; me = undefined; try { await meta('session', null); } catch { /* no cache to forget it in */ } if (had) emit('signed-out'); }
+export async function signOut() {
+  const had = await read(); kept = null; me = undefined;
+  const f = forgetting = meta('session', null).catch(() => { /* no cache to forget it in */ }).finally(() => { if (forgetting === f) forgetting = null; });
+  await f;
+  if (had) emit('signed-out');
+}
 // This device: its keys are made once, at its first sign-in, and rest sealed in the cache.
 let me;
 async function device(make) {
