@@ -671,6 +671,17 @@ async function filesGroup(browser, org) {
   ok('…Discard drops the message, and nothing of it is left waiting on the device', r && r.jobs === 0 && r.pending === 0 && (await msgs(a)).length === had, r);
   await b.ctx.unroute(isUpload);
 
+  // --- a message whose file the server no longer keeps (`file-gone`): named in the members' words, with no Try again ---
+  const isMsgPost = u => /^\/org\/t\/[^/]+\/msg$/.test(u.pathname);
+  await b.ctx.route(isMsgPost, route => { let fids = []; try { fids = JSON.parse(route.request().postData() || '{}').files || []; } catch (e) { /* none */ } return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'not-found', why: 'file', fids }) }); });
+  await attach(b, [{ name: 'TEAM-SECRET four.bin', mimeType: 'application/octet-stream', buffer: big.subarray(0, 120000) }]);
+  await b.page.fill(S + ' .org-input', 'TEAM-SECRET a file kept too long'); await b.page.click(S + ' .org-send');
+  r = await until(async () => { const m = (await msgs(b)).pop(); return m.problem && m; }, 30000);
+  ok('a message whose file the server no longer keeps says which file, in the Team page’s words, and offers only Discard (Try again would never bring it back)', r && r.problem === 'Not sent. The file “TEAM-SECRET four.bin” was not kept on the server: send it again.' && r.buttons.join() === 'Discard', r);
+  await b.page.evaluate(s => { [...document.querySelectorAll(s + ' .org-msg.failed .org-actions button')].find(x => x.textContent === 'Discard').click(); }, S);
+  await until(async () => !(await msgs(b)).some(m => m.problem), 10000);
+  await b.ctx.unroute(isMsgPost);
+
   // --- what is refused before anything is sent ---
   const before = reserves(b).length;
   r = await b.page.evaluate(s => {
