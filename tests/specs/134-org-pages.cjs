@@ -228,6 +228,52 @@ async function pageSet(admin, m, pages, round) {
   ok(`[${label}] deleting a booking says it goes for everyone in the team`, !!del && del.name === 'Delete this booking?' && /deleted for everyone in the team/.test(del.text) && !/your cloud copy/.test(del.text), del);
   if (del) await tap(m.page, 'Keep it');
   await closeAll(m.page);
+  await calGear(m, has, label);
+}
+// Vdex 1.7.0's calendar views and gear lists in a team (js/bookings-cal.js takes can and spaceShown through its ctx;
+// js/gear-list.js asks can('gear')): each shows the team's records as the member's pages allow, none of the member's
+// own, and a gear list never a value or a cost, Money or not.
+const pageText = d => d.page.evaluate(() => document.getElementById('page').innerText);
+async function calendarViews(d) {
+  await go(d, 'bookings'); await d.page.evaluate(async () => (await import('./js/pages/bookings.js')).showMonth()); await sleep(250);
+  const views = {};
+  for (const v of ['two', 'week', 'three', 'day', 'month']) { await d.page.locator('#bk-view-' + v).click(); await sleep(300); views[v] = await pageText(d); }
+  return views;
+}
+const sheetNow = page => page.evaluate(() => { const s = [...document.querySelectorAll('.sheet')].pop(); return s ? { name: s.getAttribute('aria-label'), text: s.querySelector('.sheet-body').innerText, doc: (s.querySelector('.gl-doc') || {}).textContent || '', buttons: [...s.querySelectorAll('.sheet-body button')].map(b => b.innerText.trim()) } : null; });
+async function bookingGearList(d, id) {
+  await openBooking(d, id);
+  const btn = d.page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }), n = await btn.count();
+  if (!n) return { n, g: null };
+  await btn.click(); await d.page.waitForSelector('.sheet .gl-doc', { timeout: 10000 }).catch(() => {});
+  const g = await sheetNow(d.page); await closeAll(d.page);
+  return { n, g };
+}
+async function builderList(d) {
+  await go(d, 'gear');
+  if (!(await d.page.locator('[data-fk="gear-list"]').count())) return null;
+  await d.page.locator('[data-fk="gear-list"]').click(); await sheetIs(d.page, 'Gear list', 10000).catch(() => {});
+  await d.page.evaluate(() => { const w = document.querySelector('.sheet .gl-kits input[type=checkbox]'); if (w && !w.checked) w.click(); });   // Whole inventory
+  await sleep(500);
+  const g = await sheetNow(d.page); await closeAll(d.page);
+  return g;
+}
+const NO_MONEY = /\$|5,?000|\b150\b|\b900\b|\b400\b/;
+async function calGear(m, has, label) {
+  const views = await calendarViews(m);
+  const bad = Object.entries(views).filter(([, t]) => /PERSONAL-ONLY/.test(t) || !/Pipeline/.test(t) || /Money/.test(t) !== has('money') || /Hours & statistics|Calendar & email/.test(t)).map(([v]) => v);
+  ok(`[${label}] every calendar view (2 weeks, Week, 3 days, Day, Month) shows the team's bookings and none of the member's own, with Money only with Money and neither Hours nor Calendar & email (1.7.0)`, !bad.length && /TEAM-ONLY shoot/.test(views.two), { bad, two: views.two.slice(0, 600) });
+  const { n, g } = await bookingGearList(m, 'b1');
+  if (has('gear')) {
+    ok(`[${label}] a booking's Gear list in a team: the team's item and how many, the rented item, the venue's name only with Venues, none of the member's own, never a value or a cost (Money or not), and nothing on it that removes (1.7.0)`,
+      n === 1 && !!g && /TEAM-ONLY Arri\s*×2/.test(g.text) && /TEAM-ONLY Dolly/.test(g.text) && /TEAM-ONLY Hall/.test(g.text) === has('venues') && /1 Hall Road/.test(g.text) && !/PERSONAL-ONLY/.test(g.text) && !NO_MONEY.test(g.text) && /Values never appear on the list/.test(g.text) && !g.buttons.some(b => /Remove|Delete/i.test(b)), { n, g: g && { ...g, text: g.text.slice(0, 1500), doc: '' } });
+    const b = await builderList(m);
+    ok(`[${label}] the Equipment page's gear list in a team: the team's items and kits, none of the member's own, no value (1.7.0)`, !!b && /TEAM-ONLY Arri/.test(b.text) && /TEAM-ONLY kit/.test(b.text) && /TEAM-ONLY Arri\s*×2/.test(b.doc) && !/PERSONAL-ONLY/.test(b.text + b.doc) && !NO_MONEY.test(b.doc), b && { ...b, text: b.text.slice(0, 800) });
+  } else {
+    const r = await m.page.evaluate(async () => { document.querySelectorAll('.toast').forEach(t => t.remove()); const g = await import('./js/gear-list.js'); g.openBookingList('b1'); g.openKitList('k1'); g.openGearListBuilder(); await new Promise(x => setTimeout(x, 300)); return { sheets: document.querySelectorAll('.sheet').length, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent) }; });
+    ok(`[${label}] without Equipment: no Gear list on the booking, and one asked for any other way (a booking's, a kit's, the builder) opens nothing and says why (1.7.0)`, n === 0 && r.sheets === 0 && r.toast.length >= 1 && r.toast.every(t => t === 'Gear lists come with the Equipment page, which this team has not given you.'), [n, r]);
+    await closeAll(m.page);
+  }
 }
 
 async function pagesGroup(browser, org) {
@@ -263,6 +309,13 @@ async function pagesGroup(browser, org) {
   await m.page.locator('.sheet button[type=submit]').click(); await noSheet(m.page); await settle(m.page);
   const b3 = await tryFor(async () => { await pull(admin); const b = (await teamDb(admin)).bookings.find(x => x.id === 'b3'); return b && b.title === 'TEAM-ONLY third, edited' && b; }, 20000);
   ok('a member’s save keeps the crew, items and kits a booking names that their device does not hold yet', !!b3 && b3.crew.join() === 'c1,c-late' && b3.gear.join() === 'g1,g-late' && b3.gearQty['g-late'] === 3 && b3.kits.join() === 'k-late', b3);
+  // Vdex 1.7.0 in the person's own Vdex on the same device: the calendar views and gear lists hold their own records
+  // only, and Hours and Calendar & email are back
+  await showSpace(m, 'personal'); await tryFor(async () => !(await tabs(m)).includes('Team'), 8000);
+  const pv = await calendarViews(m), pb = await bookingGearList(m, 'pb1'), pg = await builderList(m);
+  ok('in the person’s own Vdex every calendar view shows their own bookings and none of the team’s, with Hours & statistics and Calendar & email (1.7.0)', Object.values(pv).every(t => !/TEAM-ONLY/.test(t) && /Hours & statistics/.test(t) && /Calendar & email/.test(t)) && /PERSONAL-ONLY shoot/.test(pv.two), Object.fromEntries(Object.entries(pv).map(([k, t]) => [k, t.slice(0, 300)])));
+  ok('…and its gear lists (the booking’s and the Equipment page’s) hold their own items only (1.7.0)', pb.n === 1 && !!pb.g && /PERSONAL-ONLY Lens/.test(pb.g.text) && !/TEAM-ONLY/.test(pb.g.text) && !!pg && /PERSONAL-ONLY Lens/.test(pg.text + pg.doc) && !/TEAM-ONLY/.test(pg.text + pg.doc), [pb.g && pb.g.text.slice(0, 600), pg && pg.text.slice(0, 600)]);
+  await showSpace(m, 'team'); await tryFor(async () => (await tabs(m)).includes('Team'), 8000);
   // every page of the team, the Team page and Settings with Account among them, keeps inside a narrow screen at the
   // larger text sizes
   const wide = {};
