@@ -516,7 +516,7 @@ written nowhere in the repository.
 |---|---|---|
 | `ORG` | variable | unset: off. `beta`: only addresses in `ORG_BETA_EMAILS`, and addresses a beta team invited, can sign in. `on`: everyone. `closed`: the emergency stop (§10.11) |
 | `ORG_APPS` | variable | `join` (default): the Play and iPhone apps can join and use a team, not start one. `on`: they can start one too (decision 1) |
-| `ORG_PLACE` | variable | `eu` or `auto`. **Set once, before `ORG` is, and never changed**, as `ORG_SECRET`: it decides where every object is looked for (§10.1) |
+| `ORG_PLACE` | variable | `eu`, exactly: anything else (unset, `EU`, `auto`) leaves organisations off (not-ready). **Set once, before `ORG` is, and never changed**, as `ORG_SECRET`: it decides where every object is looked for (§10.1) |
 | `ORG_BETA_EMAILS` | variable | Addresses, separated by commas, for `ORG=beta` |
 | `ORG_PLAN` | variable | `free` (default) or `paid`. `free` keeps the brakes on unpaid teams and the two extra trial limits on (§16.2). The owner sets `paid` when the first team has paid. (The account itself is on Workers Paid from stage B; this variable is about the brakes, not about that) |
 | `ORG_EMAILS_PER_DAY` | variable | Default 30 (decision 15). Raised with Resend Pro |
@@ -525,7 +525,7 @@ written nowhere in the repository.
 | `ORG_BUY_URL`, `ORG_SEATS_URL` | variables | The two Payment Links' addresses |
 | `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…`: only payments through these count |
 | `ORG_MAIL_FROM` | variable | The sender of organisation email. Default: the `teams` mailbox at vdex.crowmade.app |
-| `ORG_SECRET` | secret | 32 random bytes or more, base64. Never changed: address hashes and the mail queue's seal are made from it |
+| `ORG_SECRET` | secret | 32 random bytes or more, base64. Never changed: address hashes and the mail queue's seal are made from it. Its fingerprint (a MAC of a fixed text under `k_addr`) is kept by the first server that runs, in a Mailbox named `fingerprint`; a server whose secret gives another is not ready and logs `org secret changed` |
 | `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-in tokens and tickets are signed with keys made from it. It can be changed: every device then signs in again |
 | `ORG_STRIPE_SECRET_KEY` | secret | A restricted Stripe key of its own, with exactly the permissions of §22.4 B step 2 (Subscriptions: Write is what lets the server cancel, §12.3). Not the licence's key, so a sandbox run never touches licences |
 | `ORG_STRIPE_WEBHOOK_SECRET` | secret | The signing secret of the endpoint `/org/stripe-webhook` |
@@ -1311,8 +1311,8 @@ is `rid = <kind>:<id>`.
 
 | Scope | Who holds it | Kinds | From the store's |
 |---|---|---|---|
-| `team` | Every member | `team` (`team:main`: the name and notes; `team:profile`: the business details documents carry), `dir` (one per member: name, address), `dev` (one per device: its label and kind), `role`, `arch` | `profile`, `myRoles` |
-| `bookings` | Members with Bookings | `booking`, `tpl`, `chk` (`chk:main`) | `bookings`, `projectTemplates`, `templates` |
+| `team` | Every member | `team` (`team:main`: the name and notes; `team:profile`: the business details documents carry), `dir` (one per member: name, address), `dev` (one per device: its label and kind), `role` | `profile`, `myRoles` |
+| `bookings` | Members with Bookings | `booking`, `tpl`, `chk` (`chk:main`), `arch` (the note an archived booking leaves: its title, client and dates are the booking's, so only members with Bookings read it) | `bookings`, `projectTemplates`, `templates` |
 | `crew` | Members with Crew | `crew` | `crew` |
 | `gear` | Members with Equipment | `gear`, `kit` | `gear`, `kits` |
 | `venues` | Members with Venues | `venue` | `venues` |
@@ -1816,9 +1816,11 @@ The device sends `ping` as soon as a socket opens (Miniflare delivers nothing to
   plainly when it is `auto` (`Mailbox` and `Meter` the same). The two are different objects, and the place has to be
   known before an object can be found, so **`ORG_PLACE` is set once and never changed**: changing it would orphan
   every team, sign-in and trial mark. A team's row records the place it was made in only as a check (a mismatch is
-  logged and refused). The bucket's jurisdiction is the line above. If the account cannot make an EU bucket at
-  stage A, the `jurisdiction` member is taken out and `ORG_PLACE` is `auto` (§24). workerd does not have
-  jurisdictions, so every test runs `auto`; `eu` is proven in the owner beta.
+  logged and refused). The bucket's jurisdiction is the line above. The privacy notice promises the EU, so the server
+  is ready only when `ORG_PLACE` is exactly `eu`: unset, `EU`, ` eu ` or `auto` leave organisations off. (If the
+  account cannot make an EU bucket at stage A, organisations stay off until it can: the notice would not be true.)
+  workerd does not have jurisdictions, so the tests run `auto` under a test-only switch (`testing.anyPlace`); `eu` is
+  proven in the owner beta.
 - The bucket must exist before the first publish that carries this file, or that publish fails.
 
 ### 10.2 Routes
@@ -1987,7 +1989,8 @@ One per address, named by `ah`. It holds:
 
 **Delete my organisation sign-in** (`/auth/forget`, with a fresh `forget` code): refused with `in-team` while the
 address is in a team ("Leave the team first"). Otherwise the Mailbox is emptied at once: codes, invitations, floor
-raised to now. What stays is the trial mark, and nothing else. What a **team** keeps is separate and is said plainly:
+raised to now. What stays is the trial mark and, if the person chose it, `noInvites` (their word that no invitation
+emails go to the address is not part of their sign-in), and nothing else. What a **team** keeps is separate and is said plainly:
 a team's log keeps the scrambled address of everyone who was ever in it, until the team itself is deleted (DOC-1).
 
 ### 10.6 The Meter object (`meter.mjs`)
@@ -2479,6 +2482,13 @@ days to the millisecond, not moved to noon by `dayAfter()` as every other deadli
   the Worker reads with that default; `proto.js` has no such name), however long Stripe goes on showing it as running.
   In Stripe's Dashboard, Billing → Revenue recovery, "if all retries for a payment fail" is set to **cancel the
   subscription** (§22.4).
+- Only money paid counts. A subscription Stripe shows in a trial of its own (`trialing`) counts for nothing until an
+  invoice is paid, and one whose paid invoices are all of 0 USD (a promotion code) counts for nothing (`free`). The
+  Payment Links have neither (§22.4); this keeps a mistake in their settings from making a team paid that was not.
+- The key's one write is checked before anything is sold: `/org/buy` first tries a cancellation of a subscription
+  that does not exist (`sub_probe000000`; Stripe answers 404 to a key that may cancel and 403 to one that may not).
+  While it is refused nothing is sold, the log says `org stripe key-cannot-cancel`, and the owner's `totals` show
+  `cancels: no`. The answer is kept an hour (a minute when it is not yes) in each copy of the Worker.
 - The state is always read back from Stripe's subscription, never taken from the event's own fields, so events out of
   order cannot leave a wrong state.
 - Paying again at any time before deletion makes a read-only team fully editable again (decision 3).
@@ -3208,7 +3218,7 @@ It must say, and may promise no more than:
 - how long: while the team exists; after the admin deletes a team, its membership log alone for 7 more days; an unpaid team six months, then deleted; an archived booking's chat and files when
   its copy is confirmed; unfinished uploads a day; Stripe event ids 30 days;
 - after **Delete my organisation sign-in**: outside every team everything goes but the mark that this address had a
-  free trial; a team's membership history keeps a member's scrambled address until the team is deleted (DOC-1);
+  free trial and, if chosen, "Don't invite this address again"; a team's membership history keeps a member's scrambled address until the team is deleted (DOC-1);
 - the emails Vdex sends, and that an invitation goes to someone who did not ask, with how to stop them ("Don't
   invite this address again" means no more invitation emails; an invitation can still be waiting when that person
   chooses to sign in);

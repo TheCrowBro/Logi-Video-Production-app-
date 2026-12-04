@@ -14,7 +14,8 @@
 //   owed-done      take one subscription off that list (it has been seen to)
 //   trial-days     give that team's trial more days (1 to 90). The same note sent twice gives them once
 //   allow-start    clear an address's trial mark, so it can start one more team with a free trial
-//   totals         the Meter's totals: trials, the day's emails, what teams hold, the brakes; and what is on sale
+//   totals         the Meter's totals: trials, the day's emails, what teams hold, the brakes; and what is on sale, and
+//                  whether the Stripe key may cancel (`cancels`: yes, no, unknown)
 // New trials are stopped with the variable ORG_TRIALS_MAX=0 (§4.4), which needs no tool. No tool reads content: the
 // server holds none it could read.
 import codes from '../../desktop/licence-codes.js';
@@ -23,7 +24,7 @@ import { BILLING, ERR } from '../../js/org/proto.js';
 import { now, DAY, reply, refuse, meter, mailbox, trialbox, team as inTeam, ahOf, thOf } from './secrets.mjs';
 import { readJson } from './router.mjs';
 import { cleanEmail } from '../worker.mjs';
-import { load, view, quota, change, shop, dayAfter } from './billing.mjs';
+import { load, view, quota, change, shop, dayAfter, mayCancel } from './billing.mjs';
 
 const MIN = 60e3;
 // The owner's page is a local file, so these answers (and no others under /org) may be read from another origin.
@@ -44,7 +45,7 @@ export async function admin(request, env) {
   if (v.op === 'owed' || v.op === 'owed-done') return owed ? out({ ok: true, owed }) : out({ error: 'server' }, ERR.server);
   if (v.op === 'totals') {
     const r = await meter(env, 'totals', {}), s = shop(env);
-    return r.status === 200 ? out({ ok: true, ...r.body, sells: { base: s.sells('base'), seats: s.sells('seats') } }) : out({ error: 'server' }, ERR.server);
+    return r.status === 200 ? out({ ok: true, ...r.body, sells: { base: s.sells('base'), seats: s.sells('seats') }, cancels: await mayCancel(env) }) : out({ error: 'server' }, ERR.server);
   }
   const email = cleanEmail(v.email);
   if (!email || !['look', 'trial-days', 'allow-start'].includes(v.op)) return out({ error: 'bad-request' }, ERR['bad-request']);

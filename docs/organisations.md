@@ -24,10 +24,11 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 |---|---|---|
 | `ORG` | variable | Unset: off. `beta`: only the addresses in `ORG_BETA_EMAILS`, and addresses a beta team invited, can sign in. `on`: everyone. `closed`: the emergency stop (below) |
 | `ORG_APPS` | variable | `join` (the default): the Google Play and iPhone apps can join and use a team, not start one. `on`: they can start one too (stage D) |
-| `ORG_PLACE` | variable | `eu` (teams kept in Cloudflare's EU jurisdiction) or unset (Cloudflare's own placement). **Set it once, before `ORG`, and never change it**: it decides where every team is looked for. Changed later, every existing team answers `not-ready` |
+| `ORG_PLACE` | variable | Exactly `eu`: teams kept in Cloudflare's EU jurisdiction, as the privacy notice says. **Organisations stay off until it is**: unset, `EU`, ` eu ` or anything else and `/org/status` says `off` and every route answers `not-ready`, so no team is ever made elsewhere. **Set it before `ORG`, and never change it or unset it**: it decides where every team is looked for, and without it every team, sign-in and payment record is out of reach until it is put back |
 | `ORG_BETA_EMAILS` | variable | The addresses allowed to start teams while `ORG=beta`, separated by commas |
 | `ORG_PLAN` | variable | `free` (the default) or `paid`. `free` keeps the brakes on unpaid teams and the two extra trial limits. Set `paid` when the first team has paid. (The account itself is on Workers Paid from stage B: this setting is about the brakes, not the plan) |
-| `ORG_EMAILS_PER_DAY` | variable | Organisation emails a day for the whole service. Default 30, split 4 / 10 / 8 / 8 between codes to start a team, codes to join, recover or delete, invitations, and notices. Raise it with Resend's paid plan |
+| `ORG_EMAILS_PER_DAY` | variable | Organisation emails a day for the whole service. Default 30, split 4 / 10 / 8 / 8 between codes to start a team, codes to join, recover or delete, invitations, and notices. Raise it with Resend's paid plan, to what that plan really allows a day, before `ORG=on` (stage C): it is there to bound the bill, and at 30 a few strangers asking for codes use up a day's share for everyone |
+| `ORG_TURNSTILE_SITE`, `ORG_TURNSTILE_SECRET` | variable, secret | Cloudflare Turnstile: the check a person passes before a code to start a team is sent. Off while either is unset. With both set, a start code is sent only with a check Cloudflare passed (codes to join, recover or delete need none). **The app does not show the check yet**: leave both unset until a release that does, or nobody can start a team |
 | `ORG_TRIALS_MAX` | variable | Free trials running at once. Default 10. `0` stops new trials (a new team then starts unpaid) |
 | `ORG_TRIALS_PER_30_DAYS`, `ORG_TRIALS_PER_REQUESTER` | variables | Defaults 20 and 1: trials started in any 30 days for everyone, and from one internet connection. Only while `ORG_PLAN` is `free` |
 | `ORG_MAIL_FROM` | variable | The sender of team emails. Default `Vdex <teams@vdex.crowmade.app>`, which must be verified in Resend; or set it to the licence emails' sender |
@@ -42,7 +43,9 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `REVIEW_EMAIL`, `REVIEW_CODE` | already set | The app stores' reviewers sign in to a team with these, as for licences |
 
 While any Stripe setting is unset nothing can be bought, and every team stays as it is (on its trial, or as Stripe
-last said). The owner's tools are signed with your licence key (key 1, or the spare 9) in
+last said): no trial runs out, no team turns read-only or is deleted for not being paid for, and no warning is sent.
+The time stands still for those deadlines, as during the emergency stop, and is added to each of them once everything
+is set and something is on sale. The owner's tools are signed with your licence key (key 1, or the spare 9) in
 `tools/licence-generator.html`, as an organisation request: no secret travels.
 
 ## Going live, step by step
@@ -61,7 +64,11 @@ You approve every step that publishes. Each later step needs the one before.
    fails with a permission message, edit the token in **My Profile** → **API Tokens** and add **Workers R2 Storage:
    Edit**.
 3. **Two secrets**: `ORG_SECRET` and `ORG_TOKEN_SECRET` (above). Make each with a password manager's generator, or
-   `openssl rand -base64 32` on a computer, and type it straight into the dashboard.
+   `openssl rand -base64 32` on a computer, and type it straight into the dashboard. **Keep both in your password
+   manager for good**: Cloudflare never shows a secret again, and a deleted Worker or a secret typed over by mistake
+   can only be put back from your copy. A different `ORG_SECRET` loses every team's link to its members' addresses
+   (who is in which team, the trial marks, the sealed admin addresses): never change it, and if it was changed by
+   mistake, put the old value back before anything else.
 4. **Leave `ORG` unset.**
 5. The organisation branch goes into the working branch only as a whole, with your go-ahead, after the checks in
    `CLAUDE.md` (every branch, the other sessions, the working branch merged again just before the push). The push
@@ -80,7 +87,8 @@ You approve every step that publishes. Each later step needs the one before.
 5. **Stripe, in the sandbox now** (again in live mode at stage C). In Stripe's Dashboard:
    1. **Two Payment Links** (Managed Payments): the base subscription, yearly, 1,000 USD; the seats, yearly, 100 USD,
       with **an adjustable quantity**, its maximum set to 200 (a team counts at most 200 extra seats; seats bought past
-      that add nothing, and you refund them by hand). No trial at Stripe's end, no proration. Both products with the tax code
+      that add nothing, and you refund them by hand). No trial at Stripe's end, no proration, and **Allow promotion codes**
+      off: Vdex counts only money paid, so a subscription in a Stripe-side trial, or paid at 0 USD, pays for nothing. Both products with the tax code
       `txcd_10103001`. Put their addresses in `ORG_BUY_URL` and `ORG_SEATS_URL`, and their ids in `ORG_PAYMENT_LINKS`
       as `base=plink_…,seats=plink_…`.
    2. **A restricted key** (**Developers** → **API keys** → **Create restricted key**) with exactly these permissions
@@ -92,7 +100,10 @@ You approve every step that publishes. Each later step needs the one before.
         pays for is deleted (by its admin, or for not being paid for), and when a payment through your links paid for
         nothing (for a team that is gone, under a purchase already paid or never valid, a second base subscription
         beside one that runs on, or an older base that was refunded). If Stripe refuses a cancellation, the server
-        goes on as if it could only read, and lists the subscription for you as still being charged.
+        goes on as if it could only read, and lists the subscription for you as still being charged. So before it
+        sends anyone to pay, the server tries a cancellation of a subscription that does not exist: while Stripe
+        refuses it, nothing is sold ("Not on sale just now"), the log says `org stripe key-cannot-cancel`, and the
+        owner's `totals` show `cancels: no`. Check that they show `cancels: yes` once the key is in.
 
       Type it into `ORG_STRIPE_SECRET_KEY`. A sandbox key goes with the sandbox endpoint, a live key with the live
       one: a key of the other mode is refused, with the log line `org webhook mode`.
@@ -112,8 +123,8 @@ You approve every step that publishes. Each later step needs the one before.
       - **Do the `charge.*` events (refunds and disputes) reach the webhook under Managed Payments?** Refund a test
         payment and see the team turn read-only.
 6. Then `ORG=beta`, and run [the checklist](#your-beta-checklist-stage-b).
-7. Decided at the end of B: the place (`eu`, as the privacy notice names it), and Stripe's written answers on tax
-   (below).
+7. Decided at the end of B: Stripe's written answers on tax (below). (The place is not a decision left for later: it
+   is `eu`, set at step 2 before any team exists, and the server stays off without it.)
 
 ### C. Website and desktop
 
@@ -129,10 +140,14 @@ You approve every step that publishes. Each later step needs the one before.
    existing pages, with the compliance release; `desktop/org.json` set to `{ "on": true }`; `js/version.js` raised
    with its entry in `js/whats-new.js`; a desktop release.
 5. **Stripe in live mode**: the links, the restricted key, the webhook and Revenue recovery as at B, typed into the
-   same settings. Then `ORG=on`, with `ORG_APPS=join`.
-6. A section on crowmade.app, only through the "Cloudflare Website Maintenance" session and
+   same settings.
+6. **Before `ORG=on`, the doors**: `ORG_EMAILS_PER_DAY` raised to what Resend's paid plan allows a day, and, once a
+   release shows the check, Turnstile: Cloudflare → **Turnstile** → **Add widget**, hostname `vdex.crowmade.app`,
+   mode **Managed**; its site key in `ORG_TURNSTILE_SITE` and its secret key in `ORG_TURNSTILE_SECRET` (a secret).
+   Then `ORG=on`, with `ORG_APPS=join`.
+7. A section on crowmade.app, only through the "Cloudflare Website Maintenance" session and
    `tools/deploy-crowmade.sh`.
-7. **At the first payment**: `ORG_PLAN=paid`.
+8. **At the first payment**: `ORG_PLAN=paid`.
 
 ### D. Starting teams in the store apps
 
@@ -288,14 +303,41 @@ most a team id), never an address, a code, a token, a key, a record or a message
 |---|---|---|
 | `org owed <tid>` | Something a buyer should have back went on your list, or a cancellation could not be made | Open **Money to give back**; refund in Stripe by hand, or stop the subscription; mark it **Taken care of** |
 | `org subscription-outlives-team <tid>` | A team was deleted (or is being) with a subscription Stripe would not cancel | Cancel it in Stripe's Dashboard; refund what is owed |
+| `org stripe key-cannot-cancel` | The Stripe key may not cancel (tried on a subscription that does not exist, and refused): nothing is sold until it may | Give the restricted key Subscriptions: Write, in the same mode as the key; the owner's `totals` show `cancels` |
 | `org stripe <status> cancel` | Stripe refused or did not answer a cancellation (`403`: the key lacks Subscriptions: Write) | Check the restricted key's permissions; see the `owed` line beside it |
 | `org alarm subscription-missing <tid>` | A deletion is held, a day at a time, by a subscription Stripe shows nothing of, until it is taken as ended (7 days of that and past its paid period; one that never paid, its start plus 7 days). It ends by itself | Look the team up; check the key is of the right account and mode |
 | `org alarm deleted-untold <tid>` | A team was deleted after a week with no place for its last email | Tell the admin by hand if it matters |
 | `org webhook mode` | The key's mode and the events' mode differ (a sandbox key with live events, or the other way) | Put in the key of the same mode as the webhook |
 | `org webhook shape` | An event came without its object: the endpoint sends thin events, and every event is ignored | Set the endpoint to **Snapshot** payloads |
 | `org team place <tid>` | A team was found under another `ORG_PLACE` than the one it was made in: every request to it is refused | `ORG_PLACE` was changed: put it back |
+| `org secret changed` | `ORG_SECRET` is not the value the server started with: organisations are off (every address's hash would differ) | Put the old value back from your password manager; never change it |
+| `org secret unchecked` | The server could not ask for the fingerprint it keeps of `ORG_SECRET` (a Durable Object did not answer): it is not ready for a minute, then asks again | Nothing if it stops by itself; otherwise look at Cloudflare's status |
+| `org <route> not-ready` while `ORG` is set | A secret, a binding or `ORG_PLACE` (exactly `eu`) is missing: organisations are off | Put back what is missing |
+| `org webhook team-unknown <tid>` | A payment names a team the server cannot find (a forged reference, or `ORG_PLACE` changed): nothing is cancelled | If `ORG_PLACE` was changed, put it back; otherwise look the payment up in Stripe and refund it by hand |
 | `org webhook no-ticket <tid>`, `org webhook second-base <tid>` | A payment came that bought nothing (no good ticket, or a second base); it was cancelled and listed | Refund it by hand (see `owed`) |
 | `org webhook team-ended <tid>` | An event came for a team that is gone | Look the team up; refund by hand if it was charged |
+
+**Changing `ORG_TOKEN_SECRET`** (only after it may have leaked) signs every device out at once, and each person signs
+in again with an emailed code. Codes are capped (per internet address, per address, and `ORG_EMAILS_PER_DAY` for the
+whole service), so a large team behind one office connection could need days. Before changing it, raise
+`ORG_EMAILS_PER_DAY` (and Resend's plan if needed) for the days after, and tell the admins.
+
+**How long the emergency stop may last.** While `ORG` is closed or unset nothing is deleted: not a team its admin
+deleted, not an unpaid one, not an address whose owner asked for its sign-in to go (they cannot ask: every address
+answers `closed`). The privacy notice's retention times then stand still. Keep a stop to days, not weeks; for longer,
+wind the service down (below) instead.
+
+**Winding the service down** (the terms promise admins 60 days' notice before the service stops):
+
+1. Decide the last day, at least 60 days ahead. Set `ORG_TRIALS_MAX=0` so no new team starts, and turn off both Payment
+   Links in Stripe so nothing more is sold.
+2. Tell every admin by email, with the last day and how to save a copy (**Export** in Team). Paying teams' addresses
+   are in Stripe's customer list.
+3. Leave `ORG=on` until the last day, so admins can export and delete their own teams. Cancel the remaining
+   subscriptions in Stripe on the last day, refunding the unused part.
+4. On the last day set `ORG=closed`, empty the `vdex-org-files` R2 bucket, and publish a migration that deletes the
+   Team, Mailbox and Meter classes (`deleted_classes` in `cloudflare/wrangler.jsonc`), which erases every object's
+   storage, so nothing is kept past what the privacy notice says.
 
 ## Things to know
 

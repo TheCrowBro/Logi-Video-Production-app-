@@ -1,0 +1,173 @@
+// Vdex for Organisations, the server's own costs (docs/organisations-design.md §10.8, §16): what a team's devices can
+// make the server do, and pay for, beyond the requests counted against the team's day. Each case is a way the final
+// security and cost review found to run up the bill, made through the real routes of the real Worker in workerd
+// (tests/org-harness.cjs), and shown bounded: socket frames have a budget and marks count against the day; an admin's
+// reads past the day have an allowance of their own, and a sync reads no table whole; Buy tickets are one at a time;
+// no chunk is left in the bucket that no file row counts; a push counts its items; a sync loads no more than its page.
+// Needs `npm ci --prefix cloudflare`. The attacks of SEC-01 to SEC-06 are spec 139-org-abuse.
+const path = require('path'), http = require('http');
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
+const REPO = path.resolve(__dirname, '../..');
+const ROOT = process.env.VDEX_ROOT || REPO;
+const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const J = v => String(JSON.stringify(v)).slice(0, 400);
+
+(async () => {
+  const stops = [];
+  const open = async o => { const h = await startOrg({ root: ROOT, ...o }); stops.push(h); return h; };
+  const adminOf = async (org, email, opts) => { const a = await org.person(email, opts); await a.signIn('start'); const r = await a.startTeam(); if (r.status !== 201) throw new Error('no team: ' + J(r.body)); return a; };
+  const memberOf = async (org, admin, email, pages, opts) => { const inv = await admin.invite(email, pages, { mail: false }), p = await org.person(email, opts); await p.signIn('join'); await p.join(admin.tid, inv.mid); await admin.sync(); await admin.admit(p.req); await p.joined(); p.cursor = ''; return Object.assign(p, { inv }); };
+  try {
+    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });
+    const ada = await adminOf(org, 'ada@cost1.example'), tid = ada.tid, peek = () => org.peek({ team: tid });
+    const bob = await memberOf(org, ada, 'bob@cost2.example');
+
+    /* ------------------------------ socket frames: a budget, and marks count (review 1) ------------------------------ */
+    {
+      await ada.say('g', 'hello'); await ada.say('g', 'again'); await bob.sync();
+      const s1 = await bob.live(); await s1.wait('hello');
+      const c0 = (await peek()).counted;
+      for (let i = 0; i < 3; i++) s1.send({ t: 'mark', room: 'g', seq: 1 + (i % 2) }); await sleep(300);
+      const c1 = (await peek()).counted;
+      ok('each `mark` frame counts against the team\'s day and the member\'s quarter, as POST read does', c1 === c0 + 3 && !s1.closed, J([c0, c1, s1.closed]));
+      // A socket's frames have a budget (here 10 at once): past it the socket is closed with 1008, whatever the frames are.
+      await org.set({ limits: { socketFramesBurst: 10 } });
+      const s2 = await bob.live(); await s2.wait('hello'); await sleep(100);
+      for (let i = 0; i < 9; i++) s2.send('x'); await sleep(300);
+      const within = !s2.closed;
+      for (let i = 0; i < 30; i++) s2.send('x'); await sleep(400);
+      ok('a socket\'s frames have a budget: within it nothing happens; a flood of frames (anything, not only marks) closes the socket with 1008', within && !!s2.closed && s2.closed.code === 1008, J([within, s2.closed]));
+      await org.set({ limits: { socketFramesBurst: null } });
+      // With the team's day used up, a mark is refused like any request: the socket is closed, and nothing is counted.
+      const s3 = await bob.live(); await s3.wait('hello'); const c2 = (await peek()).counted;
+      await org.set({ limits: { requestsDay: c2 } });
+      s3.send({ t: 'mark', room: 'g', seq: 2 }); await sleep(300);
+      const c3 = (await peek()).counted; await org.set({ limits: { requestsDay: null } });
+      ok('…and once the team\'s day is used up a mark frame is refused: the socket is closed (1008) and nothing more is counted', !!s3.closed && s3.closed.code === 1008 && c3 === c2, J([s3.closed, c2, c3]));
+      for (const s of [s1, s2, s3]) s.close();
+    }
+
+    /* ------------- an admin's reads past the day have an allowance; a sync reads no table whole (review 2) ------------- */
+    {
+      const cal = await adminOf(org, 'cal@cost3.example'), C = '/t/' + cal.tid, cpeek = () => org.peek({ team: cal.tid }), dee = await memberOf(org, cal, 'dee@cost4.example');
+      // The team's day is used up: the admin's syncs and log reads go on for an allowance of their own (here 3), then
+      // they too are `busy-day`; the entries that put a team right are still taken.
+      await org.set({ limits: { requestsDay: (await cpeek()).counted, adminReadsDay: 3 } });
+      const reads = []; for (let i = 0; i < 3; i++) reads.push((await cal.api('GET', i % 2 ? C + '/log?from=0' : C + '/sync')).status);
+      const past = [await cal.api('GET', C + '/sync'), await cal.api('GET', C + '/log?from=0')], fixes = await cal.rotate('gear');
+      await org.set({ limits: { requestsDay: null, adminReadsDay: null } });
+      ok('past the team\'s day an admin\'s syncs and log reads have an allowance of their own (here 3), then are `busy-day`; changing a key is still taken', J(reads) === J([200, 200, 200]) && past.every(r => r.status === 429 && r.body.error === 'busy-day') && fixes.status === 200, J([reads, past.map(r => r.body), fixes.status]));
+      // Changing a key that is not due is the admin's choice, and has a day's limit of its own (here 2); a due key never does.
+      await org.set({ limits: { rotatesPerDay: 3 } }); await cal.sync(); // (one was changed above, today)
+      const rot = [(await cal.rotate('gear')).status, (await cal.rotate('crew')).status], third = await cal.rotate('venues');
+      await cal.post('remove', { mid: dee.mid }); await cal.sync(); const dueS = org.K.proto.SCOPES.filter(s => cal.state.scopes[s].due), dueR = [];
+      for (const s of dueS) dueR.push((await cal.rotate(s)).status);
+      await org.set({ limits: { rotatesPerDay: null } });
+      ok('an admin changes keys that are not due a limited number of times a day (here 3, then `busy`); keys made due by a removal are always changed', J(rot) === J([200, 200]) && third.status === 429 && third.body.error === 'busy' && dueS.length > 0 && dueR.every(s => s === 200), J([rot, third.body, dueS, dueR]));
+      // What one sync reads does not grow with the team's history: 150 more messages, all read, and 12 more keys.
+      const eve = await memberOf(org, cal, 'eve@cost5.example', ['bookings', 'crew', 'gear', 'venues', 'money']);
+      await cal.say('g', 'first'); await eve.sync(); await eve.api('POST', C + '/read', { marks: { g: 1 } });
+      const cost = async () => { await eve.sync(); const t0 = (await cpeek()).tally.rows; await eve.sync(); return (await cpeek()).tally.rows - t0; };
+      const small = await cost();
+      for (let i = 0; i < 150; i++) await cal.say('g', 'm' + i);
+      await org.set({ limits: { rotatesPerDay: 100 } }); await cal.sync(); for (let i = 0; i < 12; i++) await cal.rotate(['gear', 'crew', 'team'][i % 3]); await org.set({ limits: { rotatesPerDay: null } }); await cal.supply();
+      await eve.sync(); await eve.api('POST', C + '/read', { marks: { g: 1000 } });
+      const big = await cost();
+      ok('a sync reads no table whole: with 150 more messages (all read) and 12 more keys, a device\'s sync reads about as many rows as before', big - small < 15, J([small, big]));
+    }
+
+    /* ------------------------------ Buy tickets: one unused at a time, so many a day (review 4) ------------------------------ */
+    {
+      // A shop that sells (nothing here calls Stripe: a ticket is made by the team alone).
+      const rnd = n => 'x'.repeat(n), SHOP = { ORG_BUY_URL: 'https://buy.stripe.example/b/' + rnd(8), ORG_SEATS_URL: 'https://buy.stripe.example/s/' + rnd(8), ORG_PAYMENT_LINKS: 'base=plink_' + 'B'.repeat(12) + ', seats=plink_' + 'S'.repeat(12), ORG_STRIPE_SECRET_KEY: 'key_' + rnd(24), ORG_STRIPE_WEBHOOK_SECRET: 'whsec_' + rnd(24) };
+      await org.set({ vars: SHOP });
+      const fay = await adminOf(org, 'fay@cost6.example'), F = '/t/' + fay.tid, fpeek = () => org.peek({ team: fay.tid });
+      const buys = []; for (let i = 0; i < 6; i++) buys.push(await fay.api('POST', F + '/buy', { kind: 'base' }));
+      const held = (await fpeek()).count.tickets;
+      ok('each Buy replaces the admin\'s unused ticket of that kind: six taps leave one ticket, not six', buys.every(r => r.status === 200 && /^\/org\/buy\?p=/.test(r.body.url)) && held === 1, J([buys.map(r => r.status), held]));
+      await org.set({ limits: { buyTicketsDay: 8 } });
+      const more = []; for (let i = 0; i < 3; i++) more.push(await fay.api('POST', F + '/buy', { kind: 'base' }));
+      await org.set({ limits: { buyTicketsDay: null }, vars: Object.fromEntries(Object.keys(SHOP).map(k => [k, null])) });
+      ok('…and a team is given so many Buy tickets a day (here 8): then `busy`, with when to try again', J(more.map(r => r.status)) === J([200, 200, 429]) && more[2].body.error === 'busy' && more[2].body.retry > 0, J(more.map(r => r.body.error || r.status)));
+    }
+
+    /* ------------------------ no chunk is left in the bucket that no file row counts (review 5) ------------------------ */
+    {
+      const gil = await adminOf(org, 'gil@cost7.example'), G = '/t/' + gil.tid, bucket = async () => (await org.fetch('/_test/bucket?prefix=' + encodeURIComponent('t/' + gil.tid + '/'))).body.keys;
+      // A chunk whose body is still on its way when its file is deleted: the team said yes before the delete, the bucket
+      // takes it after the delete listed the file's chunks. The Worker asks the team again once it is in, and takes it out.
+      const res = await gil.api('POST', G + '/files', { room: 'g', size: 100, n: 1 }), fid = res.body.fid, body = Buffer.alloc(116, 7);
+      const put = new Promise(done => {
+        const u = new URL(org.url + '/org' + G + '/files/' + fid + '/0');
+        const req = http.request({ host: u.hostname, port: u.port, path: u.pathname, method: 'PUT', agent: false, headers: { Authorization: 'Bearer ' + gil.token, 'X-Test-IP': gil.ip, 'Content-Type': 'application/octet-stream', 'Content-Length': body.length } }, r => { let t = ''; r.on('data', d => { t += d; }); r.on('end', () => done({ status: r.statusCode, body: t })); r.on('error', () => done({ cut: true })); });
+        req.on('error', () => done({ cut: true })); req.write(body.subarray(0, 50));
+        setTimeout(async () => { const del = await gil.api('DELETE', G + '/files/' + fid); put.del = del; setTimeout(() => req.end(body.subarray(50)), 300); }, 500);
+      });
+      const r = await put; await sleep(300); const left = await bucket();
+      ok('a chunk that lands after its file was deleted is taken out of the bucket again (and answered 404): nothing is left there that no file row counts', res.status === 200 && r.status === 404 && put.del.status === 200 && !left.some(k => k.includes(fid)), J([res.status, r.status, left]));
+      // What a deletion that failed leaves behind (or anything under the team's files with no file row) goes at the
+      // team's alarm; a file that has a row stays.
+      const kept = await gil.upload('g', Buffer.alloc(300, 1)), orphan = 't/' + gil.tid + '/f/' + 'Z'.repeat(22) + '/0';
+      await org.fetch('/_test/bucket?key=' + encodeURIComponent(orphan), { method: 'POST' });
+      const before = await bucket(); await org.alarm({ team: gil.tid }); const after = await bucket();
+      ok('…and the team\'s alarm takes out of the bucket what no file row names (a deletion that failed), and nothing else', before.includes(orphan) && !after.includes(orphan) && kept.fin.status === 200 && after.some(k => k.includes(kept.fid)), J([before, after]));
+    }
+
+    /* -------------------------- a push counts its items and its bytes against the day (review 6) -------------------------- */
+    {
+      const hal = await adminOf(org, 'hal@cost8.example');
+      const batch = async (tag, n, who = hal) => { const items = []; for (let i = 0; i < n; i++) items.push(await who.seal('booking:' + tag + i, { id: tag + i, title: 'x', date: '2026-12-10' })); return who.api('POST', '/t/' + who.tid + '/push', { items }); };
+      // The day's writes are so many items (here 120): a push of 50 is 50 of them, not one request's worth.
+      await org.set({ limits: { writesDay: 120 } });
+      const w = [await batch('a', 50), await batch('b', 50), await batch('c', 50), await batch('d', 20)];
+      const ivy = await adminOf(org, 'ivy@cost9.example'); // (a team whose day has written nothing yet)
+      await org.set({ limits: { writesDay: null, writeBytesDay: 4000 } });
+      const bytes = [await batch('e', 2, ivy), await batch('f', 20, ivy)];
+      await org.set({ limits: { writeBytesDay: null } });
+      ok('a push counts its items against the team\'s day of writes (here 120): two of 50 are taken, a third is `busy-day` (why `writes`), a smaller one that fits is taken', J(w.map(r => r.status)) === J([200, 200, 429, 200]) && w[2].body.error === 'busy-day' && w[2].body.why === 'writes' && w[2].body.retry > 0 && w[0].body.results.every(x => x.ok), J(w.map(r => r.body.error || r.status)));
+      ok('…and its bytes against the day\'s bytes written (here 4,000)', J(bytes.map(r => r.status)) === J([200, 429]) && bytes[1].body.error === 'busy-day', J(bytes.map(r => r.body.error || r.status)));
+    }
+
+    /* ------------------- a sync or an export loads no more than its page into memory (review 7) ------------------- */
+    {
+      const jo = await adminOf(org, 'jo@cost10.example'), JT = '/t/' + jo.tid, jpeek = () => org.peek({ team: jo.tid }), KiB = 1024;
+      // (Records of 256 KiB: the server judges a record by its header and its size class, never its sealed content.)
+      const pad = ct => { const raw = Buffer.from(ct, 'base64url'); return Buffer.concat([raw, Buffer.alloc(256 * KiB - raw.length)]).toString('base64url'); };
+      for (let i = 0; i < 12; i++) { const it = await jo.seal('booking:big' + i, { id: 'big' + i, title: 'x', date: '2026-12-10' }), r = await jo.api('POST', JT + '/push', { items: [{ ...it, ct: pad(it.ct) }] }); if (r.status !== 200 || !r.body.results[0].ok) throw new Error('push ' + J(r.body)); }
+      await org.set({ limits: { syncBytes: 600 * KiB } });
+      const loaded = async run => { const b0 = (await jpeek()).tally.bytes, r = await run(); return { r, bytes: (await jpeek()).tally.bytes - b0 }; };
+      const sync = await loaded(() => jo.api('GET', JT + '/sync')), exp = await loaded(() => jo.api('GET', JT + '/export'));
+      await org.set({ limits: { syncBytes: null } });
+      const page = sync.r.body.recs || [];
+      ok('a sync from the start loads into memory only the records its page holds (here 600 KiB of 12 records of 256 KiB), not every record it looks at', sync.r.status === 200 && page.length >= 1 && page.length <= 3 && sync.r.body.more === true && sync.bytes <= 3 * 256 * KiB, J([sync.r.status, page.length, sync.bytes]));
+      ok('…and so does a page of the export', exp.r.status === 200 && exp.r.body.recs.length >= 1 && exp.r.body.recs.length <= 3 && exp.bytes <= 3 * 256 * KiB, J([exp.r.status, (exp.r.body.recs || []).length, exp.bytes]));
+    }
+
+    /* --------------------- a device past the day is answered by the Worker, not the object (review 11) --------------------- */
+    {
+      const kim = await adminOf(org, 'kim@cost11.example'), K = '/t/' + kim.tid, lou = await memberOf(org, kim, 'lou@cost12.example'), kpeek = () => org.peek({ team: kim.tid });
+      await org.set({ limits: { requestsDay: (await kpeek()).counted, busyKeptMs: 2000 } });
+      const c0 = (await kpeek()).calls, tries = []; for (let i = 0; i < 6; i++) tries.push(await lou.api('GET', K + '/joins'));
+      const c1 = (await kpeek()).calls;
+      // …for a while (here 2 s), then the object is asked again; and what the admin may still do is never held back.
+      const fix = await kim.post('drop', { did: lou.did }); await sleep(2100);
+      const later = await lou.api('GET', K + '/joins'), c2 = (await kpeek()).calls;
+      await org.set({ limits: { requestsDay: null, busyKeptMs: null } });
+      ok('a device told `busy-day` is answered `busy-day` by the Worker after that, without calling the team\'s object (each call is billed)', tries.every(r => r.status === 429 && r.body.error === 'busy-day' && r.body.retry > 0) && c1 === c0 + 1, J([tries.map(r => r.status), c1 - c0]));
+      ok('…for a while only (then the object is asked again); and the admin\'s entries that put the team right are never held back by it', fix.status === 200 && later.status === 403 && c2 === c1 + 2, J([fix.status, later.status, later.body.error, c2 - c1]));
+    }
+
+    /* ------------------------- the team check does not reach the one Meter each time (review 12) ------------------------- */
+    {
+      const mo = await org.person('mo@cost13.example'); await mo.signIn('start');
+      const m0 = (await org.peek({ meter: 1 })).calls, checks = []; for (let i = 0; i < 10; i++) checks.push(await mo.api('POST', '/teams/check'));
+      const m1 = (await org.peek({ meter: 1 })).calls;
+      ok('a signed-in device that asks again and again whether it may start a team reaches the one Meter at most once a minute, not each time', checks.every(r => r.status === 200 && r.body.trial === 'free') && m1 - m0 <= 1, J([checks.map(r => r.body.trial), m1 - m0]));
+    }
+  } catch (e) {
+    console.log('FAIL spec crashed — ' + (e && e.stack || e));
+    process.exitCode = 1;
+  } finally {
+    for (const h of stops) await h.stop().catch(() => {});
+  }
+})();
