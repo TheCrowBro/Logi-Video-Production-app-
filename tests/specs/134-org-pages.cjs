@@ -622,6 +622,7 @@ async function stateGroup(browser, org, admin, m) {
   // the same, when the member's browser loses the older Vdex's hello (it came before the member's own channel had opened,
   // as on a busy machine): a hello that asks is answered; and from a Vdex older than the check, whose hellos are all
   // lost, the first message that names no Vdex ends the link as its hello would have
+  // (there the browser itself may lose the first hello before the case does: every hello is lost either way)
   for (const [lose, noSp, name] of [[1, false, 'the member’s browser loses the older Vdex’s first hello: the member’s hello asks for another'], [99, true, 'every hello of a Vdex that names no Vdex in any message is lost: its first other message']]) {
     const older2 = await newDevice(browser, { init: olderInit });
     if (noSp) await older2.page.evaluate(() => { window.__noSp = true; });
@@ -632,7 +633,7 @@ async function stateGroup(browser, org, admin, m) {
     const heard2 = await tryFor(async () => (await older2.page.evaluate(() => window.__raw.includes('hello'))) || (await m.page.evaluate(() => import('./js/link.js').then(l => l.link.status === 'idle'))), 15000);
     await sleep(2500);
     r = { heard: heard2, got: await older2.page.evaluate(() => window.__raw), m: await m.page.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error }))), lost: await m.page.evaluate(() => window.__loseHello), hellos: (await heardSaid(m)).slice(-4) };
-    ok('…also when ' + name + ': no log, script or prompter message of the team, and the link ends, saying why', r.lost < lose && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error), r);
+    ok('…also when ' + name + ': no log, script or prompter message of the team, and the link ends, saying why', (noSp || r.lost < lose) && !r.got.some(t => ['log', 'script', 'script?', 'chunk'].includes(t) || /^pr-/.test(t)) && r.m.status === 'idle' && /older Vdex/.test(r.m.error), r);
     await m.page.evaluate(() => { window.__loseHello = 0; return import('./js/link.js').then(l => l.unlink(true)); });
     await older2.ctx.close();
   }
