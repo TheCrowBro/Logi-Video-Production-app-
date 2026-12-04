@@ -928,7 +928,9 @@ html[data-motion=off] .back-btn::after, html[data-motion=bar] .back-btn::after {
 .bk-view:hover { background: var(--bg2); }
 .bk-view.on { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 .bk-view:focus-visible { outline-offset: -3px; } /* inside the button: the row would clip a ring around it */
-/* What a view draws: a swipe across it steps on or back, a scroll up or down is the page's. */
+/* The calendar's frame: a swipe across it steps on or back, a scroll up or down is the page's (the row of view buttons
+   is a scroller of its own, so it still scrolls sideways). */
+.bk-cal-panel { touch-action: pan-y; }
 .bk-body { min-width: 0; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
 .bk-filters { flex-wrap: wrap; margin: 10px 0 0; padding-bottom: 0; } /* three chips: they wrap rather than scroll out of sight at large text */
 .bk-day-head { margin-top: 4px; }
@@ -949,6 +951,7 @@ html[data-motion=off] .back-btn::after, html[data-motion=bar] .back-btn::after {
   .bk-day-tall .bk-mini-name { flex: none; }
 }
 @container bk-square (max-width: 32px) { .bk-mini-time + .bk-mini-name { display: none; } }
+@media (max-width: 559px) { .bk-mode-month .bk-more-word { display: none; } } /* a phone's month has dots, not names: "+2" */
 @container bk-square (max-width: 3rem) {
   .bk-more-word { display: none; }
   .bk-mon { display: block; font-size: clamp(.45rem, 26cqi, .62rem); letter-spacing: 0; }
@@ -976,7 +979,7 @@ html[data-motion=off] .back-btn::after, html[data-motion=bar] .back-btn::after {
 .bk-any-pills { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); grid-auto-flow: row dense; gap: 2px 0; min-width: 0; padding: 3px 0;
   background-image: linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: calc(100% / var(--n)) 100%; }
 .bk-block, .bk-ev-any { --tone: var(--muted); box-sizing: border-box; display: block; min-width: 0; margin: 0; overflow: hidden; text-align: left; font: inherit; color: var(--text); cursor: pointer; touch-action: pan-y;
-  background: color-mix(in srgb, var(--tone) 24%, var(--card)); background-clip: padding-box; border: 1px solid transparent; border-left: 3px solid var(--tone); border-radius: 6px; }
+  background: color-mix(in srgb, var(--tone) 24%, var(--card)); background-clip: padding-box; border: 1px solid color-mix(in srgb, var(--tone) 70%, var(--card)); border-left: 3px solid var(--tone); border-radius: 6px; } /* an edge all round in its tone: a block reads on golden hour's tint too */
 .bk-block.st-confirmed, .bk-ev-any.st-confirmed { --tone: var(--ok); }
 .bk-block.st-enquiry, .bk-ev-any.st-enquiry { --tone: var(--accent); }
 .bk-block.st-shot, .bk-ev-any.st-shot { --tone: var(--blue); }
@@ -1010,7 +1013,7 @@ html[data-motion=off] .back-btn::after, html[data-motion=bar] .back-btn::after {
   .bk-block-title { flex: 1 1 auto; min-width: 0; }
   .bk-block-sub { flex: none; max-width: 60%; }
 }
-@container bk-entry (max-width: 6em) { .bk-block-title, .bk-block-sub { text-overflow: clip; } }
+@container bk-entry (max-width: 6em) { .bk-block-end, .bk-block-where { display: none; } } /* a slim block: the start time only, cut with an ellipsis, never inside a number */
 .bk-mode-day .bk-block { padding: 2px 8px; font-size: .84rem; }
 @media (min-width: 560px) { .bk-mode-three .bk-block { padding: 2px 6px; font-size: .78rem; } .bk-ev-any { font-size: .78rem; } }
 .bk-grid .bk-col .bk-block-slim { padding-left: 1px; padding-right: 0; }
@@ -1031,6 +1034,13 @@ html[data-contrast=high] .bk-block, html[data-contrast=high] .bk-ev-any { border
   .bk-dayview > .page-head { grid-column: 1 / -1; }
   .bk-dayview > .cal-panel { grid-column: 1; grid-row: 2 / span 2; }
   .bk-dayview > h3 { grid-column: 2; grid-row: 2; margin: 0; align-self: center; } .bk-dayview > .list, .bk-dayview > .empty { grid-column: 2; grid-row: 3; grid-template-columns: 1fr; }
+  /* Day as the chosen view: the page's heading, tiles and Add from a link across the top, then the hours on the left,
+     the day's bookings and Next up beside them */
+  .bk-dayview.bk-day-chosen { grid-template-rows: auto auto auto auto auto auto 1fr; }
+  .bk-dayview.bk-day-chosen > .subactions { grid-column: 1 / -1; }
+  .bk-dayview.bk-day-chosen > .cal-panel { grid-row: 4 / span 4; }
+  .bk-dayview.bk-day-chosen > .bk-day-head { grid-row: 4; } .bk-dayview.bk-day-chosen > .bk-day-head + * { grid-row: 5; }
+  .bk-dayview.bk-day-chosen > .bk-next-head { grid-column: 2; grid-row: 6; margin: 18px 0 0; align-self: center; } .bk-dayview.bk-day-chosen > .bk-next-head + * { grid-column: 2; grid-row: 7; grid-template-columns: 1fr; }
 }
 
 /* the PIN set-up screen (first start, or an existing user's next one), and forms inside a tutorial card */

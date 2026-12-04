@@ -147,17 +147,17 @@ export const TUTORIALS = {
     T('The running clock', 'While the clock runs, this strip shows the time on every page: stop work or take a timed break from anywhere. Start it in the Hours box of the booking.', '#clockbar:not([hidden])'),
   ]; } },
   bookings: { name: 'Bookings calendar', page: 'bookings', steps: [
-    T('Your calendar', 'Every booking on its days; today is outlined, multi-day shoots show on each of their days, and edit days show in their own colour. Tap a day to open it.', '.bk-month .cal-panel', '.bk-month .cal'),
-    T('Views', 'Month, 2 weeks, Week, 3 days or Day. 3 days and Day lay the bookings out on the hours of the day, with golden hour shaded gold and the hours of darkness darker. Vdex opens on the view you picked here last, on this device.', '.bk-month .bk-views'),
-    T('Moving through it', '‹ and › (or a swipe across the calendar) move by the view: a month, two weeks, a week, three days or a day. Today comes back to today.', '.bk-month .cal-nav'),
-    T('Shoot days and edit days', 'All shows everything. Shoot days or Edit days keeps only those, on the calendar, a day’s list and Next up.', '.bk-month .bk-filters'),
-    T('New bookings', '+ New starts a blank booking. From template fills one in from a project template you made, with its kit, crew, deliverables and schedule.', '.bk-month .page-head .actions', '.bk-month .page-head'),
-    T('Tools for all your shoots', 'Pipeline shows every project by stage. Call sheets lists each shoot’s sheet. Money has quotes and invoices. Hours & statistics and Calendar & email do what they say.', '.bk-month .bk-tiles', '.bk-month .subactions'),
-    T('Add from a link', 'Did someone share a booking with you from their Vdex? Paste the link here, or scan its QR code. You see what it holds before anything is added, and adding it again later updates it.', '.bk-month .bk-add-link'),
-    T('Next up', 'The next few shoots: tap one to open it, or press and hold it for three seconds to delete it.', '.bk-month h3 + .list', '.bk-month .list', '.bk-month .empty'),
+    T('Your calendar', 'Every booking on its days; today is outlined, multi-day shoots show on each of their days, and edit days show in their own colour. Tap a day to open it.', '.bk-home .cal-panel', '.bk-home .cal'),
+    T('Views', 'Month, 2 weeks, Week, 3 days or Day. 3 days and Day lay the bookings out on the hours of the day, with golden hour shaded gold and the hours of darkness darker. Vdex opens on the view you picked here last, on this device.', '.bk-home .bk-views'),
+    T('Moving through it', '‹ and › (or a swipe across the calendar) move by the view: a month, two weeks, a week, three days or a day. Today comes back to today.', '.bk-home .cal-nav'),
+    T('Shoot days and edit days', 'All shows everything. Shoot days or Edit days keeps only those, on the calendar, a day’s list and Next up.', '.bk-home .bk-filters'),
+    T('New bookings', '+ New starts a blank booking. From template fills one in from a project template you made, with its kit, crew, deliverables and schedule.', '.bk-home .page-head .actions', '.bk-home .page-head'),
+    T('Tools for all your shoots', 'Pipeline shows every project by stage. Call sheets lists each shoot’s sheet. Money has quotes and invoices. Hours & statistics and Calendar & email do what they say.', '.bk-home .bk-tiles', '.bk-home .subactions'),
+    T('Add from a link', 'Did someone share a booking with you from their Vdex? Paste the link here, or scan its QR code. You see what it holds before anything is added, and adding it again later updates it.', '.bk-home .bk-add-link'),
+    T('Next up', 'The next few shoots: tap one to open it, or press and hold it for three seconds to delete it.', '.bk-home .bk-next-head + .list', '.bk-home .bk-next-head + .empty'),
   ] },
   day: { name: 'A day', page: 'bookings', steps: [
-    T('The day', 'Step to the previous or next day, or swipe across the hours; Today comes back to today. ‹ Calendar goes back to the calendar.', '.cal-nav'),
+    T('The day', 'Step to the previous or next day, or swipe across the hours; Today comes back to today. On a day opened from the calendar, ‹ Calendar goes back to it.', '.cal-nav'),
     T('Sun and weather', 'Sunrise, sunset and golden hour for your location, with the forecast when the day is within two weeks.', '.sunline', '.wxline'),
     T('The hours', 'Each booking at its time, edit days in their own colour; anything without a time sits in the All day row. Golden hour is shaded gold and the hours of darkness darker, for the venue of the day’s shoot or your saved location. Hours after midnight are marked +1.', '.bk-dayview .bk-grid'),
     T('Views', 'Month, 2 weeks, Week, 3 days or Day.', '.bk-dayview .bk-views'),
@@ -452,11 +452,13 @@ async function reach(key) {
   if (t.page) { await window.logiGo?.(t.page); await wait(650); }
   if (key === 'tcnotes' && document.querySelector('.tc-log-head')) { click('.tc-log-head .btn.ghost.small'); await wait(300); }
   if (key === 'tclog' && !document.querySelector('.tc-log-head')) { if (!click('#page .list .card.tap')) { toast('Create a log first with + New log, then open the menu and tap Tutorial for this page inside it.'); return false; } await wait(350); }
-  if (['booking', 'callsheet', 'money', 'day', 'strips'].includes(key)) {
-    // from wherever the Bookings page is, go to the month view first
-    for (let i = 0; i < 3 && !document.querySelector('.bk-month'); i++) { if (!(click('.cs-page .page-head button') || click('.money-page .page-head button') || click('.sb-page .page-head button') || click('.bk-detail .page-head button') || click('button.btn.ghost.small'))) break; await wait(300); }
-    if (key === 'day') { click('.bk-month .cal .day.today') || click('.bk-month .cal .day.has') || click('.bk-month .cal .day') || click('.bk-month .bk-grid-head'); await wait(300); return true; }
-    if (!(click('.bk-month h3 + .list .card.tap') || click('.bk-month .list .card.tap'))) { toast('Add a booking first, then open this tutorial from the booking.'); return false; }
+  if (['bookings', 'booking', 'callsheet', 'money', 'day', 'strips'].includes(key)) {
+    // from wherever the Bookings page is, go back to the calendar in the view chosen with its buttons (.bk-home: the
+    // page with its heading and tools, in any view, Day included) first
+    for (let i = 0; i < 3 && !document.querySelector('.bk-home'); i++) { if (!(click('.cs-page .page-head button') || click('.money-page .page-head button') || click('.sb-page .page-head button') || click('.bk-detail .page-head button') || click('.bk-dayview .page-head .back-btn') || click('button.btn.ghost.small'))) break; await wait(300); }
+    if (key === 'bookings') return true;
+    if (key === 'day') { if (!document.querySelector('.bk-home.bk-mode-day')) { click('.bk-home .cal .day.today') || click('.bk-home .cal .day.has') || click('.bk-home .cal .day') || click('.bk-home .bk-grid-head'); await wait(300); } return true; }
+    if (!(click('.bk-home h3 + .list .card.tap') || click('.bk-home .list .card.tap'))) { toast('Add a booking first, then open this tutorial from the booking.'); return false; }
     await wait(350);
     if (key === 'callsheet') { click('.bk-tools button'); await wait(350); }
     if (key === 'strips') { click('.bk-tools .sb-open'); await wait(600); }

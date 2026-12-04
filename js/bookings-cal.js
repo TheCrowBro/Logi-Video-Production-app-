@@ -58,8 +58,10 @@ const monthTitle = day => monthStart(day).toLocaleDateString(undefined, { month:
 function rangeTitle(firstIso, lastIso) {
   const a = parseISO(firstIso), b = parseISO(lastIso), now = new Date().getFullYear();
   const f = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', ...(a.getFullYear() !== now || b.getFullYear() !== now ? { year: 'numeric' } : {}) });
-  try { if (typeof f.formatRange === 'function') return f.formatRange(a, b); } catch { /* an older browser: the two dates below */ }
-  return `${f.format(a)} – ${f.format(b)}`;
+  // Each date is kept on one line (no-break spaces inside it): a narrow title breaks only at the dash.
+  const whole = s => s.replace(/[ \u2009\u202f]/g, '\u00a0');
+  try { if (typeof f.formatRange === 'function') return whole(f.formatRange(a, b)).replace(/\u00a0–\u00a0/, ' – '); } catch { /* an older browser: the two dates below */ }
+  return `${whole(f.format(a))} – ${whole(f.format(b))}`;
 }
 // "9 Nov" or "Nov 9" on the first square of two weeks or a week and on a 1st, the month's name in small letters.
 const MONTH_DAY = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -72,11 +74,14 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 // Each booking on a day as what it is that day: a shoot day (the booking covers the date: every day from its start date
 // to its end date, with the booking's times) or an edit day (one of its edit days that is not also a shoot day, with
 // that edit day's times, drawn in the edit colour, as the month always marked it). The chips keep one kind (all: '').
+// A shoot over several dates whose finish is not after its start runs overnight: each night from its start, the last
+// date being only the morning the last night ends (tail: the time grid draws it from midnight, or not at all where the
+// night before is on screen and already runs into it), as its calendar event (eventOf in js/calendar.js) ends then.
 function entriesOn(iso, only = X.S.only) {
   const out = [];
   for (const b of db.bookings) {
     if (!b || !isoOk(b.date)) continue; // a date that is no date (an old backup) is on no day
-    if (covers(b, iso)) { if (only !== 'edit') out.push({ b, iso, edit: false, start: b.start || '', end: b.end || '' }); continue; }
+    if (covers(b, iso)) { if (only !== 'edit') out.push({ b, iso, edit: false, start: b.start || '', end: b.end || '', tail: iso > b.date && iso === endOf(b) && overnight(b) }); continue; }
     if (only === 'shoot') continue;
     const d = editDaysOf(b).find(x => x.date === iso);
     if (d) out.push({ b, iso, edit: true, start: d.start || '', end: d.end || '' });
@@ -85,17 +90,18 @@ function entriesOn(iso, only = X.S.only) {
 }
 // A time as minutes from the day's midnight; null when there is none.
 const mins = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
+const overnight = b => { const s = mins(b.start), f = mins(b.end); return s != null && f != null && f <= s; };
 // The stretch of the day an entry takes, as a calendar event of it does (endAfter in js/calendar.js): from its start to
 // its finish, past midnight into the next morning when the finish is not after the start (an overnight shoot), an hour
 // with no finish. null with no start: it belongs in the "All day" row.
-const span = e => { const s = mins(e.start); if (s == null) return null; let f = mins(e.end); if (f == null) f = s + 60; else if (f <= s) f += 1440; return { s, f }; };
+const span = e => { if (e.tail) return { s: 0, f: mins(e.end) }; const s = mins(e.start); if (s == null) return null; let f = mins(e.end); if (f == null) f = s + 60; else if (f <= s) f += 1440; return { s, f }; };
 const clock = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
 const tone = e => 'st-' + slugStatus(e.b.status) + (e.edit ? ' edit' : '');
 const nameOf = e => (e.edit ? '✂ ' : '') + (e.b.title || 'Untitled booking');
 // What a screen reader hears for an entry: its times (a finish after midnight says so), its name, an edit day says so,
 // and its stage.
 function spoken(e) {
-  const s = span(e), when = s ? `${e.start}${mins(e.end) != null ? ` to ${e.end}${s.f > 1440 ? ' the next day' : ''}` : ''} ` : '';
+  const s = span(e), when = e.tail ? `Until ${e.end}, from the night before: ` : s ? `${e.start}${mins(e.end) != null ? ` to ${e.end}${s.f > 1440 ? ' the next day' : ''}` : ''} ` : '';
   return `${when}${e.b.title || 'Untitled booking'}${e.edit ? ', edit day' : ''} (${e.b.status || 'Enquiry'})`;
 }
 const openEntry = e => X.go({ view: 'booking', id: e.b.id, day: e.iso });
@@ -121,7 +127,6 @@ export function calendarView(ctx) {
     announce(isDay ? fmtLong(day) + (day === todayISO() ? ', today' : '') : mode === 'month' ? monthTitle(day) : rangeTitle(to.first, to.last));
   };
   const body = h('div', { class: 'bk-body' }, squared ? squares(mode, R, today, title) : timeGrid(mode, R, today));
-  swipe(body, step);
 
   const views = h('div', { class: 'bk-views', role: 'group', 'aria-label': 'Calendar view' }, VIEWS.map(([id, label]) => h('button', {
     type: 'button', id: 'bk-view-' + id, class: 'bk-view' + (id === mode ? ' on' : ''), 'aria-pressed': String(id === mode),
@@ -144,42 +149,51 @@ export function calendarView(ctx) {
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': nav.next, onclick: () => step(1) }, '›'));
   const gridBody = !squared && body.querySelector('.bk-grid-body'), legend = gridBody ? sunLegend(R, Number(gridBody.dataset.to) > 1440) : null;
   const panel = h('section', { class: 'cal-panel box-dark bk-cal-panel', 'aria-label': 'Calendar' }, views, navEl, isDay && sunRow(S.day), body, legend, filters());
-  return isDay ? dayFrame(panel) : monthFrame(mode, R, today, panel);
+  swipe(panel, step); // the whole frame, so an empty view (a free day, three free days) can be swiped past as well
+  return isDay ? dayFrame(panel, today) : monthFrame(mode, R, today, panel);
 }
 
 // Month, 2 weeks, Week and 3 days: the heading and its buttons, the tools for every shoot, the calendar, Next up.
 function monthFrame(mode, R, today, panel) {
-  const { S, go, can, spaceShown } = X;
+  const { S } = X;
   // + New starts on the first day of three; else on today when today is on screen, else on the first day shown.
   const newDate = mode === 'three' ? S.day : today >= R.first && today <= R.last ? today : R.first;
-  return h('div', { class: `bk-month bk-calview bk-mode-${mode}` },
+  return h('div', { class: `bk-month bk-home bk-calview bk-mode-${mode}` }, pageTop(newDate), panel, nextUp(today));
+}
+// The top of the Bookings page: its heading with + New and From template (starting on `date`), the tools for every
+// shoot, and Add from a link. Over the calendar in every view chosen with the view buttons, Day included.
+function pageTop(date) {
+  const { go, can, spaceShown } = X;
+  return [
     h('div', { class: 'page-head' },
       h('h1', null, 'Bookings'),
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => X.fromTemplate(newDate) }, '📐 From template'), h('button', { class: 'btn primary', type: 'button', onclick: () => X.newBooking(newDate) }, '+ New'))),
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => X.fromTemplate(date) }, '📐 From template'), h('button', { class: 'btn primary', type: 'button', onclick: () => X.newBooking(date) }, '+ New'))),
     // The tools for every shoot as a grid of even tiles: three to a row on a phone, all five on a wider screen.
     h('div', { class: 'subactions bk-tiles' }, ...[['🗂', 'Pipeline', () => openPipeline(b => go({ view: 'booking', id: b.id, day: b.date }))], ['📋', 'Call sheets', () => openCallSheets(b => go({ view: 'callsheet', id: b.id, day: b.date }))], can('money') && ['💰', 'Money', () => openMoney(b => go({ view: 'money', id: b.id, kind: b.invoice && !b.quote ? 'invoice' : 'quote', day: b.date }))], !spaceShown() && ['📊', 'Hours & statistics', () => openHoursSheet()], !spaceShown() && ['📆', 'Calendar & email', openCalendarSheet]].filter(Boolean)
       .map(([ico, label, onclick]) => h('button', { class: 'btn ghost small tile', type: 'button', onclick }, h('span', { class: 'tile-ico', 'aria-hidden': 'true' }, ico), h('span', { class: 'tile-label' }, label)))),
     // A booking someone shared (their "Share with crew" link), pasted or scanned: for the desktop and iPhone apps, which a link cannot open.
     h('div', { class: 'subactions bk-add-link' }, h('button', { class: 'btn ghost small', type: 'button', title: 'Add a booking someone shared with you from Vdex', onclick: () => import('./share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e))) }, '🔗 Add from a link')),
-    panel,
-    nextUp(today));
+  ];
 }
 
-// One day: Back, the calendar's frame with the day's forecast and sun over its hours, then the day's bookings as cards.
-function dayFrame(panel) {
-  const { S, go } = X, only = S.only;
+// One day: the calendar's frame with the day's forecast and sun over its hours, then the day's bookings as cards. A day
+// opened from a square (or a day's name, Back from a booking, the search) is headed by Back, to the view it came from;
+// Day as the view chosen with the buttons is the Bookings page itself: its heading and tools on top, Next up below.
+function dayFrame(panel, today) {
+  const { S, go } = X, only = S.only, chosen = S.view !== 'day';
   const list = bookingsOn(S.day).filter(b => (only === 'shoot' ? covers(b, S.day) : only === 'edit' ? !covers(b, S.day) : true));
   const hidden = only && !list.length && bookingsOn(S.day).length;
-  return h('div', { class: 'bk-dayview bk-calview bk-mode-day' },
-    h('div', { class: 'page-head' },
-      backBtn('Calendar', () => go({ view: 'month', mode: S.mode === 'day' ? 'month' : S.mode })), // the day as the chosen view goes back to the month
+  return h('div', { class: 'bk-dayview bk-calview bk-mode-day' + (chosen ? ' bk-home bk-day-chosen' : '') },
+    chosen ? pageTop(S.day) : h('div', { class: 'page-head' },
+      backBtn('Calendar', () => go({ view: 'month' })),
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: () => X.fromTemplate(S.day) }, '📐 From template'), h('button', { class: 'btn primary', type: 'button', onclick: () => X.newBooking(S.day) }, '+ New'))),
     panel,
     h('h3', { class: 'bk-day-head' }, only ? `On this day (${only === 'edit' ? 'edit days' : 'shoot days'})` : 'On this day'),
     list.length
       ? h('div', { class: 'list' }, list.map(b => X.bookingCard(b, () => go({ view: 'booking', id: b.id }), false, S.day)))
       : hidden ? empty(only === 'edit' ? 'No edit days on this day.' : 'No shoot days on this day.', h('button', { class: 'btn ghost', type: 'button', id: 'bk-only-clear', onclick: () => go({ only: '' }, { top: false }) }, 'Show all'))
-        : empty('No bookings on this day.', h('button', { class: 'btn primary', type: 'button', onclick: () => X.newBooking(S.day) }, 'Add one')));
+        : empty('No bookings on this day.', h('button', { class: 'btn primary', type: 'button', onclick: () => X.newBooking(S.day) }, 'Add one')),
+    chosen && nextUp(today));
 }
 
 // The Day's sun line (rise, set, golden hour) and its forecast, for the place the grid's shading is drawn for.
@@ -198,7 +212,7 @@ function nextUp(today) {
   const upcoming = db.bookings.filter(b => b && isoOk(b.date) && b.status !== 'Cancelled' && (only === 'edit' ? !!nextEdit(b) : only === 'shoot' ? endOf(b) >= today : endOf(b) >= today || editDaysOf(b).some(d => d.date >= today)))
     .sort((a, b) => (nextOf(a) + (a.start || '')).localeCompare(nextOf(b) + (b.start || ''))).slice(0, 4);
   return [
-    h('h3', null, only ? `Next up (${only === 'edit' ? 'edit days' : 'shoot days'})` : 'Next up'),
+    h('h3', { class: 'bk-next-head' }, only ? `Next up (${only === 'edit' ? 'edit days' : 'shoot days'})` : 'Next up'),
     upcoming.length
       ? h('div', { class: 'list' }, upcoming.map(b => X.bookingCard(b, () => go({ view: 'booking', id: b.id, day: nextOf(b) }), true, only === 'edit' || endOf(b) < today ? nextOf(b) : null)))
       : empty(only === 'edit' ? 'No edit days coming up. Add them to a booking with Edit → Edit days.' : only === 'shoot' ? 'No shoots coming up.' : 'Nothing upcoming. Tap a date or “+ New” to add a booking.'),
@@ -232,10 +246,11 @@ function showPressed(row) {
   });
 }
 
-// Swipe a view left or right for what comes next or came before (a scroll up or down is left alone).
+// Swipe a view left or right for what comes next or came before (a scroll up or down is left alone). The rows of view
+// buttons and chips are left alone too: the first scrolls sideways on a narrow phone.
 function swipe(el, step) {
   let x = null, y = 0, at = 0;
-  el.addEventListener('pointerdown', e => { if (e.button === 0) { x = e.clientX; y = e.clientY; } });
+  el.addEventListener('pointerdown', e => { if (e.button === 0 && !(e.target.closest && e.target.closest('.bk-views, .bk-filters'))) { x = e.clientX; y = e.clientY; } });
   el.addEventListener('pointerup', e => {
     if (x == null) return;
     const dx = e.clientX - x, dy = e.clientY - y; x = null;
@@ -270,7 +285,7 @@ function squares(mode, R, today, title) {
 // also says the month (the first square, and a 1st).
 function dayCell(iso, today, { tall = false, lines = 2, named = false } = {}) {
   const list = entriesOn(iso), d = parseISO(iso), edit = list.some(e => e.edit);
-  const mini = e => h('span', { class: 'mini ' + tone(e) }, tall ? [e.start && h('span', { class: 'bk-mini-time' }, e.start), h('span', { class: 'bk-mini-name' }, nameOf(e))] : nameOf(e));
+  const mini = e => h('span', { class: 'mini ' + tone(e) }, tall ? [e.start && h('span', { class: 'bk-mini-time' }, e.tail ? `–${e.end}` : e.start), h('span', { class: 'bk-mini-name' }, nameOf(e))] : nameOf(e));
   const label = `${fmtLong(iso)}${iso === today ? ', today' : ''}, ${plural(list.length, 'booking')}${edit ? ', edit day' : ''}${list.length ? ': ' + list.map(spoken).join('; ') : ''}`;
   // The id is the square's name across a redraw (js/util.js redrawKeeping gives the focus back by id): a change from
   // elsewhere, or a chip, leaves the focus on the same day.
@@ -308,7 +323,8 @@ const px = n => Math.round(n * 100) / 100;
 
 function timeGrid(mode, R, today) {
   const one = mode === 'day', hh = one ? 48 : 40; // px an hour
-  const cols = R.days.map(iso => ({ iso, list: entriesOn(iso) }));
+  // The morning an overnight shoot's last night ends is drawn on the night before where that is on screen (its +1 hours).
+  const cols = R.days.map(iso => ({ iso, list: entriesOn(iso).filter(e => !(e.tail && R.days.includes(addDays(iso, -1)))) }));
   const timed = cols.flatMap(c => c.list.filter(e => span(e)));
   const loose = cols.flatMap(c => c.list.filter(e => !span(e)));
   const heads = !one && h('div', { class: 'bk-grid-heads' }, h('span', { 'aria-hidden': 'true' }), R.days.map(iso => h('button', {
@@ -316,12 +332,11 @@ function timeGrid(mode, R, today) {
     'aria-label': `${fmtLong(iso)}${iso === today ? ', today' : ''}, ${plural(entriesOn(iso).length, 'booking')}. Open the day`, onclick: () => openDay(iso),
   }, dayShort(iso))));
   const frame = (...rows) => h('div', { class: 'bk-grid', style: `--n:${R.days.length};--hh:${hh}px` }, heads, rows);
-  if (!timed.length && !loose.length) {
-    if (one) return null; // the day's list under the calendar says so, with a way to add one
-    return [frame(), h('p', { class: 'muted bk-none' }, X.S.only ? `No ${X.S.only === 'edit' ? 'edit' : 'shoot'} days on these three days.` : 'Nothing on these three days.')]; // three days keep their names, each a way into its day
-  }
   const any = loose.length > 0 && anyRow(loose, R, one);
-  if (!timed.length) return [frame(any), h('p', { class: 'muted small bk-grid-note' }, 'No times set yet: the hours show once a booking has a start time.')];
+  // With nothing booked, or nothing with a time yet, the working day's hours are drawn all the same, with the sun on
+  // them: a free day is where a shoot is planned. Under three free days a line says so (a free Day's list says it).
+  const note = !timed.length && !loose.length ? !one && h('p', { class: 'muted small bk-none' }, X.S.only ? `No ${X.S.only === 'edit' ? 'edit' : 'shoot'} days on these three days.` : 'Nothing booked on these three days.')
+    : !timed.length && h('p', { class: 'muted small bk-grid-note' }, 'No times set yet: a booking shows on the hours once it has a start time.');
 
   // The hours fit what is on: the working day, widened to the hour the earliest booking starts in and to the first full
   // hour at or after the latest finish (the next morning, for an overnight shoot). Every day of the grid shares them.
@@ -342,7 +357,7 @@ function timeGrid(mode, R, today) {
     return h('div', { class: 'bk-col' + (iso === today ? ' today' : ''), 'data-day': iso, role: 'group', 'aria-label': fmtLong(iso) + (iso === today ? ', today' : '') },
       sunShade(iso, from, to, hh), items.map(it => block(it, one)));
   };
-  return frame(any, h('div', { class: 'bk-grid-body', style: `height:${height}px`, 'data-from': from, 'data-to': to }, hours, cols.map(column)));
+  return [frame(any, h('div', { class: 'bk-grid-body', style: `height:${height}px`, 'data-from': from, 'data-to': to }, hours, cols.map(column))), note];
 }
 // Blocks that overlap sit side by side: each takes the first free lane, and each run of overlapping blocks is as wide as
 // its own number of lanes; then each block widens to the right over the lanes that hold nothing at its height.
@@ -370,7 +385,7 @@ function block({ e, top, tall, lane, lanes: n, span: w = 1 }, one) {
     onclick: () => { if (!wasHeld(el)) openEntry(e); } },
     h('span', { class: 'bk-block-in', 'aria-hidden': 'true' },
       h('strong', { class: 'bk-block-title' }, nameOf(e)),
-      h('span', { class: 'bk-block-sub' }, e.start, mins(e.end) != null && `–${e.end}`, s.f > 1440 && h('small', { class: 'bk-next' }, ' +1'), where && h('span', { class: 'bk-block-where' }, ` · ${where}`))),
+      h('span', { class: 'bk-block-sub' }, e.tail ? `…–${e.end}` : [e.start, mins(e.end) != null && h('span', { class: 'bk-block-end' }, `–${e.end}`, s.f > 1440 && h('small', { class: 'bk-next' }, ' +1'))], where && h('span', { class: 'bk-block-where' }, ` · ${where}`))),
     h('span', { class: 'sr-only' }, spoken(e) + (where ? `, ${where}` : '')));
   return X.holdToDelete(el, b);
 }
@@ -409,11 +424,14 @@ function sunPlace(iso) {
 const otherClock = (iso, loc) => !!(loc && loc.venue && sunClock(new Date(parseISO(iso).getTime() + 12 * 36e5), loc.lon).far);
 // The day's light as stretches of minutes from its midnight, on into the next morning when the grid runs past
 // midnight: dark (the sun under the horizon) and golden hour as Vdex has always named it (the Field page's Light, the
-// sun line's times): from sunrise until the sun is 6° up, and from when it sinks under 6° until sunset.
+// sun line's times): from sunrise until the sun is 6° up, and from when it sinks under 6° until sunset. Minutes by the
+// clock, as the grid's hours and the bookings' times are: on the two days a year the clocks change, time elapsed since
+// midnight would put the sun an hour out.
 export function sunBands(iso, loc, until = 1440) {
-  const base = parseISO(iso).getTime(), at = x => (x instanceof Date && !isNaN(x) ? (x - base) / 6e4 : null), out = [];
+  const base = parseISO(iso).getTime(), out = [];
+  const at = x => (x instanceof Date && !isNaN(x) ? Math.round((new Date(x.getFullYear(), x.getMonth(), x.getDate()) - base) / 864e5) * 1440 + x.getHours() * 60 + x.getMinutes() + x.getSeconds() / 60 : null);
   for (let k = 0; k * 1440 < until; k++) {
-    const day = addDays(iso, k), d0 = at(parseISO(day)), d1 = at(parseISO(addDays(day, 1))), noon = new Date(parseISO(day).getTime() + 12 * 36e5);
+    const day = addDays(iso, k), d0 = k * 1440, d1 = (k + 1) * 1440, noon = new Date(parseISO(day).getTime() + 12 * 36e5);
     const t = getTimes(noon, loc.lat, loc.lon), rise = at(t.sunrise), set = at(t.sunset);
     if (rise == null || set == null) { if (getPosition(noon, loc.lat, loc.lon).altitude < 0) out.push(['dark', d0, d1]); continue; } // the polar night is dark all day; the midnight sun is never shaded
     out.push(['dark', d0, rise], ['dark', set, d1]);
@@ -428,6 +446,8 @@ function sunShade(iso, from, to, hh) {
   if (!loc || otherClock(iso, loc)) return null;
   return sunBands(iso, loc, to).map(([kind, a, b]) => { const s = Math.max(a, from), f = Math.min(b, to); return f - s >= 1 && h('div', { class: 'bk-sun bk-sun-' + kind, 'aria-hidden': 'true', style: `top:${px((s - from) / 60 * hh)}px;height:${px((f - s) / 60 * hh)}px` }); });
 }
+// Days named in a sentence: "Fri, 4 Dec and Sat, 5 Dec"; three with semicolons, as a date can hold a comma.
+const daysList = ps => { const n = ps.map(p => fmtShort(p.iso)); return n.length < 3 ? n.join(' and ') : `${n.slice(0, -1).join('; ')} and ${n[n.length - 1]}`; };
 // The shading in words, under the grid: what each tint is, whose sun it is, and what "+1" on an hour means.
 function sunLegend(R, past) {
   const places = R.days.map(iso => ({ iso, ...sunPlace(iso) })), shaded = places.filter(p => p.loc && !otherClock(p.iso, p.loc)), far = places.filter(p => otherClock(p.iso, p.loc)), none = places.filter(p => !p.loc);
@@ -436,8 +456,8 @@ function sunLegend(R, past) {
     : shaded.every(p => !p.loc.venue) ? 'Sun at your saved location.' : 'Sun at each day’s venue, or your saved location.';
   return h('div', { class: 'bk-sun-legend muted small' },
     shaded.length > 0 && [h('span', null, h('i', { class: 'bk-swatch bk-sun-gold', 'aria-hidden': 'true' }), ' Golden hour'), h('span', null, h('i', { class: 'bk-swatch bk-sun-dark', 'aria-hidden': 'true' }), ' Sun down'), h('span', null, whose)],
-    far.length > 0 && h('span', null, `No sun shading ${R.days.length === 1 ? 'here' : 'on ' + far.map(p => fmtShort(p.iso)).join(', ')}: the venue is on another clock.`),
+    far.length > 0 && h('span', null, `No sun shading ${R.days.length === 1 ? 'here' : 'on ' + daysList(far)}: the venue is on another clock.`),
     !shaded.length && !far.length && h('span', null, 'No sun shading: no place to reckon it for. Pin the venue on its map, or set your location in Settings → Field tool defaults.'),
-    shaded.length > 0 && none.length > 0 && h('span', null, `No sun shading on ${none.map(p => fmtShort(p.iso)).join(', ')}: no venue pinned on its map, and no location saved.`),
+    none.length > 0 && (shaded.length > 0 || far.length > 0) && h('span', null, `No sun shading on ${daysList(none)}: no venue pinned on its map, and no location saved.`),
     past && h('span', null, h('b', null, '+1'), ' after midnight: the next morning.'));
 }

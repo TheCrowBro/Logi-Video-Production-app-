@@ -1,17 +1,17 @@
-import { h, pad, ymd, todayISO, parseISO, fmtLong, fmtShort, fmtTime, groupBy, mapsUrl, telUrl, empty, uid, toast, backBtn, sheet, hold, wasHeld, redrawKeeping, unpressed } from '../util.js';
+import { h, ymd, todayISO, parseISO, fmtLong, fmtShort, fmtTime, groupBy, mapsUrl, telUrl, empty, uid, toast, backBtn, sheet, hold, wasHeld, redrawKeeping, unpressed } from '../util.js';
 import { haptic } from '../a11y.js';
-import { db, byId, bookingsOn, gearClash, upsert, remove, update, endOf, covers, onDay, isEditDay, editDaysOf, qtyOf, usedQty, subscribe, can, spaceShown } from '../store.js';
+import { db, byId, gearClash, upsert, remove, update, endOf, covers, onDay, editDaysOf, qtyOf, usedQty, subscribe, can, spaceShown } from '../store.js';
 import { openForm } from '../form.js';
 import { editKit } from './gear.js';
 import { venueWarnings, openVenue, chips as venueChips } from './venues.js';
 import { mapButtons } from '../map.js';
-import { openCalendarSheet, openAddToCalendar, shareBooking, mailtoLink } from '../calendar.js';
+import { openAddToCalendar, shareBooking, mailtoLink } from '../calendar.js';
 import { openHoursSheet, editShift, stats, fmtHm, defaultBreak, kindOf } from '../hours.js';
 import { clockCard } from '../clock.js';
-import { STATUSES as WF_STATUSES, STAGES, typeOptions, templateById, applyTemplateDefaults, applyTemplateExtras, saveBookingAsTemplate, pickTemplate, typeLabel, slugStatus, workflowBlock, openPipeline, hiresBlock, rentalsBlock, hiredPeople, shotsBlock, mediaBlock, deliverablesBlock, licencesBlock, crewRow, progress } from '../workflow.js';
-import { callSheetPage, openCallSheets, sheetState, commitDraft } from '../callsheet.js';
-import { moneyPage, openMoney, moneyBlock, budgetBlock, budgetTotals, docOf, totals, isOverdue, fmtMoney } from '../money.js';
-import { forecastCard, forecastLine, locationFor } from '../weather.js';
+import { STATUSES as WF_STATUSES, STAGES, typeOptions, templateById, applyTemplateDefaults, applyTemplateExtras, saveBookingAsTemplate, pickTemplate, typeLabel, slugStatus, workflowBlock, hiresBlock, rentalsBlock, hiredPeople, shotsBlock, mediaBlock, deliverablesBlock, licencesBlock, crewRow, progress } from '../workflow.js';
+import { callSheetPage, sheetState, commitDraft } from '../callsheet.js';
+import { moneyPage, moneyBlock, budgetBlock, budgetTotals, docOf, totals, isOverdue, fmtMoney } from '../money.js';
+import { forecastCard, locationFor } from '../weather.js';
 import { getTimes, sunClock } from '../suncalc.js';
 import { boardPlan, fmtEighths } from '../board.js';
 
@@ -133,7 +133,8 @@ loadCal().catch(() => {});
 const calCtx = go => ({ S, go, bookingCard, holdToDelete, sunText, can, spaceShown, newBooking: d => editBooking(blankBooking(d), go), fromTemplate: d => pickTemplate(t => editBooking(applyTemplateDefaults(blankBooking(d), t), go)) });
 function calView(go) {
   if (cal) return cal.calendarView(calCtx(go));
-  const host = h('div', { class: 'bk-cal-wait' }, h('p', { class: 'muted' }, 'Opening the calendar…'));
+  // The page's heading stays put while the calendar arrives (a few milliseconds after start-up, longer on a slow first visit).
+  const host = h('div', { class: 'bk-cal-wait' }, h('div', { class: 'page-head' }, h('h1', null, 'Bookings')), h('p', { class: 'muted' }, 'Opening the calendar…'));
   loadCal().then(() => unpressed(() => { if (host.isConnected) host.replaceWith(cal.calendarView(calCtx(go))); }), e => host.replaceChildren(h('p', { class: 'warn' }, 'The calendar could not be loaded. Check the connection and try again. ' + (e.message || ''))));
   return host;
 }
