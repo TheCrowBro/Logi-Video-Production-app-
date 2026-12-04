@@ -396,7 +396,10 @@ export async function signInAgain(t) {
       h('p', null, `Vdex sent a 6-digit code to ${F.S.email}. It can take a few minutes: check your spam folder too.`),
       F.S.left === 0 ? h('p', { class: 'org-last', role: 'status' }, NO_CODES) : null,
       field('org-code', 'The 6-digit code', box),
-      h('div', { class: 'actions' }, go, F.S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => address() }, 'Use another address')));
+      h('div', { class: 'actions' }, go, F.S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => address() }, 'Use another address')),
+      // (a removed member, or one whose team was deleted, gets no code: the way out that needs none)
+      h('p', { class: 'muted small' }, `If no email comes, you may no longer be in ${n}, or it was deleted: then no code is sent.`),
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { F.close(); (await load()).shell.removeAsk(); } }, `Remove ${n} from this device`)));
   };
   address();
   return F.closed;

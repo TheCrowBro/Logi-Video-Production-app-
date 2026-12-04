@@ -383,11 +383,16 @@ async function askOut() {
   await css('shell');
   const n = name(), waits = team.pending().n, s = sheet('Sign in again', h('div', { class: 'stack' },
     h('p', null, `This device is signed out of ${n}: its sign-in ran out, or was ended on Vdex’s server. Until you sign in again, nothing goes to the team or comes from it.`),
-    h('p', null, waits ? `${plural(waits, 'change')} made here ${waits === 1 ? 'waits' : 'wait'} on this device, and ${waits === 1 ? 'goes' : 'go'} to the team once you have signed in.` : 'Anything you change here waits on this device, and goes to the team once you have signed in.'),
+    h('p', null, waits ? `${plural(waits, 'change')} made here ${waits === 1 ? 'waits' : 'wait'} on this device until you sign in again.` : 'Anything you change here waits on this device until you sign in again.'),
     h('div', { class: 'actions' },
       h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); signInAgain(); } }, 'Sign in again'),
-      h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now'))));
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now')),
+    noCode(), h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); removeAsk(); } }, `Remove ${n} from this device`))));
 }
+// A member who was removed, who left from another device, or whose team was deleted while this device was away is
+// signed out too, and the device cannot tell (it hears no more from the team): no code comes for that address, so the
+// way out that needs none is offered beside Sign in again.
+const noCode = () => h('p', { class: 'muted small' }, `If you are no longer in ${name()}, or it was deleted, no code will come: you can remove its copy from this device. Your own Vdex is not touched.`);
 // signInAgain(): the screens of js/org/first-use.js; signedIn() when they are done.
 export function signInAgain() { if (!team) return; const t = team; import('./first-use.js').then(m => m.signInAgain(t), () => toast('Signing in ' + MISSING)); }
 // signedIn(t): this device is signed in again: what waited is sent, the team is pulled, the live connection made again.
@@ -420,7 +425,8 @@ const capital = s => s.charAt(0).toUpperCase() + s.slice(1);   // (outbox.list()
 export function outNote() {
   if (signedOut()) return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, `This device is signed out of ${name()}.`)),
     h('p', null, 'Until you sign in again, nothing goes to the team or comes from it. What you change here waits on this device.'),
-    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signInAgain() }, 'Sign in again')));
+    noCode(),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signInAgain() }, 'Sign in again'), h('button', { class: 'btn ghost', type: 'button', onclick: removeAsk }, `Remove ${name()} from this device`)));
   const why = goneWhy(); if (!why || !team) return null;
   const t = team, [title, text] = OUT[why](name()), waiting = why === 'alert' ? [] : outbox.list(team).filter(i => i.kind === 'rec');
   // The alert is not for ever: "Check again" has the device fetch the team's whole history afresh and verify it.
