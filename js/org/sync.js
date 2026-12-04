@@ -130,6 +130,7 @@ async function applyLog(x, fresh) {
   for (const [e, s] of fresh) x.states.set(e.n, s);
   x.state = last; x.head = { n: last.n, h: last.head };
   await afterLog(x, before, fresh.map(f => f[0]));
+  if (x.leader) x.tell({ t: 'in', log: true });                    // every tab of this browser reads the log again (§5.7)
 }
 // What follows from new entries: this device out of the team, pages gained and lost, devices that joined.
 async function afterLog(x, before, entries) {
@@ -141,13 +142,24 @@ async function afterLog(x, before, entries) {
   const had = before ? scopesOf(before, did) : [], now = scopesOf(st, did), lost = had.filter(s => !now.includes(s));
   if (!mid) return goneNow(x, 'removed', had);
   if (lost.length) await dropScopes(x, lost);
-  if (lost.length || now.some(s => !had.includes(s))) doAssemble(x);
+  // A page given (back) to this device: the server's cursor may still stand where this device last read that page
+  // (it learned of the loss outside a pull, from a record or a message naming a newer head, and dropped its records),
+  // so the pulls start again from the first page, and every record of the page comes again (§8.4).
+  // A page gained has no mark "read whole up to this key" yet: a mark left from before the page was lost (a cache an
+  // older Vdex wrote) would refuse the page's older records for good.
+  const gained = now.filter(s => !had.includes(s));
+  if (before && gained.length) { for (const s of gained) delete x.full[s]; if (x.cursor) x.cursor = ''; await x.db.put('meta', 'cursor', { c: x.cursor, full: x.full }); }
+  if (lost.length || gained.length) doAssemble(x);
   if (x.out) x.out.kick();                                           // a scope may have fallen due: this device changes its key (§7.4)
   const admin = st.members[mid].role === 'admin';
   for (const e of entries) {
     if (e.op !== 'admit' || e.body.device.did === did || !(admin || e.body.mid === mid) || !memberOf(st, e.body.device.did)) continue;
     notice(x, { id: 'device:' + e.body.device.did, kind: 'device', mid: e.body.mid, did: e.body.device.did, via: e.body.via, safety: x.safety.get(e.body.device.did) }); // "A new device joined as Sam" (§11.3 step 5)
   }
+  // A join request the log has closed (the device let in, here or by another admin device) is read, and waits no more.
+  let closed = false;
+  for (const n of x.notices) if (n.kind === 'join' && !n.seen && has(st.seen, String(n.did))) { n.seen = true; x.waiting.delete(n.did); closed = true; }
+  if (closed) x.db.put('meta', 'notices', x.notices).catch(() => {});
   if (entries.length) x.emit('change', { log: true, rids: [] });
 }
 // This device is out (removed, or the team ended), by entries it verified itself. It stops syncing and deletes
@@ -187,7 +199,7 @@ async function dropScopes(x, lost) {
   }
   for (const s of lost) { delete x.ring[s]; delete x.full[s]; }
   const rooms = lost.includes('bookings') ? [...x.chats.keys()].filter(r => scopeOfRoom(r) === 'bookings') : [];
-  await x.db.tx(['recs', 'meta'], t => { for (const k of dels) t.del('recs', k); t.put('meta', 'floors', x.floors); t.put('meta', 'ring', x.ringOut()); });
+  await x.db.tx(['recs', 'meta'], t => { for (const k of dels) t.del('recs', k); t.put('meta', 'floors', x.floors); t.put('meta', 'ring', x.ringOut()); t.put('meta', 'cursor', { c: x.cursor, full: x.full }); }); // the page's mark goes with it
   for (const r of rooms) await dropRoom(x, r);
 }
 
@@ -464,7 +476,7 @@ async function doPull(x, why) {
   x.supplied.clear();
   try {
     for (let page = 0; page < 100; page++) {
-      const a = await x.req('sync', { query: { since: x.cursor || '' }, quiet });
+      const since = x.cursor || '', a = await x.req('sync', { query: { since }, quiet });
       let behind = await takeLog(x, a.log, a.head);
       for (let i = 0; behind && i < 200; i++) {                                       // a long log comes in pages
         const r = await x.req('log', { query: { from: x.head.n + 1 }, quiet });
@@ -474,6 +486,7 @@ async function doPull(x, why) {
       if (x.gone) break;
       if (behind) break;                                                               // the server kept part of the log back: nothing more is taken until it shows it
       await takeWraps(x, a.wraps);
+      if (since && !x.cursor) continue;                                                // a page was given back by this answer's log: asked again from the start
       if (x.out) { await supply(x, a.needs); await takeJoins(x, a.joins); }
       for (const rec of Array.isArray(a.recs) ? a.recs : []) { const rid = await takeRec(x, rec); if (rid && !out.recs.includes(rid)) out.recs.push(rid); }
       const done = !a.more;

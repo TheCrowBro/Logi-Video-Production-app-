@@ -4,7 +4,9 @@
 //   X-Test-IP          a request's internet address, so each device, socket and browser context can have its own
 //                      (live, Cloudflare sets CF-Connecting-IP and a visitor cannot)
 //   POST /_test/set    { skew, vars, limits, reset }: the server's clock, its ORG switches and other variables, and
-//                      limits made small enough to reach (cloudflare/org/secrets.mjs `testing`: the one seam)
+//                      limits made small enough to reach (cloudflare/org/secrets.mjs `testing`: the one seam);
+//                      { r2Wait: ms }: each list of the bucket a team's object makes waits that long first, so a spec
+//                      can send a request while the object waits on R2 (as a slow bucket would let it)
 //   GET  /_test/peek   ?team=<tid> | ?mailbox=<ah> | ?trial=<th> | ?meter=1: what an object holds, read without
 //                      creating anything; ?name=<address>: an address's trial name
 //   POST /_test/alarm  ?team=<tid> | ?mailbox=<ah> | ?meter=1: runs that object's alarm now
@@ -14,6 +16,8 @@
 //                      billing exists
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
 //                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
+//   POST /_test/bill   ?team=<tid> { sub, set }: changes fields of one subscription in a team's billing record, as no
+//                      route can (a state an older server could leave behind, to show a guard that stands against it)
 //   POST /_test/flush  ?within=<ms>: runs now every team's alarm that is set to go off within that many milliseconds
 //                      (the ones a change sets a second or two ahead), as Cloudflare would have run it by then; again
 //                      for any that sets another, until none is left. A spec that moves the server's clock calls it
@@ -25,6 +29,7 @@
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
 import { testing, stubOf, trialName, thOf, ahOf, trialbox } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
+import { load, save } from '../cloudflare/org/billing.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
 const standIn = { ...hooks };
 
@@ -34,11 +39,15 @@ const rows = (o, q, ...a) => [...o.state.storage.sql.exec(q, ...a)];
 
 // When each team's alarm is set to go off (real time), as its object last set it: for /_test/flush.
 const alarms = new Map();
+// How long a team's object waits before each list of the bucket (/_test/set r2Wait); 0: not at all.
+let r2Wait = 0;
+const slowBucket = b => new Proxy(b, { get(o, k) { const v = o[k]; if (k === 'list') return async (...a) => { if (r2Wait) await new Promise(r => setTimeout(r, r2Wait)); return v.apply(o, a); }; return typeof v === 'function' ? v.bind(o) : v; } });
 // The objects, each with more addresses of its own: /_alarm runs its alarm, /_due runs it if it goes off soon,
 // /_peek reads what it holds.
 export class Team extends RealTeam {
   constructor(state, env) {
     super(state, env);
+    if (env.ORG_FILES) this.env = new Proxy(env, { get: (o, k) => (k === 'ORG_FILES' ? slowBucket(o.ORG_FILES) : o[k]) });
     const st = state.storage, key = state.id.toString(), set = st.setAlarm.bind(st), del = st.deleteAlarm.bind(st);
     try { st.setAlarm = (at, o) => { alarms.set(key, Number(at)); return set(at, o); }; st.deleteAlarm = o => { alarms.delete(key); return del(o); }; } catch { /* then flush finds nothing */ }
   }
@@ -54,6 +63,13 @@ export class Team extends RealTeam {
       if (at === null || at > Date.now() + within) { if (at === null) alarms.delete(this.state.id.toString()); return json({ ran: false }); }
       await this.alarm(); if ((await this.state.storage.getAlarm()) === at) await this.state.storage.deleteAlarm();
       return json({ ran: true });
+    }
+    if (p === '/_bill') {
+      const b = await request.json(), face = this.face(), bill = load(face), s = bill.subs[b.sub];
+      if (!s) return json({ error: 'not-found' }, 404);
+      for (const [k, v] of Object.entries(b.set || {})) { if (v === null) delete s[k]; else s[k] = v; }
+      save(face, bill);
+      return json({ ok: true, sub: s });
     }
     if (p === '/_peek') {
       const t = tables(this); if (!t.includes('kv')) return json({ exists: false, tables: t, calls: this.calls || 0 });
@@ -88,7 +104,8 @@ async function test(url, request, env) {
   const p = url.pathname, q = url.searchParams;
   if (p === '/_test/set') {
     const b = await request.json();
-    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; }
+    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; }
+    if (typeof b.r2Wait === 'number') r2Wait = b.r2Wait;
     if (typeof b.skew === 'number') testing.skew = b.skew;
     for (const [k, v] of Object.entries(b.vars || {})) { if (v === null) delete testing.vars[k]; else testing.vars[k] = v; }
     for (const [k, v] of Object.entries(b.limits || {})) { if (v === null) delete testing.limits[k]; else testing.limits[k] = v; }
@@ -115,6 +132,7 @@ async function test(url, request, env) {
     if (!env[binding]) return json({ exists: false, bound: false });
     return stubOf(env, binding, name).fetch('https://object' + path, { method: 'POST' });
   }
+  if (p === '/_test/bill') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_bill', { method: 'POST', body: await request.text() });
   if (p === '/_test/flush') {
     const within = Number(q.get('within')) || 6000; let ran = 0;
     for (let round = 0; round < 10; round++) {

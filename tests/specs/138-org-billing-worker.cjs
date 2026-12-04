@@ -803,15 +803,18 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     {
       const t = await newTeam({ trial: false }), p = await pays(t); await all(t, p.events);
       await to(p.s.until + HOUR); const f = S.fail(p.s); await all(t, f.events); const late = await bill(t);
-      await to(p.i.end + 30 * DAY - HOUR); await tick(t); const next29 = (await org.peek({ team: t.tid })).alarm - Date.now() + org.now(), day29 = await bill(t), w29 = await push(t.admin);
-      await to(p.i.end + 30 * DAY + MIN); await tick(t); await tick(t); const after = await bill(t), told = mailTo(t, /is now read-only/), refused = await push(t.admin);
-      ok('a base whose payment keeps failing counts as paid for 30 days after the end of the last period that was paid, and no longer, however long Stripe leaves it past due: the alarm comes at that moment, and the team is read-only from it, with its 183 days from then', late.state === 'late' && late.paidUntil === p.i.end && late.lateEnds === p.i.end + 30 * DAY && day29.state === 'late' && w29.ok === true && Math.abs(next29 - (p.i.end + 30 * DAY)) < 5e3 && after.state === 'readonly' && after.readonlySince === p.i.end + 30 * DAY && after.deleteOn === noon(after.readonlySince + 183 * DAY) && refused.error === 'read-only' && p.s.status === 'past_due', J([late, day29.state, next29 - p.i.end, after]));
+      // (The 30 days end, like every deadline, at 12:00 UTC on the day after the date they fall on: the noon rule, X3a 1.)
+      const L = noon(p.i.end + 30 * DAY);
+      await to(p.i.end + 30 * DAY + MIN); await tick(t); const day30 = await bill(t), w30 = await push(t.admin);
+      await to(L - HOUR); await tick(t); const next29 = (await org.peek({ team: t.tid })).alarm - Date.now() + org.now(), day29 = await bill(t), w29 = await push(t.admin);
+      await to(L + MIN); await tick(t); await tick(t); const after = await bill(t), told = mailTo(t, /is now read-only/), refused = await push(t.admin);
+      ok('a base whose payment keeps failing counts as paid for 30 days after the end of the last period that was paid, to 12:00 UTC on the day after (the noon rule), and no longer, however long Stripe leaves it past due: `lateEnds` is that moment, the alarm comes at it, and the team is read-only from it, with its 183 days from then', late.state === 'late' && late.paidUntil === p.i.end && late.lateEnds === L && L > p.i.end + 30 * DAY && day30.state === 'late' && w30.ok === true && day29.state === 'late' && w29.ok === true && Math.abs(next29 - L) < 5e3 && after.state === 'readonly' && after.readonlySince === L && after.deleteOn === noon(after.readonlySince + 183 * DAY) && refused.error === 'read-only' && p.s.status === 'past_due', J([late, day30.state, day29.state, next29 - p.i.end, after]));
       ok('…and its admin is told the payment could not be taken and can still be completed at Link', told.length === 1 && /could not be taken/.test(told[0].text) && told[0].text.includes('Your payment can still be completed at Link'), J(told.map(m => m.text.slice(0, 200))));
       // A first payment that never clears: shown late (never paid until a day), frees no trial's place, and stops counting 30 days after it began.
       const t2 = await newTeam(), trialRow = async () => ((await org.peek({ meter: 1 })).trials.find(x => x.tid === t2.tid) || {}).ends;
       const ends0 = await trialRow(), p2 = await pays(t2, 'base', { status: 'past_due', paid: 'unpaid' }); await all(t2, p2.events); const l2 = await bill(t2), ends1 = await trialRow();
-      await go(31 * DAY); await tick(t2); await tick(t2); const l3 = await bill(t2);
-      ok('a first payment that never clears is `late` with no day paid until, frees no trial\'s place, and 30 days after it began counts for nothing (review C6)', l2.state === 'late' && l2.paidUntil === null && ends1 === ends0 && ends0 > org.now() - 31 * DAY && l3.state === 'readonly' && l3.readonlySince === p2.s.start + 30 * DAY, J([l2, ends0, ends1, l3]));
+      await go(32 * DAY); await tick(t2); await tick(t2); const l3 = await bill(t2);
+      ok('a first payment that never clears is `late` with no day paid until, frees no trial\'s place, and 30 days after it began (to the noon after) counts for nothing (review C6)', l2.state === 'late' && l2.paidUntil === null && l2.lateEnds === noon(p2.s.start + 30 * DAY) && ends1 === ends0 && ends0 > org.now() - 32 * DAY && l3.state === 'readonly' && l3.readonlySince === noon(p2.s.start + 30 * DAY), J([l2, ends0, ends1, l3]));
     }
 
     /* ======= no second base beside one that runs on, or can still be paid for (review C9, C12, C16, C17, ruling A) ======= */
@@ -875,6 +878,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       for (let i = 0; i < 9; i++) { await go(DAY + MIN); await org.alarm({ team: e.tid }); await org.alarm({ team: e3.tid }); states.push((await seen(e)).state); }
       const roE = await bill(e), roE3 = await bill(e3), lookE = (await adminLook(e)).team.subs[0];
       ok('a subscription Stripe shows nothing of is kept as Stripe last showed it, and asked about each day; only when it is still missing 7 days on, and its paid period is over, is it taken as ended (review C8): the owner\'s look shows it cancelled', J(states) === J(['paid', 'paid', 'paid', 'paid', 'paid', 'paid', 'paid', 'readonly', 'readonly']) && roE.state === 'readonly' && roE3.state === 'readonly' && lookE.status === 'canceled' && org.logs.some(l => l.message === 'org stripe 404 subscriptions'), J([states, roE, lookE]));
+      ok('…and the owner\'s look flags it as taken as ended from Stripe showing nothing (`gone`: since when), not only while it is in doubt (`missing`) (X3a, 9)', Number.isFinite(lookE.gone) && lookE.gone > 0 && lookE.gone <= org.now() - 7 * DAY && !('missing' in lookE), J(lookE));
       // On the deletion day each is asked about once more. One Stripe shows again (here the key is put right, and it
       // has renewed) is taken as Stripe shows it: the team is paid, never deleted on old news. One Stripe still shows
       // nothing of was taken as ended by the rule above, and holds the deletion back no longer: the team goes on its day
@@ -896,6 +900,13 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       await to(mU + 6 * DAY); await tick(u); const stillU = await org.peek({ team: u.tid });
       await to(mU + 7 * DAY + 2 * MIN); await tick(u); const goneU = await org.peek({ team: u.tid });
       ok('…a subscription still in doubt on the deletion day holds it back (a day at a time; the log says so), and only until it is taken as ended: for one that never paid, 7 days after Stripe first showed nothing of it; then the team goes (rulings-7, 6)', onTrial === 'trial' && roU.state === 'readonly' && waitsU.head !== null && !waitsU.gone && saidU && stillU.head !== null && goneU.head === null && mailTo(u, /has been deleted/).length === 1, J([onTrial, roU.state, waitsU.head, saidU, stillU.head, goneU.head]));
+      // A second guard (X3a, 9): a subscription already over (Stripe showed it cancelled, or the server cancelled it)
+      // holds no deletion, whatever mark of doubt it still carries. No route leaves such a mark since X2's fix of the
+      // refunded older base (billing.mjs takeSession); an older server could have, so it is planted here.
+      const o = await newTeam({ trial: false }), po = await pays(o, 'base', { status: 'incomplete' }); await all(o, po.events); await tick(o);
+      const roO = await bill(o), planted = await org.bill(o.tid, po.s.id, { status: 'canceled', missing: org.now() });
+      await to(roO.deleteOn + MIN); await tick(o); await sleep(300); await org.settle(); const goneO = await org.peek({ team: o.tid });
+      ok('…a subscription already over holds no deletion, even one that still carries a mark of doubt (`missing`): the team goes on its day with its last email, and the log says nothing is held (X3a, 9)', roO.state === 'unpaid' && !!roO.deleteOn && planted.ok && goneO.head === null && !!goneO.gone && !org.logs.some(l => l.message === 'org alarm subscription-missing ' + o.tid) && mailTo(o, /has been deleted/).length === 1, J([roO.state, planted, goneO.head, goneO.gone]));
     }
 
     /* =========== notices: a team with no address, a warning that is no longer true (review C3, C21) =========== */
@@ -1000,6 +1011,13 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const told3 = org.mail.filter(m => m.to === t3.admin.email && /still being charged/.test(m.subject)), owed3 = (await owedList()).filter(r => r.tid === t3.tid);
       ok('…then it is deleted, and its subscription cancelled first', done2.status === 200 && p2.s.status === 'canceled' && (await org.peek({ team: t2.tid })).going !== undefined, J([done2.status, p2.s.status]));
       ok('if Stripe refuses the cancellation (403) the team is deleted all the same; the log and the owner\'s list say that a subscription is still being charged, and the admin gets one email that says how to stop it', done3.status === 200 && p3.s.status === 'active' && org.logs.some(l => l.message === 'org subscription-outlives-team ' + t3.tid) && org.logs.some(l => l.message === 'org stripe 403 cancel') && owed3.length === 1 && owed3[0].sub === p3.s.id && owed3[0].why === 'uncancelled' && owed3[0].amount === 100000 && told3.length === 1 && told3[0].text.includes('A subscription for this team is still being charged: to stop it, sign in at Link with the address you paid with and cancel it.') && plain(told3[0], t3), J([done3.status, p3.s.status, owed3, told3.length]));
+      // …and when no notice has a place that day (the team cannot wait for one), the email does not go, and the log
+      // says so with the line the deletion day writes (X3a, 12).
+      const t4 = await newTeam(), p4 = await pays(t4); await all(t4, p4.events); await t4.admin.sync(); const entry4 = await t4.admin.entry('end', {});
+      const asked4 = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: t4.admin.ip, body: { email: t4.admin.email, purpose: 'forget' } }); const code4 = await org.codeFor(t4.admin.email, { after: asked4 - 50 });
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '0' } }); S.noCancel = true; const done4 = await t4.admin.api('POST', t4.T + '/end', { entry: entry4, code: code4 }); S.noCancel = false; await org.set({ vars: { ORG_EMAILS_PER_DAY: '300000' } });
+      await org.settle(); const told4 = org.mail.filter(m => m.to === t4.admin.email && /still being charged/.test(m.subject)).length;
+      ok('…and if that day has no place left for the email, the team is still deleted, no email goes, and the log says the admin was not told (`org alarm deleted-untold`), as on the deletion day (X3a, 12)', done4.status === 200 && p4.s.status === 'active' && told4 === 0 && org.logs.some(l => l.message === 'org alarm deleted-untold ' + t4.tid) && org.logs.some(l => l.message === 'org subscription-outlives-team ' + t4.tid), J([done4.status, p4.s.status, told4]));
       // The owner has refunded by hand: the entry is taken off the list.
       const gone3 = (owed3[0] || {}).sub, offList = await adminPost(await signed({ op: 'owed-done', sub: gone3 })), badSub = await adminPost(await signed({ op: 'owed-done', sub: 'x' }));
       ok('the owner takes a subscription off the list once it has been seen to (`owed-done`)', offList.status === 200 && !(offList.body.owed || []).some(r => r.sub === gone3) && (offList.body.owed || []).some(r => r.tid === t.tid) && badSub.status === 400, J([offList.status, badSub.status]));

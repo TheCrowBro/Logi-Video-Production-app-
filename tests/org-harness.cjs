@@ -35,6 +35,7 @@
 // org.logs                             every line the Worker wrote to its log: { level, message }
 // org.peek({ team | mailbox | trial | meter | name })   what an object holds (tests/org-worker-entry.mjs)
 // org.alarm({ team | mailbox | meter })                 runs that object's alarm now
+// org.bill(tid, sub, set)              changes fields of one subscription in a team's billing record (a test-only seam)
 // org.flush(within = 6000)             runs now every team's alarm set to go off within that many ms (rulings-7, 15)
 // org.cpu({ entries, wraps })          processor time for reduce() and checkWrap(), measured inside workerd
 // org.hooks({ mayWrite: 'read-only' | 'over-seats', maySeat, seats, state, quota } | { reset: true })
@@ -112,19 +113,21 @@ async function startOrg(options = {}) {
     // `alone`: for a body the server refuses from its length, before reading it. It may answer and close while the
     // body is still on its way, which a shared connection reports as a failed fetch. So the request goes on a
     // connection of its own, and a connection the server closed is an answer too: { cut: true }, with the status if
-    // one came (0 if none).
-    async fetch(p, { method = 'GET', body, token, ip, head, headers = {}, raw = false, alone = false } = {}) {
+    // one came (0 if none). `parts` (strings or bytes, implies `alone`): a body sent in pieces with no length
+    // (chunked), on a connection of its own for the same reason: a server that stops reading at its limit closes it.
+    async fetch(p, { method = 'GET', body, token, ip, head, headers = {}, raw = false, alone = false, parts = null } = {}) {
       const h = { ...(ip ? { 'X-Test-IP': ip } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(head !== undefined && head !== null ? { 'X-Org-Head': String(head) } : {}), ...headers };
       let data = body;
       if (body !== undefined && !(body instanceof Uint8Array) && typeof body !== 'string') { data = JSON.stringify(body); h['Content-Type'] = h['Content-Type'] || 'application/json'; }
-      if (alone) return new Promise(done => {
+      if (alone || parts) return new Promise(done => {
         const u = new URL(url + p), bytes = data === undefined ? Buffer.alloc(0) : Buffer.from(data);
-        const req = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method, agent: false, headers: { ...h, 'Content-Length': bytes.length, Connection: 'close' } }, res => {
+        const req = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method, agent: false, headers: { ...h, ...(parts ? {} : { 'Content-Length': bytes.length }), Connection: 'close' } }, res => {
           const parts = [], cut = () => done({ cut: true, status: res.statusCode || 0, body: null, headers: res.headers });
           res.on('data', d => parts.push(d)); res.on('error', cut); res.on('close', cut);
           res.on('end', () => { const buf = Buffer.concat(parts); let out = buf; if (!raw) { const text = buf.toString('utf8'); try { out = JSON.parse(text); } catch { out = text; } } done({ status: res.statusCode, body: out, headers: res.headers }); });
         });
-        req.on('error', () => done({ cut: true, status: 0, body: null })); req.end(bytes);
+        req.on('error', () => done({ cut: true, status: 0, body: null }));
+        if (!parts) req.end(bytes); else { for (const x of parts) if (!req.destroyed) req.write(x); req.end(); }
       });
       const res = await fetch(url + p, { method, headers: h, body: data, redirect: 'manual' });
       const buf = Buffer.from(await res.arrayBuffer());
@@ -135,6 +138,7 @@ async function startOrg(options = {}) {
     skew: ms => org.set({ skew: ms }),
     peek: what => org.fetch('/_test/peek?' + new URLSearchParams(what)).then(r => r.body),
     alarm: what => org.fetch('/_test/alarm?' + new URLSearchParams(what), { method: 'POST' }).then(r => r.body),
+    bill: (tid, sub, set) => org.fetch('/_test/bill?team=' + encodeURIComponent(tid), { method: 'POST', body: { sub, set } }).then(r => r.body),
     flush: (within = 6000) => org.fetch('/_test/flush?within=' + within, { method: 'POST' }).then(r => r.body),
     cpu: body => org.fetch('/_test/cpu', { method: 'POST', body }).then(r => r.body),
     hooks: body => org.fetch('/_test/hooks', { method: 'POST', body }).then(r => r.body),
