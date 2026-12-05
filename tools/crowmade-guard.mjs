@@ -4,7 +4,7 @@
 //   - a page or file there is missing from crowmade/ (publishing would remove it), or
 //   - a page or file there has changed since this branch last published it (tools/crowmade-published.json): another
 //     session published newer work, which this copy does not have and would undo.
-// The pages this repository owns (/, /vdex/, /valheim/) may differ from the live site when the change is this branch's own.
+// The pages this repository owns (/, /vdex/, /tourbook/, /game-server/) may differ from the live site when the change is this branch's own.
 // Little Journee's /journee/ and /littlelog/ are a Worker of their own (not part of the Pages site) and are ignored.
 //   node tools/crowmade-guard.mjs           exit 0: safe to publish; 1: the list of what would go or be undone; 2: the live
 //                                           site couldn't be read

@@ -63,6 +63,7 @@ header.top nav a:hover{color:var(--ink);background:var(--soft)}header.top nav a[
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0 18px}.grid3 figure{margin:0}.grid3 img{width:100%;border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.12);display:block}
 .grid3 figcaption{font-size:.85em;color:var(--mute);text-align:center;margin-top:6px}
 .notice{border-left:4px solid var(--wait)}
+table.games{width:100%;border-collapse:collapse;font-size:.95em}table.games th,table.games td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line)}table.games tr:last-child td{border-bottom:0}table.games th{color:var(--mute);font-weight:600;font-size:.85em}
 .note{color:var(--mute);font-size:.94em}
 code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em;background:rgba(127,127,127,.13);padding:1px 5px;border-radius:5px}
 footer.site{border-top:1px solid var(--line);margin-top:40px;color:var(--mute);font-size:.92em}
@@ -77,7 +78,7 @@ footer.site b{display:block;color:var(--ink);font-weight:600;margin-bottom:6px}f
 const CROW = '<svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor"><path d="M4 21c3.5-.4 6.3-1.6 8.6-3.9 1.9-1.9 3.1-4.4 5.4-6.1 2-1.5 4.6-2 6.7-1.1l3.3-1.4-1.6 2.9c.6 1.4.6 3.1-.1 4.6-1.3 2.9-4.2 4.6-7.2 5.6l1.5 4.4h-1.7l-1.6-4c-1 .2-2 .3-3 .3l.6 3.7h-1.6l-.9-3.8C9.7 22.3 6.6 21.9 4 21z"/><circle cx="23.4" cy="11.6" r="1" fill="var(--bg)"/></svg>';
 
 // Every app the owner makes gets a card on the home page, a page of its own here, a place in this menu and a footer column (CLAUDE.md).
-const NAV = [['/journee/', 'Little Journee'], ['/vdex/', 'Vdex'], ['/tourbook/', 'Tourbook'], ['/valheim/', 'Valheim Easy Server']];
+const NAV = [['/journee/', 'Little Journee'], ['/vdex/', 'Vdex'], ['/tourbook/', 'Tourbook'], ['/game-server/', 'Easy Game Server']];
 const page = (title, body, { desc = '', icon = '/journee/icon.png', here = '/', image = '' } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${desc ? `<meta name="description" content="${esc(desc)}">` : ''}<link rel="icon" href="${icon}">
@@ -93,7 +94,7 @@ const page = (title, body, { desc = '', icon = '/journee/icon.png', here = '/', 
 <div><b>Little Journee</b><a href="/journee/">About</a><a href="/journee/privacy/">Privacy policy</a><a href="/journee/terms/">Terms of use</a></div>
 <div><b>Vdex</b><a href="/vdex/">About</a><a href="${VDEX}">Open Vdex</a><a href="${VDEX}privacy.html">Privacy policy</a><a href="${VDEX}terms.html">Terms of service</a></div>
 <div><b>Tourbook</b><a href="/tourbook/">About</a><a href="${TOURBOOK}">Open Tourbook</a><a href="${TOURBOOK}privacy.html">Privacy policy</a><a href="${TOURBOOK}terms.html">Terms of service</a></div>
-<div><b>Valheim Easy Server</b><a href="/valheim/">About</a></div>
+<div><b>Easy Game Server</b><a href="/game-server/">About</a></div>
 </div></footer></body></html>
 `;
 
@@ -108,14 +109,14 @@ const home = page('Crowmade', `
 ${appCard('/journee/', '/journee/icon.png', 'Little Journee', "Your child's days, logged by the whole family. Encrypted, in your own cloud.", [['Coming soon', 'wait'], 'Android', 'iPhone'], 'See Little Journee')}
 ${appCard('/vdex/', '/vdex/icon.png', 'Vdex', 'For people who film things for a living: shoots, crew, kit, call sheets, stripboards, quotes and invoices, in one place.', [['Available now', 'ok'], 'iPhone', 'Android', 'Windows', 'Mac', 'Linux'], 'See Vdex')}
 ${appCard('/tourbook/', '/tourbook/icon.png', 'Tourbook', 'For music producers and bands: shows, studio sessions and rehearsals, songs and setlists, backline, day sheets, settlements and invoices, in one place.', [['Early access', 'wait'], 'iPhone', 'Android', 'Computer'], 'See Tourbook')}
-${appCard('/valheim/', '/valheim/icon.png', 'Valheim Easy Server', 'Run a Valheim dedicated server on a spare Windows PC or Mac, and look after it with one simple app. No command line.', [['Available now', 'ok'], 'Windows', 'Mac'], 'See Valheim Easy Server')}
+${appCard('/game-server/', '/game-server/icon.png', 'Easy Game Server', 'Run game servers for your friends (Valheim, Minecraft, Terraria and more) on a spare Windows PC or Mac, and look after them with one simple app. No command line.', [['Available now', 'ok'], 'Windows', 'Mac'], 'See Easy Game Server')}
 </div>
 <div class="values">
 <div><b>Your data stays yours</b><p>No tracking and no ads. What you make stays on your devices, or in your own cloud if you choose.</p></div>
 <div><b>Made to be used</b><p>Plain words, clear buttons and help built in, for people who'd rather get on with the job.</p></div>
 <div><b>A real person</b><p>Questions, problems, or something that reads wrong in your language: <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p></div>
 </div>`,
-{ desc: 'Crowmade: small, careful apps. Little Journee, Vdex for videographers, Tourbook for music producers and bands, and Valheim Easy Server.', image: '/vdex/icon.png' });
+{ desc: 'Crowmade: small, careful apps. Little Journee, Vdex for videographers, Tourbook for music producers and bands, and Easy Game Server.', image: '/vdex/icon.png' });
 
 const vdex = page('Vdex', `
 <div class="hero"><img src="icon.png" alt=""><div><h1>Vdex</h1><p>The production deck for people who film things for a living.</p>${chips([['Available now', 'ok'], 'iPhone', 'Android', 'Windows', 'Mac', 'Linux'])}</div></div>
@@ -181,45 +182,52 @@ ${feature('Yours, and in sync', 'No account: your information stays on your own 
 <p class="note">Tourbook is a sibling of <a href="/vdex/">Vdex</a>, the app for videographers. <a href="${TOURBOOK}privacy.html">Privacy policy</a> · <a href="${TOURBOOK}terms.html">Terms of service</a></p>`,
 { desc: 'Tourbook: shows, studio sessions and rehearsals; acts, people, backline and venues; songs, setlists and split sheets; day sheets, settlements and invoices. For music producers and bands.', icon: '/tourbook/icon.svg', here: '/tourbook/', image: '/tourbook/icon.png' });
 
-const valheim = page('Valheim Easy Server', `
-<div class="hero"><img src="icon.png" alt=""><div><h1>Valheim Easy Server</h1><p>Your own Valheim server on a spare PC or Mac. One button to start it, nobody touches a command line.</p>${chips([['Available now', 'ok'], 'Free', 'Windows', 'macOS 12 or newer'])}</div></div>
+const gameServer = page('Easy Game Server', `
+<div class="hero"><img src="icon.png" alt=""><div><h1>Easy Game Server</h1><p>Game servers for your friends on a spare PC or Mac. One button to start each game, nobody touches a command line.</p>${chips([['Available now', 'ok'], 'Free', 'Windows', 'macOS 12 or newer'])}</div></div>
 <div class="btns"><a class="btn" href="${VES_DL}ValheimEasyServer-windows.zip">Download for Windows</a><a class="btn" href="${VES_DL}ValheimEasyServer-mac.zip">Download for Mac</a><a class="btn alt" href="${VES}#readme">Read the full guide</a></div>
-<p class="note">Free. The newest build, straight from <a href="${VES}/releases/latest">the project's releases</a>; after that, the app keeps itself up to date.</p>
-<img class="wide" src="shot-home.jpg" alt="The control panel's home page">
+<p class="note">Free. The newest build, straight from <a href="${VES}/releases/latest">the project's releases</a>; after that, the app keeps itself up to date. It used to be called Valheim Easy Server, so the downloads keep that name, and an older copy updates itself and keeps its worlds and settings.</p>
+<figure style="margin:18px 0"><img class="wide" style="margin:0" src="shot-home.jpg" alt="Valheim's home page in the control panel"><figcaption class="note" style="text-align:center;margin-top:6px">Valheim's home page. The sidebar now lists every game.</figcaption></figure>
+<h2>Games</h2>
+<p>Several games can run at the same time, each with its own server, which the app downloads and sets up for you. Valheim has been running for a long time; the others are new and marked <b>Preview</b> in the app while they're tried out on real servers.</p>
+<div class="card" style="padding:6px 18px"><table class="games"><thead><tr><th>Game</th><th>Runs on</th><th>Status</th></tr></thead><tbody><tr><td>Valheim</td><td>Windows and Mac</td><td>Long-running</td></tr><tr><td>Minecraft: Java Edition</td><td>Windows and Mac</td><td>Preview</td></tr><tr><td>Terraria</td><td>Windows and Mac</td><td>Preview</td></tr><tr><td>Necesse</td><td>Windows and Mac</td><td>Preview</td></tr><tr><td>Vintage Story</td><td>Windows</td><td>Preview</td></tr><tr><td>Project Zomboid</td><td>Windows</td><td>Preview</td></tr><tr><td>Enshrouded</td><td>Windows</td><td>Preview</td></tr><tr><td>Core Keeper</td><td>Windows</td><td>Preview</td></tr><tr><td>Palworld</td><td>Windows</td><td>Preview</td></tr><tr><td>Satisfactory</td><td>Windows</td><td>Preview</td></tr><tr><td>Windrose</td><td>Windows</td><td>Preview</td></tr></tbody></table></div>
 <h2>What it does</h2>
 <div class="features">
-${feature('Start and stop with one button', 'Stopping always saves the world first.')}
-${feature('How to join, always visible', 'The crossplay join code, the address and the password, with copy buttons. Crossplay codes work for Steam, Xbox, PlayStation, Switch and Game Pass players, with no router setup.')}
-${feature('Several worlds', 'Switch with one click, create new ones with Valheim\'s presets and modifiers, or drop an existing world onto the app to add it.')}
-${feature('Mods per world, with one code', 'Riverheim, More World Locations, Seasonality, Plant Everything and more, downloaded from Thunderstore and kept up to date. Each world gets a mods code: friends import it in r2modman or Gale and get every mod they need at once.')}
-${feature('Discord', 'Posts the join code and the mods code in your channel when the server comes online, and friends can type <code>/valheim</code> to wake the computer and start it.')}
-${feature('Backups', 'Valheim\'s own and the app\'s, listed together. Restore or download any of them.')}
-${feature('Sleep and wake', 'Saves, stops and puts the computer to sleep, by itself when nobody has played for a while; Wake-on-LAN, <code>/valheim</code> or the power button brings it back and the server starts again.')}
-${feature('Stats, players and records', 'CPU, memory, GPU and network use; who\'s online and for how long; who died the most and who lasted longest.')}
-${feature('Looks after itself', 'Updates the server through Steam before each start, restarts it after a crash, and keeps the app itself up to date.')}
+${feature('Start and stop each game with one button', 'Stopping always saves the world first, the way each game\'s own server wants to be stopped.')}
+${feature('Several games at once', 'Each game picks its own ports, and the app checks there\'s enough memory before a game starts. The Overview shows every game, who\'s on and how much memory each uses.')}
+${feature('Friends outside your home', 'The app opens the ports a game needs on your router by itself where the router allows it, and checks friends can reach it. If it can\'t, it shows the steps with your address filled in.')}
+${feature('Stops itself when nobody\'s on', 'A game nobody has played for an hour stops by itself; each game can change that time or turn it off.')}
+${feature('Discord', 'Each game can post when it\'s online, when it stops and who died the most each day, and friends can start a game from Discord with that game\'s own command.')}
+${feature('Players, stats and backups', 'Each game has its own players list, stats, worlds, backups and log.')}
+${feature('Sleep and wake', 'The computer only sleeps when nobody is playing and nothing is downloading or backing up. Wake-on-LAN, Discord or the power button brings it back.')}
+${feature('Valheim extras', 'Crossplay join codes with no router setup, worlds you can drop in, mods per world with a single mods code for friends, a tutorial and player records.')}
+${feature('Looks after itself', 'Updates each game\'s server before it starts, restarts a game after a crash, and keeps the app itself up to date without disconnecting anyone.')}
 </div>
 <div class="grid3">
-<figure><img src="shot-worlds.jpg" alt="Worlds"><figcaption>Worlds</figcaption></figure>
-<figure><img src="shot-stats.jpg" alt="Stats"><figcaption>Stats</figcaption></figure>
-<figure><img src="shot-players.jpg" alt="Players"><figcaption>Players</figcaption></figure>
+<figure><img src="shot-worlds.jpg" alt="Valheim's worlds"><figcaption>Worlds (Valheim)</figcaption></figure>
+<figure><img src="shot-stats.jpg" alt="Valheim's stats"><figcaption>Stats (Valheim)</figcaption></figure>
+<figure><img src="shot-players.jpg" alt="Valheim's players"><figcaption>Players (Valheim)</figcaption></figure>
 </div>
 <h2>Get started</h2>
 <ol class="steps">
 <li>Download and unzip <b>ValheimEasyServer-windows.zip</b> (or <b>-mac.zip</b>).</li>
-<li>Put it in a folder such as <code>C:\\Valheim Server</code> and double-click it. The app isn't code-signed yet, so Windows may say "Windows protected your PC": click <b>More info → Run anyway</b>. On a Mac, drag it into Applications, then right-click it and choose <b>Open</b> (on macOS 15 and newer: <b>System Settings → Privacy &amp; Security → Open Anyway</b>).</li>
-<li>Click <b>Install the server</b>, set a name and password in <b>Settings</b>, then <b>Start server</b>. When it says <b>Online</b>, friends can join.</li>
+<li>Put it in a folder such as <code>C:\\Game Server</code> and double-click it. The app isn't code-signed yet, so Windows may say "Windows protected your PC": click <b>More info → Run anyway</b>. On a Mac, drag it into Applications, then right-click it and choose <b>Open</b> (on macOS 15 and newer: <b>System Settings → Privacy &amp; Security → Open Anyway</b>).</li>
+<li>Click <b>+ Add a game</b> and pick one. The app installs its server, then asks for a server name, a password and a world. Click <b>Start</b>; when it says <b>Online</b>, friends can join.</li>
 </ol>
-<p class="note">Works on Windows, and on macOS 12 Monterey or newer (Intel or Apple silicon). The control panel only answers on the server computer itself, so there's nothing for strangers to reach. Valheim is a trademark of Iron Gate AB; this is an independent tool.</p>`,
-{ desc: 'Valheim Easy Server: run a Valheim dedicated server on a spare Windows PC or Mac with a simple control panel. Worlds, mods, Discord, backups.', icon: '/valheim/icon.png', here: '/valheim/', image: '/valheim/icon.png' });
+<p class="note">Works on Windows, and on macOS 12 Monterey or newer (Intel or Apple silicon); some games need Windows, as the table shows. The control panel only answers on the server computer itself, so there's nothing for strangers to reach. The games are trademarks of their makers; this is an independent tool.</p>`,
+{ desc: 'Easy Game Server: run game servers for your friends (Valheim, Minecraft, Terraria and more) on a spare Windows PC or Mac, with a simple control panel.', icon: '/game-server/icon.png', here: '/game-server/', image: '/game-server/icon.png' });
 
 // The old copy of Vdex's privacy policy lived at /vdex/privacy/; Vdex's own site has the current one.
-const redirects = `/vdex/privacy/ ${VDEX}privacy.html 301
+const redirects = `/valheim/ /game-server/ 301
+/valheim /game-server/ 301
+/vdex/privacy/ ${VDEX}privacy.html 301
 /vdex/privacy ${VDEX}privacy.html 301
 `;
 
 fs.writeFileSync(path.join(out, 'index.html'), home);
 fs.writeFileSync(path.join(out, 'vdex', 'index.html'), vdex);
 fs.writeFileSync(path.join(out, 'tourbook', 'index.html'), tourbook);
-fs.writeFileSync(path.join(out, 'valheim', 'index.html'), valheim);
+fs.mkdirSync(path.join(out, 'game-server'), { recursive: true });
+fs.writeFileSync(path.join(out, 'game-server', 'index.html'), gameServer);
+fs.rmSync(path.join(out, 'valheim', 'index.html'), { force: true }); // /valheim/ now forwards to /game-server/ (_redirects); its old images stay for links elsewhere
 fs.writeFileSync(path.join(out, '_redirects'), redirects);
-console.log('crowmade/ written: /, /vdex/, /tourbook/, /valheim/, _redirects');
+console.log('crowmade/ written: /, /vdex/, /tourbook/, /game-server/, _redirects');

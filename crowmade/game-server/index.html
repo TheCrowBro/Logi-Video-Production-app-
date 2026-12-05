@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Valheim Easy Server</title><meta name="description" content="Valheim Easy Server: run a Valheim dedicated server on a spare Windows PC or Mac with a simple control panel. Worlds, mods, Discord, backups."><link rel="icon" href="/valheim/icon.png">
+<title>Easy Game Server</title><meta name="description" content="Easy Game Server: run game servers for your friends (Valheim, Minecraft, Terraria and more) on a spare Windows PC or Mac, with a simple control panel."><link rel="icon" href="/game-server/icon.png">
 <meta name="theme-color" content="#f6f2ec" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#1e1b17" media="(prefers-color-scheme: dark)">
-<link rel="canonical" href="https://crowmade.app/valheim/"><meta property="og:type" content="website"><meta property="og:site_name" content="Crowmade">
-<meta property="og:title" content="Valheim Easy Server"><meta property="og:description" content="Valheim Easy Server: run a Valheim dedicated server on a spare Windows PC or Mac with a simple control panel. Worlds, mods, Discord, backups."><meta property="og:url" content="https://crowmade.app/valheim/"><meta property="og:image" content="https://crowmade.app/valheim/icon.png">
+<link rel="canonical" href="https://crowmade.app/game-server/"><meta property="og:type" content="website"><meta property="og:site_name" content="Crowmade">
+<meta property="og:title" content="Easy Game Server"><meta property="og:description" content="Easy Game Server: run game servers for your friends (Valheim, Minecraft, Terraria and more) on a spare Windows PC or Mac, with a simple control panel."><meta property="og:url" content="https://crowmade.app/game-server/"><meta property="og:image" content="https://crowmade.app/game-server/icon.png">
 <style>:root{--bg:#f6f2ec;--card:#fffdf9;--ink:#4a4337;--mute:#6b6354;--brand:#64759f;--brand-ink:#fff;--line:#e8e1d5;--soft:#efe9df;--ok:#3f7d55;--wait:#9a6a1f}
 @media (prefers-color-scheme:dark){:root{--bg:#1e1b17;--card:#2a2621;--ink:#f1ebe2;--mute:#b8ad9d;--brand:#9fb0d8;--brand-ink:#1e1b17;--line:#3b352d;--soft:#24211c;--ok:#8cc7a0;--wait:#e0b56e}}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
@@ -45,6 +45,7 @@ header.top nav a:hover{color:var(--ink);background:var(--soft)}header.top nav a[
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0 18px}.grid3 figure{margin:0}.grid3 img{width:100%;border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.12);display:block}
 .grid3 figcaption{font-size:.85em;color:var(--mute);text-align:center;margin-top:6px}
 .notice{border-left:4px solid var(--wait)}
+table.games{width:100%;border-collapse:collapse;font-size:.95em}table.games th,table.games td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line)}table.games tr:last-child td{border-bottom:0}table.games th{color:var(--mute);font-weight:600;font-size:.85em}
 .note{color:var(--mute);font-size:.94em}
 code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em;background:rgba(127,127,127,.13);padding:1px 5px;border-radius:5px}
 footer.site{border-top:1px solid var(--line);margin-top:40px;color:var(--mute);font-size:.92em}
@@ -54,41 +55,44 @@ footer.site b{display:block;color:var(--ink);font-weight:600;margin-bottom:6px}f
 @media (max-width:560px){h1{font-size:2em}.hero{flex-direction:column;align-items:flex-start}.hero>img{width:96px;height:96px;border-radius:22px}
 .app{grid-template-columns:64px 1fr;gap:14px}.app img{width:64px;height:64px;border-radius:16px}.grid3{grid-template-columns:1fr}.price{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.app{transition:none}.app:hover{transform:none}}</style></head><body>
-<header class="top"><div class="in"><a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor"><path d="M4 21c3.5-.4 6.3-1.6 8.6-3.9 1.9-1.9 3.1-4.4 5.4-6.1 2-1.5 4.6-2 6.7-1.1l3.3-1.4-1.6 2.9c.6 1.4.6 3.1-.1 4.6-1.3 2.9-4.2 4.6-7.2 5.6l1.5 4.4h-1.7l-1.6-4c-1 .2-2 .3-3 .3l.6 3.7h-1.6l-.9-3.8C9.7 22.3 6.6 21.9 4 21z"/><circle cx="23.4" cy="11.6" r="1" fill="var(--bg)"/></svg>Crowmade</a><nav aria-label="Apps"><a href="/journee/">Little Journee</a><a href="/vdex/">Vdex</a><a href="/tourbook/">Tourbook</a><a href="/valheim/" aria-current="page">Valheim Easy Server</a><a href="mailto:support@crowmade.app">Support</a></nav></div></header>
+<header class="top"><div class="in"><a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor"><path d="M4 21c3.5-.4 6.3-1.6 8.6-3.9 1.9-1.9 3.1-4.4 5.4-6.1 2-1.5 4.6-2 6.7-1.1l3.3-1.4-1.6 2.9c.6 1.4.6 3.1-.1 4.6-1.3 2.9-4.2 4.6-7.2 5.6l1.5 4.4h-1.7l-1.6-4c-1 .2-2 .3-3 .3l.6 3.7h-1.6l-.9-3.8C9.7 22.3 6.6 21.9 4 21z"/><circle cx="23.4" cy="11.6" r="1" fill="var(--bg)"/></svg>Crowmade</a><nav aria-label="Apps"><a href="/journee/">Little Journee</a><a href="/vdex/">Vdex</a><a href="/tourbook/">Tourbook</a><a href="/game-server/" aria-current="page">Easy Game Server</a><a href="mailto:support@crowmade.app">Support</a></nav></div></header>
 <main class="wrap">
-<div class="hero"><img src="icon.png" alt=""><div><h1>Valheim Easy Server</h1><p>Your own Valheim server on a spare PC or Mac. One button to start it, nobody touches a command line.</p><div class="chips"><span class="chip ok">Available now</span><span class="chip">Free</span><span class="chip">Windows</span><span class="chip">macOS 12 or newer</span></div></div></div>
+<div class="hero"><img src="icon.png" alt=""><div><h1>Easy Game Server</h1><p>Game servers for your friends on a spare PC or Mac. One button to start each game, nobody touches a command line.</p><div class="chips"><span class="chip ok">Available now</span><span class="chip">Free</span><span class="chip">Windows</span><span class="chip">macOS 12 or newer</span></div></div></div>
 <div class="btns"><a class="btn" href="https://github.com/TheCrowBro/Valheim-Easy-Server-/releases/latest/download/ValheimEasyServer-windows.zip">Download for Windows</a><a class="btn" href="https://github.com/TheCrowBro/Valheim-Easy-Server-/releases/latest/download/ValheimEasyServer-mac.zip">Download for Mac</a><a class="btn alt" href="https://github.com/TheCrowBro/Valheim-Easy-Server-#readme">Read the full guide</a></div>
-<p class="note">Free. The newest build, straight from <a href="https://github.com/TheCrowBro/Valheim-Easy-Server-/releases/latest">the project's releases</a>; after that, the app keeps itself up to date.</p>
-<img class="wide" src="shot-home.jpg" alt="The control panel's home page">
+<p class="note">Free. The newest build, straight from <a href="https://github.com/TheCrowBro/Valheim-Easy-Server-/releases/latest">the project's releases</a>; after that, the app keeps itself up to date. It used to be called Valheim Easy Server, so the downloads keep that name, and an older copy updates itself and keeps its worlds and settings.</p>
+<figure style="margin:18px 0"><img class="wide" style="margin:0" src="shot-home.jpg" alt="Valheim's home page in the control panel"><figcaption class="note" style="text-align:center;margin-top:6px">Valheim's home page. The sidebar now lists every game.</figcaption></figure>
+<h2>Games</h2>
+<p>Several games can run at the same time, each with its own server, which the app downloads and sets up for you. Valheim has been running for a long time; the others are new and marked <b>Preview</b> in the app while they're tried out on real servers.</p>
+<div class="card" style="padding:6px 18px"><table class="games"><thead><tr><th>Game</th><th>Runs on</th><th>Status</th></tr></thead><tbody><tr><td>Valheim</td><td>Windows and Mac</td><td>Long-running</td></tr><tr><td>Minecraft: Java Edition</td><td>Windows and Mac</td><td>Preview</td></tr><tr><td>Terraria</td><td>Windows and Mac</td><td>Preview</td></tr><tr><td>Necesse</td><td>Windows and Mac</td><td>Preview</td></tr><tr><td>Vintage Story</td><td>Windows</td><td>Preview</td></tr><tr><td>Project Zomboid</td><td>Windows</td><td>Preview</td></tr><tr><td>Enshrouded</td><td>Windows</td><td>Preview</td></tr><tr><td>Core Keeper</td><td>Windows</td><td>Preview</td></tr><tr><td>Palworld</td><td>Windows</td><td>Preview</td></tr><tr><td>Satisfactory</td><td>Windows</td><td>Preview</td></tr><tr><td>Windrose</td><td>Windows</td><td>Preview</td></tr></tbody></table></div>
 <h2>What it does</h2>
 <div class="features">
-<div class="card"><h3>Start and stop with one button</h3><p>Stopping always saves the world first.</p></div>
-<div class="card"><h3>How to join, always visible</h3><p>The crossplay join code, the address and the password, with copy buttons. Crossplay codes work for Steam, Xbox, PlayStation, Switch and Game Pass players, with no router setup.</p></div>
-<div class="card"><h3>Several worlds</h3><p>Switch with one click, create new ones with Valheim's presets and modifiers, or drop an existing world onto the app to add it.</p></div>
-<div class="card"><h3>Mods per world, with one code</h3><p>Riverheim, More World Locations, Seasonality, Plant Everything and more, downloaded from Thunderstore and kept up to date. Each world gets a mods code: friends import it in r2modman or Gale and get every mod they need at once.</p></div>
-<div class="card"><h3>Discord</h3><p>Posts the join code and the mods code in your channel when the server comes online, and friends can type <code>/valheim</code> to wake the computer and start it.</p></div>
-<div class="card"><h3>Backups</h3><p>Valheim's own and the app's, listed together. Restore or download any of them.</p></div>
-<div class="card"><h3>Sleep and wake</h3><p>Saves, stops and puts the computer to sleep, by itself when nobody has played for a while; Wake-on-LAN, <code>/valheim</code> or the power button brings it back and the server starts again.</p></div>
-<div class="card"><h3>Stats, players and records</h3><p>CPU, memory, GPU and network use; who's online and for how long; who died the most and who lasted longest.</p></div>
-<div class="card"><h3>Looks after itself</h3><p>Updates the server through Steam before each start, restarts it after a crash, and keeps the app itself up to date.</p></div>
+<div class="card"><h3>Start and stop each game with one button</h3><p>Stopping always saves the world first, the way each game's own server wants to be stopped.</p></div>
+<div class="card"><h3>Several games at once</h3><p>Each game picks its own ports, and the app checks there's enough memory before a game starts. The Overview shows every game, who's on and how much memory each uses.</p></div>
+<div class="card"><h3>Friends outside your home</h3><p>The app opens the ports a game needs on your router by itself where the router allows it, and checks friends can reach it. If it can't, it shows the steps with your address filled in.</p></div>
+<div class="card"><h3>Stops itself when nobody's on</h3><p>A game nobody has played for an hour stops by itself; each game can change that time or turn it off.</p></div>
+<div class="card"><h3>Discord</h3><p>Each game can post when it's online, when it stops and who died the most each day, and friends can start a game from Discord with that game's own command.</p></div>
+<div class="card"><h3>Players, stats and backups</h3><p>Each game has its own players list, stats, worlds, backups and log.</p></div>
+<div class="card"><h3>Sleep and wake</h3><p>The computer only sleeps when nobody is playing and nothing is downloading or backing up. Wake-on-LAN, Discord or the power button brings it back.</p></div>
+<div class="card"><h3>Valheim extras</h3><p>Crossplay join codes with no router setup, worlds you can drop in, mods per world with a single mods code for friends, a tutorial and player records.</p></div>
+<div class="card"><h3>Looks after itself</h3><p>Updates each game's server before it starts, restarts a game after a crash, and keeps the app itself up to date without disconnecting anyone.</p></div>
 </div>
 <div class="grid3">
-<figure><img src="shot-worlds.jpg" alt="Worlds"><figcaption>Worlds</figcaption></figure>
-<figure><img src="shot-stats.jpg" alt="Stats"><figcaption>Stats</figcaption></figure>
-<figure><img src="shot-players.jpg" alt="Players"><figcaption>Players</figcaption></figure>
+<figure><img src="shot-worlds.jpg" alt="Valheim's worlds"><figcaption>Worlds (Valheim)</figcaption></figure>
+<figure><img src="shot-stats.jpg" alt="Valheim's stats"><figcaption>Stats (Valheim)</figcaption></figure>
+<figure><img src="shot-players.jpg" alt="Valheim's players"><figcaption>Players (Valheim)</figcaption></figure>
 </div>
 <h2>Get started</h2>
 <ol class="steps">
 <li>Download and unzip <b>ValheimEasyServer-windows.zip</b> (or <b>-mac.zip</b>).</li>
-<li>Put it in a folder such as <code>C:\Valheim Server</code> and double-click it. The app isn't code-signed yet, so Windows may say "Windows protected your PC": click <b>More info → Run anyway</b>. On a Mac, drag it into Applications, then right-click it and choose <b>Open</b> (on macOS 15 and newer: <b>System Settings → Privacy &amp; Security → Open Anyway</b>).</li>
-<li>Click <b>Install the server</b>, set a name and password in <b>Settings</b>, then <b>Start server</b>. When it says <b>Online</b>, friends can join.</li>
+<li>Put it in a folder such as <code>C:\Game Server</code> and double-click it. The app isn't code-signed yet, so Windows may say "Windows protected your PC": click <b>More info → Run anyway</b>. On a Mac, drag it into Applications, then right-click it and choose <b>Open</b> (on macOS 15 and newer: <b>System Settings → Privacy &amp; Security → Open Anyway</b>).</li>
+<li>Click <b>+ Add a game</b> and pick one. The app installs its server, then asks for a server name, a password and a world. Click <b>Start</b>; when it says <b>Online</b>, friends can join.</li>
 </ol>
-<p class="note">Works on Windows, and on macOS 12 Monterey or newer (Intel or Apple silicon). The control panel only answers on the server computer itself, so there's nothing for strangers to reach. Valheim is a trademark of Iron Gate AB; this is an independent tool.</p>
+<p class="note">Works on Windows, and on macOS 12 Monterey or newer (Intel or Apple silicon); some games need Windows, as the table shows. The control panel only answers on the server computer itself, so there's nothing for strangers to reach. The games are trademarks of their makers; this is an independent tool.</p>
 </main>
 <footer class="site"><div class="in">
 <div><b>Crowmade</b>Small, careful apps, made by one person.<a href="mailto:support@crowmade.app">support@crowmade.app</a></div>
 <div><b>Little Journee</b><a href="/journee/">About</a><a href="/journee/privacy/">Privacy policy</a><a href="/journee/terms/">Terms of use</a></div>
 <div><b>Vdex</b><a href="/vdex/">About</a><a href="https://vdex.crowmade.app/">Open Vdex</a><a href="https://vdex.crowmade.app/privacy.html">Privacy policy</a><a href="https://vdex.crowmade.app/terms.html">Terms of service</a></div>
 <div><b>Tourbook</b><a href="/tourbook/">About</a><a href="https://tourbook.crowmade.app/">Open Tourbook</a><a href="https://tourbook.crowmade.app/privacy.html">Privacy policy</a><a href="https://tourbook.crowmade.app/terms.html">Terms of service</a></div>
-<div><b>Valheim Easy Server</b><a href="/valheim/">About</a></div>
+<div><b>Easy Game Server</b><a href="/game-server/">About</a></div>
 </div></footer></body></html>
