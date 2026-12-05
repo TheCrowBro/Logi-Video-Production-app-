@@ -82,6 +82,35 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   { const hb = await page.locator('#page .bk-home h1').boundingBox(); await page.mouse.click(hb.x + 5, hb.y + 5); } await sleep(150);
   ok('4. a tap elsewhere closes it', (await page.locator('.more-menu').count()) === 0);
 
+  // What the review found: ← → stay in the menu; a page change, the search and a redraw close it; a scroll that ended
+  // just before the tap does not; an item's name is its name, the line under it its description.
+  await btn.click(); await page.waitForSelector('.more-menu');
+  await page.keyboard.press('ArrowRight'); await sleep(300);
+  ok('review: → in the menu does not turn the drum to another page', (await page.evaluate(() => !!document.querySelector('#page .bk-home'))) && (await page.locator('.more-menu').count()) === 1);
+  const nm = await page.evaluate(() => { const i = document.querySelector('.more-menu [role=menuitem]'); const d = document.getElementById(i.getAttribute('aria-describedby')); return { label: i.querySelector('.more-name').textContent, desc: d && d.textContent }; });
+  const acc = await page.getByRole('menuitem', { name: 'From template', exact: true }).count();
+  ok('review: a menu item is named by its name alone, and described by the line under it', acc === 1 && nm.desc === 'A new booking filled in from a project template', JSON.stringify(nm));
+  await page.keyboard.press('Escape');
+  await btn.click(); await page.waitForSelector('.more-menu');
+  await page.evaluate(() => window.logiGo('crew')); await sleep(400);
+  ok('review: going to another page closes the menu', (await page.locator('.more-menu').count()) === 0);
+  await page.evaluate(() => window.logiGo('bookings')); await page.waitForSelector('#page .bk-home .more-btn');
+  await page.locator('#page .more-btn').click(); await page.waitForSelector('.more-menu');
+  await page.evaluate(() => import('./js/search.js').then(m => m.openSearch())); await sleep(300);
+  ok('review: opening the search closes the menu', (await page.locator('.more-menu').count()) === 0);
+  await page.keyboard.press('Escape'); await sleep(300);
+  await page.locator('#page .more-btn').click(); await page.waitForSelector('.more-menu');
+  await page.evaluate(() => import('./js/store.js').then(s => s.upsert('crew', { name: 'Redraw Person', role: 'Gaffer' }))); await sleep(400);
+  ok('review: a redraw of the page (a change in the store) closes the menu and keeps the focus on More', (await page.locator('.more-menu').count()) === 0 && (await active(page)) === 'BUTTON:bk-more', await active(page));
+  // a page left scrolled down: More brought into view by the tap's own scroll, the menu stays open
+  await page.evaluate(() => window.logiGo('settings')); await sleep(300); await page.evaluate(() => scrollTo(0, 3000)); await sleep(100);
+  await page.evaluate(() => window.logiGo('bookings')); await page.waitForSelector('#page .bk-home .more-btn');
+  await page.locator('#page .more-btn').click(); await sleep(300);
+  ok('review: tapped just after the page scrolled to it, the menu stays open', (await page.locator('.more-menu').count()) === 1);
+  await page.mouse.wheel(0, 400); await sleep(300);
+  ok('review: scrolling the page closes it', (await page.locator('.more-menu').count()) === 0);
+  await page.evaluate(() => scrollTo(0, 0)); await sleep(100);
+
   // Equipment
   await page.evaluate(() => window.logiGo('gear')); await page.waitForSelector('#page .more-btn');
   const gh = await page.evaluate(() => ({ rows: document.querySelectorAll('#page .subactions').length, btns: [...document.querySelectorAll('#page .page-head button')].map(b => b.textContent.trim()) }));

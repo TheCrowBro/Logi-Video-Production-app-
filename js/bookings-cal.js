@@ -10,7 +10,8 @@
 //      chips ('' all, 'shoot', 'edit'). Changed only through go(patch, { top }).
 // Only the view buttons save the view on this device (logi-cal-view, a display preference like the last tab: not in
 // backups, kept by Erase all data).
-import { h, pad, ymd, todayISO, parseISO, fmtLong, fmtShort, empty, toast, backBtn, announce, wasHeld, moreButton } from './util.js';
+import { h, pad, ymd, todayISO, parseISO, fmtLong, fmtShort, empty, toast, backBtn, announce, wasHeld } from './util.js';
+import * as U from './util.js';
 import { db, covers, editDaysOf, endOf, bookingsOn } from './store.js';
 import { slugStatus, openPipeline } from './workflow.js';
 import { openCallSheets } from './callsheet.js';
@@ -19,6 +20,9 @@ import { openHoursSheet } from './hours.js';
 import { openCalendarSheet } from './calendar.js';
 import { forecastLine, locationFor } from './weather.js';
 import { getTimes, getPosition, sunClock } from './suncalc.js';
+// More (moreButton) is newer than the start-up util.js of a page still running an older build, which can fetch this file
+// after a deploy (tools/compat-any.mjs): there the tools come as the row of buttons they were.
+const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
 
 let X = null; // the page's side (ctx), handed over on every draw
 
@@ -168,7 +172,7 @@ function pageTop(date) {
     h('div', { class: 'page-head' },
       h('h1', null, 'Bookings'),
       h('div', { class: 'actions' },
-        moreButton([
+        moreOr([
           { ico: '📐', label: 'From template', sub: 'A new booking filled in from a project template', onclick: () => X.fromTemplate(date) },
           { ico: '🗂', label: 'Pipeline', sub: 'Every project by stage', onclick: () => openPipeline(b => go({ view: 'booking', id: b.id, day: b.date })) },
           { ico: '📋', label: 'Call sheets', sub: 'Each shoot’s call sheet', onclick: () => openCallSheets(b => go({ view: 'callsheet', id: b.id, day: b.date })) },

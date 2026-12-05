@@ -161,9 +161,10 @@ export function unpressed(draw) {
 // Escape closes it and puts the focus back on the button, Tab or a tap anywhere else closes it. Choosing a tool closes
 // the menu and puts the focus on the button first, so a sheet the tool opens gives the focus back to it (data-fk finds
 // the button again after a redraw).
-let moreOpen = null;
+let moreOpen = null, moreSubs = 0;
 export function closeMore(focus = false) {
   const m = moreOpen; if (!m) return; moreOpen = null;
+  if (!focus && m.el.contains(document.activeElement)) focus = true; // the focus is never left on a menu that is gone
   m.off(); m.el.remove(); m.btn.setAttribute('aria-expanded', 'false');
   if (focus) { const b = m.btn.isConnected ? m.btn : m.fk && document.querySelector(`[data-fk="${CSS.escape(m.fk)}"]`); if (b) b.focus({ preventScroll: true }); }
 }
@@ -172,19 +173,28 @@ function openMore(btn, list, name) {
   closeMore(false);
   const fk = btn.dataset.fk || '';
   const el = h('div', { class: 'more-menu', role: 'menu', 'aria-label': name },
-    list.map(it => h('button', { class: 'more-item', type: 'button', role: 'menuitem', tabindex: '-1', 'data-fk': it.fk || null, onclick: () => { closeMore(true); it.onclick(); } },
-      h('span', { class: 'more-ico', 'aria-hidden': 'true' }, it.ico || ''),
-      h('span', { class: 'more-text' }, h('span', { class: 'more-name' }, it.label), it.sub && h('span', { class: 'more-sub' }, it.sub)))));
+    list.map(it => { const n = ++moreSubs, sid = it.sub ? `more-sub-${n}` : null; // the item's name is its name alone; the line under it describes it
+      return h('button', { class: 'more-item', type: 'button', role: 'menuitem', tabindex: '-1', 'data-fk': it.fk || null, 'aria-labelledby': `more-name-${n}`, 'aria-describedby': sid, onclick: () => { closeMore(true); it.onclick(); } },
+        h('span', { class: 'more-ico', 'aria-hidden': 'true' }, it.ico || ''),
+        h('span', { class: 'more-text' }, h('span', { class: 'more-name', id: `more-name-${n}` }, it.label), it.sub && h('span', { class: 'more-sub', id: sid }, it.sub))); }));
   const items = () => [...el.querySelectorAll('[role=menuitem]')];
   el.addEventListener('keydown', e => {
     const all = items(), at = all.indexOf(document.activeElement);
+    e.stopPropagation(); // every key in the menu is the menu's: ← and → must not turn the drum to another page under it
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMore(true); }
     else if (e.key === 'Tab') { e.preventDefault(); closeMore(true); }
     else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); all[e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length].focus({ preventScroll: true }); }
   });
-  const away = e => { if (!el.contains(e.target) && !btn.contains(e.target)) closeMore(false); }, gone = e => { if (!(e && e.target && e.target.nodeType === 1 && el.contains(e.target))) closeMore(false); }; // its own list scrolling is not the page moving
-  document.addEventListener('pointerdown', away, true); addEventListener('resize', gone); addEventListener('blur', gone); addEventListener('scroll', gone, { passive: true, capture: true });
-  const off = () => { document.removeEventListener('pointerdown', away, true); removeEventListener('resize', gone); removeEventListener('blur', gone); removeEventListener('scroll', gone, { capture: true }); };
+  // A scroll closes it only when the page (or a box holding More) really moved since it opened: a scroll event still on
+  // its way from a scroll that ended just before the tap (the page brought More into view) is not a move.
+  const x0 = scrollX, y0 = scrollY;
+  const away = e => { if (!el.contains(e.target) && !btn.contains(e.target)) closeMore(false); };
+  const gone = () => closeMore(false);
+  const scrolled = e => { const t = e.target; if (t && t.nodeType === 1) { if (!el.contains(t) && t.contains(btn)) closeMore(false); } else if (Math.abs(scrollX - x0) > 2 || Math.abs(scrollY - y0) > 2) closeMore(false); };
+  // Its button drawn again (a sync, a change in the store) or gone (another page): the menu goes with it.
+  let watch = 0; const look = () => { if (!btn.isConnected) closeMore(false); else watch = requestAnimationFrame(look); };
+  document.addEventListener('pointerdown', away, true); addEventListener('resize', gone); addEventListener('blur', gone); addEventListener('scroll', scrolled, { passive: true, capture: true });
+  const off = () => { cancelAnimationFrame(watch); document.removeEventListener('pointerdown', away, true); removeEventListener('resize', gone); removeEventListener('blur', gone); removeEventListener('scroll', scrolled, { capture: true }); };
   moreOpen = { el, btn, fk, off };
   if (covered()) el.inert = true;
   document.body.append(el);
@@ -195,7 +205,9 @@ function openMore(btn, list, name) {
   el.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8)))}px`;
   btn.setAttribute('aria-expanded', 'true');
   items()[0]?.focus({ preventScroll: true });
+  watch = requestAnimationFrame(look);
 }
+window.logiMore = { close: closeMore, isOpen: () => !!moreOpen }; // the lock, the menu, the search and a page change close it
 export function moreButton(items, { name = 'More tools', fk = null } = {}) {
   const list = items.filter(Boolean);
   if (!list.length) return null;

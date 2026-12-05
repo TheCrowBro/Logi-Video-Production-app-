@@ -311,7 +311,7 @@ export function moneyNudge() {
   if (Date.now() - last < 864e5) return;
   try { localStorage.setItem('logi-money-nudge', String(Date.now())); } catch { /* ignore */ }
   const owed = over.reduce((a, b) => a + totals(b.invoice).balance, 0);
-  setTimeout(() => toast(`${over.length} invoice${over.length === 1 ? ' is' : 's are'} overdue (${fmtMoney(owed, d.profile.currency || '$')}). Bookings → Money → Send a reminder.`), 3500);
+  setTimeout(() => toast(`${over.length} invoice${over.length === 1 ? ' is' : 's are'} overdue (${fmtMoney(owed, d.profile.currency || '$')}). Bookings → More → Money → Send a reminder.`), 3500);
 }
 
 /* ----------------------------------- page ----------------------------------- */

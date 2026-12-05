@@ -221,7 +221,7 @@ async function runSync(link, interactive) {
   } catch (e) {
     const status = e.name === 'NotAllowedError' || /auth|sign|token|consent|expired|401/i.test(e.message || '') ? 'needs-auth' : 'error';
     setState(link.state, status, e.message || String(e));
-    if (status === 'needs-auth' && !interactive && !pausedSaid && link === LINKS.account) { pausedSaid = true; toast(`${link.name()} is paused until you sign in again: Bookings → Calendar & email → Sync now.`); }
+    if (status === 'needs-auth' && !interactive && !pausedSaid && link === LINKS.account) { pausedSaid = true; toast(`${link.name()} is paused until you sign in again: Bookings → More → Calendar & email → Sync now.`); }
   } finally {
     link.busy = false;
     // Saved only when something changed (a save redraws the page and writes the cloud copy), and never after a disconnect.

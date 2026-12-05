@@ -20,7 +20,10 @@
 // to the storage waits until the start knows that storage.
 const { chromium } = require('playwright');
 const fs = require('fs');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool } = require('../helpers.cjs');
+// Tools are under the page's More button. Scrolled to it first: a menu closes when the page scrolls under it, and a
+// click on a button out of view scrolls the page.
+const more = async (page, name) => { await page.locator('#page .more-btn').first().scrollIntoViewIfNeeded(); await new Promise(r => setTimeout(r, 150)); await moreTool(page, name); };
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const OUT = process.env.S || '/tmp';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -242,7 +245,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
 
   /* ============================== equipment ============================== */
   await A.page.evaluate(() => window.logiGo('gear')); await sleep(400);
-  await A.page.locator('#page .subactions button', { hasText: 'Share…' }).click(); await A.page.waitForSelector('.sheet .share-warn');
+  await more(A.page, 'Share…'); await A.page.waitForSelector('.sheet .share-warn');
   const warn = await A.page.locator('.sheet .share-warn').innerText();
   ok('before anything is shared, a notice says serial numbers and values go with it', /Serial numbers and values go with it/.test(warn) && /service log and your bookings do not/.test(warn) && /anyone who has the link can read it/.test(warn) && (await A.page.locator('.sheet textarea.share-link').count()) === 0 && (await A.page.locator('.sheet .share-qr svg').count()) === 0);
   ok('…with the whole list, a kit or picked items to choose from, and the link made only on the button', (await A.page.locator('.sheet .seg button').allInnerTexts()).join() === 'Whole list,A kit,Pick items' && (await A.page.locator('.sheet .seg button[aria-pressed="true"]').innerText()) === 'Whole list' && /13 items, worth £\d/.test(await A.page.locator('.sheet .share-sum').innerText()));
@@ -269,11 +272,11 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   const pickSnap = await A.page.evaluate(u => import('./js/link-pack.js').then(m => m.unpack(new URL(u).hash)), await A.page.locator('.sheet textarea.share-link').inputValue());
   ok('…then just those items, with no kit', pickSnap.items.map(x => x.name).sort().join() === 'Sigma 18-35mm f/1.8,Sony FX6 body' && pickSnap.kits.length === 0);
   await A.page.keyboard.press('Escape'); await sleep(200);
-  ok('Escape closes the sheet and the focus goes back to Share…', (await A.page.locator('.sheet').count()) === 0 && /Share…/.test(await A.page.evaluate(() => document.activeElement && document.activeElement.textContent)));
+  ok('Escape closes the sheet and the focus goes back to the More button it was opened from', (await A.page.locator('.sheet').count()) === 0 && (await A.page.evaluate(() => document.activeElement && document.activeElement.dataset.fk)) === 'gear-more');
   // a list too long for a QR code
   await A.page.evaluate(() => import('./js/store.js').then(s => s.update(d => { for (let i = 0; i < 60; i++) d.gear.push({ id: 'big' + i, name: 'Cable ' + i + ' ' + Math.random().toString(36).slice(2), category: 'Accessories', serial: 'SN' + Math.random().toString(36).slice(2, 12), qty: 1, value: 10 + i, notes: Math.random().toString(36).slice(2) }); })));
   await A.page.evaluate(() => window.logiGo('gear')); await sleep(300);
-  await A.page.locator('#page .subactions button', { hasText: 'Share…' }).click(); await A.page.locator('.sheet button:has-text("Make the link")').click(); await A.page.waitForSelector('.sheet textarea.share-link'); await sleep(500);
+  await more(A.page, 'Share…'); await A.page.locator('.sheet button:has-text("Make the link")').click(); await A.page.waitForSelector('.sheet textarea.share-link'); await sleep(500);
   const longLink = await A.page.locator('.sheet textarea.share-link').inputValue();
   ok('a link too long for a QR code says so, and still offers copy, share and email (the long link is pasted into the email)', longLink.length > 2800 && (await A.page.locator('.sheet .share-qr svg').count()) === 0 && /too long for a QR code/.test(await A.page.locator('.sheet .share-qr').innerText()) && (await A.page.locator('.sheet .actions .btn').count()) === 4 && decodeURIComponent(await A.page.locator('.sheet a:has-text("Email it")').getAttribute('href')).includes('[Paste the link here]'), `${longLink.length} characters`);
   await A.page.keyboard.press('Escape'); await sleep(200);
@@ -346,10 +349,10 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   await B.page.evaluate(() => window.logiGo('bookings')); await sleep(400);
   await B.page.evaluate(() => import('./js/pages/bookings.js').then(m => m.showMonth())); await sleep(300);
   const entries = {};
-  for (const tab of ['bookings', 'crew', 'gear']) { await B.page.evaluate(t => window.logiGo(t), tab); await sleep(400); entries[tab] = await B.page.locator('#page button', { hasText: 'Add from a link' }).count(); }
-  ok('Bookings, Crew and Equipment each have Add from a link', entries.bookings === 1 && entries.crew === 1 && entries.gear === 1, JSON.stringify(entries));
+  for (const tab of ['bookings', 'crew', 'gear']) { await B.page.evaluate(t => window.logiGo(t), tab); await sleep(400); await B.page.locator('#page .more-btn').first().scrollIntoViewIfNeeded(); await sleep(150); await B.page.locator('#page .more-btn').first().click(); await B.page.locator('.more-menu').waitFor({ state: 'visible' }); entries[tab] = await B.page.getByRole('menuitem', { name: 'Add from a link' }).count(); await B.page.keyboard.press('Escape'); await sleep(150); }
+  ok('Bookings, Crew and Equipment each have Add from a link in their More menu', entries.bookings === 1 && entries.crew === 1 && entries.gear === 1, JSON.stringify(entries));
   await B.page.evaluate(() => window.logiGo('crew')); await sleep(400);
-  await B.page.locator('#page button', { hasText: 'Add from a link' }).click(); await B.page.waitForSelector('.sheet textarea');
+  await more(B.page, 'Add from a link'); await B.page.waitForSelector('.sheet textarea');
   await sleep(200);
   ok('it asks for the link, with the box focused, and offers to scan a QR code with the camera', (await B.page.evaluate(() => document.activeElement && document.activeElement.tagName)) === 'TEXTAREA' && (await B.page.locator('.sheet button:has-text("Scan a QR code")').count()) === 1 && /before anything is added/.test(await sheetText(B.page)));
   await B.page.locator('.sheet button:has-text("Show what it holds")').click(); await sleep(200);
@@ -364,9 +367,9 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   await B.page.waitForSelector('.sheet .add-preview');
   ok('a pasted link (even one an email broke over several lines) leads to the same preview', /Update this contact\?/.test(await sheetText(B.page)) && (await B.page.locator('.sheet').count()) === 1);
   await B.page.keyboard.press('Escape'); await sleep(200);
-  await B.page.locator('#page button', { hasText: 'Add from a link' }).click(); await B.page.waitForSelector('.sheet textarea');
+  await more(B.page, 'Add from a link'); await B.page.waitForSelector('.sheet textarea');
   await B.page.keyboard.press('Escape'); await sleep(200);
-  ok('Escape closes it and the focus goes back to the button', (await B.page.locator('.sheet').count()) === 0 && /Add from a link/.test(await B.page.evaluate(() => document.activeElement && document.activeElement.textContent)));
+  ok('Escape closes it and the focus goes back to the More button that opened it', (await B.page.locator('.sheet').count()) === 0 && (await B.page.evaluate(() => document.activeElement && document.activeElement.dataset.fk)) === 'crew-more');
 
   /* ============================== hostile and oversized links ============================== */
   const pack = o => A.page.evaluate(x => import('./js/link-pack.js').then(m => m.pack(x)), o);
@@ -998,7 +1001,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
     draw(); clearInterval(window.__cam); window.__cam = setInterval(draw, 100);
     const stream = c.captureStream(10); window.__camAsked = []; navigator.mediaDevices.getUserMedia = async asked => { window.__camAsked.push(asked); return stream; };
   }, [text, fill, still]);
-  await C.page.locator('#page button', { hasText: 'Add from a link' }).click(); await C.page.waitForSelector('.sheet textarea');
+ await more(C.page, 'Add from a link'); await C.page.waitForSelector('.sheet textarea');
   const boxSize = await C.page.evaluate(() => ({ box: parseFloat(getComputedStyle(document.querySelector('.sheet textarea.share-link')).fontSize), root: parseFloat(getComputedStyle(document.documentElement).fontSize) }));
   ok('the box a link is pasted into is as large as the page’s text, not 12 pixels', boxSize.box === boxSize.root && boxSize.box >= 16, JSON.stringify(boxSize));
   await C.page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new Error('no camera here'); }; });
@@ -1026,7 +1029,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   // sample alone (1.5 pixels each), and only the look at full size reads it. The code is held still here, so the
   // case does not lean on the luck of a swinging picture against the clock: each look of the scanner is noted with
   // its size and whether it read the code, and what counts is which look read it.
-  await C.page.locator('#page button', { hasText: 'Add from a link' }).click(); await C.page.waitForSelector('.sheet textarea');
+  await more(C.page, 'Add from a link'); await C.page.waitForSelector('.sheet textarea');
   const farLink = await longCard(own);
   await fakeCamera(C.page, farLink, 0.5, true);
   await C.page.evaluate(() => { const real = window.jsQR; window.__looks = []; window.jsQR = (data, w, h, o) => { const r = real(data, w, h, o); window.__looks.push([w, !!(r && r.data)]); return r; }; });
@@ -1061,7 +1064,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   ok('…and Undo puts back what the link overwrote: the item and the kit as they were before it', undone.value === 12345 && undone.location === 'NEW PLACE' && undone.kit === ownAll.kitSize && undone.bar === 0, JSON.stringify(undone));
 
   // ---- how a link's QR code is drawn ----
-  const qrOf = async () => { await A.page.evaluate(() => window.logiGo('gear')); await sleep(300); await A.page.locator('#page .subactions button', { hasText: 'Share…' }).click(); await A.page.locator('.sheet button:has-text("Make the link")').click(); await A.page.waitForSelector('.sheet .share-qr svg', { timeout: 8000 }); await sleep(200);
+  const qrOf = async () => { await A.page.evaluate(() => window.logiGo('gear')); await sleep(300); await more(A.page, 'Share…'); await A.page.locator('.sheet button:has-text("Make the link")').click(); await A.page.waitForSelector('.sheet .share-qr svg', { timeout: 8000 }); await sleep(200);
     const r = await A.page.evaluate(() => ({ len: document.querySelector('.sheet textarea.share-link').value.length, large: document.querySelector('.sheet .share-qr').classList.contains('large'), width: Math.round(document.querySelector('.sheet .share-qr svg').getBoundingClientRect().width), note: document.querySelector('.sheet .share-qr-note').textContent })); await A.page.keyboard.press('Escape'); await sleep(200); return r; };
   const limits = await A.page.evaluate(() => import('./js/share-data.js').then(m => ({ own: m.QR_OWN, large: m.QR_LARGE, max: m.QR_MAX })));
   const keepGear = await A.page.evaluate(() => import('./js/store.js').then(s => { const all = JSON.stringify(s.db.gear); s.update(d => { d.gear = d.gear.slice(0, 2).map(g => ({ ...g, notes: '', location: '' })); }); return all; }));
@@ -1092,7 +1095,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   await E.page.goto(BASE); await E.page.waitForSelector('#rolodex .drum-btn');
   await E.page.evaluate(() => import('./js/store.js').then(s => s.update(d => { for (let i = 0; i < 2001; i++) d.gear.push({ id: 'm' + i, name: 'Thing ' + i, category: 'Accessories', serial: '', qty: 1, value: 1, notes: '' }); })));
   await E.page.evaluate(() => window.logiGo('gear')); await sleep(600);
-  await E.page.locator('#page .subactions button', { hasText: 'Share…' }).click(); await E.page.locator('.sheet button:has-text("Make the link")').click(); await sleep(600);
+  await more(E.page, 'Share…'); await E.page.locator('.sheet button:has-text("Make the link")').click(); await sleep(600);
   ok('sharing more than 2,000 items makes no link and says to share in parts', /One link carries 2,000 items at most, and this is 2,001\. Share it in parts: one kit at a time, or pick items/.test(await E.page.locator('.sheet .share-many').innerText()) && (await E.page.locator('.sheet textarea.share-link').count()) === 0);
   await E.page.keyboard.press('Escape'); await sleep(200);
 
@@ -1308,7 +1311,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
     const R = await open(), had = errors.length;
     await R.ctx.route('**/js/share-import.js*', r => r.abort());
     await R.page.goto(BASE); await R.page.waitForSelector('#rolodex .drum-btn');
-    await R.page.locator('#page button', { hasText: 'Add from a link' }).click(); await R.page.waitForSelector('.sheet textarea');
+    await more(R.page, 'Add from a link'); await R.page.waitForSelector('.sheet textarea');
     await R.page.locator('.sheet textarea').fill(cardLink); await R.page.locator('.sheet button', { hasText: 'Show what it holds' }).click(); await sleep(1500);
     const stuck = await R.page.evaluate(() => ({ sheet: document.querySelector('.sheet')?.getAttribute('aria-label') || '', said: document.querySelector('.sheet [role=alert]')?.textContent || '', kept: (document.querySelector('.sheet textarea') || {}).value || '' }));
     errors.splice(had); // the browser's own line about the file that could not be fetched
@@ -1324,7 +1327,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
     await R.ctx.route('**/js/qr.js*', async r => { await sleep(1200); r.continue().catch(() => {}); });
     await R.page.goto(BASE); await R.page.waitForSelector('#rolodex .drum-btn');
     await R.page.evaluate(() => { const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').fillRect(0, 0, 64, 64); window.__streams = []; navigator.mediaDevices.getUserMedia = async () => { const s = c.captureStream(5); window.__streams.push(s); return s; }; });
-    await R.page.locator('#page button', { hasText: 'Add from a link' }).click(); await R.page.waitForSelector('.sheet textarea');
+    await more(R.page, 'Add from a link'); await R.page.waitForSelector('.sheet textarea');
     const scanBtn = R.page.locator('.sheet button', { hasText: 'Scan a QR code' });
     await scanBtn.click(); await sleep(250);
     if (twice) { await scanBtn.click(); await sleep(2600); }

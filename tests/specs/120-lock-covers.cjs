@@ -15,7 +15,7 @@
 // and the keyboard focus goes back to where it was once the lock screen has gone.
 // ONLY=<part of a case's name> runs just those cases, for working on one.
 const { chromium } = require('playwright');
-const { TERMS_RECORD } = require('../helpers.cjs');
+const { TERMS_RECORD, moreTool } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -906,7 +906,7 @@ const PHONE = { width: 360, height: 740 };
     const toCourse = async () => { await page.locator('.sheet .sheet-help').last().click(); await page.waitForSelector('.sheet[aria-label="Tutorials"] .card.tap'); await sleep(200); await page.locator('.sheet .card.tap', { hasText: 'Quotes & invoices, start to finish' }).click(); await sleep(400); };
     const question = async () => ({ titles: await titles(), text: await page.locator('.sheet').last().locator('.sheet-body p').first().innerText().catch(() => ''), buttons: await page.locator('.sheet').last().locator('.actions button').allInnerTexts().catch(() => []), tour: (await state(page)).tour });
     // Equipment → Import…, a pasted list, and one column put right: nothing is left to type into, and there is work to lose
-    await page.evaluate(() => window.logiGo('gear')); await page.locator('#page .subactions button', { hasText: 'Import…' }).click(); await page.waitForSelector('.sheet .gi-choose');
+    await page.evaluate(() => window.logiGo('gear')); await moreTool(page, 'Import…'); await page.waitForSelector('.sheet .gi-choose');
     await page.locator('#gi-paste').fill('Sony FX6,FX6-0001,Van\nZoom H6,H6-00003,Shelf A\nRode NTG,RD-00011,Shelf A\n'); await page.locator('.sheet .gi-use').click(); await page.waitForSelector('.sheet .gi-cols', { timeout: 20000 });
     const cols = () => page.evaluate(() => [...document.querySelectorAll('.sheet .gi-col select')].map(s => s.value).join());
     await page.locator('.sheet .gi-col select').nth(2).selectOption('notes'); await sleep(150);

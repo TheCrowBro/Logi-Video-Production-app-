@@ -12,7 +12,7 @@
 // while Vdex was locked is offered at the next unlocked start and goes with an erase.
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const OUT = process.env.S || '/tmp';
 const FIX = path.join(__dirname, '..', 'fixtures'); // read from the repository: the scratch copy the app is served from has no tests
@@ -80,7 +80,10 @@ const ODD_XLSX = zip({
   };
   const gear = page => page.evaluate(() => import('./js/store.js').then(s => JSON.parse(JSON.stringify(s.db.gear))));
   const seed = (page, list) => page.evaluate(g => import('./js/store.js').then(s => { s.update(d => { d.gear = g; d.kits = []; d.bookings = []; }); }), list);
-  const openImport = async page => { await page.evaluate(() => window.logiGo('gear')); await page.locator('#page .subactions button', { hasText: 'Import…' }).click(); await page.waitForSelector('.sheet .gi-choose'); };
+  // A tool in More (the page's menu of tools). An import leaves the page scrolled to what came in: More is brought into
+  // view first, as a finger would scroll back up to it, so the scroll is over before it is tapped.
+  const more = async (page, name) => { await page.locator('#page .more-btn').scrollIntoViewIfNeeded(); await sleep(150); await moreTool(page, name); };
+  const openImport = async page => { await page.evaluate(() => window.logiGo('gear')); await more(page, 'Import…'); await page.waitForSelector('.sheet .gi-choose'); };
   const give = (page, file) => page.setInputFiles('.sheet input.gi-file', file); // a path, or { name, mimeType, buffer }
   const named = (name, text, mimeType = 'text/csv') => ({ name, mimeType, buffer: Buffer.isBuffer(text) ? text : Buffer.from(text) });
   const paste = async (page, text) => { await page.locator('#gi-paste').fill(text); await page.locator('.sheet .gi-use').click(); };
@@ -107,15 +110,17 @@ const ODD_XLSX = zip({
   ok('an empty Equipment page offers to import a list, beside adding the first item', (await A.page.locator('#page .empty button').allInnerTexts()).join('|') === 'Add first item|📥 Import a list you already have');
   const loadedBefore = await A.page.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(n => /gear-import-ui|table-read|gear-columns/.test(n)).length);
   await A.page.evaluate(() => import('./js/store.js').then(s => s.loadSample())); await sleep(200);
-  ok('Import… sits beside the asset register export', (await A.page.locator('#page .subactions button').allInnerTexts()).slice(0, 2).join('|') === '🧾 Asset register (CSV)|📥 Import…');
-  await A.page.locator('#page .subactions button', { hasText: 'Import…' }).click(); await A.page.waitForSelector('.sheet .gi-choose'); await sleep(150);
+  await A.page.locator('#page .more-btn').click(); await A.page.locator('.more-menu').waitFor({ state: 'visible' });
+  const tools = await A.page.locator('.more-menu .more-name').allInnerTexts();
+  ok('Import… sits in More beside the asset register export', tools.includes('Import…') && tools.includes('Asset register (CSV)'), tools.join('|'));
+  await A.page.getByRole('menuitem', { name: 'Import…' }).click(); await A.page.waitForSelector('.sheet .gi-choose'); await sleep(150);
   const loadedAfter = await A.page.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(n => /gear-import-ui|table-read|gear-columns/.test(n)).length);
   ok('the import code is fetched on first use, not at start-up', loadedBefore === 0 && loadedAfter === 3, `${loadedBefore} → ${loadedAfter}`);
   const start = await A.page.evaluate(() => { const s = document.querySelector('.sheet'), b = s.querySelector('.gi-choose'), f = s.querySelector('input.gi-file'); return { role: s.getAttribute('role'), label: s.getAttribute('aria-label'), choose: b.tagName, focused: document.activeElement === b, accept: f.accept, text: s.innerText, pasteLabel: !!s.querySelector('label[for="gi-paste"]') }; });
   ok('the sheet is a labelled dialog; choosing a file is a real button that takes the focus; the paste box has a label', start.role === 'dialog' && start.label === 'Import equipment' && start.choose === 'BUTTON' && start.focused && start.pasteLabel, JSON.stringify({ ...start, text: undefined }));
   ok('it says what it takes, that nothing is added before it is checked, and that nothing leaves the device', /CSV or Excel \(\.xlsx\)/.test(start.text) && /asset register/.test(start.text) && /before anything is added/.test(start.text) && /Nothing is sent anywhere/.test(start.text) && /\.csv/.test(start.accept) && /\.xlsx/.test(start.accept));
   await A.page.keyboard.press('Escape'); await sleep(250);
-  ok('Escape closes it and the focus goes back to Import…', (await A.page.locator('.sheet').count()) === 0 && await A.page.evaluate(() => (document.activeElement.dataset || {}).fk === 'gear-import'));
+  ok('Escape closes it and the focus goes back to More, where Import… is', (await A.page.locator('.sheet').count()) === 0 && await A.page.evaluate(() => (document.activeElement.dataset || {}).fk === 'gear-more'));
 
   /* ============================== Vdex's own asset register, there and back ============================== */
   await A.page.evaluate(() => import('./js/store.js').then(s => s.update(d => {
@@ -126,7 +131,7 @@ const ODD_XLSX = zip({
     // categories of one's own that Vdex would otherwise file under its own (Power, Grip), and an item that happens to be called Total
     d.gear.push({ id: 'odd2', name: 'V-mount 98Wh', category: 'Batteries', serial: '', location: 'Flight case 2', qty: 6, value: 220, notes: '', updatedAt: 1 }, { id: 'odd3', name: 'Total', category: 'Stands', serial: '', location: '', qty: 2, value: 50, notes: '', updatedAt: 1 });
   })));
-  const [dl] = await Promise.all([A.page.waitForEvent('download'), A.page.getByRole('button', { name: 'Asset register (CSV)' }).click()]);
+  const [dl] = await Promise.all([A.page.waitForEvent('download'), more(A.page, 'Asset register (CSV)')]);
   const register = fs.readFileSync(await dl.path(), 'utf8'), regLines = register.replace(/^\uFEFF/, '').split('\r\n');
   const mine = await gear(A.page);
   ok('the register writes text that starts like a formula so that a spreadsheet will not run it', /"'=SUM\(1\+1\)\*cmd\|x"/.test(register) && /"'\+44-7700"/.test(register) && /"'@home"/.test(register) && /"'-not a formula"/.test(register));
@@ -149,7 +154,7 @@ const ODD_XLSX = zip({
   const fx6 = byName(theirs, 'Sony FX6 body'), odd = byName(theirs, '=SUM(1+1)*cmd|x');
   ok('…the last service as a line in the service log, a formula-like name as the text it was, values as numbers', (fx6.log || []).length === 1 && fx6.log[0].date === '2026-01-10' && fx6.log[0].kind === 'service' && fx6.value === 6000.5 && fx6.qty === 1 && odd.serial === '+44-7700' && odd.location === '@home' && odd.notes === '-not a formula' && odd.qty === 2, JSON.stringify([fx6.log, odd]));
   await A.page.bringToFront();
-  const [dl2] = await Promise.all([B.page.waitForEvent('download'), B.page.getByRole('button', { name: 'Asset register (CSV)' }).click()]);
+  const [dl2] = await Promise.all([B.page.waitForEvent('download'), more(B.page, 'Asset register (CSV)')]);
   const again = fs.readFileSync(await dl2.path(), 'utf8').replace(/^\uFEFF/, '').split('\r\n');
   ok('the register exported from the copy is line for line the register it was made from', again.length === regLines.length && again.length === mine.length + 2 && same(again, regLines), again.find((l, i) => l !== regLines[i]) || '');
   await B.page.locator('.undo-bar button[aria-label="Dismiss"]').click().catch(() => {});
@@ -373,7 +378,7 @@ const ODD_XLSX = zip({
   g = await gear(C.page);
   const tomb = await C.page.evaluate(() => import('./js/store.js').then(s => Object.keys(s.db.deleted).length));
   ok('Undo removes what was added and puts back what was updated, exactly', g.length === 4 && same(g.map(({ updatedAt, ...x }) => x), OWNED.map(({ updatedAt, ...x }) => x)) && tomb === 2, JSON.stringify(g.find(x => x.id === 'g1')));
-  ok('…says so, takes its bar away, and sends the focus back to Import…', /^Import undone: 2 items removed, 1 put back as it was$/.test(await text(C.page, '.toast')) && (await C.page.locator('.undo-bar').count()) === 0 && await C.page.evaluate(() => (document.activeElement.dataset || {}).fk === 'gear-import'), await text(C.page, '.toast'));
+  ok('…says so, takes its bar away, and sends the focus back to More, where Import… is', /^Import undone: 2 items removed, 1 put back as it was$/.test(await text(C.page, '.toast')) && (await C.page.locator('.undo-bar').count()) === 0 && await C.page.evaluate(() => (document.activeElement.dataset || {}).fk === 'gear-more'), await text(C.page, '.toast'));
   // an import whose items were changed or used since is only undone as far as that is safe
   await openImport(C.page);
   ok('once undone, there is nothing more to undo under Import', (await C.page.locator('.sheet .gi-last').count()) === 0);
@@ -478,11 +483,11 @@ const ODD_XLSX = zip({
   const P = await open({ width: 1200, height: 800 });
   let bigCsv = 'Item,Category,Serial number,Where,Quantity,Value each (£),Purchased,Notes\r\n';
   for (let i = 0; i < 5000; i++) bigCsv += `"Item ${i}, with a comma",${['Cameras', 'Mics', 'Lenses', 'Widgets'][i % 4]},SN-${100000 + i},Shelf ${i % 20},${1 + i % 3},"£${(1000 + i).toLocaleString('en-GB')}.50",${String(13 + i % 15).padStart(2, '0')}/0${1 + i % 9}/2023,"Note ${i}"\r\n`;
-  await P.page.evaluate(() => window.logiGo('gear')); await P.page.waitForSelector('#page .subactions');
+  await P.page.evaluate(() => window.logiGo('gear')); await P.page.waitForSelector('#page .more-btn');
   // A heartbeat: the longest wait between two ticks of a 10 ms timer is how long the page could not answer.
   await P.page.evaluate(() => { window.__gaps = []; let last = performance.now(); setInterval(() => { const now = performance.now(); window.__gaps.push(now - last); last = now; }, 10); });
   const worst = () => P.page.evaluate(() => { const w = Math.round(Math.max(0, ...window.__gaps)); window.__gaps = []; return w; });
-  await P.page.locator('#page .subactions button', { hasText: 'Import…' }).click(); await P.page.waitForSelector('.sheet .gi-choose'); await worst();
+  await more(P.page, 'Import…'); await P.page.waitForSelector('.sheet .gi-choose'); await worst();
   let t = Date.now();
   await give(P.page, named('five-thousand.csv', bigCsv)); await previewed(P.page);
   const readMs = Date.now() - t, readGap = await worst();
@@ -1024,9 +1029,9 @@ const ODD_XLSX = zip({
   for (const [width, height, light] of [[360, 740, false], [1200, 800, true]]) {
     const V = await open({ width, height, light });
     await V.page.evaluate(() => import('./js/store.js').then(s => { s.loadSample(); s.update(d => { d.gear[5].serial = 'MKH-2219004'; d.gear[7].serial = 'FT75-330218'; }); })); await sleep(200);
-    await V.page.evaluate(() => window.logiGo('gear')); await V.page.waitForSelector('#page .subactions');
-    const pageFit = await V.page.evaluate(() => { const b = [...document.querySelectorAll('#page .subactions button')].find(x => /Import/.test(x.textContent)).getBoundingClientRect(); return { h: b.height, inside: b.left >= 0 && b.right <= innerWidth, wide: document.documentElement.scrollWidth - innerWidth }; });
-    ok(`${width} px: the Import… button fits the Equipment page and is big enough to tap`, pageFit.h >= 44 && pageFit.inside && pageFit.wide <= 0, JSON.stringify(pageFit));
+    await V.page.evaluate(() => window.logiGo('gear')); await V.page.waitForSelector('#page .more-btn');
+    const pageFit = await V.page.evaluate(() => { const b = document.querySelector('#page .more-btn').getBoundingClientRect(); return { h: b.height, inside: b.left >= 0 && b.right <= innerWidth, wide: document.documentElement.scrollWidth - innerWidth }; });
+    ok(`${width} px: More, where Import… is, fits the Equipment page and is big enough to tap`, pageFit.h >= 44 && pageFit.inside && pageFit.wide <= 0, JSON.stringify(pageFit));
     await openImport(V.page); await sleep(350);
     await V.page.screenshot({ path: `${OUT}/gear-import-start-${width}.png` });
     const fit = () => V.page.evaluate(() => {
@@ -1050,7 +1055,7 @@ const ODD_XLSX = zip({
     await V.page.screenshot({ path: `${OUT}/gear-import-done-${width}.png` });
     const ub = await V.page.evaluate(() => { const b = document.querySelector('.undo-bar'), r = b.getBoundingClientRect(); return { inside: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, centred: Math.abs((r.left + r.right) / 2 - innerWidth / 2) < 2, small: [...b.querySelectorAll('button')].filter(e => e.getBoundingClientRect().height < 43.5 || e.getBoundingClientRect().width < 43.5).length, text: b.innerText.replace(/\s+/g, ' ') }; });
     ok(`${width} px: the Undo bar is on screen, centred, with buttons big enough to tap`, ub.inside && ub.centred && ub.small === 0 && /^8 added, 3 skipped Undo/.test(ub.text), JSON.stringify(ub));
-    await V.page.locator('#page .subactions button', { hasText: 'Share…' }).click(); await V.page.waitForSelector('.sheet'); await sleep(150);
+    await more(V.page, 'Share…'); await V.page.waitForSelector('.sheet'); await sleep(150);
     ok(`${width} px: the Undo bar steps aside while a sheet is open, and comes back`, !(await V.page.locator('.undo-bar').isVisible()) && await (async () => { await V.page.keyboard.press('Escape'); await sleep(200); return V.page.locator('.undo-bar').isVisible(); })());
     const aside = {};
     await V.page.locator('#menuBtn').click(); await V.page.locator('#menu').waitFor({ state: 'visible' }); await sleep(120); aside.menu = await V.page.locator('.undo-bar').isVisible();
