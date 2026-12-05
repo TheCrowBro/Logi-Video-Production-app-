@@ -1,5 +1,6 @@
 // Time records: shifts clocked against bookings, their statistics, and the hours sheet with its chart.
 import { h, sheet, toast, uid, todayISO, ymd, parseISO, fmtShort, nodes } from './util.js';
+import * as U from './util.js';
 import { personalDb as own, updatePersonal as update, subscribe, requirePaid } from './store.js';
 import { openForm } from './form.js';
 import * as native from './native.js';
@@ -72,6 +73,7 @@ export function endBreak() {
 }
 export const breakLabel = m => (BREAK_CHOICES.find(([x]) => x === m) || [m, `${m} min`])[1];
 export const currentBreak = s => (s && (s.breaks || []).find(b => !b.end)) || null;
+const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
 export const deleteShift = id => update(d => { d.shifts = d.shifts.filter(x => x.id !== id); d.deleted[id] = Date.now(); });
 
 // Manual entry or correction: date, times and a single break total.
@@ -181,9 +183,10 @@ export function hoursPanel({ bookingId = null } = {}) {
       !bookingId && shifts.length > 0 && [h('h3', null, 'By project'), projectBars(shifts)],
       h('div', { class: 'card-row' }, h('h3', null, `Days (${shifts.length})`), h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => editShift(null, bookingId) }, '+ Add hours'), shifts.length > 0 && h('button', { class: 'btn ghost small', onclick: () => exportCsv(shifts) }, '⬇ CSV'))),
       shifts.length
-        ? h('div', { class: 'list' }, shifts.map(s => h('button', { class: 'card tap hrs-shift', type: 'button', onclick: () => editShift(s) },
+        ? h('div', { class: 'list' }, shifts.map(s => holdDel(h('button', { class: 'card tap hrs-shift', type: 'button', onclick: () => editShift(s) },
           h('div', { class: 'card-row' }, h('div', null, h('strong', null, fmtShort(s.date), kindOf(s) === 'edit' && h('span', { class: 'tag' }, ' ✂ edit')), !bookingId && h('div', { class: 'muted small' }, projectName(s.bookingId))), h('span', { class: 'pill ' + (s.end ? '' : 'st-cancelled rec') }, s.end ? fmtHm(workedMs(s)) : 'running')),
-          h('div', { class: 'muted small' }, `${new Date(s.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} – ${s.end ? new Date(s.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '…'} · breaks ${fmtHm(breakMs(s))}${s.note ? ' · ' + s.note : ''}`))))
+          h('div', { class: 'muted small' }, `${new Date(s.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} – ${s.end ? new Date(s.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '…'} · breaks ${fmtHm(breakMs(s))}${s.note ? ' · ' + s.note : ''}`)),
+          'shift', [fmtShort(s.date), s.end ? fmtHm(workedMs(s)) : 'running', !bookingId && projectName(s.bookingId)].filter(Boolean).join(' · '), () => deleteShift(s.id))))
         : h('p', { class: 'muted small' }, 'No hours in this period. Start work from the booking on the day, or add hours by hand.'),
       h('p', { class: 'muted small' }, `Overtime counts anything beyond a ${standardDay()}-hour day. Change the standard day and the default approved break under Settings → Work & billing → Hours & breaks.`)));
   };

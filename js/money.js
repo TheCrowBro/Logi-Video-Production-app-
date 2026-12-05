@@ -4,6 +4,7 @@
 // summed up on the Money overview. Rates, the price list, numbering, tax and payment terms live in Settings → Work & billing → Quotes &
 // invoices.
 import { h, sheet, toast, nodes, fmtShort, fmtLong, todayISO, parseISO, ymd, uid, backBtn, parseRate, personRate } from './util.js';
+import * as U from './util.js';
 export { parseRate };
 import { db, byId, upsert, update, endOf, requirePaid, can, spaceShown, personalDb } from './store.js';
 import { openForm } from './form.js';
@@ -23,6 +24,7 @@ const DEF = { quotePrefix: 'Q-', invoicePrefix: 'INV-', nextQuote: 1, nextInvoic
   currencyCode: '', payMethods: null, paypalMe: '', venmo: '', cashtag: '', payLink: '', payLinkLabel: '', upi: '', accountName: '', iban: '', bic: '' };
 // The ways to get paid as a list (older fixed fields are read into it).
 export const payMethods = () => methodsOf(billing());
+const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
 export const billing = () => ({ ...DEF, ...(db.billing || {}) });
 export const setBilling = patch => can('admin') && update(d => { d.billing = { ...DEF, ...(d.billing || {}), ...patch, updatedAt: Date.now() }; });
 const sym = () => db.profile.currency || '$';
@@ -368,8 +370,9 @@ export function moneyPage(b, kind, go) {
         kind === 'invoice' && doc.status !== 'Void' && t.balance > 0 && h('button', { class: 'btn ghost', onclick: () => recordPayment(b, refresh) }, '💳 Record a payment'),
         kind === 'invoice' && doc.status === 'Sent' && t.balance > 0 && h('button', { class: 'btn ghost small', onclick: remind }, '⏰ Send a reminder'))],
       kind === 'invoice' && (doc.payments || []).length > 0 && h('section', { class: 'card stack pay-list' }, h('h4', null, 'Payments received'),
-        ...doc.payments.map(p => h('div', { class: 'card-row' }, h('div', null, h('strong', null, fmtMoney(p.amount)), h('div', { class: 'muted small' }, [p.date && fmtShort(p.date), methodLabel(p.method), p.note].filter(Boolean).join(' · '))),
-          h('button', { class: 'icon-btn', 'aria-label': 'Remove payment', onclick: () => { if (confirm('Remove this payment?')) removePayment(b, p.id, refresh); } }, '✕'))),
+        ...doc.payments.map(p => holdDel(h('div', { class: 'card-row' }, h('div', null, h('strong', null, fmtMoney(p.amount)), h('div', { class: 'muted small' }, [p.date && fmtShort(p.date), methodLabel(p.method), p.note].filter(Boolean).join(' · '))),
+          h('button', { class: 'icon-btn', 'aria-label': 'Remove payment', onclick: () => { if (confirm('Remove this payment?')) removePayment(b, p.id, refresh); } }, '✕')),
+          'payment', [fmtMoney(p.amount), p.date && fmtShort(p.date)].filter(Boolean).join(' · '), () => { removePayment(b, p.id, refresh); return false; })),
         h('div', { class: 'muted small' }, `Paid ${fmtMoney(t.paid)} of ${fmtMoney(t.total)} · balance ${fmtMoney(t.balance)}`)),
       h('div', { class: 'cs-paper' }, renderMoneyDoc(b, kind)),
     ] : h('div', { class: 'stack' },
@@ -447,9 +450,10 @@ function budgetCsv(b) {
 export function budgetBlock(b) {
   if (!can('money')) return null;
   const t = budgetTotals(b);
-  const line = l => h('button', { class: 'card tap budget-line', type: 'button', onclick: () => editBudgetLine(b, l) },
+  const line = l => holdDel(h('button', { class: 'card tap budget-line', type: 'button', onclick: () => editBudgetLine(b, l) },
     h('div', { class: 'card-row' }, h('div', null, h('strong', null, l.desc), h('div', { class: 'muted small' }, [`${l.qty || 0} ${unitText(l.qty, l.unit || 'item')} × ${fmtMoney(l.rate)}`, l.supplier].filter(Boolean).join(' · '))),
-      h('div', { class: 'budget-amts' }, h('span', null, fmtMoney(lineEst(l))), hasActual(l) && h('span', { class: 'small ' + (Number(l.actual) > lineEst(l) + 0.005 ? 'overdue' : 'muted') }, 'actual ' + fmtMoney(l.actual)))));
+      h('div', { class: 'budget-amts' }, h('span', null, fmtMoney(lineEst(l))), hasActual(l) && h('span', { class: 'small ' + (Number(l.actual) > lineEst(l) + 0.005 ? 'overdue' : 'muted') }, 'actual ' + fmtMoney(l.actual))))),
+    'budget line', l.desc, () => patchBooking(b, bd => { bd.lines = bd.lines.filter(x => x.id !== l.id); if (l.src) bd.skip = [...new Set([...(bd.skip || []), l.src])]; }));
   const stat = (v, l, cls = '') => h('div', { class: 'stat ' + cls }, h('b', null, v), h('span', null, l));
   return h('section', { class: 'block', id: 'bk-budget' }, h('h3', null, 'Budget'),
     h('div', { class: 'card stack' },
@@ -523,9 +527,12 @@ function payMethodsList() {
   const add = () => { let close = () => {}; ({ close } = sheet('Add a way to pay', h('div', { class: 'stack' },
     h('p', { class: 'small muted' }, 'Pick one. You can add as many as you like, and edit or remove them later.'),
     h('div', { class: 'list' }, ...PAY_TYPES.map(T => h('button', { class: 'card tap', type: 'button', onclick: () => { close(); edit({ type: T.id }, -1); } }, h('strong', null, T.name), h('div', { class: 'muted small' }, T.blurb))))))); };
+  // Only an admin's save is kept (setBilling). The way is found again in the list as it is now, by what it holds.
+  const held = (m, el) => (can('admin') ? holdDel(el, 'way to get paid', [typeOf(m.type).name, summaryOf(m)].filter(Boolean).join(' · '), () => {
+    const now = payMethods(), key = JSON.stringify(m), j = now.findIndex(x => JSON.stringify(x) === key); if (j >= 0) save(now.filter((_, k) => k !== j)); }) : el);
   return h('div', { class: 'stack pay-methods' },
-    methods.length ? h('div', { class: 'list' }, ...methods.map((m, i) => h('div', { class: 'card card-row' }, h('div', null, h('strong', null, typeOf(m.type).name), h('div', { class: 'muted small' }, summaryOf(m) || '—')),
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => edit(m, i) }, 'Edit'), h('button', { class: 'icon-btn', 'aria-label': `Remove ${typeOf(m.type).name}`, onclick: () => { if (confirm('Remove this way to pay?')) { save(methods.filter((_, j) => j !== i)); toast('Removed'); } } }, '✕')))))
+    methods.length ? h('div', { class: 'list' }, ...methods.map((m, i) => held(m, h('div', { class: 'card card-row' }, h('div', null, h('strong', null, typeOf(m.type).name), h('div', { class: 'muted small' }, summaryOf(m) || '—')),
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => edit(m, i) }, 'Edit'), h('button', { class: 'icon-btn', 'aria-label': `Remove ${typeOf(m.type).name}`, onclick: () => { if (confirm('Remove this way to pay?')) { save(methods.filter((_, j) => j !== i)); toast('Removed'); } } }, '✕'))))))
       : h('p', { class: 'muted small' }, 'No ways to pay yet: invoices show only the free text below until you add one.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: add }, '+ Add a way to pay')));
 }

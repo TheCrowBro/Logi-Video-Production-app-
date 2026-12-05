@@ -6,11 +6,13 @@
 import { h, sheet, toast, uid, parseISO } from './util.js';
 import { db, endOf, update } from './store.js';
 import * as store from './store.js';
+import * as U from './util.js';
 import { openForm } from './form.js';
 import { billing, fmtMoney } from './money.js';
 import { knownCode } from './pay.js';
 import { RATES, RATES_AS_OF } from './price-rates.js';
 
+const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
 export const CATS = ['Filming and crew', 'Equipment hire', 'Planning', 'Editing and post-production', 'Music and stock footage', 'Travel', 'Delivery and extras', 'Packages', 'Other'];
 // [key, the line as the client reads it, unit, category]. The keys match js/price-rates.js.
 export const ITEMS = [
@@ -156,8 +158,8 @@ export function openPriceList() {
       currencyNote(() => draw({ focus: 'add' })),
       ...grouped(list).map(([cat, items]) => h('details', { class: 'twirl budget-cat', open: shown.has(cat), 'data-cat': cat },
         h('summary', null, h('span', null, h('span', { class: 'twirl-name' }, cat), h('span', { class: 'twirl-sub' }, `${items.length} line${items.length === 1 ? '' : 's'}`))),
-        h('div', { class: 'twirl-body stack' }, items.map(i => (ro() ? h('div', { class: 'card price-item', 'data-id': i.id }, h('strong', null, i.desc || '—'), h('div', { class: 'muted small' }, priceText(i))) : h('button', { class: 'card tap price-item', type: 'button', 'data-id': i.id, onclick: () => edit(i) },
-          h('strong', null, i.desc || '—'), h('div', { class: 'muted small' }, priceText(i)))))))),
+        h('div', { class: 'twirl-body stack' }, items.map(i => (ro() ? h('div', { class: 'card price-item', 'data-id': i.id }, h('strong', null, i.desc || '—'), h('div', { class: 'muted small' }, priceText(i))) : holdDel(h('button', { class: 'card tap price-item', type: 'button', 'data-id': i.id, onclick: () => edit(i) },
+          h('strong', null, i.desc || '—'), h('div', { class: 'muted small' }, priceText(i))), 'price list line', i.desc || priceText(i), () => { change(list => list.filter(x => x.id !== i.id)); draw({ focus: 'add' }); })))))),
       ...(ro() ? [] : [h('div', { class: 'actions' }, h('button', { class: 'btn primary', 'data-id': 'add', onclick: () => edit(null) }, '+ Add a line')),
         h('div', { class: 'field' }, h('label', { for: 'pl-region' }, 'Typical rates from'), pick),
         h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', 'data-id': 'restart', onclick: restart }, own ? '↺ Start again from these rates' : 'Use these rates'))]),

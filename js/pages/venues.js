@@ -1,4 +1,4 @@
-import { h, empty, fmtShort, safeUrl, telUrl, parseISO, daysUntil, todayISO } from '../util.js';
+import { h, empty, fmtShort, safeUrl, telUrl, parseISO, daysUntil, todayISO, holdDelete } from '../util.js';
 import { db, byId, upsert, update, remove, activeBookings, endOf, subscribe } from '../store.js';
 import { openForm } from '../form.js';
 import { miniMap, mapButtons, hasGeo } from '../map.js';
@@ -93,11 +93,11 @@ function list(go, draw) {
     db.venues.length > 4 && h('input', { class: 'search', type: 'search', placeholder: 'Search venues…', value: S.q, 'aria-label': 'Search venues', oninput: e => { S.q = e.target.value; draw(); const i = document.querySelector('.search'); i.focus(); i.setSelectionRange(S.q.length, S.q.length); } }),
     items.length
       ? h('div', { class: 'list' }, items.map(v => h('div', { class: 'card venue-card' },
-        h('button', { class: 'card-main', type: 'button', onclick: () => go({ view: 'detail', id: v.id }) },
+        holdDelete(h('button', { class: 'card-main', type: 'button', onclick: () => go({ view: 'detail', id: v.id }) },
           h('strong', null, v.name),
           h('div', { class: 'muted small' }, [v.type, v.address && v.address.split('\n')[0]].filter(Boolean).join(' · ')),
           chips(v),
-          staleNote(v)),
+          staleNote(v)), 'venue', v.name, dropVenue(v, draw)),
         mapButtons(v))))
       : empty(db.venues.length ? 'No matches.' : 'Save the places you shoot with their rules, contacts and map pin, so you can check before you arrive.', db.venues.length ? null : h('button', { class: 'btn primary', onclick: () => editVenue({}, draw) }, 'Add a venue')));
 }
@@ -117,7 +117,7 @@ function detail(go, draw) {
     h('div', { class: 'page-head' },
       h('button', { class: 'btn ghost small', onclick: () => go({ view: 'list' }) }, '‹ Venues'),
       h('button', { class: 'btn ghost', onclick: () => editVenue(v, draw) }, 'Edit')),
-    h('div', { class: 'card hero' }, h('h2', null, v.name), h('div', { class: 'muted' }, v.type || ''), v.address && h('div', { class: 'prewrap' }, '📍 ' + v.address)),
+    holdDelete(h('div', { class: 'card hero' }, h('h2', null, v.name), h('div', { class: 'muted' }, v.type || ''), v.address && h('div', { class: 'prewrap' }, '📍 ' + v.address)), 'venue', v.name, dropVenue(v, draw)),
     miniMap(v),
     hasGeo(v.geo) || v.address ? mapButtons(v) : h('p', { class: 'muted small' }, 'Add an address or map location to get directions.'),
     v.perms && Object.keys(v.perms).length > 0 && block('Equipment rules', chips(v)),
@@ -136,4 +136,6 @@ function detail(go, draw) {
       ? h('div', { class: 'list' }, mine.map(b => h('div', { class: 'card-row card' }, h('div', null, h('strong', null, b.title), h('div', { class: 'muted small' }, fmtShort(b.date))))))
       : h('p', { class: 'muted' }, 'None booked. Choose this venue when you create a booking.')));
 }
+// As the form's Delete does; a refused change (read-only, a team's gate) stays where it was and says nothing was deleted.
+const dropVenue = (v, draw) => () => { if (!remove('venues', v.id)) return false; S.view = 'list'; draw(); };
 const block = (t, ...k) => h('section', { class: 'block' }, h('h3', null, t), ...k);
