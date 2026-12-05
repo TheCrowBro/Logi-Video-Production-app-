@@ -161,7 +161,9 @@ async function pageSet(admin, m, pages, round) {
   ok(`[${label}] every page shows the team's records and none of the member's own`, Object.entries(seen).every(([p, t]) => t.includes(TEAMNAME[p]) && !/PERSONAL-ONLY/.test(t)), Object.fromEntries(Object.entries(seen).map(([p, t]) => [p, t.slice(0, 300)])));
   // the bookings page: the tiles, the card's counts, the booking's own page
   await go(m, 'bookings'); const month = await m.page.evaluate(async () => { (await import('./js/pages/bookings.js')).showMonth(); await new Promise(r => setTimeout(r, 250)); return document.getElementById('page').innerText; });
-  ok(`[${label}] Bookings offers Money only with Money, and neither Hours nor Calendar & email in a team`, /Pipeline/.test(month) && /Call sheets/.test(month) && /Money/.test(month) === has('money') && !/Hours & statistics/.test(month) && !/Calendar & email/.test(month), month.slice(0, 400));
+  // the tools are under the page's More button: open it, read its items, close it
+  const tools = await m.page.evaluate(async () => { document.querySelector('#page .more-btn').click(); await new Promise(r => setTimeout(r, 150)); const t = [...document.querySelectorAll('.more-menu .more-name')].map(x => x.textContent).join('|'); document.querySelector('#page .more-btn').click(); await new Promise(r => setTimeout(r, 100)); return t; });
+  ok(`[${label}] Bookings offers Money only with Money, and neither Hours nor Calendar & email in a team`, /Pipeline/.test(tools) && /Call sheets/.test(tools) && /Money/.test(tools) === has('money') && !/Hours & statistics/.test(tools + month) && !/Calendar & email/.test(tools + month), [tools, month.slice(0, 400)]);
   const hires = await m.page.evaluate(() => window.vdexTeam.team.db.bookings.find(b => b.id === 'b1').hires.length);
   ok(`[${label}] the booking's card counts its equipment and crew, with or without their pages`, month.includes(`🎥 1 items · 👥 ${1 + hires} crew`), [hires, month.slice(0, 600)]);
   const detail = await openBooking(m);
@@ -468,7 +470,7 @@ async function stateGroup(browser, org, admin, m) {
   ok('in a team an import asks the team’s text quota: room while under it, none over it', r.a === true && r.b === false, r);
   // …and Import on the Equipment page says so in the team's words, before a list is chosen (not "this device")
   await go(m, 'gear');
-  r = await m.page.evaluate(async () => { const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); document.querySelectorAll('.toast').forEach(x => x.remove()); try { document.querySelector('#page [data-fk="gear-import"]').click(); await new Promise(x => setTimeout(x, 800)); return { toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), sheet: [...document.querySelectorAll('.sheet')].map(s => s.getAttribute('aria-label')).join() }; } finally { t.usage = was; } });
+  r = await m.page.evaluate(async () => { const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); document.querySelectorAll('.toast').forEach(x => x.remove()); try { document.querySelector('#page .more-btn').click(); await new Promise(x => setTimeout(x, 150)); document.querySelector('.more-menu [data-fk="gear-import"]').click(); await new Promise(x => setTimeout(x, 800)); return { toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), sheet: [...document.querySelectorAll('.sheet')].map(s => s.getAttribute('aria-label')).join() }; } finally { t.usage = was; } });
   ok('…Import over the team’s quota says the team’s storage is full, and opens nothing that would speak of this device', /team’s storage is full/.test(r.toast) && !/Import equipment/.test(r.sheet), r);
   await closeAll(m.page);
 
