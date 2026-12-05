@@ -198,7 +198,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     if (h2 === 'How clients reach you') { await page.locator('.tour-form input[data-key="phone"]').fill('+1 555 0199'); await page.locator('.tour-form input[data-key="email"]').fill('sam@example.com'); byArrow = true; }
     if (h2 === 'What is in the deck' || h2 === 'Keep the samples?') { await sleep(600); centred[h2] = await middle(); }
     if (h2 === 'Your website') { await page.locator('.tour-form input[data-key="website"]').fill('https://operator.example'); }
-    if (h2 === 'Your calendar') calCard = (await page.locator('.tour-form button[aria-label^="Connect"]').count()) === 2 && /Not ready yet/.test(await page.locator('.tour-form').innerText()) && (await page.locator('.tour-form button[aria-label^="Connect"]').first().isDisabled());
+    if (h2 === 'Your calendar') calCard = (await page.locator('.tour-form button[aria-label^="Connect"]').count()) === 1 && (await page.locator('.tour-form button[aria-label="Connect Outlook / Microsoft 365"]').count()) === 0 && /Not ready yet/.test(await page.locator('.tour-form').innerText()) && (await page.locator('.tour-form button[aria-label^="Connect"]').first().isDisabled());
     if (h2 === 'Two sample people') samplesSeen = await page.evaluate(() => import('./js/store.js').then(s => { const t = s.db.crew.find(c => c.id === 'sample-talent'), c = s.db.crew.find(x => x.id === 'sample-crew'); return !!(t && t.role === 'Talent' && t.name === 'Sample talent' && c && c.name === 'Sample crew member'); })) && !(await page.locator('.tour-spot').evaluate(el => el.classList.contains('center')));
     if (h2 === 'Keep the samples?') { await page.locator('.tour-form button', { hasText: 'Remove the samples' }).click(); await sleep(400); removed = await page.evaluate(() => import('./js/store.js').then(s => !s.db.crew.some(c => c.sample))) && /removed/.test(await page.locator('.tour-form').innerText()); }
     const label = await page.locator('.tour-actions .btn.primary').innerText();
@@ -212,7 +212,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('arrow keys do not move the walkthrough while typing in its fields', arrowStayed);
   ok('the → key pressed on Next leaves a card with a form as Next does: the phone and email typed on it were saved', seen.includes('Your website') && prof.phone === '+1 555 0199' && prof.email === 'sam@example.com', JSON.stringify(prof));
   ok('a card with nothing to point at, after one that pointed, sits in the middle of the screen with no spotlight left behind', ['What is in the deck', 'Keep the samples?'].every(t => centred[t] && centred[t].off <= 2 && centred[t].top >= 0 && centred[t].spot === '0x0'), JSON.stringify(centred));
-  ok('the calendar card offers Google and Microsoft from the card itself (greyed until sign-in is switched on), and Next skips it', calCard);
+  ok('the calendar card offers Google from the card itself (greyed until sign-in is switched on; Outlook hidden for now), and Next skips it', calCard);
   ok('the samples were added as crew (Sample talent with the Talent role) and removed again from the last card', samplesSeen && removed);
   ok('no page errors or CSP violations', errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();
