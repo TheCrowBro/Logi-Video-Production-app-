@@ -76,7 +76,10 @@ try {
   await scrollTo(page, 'CALL SHEET', 40); await sleep(500); await shot(page, 'phone-03-call-sheet.jpg'); await closeSheets(page);
   await go(page, 'gear'); await shot(page, 'phone-04-equipment.jpg');
   await go(page, 'crew'); await shot(page, 'phone-05-crew.jpg');
-  await go(page, 'field'); await sleep(800); await shot(page, 'phone-06-field.jpg');
+  // The sun graph with golden and blue hour switched on (its chips, 1.7.2), scrolled so the chips show under it
+  await page.evaluate(() => localStorage.setItem('logi-sun-marks', JSON.stringify(['sunrise', 'golden', 'sunset', 'blue'])));
+  await go(page, 'field'); await sleep(800); await page.evaluate(() => document.querySelector('.sun-now')?.scrollIntoView({ block: 'start' })); await sleep(400);
+  await shot(page, 'phone-06-field.jpg');
   await go(page, 'tcnotes');
   await page.evaluate(async () => { const t = await import('./js/pages/tcnotes.js'), s = await import('./js/store.js'); t.openPracticeLog(); s.update(d => { const l = d.logs.find(x => x.practice); if (l) { l.title = 'Harbour Brewing · A cam'; l.camera = 'FX6 · A cam'; } }); });
   await sleep(900); await shot(page, 'phone-07-timecode.jpg');
