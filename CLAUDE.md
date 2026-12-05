@@ -57,6 +57,15 @@ Who publishes what on crowmade.app:
   Never publish Little Journee's pages from here.
 - Vdex itself: https://vdex.crowmade.app, a Worker of its own, published from this repository's main branch by CI (point 3 above).
 
+## Telling the sessions that build their own sites
+
+The owner (5 December 2026): whenever an app changes in a way that may show on a site another session builds (a new feature,
+a removed one, a renamed tool or button, a new version, new screenshots, a price, a name, a link or a download), the "Cloudflare
+Website Maintenance" session tells that session with `send_message`: what changed, checked against the live app, and which
+parts of its site it may touch (text, screenshots, links). Today that is the "Videography Website" session
+(session_016kxM2zx2mu2wzDUdkGRDkk), whose laurenceofcinema.com/vdex presents Vdex. Add any other session that starts showing
+the owner's apps on a site of its own. Tell it even when the change seems small; it decides its own content.
+
 ## laurenceofcinema.com (the owner's videography website)
 
 Who decides what (the owner, 4 December 2026): the "Videography Website" session (session_016kxM2zx2mu2wzDUdkGRDkk) decides
