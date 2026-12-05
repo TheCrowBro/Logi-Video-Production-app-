@@ -11,10 +11,10 @@ try { S.declination = Number(localStorage.getItem('logi-decl')) || 0; } catch { 
 const MARKS = [
   { id: 'dawn', label: 'First light', line: 'dawn' },
   { id: 'sunrise', label: 'Sunrise', line: 'sunrise' },
-  { id: 'golden', label: 'Golden hour', band: [['sunrise', 'goldenHourEnd'], ['goldenHour', 'sunset']] },
+  { id: 'golden', label: 'Golden hour', band: [['sunrise', 'goldenHourEnd'], ['goldenHour', 'sunset']] }, // sun between the horizon and 6°
   { id: 'noon', label: 'Solar noon', line: 'solarNoon' },
   { id: 'sunset', label: 'Sunset', line: 'sunset' },
-  { id: 'blue', label: 'Blue hour', band: [['blueHour', 'blueHourEnd'], ['blueHourStart', 'blueHourDusk']] },
+  { id: 'blue', label: 'Blue hour', band: [['blueHour', 'blueHourEnd'], ['blueHourStart', 'blueHourDusk']] }, // sun between -8° and -4°
   { id: 'dusk', label: 'Last light', line: 'dusk' },
 ];
 S.marks = new Set(['sunrise', 'sunset']); // as the graph was before the chips
@@ -179,7 +179,7 @@ function sun(root) {
   }
   root.append(bar, view);
   draw();
-  timer = setInterval(() => { if (minute == null && S.date === todayISO() && getLoc() && !document.hidden && !view.querySelector('.finder.lock')) { const sel = document.activeElement; if (sel && sel.tagName === 'INPUT') return; if (fin && fin.on() && readNow) { readNow(); fin.repaint(); } else draw(); } }, 60000); // a finder that is aiming is not rebuilt (that would switch it off): only the readout moves on
+  timer = setInterval(() => { if (minute == null && S.date === todayISO() && getLoc() && !document.hidden && !view.querySelector('.finder.lock')) { const sel = document.activeElement; if (sel && sel.tagName === 'INPUT') return; if (sel && sel.closest && sel.closest('.sun-marks') && readNow) { readNow(); return; } /* a chip keeps the focus: only the readout and the graph move on */ if (fin && fin.on() && readNow) { readNow(); fin.repaint(); } else draw(); } }, 60000); // a finder that is aiming is not rebuilt (that would switch it off): only the readout moves on
   return () => { clearInterval(timer); fin && fin.stop(); };
 }
 
@@ -201,13 +201,22 @@ function arc(loc, noon, when, t) {
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'sun-svg', role: 'img', 'aria-label': 'Sun elevation through the day' });
   svg.append(el('rect', { x: 0, y: hz, width: W, height: H - hz, class: 'below' }));
   svg.append(el('line', { x1: 0, x2: W, y1: hz, y2: hz, class: 'horizon' }));
-  const at = d => d instanceof Date && !isNaN(d) ? Math.max(0, Math.min(W, X((d - base) / 6e4))) : null;
+  // A time on another day (a location far from this device's time zone, last light after midnight) is off the graph:
+  // a line for it is not drawn; a band is cut at the graph's edge.
+  const mOf = d => d instanceof Date && !isNaN(d) ? (d - base) / 6e4 : null;
+  const lineAt = d => { const m = mOf(d); return m == null || m < 0 || m > 1440 ? null : X(m); };
+  const clampX = m => X(Math.max(0, Math.min(1440, m)));
   const shown = [];
   MARKS.filter(k => S.marks.has(k.id)).forEach(k => {
     let drawn = false; // a time that never comes that day (polar night, midnight sun) draws nothing and is not named
-    if (k.band) k.band.forEach(([a, b]) => { const x1 = at(t[a]), x2 = at(t[b]); if (x1 == null || x2 == null || x2 <= x1) return;
+    // A band with one end missing that day (the sun never sets, or never sinks to -8° at midsummer) runs from the
+    // start of the graph, or to its end: it is golden or blue hour all through the night.
+    // And a day whose sun never climbs out of it (above 6°, or above -4°) has no middle: one band from morning to evening.
+    const pairs = k.band && mOf(t[k.band[0][1]]) == null && mOf(t[k.band[1][0]]) == null && mOf(t[k.band[0][0]]) != null && mOf(t[k.band[1][1]]) != null ? [[k.band[0][0], k.band[1][1]]] : k.band;
+    if (pairs) pairs.forEach(([a, b]) => { let m1 = mOf(t[a]), m2 = mOf(t[b]); if (m1 == null && m2 == null) return; if (m1 == null) m1 = 0; if (m2 == null) m2 = 1440;
+      const x1 = clampX(m1), x2 = clampX(m2); if (x2 <= x1) return;
       svg.append(el('rect', { x: x1.toFixed(1), y: top, width: (x2 - x1).toFixed(1), height: hz - top, class: `band mark-${k.id}` })); drawn = true; });
-    else { const x = at(t[k.line]); if (x != null) { svg.append(el('line', { x1: x.toFixed(1), x2: x.toFixed(1), y1: top, y2: hz + 6, class: `tick mark-${k.id}` })); drawn = true; } }
+    else { const x = lineAt(t[k.line]); if (x != null) { svg.append(el('line', { x1: x.toFixed(1), x2: x.toFixed(1), y1: top, y2: hz + 6, class: `tick mark-${k.id}` })); drawn = true; } }
     if (drawn) shown.push(k.label);
   });
   if (shown.length) svg.setAttribute('aria-label', `Sun elevation through the day, showing ${shown.join(', ')}`);

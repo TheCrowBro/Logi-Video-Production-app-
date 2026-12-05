@@ -99,6 +99,37 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('polar night: the times that never come draw nothing, and nothing breaks', polar && g3.ticks.every(c => !/mark-(sunrise|sunset)/.test(c)) && !/Golden hour|Sunset/.test(g3.label) && (await page.locator('.sun-svg').count()) === 1, JSON.stringify(g3));
   await ctx.close();
 
+  // The sun graph's edge cases, with the device on London time: a time on another day is not drawn at the edge; a band
+  // with one end missing runs to the edge; a day that never leaves blue hour gets one band, not the whole day.
+  { const c2 = await browser.newContext({ viewport: { width: 412, height: 900 }, deviceScaleFactor: 1, serviceWorkers: 'block', timezoneId: 'Europe/London' });
+    await c2.addInitScript(() => { localStorage.setItem('logi-sun-marks', JSON.stringify(['dawn', 'sunrise', 'golden', 'noon', 'sunset', 'blue', 'dusk'])); });
+    const p2 = (await open({ ctx: c2 })).page;
+    const at = async (lat, lon, date) => {
+      await p2.evaluate(([la, lo]) => localStorage.setItem('logi-loc', JSON.stringify({ lat: la, lon: lo })), [lat, lon]);
+      await p2.reload(); await p2.waitForSelector('#rolodex .drum-btn'); await p2.evaluate(() => window.logiGo('field')); await p2.waitForSelector('.sun-svg');
+      await p2.evaluate(d => { const i = document.querySelector('#page input[type=date]'); i.value = d; i.dispatchEvent(new Event('change', { bubbles: true })); }, date); await sleep(200);
+      return p2.evaluate(() => ({ bands: [...document.querySelectorAll('.sun-svg .band')].map(b => [b.getAttribute('class').replace('band mark-', ''), Number(b.getAttribute('x')), Number(b.getAttribute('x')) + Number(b.getAttribute('width'))]),
+        ticks: [...document.querySelectorAll('.sun-svg .tick')].map(b => [b.getAttribute('class').replace('tick mark-', ''), Number(b.getAttribute('x1'))]), label: document.querySelector('.sun-svg').getAttribute('aria-label') }));
+    };
+    const tokyo = await at(35.68, 139.69, '2026-12-21');
+    ok('Tokyo seen on London time: its sunrise (the evening before) is not drawn at the start of the graph', !tokyo.ticks.some(([k, x]) => k === 'sunrise' || x === 0) && !/Sunrise/.test(tokyo.label), JSON.stringify(tokyo));
+    const june = await at(61, 0, '2026-06-21');
+    const blue = june.bands.filter(b => b[0] === 'blue');
+    ok('midsummer at 61°N, where the sun never sinks to -8°: blue hour runs from the start of the night and to its end', blue.length === 2 && blue[0][1] === 0 && Math.round(blue[1][2]) === 320, JSON.stringify(june.bands));
+    const north = await at(73, 0, '2026-12-21');
+    const nb = north.bands.filter(b => b[0] === 'blue');
+    ok('polar winter at 73°N, where the sun never climbs above -4°: one blue band round noon, not the whole day', nb.length === 1 && nb[0][1] > 0 && nb[0][2] < 320 && !north.bands.some(b => b[0] === 'golden'), JSON.stringify(north.bands));
+    // The once-a-minute tick on today's date: a chip with the focus keeps it, and the time moves on.
+    await p2.clock.install(); await p2.evaluate(() => localStorage.setItem('logi-loc', JSON.stringify({ lat: 51.5, lon: -0.13 })));
+    await p2.reload(); await p2.waitForSelector('#rolodex .drum-btn'); await p2.evaluate(() => window.logiGo('field')); await p2.waitForSelector('.sun-marks');
+    await p2.evaluate(() => { window.__chip = document.querySelector('.sun-mark[data-mark="noon"]'); window.__chip.focus(); window.__svg = document.querySelector('.sun-svg'); });
+    await p2.clock.runFor(61000);
+    const tick = await p2.evaluate(() => ({ kept: document.activeElement === window.__chip && window.__chip.isConnected, moved: !window.__svg.isConnected }));
+    ok('a chip keeps the focus through the minute tick, which still moves the graph on', tick.kept && tick.moved, JSON.stringify(tick));
+    await p2.evaluate(() => document.activeElement.blur()); await p2.clock.runFor(61000);
+    ok('…and without a chip focused the tick rebuilds the page as before', await p2.evaluate(() => !window.__chip.isConnected));
+    await c2.close(); }
+
   // 3 and 4. Calendar & email
   const o = await open({ width: 360, height: 800, scheme: 'light' });
   await o.page.evaluate(() => import('./js/calendar.js').then(m => m.openCalendarSheet())); await o.page.waitForSelector('.sheet .cloud-choices');
