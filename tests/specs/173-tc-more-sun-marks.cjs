@@ -119,6 +119,15 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     const north = await at(73, 0, '2026-12-21');
     const nb = north.bands.filter(b => b[0] === 'blue');
     ok('polar winter at 73°N, where the sun never climbs above -4°: one blue band round noon, not the whole day', nb.length === 1 && nb[0][1] > 0 && nb[0][2] < 320 && !north.bands.some(b => b[0] === 'golden'), JSON.stringify(north.bands));
+    const hm = x => x / 320 * 1440; // graph x to minutes after midnight
+    const far = await at(70, 150, '2026-06-21');
+    const fg = far.bands.filter(b => b[0] === 'golden');
+    ok('70°N 150°E on London time at midsummer: golden hour only where the sun is low (about 13:00 to 17:07), not to midnight', fg.length === 1 && Math.abs(hm(fg[0][1]) - 779) < 15 && Math.abs(hm(fg[0][2]) - 1027) < 15, JSON.stringify(far.bands.map(b => [b[0], Math.round(hm(b[1])), Math.round(hm(b[2]))])));
+    const wrap = await at(73, 170, '2026-12-21');
+    const wb = wrap.bands.filter(b => b[0] === 'blue');
+    ok('73°N 170°E: a blue hour crossing London’s midnight shows at both ends of the graph', wb.length === 2 && wb[0][1] === 0 && Math.round(wb[1][2]) === 320, JSON.stringify(wb.map(b => [Math.round(hm(b[1])), Math.round(hm(b[2]))])));
+    const pole = await at(88.5, 0, '2026-03-28');
+    ok('near the pole at the equinox: golden hour all day is one band across the graph', pole.bands.filter(b => b[0] === 'golden').length === 1 && pole.bands.some(b => b[0] === 'golden' && b[1] === 0 && Math.round(b[2]) === 320), JSON.stringify(pole.bands));
     // The once-a-minute tick on today's date: a chip with the focus keeps it, and the time moves on.
     await p2.clock.install(); await p2.evaluate(() => localStorage.setItem('logi-loc', JSON.stringify({ lat: 51.5, lon: -0.13 })));
     await p2.reload(); await p2.waitForSelector('#rolodex .drum-btn'); await p2.evaluate(() => window.logiGo('field')); await p2.waitForSelector('.sun-marks');

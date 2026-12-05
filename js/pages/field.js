@@ -7,14 +7,15 @@ const TOOLS = [['sun', '☀ Sun'], ['polaris', '★ Polaris'], ['wb', '🌡 WB']
 const S = { tool: 'sun', date: null, declination: 0 };
 try { S.declination = Number(localStorage.getItem('logi-decl')) || 0; } catch { /* ignore */ }
 // The times the sun graph can show, each switched on or off with a chip under the graph and remembered on this device.
-// band: [from, to] pairs of getTimes() names, shaded; line: one getTimes() name, a line from the top to the horizon.
+// band: the sun's altitudes [low, high] in degrees, shaded wherever the sun is between them; line: one getTimes() name,
+// a line from the top to the horizon.
 const MARKS = [
   { id: 'dawn', label: 'First light', line: 'dawn' },
   { id: 'sunrise', label: 'Sunrise', line: 'sunrise' },
-  { id: 'golden', label: 'Golden hour', band: [['sunrise', 'goldenHourEnd'], ['goldenHour', 'sunset']] }, // sun between the horizon and 6°
+  { id: 'golden', label: 'Golden hour', band: [-0.833, 6] }, // the sun between the horizon and 6°
   { id: 'noon', label: 'Solar noon', line: 'solarNoon' },
   { id: 'sunset', label: 'Sunset', line: 'sunset' },
-  { id: 'blue', label: 'Blue hour', band: [['blueHour', 'blueHourEnd'], ['blueHourStart', 'blueHourDusk']] }, // sun between -8° and -4°
+  { id: 'blue', label: 'Blue hour', band: [-8, -4] }, // the sun between -8° and -4°
   { id: 'dusk', label: 'Last light', line: 'dusk' },
 ];
 S.marks = new Set(['sunrise', 'sunset']); // as the graph was before the chips
@@ -201,20 +202,29 @@ function arc(loc, noon, when, t) {
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'sun-svg', role: 'img', 'aria-label': 'Sun elevation through the day' });
   svg.append(el('rect', { x: 0, y: hz, width: W, height: H - hz, class: 'below' }));
   svg.append(el('line', { x1: 0, x2: W, y1: hz, y2: hz, class: 'horizon' }));
-  // A time on another day (a location far from this device's time zone, last light after midnight) is off the graph:
-  // a line for it is not drawn; a band is cut at the graph's edge.
-  const mOf = d => d instanceof Date && !isNaN(d) ? (d - base) / 6e4 : null;
-  const lineAt = d => { const m = mOf(d); return m == null || m < 0 || m > 1440 ? null : X(m); };
-  const clampX = m => X(Math.max(0, Math.min(1440, m)));
+  // A line's time on another day (a location far from this device's time zone, last light after midnight) is off the
+  // graph and not drawn.
+  const lineAt = d => { const m = d instanceof Date && !isNaN(d) ? (d - base) / 6e4 : null; return m == null || m < 0 || m > 1440 ? null : X(m); };
+  // A band is wherever the sun's altitude is in its range, read every 5 minutes with the edges worked out between two
+  // readings: right whatever the location's time zone, through midnight, at midsummer and in polar winter alike.
+  const STEP = 5, alts = [];
+  for (let m = 0; m <= 1440; m += STEP) alts.push(getPosition(new Date(base.getTime() + m * 6e4), loc.lat, loc.lon).altitude);
+  const runs = ([lo, hi]) => {
+    const inside = a => a >= lo && a <= hi, out = [];
+    const edge = (i, a0, a1) => { const b = (a0 < lo) !== (a1 < lo) ? lo : hi; return (i + (a1 === a0 ? 0 : (b - a0) / (a1 - a0))) * STEP; };
+    let from = inside(alts[0]) ? 0 : null;
+    for (let i = 0; i < alts.length - 1; i++) {
+      const a0 = alts[i], a1 = alts[i + 1];
+      if (from == null && inside(a1)) from = edge(i, a0, a1);
+      else if (from != null && !inside(a1)) { out.push([from, edge(i, a0, a1)]); from = null; }
+    }
+    if (from != null) out.push([from, 1440]);
+    return out;
+  };
   const shown = [];
   MARKS.filter(k => S.marks.has(k.id)).forEach(k => {
     let drawn = false; // a time that never comes that day (polar night, midnight sun) draws nothing and is not named
-    // A band with one end missing that day (the sun never sets, or never sinks to -8° at midsummer) runs from the
-    // start of the graph, or to its end: it is golden or blue hour all through the night.
-    // And a day whose sun never climbs out of it (above 6°, or above -4°) has no middle: one band from morning to evening.
-    const pairs = k.band && mOf(t[k.band[0][1]]) == null && mOf(t[k.band[1][0]]) == null && mOf(t[k.band[0][0]]) != null && mOf(t[k.band[1][1]]) != null ? [[k.band[0][0], k.band[1][1]]] : k.band;
-    if (pairs) pairs.forEach(([a, b]) => { let m1 = mOf(t[a]), m2 = mOf(t[b]); if (m1 == null && m2 == null) return; if (m1 == null) m1 = 0; if (m2 == null) m2 = 1440;
-      const x1 = clampX(m1), x2 = clampX(m2); if (x2 <= x1) return;
+    if (k.band) runs(k.band).forEach(([m1, m2]) => { const x1 = X(m1), x2 = X(m2); if (x2 - x1 < 0.5) return;
       svg.append(el('rect', { x: x1.toFixed(1), y: top, width: (x2 - x1).toFixed(1), height: hz - top, class: `band mark-${k.id}` })); drawn = true; });
     else { const x = lineAt(t[k.line]); if (x != null) { svg.append(el('line', { x1: x.toFixed(1), x2: x.toFixed(1), y1: top, y2: hz + 6, class: `tick mark-${k.id}` })); drawn = true; } }
     if (drawn) shown.push(k.label);
