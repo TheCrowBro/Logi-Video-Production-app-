@@ -46,8 +46,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     const r = await walk(btn); ok(`${name}: ${r.cards} steps, ${r.spots} highlighted, ends on Done at ${r.cards} / ${r.cards}`, r.cards >= min && r.spots >= min && r.closed && r.label === 'Done' && r.counter === `${r.cards} / ${r.cards}`, `${r.counter} · ${r.label} · ` + r.titles.join(' · '));
     if (must.length) ok(`${name}: the walkthrough shows ${must.map(t => `“${t}”`).join(', ')}`, must.every(t => r.titles.includes(t)), 'missing: ' + (must.filter(t => !r.titles.includes(t)).join(' · ') || 'none') + ' — walked: ' + r.titles.join(' · '));
   };
-  const MUST = { Crew: ['Add from a link', 'Filter by group, then by role', 'Roles'], Equipment: ['Asset register, importing, sharing and adding'] };
-  await page.evaluate(() => window.logiGo('bookings')); await sleep(400); await expect('Bookings calendar', 4, '#helpBtn', ['Add from a link']);
+  const MUST = { Crew: ['More: Add from a link', 'Filter by group, then by role', 'Roles'], Equipment: ['More: gear lists, importing, sharing and the asset register'] };
+  await page.evaluate(() => window.logiGo('bookings')); await sleep(400); await expect('Bookings calendar', 4, '#helpBtn', ['New bookings', 'More']);
   await page.evaluate(() => document.querySelector('.bk-month .cal .day.has')?.click()); await sleep(400); await expect('A day', 2);
   // open the Harbour booking whatever today's date is: back to the month, then its card in Next up (or its day)
   await page.evaluate(() => { const back = [...document.querySelectorAll('#page .page-head button')].find(b => /Calendar/.test(b.textContent)); if (back) back.click(); }); await sleep(300);

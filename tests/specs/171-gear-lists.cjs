@@ -17,7 +17,7 @@
 // a booking with only rented kit, the region from the first language, and the open list redrawn (never under a press).
 const { chromium } = require('playwright');
 const fs = require('fs');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const S = process.env.S || '/tmp';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -131,9 +131,9 @@ const readPdf = buf => {
   {
     const { ctx, page } = await open({ locale: 'en-US', scheme: 'light' });
     await page.evaluate(() => window.logiGo('gear')); await sleep(400);
-    const before = await download(page, () => page.getByRole('button', { name: 'Asset register (CSV)' }).click());
+    const before = await download(page, () => moreTool(page, 'Asset register (CSV)'));
     ok('9. the asset register is still there, as it was (values and all)', /^﻿?"Item","Category","Serial number","Where","Quantity","Value each/.test(before.buf.toString('utf8').replace(/^﻿/, '')) && /vdex-asset-register-/.test(before.name));
-    await page.getByRole('button', { name: 'Gear list…' }).click(); await page.waitForSelector('.gl-builder');
+    await moreTool(page, 'Gear list…'); await page.waitForSelector('.gl-builder');
     ok('2b. the Equipment page’s Gear list… opens the builder', await page.getByRole('dialog', { name: 'Gear list' }).count() === 1);
     ok('screen reader: the kits and the equipment are named groups', await page.getByRole('group', { name: 'Kits' }).count() === 1 && await page.getByRole('group', { name: 'Equipment' }).count() === 1);
     await page.getByRole('button', { name: 'Print' }).click(); await sleep(200);
@@ -163,7 +163,7 @@ const readPdf = buf => {
     await page.keyboard.press('Escape'); await sleep(200);
 
     // the whole inventory: every item at the quantity owned; and the spreadsheet with serial numbers
-    await page.getByRole('button', { name: 'Gear list…' }).click(); await page.waitForSelector('.gl-builder');
+    await moreTool(page, 'Gear list…'); await page.waitForSelector('.gl-builder');
     await page.getByLabel(/Whole inventory/).check(); await sleep(150);
     const all = await page.evaluate(() => import('./js/store.js').then(s => s.db.gear.length));
     ok('3. Whole inventory ticks every item', await page.locator('.gl-items input[type=checkbox]:checked').count() === all);
@@ -293,7 +293,8 @@ const readPdf = buf => {
 
     // the builder: kits counted as their cards count them; Whole inventory follows the items, and unticking it clears the kits too
     await page.evaluate(() => window.logiGo('gear')); await sleep(400);
-    await page.getByRole('button', { name: 'Gear list…' }).click(); await page.waitForSelector('.gl-builder');
+    await page.locator('#page .more-btn').scrollIntoViewIfNeeded(); await sleep(150); // the page is still scrolled down from the booking; More is reached on screen, as a person would
+    await moreTool(page, 'Gear list…'); await page.waitForSelector('.gl-builder');
     const kits = page.getByRole('group', { name: 'Kits' });
     ok('the builder counts a kit as its card does (Interview set: 8 items, the light ×2)', /Interview set\s*8 items/.test(await kits.innerText()), (await kits.innerText()).replace(/\n/g, ' | '));
     await kits.getByLabel(/Interview set/).check(); await sleep(100);
@@ -315,7 +316,7 @@ const readPdf = buf => {
     const { ctx, page } = await open({ locale: 'en-GB', scheme: 'dark' });
     await page.evaluate(() => import('./js/store.js').then(s => { for (let i = 1; i <= 40; i++) s.upsert('gear', { name: `Memory card ${i}`, category: 'Media', qty: 1 }); }));
     await page.evaluate(() => window.logiGo('gear')); await sleep(400);
-    await page.getByRole('button', { name: 'Gear list…' }).click(); await page.waitForSelector('.gl-builder');
+    await moreTool(page, 'Gear list…'); await page.waitForSelector('.gl-builder');
     await page.getByLabel(/Whole inventory/).check(); await sleep(150);
     // printing is held open (no afterprint) while Chromium lays the pages out
     await page.evaluate(() => { window.print = () => {}; });
