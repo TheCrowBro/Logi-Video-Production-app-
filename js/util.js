@@ -350,3 +350,15 @@ export function hold(el, ms, fn, { ignore = 'button, a, input, select, textarea,
   el.addEventListener('contextmenu', e => { if (timer || el.dataset.held) e.preventDefault(); }); // the browser's own long-press menu would end the hold early
 }
 export const wasHeld = el => { if (!el.dataset.held) return false; delete el.dataset.held; return true; };
+// Phones: press and hold an item for three seconds to delete it, after an "Are you sure?", as a booking card does.
+// what: 'crew member'; name: what it is called; del: deletes it. Elsewhere its Delete buttons are the way.
+export function holdDelete(el, what, name, del) {
+  if (!matchMedia('(pointer: coarse)').matches) return el;
+  el.classList.add('hold-del');
+  hold(el, 3000, () => { navigator.vibrate?.(20);
+    const { close } = sheet(`Delete this ${what}?`, h('div', { class: 'stack' }, name && h('p', null, h('strong', null, name)), h('p', { class: 'small muted' }, 'Are you sure? This cannot be undone.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => { close(); if (del() !== false) toast(`${what[0].toUpperCase() + what.slice(1)} deleted`); } }, '🗑 Delete'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Keep it')))); });
+  el.addEventListener('click', e => { if (wasHeld(el)) { e.stopImmediatePropagation(); e.preventDefault(); } }, true); // the tap the hold ends in
+  return el;
+}
