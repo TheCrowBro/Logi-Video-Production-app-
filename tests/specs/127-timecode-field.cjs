@@ -5,7 +5,7 @@
 // range tools let go of the compass, the camera and the microphone when they are left (and only then).
 const { chromium } = require('playwright');
 const fs = require('fs');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -216,7 +216,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // ---- the Link sheet: closed with a code showing, it can be started again; unlinked, it says so ----
   await openLog(page, 'L1');
-  const linkBtn = p => p.locator('.page-head').getByRole('button', { name: /^🔗/ });
+  // Link device: a button in a log's head; on the logs page it is under More until a device is linked (1.7.2)
+  const linkBtn = p => ({ click: async () => { const b = p.locator('.page-head').getByRole('button', { name: /^🔗/ }); if (await b.count()) return b.first().click(); return moreTool(p, 'Link device'); } });
   await linkBtn(page).click(); await sleep(300);
   await page.getByRole('button', { name: 'Show a code' }).click(); await page.waitForSelector('.sheet .link-text', { timeout: 15000 });
   await closeSheet(page);

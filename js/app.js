@@ -47,7 +47,7 @@ let menu = null;
 // A part loaded later that fails: when a new version of Vdex has arrived since this page opened (its files may no longer
 // fit the ones already running), reloading is the cure, not the connection.
 const notLoaded = what => toast(updateState().ready ? `Vdex has been updated: reload to open ${what}.` : `${what[0].toUpperCase() + what.slice(1)} could not be loaded. Check the connection and try again.`);
-const openMenu = opts => import('./menu.js').then(m => { menu = m; m.openMenu(opts); }, e => { console.error(e); notLoaded('the menu'); });
+const openMenu = opts => (window.logiMore?.close(), import('./menu.js')).then(m => { menu = m; m.openMenu(opts); }, e => { console.error(e); notLoaded('the menu'); });
 menuBtn.addEventListener('click', () => openMenu());
 window.logiMenu = { open: openMenu, close: () => { if (menu) menu.closeMenu(); }, isOpen: () => !!menu && menu.isOpen() };
 // The search control beside it opens the search across everything (js/search.js, fetched on first use). "/" when not
@@ -98,6 +98,7 @@ let cleanup = null;
 
 let showing = Promise.resolve(), showToken = 0;
 function show(i, dir = 0) {
+  window.logiMore?.close(); // a page's More menu goes with its page
   const token = ++showToken;
   current = i;
   if (tabs === mine) try { localStorage.setItem('logi-tab', String(i)); } catch { /* private mode */ }

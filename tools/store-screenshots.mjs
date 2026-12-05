@@ -69,19 +69,22 @@ const closeSheets = async page => { for (let i = 0; i < 3 && (await page.locator
 try {
   // Phone
   let { ctx, page } = await open({ width: 360, height: 640, scale: 3, mobile: true });
-  await go(page, 'bookings'); await scrollTo(page, '.bk-tiles', 8); await sleep(700); await shot(page, 'phone-01-bookings.jpg');
+  await go(page, 'bookings'); await scrollTo(page, '.bk-home .page-head', 8); await sleep(700); await shot(page, 'phone-01-bookings.jpg'); // the heading with More and + New, then the calendar
   await openBooking(page); await top(page); await shot(page, 'phone-02-booking.jpg');
   await page.getByRole('button', { name: /Call sheet$/ }).first().click(); await sleep(1500); // the booking's call sheet, a view of its own
   await page.waitForFunction(() => !/Checking the forecast/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
   await scrollTo(page, 'CALL SHEET', 40); await sleep(500); await shot(page, 'phone-03-call-sheet.jpg'); await closeSheets(page);
   await go(page, 'gear'); await shot(page, 'phone-04-equipment.jpg');
   await go(page, 'crew'); await shot(page, 'phone-05-crew.jpg');
-  await go(page, 'field'); await sleep(800); await shot(page, 'phone-06-field.jpg');
+  // The sun graph with golden and blue hour switched on (its chips, 1.7.2), scrolled so the chips show under it
+  await page.evaluate(() => localStorage.setItem('logi-sun-marks', JSON.stringify(['sunrise', 'golden', 'sunset', 'blue'])));
+  await go(page, 'field'); await sleep(800); await page.evaluate(() => document.querySelector('.sun-now')?.scrollIntoView({ block: 'start' })); await sleep(400);
+  await shot(page, 'phone-06-field.jpg');
   await go(page, 'tcnotes');
   await page.evaluate(async () => { const t = await import('./js/pages/tcnotes.js'), s = await import('./js/store.js'); t.openPracticeLog(); s.update(d => { const l = d.logs.find(x => x.practice); if (l) { l.title = 'Harbour Brewing · A cam'; l.camera = 'FX6 · A cam'; } }); });
   await sleep(900); await shot(page, 'phone-07-timecode.jpg');
   await go(page, 'bookings'); await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.showMonth())); await sleep(600);
-  await page.getByRole('button', { name: /Money$/ }).first().click(); await sleep(1200);
+  await page.locator('[data-fk="bk-more"]').first().click(); await page.getByRole('menuitem', { name: 'Money' }).click(); await sleep(1200); // Bookings → More → Money (1.7.1)
   await shot(page, 'phone-08-money.jpg');
   await ctx.close();
   // Tablet

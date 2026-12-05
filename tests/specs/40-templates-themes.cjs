@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { acceptTerms, openSetting, menuClick } = require('../helpers.cjs');
+const { acceptTerms, openSetting, menuClick, moreTool } = require('../helpers.cjs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -77,7 +77,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // ---- a new booking from the template ----
   await page.evaluate(() => window.logiGo('bookings')); await sleep(400);
-  await page.getByRole('button', { name: 'From template' }).first().click(); await page.waitForSelector('.sheet .card.tap');
+  await moreTool(page, 'From template'); await page.waitForSelector('.sheet .card.tap');
   await page.locator('.sheet .card.tap', { hasText: 'Car shoot' }).click(); await page.waitForSelector('.sheet form');
   const bf = page.locator('.sheet').last();
   const pre = { type: await bf.locator('.field:has(label:has-text("Job type")) select').inputValue(), start: await bf.locator('input[data-key="start"]').inputValue(), end: await bf.locator('input[data-key="end"]').inputValue(), brk: await bf.locator('input[data-key="breakMinutes"]').inputValue(), kit: await bf.locator('.field:has(label:has-text("Kits")) input[type=checkbox]').first().isChecked(), crew: await bf.locator('.field:has(label:has-text("Crew")) input[type=checkbox]').first().isChecked() };

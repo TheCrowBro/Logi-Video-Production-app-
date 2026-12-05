@@ -285,6 +285,7 @@ export function coverAll(screen) {
 function showLock(notice = '') {
   if (S.screen) return;
   window.logiMenu?.close(); // the menu is not left open behind the lock
+  window.logiMore?.close(); // nor a page's More menu
   window.logiSearch?.close(true); // nor the search, which also forgets what was typed and found
   lockIs(true); S.entry = '';
   // The PIN's length is read each time it is needed, never kept: the PIN can change while this screen is up (in another

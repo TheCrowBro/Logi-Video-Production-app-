@@ -155,12 +155,74 @@ export function unpressed(draw) {
   held.delete(draw); draw();
 }
 
+// "More": a page's less-used tools in a menu under one button, so the top of the page stays clean. items: { ico, label,
+// sub (a line on what it does), onclick, fk } (falsy ones left out). The menu is the page's: it opens under the button
+// (above it where there is no room below), never off the side of a narrow screen; the arrows, Home and End move in it,
+// Escape closes it and puts the focus back on the button, Tab or a tap anywhere else closes it. Choosing a tool closes
+// the menu and puts the focus on the button first, so a sheet the tool opens gives the focus back to it (data-fk finds
+// the button again after a redraw).
+let moreOpen = null, moreSubs = 0;
+export function closeMore(focus = false) {
+  const m = moreOpen; if (!m) return; moreOpen = null;
+  if (!focus && m.el.contains(document.activeElement)) focus = true; // the focus is never left on a menu that is gone
+  m.off(); m.el.remove(); m.btn.setAttribute('aria-expanded', 'false');
+  if (focus) { const b = m.btn.isConnected ? m.btn : m.fk && document.querySelector(`[data-fk="${CSS.escape(m.fk)}"]`); if (b) b.focus({ preventScroll: true }); }
+}
+function openMore(btn, list, name) {
+  if (moreOpen && moreOpen.btn === btn) return closeMore(true);
+  closeMore(false);
+  const fk = btn.dataset.fk || '';
+  const el = h('div', { class: 'more-menu', role: 'menu', 'aria-label': name },
+    list.map(it => { const n = ++moreSubs, sid = it.sub ? `more-sub-${n}` : null; // the item's name is its name alone; the line under it describes it
+      return h('button', { class: 'more-item', type: 'button', role: 'menuitem', tabindex: '-1', 'data-fk': it.fk || null, 'aria-labelledby': `more-name-${n}`, 'aria-describedby': sid, onclick: () => { closeMore(true); it.onclick(); } },
+        h('span', { class: 'more-ico', 'aria-hidden': 'true' }, it.ico || ''),
+        h('span', { class: 'more-text' }, h('span', { class: 'more-name', id: `more-name-${n}` }, it.label), it.sub && h('span', { class: 'more-sub', id: sid }, it.sub))); }));
+  const items = () => [...el.querySelectorAll('[role=menuitem]')];
+  el.addEventListener('keydown', e => {
+    const all = items(), at = all.indexOf(document.activeElement);
+    e.stopPropagation(); // every key in the menu is the menu's: ← and → must not turn the drum to another page under it
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMore(true); }
+    else if (e.key === 'Tab') { e.preventDefault(); closeMore(true); }
+    else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); all[e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length].focus({ preventScroll: true }); }
+  });
+  // A scroll closes it only when the page (or a box holding More) really moved since it opened: a scroll event still on
+  // its way from a scroll that ended just before the tap (the page brought More into view) is not a move.
+  const x0 = scrollX, y0 = scrollY;
+  const away = e => { if (!el.contains(e.target) && !btn.contains(e.target)) closeMore(false); };
+  const gone = () => closeMore(false);
+  const scrolled = e => { const t = e.target; if (t && t.nodeType === 1) { if (!el.contains(t) && t.contains(btn)) closeMore(false); } else if (Math.abs(scrollX - x0) > 2 || Math.abs(scrollY - y0) > 2) closeMore(false); };
+  // Its button drawn again (a sync, a change in the store) or gone (another page): the menu goes with it.
+  let watch = 0; const look = () => { if (!btn.isConnected) closeMore(false); else watch = requestAnimationFrame(look); };
+  document.addEventListener('pointerdown', away, true); addEventListener('resize', gone); addEventListener('blur', gone); addEventListener('scroll', scrolled, { passive: true, capture: true });
+  const off = () => { cancelAnimationFrame(watch); document.removeEventListener('pointerdown', away, true); removeEventListener('resize', gone); removeEventListener('blur', gone); removeEventListener('scroll', scrolled, { capture: true }); };
+  moreOpen = { el, btn, fk, off };
+  if (covered()) el.inert = true;
+  document.body.append(el);
+  const r = btn.getBoundingClientRect(), w = el.offsetWidth, hgt = el.offsetHeight, below = innerHeight - r.bottom - 8, above = r.top - 8;
+  const up = hgt > below && above > below;
+  el.style.maxHeight = `${Math.max(120, Math.floor((up ? above : below) - 6))}px`;
+  el.style.top = up ? `${Math.round(Math.max(8, r.top - 6 - Math.min(hgt, above - 6)))}px` : `${Math.round(r.bottom + 6)}px`;
+  el.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8)))}px`;
+  btn.setAttribute('aria-expanded', 'true');
+  items()[0]?.focus({ preventScroll: true });
+  watch = requestAnimationFrame(look);
+}
+window.logiMore = { close: closeMore, isOpen: () => !!moreOpen }; // the lock, the menu, the search and a page change close it
+export function moreButton(items, { name = 'More tools', fk = null } = {}) {
+  const list = items.filter(Boolean);
+  if (!list.length) return null;
+  const btn = h('button', { class: 'btn ghost more-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': name, 'data-fk': fk, onclick: () => openMore(btn, list, name),
+    onkeydown: e => { if (e.key === 'ArrowDown' && !moreOpen) { e.preventDefault(); openMore(btn, list, name); } } },
+    h('span', { class: 'more-dots', 'aria-hidden': 'true' }, '⋯'), 'More');
+  return btn;
+}
+
 const sheetStack = []; // open sheets, newest last: only the top one answers Escape and keeps Tab inside it
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select,textarea,[tabindex]:not([tabindex="-1"])';
 
 // Modal bottom sheet: traps focus, restores it on close, hides the page from assistive tech while open.
 export function sheet(title, body, { onClose, dismissOnBackdrop = true } = {}) {
-  window.logiMenu?.close(); window.logiSearch?.close(); // a sheet never opens over the menu or the search: they close first, and the focus comes back to their button
+  window.logiMenu?.close(); window.logiSearch?.close(); closeMore(false); // a sheet never opens over the menu or the search: they close first, and the focus comes back to their button
   const opener = document.activeElement;
   // If a redraw replaces the opener while the sheet is open, its stand-in (same data-fk) gets the focus back.
   const fk = opener && opener.closest && opener.closest('[data-fk]') ? opener.closest('[data-fk]').dataset.fk : null;

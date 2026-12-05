@@ -120,8 +120,11 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.getByRole('button', { name: '‹ Calendar' }).click(); await sleep(300);
   ok('…and Back goes back to 3 days', (await views()).includes('3 days*'));
   await press('day');
-  const own = await page.evaluate(() => ({ h1: (document.querySelector('#page h1') || {}).textContent || null, tiles: document.querySelectorAll('.bk-dayview .bk-tiles .tile').length, link: !!document.querySelector('.bk-dayview .bk-add-link'), next: !!document.querySelector('.bk-dayview .bk-next-head'), back: !!document.querySelector('.bk-dayview .page-head .back-btn'), list: !!document.querySelector('.bk-dayview .bk-day-head') }));
-  ok('Day as the chosen view is the Bookings page: its heading, tiles, Add from a link, the day’s list and Next up, no Back', own.h1 === 'Bookings' && own.tiles >= 3 && own.link && own.next && own.list && !own.back, JSON.stringify(own));
+  // the tools and Add from a link are under the heading's More (js/util.js moreButton)
+  const own = await page.evaluate(() => ({ h1: (document.querySelector('#page h1') || {}).textContent || null, more: !!document.querySelector('.bk-dayview .page-head .more-btn'), next: !!document.querySelector('.bk-dayview .bk-next-head'), back: !!document.querySelector('.bk-dayview .page-head .back-btn'), list: !!document.querySelector('.bk-dayview .bk-day-head') }));
+  await page.locator('.bk-dayview .page-head .more-btn').click(); await page.waitForSelector('.more-menu');
+  own.tools = await page.locator('.more-menu [role=menuitem] .more-name').allInnerTexts(); await page.keyboard.press('Escape'); await sleep(150);
+  ok('Day as the chosen view is the Bookings page: its heading, More with the tools and Add from a link, the day’s list and Next up, no Back', own.h1 === 'Bookings' && own.more && own.tools.length >= 4 && ['Pipeline', 'Call sheets', 'Add from a link'].every(t => own.tools.includes(t)) && own.next && own.list && !own.back, JSON.stringify(own));
   await page.reload(); await page.waitForSelector('#rolodex .drum-btn'); await page.evaluate(() => window.logiGo('bookings')); await sleep(500);
   ok('…and Vdex opens on it after a reload', (await views()).endsWith('Day*') && (await page.locator('.bk-dayview.bk-home h1').count()) === 1);
   // ---- 8. the Bookings calendar tutorial points at the calendar whatever the saved view (Day too) ----
@@ -142,13 +145,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     return titles;
   };
   let walked = await tutorial('Bookings calendar');
-  ok('saved view Day: the Bookings calendar tutorial walks all eight steps', walked.length === 8 && walked[0] === 'Your calendar' && walked.includes('Tools for all your shoots') && walked.includes('Next up'), walked.join(' · '));
+  ok('saved view Day: the Bookings calendar tutorial walks all seven steps', walked.length === 7 && walked[0] === 'Your calendar' && walked.includes('More') && walked.includes('Next up'), walked.join(' · '));
   walked = await tutorial('A day');
   ok('…and the A day tutorial shows the hours', walked.includes('The hours') && walked.includes('Views'), walked.join(' · '));
   await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('cv-a'))); await page.waitForSelector('.bk-detail');
   await page.locator('.bk-detail .page-head .back-btn').click(); await sleep(300);
   walked = await tutorial('Bookings calendar');
-  ok('…from a day opened from the calendar too', walked.length === 8, walked.join(' · '));
+  ok('…from a day opened from the calendar too', walked.length === 7, walked.join(' · '));
   await press('month');
 
   // ---- keyboard ----

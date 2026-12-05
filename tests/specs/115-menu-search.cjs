@@ -996,7 +996,9 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   { // a sheet takes the focus as it opens, and Tab and Shift+Tab stay inside it
     const seen = [];
     for (const name of ['Pipeline', 'Hours & statistics']) {
-      await page.locator('#page button', { hasText: name }).first().focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.sheet'); await sleep(300);
+      // the tool is under More: Enter on More opens its menu, then Enter on the tool's item
+      await page.locator('#page .more-btn').first().focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.more-menu');
+      await page.getByRole('menuitem', { name }).first().focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.sheet'); await sleep(300);
       const opened = await page.evaluate(() => { const a = document.activeElement; return !!a && a.classList.contains('sheet') && a.getAttribute('role') === 'dialog'; });
       await page.keyboard.press('Shift+Tab'); const back = await page.evaluate(() => !!document.activeElement.closest('.sheet') && !document.activeElement.classList.contains('sheet'));
       await page.keyboard.press('Tab'); const on = await page.evaluate(() => !!document.activeElement.closest('.sheet'));
