@@ -128,7 +128,7 @@ const castOrder = scenes => { const seen = new Map(); scenes.forEach((s, i) => s
 
 /* ---------------------------------- saving ---------------------------------- */
 function saveBoard(b, fn) {
-  update(d => {
+  return update(d => {
     const x = d.bookings.find(y => y.id === b.id); if (!x) return;
     const bd = boardOf(x); fn(bd);
     x.board = { list: bd.list, cast: bd.cast, updatedAt: Date.now() }; x.updatedAt = Date.now();
@@ -138,7 +138,7 @@ const current = b => byId('bookings', b.id) || b;
 // The strip control that had the keyboard focus (a handle or a strip), so it gets it back after each redraw.
 const UI = { focus: null };
 const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
-const dropItem = (b, id) => { focusNeighbour(b, id); saveBoard(b, bd => { bd.list = bd.list.filter(x => x.id !== id); }); };
+const dropItem = (b, id) => { focusNeighbour(b, id); return saveBoard(b, bd => { bd.list = bd.list.filter(x => x.id !== id); }); };
 const focusNeighbour = (b, id) => { const l = boardOf(current(b)).list, i = l.findIndex(x => x.id === id), n = l[i + 1] || l[i - 1]; UI.focus = n ? 'h' + n.id : 'add'; };
 const dayOfItem = (plan, id) => { const d = plan.days.find(x => x.items.some(i => i.id === id)); return d ? d.n : 0; };
 // Moves an item to the end of a day (0: unscheduled), keeping everything else in order.

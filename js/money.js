@@ -529,7 +529,7 @@ function payMethodsList() {
     h('div', { class: 'list' }, ...PAY_TYPES.map(T => h('button', { class: 'card tap', type: 'button', onclick: () => { close(); edit({ type: T.id }, -1); } }, h('strong', null, T.name), h('div', { class: 'muted small' }, T.blurb))))))); };
   // Only an admin's save is kept (setBilling). The way is found again in the list as it is now, by what it holds.
   const held = (m, el) => (can('admin') ? holdDel(el, 'way to get paid', [typeOf(m.type).name, summaryOf(m)].filter(Boolean).join(' · '), () => {
-    const now = payMethods(), key = JSON.stringify(m), j = now.findIndex(x => JSON.stringify(x) === key); if (j >= 0) save(now.filter((_, k) => k !== j)); }) : el);
+    const now = payMethods(), key = JSON.stringify(m), j = now.findIndex(x => JSON.stringify(x) === key); return j >= 0 && save(now.filter((_, k) => k !== j)); }) : el);
   return h('div', { class: 'stack pay-methods' },
     methods.length ? h('div', { class: 'list' }, ...methods.map((m, i) => held(m, h('div', { class: 'card card-row' }, h('div', null, h('strong', null, typeOf(m.type).name), h('div', { class: 'muted small' }, summaryOf(m) || '—')),
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => edit(m, i) }, 'Edit'), h('button', { class: 'icon-btn', 'aria-label': `Remove ${typeOf(m.type).name}`, onclick: () => { if (confirm('Remove this way to pay?')) { save(methods.filter((_, j) => j !== i)); toast('Removed'); } } }, '✕'))))))

@@ -77,6 +77,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('#page .tc-note[data-id="n-3"] .tc-text').focus();
   await holdPress(page, page.locator('#page .tc-note[data-id="n-3"] .tc-text')); await sleep(300);
   ok('a long press in the text being typed does not ask to delete', (await page.locator('.sheet').count()) === 0);
+  // A note redrawn under the finger (a linked device's note arriving) mid-press: the old row's timer must not fire later
+  await page.locator('#page .tc-note[data-id="n-3"] .tc-text').blur(); await sleep(200);
+  { const b = await page.locator('#page .tc-note[data-id="n-3"]').boundingBox();
+    await page.mouse.move(b.x + b.width - 22, b.y + b.height - 6); await page.mouse.down(); await sleep(500);
+    await page.evaluate(() => import('./js/store.js').then(s => s.update(d => { d.logs.find(l => l.id === 'log-a').notes.push({ id: 'n-4', frames: 4000, text: 'From the other device', at: new Date().toISOString() }); })));
+    await sleep(300); await page.mouse.up(); await sleep(3200);
+    ok('a row redrawn while pressed does not ask to delete seconds after the finger lifted', (await page.locator('.sheet').count()) === 0 && (await page.locator('#page .tc-note[data-id="n-3"]').count()) === 1); }
   await ctx.close();
 
   // A computer: holding does nothing, the Delete buttons are the way
