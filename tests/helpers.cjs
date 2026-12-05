@@ -34,3 +34,9 @@ exports.shopSign = async (kind, value) => {
   if (!process.env.VDEX_STATUS_KEY) throw new Error('run the specs with node tests/run.mjs: they need the test run\'s key');
   return codes.signNote(kind, await codes.importPrivate(process.env.VDEX_STATUS_KEY), 2, value);
 };
+// The page's More menu (js/util.js moreButton): open it and choose a tool by its name.
+exports.moreTool = async (page, name, scope = '#page') => {
+  if (!(await page.locator('.more-menu').count())) await page.locator(`${scope} .more-btn`).first().click();
+  await page.locator('.more-menu').waitFor({ state: 'visible' });
+  await page.getByRole('menuitem', { name }).first().click();
+};

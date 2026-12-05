@@ -1,4 +1,4 @@
-import { h, groupBy, empty, fmtShort, todayISO, money, parseISO, ymd, daysUntil, sheet, toast, nodes, uid } from '../util.js';
+import { h, groupBy, empty, fmtShort, todayISO, money, parseISO, ymd, daysUntil, sheet, toast, nodes, uid, moreButton } from '../util.js';
 import { exportAssetRegister } from '../backup.js';
 import { db, upsert, remove, gearBookings, endOf, qtyOf, usedQty, totalValue, byId, touch, subscribe, personalDb, spaceShown, can } from '../store.js';
 import { openForm } from '../form.js';
@@ -118,12 +118,16 @@ export const gear = {
       const out = db.gear.filter(g => gearBookings(g.id).some(b => endOf(b) >= today)).length;
 
       root.replaceChildren(h('div', { class: db.gear.length > 200 ? 'gear-many' : null }, // a long list is laid out as it scrolls into view (styles.css)
-        h('div', { class: 'page-head' }, h('h1', null, 'Equipment'), h('button', { class: 'btn primary', onclick: () => (S.view === 'kits' ? editKit() : edit()) }, S.view === 'kits' ? '+ New kit' : '+ Add')),
-        h('div', { class: 'subactions' }, h('button', { class: 'btn ghost small', onclick: () => exportAssetRegister() }, '🧾 Asset register (CSV)'),
-          h('button', { class: 'btn ghost small', 'data-fk': 'gear-import', onclick: importList, title: 'Bring in a kit list you already keep: a spreadsheet, an export from another app, or pasted text' }, '📥 Import…'),
-          db.gear.length > 0 && h('button', { class: 'btn ghost small', 'data-fk': 'gear-list', onclick: () => gearList('openGearListBuilder'), title: 'A list to print or export with Out and In boxes: whole kits, single items, or the whole inventory' }, '📋 Gear list…'),
-          db.gear.length > 0 && h('button', { class: 'btn ghost small', onclick: shareList, title: 'Share the list, a kit or chosen items with a workmate, by link or QR code' }, '📤 Share…'),
-          h('button', { class: 'btn ghost small', onclick: addFromLink, title: 'Add an equipment list someone shared with you from Vdex' }, '🔗 Add from a link')),
+        // The page's tools in More (js/util.js moreButton), so the top of the page is its heading and + Add.
+        h('div', { class: 'page-head' }, h('h1', null, 'Equipment'), h('div', { class: 'actions' },
+          moreButton([
+            db.gear.length > 0 && { ico: '📋', label: 'Gear list…', sub: 'Print or export a list with Out and In boxes', onclick: () => gearList('openGearListBuilder'), fk: 'gear-list' },
+            { ico: '📥', label: 'Import…', sub: 'Bring in a kit list from a spreadsheet or pasted text', onclick: importList, fk: 'gear-import' },
+            db.gear.length > 0 && { ico: '📤', label: 'Share…', sub: 'Send the list, a kit or chosen items by link or QR code', onclick: shareList },
+            { ico: '🔗', label: 'Add from a link', sub: 'An equipment list someone shared with you from Vdex', onclick: addFromLink },
+            { ico: '🧾', label: 'Asset register (CSV)', sub: 'Serial numbers, values and service dates, for the insurer', onclick: () => exportAssetRegister() },
+          ], { name: 'More equipment tools', fk: 'gear-more' }),
+          h('button', { class: 'btn primary', onclick: () => (S.view === 'kits' ? editKit() : edit()) }, S.view === 'kits' ? '+ New kit' : '+ Add'))),
         h('div', { class: 'seg', role: 'tablist' },
           h('button', { class: S.view === 'items' ? 'on' : '', role: 'tab', 'aria-selected': S.view === 'items', onclick: () => { S.view = 'items'; draw(); } }, `Items (${db.gear.reduce((s, g) => s + qtyOf(g), 0)})`),
           h('button', { class: S.view === 'kits' ? 'on' : '', role: 'tab', 'aria-selected': S.view === 'kits', onclick: () => { S.view = 'kits'; draw(); } }, `Kits (${db.kits.length})`)),

@@ -10,7 +10,7 @@
 //      chips ('' all, 'shoot', 'edit'). Changed only through go(patch, { top }).
 // Only the view buttons save the view on this device (logi-cal-view, a display preference like the last tab: not in
 // backups, kept by Erase all data).
-import { h, pad, ymd, todayISO, parseISO, fmtLong, fmtShort, empty, toast, backBtn, announce, wasHeld } from './util.js';
+import { h, pad, ymd, todayISO, parseISO, fmtLong, fmtShort, empty, toast, backBtn, announce, wasHeld, moreButton } from './util.js';
 import { db, covers, editDaysOf, endOf, bookingsOn } from './store.js';
 import { slugStatus, openPipeline } from './workflow.js';
 import { openCallSheets } from './callsheet.js';
@@ -160,19 +160,25 @@ function monthFrame(mode, R, today, panel) {
   const newDate = mode === 'three' ? S.day : today >= R.first && today <= R.last ? today : R.first;
   return h('div', { class: `bk-month bk-home bk-calview bk-mode-${mode}` }, pageTop(newDate), panel, nextUp(today));
 }
-// The top of the Bookings page: its heading with + New and From template (starting on `date`), the tools for every
-// shoot, and Add from a link. Over the calendar in every view chosen with the view buttons, Day included.
+// The top of the Bookings page: its heading, + New (starting on `date`), and More: From template, the tools for every
+// shoot and Add from a link (js/util.js moreButton). Over the calendar in every view chosen with the view buttons, Day included.
 function pageTop(date) {
   const { go, can, spaceShown } = X;
   return [
     h('div', { class: 'page-head' },
       h('h1', null, 'Bookings'),
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => X.fromTemplate(date) }, '📐 From template'), h('button', { class: 'btn primary', type: 'button', onclick: () => X.newBooking(date) }, '+ New'))),
-    // The tools for every shoot as a grid of even tiles: three to a row on a phone, all five on a wider screen.
-    h('div', { class: 'subactions bk-tiles' }, ...[['🗂', 'Pipeline', () => openPipeline(b => go({ view: 'booking', id: b.id, day: b.date }))], ['📋', 'Call sheets', () => openCallSheets(b => go({ view: 'callsheet', id: b.id, day: b.date }))], can('money') && ['💰', 'Money', () => openMoney(b => go({ view: 'money', id: b.id, kind: b.invoice && !b.quote ? 'invoice' : 'quote', day: b.date }))], !spaceShown() && ['📊', 'Hours & statistics', () => openHoursSheet()], !spaceShown() && ['📆', 'Calendar & email', openCalendarSheet]].filter(Boolean)
-      .map(([ico, label, onclick]) => h('button', { class: 'btn ghost small tile', type: 'button', onclick }, h('span', { class: 'tile-ico', 'aria-hidden': 'true' }, ico), h('span', { class: 'tile-label' }, label)))),
-    // A booking someone shared (their "Share with crew" link), pasted or scanned: for the desktop and iPhone apps, which a link cannot open.
-    h('div', { class: 'subactions bk-add-link' }, h('button', { class: 'btn ghost small', type: 'button', title: 'Add a booking someone shared with you from Vdex', onclick: () => import('./share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e))) }, '🔗 Add from a link')),
+      h('div', { class: 'actions' },
+        moreButton([
+          { ico: '📐', label: 'From template', sub: 'A new booking filled in from a project template', onclick: () => X.fromTemplate(date) },
+          { ico: '🗂', label: 'Pipeline', sub: 'Every project by stage', onclick: () => openPipeline(b => go({ view: 'booking', id: b.id, day: b.date })) },
+          { ico: '📋', label: 'Call sheets', sub: 'Each shoot’s call sheet', onclick: () => openCallSheets(b => go({ view: 'callsheet', id: b.id, day: b.date })) },
+          can('money') && { ico: '💰', label: 'Money', sub: 'Quotes and invoices', onclick: () => openMoney(b => go({ view: 'money', id: b.id, kind: b.invoice && !b.quote ? 'invoice' : 'quote', day: b.date })) },
+          !spaceShown() && { ico: '📊', label: 'Hours & statistics', sub: 'Hours worked, breaks and totals', onclick: () => openHoursSheet() },
+          !spaceShown() && { ico: '📆', label: 'Calendar & email', sub: 'Sync with Google, Outlook or this device’s calendar', onclick: openCalendarSheet },
+          // A booking someone shared (their "Share with crew" link), pasted or scanned: for the desktop and iPhone apps, which a link cannot open.
+          { ico: '🔗', label: 'Add from a link', sub: 'A booking someone shared with you from Vdex', onclick: () => import('./share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e))) },
+        ], { name: 'More booking tools', fk: 'bk-more' }),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => X.newBooking(date) }, '+ New'))),
   ];
 }
 

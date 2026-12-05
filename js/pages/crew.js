@@ -1,4 +1,4 @@
-import { h, telUrl, safeUrl, empty, fmtShort, todayISO, personRate, rateText, hasUnit, keepTypedRate, typedRateHint, toast } from '../util.js';
+import { h, telUrl, safeUrl, empty, fmtShort, todayISO, personRate, rateText, hasUnit, keepTypedRate, typedRateHint, toast, moreButton } from '../util.js';
 import { db, upsert, remove, crewBookings, endOf, touch } from '../store.js';
 import * as store from '../store.js';
 import { openForm } from '../form.js';
@@ -64,8 +64,9 @@ export const crew = {
       const chip = (key, label, on, pick) => h('button', { class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), 'data-chip': key, onclick: () => { pick(); draw(); root.querySelector(`[data-chip="${CSS.escape(key)}"]`)?.focus(); } }, label);
 
       root.replaceChildren(h('div', null,
-        h('div', { class: 'page-head' }, h('h1', null, 'Trusted crew'), h('button', { class: 'btn primary', onclick: () => edit() }, '+ Add')),
-        h('div', { class: 'subactions' }, h('button', { class: 'btn ghost small', onclick: addFromLink, title: 'Add a contact card someone shared with you from Vdex' }, '🔗 Add from a link')),
+        h('div', { class: 'page-head' }, h('h1', null, 'Trusted crew'), h('div', { class: 'actions' },
+          moreButton([{ ico: '🔗', label: 'Add from a link', sub: 'A contact card someone shared with you from Vdex', onclick: addFromLink }], { name: 'More crew tools', fk: 'crew-more' }),
+          h('button', { class: 'btn primary', onclick: () => edit() }, '+ Add'))),
         db.crew.length > 3 && h('input', { class: 'search', type: 'search', placeholder: 'Search crew…', value: S.q, 'aria-label': 'Search crew', oninput: e => { S.q = e.target.value; draw(); const i = root.querySelector('.search'); i.focus(); i.setSelectionRange(S.q.length, S.q.length); } }),
         groups.length > 1 && h('div', { class: 'chips', role: 'group', 'aria-label': 'Show one kind of role' },
           chip('all', 'All', !S.role, () => { S.role = ''; S.only = ''; }),
