@@ -1,5 +1,6 @@
 // Timecode notes: sync the phone to the camera's timecode, then every note is stamped with the running TC.
 import { h, uid, sheet, toast, empty, fmtShort, todayISO, announce, nodes } from '../util.js';
+import * as U from '../util.js';
 import { db, byId, upsert, remove, update, subscribe, mergeLog } from '../store.js';
 import * as store from '../store.js';
 import * as link from '../link.js';
@@ -13,6 +14,8 @@ import { MARKER_FILES, markerFileName } from '../marker-files.js';
 import { CLOUD_APPS } from '../cloud-config.js';
 import * as native from '../native.js';
 import { csvText } from '../backup.js';
+// More (util.js 1.7.1); a phone still on an older util.js gets the tools as a row of buttons.
+const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
 
 // pending = frames captured when the user started typing the next note; target = the script line/selection about to be marked
 // draft = what is typed in New note and not added yet, kept here so that it outlives a redraw of the page, together
@@ -330,9 +333,12 @@ function picker() {
   const logs = [...db.logs].sort((a, b) => (b.created || '').localeCompare(a.created || ''));
   return h('div', null,
     h('div', { class: 'page-head' }, h('h1', null, 'Timecode notes'), h('div', { class: 'actions' },
-      h('button', { class: 'btn ghost small tc-guide', onclick: openGuide }, '📖 Guide'),
-      h('button', { class: 'btn ghost' + (link.link.status === 'connected' ? ' linked-pill' : ''), onclick: () => openLink(null) }, link.link.status === 'connected' ? `🔗 ${link.link.peer?.name || 'Linked'}` : '🔗 Link device'),
-      h('button', { class: 'btn ghost tc-quick', onclick: quickStart }, '📜 Prompter'),
+      link.link.status === 'connected' && h('button', { class: 'btn ghost linked-pill', onclick: () => openLink(null) }, `🔗 ${link.link.peer?.name || 'Linked'}`),
+      moreOr([
+        { ico: '📖', label: 'Guide', sub: 'Timecode, start to finish', onclick: openGuide, fk: 'tc-guide' },
+        link.link.status !== 'connected' && { ico: '🔗', label: 'Link device', sub: 'Share a log with a laptop on the same Wi‑Fi', onclick: () => openLink(null), fk: 'tc-link' },
+        { ico: '📜', label: 'Prompter', sub: 'Read a script full screen to the talent', onclick: quickStart, fk: 'tc-quick' },
+      ], { name: 'More timecode tools', fk: 'tc-more' }),
       h('button', { class: 'btn primary', onclick: newLog }, '+ New log'))),
     h('p', { class: 'muted small' }, 'Sync the phone to your camera’s timecode once, then every note you jot down is stamped with the camera’s timecode for the edit. 📜 Prompter reads a script full screen to the talent and logs each take.'),
     S.shared && h('div', { class: 'warn' }, `“${S.shared.name}” is ready to add as a script. Open or create a log to attach it.`),

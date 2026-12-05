@@ -31,6 +31,7 @@ const NEWER = {
   'js/store.js': ['personalDb', 'personalUpdatedAt', 'spaceShown', 'showSpace', 'can', 'updatePersonal', 'vaultRevision', 'blankDb', 'dropTeam'],
   'js/lock.js': ['onLock', 'orgKey'],
   'js/util.js': ['unpressed', 'moreButton', 'closeMore'],
+  'js/calendar.js': ['outlookSyncShown'],
 };
 // Pages of their own: each loads its whole graph at its own start, from one build.
 const ENTRY = /^js\/(app|crew-page|invoice-page|shared-page|signin-google|return|prepaint|prompter-screen)\.js$/;

@@ -7,6 +7,7 @@ import * as store from './store.js';
 import * as lock from './lock.js';
 import * as providers from './providers.js';
 import { connectCalendar, phoneLink } from './calendar.js';
+import * as CAL from './calendar.js';
 import * as native from './native.js';
 import { offer as licenceOffer } from './licence.js';
 
@@ -56,11 +57,11 @@ const profileStep = (title, text, fields) => {
     onNext: () => { if (!box || ro) return; const p = store.db.profile, patch = {}; box.querySelectorAll('input[data-key]').forEach(i => { const v = i.value.trim(); if ((p[i.dataset.key] || '') !== v) patch[i.dataset.key] = v; }); if (Object.keys(patch).length) store.update(d => { d.profile = { ...d.profile, ...patch, updatedAt: Date.now() }; }); } };
 };
 const revealSetting = title => async () => { await closeSheets(); const m = await import('./pages/settings.js'); m.reveal(title); };
-// The calendar card: connect Google or Microsoft from the card itself (a sign-in has to start from a tap), with the
+// The calendar card: connect Google (Outlook while its choice is shown: calendar.js) from the card itself (a sign-in has to start from a tap), with the
 // licence note for the live feed when this device has no licence. Next skips it; Settings → Calendar & email later.
 const calendarStep = () => {
   const paid = store.isPaid();
-  const text = `Two-way sync keeps a “Vdex bookings” calendar in your Google or Microsoft account${native.calendar.available() ? ', or in this phone’s own Calendar app' : ''}: bookings go there, and changes made there come back. Connect now, or tap Next to skip this and do it later under Settings → Calendar & email. Apple Calendar and other apps take a calendar file (Export once) or follow the live feed${paid ? '.' : ', which keeps a file in your cloud storage. Cloud storage comes with a Vdex licence' + (native.isApp || !licenceOffer().price ? (licenceOffer().buy ? ' (for up to 3 of your devices): Buy and Sign in are under Settings → General → About & Licence.' : ': sign in under Settings → General → About & Licence.') : ` (${licenceOffer().price}, for up to 3 of your devices): Buy and Sign in are under Settings → General → About & Licence.`)}`;
+  const text = `Two-way sync keeps a “Vdex bookings” calendar in your Google account${native.calendar.available() ? ', or in this phone’s own Calendar app' : ''}: bookings go there, and changes made there come back. Connect now, or tap Next to skip this and do it later under Settings → Calendar & email. Apple Calendar and other apps take a calendar file (Export once) or follow the live feed${paid ? '.' : ', which keeps a file in your cloud storage. Cloud storage comes with a Vdex licence' + (native.isApp || !licenceOffer().price ? (licenceOffer().buy ? ' (for up to 3 of your devices): Buy and Sign in are under Settings → General → About & Licence.' : ': sign in under Settings → General → About & Licence.') : ` (${licenceOffer().price}, for up to 3 of your devices): Buy and Sign in are under Settings → General → About & Licence.`)}`;
   const choice = (ctx, svc, name) => {
     const on = svc === 'apple' || providers.signIn.available(svc === 'google' ? 'google-calendar' : svc);
     return h('div', { class: 'card-row' },
@@ -76,7 +77,7 @@ const calendarStep = () => {
     body: ctx => { const cs = store.db.calSync || {};
       const pl = native.calendar.available() && phoneLink();
       return cs.provider && cs.provider !== 'apple' ? h('p', { class: 'status-line', 'data-state': 'synced' }, `${cs.provider === 'google' ? 'Google Calendar' : 'Outlook / Microsoft 365'} is connected. Sync now and Disconnect are under Settings → Calendar & email.`)
-        : h('div', { class: 'stack tour-cal' }, pl ? h('p', { class: 'status-line', 'data-state': 'synced' }, 'This phone’s calendar is connected.') : native.calendar.available() && choice(ctx, 'apple', 'This phone’s calendar'), choice(ctx, 'google', 'Google Calendar'), choice(ctx, 'microsoft', 'Outlook / Microsoft 365')); },
+        : h('div', { class: 'stack tour-cal' }, pl ? h('p', { class: 'status-line', 'data-state': 'synced' }, 'This phone’s calendar is connected.') : native.calendar.available() && choice(ctx, 'apple', 'This phone’s calendar'), choice(ctx, 'google', 'Google Calendar'), (CAL.outlookSyncShown ? CAL.outlookSyncShown() : false) && choice(ctx, 'microsoft', 'Outlook / Microsoft 365')); },
     footer: !paid ? stop => h('button', { class: 'btn ghost small', type: 'button', onclick: async () => { stop(); const m = await import('./pages/settings.js'); await m.openSettingsSection('About & Licence'); } }, 'Licence…') : null };
 };
 const setupSteps = () => [
@@ -307,7 +308,7 @@ export const TUTORIALS = {
   ] },
   tcnotes: { name: 'Timecode notes: your logs', page: 'tcnotes', steps: [
     T('One log per camera or day', '+ New log starts one: name it (camera, card, day), pick the frame rate, say whether the camera’s timecode is free run (always counting) or record run (counts only while recording), and tie it to a booking.', '#page .page-head .actions .btn.primary', '#page .page-head'),
-    T('Link device', 'Pairs this phone with a laptop on the same Wi‑Fi or hotspot, with no internet or account. One shows a code, the other scans it, then they swap. While linked, the open log, its sync, Roll/Cut and every note stay identical on both.', '#page .page-head .actions button:first-child'),
+    T('More: Link device', 'More → Link device pairs this phone with a laptop on the same Wi‑Fi or hotspot, with no internet or account. One shows a code, the other scans it, then they swap. While linked, the open log, its sync, Roll/Cut and every note stay identical on both. More also holds the Guide and the Prompter.', '#page .page-head .more-btn'),
     T('The idea', 'Sync the phone to the camera’s timecode once. After that every note is stamped with the camera’s timecode the moment you start typing, ready for the edit.', '#page .page-head + p', '#page p.muted.small'),
     T('Your logs', 'Each card shows when it was made, its frame rate, whether it is synced and how many notes it holds. Tap one to open it. Logs travel with your cloud storage like everything else.', '#page .list', '#page .empty'),
   ] },

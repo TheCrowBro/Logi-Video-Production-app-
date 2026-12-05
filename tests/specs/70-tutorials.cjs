@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { acceptTerms, openMenu, menuClick } = require('../helpers.cjs');
+const { acceptTerms, openMenu, menuClick, moreTool } = require('../helpers.cjs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -120,7 +120,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('the course visited the sync, link and export sheets', ['What the phone thinks', 'Type what the camera shows', 'Link a laptop', 'Export for the editor'].every(t => course.titles.includes(t)));
   ok('no sheet is left open after the course', (await page.locator('.sheet').count()) === 0);
   await page.evaluate(() => { document.querySelector('.tc-log-head .btn.ghost.small')?.click(); }); await sleep(300);
-  await page.locator('#page button:has-text("Guide")').first().click(); await page.waitForSelector('.sheet .tc-guide-body');
+  await moreTool(page, 'Guide'); await page.waitForSelector('.sheet .tc-guide-body');
   const guide = await page.locator('.sheet').last().innerText();
   ok('the timecode guide reads through the whole job', /What timecode is/i.test(guide) && /Before the shoot/i.test(guide) && /Syncing/i.test(guide) && /During the shoot/i.test(guide) && /Scripts/i.test(guide) && /After the shoot/i.test(guide) && /looks wrong/i.test(guide) && /drop frame/i.test(guide)); // headings are shown in capitals
   ok('the guide offers the walkthrough and the practice log', (await page.locator('.sheet button:has-text("Walk me through it")').count()) === 1 && (await page.locator('.sheet button:has-text("practice log")').count()) === 1);

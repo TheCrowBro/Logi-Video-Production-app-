@@ -22,6 +22,11 @@ const daysApart = (a, b) => Math.round((parseISO(b) - parseISO(a)) / 864e5);
 const addDays = (iso, n) => { const d = parseISO(iso); d.setDate(d.getDate() + n); return ymd(d); };
 export const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const CAL_NAME = 'Vdex bookings';
+// Outlook / Microsoft 365 two-way sync: its code stays, but the choice is hidden for now (the owner, December 2026).
+// An account already connected keeps its status line, Sync now and Disconnect. true shows the choice again.
+const OUTLOOK_SYNC_SHOWN = false;
+// The tests still exercise the hidden choice: they set window.__vdexOutlookSync before opening the panel.
+export const outlookSyncShown = () => OUTLOOK_SYNC_SHOWN || globalThis.__vdexOutlookSync === true;
 const NAMES = { google: 'Google Calendar', microsoft: 'Microsoft 365 / Outlook', apple: 'This phone’s calendar' };
 
 /* ------------------------------ one event ------------------------------ */
@@ -431,14 +436,15 @@ export function calendarPanel() {
           : [h('p', { class: 'small muted' }, 'Sign in to your calendar account and tap Allow. Vdex only touches the “Vdex bookings” calendar it makes.'),
             h('div', { class: 'stack cloud-choices' },
               calChoice('google', 'Google Calendar', 'About once an hour Google asks again: tap Sync now here.'),
-              calChoice('microsoft', 'Outlook / Microsoft 365', 'Personal accounts work straight away; work accounts may need IT approval. About once a day, tap Sync now here.'))]),
-      native.calendar.available() && h('div', { class: 'card', 'data-svc': 'apple' }, h('strong', null, 'This phone’s calendar'),
+              outlookSyncShown() && calChoice('microsoft', 'Outlook / Microsoft 365', 'Personal accounts work straight away; work accounts may need IT approval. About once a day, tap Sync now here.'))]),
+      native.calendar.available() ? h('div', { class: 'card', 'data-svc': 'apple' }, h('strong', null, 'This phone’s calendar'),
         h('p', { class: 'small muted' }, 'A “Vdex bookings” calendar in the Calendar app, kept in step both ways on this phone, with no sign-in. It can run beside an account above.'),
         pl && cs.provider && cs.provider !== 'apple' && h('p', { class: 'small warn' }, `If your ${NAMES[cs.provider]} account is also in this phone’s Calendar app, you will see each booking twice there: once from each link. Keep the one you prefer.`),
         pl
           ? [h('p', { class: 'status-line', 'data-state': phoneState.status === 'ok' ? 'synced' : phoneState.status === 'error' ? 'error' : '' }, `${NAMES.apple} — ${CAL_WORDS[phoneState.status] ?? phoneState.status}${phoneState.at && phoneState.status === 'ok' ? ' · ' + new Date(phoneState.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}${phoneState.error && phoneState.status === 'error' ? ' (' + phoneState.error + ')' : ''}`),
             h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => syncCalendar({ interactive: true, which: 'phone' }) }, 'Sync now'), h('button', { class: 'btn ghost', onclick: () => { disconnectCalendar('phone'); draw(); } }, 'Disconnect'))]
-          : h('div', { class: 'actions' }, h('button', { class: 'btn primary', 'aria-label': 'Connect This phone’s calendar', onclick: () => connectCalendar('apple').then(draw).catch(e => toast(e.message)) }, 'Connect'))));
+          : h('div', { class: 'actions' }, h('button', { class: 'btn primary', 'aria-label': 'Connect This phone’s calendar', onclick: () => connectCalendar('apple').then(draw).catch(e => toast(e.message)) }, 'Connect')))
+        : ''); // replaceChildren writes a false as the word "false": no phone calendar, no card
   };
   draw();
   const un1 = onCalChange(draw), un2 = store.subscribe(() => { if (document.activeElement?.tagName !== 'INPUT') draw(); });

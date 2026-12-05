@@ -17,6 +17,19 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.2', date: '2026-12-05', big: true,
+    new: [
+      'Field tools → Sun: a chip for each of the day’s times under the graph (first light, sunrise, golden hour, solar noon, sunset, blue hour, last light). Tap one to show it on the graph or hide it; your choice is remembered on this device.',
+    ],
+    changed: [
+      'Timecode notes is cleaner too: the Guide, Link device and the Prompter are under ⋯ More, beside + New log. A linked laptop still shows on the page.',
+      'Calendar & email: two-way sync with Outlook / Microsoft 365 is not offered for now. An account already connected keeps working.',
+    ],
+    fixed: [
+      'Calendar & email no longer shows the word “false” at the bottom on a computer or phone without a calendar of its own.',
+    ],
+  },
+  {
     version: '1.7.1', date: '2026-12-05', big: true,
     changed: [
       'Bookings, Equipment and Crew are cleaner: their tools are under ⋯ More, beside + New or + Add. Each has a line saying what it does.',

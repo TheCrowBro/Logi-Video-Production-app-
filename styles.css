@@ -288,6 +288,11 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { font-size: .75rem; color
 /* field tools */
 .locbar { margin-bottom: 10px; font-size: .9rem; } .locbar .manual { margin-top: 8px; }
 .sun-svg { width: 100%; height: auto; display: block; margin: 8px 0; } .sun-svg .below { fill: color-mix(in srgb, var(--bg) 70%, #000); } .sun-svg .horizon { stroke: var(--muted); stroke-width: 1; } .sun-svg .tick { stroke: var(--line); stroke-dasharray: 3 3; } .sun-svg .curve { fill: none; stroke: var(--accent); stroke-width: 2.5; } .sun-svg .sun-dot { fill: #ffd25a; stroke: var(--accent-ink); stroke-width: 2; } .sun-svg .axis { fill: var(--muted); font-size: 10px; }
+.sun-svg .band { fill: var(--mk); opacity: .3; } .sun-svg .tick[class*="mark-"] { stroke: var(--mk); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.mark-dawn, .mark-dusk { --mk: #8b7fe0; } .mark-sunrise, .mark-sunset { --mk: #f07a2e; } .mark-noon { --mk: #c99a06; } .mark-golden { --mk: #ffb020; } .mark-blue { --mk: #3b78e7; }
+.sun-marks { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; } .sun-mark { display: inline-flex; align-items: center; gap: 6px; }
+.sun-mark .swatch-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--mk); background: transparent; flex: none; }
+.sun-mark[aria-pressed="true"] { border-color: var(--mk); background: color-mix(in srgb, var(--mk) 18%, var(--bg2)); font-weight: 600; } .sun-mark[aria-pressed="true"] .swatch-dot { background: var(--mk); }
 input[type=range] { min-height: var(--hit); padding: 0; accent-color: var(--accent); background: none; border: 0; }
 .sun-now { display: grid; gap: 6px; } .readouts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; } .readout { display: grid; background: var(--bg2); border-radius: 10px; padding: 6px 8px; text-align: left; } .readout span { font-size: .72rem; } .readouts.big .readout b { font-size: 1.3rem; }
 .times { display: grid; gap: 2px; } .time-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); } .time-row:last-of-type { border: 0; } .time-row b { font-variant-numeric: tabular-nums; }

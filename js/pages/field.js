@@ -6,6 +6,20 @@ import { range } from '../range.js';
 const TOOLS = [['sun', '☀ Sun'], ['polaris', '★ Polaris'], ['wb', '🌡 WB'], ['noise', '🔊 Noise'], ['range', '📏 Range']];
 const S = { tool: 'sun', date: null, declination: 0 };
 try { S.declination = Number(localStorage.getItem('logi-decl')) || 0; } catch { /* ignore */ }
+// The times the sun graph can show, each switched on or off with a chip under the graph and remembered on this device.
+// band: [from, to] pairs of getTimes() names, shaded; line: one getTimes() name, a line from the top to the horizon.
+const MARKS = [
+  { id: 'dawn', label: 'First light', line: 'dawn' },
+  { id: 'sunrise', label: 'Sunrise', line: 'sunrise' },
+  { id: 'golden', label: 'Golden hour', band: [['sunrise', 'goldenHourEnd'], ['goldenHour', 'sunset']] },
+  { id: 'noon', label: 'Solar noon', line: 'solarNoon' },
+  { id: 'sunset', label: 'Sunset', line: 'sunset' },
+  { id: 'blue', label: 'Blue hour', band: [['blueHour', 'blueHourEnd'], ['blueHourStart', 'blueHourDusk']] },
+  { id: 'dusk', label: 'Last light', line: 'dusk' },
+];
+S.marks = new Set(['sunrise', 'sunset']); // as the graph was before the chips
+try { const m = JSON.parse(localStorage.getItem('logi-sun-marks') || 'null'); if (Array.isArray(m)) S.marks = new Set(m.filter(id => MARKS.some(k => k.id === id))); } catch { /* ignore */ }
+const saveMarks = () => { try { localStorage.setItem('logi-sun-marks', JSON.stringify([...S.marks])); } catch { /* ignore */ } };
 
 export const field = {
   id: 'field', label: 'Field', icon: '☀️', static: true,
@@ -147,11 +161,16 @@ function sun(root) {
           readout('Light', p.altitude > 6 ? 'Daylight' : p.altitude > -0.8 ? 'Golden hour' : p.altitude > -6 ? 'Civil twilight' : p.altitude > -12 ? 'Blue/nautical' : 'Night')));
       chart.replaceChildren(arc(loc, noon(), when, t));
     };
+    const chips = h('div', { class: 'sun-marks', role: 'group', 'aria-label': 'Times shown on the graph' },
+      MARKS.map(k => h('button', { class: `chip sun-mark mark-${k.id}`, type: 'button', 'data-mark': k.id, 'aria-pressed': String(S.marks.has(k.id)), onclick: e => {
+        S.marks.has(k.id) ? S.marks.delete(k.id) : S.marks.add(k.id); saveMarks();
+        e.currentTarget.setAttribute('aria-pressed', String(S.marks.has(k.id))); draw2();
+      } }, h('span', { class: 'swatch-dot', 'aria-hidden': 'true' }), k.label)));
     draw2(); readNow = draw2;
     fin = finder(() => getPosition(new Date(), loc.lat, loc.lon), 'the sun');
 
     view.replaceChildren(
-      h('div', { class: 'card' }, live, chart, range, h('div', { class: 'row-edit' }, dateIn, h('button', { class: 'btn ghost small', onclick: () => { minute = null; S.date = todayISO(); dateIn.value = S.date; draw(); } }, 'Now'))),
+      h('div', { class: 'card' }, live, chart, chips, range, h('div', { class: 'row-edit' }, dateIn, h('button', { class: 'btn ghost small', onclick: () => { minute = null; S.date = todayISO(); dateIn.value = S.date; draw(); } }, 'Now'))),
       h('div', { class: 'card times' }, rows.map(([l, d, , az]) => h('div', { class: 'time-row' }, h('span', null, l), h('b', null, fmtTime(d)), az != null ? h('span', { class: 'muted' }, `${az.toFixed(0)}° ${compassPoint(az)}`) : h('span'))),
         len != null && h('div', { class: 'muted small' }, `Day length ${Math.floor(Math.round(len * 60) / 60)}h ${pad(Math.round(len * 60) % 60)}m`),
         isNaN(t.sunrise) && h('div', { class: 'muted small' }, 'Sun does not rise or set on this date at this latitude.')),
@@ -182,7 +201,16 @@ function arc(loc, noon, when, t) {
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'sun-svg', role: 'img', 'aria-label': 'Sun elevation through the day' });
   svg.append(el('rect', { x: 0, y: hz, width: W, height: H - hz, class: 'below' }));
   svg.append(el('line', { x1: 0, x2: W, y1: hz, y2: hz, class: 'horizon' }));
-  [t.sunrise, t.sunset].forEach(ev => { if (!isNaN(ev)) svg.append(el('line', { x1: X((ev - base) / 6e4), x2: X((ev - base) / 6e4), y1: top, y2: hz + 6, class: 'tick' })); });
+  const at = d => d instanceof Date && !isNaN(d) ? Math.max(0, Math.min(W, X((d - base) / 6e4))) : null;
+  const shown = [];
+  MARKS.filter(k => S.marks.has(k.id)).forEach(k => {
+    let drawn = false; // a time that never comes that day (polar night, midnight sun) draws nothing and is not named
+    if (k.band) k.band.forEach(([a, b]) => { const x1 = at(t[a]), x2 = at(t[b]); if (x1 == null || x2 == null || x2 <= x1) return;
+      svg.append(el('rect', { x: x1.toFixed(1), y: top, width: (x2 - x1).toFixed(1), height: hz - top, class: `band mark-${k.id}` })); drawn = true; });
+    else { const x = at(t[k.line]); if (x != null) { svg.append(el('line', { x1: x.toFixed(1), x2: x.toFixed(1), y1: top, y2: hz + 6, class: `tick mark-${k.id}` })); drawn = true; } }
+    if (drawn) shown.push(k.label);
+  });
+  if (shown.length) svg.setAttribute('aria-label', `Sun elevation through the day, showing ${shown.join(', ')}`);
   svg.append(el('path', { d, class: 'curve' }));
   [0, 6, 12, 18, 24].forEach(hr => svg.append(el('text', { x: X(hr * 60), y: H - 6, class: 'axis', 'text-anchor': hr === 0 ? 'start' : hr === 24 ? 'end' : 'middle' }, pad(hr))));
   svg.append(el('circle', { cx: X(Math.max(0, Math.min(1440, mins))), cy: hz - Math.max(-30, alt) * scale, r: 7, class: 'sun-dot' }));
