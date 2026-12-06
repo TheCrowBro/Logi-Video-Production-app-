@@ -1,8 +1,13 @@
 import { h, telUrl, safeUrl, empty, fmtShort, todayISO, personRate, rateText, hasUnit, keepTypedRate, typedRateHint, toast } from '../util.js';
+import * as U from '../util.js';
 import { db, upsert, remove, crewBookings, endOf, touch } from '../store.js';
 import * as store from '../store.js';
 import { openForm } from '../form.js';
 import { groupNames, groupOf, roleWords, fold, MY_ROLES } from '../roles.js';
+// More (moreButton) is newer than the start-up util.js of a page still running an older build, which can fetch this file
+// after a deploy (tools/compat-any.mjs): there the tools come as the row of buttons they were.
+const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
+const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
 
 // The filter: S.role is the group of roles being shown (a department, My roles for roles of your own, or No role;
 // '' for everyone) and S.only one role within it, so clearing S.q and S.role shows everyone. Roles are compared the
@@ -64,8 +69,9 @@ export const crew = {
       const chip = (key, label, on, pick) => h('button', { class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), 'data-chip': key, onclick: () => { pick(); draw(); root.querySelector(`[data-chip="${CSS.escape(key)}"]`)?.focus(); } }, label);
 
       root.replaceChildren(h('div', null,
-        h('div', { class: 'page-head' }, h('h1', null, 'Trusted crew'), h('button', { class: 'btn primary', onclick: () => edit() }, '+ Add')),
-        h('div', { class: 'subactions' }, h('button', { class: 'btn ghost small', onclick: addFromLink, title: 'Add a contact card someone shared with you from Vdex' }, '🔗 Add from a link')),
+        h('div', { class: 'page-head' }, h('h1', null, 'Trusted crew'), h('div', { class: 'actions' },
+          moreOr([{ ico: '🔗', label: 'Add from a link', sub: 'A contact card someone shared with you from Vdex', onclick: addFromLink }], { name: 'More crew tools', fk: 'crew-more' }),
+          h('button', { class: 'btn primary', onclick: () => edit() }, '+ Add'))),
         db.crew.length > 3 && h('input', { class: 'search', type: 'search', placeholder: 'Search crew…', value: S.q, 'aria-label': 'Search crew', oninput: e => { S.q = e.target.value; draw(); const i = root.querySelector('.search'); i.focus(); i.setSelectionRange(S.q.length, S.q.length); } }),
         groups.length > 1 && h('div', { class: 'chips', role: 'group', 'aria-label': 'Show one kind of role' },
           chip('all', 'All', !S.role, () => { S.role = ''; S.only = ''; }),
@@ -87,7 +93,7 @@ export const showAll = () => { S.q = ''; S.role = ''; };
 function card(c) {
   const link = safeUrl(c.link);
   const next = crewBookings(c.id).filter(b => endOf(b) >= todayISO()).slice(0, 2);
-  return h('div', { class: 'card crew-card', 'data-id': c.id },
+  return holdDel(h('div', { class: 'card crew-card', 'data-id': c.id },
     h('div', { class: 'card-row' },
       h('div', { class: 'avatar', 'aria-hidden': 'true' }, (c.name || '?').split(/\s+/).map(w => [...w][0]).slice(0, 2).join('').toUpperCase()),
       h('div', { class: 'grow' }, h('strong', null, c.name), h('div', { class: 'muted' }, [c.role, money() && rateText(c, db.profile.currency || '$')].filter(Boolean).join(' · '))),
@@ -98,5 +104,5 @@ function card(c) {
       c.phone && h('a', { class: 'btn ghost small', href: 'sms:' + telUrl(c.phone).slice(4) }, '💬 Text'),
       c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email }, '✉ Email')),
     next.length > 0 && h('div', { class: 'muted small' }, 'Booked: ' + next.map(b => `${fmtShort(b.date)} (${b.title})`).join(', ')),
-    c.notes && h('div', { class: 'muted small prewrap' }, c.notes));
+    c.notes && h('div', { class: 'muted small prewrap' }, c.notes)), 'crew member', c.name, () => remove('crew', c.id));
 }

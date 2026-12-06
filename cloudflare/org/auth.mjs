@@ -8,7 +8,7 @@
 // The code's own record (hash, expiry, tries) is the address's Mailbox (mailbox.mjs).
 import { ORG_TERMS_ACCEPTED, DEVICE_KINDS, LIMITS } from '../../js/org/proto.js';
 import { didOf, hashOf, verify as verifySig } from '../../js/org/keys.js';
-import { now, dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
+import { dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
 import { readJson, readText, joinLimit } from './router.mjs';
 import { send, codeMail, plainPage } from './mail.mjs';
 import { cleanEmail, isReview, checkReview, requesterOf } from '../worker.mjs';
@@ -34,23 +34,6 @@ export async function betaListed(env, ah) {
 // The requester's tags for trial starts: this 30-day window's and the one before, so 30 days slide (meter.mjs).
 const trialTags = async (env, who) => { const w = Math.floor(Date.now() / (30 * DAY)); return [await tagOf(env, who, 'w' + w), await tagOf(env, who, 'w' + (w - 1))]; };
 
-// The check a person passes before a code to start a team is sent (Cloudflare Turnstile). Any address may be sent one,
-// so without it strangers could use up the day's share for everyone. On only while both of its keys are set (the owner's
-// step, docs/organisations.md): the status answer then names the site key for the app to show the check with.
-export function checkSite(env) {
-  const site = String(conf(env, 'ORG_TURNSTILE_SITE') || '').trim(), secret = String(conf(env, 'ORG_TURNSTILE_SECRET') || '').trim();
-  return site && secret ? site : '';
-}
-async function passCheck(env, check, request) {
-  if (!checkSite(env)) return;
-  if (typeof check !== 'string' || !check || check.length > 2048) refuse('forbidden', { check: true });
-  let r;
-  try { r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: String(conf(env, 'ORG_TURNSTILE_SECRET')).trim(), response: check, remoteip: String(request.headers.get('CF-Connecting-IP') || '').slice(0, 64) }) }); } catch { refuse('server'); }
-  if (!r.ok) refuse('server');
-  const v = await r.json().catch(() => null);
-  if (!v || v.success !== true) refuse('forbidden', { check: true });
-}
-
 /* -------------------------------------------------- open routes -------------------------------------------------- */
 // POST /org/auth/start { email, purpose, terms } → { sent: true, left }.
 export async function authStart(request, env, ctx, who) {
@@ -59,7 +42,6 @@ export async function authStart(request, env, ctx, who) {
   if ((purpose === 'start' || purpose === 'join') && !ORG_TERMS_ACCEPTED.includes(b.terms)) refuse('terms');
   const ah = await ahOf(env, email);
   if (purpose === 'start' && !(await betaListed(env, ah))) refuse('beta');
-  if (purpose === 'start') await passCheck(env, b.check, request);
   // The requester's own count and the day's share come first, so neither says anything about the address.
   const ask = await meter(env, 'code-ask', { tag: await tagOf(env, who, dayOf()), purpose });
   if (ask.status !== 200) refuse('server');
@@ -70,7 +52,7 @@ export async function authStart(request, env, ctx, who) {
     const r = await mailbox(env, ah, 'start', { ah, purpose, tag: await tagOf(env, who, dayOf()) });
     if (r.status !== 200) refuse('server');
     left = Math.min(left, r.body.left);
-    if (r.body.send) ctx.waitUntil(sendCode(env, email, ah, purpose, r.body.teams, await tagOf(env, who, dayOf())));
+    if (r.body.send) ctx.waitUntil(sendCode(env, email, ah, purpose, r.body.teams));
   }
   await new Promise(done => setTimeout(done, Math.max(0, limit('authStartMs', 500) - (Date.now() - began))));
   return reply({ sent: true, left });
@@ -78,9 +60,9 @@ export async function authStart(request, env, ctx, who) {
 // The email goes after the answer, if its class still has room in the day's share (and, for a team that has not paid,
 // in that team's three a day). Only then is the code made and recorded in the address's Mailbox: an ask that finds no
 // room spends nothing of the address's, and the code it holds stays good.
-async function sendCode(env, email, ah, purpose, teams, tag) {
+async function sendCode(env, email, ah, purpose, teams) {
   const room = await meter(env, 'mail-take', { cls: purpose === 'start' ? 'start' : 'code', teams: purpose === 'start' ? [] : teams });
-  const made = await mailbox(env, ah, 'issue', { ah, purpose, tag, took: room.status === 200 && room.body.ok === true });
+  const made = await mailbox(env, ah, 'issue', { ah, purpose, took: room.status === 200 && room.body.ok === true });
   if (made.status === 200 && made.body.code) await send(env, { to: email, ...codeMail(made.body.code, purpose) });
 }
 // POST /org/auth/verify { email, code, purpose, device: { did, sign, dh, kind }, at, proof } → { token, exp, ah, in?, invitations }.
@@ -121,9 +103,6 @@ export async function noInvites(request, env) {
 }
 
 /* ------------------------------------------------ signed-in routes ------------------------------------------------ */
-// A token made before its address's floor (Delete my organisation sign-in, a removal) is void: the routes that start
-// something for the address ask its mailbox first, as GET /org/me does.
-async function live(env, auth) { const r = await mailbox(env, auth.ah, 'peek', { iat: auth.iat }); if (r.status !== 200) refuse('unauthorised'); }
 // GET /org/me → { ah, in?, invitations, trial }.
 export async function me(request, env, ctx, auth) {
   const r = await mailbox(env, auth.ah, 'peek', { iat: auth.iat });
@@ -138,17 +117,6 @@ export async function authForget(request, env, ctx, auth) {
   if (r.status !== 200) refuse(['in-team', 'code', 'tries', 'unauthorised'].includes(r.body.error) ? r.body.error : 'server');
   return reply({ ok: true, kept: ['trial-mark'] });
 }
-// The Meter's answer to a trial-peek, kept a minute in each running copy of the Worker for each requester's tags:
-// the check is only shown before a start, and may be asked again and again, while the one Meter must not sit on that
-// path (§10.6). The start itself asks the Meter, exactly (team.mjs).
-const peeked = new Map();
-async function trialRoom(env, tags) {
-  const key = tags.join('|'), t = now(), r = peeked.get(key);
-  if (r && t - r.at >= 0 && t - r.at < limit('trialPeekMs', 60e3)) return r.trial;
-  const room = await meter(env, 'trial-peek', { tags }), trial = room.status === 200 && room.body.trial === 'free' ? 'free' : 'full';
-  if (room.status === 200) { if (peeked.size > 20000) peeked.clear(); peeked.set(key, { at: t, trial }); }
-  return trial;
-}
 // POST /org/teams/check → { trial: 'free' | 'used' | 'full', apps }.
 export async function teamsCheck(request, env, ctx, auth, who) {
   if (!(await betaListed(env, auth.ah))) refuse('beta');
@@ -157,7 +125,7 @@ export async function teamsCheck(request, env, ctx, auth, who) {
   if (r.body.in) refuse('other-team');
   const mark = r.body.th ? await trialbox(env, r.body.th, 'trial-peek', {}) : null;
   let trial = !mark || mark.body.trial === 'used' ? 'used' : 'free';
-  if (trial === 'free') trial = await trialRoom(env, await trialTags(env, who));
+  if (trial === 'free') { const room = await meter(env, 'trial-peek', { tags: await trialTags(env, who) }); if (room.status !== 200 || room.body.trial !== 'free') trial = 'full'; }
   return reply({ trial, apps: appsOf(env) });
 }
 // POST /org/teams { genesis, bundle, wraps, terms, email? } → 201 { tid, billing }; the same genesis again → 200.
@@ -166,7 +134,6 @@ export async function teamsStart(request, env, ctx, auth, who) {
   // Starting a team in the Play and iPhone apps is off until the owner switches it on (decision 1).
   if ((auth.kind === 'play' || auth.kind === 'ios') && appsOf(env) !== 'on') refuse('apps');
   if (!(await betaListed(env, auth.ah))) refuse('beta');
-  await live(env, auth);
   if (!ORG_TERMS_ACCEPTED.includes(b.terms)) refuse('terms');
   if (!isObj(b.genesis)) refuse('bad-request');
   let tid; try { tid = 't_' + (await hashOf(b.genesis)).slice(0, 22); } catch { refuse('bad-request'); }
@@ -179,7 +146,6 @@ export async function join(request, env, ctx, auth, who) {
     const b = await readJson(request);
     if (typeof b.tid !== 'string' || !/^t_[A-Za-z0-9_-]{22}$/.test(b.tid)) refuse('bad-request');
     joinLimit(who, false);
-    await live(env, auth);
     const r = await team(env, b.tid, 'join', { x: { ...auth, tid: b.tid }, b });
     if (r.status === 200 && r.body.fresh) joinLimit(who, true); // a repeat is no new request
     if (r.status === 200) delete r.body.fresh;

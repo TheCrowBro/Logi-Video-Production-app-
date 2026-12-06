@@ -1,8 +1,10 @@
 import { h, telUrl, safeUrl, empty, money, daysUntil, parseISO } from '../util.js';
 import { db, upsert, remove, totalValue } from '../store.js';
 import * as store from '../store.js';
+import * as U from '../util.js';
 import { openForm } from '../form.js';
 
+const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
 const TYPES = ['Equipment', 'Public Liability', 'Professional Indemnity', 'Employers Liability', 'Drone', 'Vehicle', 'Travel', 'Business Interruption', 'Other'];
 
 function edit(p = {}) {
@@ -53,7 +55,7 @@ function card(p, sym) {
   const d = p.renewal ? daysUntil(p.renewal) : null;
   const tone = d == null ? '' : d < 0 ? 'st-cancelled' : d <= 30 ? 'st-enquiry' : 'st-confirmed';
   const link = safeUrl(p.link);
-  return h('div', { class: 'card policy-card', 'data-id': p.id },
+  return holdDel(h('div', { class: 'card policy-card', 'data-id': p.id },
     h('div', { class: 'card-row' },
       h('div', { class: 'grow' }, h('strong', null, p.type), h('div', { class: 'muted' }, [p.provider, p.policy && '#' + p.policy].filter(Boolean).join(' · '))),
       d != null && h('span', { class: 'pill ' + tone }, d < 0 ? `Expired ${-d}d ago` : d === 0 ? 'Expires today' : `${d} day${d === 1 ? '' : 's'} left`),
@@ -66,6 +68,6 @@ function card(p, sym) {
       p.phone && h('a', { class: 'btn ghost small', href: telUrl(p.phone) }, '📞 Provider'),
       p.claims && h('a', { class: 'btn ghost small', href: telUrl(p.claims) }, '🚨 Claims'),
       link && h('a', { class: 'btn ghost small', href: link, target: '_blank', rel: 'noopener noreferrer' }, '📄 Document')),
-    p.notes && h('div', { class: 'muted small prewrap' }, p.notes));
+    p.notes && h('div', { class: 'muted small prewrap' }, p.notes)), 'policy', [p.type, p.provider].filter(Boolean).join(' · '), () => remove('insurance', p.id));
 }
 const kv = (k, v) => h('div', null, h('span', { class: 'muted' }, k), h('b', null, v));

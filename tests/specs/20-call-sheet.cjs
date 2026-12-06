@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool } = require('../helpers.cjs');
 const fs = require('fs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -18,7 +18,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.evaluate(() => window.logiGo('bookings')); await sleep(400);
 
   // From the Bookings page: the list, then the builder page (no modal)
-  await page.getByRole('button', { name: 'Call sheets' }).click(); await page.waitForSelector('.sheet .card.tap');
+  await moreTool(page, 'Call sheets'); await page.waitForSelector('.sheet .card.tap');
   await page.locator('.sheet .card.tap').filter({ hasText: 'Harbour Brewing' }).first().click();
   await page.waitForSelector('.cs-page .cs-doc');
   ok('a row opens the call sheet as a page inside Bookings', (await page.locator('.sheet').count()) === 0 && (await page.locator('.cs-page h1').innerText()) === 'Call sheet');
@@ -86,12 +86,12 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('booking page button shows the state', /Call sheet · sent/.test(await page.locator('.bk-detail').innerText()));
   await page.locator('.bk-detail .page-head button').first().click(); await sleep(200); // day view
   await page.getByRole('button', { name: 'Calendar' }).click(); await sleep(300); // month view
-  await page.getByRole('button', { name: 'Call sheets' }).click(); await page.waitForSelector('.sheet .card.tap');
+  await moreTool(page, 'Call sheets'); await page.waitForSelector('.sheet .card.tap');
   ok('list shows Sent for that shoot', (await page.locator('.sheet .card.tap').filter({ hasText: 'Harbour Brewing' }).first().locator('.pill').innerText()) === 'Sent');
   await page.keyboard.press('Escape'); await sleep(200);
 
   // Leaving the tab while editing saves the draft
-  await page.getByRole('button', { name: 'Call sheets' }).click(); await page.waitForSelector('.sheet .card.tap');
+  await moreTool(page, 'Call sheets'); await page.waitForSelector('.sheet .card.tap');
   await page.locator('.sheet .card.tap').filter({ hasText: 'Harbour Brewing' }).first().click(); await page.waitForSelector('.cs-page .cs-doc');
   await page.getByRole('button', { name: 'Edit sheet' }).click(); await page.waitForSelector('.cs-paper.editing');
   await page.locator('.cs-doc input[aria-label^="e.g. All black"]').fill('All black, boots');

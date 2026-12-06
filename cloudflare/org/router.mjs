@@ -55,27 +55,15 @@ export async function readText(request, max = LIMITS.jsonBody) {
   const all = new Uint8Array(size); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; }
   try { return new TextDecoder('utf-8', { fatal: true }).decode(all); } catch { return refuse('bad-request'); }
 }
-// A body is taken only as JSON (`Content-Type: application/json`): another site's page can send a text or a form with
-// no question asked first, but a browser asks before it sends JSON from another site, and this server never says yes.
 export async function readJson(request, max) {
   const text = await readText(request, max);
   if (!text) return {}; // a POST that needs to say nothing (a ticket, an upload finished)
-  if (!/^application\/json\s*(;|$)/i.test(request.headers.get('Content-Type') || '')) refuse('bad-request');
   let v; try { v = JSON.parse(text); } catch { refuse('bad-request'); }
   if (!v || typeof v !== 'object' || Array.isArray(v)) refuse('bad-request');
   return v;
 }
 
 /* ------------------------------------------------- who is asking ------------------------------------------------- */
-// A browser names the page a request comes from: Sec-Fetch-Site, which no page can set, and Origin. A request that
-// changes something is taken only from Vdex's own page, or from no page at all (the desktop app's way through, a
-// script): so another site cannot make its visitors' browsers ask for codes, each from its own internet address. A
-// browser too old to send Sec-Fetch-Site still sends Origin with a POST from another site.
-export function crossSite(request, url) {
-  const site = request.headers.get('Sec-Fetch-Site'), from = request.headers.get('Origin');
-  if (site !== null) return site !== 'same-origin' && site !== 'none';
-  return from !== null && from !== url.origin;
-}
 // Cloudflare puts the visitor's address in CF-Connecting-IP (a visitor cannot set it). An IPv4 address counts as
 // itself. An IPv6 address counts by its first 56 bits: one home or server is often given a /56 or a /48 whole, and by
 // /64 one /48 would be 65,536 requesters (§22.5).
@@ -124,21 +112,6 @@ export function countRefused(auth) {
   const day = dayOf(), key = refusedKey(auth); let r = bounded(refused).get(key);
   if (!r || r.day !== day) { r = { day, n: 0 }; refused.set(key, r); }
   r.n++;
-}
-// A device its team's object has told `busy-day` (the team's day, the member's quarter, the brake) is told so by the
-// Worker for a while after (10 minutes, never past the retry it was given), for that route, without calling the
-// object: every call that reaches it is billed. Not a log post: an admin's entries that put a team right are never
-// refused for the day, whatever else was. (Per running copy of the Worker, as every count here: the Cloudflare rate
-// limiting rule on /org/* in docs/organisations.md is the bound across them.)
-const busy = new Map();
-const busyKey = (auth, tid, name, method) => (name === 'log' && method !== 'GET' ? '' : auth.did + '|' + tid + '|' + name);
-export function busyKnown(auth, tid, name, method) {
-  const key = busyKey(auth, tid, name, method), r = key ? busy.get(key) : null, t = now();
-  if (r && r.until > t) refuse('busy-day', { retry: r.retry - (t - r.at) });
-}
-export function busyNoted(auth, tid, name, method, retry) {
-  const key = busyKey(auth, tid, name, method), t = now();
-  if (key && Number.isFinite(retry) && retry > 0) bounded(busy).set(key, { at: t, retry, until: t + Math.min(retry, limit('busyKeptMs', 10 * 60e3)) });
 }
 // Join requests, per requester: 3 an hour and 6 a day. Only a request the team had not seen is counted: the same
 // device asking again is the same request (§11.4).

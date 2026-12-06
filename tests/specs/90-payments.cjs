@@ -1,7 +1,7 @@
 // Getting paid: payment settings, Pay buttons and the bank QR on an invoice, payments and balances, the client's
 // link and the public invoice page, reminders, the overview and the CSV.
 const { chromium } = require('playwright');
-const { acceptTerms, openSetting } = require('../helpers.cjs');
+const { acceptTerms, openSetting, moreTool } = require('../helpers.cjs');
 const fs = require('fs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -38,7 +38,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const id = await page.evaluate(() => import('./js/store.js').then(s => { const b = s.db.bookings.find(x => x.title === 'Corporate headshots'); const iso = off => { const x = new Date(); x.setDate(x.getDate() + off); return x.toISOString().slice(0, 10); };
     s.update(d => { const x = d.bookings.find(y => y.id === b.id); x.stakeholders = [{ id: 'c1', name: 'Dee Okafor', role: 'Client', email: 'dee@example.com' }]; x.invoice = { number: 'INV-0041', date: iso(-20), due: iso(-6), status: 'Sent', taxRate: 20, taxLabel: 'VAT', deposit: 200, lines: [{ id: 'l1', desc: 'Shoot day', qty: 1, unit: 'day', price: 1000 }, { id: 'l2', desc: 'Retouching', qty: 10, unit: 'photo', price: 10 }] }; }); window.__b = b.id; return b.id; }));
   await page.evaluate(() => window.logiGo('bookings'));
-  await page.locator('button:has-text("Money")').first().click(); await page.waitForSelector('.sheet .stats');
+  await moreTool(page, 'Money'); await page.waitForSelector('.sheet .stats');
   await page.locator('.sheet .list .card:has-text("Corporate headshots")').click(); await sleep(600);
   if (!(await page.locator('.money-page .status-line').count())) { await page.locator('.money-page .seg button:has-text("Invoice")').click(); await sleep(400); }
   const status = await page.locator('.money-page .status-line').innerText();
@@ -116,7 +116,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('.money-page .page-head button').first().click(); await sleep(300);
   await page.locator('#page .page-head button').first().click(); await sleep(300);
   await page.locator('button:has-text("Calendar")').first().click(); await sleep(300);
-  await page.locator('button:has-text("Money")').first().click(); await page.waitForSelector('.sheet .stats');
+  await moreTool(page, 'Money'); await page.waitForSelector('.sheet .stats');
   const stats = await page.locator('.sheet .stats').innerText();
   ok('the overview counts the open balance and what was received this year', /€620\.00\s*invoiced, unpaid/.test(stats) && /€700\.00\s*paid in/.test(stats), stats.replace(/\s+/g, ' '));
   const [csv] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.locator('.sheet button:has-text("Invoices (CSV)")').click()]);

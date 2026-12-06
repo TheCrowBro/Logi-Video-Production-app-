@@ -42,7 +42,7 @@
 // device is shown is worked out from those and the clock each time it is asked (view()).
 import { BILLING, LIMITS, filesQuota, textQuota } from '../../js/org/proto.js';
 import { withTax } from '../../js/tax.js';
-import { now, DAY, conf, limit, reply, no, refuse, ready, same, meter, team as inTeam, signTicket, readTicket, randomId, untilTomorrow } from './secrets.mjs';
+import { now, DAY, conf, limit, reply, no, refuse, ready, same, meter, team as inTeam, signTicket, readTicket, randomId } from './secrets.mjs';
 import { readText, readJson } from './router.mjs';
 import { plainPage, send } from './mail.mjs';
 import { noticeMail } from './notices.mjs';
@@ -53,9 +53,6 @@ const HOUR = 3600e3, MIN = 60e3;
 // finds its invoice through /v1/invoice_payments (a charge and a payment intent no longer name one).
 const STRIPE_VERSION = '2025-03-31.basil';
 export const PAYING = ['active', 'trialing', 'past_due']; // Stripe's states in which a subscription is still being paid for
-// …and those in which it counts for its team. A Stripe-side trial is money not yet paid: Vdex's Payment Links have none
-// (docs/organisations.md, the switch-on steps), and one that has counts only once its first invoice is paid.
-const COUNTS = ['active', 'past_due'];
 export const OVER = ['canceled', 'incomplete_expired'];   // …and those it never comes back from
 const TICKET_KEPT = 5 * DAY;                       // a used ticket's row outlives Stripe's three days of sending an event again
 const CLAIM_AFTER = 5 * MIN;                       // how long after a ticket's use, with no payment yet, the team asks Stripe itself
@@ -119,20 +116,6 @@ export async function cancel(env, id) {
   console.error('org stripe ' + (s || 'unreachable') + ' cancel');
   return s >= 400 && s < 500 && !AGAIN.includes(s) ? 'refused' : refuse('server');
 }
-// Whether the key may do that one write, asked of Stripe by trying it on a subscription that does not exist: 404 means it
-// may (Stripe looked for it), a refusal of Stripe's own (403: no "Subscriptions: Write", or the other mode's key) that it
-// may not. 'yes' | 'no' | 'unknown' (Stripe not reached), kept a while in this copy of the Worker. A key that may not
-// cancel sells nothing (buy()), since a team deleted under it would be charged on; the owner's totals show it.
-const probed = new Map(), PROBE = 'sub_probe000000';
-export async function mayCancel(env, t = Date.now()) {
-  const key = shop(env).key; if (!key) return 'unknown';
-  const was = probed.get(key); if (was && t < was.until) return was.may;
-  const { res } = await talk(env, 'subscriptions/' + PROBE, 'DELETE'), s = res ? res.status : 0;
-  const may = s === 404 ? 'yes' : s >= 400 && s < 500 && !AGAIN.includes(s) ? 'no' : 'unknown';
-  if (may === 'no') console.error('org stripe key-cannot-cancel');
-  probed.set(key, { may, until: t + (may === 'yes' ? HOUR : MIN) });
-  return may;
-}
 // Stripe signs each event: the header `Stripe-Signature` holds `t=<seconds>` and one or more `v1=<HMAC-SHA-256, in hex,
 // of "<t>.<the body exactly as sent>" with the endpoint's secret>` (more than one while a secret is being changed),
 // among entries to ignore (`v0`, and others Stripe may add). Every v1 is compared, each in constant time; then the
@@ -163,7 +146,7 @@ function readSub(s, cur = {}) {
   const inv = s.paid_invoice && typeof s.paid_invoice === 'object' ? s.paid_invoice : null;
   const paid = Math.max(cur.paid || 0, inv ? periodEnd(inv) : 0), endsOn = Number(s.cancel_at) > 0 ? s.cancel_at * 1000 : 0;
   const money = inv ? { amount: Number(inv.amount_paid) || 0, currency: String(inv.currency || '').slice(0, 8), on: (Number(inv.status_transitions && inv.status_transitions.paid_at) || Number(inv.created) || 0) * 1000 } : cur.money || null;
-  return { status: String(s.status || ''), until, qty, start: (Number(s.start_date) || Number(s.created) || 0) * 1000, paid, money, cancelAtEnd: !!s.cancel_at_period_end || (endsOn > 0 && endsOn <= until), endedAt: Number(s.ended_at) > 0 ? s.ended_at * 1000 : null, ...(s.free ? { free: true } : {}) };
+  return { status: String(s.status || ''), until, qty, start: (Number(s.start_date) || Number(s.created) || 0) * 1000, paid, money, cancelAtEnd: !!s.cancel_at_period_end || (endsOn > 0 && endsOn <= until), endedAt: Number(s.ended_at) > 0 ? s.ended_at * 1000 : null };
 }
 
 /* -------------------------------------------- a team's own record -------------------------------------------- */
@@ -190,10 +173,7 @@ export const soon = team => team.object.state.waitUntil(team.setAlarm(Date.now()
 const pauses = new WeakMap();
 export function clock(team) {
   const t = team.now(); let p = pauses.get(team.object);
-  if (!p || t - p.at > MIN || t < p.at) { // stood still since a stop (`pausedAt`), or since nothing was on sale (`unsoldAt`)
-    const since = Math.min(team.object.kv('pausedAt') || Infinity, team.object.kv('unsoldAt') || Infinity);
-    p = { at: t, since: since === Infinity ? 0 : since }; pauses.set(team.object, p);
-  }
+  if (!p || t - p.at > MIN || t < p.at) { p = { at: t, since: team.object.kv('pausedAt') || 0 }; pauses.set(team.object, p); }
   return p.since ? Math.min(t, p.since) : t;
 }
 export const awake = (team, t) => pauses.set(team.object, { at: t, since: 0 }); // the open alarm has added the time: the clock runs again
@@ -209,7 +189,7 @@ const struck = (bill, id, s) => marks(bill, id).some(u => u.until >= s.until);
 // however long Stripe goes on showing it as running. Like every other deadline, that moment is moved to 12:00 UTC on
 // the day after the date it falls on (dayAfter()), so the date an admin is shown is a whole last day everywhere.
 const lateEnd = s => (s.until && (s.paid || 0) >= s.until ? Infinity : dayAfter((s.paid || s.start || 0) + lateGrace()));
-const live = (bill, id, s, t) => COUNTS.includes(s.status) && !s.free && t < lateEnd(s) && !struck(bill, id, s);
+const live = (bill, id, s, t) => PAYING.includes(s.status) && t < lateEnd(s) && !struck(bill, id, s);
 // A base that is paying, or that can come back by a payment at Link (it is late or unpaid, or its payment is in
 // dispute), and that does not end with its period: no second base is sold beside it, and one that arrives all the
 // same pays for nothing. (A base whose payment went back to the buyer, refunded in full or a dispute lost, is not one
@@ -330,15 +310,8 @@ export async function change(team, fn) {
 async function subscription(env, id) {
   const s = await stripe(env, 'subscriptions/' + encodeURIComponent(id) + '?expand[]=latest_invoice'); if (!s) return null;
   const latest = s.latest_invoice && typeof s.latest_invoice === 'object' ? s.latest_invoice : null;
-  // Only money paid counts: an invoice paid at $0 (a 100% promotion code) pays for nothing, and a subscription that
-  // has had only such invoices is `free`: it counts for nothing (live()).
-  const counts = i => !!i && i.status === 'paid' && Number(i.amount_paid) > 0;
-  if (counts(latest)) s.paid_invoice = latest;
-  else if (!OVER.includes(String(s.status))) {
-    const list = await stripe(env, 'invoices?subscription=' + encodeURIComponent(id) + '&status=paid&limit=10'), data = (list && Array.isArray(list.data) ? list.data : []);
-    s.paid_invoice = data.find(counts) || null;
-    s.free = !s.paid_invoice && (data.length > 0 || (!!latest && latest.status === 'paid'));
-  }
+  if (latest && latest.status === 'paid') s.paid_invoice = latest;
+  else if (!OVER.includes(String(s.status))) { const list = await stripe(env, 'invoices?subscription=' + encodeURIComponent(id) + '&status=paid&limit=1'); s.paid_invoice = (list && list.data && list.data[0]) || null; }
   return s;
 }
 // Ask Stripe what these subscriptions are now (outside the team's queue), and keep its answers (inside it).
@@ -410,11 +383,7 @@ export async function endSubs(team, why) {
 // cannot be asked this refuses, and the team stays). (alarms.mjs's old onEnd, which tested the entry again itself, is
 // gone: rulings-7, 10.) When a subscription could not be cancelled the admin is emailed, if the day's notices have a
 // place; with none the email does not go (the team cannot wait for tomorrow), and the log says so as the deletion day's does.
-// If Stripe cannot be asked for the payments begun in the last 48 hours, this refuses (`server`) and the team stays.
 export async function onEnd(team) {
-  // A payment whose event has not been taken (late, or lost) is looked for first, whatever the minute's limit, and
-  // taken as its event would be, so that it is cancelled with the rest (op_end holds the queue: change() runs here).
-  for (const a of await askClaims(team, { force: true })) await change(team, bill => takeSession(team, bill, a));
   if (!Object.keys(load(team).subs).length) return;
   const all = await endSubs(team, 'ended');
   await meter(team.env, 'sub-drop', { tid: team.tid }).catch(() => null);
@@ -480,7 +449,7 @@ export async function takeSession(team, bill, a) {
 // A ticket was used at /org/buy and no payment has come for it: the event may have been lost, so Stripe is asked for
 // the payments made through that link since. At most once a minute for a team. → the sessions found, for takeSession.
 const claimed = new WeakMap();
-const waiting = (team, t) => rows(team, "SELECT id, kind, used FROM tickets WHERE kind >= 'buy:' AND kind < 'buy;' AND used > ?", t - LIMITS.ticketKeptHours * HOUR); // (a range, so the index tickets_kind finds them)
+const waiting = (team, t) => rows(team, "SELECT id, kind, used FROM tickets WHERE kind LIKE 'buy:%' AND used > ?", t - LIMITS.ticketKeptHours * HOUR);
 export async function askClaims(team, { force = false } = {}) {
   const t = team.now(), open = waiting(team, t), s = shop(team.env), found = [];
   if (!open.length || !s.key || (!force && t - (claimed.get(team.object) || 0) < MIN)) return found;
@@ -497,7 +466,7 @@ export async function askClaims(team, { force = false } = {}) {
   return found;
 }
 // The purchases begun before a day (a ticket taken to /org/buy) that may still be on Stripe's page: until when.
-export const heldUntil = (team, before) => Math.max(0, ...rows(team, "SELECT used FROM tickets WHERE kind >= 'buy:' AND kind < 'buy;' AND used > 0 AND used < ?", before).map(r => r.used + HOLD));
+export const heldUntil = (team, before) => Math.max(0, ...rows(team, "SELECT used FROM tickets WHERE kind LIKE 'buy:%' AND used > 0 AND used < ?", before).map(r => r.used + HOLD));
 // When a used ticket first asks Stripe by itself: 5 minutes after its use. After that it asks whenever the team's
 // alarm runs for anything, and whenever the admin looks at billing.
 export function nextClaim(team, t) {
@@ -538,11 +507,8 @@ export const calls = {
     const v = view(team), paying = v.state === 'paid' || v.state === 'late', why = kind === 'base' ? noBase(team) : '';
     if (why) refuse('bad-request', { why });                                        // never a second subscription beside one that runs on, or that can still be paid for
     if (kind === 'seats' && !paying) refuse('bad-request', { why: 'base-first' }); // seats are added to a team that is paid for
-    // One unused ticket of a kind at a time (a new one replaces it), and so many a day: each is a row kept 48 hours.
-    const t = team.now(), id = randomId(12), until = t + LIMITS.buyTicketMinutes * MIN, d = team.object.daily();
-    if ((d.buy || 0) >= limit('buyTicketsDay')) refuse('busy', { retry: untilTomorrow(t) });
-    team.sql.exec('DELETE FROM tickets WHERE kind = ? AND used = 0', 'buy:' + kind);
-    team.ticket('buy:' + kind, id, until); d.buy = (d.buy || 0) + 1; team.object.put('daily', d);
+    const t = team.now(), id = randomId(12), until = t + LIMITS.buyTicketMinutes * MIN;
+    team.ticket('buy:' + kind, id, until);
     return { url: '/org/buy?p=' + (await signTicket(team.env, 'buy', { t: team.tid, k: kind, id, until })) };
   },
   // GET /org/buy (the Worker has checked the ticket's signature and its 10 minutes): the ticket is one this team
@@ -627,7 +593,7 @@ export async function buy(request, env, ctx, info) {
   const gone = () => page(404, 'This link does not work', 'Go back to Vdex, open Team and choose Buy again.');
   if (!v || typeof v.t !== 'string' || typeof v.id !== 'string' || (v.k !== 'base' && v.k !== 'seats') || !Number.isFinite(v.until)) return gone();
   if (!(now() < v.until)) return page(410, 'This link has run out', 'It worked for 10 minutes. Nothing was charged. Go back to Vdex, open Team and choose Buy again.');
-  if (!s.sells(v.k) || (await mayCancel(env)) === 'no') return page(503, 'Not on sale just now', 'Nothing was charged. Try again later.');
+  if (!s.sells(v.k)) return page(503, 'Not on sale just now', 'Nothing was charged. Try again later.');
   const r = await inTeam(env, v.t, 'hook', { x: { tid: v.t }, b: { id: v.id, kind: v.k }, p: { name: 'buyUse', auth: '' } });
   if (r.status !== 200) return gone();
   if (r.body.stop) return page(409, ...STOPS[r.body.stop]);
@@ -649,11 +615,8 @@ export async function billingRoute(request, env, ctx, info) {
 const call = async (env, tid, name, b) => {
   const r = await inTeam(env, tid, 'hook', { x: { tid }, b, p: { name, auth: '' } });
   if (r.status === 200) return r.body;
-  if (r.status === 410) { console.error('org webhook team-ended ' + tid); return { ignored: 'no-team' }; }
-  // A team the server cannot find (an id that is no team: a forged reference, or every team after a place was changed)
-  // is never a reason to cancel what was paid: only one that is gone is. The owner is told by the log.
-  if (r.status === 403 || r.status === 404) { console.error('org webhook team-unknown ' + tid); return { ignored: 'unknown-team' }; }
-  return refuse(r.body && r.body.error === 'not-ready' ? 'not-ready' : 'server');
+  if (r.status === 410) console.error('org webhook team-ended ' + tid);
+  return r.status === 403 || r.status === 404 || r.status === 410 ? { ignored: 'no-team' } : refuse(r.body && r.body.error === 'not-ready' ? 'not-ready' : 'server');
 };
 // Which team a subscription belongs to: the Meter's index, written when its checkout completed. With no entry (the
 // checkout's own event has not come yet, or never will) the subscription's Checkout Session is asked of Stripe, and

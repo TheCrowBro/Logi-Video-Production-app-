@@ -91,7 +91,7 @@ Most of it is the Google Play text, which lives in [google-play.md](google-play.
 
 ## Step 7. Test on your phone, then with TestFlight
 
-1. Run from Xcode once more; try the native parts: start a break on a booking and lock the phone (the alert comes, with Back to work on it), share a .docx script from Files or Mail to Vdex (Vdex asks whether it is a script or a shot list), connect the calendar under Bookings → Calendar & email → This phone's calendar (the "Vdex bookings" calendar appears in the Calendar app), export a backup (the Files picker opens), and print a call sheet (the print sheet opens).
+1. Run from Xcode once more; try the native parts: start a break on a booking and lock the phone (the alert comes, with Back to work on it), share a .docx script from Files or Mail to Vdex (Vdex asks whether it is a script or a shot list), connect the calendar under Bookings → More → Calendar & email → This phone's calendar (the "Vdex bookings" calendar appears in the Calendar app), export a backup (the Files picker opens), and print a call sheet (the print sheet opens).
 2. Sandbox purchases: Settings → App Store → Sandbox Account on the iPhone, with a sandbox tester made in App Store Connect → Users and Access → Sandbox. Buy the licence in the app: Apple's sheet shows "[Environment: Sandbox]" and nothing is charged. Settings → General → About & Licence then says "Licensed". This only works while `APPLE_ALLOW_SANDBOX` is `on` on the website's Worker (Step 5); otherwise the app answers "That is a test purchase, which does not license Vdex".
 3. In Xcode: **Product → Archive**, then **Distribute App → TestFlight & App Store → Upload**. After a few minutes the build is in App Store Connect → TestFlight; add yourself as a tester and install the TestFlight app on the phone. Every upload to App Store Connect needs a higher **Build** number than the one before, even for the same version (unlike Google Play, where GitHub's build carries the number): before each Archive, select the App target → **General** and raise **Build** by one (it is `CURRENT_PROJECT_VERSION` in the project). **Version** is kept equal to the website's by the code, so leave it alone.
 
@@ -101,7 +101,7 @@ Before the upload in point 3, go through this list on the phone. Each item is so
 
 - **Offline.** Open Vdex once with a connection, close it, turn on Airplane Mode and open it again: it starts and shows your bookings (the app keeps an offline copy of the website, which the first visit registers).
 - **A break alert with the app closed.** Open a booking, start a 15-minute break, close the app and lock the phone. When the break ends, the alert arrives on the lock screen; **Back to work** on it opens Vdex (after the PIN) with the break ended.
-- **The phone's calendar.** Bookings → Calendar & email → **This phone's calendar**: the phone asks for calendar access, and a "Vdex bookings" calendar appears in the Calendar app with your shoots.
+- **The phone's calendar.** Bookings → More → Calendar & email → **This phone's calendar**: the phone asks for calendar access, and a "Vdex bookings" calendar appears in the Calendar app with your shoots.
 - **Files.** Export a backup (Settings → Storage, sync & backups): the Files picker opens and the file saves; Import opens the picker and reads it back.
 - **Printing.** Print on a call sheet, a quote or an invoice opens the phone's print sheet.
 - **The purchase.** With `APPLE_ALLOW_SANDBOX` = `on` (Step 5) and the sandbox tester signed in (point 2), Buy a licence under About & Licence goes through, and the page says "Licensed".
@@ -120,7 +120,7 @@ Before the upload in point 3, go through this list on the phone. Each item is so
 - The lock: the PIN works as everywhere. Fingerprint and face unlock through the web standard (WebAuthn) is not available inside an iPhone app's web view, so the first version has no Face ID; a native Face ID unlock is planned for a later version.
 - Break alerts come as the phone's own notifications, with Back to work and 5 more minutes.
 - Scripts and shot lists: in any app's share sheet, choose Vdex (under the apps row, or "Copy to Vdex") for .docx, .txt, .md, .csv and .fountain files; Vdex asks whether they are a script for TC Notes or a shot list for a booking, and for a .csv also offers to bring it into Equipment as the kit list you already keep.
-- Calendar: Settings → Calendar & email offers **This phone's calendar** beside Google and Outlook. It makes a "Vdex bookings" calendar in the Calendar app and keeps it in step both ways.
+- Calendar: Settings → Calendar & email offers **This phone's calendar** beside Google. It makes a "Vdex bookings" calendar in the Calendar app and keeps it in step both ways.
 - Backups: export and import go through the Files picker (iCloud Drive, On My iPhone, Dropbox and so on). Spreadsheets, calendar files and the asset register go the same way, and Share buttons open the phone's share sheet.
 - Printing: Print on a call sheet, quote or invoice opens the phone's print sheet (AirPrint, or Save to Files for a PDF).
 - The purchase: Buy a licence in Settings → General → About & Licence shows Apple's sheet at the App Store's price; a licence bought on the website is used with Sign in. After a reinstall, or on a second iPhone or iPad with the same Apple ID, the app finds the purchase by itself within a day, and Restore purchases does it at once. The same licence works on the person's other devices too: **Add your email** puts an email address on it (a 6-digit code to that address), after which the website and the Android app sign in with it, and **Copy the code for the desktop app** gives the code to paste into the desktop app. No code is ever typed into the iPhone app (Apple's rule 3.1.1); the Sign in sheet there takes an email only.
@@ -140,32 +140,6 @@ Voice-follow in the teleprompter uses the web view's speech recognition, which t
 | **Purchases → Purchase History** | The App Store purchase's transaction number, kept by our licence server so the purchase can be found again (Restore purchases) and a refund cancels it. | Yes | No | App Functionality |
 
 Why "not collected" for the rest (name, photos, files, contacts, usage, crash data…): everything a person types into Vdex about their work stays on the phone. When they link their own Google Drive (or iCloud, Dropbox or OneDrive, when Vdex offers them), the backup goes to the person's own account at their own request, which Apple does not count as collection by the developer. The links a person makes and sends themselves hold their contents inside the link and are stored nowhere online. The privacy policy explains all of it. If a reviewer asks for changes to this section, send me what they wrote and I will adjust the wording.
-
-## Later: teams (Vdex for Organisations)
-
-Teams are off in every app until the owner turns them on (`docs/organisations.md`). Nothing here changes until then. When teams are on, the iPhone app can **join** a team and use it; it never sells one.
-
-**What the app says about paying.** On the iPhone app's own screens no team price, no Buy, no seats control and no link to a place to buy is ever shown. Where another copy of Vdex shows them, the iPhone app shows this one sentence, and it is the only wording about team payments on the app's own screens and in these answers:
-
-> "This team’s subscription is managed by its admin. It can’t be bought or changed in this app."
-
-The admin buys on a computer, on the website or in the desktop app. The Join screen links the organisation terms (`org-terms.html`), and they are a contract: they give the price and say that the admin buys on the website or in the desktop app.
-
-The app keeps only its own terms and privacy policy inside it (`js/native.js`). The organisation terms and the privacy notice for teams open in Safari, outside the app, and each ends with a link back to the website, which shows a team's price and Buy. The question below says so. If the app is changed to keep those two pages inside it as well, take that sentence out of the question and this paragraph out of this guide.
-
-**The question to send Apple first, in writing** (before teams are on in the iPhone app), through App Store Connect → **Contact Us** → App Review, or in the review notes of the release that brings teams:
-
-> Vdex is an app with an optional licence sold as an in-app purchase. We are adding teams for organisations: the organisation's admin buys a yearly subscription for the team on our website, and members sign in to the team in the app with their email address and a one-time code. The app's own screens never show a price, a Buy button or a link to buy, and say only "This team’s subscription is managed by its admin. It can’t be bought or changed in this app." The terms for teams, which the app links to as every app links its terms, state the price and that the admin buys on our website. On an iPhone the organisation terms and the privacy notice for teams open in Safari, not inside the app, and each ends with a link back to our website, which shows the team price and where the admin buys. We understand this as guideline 3.1.3 (multiplatform services, or enterprise services sold to organisations). Is that right? We would also like to let a person start a team in the app on a free 14-day trial, with no price shown and payment only by the admin on our website afterwards. Is that allowed too?
-
-Keep Apple's answer; the owner sets `ORG_APPS=on` (starting a team in the store apps) only if both answers are yes.
-
-**App Privacy, once teams are on.** Update the answers the same day:
-
-| Data type | Why it is collected | Linked to the user's identity? | Used for tracking? | Purpose |
-|---|---|---|---|---|
-| **Contact Info → Email Address** | Now also for signing in to a team and an admin's invitations. The team server keeps addresses scrambled (a keyed hash) and, where it must write to someone, sealed with a key of its own. | Yes | No | App Functionality |
-| **Identifiers → Device ID** | Also each device's public key in the team, its kind and the day it was last used. | Yes | No | App Functionality |
-| **User Content → Other User Content** (the team's records), **Photos or Videos**, **Other User Content** (chat) | Kept on Vdex's server **end-to-end encrypted**: sealed on the members' devices, and the developer cannot read them. Apple's definition leaves out data that is end-to-end encrypted so the developer cannot read it; if a reviewer asks, say exactly that, and never that it is not stored. | | | |
 
 ## If something goes wrong
 

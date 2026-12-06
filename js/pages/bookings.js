@@ -194,49 +194,63 @@ function detail(go) {
   const clashes = gear.filter(g => gearClash(b, g.id).length);
   const stay = () => { const y = window.scrollY; go({}); window.scrollTo(0, y); }; // redraw without jumping to the top
   const here = onDay(b, S.day) ? S.day : b.date, ed = editDaysOf(b);
+  const to = id => () => jumpTo(id);
   const actions = {
-    crew: () => document.getElementById('bk-crew')?.scrollIntoView({ block: 'start' }), venue: can('venues') && (() => (b.venueId ? openVenue(b.venueId) : window.logiGo('venues'))), insurance: can('insurance') && (() => window.logiGo('insurance')),
-    hires: () => document.getElementById('bk-hires')?.scrollIntoView({ block: 'start' }), shots: () => document.getElementById('bk-shots')?.scrollIntoView({ block: 'start' }), tcnotes: can('tcnotes') && (() => window.logiGo('tcnotes')),
-    callsheet: () => go({ view: 'callsheet', id: b.id }), quote: can('money') && (() => go({ view: 'money', id: b.id, kind: 'quote' })), invoice: can('money') && (() => go({ view: 'money', id: b.id, kind: 'invoice' })), kit: () => document.getElementById('bk-kit')?.scrollIntoView({ block: 'start' }), field: () => window.logiGo('field'), media: () => document.getElementById('bk-media')?.scrollIntoView({ block: 'start' }),
-    hours: !spaceShown() && (() => openHoursSheet(b.id)), licences: () => document.getElementById('bk-licences')?.scrollIntoView({ block: 'start' }), deliverables: () => document.getElementById('bk-deliverables')?.scrollIntoView({ block: 'start' }),
+    crew: to('bk-crew'), venue: can('venues') && (() => (b.venueId ? openVenue(b.venueId) : window.logiGo('venues'))), insurance: can('insurance') && (() => window.logiGo('insurance')),
+    hires: to('bk-hires'), shots: to('bk-shots'), tcnotes: can('tcnotes') && (() => window.logiGo('tcnotes')),
+    callsheet: () => go({ view: 'callsheet', id: b.id }), quote: can('money') && (() => go({ view: 'money', id: b.id, kind: 'quote' })), invoice: can('money') && (() => go({ view: 'money', id: b.id, kind: 'invoice' })), kit: to('bk-kit'), field: () => window.logiGo('field'), media: to('bk-media'),
+    hours: !spaceShown() && (() => openHoursSheet(b.id)), licences: to('bk-licences'), deliverables: to('bk-deliverables'),
   };
+  const sc = sceneCount(b), rentals = rentalsOf(b), gearOn = can('gear');
+  // The booking's tools, under ⋯ More beside Edit: each says what it does, so nothing floats on the page unexplained.
+  const more = moreButton([
+    { ico: '📋', label: 'Call sheet', sub: { none: 'None yet: built from this booking', draft: 'Draft', sent: 'Sent ✅', changed: 'Changed since it was sent ⚠' }[sheetState(b)], onclick: actions.callsheet },
+    { ico: '🎬', label: 'Stripboard & shot list', sub: sc ? `${sc} scene${sc === 1 ? '' : 's'}` : 'Plan the shoot scene by scene', onclick: () => go({ view: 'strips', id: b.id }) },
+    { ico: '👥', label: 'Share with crew', sub: 'A read-only page for cast and crew, never any prices', onclick: () => import('../crew-link.js').then(m => m.openCrewShare(b)).catch(e => toast('Could not open sharing: ' + (e.message || e))) },
+    { ico: '📆', label: 'Add to calendar', sub: 'Google, Outlook, Apple or this device', onclick: () => openAddToCalendar(b) },
+    { ico: '📤', label: 'Share calendar event', sub: 'The dates and times as a calendar file, not the project', onclick: () => shareBooking(b) },
+    { ico: '✉', label: 'Email', sub: 'A message about this booking to its contacts', onclick: () => h('a', { href: mailtoLink(b) }).click() },
+    !spaceShown() && { ico: '📊', label: 'Hours & statistics', sub: 'The hours on this job, breaks and overtime', onclick: actions.hours }, // a team's hours are not kept (§5.3)
+    gearOn && (gear.length > 0 || rentals.length > 0) && { ico: '🖨', label: 'Gear list', sub: 'Print or export it with Out and In boxes', fk: 'bk-gear-list', onclick: () => import('../gear-list.js').then(m => m.openBookingList(b.id)).catch(e => toast('Could not open the gear list: ' + (e.message || e))) },
+    gearOn && gear.length > 0 && { ico: '＋', label: 'Save as kit', sub: 'This equipment as a kit for next time', onclick: () => editKit({ name: b.title, description: '', gear: b.gear, gearQty: b.gearQty || {}, notes: '' }) },
+    can('admin') && { ico: '📐', label: 'Save as template', sub: 'Start future jobs from this one', onclick: () => saveBookingAsTemplate(b, t => t && toast(`Saved as the “${t.name}” template`)) },
+    templateById(b.type) && { ico: '↻', label: 'Apply template items', sub: 'Add what the job type’s template still has', onclick: () => { const n = applyTemplateExtras(b.id, templateById(b.type)); toast(n ? `${n} item${n === 1 ? '' : 's'} added from the template` : 'Nothing missing from the template'); } },
+    gearOn && { ico: '📦', label: 'Equipment page', sub: 'All your equipment and kits', onclick: () => window.logiGo(2) },
+  ], { name: 'More booking tools', fk: 'bk-detail-more' });
 
+  const stake = b.stakeholders || [], hires = hiredPeople(b), crewN = can('crew') ? crew.length : count(b, 'crew');
+  const yes = [...crew, ...hires].filter(c => (b.crewStatus || {})[c.id] === 'confirmed').length;
+  const plan = boardPlan(b), shots = b.shots || [], media = b.media || [], dl = b.deliverables || [], lic = b.licences || [], today = todayISO();
+  const open = dl.filter(d => d.status !== 'Delivered'), late = open.filter(d => d.due && d.due < today).length, next = open.map(d => d.due).filter(d => d && d >= today).sort()[0];
+  const loose = media.filter(r => !(r.d1 && r.d2)).length, noNum = lic.filter(l => !l.licence).length;
   const page = h('div', { class: 'bk-detail' },
     h('div', { class: 'page-head' },
       backBtn(fmtShort(here), () => go({ view: 'day', day: here })),
-      h('button', { class: 'btn ghost', onclick: () => editBooking(b, go) }, 'Edit')),
+      h('div', { class: 'actions' }, more, h('button', { class: 'btn ghost', onclick: () => editBooking(b, go) }, 'Edit'))),
+    dayBar(b),
     holdToDelete(h('div', { class: 'card hero', title: 'Press and hold to delete this booking' },
       h('div', { class: 'card-row' }, h('h2', null, b.title), pill(b.status)),
       h('div', { class: 'muted' }, [dateRange(b, fmtLong), b.start && `${b.start}${b.end ? ' – ' + b.end : ''}`, typeLabel(b.type)].filter(Boolean).join(' · ')),
       ed.length > 0 && h('div', { class: 'small edit-days' }, '✂ Edit days: ' + ed.map(editDayText).join(', ')),
       b.shared && b.shared.at && h('div', { class: 'muted small shared-by' }, `🔗 ${b.shared.by ? 'Shared by ' + b.shared.by : 'Added from a shared link'} · ${b.shared.updated ? 'updated ' + new Date(b.shared.updated).toLocaleDateString() : 'added ' + new Date(b.shared.at).toLocaleDateString()}`), // js/share-import.js
-      (b.stakeholders || []).some(s => s.email) && h('div', { class: 'muted small' }, '✉ ' + b.stakeholders.filter(s => s.email).map(s => s.email).join(', ')),
+      stake.some(s => s.email) && h('div', { class: 'muted small' }, '✉ ' + stake.filter(s => s.email).map(s => s.email).join(', ')),
       b.client && h('div', null, '🏢 ', b.client),
-      b.address && h('div', null, '📍 ', h('a', { href: mapsUrl(b.address.replace(/\n/g, ', ')), target: '_blank', rel: 'noopener' }, b.address)),
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => openAddToCalendar(b) }, '📆 Add to calendar'), h('button', { class: 'btn ghost small', title: 'Shares the dates and times as a calendar file (.ics), not the project itself', onclick: () => shareBooking(b) }, '📤 Share calendar event'), h('a', { class: 'btn ghost small', href: mailtoLink(b) }, '✉ Email'))), b),
-    // The booking's tools, right under its summary: three boxes, then the hours, then the day's weather and sun.
-    h('div', { class: 'actions bk-tools' }, h('button', { class: 'btn ghost small', onclick: () => go({ view: 'callsheet', id: b.id }) }, `📋 Call sheet${{ none: '', draft: ' · draft', sent: ' · sent ✅', changed: ' · changed ⚠' }[sheetState(b)]}`),
-      h('button', { class: 'btn ghost small sb-open', onclick: () => go({ view: 'strips', id: b.id }) }, `🎬 Stripboard & shot list${sceneCount(b) ? ` · ${sceneCount(b)} scene${sceneCount(b) === 1 ? '' : 's'}` : ''}`),
-      h('button', { class: 'btn ghost small', onclick: () => import('../crew-link.js').then(m => m.openCrewShare(b)).catch(e => toast('Could not open sharing: ' + (e.message || e))) }, '👥 Share with crew')),
+      b.address && h('div', null, '📍 ', h('a', { href: mapsUrl(b.address.replace(/\n/g, ', ')), target: '_blank', rel: 'noopener' }, b.address))), b),
     !spaceShown() && hoursBlock(b), // a team's hours are not kept (§5.3)
-    h('div', { class: 'actions bk-tools-more' },
-      can('admin') && h('button', { class: 'btn ghost small', onclick: () => saveBookingAsTemplate(b, t => t && toast(`Saved as the “${t.name}” template`)) }, '📐 Save as template'),
-      templateById(b.type) && h('button', { class: 'btn ghost small', onclick: () => { const n = applyTemplateExtras(b.id, templateById(b.type)); toast(n ? `${n} item${n === 1 ? '' : 's'} added from the template` : 'Nothing missing from the template'); } }, '↻ Apply template items')),
-    dayCard(b),
     workFold(b, go, actions),
     venueBlock(b, gear),
-    h('section', { class: 'block', id: 'bk-people' }, h('h3', null, 'People'),
-      h('div', { class: 'sub', id: 'bk-stakeholders' }, h('h4', null, `Stakeholders (${(b.stakeholders || []).length})`),
-        (b.stakeholders || []).length
-          ? h('div', { class: 'list' }, b.stakeholders.map(s => h('div', { class: 'card-row card' },
+    twirl('people', '👥', 'People', [`${crewN} crew`, `${yes} confirmed`, `${hires.length} hire${hires.length === 1 ? '' : 's'}`, `${stake.length} stakeholder${stake.length === 1 ? '' : 's'}`].join(' · '),
+      h('div', { class: 'sub', id: 'bk-stakeholders' }, h('h4', null, `Stakeholders (${stake.length})`),
+        stake.length
+          ? h('div', { class: 'list' }, stake.map(s => h('div', { class: 'card-row card' },
             h('div', null, h('strong', null, s.name || '—'), h('div', { class: 'muted' }, s.role || '')),
             s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, '📞 ' + s.phone))))
           : h('p', { class: 'muted small' }, 'No stakeholders added: Edit the booking to add the client’s contacts.')),
-      h('div', { class: 'sub', id: 'bk-crew' }, h('h4', null, `Crew (${can('crew') ? crew.length : count(b, 'crew')})`),
+      h('div', { class: 'sub', id: 'bk-crew' }, h('h4', null, `Crew (${crewN})`),
         !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Crew page.')),
       hiresBlock(b)),
-    shotsSection(b, go),
-    h('section', { class: 'block', id: 'bk-kit' }, h('h3', null, `Equipment (${can('gear') ? units : count(b, 'gear') + ' items'})`), !can('gear') ? rentalsBlock(b) : [
+    shotsSection(b, go, plan, shots),
+    twirl('kit', '🎥', 'Equipment', [gearOn ? `${units} unit${units === 1 ? '' : 's'}` : `${count(b, 'gear')} items`, gearOn && gear.length > 0 && `${db.profile.currency || '$'}${total.toLocaleString()}`, rentals.length > 0 && `${rentals.length} rented`, clashes.length > 0 && `⚠ ${clashes.length} clash${clashes.length === 1 ? '' : 'es'}`].filter(Boolean).join(' · '), !gearOn ? rentalsBlock(b) : [
       (b.kits || []).length > 0 && h('div', { class: 'muted small' }, 'Kits: ' + b.kits.map(id => byId('kits', id)?.name).filter(Boolean).join(', ')),
       clashes.length > 0 && h('div', { class: 'warn' }, `⚠ ${clashes.length} item${clashes.length > 1 ? 's are' : ' is'} also booked on another job that overlaps these dates.`),
       gear.length
@@ -249,23 +263,36 @@ function detail(go) {
           }))), stay)
         : h('p', { class: 'muted' }, 'No equipment selected.'),
       gear.length > 0 && h('div', { class: 'muted small' }, `Kit value on this shoot: ${(db.profile.currency || '$')}${total.toLocaleString()}`),
-      h('div', { class: 'actions' },
-        h('button', { class: 'btn ghost small', onclick: () => window.logiGo(2) }, 'Open equipment list →'),
-        (gear.length > 0 || rentalsOf(b).length > 0) && h('button', { class: 'btn ghost small', 'data-fk': 'bk-gear-list', title: 'Print or export the equipment as a list with Out and In boxes', onclick: () => import('../gear-list.js').then(m => m.openBookingList(b.id)).catch(e => toast('Could not open the gear list: ' + (e.message || e))) }, '📋 Gear list'),
-        gear.length > 0 && h('button', { class: 'btn ghost small', onclick: () => editKit({ name: b.title, description: '', gear: b.gear, gearQty: b.gearQty || {}, notes: '' }) }, '＋ Save as kit')),
       rentalsBlock(b),
     ]),
-    h('div', { id: 'bk-media' }, mediaBlock(b)),
-    h('div', { id: 'bk-deliverables' }, deliverablesBlock(b)),
-    h('div', { id: 'bk-licences', class: 'block' }, licencesBlock(b)),
-    b.notes && section('Notes', h('p', { class: 'prewrap' }, b.notes)));
+    twirl('media', '💾', 'Media & backups', media.length ? `${media.length} card${media.length === 1 ? '' : 's'} · ${loose ? `⚠ ${loose} not on two drives yet` : 'all on two drives'}` : 'No cards logged', mediaBlock(b)),
+    twirl('deliverables', '📦', 'Deliverables', dl.length ? [`${dl.length} deliverable${dl.length === 1 ? '' : 's'}`, late && `⚠ ${late} overdue`, next && `next due ${fmtShort(next)}`, !open.length && 'all delivered'].filter(Boolean).join(' · ') : 'None yet', deliverablesBlock(b)),
+    twirl('licences', '🎵', 'Music & stock licences', lic.length ? `${lic.length} licence${lic.length === 1 ? '' : 's'}${noNum ? ` · ${noNum} without a number` : ''}` : 'None yet', licencesBlock(b)),
+    b.notes && twirl('notes', '📝', 'Notes', b.notes.trim().split('\n')[0], h('p', { class: 'prewrap' }, b.notes)));
   if (window.logiHook) window.logiHook('booking', page, b, go); // in a team: its chat and when it is archived
   return page;
 }
 
-// Workflow, budget, quote and invoice in one fold-down. Closed, its line says where the money and the project stand;
-// it stays open across the redraw every tick causes, per booking.
-const WORK_OPEN = new Set();
+// Every section under the booking's summary folds down, closed to begin with; its line says what is in it. Which ones
+// are open is remembered on this device per section, not per booking (logi-bk-open), and survives the redraw every change
+// and tick causes. The summary is known by its data-fk across a redraw, so the focus stays on it as its line changes.
+const OPEN = (() => { try { return new Set(JSON.parse(localStorage.getItem('logi-bk-open')) || []); } catch { return new Set(); } })();
+const keepOpen = (k, on) => { if (on === OPEN.has(k)) return; if (on) OPEN.add(k); else OPEN.delete(k); try { localStorage.setItem('logi-bk-open', JSON.stringify([...OPEN])); } catch { /* storage blocked */ } };
+function twirl(k, ico, name, sub, ...body) {
+  const el = h('details', { class: 'twirl bk-tw bk-' + k, id: 'bk-' + k, open: OPEN.has(k) },
+    h('summary', { 'data-fk': 'bk-tw-' + k }, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, ico), h('span', null, h('span', { class: 'twirl-name' }, name), h('span', { class: 'twirl-sub' }, sub))),
+    h('div', { class: 'twirl-body' }, ...body));
+  el.addEventListener('toggle', () => keepOpen(k, el.open));
+  return el;
+}
+// A jump to a section (or a part of one) opens its fold first.
+export function jumpTo(id) {
+  const el = document.getElementById(id); if (!el) return;
+  for (let d = el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
+  el.scrollIntoView({ block: 'start' });
+}
+
+// Workflow, budget, quote and invoice in one fold-down. Closed, its line says where the money and the project stand.
 function workFold(b, go, actions) {
   const q = docOf(b, 'quote'), inv = docOf(b, 'invoice'), est = budgetTotals(b).est;
   const cur = STAGES.some(s => s[0] === b.status) ? b.status : 'Enquiry', pr = progress(b, cur), m = can('money');
@@ -275,18 +302,14 @@ function workFold(b, go, actions) {
     inv ? `Invoice ${fmtMoney(totals(inv).total)} ${isOverdue(b) ? 'overdue' : inv.status === 'Sent' ? 'unpaid' : (inv.status || 'Draft').toLowerCase()}` : 'No invoice']),
     b.status === 'Cancelled' ? 'Cancelled' : `${cur} ${pr.done}/${pr.total}`,
   ];
-  const el = h('details', { class: 'twirl bk-work', id: 'bk-work', open: WORK_OPEN.has(b.id) },
-    h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, '📋'), h('span', null, h('span', { class: 'twirl-name' }, m ? 'Workflow, budget, quote & invoice' : 'Workflow'), h('span', { class: 'twirl-sub' }, parts.join(' · ')))),
-    h('div', { class: 'twirl-body' }, workflowBlock(b, actions), budgetBlock(b), moneyBlock(b, go))); // not .stack: that would stretch every button inside to the full width
-  el.addEventListener('toggle', () => { if (el.open) WORK_OPEN.add(b.id); else WORK_OPEN.delete(b.id); });
-  return el;
+  return twirl('work', '📋', m ? 'Workflow, budget, quote & invoice' : 'Workflow', parts.join(' · '), workflowBlock(b, actions), budgetBlock(b), moneyBlock(b, go)); // not .stack: that would stretch every button inside to the full width
 }
 
 // The stripboard's state and the shot list, together. After a shot-list import the board asks to be checked.
-function shotsSection(b, go) {
-  const plan = boardPlan(b), n = plan.scenes.length, r = b.shotImportReview;
+function shotsSection(b, go, plan, shots) {
+  const n = plan.scenes.length, r = b.shotImportReview, s = `${shots.length} shot${shots.length === 1 ? '' : 's'}`;
   const line = n ? `${n} scene${n === 1 ? '' : 's'} · ${fmtPages(plan.eighths)} · ${plan.days.length} shooting day${plan.days.length === 1 ? '' : 's'}${plan.unscheduled ? ` · ${plan.unscheduled} not scheduled yet` : ''}` : 'No scenes yet: import a shot list or the script, or add scenes on the board.';
-  return h('section', { class: 'block', id: 'bk-shots' }, h('h3', null, 'Stripboard & shot list'),
+  return twirl('shots', '🎬', 'Stripboard & shot list', [n ? `${n} scene${n === 1 ? '' : 's'} · ${fmtPages(plan.eighths)} · ${plan.days.length} day${plan.days.length === 1 ? '' : 's'}` : 'No scenes yet', s, r && '⚠ check the import'].filter(Boolean).join(' · '),
     h('div', { class: 'card stack' },
       h('div', { class: 'card-row' }, h('div', null, h('strong', null, 'Stripboard'), h('div', { class: 'muted small' }, line)), h('button', { class: 'btn ghost small sb-open2', onclick: () => go({ view: 'strips', id: b.id }) }, 'Open the board →')),
       r && h('div', { class: 'warn small review-note' }, `⚠ ${r.scenes} scene${r.scenes === 1 ? '' : 's'} came from the shot list imported on ${new Date(r.at).toLocaleDateString()}: check the scene numbers, interior or exterior and time of day (guessed where the heading left them out) and the page counts (set to 1/8: a shot list has no pages). `,
@@ -299,22 +322,24 @@ function hoursBlock(b) {
   const shifts = db.shifts.filter(s => s.bookingId === b.id);
   const st = stats(shifts), edit = shifts.filter(s => kindOf(s) === 'edit'), shoot = shifts.filter(s => kindOf(s) !== 'edit');
   const split = edit.length && shoot.length ? ` · ${fmtHm(stats(shoot).worked)} on shoot days, ${fmtHm(stats(edit).worked)} editing` : edit.length ? ' · all editing' : '';
-  // The clock itself (Start work, Stop work, breaks) sits here; while it runs a strip under the Rolodex repeats it on every page.
-  return h('section', { class: 'block', id: 'bk-hours' }, h('h3', null, 'Hours'),
+  // The clock itself (Start work, Stop work, breaks) sits here; while it runs a strip under the Rolodex repeats it on
+  // every page, and the line on the closed fold ticks with it (js/clock.js).
+  const live = clockLine(b), rest = [shifts.length ? `${fmtHm(st.worked)} logged` : !live && 'Not started', st.breaks > 0 && `${fmtHm(st.breaks)} break${st.breaks >= 12e4 ? 's' : ''}`].filter(Boolean).join(' · ');
+  return twirl('hours', '⏱', 'Hours', [h('span', { class: 'clock-live' }, live), live && rest ? ' · ' : '', rest],
     h('div', { class: 'card box-dark' },
       clockCard(b),
       shifts.length
         ? h('div', { class: 'card-row' }, h('div', null, h('strong', null, fmtHm(st.worked)), h('div', { class: 'muted small' }, `${st.days} day${st.days === 1 ? '' : 's'} · breaks ${fmtHm(st.breaks)}${st.overtime ? ' · overtime ' + fmtHm(st.overtime) : ''}${split}`)))
         : h('p', { class: 'muted small' }, 'Nothing clocked yet. Start work here on the day; on an edit day, or any day that is not a shoot day, the hours count as editing.'),
       h('div', { class: 'muted small' }, `Approved break: ${b.breakMinutes != null && b.breakMinutes !== '' ? b.breakMinutes + ' min' : defaultBreak() + ' min (default)'}${b.breakNote ? ' · ' + b.breakNote : ''}`),
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => openHoursSheet(b.id) }, '📊 Hours & statistics'), h('button', { class: 'btn ghost small', onclick: () => editShift(null, b.id) }, '+ Add hours'))));
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => editShift(null, b.id) }, '+ Add hours'))));
 }
 
 function venueBlock(b, gear) {
   const v = b.venueId && byId('venues', b.venueId);
   if (!v) return null;
   const warns = venueWarnings(v, gear);
-  return h('section', { class: 'block', id: 'bk-venue' }, h('h3', null, 'Venue'),
+  return twirl('venue', '📍', 'Venue', [v.name, warns.length > 0 && `⚠ ${warns.length} warning${warns.length === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
     h('div', { class: 'card' },
       h('div', { class: 'card-row wraps' }, h('strong', null, v.name), h('button', { class: 'btn ghost small', onclick: () => openVenue(v.id) }, 'Rules & details →')),
       warns.map(w => h('div', { class: 'warn' }, '⚠ ' + w.text)),
@@ -323,5 +348,3 @@ function venueBlock(b, gear) {
       v.access && h('div', { class: 'small prewrap' }, h('span', { class: 'muted' }, 'Access: '), v.access), // prewrap: a map link typed there wraps inside the card
       mapButtons(v)));
 }
-
-const section = (title, ...kids) => h('section', { class: 'block' }, h('h3', null, title), ...kids);

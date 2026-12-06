@@ -1,4 +1,4 @@
-import { h, groupBy, empty, fmtShort, todayISO, money, parseISO, ymd, daysUntil, sheet, toast, nodes, uid } from '../util.js';
+import { h, groupBy, empty, fmtShort, todayISO, money, parseISO, ymd, daysUntil, sheet, toast, nodes, uid, moreButton, holdDelete } from '../util.js';
 import { exportAssetRegister } from '../backup.js';
 import { db, upsert, remove, gearBookings, endOf, qtyOf, usedQty, totalValue, byId, touch, subscribe, personalDb, spaceShown, can } from '../store.js';
 import { openForm } from '../form.js';
@@ -67,14 +67,14 @@ function kitsView(sym) {
         const value = items.reduce((s, g) => s + (Number(g.value) || 0) * kitQty(k, g), 0);
         const units = items.reduce((s, g) => s + kitQty(k, g), 0);
         const groups = groupBy(items, catOf);
-        return h('div', { class: 'card kit-card', 'data-id': k.id },
+        return holdDelete(h('div', { class: 'card kit-card', 'data-id': k.id },
           h('div', { class: 'card-row' },
             h('div', { class: 'grow' }, h('strong', null, k.name), h('div', { class: 'muted small' }, [k.description, `${units} item${units === 1 ? '' : 's'}`, money(value, sym)].filter(Boolean).join(' · '))),
             h('button', { class: 'icon-btn', 'aria-label': 'Print or export a gear list of ' + k.name, title: 'Print / export', 'data-fk': 'kit-list-' + k.id, onclick: () => gearList('openKitList', k.id) }, '🖨'),
             h('button', { class: 'icon-btn', 'aria-label': 'Duplicate ' + k.name, onclick: () => dupe(k) }, '⧉'),
             h('button', { class: 'icon-btn', 'aria-label': 'Edit ' + k.name, onclick: () => editKit(k) }, '✎')),
           [...groups].map(([cat, list]) => h('div', { class: 'kit-line' }, h('b', null, cat + ': '), list.map(g => g.name + (kitQty(k, g) > 1 ? ` ×${kitQty(k, g)}` : '')).join(', '))),
-          k.notes && h('div', { class: 'muted small prewrap' }, k.notes));
+          k.notes && h('div', { class: 'muted small prewrap' }, k.notes)), 'kit', k.name, () => remove('kits', k.id));
       }))
       : empty('No kits yet. Build one for each kind of job you take on.', h('button', { class: 'btn primary', onclick: () => editKit() }, 'Create a kit')));
 }
@@ -118,12 +118,16 @@ export const gear = {
       const out = db.gear.filter(g => gearBookings(g.id).some(b => endOf(b) >= today)).length;
 
       root.replaceChildren(h('div', { class: db.gear.length > 200 ? 'gear-many' : null }, // a long list is laid out as it scrolls into view (styles.css)
-        h('div', { class: 'page-head' }, h('h1', null, 'Equipment'), h('button', { class: 'btn primary', onclick: () => (S.view === 'kits' ? editKit() : edit()) }, S.view === 'kits' ? '+ New kit' : '+ Add')),
-        h('div', { class: 'subactions' }, h('button', { class: 'btn ghost small', onclick: () => exportAssetRegister() }, '🧾 Asset register (CSV)'),
-          h('button', { class: 'btn ghost small', 'data-fk': 'gear-import', onclick: importList, title: 'Bring in a kit list you already keep: a spreadsheet, an export from another app, or pasted text' }, '📥 Import…'),
-          db.gear.length > 0 && h('button', { class: 'btn ghost small', 'data-fk': 'gear-list', onclick: () => gearList('openGearListBuilder'), title: 'A list to print or export with Out and In boxes: whole kits, single items, or the whole inventory' }, '📋 Gear list…'),
-          db.gear.length > 0 && h('button', { class: 'btn ghost small', onclick: shareList, title: 'Share the list, a kit or chosen items with a workmate, by link or QR code' }, '📤 Share…'),
-          h('button', { class: 'btn ghost small', onclick: addFromLink, title: 'Add an equipment list someone shared with you from Vdex' }, '🔗 Add from a link')),
+        // The page's tools in More (js/util.js moreButton), so the top of the page is its heading and + Add.
+        h('div', { class: 'page-head' }, h('h1', null, 'Equipment'), h('div', { class: 'actions' },
+          moreButton([
+            db.gear.length > 0 && { ico: '📋', label: 'Gear list…', sub: 'Print or export a list with Out and In boxes', onclick: () => gearList('openGearListBuilder'), fk: 'gear-list' },
+            { ico: '📥', label: 'Import…', sub: 'Bring in a kit list from a spreadsheet or pasted text', onclick: importList, fk: 'gear-import' },
+            db.gear.length > 0 && { ico: '📤', label: 'Share…', sub: 'Send the list, a kit or chosen items by link or QR code', onclick: shareList },
+            { ico: '🔗', label: 'Add from a link', sub: 'An equipment list someone shared with you from Vdex', onclick: addFromLink },
+            { ico: '🧾', label: 'Asset register (CSV)', sub: 'Serial numbers, values and service dates, for the insurer', onclick: () => exportAssetRegister() },
+          ], { name: 'More equipment tools', fk: 'gear-more' }),
+          h('button', { class: 'btn primary', onclick: () => (S.view === 'kits' ? editKit() : edit()) }, S.view === 'kits' ? '+ New kit' : '+ Add'))),
         h('div', { class: 'seg', role: 'tablist' },
           h('button', { class: S.view === 'items' ? 'on' : '', role: 'tab', 'aria-selected': S.view === 'items', onclick: () => { S.view = 'items'; draw(); } }, `Items (${db.gear.reduce((s, g) => s + qtyOf(g), 0)})`),
           h('button', { class: S.view === 'kits' ? 'on' : '', role: 'tab', 'aria-selected': S.view === 'kits', onclick: () => { S.view = 'kits'; draw(); } }, `Kits (${db.kits.length})`)),
@@ -183,8 +187,9 @@ export function serviceSheet(g0) {
     body.replaceChildren(...nodes(
       states.length ? states.map(s => h('p', { class: 'warn small' }, (s.level === 'due' ? '⚠ ' : '⏰ ') + s.text)) : h('p', { class: 'small muted' }, [due ? `Next service due ${fmtShort(due)}` : 'No service interval set', g.warranty ? `warranty until ${fmtShort(g.warranty)}` : null, g.firmware ? `firmware ${g.firmware}` : null].filter(Boolean).join(' · ')),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => addLogEntry(g, draw) }, '+ Log an entry'), h('button', { class: 'btn ghost small', onclick: () => { close(); edit(g); } }, 'Edit item (interval, warranty, firmware)')),
-      entries.length ? h('div', { class: 'list' }, ...entries.map(e => h('div', { class: 'card card-row' }, h('div', null, h('strong', null, kindLabel(e.kind)), h('div', { class: 'muted small' }, [e.date && fmtShort(e.date), e.cost !== '' && e.cost != null && money(e.cost, db.profile.currency || '$'), e.note].filter(Boolean).join(' · '))),
-        h('button', { class: 'icon-btn', 'aria-label': 'Remove entry', onclick: () => { if (confirm('Remove this entry?')) { upsert('gear', { ...byId('gear', g.id), log: (byId('gear', g.id).log || []).filter(x => x.id !== e.id) }); draw(); } } }, '✕'))))
+      entries.length ? h('div', { class: 'list' }, ...entries.map(e => holdDelete(h('div', { class: 'card card-row' }, h('div', null, h('strong', null, kindLabel(e.kind)), h('div', { class: 'muted small' }, [e.date && fmtShort(e.date), e.cost !== '' && e.cost != null && money(e.cost, db.profile.currency || '$'), e.note].filter(Boolean).join(' · '))),
+        h('button', { class: 'icon-btn', 'aria-label': 'Remove entry', onclick: () => { if (confirm('Remove this entry?')) { upsert('gear', { ...byId('gear', g.id), log: (byId('gear', g.id).log || []).filter(x => x.id !== e.id) }); draw(); } } }, '✕')),
+        'log entry', [kindLabel(e.kind), e.date && fmtShort(e.date)].filter(Boolean).join(' · '), () => { const cur = byId('gear', g.id); if (!cur) return false; const done = upsert('gear', { ...cur, log: (cur.log || []).filter(x => x.id !== e.id) }); draw(); return done; })))
         : h('p', { class: 'muted' }, 'Nothing logged yet. Services, sensor cleans, repairs, firmware updates and calibrations go here, so you know when each item was last looked after.')));
   };
   ({ close } = sheet('Service log: ' + g0.name, body));
@@ -211,7 +216,7 @@ function card(g, today, sym) {
   const all = gearBookings(g.id);
   const ahead = all.filter(b => endOf(b) >= today);
   const past = all.length - ahead.length;
-  return h('div', { class: 'card gear-card', 'data-id': g.id },
+  return holdDelete(h('div', { class: 'card gear-card', 'data-id': g.id },
     h('div', { class: 'card-row' },
       h('div', { class: 'grow' }, h('strong', null, g.name), h('div', { class: 'muted small' }, [qtyOf(g) > 1 && `${qtyOf(g)} owned`, g.serial && 'S/N ' + g.serial, g.value !== '' && g.value != null && money(g.value, sym) + (qtyOf(g) > 1 ? ' each' : '')].filter(Boolean).join(' · ')),
         h('button', { class: 'chip loc-chip' + (g.location ? '' : ' empty'), type: 'button', 'aria-label': `Where ${g.name} is`, title: 'Change where it is', onclick: () => moveItem(g) }, g.location ? '📍 ' + g.location : '📍 Where is it?')),
@@ -224,5 +229,5 @@ function card(g, today, sym) {
     serviceState(g).map(st => h('div', { class: (st.level === 'due' ? 'warn' : 'note') + ' small' }, (st.level === 'due' ? '⚠ ' : '⏰ ') + st.text)),
     ahead.length > 0 && h('ul', { class: 'bk-list' }, ahead.slice(0, 5).map(b => h('li', null, h('b', null, fmtShort(b.date) + (endOf(b) > b.date ? ' – ' + fmtShort(endOf(b)) : '')), (usedQty(b, g.id) > 1 ? ` ×${usedQty(b, g.id)}` : ''), ' — ', b.title, b.client && h('span', { class: 'muted' }, ` (${b.client})`)))),
     past > 0 && h('div', { class: 'muted small' }, `Used on ${past} past shoot${past > 1 ? 's' : ''}`),
-    g.notes && h('div', { class: 'muted small prewrap' }, g.notes));
+    g.notes && h('div', { class: 'muted small prewrap' }, g.notes)), 'item', g.name, () => remove('gear', g.id));
 }

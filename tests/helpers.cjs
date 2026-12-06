@@ -34,3 +34,17 @@ exports.shopSign = async (kind, value) => {
   if (!process.env.VDEX_STATUS_KEY) throw new Error('run the specs with node tests/run.mjs: they need the test run\'s key');
   return codes.signNote(kind, await codes.importPrivate(process.env.VDEX_STATUS_KEY), 2, value);
 };
+// The page's More menu (js/util.js moreButton): open it and choose a tool by its name.
+// Press and hold an element (a phone's long press: util.js holdDelete wants three seconds), at its middle or at
+// { x, y } inside it, and let go. Use a context made with { isMobile: true, hasTouch: true } so it is a phone.
+exports.holdPress = async (page, locator, { ms = 3300, x = null, y = null } = {}) => {
+  await locator.scrollIntoViewIfNeeded();
+  const b = await locator.boundingBox();
+  await page.mouse.move(b.x + (x ?? b.width / 2), b.y + (y ?? Math.min(b.height / 2, 20)));
+  await page.mouse.down(); await new Promise(r => setTimeout(r, ms)); await page.mouse.up();
+};
+exports.moreTool = async (page, name, scope = '#page') => {
+  if (!(await page.locator('.more-menu').count())) await page.locator(`${scope} .more-btn`).first().click();
+  await page.locator('.more-menu').waitFor({ state: 'visible' });
+  await page.getByRole('menuitem', { name }).first().click();
+};

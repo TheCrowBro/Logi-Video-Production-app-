@@ -67,7 +67,7 @@ After the browser or the computer has been restarted, Vdex needs your permission
 2. Tap **Get the subscription link** (Google Drive, Dropbox or OneDrive). With Nextcloud or another WebDAV server, Vdex keeps `vdex-bookings.ics` up to date in its folder there: share that file from your server (Nextcloud: *Share → Share link*) and use that link. With a synced folder on a computer, pick where the file goes and share it from your sync app as a direct-download link. iCloud keeps Vdex's copy private, so it gives no link to follow. With Google Drive, each device that changes bookings has to be allowed to update the feed file once: a device that has not been says so on this card, with a button that puts it right.
 3. Subscribe once: Google Calendar on the web *Other calendars → + → From URL*; Apple Calendar *File → New Calendar Subscription*; iPhone *Settings → Calendar → Accounts → Add Account → Other → Add Subscribed Calendar*; Outlook *Add calendar → Subscribe from web*. How often it refreshes is up to the calendar app.
 
-Two-way sync with Google Calendar or Outlook is in the same panel: tap **Connect** and sign in, as above. Google asks again about once an hour and Microsoft about once a day; when it does, Vdex says so, and **Sync now** in that panel carries on.
+Two-way sync with Google Calendar is in the same panel: tap **Connect** and sign in, as above. (Outlook / Microsoft 365 two-way sync is not offered for now; an account connected before keeps working, and Microsoft asks again about once a day.) Google asks again about once an hour; when it does, Vdex says so, and **Sync now** in that panel carries on.
 
 ## Using your own developer apps
 

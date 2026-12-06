@@ -95,9 +95,7 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
 
     /* ==================================== trials: +tags, dots, places (SEC-03) ==================================== */
     {
-      // (The Worker keeps the Meter's answer to a team check for a minute, spec 139-org-cost; here the cases change the
-      // trial settings between checks from one requester, so it is asked each time: trialPeekMs 0.)
-      const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '3' }, limits: { authStartMs: 0, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, trialPeekMs: 0 } });
+      const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '3' }, limits: { authStartMs: 0, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50 } });
       // An address is sent 4 codes a day, whoever asks: the 5th asker is answered the same and nothing is sent.
       const T0 = org.K.proto.ORG_TERMS_VERSION, asks = [];
       for (let i = 1; i <= 5; i++) { asks.push(await org.fetch('/org/auth/start', { method: 'POST', ip: '10.61.0.' + i, body: { email: 'many@asks.example', purpose: 'start', terms: T0 } })); await org.settle(); }
@@ -142,9 +140,8 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
     /* ===================================== teams under attack ===================================== */
     // (The code limits were shown above; this run signs in more devices than they allow in a day. It also starts more
     // teams than the 10 trials that may run at once, and a team past them starts unpaid, which is read-only: here every
-    // one gets its trial, so each takes the writes its case sends. Here the Worker does not hold back a device told
-    // `busy-day` (busyKeptMs 0): the cases lift the day's limits and go on with the same devices. Spec 139-org-cost shows it.)
-    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100, busyKeptMs: 0 } });
+    // one gets its trial, so each takes the writes its case sends.)
+    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });
     const { keys, log, proto } = org.K, TERMS = proto.ORG_TERMS_VERSION, LIM = proto.LIMITS;
     const ada = await adminOf(org, 'ada@one.example'), T = '/t/' + ada.tid, tid = ada.tid;
     const bob = await memberOf(org, ada, 'bob@two.example'), cy = await memberOf(org, ada, 'cy@three.example', ['bookings', 'crew', 'gear', 'venues', 'money']);

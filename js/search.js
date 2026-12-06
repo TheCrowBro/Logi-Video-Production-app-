@@ -480,6 +480,7 @@ const onData = () => { if (open && (!index || index.rev !== store.revision())) {
 // the same place. show: a walkthrough is pointing at the panel, so it is there to look at and not to use; query: the
 // words it shows (a walkthrough step may change them while the panel stays open).
 export function openSearch({ show = false, query = null } = {}) {
+  window.logiMore?.close(); // a page's More menu is not left open under the search
   if (open) {
     if (shown !== show) closeSearch();
     else { if (!show) input.focus(); else if (query != null && query !== input.value) { input.value = query; filter = ''; limit = PAGE; run(); } return; }
