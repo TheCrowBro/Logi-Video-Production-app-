@@ -33,8 +33,9 @@ what the owner's other sessions have changed in the content the site describes, 
    and addresses with what the site says.
 3. **Read the live site** (https://crowmade.app and https://crowmade.pages.dev) and the Cloudflare account (Pages projects, Workers
    and their deployments), in case another session published something since.
-4. **Tell the owner what changed** (each session's changes and how the site would change) before editing or publishing, and update the
-   site to match. If something can't be confirmed (a session is mid-change, or a repository can't be read), say so instead of guessing.
+4. **Update the site to match, then tell the owner what changed.** The owner (6 December 2026): "Please always update the site." When an
+   app changes, update and publish crowmade.app without waiting for a go-ahead, and report afterwards (each session's changes and how the
+   site changed). If something can't be confirmed (a session is mid-change, or a repository can't be read), say so instead of guessing.
 
 **Design:** the owner gave the "Cloudflare Website Maintenance" session (session_013RbmKx6XL267rrFPgHBgAf) the final say on
 crowmade.app's design: the look, layout and structure of the home page and every app's page. Other sessions keep

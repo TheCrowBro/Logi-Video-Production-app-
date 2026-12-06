@@ -138,7 +138,7 @@ ${feature('Stripboard', 'Pick the script and every scene becomes a colour-coded 
 ${feature('Budget, quotes and invoices', 'A private budget for each shoot, a price list that starts from typical freelance rates where you work, and quotes and invoices with Pay buttons for the client.')}
 ${feature('Field tools', 'A graph of the sun through the day, with sunrise and sunset, and golden hour, blue hour, solar noon, first and last light to switch on. A white balance reader, a noise meter and a range finder.')}
 ${feature('Timecode notes and a teleprompter', 'Shoot notes stamped with the camera\'s timecode, with a start-to-finish guide on a practice log. Bring in the script from Word, PDF or Final Draft to mark lines on, and run it on the teleprompter, which reads it to the talent and logs each take.')}
-${feature('Safe and in sync', 'Lock it with a PIN, fingerprint or face. With a licence, connect your own Google Drive to share your information between your phone and computer, with a daily backup. iCloud, Dropbox and OneDrive are on the way.')}
+${feature('Safe and in sync', 'Lock it with a PIN, fingerprint or face. On a phone, press and hold anything for three seconds to delete it, with an "Are you sure?" first. With a licence, connect your own Google Drive to share your information between your phone and computer, with a daily backup. iCloud, Dropbox and OneDrive are on the way.')}
 </div>
 <h2>Get started</h2>
 <ol class="steps">
