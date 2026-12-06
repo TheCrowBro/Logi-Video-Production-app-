@@ -4,6 +4,7 @@
 // added by hand. Strips are dragged by their handle (or moved with the arrow keys) between days; a day break strip
 // ends each day and shows its total pages, as on a paper board. Loaded on first use.
 import { h, sheet, toast, uid, fmtLong, fmtShort, announce, backBtn } from './util.js';
+import * as U from './util.js';
 import { byId, update } from './store.js';
 import { openForm } from './form.js';
 import { docxToLines, textToLines, buildScript, SAMPLE_SCRIPT } from './docx.js';
@@ -127,7 +128,7 @@ const castOrder = scenes => { const seen = new Map(); scenes.forEach((s, i) => s
 
 /* ---------------------------------- saving ---------------------------------- */
 function saveBoard(b, fn) {
-  update(d => {
+  return update(d => {
     const x = d.bookings.find(y => y.id === b.id); if (!x) return;
     const bd = boardOf(x); fn(bd);
     x.board = { list: bd.list, cast: bd.cast, updatedAt: Date.now() }; x.updatedAt = Date.now();
@@ -136,6 +137,8 @@ function saveBoard(b, fn) {
 const current = b => byId('bookings', b.id) || b;
 // The strip control that had the keyboard focus (a handle or a strip), so it gets it back after each redraw.
 const UI = { focus: null };
+const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
+const dropItem = (b, id) => { focusNeighbour(b, id); return saveBoard(b, bd => { bd.list = bd.list.filter(x => x.id !== id); }); };
 const focusNeighbour = (b, id) => { const l = boardOf(current(b)).list, i = l.findIndex(x => x.id === id), n = l[i + 1] || l[i - 1]; UI.focus = n ? 'h' + n.id : 'add'; };
 const dayOfItem = (plan, id) => { const d = plan.days.find(x => x.items.some(i => i.id === id)); return d ? d.n : 0; };
 // Moves an item to the end of a day (0: unscheduled), keeping everything else in order.
@@ -492,18 +495,18 @@ export function stripboardPage(b, go) {
           h('button', { class: 'icon-btn sb-break-x', type: 'button', 'data-fk': 'x' + x.id, 'aria-label': `Remove day ${day.n}`, title: 'Remove this day', onclick: () => removeBreak(b, x.id, day.n, last) }, '✕'),
           last && h('div', { class: 'sb-pool-head', role: 'heading', 'aria-level': '2' }, `Not scheduled yet${plan.unscheduled ? ` · ${plan.unscheduled} scene${plan.unscheduled === 1 ? '' : 's'}` : ': drag scenes up into a day'}`)));
       } else if (x.type === 'banner') {
-        out.push(h('li', { class: 'sb-banner', 'data-id': x.id }, handle(x), h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editBanner(b, x) }, x.text || 'Banner')));
+        out.push(h('li', { class: 'sb-banner', 'data-id': x.id }, handle(x), holdDel(h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editBanner(b, x) }, x.text || 'Banner'), 'banner', x.text || 'Banner', () => dropItem(b, x.id))));
       } else {
         const nums = castNumbers(x.cast, cast);
         out.push(h('li', { class: 'sb-strip ' + stripClass(x), 'data-id': x.id },
           handle(x),
-          h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editScene(b, x), 'aria-label': `Scene ${x.scene || 'without a number'}, ${ieOf(x) || 'no INT or EXT'} ${tod(x)}, ${x.set || 'no set'}${x.desc ? ', ' + x.desc : ''}, ${fmtEighths(x.eighths)} page${x.eighths === 8 ? '' : 's'}${nums.length ? ', cast ' + nums.join(', ') : ''}. Edit` },
+          holdDel(h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editScene(b, x), 'aria-label': `Scene ${x.scene || 'without a number'}, ${ieOf(x) || 'no INT or EXT'} ${tod(x)}, ${x.set || 'no set'}${x.desc ? ', ' + x.desc : ''}, ${fmtEighths(x.eighths)} page${x.eighths === 8 ? '' : 's'}${nums.length ? ', cast ' + nums.join(', ') : ''}. Edit` },
             h('span', { class: 'sb-num' }, x.scene || '—'),
             h('span', { class: 'sb-ie' }, [ieOf(x) || '—', tod(x)].join(' · ')),
             h('span', { class: 'sb-set' }, x.set || '—'),
             h('span', { class: 'sb-desc' }, x.desc || ''),
             h('span', { class: 'sb-cast' }, nums.length ? 'Cast ' + nums.join(', ') : ''),
-            h('span', { class: 'sb-pages' }, fmtEighths(x.eighths)))));
+            h('span', { class: 'sb-pages' }, fmtEighths(x.eighths))), 'scene', `Scene ${x.scene || 'without a number'}${x.set ? ' · ' + x.set : ''}`, () => dropItem(b, x.id))));
       }
     }
     return out;

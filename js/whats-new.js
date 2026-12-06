@@ -17,6 +17,12 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.3', date: '2026-12-05', big: true,
+    new: [
+      'On your phone, press and hold anything for three seconds to delete it, as bookings already worked: people, equipment and kits, venues, policies, timecode logs and notes, and inside a booking its deliverables, hires, rentals, shots, cards and drives, licences, checklist items you added, scenes, budget lines, payments and logged hours. Vdex asks “Are you sure?” first. The Delete buttons are still there.',
+    ],
+  },
+  {
     version: '1.7.2', date: '2026-12-05', big: true,
     new: [
       'Field tools → Sun: a chip for each of the day’s times under the graph (first light, sunrise, golden hour, solar noon, sunset, blue hour, last light). Tap one to show it on the graph or hide it; your choice is remembered on this device.',

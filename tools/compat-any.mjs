@@ -30,7 +30,7 @@ const FIXTURE = existsSync(fixtureIn(root)) || process.argv[2] === '--write' ? f
 const NEWER = {
   'js/store.js': ['personalDb', 'personalUpdatedAt', 'spaceShown', 'showSpace', 'can', 'updatePersonal', 'vaultRevision', 'blankDb', 'dropTeam'],
   'js/lock.js': ['onLock', 'orgKey'],
-  'js/util.js': ['unpressed', 'moreButton', 'closeMore'],
+  'js/util.js': ['unpressed', 'moreButton', 'closeMore', 'holdDelete'],
   'js/calendar.js': ['outlookSyncShown'],
 };
 // Pages of their own: each loads its whole graph at its own start, from one build.

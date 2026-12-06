@@ -83,6 +83,10 @@ The spinning drum at the top is how you move between sections: **swipe it** up o
 | **TC Notes** | Shoot notes stamped with the camera's timecode, with your script alongside. Links your iPhone and a laptop so both can take notes. |
 | **Settings** | Storage, security, calendar links, themes, defaults, backups, your project templates, and everything else. |
 
+### Delete something: press and hold
+
+On your phone, press and hold anything you keep in Vdex for three seconds to delete it: a booking, a person, an item or a kit, a venue, a policy, a timecode log or note, a deliverable, a hire or a rental, a shot, a scene, a budget line, a payment, a logged shift and the rest. A red line fills along its bottom while you hold. Vdex then asks *Are you sure?*: **🗑 Delete** deletes it, **Keep it** leaves it. Lift your finger or scroll before the three seconds and nothing happens. The Delete button inside each one's edit sheet works as before.
+
 ### Find anything: the search
 
 The magnifier **🔍** at the top of every page, beside the menu, searches everything you keep in Vdex at once: bookings (the project, client, contacts, address, notes, shot list, deliverables, licences, people hired, kit rented and edit days), crew, equipment and kits (serial numbers and where things are, too), venues and their rules, insurance policies, quotes and invoices (by number, client or what is on a line), call sheets, stripboards, and timecode logs with their notes and scripts.
@@ -418,6 +422,10 @@ The spinning drum at the top is how you move between sections: **swipe it** up o
 | **Field** | Sun and golden hour, Polaris finder, white-balance reader, noise meter, range finder. |
 | **TC Notes** | Shoot notes stamped with the camera's timecode, with your script alongside. Links your phone and a laptop so both can take notes. |
 | **Settings** | Storage, security, calendar links, themes, defaults, backups, your project templates, and everything else. |
+
+### Delete something: press and hold
+
+On your phone, press and hold anything you keep in Vdex for three seconds to delete it: a booking, a person, an item or a kit, a venue, a policy, a timecode log or note, a deliverable, a hire or a rental, a shot, a scene, a budget line, a payment, a logged shift and the rest. A red line fills along its bottom while you hold. Vdex then asks *Are you sure?*: **🗑 Delete** deletes it, **Keep it** leaves it. Lift your finger or scroll before the three seconds and nothing happens. The Delete button inside each one's edit sheet works as before.
 
 ### Find anything: the search
 

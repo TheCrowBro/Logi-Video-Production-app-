@@ -7,6 +7,7 @@ import { groupNames, groupOf, roleWords, fold, MY_ROLES } from '../roles.js';
 // More (moreButton) is newer than the start-up util.js of a page still running an older build, which can fetch this file
 // after a deploy (tools/compat-any.mjs): there the tools come as the row of buttons they were.
 const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
+const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
 
 // The filter: S.role is the group of roles being shown (a department, My roles for roles of your own, or No role;
 // '' for everyone) and S.only one role within it, so clearing S.q and S.role shows everyone. Roles are compared the
@@ -92,7 +93,7 @@ export const showAll = () => { S.q = ''; S.role = ''; };
 function card(c) {
   const link = safeUrl(c.link);
   const next = crewBookings(c.id).filter(b => endOf(b) >= todayISO()).slice(0, 2);
-  return h('div', { class: 'card crew-card', 'data-id': c.id },
+  return holdDel(h('div', { class: 'card crew-card', 'data-id': c.id },
     h('div', { class: 'card-row' },
       h('div', { class: 'avatar', 'aria-hidden': 'true' }, (c.name || '?').split(/\s+/).map(w => [...w][0]).slice(0, 2).join('').toUpperCase()),
       h('div', { class: 'grow' }, h('strong', null, c.name), h('div', { class: 'muted' }, [c.role, money() && rateText(c, db.profile.currency || '$')].filter(Boolean).join(' · '))),
@@ -103,5 +104,5 @@ function card(c) {
       c.phone && h('a', { class: 'btn ghost small', href: 'sms:' + telUrl(c.phone).slice(4) }, '💬 Text'),
       c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email }, '✉ Email')),
     next.length > 0 && h('div', { class: 'muted small' }, 'Booked: ' + next.map(b => `${fmtShort(b.date)} (${b.title})`).join(', ')),
-    c.notes && h('div', { class: 'muted small prewrap' }, c.notes));
+    c.notes && h('div', { class: 'muted small prewrap' }, c.notes)), 'crew member', c.name, () => remove('crew', c.id));
 }

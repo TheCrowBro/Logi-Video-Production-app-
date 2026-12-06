@@ -343,10 +343,23 @@ export function hold(el, ms, fn, { ignore = 'button, a, input, select, textarea,
     if (timer || e.button !== 0 || (ignore && e.target !== el && e.target.closest(ignore) && e.target.closest(ignore) !== el)) return;
     x = e.clientX; y = e.clientY;
     el.classList.add('holding');
-    timer = setTimeout(() => { timer = null; el.classList.remove('holding'); el.dataset.held = '1'; setTimeout(() => { delete el.dataset.held; }, 1500); fn(e); }, ms);
+    timer = setTimeout(() => { timer = null; el.classList.remove('holding'); if (!el.isConnected) return; /* redrawn under the finger: its lift went to the new copy */ el.dataset.held = '1'; setTimeout(() => { delete el.dataset.held; }, 1500); fn(e); }, ms);
   });
   el.addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - x, e.clientY - y) > 10) stop(); });
   for (const t of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(t, stop);
   el.addEventListener('contextmenu', e => { if (timer || el.dataset.held) e.preventDefault(); }); // the browser's own long-press menu would end the hold early
 }
 export const wasHeld = el => { if (!el.dataset.held) return false; delete el.dataset.held; return true; };
+// Phones: press and hold an item for three seconds to delete it, after an "Are you sure?", as a booking card does.
+// what: 'crew member'; name: what it is called; del: deletes it. Elsewhere its Delete buttons are the way.
+export function holdDelete(el, what, name, del) {
+  if (!matchMedia('(pointer: coarse)').matches) return el;
+  el.classList.add('hold-del');
+  hold(el, 3000, () => { navigator.vibrate?.(20);
+    const { close } = sheet(`Delete this ${what}?`, h('div', { class: 'stack' }, name && h('p', null, h('strong', null, name)), h('p', { class: 'small muted' }, 'Are you sure? This cannot be undone.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => { close(); if (del() !== false) toast(`${what[0].toUpperCase() + what.slice(1)} deleted`); } }, '🗑 Delete'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Keep it')))); });
+  // The tap the hold ends in goes nowhere: caught on the document, ahead of every listener on the element itself.
+  if (!holdDelete.on) { holdDelete.on = 1; document.addEventListener('click', e => { const t = e.target.closest?.('.hold-del'); if (t && wasHeld(t)) { e.stopImmediatePropagation(); e.preventDefault(); } }, true); }
+  return el;
+}
