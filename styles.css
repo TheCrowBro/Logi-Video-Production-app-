@@ -480,7 +480,7 @@ html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] 
   .bk-month .day { min-height: 110px; }
   /* booking detail: two columns of sections under the header */
   .bk-detail { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; align-items: start; }
-  .bk-detail > .page-head, .bk-detail > .hero, .bk-detail > .sunline, .bk-detail > .bk-tools { grid-column: 1 / -1; }
+  .bk-detail > .page-head, .bk-detail > .hero, .bk-detail > .wx-bar { grid-column: 1 / -1; }
   .bk-detail .block .list { grid-template-columns: 1fr; }
   /* timecode notes: script beside notes */
   .tc-split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 28px; align-items: start; }
@@ -880,20 +880,25 @@ html[data-motion=off] .storage .twirl::details-content, html[data-motion=bar] .s
 .sb-ghost { box-shadow: 0 10px 28px #0007; opacity: .72; }
 body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbing; }
 .sb-cast-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-/* Booking tools (Call sheet, Stripboard, Share with crew, templates): an even grid under the booking's summary,
-   two equal buttons to a row on a phone and four on a wider screen. */
-.actions.bk-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0 4px; }
-.actions.bk-tools > .btn { width: 100%; min-width: 0; justify-content: center; text-align: center; white-space: normal; overflow-wrap: anywhere; }
-@media (min-width: 700px) { .actions.bk-tools { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-
-/* Booking page: darker outlined boxes for the tools, the hours and the day's weather; the folded workflow box; edit
-   days in their own colour; people and equipment lists that fold after five; the shot list grouped by scene. */
-.box-dark, .actions.bk-tools > .btn { background: var(--bg2); border: 2px solid color-mix(in srgb, var(--line) 55%, var(--muted)); border-radius: 12px; }
-.actions.bk-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0 8px; }
-.actions.bk-tools > .btn { min-height: 58px; font-weight: 700; padding: 8px 6px; font-size: .86rem; }
-.actions.bk-tools > .btn:hover { border-color: var(--accent); }
-.bk-tools-more { margin: -2px 0 8px; } .bk-tools-more .btn { font-size: .8rem; min-height: 36px; padding: 4px 10px; }
-#bk-hours { margin-top: 0; } .bk-detail > #bk-hours > h3 { margin-top: 6px; }
+/* Booking page: the day's weather as one thin line over the summary, opening onto the full card; every section under the
+   summary a fold-down whose line says what is in it; darker outlined boxes for the hours and the weather; edit days in
+   their own colour; people and equipment lists that fold after five; the shot list grouped by scene. */
+.box-dark { background: var(--bg2); border: 2px solid color-mix(in srgb, var(--line) 55%, var(--muted)); border-radius: 12px; }
+.wx-bar { border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); margin: 0 0 8px; color: var(--text); }
+.wx-bar > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px; font-size: .86rem; }
+.wx-bar > summary::-webkit-details-marker { display: none; }
+.wx-bar-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wx-bar > summary::after { content: '▾'; color: var(--muted); transition: transform .15s ease; }
+.wx-bar[open] > summary::after { transform: rotate(180deg); }
+.wx-bar > summary:focus-visible { outline: 3px solid var(--focus); border-radius: 12px; }
+.wx-bar > .wx-card { margin: 0 8px 8px; background: var(--card); border-width: 1px; }
+.bk-tw { margin: 0 0 8px; }
+.bk-tw > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+.bk-tw .twirl-sub { white-space: normal; }
+.bk-tw > .twirl-body { grid-template-columns: minmax(0, 1fr); } .bk-tw .twirl-body .block { margin-bottom: 0; } /* the stage strip scrolls inside, never widens the box */
+.bk-tw .twirl-body > .sub > h4:first-child { margin-top: 4px; }
+.clock-live { color: var(--ok); font-weight: 700; font-variant-numeric: tabular-nums; }
+.bk-detail > .hero { margin-bottom: 10px; }
 .wx-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; align-items: center; margin-bottom: 10px; }
 .wx-ico { font-size: 2.6rem; line-height: 1; grid-row: 1 / -1; align-self: center; }
 .wx-main { display: grid; gap: 2px; min-width: 0; } .wx-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
@@ -903,10 +908,7 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 .pill.edit { color: var(--edit); border-color: var(--edit); } .pills { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .mini.edit { border-color: var(--edit); } .dots i.edit { background: var(--edit); }
 .day.edit-day { background: color-mix(in srgb, var(--edit) 12%, var(--card)); }
-.bk-work { margin: 4px 0 10px; }
-.bk-work > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
-.bk-work .twirl-sub { white-space: normal; }
-.bk-work > .twirl-body { padding-top: 4px; grid-template-columns: minmax(0, 1fr); } .bk-work .block { margin-bottom: 0; } /* the stage strip scrolls inside, never widens the box */
+.bk-work > .twirl-body { padding-top: 4px; }
 .check-all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 2px; } .check-all .check span { font-weight: 600; color: var(--muted); }
 .fold-more { margin-top: 6px; }
 .shot-group { margin-top: 6px; } .shot-group h4 { margin: 8px 0 2px; }
@@ -922,7 +924,7 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 @keyframes back-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); } 60% { box-shadow: 0 0 0 7px transparent; } }
 .back-btn:active { transform: scale(.96); }
 html[data-motion=off] .back-btn::after, html[data-motion=bar] .back-btn::after { animation: none; transform: none; opacity: 0; }
-@media (min-width: 1000px) { .bk-detail > #bk-hours, .bk-detail > .bk-tools-more, .bk-detail > .wx-card, .bk-detail > #bk-work { grid-column: 1 / -1; } }
+@media (min-width: 1000px) { .bk-detail > #bk-hours, .bk-detail > #bk-work { grid-column: 1 / -1; } }
 
 /* Bookings month: the tools as a grid of even tiles, and the calendar in a frame of its own */
 .cal-panel { padding: 10px 10px 12px; margin-bottom: 18px; border-radius: var(--radius); }

@@ -1,4 +1,4 @@
-import { h, ymd, todayISO, parseISO, fmtLong, fmtShort, fmtTime, groupBy, mapsUrl, telUrl, empty, uid, toast, backBtn, sheet, hold, wasHeld, redrawKeeping, unpressed } from '../util.js';
+import { h, ymd, todayISO, parseISO, fmtLong, fmtShort, fmtTime, groupBy, mapsUrl, telUrl, empty, uid, toast, backBtn, moreButton, sheet, hold, wasHeld, redrawKeeping, unpressed } from '../util.js';
 import { haptic } from '../a11y.js';
 import { db, byId, gearClash, upsert, remove, update, endOf, covers, onDay, editDaysOf, qtyOf, usedQty, subscribe, can, spaceShown } from '../store.js';
 import { openForm } from '../form.js';
@@ -7,11 +7,11 @@ import { venueWarnings, openVenue, chips as venueChips } from './venues.js';
 import { mapButtons } from '../map.js';
 import { openAddToCalendar, shareBooking, mailtoLink } from '../calendar.js';
 import { openHoursSheet, editShift, stats, fmtHm, defaultBreak, kindOf } from '../hours.js';
-import { clockCard } from '../clock.js';
+import { clockCard, clockLine } from '../clock.js';
 import { STATUSES as WF_STATUSES, STAGES, typeOptions, templateById, applyTemplateDefaults, applyTemplateExtras, saveBookingAsTemplate, pickTemplate, typeLabel, slugStatus, workflowBlock, hiresBlock, rentalsBlock, rentalsOf, hiredPeople, shotsBlock, mediaBlock, deliverablesBlock, licencesBlock, crewRow, progress } from '../workflow.js';
 import { callSheetPage, sheetState, commitDraft } from '../callsheet.js';
 import { moneyPage, moneyBlock, budgetBlock, budgetTotals, docOf, totals, isOverdue, fmtMoney } from '../money.js';
-import { forecastCard, locationFor } from '../weather.js';
+import { forecastBar, locationFor } from '../weather.js';
 import { getTimes, sunClock } from '../suncalc.js';
 import { boardPlan, fmtEighths } from '../board.js';
 
@@ -169,9 +169,11 @@ function bookingCard(b, onclick, showDate, day = null) {
 }
 
 /* -------------------------------- day -------------------------------- */
-const sunText = (iso, b) => { const loc = locationFor(b || null); if (!loc) return ''; const noon = new Date(parseISO(iso).getTime() + 12 * 36e5), t = getTimes(noon, loc.lat, loc.lon), f = loc.venue ? sunClock(noon, loc.lon).fmt : fmtTime; return `☀ Rise ${f(t.sunrise)} · Set ${f(t.sunset)} · Golden hour ${f(t.goldenHour)}`; }; // a venue on another clock: the times name their zone
-// The day's weather and sun on a booking: a card that fills itself in once the forecast arrives.
-const dayCard = b => forecastCard(locationFor(b), b.date, { sun: sunText(b.date, b), when: fmtLong(b.date) });
+// The sun at the venue (or the saved location) on a day; a venue on another clock: the times name their zone.
+const sunAt = (iso, b) => { const loc = locationFor(b || null); if (!loc) return null; const noon = new Date(parseISO(iso).getTime() + 12 * 36e5), t = getTimes(noon, loc.lat, loc.lon), f = loc.venue ? sunClock(noon, loc.lon).fmt : fmtTime; return { rise: f(t.sunrise), set: f(t.sunset), gold: f(t.goldenHour) }; };
+const sunText = (iso, b) => { const s = sunAt(iso, b); return s ? `☀ Rise ${s.rise} · Set ${s.set} · Golden hour ${s.gold}` : ''; };
+// The day's weather and sun over a booking: one thin line that opens onto the full forecast (js/weather.js).
+const dayBar = b => { const s = sunAt(b.date, b); return forecastBar(locationFor(b), b.date, { sun: sunText(b.date, b), when: fmtLong(b.date), rise: s ? `Sunrise ${s.rise} · Sunset ${s.set}` : '', open: OPEN.has('wx'), onToggle: on => keepOpen('wx', on) }); };
 
 /* ------------------------------- detail ------------------------------- */
 // Long lists fold after five: the rest shows on "Show all", and the choice survives the redraw every change causes.

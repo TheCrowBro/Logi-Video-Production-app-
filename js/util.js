@@ -100,7 +100,8 @@ export const underCover = el => { if (covered()) { el.inert = true; el.dataset.c
 // (the "add an item" box of each stage), its place among them. The same control in the new page gets the focus back,
 // so ticking by keyboard stays in place, and a box that was being typed in keeps what was typed and where the cursor was.
 const CONTROLS = 'button, input, select, textarea, a[href], summary, [tabindex]';
-const controlKey = el => [el.tagName, el.type || '', el.id || el.getAttribute('aria-label') || el.name || '', ((el.closest('label') || el).textContent || '').trim().slice(0, 80)].join('|');
+// A fold's summary with a data-fk is known by it alone: its line changes as the facts in it do (a clock ticking).
+const controlKey = el => el.tagName === 'SUMMARY' && el.dataset.fk ? 'S|' + el.dataset.fk : [el.tagName, el.type || '', el.id || el.getAttribute('aria-label') || el.name || '', ((el.closest('label') || el).textContent || '').trim().slice(0, 80)].join('|');
 // typed: false leaves the redrawn box with what the page drew in it (after a change that was refused).
 export function redrawKeeping(root, draw, { typed: keep = true } = {}) {
   const el = document.activeElement, mine = el && el !== document.body && root.contains(el), key = mine ? controlKey(el) : null;
