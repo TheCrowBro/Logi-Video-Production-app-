@@ -8,7 +8,7 @@
 //  3. the day's weather is one thin line right above the summary, one line at 360 px, opening onto the full forecast.
 // Screenshots at 360 and 1200 px, dark and light, when SHOTS is set.
 const { chromium } = require('playwright');
-const { acceptTerms, moreTool } = require('../helpers.cjs');
+const { acceptTerms, moreTool, openCallSheet, openBoard } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const SHOTS = process.env.SHOTS || '';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -53,19 +53,19 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   ok('1. More is named for a screen reader and keeps its place across a redraw', (await more.getAttribute('aria-label')) === 'More booking tools' && (await more.getAttribute('data-fk')) === 'bk-detail-more');
   await more.click(); await page.waitForSelector('.more-menu');
   const items = await page.locator('.more-menu .more-name').allInnerTexts(), subs = await page.locator('.more-menu .more-item').evaluateAll(l => l.map(b => b.querySelector('.more-sub')?.textContent || ''));
-  ok('1. More holds the booking’s tools, in order', items.join('|') === 'Call sheet|Stripboard & shot list|Share with crew|Add to calendar|Share calendar event|Email|Hours & statistics|Gear list|Save as kit|Save as template|Equipment page', items.join('|'));
-  ok('1. every item says what it does', subs.every(Boolean) && subs[0] === 'None yet: built from this booking' && /scene by scene/.test(subs[1]) && subs[4] === 'The dates and times as a calendar file, not the project', JSON.stringify(subs));
+  ok('1. More holds the booking’s tools, in order', items.join('|') === 'Share with crew|Add to calendar|Share calendar event|Email|Hours & statistics|Gear list|Save as kit|Save as template|Equipment page', items.join('|'));
+  ok('1. every item says what it does', subs.every(Boolean) && !items.some(n => /Call sheet|Stripboard|Shot list/.test(n)) && subs[2] === 'The dates and times as a calendar file, not the project', JSON.stringify(subs));
   await shot(page, 'booking-more-360-dark');
   await page.keyboard.press('Escape');
   const floating = await page.evaluate(() => ({ tools: document.querySelectorAll('.bk-tools, .bk-tools-more, .bk-detail .hero .actions, #bk-kit .actions:not(.fold-more), .bk-detail .card-clock .icon-btn').length, buttons: [...document.querySelectorAll('.bk-detail button, .bk-detail a.btn')].map(b => b.textContent.trim()).filter(t => /Call sheet|Share with crew|Add to calendar|Share calendar event|Save as template|Apply template|Hours & statistics|Open equipment list|Save as kit|Gear list|^✉ Email|📊/.test(t)) }));
   ok('1. no floating rows of tools left on the page', floating.tools === 0 && floating.buttons.length === 0, JSON.stringify(floating));
 
   // each tool still works from More
-  await moreTool(page, 'Call sheet', '.bk-detail'); await page.waitForSelector('.cs-page');
-  ok('1. Call sheet opens the call sheet', (await page.locator('.cs-page').count()) === 1);
+  await openCallSheet(page); await page.waitForSelector('.cs-page');
+  ok('1. the Call sheet fold opens the call sheet', (await page.locator('.cs-page').count()) === 1);
   await page.locator('.cs-page .page-head .back-btn').click(); await page.waitForSelector('.bk-detail');
-  await moreTool(page, 'Stripboard & shot list', '.bk-detail'); await page.waitForSelector('.sb-page');
-  ok('1. Stripboard & shot list opens the board', (await page.locator('.sb-page').count()) === 1);
+  await openBoard(page); await page.waitForSelector('.sb-page');
+  ok('1. the Stripboard fold opens the board', (await page.locator('.sb-page').count()) === 1);
   await page.locator('.sb-page .page-head .back-btn').first().click(); await page.waitForSelector('.bk-detail');
   const sheetOf = async (name, sel = '.sheet') => { await moreTool(page, name, '.bk-detail'); const got = await page.waitForSelector(sel, { timeout: 4000 }).then(() => true, () => false); const label = got ? await page.locator('.sheet').last().getAttribute('aria-label') : ''; await page.keyboard.press('Escape'); await sleep(300); return label || (got ? 'sheet' : ''); };
   ok('1. Share with crew opens its sheet', /Share with crew/.test(await sheetOf('Share with crew')));
@@ -81,7 +81,7 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   ok('1. Share calendar event hands on the .ics file', !!file || !!(await page.evaluate(() => window.__share)), file ? file.suggestedFilename() : '');
   await page.evaluate(() => { window.__mail = ''; const c = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.href.startsWith('mailto:')) window.__mail = this.href; else c.call(this); }; });
   await moreTool(page, 'Email', '.bk-detail'); await sleep(100);
-  ok('1. Email writes to the booking’s contacts', /^mailto:/.test(await page.evaluate(() => window.__mail)), await page.evaluate(() => window.__mail.slice(0, 60)));
+  ok('1. Email starts a message with the booking’s details', /^mailto:/.test(await page.evaluate(() => window.__mail)), await page.evaluate(() => window.__mail.slice(0, 60)));
   await moreTool(page, 'Equipment page', '.bk-detail'); await sleep(400);
   ok('1. Equipment page opens Equipment', await page.evaluate(() => !document.querySelector('.bk-detail') && /Equipment/.test(document.querySelector('#page h1')?.textContent || '')));
   // Apply template items only with the job type's template; Save as template only for the owner (can('admin'))
@@ -95,10 +95,11 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   await page.evaluate(x => import('./js/store.js').then(s => { const g = s.db.gear.slice(0, 3).map(z => z.id); s.update(D => { const b = D.bookings.find(z => z.id === x); b.gear = g; b.updatedAt = Date.now(); }); }), id); await sleep(300);
 
   // 2. the sections as fold-downs
+  for (const k of ['callsheet', 'strip']) await page.locator(`#bk-${k} > summary`).click(); // opened above on the way to their pages; closed again, as at the start
   const tw = await page.evaluate(() => [...document.querySelectorAll('.bk-detail > *')].map(e => (e.tagName === 'DETAILS' && e.id ? `${e.id}:${e.open ? 'open' : 'closed'}` : e.className.split(' ')[0])));
-  ok('2. under the head: the weather line, the summary, then every section as a closed fold', tw.join(' > ') === 'page-head > wx-bar > card > bk-hours:closed > bk-work:closed > bk-people:closed > bk-shots:closed > bk-kit:closed > bk-media:closed > bk-deliverables:closed > bk-licences:closed > bk-notes:closed', tw.join(' > '));
+  ok('2. under the head: the weather line, the summary, then every section as a closed fold', tw.join(' > ') === 'page-head > wx-bar > card > bk-callsheet:closed > bk-strip:closed > bk-shots:closed > bk-hours:closed > bk-work:closed > bk-people:closed > bk-kit:closed > bk-media:closed > bk-deliverables:closed > bk-licences:closed > bk-notes:closed', tw.join(' > '));
   ok('2. each fold is a real summary with a name and a line', await page.evaluate(() => [...document.querySelectorAll('.bk-detail > details.twirl')].every(d => d.firstElementChild.tagName === 'SUMMARY' && d.querySelector(':scope > summary .twirl-name').textContent && d.querySelector(':scope > summary .twirl-sub').textContent)));
-  const lines = { hours: await sub(page, 'bk-hours'), people: await sub(page, 'bk-people'), kit: await sub(page, 'bk-kit'), media: await sub(page, 'bk-media'), dl: await sub(page, 'bk-deliverables'), lic: await sub(page, 'bk-licences'), notes: await sub(page, 'bk-notes'), shots: await sub(page, 'bk-shots') };
+  const lines = { hours: await sub(page, 'bk-hours'), people: await sub(page, 'bk-people'), kit: await sub(page, 'bk-kit'), media: await sub(page, 'bk-media'), dl: await sub(page, 'bk-deliverables'), lic: await sub(page, 'bk-licences'), notes: await sub(page, 'bk-notes'), shots: await sub(page, 'bk-shots'), cs: await sub(page, 'bk-callsheet'), strip: await sub(page, 'bk-strip') };
   ok('2. Hours: not started', lines.hours === 'Not started', lines.hours);
   ok('2. People: crew, confirmed, hires and stakeholders', /^\d+ crew · 1 confirmed · 0 hires · \d+ stakeholders?$/.test(lines.people), lines.people);
   ok('2. Equipment: units and the kit value', /^3 units · \D*[\d,]+$/.test(lines.kit), lines.kit);
@@ -106,7 +107,9 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   ok('2. Deliverables: the count and the next due date', /^1 deliverable · next due /.test(lines.dl), lines.dl);
   ok('2. Licences: the count and the one without a number', lines.lic === '1 licence · 1 without a number', lines.lic);
   ok('2. Notes: the first line', lines.notes === 'Park on Quay Street', lines.notes);
-  ok('2. Stripboard & shot list: scenes and shots', /shots?$/.test(lines.shots), lines.shots);
+  ok('2. Call sheet: its state', lines.cs === 'Not started', lines.cs);
+  ok('2. Stripboard: scenes, pages and shooting days', /^(No scenes yet|\d+ scenes? · .* · \d+ shooting days?)/.test(lines.strip), lines.strip);
+  ok('2. Shot list: shots and how many are done', /^(No shots yet|\d+ shots? · \d+ done)$/.test(lines.shots), lines.shots);
   await shot(page, 'booking-360-dark');
 
   // open, redraw, reload
@@ -151,6 +154,8 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   // a day beyond the forecast's reach: the sun times and when the forecast comes
   const far = await page.evaluate(d => import('./js/weather.js').then(w => { const el = w.forecastBar({ lat: 51.5, lon: -0.12 }, d, { rise: 'Sunrise 08:00 · Sunset 16:00' }); return el.querySelector('summary').textContent; }), iso(40));
   ok('3. beyond the forecast’s reach: the sun times and when the forecast comes', /^☀ Sunrise 08:00 · Sunset 16:00 · forecast from /.test(far), far);
+  const past = await page.evaluate(d => import('./js/weather.js').then(w => w.forecastBar({ lat: 51.5, lon: -0.12 }, d, { rise: 'Sunrise 08:00 · Sunset 16:00' }).querySelector('summary').textContent), iso(-10));
+  ok('3. a past day: its sun times, and no forecast promised', past === '☀ Sunrise 08:00 · Sunset 16:00', past);
   ok('3. with no location, no weather line', await page.evaluate(() => import('./js/weather.js').then(w => w.forecastBar(null, '2027-01-01') === null)));
   await ctx.close();
 

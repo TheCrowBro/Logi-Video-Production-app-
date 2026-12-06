@@ -70,7 +70,7 @@ export function forecastBar(loc, iso, { rise = '', open = false, onToggle, ...o 
   if (!loc) return null;
   const tail = rise ? ' · ' + rise : '', d = parseISO(iso), txt = h('span', { class: 'wx-bar-text' }), sum = h('summary', { 'data-fk': 'wx-bar' }, txt);
   const say = t => { txt.textContent = t; sum.setAttribute('aria-label', 'Weather: ' + t); sum.title = t; };
-  say(canForecast(iso) ? '🌤 Checking the forecast…' + tail : `☀ ${rise ? rise + ' · ' : ''}forecast from ${fmtShort(ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 16)))}`);
+  say(canForecast(iso) ? '🌤 Checking the forecast…' + tail : d < new Date() ? `☀ ${rise || 'No forecast for a past day'}` : `☀ ${rise ? rise + ' · ' : ''}forecast from ${fmtShort(ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 16)))}`); // a past day: only its sun times
   const card = forecastCard(loc, iso, { ...o, got: w => say(w ? `${w.emoji} ${w.text} · ${w.tmin}–${w.tmax}${w.tUnit}${w.rain != null ? ` · ${w.rain}% rain` : ''}${tail}` : `🌤 ${w === null ? 'No forecast yet' : 'Forecast unavailable'}${tail}`) });
   const el = h('details', { class: 'wx-bar', open }, sum, card);
   if (onToggle) el.addEventListener('toggle', () => onToggle(el.open));

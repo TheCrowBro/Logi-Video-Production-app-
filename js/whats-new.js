@@ -17,6 +17,14 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.4', date: '2026-12-06', big: true,
+    changed: [
+      'A booking’s page is calmer. Below the project card, each part (hours, call sheet, stripboard, shot list, workflow, venue, people, equipment, media, deliverables, licences, notes) is folded away with a one-line summary; tap one to open it. Vdex remembers which you keep open.',
+      'The booking’s tools are in ⋯ More beside Edit: share with crew, add to calendar, email, hours and statistics, gear list, save as kit or template, and the equipment page.',
+      'The weather sits in a thin bar above the project card. Tap it for the full forecast.',
+    ],
+  },
+  {
     version: '1.7.3', date: '2026-12-05', big: true,
     new: [
       'On your phone, press and hold anything for three seconds to delete it, as bookings already worked: people, equipment and kits, venues, policies, timecode logs and notes, and inside a booking its deliverables, hires, rentals, shots, cards and drives, licences, checklist items you added, scenes, budget lines, payments and logged hours. Vdex asks “Are you sure?” first. The Delete buttons are still there.',

@@ -50,6 +50,9 @@ exports.moreTool = async (page, name, scope = '#page') => {
 };
 // A fold on a booking's page (spec 178) opened, with any fold around it, e.g. openTwirl(page, 'bk-kit').
 exports.openTwirl = (page, id) => page.evaluate(i => { const d = document.getElementById(i); for (let x = d && d.closest('details'); x; x = x.parentElement && x.parentElement.closest('details')) x.open = true; }, id);
+// The call sheet and the stripboard each have a fold of their own on a booking's page, with a button that opens the page.
+exports.openCallSheet = async page => { await exports.openTwirl(page, 'bk-callsheet'); await page.locator('#bk-callsheet .twirl-body button').click(); };
+exports.openBoard = async page => { await exports.openTwirl(page, 'bk-strip'); await page.locator('#bk-strip .sb-open2').click(); };
 // Whether More (in scope) holds an item of that name; the menu is closed again.
 exports.moreHas = async (page, name, scope = '#page') => {
   await page.locator(`${scope} .more-btn`).first().click(); await page.locator('.more-menu').waitFor({ state: 'visible' });

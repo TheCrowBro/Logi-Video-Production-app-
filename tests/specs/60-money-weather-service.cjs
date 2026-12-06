@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { acceptTerms, openSetting, moreTool } = require('../helpers.cjs');
+const { acceptTerms, openSetting, moreTool, openCallSheet, openBoard } = require('../helpers.cjs');
 const fs = require('fs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -29,7 +29,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('.bk-detail .wx-bar > summary').click(); // the weather line opens onto the card (spec 178)
   const wx = await page.locator('.bk-detail .wx-card').innerText();
   ok('the weather card reads well: the sky, the range, rain and wind', /Showers/.test(wx) && /9–14°C/.test(wx) && /60% chance of rain/.test(wx) && /wind to 24 km\/h \(gusts 45\)/.test(wx), wx.replace(/\n/g, ' | '));
-  await moreTool(page, 'Call sheet', '.bk-detail'); await page.waitForSelector('.cs-page');
+  await openCallSheet(page); await page.waitForSelector('.cs-page');
   await page.waitForSelector('.cs-page .wxline button');
   await page.locator('.cs-page .wxline button').click(); await sleep(300);
   const cs = await page.evaluate(() => import('./js/store.js').then(s => s.byId('bookings', window.__id).callSheet));

@@ -9,7 +9,7 @@ import { openAddToCalendar, shareBooking, mailtoLink } from '../calendar.js';
 import { openHoursSheet, editShift, stats, fmtHm, defaultBreak, kindOf } from '../hours.js';
 import { clockCard, clockLine } from '../clock.js';
 import { STATUSES as WF_STATUSES, STAGES, typeOptions, templateById, applyTemplateDefaults, applyTemplateExtras, saveBookingAsTemplate, pickTemplate, typeLabel, slugStatus, workflowBlock, hiresBlock, rentalsBlock, rentalsOf, hiredPeople, shotsBlock, mediaBlock, deliverablesBlock, licencesBlock, crewRow, progress } from '../workflow.js';
-import { callSheetPage, sheetState, commitDraft } from '../callsheet.js';
+import { callSheetPage, sheetState, sheetOf, commitDraft } from '../callsheet.js';
 import { moneyPage, moneyBlock, budgetBlock, budgetTotals, docOf, totals, isOverdue, fmtMoney } from '../money.js';
 import { forecastBar, locationFor } from '../weather.js';
 import { getTimes, sunClock } from '../suncalc.js';
@@ -24,7 +24,6 @@ const stripsView = (b, go) => {
   import('../stripboard.js').then(m => { stripMod = m; if (host.isConnected) { const pg = m.stripboardPage(byId('bookings', b.id) || b, go); host.replaceWith(pg); pg.querySelectorAll('.back-btn').forEach(el => el.classList.add('shine')); } }).catch(e => host.replaceChildren(h('p', { class: 'warn' }, 'The stripboard could not be loaded. Check the connection and try again. ' + (e.message || ''))));
   return host;
 };
-const sceneCount = b => (b.board && Array.isArray(b.board.list) ? b.board.list.filter(x => x && x.type === 'scene').length : 0);
 const S = { view: 'month', day: todayISO(), id: null }; // the calendar adds mode (its view) and only (its chips)
 let GO = null; // the current render's navigation, so a walkthrough can open a booking by id
 // Another space shown (the person's own, or a team): its bookings are other ones, so the page starts at the month.
@@ -203,15 +202,13 @@ function detail(go) {
     callsheet: () => go({ view: 'callsheet', id: b.id }), quote: can('money') && (() => go({ view: 'money', id: b.id, kind: 'quote' })), invoice: can('money') && (() => go({ view: 'money', id: b.id, kind: 'invoice' })), kit: to('bk-kit'), field: () => window.logiGo('field'), media: to('bk-media'),
     hours: !spaceShown() && (() => openHoursSheet(b.id)), licences: to('bk-licences'), deliverables: to('bk-deliverables'),
   };
-  const sc = sceneCount(b), rentals = rentalsOf(b), gearOn = can('gear');
+  const rentals = rentalsOf(b), gearOn = can('gear');
   // The booking's tools, under ⋯ More beside Edit: each says what it does, so nothing floats on the page unexplained.
   const more = moreButton([
-    { ico: '📋', label: 'Call sheet', sub: { none: 'None yet: built from this booking', draft: 'Draft', sent: 'Sent ✅', changed: 'Changed since it was sent ⚠' }[sheetState(b)], onclick: actions.callsheet },
-    { ico: '🎬', label: 'Stripboard & shot list', sub: sc ? `${sc} scene${sc === 1 ? '' : 's'}` : 'Plan the shoot scene by scene', onclick: () => go({ view: 'strips', id: b.id }) },
     { ico: '👥', label: 'Share with crew', sub: 'A read-only page for cast and crew, never any prices', onclick: () => import('../crew-link.js').then(m => m.openCrewShare(b)).catch(e => toast('Could not open sharing: ' + (e.message || e))) },
     { ico: '📆', label: 'Add to calendar', sub: 'Google, Outlook, Apple or this device', onclick: () => openAddToCalendar(b) },
     { ico: '📤', label: 'Share calendar event', sub: 'The dates and times as a calendar file, not the project', onclick: () => shareBooking(b) },
-    { ico: '✉', label: 'Email', sub: 'A message about this booking to its contacts', onclick: () => h('a', { href: mailtoLink(b) }).click() },
+    { ico: '✉', label: 'Email', sub: 'A new email with the booking’s details', onclick: () => h('a', { href: mailtoLink(b) }).click() },
     !spaceShown() && { ico: '📊', label: 'Hours & statistics', sub: 'The hours on this job, breaks and overtime', onclick: actions.hours }, // a team's hours are not kept (§5.3)
     gearOn && (gear.length > 0 || rentals.length > 0) && { ico: '🖨', label: 'Gear list', sub: 'Print or export it with Out and In boxes', fk: 'bk-gear-list', onclick: () => import('../gear-list.js').then(m => m.openBookingList(b.id)).catch(e => toast('Could not open the gear list: ' + (e.message || e))) },
     gearOn && gear.length > 0 && { ico: '＋', label: 'Save as kit', sub: 'This equipment as a kit for next time', onclick: () => editKit({ name: b.title, description: '', gear: b.gear, gearQty: b.gearQty || {}, notes: '' }) },
@@ -238,6 +235,8 @@ function detail(go) {
       stake.some(s => s.email) && h('div', { class: 'muted small' }, '✉ ' + stake.filter(s => s.email).map(s => s.email).join(', ')),
       b.client && h('div', null, '🏢 ', b.client),
       b.address && h('div', null, '📍 ', h('a', { href: mapsUrl(b.address.replace(/\n/g, ', ')), target: '_blank', rel: 'noopener' }, b.address))), b),
+    callTwirl(b, actions.callsheet), stripTwirl(b, go, plan),
+    twirl('shots', '🎞', 'Shot list', shots.length ? `${shots.length} shot${shots.length === 1 ? '' : 's'} · ${shots.filter(x => x.done).length} done` : 'No shots yet', shotsBlock(b)),
     !spaceShown() && hoursBlock(b), // a team's hours are not kept (§5.3)
     workFold(b, go, actions),
     venueBlock(b, gear),
@@ -251,7 +250,6 @@ function detail(go) {
       h('div', { class: 'sub', id: 'bk-crew' }, h('h4', null, `Crew (${crewN})`),
         !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Crew page.')),
       hiresBlock(b)),
-    shotsSection(b, go, plan, shots),
     twirl('kit', '🎥', 'Equipment', [gearOn ? `${units} unit${units === 1 ? '' : 's'}` : `${count(b, 'gear')} items`, gearOn && gear.length > 0 && `${db.profile.currency || '$'}${total.toLocaleString()}`, rentals.length > 0 && `${rentals.length} rented`, clashes.length > 0 && `⚠ ${clashes.length} clash${clashes.length === 1 ? '' : 'es'}`].filter(Boolean).join(' · '), !gearOn ? rentalsBlock(b) : [
       (b.kits || []).length > 0 && h('div', { class: 'muted small' }, 'Kits: ' + b.kits.map(id => byId('kits', id)?.name).filter(Boolean).join(', ')),
       clashes.length > 0 && h('div', { class: 'warn' }, `⚠ ${clashes.length} item${clashes.length > 1 ? 's are' : ' is'} also booked on another job that overlaps these dates.`),
@@ -307,16 +305,22 @@ function workFold(b, go, actions) {
   return twirl('work', '📋', m ? 'Workflow, budget, quote & invoice' : 'Workflow', parts.join(' · '), workflowBlock(b, actions), budgetBlock(b), moneyBlock(b, go)); // not .stack: that would stretch every button inside to the full width
 }
 
-// The stripboard's state and the shot list, together. After a shot-list import the board asks to be checked.
-function shotsSection(b, go, plan, shots) {
-  const n = plan.scenes.length, r = b.shotImportReview, s = `${shots.length} shot${shots.length === 1 ? '' : 's'}`;
-  const line = n ? `${n} scene${n === 1 ? '' : 's'} · ${fmtPages(plan.eighths)} · ${plan.days.length} shooting day${plan.days.length === 1 ? '' : 's'}${plan.unscheduled ? ` · ${plan.unscheduled} not scheduled yet` : ''}` : 'No scenes yet: import a shot list or the script, or add scenes on the board.';
-  return twirl('shots', '🎬', 'Stripboard & shot list', [n ? `${n} scene${n === 1 ? '' : 's'} · ${fmtPages(plan.eighths)} · ${plan.days.length} day${plan.days.length === 1 ? '' : 's'}` : 'No scenes yet', s, r && '⚠ check the import'].filter(Boolean).join(' · '),
+// The call sheet's state; it opens as a page of its own.
+function callTwirl(b, open) {
+  const st = sheetState(b), cs = sheetOf(b), at = cs.sentAt ? new Date(cs.sentAt).toLocaleDateString() : '';
+  return twirl('callsheet', '🗒', 'Call sheet', { none: 'Not started', draft: 'Draft', sent: `Sent ✅ ${at}`, changed: 'Changed since sent ⚠' }[st],
+    h('div', { class: 'card card-row wraps' }, h('div', { class: 'muted small' }, 'One page for the shoot day, built from this booking: call times, venue, crew, kit, the sun and the weather.',
+      cs.sentAt ? ` Sent ${at}${cs.version ? ', version ' + cs.version : ''}${st === 'changed' ? ': it has changed since, so send it again.' : '.'}` : ''),
+    h('button', { class: 'btn ghost small', onclick: open }, 'Open the call sheet →')));
+}
+// Where the stripboard stands. After a shot-list import the board asks to be checked.
+function stripTwirl(b, go, plan) {
+  const n = plan.scenes.length, r = b.shotImportReview, d = plan.days.length;
+  return twirl('strip', '🎬', 'Stripboard', [n ? `${n} scene${n === 1 ? '' : 's'} · ${fmtPages(plan.eighths)} · ${d} shooting day${d === 1 ? '' : 's'}` : 'No scenes yet', plan.unscheduled && `${plan.unscheduled} not scheduled`, r && '⚠ check the import'].filter(Boolean).join(' · '),
     h('div', { class: 'card stack' },
-      h('div', { class: 'card-row' }, h('div', null, h('strong', null, 'Stripboard'), h('div', { class: 'muted small' }, line)), h('button', { class: 'btn ghost small sb-open2', onclick: () => go({ view: 'strips', id: b.id }) }, 'Open the board →')),
+      h('div', { class: 'card-row wraps' }, h('div', { class: 'muted small' }, n ? 'The scenes in shooting order, day by day.' : 'No scenes yet: import a shot list or the script, or add scenes on the board.'), h('button', { class: 'btn ghost small sb-open2', onclick: () => go({ view: 'strips', id: b.id }) }, 'Open the board →')),
       r && h('div', { class: 'warn small review-note' }, `⚠ ${r.scenes} scene${r.scenes === 1 ? '' : 's'} came from the shot list imported on ${new Date(r.at).toLocaleDateString()}: check the scene numbers, interior or exterior and time of day (guessed where the heading left them out) and the page counts (set to 1/8: a shot list has no pages). `,
-        h('button', { class: 'btn ghost small', onclick: () => update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x.shotImportReview; x.updatedAt = Date.now(); } }) }, 'Checked'))),
-    shotsBlock(b));
+        h('button', { class: 'btn ghost small', onclick: () => update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x.shotImportReview; x.updatedAt = Date.now(); } }) }, 'Checked'))));
 }
 const fmtPages = e => (e > 0 ? `${fmtEighths(e)} ${e === 8 ? 'page' : 'pages'}` : '0 pages');
 

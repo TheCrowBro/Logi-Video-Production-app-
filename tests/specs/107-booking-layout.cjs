@@ -4,7 +4,7 @@
 // edit days in their own colour on the calendar, in the feed and on the clock bar; the shot-list import filling the
 // stripboard; the back button; the share button named for the calendar.
 const { chromium } = require('playwright');
-const { acceptTerms, chooseRole, moreTool, openTwirl } = require('../helpers.cjs');
+const { acceptTerms, chooseRole, moreTool, openTwirl, openCallSheet, openBoard } = require('../helpers.cjs');
 const fs = require('fs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -40,11 +40,11 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   // ---- the layout ----
   // (re-laid out in 1.7.4: the tools under More, the weather a line over the summary, every section a fold; spec 178)
   const order = await page.evaluate(() => [...document.querySelector('.bk-detail').children].map(e => e.id || e.className.split(' ').slice(0, 2).join('.')));
-  ok('order: header, the weather line, summary, Hours, the folded workflow box, then venue and people', order.slice(0, 7).join(' > ') === 'page-head > wx-bar > card.hero > bk-hours > bk-work > bk-venue > bk-people', order.join(' > '));
+  ok('order: header, the weather line, summary, the call sheet, stripboard and shot list, Hours, the folded workflow box, then venue and people', order.slice(0, 10).join(' > ') === 'page-head > wx-bar > card.hero > bk-callsheet > bk-strip > bk-shots > bk-hours > bk-work > bk-venue > bk-people', order.join(' > '));
   await page.locator('.bk-detail .more-btn').click(); await page.waitForSelector('.more-menu');
   const tools = await page.locator('.more-menu .more-name').allInnerTexts(), shareSub = await page.getByRole('menuitem', { name: 'Share calendar event' }).locator('.more-sub').innerText();
   await page.keyboard.press('Escape');
-  ok('the tools are in More: Call sheet, Stripboard & shot list and Share with crew first', tools.slice(0, 3).join('|') === 'Call sheet|Stripboard & shot list|Share with crew', tools.join(' | '));
+  ok('the tools are in More, Share with crew first; the call sheet and the stripboard have folds of their own', tools[0] === 'Share with crew' && !tools.some(t => /Call sheet|Stripboard/.test(t)), tools.join(' | '));
   ok('the Hours box and the weather card share that darker outlined style', (await page.locator('#bk-hours .card.box-dark').count()) === 1 && (await page.locator('.wx-card.box-dark').count()) === 1);
   await page.locator('.bk-detail .wx-bar > summary').click();
   await page.waitForFunction(() => /chance of rain/.test(document.querySelector('.bk-detail .wx-card')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
@@ -110,7 +110,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   await page.locator('#bk-budget button:has-text("Fill from booking")').click(); await sleep(400);
   const lines = await page.evaluate(id => import('./js/store.js').then(s => s.byId('bookings', id).budget.lines.map(l => [l.cat, l.desc, l.qty, l.rate, l.src])), seed.id);
   ok('Fill from booking costs the hired person as crew and the rental as equipment hire', lines.some(l => l[0] === 'Crew' && /Dana Fox \(Gaffer\) — hired/.test(l[1]) && l[2] === 2 && l[3] === 400 && /^person:/.test(l[4])) && lines.some(l => l[0] === 'Equipment hire' && /Prism lens/.test(l[1]) && l[3] === 150 && l[4] === 'hire:h1'), JSON.stringify(lines));
-  await moreTool(page, 'Call sheet', '.bk-detail'); await page.waitForSelector('.cs-page');
+  await openCallSheet(page); await page.waitForSelector('.cs-page');
   const csText = await page.locator('.cs-doc').innerText(), emailBtn = await page.locator('.cs-page a', { hasText: 'Email crew' }).innerText();
   ok('the call sheet lists the hired person with the crew and emails them too', /Dana Fox/.test(csText) && /Gaffer/.test(csText) && /Email crew \(3\)/.test(emailBtn), emailBtn);
   ok('the call sheet page comes back with the ringed back button', (await page.locator('.cs-page .page-head .back-btn').count()) === 1);
@@ -174,8 +174,8 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   const imp = await page.evaluate(id => import('./js/store.js').then(s => { const b = s.byId('bookings', id); return { shots: b.shots.map(x => [x.text, x.scene || '']), scenes: b.board.list.filter(x => x.type === 'scene').map(x => [x.scene, x.ie, x.set, x.tod, x.eighths]), review: b.shotImportReview && b.shotImportReview.scenes }; }), seed.id);
   ok('the shots are added under their scenes, list marks dropped, the one before any heading unsorted', imp.shots.some(x => x[0] === 'Wide: steam over the mash tun' && x[1] === '1') && imp.shots.some(x => x[0] === 'CU: Ana pouring' && x[1] === '1') && imp.shots.some(x => x[0] === 'Tracking shot along the quay' && x[1] === '12') && imp.shots.some(x => x[0] === 'Drone: harbour at golden hour' && x[1] === ''), JSON.stringify(imp.shots));
   ok('the headings became strips on the board, marked for a check', imp.scenes.length === 2 && imp.scenes[0].join('|') === '1|INT|TAPROOM|MORNING|1' && imp.scenes[1].join('|') === '12|EXT|LOADING BAY|DUSK|1' && imp.review === 2, JSON.stringify(imp.scenes));
-  const shotsBox = await page.locator('#bk-shots').innerText();
-  ok('the section groups the shots by scene, with Unsorted, and asks for the check', /Scene 1 · TAPROOM/.test(shotsBox) && /Scene 12 · LOADING BAY/.test(shotsBox) && /Unsorted/.test(shotsBox) && /2 scenes came from the shot list/.test(shotsBox) && /2 scenes · .* · 1 shooting day · 2 not scheduled yet/.test(shotsBox), shotsBox.replace(/\n/g, ' | ').slice(0, 300));
+  const shotsBox = await page.locator('#bk-shots').innerText() + '\n' + await page.locator('#bk-strip').evaluate(d => d.textContent);
+  ok('the section groups the shots by scene, with Unsorted, and asks for the check', /Scene 1 · TAPROOM/.test(shotsBox) && /Scene 12 · LOADING BAY/.test(shotsBox) && /Unsorted/.test(shotsBox) && /2 scenes came from the shot list/.test(shotsBox) && /2 scenes · .* · 1 shooting day · 2 not scheduled/.test(shotsBox), shotsBox.replace(/\n/g, ' | ').slice(0, 300));
   // a heading with no number names a scene the board already has: its shots join that scene, no duplicate strip
   const again = await page.evaluate(id => import('./js/stripboard.js').then(m => import('./js/store.js').then(s => { const r = m.applyShotImport(s.byId('bookings', id), m.parseShotList('INT. TAPROOM - MORNING\nMCU: the brewer tastes')); const b = s.byId('bookings', id); return { added: r, scenes: b.board.list.filter(x => x.type === 'scene').length, shot: (b.shots.find(x => x.text === 'MCU: the brewer tastes') || {}).scene }; })), seed.id);
   ok('a later import with the same heading, unnumbered, joins the scene on the board instead of duplicating it', again.added.scenes === 0 && again.added.shots === 1 && again.scenes === 2 && again.shot === '1', JSON.stringify(again));
@@ -183,7 +183,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   const csv = await page.evaluate(() => import('./js/stripboard.js').then(m => m.parseShotList('Scene,Shot,Size,Description\n12,1,WS,"Dolly past the pallets, slow"\n12,2,CU,Hands on the forklift\n,,,A pick-up with no scene\n')));
   ok('a CSV shot list is read by its columns', csv.scenes.length === 1 && csv.scenes[0].num === '12' && csv.scenes[0].shots.join('|') === 'WS: Dolly past the pallets, slow|CU: Hands on the forklift' && csv.loose.join('|') === 'A pick-up with no scene', JSON.stringify(csv));
   ok('a plain list with commas in it is still one shot per line', (await page.evaluate(() => import('./js/stripboard.js').then(m => m.parseShotList('Wide shot, kitchen\nClose up, hands\n4K - the quay from the drone')))).loose.join('|') === 'Wide shot, kitchen|Close up, hands|4K - the quay from the drone');
-  await moreTool(page, 'Stripboard & shot list', '.bk-detail'); await page.waitForSelector('.sb-page .sb-board'); await sleep(300);
+  await openBoard(page); await page.waitForSelector('.sb-page .sb-board'); await sleep(300);
   ok('the stripboard page shows the new strips, the warning and the shot list under the board', (await page.locator('.sb-strip').count()) === 2 && (await page.locator('.sb-page .review-note').count()) === 1 && (await page.locator('#sb-shots .check-item').count()) === 8 && (await page.locator('.sb-page h1').innerText()) === 'Stripboard & shot list'); // 7 shots plus the one the second import added
   await page.locator('.sb-page .review-note button', { hasText: 'Checked' }).click(); await sleep(300);
   ok('Checked clears the warning', (await page.locator('.sb-page .review-note').count()) === 0 && !(await page.evaluate(id => import('./js/store.js').then(s => !!s.byId('bookings', id).shotImportReview), seed.id)));
