@@ -83,7 +83,9 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // Back to the booking; the button there shows the state; the list shows it too
   await page.getByRole('button', { name: '‹ Booking' }).click(); await sleep(300);
-  ok('booking page button shows the state', /Call sheet · sent/.test(await page.locator('.bk-detail').innerText()));
+  await page.locator('.bk-detail .more-btn').click(); await page.waitForSelector('.more-menu');
+  ok('the booking’s More shows the call sheet’s state', /Sent/.test(await page.getByRole('menuitem', { name: 'Call sheet' }).innerText()));
+  await page.keyboard.press('Escape');
   await page.locator('.bk-detail .page-head button').first().click(); await sleep(200); // day view
   await page.getByRole('button', { name: 'Calendar' }).click(); await sleep(300); // month view
   await moreTool(page, 'Call sheets'); await page.waitForSelector('.sheet .card.tap');

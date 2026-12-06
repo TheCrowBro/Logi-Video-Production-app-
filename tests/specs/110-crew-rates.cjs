@@ -2,7 +2,7 @@
 // price it (an hourly rate for a standard day's hours per shoot day); a card from an older copy that holds a typed rate
 // still works and is converted when edited; someone hired for a job gets the same choice.
 const { chromium } = require('playwright');
-const { acceptTerms, chooseRole } = require('../helpers.cjs');
+const { acceptTerms, chooseRole, openTwirl } = require('../helpers.cjs');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
 (async () => {
@@ -87,7 +87,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // ---- someone hired for the job gets the same choice ----
   await page.evaluate(() => window.logiGo('bookings')); await sleep(400);
-  await page.evaluate(id => import('./js/pages/bookings.js').then(m => m.openBooking(id)), seed); await page.waitForSelector('.bk-detail'); await sleep(300);
+  await page.evaluate(id => import('./js/pages/bookings.js').then(m => m.openBooking(id)), seed); await page.waitForSelector('.bk-detail'); await openTwirl(page, 'bk-people'); await sleep(300); // People is a fold (spec 178)
   await page.locator('#bk-hires button', { hasText: 'Hire someone' }).click(); await page.waitForSelector('.sheet form');
   ok('the hire form has the same Rate box and Per choice', (await page.locator('.sheet form input[data-key="rate"]').getAttribute('type')) === 'number' && (await page.locator('.sheet form select option').allInnerTexts()).join('|') === 'Day|Hour');
   await page.locator('.sheet form input[data-key="name"]').fill('Pat Hire'); await chooseRole(page, 'Drone Pilot'); await page.locator('.sheet form input[data-key="rate"]').fill('70'); await page.locator('.sheet form select').selectOption('hour'); await page.locator('.sheet form input[data-key="days"]').fill('2');

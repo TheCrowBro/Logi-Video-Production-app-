@@ -48,3 +48,10 @@ exports.moreTool = async (page, name, scope = '#page') => {
   await page.locator('.more-menu').waitFor({ state: 'visible' });
   await page.getByRole('menuitem', { name }).first().click();
 };
+// A fold on a booking's page (spec 178) opened, with any fold around it, e.g. openTwirl(page, 'bk-kit').
+exports.openTwirl = (page, id) => page.evaluate(i => { const d = document.getElementById(i); for (let x = d && d.closest('details'); x; x = x.parentElement && x.parentElement.closest('details')) x.open = true; }, id);
+// Whether More (in scope) holds an item of that name; the menu is closed again.
+exports.moreHas = async (page, name, scope = '#page') => {
+  await page.locator(`${scope} .more-btn`).first().click(); await page.locator('.more-menu').waitFor({ state: 'visible' });
+  const n = await page.getByRole('menuitem', { name, exact: true }).count(); await page.keyboard.press('Escape'); return n > 0;
+};

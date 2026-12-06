@@ -2,7 +2,7 @@
 // a read-only page packed into the link (no server), which never carries prices, rates, budgets, quotes, invoices,
 // kit values or booking notes.
 const { chromium } = require('playwright');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -118,7 +118,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('a budget edited on one device survives another device’s later edit to the same booking', merged.lunch && merged.ticked, JSON.stringify(merged));
 
   // ---- crew link ----
-  await page.locator('.bk-detail button:has-text("Share with crew")').click();
+  await moreTool(page, 'Share with crew', '.bk-detail');
   await page.waitForFunction(() => (document.querySelector('.sheet textarea.share-link') || {}).value?.includes('crew.html#'), null, { timeout: 8000 });
   const url = await page.locator('.sheet textarea.share-link').inputValue();
   ok('Share with crew makes a link to the crew page with everything inside it', url.startsWith(BASE + 'crew.html#'), url.slice(0, 80));
@@ -148,7 +148,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('.sheet label.check:has-text("Client contacts") input').uncheck(); await sleep(400);
   await page.keyboard.press('Escape'); await sleep(200);
   await page.evaluate(id => import('./js/store.js').then(s => s.update(d => { const x = d.bookings.find(y => y.id === id); x.shots = Array.from({ length: 70 }, (_, i) => ({ id: 'ls' + i, text: `Shot ${i + 1}: ` + Array.from({ length: 6 }, () => Math.random().toString(36).slice(2, 8)).join(' '), done: false })); /* varied text, so packing cannot shrink it much */ x.updatedAt = Date.now(); })), seed.id);
-  await page.locator('.bk-detail button:has-text("Share with crew")').click();
+  await moreTool(page, 'Share with crew', '.bk-detail');
   await page.waitForFunction(() => (document.querySelector('.sheet textarea.share-link') || {}).value?.includes('crew.html#'), null, { timeout: 8000 });
   const longHref = decodeURIComponent(await page.locator('.sheet a:has-text("Email the crew")').getAttribute('href'));
   const longUrl = await page.locator('.sheet textarea.share-link').inputValue();

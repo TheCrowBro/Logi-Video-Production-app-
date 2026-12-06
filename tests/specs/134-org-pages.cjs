@@ -89,7 +89,8 @@ async function openBooking(d, id = 'b1') {
   await d.page.evaluate(async i => { await window.logiGo('bookings'); await new Promise(r => setTimeout(r, 200)); (await import('./js/pages/bookings.js')).openBooking(i); }, id);
   await d.page.waitForSelector('.bk-detail');
   await sleep(250);
-  return d.page.evaluate(() => document.querySelector('.bk-detail').innerText);
+  // every section is a fold (spec 178): open them all to read the page, and add the tools under its More
+  return d.page.evaluate(async () => { document.querySelectorAll('.bk-detail details:not(#bk-work)').forEach(x => { x.open = true; }); const more = document.querySelector('.bk-detail .more-btn'); more?.click(); await new Promise(r => setTimeout(r, 100)); const tools = [...document.querySelectorAll('.more-menu .more-name')].map(x => x.textContent).join('\n'); if (tools) more.click(); return document.querySelector('.bk-detail').innerText + '\n' + tools; });
 }
 // Gives the member a set of pages, and waits until their device holds it (the keys and the records of each page).
 async function givePages(admin, m, pages) {
@@ -168,7 +169,7 @@ async function pageSet(admin, m, pages, round) {
   ok(`[${label}] the booking's card counts its equipment and crew, with or without their pages`, month.includes(`🎥 1 items · 👥 ${1 + hires} crew`), [hires, month.slice(0, 600)]);
   const detail = await openBooking(m);
   ok(`[${label}] the booking's page: crew by name only with Crew, else a count`, has('crew') ? /TEAM-ONLY Cam/.test(detail) : !/TEAM-ONLY Cam|No crew assigned/.test(detail) && /Crew \(1\)/.test(detail), detail.slice(0, 2000));
-  ok(`[${label}] …equipment by name only with Equipment, else "1 items"`, has('gear') ? /TEAM-ONLY Arri/.test(detail) && /Equipment \(2\)/i.test(detail) : !/TEAM-ONLY Arri/.test(detail) && /Equipment \(1 items\)/i.test(detail) && !/Save as kit|Open equipment list/.test(detail), detail.slice(0, 2000));
+  ok(`[${label}] …equipment by name only with Equipment, else "1 items"`, has('gear') ? /TEAM-ONLY Arri/.test(detail) && /Equipment\s+2 units/i.test(detail) : !/TEAM-ONLY Arri/.test(detail) && /Equipment\s+1 items/i.test(detail) && !/Save as kit|Open equipment list/.test(detail), detail.slice(0, 2000));
   ok(`[${label}] …the venue card only with Venues, else the booking's own address line`, has('venues') ? /TEAM-ONLY Hall/.test(detail) && /Rules & details/.test(detail) : !/TEAM-ONLY Hall/.test(detail) && /1 Hall Road/.test(detail), detail.slice(0, 2000));
   ok(`[${label}] …money (budget, the hire's rate, the rental's and the licence's costs) only with Money`, has('money') ? /\$300\/day/.test(detail) && /Budget/.test(detail) && /\$150/.test(detail) && /\$40/.test(detail) : !/\$300|\$150|\$40|Budget/.test(detail) && /TEAM-ONLY Hal/.test(detail) && /TEAM-ONLY Dolly/.test(detail), detail.slice(0, 2500));
   // the workflow's arrows to a page are there only with that page

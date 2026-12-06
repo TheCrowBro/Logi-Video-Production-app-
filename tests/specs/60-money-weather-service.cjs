@@ -26,9 +26,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.evaluate(() => import('./js/store.js').then(s => { const b = s.byId('bookings', window.__id); document.querySelectorAll('.card.tap').forEach(c => { if (c.textContent.includes(b.title)) c.click(); }); }));
   await page.waitForSelector('.bk-detail');
   await page.waitForFunction(() => /chance of rain/.test(document.querySelector('.bk-detail .wxline')?.textContent || ''), null, { timeout: 10000 }).then(() => ok('forecast line on the booking page', true, (document => '')(null))).catch(() => ok('forecast line on the booking page', false));
+  await page.locator('.bk-detail .wx-bar > summary').click(); // the weather line opens onto the card (spec 178)
   const wx = await page.locator('.bk-detail .wx-card').innerText();
   ok('the weather card reads well: the sky, the range, rain and wind', /Showers/.test(wx) && /9–14°C/.test(wx) && /60% chance of rain/.test(wx) && /wind to 24 km\/h \(gusts 45\)/.test(wx), wx.replace(/\n/g, ' | '));
-  await page.getByRole('button', { name: /Call sheet/ }).first().click(); await page.waitForSelector('.cs-page');
+  await moreTool(page, 'Call sheet', '.bk-detail'); await page.waitForSelector('.cs-page');
   await page.waitForSelector('.cs-page .wxline button');
   await page.locator('.cs-page .wxline button').click(); await sleep(300);
   const cs = await page.evaluate(() => import('./js/store.js').then(s => s.byId('bookings', window.__id).callSheet));
