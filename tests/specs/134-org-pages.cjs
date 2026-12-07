@@ -12,7 +12,7 @@
 // widths sweep), and ORG134S=<indexes> some of a's sets (see pagesGroup).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool, moreHas } = require('../helpers.cjs');
 const URL0 = process.env.VDEX_URL || 'http://localhost:8123/';
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
@@ -181,7 +181,7 @@ async function pageSet(admin, m, pages, round) {
   const linked = await m.page.evaluate(async () => { (await import('./js/pages/bookings.js')).openBooking('b1', { view: 'money', kind: 'quote' }); await new Promise(r => setTimeout(r, 300)); return document.getElementById('page').innerText; });
   ok(`[${label}] a link straight to the booking's quote shows it only with Money`, has('money') ? /Q-0007/.test(linked) && /900/.test(linked) : !/Q-0007|900/.test(linked), linked.slice(0, 400));
   await openBooking(m);
-  ok(`[${label}] …no Hours box in a team, and the shell's Chat button (logiHook 'booking')`, !/Nothing clocked yet|\+ Add hours/.test(detail) && await m.page.evaluate(() => !!document.querySelector('.bk-detail .org-booking .org-chat-btn')), detail.slice(-400));
+  ok(`[${label}] …no Hours box in a team, nor Hours & statistics under its More, and the shell's Chat button (logiHook 'booking')`, !/Nothing clocked yet|\+ Add hours|Hours & statistics/.test(detail) && await m.page.evaluate(() => !!document.querySelector('.bk-detail .org-booking .org-chat-btn')), detail.slice(-400));
   // the form: the boxes of the pages held, and nothing else
   await m.page.locator('.bk-detail .page-head button', { hasText: 'Edit' }).click(); await sheetIs(m.page, 'Edit booking');
   const form = await top(m.page);
@@ -240,22 +240,27 @@ const pageText = d => d.page.evaluate(() => document.getElementById('page').inne
 async function calendarViews(d) {
   await go(d, 'bookings'); await d.page.evaluate(async () => (await import('./js/pages/bookings.js')).showMonth()); await sleep(250);
   const views = {};
-  for (const v of ['two', 'week', 'three', 'day', 'month']) { await d.page.locator('#bk-view-' + v).click(); await sleep(300); views[v] = await pageText(d); }
+  // each view's page, and the tools under its More (bk-more, Vdex 1.7.4): opened, read, closed
+  const moreNames = () => d.page.evaluate(async () => { const b = document.querySelector('#page .more-btn'); if (!b) return ''; b.click(); await new Promise(r => setTimeout(r, 150)); const t = [...document.querySelectorAll('.more-menu .more-name')].map(x => x.textContent).join('\n'); if (document.querySelector('.more-menu')) b.click(); await new Promise(r => setTimeout(r, 100)); return t; });
+  for (const v of ['two', 'week', 'three', 'day', 'month']) { await d.page.locator('#bk-view-' + v).click(); await sleep(300); views[v] = await pageText(d) + '\n' + await moreNames(); }
   return views;
 }
 const sheetNow = page => page.evaluate(() => { const s = [...document.querySelectorAll('.sheet')].pop(); return s ? { name: s.getAttribute('aria-label'), text: s.querySelector('.sheet-body').innerText, doc: (s.querySelector('.gl-doc') || {}).textContent || '', buttons: [...s.querySelectorAll('.sheet-body button')].map(b => b.innerText.trim()) } : null; });
 async function bookingGearList(d, id) {
   await openBooking(d, id);
-  const btn = d.page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }), n = await btn.count();
-  if (!n) return { n, g: null };
-  await btn.click(); await d.page.waitForSelector('.sheet .gl-doc', { timeout: 10000 }).catch(() => {});
+  // the booking's Gear list is an item of its More (bk-detail-more, Vdex 1.7.4): how many it holds, then open it
+  await d.page.locator('.bk-detail .more-btn').first().click(); await d.page.locator('.more-menu').waitFor({ state: 'visible' });
+  const n = await d.page.getByRole('menuitem', { name: /gear list/i }).count();   // any item naming a gear list
+  if (!n) { await d.page.keyboard.press('Escape'); return { n, g: null }; }
+  await moreTool(d.page, 'Gear list', '.bk-detail'); await d.page.waitForSelector('.sheet .gl-doc', { timeout: 10000 }).catch(() => {});
   const g = await sheetNow(d.page); await closeAll(d.page);
   return { n, g };
 }
 async function builderList(d) {
   await go(d, 'gear');
-  if (!(await d.page.locator('[data-fk="gear-list"]').count())) return null;
-  await d.page.locator('[data-fk="gear-list"]').click(); await sheetIs(d.page, 'Gear list', 10000).catch(() => {});
+  // the builder is the Equipment page's More item Gear list… (fk gear-list, Vdex 1.7.4)
+  if (!(await moreHas(d.page, 'Gear list…'))) return null;
+  await moreTool(d.page, 'Gear list…'); await sheetIs(d.page, 'Gear list', 10000).catch(() => {});
   await d.page.evaluate(() => { const w = document.querySelector('.sheet .gl-kits input[type=checkbox]'); if (w && !w.checked) w.click(); });   // Whole inventory
   await sleep(500);
   const g = await sheetNow(d.page); await closeAll(d.page);
