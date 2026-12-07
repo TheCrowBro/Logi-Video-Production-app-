@@ -901,6 +901,11 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 .bk-tw .twirl-body > .sub > h4:first-child { margin-top: 4px; }
 .clock-live { color: var(--ok); font-weight: 700; font-variant-numeric: tabular-nums; } :root[data-scheme=light] .clock-live { color: color-mix(in srgb, var(--ok) 45%, var(--text)); } @media (prefers-color-scheme: light) { :root:not([data-scheme]) .clock-live { color: color-mix(in srgb, var(--ok) 45%, var(--text)); } } /* the green alone is 2:1 on a light fold */
 .bk-detail > .hero { margin-bottom: 10px; }
+/* The folds in groups (1.7.5): a quiet heading (the app's section label) over each group's folds, a little more room
+   above it than between two folds; the groups themselves are plain sections, not folds. */
+.bk-group-head { margin: 20px 2px 8px; color: color-mix(in srgb, var(--muted) 80%, var(--text)); } /* the muted alone is 4.35:1 on the light page */
+.bk-detail > .bk-group:first-of-type > .bk-group-head { margin-top: 14px; }
+.bk-group > .bk-tw:last-child { margin-bottom: 0; }
 .wx-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; align-items: center; margin-bottom: 10px; }
 .wx-ico { font-size: 2.6rem; line-height: 1; grid-row: 1 / -1; align-self: center; }
 .wx-main { display: grid; gap: 2px; min-width: 0; } .wx-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }

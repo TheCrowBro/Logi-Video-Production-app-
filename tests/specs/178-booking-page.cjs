@@ -5,7 +5,10 @@
 //  2. every section under the summary is a fold-down (details.twirl), closed to begin with, whose line gives its facts;
 //     which ones are open is remembered per section on this device (logi-bk-open), across a redraw and a reload;
 //     a jump to a section opens it; a running clock shows, and ticks, on the closed Hours fold;
-//  3. the day's weather is one thin line right above the summary, one line at 360 px, opening onto the full forecast.
+//  3. the day's weather is one thin line right above the summary, one line at 360 px, opening onto the full forecast;
+//  4. (1.7.5) the folds in five groups, in order, each under a quiet heading that names its section for a screen reader:
+//     Production (call sheet, stripboard, shot list, notes), People & places (people, venue), Gear & media (equipment,
+//     media), Delivery (deliverables, licences), Business (hours, the workflow box); a group with nothing in it has no heading.
 // Screenshots at 360 and 1200 px, dark and light, when SHOTS is set.
 const { chromium } = require('playwright');
 const { acceptTerms, moreTool, openCallSheet, openBoard } = require('../helpers.cjs');
@@ -96,9 +99,30 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
 
   // 2. the sections as fold-downs
   for (const k of ['callsheet', 'strip']) await page.locator(`#bk-${k} > summary`).click(); // opened above on the way to their pages; closed again, as at the start
-  const tw = await page.evaluate(() => [...document.querySelectorAll('.bk-detail > *')].map(e => (e.tagName === 'DETAILS' && e.id ? `${e.id}:${e.open ? 'open' : 'closed'}` : e.className.split(' ')[0])));
-  ok('2. under the head: the weather line, the summary, then every section as a closed fold', tw.join(' > ') === 'page-head > wx-bar > card > bk-callsheet:closed > bk-strip:closed > bk-shots:closed > bk-hours:closed > bk-work:closed > bk-people:closed > bk-kit:closed > bk-media:closed > bk-deliverables:closed > bk-licences:closed > bk-notes:closed', tw.join(' > '));
-  ok('2. each fold is a real summary with a name and a line', await page.evaluate(() => [...document.querySelectorAll('.bk-detail > details.twirl')].every(d => d.firstElementChild.tagName === 'SUMMARY' && d.querySelector(':scope > summary .twirl-name').textContent && d.querySelector(':scope > summary .twirl-sub').textContent)));
+  const tw = await page.evaluate(() => [...document.querySelectorAll('.bk-detail > *')].map(e => (e.classList.contains('bk-group') ? e.classList[1] : e.className.split(' ')[0])));
+  ok('2. under the head: the weather line, the summary, then the groups', tw.join(' > ') === 'page-head > wx-bar > card > bk-group-production > bk-group-people > bk-group-gear > bk-group-delivery > bk-group-business', tw.join(' > '));
+  const folds = await page.evaluate(() => [...document.querySelectorAll('.bk-detail details.twirl.bk-tw')].map(d => `${d.id}:${d.open ? 'open' : 'closed'}`));
+  ok('2. every section a closed fold', folds.join(' > ') === 'bk-callsheet:closed > bk-strip:closed > bk-shots:closed > bk-notes:closed > bk-people:closed > bk-kit:closed > bk-media:closed > bk-deliverables:closed > bk-licences:closed > bk-hours:closed > bk-work:closed', folds.join(' > '));
+  ok('2. each fold is a real summary with a name and a line', await page.evaluate(() => [...document.querySelectorAll('.bk-detail details.twirl.bk-tw')].every(d => d.firstElementChild.tagName === 'SUMMARY' && d.querySelector(':scope > summary .twirl-name').textContent && d.querySelector(':scope > summary .twirl-sub').textContent)));
+
+  // 4. the groups
+  const groups = await page.evaluate(() => [...document.querySelectorAll('.bk-detail > section.bk-group')].map(g => { const h = g.firstElementChild, st = getComputedStyle(h); return { k: g.classList[1], head: h.tagName + ':' + h.textContent, named: g.getAttribute('aria-labelledby') === h.id && !!h.id && document.getElementById(h.id) === h, folds: [...g.children].slice(1).map(d => (d.tagName === 'DETAILS' ? d.id : '?' + d.tagName)), upper: st.textTransform === 'uppercase', small: parseFloat(st.fontSize) < parseFloat(getComputedStyle(g.querySelector('.twirl-name')).fontSize), notFold: g.tagName === 'SECTION' && !g.closest('details') }; }));
+  const want = [['production', 'Production', 'bk-callsheet,bk-strip,bk-shots,bk-notes'], ['people', 'People & places', 'bk-people,bk-venue'], ['gear', 'Gear & media', 'bk-kit,bk-media'], ['delivery', 'Delivery', 'bk-deliverables,bk-licences'], ['business', 'Business', 'bk-hours,bk-work']];
+  ok('4. five group headings, in order', groups.map(g => g.head).join('|') === want.map(w => 'H3:' + w[1]).join('|'), groups.map(g => g.head).join('|'));
+  // the Harbour shoot's venue was taken off above (delivery as it is: People & places holds People alone)
+  ok('4. each group holds its folds, in order, and nothing else', groups.every((g, i) => g.k === 'bk-group-' + want[i][0] && g.folds.join(',') === want[i][2].split(',').filter(x => x !== 'bk-venue').join(',')), JSON.stringify(groups.map(g => g.folds)));
+  ok('4. each group is a section named by its heading, not a fold itself', groups.every(g => g.named && g.notFold), JSON.stringify(groups.map(g => [g.named, g.notFold])));
+  ok('4. the headings are the quiet section label: small capitals, smaller than a fold’s name', groups.every(g => g.upper && g.small));
+  const space = await page.evaluate(() => { const r = e => e.getBoundingClientRect(); const h2 = document.querySelector('.bk-group-people > h3'), prev = document.querySelector('#bk-notes'), a = document.querySelector('#bk-callsheet'), b = document.querySelector('#bk-strip'); return { above: Math.round(r(h2).top - r(prev).bottom), between: Math.round(r(b).top - r(a).bottom) }; });
+  ok('4. a bit more room above a group’s heading than between two folds', space.above > space.between && space.between >= 6, JSON.stringify(space));
+  const empty = await page.evaluate(() => import('./js/pages/bookings.js').then(m => { const none = m.foldGroup('x', 'Empty', null, false, [], undefined), one = m.foldGroup('y', 'One', null, document.createElement('details')); return { none, one: one && one.querySelectorAll('h3').length === 1 && one.children.length === 2 }; }));
+  ok('4. a group with nothing in it gets no heading (and one with a fold does)', empty.none === false && empty.one, JSON.stringify(empty));
+  // with a venue (People & places: People, then Venue) and without notes (Production loses Notes, keeps its heading)
+  await page.evaluate(x => import('./js/store.js').then(s => { const v = s.db.venues[0]; s.update(D => { const b = D.bookings.find(z => z.id === x); b.venueId = v && v.id; b.__notes = b.notes; b.notes = ''; b.updatedAt = Date.now(); }); }), id); await sleep(300);
+  const g2 = await page.evaluate(() => [...document.querySelectorAll('.bk-detail > section.bk-group')].map(g => g.querySelector('h3').textContent + ':' + [...g.querySelectorAll(':scope > details')].map(d => d.id).join(',')));
+  ok('4. with a venue: People, then Venue; without notes: Production keeps the rest', g2[0] === 'Production:bk-callsheet,bk-strip,bk-shots' && g2[1] === 'People & places:bk-people,bk-venue', g2.join(' | '));
+  await page.evaluate(x => import('./js/store.js').then(s => s.update(D => { const b = D.bookings.find(z => z.id === x); b.notes = b.__notes; delete b.__notes; delete b.venueId; b.updatedAt = Date.now(); })), id); await sleep(300);
+  await shot(page, 'booking-groups-360-dark');
   const lines = { hours: await sub(page, 'bk-hours'), people: await sub(page, 'bk-people'), kit: await sub(page, 'bk-kit'), media: await sub(page, 'bk-media'), dl: await sub(page, 'bk-deliverables'), lic: await sub(page, 'bk-licences'), notes: await sub(page, 'bk-notes'), shots: await sub(page, 'bk-shots'), cs: await sub(page, 'bk-callsheet'), strip: await sub(page, 'bk-strip') };
   ok('2. Hours: not started', lines.hours === 'Not started', lines.hours);
   ok('2. People: crew, confirmed, hires and stakeholders', /^\d+ crew · 1 confirmed · 0 hires · \d+ stakeholders?$/.test(lines.people), lines.people);
@@ -126,7 +150,12 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   await toBooking(page, id);
   await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.jumpTo('bk-licences'))); await sleep(300);
   ok('2. a jump to a section opens its fold', await page.locator('#bk-licences').evaluate(d => d.open));
-  for (const k of ['licences', 'people']) await page.evaluate(x => { document.getElementById('bk-' + x).open = false; }, k);
+  await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.jumpTo('bk-budget'))); await sleep(300);
+  ok('4. …in its group too: a jump to the budget opens the workflow fold under Business, and shows it', await page.locator('#bk-work').evaluate(d => d.open && d.parentElement.classList.contains('bk-group-business')) && await page.locator('#bk-budget').isVisible());
+  await page.emulateMedia({ forcedColors: 'active' }); await sleep(100);
+  ok('4. in forced colours the headings still show, in the system’s text colour', await page.evaluate(() => [...document.querySelectorAll('.bk-group-head')].every(e => { const r = e.getBoundingClientRect(); return r.height > 8 && getComputedStyle(e).color !== getComputedStyle(document.body).backgroundColor; })));
+  await page.emulateMedia({ forcedColors: 'none' });
+  for (const k of ['licences', 'people', 'work']) await page.evaluate(x => { document.getElementById('bk-' + x).open = false; }, k);
   await sleep(200);
 
   // the running clock on the closed Hours fold
@@ -164,8 +193,8 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
     const o = await open({ width: w, height: 900, scheme });
     const id2 = await o.page.evaluate(d3 => import('./js/store.js').then(s => { s.loadSample(); const b = s.db.bookings.find(x => /Harbour/.test(x.title)); s.update(D => { const x = D.bookings.find(z => z.id === b.id); x.date = d3; delete x.endDate; x.updatedAt = Date.now(); }); return b.id; }), iso(3));
     await toBooking(o.page, id2);
-    const lay = await o.page.evaluate(() => { const t = [...document.querySelectorAll('.bk-detail > details.twirl')].map(d => Math.round(d.getBoundingClientRect().left)); return { cols: new Set(t).size, wide: document.documentElement.scrollWidth <= innerWidth, bar: document.querySelector('.wx-bar summary').getBoundingClientRect().height }; });
-    ok(`${w} px ${scheme}: the folds one under another at the page’s width, nothing wider than the screen, the weather one line`, lay.cols === 1 && lay.wide && lay.bar <= 50, JSON.stringify(lay));
+    const lay = await o.page.evaluate(() => { const t = [...document.querySelectorAll('.bk-detail details.twirl.bk-tw')].map(d => Math.round(d.getBoundingClientRect().left)); return { cols: new Set(t).size, wide: document.documentElement.scrollWidth <= innerWidth, bar: document.querySelector('.wx-bar summary').getBoundingClientRect().height, heads: [...document.querySelectorAll('.bk-group-head')].map(e => Math.round(e.getBoundingClientRect().left)) }; });
+    ok(`${w} px ${scheme}: the groups’ headings and folds one under another at the page’s width, nothing wider than the screen, the weather one line`, lay.cols === 1 && lay.heads.length === 5 && new Set(lay.heads).size === 1 && lay.wide && lay.bar <= 50, JSON.stringify(lay));
     await shot(o.page, `booking-${w}-${scheme}`);
     await o.page.locator('#bk-kit > summary').click(); await o.page.locator('.wx-bar > summary').click(); await sleep(300);
     await shot(o.page, `booking-open-${w}-${scheme}`);
