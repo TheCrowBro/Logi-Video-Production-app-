@@ -17,6 +17,12 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.6', date: '2026-12-07', big: false,
+    changed: [
+      'The stripboard’s and the call sheet’s tools are in ⋯ More at the top right, instead of rows of buttons. On the stripboard, Scenes from a script and ＋ Scene stay on the page; More has add a banner, add a day, spread over the days, group unscheduled by location, the cast list and print the board. On the call sheet, Print and Email crew stay on the page; More has Save PDF, Share, Web page, Copy text and Mark as sent.',
+    ],
+  },
+  {
     version: '1.7.5', date: '2026-12-07', big: false,
     changed: [
       'A booking’s page is in five groups, each under a small heading: Production (call sheet, stripboard, shot list, notes), People & places (people, venue), Gear & media (equipment, media and backups), Delivery (deliverables, music and stock licences) and Business (hours, and the workflow, budget, quote and invoice). Each part still folds away, and Vdex still remembers which you keep open.',
