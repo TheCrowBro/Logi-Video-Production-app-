@@ -125,12 +125,13 @@ function editBooking(b, go) {
 // Paste a date (js/paste-date.js): into the form's date and time boxes only, or a new booking's form.
 const paste = (fn, what) => import('../paste-date.js').then(fn).catch(e => toast(`Could not open ${what}: ` + (e.message || e)));
 const pasteTool = b => form => h('button', { type: 'button', class: 'btn ghost small pd-fill', onclick: () => paste(m => m.fillForm(form, b.id), 'Paste date & time') }, h('span', { 'aria-hidden': 'true' }, '📋 '), 'Paste date & time');
-const pasteNew = go => paste(m => m.openPasteDate({ onBooking: v => editBooking({ ...blankBooking(v.date), ...v }, go) }), 'Paste a date');
+// many: a pasted schedule's bookings, made together (paste-date.js addBookings), then the calendar at the first.
+const manyIn = go => ({ blank: d => blankBooking(d), shown: d => go({ view: 'month', day: d }) });
+const pasteNew = go => paste(m => m.openPasteDate({ onBooking: v => editBooking({ ...blankBooking(v.date), ...v }, go), many: manyIn(go) }), 'Paste a date');
 // The same from text shared into Vdex (js/share-in.js): saved, the booking opens on the Bookings page.
-export function newBookingFrom(v = {}) {
-  const go = p => { const to = () => GO && GO(p); const r = window.logiPage && window.logiPage() !== 'bookings' && window.logiGo ? window.logiGo('bookings') : null; if (r && r.then) r.then(to); else to(); };
-  editBooking({ ...blankBooking(v.date || todayISO()), ...v }, go);
-}
+const goBk = p => { const to = () => GO && GO(p); const r = window.logiPage && window.logiPage() !== 'bookings' && window.logiGo ? window.logiGo('bookings') : null; if (r && r.then) r.then(to); else to(); };
+export function newBookingFrom(v = {}) { editBooking({ ...blankBooking(v.date || todayISO()), ...v }, goBk); }
+export const manyFrom = manyIn(goBk);
 
 const blankBooking = date => ({ title: '', client: '', type: 'brand', date, endDate: '', status: 'Enquiry', start: '', end: '', address: '', stakeholders: [], crew: [], gear: [], notes: '' });
 

@@ -8,6 +8,9 @@
 //  3. Text shared into Vdex with a date in it offers 📅 New booking from this date (js/share-in.js); text without one does not.
 //  4. A booking's ⋯ More → 📋 Copy dates & times copies the title and the days and times as text (one day, several
 //     days with an edit day, all day, overnight); with no clipboard, a sheet with the text selected.
+//  6. A whole schedule pasted (what the owner pasted, below): a checklist of bookings under its headings, the shoots
+//     ticked and meetings and events not, Dec 7 and 8 of one project as one booking (or kept apart), Select all shoots /
+//     all / none, Already in Vdex, Add N bookings making exactly the ticked ones (dates, stage, type, notes), Undo.
 //  5. A device that writes the month first (en-US) reads 3/4 as 4 March; 360 px without sideways scrolling, light and
 //     dark, a desktop width; no script errors. Screenshots when SHOTS is set.
 // Time is fixed at Monday 7 December 2026, 10:00, so the dates do not depend on the day the tests run.
@@ -18,6 +21,30 @@ const SHOTS = process.env.SHOTS || '';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
 const NOW = new Date(2026, 11, 7, 10, 0);
+// What the owner pasted on 7 December 2026 as a real paste: a month's schedule, verbatim.
+const SCHEDULE = `Video Shoots & Production Projects:
+Dec 2: [SHOOT] 2261024_WE Mktg_Helping Customers Decide Video
+Dec 7: [HOLD for SETUP] 261022_CORP_Future of Work Podcast Tim Garippa and Craig Funt
+Dec 8: [SHOOT] 261022_CORP_Future of Work Podcast Tim Garippa and Craig Funt
+Dec 9: [CREW CALL] and [SHOOT] 261112_CORP_Future of Work Podcast_San Francisco
+Dec 11: [CREW CALL] and [SHOOT] 261004_CORP_Sustainability Video
+Dec 14: [CREW CALL] and [SHOOT] 260912_WE Mktg_What Training to Sell - Intro
+Dec 16: [CREW CALL] and [SHOOT] 260220R01_WE Mktg_Recertification Explainer
+Team & Work Meetings:
+Dec 1: Sustainability Location Scout: CX Center
+Dec 3: Workday & Magnific
+Dec 7 & Dec 14: WEMG Weekly Status Meeting & WEMG Weekly Team Meeting (Dec 7)
+Dec 8: C1.ai Launch GCO Webinar
+Dec 9: Prod/Post Bi-weekly Meeting & Touring TX Podcast Studio
+Dec 16: FY27 Q4 Workday Town Hall
+Holiday & Team Events:
+Dec 7–12: Giving & Doing Week
+Dec 8: WE White Elephant & Cookie Exchange
+Dec 9: December Show and Tell
+Dec 10: CX Holiday Breakfast & CX Giving & Doing Day in Pleasanton
+Dec 14: LX Holiday Cheer
+Dec 17: WEMG Winter Wonderland Holiday Party-UPDATED
+`;
 const MSG = 'Hi! Are you free Saturday 12th Dec for a wedding, 2pm till 10pm at the Grange? Thanks';
 
 (async () => {
@@ -78,6 +105,7 @@ const MSG = 'Hi! Are you free Saturday 12th Dec for a wedding, 2pm till 10pm at 
   ok('1. 3/4 on a day-first device: 3 April, and the question “Is this 3 April or 4 March?”', /Sat 3 Apr 2027 · 09:00–17:00/.test(await reads(page)) && /Is this 3 April or 4 March\?/.test(amb), amb);
   await page.locator('.sheet .pd-swap').click(); await sleep(80);
   ok('1. Swap day and month reads it as 4 March, and asks the other way round', /Thu 4 Mar 2027 · 09:00–17:00/.test(await reads(page)) && /Is this 4 March or 3 April\?/.test(await page.locator('.sheet .pd-ambiguous').innerText()), await reads(page));
+  ok('1. …and the focus stays on Swap day and month (it is drawn again, not lost)', await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('pd-swap')));
   await type(page, 'Friday morning');
   ok('1. rough times are said to be rough', /Fri 11 Dec 2026 · 09:00–12:00 \(rough\)/.test(await reads(page)) && /guess from “morning”/.test(await page.locator('.sheet .pd-notes').innerText()), await reads(page));
   // Make a booking
@@ -110,6 +138,13 @@ const MSG = 'Hi! Are you free Saturday 12th Dec for a wedding, 2pm till 10pm at 
   const form3 = await boxes(page);
   ok('2. it fills the date and times only: the end date is cleared for one day, the title and notes stay', form3.date === '2026-12-19' && form3.endDate === '' && form3.start === '07:00' && form3.end === '18:00' && form3.title === 'Keep this title' && form3.notes === 'Can you do?' && (await sheetTitle(page)) === 'New booking', JSON.stringify(form3));
   ok('2. …and says so', /Date and times filled in/.test(await toastSaid(page)));
+  // a date with no times in it leaves the times already in the form as they are (only what was read is filled)
+  await tool.click(); await page.waitForSelector('.sheet[aria-label="Paste date & time"] .pd-text');
+  await type(page, 'How about the 22nd of December instead?');
+  await page.locator('.sheet .pd-go').click(); await sleep(200);
+  const form3b = await boxes(page);
+  ok('2. a date with no times keeps the start and finish already in the form', form3b.date === '2026-12-22' && form3b.start === '07:00' && form3b.end === '18:00' && form3b.title === 'Keep this title', JSON.stringify(form3b));
+  ok('2. …and says only the date was filled', /Date filled in/.test(await toastSaid(page)), await toastSaid(page));
   await page.keyboard.press('Escape'); await sleep(200);
   ok('2. the form is cancelled: nothing saved', !(await page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.some(b => b.title === 'Keep this title')))));
   // on a booking being edited, its own day is no clash
@@ -142,7 +177,7 @@ const MSG = 'Hi! Are you free Saturday 12th Dec for a wedding, 2pm till 10pm at 
   // ---- 4. Copy dates & times ----
   await page.evaluate(() => import('./js/store.js').then(s => s.update(D => {
     D.bookings.push({ id: 'one', title: 'Harbour Brewing promo', type: 'brand', date: '2026-12-09', start: '07:30', end: '17:00', status: 'Booked', crew: [], gear: [], stakeholders: [] });
-    D.bookings.push({ id: 'multi', title: 'Documentary block', type: 'brand', date: '2026-12-14', endDate: '2026-12-16', start: '08:00', end: '18:00', editDays: [{ date: '2026-12-18', start: '10:00', end: '14:00' }, { date: '2026-12-21' }], status: 'Booked', crew: [], gear: [], stakeholders: [] });
+    D.bookings.push({ id: 'multi', title: 'Documentary block', type: 'brand', date: '2026-12-14', endDate: '2026-12-16', start: '08:00', end: '18:00', editDays: [{ date: '2026-12-21' }, { date: '2026-12-18', start: '10:00', end: '14:00' }], status: 'Booked', crew: [], gear: [], stakeholders: [] });
     D.bookings.push({ id: 'all', title: 'Recce', type: 'brand', date: '2026-11-30', endDate: '2026-12-02', status: 'Booked', crew: [], gear: [], stakeholders: [] });
     D.bookings.push({ id: 'night', title: 'Night shoot', type: 'brand', date: '2026-12-31', endDate: '2027-01-01', start: '22:00', end: '04:00', status: 'Booked', crew: [], gear: [], stakeholders: [] });
   })));
@@ -162,7 +197,7 @@ const MSG = 'Hi! Are you free Saturday 12th Dec for a wedding, 2pm till 10pm at 
   ok('4. one day: the title, then “Wed 9 Dec 2026, 07:30–17:00”', c1 === 'Harbour Brewing promo\nWed 9 Dec 2026, 07:30–17:00', JSON.stringify(c1));
   ok('4. …and “Copied”', /Copied/.test(await toastSaid(page)));
   const c2 = await copied('multi');
-  ok('4. several days, with the edit days under them', c2 === 'Documentary block\nMon 14 – Wed 16 Dec 2026, 08:00–18:00\nEdit day: Fri 18 Dec 2026, 10:00–14:00\nEdit day: Mon 21 Dec 2026', JSON.stringify(c2));
+  ok('4. several days, with the edit days under them, in date order', c2 === 'Documentary block\nMon 14 – Wed 16 Dec 2026, 08:00–18:00\nEdit day: Fri 18 Dec 2026, 10:00–14:00\nEdit day: Mon 21 Dec 2026', JSON.stringify(c2));
   const c3 = await copied('all');
   ok('4. no times: all day, across two months', c3 === 'Recce\nMon 30 Nov – Wed 2 Dec 2026, all day', JSON.stringify(c3));
   const c4 = await copied('night');
@@ -177,6 +212,70 @@ const MSG = 'Hi! Are you free Saturday 12th Dec for a wedding, 2pm till 10pm at 
   ok('4. with no clipboard, a sheet with the text, selected', fb.title === 'Dates & times' && fb.value === c4 && fb.all && fb.focused && fb.ro, JSON.stringify(fb));
   await page.keyboard.press('Escape'); await sleep(150);
   ok('no script errors (day first, phone, dark)', errors.length === 0, errors.join(' | '));
+
+  // ---- 6. a whole schedule ----
+  await page.evaluate(() => window.logiGo('bookings')); await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.showMonth())); await page.waitForSelector('.bk-home .more-btn');
+  const count0 = await page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.length));
+  await moreTool(page, 'Paste a date'); await page.waitForSelector('.sheet .pd-text');
+  await type(page, SCHEDULE); await page.waitForSelector('.sheet .pd-row');
+  const rowsNow = () => page.evaluate(() => [...document.querySelectorAll('.sheet .pd-row')].map(r => ({ text: r.querySelector('.pd-what').textContent, on: r.querySelector('.pd-cb').checked, kind: r.dataset.kind, chips: [...r.querySelectorAll('.pd-chip')].map(c => c.textContent), split: !!r.querySelector('.pd-split'), have: r.classList.contains('pd-have') })));
+  const goText = () => page.locator('.sheet .pd-go').innerText();
+  let rows6 = await rowsNow();
+  ok('6. the schedule is a checklist: 19 rows (Dec 7 and 8 of one project are one), the reading line counts them', rows6.length === 19 && /reads this as a schedule: 19 bookings, 6 ticked/.test(await reads(page)), `${rows6.length} ${await reads(page)}`);
+  ok('6. the 6 shoots are ticked; the meetings and events are not', rows6.filter(r => r.on).length === 6 && rows6.filter(r => r.on).every(r => r.kind === 'shoot') && rows6.filter(r => r.kind !== 'shoot').every(r => !r.on) && rows6.filter(r => r.kind === 'shoot').length === 6, JSON.stringify(rows6.filter(r => r.on).map(r => r.text)));
+  ok('6. the main button: Add 6 bookings', (await goText()) === 'Add 6 bookings');
+  const groups6 = await page.evaluate(() => [...document.querySelectorAll('.sheet .pd-group[role=group]')].map(g => ({ label: document.getElementById(g.getAttribute('aria-labelledby'))?.textContent, rows: g.querySelectorAll('.pd-row').length, boxes: [...g.querySelectorAll('.pd-cb')].every(c => !!c.closest('label') && c.closest('label').textContent.trim().length > 5) })));
+  ok('6. rows under their headings, each a labelled group of labelled checkboxes', JSON.stringify(groups6.map(g => [g.label, g.rows])) === '[["Video Shoots & Production Projects",6],["Team & Work Meetings",7],["Holiday & Team Events",6]]' && groups6.every(g => g.boxes), JSON.stringify(groups6));
+  const joint = rows6.find(r => /261022_CORP/.test(r.text));
+  ok('6. Dec 7 and 8 of 261022 are one row, Mon 7 – Tue 8 Dec, with both tags and Keep as separate days', joint && joint.text === 'Mon 7 – Tue 8 Dec · 261022_CORP_Future of Work Podcast Tim Garippa and Craig Funt' && JSON.stringify(joint.chips) === '["HOLD for SETUP","SHOOT"]' && joint.split && joint.on, JSON.stringify(joint));
+  ok('6. a row reads “Wed 9 Dec · title” with its tags as chips; a range and a colon in a title stay as they are', rows6.some(r => r.text === 'Wed 9 Dec · 261112_CORP_Future of Work Podcast_San Francisco' && JSON.stringify(r.chips) === '["CREW CALL","SHOOT"]') && rows6.some(r => r.text === 'Mon 7 – Sat 12 Dec · Giving & Doing Week' && !r.on) && rows6.some(r => r.text === 'Tue 1 Dec · Sustainability Location Scout: CX Center' && r.kind === 'meeting') && rows6.filter(r => /WEMG Weekly Status/.test(r.text)).length === 2);
+  await page.locator('.sheet .pd-all').click(); await sleep(60);
+  const allT = await goText();
+  await page.locator('.sheet .pd-none').click(); await sleep(60);
+  const noneT = await goText(), noneDis = await page.locator('.sheet .pd-go').isDisabled();
+  await page.locator('.sheet .pd-shoots').click(); await sleep(60);
+  ok('6. Select all → Add 19, Select none → Add 0 (and it cannot be pressed), Select all shoots → Add 6', allT === 'Add 19 bookings' && noneT === 'Add 0 bookings' && noneDis && (await goText()) === 'Add 6 bookings' && /6 ticked/.test(await reads(page)), `${allT} / ${noneT} / ${await goText()}`);
+  await page.locator('.sheet .pd-split input').first().check(); await sleep(80);
+  rows6 = await rowsNow();
+  ok('6. Keep as separate days: two rows, Mon 7 Dec and Tue 8 Dec, both still ticked (Add 7)', rows6.length === 20 && rows6.filter(r => /261022_CORP/.test(r.text)).map(r => r.text.split(' · ')[0] + (r.on ? '+' : '-')).join(',') === 'Mon 7 Dec+,Tue 8 Dec+' && (await goText()) === 'Add 7 bookings', JSON.stringify(rows6.filter(r => /261022/.test(r.text))));
+  await page.locator('.sheet .pd-split input').first().uncheck(); await sleep(80);
+  ok('6. …and back to one row', (await rowsNow()).length === 19 && (await goText()) === 'Add 6 bookings');
+  // tick one meeting as well
+  await page.locator('.sheet .pd-row', { hasText: 'FY27 Q4 Workday Town Hall' }).locator('.pd-cb').check(); await sleep(60);
+  ok('6. a meeting ticked by hand counts (Add 7 bookings)', (await goText()) === 'Add 7 bookings');
+  ok('6. fits 360 px (rows wrap)', await wide(page));
+  await shot(page, 'paste-schedule-360-dark');
+  await page.locator('.sheet .pd-go').click(); await sleep(400);
+  const made = await page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.filter(b => /^(2261024|261022|261112|261004|260912|260220R01)_|FY27 Q4/.test(b.title)).map(b => ({ title: b.title, date: b.date, endDate: b.endDate || '', status: b.status, type: b.type, start: b.start, end: b.end, notes: b.notes }))));
+  const count1 = await page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.length));
+  ok('6. Add 7 bookings makes exactly the 7 ticked ones', count1 === count0 + 7 && made.length === 7 && (await page.locator('.sheet .pd-text').count()) === 0, `${count1 - count0} ${JSON.stringify(made.map(m => m.title))}`);
+  const fw = made.find(m => m.title.startsWith('261022_'));
+  ok('6. Dec 7–8 is one booking: both days, Confirmed (the shoot), corporate (CORP), the day tags in its notes', fw && fw.date === '2026-12-07' && fw.endDate === '2026-12-08' && fw.status === 'Confirmed' && fw.type === 'corporate' && fw.notes === 'Mon 7 Dec: Hold for setup; Tue 8 Dec: Shoot' && !fw.start && !fw.end, JSON.stringify(fw));
+  const mk = made.find(m => m.title.startsWith('2261024_')), th = made.find(m => /FY27/.test(m.title));
+  ok('6. a Mktg shoot is brand, its tags in its notes; the meeting is Other at a new booking’s first stage; all day (no times in the schedule)', mk && mk.date === '2026-12-02' && mk.type === 'brand' && mk.status === 'Confirmed' && mk.notes === 'Wed 2 Dec: Shoot' && th && th.date === '2026-12-16' && th.type === 'other' && th.status === 'Enquiry' && !th.notes && made.every(m => !m.start && !m.end), JSON.stringify([mk, th]));
+  const bar6 = await page.evaluate(() => ({ bar: document.querySelector('.undo-bar')?.textContent || '', toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join('|'), page: window.logiPage(), cal: !!document.querySelector('.bk-home') }));
+  ok('6. “7 bookings added”, with Undo, and the calendar is on screen', /7 bookings added/.test(bar6.toast) && /7 bookings added/.test(bar6.bar) && /Undo/.test(bar6.bar) && bar6.page === 'bookings' && bar6.cal, JSON.stringify(bar6));
+  await page.locator('.undo-bar .pd-undo').click(); await sleep(300);
+  const after = await page.evaluate(() => import('./js/store.js').then(s => ({ n: s.db.bookings.length, wed: !!s.db.bookings.find(b => b.id === 'wed1'), left: s.db.bookings.filter(b => /^(2261024|261022|261112|261004|260912|260220R01)_|FY27 Q4/.test(b.title)).length })));
+  ok('6. Undo removes exactly those (the rest stay)', after.n === count0 && after.left === 0 && after.wed && /Undone: 7 bookings removed/.test(await toastSaid(page)), JSON.stringify(after));
+  // a booking Vdex already has: marked, and not ticked
+  await page.evaluate(() => import('./js/store.js').then(s => s.update(D => { D.bookings.push({ id: 'sus', title: '261004 Sustainability film', type: 'corporate', date: '2026-12-11', status: 'Confirmed', crew: [], gear: [], stakeholders: [] }); })));
+  await moreTool(page, 'Paste a date'); await page.waitForSelector('.sheet .pd-text');
+  await type(page, SCHEDULE); await page.waitForSelector('.sheet .pd-row');
+  rows6 = await rowsNow();
+  const have = rows6.filter(r => r.have);
+  ok('6. a shoot already in Vdex (same project code that day) is marked Already in Vdex and not ticked: Add 5 bookings', have.length === 1 && /261004_CORP_Sustainability Video/.test(have[0].text) && !have[0].on && have[0].chips.includes('Already in Vdex') && (await goText()) === 'Add 5 bookings', JSON.stringify(have));
+  await page.locator('.sheet .pd-shoots').click(); await sleep(60);
+  ok('6. …and Select all shoots leaves it out', (await goText()) === 'Add 5 bookings');
+  await page.keyboard.press('Escape'); await sleep(200);
+  // shared into Vdex: the same checklist
+  await page.evaluate(t => import('./js/share-in.js').then(m => m.arrived(new File([t], 'Shared text.txt', { type: 'text/plain' }))), SCHEDULE);
+  await page.waitForSelector('.sheet .share-date'); await page.locator('.sheet .share-date').click();
+  await page.waitForSelector('.sheet .pd-row');
+  ok('6. a schedule shared into Vdex opens the same checklist', (await page.locator('.sheet .pd-row').count()) === 19 && (await goText()) === 'Add 5 bookings');
+  await page.keyboard.press('Escape'); await sleep(200);
+  ok('no script errors (the schedule)', errors.length === 0, errors.join(' | '));
+
   await ctx.close();
 
   // ---- 5. a month-first device, no clipboard permission, a desktop width, light ----

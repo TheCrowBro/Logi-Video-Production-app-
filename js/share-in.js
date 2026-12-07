@@ -37,7 +37,7 @@ const WRAP = 'overflow-wrap: anywhere; white-space: normal';
 // Text with a date in it (a message shared from a chat app: "Are you free Saturday 12th Dec?"): its text when
 // js/when-parse.js finds a date there, so the sheet can offer a booking on that date. Short text only: a script or a
 // shot list is not a message, and a date in one is no request for a booking.
-const SHORT = 2000;
+const SHORT = 6000; // a month's schedule, one date a line, fits
 async function dateIn(file) {
   try {
     if (!(file.size <= SHORT * 4) || !(/^text\/plain\b/i.test(file.type || '') || /\.txt$/i.test(file.name || '')) || await isZip(file)) return '';
@@ -48,7 +48,7 @@ async function dateIn(file) {
     return r && r.date ? text : '';
   } catch { return ''; }
 }
-const fromDate = (text, sh) => { sh.close(); Promise.all([import('./paste-date.js'), import('./pages/bookings.js')]).then(([m, bk]) => m.openPasteDate({ text, onBooking: bk.newBookingFrom })).catch(e => toast('Could not open that: ' + (e.message || e))); };
+const fromDate = (text, sh) => { sh.close(); Promise.all([import('./paste-date.js'), import('./pages/bookings.js')]).then(([m, bk]) => m.openPasteDate({ text, onBooking: bk.newBookingFrom, many: bk.manyFrom || null })).catch(e => toast('Could not open that: ' + (e.message || e))); };
 
 export async function arrived(file) {
   await ready();
