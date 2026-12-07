@@ -74,7 +74,7 @@ The spinning drum at the top is how you move between sections: **swipe it** up o
 | Card | What it's for |
 |------|---------------|
 | **Bookings** | Your calendar of shoots. Each booking holds the client, times, address, contacts, crew, kit, venue, notes, hours, its call sheet, and its pre/post-production checklist. |
-| **Crew** | The freelancers you trust: role, phone, email, a link to their work, and which of your bookings they're on. A contact card someone shared from their Vdex goes in with **⋯ More** → **Add from a link**. |
+| **Crew** | The freelancers you trust: role, phone, email, an emergency contact, a link to their work, and which of your bookings they're on. A contact card someone shared from their Vdex goes in with **⋯ More** → **Add from a link**. |
 | **Equipment** | Everything you own, with serial numbers, values, quantities and where each item is, and which shoots each item is booked on. The **Kits** tab saves sets of gear for the jobs you do most (an interview set, a car-shoot set…). Under **⋯ More**, **Import…** brings in the kit list you already keep in a spreadsheet or another app. **Gear list…** makes a list to pack from: whole kits, single items and how many, or the whole inventory, with an Out box and an In box on every line (each kit's **🖨** button makes its own). **Share…** hands the list, a kit or chosen items to a workmate. |
 | **Venues** | Places you shoot: map pin and directions, access and parking notes, nearest hospital, contact, and the rules (tripods, lighting, haze, drones… allowed, needs approval, or not allowed). |
 | **Insurance** | Your policies, claims lines and renewal dates, with a warning if your kit is worth more than it's insured for. |
@@ -100,6 +100,8 @@ The magnifier **🔍** at the top of every page, beside the menu, searches every
 ### Your crew and their roles
 
 Crew → **+ Add** makes a card for someone you work with: name, role, phone, email, a day or hourly rate and a link to their work. The **Role** button opens a menu of the roles used in film, television and video work, more than 300 of them, folded into groups of similar jobs: Producing, Directing and ADs, Camera, Drone and specialist camera, Lighting, Grip, Sound, Data and DIT, Art department, Costume, Hair and make-up, Locations, Script and continuity, Casting, Talent and on-screen, Stunts and safety, Production support, Editing and colour, Sound post and music, VFX and motion graphics, Live, broadcast and events, Stills, Social and content, and General.
+
+**Emergency contact.** Each card can also hold who to call if something happens to that person on a job: **Emergency contact** (a name and how they know them, say *Sam Lee, partner*) and **Emergency phone**. When either is filled, the card shows a 🆘 line with **📞 Call**, and on a booking's **People** each of your crew who has an emergency phone gets a small **🆘** button that calls it. It is yours alone: it stays on this device, in your cloud copy and in your backups, and is never on a call sheet (printed, PDF, email or web page), the crew link, a shared contact card, a calendar event or a team's shared crew.
 
 - **Tap a group** to open it, then **tap a role** to choose it. When the person already has a role, its group is open and the role is marked.
 - **Search roles** at the top finds a role by any of its names. British names come first, and the American and short forms lead to the same job: "cinematographer" or "DP" finds **DOP**, "focus puller" finds **1st AC**, "makeup artist" finds **MUA**. Pick whichever name you use, and that is the one saved.
@@ -414,7 +416,7 @@ The spinning drum at the top is how you move between sections: **swipe it** up o
 | Card | What it's for |
 |------|---------------|
 | **Bookings** | Your calendar of shoots. Each booking holds the client, times, address, contacts, crew, kit, venue, notes, hours, its call sheet, and its pre/post-production checklist. |
-| **Crew** | The freelancers you trust: role, phone, email, a link to their work, and which of your bookings they're on. A contact card someone shared from their Vdex goes in with **⋯ More** → **Add from a link**. |
+| **Crew** | The freelancers you trust: role, phone, email, an emergency contact, a link to their work, and which of your bookings they're on. A contact card someone shared from their Vdex goes in with **⋯ More** → **Add from a link**. |
 | **Equipment** | Everything you own, with serial numbers, values, quantities and where each item is, and which shoots each item is booked on. The **Kits** tab saves sets of gear for the jobs you do most (an interview set, a car-shoot set…). Under **⋯ More**, **Import…** brings in the kit list you already keep in a spreadsheet or another app. **Gear list…** makes a list to pack from: whole kits, single items and how many, or the whole inventory, with an Out box and an In box on every line (each kit's **🖨** button makes its own). **Share…** hands the list, a kit or chosen items to a workmate. |
 | **Venues** | Places you shoot: map pin and directions, access and parking notes, nearest hospital, contact, and the rules (tripods, lighting, haze, drones… allowed, needs approval, or not allowed). |
 | **Insurance** | Your policies, claims lines and renewal dates, with a warning if your kit is worth more than it's insured for. |
@@ -440,6 +442,8 @@ The magnifier **🔍** at the top of every page, beside the menu, searches every
 ### Your crew and their roles
 
 Crew → **+ Add** makes a card for someone you work with: name, role, phone, email, a day or hourly rate and a link to their work. The **Role** button opens a menu of the roles used in film, television and video work, more than 300 of them, folded into groups of similar jobs: Producing, Directing and ADs, Camera, Drone and specialist camera, Lighting, Grip, Sound, Data and DIT, Art department, Costume, Hair and make-up, Locations, Script and continuity, Casting, Talent and on-screen, Stunts and safety, Production support, Editing and colour, Sound post and music, VFX and motion graphics, Live, broadcast and events, Stills, Social and content, and General.
+
+**Emergency contact.** Each card can also hold who to call if something happens to that person on a job: **Emergency contact** (a name and how they know them, say *Sam Lee, partner*) and **Emergency phone**. When either is filled, the card shows a 🆘 line with **📞 Call**, and on a booking's **People** each of your crew who has an emergency phone gets a small **🆘** button that calls it. It is yours alone: it stays on this device, in your cloud copy and in your backups, and is never on a call sheet (printed, PDF, email or web page), the crew link, a shared contact card, a calendar event or a team's shared crew.
 
 - **Tap a group** to open it, then **tap a role** to choose it. When the person already has a role, its group is open and the role is marked.
 - **Search roles** at the top finds a role by any of its names. British names come first, and the American and short forms lead to the same job: "cinematographer" or "DP" finds **DOP**, "focus puller" finds **1st AC**, "makeup artist" finds **MUA**. Pick whichever name you use, and that is the one saved.

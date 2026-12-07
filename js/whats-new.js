@@ -17,7 +17,10 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
-    version: '1.7.6', date: '2026-12-07', big: false,
+    version: '1.7.6', date: '2026-12-07', big: true,
+    new: [
+      'Crew cards can hold an emergency contact: who to call if something happens to someone on a job, and their phone. The card shows it with a Call button, and on a booking’s People each person with one gets a small 🆘 button. It stays yours: it is never on a call sheet, a crew link, a shared contact card or a team’s crew.',
+    ],
     changed: [
       'The stripboard’s and the call sheet’s tools are in ⋯ More at the top right, instead of rows of buttons. On the stripboard, Scenes from a script and ＋ Scene stay on the page; More has add a banner, add a day, spread over the days, group unscheduled by location, the cast list and print the board. On the call sheet, Print and Email crew stay on the page; More has Save PDF, Share, Web page, Copy text and Mark as sent.',
     ],

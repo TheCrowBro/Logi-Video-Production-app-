@@ -50,8 +50,9 @@ const slug = s => String(s || 'shoot').toLowerCase().replace(/[^a-z0-9]+/g, '-')
 export function callSheetData(b, cs = sheetOf(b), crewCall = b.crewCall || {}) {
   const p = db.profile, v = b.venueId ? byId('venues', b.venueId) : null;
   // Your own crew and the people hired for this job, in one list: both get a call time and go on the sheet and the crew link.
-  // Someone who has declined the job is on neither, and is not written to.
-  const crew = [...(b.crew || []).map(id => byId('crew', id)).filter(Boolean), ...hiredPeople(b).map(hr => ({ id: hr.id, name: hr.name, role: hr.role, phone: hr.phone, email: hr.email, hired: true }))].filter(c => (b.crewStatus || {})[c.id] !== 'declined').map(c => ({ ...c, call: crewCall[c.id] || cs.generalCall || b.start || '' }));
+  // Someone who has declined the job is on neither, and is not written to. A person's emergency contact is theirs and
+  // the producer's: it leaves the record here, so nothing built from these rows (the sheet, its print, the crew link) has it.
+  const crew = [...(b.crew || []).map(id => byId('crew', id)).filter(Boolean), ...hiredPeople(b).map(hr => ({ id: hr.id, name: hr.name, role: hr.role, phone: hr.phone, email: hr.email, hired: true }))].filter(c => (b.crewStatus || {})[c.id] !== 'declined').map(({ emergencyName, emergencyPhone, ...c }) => ({ ...c, call: crewCall[c.id] || cs.generalCall || b.start || '' }));
   const gear = (b.gear || []).map(id => byId('gear', id)).filter(Boolean);
   const kit = {}; gear.forEach(g => { const c = g.category || 'Other'; kit[c] = (kit[c] || 0) + Math.max(1, Number((b.gearQty || {})[g.id]) || 1); });
   const atVenue = !!(v && v.geo && Number.isFinite(Number(v.geo.lat)));
