@@ -129,7 +129,7 @@ const vdex = page('Vdex', `
 <h2>What it does</h2>
 <div class="features">
 ${feature('Bookings', 'A calendar of shoots by month, two weeks, week, three days or day, with golden hour and sundown shaded at the venue. Tap a shoot to see everything about it: the client, the address, the crew and the kit you\'re taking.')}
-${feature('Crew, equipment, venues and insurance', 'The people you work with, grouped by 315 film and video roles; everything you own with serial numbers and where each item is, imported from the list you already keep (CSV, Excel, pasted text or an asset register), with gear lists to print and tick off as kit goes out and comes back in; the places you film with their rules and parking; and when your policies run out.')}
+${feature('Crew, equipment, venues and insurance', 'The people you work with, grouped by 315 film and video roles, with an emergency contact for each if you add one; everything you own with serial numbers and where each item is, imported from the list you already keep (CSV, Excel, pasted text or an asset register), with gear lists to print and tick off as kit goes out and comes back in; the places you film with their rules and parking; and when your policies run out.')}
 ${feature('Search everything', 'One search at the top finds bookings, crew, kit, quotes, invoices, call sheets and notes.')}
 ${feature('Pass it on by link or QR code', 'Send someone a booking, your contact card or an equipment list. They add it to their own Vdex, and a newer link updates it.')}
 ${feature('The shoot-day clock', 'Tap Start work, Break and Stop work, and the hours are counted for you.')}
