@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { acceptTerms, openSetting } = require('../helpers.cjs');
+const { acceptTerms, openSetting, moreTool } = require('../helpers.cjs');
 const fs = require('fs');
 const URL = process.env.VDEX_URL || 'http://localhost:8123/';
 const S = process.env.S;
@@ -102,7 +102,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // --- asset register ---
   await page.evaluate(() => window.logiGo('gear')); await sleep(400);
-  const [dl2] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Asset register (CSV)' }).click()]);
+  const [dl2] = await Promise.all([page.waitForEvent('download'), moreTool(page, 'Asset register (CSV)')]); // Equipment → More
   const csvPath = S + '/assets.csv'; await dl2.saveAs(csvPath); const csv = fs.readFileSync(csvPath, 'utf8');
   ok('asset register CSV has serials and a total', /Serial number/.test(csv) && /"Total"/.test(csv), csv.split('\n').length + ' lines');
 

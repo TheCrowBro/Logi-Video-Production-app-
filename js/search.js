@@ -129,6 +129,7 @@ function listEntries(out, db) {
   const kitsOf = new Map(); for (const k of list(db.kits)) for (const id of ids(k.gear)) kitsOf.set(id, [...(kitsOf.get(id) || []), k.name]);
   each(db.crew, c => entry(out, 'crew', 'crew', c.id, '👥', c.name, join(c.role, c.phone, c.email), [
     ['Name', c.name, 100, { shown: true }], ['Role', c.role, 60, { shown: true }], ['Phone', c.phone, 50, { shown: true, tel: c.phone }], ['Email', c.email, 50, { shown: true }], ['Link to their work', c.link, 30], ['Notes', c.notes, 20],
+    ['Emergency contact', join(c.emergencyName, c.emergencyPhone), 15, { tel: c.emergencyPhone }], // on this device only, as on the card
     ...roleFields(c.role)]));
   each(db.gear, g => entry(out, 'gear', 'gear', g.id, '🎥', g.name, join(g.category, g.serial && 'S/N ' + g.serial, g.location && '📍 ' + g.location), [
     ['Item', g.name, 100, { shown: true }], ['Serial number', g.serial, 80, { shown: true }], ['Category', g.category, 40, { shown: true }], ['Where it is', g.location, 45, { shown: true }], ['Firmware', g.firmware, 25],
@@ -480,6 +481,7 @@ const onData = () => { if (open && (!index || index.rev !== store.revision())) {
 // the same place. show: a walkthrough is pointing at the panel, so it is there to look at and not to use; query: the
 // words it shows (a walkthrough step may change them while the panel stays open).
 export function openSearch({ show = false, query = null } = {}) {
+  window.logiMore?.close(); // a page's More menu is not left open under the search
   if (open) {
     if (shown !== show) closeSearch();
     else { if (!show) input.focus(); else if (query != null && query !== input.value) { input.value = query; filter = ''; limit = PAGE; run(); } return; }

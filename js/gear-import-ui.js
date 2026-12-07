@@ -31,7 +31,7 @@ const said = done => [done.added.length && `${done.added.length.toLocaleString()
 function closeBar() {
   clearTimeout(barTimer); if (!bar) return;
   const held = bar.contains(document.activeElement); bar.remove(); bar = null;
-  if (held) { const b = document.querySelector('[data-fk="gear-import"]'); if (b) b.focus({ preventScroll: true }); } // the focus goes back to Import, not nowhere
+  if (held) { const b = document.querySelector('[data-fk="gear-import"]') || document.querySelector('[data-fk="gear-more"]'); if (b) b.focus({ preventScroll: true }); } // the focus goes back to Import (in More), not nowhere
 }
 function undoLast() {
   if (!last) return false;

@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { acceptTerms, openMenu, menuClick } = require('../helpers.cjs');
+const { acceptTerms, openMenu, menuClick, moreTool, openCallSheet, openBoard } = require('../helpers.cjs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -46,13 +46,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     const r = await walk(btn); ok(`${name}: ${r.cards} steps, ${r.spots} highlighted, ends on Done at ${r.cards} / ${r.cards}`, r.cards >= min && r.spots >= min && r.closed && r.label === 'Done' && r.counter === `${r.cards} / ${r.cards}`, `${r.counter} · ${r.label} · ` + r.titles.join(' · '));
     if (must.length) ok(`${name}: the walkthrough shows ${must.map(t => `“${t}”`).join(', ')}`, must.every(t => r.titles.includes(t)), 'missing: ' + (must.filter(t => !r.titles.includes(t)).join(' · ') || 'none') + ' — walked: ' + r.titles.join(' · '));
   };
-  const MUST = { Crew: ['Add from a link', 'Filter by group, then by role', 'Roles'], Equipment: ['Asset register, importing, sharing and adding'] };
-  await page.evaluate(() => window.logiGo('bookings')); await sleep(400); await expect('Bookings calendar', 4, '#helpBtn', ['Add from a link']);
+  const MUST = { Crew: ['More: Add from a link', 'Filter by group, then by role', 'Roles'], Equipment: ['More: gear lists, importing, sharing and the asset register'] };
+  await page.evaluate(() => window.logiGo('bookings')); await sleep(400); await expect('Bookings calendar', 4, '#helpBtn', ['New bookings', 'More']);
   await page.evaluate(() => document.querySelector('.bk-month .cal .day.has')?.click()); await sleep(400); await expect('A day', 2);
   // open the Harbour booking whatever today's date is: back to the month, then its card in Next up (or its day)
   await page.evaluate(() => { const back = [...document.querySelectorAll('#page .page-head button')].find(b => /Calendar/.test(b.textContent)); if (back) back.click(); }); await sleep(300);
   await page.evaluate(() => { const c = [...document.querySelectorAll('#page .card.tap')].find(x => /Harbour/.test(x.textContent)); if (c) c.click(); }); await page.waitForSelector('.bk-detail'); await expect('A booking', 8);
-  await page.locator('.bk-tools button').first().click(); await page.waitForSelector('.cs-page'); await expect('Call sheet', 3);
+  await openCallSheet(page); await page.waitForSelector('.cs-page'); await expect('Call sheet', 3);
   await page.getByRole('button', { name: '‹ Booking' }).click(); await sleep(300);
   await page.locator('#bk-work').evaluate(d => { d.open = true; }); await sleep(150);
   await page.locator('#bk-money button').first().click(); await page.waitForSelector('.money-page'); await expect('Money', 2);
@@ -120,7 +120,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('the course visited the sync, link and export sheets', ['What the phone thinks', 'Type what the camera shows', 'Link a laptop', 'Export for the editor'].every(t => course.titles.includes(t)));
   ok('no sheet is left open after the course', (await page.locator('.sheet').count()) === 0);
   await page.evaluate(() => { document.querySelector('.tc-log-head .btn.ghost.small')?.click(); }); await sleep(300);
-  await page.locator('#page button:has-text("Guide")').first().click(); await page.waitForSelector('.sheet .tc-guide-body');
+  await moreTool(page, 'Guide'); await page.waitForSelector('.sheet .tc-guide-body');
   const guide = await page.locator('.sheet').last().innerText();
   ok('the timecode guide reads through the whole job', /What timecode is/i.test(guide) && /Before the shoot/i.test(guide) && /Syncing/i.test(guide) && /During the shoot/i.test(guide) && /Scripts/i.test(guide) && /After the shoot/i.test(guide) && /looks wrong/i.test(guide) && /drop frame/i.test(guide)); // headings are shown in capitals
   ok('the guide offers the walkthrough and the practice log', (await page.locator('.sheet button:has-text("Walk me through it")').count()) === 1 && (await page.locator('.sheet button:has-text("practice log")').count()) === 1);
@@ -198,7 +198,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     if (h2 === 'How clients reach you') { await page.locator('.tour-form input[data-key="phone"]').fill('+1 555 0199'); await page.locator('.tour-form input[data-key="email"]').fill('sam@example.com'); byArrow = true; }
     if (h2 === 'What is in the deck' || h2 === 'Keep the samples?') { await sleep(600); centred[h2] = await middle(); }
     if (h2 === 'Your website') { await page.locator('.tour-form input[data-key="website"]').fill('https://operator.example'); }
-    if (h2 === 'Your calendar') calCard = (await page.locator('.tour-form button[aria-label^="Connect"]').count()) === 2 && /Not ready yet/.test(await page.locator('.tour-form').innerText()) && (await page.locator('.tour-form button[aria-label^="Connect"]').first().isDisabled());
+    if (h2 === 'Your calendar') calCard = (await page.locator('.tour-form button[aria-label^="Connect"]').count()) === 1 && (await page.locator('.tour-form button[aria-label="Connect Outlook / Microsoft 365"]').count()) === 0 && /Not ready yet/.test(await page.locator('.tour-form').innerText()) && (await page.locator('.tour-form button[aria-label^="Connect"]').first().isDisabled());
     if (h2 === 'Two sample people') samplesSeen = await page.evaluate(() => import('./js/store.js').then(s => { const t = s.db.crew.find(c => c.id === 'sample-talent'), c = s.db.crew.find(x => x.id === 'sample-crew'); return !!(t && t.role === 'Talent' && t.name === 'Sample talent' && c && c.name === 'Sample crew member'); })) && !(await page.locator('.tour-spot').evaluate(el => el.classList.contains('center')));
     if (h2 === 'Keep the samples?') { await page.locator('.tour-form button', { hasText: 'Remove the samples' }).click(); await sleep(400); removed = await page.evaluate(() => import('./js/store.js').then(s => !s.db.crew.some(c => c.sample))) && /removed/.test(await page.locator('.tour-form').innerText()); }
     const label = await page.locator('.tour-actions .btn.primary').innerText();
@@ -212,7 +212,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('arrow keys do not move the walkthrough while typing in its fields', arrowStayed);
   ok('the → key pressed on Next leaves a card with a form as Next does: the phone and email typed on it were saved', seen.includes('Your website') && prof.phone === '+1 555 0199' && prof.email === 'sam@example.com', JSON.stringify(prof));
   ok('a card with nothing to point at, after one that pointed, sits in the middle of the screen with no spotlight left behind', ['What is in the deck', 'Keep the samples?'].every(t => centred[t] && centred[t].off <= 2 && centred[t].top >= 0 && centred[t].spot === '0x0'), JSON.stringify(centred));
-  ok('the calendar card offers Google and Microsoft from the card itself (greyed until sign-in is switched on), and Next skips it', calCard);
+  ok('the calendar card offers Google from the card itself (greyed until sign-in is switched on; Outlook hidden for now), and Next skips it', calCard);
   ok('the samples were added as crew (Sample talent with the Talent role) and removed again from the last card', samplesSeen && removed);
   ok('no page errors or CSP violations', errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();

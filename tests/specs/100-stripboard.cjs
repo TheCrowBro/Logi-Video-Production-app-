@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool, openCallSheet, openBoard } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -132,7 +132,7 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   const open = () => page.evaluate(() => import('./js/store.js').then(s => { const t = s.byId('bookings', window.__id).title, c = [...document.querySelectorAll('.card.tap')].find(x => x.textContent.includes(t)); if (c) c.click(); return !!c; }));
   if (!(await open())) { await page.getByRole('button', { name: 'Calendar' }).click(); await sleep(300); await open(); }
   await page.waitForSelector('.bk-detail');
-  await page.locator('.bk-tools .sb-open').click(); await page.waitForSelector('.sb-page .sb-board');
+  await openBoard(page); await page.waitForSelector('.sb-page .sb-board');
   ok('a new board has one day break per shoot day and no scenes', (await page.locator('.sb-break').count()) === 2 && (await page.locator('.sb-strip').count()) === 0 && /No scenes yet/.test(await page.locator('.sb-page .status-line').innerText()));
   ok('the ? button finds the stripboard tutorial', await page.evaluate(() => import('./js/tutorials.js').then(t => t.currentContext() === 'strips')));
   await page.locator('.sb-tools button', { hasText: 'Scenes from a script' }).click(); await page.waitForSelector('.sheet input[type=file]', { state: 'attached' });
@@ -151,7 +151,7 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   ok('strips are readable on a 360 px phone, with nothing wider than the screen', squeezed === 0 && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 
   // ---- spreading over the days ----
-  await page.locator('.sb-tools2 button', { hasText: 'Spread' }).click(); await sleep(400);
+  await moreTool(page, 'Spread over the days'); await sleep(400);
   const plan = () => page.evaluate(() => Promise.all([import('./js/store.js'), import('./js/board.js')]).then(([s, b]) => { const p = b.boardPlan(s.byId('bookings', window.__id)); return { days: p.days.map(d => ({ scenes: d.items.filter(i => i.type === 'scene').map(i => i.scene), eighths: d.eighths, date: d.date })), pool: p.pool.map(i => i.scene || i.text), total: p.eighths }; }));
   let pl = await plan();
   ok('Spread over the days shares every scene out, in order, about evenly by pages', pl.pool.length === 0 && pl.days.length === 2 && pl.days.every(d => d.scenes.length) && [...pl.days[0].scenes, ...pl.days[1].scenes].join() === '1,2,3,4,5,6,7' && Math.abs(pl.days[0].eighths - pl.days[1].eighths) <= Math.max(...(await page.evaluate(() => import('./js/store.js').then(s => s.byId('bookings', window.__id).board.list.filter(x => x.type === 'scene').map(x => x.eighths))))), JSON.stringify(pl.days));
@@ -212,12 +212,12 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   const s3 = await page.evaluate(() => import('./js/store.js').then(s => s.byId('bookings', window.__id).board.list.find(x => x.scene === '3')));
   pl = await plan();
   ok('editing a strip saves its pages in eighths and can unschedule it', s3.eighths === 12 && pl.pool.includes('3') && !pl.days.some(d => d.scenes.includes('3')));
-  await page.locator('.sb-tools button', { hasText: 'Banner' }).click(); await page.waitForSelector('.sheet form');
+  await moreTool(page, 'Add a banner'); await page.waitForSelector('.sheet form');
   await page.locator('.sheet').last().locator('input').first().fill('Company move to the harbour');
   await page.locator('.sheet').last().locator('select').selectOption('1');
   await page.locator('.sheet').last().locator('button[type=submit]').click(); await sleep(400);
   ok('a banner goes into a day', (await page.locator('.sb-banner', { hasText: 'Company move' }).count()) === 1 && (await plan()).days[0].scenes.length >= 1);
-  await page.locator('.sb-tools button', { hasText: '＋ Day' }).click(); await sleep(300);
+  await moreTool(page, 'Add a day'); await sleep(300);
   ok('＋ Day adds a shooting day, and a day past the booking\'s dates has no date', (await plan()).days.length === 3 && (await plan()).days[2].date === '' && /more shooting days than the booking/.test(await page.locator('.sb-page').innerText()));
   await page.locator('.sb-break-x').last().click(); await sleep(300);
   ok('a day break can be removed again', (await plan()).days.length === 2);
@@ -231,13 +231,13 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
 
   // ---- grouping the unscheduled scenes ----
   await page.evaluate(() => import('./js/store.js').then(s => s.update(d => { const x = d.bookings.find(y => y.id === window.__id); const brk = x.board.list.filter(i => i.type === 'break'), rest = x.board.list.filter(i => i.type !== 'break'); x.board.list = [...brk, ...rest]; x.board.updatedAt = Date.now(); x.updatedAt = Date.now(); })));
-  await sleep(300); await page.locator('.sb-tools2 button', { hasText: 'Group unscheduled' }).click(); await sleep(300);
+  await sleep(300); await moreTool(page, 'Group unscheduled by location'); await sleep(300);
   const pool = await page.evaluate(() => Promise.all([import('./js/store.js'), import('./js/board.js')]).then(([s, b]) => b.boardPlan(s.byId('bookings', window.__id)).pool.filter(i => i.type === 'scene').map(i => i.set)));
   ok('Group unscheduled by location puts scenes at the same set together', pool.join('|') === [...pool].sort((a, b) => a.localeCompare(b)).join('|') && pool.indexOf('HARBOUR BREWING TAPROOM') + 1 === pool.lastIndexOf('HARBOUR BREWING TAPROOM'), pool.join(' | '));
-  await page.locator('.sb-tools2 button', { hasText: 'Spread' }).click(); await sleep(400);
+  await moreTool(page, 'Spread over the days'); await sleep(400);
 
   // ---- the cast list ----
-  await page.locator('.sb-tools2 button', { hasText: 'Cast' }).click(); await page.waitForSelector('.sb-cast-list');
+  await moreTool(page, /^Cast \(/); await page.waitForSelector('.sb-cast-list');
   const firstCast = castList[0];
   await page.locator('.sb-cast-list li').first().locator('button', { hasText: 'Rename' }).click(); await page.waitForSelector('.sheet form');
   await page.locator('.sheet').last().locator('input').first().fill('Tommy'); await page.locator('.sheet').last().locator('button[type=submit]').click(); await sleep(400);
@@ -248,7 +248,9 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   await page.keyboard.press('Escape'); await sleep(200);
 
   // ---- printing ----
-  const printed = await page.evaluate(async () => { window.print = () => {}; document.querySelector('.sb-tools2 button:last-child').click(); await new Promise(r => setTimeout(r, 200)); const r = document.getElementById('print-root'); const out = r ? { text: r.innerText, rows: r.querySelectorAll('tr.sb-row').length, coloured: r.querySelectorAll('tr.sb-ext-night').length } : null; window.dispatchEvent(new Event('afterprint')); return out; });
+  await page.evaluate(() => { window.print = () => {}; });
+  await moreTool(page, 'Print the board'); await sleep(200);
+  const printed = await page.evaluate(() => { const r = document.getElementById('print-root'); const out = r ? { text: r.innerText, rows: r.querySelectorAll('tr.sb-row').length, coloured: r.querySelectorAll('tr.sb-ext-night').length } : null; window.dispatchEvent(new Event('afterprint')); return out; });
   ok('Print makes a one-line-per-scene schedule by day, coloured, with the cast list', printed && /STRIPBOARD/.test(printed.text) && /Day 1 of 2/.test(printed.text) && printed.rows >= 7 && printed.coloured >= 1 && printed.text.includes('1 ' + castList[0]), printed && printed.text.slice(0, 120));
 
   // ---- the call sheet and the crew link ----
@@ -271,7 +273,7 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   // ---- two devices ----
   const merged = await page.evaluate(() => import('./js/store.js').then(s => { const local = JSON.parse(s.serialize()), remote = JSON.parse(s.serialize()); const rb = remote.bookings.find(x => x.id === window.__id); rb.title = 'Renamed elsewhere'; rb.updatedAt = Date.now() + 5000; rb.board = { list: [], cast: [], updatedAt: 1 }; const out = s.mergeDb(local, remote).bookings.find(x => x.id === window.__id); return { title: out.title, scenes: out.board.list.filter(x => x.type === 'scene').length }; }));
   ok('a newer edit to the booking on another device keeps the newer stripboard', merged.title === 'Renamed elsewhere' && merged.scenes === 7, JSON.stringify(merged));
-  ok('the booking page counts the scenes on its Stripboard button', await (async () => { await page.locator('.sb-page .page-head button').click(); await page.waitForSelector('.bk-detail'); return /Stripboard & shot list · 7 scenes/.test(await page.locator('.bk-tools .sb-open').innerText()); })());
+  ok('the booking page counts the scenes on the Stripboard fold’s closed line', await (async () => { await page.locator('.sb-page .page-head .back-btn').click(); await page.waitForSelector('.bk-detail'); return /^7 scenes · /.test(await page.locator('#bk-strip > summary .twirl-sub').innerText()); })());
 
   // ---- dragging with a finger ----
   // A drag is not a tap: no click follows it, so the moved strip is drawn in its new place at once (js/util.js
@@ -289,10 +291,10 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   const topen = () => tp.evaluate(() => import('./js/store.js').then(s => { const t = s.byId('bookings', window.__id).title, c = [...document.querySelectorAll('.card.tap')].find(x => x.textContent.includes(t)); if (c) c.click(); return !!c; }));
   if (!(await topen())) { await tp.getByRole('button', { name: 'Calendar' }).click(); await sleep(300); await topen(); }
   await tp.waitForSelector('.bk-detail');
-  await tp.locator('.bk-tools .sb-open').click(); await tp.waitForSelector('.sb-page .sb-board');
+  await openBoard(tp); await tp.waitForSelector('.sb-page .sb-board');
   await tp.locator('.sb-tools button', { hasText: 'Scenes from a script' }).click(); await tp.waitForSelector('.sheet input[type=file]', { state: 'attached' });
   await tp.locator('.sheet input[type=file]').setInputFiles(file); await tp.waitForSelector('.sb-strip'); await sleep(300);
-  await tp.locator('.sb-tools2 button', { hasText: 'Spread' }).click(); await sleep(400);
+  await moreTool(tp, 'Spread over the days'); await sleep(400);
   const tcdp = await tctx.newCDPSession(tp);
   const tstored = () => tp.evaluate(() => import('./js/store.js').then(s => s.byId('bookings', window.__id).board.list.filter(x => x.type === 'scene').map(x => x.scene).join()));
   // rest: a thumb resting on the screen (holding the phone) while another finger drags; that finger alone is lifted
@@ -332,7 +334,10 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   for (let run = 0; run < 2; run++) {
     await tp.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
     const before = await tstored(), A = before.split(',')[1];
-    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(); window.scrollBy(0, r.top + r.height / 2 - (innerHeight - 75)); }, A); await sleep(300);
+    // (Its handle 75 px above the bottom of the screen; on a board whose top is short (1.7.6: the tools in More) the
+    // page cannot scroll up far enough for that, so the page gets room above it for the test.)
+    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(), d = r.top + r.height / 2 - (innerHeight - 75), pg = document.getElementById('page');
+      if (d < 0 && scrollY + d < 0) pg.style.paddingTop = `${(parseFloat(pg.style.paddingTop) || 0) - d}px`; else window.scrollBy(0, d); }, A); await sleep(300);
     const f = await tp.locator('.sb-strip', { has: tp.locator('.sb-num', { hasText: new RegExp(`^${A}$`) }) }).locator('.sb-handle').boundingBox(), x = f.x + f.width / 2, y0 = f.y + f.height / 2;
     await tp.evaluate(() => { const r = window.__lift = { up: 0, drawn: 0, order: [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join() }; addEventListener('pointerup', () => { if (!r.up) r.up = performance.now(); }, true); const o = new MutationObserver(() => { const now = [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join(); if (r.up && !r.drawn && now && now !== r.order) { r.drawn = performance.now(); o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); });
     const tm = y => tcdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
@@ -357,7 +362,8 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   for (let run = 0; run < 2; run++) {
     await tp.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
     const before = await tstored(), A = before.split(',')[1];
-    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(); window.scrollBy(0, r.top + r.height / 2 - (innerHeight - 40)); }, A); await sleep(300);
+    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(), d = r.top + r.height / 2 - (innerHeight - 40), pg = document.getElementById('page');
+      if (d < 0 && scrollY + d < 0) pg.style.paddingTop = `${(parseFloat(pg.style.paddingTop) || 0) - d}px`; else window.scrollBy(0, d); }, A); await sleep(300); // (room above it, as above)
     const f = await tp.locator('.sb-strip', { has: tp.locator('.sb-num', { hasText: new RegExp(`^${A}$`) }) }).locator('.sb-handle').boundingBox(), x = f.x + f.width / 2, y0 = f.y + f.height / 2;
     await tp.evaluate(() => { const r = window.__lift = { up: 0, drawn: 0, order: [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join() }; addEventListener('pointerup', () => { if (!r.up) r.up = performance.now(); }, true); const o = new MutationObserver(() => { const now = [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join(); if (r.up && !r.drawn && now && now !== r.order) { r.drawn = performance.now(); o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); });
     const T = (type, touchPoints) => tcdp.send('Input.dispatchTouchEvent', { type, touchPoints }), pts = (id, px, y) => [THUMB, { id, x: px, y }];
@@ -379,6 +385,7 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
     edges.push({ A, B: b.n, before, afterA, final: fin, kept: afterA !== before && fin !== afterA && b.n !== A && less(fin) === less(afterA), drawnAfter: lifted.drawn ? Math.round(lifted.drawn - lifted.up) : null });
   }
   ok('a strip dragged 7 px into the bottom edge under a resting thumb: drawn at once (within 0.1 s), and a second drag 0.12 s later keeps both moves', edges.every(r => r.kept && r.drawnAfter != null && r.drawnAfter <= 100), JSON.stringify(edges));
+  await tp.evaluate(() => { document.getElementById('page').style.paddingTop = ''; }); // the room given above, taken away
   ok('no drag leftovers stay on screen after the finger drags', (await tp.locator('.sb-ghost, .sb-placeholder, .sb-drop').count()) === 0 && (await tp.locator('.sheet').count()) === 0);
   await tcdp.detach(); await tctx.close();
   ok('no errors', !errors.length, errors.slice(0, 3).join(' | '));

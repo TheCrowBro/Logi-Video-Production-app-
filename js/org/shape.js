@@ -91,6 +91,7 @@ const KIND = {
   tpl: kind({ id, name: line, base: line, icon: str(40), start: clock, end: clock, breakMinutes: num, breakNote: line, crew: ids(), kits: ids(), gear: ids(), gearQty: map(num),
     deliverables: rows({ name: line, duration: line, dueDays: num }), schedule: rows({ time: scalar, text }), shots: or(text, rows({ text })), notes: text, updatedAt: stamp }, ['id']),
   chk: kind({}),
+  // A person's emergency contact (emergencyName, emergencyPhone) is PRIVATE (proto.js): split.js never sends it.
   crew: kind({ id, name: line, role: line, phone: line, email: line, link: line, notes: text, shared, updatedAt: stamp }, ['id']),
   gear: kind({ id, name: line, category: line, value: num, serial: line, qty: num, notes: text, location: line, purchased: date, warranty: date, firmware: line, serviceEvery: num, description: text,
     log: rows({ date, kind: line, cost: num, note: text }), shared, updatedAt: stamp }, ['id']),

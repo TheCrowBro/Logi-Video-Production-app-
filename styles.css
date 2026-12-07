@@ -212,6 +212,8 @@ body.search-open .update-bar { z-index: 80; } /* as under the menu: behind the p
 .chip { flex: none; min-height: var(--hit); background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: .85rem; cursor: pointer; } .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 800; flex: none; } .avatar.big { width: 58px; height: 58px; font-size: 1.3rem; }
 .crew-card .card-row { justify-content: flex-start; } .crew-card .icon-btn { margin-left: auto; }
+.crew-card .actions .btn.crew-emergency { flex: 1 1 100%; border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); } /* its own full row under Call, Text and Email */
+@media (forced-colors: active) { .crew-card .actions .btn.crew-emergency { border-color: ButtonText; } }
 /* crew roles: the Role button in a form, the menu of roles by department (js/role-picker.js), and the Crew page's second row of chips */
 .role-pick { min-height: var(--hit); width: 100%; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; text-align: left; cursor: pointer; }
 .role-pick:hover { border-color: var(--accent); } .role-pick-arrow { color: var(--muted); flex: none; }
@@ -288,6 +290,16 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { font-size: .75rem; color
 /* field tools */
 .locbar { margin-bottom: 10px; font-size: .9rem; } .locbar .manual { margin-top: 8px; }
 .sun-svg { width: 100%; height: auto; display: block; margin: 8px 0; } .sun-svg .below { fill: color-mix(in srgb, var(--bg) 70%, #000); } .sun-svg .horizon { stroke: var(--muted); stroke-width: 1; } .sun-svg .tick { stroke: var(--line); stroke-dasharray: 3 3; } .sun-svg .curve { fill: none; stroke: var(--accent); stroke-width: 2.5; } .sun-svg .sun-dot { fill: #ffd25a; stroke: var(--accent-ink); stroke-width: 2; } .sun-svg .axis { fill: var(--muted); font-size: 10px; }
+.sun-svg .band { fill: var(--mk); opacity: .3; } .sun-svg .tick[class*="mark-"] { stroke: var(--mk); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.mark-dawn, .mark-dusk { --mk: #8b7fe0; } .mark-sunrise, .mark-sunset { --mk: #f07a2e; } .mark-noon { --mk: #c99a06; } .mark-golden { --mk: #ffb020; } .mark-blue { --mk: #3b78e7; }
+/* the light scheme: darker marks, so a line or a chip's ring stands out against the light card (3:1 at least) */
+:root[data-scheme=light] .mark-dawn, :root[data-scheme=light] .mark-dusk { --mk: #5b4bc4; } :root[data-scheme=light] .mark-sunrise, :root[data-scheme=light] .mark-sunset { --mk: #b4500c; } :root[data-scheme=light] .mark-noon { --mk: #876400; } :root[data-scheme=light] .mark-golden { --mk: #a66a00; } :root[data-scheme=light] .mark-blue { --mk: #2459c0; }
+@media (prefers-color-scheme: light) { :root:not([data-scheme]) .mark-dawn, :root:not([data-scheme]) .mark-dusk { --mk: #5b4bc4; } :root:not([data-scheme]) .mark-sunrise, :root:not([data-scheme]) .mark-sunset { --mk: #b4500c; } :root:not([data-scheme]) .mark-noon { --mk: #876400; } :root:not([data-scheme]) .mark-golden { --mk: #a66a00; } :root:not([data-scheme]) .mark-blue { --mk: #2459c0; } }
+:root[data-scheme=light] .sun-svg .band { opacity: .22; } @media (prefers-color-scheme: light) { :root:not([data-scheme]) .sun-svg .band { opacity: .22; } }
+@media (forced-colors: active) { .sun-mark[aria-pressed="true"] .swatch-dot { forced-color-adjust: none; background: CanvasText; border-color: CanvasText; } }
+.sun-marks { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; } .sun-mark { display: inline-flex; align-items: center; gap: 6px; }
+.sun-mark .swatch-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--mk); background: transparent; flex: none; }
+.sun-mark[aria-pressed="true"] { border-color: var(--mk); background: color-mix(in srgb, var(--mk) 18%, var(--bg2)); font-weight: 600; } .sun-mark[aria-pressed="true"] .swatch-dot { background: var(--mk); }
 input[type=range] { min-height: var(--hit); padding: 0; accent-color: var(--accent); background: none; border: 0; }
 .sun-now { display: grid; gap: 6px; } .readouts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; } .readout { display: grid; background: var(--bg2); border-radius: 10px; padding: 6px 8px; text-align: left; } .readout span { font-size: .72rem; } .readouts.big .readout b { font-size: 1.3rem; }
 .times { display: grid; gap: 2px; } .time-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); } .time-row:last-of-type { border: 0; } .time-row b { font-variant-numeric: tabular-nums; }
@@ -468,9 +480,7 @@ html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] 
   .bk-month > .page-head { grid-column: 1 / -1; }
   .bk-month > h3 { grid-column: 2; grid-row: 2; margin: 0; align-self: center; } .bk-month > .list, .bk-month > .empty { grid-column: 2; grid-row: 3; grid-template-columns: 1fr; }
   .bk-month .day { min-height: 110px; }
-  /* booking detail: two columns of sections under the header */
-  .bk-detail { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; align-items: start; }
-  .bk-detail > .page-head, .bk-detail > .hero, .bk-detail > .sunline, .bk-detail > .bk-tools { grid-column: 1 / -1; }
+  /* booking detail: the folds one under another at the page's width, so one opened never leaves a hole beside it */
   .bk-detail .block .list { grid-template-columns: 1fr; }
   /* timecode notes: script beside notes */
   .tc-split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 28px; align-items: start; }
@@ -614,7 +624,16 @@ html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] 
 .hrs-shift { margin-bottom: 8px; }
 
 .subactions { display: flex; gap: 8px; flex-wrap: wrap; margin: -4px 0 10px; }
-@media (min-width: 1000px) { .bk-month > .subactions { grid-column: 1 / -1; } }
+/* More (js/util.js moreButton): a page's less-used tools in a menu under one button beside the page's main button */
+.more-btn .more-dots { font-size: 1.2rem; line-height: 1; letter-spacing: .05em; }
+.more-menu { position: fixed; z-index: 85; display: grid; gap: 2px; width: max-content; min-width: min(15rem, calc(100vw - 16px)); max-width: min(22rem, calc(100vw - 16px)); overflow-y: auto; overscroll-behavior: contain; padding: 6px; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 10px 28px #0007; animation: fade .12s; }
+.more-item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: max(52px, var(--hit)); padding: 8px 12px; background: none; color: var(--text); border: 1px solid transparent; border-radius: 10px; font: inherit; text-align: start; cursor: pointer; touch-action: manipulation; }
+.more-item:hover, .more-item:focus-visible { background: var(--bg2); border-color: var(--line); }
+.more-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.more-ico { flex: none; width: 1.6rem; font-size: 1.25rem; text-align: center; line-height: 1; }
+.more-text { display: grid; gap: 2px; min-width: 0; }
+.more-name { font-weight: 700; overflow-wrap: anywhere; }
+.more-sub { color: var(--muted); font-size: .8rem; line-height: 1.3; overflow-wrap: anywhere; }
 
 .break-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .break-grid .btn { flex-direction: column; gap: 2px; padding: 14px 10px; font-size: 1.05rem; }
@@ -861,20 +880,35 @@ html[data-motion=off] .storage .twirl::details-content, html[data-motion=bar] .s
 .sb-ghost { box-shadow: 0 10px 28px #0007; opacity: .72; }
 body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbing; }
 .sb-cast-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-/* Booking tools (Call sheet, Stripboard, Share with crew, templates): an even grid under the booking's summary,
-   two equal buttons to a row on a phone and four on a wider screen. */
-.actions.bk-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0 4px; }
-.actions.bk-tools > .btn { width: 100%; min-width: 0; justify-content: center; text-align: center; white-space: normal; overflow-wrap: anywhere; }
-@media (min-width: 700px) { .actions.bk-tools { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-
-/* Booking page: darker outlined boxes for the tools, the hours and the day's weather; the folded workflow box; edit
-   days in their own colour; people and equipment lists that fold after five; the shot list grouped by scene. */
-.box-dark, .actions.bk-tools > .btn { background: var(--bg2); border: 2px solid color-mix(in srgb, var(--line) 55%, var(--muted)); border-radius: 12px; }
-.actions.bk-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0 8px; }
-.actions.bk-tools > .btn { min-height: 58px; font-weight: 700; padding: 8px 6px; font-size: .86rem; }
-.actions.bk-tools > .btn:hover { border-color: var(--accent); }
-.bk-tools-more { margin: -2px 0 8px; } .bk-tools-more .btn { font-size: .8rem; min-height: 36px; padding: 4px 10px; }
-#bk-hours { margin-top: 0; } .bk-detail > #bk-hours > h3 { margin-top: 6px; }
+/* Booking page: the day's weather as one thin line over the summary, opening onto the full card; every section under the
+   summary a fold-down whose line says what is in it; darker outlined boxes for the hours and the weather; edit days in
+   their own colour; people and equipment lists that fold after five; the shot list grouped by scene. */
+.box-dark { background: var(--bg2); border: 2px solid color-mix(in srgb, var(--line) 55%, var(--muted)); border-radius: 12px; }
+.wx-bar { border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); margin: 0 0 8px; color: var(--text); }
+.wx-bar > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px; font-size: .86rem; }
+.wx-bar > summary::-webkit-details-marker { display: none; }
+.wx-bar-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wx-bar > summary::after { content: '▾'; color: var(--muted); transition: transform .15s ease; }
+.wx-bar[open] > summary::after { transform: rotate(180deg); }
+.wx-bar > summary:focus-visible { outline: 3px solid var(--focus); border-radius: 12px; }
+.wx-bar > .wx-card { margin: 0 8px 8px; width: auto; background: var(--card); border-width: 1px; }
+.bk-detail > .page-head .btn, .page-head.one-line .btn { min-width: 0; } /* the day, More and Edit on one line at 360 px, */
+.bk-detail > .page-head, .page-head.one-line { flex-wrap: nowrap; } .bk-detail > .page-head > .actions, .page-head.one-line > .actions { flex-wrap: nowrap; flex-shrink: 0; margin-top: 0; } /* level with the back button */
+.bk-detail > .page-head > .back-btn, .page-head.one-line > .back-btn { flex-shrink: 1; white-space: nowrap; } /* in a wide font too: the day gives way, not the row */
+.page-head.one-line > .more-btn { flex-shrink: 0; } /* the stripboard's and the call sheet's heads too (1.7.6) */
+@media (max-width: 420px) { .bk-detail > .page-head, .bk-detail > .page-head > .actions, .page-head.one-line, .page-head.one-line > .actions { gap: 6px; } .bk-detail > .page-head .actions .btn, .page-head.one-line .actions .btn { padding-left: 10px; padding-right: 10px; } }
+.bk-tw { margin: 0 0 8px; }
+.bk-tw > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+.bk-tw .twirl-sub { white-space: normal; }
+.bk-tw > .twirl-body { grid-template-columns: minmax(0, 1fr); } .bk-tw .twirl-body .block { margin-bottom: 0; } /* the stage strip scrolls inside, never widens the box */
+.bk-tw .twirl-body > .sub > h4:first-child { margin-top: 4px; }
+.clock-live { color: var(--ok); font-weight: 700; font-variant-numeric: tabular-nums; } :root[data-scheme=light] .clock-live { color: color-mix(in srgb, var(--ok) 45%, var(--text)); } @media (prefers-color-scheme: light) { :root:not([data-scheme]) .clock-live { color: color-mix(in srgb, var(--ok) 45%, var(--text)); } } /* the green alone is 2:1 on a light fold */
+.bk-detail > .hero { margin-bottom: 10px; }
+/* The folds in groups (1.7.5): a quiet heading (the app's section label) over each group's folds, a little more room
+   above it than between two folds; the groups themselves are plain sections, not folds. */
+.bk-group-head { margin: 20px 2px 8px; color: color-mix(in srgb, var(--muted) 80%, var(--text)); } /* the muted alone is 4.35:1 on the light page */
+.bk-detail > .bk-group:first-of-type > .bk-group-head { margin-top: 14px; }
+.bk-group > .bk-tw:last-child { margin-bottom: 0; }
 .wx-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; align-items: center; margin-bottom: 10px; }
 .wx-ico { font-size: 2.6rem; line-height: 1; grid-row: 1 / -1; align-self: center; }
 .wx-main { display: grid; gap: 2px; min-width: 0; } .wx-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
@@ -884,10 +918,7 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 .pill.edit { color: var(--edit); border-color: var(--edit); } .pills { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .mini.edit { border-color: var(--edit); } .dots i.edit { background: var(--edit); }
 .day.edit-day { background: color-mix(in srgb, var(--edit) 12%, var(--card)); }
-.bk-work { margin: 4px 0 10px; }
-.bk-work > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
-.bk-work .twirl-sub { white-space: normal; }
-.bk-work > .twirl-body { padding-top: 4px; grid-template-columns: minmax(0, 1fr); } .bk-work .block { margin-bottom: 0; } /* the stage strip scrolls inside, never widens the box */
+.bk-work > .twirl-body { padding-top: 4px; }
 .check-all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 2px; } .check-all .check span { font-weight: 600; color: var(--muted); }
 .fold-more { margin-top: 6px; }
 .shot-group { margin-top: 6px; } .shot-group h4 { margin: 8px 0 2px; }
@@ -903,14 +934,8 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 @keyframes back-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); } 60% { box-shadow: 0 0 0 7px transparent; } }
 .back-btn:active { transform: scale(.96); }
 html[data-motion=off] .back-btn::after, html[data-motion=bar] .back-btn::after { animation: none; transform: none; opacity: 0; }
-@media (min-width: 1000px) { .bk-detail > #bk-hours, .bk-detail > .bk-tools-more, .bk-detail > .wx-card, .bk-detail > #bk-work { grid-column: 1 / -1; } }
 
 /* Bookings month: the tools as a grid of even tiles, and the calendar in a frame of its own */
-.subactions.bk-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px; }
-.subactions.bk-tiles > .btn { width: 100%; min-width: 0; min-height: 64px; flex-direction: column; justify-content: center; gap: 3px; padding: 8px 6px; font-size: .82rem; line-height: 1.15; text-align: center; white-space: normal; overflow-wrap: anywhere; background: var(--bg2); border: 2px solid color-mix(in srgb, var(--line) 55%, var(--muted)); border-radius: 12px; color: var(--text); }
-.subactions.bk-tiles > .btn:hover { border-color: var(--accent); }
-.subactions.bk-tiles .tile-ico { font-size: 1.35rem; line-height: 1; }
-@media (min-width: 700px) { .subactions.bk-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .cal-panel { padding: 10px 10px 12px; margin-bottom: 18px; border-radius: var(--radius); }
 .cal-panel .cal-nav { margin-bottom: 6px; } .cal-panel .cal-title { font-size: 1.05rem; }
 .bk-month > h3 { margin-top: 0; }
@@ -1034,13 +1059,12 @@ html[data-contrast=high] .bk-block, html[data-contrast=high] .bk-ev-any { border
   .bk-dayview > .page-head { grid-column: 1 / -1; }
   .bk-dayview > .cal-panel { grid-column: 1; grid-row: 2 / span 2; }
   .bk-dayview > h3 { grid-column: 2; grid-row: 2; margin: 0; align-self: center; } .bk-dayview > .list, .bk-dayview > .empty { grid-column: 2; grid-row: 3; grid-template-columns: 1fr; }
-  /* Day as the chosen view: the page's heading, tiles and Add from a link across the top, then the hours on the left,
-     the day's bookings and Next up beside them */
-  .bk-dayview.bk-day-chosen { grid-template-rows: auto auto auto auto auto auto 1fr; }
-  .bk-dayview.bk-day-chosen > .subactions { grid-column: 1 / -1; }
-  .bk-dayview.bk-day-chosen > .cal-panel { grid-row: 4 / span 4; }
-  .bk-dayview.bk-day-chosen > .bk-day-head { grid-row: 4; } .bk-dayview.bk-day-chosen > .bk-day-head + * { grid-row: 5; }
-  .bk-dayview.bk-day-chosen > .bk-next-head { grid-column: 2; grid-row: 6; margin: 18px 0 0; align-self: center; } .bk-dayview.bk-day-chosen > .bk-next-head + * { grid-column: 2; grid-row: 7; grid-template-columns: 1fr; }
+  /* Day as the chosen view: the page's heading (with More) across the top, then the hours on the left, the day's
+     bookings and Next up beside them */
+  .bk-dayview.bk-day-chosen { grid-template-rows: auto auto auto auto 1fr; }
+  .bk-dayview.bk-day-chosen > .cal-panel { grid-row: 2 / span 4; }
+  .bk-dayview.bk-day-chosen > .bk-day-head { grid-row: 2; } .bk-dayview.bk-day-chosen > .bk-day-head + * { grid-row: 3; }
+  .bk-dayview.bk-day-chosen > .bk-next-head { grid-column: 2; grid-row: 4; margin: 18px 0 0; align-self: center; } .bk-dayview.bk-day-chosen > .bk-next-head + * { grid-column: 2; grid-row: 5; grid-template-columns: 1fr; }
 }
 
 /* the PIN set-up screen (first start, or an existing user's next one), and forms inside a tutorial card */
@@ -1065,6 +1089,7 @@ html[data-contrast=high] .bk-block, html[data-contrast=high] .bk-ev-any { border
 /* press and hold a booking: a fill creeps across the bottom while the hold lasts, then the delete sheet opens */
 .holding { position: relative; overflow: hidden; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .holding::after { content: ''; position: absolute; left: 0; bottom: 0; height: 4px; width: 0; background: var(--danger); animation: hold-fill 3s linear forwards; pointer-events: none; }
+.hold-del { -webkit-touch-callout: none; } /* phones: a long press deletes (util.js holdDelete); no link menu over it */
 @keyframes hold-fill { to { width: 100%; } }
 .card.tap, .card.hero { touch-action: pan-y; }
 

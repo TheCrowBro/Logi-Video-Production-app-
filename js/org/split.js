@@ -3,12 +3,13 @@
 // split() takes every field of MONEY_SPLIT out of a record, and join() takes money from the money part only. Money
 // found in a core record is dropped and named, so a member without the Money key cannot plant a budget or a rate for
 // others to take as real. Pure; nothing given is changed.
-import { MONEY_SPLIT, FOREIGN, LIST_KIND } from './proto.js';
+import { MONEY_SPLIT, FOREIGN, LIST_KIND, PRIVATE } from './proto.js';
 
 const INERT = ['__proto__', 'constructor', 'prototype'];
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const rowId = r => (isObj(r) && typeof r.id === 'string' && r.id !== '' && !INERT.includes(r.id) ? r.id : null);
+const privateOf = kind => (typeof kind === 'string' && has(PRIVATE, kind) ? PRIVATE[kind] : []);
 const ruleOf = kind => (typeof kind === 'string' && has(MONEY_SPLIT, kind) ? MONEY_SPLIT[kind] : null);
 
 // split(kind, record) → { core, money }. money: null where the kind has none, or the record holds nothing to move.
@@ -18,8 +19,9 @@ export function split(kind, record) {
   const rule = ruleOf(kind);
   if (!rule || !isObj(record)) return { core: record, money: null };
   const core = {}, money = {}, rows = {};
+  const mine = privateOf(kind);
   for (const k of Object.keys(record)) {
-    if (INERT.includes(k)) continue;
+    if (INERT.includes(k) || mine.includes(k)) continue;                    // PRIVATE: kept on the device, never sealed
     if (rule.fields.includes(k)) { money[k] = record[k]; continue; }
     if (has(rule.rows, k) && Array.isArray(record[k])) {
       const fields = rule.rows[k], kept = {};
@@ -47,8 +49,9 @@ export function join(kind, core, money) {
   if (!rule || !isObj(core)) return { record: core, dropped: [] };
   const record = {}, dropped = [], part = isObj(money) ? money : {}, moneyRows = isObj(part.rows) ? part.rows : {};
   const drop = name => { if (!dropped.includes(name)) dropped.push(name); };
+  const mine = privateOf(kind);
   for (const k of Object.keys(core)) {
-    if (INERT.includes(k)) continue;
+    if (INERT.includes(k) || mine.includes(k)) continue;                    // PRIVATE: no device sends one; one that came is not taken
     if (rule.fields.includes(k)) { drop(k); continue; }
     if (has(rule.rows, k) && Array.isArray(core[k])) {
       const fields = rule.rows[k], from = has(moneyRows, k) && isObj(moneyRows[k]) ? moneyRows[k] : {};

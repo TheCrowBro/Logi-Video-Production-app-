@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { acceptTerms, openSetting } = require('../helpers.cjs');
+const { acceptTerms, openSetting, moreTool, openCallSheet, openBoard } = require('../helpers.cjs');
 const fs = require('fs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -26,9 +26,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.evaluate(() => import('./js/store.js').then(s => { const b = s.byId('bookings', window.__id); document.querySelectorAll('.card.tap').forEach(c => { if (c.textContent.includes(b.title)) c.click(); }); }));
   await page.waitForSelector('.bk-detail');
   await page.waitForFunction(() => /chance of rain/.test(document.querySelector('.bk-detail .wxline')?.textContent || ''), null, { timeout: 10000 }).then(() => ok('forecast line on the booking page', true, (document => '')(null))).catch(() => ok('forecast line on the booking page', false));
+  await page.locator('.bk-detail .wx-bar > summary').click(); // the weather line opens onto the card (spec 178)
   const wx = await page.locator('.bk-detail .wx-card').innerText();
   ok('the weather card reads well: the sky, the range, rain and wind', /Showers/.test(wx) && /9–14°C/.test(wx) && /60% chance of rain/.test(wx) && /wind to 24 km\/h \(gusts 45\)/.test(wx), wx.replace(/\n/g, ' | '));
-  await page.getByRole('button', { name: /Call sheet/ }).first().click(); await page.waitForSelector('.cs-page');
+  await openCallSheet(page); await page.waitForSelector('.cs-page');
   await page.waitForSelector('.cs-page .wxline button');
   await page.locator('.cs-page .wxline button').click(); await sleep(300);
   const cs = await page.evaluate(() => import('./js/store.js').then(s => s.byId('bookings', window.__id).callSheet));
@@ -96,20 +97,20 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('invoice lines can be built from the hours logged', Array.isArray(hoursLines) && hoursLines.length >= 1 && hoursLines[0].price === 600, JSON.stringify(hoursLines && hoursLines.map(l => [l.desc, l.qty, l.price])));
   await page.getByRole('button', { name: '‹ Booking' }).click(); await sleep(200);
   await page.locator('.bk-detail .page-head button').first().click(); await sleep(200); await page.getByRole('button', { name: 'Calendar' }).click(); await sleep(300);
-  await page.getByRole('button', { name: 'Money' }).click(); await page.waitForSelector('.sheet .stats');
+  await moreTool(page, /^Money\b/); await page.waitForSelector('.sheet .stats');
   const stats = await page.locator('.sheet .stats').innerText();
   ok('Money overview sums paid this year', /paid in 2026/.test(stats) && !/NaN/.test(stats), stats.replace(/\n/g, ' | '));
   // A 360-pixel phone with a big job on the books: every total and badge stays on screen.
   await page.keyboard.press('Escape'); await sleep(200);
   await page.evaluate(() => import('./js/store.js').then(s => { const doc = (n, status, extra) => ({ number: n, date: '2026-09-01', lines: [{ id: n + 'l', desc: 'Shoot days', qty: 12, price: 1850 }], taxRate: 0, taxLabel: 'Tax', notes: '', status, deposit: '', ...extra }); s.upsert('bookings', { id: 'wide-money', title: 'Feature documentary, second unit', client: 'Northern Lights Productions', date: '2026-10-01', status: 'Delivered', checks: {}, quote: doc('Q-9001', 'Sent', { until: '2026-12-01' }), invoice: doc('INV-9001', 'Sent', { due: '2026-10-16', payments: [] }) }); }));
   await page.setViewportSize({ width: 360, height: 900 }); await sleep(300);
-  await page.getByRole('button', { name: 'Money' }).click(); await page.waitForSelector('.sheet .stats'); await sleep(300);
+  await moreTool(page, /^Money\b/); await page.waitForSelector('.sheet .stats'); await sleep(300);
   const narrow = await page.evaluate(() => { const box = document.querySelector('.sheet .sheet-body').getBoundingClientRect(), all = [...document.querySelectorAll('.sheet .stat, .sheet .money-pills .pill')]; return { n: all.length, wide: /22,200/.test(document.querySelector('.sheet').innerText), out: all.filter(e => e.getBoundingClientRect().right > box.right + 0.5).map(e => e.textContent) }; });
   ok('on a 360-pixel phone, with five-figure amounts, the four totals and the quote and invoice badges all stay on screen', narrow.n >= 7 && narrow.wide && narrow.out.length === 0, JSON.stringify(narrow));
   await page.keyboard.press('Escape'); await sleep(200);
   await page.evaluate(() => import('./js/store.js').then(s => s.remove('bookings', 'wide-money')));
   await page.setViewportSize({ width: 420, height: 900 }); await sleep(200);
-  await page.getByRole('button', { name: 'Money' }).click(); await page.waitForSelector('.sheet .stats');
+  await moreTool(page, /^Money\b/); await page.waitForSelector('.sheet .stats');
   const [csv] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /Invoices \(CSV\)/ }).click()]);
   ok('invoice CSV export', /INV-0001/.test(fs.readFileSync(await csv.path(), 'utf8')));
   await page.keyboard.press('Escape'); await sleep(200);
@@ -201,7 +202,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.evaluate(() => import('./js/money.js').then(m => m.setBilling({ dueDays: 14, taxLabel: 'VAT' }))); await sleep(200);
   // The walkthrough's practice job is listed, but is not money: not in the totals, not in the accountant's file
   await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.showMonth())); await sleep(300);
-  const overview = async () => { await page.getByRole('button', { name: 'Money' }).click(); await page.waitForSelector('.sheet .stats'); const t = (await page.locator('.sheet .stats').innerText()).replace(/\s+/g, ' '); return t; };
+  const overview = async () => { await moreTool(page, /^Money\b/); await page.waitForSelector('.sheet .stats'); const t = (await page.locator('.sheet .stats').innerText()).replace(/\s+/g, ' '); return t; };
   const sumsBefore = await overview(); await page.keyboard.press('Escape'); await sleep(200);
   await page.evaluate(() => import('./js/store.js').then(s => { const today = new Date().toISOString().slice(0, 10), doc = (number, status, more) => ({ number, date: today, lines: [{ id: number, desc: 'Practice day', qty: 1, unit: 'day', price: 720 }], taxRate: 0, taxLabel: 'VAT', status, ...more });
     s.upsert('bookings', { id: 'practice-x', practice: true, title: 'Practice job (delete when done)', client: 'Sample client', date: today, status: 'Delivered', crew: [], gear: [], stakeholders: [], quote: doc('Q-PRACTICE', 'Accepted'), invoice: doc('INV-PRACTICE', 'Sent', { due: today, payments: [{ id: 'pp', date: today, amount: 360, method: 'Bank transfer' }] }) }); }));
@@ -233,7 +234,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const d0 = new Date(), pad2 = n => String(n).padStart(2, '0');
   ok('next service is a year after the clean', due === `${d0.getFullYear() + 1}-${pad2(d0.getMonth() + 1)}-${pad2(d0.getDate())}`, due);
   await page.keyboard.press('Escape'); await sleep(200);
-  const [csv2] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Asset register (CSV)' }).click()]);
+  await page.locator('#page .more-btn').scrollIntoViewIfNeeded(); await sleep(150); // the page is scrolled down to the item; More is reached on screen, as a person would
+  const [csv2] = await Promise.all([page.waitForEvent('download'), moreTool(page, 'Asset register (CSV)')]);
   ok('asset register carries warranty, firmware and last service', /Warranty until/.test(fs.readFileSync(await csv2.path(), 'utf8')) && /2\.10/.test(fs.readFileSync(await csv2.path(), 'utf8')));
   // where it is
   await page.locator(`.gear-card:has-text("${gName}") .loc-chip`).click(); await page.waitForSelector('.sheet form');
@@ -245,7 +247,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const shown = await page.locator('.gear-card').allInnerTexts();
   ok('the place chip filters the list to items in that place', shown.length >= 1 && shown.every(t => /📍 Van/.test(t)), shown.length + ' cards');
   await page.locator('.loc-chips .chip:has-text("Anywhere")').click(); await sleep(300);
-  const [csv3] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Asset register' }).click()]);
+  await page.locator('#page .more-btn').scrollIntoViewIfNeeded(); await sleep(150);
+  const [csv3] = await Promise.all([page.waitForEvent('download'), moreTool(page, 'Asset register')]);
   const reg = fs.readFileSync(await csv3.path(), 'utf8');
   ok('the asset register has a Where column with the place', /"Where"/.test(reg) && new RegExp(`"${gName}".*"Van"`).test(reg));
 
@@ -300,7 +303,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     ok('a kit of four lights reads one light once only one is owned', /1 item · \$100/.test(kit) && !/×4/.test(kit), kit);
     await p.getByRole('tab', { name: /^Items/ }).click(); await sleep(250);
     // the asset register keeps the line breaks of a note, and Vdex reads them back
-    const [reg2] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Asset register (CSV)' }).click()]);
+    const [reg2] = await Promise.all([p.waitForEvent('download'), moreTool(p, 'Asset register (CSV)')]);
     const regText = fs.readFileSync(await reg2.path(), 'utf8');
     const back = await p.evaluate(text => import('./js/table-read.js').then(async T => (await T.readTableText(text)).sheets[0].rows.some(r => r.cells.includes('Line one\nLine two'))), regText);
     ok('a note of two lines is two lines in the asset register, and read back as two', /"Line one\r?\nLine two"/.test(regText) && back, String(back));

@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { acceptTerms, openSetting, menuClick } = require('../helpers.cjs');
+const { acceptTerms, openSetting, menuClick, moreTool } = require('../helpers.cjs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -77,7 +77,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // ---- a new booking from the template ----
   await page.evaluate(() => window.logiGo('bookings')); await sleep(400);
-  await page.getByRole('button', { name: 'From template' }).first().click(); await page.waitForSelector('.sheet .card.tap');
+  await moreTool(page, 'From template'); await page.waitForSelector('.sheet .card.tap');
   await page.locator('.sheet .card.tap', { hasText: 'Car shoot' }).click(); await page.waitForSelector('.sheet form');
   const bf = page.locator('.sheet').last();
   const pre = { type: await bf.locator('.field:has(label:has-text("Job type")) select').inputValue(), start: await bf.locator('input[data-key="start"]').inputValue(), end: await bf.locator('input[data-key="end"]').inputValue(), brk: await bf.locator('input[data-key="breakMinutes"]').inputValue(), kit: await bf.locator('.field:has(label:has-text("Kits")) input[type=checkbox]').first().isChecked(), crew: await bf.locator('.field:has(label:has-text("Crew")) input[type=checkbox]').first().isChecked() };
@@ -89,10 +89,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('saved booking carries the template extras: deliverables with due dates, shots, call sheet schedule and dress code', b.type === tpls[0].id && b.deliverables.length === 2 && b.deliverables[0].due === '2026-12-19' && b.deliverables[1].due === '2026-12-26' && b.shots.length === 2 && b.callSheet.schedule.length === 1 && b.callSheet.dress === 'Hi-vis, no logos', JSON.stringify({ due: b.deliverables.map(d => d.due), shots: b.shots.length }));
   const detail = await page.locator('.bk-detail').evaluate(el => el.textContent);
   ok('booking page shows the template name and its checklists', /Car shoot/.test(detail) && /Treatment and shot list approved/.test(detail));
-  ok('Apply template items reports nothing missing', await page.getByRole('button', { name: 'Apply template items' }).click().then(() => page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Nothing missing/.test(t.textContent)), null, { timeout: 5000 })).then(() => true).catch(() => false));
+  ok('Apply template items reports nothing missing', await moreTool(page, 'Apply template items', '.bk-detail').then(() => page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Nothing missing/.test(t.textContent)), null, { timeout: 5000 })).then(() => true).catch(() => false));
 
   // ---- save an existing booking as a template ----
-  await page.getByRole('button', { name: 'Save as template' }).click(); await page.waitForSelector('.sheet form');
+  await moreTool(page, 'Save as template', '.bk-detail'); await page.waitForSelector('.sheet form');
   const sf = page.locator('.sheet').last();
   const prefill = { name: await sf.locator('input[data-key="name"]').inputValue(), start: await sf.locator('input[data-key="start"]').inputValue(), rows: await sf.locator('.field:has(label:has-text("Deliverables")) .row-edit').count(), due: await sf.locator('.field:has(label:has-text("Deliverables")) .row-edit').first().locator('input').nth(2).inputValue() };
   ok('Save as template pre-fills from the booking, with due dates as days after the shoot', /Coupe launch film template/.test(prefill.name) && prefill.start === '06:00' && prefill.rows === 2 && prefill.due === '14', JSON.stringify(prefill));

@@ -4,6 +4,7 @@
 // added by hand. Strips are dragged by their handle (or moved with the arrow keys) between days; a day break strip
 // ends each day and shows its total pages, as on a paper board. Loaded on first use.
 import { h, sheet, toast, uid, fmtLong, fmtShort, announce, backBtn } from './util.js';
+import * as U from './util.js';
 import { byId, update } from './store.js';
 import { openForm } from './form.js';
 import { docxToLines, textToLines, buildScript, SAMPLE_SCRIPT } from './docx.js';
@@ -127,7 +128,7 @@ const castOrder = scenes => { const seen = new Map(); scenes.forEach((s, i) => s
 
 /* ---------------------------------- saving ---------------------------------- */
 function saveBoard(b, fn) {
-  update(d => {
+  return update(d => {
     const x = d.bookings.find(y => y.id === b.id); if (!x) return;
     const bd = boardOf(x); fn(bd);
     x.board = { list: bd.list, cast: bd.cast, updatedAt: Date.now() }; x.updatedAt = Date.now();
@@ -136,6 +137,10 @@ function saveBoard(b, fn) {
 const current = b => byId('bookings', b.id) || b;
 // The strip control that had the keyboard focus (a handle or a strip), so it gets it back after each redraw.
 const UI = { focus: null };
+const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
+// More (util.js 1.7.1); a page still on an older util.js gets the tools as a row of buttons.
+const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
+const dropItem = (b, id) => { focusNeighbour(b, id); return saveBoard(b, bd => { bd.list = bd.list.filter(x => x.id !== id); }); };
 const focusNeighbour = (b, id) => { const l = boardOf(current(b)).list, i = l.findIndex(x => x.id === id), n = l[i + 1] || l[i - 1]; UI.focus = n ? 'h' + n.id : 'add'; };
 const dayOfItem = (plan, id) => { const d = plan.days.find(x => x.items.some(i => i.id === id)); return d ? d.n : 0; };
 // Moves an item to the end of a day (0: unscheduled), keeping everything else in order.
@@ -492,44 +497,46 @@ export function stripboardPage(b, go) {
           h('button', { class: 'icon-btn sb-break-x', type: 'button', 'data-fk': 'x' + x.id, 'aria-label': `Remove day ${day.n}`, title: 'Remove this day', onclick: () => removeBreak(b, x.id, day.n, last) }, '✕'),
           last && h('div', { class: 'sb-pool-head', role: 'heading', 'aria-level': '2' }, `Not scheduled yet${plan.unscheduled ? ` · ${plan.unscheduled} scene${plan.unscheduled === 1 ? '' : 's'}` : ': drag scenes up into a day'}`)));
       } else if (x.type === 'banner') {
-        out.push(h('li', { class: 'sb-banner', 'data-id': x.id }, handle(x), h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editBanner(b, x) }, x.text || 'Banner')));
+        out.push(h('li', { class: 'sb-banner', 'data-id': x.id }, handle(x), holdDel(h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editBanner(b, x) }, x.text || 'Banner'), 'banner', x.text || 'Banner', () => dropItem(b, x.id))));
       } else {
         const nums = castNumbers(x.cast, cast);
         out.push(h('li', { class: 'sb-strip ' + stripClass(x), 'data-id': x.id },
           handle(x),
-          h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editScene(b, x), 'aria-label': `Scene ${x.scene || 'without a number'}, ${ieOf(x) || 'no INT or EXT'} ${tod(x)}, ${x.set || 'no set'}${x.desc ? ', ' + x.desc : ''}, ${fmtEighths(x.eighths)} page${x.eighths === 8 ? '' : 's'}${nums.length ? ', cast ' + nums.join(', ') : ''}. Edit` },
+          holdDel(h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editScene(b, x), 'aria-label': `Scene ${x.scene || 'without a number'}, ${ieOf(x) || 'no INT or EXT'} ${tod(x)}, ${x.set || 'no set'}${x.desc ? ', ' + x.desc : ''}, ${fmtEighths(x.eighths)} page${x.eighths === 8 ? '' : 's'}${nums.length ? ', cast ' + nums.join(', ') : ''}. Edit` },
             h('span', { class: 'sb-num' }, x.scene || '—'),
             h('span', { class: 'sb-ie' }, [ieOf(x) || '—', tod(x)].join(' · ')),
             h('span', { class: 'sb-set' }, x.set || '—'),
             h('span', { class: 'sb-desc' }, x.desc || ''),
             h('span', { class: 'sb-cast' }, nums.length ? 'Cast ' + nums.join(', ') : ''),
-            h('span', { class: 'sb-pages' }, fmtEighths(x.eighths)))));
+            h('span', { class: 'sb-pages' }, fmtEighths(x.eighths))), 'scene', `Scene ${x.scene || 'without a number'}${x.set ? ' · ' + x.set : ''}`, () => dropItem(b, x.id))));
       }
     }
     return out;
   };
   list.replaceChildren(...items());
   const empty = !plan.scenes.length, missing = shootDayCount(b) - plan.days.length;
+  // The board's less-used tools in ⋯ More (1.7.6), so the top of the page is ‹ Booking, More and the two ways to add scenes.
+  const more = moreOr([
+    { ico: '＋', label: 'Add a banner', sub: 'A line across the board, such as a company move', onclick: () => editBanner(b, null) },
+    { ico: '＋', label: 'Add a day', sub: 'Another shooting day at the end of the board', onclick: () => addDay(b) },
+    !empty && { ico: '⚖', label: 'Spread over the days', sub: 'Share the scenes out evenly by pages, in their order', onclick: () => spread(b) },
+    !empty && { ico: '↕', label: 'Group unscheduled by location', sub: 'Put the scenes not scheduled yet at the same set together', onclick: () => sortPool(b) },
+    !empty && { ico: '👥', label: `Cast (${cast.length})`, sub: 'Number, rename or remove the people in the scenes', onclick: () => editCast(b) },
+    !empty && { ico: '🖨', label: 'Print the board', sub: 'One line per scene, with the cast list', onclick: () => printElement(boardDoc(current(b))) },
+  ], { name: 'More stripboard tools', fk: 'sb-more' });
   const root = h('div', { class: 'sb-page' },
-    h('div', { class: 'page-head' }, backBtn('Booking', () => { UI.focus = null; go({ view: 'booking', id: b.id }); })),
+    h('div', { class: 'page-head one-line' }, backBtn('Booking', () => { UI.focus = null; go({ view: 'booking', id: b.id }); }), more),
     h('h1', null, 'Stripboard & shot list'), h('div', { class: 'muted' }, [b.title, b.client].filter(Boolean).join(' · ')),
     b.shotImportReview && h('div', { class: 'warn small review-note' }, `⚠ ${b.shotImportReview.scenes} scene${b.shotImportReview.scenes === 1 ? '' : 's'} came from a shot list: check the scene numbers, interior or exterior and time of day (guessed where the heading left them out) and the page counts (set to 1/8, as a shot list has no pages). `, h('button', { class: 'btn ghost small', onclick: () => update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x.shotImportReview; x.updatedAt = Date.now(); } }) }, 'Checked')),
     h('p', { class: 'status-line' }, empty ? 'No scenes yet' : `${plan.scenes.length} scene${plan.scenes.length === 1 ? '' : 's'} · ${fmtEighths(plan.eighths)} pages · ${plan.days.length} shooting day${plan.days.length === 1 ? '' : 's'}${plan.unscheduled ? ` · ${plan.unscheduled} not scheduled yet` : ''}`),
     h('div', { class: 'actions sb-tools' },
       h('button', { class: 'btn ' + (empty ? 'primary' : 'ghost'), 'data-fk': 'import', onclick: () => openImport(b) }, '📄 Scenes from a script'),
-      h('button', { class: 'btn ghost', 'data-fk': 'add', onclick: () => editScene(b, null) }, '＋ Scene'),
-      h('button', { class: 'btn ghost small', 'data-fk': 'banner', onclick: () => editBanner(b, null) }, '＋ Banner'),
-      h('button', { class: 'btn ghost small', 'data-fk': 'day', onclick: () => addDay(b) }, '＋ Day')),
-    !empty && h('div', { class: 'actions sb-tools2' },
-      h('button', { class: 'btn ghost small', 'data-fk': 'spread', onclick: () => spread(b) }, '⚖ Spread over the days'),
-      h('button', { class: 'btn ghost small', 'data-fk': 'sort', onclick: () => sortPool(b) }, '↕ Group unscheduled by location'),
-      h('button', { class: 'btn ghost small', 'data-fk': 'cast', onclick: () => editCast(b) }, `👥 Cast (${cast.length})`),
-      h('button', { class: 'btn ghost small', 'data-fk': 'print', onclick: () => printElement(boardDoc(current(b))) }, '🖨 Print')),
+      h('button', { class: 'btn ghost', 'data-fk': 'add', onclick: () => editScene(b, null) }, '＋ Scene')),
     h('div', { class: 'sb-legend', role: 'group', 'aria-label': 'Strip colours' }, LEGEND.map(([c, t]) => h('span', { class: 'sb-chip ' + c }, t))),
-    empty && h('p', { class: 'small muted' }, 'Start from the script, and each scene becomes a strip under "Not scheduled yet". Drag strips by their ⠿ handle into a day (or tap the handle for options), or press ⚖ Spread over the days. Each "End of day" strip adds up its pages.'),
+    empty && h('p', { class: 'small muted' }, 'Start from the script, and each scene becomes a strip under "Not scheduled yet". Drag strips by their ⠿ handle into a day (or tap the handle for options), or use ⋯ More → ⚖ Spread over the days. Each "End of day" strip adds up its pages.'),
     plan.days.length > shootDayCount(b) && h('p', { class: 'small muted' }, `The board has more shooting days than the booking's ${shootDayCount(b)}; days without a date follow on. Change the booking's end date to give them dates.`),
     missing > 0 && plan.days.length > 0 && h('p', { class: 'small muted' }, `The booking has ${shootDayCount(b)} days but the board has ${plan.days.length}. `, h('button', { class: 'btn ghost small', onclick: () => addMissingDays(b, missing) }, `Add the missing day${missing === 1 ? '' : 's'}`)),
-    !plan.days.length && h('p', { class: 'warn' }, 'There are no shooting days: ＋ Day adds one.'),
+    !plan.days.length && h('p', { class: 'warn sb-no-days' }, 'There are no shooting days yet. ', h('button', { class: 'btn ghost small', 'data-fk': 'day-warn', onclick: () => { UI.focus = 'add'; addDay(b); } }, '＋ Add a day')),
     list,
     h('section', { class: 'block', id: 'sb-shots' }, h('h3', null, 'Shot list'), shotsBlock(b)));
   // Keep track of the focused control, and give it back after a redraw replaced it.

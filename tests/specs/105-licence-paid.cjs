@@ -7,7 +7,7 @@
 // covering a device, and not for someone who only had the trial; and links or QR codes that pass on the contact card
 // or equipment are made during the trial and with a licence, and after the trial only with one.
 const { chromium } = require('playwright');
-const { acceptTerms, openSetting, menuClick, shopSign } = require('../helpers.cjs');
+const { acceptTerms, openSetting, menuClick, shopSign, moreTool } = require('../helpers.cjs');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
 const URL = process.env.VDEX_URL || 'http://localhost:8123/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -315,7 +315,7 @@ const DAY = 86400e3;
       out.cardLink = await page.locator('.sheet textarea.share-link').count() > 0; out.cardAsk = await page.locator('.licence-needed').innerText({ timeout: 1500 }).catch(() => '');
       await closeSheets(page);
       await page.evaluate(() => window.logiGo('gear')); await sleep(500);
-      await page.locator('#page button', { hasText: '📤 Share…' }).click(); await sleep(500);
+      await moreTool(page, 'Share…'); await sleep(500); // Equipment → More → Share…
       if (await page.locator('.sheet button', { hasText: 'Make the link' }).count()) { await page.locator('.sheet button', { hasText: 'Make the link' }).click(); await sleep(800); }
       out.gearLink = await page.locator('.sheet textarea.share-link').count() > 0; out.gearCode = await page.locator('.sheet .share-qr svg').count() > 0; out.gearAsk = await page.locator('.licence-needed').innerText({ timeout: 1500 }).catch(() => '');
       await closeSheets(page);

@@ -2,7 +2,7 @@
 // trip, Google's and Microsoft's sign-in windows (stood in for), undo on a cancelled sign-in, a developer's own key,
 // Nextcloud's shortcut and folder creation, the calendar panel, and the "not switched on yet" state.
 const { chromium } = require('playwright');
-const { acceptTerms, menuClick, openMenu } = require('../helpers.cjs');
+const { acceptTerms, menuClick, openMenu, moreTool } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -181,8 +181,9 @@ const preflight = route => route.request().method() === 'OPTIONS' && (route.fulf
   await roundTrip(page, () => page.locator('.sheet button:has-text("Sign in again")').click());
   ok('signing in again names the account instead of asking which one', msAuth.searchParams.get('login_hint') === 'sam@contoso.example' && !msAuth.searchParams.get('prompt'));
   ok('…and OneDrive carries on, reading its copy back through the download address', (await synced(page)) && odDownloads >= 1, 'downloads ' + odDownloads);
-  // Outlook calendar on top: the OneDrive sign-in is reused, consent for the calendar is asked once
-  await page.evaluate(() => import('./js/calendar.js').then(m => m.openCalendarSheet())); await page.waitForSelector('.sheet .cloud-choice');
+  // Outlook calendar on top: the OneDrive sign-in is reused, consent for the calendar is asked once. The choice is
+  // hidden in the app for now (calendar.js OUTLOOK_SYNC_SHOWN); its code is kept and still tested with the test switch.
+  await page.evaluate(() => { window.__vdexOutlookSync = true; return import('./js/calendar.js').then(m => m.openCalendarSheet()); }); await page.waitForSelector('.sheet .cloud-choice');
   await roundTrip(page, () => page.locator('.sheet .cloud-choice[data-svc="microsoft"] button').click());
   let cs = {}; for (let i = 0; i < 60; i++) { cs = await page.evaluate(() => import('./js/store.js').then(s => s.db.calSync || {})); if (cs.calendarId) break; await sleep(250); }
   const calErr = await page.evaluate(() => import('./js/calendar.js').then(m => m.calState.status + ' ' + m.calState.error));
@@ -224,7 +225,12 @@ const preflight = route => route.request().method() === 'OPTIONS' && (route.fulf
   // Calendar: one tap, no key boxes
   await page.evaluate(() => import('./js/calendar.js').then(m => m.openCalendarSheet())); await page.waitForSelector('.sheet .cloud-choice');
   const cal = await page.evaluate(() => [...document.querySelectorAll('.sheet .cloud-choice')].map(c => [c.dataset.svc, !c.querySelector('button').disabled]));
-  ok('the calendar panel offers Google and Outlook as one-tap connections', JSON.stringify(cal) === '[["google",true],["microsoft",true]]' && (await page.locator('.sheet input[aria-label*="client"]').count()) === 0, JSON.stringify(cal));
+  ok('the calendar panel offers Google as a one-tap connection, with Outlook hidden for now and no stray "false"', JSON.stringify(cal) === '[["google",true]]' && (await page.locator('.sheet input[aria-label*="client"]').count()) === 0 && !/\bfalse\b/.test(await page.locator('.sheet').last().innerText()), JSON.stringify(cal));
+  await closeSheet(page);
+  await page.evaluate(() => { window.__vdexOutlookSync = true; return import('./js/calendar.js').then(m => m.openCalendarSheet()); }); await page.waitForSelector('.sheet .cloud-choice');
+  const cal2 = await page.evaluate(() => [...document.querySelectorAll('.sheet .cloud-choice')].map(c => [c.dataset.svc, !c.querySelector('button').disabled]));
+  ok('…and its code is kept: switched on, Outlook is offered beside Google', JSON.stringify(cal2) === '[["google",true],["microsoft",true]]', JSON.stringify(cal2));
+  await page.evaluate(() => { window.__vdexOutlookSync = false; });
   await page.locator('.sheet label.check input[type=checkbox]').check(); await sleep(500);
   ok('with Nextcloud the feed says to share the file from the server, and offers no link button that can’t work', /Share that file from your server/.test(await page.locator('.sheet').innerText()) && (await page.locator('.sheet button:has-text("Get the subscription link")').count()) === 0);
   await page.locator('.sheet label.check input[type=checkbox]').uncheck(); await sleep(300);
@@ -428,7 +434,7 @@ const preflight = route => route.request().method() === 'OPTIONS' && (route.fulf
       ok(`an equipment import made while the copy is ${off > 0 ? 'ahead of this device\'s clock' : 'in step with it'} is taken back by its Undo`, undo === '2,2,0,0', undo);
       await st(Q.page, (s, bd) => { s.update(d => { const b = d.bookings.find(x => x.id === 'b2'); b.board = { ...bd, updatedAt: Date.now() }; b.callSheet = { generalCall: '08:00', version: 1, editedAt: Date.now() }; b.updatedAt = Date.now(); }); }, scene(1));
       await Q.page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('b2', { view: 'callsheet' })));
-      await Q.page.locator('button', { hasText: 'Mark as sent' }).first().click();
+      await moreTool(Q.page, 'Mark as sent'); // in the call sheet's ⋯ More since 1.7.6
       await Q.page.waitForFunction(() => import('./js/store.js').then(s => !!(s.byId('bookings', 'b2').callSheet || {}).sentAt));
       const sheet = () => Q.page.evaluate(() => Promise.all([import('./js/store.js'), import('./js/callsheet.js')]).then(([s, c]) => c.sheetState(s.byId('bookings', 'b2'))));
       const sentThen = await sheet(), line = (await Q.page.locator('.status-line').first().innerText()).replace(/\s+/g, ' ');
