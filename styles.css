@@ -1431,3 +1431,10 @@ body:has(.prompter) .update-bar, body:has(.prompter) .licence-bar, body:has(.pro
 @media (max-width: 360px) { .org-switch { padding: 0 6px; } .org-switch-name { display: none; } .org-switch-chip { display: inline-flex; } }
 .tab-badge { flex: none; min-width: 1.7em; padding: 1px 6px; margin-right: 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .78rem; font-weight: 800; text-align: center; }
 /* ---- end org: people ---- */
+/* ---- Paste a date and Copy dates & times (js/paste-date.js, 1.7.8) ---- */
+.field .pd-fill { justify-self: start; align-self: flex-start; width: auto; margin-top: 6px; }
+.pd-sheet .pd-text, .pd-copy { width: 100%; box-sizing: border-box; resize: vertical; }
+.pd-sheet .card-row label { font-weight: 600; }
+.pd-reads { margin: 0; overflow-wrap: anywhere; }
+.pd-notes:empty { display: none; }
+.pd-ambiguous { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

@@ -33,7 +33,7 @@ const WORDS = {
   expired: 'This invitation has run out. Ask your admin to invite you again.',
   'not-found': 'That invitation is not there any more. Ask your admin to invite you again.',
   seats: 'Every seat of this team is taken. Ask your admin.', 'over-seats': 'This team has more members than seats. Ask your admin.',
-  'read-only': 'This team is read-only. Ask your admin.',
+  'read-only': 'This team is read-only: its subscription has ended. Ask your admin.',
   'not-ready': 'Teams are switched off for now. Try again later.', closed: 'Teams are switched off for now. Try again later.',
   unauthorised: 'Your sign-in has run out. Close this and start again.',
   removed: 'You are no longer in this team.', ended: 'This team has been deleted.',
@@ -345,83 +345,6 @@ function recover(F, tid) {
     field('org-recover', 'Recovery key', box, 'Any spacing, and capitals or small letters, will do.'),
     h('div', { class: 'actions' }, go, closeBtn(F)));
 }
-
-/* ------------------------------------------------ signing in again ------------------------------------------------ */
-// signInAgain(t): this device's sign-in to its team was refused by the server (it ran out, or was ended there): the
-// member signs in again with their address, as a second device of theirs would, and this device carries on as it was,
-// with what waited to be sent (js/org/shell.js signedIn). An address that is not this device's member in this team
-// is signed out again at once, and said.
-export async function signInAgain(t) {
-  if (!t) return undefined;
-  if (flow && flow.alive && flow.S.again) return flow.closed;
-  const F = begin('Sign in again'); F.S.again = true;
-  const mine = (() => { try { const m = t.member(t.me.mid); return (m && m.email) || ''; } catch { return ''; } })();
-  const n = t.name || 'your team';
-  const address = (text = '') => {
-    const email = h('input', { id: 'org-email', type: 'email', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: false, value: F.S.email || mine, maxlength: 254 });
-    const send = act(F, 'Email me a code', async () => {
-      const to = email.value.trim().toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { email.focus(); throw said('Type your email address first.'); }
-      const m = await load(); m.api.signIn.kind = app();
-      const r = await m.api.signIn.start(to, 'join');
-      F.S.email = to; F.S.left = r.left; code();
-    });
-    onEnter(email, send);
-    F.step('Sign in again',
-      h('p', null, `Sign in to ${n} again with your email address. Vdex emails you a 6-digit code to check it is yours.`),
-      h('p', { class: 'muted small' }, 'What you changed on this device is kept, and goes to the team once you have signed in.'),
-      field('org-email', 'Your email address', email),
-      h('div', { class: 'actions' }, send, closeBtn(F, 'Not now')));
-    if (text) F.say(text);
-  };
-  const code = () => {
-    const box = h('input', { id: 'org-code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 8, spellcheck: false });
-    const go = act(F, 'Continue', async () => {
-      const typed = box.value.replace(/\D/g, '');
-      if (typed.length !== 6) { box.focus(); throw said('Type the 6 digits from the email.'); }
-      const m = await load(), s = await m.api.signIn.verify(F.S.email, typed, 'join');
-      if (s.tid !== t.tid || s.mid !== t.me.mid) {
-        // (signed in as somebody else, or as an address that is not in this team: that sign-in is not kept)
-        await m.api.signOut();
-        // The member's own address, no longer this device's member in this team (removed, then invited again: the
-        // invitation is why a code came): asking for the same address again would go round, so the way out is said.
-        if (mine && F.S.email === mine) return noLonger(s);
-        return address(`${F.S.email} is not the address this device is in ${n} with.${mine ? ` Sign in with ${mine}.` : ' Sign in with the address your admin invited.'}`);
-      }
-      F.close();
-      m.shell.signedIn(t);
-      toast(`You are signed in to ${n} again.`);
-      return undefined;
-    });
-    const again = act(F, 'Send a new code', async () => { const m = await load(); const r = await m.api.signIn.start(F.S.email, 'join'); F.S.left = r.left; code(); F.say(r.left > 0 ? 'A new code is on its way.' : NO_CODES); }, 'btn ghost');
-    onEnter(box, go);
-    F.step('Check your email',
-      h('p', null, `Vdex sent a 6-digit code to ${F.S.email}. It can take a few minutes: check your spam folder too.`),
-      F.S.left === 0 ? h('p', { class: 'org-last', role: 'status' }, NO_CODES) : null,
-      field('org-code', 'The 6-digit code', box),
-      h('div', { class: 'actions' }, go, F.S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => address() }, 'Use another address')),
-      // (a removed member, or one whose team was deleted, gets no code unless invited again: the way out that needs none)
-      h('p', { class: 'muted small' }, `If no email comes, you may no longer be in ${n}, or it may have been deleted.`),
-      h('div', { class: 'actions' }, removeBtn()));
-  };
-  const removeBtn = () => h('button', { class: 'btn ghost', type: 'button', onclick: async () => { F.close(); (await load()).shell.removeAsk(); } }, `Remove ${n} from this device`);
-  // s: the sign-in just made with the member's own address, and not kept. In this team again as a new member (joined
-  // again on another device), or not in it at all, with or without an invitation.
-  const noLonger = s => {
-    const again = s.tid === t.tid, invited = !again && (s.invitations || []).length > 0, who = F.S.email;
-    F.step(again ? `Join ${n} again` : `You are no longer in ${n}`,
-      h('p', null, again ? `${who} is in ${n} again, as a new member, so this device’s copy of ${n} is from before and cannot sign in again.`
-        : `${who} is no longer in ${n}, so this device cannot sign in to it again.`),
-      h('p', null, again ? `To use ${n} here, remove it from this device, then join again (Settings → Account → Join a team).`
-        : invited ? `${who} has an invitation waiting. To use it, remove ${n} from this device, then join with the invitation (Settings → Account → Join a team).`
-          : `If your admin invites you again, remove ${n} from this device, then join with the invitation.`),
-      h('p', { class: 'muted small' }, 'Your own Vdex is not touched.'),
-      h('div', { class: 'actions' }, removeBtn(), closeBtn(F, 'Not now')));
-  };
-  address();
-  return F.closed;
-}
-
 // newKey(team, F?): a new recovery key for a team whose key has just been used. Shown, typed back, then sent.
 export async function newKey(t, F) {
   await css('shell');

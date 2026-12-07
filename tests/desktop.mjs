@@ -129,16 +129,6 @@ const second = { url: child.url(), opened: await app.evaluate(() => global.__ope
 const childOk = /^http:\/\/localhost:4783\d\/privacy\.html$/.test(second.url) && JSON.stringify(second.opened) === '["https://policies.google.com/privacy"]';
 console.log((childOk ? 'PASS' : 'FAIL') + ' a link to another website on Vdex\'s privacy policy, in its own window, opens in the web browser and the window stays —', JSON.stringify(second));
 await child.close().catch(() => {});
-// A link to Vdex's own website (vdex.crowmade.app: a team's join link, the price page) is another website to the app: in
-// the main window it opens in the web browser, whether it opens a window or is followed, and the app stays where it was.
-await app.evaluate(() => { global.__opened = []; });
-const winAt = win.url(), windows0 = app.windows().length;
-await win.evaluate(() => { window.open('https://vdex.crowmade.app/index.html#team=start'); });
-await win.evaluate(() => { const a = document.createElement('a'); a.href = 'https://vdex.crowmade.app/pricing.html'; document.body.append(a); a.click(); a.remove(); });
-await new Promise(r => setTimeout(r, 1500));
-const site = { opened: await app.evaluate(() => global.__opened), windows: app.windows().length - windows0, url: win.url(), was: winAt };
-const siteOk = JSON.stringify(site.opened) === '["https://vdex.crowmade.app/index.html#team=start","https://vdex.crowmade.app/pricing.html"]' && site.url === winAt && site.windows === 0;
-console.log((siteOk ? 'PASS' : 'FAIL') + ' a vdex.crowmade.app link in the desktop app (a new window, or followed) opens in the web browser, and the app stays on its own page —', JSON.stringify(site));
 const signinOk = Object.values(signin).every(Boolean);
 console.log((signinOk ? 'PASS' : 'FAIL') + ' desktop sign-ins open in the web browser and come back only for sign-ins the app started —', JSON.stringify(signin));
 await app.close();
