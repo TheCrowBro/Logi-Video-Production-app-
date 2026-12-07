@@ -71,14 +71,14 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('printing marks the sheet as sent', /Sent/.test(await page.locator('.cs-page .status-line').innerText()));
 
   // Save PDF: a real PDF file
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save PDF' }).click()]);
+  const [dl] = await Promise.all([page.waitForEvent('download'), moreTool(page, 'Save PDF')]);
   const pdfPath = S + '/callsheet-browser.pdf'; await dl.saveAs(pdfPath);
   const pdf = fs.readFileSync(pdfPath).toString('latin1');
   const start = Number(pdf.slice(pdf.lastIndexOf('startxref') + 10).trim().split(/\s/)[0]);
   ok('PDF file is well formed and carries the schedule and crew', /^%PDF-1\.4/.test(pdf) && pdf.slice(start, start + 4) === 'xref' && /First interview/.test(pdf) && /sam@example\.com/.test(pdf) && /06:30/.test(pdf), dl.suggestedFilename() + ', ' + pdf.length + ' bytes');
   const emailHref = await page.locator('.cs-page a', { hasText: 'Email crew' }).getAttribute('href');
   ok('Email crew is addressed to the crew', /^mailto:[^?]+@[^?]+,[^?]+@/.test(emailHref));
-  const [dl2] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Web page' }).click()]);
+  const [dl2] = await Promise.all([page.waitForEvent('download'), moreTool(page, 'Web page')]);
   ok('Web page file saved', /\.html$/.test(dl2.suggestedFilename()));
 
   // Back to the booking; the button there shows the state; the list shows it too
@@ -159,7 +159,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.evaluate(() => import('./js/store.js').then(s => s.update(d => { const t = Date.now() + 20 * 60e3; d.bookings.push({ id: 'cf-ahead', title: 'Written ahead', date: '2026-12-08', status: 'Confirmed', stakeholders: [], crew: [], gear: [], callSheet: { generalCall: '08:00', lunch: '13:00', version: 1, editedAt: t }, updatedAt: t }); })));
   await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('cf-ahead', { view: 'callsheet' }))); await page.waitForSelector('.cs-page .cs-doc');
   const aheadState = () => page.evaluate(() => Promise.all([import('./js/store.js'), import('./js/callsheet.js')]).then(([s, m]) => m.sheetState(s.byId('bookings', 'cf-ahead'))));
-  await page.getByRole('button', { name: 'Mark as sent' }).click(); await sleep(300);
+  await moreTool(page, 'Mark as sent'); await sleep(300);
   const aheadSent = [await aheadState(), (await page.locator('.cs-page .status-line').innerText()).replace(/\s+/g, ' ')];
   await page.getByRole('button', { name: 'Edit sheet' }).click(); await page.waitForSelector('.cs-paper.editing');
   await page.locator('.cs-doc .cs-time input[aria-label="Lunch"]').fill('13:30'); await page.locator('.cs-doc .cs-time input[aria-label="Lunch"]').blur(); await sleep(100);
@@ -168,7 +168,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.evaluate(() => import('./js/store.js').then(s => s.remove('bookings', 'cf-ahead'))); await sleep(200);
   // Sent, then the booking changes: the sheet says it changed; and a sheet sent as built is no "Draft"
   await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('cf-bare', { view: 'callsheet' }))); await page.waitForSelector('.cs-page .cs-doc');
-  await page.getByRole('button', { name: 'Mark as sent' }).click(); await sleep(300);
+  await moreTool(page, 'Mark as sent'); await sleep(300);
   const sent = await page.evaluate(() => Promise.all([import('./js/store.js'), import('./js/callsheet.js')]).then(async ([s, m]) => { const get = () => s.byId('bookings', 'cf-bare'), out = { first: m.sheetState(get()), head: m.renderDoc(get()).querySelector('.cs-when').textContent };
     const words = [...new TextDecoder('latin1').decode(await m.callSheetPdf(get())).matchAll(/\((.*?)\) Tj/g)].map(x => x[1]).join(' '); out.pdfDraft = /Draft/.test(words);
     s.upsert('bookings', { ...get(), status: 'Prepped' }); out.stage = m.sheetState(get());

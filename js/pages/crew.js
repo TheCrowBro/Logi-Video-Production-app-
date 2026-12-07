@@ -33,6 +33,10 @@ function edit(c = {}) {
       { key: 'role', label: 'Role', type: 'role' },
       { key: 'phone', label: 'Phone', type: 'tel' },
       { key: 'email', label: 'Email', type: 'email' },
+      // Who to call if something happens to them on a job. Theirs to know and yours: it stays on this device and in your own
+      // backups, and is never on a call sheet, a crew link, a shared card or a team's copy (js/org/split.js leaves it out).
+      ...[{ key: 'emergencyName', label: 'Emergency contact', placeholder: 'Name and relationship, e.g. Sam Lee, partner', hint: 'Yours alone: never on a call sheet, a crew link or a shared card.' },
+        { key: 'emergencyPhone', label: 'Emergency phone', type: 'tel' }].filter(() => !(store.spaceShown && store.spaceShown())),
       ...[{ key: 'rate', label: 'Rate', type: 'number', min: 0, step: 'any', placeholder: 'e.g. 450', hint: typedRateHint(c) + 'Prices this person’s line on quotes, invoices and the budget: a day rate per shoot day, or an hourly rate for a standard day’s hours (Settings → Work & billing → Hours & breaks).' }, { key: 'rateUnit', label: 'Per', type: 'select', options: [['day', 'Day'], ['hour', 'Hour']] }].filter(money),
       { key: 'link', label: 'Link to their work', type: 'url', placeholder: 'https://… showreel / portfolio' },
       { key: 'notes', label: 'Notes', type: 'textarea' },
@@ -103,6 +107,9 @@ function card(c) {
       c.phone && h('a', { class: 'btn ghost small', href: telUrl(c.phone) }, '📞 Call'),
       c.phone && h('a', { class: 'btn ghost small', href: 'sms:' + telUrl(c.phone).slice(4) }, '💬 Text'),
       c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email }, '✉ Email')),
+    (c.emergencyName || c.emergencyPhone) && h('div', { class: 'card-row crew-emergency' },
+      h('span', { class: 'grow small' }, '🆘 ' + (c.emergencyName || 'Emergency phone')),
+      c.emergencyPhone && h('a', { class: 'btn ghost small', href: telUrl(c.emergencyPhone), 'aria-label': `Call ${c.name}’s emergency contact${c.emergencyName ? ', ' + c.emergencyName : ''}` }, '📞 Call')),
     next.length > 0 && h('div', { class: 'muted small' }, 'Booked: ' + next.map(b => `${fmtShort(b.date)} (${b.title})`).join(', ')),
     c.notes && h('div', { class: 'muted small prewrap' }, c.notes)), 'crew member', c.name, () => remove('crew', c.id));
 }
