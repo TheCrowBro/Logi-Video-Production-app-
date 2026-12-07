@@ -179,12 +179,18 @@ const WHY = {
   'quota-files': 'Your team’s storage for files is full. Ask your admin to archive old bookings or add seats.',
   'quota-free': 'Vdex’s storage for teams that have not paid yet is full for now. Try again later, or ask your admin to buy the team’s licence.',
   'quota-text': 'Your team’s storage for messages is full. Ask your admin.',
-  'file-size': 'A file in chat can be at most 200 MB.',
+  'file-size': 'A file in chat can be at most 200 MB.', 'file-gone': 'A file it named was not kept on the server: send it again.',
   'read-only': 'Your team is read-only, so nothing new can be sent.', 'over-seats': 'Your team has more members than seats, so nothing new can be sent until your admin sorts it out.',
   forbidden: 'You can’t write in this chat any more.', 'too-large': 'It is too long to send as one message.',
   removed: 'You are no longer in this team.', ended: 'This team has been deleted.',
 };
-const whyText = code => WHY[code] || 'The server did not take it (' + code + ').';
+// members.js and billing.js word what they share with the Team page (a file the server no longer has; the team's
+// closed line, team.line()): fetched when the chat starts, with words of this file's own until they have arrived.
+let M = null, B = null;
+const helpers = () => { if (!M) import('./members.js').then(m => { M = m; }, () => {}); if (!B) import('./billing.js').then(m => { B = m; }, () => {}); };
+const whyText = (code, files) => (code === 'file-gone' && M && M.fileGone && files && files.length ? M.fileGone(files) : WHY[code]) || 'The server did not take it (' + code + ').';
+// What a member is told where they would type, while changes cannot go to the team: team.line()'s words.
+const closedLine = () => { try { return (T && B && B.closedLine(T)) || ''; } catch { return ''; } };
 
 function runJob(j) {
   if (j.running || !T) return;
@@ -511,7 +517,8 @@ function mount(el, opts = {}) {
     // item is whose, else by the order they were written in, which is the order both lists keep).
     const refused = refusedItems(), failed = waiting.filter(p => p.failed), byMsg = T._ && T._.byMsg;
     const itemOf = p => (byMsg && refused.find(i => i.id === byMsg.get(p.id))) || refused[failed.indexOf(p)] || null;
-    const problemOf = p => { const it = itemOf(p), why = it ? it.error : ''; return { problem: (p.gone ? 'Not deleted. ' : p.ver > 1 ? 'Your edit was not saved. ' : 'Not sent. ') + (why ? whyText(why) : 'The server did not take it.'), buttons: it ? [h('button', { class: 'btn ghost small', type: 'button', onclick: () => T.retry(it.id) }, 'Try again'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => T.discard(it.id) }, 'Discard')] : null }; };
+    // (a message whose file the server no longer has is never sent again: Try again is not offered, js/org/outbox.js retry)
+    const problemOf = p => { const it = itemOf(p), why = it ? it.error : ''; return { problem: (p.gone ? 'Not deleted. ' : p.ver > 1 ? 'Your edit was not saved. ' : 'Not sent. ') + (why ? whyText(why, it.files || p.lost) : 'The server did not take it.'), buttons: it ? [why === 'file-gone' ? null : h('button', { class: 'btn ghost small', type: 'button', onclick: () => T.retry(it.id) }, 'Try again'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => T.discard(it.id) }, 'Discard')].filter(Boolean) : null }; };
     let rows = sent.map(m => { const p = over.get(m.id); return p ? { m, o: p.failed ? { ...problemOf(p), failed: true } : { wait: p.gone ? 'Deleting…' : 'Saving your edit…', text: p.gone ? m.text : p.text, going: true } } : { m, o: {} }; });
     const fresh = waiting.filter(p => !ids.has(p.id)).map(p => ({ m: p, o: p.failed ? { ...problemOf(p), failed: true } : { wait: waitWords() } }));
     const mine = [...jobs.values()].filter(j => j.room === room).sort((a, b) => a.at - b.at);
@@ -663,7 +670,7 @@ function mount(el, opts = {}) {
   // In a read-only team the composer is replaced by one line that says why; reading and downloading still work (§9.9).
   let footState = null;
   function drawFoot(shut) {
-    const full = !shut && T && !T.can('room') ? WHY['quota-text'] : '', why = shut || full;
+    const full = !shut && T && !T.can('room') ? WHY['quota-text'] : '', why = (shut && closedLine()) || shut || full;
     if (footState === why) return; footState = why;
     if (why) foot.replaceChildren(h('p', { class: 'org-chat-shut', role: 'status' }, why + (shut ? ' You can still read messages and open files.' : '')));
     else { foot.replaceChildren(form); if (!input.value && drafts.get(room)) input.value = drafts.get(room); grow(); }
@@ -726,6 +733,7 @@ function mount(el, opts = {}) {
 // start(): once the team is open. Loads the styles, takes up what a reload interrupted, and from then on says a
 // mention ("Sam mentioned you in Harbour Brewing") and, politely and once, how many new messages a room has.
 export async function start() {
+  helpers();
   const team = space.current();
   if (team === T && T) return css();
   for (const off of offs.splice(0)) { try { off(); } catch { /* gone */ } }

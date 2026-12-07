@@ -86,7 +86,7 @@ function fresh(role) {
 }
 function wire(channel) {
   ch = channel; ch.binaryType = 'arraybuffer';
-  ch.addEventListener('open', () => { link.status = 'connected'; emit(); send({ t: 'hello', id: me.id, name: me.name }); measureClock(); clockTimer = setInterval(measureClock, 120000); });
+  ch.addEventListener('open', () => { link.status = 'connected'; emit(); hello(); measureClock(); clockTimer = setInterval(measureClock, 120000); });
   ch.addEventListener('close', () => { if (link.status === 'connected') { unlink(); link.error = 'Connection closed'; emit(); } });
   ch.addEventListener('message', e => receive(e.data));
 }
@@ -119,7 +119,7 @@ export async function acceptAnswer(code) {
 export function unlink(silent) {
   clearInterval(clockTimer); clockTimer = null;
   try { ch && ch.close(); } catch { /* ignore */ } try { pc && pc.close(); } catch { /* ignore */ }
-  ch = null; pc = null; peerSp = undefined;
+  ch = null; pc = null; peerSp = undefined; asks = 0;
   Object.assign(link, { status: 'idle', peer: null, offset: null, rtt: null, role: null, error: '' });
   if (!silent) emit();
 }
@@ -149,7 +149,15 @@ function receive(raw) {
     const mine = spaceOf();
     if (mine !== 'personal' && !peerSp) { unlink(true); link.error = OLDER; emit(); return; }
     if (peerSp && peerSp !== mine) link.error = OTHER;
+    if (m.ask) hello();
     emit(); return;
+  }
+  // No hello heard yet, though the other device's messages come: its hello was lost (see hello() below). A message
+  // that names no Vdex at all is from an older Vdex, which is taken as its hello would be; otherwise this device asks
+  // for the hello again, a few times at most.
+  if (peerSp === undefined) {
+    if (!('sp' in m)) { peerSp = null; if (spaceOf() !== 'personal') { unlink(true); link.error = OLDER; emit(); return; } }
+    else if (asks < 5) { asks++; hello(); }
   }
   if (m.t === 'ping') { send({ t: 'pong', a: m.a, b: Date.now() }); return; }
   if (m.t === 'pong') { samples.push({ rtt: Date.now() - m.a, off: m.b - (m.a + Date.now()) / 2 }); return; }
@@ -158,6 +166,14 @@ function receive(raw) {
   if (other) return;
   handlers.forEach(fn => fn(m));
 }
+
+// hello() says who this device is and (send() adds it) which Vdex it shows, with `ask` while it has not heard the other
+// device's hello: a hello that asks is answered with one that does not. Each device sends one the moment its own
+// channel opens, and the one that opens first can have its hello reach the other end before that end's channel has
+// opened, where the browser drops it on a busy machine (the messages after it arrive). Without the answer, that end
+// would never learn which Vdex the other shows: no sentence, and a link that stays up while carrying nothing of a team.
+let asks = 0;
+const hello = () => send({ t: 'hello', id: me.id, name: me.name, ask: peerSp === undefined });
 
 // NTP-style: offset = peer clock − my clock from the lowest-latency round trip of a short burst.
 let samples = [];

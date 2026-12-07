@@ -106,10 +106,10 @@ function card(c) {
       link && h('a', { class: 'btn ghost small', href: link, target: '_blank', rel: 'noopener noreferrer' }, '▶ View work'),
       c.phone && h('a', { class: 'btn ghost small', href: telUrl(c.phone) }, '📞 Call'),
       c.phone && h('a', { class: 'btn ghost small', href: 'sms:' + telUrl(c.phone).slice(4) }, '💬 Text'),
-      c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email }, '✉ Email')),
-    (c.emergencyName || c.emergencyPhone) && h('div', { class: 'card-row crew-emergency' },
-      h('span', { class: 'grow small' }, '🆘 ' + (c.emergencyName || 'Emergency phone')),
-      c.emergencyPhone && h('a', { class: 'btn ghost small', href: telUrl(c.emergencyPhone), 'aria-label': `Call ${c.name}’s emergency contact${c.emergencyName ? ', ' + c.emergencyName : ''}` }, '📞 Call')),
+      c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email }, '✉ Email'),
+      // The emergency contact: a button of its own on a full row under the others (a phone to call), or a line (a name alone).
+      c.emergencyPhone && h('a', { class: 'btn ghost small crew-emergency', href: telUrl(c.emergencyPhone), 'aria-label': `Call ${c.name}’s emergency contact${c.emergencyName ? ', ' + c.emergencyName : ''}` }, '🆘 ' + (c.emergencyName ? 'Emergency: ' + c.emergencyName : 'Emergency contact'))),
+    c.emergencyName && !c.emergencyPhone && h('div', { class: 'muted small crew-emergency' }, `🆘 Emergency contact: ${c.emergencyName} (no phone)`),
     next.length > 0 && h('div', { class: 'muted small' }, 'Booked: ' + next.map(b => `${fmtShort(b.date)} (${b.title})`).join(', ')),
     c.notes && h('div', { class: 'muted small prewrap' }, c.notes)), 'crew member', c.name, () => remove('crew', c.id));
 }

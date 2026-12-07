@@ -20,7 +20,7 @@
     "path": "./upload-key.keystore",
     "alias": "vdex"
   },
-  "appVersionName": "1.7.6",
+  "appVersionName": "1.7.7",
   "appVersionCode": 1,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
@@ -65,5 +65,5 @@
   "additionalTrustedOrigins": [],
   "retainedBundles": [],
   "displayOverride": [],
-  "appVersion": "1.7.6"
+  "appVersion": "1.7.7"
 }

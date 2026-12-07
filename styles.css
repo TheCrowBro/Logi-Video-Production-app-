@@ -212,6 +212,8 @@ body.search-open .update-bar { z-index: 80; } /* as under the menu: behind the p
 .chip { flex: none; min-height: var(--hit); background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: .85rem; cursor: pointer; } .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 800; flex: none; } .avatar.big { width: 58px; height: 58px; font-size: 1.3rem; }
 .crew-card .card-row { justify-content: flex-start; } .crew-card .icon-btn { margin-left: auto; }
+.crew-card .actions .btn.crew-emergency { flex: 1 1 100%; border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); } /* its own full row under Call, Text and Email */
+@media (forced-colors: active) { .crew-card .actions .btn.crew-emergency { border-color: ButtonText; } }
 /* crew roles: the Role button in a form, the menu of roles by department (js/role-picker.js), and the Crew page's second row of chips */
 .role-pick { min-height: var(--hit); width: 100%; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; text-align: left; cursor: pointer; }
 .role-pick:hover { border-color: var(--accent); } .role-pick-arrow { color: var(--muted); flex: none; }

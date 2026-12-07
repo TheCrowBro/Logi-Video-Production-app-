@@ -58,7 +58,7 @@ android {
         minSdkVersion 26
         targetSdkVersion 36
         versionCode 1
-        versionName "1.7.6"
+        versionName "1.7.7"
 
         // The name for the application
         resValue "string", "appName", twaManifest.name

@@ -1,0 +1,344 @@
+# Vdex for Organisations: the owner's guide
+
+Teams in Vdex: a second space beside each person's own Vdex, shared by a team, sealed on its devices, kept on Vdex's own
+Cloudflare account. The design is `docs/organisations-design.md`; this page is what **you, the owner**, do and need
+to know, in order. The code is in the repository and switched off: while the Worker variable `ORG` is unset, nothing
+of it shows anywhere (spec 140 proves it).
+
+Every value below that is a **secret** you type into a dashboard yourself. This page names each one and never shows
+or asks for a value; none is written anywhere in the repository.
+
+- [The settings the Worker reads](#the-settings-the-worker-reads)
+- [Going live, step by step](#going-live-step-by-step): A dark, B your beta, C website and desktop, D the store apps
+- [Your beta checklist](#your-beta-checklist-stage-b)
+- [The sentences to change in the existing pages at stage C](#the-sentences-to-change-at-stage-c)
+- [Running it](#running-it): finding a team, the owner's tools, the emergency stop, logs, the lines that need you
+- [Things to know](#things-to-know)
+
+## The settings the Worker reads
+
+All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** → **Settings** → **Variables and Secrets**.
+`keep_vars` keeps them across every publish.
+
+| Name | Kind | What it does |
+|---|---|---|
+| `ORG` | variable | Unset: off. `beta`: only the addresses in `ORG_BETA_EMAILS`, and addresses a beta team invited, can sign in. `on`: everyone. `closed`: the emergency stop (below) |
+| `ORG_APPS` | variable | `join` (the default): the Google Play and iPhone apps can join and use a team, not start one. `on`: they can start one too (stage D) |
+| `ORG_PLACE` | variable | `eu` (teams kept in Cloudflare's EU jurisdiction) or unset (Cloudflare's own placement). **Set it once, before `ORG`, and never change it**: it decides where every team is looked for. Changed later, every existing team answers `not-ready` |
+| `ORG_BETA_EMAILS` | variable | The addresses allowed to start teams while `ORG=beta`, separated by commas |
+| `ORG_PLAN` | variable | `free` (the default) or `paid`. `free` keeps the brakes on unpaid teams and the two extra trial limits. Set `paid` when the first team has paid. (The account itself is on Workers Paid from stage B: this setting is about the brakes, not the plan) |
+| `ORG_EMAILS_PER_DAY` | variable | Organisation emails a day for the whole service. Default 30, split 4 / 10 / 8 / 8 between codes to start a team, codes to join, recover or delete, invitations, and notices. Raise it with Resend's paid plan |
+| `ORG_TRIALS_MAX` | variable | Free trials running at once. Default 10. `0` stops new trials (a new team then starts unpaid) |
+| `ORG_TRIALS_PER_30_DAYS`, `ORG_TRIALS_PER_REQUESTER` | variables | Defaults 20 and 1: trials started in any 30 days for everyone, and from one internet connection. Only while `ORG_PLAN` is `free` |
+| `ORG_MAIL_FROM` | variable | The sender of team emails. Default `Vdex <teams@vdex.crowmade.app>`, which must be verified in Resend; or set it to the licence emails' sender |
+| `ORG_BUY_URL`, `ORG_SEATS_URL` | variables | The two Stripe Payment Links' addresses (`https://buy.stripe.com/…`) |
+| `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…`: only payments through these two links count |
+| `ORG_SECRET` | secret | 32 random bytes or more, base64. **Never changed** once set: every scrambled address and the mail queue's seal are made from it |
+| `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-ins and tickets are signed with keys made from it. Changing it signs every device out (each signs in again with a code) |
+| `ORG_STRIPE_SECRET_KEY` | secret | A **restricted** Stripe key of its own (stage B, step 2). Not the licence shop's key |
+| `ORG_STRIPE_WEBHOOK_SECRET` | secret | The signing secret (`whsec_…`) of the endpoint `/org/stripe-webhook` |
+| `RESEND_API_KEY` | secret | Already set for the licence emails; teams use it too |
+| `REPLY_TO` | variable, already set | Where replies to the licence emails and the team emails go (the support address) |
+| `REVIEW_EMAIL`, `REVIEW_CODE` | already set | The app stores' reviewers sign in to a team with these, as for licences |
+
+While any Stripe setting is unset nothing can be bought, and every team stays as it is (on its trial, or as Stripe
+last said). The owner's tools are signed with your licence key (key 1, or the spare 9) in
+`tools/licence-generator.html`, as an organisation request: no secret travels.
+
+## Going live, step by step
+
+You approve every step that publishes. Each later step needs the one before.
+
+### A. Dark
+
+1. **The storage bucket.** Cloudflare → **R2** → **Create bucket**, name `vdex-org-files`, location: **Specify
+   jurisdiction** → **European Union (EU)**. It must exist before the first publish that carries the organisation
+   code (`cloudflare/wrangler.jsonc` names it with `"jurisdiction": "eu"`). If Cloudflare will not make an EU bucket
+   on this account, stop and say so before anything is published: the place is fixed for good once the first team
+   exists.
+2. **Check that GitHub's publishing token can use it.** The token in the repository secret `CLOUDFLARE_API_TOKEN`
+   (`docs/cloudflare.md`, step 1) needs to publish a Worker with an R2 bucket and Durable Objects. If the publish
+   fails with a permission message, edit the token in **My Profile** → **API Tokens** and add **Workers R2 Storage:
+   Edit**.
+3. **Two secrets**: `ORG_SECRET` and `ORG_TOKEN_SECRET` (above). Make each with a password manager's generator, or
+   `openssl rand -base64 32` on a computer, and type it straight into the dashboard.
+4. **Leave `ORG` unset.**
+5. The organisation branch goes into the working branch only as a whole, with your go-ahead, after the checks in
+   `CLAUDE.md` (every branch, the other sessions, the working branch merged again just before the push). The push
+   publishes the Durable Object migration `org-1` and the bucket binding. Nothing is visible to anyone.
+
+### B. Your own beta
+
+1. **Move the Cloudflare account to Workers Paid first** (5 US dollars a month): **Workers & Pages** → **Plans**. The
+   team server was measured: its heavier requests need 13 to 15 thousandths of a second of processor time and more,
+   where the free plan allows 10. Leave `ORG_PLAN` at `free`: that keeps the limits on unpaid teams.
+2. **`ORG_PLACE=eu`, before anything else**, and test it live (checklist point 8): no test in the repository can,
+   because the local runtime cannot place objects in a jurisdiction.
+3. `ORG_BETA_EMAILS`: your own addresses for the beta.
+4. **The sender of team emails**: verify the `teams` mailbox at vdex.crowmade.app in Resend (**Domains** already has
+   vdex.crowmade.app if licence emails go from it), or set `ORG_MAIL_FROM` to the licence emails' sender.
+5. **Stripe, in the sandbox now** (again in live mode at stage C). In Stripe's Dashboard:
+   1. **Two Payment Links** (Managed Payments): the base subscription, yearly, 1,000 USD; the seats, yearly, 100 USD,
+      with **an adjustable quantity**, its maximum set to 200 (a team counts at most 200 extra seats; seats bought past
+      that add nothing, and you refund them by hand). No trial at Stripe's end, no proration. Both products with the tax code
+      `txcd_10103001`. Put their addresses in `ORG_BUY_URL` and `ORG_SEATS_URL`, and their ids in `ORG_PAYMENT_LINKS`
+      as `base=plink_…,seats=plink_…`.
+   2. **A restricted key** (**Developers** → **API keys** → **Create restricted key**) with exactly these permissions
+      and nothing else:
+      - **Checkout Sessions: Read** (a payment is matched to its team by the Checkout Session);
+      - **Invoices: Read** (a refund or a dispute finds the payment it undoes through its invoice);
+      - **Subscriptions: Write**. Write includes Read: the server reads every subscription to know whether a team is
+        paid for. It writes **one thing only**: it cancels a subscription at once, with no refund, when the team it
+        pays for is deleted (by its admin, or for not being paid for), and when a payment through your links paid for
+        nothing (for a team that is gone, under a purchase already paid or never valid, a second base subscription
+        beside one that runs on, or an older base that was refunded). If Stripe refuses a cancellation, the server
+        goes on as if it could only read, and lists the subscription for you as still being charged.
+
+      Type it into `ORG_STRIPE_SECRET_KEY`. A sandbox key goes with the sandbox endpoint, a live key with the live
+      one: a key of the other mode is refused, with the log line `org webhook mode`.
+   3. **The webhook endpoint** (**Developers** → **Webhooks** → **Add endpoint**): `https://vdex.crowmade.app/org/stripe-webhook`,
+      payload style **Snapshot**, API version `2025-03-31.basil`, and these **12 events**:
+      `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`,
+      `invoice.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`,
+      `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.funds_withdrawn`,
+      `charge.dispute.funds_reinstated`, `charge.dispute.closed`. Its signing secret goes in
+      `ORG_STRIPE_WEBHOOK_SECRET`. (Thin payloads are ignored, with the log line `org webhook shape`.)
+   4. **Billing** → **Revenue recovery** → **Retries**: "If all retries for a payment fail" → **Cancel the
+      subscription**. (The server stops counting a failing payment 30 days after the last period paid in any case.)
+   5. **Two questions only the sandbox can answer** (checklist point 10), before selling:
+      - **May a Managed Payments seller cancel a subscription by the API?** Delete a test team that has a
+        subscription and see it cancelled. If Stripe refuses, the server goes on as if it could only read, and you
+        stop such subscriptions by hand from your list.
+      - **Do the `charge.*` events (refunds and disputes) reach the webhook under Managed Payments?** Refund a test
+        payment and see the team turn read-only.
+6. Then `ORG=beta`, and run [the checklist](#your-beta-checklist-stage-b).
+7. Decided at the end of B: the place (`eu`, as the privacy notice names it), and Stripe's written answers on tax
+   (below).
+
+### C. Website and desktop
+
+1. **The lawyer**: a review of the organisation terms (`org-terms.html`) with the data processing agreement in its
+   annex, and of the organisation privacy notice (`org-privacy.html`). Both are drafts marked "Draft: not in force".
+   Nothing is switched on for customers before that.
+2. **Stripe, in writing**: that the tax code `txcd_10103001` (hosted software for business) suits both products; how
+   VAT is handled for a business buyer when no VAT number is taken (Managed Payments cannot take one); whether the
+   0.7% Billing fee applies.
+3. **An independent security review** of `js/org/keys.js`, `js/org/log.js` and `js/org/envelope.js`.
+4. **One release**: `ORG_TERMS_VERSION` raised in `js/org/proto.js` (and listed in `ORG_TERMS_ACCEPTED`) once the
+   lawyer's text is in; the drafts' "Draft: not in force" banners taken off; the sentences below changed in the
+   existing pages, with the compliance release; `desktop/org.json` set to `{ "on": true }`; `js/version.js` raised
+   with its entry in `js/whats-new.js`; a desktop release.
+5. **Stripe in live mode**: the links, the restricted key, the webhook and Revenue recovery as at B, typed into the
+   same settings. Then `ORG=on`, with `ORG_APPS=join`.
+6. A section on crowmade.app, only through the "Cloudflare Website Maintenance" session and
+   `tools/deploy-crowmade.sh`.
+7. **At the first payment**: `ORG_PLAN=paid`.
+
+### D. Starting teams in the store apps
+
+`ORG_APPS=on`, only after written answers from Apple (guideline 3.1.3) and Google (consumption-only apps): see
+`docs/apple-app-store.md` and `docs/google-play.md`. No app release is needed.
+
+## Your beta checklist (stage B)
+
+Tick each on real devices. Where a step fails, stop and say which.
+
+**The website** (Chrome on a computer, and Safari on an iPhone)
+1. Open `https://vdex.crowmade.app/index.html#team=start`. Choose **Organisation** → **Start a team**, tick the terms,
+   type one of the beta addresses, **Email me a code**, type the code, name the team.
+2. The recovery key: copy or print it, type it back. Keep it.
+3. Team → **Invite**: a second address of yours. The email comes from the team sender, names your address, and has
+   "Don't invite this address again".
+4. On another device open the email's link, sign in with the second address and its code. With the first device's
+   Vdex open, the second is let in within moments. Compare the safety code on both: the same.
+
+**The Play app and the iPhone app**
+5. Bookings → **Add from a link**, paste the invitation's link, sign in, join. Look on every team screen: no price, no
+   Buy, no seats control, anywhere. Team → the subscription line says only "This team’s subscription is managed by its
+   admin. It can’t be bought or changed in this app."
+
+**The desktop app**
+6. Your own build, started with `VDEX_ORG=1` in the environment. (The released desktop app shows nothing of teams
+   until stage C.)
+
+**Across browsers**
+7. An iPhone on iOS 15 or 16 if one is at hand: close Safari, open again: the team opens. Start a team in Chrome on a
+   computer; recover it with the recovery key in Safari on an iPhone and in Firefox. Open a join link made in one
+   browser in another.
+
+**The EU place** (nowhere else can test it)
+8. With `ORG_PLACE=eu` set before anything else: start the first team, sign in, sync, send a file. In Cloudflare,
+   **Durable Objects** shows the objects in the EU jurisdiction, and R2's `vdex-org-files` holds the file's chunks. If
+   Cloudflare refuses, stop before any real team exists.
+
+**Stripe's sandbox**
+9. Buy the base on the Team page; add seats; fail a card (Stripe's test card that declines); cancel at Link; refund a
+   payment in Stripe. The Team page follows each.
+10. The two questions of stage B step 5.5. Delete a test team that has a subscription: it is cancelled in Stripe. Let
+    a test card fail every retry: Revenue recovery cancels the subscription.
+
+**Chat, files, the archive**
+11. Chat between two phones on mobile data; a 150 MB file; **Archive now** with no recent Google sign-in, to a real
+    Drive; **Save to this device**; **Download everything**.
+
+**People**
+12. Remove a member; take Bookings away and give it back; lose a device and recover with the recovery key.
+
+## The sentences to change at stage C
+
+`privacy.html`, `terms.html`, `delete-account.html`, `download.html`, `README.md` and `docs/full-guide.md` are **not**
+changed before stage C: while `ORG` is unset they speak only of a person's own Vdex, and every promise in them stays
+true of it. At stage C, with the compliance release (and a new `TERMS_VERSION` only if the lawyer says people must
+agree again), these change. Each says "your own Vdex" where it speaks of it, and points to the organisation's pages.
+
+**privacy.html**
+- "The short version", first point. Now: "Vdex has no advertising, no analytics and no tracking, and no account for
+  your work. Its only server of its own checks licences (by email sign-in on the website), and never sees your work."
+  Becomes: "Vdex has no advertising, no analytics and no tracking. Your own Vdex has no account for your work: its only
+  server for it checks licences (by email sign-in on the website), and never sees your work. A team in Vdex for
+  Organisations is different: its work is kept on our team server, sealed so that we cannot read it, as the
+  [organisation privacy notice](org-privacy.html) says."
+- Second point. Now: "Everything you type stays on your phone or computer. The people who make Vdex never receive it."
+  Becomes: "Everything you type in your own Vdex stays on your phone or computer. The people who make Vdex never
+  receive it."
+- Section 1, "Who is responsible". "Everything else this policy describes stays on your own device or goes to a
+  service named below; your work never reaches us." Becomes: "… your own Vdex's work never reaches us. For teams in
+  Vdex for Organisations, the [organisation privacy notice](org-privacy.html) says who is responsible for what, and
+  what our team server keeps."
+- Section 4, "The services Vdex may contact", a new row: Service "Vdex's team server (on Cloudflare)"; When "Only if
+  you start or join a team"; What it receives "What the organisation privacy notice lists".
+
+**terms.html**
+- "The short version", a new first point: "These terms cover your own Vdex. A team in Vdex for Organisations has
+  terms of its own."
+- Section 1, "Agreeing to these terms", a new last paragraph: "These terms cover your own Vdex. A team in Vdex for
+  Organisations is covered by the [Vdex for Organisations terms](org-terms.html), which whoever starts or joins a team
+  agrees to separately. A seat in a team is not a licence for your own Vdex, and a licence is not a seat."
+- Section 11, the paragraph "A 30-day free trial, then a licence": "because it keeps no account for you" becomes
+  "because your own Vdex keeps no account for you".
+
+**delete-account.html**
+- The opening paragraph. Now: "Vdex has no account for your work: everything you type stays on your own device."
+  Becomes: "Your own Vdex has no account for your work: everything you type there stays on your own device." A new
+  paragraph after it: "If you are or were in a team in Vdex for Organisations: Settings → Account → **Delete my
+  organisation sign-in** deletes what our team server keeps for your address, once you are in no team. The
+  [organisation privacy notice](org-privacy.html) says what stays."
+
+**download.html**
+- The lead. "with your work kept on your computer" becomes "with your own work kept on your computer". "No
+  subscription." becomes "No subscription for your own Vdex."
+- The price table gains the team prices, in a row of their own: "Vdex for Organisations: 1,000 US dollars a year for
+  the admin and 10 seats, and 100 US dollars a year for each extra seat, plus any tax where you live. 14 days free."
+  with a link to `org-terms.html`.
+
+**README.md**
+- The opening paragraph. "no subscription, and no account for your work. Your information stays on your own phone or
+  computer unless you choose to copy it somewhere." becomes "no subscription and no account for your own work. Your
+  own information stays on your own phone or computer unless you choose to copy it somewhere. Vdex for Organisations
+  adds a team space, kept sealed on Vdex's own server, with terms and a privacy notice of its own."
+- "**Your work is never sent to us.**" becomes "**Your own work is never sent to us.**"
+
+**docs/full-guide.md**
+- "**No subscription, and no server for your work.**" becomes "**No subscription, and no server for your own
+  work.**"
+- A new section, "Teams (Vdex for Organisations)": how to start or join a team; that being let in needs a teammate's
+  Vdex open, or the join link; that a person can add about 4 devices in one day; that on an Android phone where the
+  Vdex app has been opened, Chrome counts as the app (join and use; buy on a computer); "Don't invite this address again"; **Download
+  everything**; the 12-month archive.
+
+**SECURITY.md** already says which parts are about your own Vdex and which about teams.
+
+## Running it
+
+**Finding a team.** Vdex never shows a team's id. In `tools/licence-generator.html`, section **5. Teams**, **Look up the
+team** by its admin's email address: its state, dates, seats, usage, and Stripe's ids for its subscriptions (each
+flagged while Stripe shows nothing of it). In Stripe, a payment's team is on the **Checkout Session**
+(`client_reference_id`: the team id followed by the ticket id), not on the subscription.
+
+**The owner's tools** (same section): **Money to give back** (the owed list: what the server cancelled whose buyer
+should have money back, and what Stripe would not let it cancel, still being charged) with **Taken care of** for each (type
+the `sub_…` id; it changes nothing in Stripe); **Give the trial more days** (1 to 90); **Allow one more start** (clears
+an address's free-trial mark); **Totals for all teams**.
+New trials are stopped with `ORG_TRIALS_MAX=0`, no tool needed. No tool reads a team's content: there is none to read.
+
+**What deleting a team does to its subscriptions.** Whether the admin deletes it or it is deleted for not being paid
+for, every subscription of the team is **cancelled at Stripe first, at once, and nothing is refunded automatically**.
+What a buyer should have back goes on **Money to give back**: refund it in Stripe by hand, then mark it **Taken care
+of**. If Stripe refuses a cancellation, the team is deleted all the same and the subscription is listed as still being
+charged: cancel it in Stripe's Dashboard. (When the admin deleted the team, the admin is emailed how to stop it only if
+one of the day's notice emails was free at that moment.)
+
+**The emergency stop: `ORG=closed`.** Every `/org` address answers `closed`, and each team's live connection closes at
+its next alarm or frame. Stripe's webhook is still taken in and acted on, so no payment, refund or cancellation is
+lost. Alarms delete nothing and send nothing; when the server opens again, the trial's end, the deletion day, the last
+week and the end of the seats' notice move on by the time it was closed and one day more. (A failing payment's 30
+days are not moved: a team whose 30 days ran out while closed is read-only on the day they ran out.) Devices keep showing the team from
+their own copy, read-only, with "Teams are paused for maintenance. Your work on this device is safe and will be sent
+when they are back." Unsetting `ORG` after it was set does the same, except that the addresses answer `not-ready`.
+
+**Log volume.** Cloudflare's request logs are on (`observability.enabled`, `head_sampling_rate` 1). See the month's
+volume in **Workers & Pages** → **vdex** → **Observability** (and the account's **Billing** → usage). Workers Paid
+includes 50 GB of logs a month: when a month passes 25 GB, lower `head_sampling_rate` in `cloudflare/wrangler.jsonc`
+(for example to 0.5). The team server itself writes one line only for an error or a refusal (the route, the error, at
+most a team id), never an address, a code, a token, a key, a record or a message.
+
+**The log lines that need you.** Search the Worker's logs for `org `. Each names a team id at most.
+
+| Line | What it means | What you do |
+|---|---|---|
+| `org owed <tid>` | Something a buyer should have back went on your list, or a cancellation could not be made | Open **Money to give back**; refund in Stripe by hand, or stop the subscription; mark it **Taken care of** |
+| `org subscription-outlives-team <tid>` | A team was deleted (or is being) with a subscription Stripe would not cancel | Cancel it in Stripe's Dashboard; refund what is owed |
+| `org stripe <status> cancel` | Stripe refused or did not answer a cancellation (`403`: the key lacks Subscriptions: Write) | Check the restricted key's permissions; see the `owed` line beside it |
+| `org alarm subscription-missing <tid>` | A deletion is held, a day at a time, by a subscription Stripe shows nothing of, until it is taken as ended (7 days of that and past its paid period; one that never paid, its start plus 7 days). It ends by itself | Look the team up; check the key is of the right account and mode |
+| `org alarm deleted-untold <tid>` | A team was deleted after a week with no place for its last email | Tell the admin by hand if it matters |
+| `org webhook mode` | The key's mode and the events' mode differ (a sandbox key with live events, or the other way) | Put in the key of the same mode as the webhook |
+| `org webhook shape` | An event came without its object: the endpoint sends thin events, and every event is ignored | Set the endpoint to **Snapshot** payloads |
+| `org team place <tid>` | A team was found under another `ORG_PLACE` than the one it was made in: every request to it is refused | `ORG_PLACE` was changed: put it back |
+| `org webhook no-ticket <tid>`, `org webhook second-base <tid>` | A payment came that bought nothing (no good ticket, or a second base); it was cancelled and listed | Refund it by hand (see `owed`) |
+| `org webhook team-ended <tid>` | An event came for a team that is gone | Look the team up; refund by hand if it was charged |
+
+## Things to know
+
+- **Being added to a team needs a teammate's Vdex to be open**, because only a teammate's device holds the keys. An
+  invited person signs in, then waits until anyone in the team next opens Vdex (usually moments; overnight if nobody
+  does). The **join link** has no wait, so the invitation sheet offers both.
+- **How new devices are let in.** By default any open teammate's Vdex lets a signed-in device in. A dishonest server
+  could use that to let in a device of its own under a teammate's name and read that teammate's pages until the admin
+  changes the keys; only the Vdex that let it in would show a notice. Admin rights and pages only the admin has are
+  never exposed this way. It could also give a person joining without the join link a team of its own making, and
+  read what they write in it. Teams that want certainty use the join link, which closes both; **Approve each device
+  myself**, with the code read out, closes only the first.
+- **A person can add at most about 4 devices in one day**: each new device needs a sign-in code, and an address gets 4
+  codes a day (for a team that has not paid, its addresses together get 3 codes a day), and the service's share of
+  codes for the day can run out for everyone. The screens say so, and when to try again.
+- **On an Android phone where the Vdex app from Google Play has been opened, Chrome counts as that app too** (they
+  share the mark the app leaves): a team can be joined and used there, but not bought. Buying is on a computer, or on a phone without the app.
+- **"Don't invite this address again"** in an invitation email stops invitation emails to that address, from every
+  team. If that person later chooses to sign in to join, an invitation waiting for them still works, and signing in
+  lifts the mark.
+- **After an admin deletes a team, some of it is kept 7 more days**, so teammates' devices can check the team really
+  ended: the signed membership log, the list of devices and the team's small records (the admin's sealed address, the
+  sealed recovery bundle, join-link packages, Stripe's ids and dates, counts, notes, the start record). Content, files
+  and the sealed page keys go at once. Then only the team's id and the day remain. A team deleted for not being paid
+  for has everything deleted at once.
+- **A subscription Stripe shows nothing of holds a deletion** until it is taken as ended: 7 days of that, and past
+  the period it paid for.
+- **Download everything counts against the team's requests for the day.** While a team is read-only, one member can
+  save about 1 GiB of files a day: tell an admin with a large team to start early, and to share the work.
+- **"Archive without them".** A booking whose chat or files cannot all go into the copy is skipped; after a second try
+  at least a day later the admin may archive it without them. The copy names what was left out, and the server
+  deletes that with the rest.
+- **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
+- **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
+  days before. The six months of read-only are for teams that were really used.
+- **30 team emails a day is small for a public launch.** Enough for the beta. Codes and invitations stop for the day
+  when their share is used (people already signed in are not affected, and an invitation still works without its
+  email). Consider Resend's paid plan at the launch.
+- **A lost device should be removed from the team at once** (Team → My devices → Remove). A short PIN does not protect
+  a copied phone for long.
+- **Losing every admin device and the recovery key** loses admin rights and every page only the admin had, for good.
+- **Behind a web proxy, the desktop app has no live connection to a team.** Its requests follow the computer's proxy
+  settings, but the live connection cannot (`desktop/main.js`), so behind a proxy the app asks the server at intervals
+  instead: chat and changes arrive within a minute rather than at once.
+- **Extra seats count up to 200** a team. Nothing stops a purchase past that (set the seats link's maximum quantity
+  to 200, stage B step 5.1): seats past 200 add nothing, and you refund them by hand.

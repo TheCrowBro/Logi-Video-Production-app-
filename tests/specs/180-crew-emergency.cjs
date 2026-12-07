@@ -1,8 +1,9 @@
 // A crew member's emergency contact (Vdex 1.7.6, what the owner asked for on 7 December 2026): who to call if
 // something happens to someone on a job. It is the producer's and that person's alone:
 //  1. the Crew form has Emergency contact and Emergency phone (a tel box) after Email; both save, and stay after a reload;
-//  2. the card shows "🆘 <name>" with a 📞 Call link to the emergency phone (named for a screen reader); a phone alone
-//     shows "🆘 Emergency phone"; a card with neither shows nothing of it;
+//  2. the card shows "🆘 Emergency: <name>" as a button of its own, a full row under Call, Text and Email, that calls the
+//     emergency phone (named for a screen reader); a phone alone is "🆘 Emergency contact"; a name with no phone is a line;
+//     a card with neither shows nothing of it;
 //  3. on a booking's People, a crew row with an emergency phone has a small 🆘 call link, named for a screen reader;
 //     a row without one has none;
 //  4. it is NOT on the call sheet (its text, its print document, the data the PDF is drawn from), NOT in the crew
@@ -59,13 +60,21 @@ const leaks = t => { const s = String(t); return s.includes('Robin Quill') || s.
 
   // ---------------------------------- 2. the card ----------------------------------
   const sos = card('Avery Stone').locator('.crew-emergency');
-  ok('2. the card shows 🆘 and the emergency contact', (await sos.count()) === 1 && (await sos.innerText()).includes('🆘 Robin Quill, sister'), await sos.innerText().catch(() => ''));
-  const call = sos.locator('a');
-  ok('2. …with a 📞 Call link to the emergency phone, named for a screen reader', (await call.count()) === 1 && /^tel:\+15550911$/.test(await call.getAttribute('href')) && (await call.innerText()).includes('📞 Call') && (await call.getAttribute('aria-label')) === 'Call Avery Stone’s emergency contact, Robin Quill, sister', `${await call.getAttribute('href')} / ${await call.getAttribute('aria-label')}`);
+  ok('2. the card shows the emergency contact as a button of its own: 🆘 Emergency: <name>', (await sos.count()) === 1 && (await sos.evaluate(e => e.tagName)) === 'A' && (await sos.innerText()).includes('🆘 Emergency: Robin Quill, sister'), await sos.innerText().catch(() => ''));
+  ok('2. …which calls the emergency phone, named for a screen reader', /^tel:\+15550911$/.test(await sos.getAttribute('href')) && (await sos.getAttribute('aria-label')) === 'Call Avery Stone’s emergency contact, Robin Quill, sister', `${await sos.getAttribute('href')} / ${await sos.getAttribute('aria-label')}`);
+  // On a card with Call, Text and Email (as on a phone), the emergency button is a full row under them, as tall as they are.
+  await page.evaluate(() => import('./js/store.js').then(s => { const c = s.db.crew.find(x => x.name === 'Avery Stone'); s.upsert('crew', { ...c, phone: '+1 555 0100', email: 'avery@example.com' }); }));
+  await sleep(400);
+  const fit = await card('Avery Stone').evaluate(el => { const row = el.querySelector('.actions'), e = row.querySelector('.crew-emergency'), call = [...row.querySelectorAll('a')].find(a => a.textContent.includes('📞 Call')); const r = e.getBoundingClientRect(), rr = row.getBoundingClientRect(), c = call.getBoundingClientRect(); return { full: Math.abs(r.width - rr.width) < 2, below: r.top >= c.bottom - 1, same: Math.abs(r.height - c.height) < 2 }; });
+  ok('2. …a full row under Call, Text and Email, the same height as they are', fit.full && fit.below && fit.same, JSON.stringify(fit));
   const only = card('Casey Phoneonly').locator('.crew-emergency');
-  ok('2. a phone alone shows "🆘 Emergency phone" and Call', (await only.count()) === 1 && (await only.innerText()).includes('🆘 Emergency phone') && (await only.locator('a').getAttribute('href')) === 'tel:+15550922');
+  ok('2. a phone alone shows a "🆘 Emergency contact" button that calls it', (await only.count()) === 1 && (await only.innerText()).includes('🆘 Emergency contact') && (await only.getAttribute('href')) === 'tel:+15550922');
+  await page.evaluate(() => import('./js/store.js').then(s => s.upsert('crew', { name: 'Dana Nameonly', emergencyName: 'Lee Nameonly, father' })));
+  await sleep(400);
+  const nameOnly = card('Dana Nameonly').locator('.crew-emergency');
+  ok('2. a name with no phone is a line, not a button: "🆘 Emergency contact: <name> (no phone)"', (await nameOnly.count()) === 1 && (await nameOnly.evaluate(e => e.tagName)) === 'DIV' && (await nameOnly.innerText()).includes('🆘 Emergency contact: Lee Nameonly, father (no phone)'), await nameOnly.innerText().catch(() => ''));
   ok('2. a card with no emergency contact shows nothing of it', (await card('Blake Plain').locator('.crew-emergency').count()) === 0 && !(await card('Blake Plain').innerText()).includes('🆘'));
-  ok('2. the card\'s own Call button still calls the person, not the emergency contact', (await card('Avery Stone').locator('.actions a', { hasText: '📞 Call' }).count()) === 0);
+  ok('2. the card\'s own Call button still calls the person, not the emergency contact', (await card('Avery Stone').locator('.actions a', { hasText: '📞 Call' }).getAttribute('href')) === 'tel:+15550100');
 
   // ---------------------------------- 3. a booking's People ----------------------------------
   const ids = await page.evaluate(() => import('./js/store.js').then(s => {
