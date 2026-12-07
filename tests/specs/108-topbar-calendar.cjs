@@ -74,7 +74,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.keyboard.press('Escape'); await sleep(150);
   await page.setViewportSize({ width: 1100, height: 900 }); await sleep(250);
   const h1 = await head(), m1 = await menu();
-  ok('on a wide screen the heading is one row and the whole menu is on screen', h1.oneRow && h1.wide && m1.inView && m1.items.length === 7, JSON.stringify({ h1, inView: m1.inView }));
+  ok('on a wide screen the heading is one row and the whole menu is on screen', h1.oneRow && h1.wide && m1.inView && m1.items.length === 8, JSON.stringify({ h1, inView: m1.inView }));
   await page.keyboard.press('Escape'); await sleep(150);
   const frameWide = await page.evaluate(() => { const p = document.querySelector('.bk-month .cal-panel'), h3 = document.querySelector('.bk-month > h3'); return { panel: !!p, calInside: !!p.querySelector('.cal') && !!p.querySelector('.cal-nav'), beside: h3.getBoundingClientRect().left > p.getBoundingClientRect().right - 10 }; });
   ok('wide: the framed calendar sits left with Next up beside it', frameWide.panel && frameWide.calInside && frameWide.beside, JSON.stringify(frameWide));
