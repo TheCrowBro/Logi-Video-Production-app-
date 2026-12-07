@@ -334,7 +334,10 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   for (let run = 0; run < 2; run++) {
     await tp.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
     const before = await tstored(), A = before.split(',')[1];
-    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(); window.scrollBy(0, r.top + r.height / 2 - (innerHeight - 75)); }, A); await sleep(300);
+    // (Its handle 75 px above the bottom of the screen; on a board whose top is short (1.7.6: the tools in More) the
+    // page cannot scroll up far enough for that, so the page gets room above it for the test.)
+    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(), d = r.top + r.height / 2 - (innerHeight - 75), pg = document.getElementById('page');
+      if (d < 0 && scrollY + d < 0) pg.style.paddingTop = `${(parseFloat(pg.style.paddingTop) || 0) - d}px`; else window.scrollBy(0, d); }, A); await sleep(300);
     const f = await tp.locator('.sb-strip', { has: tp.locator('.sb-num', { hasText: new RegExp(`^${A}$`) }) }).locator('.sb-handle').boundingBox(), x = f.x + f.width / 2, y0 = f.y + f.height / 2;
     await tp.evaluate(() => { const r = window.__lift = { up: 0, drawn: 0, order: [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join() }; addEventListener('pointerup', () => { if (!r.up) r.up = performance.now(); }, true); const o = new MutationObserver(() => { const now = [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join(); if (r.up && !r.drawn && now && now !== r.order) { r.drawn = performance.now(); o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); });
     const tm = y => tcdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
@@ -359,7 +362,8 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   for (let run = 0; run < 2; run++) {
     await tp.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
     const before = await tstored(), A = before.split(',')[1];
-    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(); window.scrollBy(0, r.top + r.height / 2 - (innerHeight - 40)); }, A); await sleep(300);
+    await tp.evaluate(n => { const s = [...document.querySelectorAll('.sb-strip')].find(x => x.querySelector('.sb-num').textContent === n), r = s.querySelector('.sb-handle').getBoundingClientRect(), d = r.top + r.height / 2 - (innerHeight - 40), pg = document.getElementById('page');
+      if (d < 0 && scrollY + d < 0) pg.style.paddingTop = `${(parseFloat(pg.style.paddingTop) || 0) - d}px`; else window.scrollBy(0, d); }, A); await sleep(300); // (room above it, as above)
     const f = await tp.locator('.sb-strip', { has: tp.locator('.sb-num', { hasText: new RegExp(`^${A}$`) }) }).locator('.sb-handle').boundingBox(), x = f.x + f.width / 2, y0 = f.y + f.height / 2;
     await tp.evaluate(() => { const r = window.__lift = { up: 0, drawn: 0, order: [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join() }; addEventListener('pointerup', () => { if (!r.up) r.up = performance.now(); }, true); const o = new MutationObserver(() => { const now = [...document.querySelectorAll('.sb-page .sb-strip .sb-num')].map(n => n.textContent).join(); if (r.up && !r.drawn && now && now !== r.order) { r.drawn = performance.now(); o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); });
     const T = (type, touchPoints) => tcdp.send('Input.dispatchTouchEvent', { type, touchPoints }), pts = (id, px, y) => [THUMB, { id, x: px, y }];
@@ -381,6 +385,7 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
     edges.push({ A, B: b.n, before, afterA, final: fin, kept: afterA !== before && fin !== afterA && b.n !== A && less(fin) === less(afterA), drawnAfter: lifted.drawn ? Math.round(lifted.drawn - lifted.up) : null });
   }
   ok('a strip dragged 7 px into the bottom edge under a resting thumb: drawn at once (within 0.1 s), and a second drag 0.12 s later keeps both moves', edges.every(r => r.kept && r.drawnAfter != null && r.drawnAfter <= 100), JSON.stringify(edges));
+  await tp.evaluate(() => { document.getElementById('page').style.paddingTop = ''; }); // the room given above, taken away
   ok('no drag leftovers stay on screen after the finger drags', (await tp.locator('.sb-ghost, .sb-placeholder, .sb-drop').count()) === 0 && (await tp.locator('.sheet').count()) === 0);
   await tcdp.detach(); await tctx.close();
   ok('no errors', !errors.length, errors.slice(0, 3).join(' | '));
