@@ -10,7 +10,8 @@
 //     NOT in a calendar event, and NOT in what a team is sent (js/org/split.js leaves it out of what is sealed and
 //     drops it from what is read); it IS in the app's own backup (exportJSON), which is the user's own data;
 //  5. a contact card added to Crew invents no emergency contact, and updating a person from one keeps theirs;
-//  6. the search finds a person by their emergency contact's name, on this device.
+//  6. the search finds a person by their emergency contact's name, on this device;
+//  7. an edit of another box keeps it, and a backup restored (replaceAll) brings it back.
 const { chromium } = require('playwright');
 const { acceptTerms, openTwirl } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
@@ -125,6 +126,17 @@ const leaks = t => { const s = String(t); return s.includes('Robin Quill') || s.
   const found = await page.evaluate(() => import('./js/search.js').then(m => (m.search || m.find || m.query) ? (m.search || m.find || m.query)('Robin Quill') : null));
   const hit = JSON.stringify(found || '');
   ok('6. the search finds the person by their emergency contact\'s name, on this device', hit.includes('Avery Stone'), hit.slice(0, 200));
+
+  // ------------------------- 7. kept through an edit, and through a backup and its restore -------------------------
+  await page.evaluate(() => window.logiGo('crew')); await sleep(400);
+  await card('Avery Stone').getByRole('button', { name: 'Edit Avery Stone' }).click(); await page.waitForSelector('.sheet form');
+  await page.locator('.sheet form [data-key="notes"]').fill('Prefers early calls'); await page.locator('.sheet form button[type=submit]').click(); await sleep(400);
+  const edited = await page.evaluate(() => import('./js/store.js').then(s => { const a = s.db.crew.find(c => c.name === 'Avery Stone'); return a && { n: a.emergencyName, p: a.emergencyPhone, notes: a.notes }; }));
+  ok('7. an edit of another box keeps the emergency contact', edited && edited.notes === 'Prefers early calls' && edited.n === SECRET && edited.p === PHONE, JSON.stringify(edited));
+  await page.evaluate(() => import('./js/store.js').then(s => { const file = s.exportJSON(); s.replaceAll({ ...JSON.parse(file), crew: [] }); s.replaceAll(JSON.parse(file)); }));
+  await page.reload(); await page.waitForSelector('#rolodex .drum-btn');
+  const restored = await page.evaluate(() => import('./js/store.js').then(s => { const a = s.db.crew.find(c => c.name === 'Avery Stone'); return a && { n: a.emergencyName, p: a.emergencyPhone }; }));
+  ok('7. a backup restored brings it back, and it is there after a reload', restored && restored.n === SECRET && restored.p === PHONE, JSON.stringify(restored));
 
   ok('no errors on the page', errors.length === 0, errors.join(' | '));
   await browser.close();
