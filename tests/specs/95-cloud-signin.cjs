@@ -2,7 +2,7 @@
 // trip, Google's and Microsoft's sign-in windows (stood in for), undo on a cancelled sign-in, a developer's own key,
 // Nextcloud's shortcut and folder creation, the calendar panel, and the "not switched on yet" state.
 const { chromium } = require('playwright');
-const { acceptTerms, menuClick, openMenu } = require('../helpers.cjs');
+const { acceptTerms, menuClick, openMenu, moreTool } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -434,7 +434,7 @@ const preflight = route => route.request().method() === 'OPTIONS' && (route.fulf
       ok(`an equipment import made while the copy is ${off > 0 ? 'ahead of this device\'s clock' : 'in step with it'} is taken back by its Undo`, undo === '2,2,0,0', undo);
       await st(Q.page, (s, bd) => { s.update(d => { const b = d.bookings.find(x => x.id === 'b2'); b.board = { ...bd, updatedAt: Date.now() }; b.callSheet = { generalCall: '08:00', version: 1, editedAt: Date.now() }; b.updatedAt = Date.now(); }); }, scene(1));
       await Q.page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('b2', { view: 'callsheet' })));
-      await Q.page.locator('button', { hasText: 'Mark as sent' }).first().click();
+      await moreTool(Q.page, 'Mark as sent'); // in the call sheet's ⋯ More since 1.7.6
       await Q.page.waitForFunction(() => import('./js/store.js').then(s => !!(s.byId('bookings', 'b2').callSheet || {}).sentAt));
       const sheet = () => Q.page.evaluate(() => Promise.all([import('./js/store.js'), import('./js/callsheet.js')]).then(([s, c]) => c.sheetState(s.byId('bookings', 'b2'))));
       const sentThen = await sheet(), line = (await Q.page.locator('.status-line').first().innerText()).replace(/\s+/g, ' ');

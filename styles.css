@@ -890,10 +890,11 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 .wx-bar[open] > summary::after { transform: rotate(180deg); }
 .wx-bar > summary:focus-visible { outline: 3px solid var(--focus); border-radius: 12px; }
 .wx-bar > .wx-card { margin: 0 8px 8px; width: auto; background: var(--card); border-width: 1px; }
-.bk-detail > .page-head .btn { min-width: 0; } /* the day, More and Edit on one line at 360 px, */
-.bk-detail > .page-head { flex-wrap: nowrap; } .bk-detail > .page-head > .actions { flex-wrap: nowrap; flex-shrink: 0; }
-.bk-detail > .page-head > .back-btn { flex-shrink: 1; white-space: nowrap; } /* in a wide font too: the day gives way, not the row */
-@media (max-width: 420px) { .bk-detail > .page-head, .bk-detail > .page-head > .actions { gap: 6px; } .bk-detail > .page-head .actions .btn { padding-left: 10px; padding-right: 10px; } }
+.bk-detail > .page-head .btn, .page-head.one-line .btn { min-width: 0; } /* the day, More and Edit on one line at 360 px, */
+.bk-detail > .page-head, .page-head.one-line { flex-wrap: nowrap; } .bk-detail > .page-head > .actions, .page-head.one-line > .actions { flex-wrap: nowrap; flex-shrink: 0; margin-top: 0; } /* level with the back button */
+.bk-detail > .page-head > .back-btn, .page-head.one-line > .back-btn { flex-shrink: 1; white-space: nowrap; } /* in a wide font too: the day gives way, not the row */
+.page-head.one-line > .more-btn { flex-shrink: 0; } /* the stripboard's and the call sheet's heads too (1.7.6) */
+@media (max-width: 420px) { .bk-detail > .page-head, .bk-detail > .page-head > .actions, .page-head.one-line, .page-head.one-line > .actions { gap: 6px; } .bk-detail > .page-head .actions .btn, .page-head.one-line .actions .btn { padding-left: 10px; padding-right: 10px; } }
 .bk-tw { margin: 0 0 8px; }
 .bk-tw > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
 .bk-tw .twirl-sub { white-space: normal; }
