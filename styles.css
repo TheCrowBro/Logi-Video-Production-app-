@@ -890,7 +890,10 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 .wx-bar[open] > summary::after { transform: rotate(180deg); }
 .wx-bar > summary:focus-visible { outline: 3px solid var(--focus); border-radius: 12px; }
 .wx-bar > .wx-card { margin: 0 8px 8px; width: auto; background: var(--card); border-width: 1px; }
-.bk-detail > .page-head .btn { min-width: 0; } /* the day, More and Edit on one line at 360 px */
+.bk-detail > .page-head .btn { min-width: 0; } /* the day, More and Edit on one line at 360 px, */
+.bk-detail > .page-head { flex-wrap: nowrap; } .bk-detail > .page-head > .actions { flex-wrap: nowrap; flex-shrink: 0; }
+.bk-detail > .page-head > .back-btn { flex-shrink: 1; white-space: nowrap; } /* in a wide font too: the day gives way, not the row */
+@media (max-width: 420px) { .bk-detail > .page-head, .bk-detail > .page-head > .actions { gap: 6px; } .bk-detail > .page-head .actions .btn { padding-left: 10px; padding-right: 10px; } }
 .bk-tw { margin: 0 0 8px; }
 .bk-tw > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
 .bk-tw .twirl-sub { white-space: normal; }
@@ -898,6 +901,11 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 .bk-tw .twirl-body > .sub > h4:first-child { margin-top: 4px; }
 .clock-live { color: var(--ok); font-weight: 700; font-variant-numeric: tabular-nums; } :root[data-scheme=light] .clock-live { color: color-mix(in srgb, var(--ok) 45%, var(--text)); } @media (prefers-color-scheme: light) { :root:not([data-scheme]) .clock-live { color: color-mix(in srgb, var(--ok) 45%, var(--text)); } } /* the green alone is 2:1 on a light fold */
 .bk-detail > .hero { margin-bottom: 10px; }
+/* The folds in groups (1.7.5): a quiet heading (the app's section label) over each group's folds, a little more room
+   above it than between two folds; the groups themselves are plain sections, not folds. */
+.bk-group-head { margin: 20px 2px 8px; color: color-mix(in srgb, var(--muted) 80%, var(--text)); } /* the muted alone is 4.35:1 on the light page */
+.bk-detail > .bk-group:first-of-type > .bk-group-head { margin-top: 14px; }
+.bk-group > .bk-tw:last-child { margin-bottom: 0; }
 .wx-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; align-items: center; margin-bottom: 10px; }
 .wx-ico { font-size: 2.6rem; line-height: 1; grid-row: 1 / -1; align-self: center; }
 .wx-main { display: grid; gap: 2px; min-width: 0; } .wx-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }

@@ -226,7 +226,7 @@ If a Google reviewer asks for changes to this section, send me what they wrote a
 
 ## The screenshot files
 
-They are made from the app itself, with its sample data, by `node tools/store-screenshots.mjs` (last remade on 7 November 2026, after the new layout); run it again after a visible change and upload the new files.
+They are made from the app itself, with its sample data, by `node tools/store-screenshots.mjs` (last remade on 7 December 2026, for 1.7.4’s booking page); run it again after a visible change and upload the new files.
 
 Phone (1080 × 1920): `phone-01-bookings.jpg`, `phone-02-booking.jpg`, `phone-03-call-sheet.jpg`, `phone-04-equipment.jpg`, `phone-05-crew.jpg`, `phone-06-field.jpg`, `phone-07-timecode.jpg`, `phone-08-money.jpg`.
 

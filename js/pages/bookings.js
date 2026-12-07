@@ -235,40 +235,45 @@ function detail(go) {
       stake.some(s => s.email) && h('div', { class: 'muted small' }, '✉ ' + stake.filter(s => s.email).map(s => s.email).join(', ')),
       b.client && h('div', null, '🏢 ', b.client),
       b.address && h('div', null, '📍 ', h('a', { href: mapsUrl(b.address.replace(/\n/g, ', ')), target: '_blank', rel: 'noopener' }, b.address))), b),
-    callTwirl(b, actions.callsheet), stripTwirl(b, go, plan),
-    twirl('shots', '🎞', 'Shot list', shots.length ? `${shots.length} shot${shots.length === 1 ? '' : 's'} · ${shots.filter(x => x.done).length} done` : 'No shots yet', shotsBlock(b)),
-    !spaceShown() && hoursBlock(b), // a team's hours are not kept (§5.3)
-    workFold(b, go, actions),
-    venueBlock(b, gear),
-    twirl('people', '👥', 'People', [`${crewN} crew`, `${yes} confirmed`, `${hires.length} hire${hires.length === 1 ? '' : 's'}`, `${stake.length} stakeholder${stake.length === 1 ? '' : 's'}`].join(' · '),
-      h('div', { class: 'sub', id: 'bk-stakeholders' }, h('h4', null, `Stakeholders (${stake.length})`),
-        stake.length
-          ? h('div', { class: 'list' }, stake.map(s => h('div', { class: 'card-row card' },
-            h('div', null, h('strong', null, s.name || '—'), h('div', { class: 'muted' }, s.role || '')),
-            s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, '📞 ' + s.phone))))
-          : h('p', { class: 'muted small' }, 'No stakeholders added: Edit the booking to add the client’s contacts.')),
-      h('div', { class: 'sub', id: 'bk-crew' }, h('h4', null, `Crew (${crewN})`),
-        !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Crew page.')),
-      hiresBlock(b)),
-    twirl('kit', '🎥', 'Equipment', [gearOn ? `${units} unit${units === 1 ? '' : 's'}` : `${count(b, 'gear')} items`, gearOn && gear.length > 0 && `${db.profile.currency || '$'}${total.toLocaleString()}`, rentals.length > 0 && `${rentals.length} rented`, clashes.length > 0 && `⚠ ${clashes.length} clash${clashes.length === 1 ? '' : 'es'}`].filter(Boolean).join(' · '), !gearOn ? rentalsBlock(b) : [
-      (b.kits || []).length > 0 && h('div', { class: 'muted small' }, 'Kits: ' + b.kits.map(id => byId('kits', id)?.name).filter(Boolean).join(', ')),
-      clashes.length > 0 && h('div', { class: 'warn' }, `⚠ ${clashes.length} item${clashes.length > 1 ? 's are' : ' is'} also booked on another job that overlaps these dates.`),
-      gear.length
-        ? fold(`${b.id}:gear`, [...gearGroups].flatMap(([cat, items]) => items.map(g => [cat, g])), shown => [...groupBy(shown, x => x[0])].map(([cat, items]) => h('div', { class: 'gear-group' }, h('h4', null, cat),
-          items.map(([, g]) => {
-            const c = gearClash(b, g.id);
-            return h('div', { class: 'card-row gear-line' + (c.length ? ' clash' : '') },
-              h('span', null, g.name, usedQty(b, g.id) > 1 && h('b', { class: 'qty' }, ` ×${usedQty(b, g.id)}`), c.length > 0 && h('em', { class: 'clash-note' }, ' ⚠ also on: ' + c.map(x => x.title).join(', '))),
-              h('span', { class: 'muted' }, [g.location && '📍 ' + g.location, g.serial].filter(Boolean).join(' · ')));
-          }))), stay)
-        : h('p', { class: 'muted' }, 'No equipment selected.'),
-      gear.length > 0 && h('div', { class: 'muted small' }, `Kit value on this shoot: ${(db.profile.currency || '$')}${total.toLocaleString()}`),
-      rentalsBlock(b),
-    ]),
-    twirl('media', '💾', 'Media & backups', media.length ? `${media.length} card${media.length === 1 ? '' : 's'} · ${loose ? `⚠ ${loose} not on two drives yet` : 'all on two drives'}` : 'No cards logged', mediaBlock(b)),
-    twirl('deliverables', '📦', 'Deliverables', dl.length ? [`${dl.length} deliverable${dl.length === 1 ? '' : 's'}`, late && `⚠ ${late} overdue`, next && `next due ${fmtShort(next)}`, !open.length && 'all delivered'].filter(Boolean).join(' · ') : 'None yet', deliverablesBlock(b)),
-    twirl('licences', '🎵', 'Music & stock licences', lic.length ? `${lic.length} licence${lic.length === 1 ? '' : 's'}${noNum ? ` · ${noNum} without a number` : ''}` : 'None yet', licencesBlock(b)),
-    b.notes && twirl('notes', '📝', 'Notes', b.notes.trim().split('\n')[0], h('p', { class: 'prewrap' }, b.notes)));
+    foldGroup('production', 'Production',
+      callTwirl(b, actions.callsheet), stripTwirl(b, go, plan),
+      twirl('shots', '🎞', 'Shot list', shots.length ? `${shots.length} shot${shots.length === 1 ? '' : 's'} · ${shots.filter(x => x.done).length} done` : 'No shots yet', shotsBlock(b)),
+      b.notes && twirl('notes', '📝', 'Notes', b.notes.trim().split('\n')[0], h('p', { class: 'prewrap' }, b.notes))),
+    foldGroup('people', 'People & places',
+      twirl('people', '👥', 'People', [`${crewN} crew`, `${yes} confirmed`, `${hires.length} hire${hires.length === 1 ? '' : 's'}`, `${stake.length} stakeholder${stake.length === 1 ? '' : 's'}`].join(' · '),
+        h('div', { class: 'sub', id: 'bk-stakeholders' }, h('h4', null, `Stakeholders (${stake.length})`),
+          stake.length
+            ? h('div', { class: 'list' }, stake.map(s => h('div', { class: 'card-row card' },
+              h('div', null, h('strong', null, s.name || '—'), h('div', { class: 'muted' }, s.role || '')),
+              s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, '📞 ' + s.phone))))
+            : h('p', { class: 'muted small' }, 'No stakeholders added: Edit the booking to add the client’s contacts.')),
+        h('div', { class: 'sub', id: 'bk-crew' }, h('h4', null, `Crew (${crewN})`),
+          !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Crew page.')),
+        hiresBlock(b)),
+      venueBlock(b, gear)),
+    foldGroup('gear', 'Gear & media',
+      twirl('kit', '🎥', 'Equipment', [gearOn ? `${units} unit${units === 1 ? '' : 's'}` : `${count(b, 'gear')} items`, gearOn && gear.length > 0 && `${db.profile.currency || '$'}${total.toLocaleString()}`, rentals.length > 0 && `${rentals.length} rented`, clashes.length > 0 && `⚠ ${clashes.length} clash${clashes.length === 1 ? '' : 'es'}`].filter(Boolean).join(' · '), !gearOn ? rentalsBlock(b) : [
+        (b.kits || []).length > 0 && h('div', { class: 'muted small' }, 'Kits: ' + b.kits.map(id => byId('kits', id)?.name).filter(Boolean).join(', ')),
+        clashes.length > 0 && h('div', { class: 'warn' }, `⚠ ${clashes.length} item${clashes.length > 1 ? 's are' : ' is'} also booked on another job that overlaps these dates.`),
+        gear.length
+          ? fold(`${b.id}:gear`, [...gearGroups].flatMap(([cat, items]) => items.map(g => [cat, g])), shown => [...groupBy(shown, x => x[0])].map(([cat, items]) => h('div', { class: 'gear-group' }, h('h4', null, cat),
+            items.map(([, g]) => {
+              const c = gearClash(b, g.id);
+              return h('div', { class: 'card-row gear-line' + (c.length ? ' clash' : '') },
+                h('span', null, g.name, usedQty(b, g.id) > 1 && h('b', { class: 'qty' }, ` ×${usedQty(b, g.id)}`), c.length > 0 && h('em', { class: 'clash-note' }, ' ⚠ also on: ' + c.map(x => x.title).join(', '))),
+                h('span', { class: 'muted' }, [g.location && '📍 ' + g.location, g.serial].filter(Boolean).join(' · ')));
+            }))), stay)
+          : h('p', { class: 'muted' }, 'No equipment selected.'),
+        gear.length > 0 && h('div', { class: 'muted small' }, `Kit value on this shoot: ${(db.profile.currency || '$')}${total.toLocaleString()}`),
+        rentalsBlock(b),
+      ]),
+      twirl('media', '💾', 'Media & backups', media.length ? `${media.length} card${media.length === 1 ? '' : 's'} · ${loose ? `⚠ ${loose} not on two drives yet` : 'all on two drives'}` : 'No cards logged', mediaBlock(b))),
+    foldGroup('delivery', 'Delivery',
+      twirl('deliverables', '📦', 'Deliverables', dl.length ? [`${dl.length} deliverable${dl.length === 1 ? '' : 's'}`, late && `⚠ ${late} overdue`, next && `next due ${fmtShort(next)}`, !open.length && 'all delivered'].filter(Boolean).join(' · ') : 'None yet', deliverablesBlock(b)),
+      twirl('licences', '🎵', 'Music & stock licences', lic.length ? `${lic.length} licence${lic.length === 1 ? '' : 's'}${noNum ? ` · ${noNum} without a number` : ''}` : 'None yet', licencesBlock(b))),
+    foldGroup('business', 'Business',
+      !spaceShown() && hoursBlock(b), // a team's hours are not kept (§5.3)
+      workFold(b, go, actions)));
   if (window.logiHook) window.logiHook('booking', page, b, go); // in a team: its chat and when it is archived
   return page;
 }
@@ -284,6 +289,12 @@ function twirl(k, ico, name, sub, ...body) {
     h('div', { class: 'twirl-body' }, ...body));
   el.addEventListener('toggle', () => keepOpen(k, el.open));
   return el;
+}
+// The folds in groups of related parts (1.7.5), each a section under a quiet heading that names it for a screen reader.
+// Groups do not fold themselves; a group none of whose parts is there gets no heading (it is left out: false).
+export function foldGroup(k, name, ...folds) {
+  folds = folds.flat().filter(Boolean); if (!folds.length) return false;
+  return h('section', { class: 'bk-group bk-group-' + k, 'aria-labelledby': 'bk-g-' + k }, h('h3', { class: 'bk-group-head', id: 'bk-g-' + k }, name), ...folds);
 }
 // A jump to a section (or a part of one) opens its fold first.
 export function jumpTo(id) {

@@ -17,6 +17,12 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.5', date: '2026-12-07', big: false,
+    changed: [
+      'A booking’s page is in five groups, each under a small heading: Production (call sheet, stripboard, shot list, notes), People & places (people, venue), Gear & media (equipment, media and backups), Delivery (deliverables, music and stock licences) and Business (hours, and the workflow, budget, quote and invoice). Each part still folds away, and Vdex still remembers which you keep open.',
+    ],
+  },
+  {
     version: '1.7.4', date: '2026-12-06', big: true,
     changed: [
       'A booking’s page is calmer. Below the project card, each part (hours, call sheet, stripboard, shot list, workflow, venue, people, equipment, media, deliverables, licences, notes) is folded away with a one-line summary; tap one to open it. Vdex remembers which you keep open.',
