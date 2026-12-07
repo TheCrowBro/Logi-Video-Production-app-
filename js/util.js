@@ -100,7 +100,8 @@ export const underCover = el => { if (covered()) { el.inert = true; el.dataset.c
 // (the "add an item" box of each stage), its place among them. The same control in the new page gets the focus back,
 // so ticking by keyboard stays in place, and a box that was being typed in keeps what was typed and where the cursor was.
 const CONTROLS = 'button, input, select, textarea, a[href], summary, [tabindex]';
-const controlKey = el => [el.tagName, el.type || '', el.id || el.getAttribute('aria-label') || el.name || '', ((el.closest('label') || el).textContent || '').trim().slice(0, 80)].join('|');
+// A fold's summary with a data-fk is known by it alone: its line changes as the facts in it do (a clock ticking).
+const controlKey = el => el.tagName === 'SUMMARY' && el.dataset.fk ? 'S|' + el.dataset.fk : [el.tagName, el.type || '', el.id || el.getAttribute('aria-label') || el.name || '', ((el.closest('label') || el).textContent || '').trim().slice(0, 80)].join('|');
 // typed: false leaves the redrawn box with what the page drew in it (after a change that was refused).
 export function redrawKeeping(root, draw, { typed: keep = true } = {}) {
   const el = document.activeElement, mine = el && el !== document.body && root.contains(el), key = mine ? controlKey(el) : null;
@@ -155,12 +156,74 @@ export function unpressed(draw) {
   held.delete(draw); draw();
 }
 
+// "More": a page's less-used tools in a menu under one button, so the top of the page stays clean. items: { ico, label,
+// sub (a line on what it does), onclick, fk } (falsy ones left out). The menu is the page's: it opens under the button
+// (above it where there is no room below), never off the side of a narrow screen; the arrows, Home and End move in it,
+// Escape closes it and puts the focus back on the button, Tab or a tap anywhere else closes it. Choosing a tool closes
+// the menu and puts the focus on the button first, so a sheet the tool opens gives the focus back to it (data-fk finds
+// the button again after a redraw).
+let moreOpen = null, moreSubs = 0;
+export function closeMore(focus = false) {
+  const m = moreOpen; if (!m) return; moreOpen = null;
+  if (!focus && m.el.contains(document.activeElement)) focus = true; // the focus is never left on a menu that is gone
+  m.off(); m.el.remove(); m.btn.setAttribute('aria-expanded', 'false');
+  if (focus) { const b = m.btn.isConnected ? m.btn : m.fk && document.querySelector(`[data-fk="${CSS.escape(m.fk)}"]`); if (b) b.focus({ preventScroll: true }); }
+}
+function openMore(btn, list, name) {
+  if (moreOpen && moreOpen.btn === btn) return closeMore(true);
+  closeMore(false);
+  const fk = btn.dataset.fk || '';
+  const el = h('div', { class: 'more-menu', role: 'menu', 'aria-label': name },
+    list.map(it => { const n = ++moreSubs, sid = it.sub ? `more-sub-${n}` : null; // the item's name is its name alone; the line under it describes it
+      return h('button', { class: 'more-item', type: 'button', role: 'menuitem', tabindex: '-1', 'data-fk': it.fk || null, 'aria-labelledby': `more-name-${n}`, 'aria-describedby': sid, onclick: () => { closeMore(true); it.onclick(); } },
+        h('span', { class: 'more-ico', 'aria-hidden': 'true' }, it.ico || ''),
+        h('span', { class: 'more-text' }, h('span', { class: 'more-name', id: `more-name-${n}` }, it.label), it.sub && h('span', { class: 'more-sub', id: sid }, it.sub))); }));
+  const items = () => [...el.querySelectorAll('[role=menuitem]')];
+  el.addEventListener('keydown', e => {
+    const all = items(), at = all.indexOf(document.activeElement);
+    e.stopPropagation(); // every key in the menu is the menu's: ← and → must not turn the drum to another page under it
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMore(true); }
+    else if (e.key === 'Tab') { e.preventDefault(); closeMore(true); }
+    else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); all[e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length].focus({ preventScroll: true }); }
+  });
+  // A scroll closes it only when the page (or a box holding More) really moved since it opened: a scroll event still on
+  // its way from a scroll that ended just before the tap (the page brought More into view) is not a move.
+  const x0 = scrollX, y0 = scrollY;
+  const away = e => { if (!el.contains(e.target) && !btn.contains(e.target)) closeMore(false); };
+  const gone = () => closeMore(false);
+  const scrolled = e => { const t = e.target; if (t && t.nodeType === 1) { if (!el.contains(t) && t.contains(btn)) closeMore(false); } else if (Math.abs(scrollX - x0) > 2 || Math.abs(scrollY - y0) > 2) closeMore(false); };
+  // Its button drawn again (a sync, a change in the store) or gone (another page): the menu goes with it.
+  let watch = 0; const look = () => { if (!btn.isConnected) closeMore(false); else watch = requestAnimationFrame(look); };
+  document.addEventListener('pointerdown', away, true); addEventListener('resize', gone); addEventListener('blur', gone); addEventListener('scroll', scrolled, { passive: true, capture: true });
+  const off = () => { cancelAnimationFrame(watch); document.removeEventListener('pointerdown', away, true); removeEventListener('resize', gone); removeEventListener('blur', gone); removeEventListener('scroll', scrolled, { capture: true }); };
+  moreOpen = { el, btn, fk, off };
+  if (covered()) el.inert = true;
+  document.body.append(el);
+  const r = btn.getBoundingClientRect(), w = el.offsetWidth, hgt = el.offsetHeight, below = innerHeight - r.bottom - 8, above = r.top - 8;
+  const up = hgt > below && above > below;
+  el.style.maxHeight = `${Math.max(120, Math.floor((up ? above : below) - 6))}px`;
+  el.style.top = up ? `${Math.round(Math.max(8, r.top - 6 - Math.min(hgt, above - 6)))}px` : `${Math.round(r.bottom + 6)}px`;
+  el.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8)))}px`;
+  btn.setAttribute('aria-expanded', 'true');
+  items()[0]?.focus({ preventScroll: true });
+  watch = requestAnimationFrame(look);
+}
+window.logiMore = { close: closeMore, isOpen: () => !!moreOpen }; // the lock, the menu, the search and a page change close it
+export function moreButton(items, { name = 'More tools', fk = null } = {}) {
+  const list = items.filter(Boolean);
+  if (!list.length) return null;
+  const btn = h('button', { class: 'btn ghost more-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': name, 'data-fk': fk, onclick: () => openMore(btn, list, name),
+    onkeydown: e => { if (e.key === 'ArrowDown' && !moreOpen) { e.preventDefault(); openMore(btn, list, name); } } },
+    h('span', { class: 'more-dots', 'aria-hidden': 'true' }, '⋯'), 'More');
+  return btn;
+}
+
 const sheetStack = []; // open sheets, newest last: only the top one answers Escape and keeps Tab inside it
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select,textarea,[tabindex]:not([tabindex="-1"])';
 
 // Modal bottom sheet: traps focus, restores it on close, hides the page from assistive tech while open.
 export function sheet(title, body, { onClose, dismissOnBackdrop = true } = {}) {
-  window.logiMenu?.close(); window.logiSearch?.close(); // a sheet never opens over the menu or the search: they close first, and the focus comes back to their button
+  window.logiMenu?.close(); window.logiSearch?.close(); closeMore(false); // a sheet never opens over the menu or the search: they close first, and the focus comes back to their button
   const opener = document.activeElement;
   // If a redraw replaces the opener while the sheet is open, its stand-in (same data-fk) gets the focus back.
   const fk = opener && opener.closest && opener.closest('[data-fk]') ? opener.closest('[data-fk]').dataset.fk : null;
@@ -281,10 +344,23 @@ export function hold(el, ms, fn, { ignore = 'button, a, input, select, textarea,
     if (timer || e.button !== 0 || (ignore && e.target !== el && e.target.closest(ignore) && e.target.closest(ignore) !== el)) return;
     x = e.clientX; y = e.clientY;
     el.classList.add('holding');
-    timer = setTimeout(() => { timer = null; el.classList.remove('holding'); el.dataset.held = '1'; setTimeout(() => { delete el.dataset.held; }, 1500); fn(e); }, ms);
+    timer = setTimeout(() => { timer = null; el.classList.remove('holding'); if (!el.isConnected) return; /* redrawn under the finger: its lift went to the new copy */ el.dataset.held = '1'; setTimeout(() => { delete el.dataset.held; }, 1500); fn(e); }, ms);
   });
   el.addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - x, e.clientY - y) > 10) stop(); });
   for (const t of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(t, stop);
   el.addEventListener('contextmenu', e => { if (timer || el.dataset.held) e.preventDefault(); }); // the browser's own long-press menu would end the hold early
 }
 export const wasHeld = el => { if (!el.dataset.held) return false; delete el.dataset.held; return true; };
+// Phones: press and hold an item for three seconds to delete it, after an "Are you sure?", as a booking card does.
+// what: 'crew member'; name: what it is called; del: deletes it. Elsewhere its Delete buttons are the way.
+export function holdDelete(el, what, name, del) {
+  if (!matchMedia('(pointer: coarse)').matches) return el;
+  el.classList.add('hold-del');
+  hold(el, 3000, () => { navigator.vibrate?.(20);
+    const { close } = sheet(`Delete this ${what}?`, h('div', { class: 'stack' }, name && h('p', null, h('strong', null, name)), h('p', { class: 'small muted' }, 'Are you sure? This cannot be undone.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => { close(); if (del() !== false) toast(`${what[0].toUpperCase() + what.slice(1)} deleted`); } }, '🗑 Delete'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Keep it')))); });
+  // The tap the hold ends in goes nowhere: caught on the document, ahead of every listener on the element itself.
+  if (!holdDelete.on) { holdDelete.on = 1; document.addEventListener('click', e => { const t = e.target.closest?.('.hold-del'); if (t && wasHeld(t)) { e.stopImmediatePropagation(); e.preventDefault(); } }, true); }
+  return el;
+}

@@ -17,7 +17,7 @@
 // a booking with only rented kit, the region from the first language, and the open list redrawn (never under a press).
 const { chromium } = require('playwright');
 const fs = require('fs');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool, moreHas, openTwirl } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const S = process.env.S || '/tmp';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -60,7 +60,7 @@ const readPdf = buf => {
   const openBooking = async (page, title) => {
     const id = await page.evaluate(t => import('./js/store.js').then(s => s.db.bookings.find(b => b.title === t).id), title);
     await page.evaluate(i => import('./js/search.js').then(m => m.openRecord('booking', i)), id);
-    await page.waitForSelector('.bk-detail'); await sleep(300); return id;
+    await page.waitForSelector('.bk-detail'); await openTwirl(page, 'bk-kit'); await sleep(300); return id; // the Equipment fold open (spec 178)
   };
   const shots = `${S}/gear-lists`; fs.mkdirSync(shots, { recursive: true });
 
@@ -68,9 +68,8 @@ const readPdf = buf => {
   {
     const { ctx, page } = await open();
     await openBooking(page, 'Harbour Brewing brand film');
-    const btn = page.locator('#bk-kit').getByRole('button', { name: 'Gear list' });
-    ok('2a. the booking’s Equipment has a Gear list button', await btn.count() === 1);
-    await btn.click(); await page.waitForSelector('.sheet .gl-doc');
+    ok('2a. the booking’s More has Gear list', await moreHas(page, 'Gear list', '.bk-detail'));
+    await moreTool(page, 'Gear list', '.bk-detail'); await page.waitForSelector('.sheet .gl-doc');
     const doc = page.locator('.sheet .gl-doc');
     const text = await doc.innerText();
     ok('2a. the project, client, dates and venue are at the top', /Harbour Brewing brand film/.test(text) && /Client\s*Harbour Brewing Co\./.test(text) && /Date/.test(text) && /Venue\s*[^\n]*12 Dock Road, Portside/.test(text), text.split('\n').slice(0, 9).join(' | '));
@@ -131,9 +130,9 @@ const readPdf = buf => {
   {
     const { ctx, page } = await open({ locale: 'en-US', scheme: 'light' });
     await page.evaluate(() => window.logiGo('gear')); await sleep(400);
-    const before = await download(page, () => page.getByRole('button', { name: 'Asset register (CSV)' }).click());
+    const before = await download(page, () => moreTool(page, 'Asset register (CSV)'));
     ok('9. the asset register is still there, as it was (values and all)', /^﻿?"Item","Category","Serial number","Where","Quantity","Value each/.test(before.buf.toString('utf8').replace(/^﻿/, '')) && /vdex-asset-register-/.test(before.name));
-    await page.getByRole('button', { name: 'Gear list…' }).click(); await page.waitForSelector('.gl-builder');
+    await moreTool(page, 'Gear list…'); await page.waitForSelector('.gl-builder');
     ok('2b. the Equipment page’s Gear list… opens the builder', await page.getByRole('dialog', { name: 'Gear list' }).count() === 1);
     ok('screen reader: the kits and the equipment are named groups', await page.getByRole('group', { name: 'Kits' }).count() === 1 && await page.getByRole('group', { name: 'Equipment' }).count() === 1);
     await page.getByRole('button', { name: 'Print' }).click(); await sleep(200);
@@ -163,7 +162,7 @@ const readPdf = buf => {
     await page.keyboard.press('Escape'); await sleep(200);
 
     // the whole inventory: every item at the quantity owned; and the spreadsheet with serial numbers
-    await page.getByRole('button', { name: 'Gear list…' }).click(); await page.waitForSelector('.gl-builder');
+    await moreTool(page, 'Gear list…'); await page.waitForSelector('.gl-builder');
     await page.getByLabel(/Whole inventory/).check(); await sleep(150);
     const all = await page.evaluate(() => import('./js/store.js').then(s => s.db.gear.length));
     ok('3. Whole inventory ticks every item', await page.locator('.gl-items input[type=checkbox]:checked').count() === all);
@@ -218,8 +217,8 @@ const readPdf = buf => {
     }), cans);
     await team({ gear: true });
     await openBooking(page, 'Team shoot');
-    ok('12. a member with the Equipment page gets the team’s gear list', await page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }).count() === 1);
-    await page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }).click(); await page.waitForSelector('.sheet .gl-doc');
+    ok('12. a member with the Equipment page gets the team’s gear list', await moreHas(page, 'Gear list', '.bk-detail'));
+    await moreTool(page, 'Gear list', '.bk-detail'); await page.waitForSelector('.sheet .gl-doc');
     ok('12. …of the team’s equipment, with no money', /Team camera ×2/.test(await page.locator('.sheet .gl-doc').innerText()) && !/9999|9,999/.test(await page.locator('.sheet .gl-doc').innerText()));
     await page.keyboard.press('Escape');
     await team({ gear: false });
@@ -243,7 +242,7 @@ const readPdf = buf => {
     }));
     await openBooking(page, 'Battery shoot');
     const shown = await page.locator('#bk-kit').innerText();
-    await page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }).click(); await page.waitForSelector('.sheet .gl-doc');
+    await moreTool(page, 'Gear list', '.bk-detail'); await page.waitForSelector('.sheet .gl-doc');
     const bt = await page.locator('.sheet .gl-doc').innerText();
     ok('1/2a. the booking’s quantity as its page shows it (×6), and the line says only two are owned now', /NP-F970 battery ×6/.test(shown) && /NP-F970 battery ×6/.test(bt) && /only 2 owned/.test(bt) && /6 items/.test(bt), bt.split('\n').filter(l => /battery|owned|items/.test(l)).join(' | '));
     ok('the preview is not a stop for Tab of its own (nothing in it to use)', await page.locator('.sheet .gl-paper').getAttribute('tabindex') === null && await page.getByRole('region', { name: 'Preview of the gear list' }).count() === 1);
@@ -269,8 +268,8 @@ const readPdf = buf => {
 
     // a booking whose equipment is all rented still has its list
     await openBooking(page, 'Rentals only');
-    ok('a booking with only rented equipment has a Gear list button too', await page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }).count() === 1);
-    await page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }).click(); await page.waitForSelector('.sheet .gl-doc');
+    ok('a booking with only rented equipment has a Gear list button too', await moreHas(page, 'Gear list', '.bk-detail'));
+    await moreTool(page, 'Gear list', '.bk-detail'); await page.waitForSelector('.sheet .gl-doc');
     ok('…listing the rented item', /Hired crane\s*\n?\s*from Crane Hire/.test(await page.locator('.sheet .gl-doc').innerText()));
     await page.keyboard.press('Escape'); await sleep(200);
 
@@ -293,7 +292,8 @@ const readPdf = buf => {
 
     // the builder: kits counted as their cards count them; Whole inventory follows the items, and unticking it clears the kits too
     await page.evaluate(() => window.logiGo('gear')); await sleep(400);
-    await page.getByRole('button', { name: 'Gear list…' }).click(); await page.waitForSelector('.gl-builder');
+    await page.locator('#page .more-btn').scrollIntoViewIfNeeded(); await sleep(150); // the page is still scrolled down from the booking; More is reached on screen, as a person would
+    await moreTool(page, 'Gear list…'); await page.waitForSelector('.gl-builder');
     const kits = page.getByRole('group', { name: 'Kits' });
     ok('the builder counts a kit as its card does (Interview set: 8 items, the light ×2)', /Interview set\s*8 items/.test(await kits.innerText()), (await kits.innerText()).replace(/\n/g, ' | '));
     await kits.getByLabel(/Interview set/).check(); await sleep(100);
@@ -315,7 +315,7 @@ const readPdf = buf => {
     const { ctx, page } = await open({ locale: 'en-GB', scheme: 'dark' });
     await page.evaluate(() => import('./js/store.js').then(s => { for (let i = 1; i <= 40; i++) s.upsert('gear', { name: `Memory card ${i}`, category: 'Media', qty: 1 }); }));
     await page.evaluate(() => window.logiGo('gear')); await sleep(400);
-    await page.getByRole('button', { name: 'Gear list…' }).click(); await page.waitForSelector('.gl-builder');
+    await moreTool(page, 'Gear list…'); await page.waitForSelector('.gl-builder');
     await page.getByLabel(/Whole inventory/).check(); await sleep(150);
     // printing is held open (no afterprint) while Chromium lays the pages out
     await page.evaluate(() => { window.print = () => {}; });
@@ -333,7 +333,7 @@ const readPdf = buf => {
     await openBooking(page, 'Harbour Brewing brand film');
     await page.locator('#bk-kit').scrollIntoViewIfNeeded(); await sleep(300);
     await page.screenshot({ path: `${shots}/booking-${width}-${scheme}.png` });
-    await page.locator('#bk-kit').getByRole('button', { name: 'Gear list' }).click(); await page.waitForSelector('.sheet .gl-doc'); await sleep(500);
+    await moreTool(page, 'Gear list', '.bk-detail'); await page.waitForSelector('.sheet .gl-doc'); await sleep(500);
     const fit = await page.evaluate(() => ({ page: document.documentElement.scrollWidth <= innerWidth, sheet: [...document.querySelectorAll('.sheet .gl-doc *')].every(el => el.getBoundingClientRect().right <= document.querySelector('.sheet .gl-paper').getBoundingClientRect().right + 1) }));
     ok(`layout at ${width} px (${scheme}): nothing wider than the screen or the paper`, fit.page && fit.sheet, JSON.stringify(fit));
     const box = await page.locator('.sheet .gl-tick').first().evaluate(el => { const r = el.getBoundingClientRect(), st = getComputedStyle(el); return { w: Math.round(r.width), border: st.borderTopColor, paper: getComputedStyle(el.closest('.gl-paper')).backgroundColor }; });

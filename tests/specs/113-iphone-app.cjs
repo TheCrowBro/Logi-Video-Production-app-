@@ -218,7 +218,7 @@ const bridge = () => {
     /* ----------------------------- the phone’s calendar ----------------------------- */
     await page.evaluate(() => window.logiGo('bookings')); await sleep(300);
     await page.evaluate(() => import('./js/calendar.js').then(m => m.openCalendarSheet())); await page.waitForSelector('.sheet .card[data-svc="apple"]');
-    ok('Calendar & email offers this phone’s calendar as a link of its own beside the account ones, with no sign-in', (await page.locator('.sheet .card[data-svc="apple"]').count()) === 1 && /with no sign-in/.test(await page.locator('.sheet .card[data-svc="apple"]').innerText()) && (await page.locator('.sheet .cloud-choices .cloud-choice').count()) === 2);
+    ok('Calendar & email offers this phone’s calendar as a link of its own beside the account ones, with no sign-in', (await page.locator('.sheet .card[data-svc="apple"]').count()) === 1 && /with no sign-in/.test(await page.locator('.sheet .card[data-svc="apple"]').innerText()) && (await page.locator('.sheet .cloud-choices .cloud-choice').count()) === 1);
     await page.locator('.sheet button[aria-label="Connect This phone’s calendar"]').click();
     await page.waitForFunction(() => { const pl = JSON.parse(localStorage.getItem('logi-cal-phone') || 'null'); return pl && pl.calendarId && Object.keys(pl.events || {}).length > 0; }, null, { timeout: 10000 }).catch(() => {}); await sleep(200);
     const cal = await page.evaluate(() => window.__cap.cal);

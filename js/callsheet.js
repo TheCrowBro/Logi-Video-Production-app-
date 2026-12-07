@@ -2,7 +2,7 @@
 // weather, emergency contact, instructions, each person's call time), then printed from the app, saved as a PDF or
 // a web page, shared, or emailed to the whole crew. "Call sheets" on the Bookings page lists every shoot and whether
 // its sheet has gone out.
-import { h, toast, nodes, sheet, fmtLong, fmtShort, fmtTime, parseISO, todayISO, mapsUrl, uid, backBtn, shortHash } from './util.js';
+import { h, toast, nodes, sheet, fmtLong, fmtShort, fmtTime, parseISO, todayISO, mapsUrl, uid, backBtn, shortHash, moreButton } from './util.js';
 import { db, byId, endOf, upsert, activeBookings, canChange, canChangeQuietly } from './store.js';
 import { getTimes, sunClock } from './suncalc.js';
 import { setCheck, itemId, hiredPeople, rentalsOf } from './workflow.js';
@@ -50,8 +50,9 @@ const slug = s => String(s || 'shoot').toLowerCase().replace(/[^a-z0-9]+/g, '-')
 export function callSheetData(b, cs = sheetOf(b), crewCall = b.crewCall || {}) {
   const p = db.profile, v = b.venueId ? byId('venues', b.venueId) : null;
   // Your own crew and the people hired for this job, in one list: both get a call time and go on the sheet and the crew link.
-  // Someone who has declined the job is on neither, and is not written to.
-  const crew = [...(b.crew || []).map(id => byId('crew', id)).filter(Boolean), ...hiredPeople(b).map(hr => ({ id: hr.id, name: hr.name, role: hr.role, phone: hr.phone, email: hr.email, hired: true }))].filter(c => (b.crewStatus || {})[c.id] !== 'declined').map(c => ({ ...c, call: crewCall[c.id] || cs.generalCall || b.start || '' }));
+  // Someone who has declined the job is on neither, and is not written to. A person's emergency contact is theirs and
+  // the producer's: it leaves the record here, so nothing built from these rows (the sheet, its print, the crew link) has it.
+  const crew = [...(b.crew || []).map(id => byId('crew', id)).filter(Boolean), ...hiredPeople(b).map(hr => ({ id: hr.id, name: hr.name, role: hr.role, phone: hr.phone, email: hr.email, hired: true }))].filter(c => (b.crewStatus || {})[c.id] !== 'declined').map(({ emergencyName, emergencyPhone, ...c }) => ({ ...c, call: crewCall[c.id] || cs.generalCall || b.start || '' }));
   const gear = (b.gear || []).map(id => byId('gear', id)).filter(Boolean);
   const kit = {}; gear.forEach(g => { const c = g.category || 'Other'; kit[c] = (kit[c] || 0) + Math.max(1, Number((b.gearQty || {})[g.id]) || 1); });
   const atVenue = !!(v && v.geo && Number.isFinite(Number(v.geo.lat)));
@@ -308,29 +309,32 @@ export function callSheetPage(b, go) {
   const fullHref = mailto(text()), longMail = fullHref.length > 1700;
   const emailHref = longMail ? mailto('The call sheet is copied: paste it here.\n\n') : fullHref;
   const emailClick = () => { if (longMail) { const w = navigator.clipboard && navigator.clipboard.writeText(text()); if (w) w.then(() => toast('The call sheet is long, so it was copied: paste it into the email'), () => toast('Use Copy text, then paste it into the email')); else toast('Use Copy text, then paste it into the email'); } markSent(b.id); };
+  // The ways of sending it that are not the two main ones, in ⋯ More beside Edit sheet (1.7.6).
+  const more = !editing && moreButton([
+    { ico: '📄', label: 'Save PDF', sub: 'A PDF file for the share sheet', onclick: pdf },
+    { ico: '📤', label: 'Share', sub: 'The sheet as text, to any app', onclick: share },
+    { ico: '💾', label: 'Web page', sub: 'A file that opens on any phone', onclick: web },
+    { ico: '📋', label: 'Copy text', sub: 'The sheet as text, to paste anywhere', onclick: copy },
+    state !== 'sent' && hasContent(cs) && { ico: '✓', label: 'Mark as sent', sub: 'It has gone out another way', onclick: () => markSent(b.id, false) },
+  ], { name: 'More call sheet tools', fk: 'cs-more' });
   return h('div', { class: 'cs-page' },
-    h('div', { class: 'page-head' },
+    h('div', { class: 'page-head one-line' },
       backBtn('Booking', () => { commitDraft(); go({ view: 'booking', id: b.id }); }),
       editing
         ? h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => { cancelEdit(); redraw(); } }, 'Cancel'), h('button', { class: 'btn primary', onclick: () => { commitDraft(); redraw(); } }, '✓ Done'))
-        : h('button', { class: 'btn primary', onclick: () => { startEdit(b); redraw(); } }, '✏️ Edit sheet')),
+        : h('div', { class: 'actions' }, more, h('button', { class: 'btn primary', 'data-fk': 'cs-edit', onclick: () => { startEdit(b); redraw(); } }, '✏️ Edit sheet'))),
     h('h1', null, 'Call sheet'),
     h('div', { class: 'muted' }, `${b.title} · ${dateLabel(b, fmtShort)}`),
     h('div', { class: 'card-row' },
-      h('p', { class: 'status-line', 'data-state': state === 'sent' ? 'synced' : state === 'changed' ? 'error' : '' }, `${state === 'sent' ? '✅' : state === 'changed' ? '⚠' : '📝'} ${STATE_LABEL[state]}${cs.sentAt ? ' · sent ' + new Date(cs.sentAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''}${cs.version ? ' · v' + cs.version : ''}`),
-      !editing && state !== 'sent' && hasContent(cs) && h('button', { class: 'btn ghost small', onclick: () => markSent(b.id, false) }, 'Mark as sent')),
+      h('p', { class: 'status-line', 'data-state': state === 'sent' ? 'synced' : state === 'changed' ? 'error' : '' }, `${state === 'sent' ? '✅' : state === 'changed' ? '⚠' : '📝'} ${STATE_LABEL[state]}${cs.sentAt ? ' · sent ' + new Date(cs.sentAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''}${cs.version ? ' · v' + cs.version : ''}`)),
     !editing && forecastLine(callSheetData(b).loc, b.date, { onUse: txt => { const cur = byId('bookings', b.id); upsert('bookings', { ...cur, callSheet: { ...sheetOf(cur), weather: txt, editedAt: editedNow(sheetOf(cur)) } }); toast('Forecast added to the sheet'); } }),
     editing
       ? h('p', { class: 'small muted' }, 'Change anything directly on the sheet: times, the schedule, who is on set, weather, the emergency contact, instructions, and each person’s call time. Done saves a new version.')
-      : h('div', { class: 'actions' },
+      : h('div', { class: 'actions cs-send' },
         h('button', { class: 'btn primary', onclick: () => { printCallSheet(byId('bookings', b.id)); markSent(b.id); } }, '🖨 Print'),
-        h('button', { class: 'btn ghost', onclick: pdf }, '📄 Save PDF'),
-        h('a', { class: 'btn ghost', href: emailHref, onclick: emailClick, title: withEmail.length ? `To: ${withEmail.length} crew member${withEmail.length === 1 ? '' : 's'}` : 'No crew email addresses yet' }, withEmail.length ? `✉ Email crew (${withEmail.length})` : '✉ Email'),
-        h('button', { class: 'btn ghost small', onclick: share }, '📤 Share'),
-        h('button', { class: 'btn ghost small', onclick: web }, '💾 Web page'),
-        h('button', { class: 'btn ghost small', onclick: copy }, 'Copy text')),
+        h('a', { class: 'btn ghost', href: emailHref, onclick: emailClick, title: withEmail.length ? `To: ${withEmail.length} crew member${withEmail.length === 1 ? '' : 's'}` : 'No crew email addresses yet' }, withEmail.length ? `✉ Email crew (${withEmail.length})` : '✉ Email')),
     h('div', { class: 'cs-paper' + (editing ? ' editing' : '') }, renderDoc(b, editing ? { cs: E.draft, crewCall: E.crewCall, edit: { touch: () => { E.changed = true; }, redraw } } : {})),
-    !editing && h('p', { class: 'small muted' }, 'The sheet is built from the booking, venue, crew and hired people, kit, rentals and the sun for the day, plus what you add with Edit sheet. Print uses this device’s print dialog (save as PDF there too); Save PDF makes a file for the share sheet; Web page makes a file that opens on any phone.'));
+    !editing && h('p', { class: 'small muted' }, 'The sheet is built from the booking, venue, crew and hired people, kit, rentals and the sun for the day, plus what you add with Edit sheet. Print uses this device’s print dialog (save as PDF there too). In ⋯ More, Save PDF makes a file for the share sheet and Web page makes a file that opens on any phone; Share, Copy text and Mark as sent are there too.'));
 }
 
 /* ------------------------------------ list ------------------------------------ */

@@ -115,6 +115,10 @@ export const MONEY_SPLIT = freeze({
   booking: { into: 'bmoney', fields: ['quote', 'invoice', 'quoteGoneAt', 'invoiceGoneAt', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'], rentals: ['cost'], licences: ['cost'] } },
   crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
 });
+// Fields that never leave the device for a team (§8.2 does the same for money, to a key of its own): a person's
+// emergency contact is for whoever keeps their card on their own phone. split() leaves them out of what is sealed and
+// join() drops them from what is read, so no device can put one into another's crew.
+export const PRIVATE = freeze({ crew: ['emergencyName', 'emergencyPhone'] });
 // Ids a record keeps of things on another page (§8.8, §13.2). A device that lacks that page cannot see what they name:
 // it keeps these fields exactly as they were, whatever a form wrote. One exception inside it: crewStatus and crewCall
 // are keyed by crew ids and also by the ids of the booking's own hired people (hires[].id). Only the entries whose key

@@ -34,3 +34,27 @@ exports.shopSign = async (kind, value) => {
   if (!process.env.VDEX_STATUS_KEY) throw new Error('run the specs with node tests/run.mjs: they need the test run\'s key');
   return codes.signNote(kind, await codes.importPrivate(process.env.VDEX_STATUS_KEY), 2, value);
 };
+// The page's More menu (js/util.js moreButton): open it and choose a tool by its name.
+// Press and hold an element (a phone's long press: util.js holdDelete wants three seconds), at its middle or at
+// { x, y } inside it, and let go. Use a context made with { isMobile: true, hasTouch: true } so it is a phone.
+exports.holdPress = async (page, locator, { ms = 3300, x = null, y = null } = {}) => {
+  await locator.scrollIntoViewIfNeeded();
+  const b = await locator.boundingBox();
+  await page.mouse.move(b.x + (x ?? b.width / 2), b.y + (y ?? Math.min(b.height / 2, 20)));
+  await page.mouse.down(); await new Promise(r => setTimeout(r, ms)); await page.mouse.up();
+};
+exports.moreTool = async (page, name, scope = '#page') => {
+  if (!(await page.locator('.more-menu').count())) await page.locator(`${scope} .more-btn`).first().click();
+  await page.locator('.more-menu').waitFor({ state: 'visible' });
+  await page.getByRole('menuitem', { name }).first().click();
+};
+// A fold on a booking's page (spec 178) opened, with any fold around it, e.g. openTwirl(page, 'bk-kit').
+exports.openTwirl = (page, id) => page.evaluate(i => { const d = document.getElementById(i); for (let x = d && d.closest('details'); x; x = x.parentElement && x.parentElement.closest('details')) x.open = true; }, id);
+// The call sheet and the stripboard each have a fold of their own on a booking's page, with a button that opens the page.
+exports.openCallSheet = async page => { await exports.openTwirl(page, 'bk-callsheet'); await page.locator('#bk-callsheet .twirl-body button').click(); };
+exports.openBoard = async page => { await exports.openTwirl(page, 'bk-strip'); await page.locator('#bk-strip .sb-open2').click(); };
+// Whether More (in scope) holds an item of that name; the menu is closed again.
+exports.moreHas = async (page, name, scope = '#page') => {
+  await page.locator(`${scope} .more-btn`).first().click(); await page.locator('.more-menu').waitFor({ state: 'visible' });
+  const n = await page.getByRole('menuitem', { name, exact: true }).count(); await page.keyboard.press('Escape'); return n > 0;
+};

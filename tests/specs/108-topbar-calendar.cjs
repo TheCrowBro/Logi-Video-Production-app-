@@ -1,9 +1,9 @@
 // The top bar on one slim row (the hamburger as an icon on a phone, its name still read out); the Rolodex on a bar of its own that
 // slides away as the page scrolls down and comes back as it scrolls up, on a section change or when it takes the
-// focus; the Bookings tools as a grid of even tiles; the calendar in its own frame; the clock in the booking's Hours
+// focus; the Bookings tools under More in the page's heading; the calendar in its own frame; the clock in the booking's Hours
 // box with a strip under the Rolodex only while it runs.
 const { chromium } = require('playwright');
-const { acceptTerms, openMenu } = require('../helpers.cjs');
+const { acceptTerms, openMenu, openTwirl } = require('../helpers.cjs');
 const fs = require('fs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -43,13 +43,15 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('the Rolodex sits on a bar of its own, full width, with a bottom edge', s0.margin === '-16px' && s0.border === '1px' && !s0.tucked, JSON.stringify(s0));
   const tall = await page.evaluate(() => document.documentElement.scrollHeight > innerHeight + 300);
   ok('the Bookings page is tall enough to scroll', tall);
-  await page.evaluate(() => window.scrollTo(0, 400)); await sleep(120); await page.evaluate(() => window.scrollTo(0, 700)); await sleep(350);
+  // down to the end of the page, then up a little from there (the page's length depends on what it holds)
+  const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+  await page.evaluate(() => window.scrollTo(0, 250)); await sleep(120); await page.evaluate(y => window.scrollTo(0, y), end); await sleep(350);
   const s1 = await state();
   ok('scrolling down slides the bar away (out of reach for the pointer)', s1.tucked && s1.bottom <= 2 && s1.pointer === 'none', JSON.stringify(s1));
-  await page.evaluate(() => window.scrollTo(0, 650)); await sleep(350);
+  await page.evaluate(y => window.scrollTo(0, y), end - 50); await sleep(350);
   const s2 = await state();
   ok('scrolling up, even a little, brings it back', !s2.tucked && s2.bottom > 60, JSON.stringify(s2));
-  await page.evaluate(() => window.scrollTo(0, 900)); await sleep(350);
+  await page.evaluate(y => window.scrollTo(0, y), end); await sleep(350);
   ok('…and down tucks it again', (await state()).tucked);
   await page.evaluate(() => window.logiGo('crew')); await sleep(500);
   ok('changing section shows the bar', !(await state()).tucked);
@@ -60,27 +62,30 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
   ok('at the top of the page it is always shown', !(await state()).tucked);
 
-  // ---- the tiles and the framed calendar ----
-  const tiles = page.locator('.bk-month .subactions.bk-tiles > .btn');
-  const tops = await tiles.evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top)));
-  const names = await tiles.allInnerTexts();
-  ok('five even tiles, three to a row on a phone, each with its icon and name', tops.length === 5 && tops[0] === tops[1] && tops[1] === tops[2] && tops[3] > tops[0] && tops[3] === tops[4] && /Pipeline/.test(names[0]) && /Call sheets/.test(names[1]) && /Money/.test(names[2]) && /Hours & statistics/.test(names[3]) && /Calendar & email/.test(names[4]) && (await tiles.first().locator('.tile-ico').count()) === 1, JSON.stringify({ tops, names }));
-  const widths = await tiles.evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().width)));
-  ok('the tiles are the same size and darker outlined boxes', widths.every(w => Math.abs(w - widths[0]) <= 1) && (await tiles.first().evaluate(e => getComputedStyle(e).borderTopWidth)) === '2px', widths.join(','));
-  ok('the old names still reach the same tools', (await page.getByRole('button', { name: 'Call sheets' }).count()) === 1 && (await page.getByRole('button', { name: 'Money' }).count()) === 1);
+  // ---- the tools under More, and the framed calendar ----
+  const head = async () => page.evaluate(() => { const b = [...document.querySelectorAll('.bk-month .page-head button')]; const tops = b.map(x => Math.round(x.getBoundingClientRect().top)); return { names: b.map(x => x.textContent.trim()).join(' | '), oneRow: tops.every(t => t === tops[0]), wide: document.documentElement.scrollWidth <= innerWidth }; });
+  const h0 = await head();
+  ok('the heading holds More and + New, side by side on a phone, with no sideways scroll', /More$/.test(h0.names.split(' | ')[0]) && h0.names.split(' | ')[1] === '+ New' && h0.oneRow && h0.wide, JSON.stringify(h0));
+  const more = page.locator('.bk-month .more-btn');
+  const menu = async () => { await more.click(); await page.waitForSelector('.more-menu'); const r = await page.evaluate(() => { const m = document.querySelector('.more-menu'), b = m.getBoundingClientRect(); return { items: [...m.querySelectorAll('[role=menuitem]')].map(e => ({ name: e.querySelector('.more-name').textContent, sub: !!(e.querySelector('.more-sub') || {}).textContent, ico: !!(e.querySelector('.more-ico') || {}).textContent })), inView: b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight }; }); return r; };
+  const m0 = await menu();
+  ok('More holds the tools for every shoot, in order, each with its icon, its name and a line on what it does, all on screen on a phone', m0.items.map(i => i.name).join() === 'From template,Pipeline,Call sheets,Money,Hours & statistics,Calendar & email,Add from a link' && m0.items.every(i => i.sub && i.ico) && m0.inView, JSON.stringify(m0));
+  ok('the old names still reach the same tools', (await page.getByRole('menuitem', { name: 'Call sheets' }).count()) === 1 && (await page.getByRole('menuitem', { name: 'Money' }).count()) === 1);
+  await page.keyboard.press('Escape'); await sleep(150);
   await page.setViewportSize({ width: 1100, height: 900 }); await sleep(250);
-  const topsWide = await tiles.evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top)));
-  ok('on a wide screen all five sit in one row', topsWide.every(t => t === topsWide[0]), topsWide.join(','));
+  const h1 = await head(), m1 = await menu();
+  ok('on a wide screen the heading is one row and the whole menu is on screen', h1.oneRow && h1.wide && m1.inView && m1.items.length === 7, JSON.stringify({ h1, inView: m1.inView }));
+  await page.keyboard.press('Escape'); await sleep(150);
   const frameWide = await page.evaluate(() => { const p = document.querySelector('.bk-month .cal-panel'), h3 = document.querySelector('.bk-month > h3'); return { panel: !!p, calInside: !!p.querySelector('.cal') && !!p.querySelector('.cal-nav'), beside: h3.getBoundingClientRect().left > p.getBoundingClientRect().right - 10 }; });
   ok('wide: the framed calendar sits left with Next up beside it', frameWide.panel && frameWide.calInside && frameWide.beside, JSON.stringify(frameWide));
   await page.setViewportSize({ width: 420, height: 900 }); await sleep(250);
   const frame = await page.evaluate(() => { const p = document.querySelector('.bk-month .cal-panel'), h3 = document.querySelector('.bk-month > h3'); const cs = getComputedStyle(p); return { border: cs.borderTopWidth, darker: cs.backgroundColor !== getComputedStyle(document.querySelector('.cal .day:not(.blank)')).backgroundColor, gap: Math.round(h3.getBoundingClientRect().top - p.getBoundingClientRect().bottom), label: p.getAttribute('aria-label') }; });
   ok('the calendar is framed in a darker outlined panel, apart from the list below it', frame.border === '2px' && frame.darker && frame.gap >= 8 && frame.label === 'Calendar', JSON.stringify(frame));
-  await page.screenshot({ path: S + '/bookings-month-tiles.png', fullPage: true });
+  await page.screenshot({ path: S + '/bookings-month-more.png', fullPage: true });
 
   // ---- the clock: in the booking's Hours box, with a strip under the Rolodex only while it runs ----
   ok('no strip under the Rolodex while nothing runs, even on a shoot day', await page.locator('#clockbar').evaluate(e => e.hidden));
-  await page.evaluate(() => { [...document.querySelectorAll('.card.tap')].find(x => /Location recce/.test(x.textContent))?.click(); }); await page.waitForSelector('.bk-detail'); await sleep(300);
+  await page.evaluate(() => { [...document.querySelectorAll('.card.tap')].find(x => /Location recce/.test(x.textContent))?.click(); }); await page.waitForSelector('.bk-detail'); await openTwirl(page, 'bk-hours'); await sleep(300); // the Hours fold open (spec 178)
   const clock = page.locator('#bk-hours .card-clock');
   ok('the booking’s Hours box has the clock: today is a shoot day, not started, Start work', /Shoot day/.test(await clock.innerText()) && /not started/.test(await clock.innerText()) && (await clock.getByRole('button', { name: 'Start work' }).count()) === 1, await clock.innerText());
   await clock.getByRole('button', { name: 'Start work' }).click(); await sleep(1300);

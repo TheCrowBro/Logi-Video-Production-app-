@@ -7,7 +7,7 @@
 // (unless switched off); ← → change the speed; the pointer and the buttons keep out of sight while it runs, with the
 // speed in a corner for a finger. Edit, chapters, taught keys and the rest of Prompter v2: spec 160.
 const { chromium } = require('playwright');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool } = require('../helpers.cjs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -213,12 +213,12 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
 
   // The quick start on the logs page.
   await page.locator('.tc-log-head .btn.ghost.small').first().click(); await sleep(300);
-  await page.locator('.tc-quick').click(); await page.waitForSelector('.sheet[aria-label="Teleprompter"]');
+  await moreTool(page, 'Prompter'); await page.waitForSelector('.sheet[aria-label="Teleprompter"]');
   ok('📜 Prompter on the logs page lists the scripts already in logs', (await page.locator('.sheet .card.tap').count()) === 2);
   await page.locator('.sheet .card.tap', { hasText: 'Two hander' }).click(); await sleep(500);
   ok('…and one opens on its log’s prompter view', (await page.locator('.tc-views button.on').innerText()) === 'Prompter' && /B cam/.test(await page.locator('.tc-head h2').innerText()));
   await page.locator('.tc-log-head .btn.ghost.small').first().click(); await sleep(300);
-  await page.locator('.tc-quick').click(); await page.waitForSelector('.sheet[aria-label="Teleprompter"]');
+  await moreTool(page, 'Prompter'); await page.waitForSelector('.sheet[aria-label="Teleprompter"]');
   await page.locator('.sheet button', { hasText: 'A new script' }).click(); await page.waitForSelector('.sheet[aria-label="Add script"]');
   ok('A new script… offers the scripts used before, a file, Google Docs and the sample', (await page.locator('.sheet .imp-recent button').count()) === 2 && (await page.locator('.sheet .imp-word').count()) === 1 && (await page.locator('.sheet .imp-gdocs').count()) === 1);
   await page.locator('.sheet .tc-sample').click(); await page.locator('.sheet .btn.primary', { hasText: 'Use this script' }).click(); await sleep(500);

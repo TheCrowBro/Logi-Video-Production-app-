@@ -17,6 +17,62 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.7', date: '2026-12-07', big: false,
+    changed: [
+      'Crew: a person’s emergency contact is now a button of its own, a full row under Call, Text and Email, that calls them (“🆘 Emergency: Sam Lee, partner”). A name with no phone shows as a line.',
+    ],
+  },
+  {
+    version: '1.7.6', date: '2026-12-07', big: true,
+    new: [
+      'Crew cards can hold an emergency contact: who to call if something happens to someone on a job, and their phone. The card shows it with a Call button, and on a booking’s People each person with one gets a small 🆘 button. It stays yours: it is never on a call sheet, a crew link, a shared contact card or a team’s crew.',
+    ],
+    changed: [
+      'The stripboard’s and the call sheet’s tools are in ⋯ More at the top right, instead of rows of buttons. On the stripboard, Scenes from a script and ＋ Scene stay on the page; More has add a banner, add a day, spread over the days, group unscheduled by location, the cast list and print the board. On the call sheet, Print and Email crew stay on the page; More has Save PDF, Share, Web page, Copy text and Mark as sent.',
+    ],
+  },
+  {
+    version: '1.7.5', date: '2026-12-07', big: false,
+    changed: [
+      'A booking’s page is in five groups, each under a small heading: Production (call sheet, stripboard, shot list, notes), People & places (people, venue), Gear & media (equipment, media and backups), Delivery (deliverables, music and stock licences) and Business (hours, and the workflow, budget, quote and invoice). Each part still folds away, and Vdex still remembers which you keep open.',
+    ],
+  },
+  {
+    version: '1.7.4', date: '2026-12-06', big: true,
+    changed: [
+      'A booking’s page is calmer. Below the project card, each part (hours, call sheet, stripboard, shot list, workflow, venue, people, equipment, media, deliverables, licences, notes) is folded away with a one-line summary; tap one to open it. Vdex remembers which you keep open.',
+      'The booking’s tools are in ⋯ More beside Edit: share with crew, add to calendar, email, hours and statistics, gear list, save as kit or template, and the equipment page.',
+      'The weather sits in a thin bar above the project card. Tap it for the full forecast.',
+    ],
+  },
+  {
+    version: '1.7.3', date: '2026-12-05', big: true,
+    new: [
+      'On your phone, press and hold anything for three seconds to delete it, as bookings already worked: people, equipment and kits, venues, policies, timecode logs and notes, and inside a booking its deliverables, hires, rentals, shots, cards and drives, licences, checklist items you added, scenes, budget lines, payments and logged hours. Vdex asks “Are you sure?” first. The Delete buttons are still there.',
+    ],
+  },
+  {
+    version: '1.7.2', date: '2026-12-05', big: true,
+    new: [
+      'Field tools → Sun: a chip for each of the day’s times under the graph (first light, sunrise, golden hour, solar noon, sunset, blue hour, last light). Tap one to show it on the graph or hide it; your choice is remembered on this device.',
+    ],
+    changed: [
+      'Timecode notes is cleaner too: the Guide, Link device and the Prompter are under ⋯ More, beside + New log. A linked laptop still shows on the page.',
+      'Calendar & email: two-way sync with Outlook / Microsoft 365 is not offered for now. An account already connected keeps working.',
+    ],
+    fixed: [
+      'Calendar & email no longer shows the word “false” at the bottom on a computer or phone without a calendar of its own.',
+    ],
+  },
+  {
+    version: '1.7.1', date: '2026-12-05', big: true,
+    changed: [
+      'Bookings, Equipment and Crew are cleaner: their tools are under ⋯ More, beside + New or + Add. Each has a line saying what it does.',
+      'Bookings → More: From template, Pipeline, Call sheets, Money, Hours & statistics, Calendar & email and Add from a link.',
+      'Equipment → More: Gear list…, Import…, Share…, Add from a link and Asset register (CSV). Crew → More: Add from a link.',
+    ],
+  },
+  {
     version: '1.7.0', date: '2026-12-04', big: true,
     new: [
       'The calendar has five views: Month, 2 weeks, Week, 3 days and Day. Swipe, or use ‹ ›, to move by the view; Today comes back to today. The view you pick is kept on this device.',

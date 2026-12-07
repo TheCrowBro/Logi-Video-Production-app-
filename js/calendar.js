@@ -22,6 +22,9 @@ const daysApart = (a, b) => Math.round((parseISO(b) - parseISO(a)) / 864e5);
 const addDays = (iso, n) => { const d = parseISO(iso); d.setDate(d.getDate() + n); return ymd(d); };
 export const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const CAL_NAME = 'Vdex bookings';
+// Outlook sync: hidden for now, code kept (a connected account keeps working); tests set __vdexOutlookSync.
+const OUTLOOK_SYNC_SHOWN = false;
+export const outlookSyncShown = () => OUTLOOK_SYNC_SHOWN || globalThis.__vdexOutlookSync === true;
 const NAMES = { google: 'Google Calendar', microsoft: 'Microsoft 365 / Outlook', apple: 'This phone’s calendar' };
 
 /* ------------------------------ one event ------------------------------ */
@@ -221,7 +224,7 @@ async function runSync(link, interactive) {
   } catch (e) {
     const status = e.name === 'NotAllowedError' || /auth|sign|token|consent|expired|401/i.test(e.message || '') ? 'needs-auth' : 'error';
     setState(link.state, status, e.message || String(e));
-    if (status === 'needs-auth' && !interactive && !pausedSaid && link === LINKS.account) { pausedSaid = true; toast(`${link.name()} is paused until you sign in again: Bookings → Calendar & email → Sync now.`); }
+    if (status === 'needs-auth' && !interactive && !pausedSaid && link === LINKS.account) { pausedSaid = true; toast(`${link.name()} is paused until you sign in again: Bookings → More → Calendar & email → Sync now.`); }
   } finally {
     link.busy = false;
     // Saved only when something changed (a save redraws the page and writes the cloud copy), and never after a disconnect.
@@ -431,14 +434,15 @@ export function calendarPanel() {
           : [h('p', { class: 'small muted' }, 'Sign in to your calendar account and tap Allow. Vdex only touches the “Vdex bookings” calendar it makes.'),
             h('div', { class: 'stack cloud-choices' },
               calChoice('google', 'Google Calendar', 'About once an hour Google asks again: tap Sync now here.'),
-              calChoice('microsoft', 'Outlook / Microsoft 365', 'Personal accounts work straight away; work accounts may need IT approval. About once a day, tap Sync now here.'))]),
-      native.calendar.available() && h('div', { class: 'card', 'data-svc': 'apple' }, h('strong', null, 'This phone’s calendar'),
+              outlookSyncShown() && calChoice('microsoft', 'Outlook / Microsoft 365', 'Personal accounts work straight away; work accounts may need IT approval. About once a day, tap Sync now here.'))]),
+      native.calendar.available() ? h('div', { class: 'card', 'data-svc': 'apple' }, h('strong', null, 'This phone’s calendar'),
         h('p', { class: 'small muted' }, 'A “Vdex bookings” calendar in the Calendar app, kept in step both ways on this phone, with no sign-in. It can run beside an account above.'),
         pl && cs.provider && cs.provider !== 'apple' && h('p', { class: 'small warn' }, `If your ${NAMES[cs.provider]} account is also in this phone’s Calendar app, you will see each booking twice there: once from each link. Keep the one you prefer.`),
         pl
           ? [h('p', { class: 'status-line', 'data-state': phoneState.status === 'ok' ? 'synced' : phoneState.status === 'error' ? 'error' : '' }, `${NAMES.apple} — ${CAL_WORDS[phoneState.status] ?? phoneState.status}${phoneState.at && phoneState.status === 'ok' ? ' · ' + new Date(phoneState.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}${phoneState.error && phoneState.status === 'error' ? ' (' + phoneState.error + ')' : ''}`),
             h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => syncCalendar({ interactive: true, which: 'phone' }) }, 'Sync now'), h('button', { class: 'btn ghost', onclick: () => { disconnectCalendar('phone'); draw(); } }, 'Disconnect'))]
-          : h('div', { class: 'actions' }, h('button', { class: 'btn primary', 'aria-label': 'Connect This phone’s calendar', onclick: () => connectCalendar('apple').then(draw).catch(e => toast(e.message)) }, 'Connect'))));
+          : h('div', { class: 'actions' }, h('button', { class: 'btn primary', 'aria-label': 'Connect This phone’s calendar', onclick: () => connectCalendar('apple').then(draw).catch(e => toast(e.message)) }, 'Connect')))
+        : ''); // not false: replaceChildren would show it
   };
   draw();
   const un1 = onCalChange(draw), un2 = store.subscribe(() => { if (document.activeElement?.tagName !== 'INPUT') draw(); });

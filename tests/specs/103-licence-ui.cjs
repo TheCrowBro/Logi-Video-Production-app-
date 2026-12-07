@@ -2,7 +2,7 @@
 // (window.vdexDesktop.licence): Settings → General → About & Licence, the trial bar, read-only after the trial, entering a code (including a
 // full code moved from another computer), releasing, and that the website itself never loads any of it.
 const { chromium } = require('playwright');
-const { acceptTerms, openSetting } = require('../helpers.cjs');
+const { acceptTerms, openSetting, moreTool, moreHas } = require('../helpers.cjs');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
 const URL = process.env.VDEX_URL || 'http://localhost:8123/';
 const OUT = process.env.S || '/tmp';
@@ -160,14 +160,14 @@ const bridge = (start, price) => `(() => {
     await page.evaluate(() => import('./js/store.js').then(s => { s.loadSample(); const b = s.db.bookings.find(x => /Harbour Brewing/.test(x.client || x.title)); if (b) b.callSheet = { ...(b.callSheet || {}), generalCall: '08:00' }; s.redraw(); })); // seeding the test's data, not a person's action
     const count0 = await page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.length));
     await page.evaluate(() => window.logiGo('bookings')); await sleep(300);
-    await page.getByRole('button', { name: 'Call sheets' }).click(); await page.waitForSelector('.sheet .card.tap');
+    await moreTool(page, 'Call sheets'); await page.waitForSelector('.sheet .card.tap');
     await page.locator('.sheet .card.tap').filter({ hasText: 'Harbour Brewing' }).first().click(); await page.waitForSelector('.cs-page .cs-doc');
     await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
     await page.getByRole('button', { name: 'Print' }).click(); await sleep(500);
     ok('read-only: a call sheet still prints, with no read-only notice, and is not marked as sent', (await page.evaluate(() => window.__printed)) === 1 && (await page.locator('.sheet.licence-readonly').count()) === 0 && !/Sent/.test(await page.locator('.cs-page .status-line').innerText().catch(() => '')));
-    const markBtn = page.getByRole('button', { name: 'Mark as sent' });
-    if (await markBtn.count()) { await markBtn.click(); await sleep(300); }
-    ok('…while Mark as sent, a change, is refused and explained', (await markBtn.count()) === 1 && (await page.locator('.sheet.licence-readonly').count()) === 1, `buttons ${await markBtn.count()}, sheets ${await page.locator('.sheet.licence-readonly').count()}, status ${await page.locator('.cs-page .status-line').innerText().catch(() => '?')}`);
+    const markHas = await moreHas(page, 'Mark as sent'); // in ⋯ More since 1.7.6
+    if (markHas) { await moreTool(page, 'Mark as sent'); await sleep(300); }
+    ok('…while Mark as sent, a change, is refused and explained', markHas && (await page.locator('.sheet.licence-readonly').count()) === 1, `in More ${markHas}, sheets ${await page.locator('.sheet.licence-readonly').count()}, status ${await page.locator('.cs-page .status-line').innerText().catch(() => '?')}`);
     await page.keyboard.press('Escape'); await sleep(200);
     await page.evaluate(() => window.logiGo('settings')); await sleep(300);
     await openSetting(page, 'Storage, sync & backups'); await sleep(200);

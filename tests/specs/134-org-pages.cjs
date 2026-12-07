@@ -89,7 +89,8 @@ async function openBooking(d, id = 'b1') {
   await d.page.evaluate(async i => { await window.logiGo('bookings'); await new Promise(r => setTimeout(r, 200)); (await import('./js/pages/bookings.js')).openBooking(i); }, id);
   await d.page.waitForSelector('.bk-detail');
   await sleep(250);
-  return d.page.evaluate(() => document.querySelector('.bk-detail').innerText);
+  // every section is a fold (spec 178): open them all to read the page, and add the tools under its More
+  return d.page.evaluate(async () => { document.querySelectorAll('.bk-detail details:not(#bk-work)').forEach(x => { x.open = true; }); const more = document.querySelector('.bk-detail .more-btn'); more?.click(); await new Promise(r => setTimeout(r, 100)); const tools = [...document.querySelectorAll('.more-menu .more-name')].map(x => x.textContent).join('\n'); if (tools) more.click(); return document.querySelector('.bk-detail').innerText + '\n' + tools; });
 }
 // Gives the member a set of pages, and waits until their device holds it (the keys and the records of each page).
 async function givePages(admin, m, pages) {
@@ -161,12 +162,14 @@ async function pageSet(admin, m, pages, round) {
   ok(`[${label}] every page shows the team's records and none of the member's own`, Object.entries(seen).every(([p, t]) => t.includes(TEAMNAME[p]) && !/PERSONAL-ONLY/.test(t)), Object.fromEntries(Object.entries(seen).map(([p, t]) => [p, t.slice(0, 300)])));
   // the bookings page: the tiles, the card's counts, the booking's own page
   await go(m, 'bookings'); const month = await m.page.evaluate(async () => { (await import('./js/pages/bookings.js')).showMonth(); await new Promise(r => setTimeout(r, 250)); return document.getElementById('page').innerText; });
-  ok(`[${label}] Bookings offers Money only with Money, and neither Hours nor Calendar & email in a team`, /Pipeline/.test(month) && /Call sheets/.test(month) && /Money/.test(month) === has('money') && !/Hours & statistics/.test(month) && !/Calendar & email/.test(month), month.slice(0, 400));
+  // the tools are under the page's More button: open it, read its items, close it
+  const tools = await m.page.evaluate(async () => { document.querySelector('#page .more-btn').click(); await new Promise(r => setTimeout(r, 150)); const t = [...document.querySelectorAll('.more-menu .more-name')].map(x => x.textContent).join('|'); document.querySelector('#page .more-btn').click(); await new Promise(r => setTimeout(r, 100)); return t; });
+  ok(`[${label}] Bookings offers Money only with Money, and neither Hours nor Calendar & email in a team`, /Pipeline/.test(tools) && /Call sheets/.test(tools) && /Money/.test(tools) === has('money') && !/Hours & statistics/.test(tools + month) && !/Calendar & email/.test(tools + month), [tools, month.slice(0, 400)]);
   const hires = await m.page.evaluate(() => window.vdexTeam.team.db.bookings.find(b => b.id === 'b1').hires.length);
   ok(`[${label}] the booking's card counts its equipment and crew, with or without their pages`, month.includes(`🎥 1 items · 👥 ${1 + hires} crew`), [hires, month.slice(0, 600)]);
   const detail = await openBooking(m);
   ok(`[${label}] the booking's page: crew by name only with Crew, else a count`, has('crew') ? /TEAM-ONLY Cam/.test(detail) : !/TEAM-ONLY Cam|No crew assigned/.test(detail) && /Crew \(1\)/.test(detail), detail.slice(0, 2000));
-  ok(`[${label}] …equipment by name only with Equipment, else "1 items"`, has('gear') ? /TEAM-ONLY Arri/.test(detail) && /Equipment \(2\)/i.test(detail) : !/TEAM-ONLY Arri/.test(detail) && /Equipment \(1 items\)/i.test(detail) && !/Save as kit|Open equipment list/.test(detail), detail.slice(0, 2000));
+  ok(`[${label}] …equipment by name only with Equipment, else "1 items"`, has('gear') ? /TEAM-ONLY Arri/.test(detail) && /Equipment\s+2 units/i.test(detail) : !/TEAM-ONLY Arri/.test(detail) && /Equipment\s+1 items/i.test(detail) && !/Save as kit|Open equipment list/.test(detail), detail.slice(0, 2000));
   ok(`[${label}] …the venue card only with Venues, else the booking's own address line`, has('venues') ? /TEAM-ONLY Hall/.test(detail) && /Rules & details/.test(detail) : !/TEAM-ONLY Hall/.test(detail) && /1 Hall Road/.test(detail), detail.slice(0, 2000));
   ok(`[${label}] …money (budget, the hire's rate, the rental's and the licence's costs) only with Money`, has('money') ? /\$300\/day/.test(detail) && /Budget/.test(detail) && /\$150/.test(detail) && /\$40/.test(detail) : !/\$300|\$150|\$40|Budget/.test(detail) && /TEAM-ONLY Hal/.test(detail) && /TEAM-ONLY Dolly/.test(detail), detail.slice(0, 2500));
   // the workflow's arrows to a page are there only with that page
@@ -521,7 +524,7 @@ async function stateGroup(browser, org, admin, m) {
   ok('in a team an import asks the team’s text quota: room while under it, none over it', r.a === true && r.b === false, r);
   // …and Import on the Equipment page says so in the team's words, before a list is chosen (not "this device")
   await go(m, 'gear');
-  r = await m.page.evaluate(async () => { const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); document.querySelectorAll('.toast').forEach(x => x.remove()); try { document.querySelector('#page [data-fk="gear-import"]').click(); await new Promise(x => setTimeout(x, 800)); return { toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), sheet: [...document.querySelectorAll('.sheet')].map(s => s.getAttribute('aria-label')).join() }; } finally { t.usage = was; } });
+  r = await m.page.evaluate(async () => { const t = window.vdexTeam.team, was = t.usage; t.usage = () => ({ text: 10, quota: { text: 5 } }); document.querySelectorAll('.toast').forEach(x => x.remove()); try { document.querySelector('#page .more-btn').click(); await new Promise(x => setTimeout(x, 150)); document.querySelector('.more-menu [data-fk="gear-import"]').click(); await new Promise(x => setTimeout(x, 800)); return { toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|'), sheet: [...document.querySelectorAll('.sheet')].map(s => s.getAttribute('aria-label')).join() }; } finally { t.usage = was; } });
   ok('…Import over the team’s quota says the team’s storage is full, and opens nothing that would speak of this device', /team’s storage is full/.test(r.toast) && !/Import equipment/.test(r.sheet), r);
   await closeAll(m.page);
   // …a kit list another app hands to Vdex (Kit list for Equipment) says the same
