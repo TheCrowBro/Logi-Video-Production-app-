@@ -17,6 +17,12 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.7', date: '2026-12-07', big: false,
+    changed: [
+      'Crew: a person’s emergency contact is now a button of its own, a full row under Call, Text and Email, that calls them (“🆘 Emergency: Sam Lee, partner”). A name with no phone shows as a line.',
+    ],
+  },
+  {
     version: '1.7.6', date: '2026-12-07', big: true,
     new: [
       'Crew cards can hold an emergency contact: who to call if something happens to someone on a job, and their phone. The card shows it with a Call button, and on a booking’s People each person with one gets a small 🆘 button. It stays yours: it is never on a call sheet, a crew link, a shared contact card or a team’s crew.',
