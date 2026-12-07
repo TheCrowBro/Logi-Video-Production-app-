@@ -65,7 +65,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // the 35 weighed before it began. When a fix to Vdex itself is merged into the organisation's branch, whoever merges
   // it raises START_BYTES by what the fix added to these modules, so that a fix never spends the organisation's
   // budget. (Each track's own share is held by its own spec: 133 for the store and the lock.)
-  const START_BYTES = 692071; // 687738, + 4333 for Vdex 1.7.2 and 1.7.3 (Outlook hidden; press and hold to delete on phones)
+  const START_BYTES = 697018; // 687738, + 4333 for Vdex 1.7.2 and 1.7.3 (Outlook hidden; press and hold to delete on phones), + 4947 for Vdex 1.7.4 (the booking page tidied)
   const { BUDGET } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(ROOT, 'js/org/proto.js'), 'utf8'))); // (it imports nothing)
   const weigh = f => Buffer.byteLength(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n')), startBytes = graph.reduce((n, f) => n + weigh(f), 0);
   ok(`the start-up modules stay within the byte budget of the organisation build (${startBytes - START_BYTES} of ${BUDGET.growthAll} bytes used)`, graph.length <= BUDGET.startupModules && startBytes - START_BYTES <= BUDGET.growthAll, `${startBytes} bytes in ${graph.length} modules; they were ${START_BYTES}`);

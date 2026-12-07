@@ -4,7 +4,7 @@
 // reload, a backup, a cloud sync and a merge), and the Crew page filters by group first, then by role. Roles already
 // on crew cards are left exactly as they are, and rates price quotes as before.
 const { chromium } = require('playwright');
-const { acceptTerms, chooseRole } = require('../helpers.cjs');
+const { acceptTerms, chooseRole, openTwirl } = require('../helpers.cjs');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
 const OUT = process.env.S || '.';
@@ -276,7 +276,7 @@ const setup = async ctx => {
   // ---- hiring someone for a job uses the same menu ----
   const harbour = await store(() => import('./js/store.js').then(s => { const b = s.db.bookings.find(x => /Harbour/.test(x.title)); s.update(d => { const x = d.bookings.find(y => y.id === b.id); delete x.endDate; x.hires = []; }); return b.id; }));
   await page.evaluate(() => window.logiGo('bookings')); await sleep(400);
-  await page.evaluate(id => import('./js/pages/bookings.js').then(m => m.openBooking(id)), harbour); await page.waitForSelector('.bk-detail'); await sleep(300);
+  await page.evaluate(id => import('./js/pages/bookings.js').then(m => m.openBooking(id)), harbour); await page.waitForSelector('.bk-detail'); await openTwirl(page, 'bk-people'); await sleep(300); // People is a fold (spec 178)
   await page.locator('#bk-hires button', { hasText: 'Hire someone' }).click(); await page.waitForSelector('.sheet form');
   ok('"Hire someone for this job" has the same Role button', (await page.locator('.sheet[aria-label="Hire someone for this job"]').count()) === 1 && (await roleBtn.count()) === 1 && (await roleBtn.getAttribute('aria-label')) === 'Role: none chosen' && (await page.locator('.sheet form input[data-key="role"], .sheet form datalist').count()) === 0);
   await openMenu();

@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright');
-const { acceptTerms } = require('../helpers.cjs');
+const { acceptTerms, moreTool, openCallSheet, openBoard } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -132,7 +132,7 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   const open = () => page.evaluate(() => import('./js/store.js').then(s => { const t = s.byId('bookings', window.__id).title, c = [...document.querySelectorAll('.card.tap')].find(x => x.textContent.includes(t)); if (c) c.click(); return !!c; }));
   if (!(await open())) { await page.getByRole('button', { name: 'Calendar' }).click(); await sleep(300); await open(); }
   await page.waitForSelector('.bk-detail');
-  await page.locator('.bk-tools .sb-open').click(); await page.waitForSelector('.sb-page .sb-board');
+  await openBoard(page); await page.waitForSelector('.sb-page .sb-board');
   ok('a new board has one day break per shoot day and no scenes', (await page.locator('.sb-break').count()) === 2 && (await page.locator('.sb-strip').count()) === 0 && /No scenes yet/.test(await page.locator('.sb-page .status-line').innerText()));
   ok('the ? button finds the stripboard tutorial', await page.evaluate(() => import('./js/tutorials.js').then(t => t.currentContext() === 'strips')));
   await page.locator('.sb-tools button', { hasText: 'Scenes from a script' }).click(); await page.waitForSelector('.sheet input[type=file]', { state: 'attached' });
@@ -271,7 +271,7 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   // ---- two devices ----
   const merged = await page.evaluate(() => import('./js/store.js').then(s => { const local = JSON.parse(s.serialize()), remote = JSON.parse(s.serialize()); const rb = remote.bookings.find(x => x.id === window.__id); rb.title = 'Renamed elsewhere'; rb.updatedAt = Date.now() + 5000; rb.board = { list: [], cast: [], updatedAt: 1 }; const out = s.mergeDb(local, remote).bookings.find(x => x.id === window.__id); return { title: out.title, scenes: out.board.list.filter(x => x.type === 'scene').length }; }));
   ok('a newer edit to the booking on another device keeps the newer stripboard', merged.title === 'Renamed elsewhere' && merged.scenes === 7, JSON.stringify(merged));
-  ok('the booking page counts the scenes on its Stripboard button', await (async () => { await page.locator('.sb-page .page-head button').click(); await page.waitForSelector('.bk-detail'); return /Stripboard & shot list · 7 scenes/.test(await page.locator('.bk-tools .sb-open').innerText()); })());
+  ok('the booking page counts the scenes on the Stripboard fold’s closed line', await (async () => { await page.locator('.sb-page .page-head button').click(); await page.waitForSelector('.bk-detail'); return /^7 scenes · /.test(await page.locator('#bk-strip > summary .twirl-sub').innerText()); })());
 
   // ---- dragging with a finger ----
   // A drag is not a tap: no click follows it, so the moved strip is drawn in its new place at once (js/util.js
@@ -289,7 +289,7 @@ The taproom is full. Ana pours. Tom carries crates. Maya watches from the corner
   const topen = () => tp.evaluate(() => import('./js/store.js').then(s => { const t = s.byId('bookings', window.__id).title, c = [...document.querySelectorAll('.card.tap')].find(x => x.textContent.includes(t)); if (c) c.click(); return !!c; }));
   if (!(await topen())) { await tp.getByRole('button', { name: 'Calendar' }).click(); await sleep(300); await topen(); }
   await tp.waitForSelector('.bk-detail');
-  await tp.locator('.bk-tools .sb-open').click(); await tp.waitForSelector('.sb-page .sb-board');
+  await openBoard(tp); await tp.waitForSelector('.sb-page .sb-board');
   await tp.locator('.sb-tools button', { hasText: 'Scenes from a script' }).click(); await tp.waitForSelector('.sheet input[type=file]', { state: 'attached' });
   await tp.locator('.sheet input[type=file]').setInputFiles(file); await tp.waitForSelector('.sb-strip'); await sleep(300);
   await tp.locator('.sb-tools2 button', { hasText: 'Spread' }).click(); await sleep(400);

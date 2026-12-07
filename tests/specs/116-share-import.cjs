@@ -87,7 +87,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   /* ============================== a booking ============================== */
   await A.page.evaluate(() => window.logiGo('bookings')); await sleep(300);
   await A.page.evaluate(id => import('./js/pages/bookings.js').then(m => m.openBooking(id)), seed.id);
-  await A.page.locator('.bk-detail button:has-text("Share with crew")').click();
+  await moreTool(A.page, 'Share with crew', '.bk-detail');
   await A.page.waitForFunction(() => (document.querySelector('.sheet textarea.share-link') || {}).value?.includes('crew.html#'), null, { timeout: 8000 });
   ok('Share with crew says crew who use Vdex can add the shoot to their own Bookings', /add the shoot to their own Bookings/.test(await sheetText(A.page)));
   const uiLink = await A.page.locator('.sheet textarea.share-link').inputValue();

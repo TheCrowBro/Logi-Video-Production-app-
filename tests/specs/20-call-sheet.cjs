@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { acceptTerms, moreTool } = require('../helpers.cjs');
+const { acceptTerms, moreTool, openCallSheet, openBoard } = require('../helpers.cjs');
 const fs = require('fs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -83,7 +83,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // Back to the booking; the button there shows the state; the list shows it too
   await page.getByRole('button', { name: '‹ Booking' }).click(); await sleep(300);
-  ok('booking page button shows the state', /Call sheet · sent/.test(await page.locator('.bk-detail').innerText()));
+  ok('the booking’s Call sheet fold shows the call sheet’s state', /^Sent ✅/.test(await page.locator('#bk-callsheet > summary .twirl-sub').innerText()));
   await page.locator('.bk-detail .page-head button').first().click(); await sleep(200); // day view
   await page.getByRole('button', { name: 'Calendar' }).click(); await sleep(300); // month view
   await moreTool(page, 'Call sheets'); await page.waitForSelector('.sheet .card.tap');

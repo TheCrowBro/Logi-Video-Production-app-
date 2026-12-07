@@ -3,7 +3,7 @@
 // focus; the Bookings tools under More in the page's heading; the calendar in its own frame; the clock in the booking's Hours
 // box with a strip under the Rolodex only while it runs.
 const { chromium } = require('playwright');
-const { acceptTerms, openMenu } = require('../helpers.cjs');
+const { acceptTerms, openMenu, openTwirl } = require('../helpers.cjs');
 const fs = require('fs');
 const S = process.env.S;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -85,7 +85,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // ---- the clock: in the booking's Hours box, with a strip under the Rolodex only while it runs ----
   ok('no strip under the Rolodex while nothing runs, even on a shoot day', await page.locator('#clockbar').evaluate(e => e.hidden));
-  await page.evaluate(() => { [...document.querySelectorAll('.card.tap')].find(x => /Location recce/.test(x.textContent))?.click(); }); await page.waitForSelector('.bk-detail'); await sleep(300);
+  await page.evaluate(() => { [...document.querySelectorAll('.card.tap')].find(x => /Location recce/.test(x.textContent))?.click(); }); await page.waitForSelector('.bk-detail'); await openTwirl(page, 'bk-hours'); await sleep(300); // the Hours fold open (spec 178)
   const clock = page.locator('#bk-hours .card-clock');
   ok('the booking’s Hours box has the clock: today is a shoot day, not started, Start work', /Shoot day/.test(await clock.innerText()) && /not started/.test(await clock.innerText()) && (await clock.getByRole('button', { name: 'Start work' }).count()) === 1, await clock.innerText());
   await clock.getByRole('button', { name: 'Start work' }).click(); await sleep(1300);

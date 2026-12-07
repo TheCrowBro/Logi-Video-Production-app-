@@ -23,7 +23,10 @@ const closeSheets = async () => { for (let i = 0; i < 4 && document.querySelecto
 const toLogs = async () => { await closeSheets(); if (document.querySelector('.tc-log-head')) clickQ('.tc-log-head .btn.ghost.small'); };
 const openPractice = async () => { await closeSheets(); const m = await import('./pages/tcnotes.js'); m.openPracticeLog(); await wait(300); };
 const openSyncSheet = async () => { await closeSheets(); await wait(100); clickQ('.tc-head .card-row .btn'); };
-const openWork = () => { const d = document.querySelector('#bk-work'); if (d) d.open = true; };
+// A fold on the booking's page opened, for a step that points inside it.
+const openTw = k => () => { const d = document.getElementById('bk-' + k); if (d) d.open = true; };
+const openWork = openTw('work');
+// One of the booking's tools, chosen from its More menu.
 // A word to show the search with: the first word of the first booking's title, else of a crew member's or an item's
 // name, so the step about results shows real ones. '' on an empty Vdex, where the panel says there is nothing to search yet.
 const searchWord = () => { for (const t of [...store.db.bookings.map(b => b && b.title), ...store.db.crew.map(c => c && c.name), ...store.db.gear.map(g => g && g.name)]) { const w = String(t || '').split(/\s+/).map(x => x.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')).find(Boolean); if (w) return w; } return ''; };
@@ -164,23 +167,25 @@ export const TUTORIALS = {
     T('Bookings that day', 'Tap one to open it, or press and hold it for three seconds to delete it. Add another with + New or From template.', '.list', '.empty'),
   ] },
   booking: { name: 'A booking', page: 'bookings', steps: [
-    T('The booking', 'Project, client, dates, times and address, with Add to calendar, Share calendar event and Email. Edit changes the details, including the edit days that show on the calendar in their own colour. Press and hold this box for three seconds to delete the booking.', '.bk-detail .card.hero'),
-    T('Call sheet, stripboard and crew link', 'Call sheet opens this shoot’s sheet. Stripboard & shot list breaks the shoot down scene by scene into shooting days and keeps the shot list. Share with crew makes a read-only page for your cast and crew, with the times, location, who is on and the shot list, and never any prices or budgets. Crew who use Vdex can add the shoot to their own Bookings from it.', '.bk-detail .bk-tools'),
-    T('Hours', 'The clock for this job: Start work on the day (on an edit day, or any other day, the hours count as editing), Stop work, timed breaks against the approved allowance, and the total so far with overtime. While it runs, a strip under the Rolodex repeats it on every page.', '#bk-hours'),
-    T('Templates', 'Save as template turns a job that went well into a template; Apply template items adds anything a template still has to offer.', '.bk-detail .bk-tools-more'),
-    T('Weather and sun', 'The forecast for the day within two weeks, and sunrise, sunset and golden hour at the venue.', '.bk-detail .wx-card'),
+    T('The booking', 'Project, client, dates, times and address. Edit changes the details, including the edit days that show on the calendar in their own colour. Press and hold this box for three seconds to delete the booking.', '.bk-detail .card.hero'),
+    T('More', 'The booking’s tools, each with a line on what it does: Share with crew (a read-only page for your cast and crew, never any prices; crew who use Vdex can add the shoot from it), Add to calendar, Share calendar event, Email, Hours & statistics, Gear list, Save as kit, Save as template, Apply template items and the Equipment page.', '.bk-detail .page-head .more-btn'),
+    T('Weather and sun', 'One line over the booking: the sky, the high and low, the chance of rain, sunrise and sunset. Tap it for the full forecast (within two weeks of the day) and golden hour at the venue.', '.bk-detail .wx-bar'),
+    T('Folds', 'Every part of the booking below its summary folds away, and its line says what is in it at a glance. Tap one to open it; Vdex remembers which ones you keep open.', '#bk-hours > summary'),
+    T('Call sheet', 'Whether the call sheet is started, a draft, sent, or changed since it was sent. Open it for the sheet itself.', '#bk-callsheet', { before: openTw('callsheet') }),
+    T('Stripboard', 'Where the board stands: scenes, pages and shooting days. Open the board to plan the shoot scene by scene; after a shot-list import it asks you to check what it guessed.', '#bk-strip', { before: openTw('strip') }),
+    T('Shot list', 'The shots to tick off on the day. Import a shot list and its scene headings fill the board as well.', '#bk-shots', { before: openTw('shots') }),
+    T('Hours', 'The clock for this job: Start work on the day (on an edit day, or any other day, the hours count as editing), Stop work, timed breaks against the approved allowance, and the total so far with overtime. While it runs, its line shows the time, and a strip under the Rolodex repeats it on every page.', '#bk-hours', { before: openTw('hours') }),
     T('Workflow, budget, quote and invoice', 'One box for the project’s progress and its money. Closed, the line shows the budget, the quote, the invoice and the stage at a glance; open it for the checklists and the documents.', '#bk-work > summary'),
     T('Stages', 'Every project moves Enquiry → Quoted → Confirmed → Prepped → Shot → In post → Delivered → Archived. Tap a stage to move it; the checklist underneath belongs to the current stage.', '.bk-detail .stage-strip', { before: openWork }),
     T('The checklist', 'Tick things off one by one, or Check all for the whole stage; add your own lines, and tap an arrow to open the tool a line is about. When a stage is complete, Next moves the project on, and once every stage is done Vdex asks whether to archive the project.', '.bk-detail .checklist', { before: openWork }),
     T('Budget', 'What the job will cost you, line by line, in categories you pick from a list. Fill from booking adds your crew and hired people at their rates, your rentals and your licences. It compares with the quote, and only you see it.', '#bk-budget', { before: openWork }),
     T('Money', 'The quote and the invoice for this booking.', '#bk-money', { before: openWork }),
-    T('Venue', 'The venue’s rules, access, parking and map, with a warning if your kit breaks a rule.', '#bk-venue'),
-    T('People', 'The client’s contacts, your crew with their call times and confirmations, and anyone hired in for the job. Hired people go on the call sheet and the crew link like crew, and their cost into the budget; their role comes from the same menu of roles as on the Crew page. Long lists fold after five.', '#bk-people'),
-    T('Stripboard & shot list', 'Where the board stands, and the shot list to tick off on the day. Import a shot list and its scene headings fill the board as well: check what it guessed.', '#bk-shots'),
-    T('Equipment', 'The kit on this shoot, grouped by category, with a warning when an item is also booked elsewhere, and the items rented in with who they come from. Gear list prints it, or saves it as a PDF or a spreadsheet, with Out and In boxes to tick as it goes and comes back. Save the set as a kit for next time.', '#bk-kit'),
-    T('Media & backups', 'One row per card: tick as it reaches drive 1, drive 2, offsite and verified. A card can only be cleared once it is on two drives.', '#bk-media'),
-    T('Deliverables', 'What the client gets, with due dates that appear in your calendar, status and links.', '#bk-deliverables'),
-    T('Licences', 'Music and stock licences kept with the project.', '#bk-licences'),
+    T('Venue', 'The venue’s rules, access, parking and map, with a warning if your kit breaks a rule.', '#bk-venue', { before: openTw('venue') }),
+    T('People', 'The client’s contacts, your crew with their call times and confirmations, and anyone hired in for the job. Hired people go on the call sheet and the crew link like crew, and their cost into the budget; their role comes from the same menu of roles as on the Crew page. Long lists fold after five.', '#bk-people', { before: openTw('people') }),
+    T('Equipment', 'The kit on this shoot, grouped by category, with a warning when an item is also booked elsewhere, and the items rented in with who they come from. More → Gear list prints it, or saves it as a PDF or a spreadsheet, with Out and In boxes to tick as it goes and comes back. More → Save as kit keeps the set for next time.', '#bk-kit', { before: openTw('kit') }),
+    T('Media & backups', 'One row per card: tick as it reaches drive 1, drive 2, offsite and verified. A card can only be cleared once it is on two drives.', '#bk-media', { before: openTw('media') }),
+    T('Deliverables', 'What the client gets, with due dates that appear in your calendar, status and links.', '#bk-deliverables', { before: openTw('deliverables') }),
+    T('Licences', 'Music and stock licences kept with the project.', '#bk-licences', { before: openTw('licences') }),
   ] },
   strips: { name: 'Stripboard & shot list', page: 'bookings', steps: [
     T('The stripboard', 'One strip per scene, in shooting order: the scene number, interior or exterior and the time of day, the set, what happens, the cast numbers and the pages in eighths.', '.sb-page .sb-board'),
@@ -460,8 +465,8 @@ async function reach(key) {
     if (key === 'day') { if (!document.querySelector('.bk-home.bk-mode-day')) { click('.bk-home .cal .day.today') || click('.bk-home .cal .day.has') || click('.bk-home .cal .day') || click('.bk-home .bk-grid-head'); await wait(300); } return true; }
     if (!(click('.bk-home h3 + .list .card.tap') || click('.bk-home .list .card.tap'))) { toast('Add a booking first, then open this tutorial from the booking.'); return false; }
     await wait(350);
-    if (key === 'callsheet') { click('.bk-tools button'); await wait(350); }
-    if (key === 'strips') { click('.bk-tools .sb-open'); await wait(600); }
+    if (key === 'callsheet') { openTw('callsheet')(); click('#bk-callsheet .twirl-body button'); await wait(350); }
+    if (key === 'strips') { openTw('strip')(); click('#bk-strip .sb-open2'); await wait(600); }
     if (key === 'money') { click('#bk-money button'); await wait(350); }
   }
   return true;
