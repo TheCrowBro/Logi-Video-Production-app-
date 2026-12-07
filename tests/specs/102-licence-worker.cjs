@@ -705,7 +705,7 @@ const { createLicence } = require(path.join(ROOT, 'desktop/licence.js'));
     /* ------------------------------ the config ------------------------------ */
     const wr = JSON.parse(fs.readFileSync(path.join(ROOT, 'cloudflare/wrangler.jsonc'), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
     const { WORKER_ROUTES } = await import(path.join(ROOT, 'tools/site-files.mjs'));
-    ok('only /buy and /licence/… run the script; the rest is served as files', wr.main === 'worker.mjs' && JSON.stringify(wr.assets.run_worker_first) === JSON.stringify(['/buy', '/licence/*', '/org', '/org/*']) && JSON.stringify(WORKER_ROUTES) === JSON.stringify(wr.assets.run_worker_first) && wr.assets.binding === 'ASSETS');
+    ok('only /buy and /licence/… run the script; the rest is served as files', wr.main === 'worker.mjs' && JSON.stringify(wr.assets.run_worker_first) === JSON.stringify(['/buy', '/licence/*', '/ical', '/org', '/org/*']) && JSON.stringify(WORKER_ROUTES) === JSON.stringify(wr.assets.run_worker_first) && wr.assets.binding === 'ASSETS');
     // Vdex for Organisations (docs/organisations-design.md §10.1): three objects with SQLite storage, under names and
     // a migration tag that must never change (that would destroy every team), and the bucket for sealed file chunks.
     ok('the organisation objects are bound under their fixed names, with the migration org-1 and the files bucket', JSON.stringify(wr.durable_objects.bindings) === JSON.stringify([{ name: 'TEAM', class_name: 'Team' }, { name: 'MAILBOX', class_name: 'Mailbox' }, { name: 'METER', class_name: 'Meter' }])

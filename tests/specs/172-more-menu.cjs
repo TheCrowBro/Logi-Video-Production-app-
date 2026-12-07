@@ -45,7 +45,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await shot(page, 'bookings-412-dark');
   await btn.click(); await page.waitForSelector('.more-menu');
   const bk = await names(page);
-  ok('1. Bookings: From template, Paste a date, Pipeline, Call sheets, Money, Hours & statistics, Calendar & email, Add from a link', bk.join('|') === 'From template|Paste a date|Pipeline|Call sheets|Money|Hours & statistics|Calendar & email|Add from a link', bk.join('|'));
+  ok('1. Bookings: From template, Pipeline, Call sheets, Money, Hours & statistics, Calendar & email, Add from a link', bk.join('|') === 'From template|Pipeline|Call sheets|Money|Hours & statistics|Calendar & email|Add from a link', bk.join('|'));
   ok('2. an open menu: aria-expanded true, role menu with a name, the focus on its first item', (await btn.getAttribute('aria-expanded')) === 'true' && (await page.getByRole('menu', { name: 'More booking tools' }).count()) === 1 && (await active(page)) === 'menuitem:From template');
   await shot(page, 'bookings-menu-412-dark');
   // 3
@@ -54,7 +54,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.keyboard.press('ArrowDown'); const a3 = await active(page);
   await page.keyboard.press('ArrowUp'); const a4 = await active(page);
   await page.keyboard.press('Home'); const a5 = await active(page);
-  ok('3. ↓ End ↓ ↑ Home move round the menu', [a1, a2, a3, a4, a5].join('|') === 'menuitem:Paste a date|menuitem:Add from a link|menuitem:From template|menuitem:Add from a link|menuitem:From template', [a1, a2, a3, a4, a5].join('|'));
+  ok('3. ↓ End ↓ ↑ Home move round the menu', [a1, a2, a3, a4, a5].join('|') === 'menuitem:Pipeline|menuitem:Add from a link|menuitem:From template|menuitem:Add from a link|menuitem:From template', [a1, a2, a3, a4, a5].join('|'));
   await page.keyboard.press('Escape');
   ok('3. Escape closes it and the focus is on More again', (await page.locator('.more-menu').count()) === 0 && (await active(page)) === 'BUTTON:bk-more' && (await btn.getAttribute('aria-expanded')) === 'false', await active(page));
   await page.keyboard.press('ArrowDown'); await sleep(100);
@@ -62,7 +62,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.keyboard.press('Tab'); await sleep(100);
   ok('3. Tab closes it', (await page.locator('.more-menu').count()) === 0);
   await btn.focus(); await page.keyboard.press('Enter'); await sleep(100);
-  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); // (Paste a date second since 1.7.8)
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
   await page.waitForSelector('.sheet'); const sheetName = await page.locator('.sheet').getAttribute('aria-label');
   ok('1. Call sheets chosen by keyboard opens its sheet, and the menu is gone', sheetName === 'Call sheets' && (await page.locator('.more-menu').count()) === 0, sheetName);
   await page.keyboard.press('Escape'); await sleep(150);

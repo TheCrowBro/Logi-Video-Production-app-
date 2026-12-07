@@ -73,7 +73,7 @@ function editBooking(b, go) {
       { key: 'title', label: 'Project', required: true, placeholder: 'e.g. Brand film for…' },
       { key: 'client', label: 'Client' },
       { key: 'type', label: 'Job type', type: 'select', options: typeOptions(), missing: 'Other (its template was deleted)', hint: 'Picks the pre- and post-production checklists. Your own templates (Settings → Work & billing → Project templates) are listed first.' },
-      { key: 'date', label: 'Start date', type: 'date', required: true, tool: pasteTool(b) },
+      { key: 'date', label: 'Start date', type: 'date', required: true },
       { key: 'endDate', label: 'End date (multi-day)', type: 'date', hint: 'Leave blank for a single day.' },
       { key: 'editDays', label: 'Edit days', type: 'rows', columns: [{ key: 'date', label: 'Date', type: 'date' }, { key: 'start', label: 'Start', type: 'time' }, { key: 'end', label: 'Finish', type: 'time' }], hint: 'Post-production days for this project. They show on the calendar in their own colour, go to your calendar feed, and hours clocked on them count as editing. Times are optional.' },
       { key: 'status', label: 'Stage', type: 'select', options: STATUSES },
@@ -122,17 +122,6 @@ function editBooking(b, go) {
   });
 }
 
-// Paste a date (js/paste-date.js): into the form's date and time boxes only, or a new booking's form.
-const paste = (fn, what) => import('../paste-date.js').then(fn).catch(e => toast(`Could not open ${what}: ` + (e.message || e)));
-const pasteTool = b => form => h('button', { type: 'button', class: 'btn ghost small pd-fill', onclick: () => paste(m => m.fillForm(form, b.id), 'Paste date & time') }, h('span', { 'aria-hidden': 'true' }, '📋 '), 'Paste date & time');
-// many: a pasted schedule's bookings, made together (paste-date.js addBookings), then the calendar at the first.
-const manyIn = go => ({ blank: d => blankBooking(d), shown: d => go({ view: 'month', day: d }) });
-const pasteNew = go => paste(m => m.openPasteDate({ onBooking: v => editBooking({ ...blankBooking(v.date), ...v }, go), many: manyIn(go) }), 'Paste a date');
-// The same from text shared into Vdex (js/share-in.js): saved, the booking opens on the Bookings page.
-const goBk = p => { const to = () => GO && GO(p); const r = window.logiPage && window.logiPage() !== 'bookings' && window.logiGo ? window.logiGo('bookings') : null; if (r && r.then) r.then(to); else to(); };
-export function newBookingFrom(v = {}) { editBooking({ ...blankBooking(v.date || todayISO()), ...v }, goBk); }
-export const manyFrom = manyIn(goBk);
-
 const blankBooking = date => ({ title: '', client: '', type: 'brand', date, endDate: '', status: 'Enquiry', start: '', end: '', address: '', stakeholders: [], crew: [], gear: [], notes: '' });
 
 /* ------------------------------- the calendar ------------------------------- */
@@ -140,7 +129,7 @@ const blankBooking = date => ({ title: '', client: '', type: 'brand', date, endD
 let cal = null, calP = null;
 const loadCal = () => calP || (calP = import('../bookings-cal.js').then(m => (cal = m), e => { calP = null; throw e; }));
 loadCal().catch(() => {});
-const calCtx = go => ({ S, go, pasteDate: () => pasteNew(go), bookingCard, holdToDelete, sunText, can, spaceShown, newBooking: d => editBooking(blankBooking(d), go), fromTemplate: d => pickTemplate(t => editBooking(applyTemplateDefaults(blankBooking(d), t), go)) });
+const calCtx = go => ({ S, go, bookingCard, holdToDelete, sunText, can, spaceShown, newBooking: d => editBooking(blankBooking(d), go), fromTemplate: d => pickTemplate(t => editBooking(applyTemplateDefaults(blankBooking(d), t), go)) });
 function calView(go) {
   if (cal) return cal.calendarView(calCtx(go));
   // The page's heading stays put while the calendar arrives (a few milliseconds after start-up, longer on a slow first visit).
@@ -219,7 +208,6 @@ function detail(go) {
     { ico: '👥', label: 'Share with crew', sub: 'A read-only page for cast and crew, never any prices', onclick: () => import('../crew-link.js').then(m => m.openCrewShare(b)).catch(e => toast('Could not open sharing: ' + (e.message || e))) },
     { ico: '📆', label: 'Add to calendar', sub: 'Google, Outlook, Apple or this device', onclick: () => openAddToCalendar(b) },
     { ico: '📤', label: 'Share calendar event', sub: 'The dates and times as a calendar file, not the project', onclick: () => shareBooking(b) },
-    { ico: '📋', label: 'Copy dates & times', sub: 'The days and times as text, to send to someone', onclick: () => paste(m => m.copyDates(byId('bookings', b.id) || b), 'Copy dates & times') },
     { ico: '✉', label: 'Email', sub: 'A new email with the booking’s details', onclick: () => h('a', { href: mailtoLink(b) }).click() },
     !spaceShown() && { ico: '📊', label: 'Hours & statistics', sub: 'The hours on this job, breaks and overtime', onclick: actions.hours }, // a team's hours are not kept (§5.3)
     gearOn && (gear.length > 0 || rentals.length > 0) && { ico: '🖨', label: 'Gear list', sub: 'Print or export it with Out and In boxes', fk: 'bk-gear-list', onclick: () => import('../gear-list.js').then(m => m.openBookingList(b.id)).catch(e => toast('Could not open the gear list: ' + (e.message || e))) },
