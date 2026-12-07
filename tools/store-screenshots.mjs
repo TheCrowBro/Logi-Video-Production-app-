@@ -71,7 +71,7 @@ try {
   let { ctx, page } = await open({ width: 360, height: 640, scale: 3, mobile: true });
   await go(page, 'bookings'); await scrollTo(page, '.bk-home .page-head', 8); await sleep(700); await shot(page, 'phone-01-bookings.jpg'); // the heading with More and + New, then the calendar
   await openBooking(page); await top(page); await shot(page, 'phone-02-booking.jpg');
-  await page.getByRole('button', { name: /Call sheet$/ }).first().click(); await sleep(1500); // the booking's call sheet, a view of its own
+  await page.locator('[data-fk="bk-tw-callsheet"]').click(); await sleep(400); await page.getByRole('button', { name: /Open the call sheet/ }).click(); await sleep(1500); // the booking's call sheet, a view of its own, from its fold (1.7.4)
   await page.waitForFunction(() => !/Checking the forecast/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
   await scrollTo(page, 'CALL SHEET', 40); await sleep(500); await shot(page, 'phone-03-call-sheet.jpg'); await closeSheets(page);
   await go(page, 'gear'); await shot(page, 'phone-04-equipment.jpg');
