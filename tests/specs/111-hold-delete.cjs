@@ -69,9 +69,9 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.evaluate(() => window.logiGo('bookings')); await sleep(300);
   await page.evaluate(() => { const back = [...document.querySelectorAll('#page .page-head button')].find(b => /Calendar/.test(b.textContent)); if (back) back.click(); }); await sleep(300);
   await card('Harbour Brewing').click(); await page.waitForSelector('.bk-detail'); await sleep(300);
-  const btn = page.locator('.bk-detail .card.hero button', { hasText: 'Share calendar event' });
-  await press(btn, 3300);
-  ok('holding a button inside the header does not start the delete hold', (await page.locator('.sheet[aria-label="Delete this booking?"]').count()) === 0 && !(await page.locator('.bk-detail .card.hero').evaluate(el => el.classList.contains('holding'))));
+  const btn = page.locator('.bk-detail .card.hero a').first(); // the address link: the booking's tools moved to More (spec 178)
+  await btn.scrollIntoViewIfNeeded(); await sleep(150); const lb = await btn.boundingBox(); await page.mouse.move(lb.x + lb.width / 2, lb.y + lb.height / 2); await page.mouse.down(); await sleep(3300); // on the link itself: a line of text
+  ok('holding a link inside the header does not start the delete hold', (await page.locator('.sheet[aria-label="Delete this booking?"]').count()) === 0 && !(await page.locator('.bk-detail .card.hero').evaluate(el => el.classList.contains('holding'))));
   await page.mouse.up(); await sleep(300);
   await page.keyboard.press('Escape'); await sleep(200);
   ok('no page errors', errors.length === 0, errors.join(' | '));

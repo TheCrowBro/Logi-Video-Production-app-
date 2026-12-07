@@ -346,8 +346,7 @@ export function mediaBlock(b) {
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   const safe = r => r.d1 && r.d2;
   const drop = r => patch(b, x => { x.media = x.media.filter(z => z.id !== r.id); });
-  return h('section', { class: 'block' }, h('h3', null, 'Media & backups'),
-    h('div', { class: 'card' },
+  return h('div', { class: 'card' },
       rows.length ? h('div', { class: 'media-grid' },
         h('div', { class: 'media-head' }, h('span', null, 'Card'), MEDIA_STEPS.map(([, l]) => h('span', null, l)), h('span')),
         rows.map(r => holdDelete(h('div', { class: 'media-row' + (safe(r) ? ' safe' : '') },
@@ -355,7 +354,7 @@ export function mediaBlock(b) {
           MEDIA_STEPS.map(([k, l]) => h('input', { type: 'checkbox', checked: !!r[k], 'aria-label': `${r.label}: ${l}`, disabled: k === 'clr' && !safe(r), title: k === 'clr' && !safe(r) ? 'Two copies first' : '', onchange: e => patch(b, x => { const y = x.media.find(z => z.id === r.id); if (y) y[k] = e.target.checked; }) })),
           h('button', { class: 'icon-btn', 'aria-label': 'Remove', onclick: () => drop(r) }, '✕')), 'card', r.label, () => drop(r))))
         : h('p', { class: 'muted small' }, 'One row per card. Clearing a card is only allowed once it is on two drives.'),
-      h('div', { class: 'row-edit' }, input, h('button', { class: 'btn ghost small', onclick: add }, 'Add card'))));
+      h('div', { class: 'row-edit' }, input, h('button', { class: 'btn ghost small', onclick: add }, 'Add card')));
 }
 
 export const DELIV_STATUS = ['Planned', 'In progress', 'Sent for review', 'Approved', 'Delivered'];
@@ -366,12 +365,11 @@ export function deliverablesBlock(b) {
     onDelete: dl ? () => del(dl) : null });
   const del = dl => patch(b, x => { x.deliverables = (x.deliverables || []).filter(y => y.id !== dl.id); });
   const list = b.deliverables || [];
-  return h('section', { class: 'block' }, h('h3', null, `Deliverables (${list.length})`),
-    h('div', { class: 'card' },
+  return h('div', { class: 'card' },
       list.length ? h('div', { class: 'list' }, list.map(dl => { const late = dl.due && dl.status !== 'Delivered' && daysUntil(dl.due) < 0; return holdDelete(h('button', { class: 'card tap', type: 'button', onclick: () => edit(dl) },
         h('div', { class: 'card-row' }, h('div', null, h('strong', null, dl.name), h('div', { class: 'muted small' }, [dl.duration, dl.due && `due ${fmtShort(dl.due)}`, dl.delivered && `delivered ${fmtShort(dl.delivered)}`].filter(Boolean).join(' · '))), h('span', { class: 'pill ' + (dl.status === 'Delivered' || dl.status === 'Approved' ? 'st-confirmed' : late ? 'st-cancelled' : dl.status === 'Planned' ? '' : 'st-enquiry') }, late ? 'Overdue' : dl.status))), 'deliverable', dl.name, () => del(dl)); }))
         : h('p', { class: 'muted small' }, 'What the client gets: formats, cuts, due dates.'),
-      h('button', { class: 'btn ghost small', onclick: () => edit(null) }, '+ Add deliverable')));
+      h('button', { class: 'btn ghost small', onclick: () => edit(null) }, '+ Add deliverable'));
 }
 
 export function licencesBlock(b) {
@@ -381,7 +379,7 @@ export function licencesBlock(b) {
     onDelete: lc ? () => del(lc) : null });
   const del = lc => patch(b, x => { x.licences = (x.licences || []).filter(y => y.id !== lc.id); });
   const list = b.licences || [];
-  return h('div', { class: 'sub' }, h('h4', null, `Music & stock licences (${list.length})`),
+  return h('div', { class: 'sub' },
     list.map(lc => holdDelete(h('button', { class: 'card tap', type: 'button', onclick: () => edit(lc) }, h('div', { class: 'card-row' }, h('div', null, h('strong', null, lc.title), h('div', { class: 'muted small' }, [lc.kind, lc.licence && '№ ' + lc.licence, m && lc.cost !== '' && lc.cost != null && money() + lc.cost].filter(Boolean).join(' · '))), h('span', { class: 'muted small' }, lc.source ? '🔗' : ''))), 'licence', lc.title, () => del(lc))),
     h('button', { class: 'btn ghost small', onclick: () => edit(null) }, '+ Add licence'));
 }

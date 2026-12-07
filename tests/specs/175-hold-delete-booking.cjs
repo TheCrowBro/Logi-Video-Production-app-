@@ -55,14 +55,14 @@ const PHONE = { viewport: { width: 412, height: 900 }, isMobile: true, hasTouch:
   };
 
   const { ctx, page, id } = await open(PHONE);
-  const toBooking = async () => { await page.evaluate(i => import('./js/pages/bookings.js').then(m => m.openBooking(i)), id); await page.waitForSelector('.bk-detail'); await sleep(300); };
+  const toBooking = async () => { await page.evaluate(i => import('./js/pages/bookings.js').then(m => m.openBooking(i)), id); await page.waitForSelector('.bk-detail'); await page.evaluate(() => document.querySelectorAll('.bk-detail details.twirl').forEach(d => { d.open = true; })); await sleep(300); }; // every section is a fold since 1.7.4 (spec 178): open them
   await toBooking();
 
   // The booking's own crew get no hold; the hired person does.
   ok('the booking\'s own crew row has no hold, the hire has', await page.evaluate(() => { const rows = [...document.querySelectorAll('.crew-line')]; const hire = rows.find(r => /Hana Hirewell/.test(r.textContent)); return !!hire && hire.classList.contains('hold-del') && rows.filter(r => r !== hire).length > 0 && rows.filter(r => r !== hire).every(r => !r.classList.contains('hold-del')); }));
 
   // Custom checklist item: the hold must not tick it.
-  await page.locator('#bk-work > summary').click(); await sleep(300);
+  await page.locator('#bk-work').evaluate(d => { d.open = true; }); await sleep(300); // open already: the folds are opened in toBooking (spec 178)
   const item = () => page.locator('#bk-work .check-item', { hasText: 'Ring the florist' });
   ok('a template checklist item has no hold', await page.evaluate(() => { const rows = [...document.querySelectorAll('#bk-work .checklist .check-item:not(.check-all)')]; return rows.length > 1 && rows.filter(r => !/Ring the florist/.test(r.textContent)).every(r => !r.classList.contains('hold-del')); }));
   await check(page, { kind: 'checklist item', what: 'checklist item', name: 'Ring the florist', loc: item,
@@ -102,7 +102,7 @@ const PHONE = { viewport: { width: 412, height: 900 }, isMobile: true, hasTouch:
 
   // A computer: a hold is not a delete.
   const pc = await open({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
-  await pc.page.evaluate(i => import('./js/pages/bookings.js').then(m => m.openBooking(i)), pc.id); await pc.page.waitForSelector('.bk-detail'); await sleep(300);
+  await pc.page.evaluate(i => import('./js/pages/bookings.js').then(m => m.openBooking(i)), pc.id); await pc.page.waitForSelector('.bk-detail'); await pc.page.evaluate(() => document.querySelectorAll('.bk-detail details.twirl').forEach(d => { d.open = true; })); await sleep(300);
   await holdPress(pc.page, pc.page.locator('#bk-deliverables .card.tap', { hasText: 'Main film 16:9' })); await sleep(400);
   ok('on a computer a hold does nothing: no delete sheet, nothing gone', (await pc.page.locator('.sheet[aria-label^="Delete this"]').count()) === 0 && (await rec(pc.page, pc.id)).deliverables.some(x => x.id === 'hd-del') && (await pc.page.locator('.hold-del').count()) === 0);
   await pc.ctx.close();

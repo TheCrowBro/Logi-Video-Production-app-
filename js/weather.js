@@ -2,7 +2,7 @@
 // shoot day at the venue or the saved location, up to 16 days ahead. Cached for three hours. Nothing is sent but the
 // coordinates, rounded to two decimals first (about a kilometre: the saved location may be the person's own), the
 // date and the units. The privacy policy says exactly this; change both together.
-import { h, nodes, parseISO } from './util.js';
+import { h, nodes, parseISO, ymd, fmtShort } from './util.js';
 import { byId } from './store.js';
 
 const CODES = { 0: ['☀️', 'Clear'], 1: ['🌤', 'Mostly clear'], 2: ['⛅', 'Partly cloudy'], 3: ['☁️', 'Overcast'], 45: ['🌫', 'Fog'], 48: ['🌫', 'Freezing fog'], 51: ['🌦', 'Light drizzle'], 53: ['🌦', 'Drizzle'], 55: ['🌧', 'Heavy drizzle'], 56: ['🌧', 'Freezing drizzle'], 57: ['🌧', 'Freezing drizzle'], 61: ['🌧', 'Light rain'], 63: ['🌧', 'Rain'], 65: ['🌧', 'Heavy rain'], 66: ['🌧', 'Freezing rain'], 67: ['🌧', 'Freezing rain'], 71: ['🌨', 'Light snow'], 73: ['🌨', 'Snow'], 75: ['❄️', 'Heavy snow'], 77: ['🌨', 'Snow grains'], 80: ['🌦', 'Showers'], 81: ['🌧', 'Showers'], 82: ['⛈', 'Heavy showers'], 85: ['🌨', 'Snow showers'], 86: ['🌨', 'Heavy snow showers'], 95: ['⛈', 'Thunderstorm'], 96: ['⛈', 'Thunderstorm with hail'], 99: ['⛈', 'Thunderstorm with hail'] };
@@ -42,13 +42,14 @@ export async function forecast(lat, lon, iso) {
 export const summary = w => (w ? `${w.emoji} ${w.text}, ${w.tmin}–${w.tmax}${w.tUnit}${w.rain != null ? `, ${w.rain}% chance of rain` : ''}, wind to ${w.wind} ${w.wUnit}${w.gust > w.wind + 15 ? ` (gusts ${w.gust})` : ''}` : '');
 // The day's weather as a card on the booking: a big symbol, the high and low, rain and wind, with the sun times under
 // it. Without a location there is nothing to show; beyond the forecast's reach only the sun times show.
-export function forecastCard(loc, iso, { sun = '', when = '' } = {}) {
+export function forecastCard(loc, iso, { sun = '', when = '', got } = {}) {
   if (!loc) return null;
   const sunEl = sun ? h('div', { class: 'sunline muted small' }, sun) : null;
   const ico = h('div', { class: 'wx-ico', 'aria-hidden': 'true' }, canForecast(iso) ? '🌤' : '☀');
   const main = h('div', { class: 'wx-main' }, canForecast(iso) ? h('div', { class: 'wxline muted small' }, 'Checking the forecast…') : h('div', { class: 'muted small' }, `${when ? when + ': ' : ''}the forecast comes within 16 days of the day.`), sunEl);
   const el = h('div', { class: 'card wx-card box-dark', role: 'group', 'aria-label': 'Weather and sun' }, ico, main);
   const fill = w => {
+    if (got) got(w);
     if (!w) { main.replaceChildren(...nodes(h('div', { class: 'muted small' }, 'No forecast for this day yet.'), sunEl)); return; }
     ico.textContent = w.emoji;
     main.replaceChildren(...nodes(
@@ -59,8 +60,20 @@ export function forecastCard(loc, iso, { sun = '', when = '' } = {}) {
   if (canForecast(iso)) {
     const now = cachedForecast(loc.lat, loc.lon, iso); // the page is redrawn on every change: a known forecast must not flash
     if (now !== undefined) fill(now);
-    else forecast(loc.lat, loc.lon, iso).then(fill).catch(() => main.replaceChildren(...nodes(h('div', { class: 'muted small' }, 'The forecast could not be fetched.'), sunEl)));
+    else forecast(loc.lat, loc.lon, iso).then(fill).catch(() => { if (got) got(false); main.replaceChildren(...nodes(h('div', { class: 'muted small' }, 'The forecast could not be fetched.'), sunEl)); });
   }
+  return el;
+}
+// The same as one thin line over the booking, opening onto that card: the sky, the high and low and the chance of rain,
+// then sunrise and sunset (rise); its line is its summary's name for a screen reader too. Its open state is the page's.
+export function forecastBar(loc, iso, { rise = '', open = false, onToggle, ...o } = {}) {
+  if (!loc) return null;
+  const tail = rise ? ' · ' + rise : '', d = parseISO(iso), txt = h('span', { class: 'wx-bar-text' }), sum = h('summary', { 'data-fk': 'wx-bar' }, txt);
+  const say = t => { txt.textContent = t; sum.setAttribute('aria-label', 'Weather: ' + t); sum.title = t; };
+  say(canForecast(iso) ? '🌤 Checking the forecast…' + tail : d < new Date() ? `☀ ${rise || 'No forecast for a past day'}` : `☀ ${rise ? rise + ' · ' : ''}forecast from ${fmtShort(ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 16)))}`); // a past day: only its sun times
+  const card = forecastCard(loc, iso, { ...o, got: w => say(w ? `${w.emoji} ${w.text} · ${w.tmin}–${w.tmax}${w.tUnit}${w.rain != null ? ` · ${w.rain}% rain` : ''}${tail}` : `🌤 ${w === null ? 'No forecast yet' : 'Forecast unavailable'}${tail}`) });
+  const el = h('details', { class: 'wx-bar', open }, sum, card);
+  if (onToggle) el.addEventListener('toggle', () => onToggle(el.open));
   return el;
 }
 // A line that fills itself in once the forecast arrives; optionally with a button that hands the text on.

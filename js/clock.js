@@ -38,7 +38,7 @@ function buttons(b, st) {
 const breakLines = st => [
   st.mine && st.breaking && h('div', { class: 'clock-break small' + (st.over >= 0 ? ' overrun' : ' muted') }, st.over >= 0 ? `Over today’s approved ${st.allowance} min by ${fmtClock(st.over)}` : `Breaks today ${fmtHm(st.breaksToday)} · ${fmtClock(-st.over)} of the approved ${st.allowance} min left`),
   st.mine && !st.breaking && st.breaksToday > 0 && h('div', { class: 'clock-break small muted' }, `Breaks today ${fmtHm(st.breaksToday)} of ${st.allowance} min approved`),
-  st.mine && st.now - st.mine.start > 16 * 36e5 && h('div', { class: 'warn small' }, `Still running since ${fmtShort(st.mine.date)} ${new Date(st.mine.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Forgot to stop? Stop now, then fix the time under 📊.`),
+  st.mine && st.now - st.mine.start > 16 * 36e5 && h('div', { class: 'warn small' }, `Still running since ${fmtShort(st.mine.date)} ${new Date(st.mine.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Forgot to stop? Stop now, then fix the time in More → Hours & statistics.`),
 ];
 
 // The clock on a booking's page: today's state, Start / Stop / Break, and the day's breaks. Drawn again by the strip's
@@ -63,9 +63,13 @@ function paintCard(el) {
   repaint(el, () => el.replaceChildren(...nodes(
     h('div', { class: 'clock-head' }, h('span', { class: 'clock-title' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), label), h('span', { class: 'clock-sub muted small' }, subLine(st))),
     st.live && !st.mine && h('p', { class: 'small muted' }, `The clock is running on “${byId('bookings', st.live.bookingId)?.title || 'another booking'}”: stop it there, or in the strip at the top, before starting here.`),
-    h('div', { class: 'clock-btns' }, ...buttons(b, st), h('button', { class: 'icon-btn', 'aria-label': 'Hours and statistics', onclick: () => openHoursSheet(b.id) }, '📊')),
+    h('div', { class: 'clock-btns' }, ...buttons(b, st)),
     ...breakLines(st))));
+  const live = el.closest('details')?.querySelector('.clock-live'); // the Hours fold's line ticks with the clock
+  if (live) live.textContent = clockLine(b);
 }
+// The clock on one booking as the line on its closed Hours fold: '' unless it runs there.
+export const clockLine = b => { const st = stateFor(b); return st.mine ? '● ' + subLine(st) : ''; };
 
 export function initClockBar(root) {
   if (!root) return;
