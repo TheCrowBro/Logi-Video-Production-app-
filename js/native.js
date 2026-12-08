@@ -119,16 +119,6 @@ export const calendar = {
   async prompt(ev) { const c = CAL(); if (!c) return false; const r = await c.createEventWithPrompt(ev); return !!(r && r.id); },
 };
 
-// An outside calendar's file, fetched by the phone itself (Capacitor's own CapacitorHttp, part of the app since
-// Capacitor 4: no plugin to add), so it needs no server in between. → the text, or throws with the status.
-export const http = {
-  available: () => has('CapacitorHttp'),
-  async get(url) {
-    const r = await plugin('CapacitorHttp').request({ url, method: 'GET', headers: { Accept: 'text/calendar, text/plain;q=0.5, */*;q=0.1' }, responseType: 'text', connectTimeout: 10000, readTimeout: 15000 });
-    return { status: Number(r && r.status) || 0, text: typeof (r && r.data) === 'string' ? r.data : '' };
-  },
-};
-
 /* ------------------------------- purchases ------------------------------- */
 // The App Store purchase of the licence (StoreKit 2, PurchasesPlugin.swift). Apple signs the purchase; the licence server
 // checks that signature (cloudflare/worker.mjs) and makes it a licence like any other.

@@ -21,8 +21,6 @@
 //                              the address does not exist until that secret is set
 //   /licence/price             the price with tax in the country the request comes from (js/tax.js: the UK, the EU and
 //                              Australia), for the Buy buttons on the website and in the desktop app
-//   /ical                      an outside calendar fetched for the website's and the Android app's page, which cannot
-//                              fetch it themselves (cloudflare/ical.mjs: listed calendar services only; nothing kept)
 //   /org, /org/…               Vdex for Organisations (cloudflare/org/index.mjs; docs/organisations-design.md). While
 //                              the ORG variable is unset: /org/status says off, everything else 503, and nothing is kept
 //
@@ -47,7 +45,6 @@ import { verifyAppleJws } from './apple-jws.mjs';
 import { PRICE, withTax } from '../js/tax.js';
 import KEYS from '../desktop/licence-keys.json';
 import { handleOrg, orgStatus, Team, Mailbox, Meter } from './org/index.mjs';
-import { handleIcal } from './ical.mjs';
 
 const SITE = 'https://vdex.crowmade.app';
 const SHOP_KID = 2;
@@ -738,7 +735,6 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url), p = url.pathname, m = request.method;
     if (p === '/org' || p.startsWith('/org/')) return handleOrg(request, env, ctx);
-    if (p === '/ical') return handleIcal(request, requesterOf(request)); // never throws, and logs nothing
     try {
       if (p === '/buy') {
         const to = String(env.BUY_URL || '');
