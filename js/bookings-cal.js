@@ -3,7 +3,8 @@
 // working day, with the sun and golden hour shaded. Adapted from Tourbook's calendar, which grew out of this page's
 // month grid. It loads apart from the start-up modules (js/pages/bookings.js fetches it as that page loads).
 // Everything it needs from the page arrives in ctx; it never imports the page:
-//   ctx = { S, go, bookingCard, holdToDelete, sunText, newBooking(date), fromTemplate(date), can, spaceShown }
+//   ctx = { S, go, bookingCard, holdToDelete, sunText, newBooking(date), fromTemplate(date), pasteDate(), can, spaceShown }
+//   (pasteDate is newer than the calendar: a page started on 1.7.7 hands over no pasteDate, and More then leaves it out)
 //   S: the page's state. S.view is 'month' (the calendar in the view S.mode) or 'day' (one day, opened from a square,
 //      a day's name, Back from a booking or the search: for that visit only); S.mode is the view of this visit
 //      ('month' | 'two' | 'week' | 'three' | 'day'), S.day the one day every view is drawn around, S.only the filter
@@ -20,7 +21,7 @@ import { openHoursSheet } from './hours.js';
 import { openCalendarSheet } from './calendar.js';
 import { forecastLine, locationFor } from './weather.js';
 import { getTimes, getPosition, sunClock } from './suncalc.js';
-// Outside calendars (1.7.9): the person's other calendars as grey, read-only blocks in every view (js/outside-cal.js).
+// Outside calendars (1.7.10): the person's other calendars as grey, read-only blocks in every view (js/outside-cal.js).
 import * as XC from './outside-cal.js';
 export { clashNote, watchForm, clashesWithOutside } from './outside-cal.js';
 // The page (js/pages/bookings.js) hands over how to draw itself again when an outside calendar has been read anew.
@@ -31,7 +32,7 @@ const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('d
 
 let X = null; // the page's side (ctx), handed over on every draw
 let XO = new Map(); // the outside calendars' events on the days in view, by day (XC.outsideIndex)
-const xOpen = ev => XC.openOutsideEvent(ev, { make: X.newFrom || (v => X.newBooking(v.date)) }); // newFrom: a page of 1.7.9 or later
+const xOpen = ev => XC.openOutsideEvent(ev, { make: X.newFrom || (v => X.newBooking(v.date)) }); // newFrom: a page of 1.7.10 or later
 const xSpoken = x => `${x.all ? 'All day' : `${clock(x.s)} to ${clock(x.f)}`} ${x.ev.title || 'Busy'}, ${x.ev.free ? 'free' : 'busy'} in ${XC.nameOf(x.ev)} (outside calendar)`;
 
 /* ------------------------------- the view, kept on this device ------------------------------- */
@@ -183,6 +184,7 @@ function pageTop(date) {
       h('div', { class: 'actions' },
         moreOr([
           { ico: '📐', label: 'From template', sub: 'A new booking filled in from a project template', onclick: () => X.fromTemplate(date) },
+          X.pasteDate && { ico: '📋', label: 'Paste a date', sub: 'Turn a date someone sent into a booking', onclick: () => X.pasteDate() },
           { ico: '🗂', label: 'Pipeline', sub: 'Every project by stage', onclick: () => openPipeline(b => go({ view: 'booking', id: b.id, day: b.date })) },
           { ico: '📋', label: 'Call sheets', sub: 'Each shoot’s call sheet', onclick: () => openCallSheets(b => go({ view: 'callsheet', id: b.id, day: b.date })) },
           can('money') && { ico: '💰', label: 'Money', sub: 'Quotes and invoices', onclick: () => openMoney(b => go({ view: 'money', id: b.id, kind: b.invoice && !b.quote ? 'invoice' : 'quote', day: b.date })) },

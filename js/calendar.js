@@ -315,7 +315,7 @@ const google = {
   async update(id, eid, e) { await google.call(`/calendars/${encodeURIComponent(id)}/events/${encodeURIComponent(eid)}`, { method: 'PATCH', body: JSON.stringify(gbody(e)) }); },
   async remove(id, eid) { await google.call(`/calendars/${encodeURIComponent(id)}/events/${encodeURIComponent(eid)}`, { method: 'DELETE' }); },
   signIn: () => providers.googleToken(google.scope, true),
-  signOut() { providers.forgetGoogleToken(google.scope); },
+  signOut() { providers.forgetGoogleToken(google.scope, true); },
 };
 
 const MS_PROP = 'String {66f5a359-4659-4830-9070-00047ec6ac6e} Name LogiId';
@@ -433,7 +433,7 @@ export function calendarPanel() {
             h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => syncCalendar({ interactive: true, which: 'account' }) }, 'Sync now'), h('button', { class: 'btn ghost', onclick: () => { disconnectCalendar('account'); draw(); } }, 'Disconnect'))]
           : [h('p', { class: 'small muted' }, 'Sign in to your calendar account and tap Allow. Vdex only touches the “Vdex bookings” calendar it makes.'),
             h('div', { class: 'stack cloud-choices' },
-              calChoice('google', 'Google Calendar', 'About once an hour Google asks again: tap Sync now here.'),
+              calChoice('google', 'Google Calendar', 'Sign in once; Vdex keeps you signed in.'),
               outlookSyncShown() && calChoice('microsoft', 'Outlook / Microsoft 365', 'Personal accounts work straight away; work accounts may need IT approval. About once a day, tap Sync now here.'))]),
       h('div', { class: 'card xc-link' }, h('strong', null, 'Outside calendars'),
         h('p', { class: 'small muted' }, 'Show your Google, Outlook or iCloud calendars on Vdex’s calendar as busy times, to see what clashes. Vdex only reads them.'),
