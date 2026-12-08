@@ -21,8 +21,9 @@
 //                              the address does not exist until that secret is set
 //   /licence/price             the price with tax in the country the request comes from (js/tax.js: the UK, the EU and
 //                              Australia), for the Buy buttons on the website and in the desktop app
-//   /ical                      an outside calendar fetched for the website's and the Android app's page, which cannot
-//                              fetch it themselves (cloudflare/ical.mjs: listed calendar services only; nothing kept)
+//   /google/token              keeps Google Drive signed in: Google's one-time code or renewal key in, an hour's access
+//                              out, with GOOGLE_CLIENT_SECRET (cloudflare/google-token.mjs: Vdex's own pages only;
+//                              nothing kept). Without that secret it answers { error: 'off' }
 //   /org, /org/…               Vdex for Organisations (cloudflare/org/index.mjs; docs/organisations-design.md). While
 //                              the ORG variable is unset: /org/status says off, everything else 503, and nothing is kept
 //
@@ -42,12 +43,14 @@
 //   REVIEW_EMAIL, REVIEW_CODE  the store reviewers' sign-in: an address that signs in with a fixed 6-digit code and is
 //                          never emailed one (both must be set, or there is no such address)
 //   FORGET_SECRET          20 characters or more: lets the owner's generator page delete what is held for an email address
+//   GOOGLE_CLIENT_SECRET   the client secret of Vdex's Google client (Google Cloud → Clients → Vdex): switches on
+//                          /google/token, which keeps Google Drive signed in
 import codes from '../desktop/licence-codes.js';
 import { verifyAppleJws } from './apple-jws.mjs';
 import { PRICE, withTax } from '../js/tax.js';
 import KEYS from '../desktop/licence-keys.json';
 import { handleOrg, orgStatus, Team, Mailbox, Meter } from './org/index.mjs';
-import { handleIcal } from './ical.mjs';
+import { handleGoogleToken } from './google-token.mjs';
 
 const SITE = 'https://vdex.crowmade.app';
 const SHOP_KID = 2;
@@ -738,7 +741,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url), p = url.pathname, m = request.method;
     if (p === '/org' || p.startsWith('/org/')) return handleOrg(request, env, ctx);
-    if (p === '/ical') return handleIcal(request, requesterOf(request)); // never throws, and logs nothing
+    if (p === '/google/token') return handleGoogleToken(request, env, requesterOf(request)); // never throws, and logs nothing
     try {
       if (p === '/buy') {
         const to = String(env.BUY_URL || '');

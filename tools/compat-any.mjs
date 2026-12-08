@@ -32,7 +32,6 @@ const NEWER = {
   'js/lock.js': ['onLock', 'orgKey'],
   'js/util.js': ['unpressed', 'moreButton', 'closeMore', 'holdDelete'],
   'js/calendar.js': ['outlookSyncShown'],
-  'js/native.js': ['http'],
 };
 // Pages of their own: each loads its whole graph at its own start, from one build.
 const ENTRY = /^js\/(app|crew-page|invoice-page|shared-page|signin-google|return|prepaint|prompter-screen)\.js$/;
