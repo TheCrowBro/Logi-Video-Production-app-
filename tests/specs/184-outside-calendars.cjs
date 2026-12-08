@@ -1,4 +1,4 @@
-// Outside calendars (js/outside-cal.js, 1.7.9): Bookings → More → Outside calendars; a calendar added by its link
+// Outside calendars (js/outside-cal.js, 1.7.10): Bookings → More → Outside calendars; a calendar added by its link
 // (read through Vdex's server on the website: POST /ical, faked here), named from the file, in a colour of its own;
 // its events on every view (Month, 2 weeks, Week, 3 days, Day) as grey blocks; switched off and on, recoloured,
 // renamed, refreshed, removed; a clash note on the booking's page and in the booking form; a tap shows the event (its

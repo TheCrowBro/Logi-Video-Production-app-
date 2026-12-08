@@ -1,4 +1,4 @@
-// Outside calendars (1.7.9): the person's other calendars (Google, Outlook, iCloud, any calendar with an .ics or
+// Outside calendars (1.7.10): the person's other calendars (Google, Outlook, iCloud, any calendar with an .ics or
 // webcal:// link, and on the iPhone the calendars already on the phone) shown on Vdex's calendar as grey, read-only
 // "busy" blocks, each in a colour of its own, so a booking that clashes with them says so. Vdex never writes to them.
 // Fetched with the calendar (js/bookings-cal.js), apart from the start-up modules; the calendar file reader

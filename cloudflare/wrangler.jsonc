@@ -1,6 +1,7 @@
 // The website at https://vdex.crowmade.app: a Cloudflare Worker that serves the static files, plus a small script
-// (worker.mjs) that answers only /buy, /licence/… (selling and activating desktop licences), /ical (an outside calendar
-// for the website's page: cloudflare/ical.mjs) and /org/… (Vdex for Organisations, off while the ORG variable is unset); every other address is
+// (worker.mjs) that answers only /buy, /licence/… (selling and activating desktop licences), /google/token (keeps Google
+// Drive signed in: cloudflare/google-token.mjs), /ical (an outside calendar for the website's page: cloudflare/ical.mjs) and /org/… (Vdex for Organisations, off while the ORG variable is
+// unset); every other address is
 // served straight from the files without running it. The address is a Custom Domain: on the first publish Cloudflare
 // creates its DNS record and certificate by itself, in the crowmade.app zone, touching nothing else there. The files
 // come from cloudflare/site, built by tools/stage-site.mjs. html_handling "none" serves /index.html, /invoice.html and the rest by their own names (the
@@ -23,7 +24,7 @@
     "binding": "ASSETS",
     "html_handling": "none",
     "not_found_handling": "none",
-    "run_worker_first": ["/buy", "/licence/*", "/ical", "/org", "/org/*"]
+    "run_worker_first": ["/buy", "/licence/*", "/google/token", "/ical", "/org", "/org/*"]
   },
   // Vdex for Organisations (cloudflare/org/, docs/organisations-design.md §10.1). One object for each team, one for
   // each scrambled address, one meter. The three class names and the tag org-1 are never renamed or removed: that

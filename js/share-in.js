@@ -34,6 +34,21 @@ const forShots = () => { const t = todayISO(), past = b => endOf(b) < t; return 
 const SHOWN = 12; // bookings offered as buttons; the rest are in a list under them
 // A long name with no spaces (a script file's, a booking's) wraps inside the sheet instead of widening it.
 const WRAP = 'overflow-wrap: anywhere; white-space: normal';
+// Text with a date in it (a message shared from a chat app: "Are you free Saturday 12th Dec?"): its text when
+// js/when-parse.js finds a date there, so the sheet can offer a booking on that date. Short text only: a script or a
+// shot list is not a message, and a date in one is no request for a booking.
+const SHORT = 6000; // a month's schedule, one date a line, fits
+async function dateIn(file) {
+  try {
+    if (!(file.size <= SHORT * 4) || !(/^text\/plain\b/i.test(file.type || '') || /\.txt$/i.test(file.name || '')) || await isZip(file)) return '';
+    const text = (await file.text()).trim(); if (!text || text.length > SHORT) return '';
+    const [w, bk] = await Promise.all([import('./when-parse.js'), import('./pages/bookings.js')]);
+    if (!bk.newBookingFrom) return ''; // a page started on an older build has no way to start the booking from here
+    const r = w.parseWhen(text, { dayFirst: w.deviceDayFirst() });
+    return r && r.date ? text : '';
+  } catch { return ''; }
+}
+const fromDate = (text, sh) => { sh.close(); Promise.all([import('./paste-date.js'), import('./pages/bookings.js')]).then(([m, bk]) => m.openPasteDate({ text, onBooking: bk.newBookingFrom, many: bk.manyFrom || null })).catch(e => toast('Could not open that: ' + (e.message || e))); };
 
 export async function arrived(file) {
   await ready();
@@ -47,7 +62,7 @@ export async function arrived(file) {
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: async () => { sh.close(); (await import('./backup.js')).importData(file); } }, 'Restore this backup'), h('button', { class: 'btn ghost', onclick: () => sh.close() }, 'Not now'))));
     return;
   }
-  const bookings = forShots(), table = isTable(file), workbook = isWorkbook(file);
+  const bookings = forShots(), table = isTable(file), workbook = isWorkbook(file), dated = workbook ? '' : await dateIn(file);
   // A PDF or a Final Draft file is a script (js/script-files.js reads it); a shot list is read from text or Word only.
   const script = /\.(pdf|fdx)$/i.test(name) || file.type === 'application/pdf';
   const kitList = primary => h('button', { class: 'btn ' + (primary ? 'primary' : 'ghost'), onclick: () => { sh.close(); import('./gear-import-ui.js').then(m => m.openGearImport({ file })).catch(e => toast('Could not open the import: ' + (e.message || e))); } }, '🎥 Kit list for Equipment');
@@ -63,7 +78,9 @@ export async function arrived(file) {
     : sheet('A file for Vdex', h('div', { class: 'stack' },
       h('p', { style: WRAP }, h('b', null, name)),
       h('p', { class: 'small muted' }, script ? 'Use it as a script in TC Notes, or read it on the teleprompter (it gets a log of its own, where each take is logged).' : 'Use it as a script in TC Notes, read it on the teleprompter (it gets a log of its own, where each take is logged), or use it as a shot list for a booking: one shot per line, with each scene’s heading above its shots.' + (table ? ' Or, if it is the kit list you already keep, bring it into Equipment: you check it there before anything is added.' : '')),
-      h('button', { class: 'btn primary', onclick: () => { sh.close(); import('./pages/tcnotes.js').then(m => m.receiveSharedFile(file)); } }, '🎬 Script for TC Notes'),
+      // a message with a date in it: a booking on that date first (Paste a date, js/paste-date.js, with the text in it)
+      dated && h('button', { class: 'btn primary share-date', onclick: () => fromDate(dated, sh) }, '📅 New booking from this date'),
+      h('button', { class: 'btn ' + (dated ? 'ghost' : 'primary'), onclick: () => { sh.close(); import('./pages/tcnotes.js').then(m => m.receiveSharedFile(file)); } }, '🎬 Script for TC Notes'),
       h('button', { class: 'btn ghost share-prompter', onclick: () => { sh.close(); import('./pages/tcnotes.js').then(m => m.receiveSharedFile(file, { prompter: true })); } }, '📜 Teleprompter'),
       table && kitList(false),
       script ? '' : bookings.length
