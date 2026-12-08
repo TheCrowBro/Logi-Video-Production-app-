@@ -5,6 +5,7 @@ const { app, BrowserWindow, Menu, dialog, screen, session, shell, ipcMain, net: 
 const crypto = require('crypto');
 const { initUpdater } = require('./updater.js');
 const { wireLicence } = require('./licence.js');
+const { wireCalendars } = require('./ical-fetch.js');
 const http = require('http');
 const net = require('net');
 const tls = require('tls');
@@ -373,6 +374,7 @@ app.whenReady().then(async () => {
     mirror: { get: () => readState().licence || null, set: v => writeState({ licence: v }) },
     site: TEST_SITE, // tests only
   });
+  wireCalendars({ ipcMain, fromApp, fetch: (url, init) => web.fetch(url, init) }); // outside calendars, fetched here (desktop/ical-fetch.js)
   createWindow();
   initUpdater(() => win);
 });

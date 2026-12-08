@@ -3,8 +3,7 @@
 // working day, with the sun and golden hour shaded. Adapted from Tourbook's calendar, which grew out of this page's
 // month grid. It loads apart from the start-up modules (js/pages/bookings.js fetches it as that page loads).
 // Everything it needs from the page arrives in ctx; it never imports the page:
-//   ctx = { S, go, bookingCard, holdToDelete, sunText, newBooking(date), fromTemplate(date), pasteDate(), can, spaceShown }
-//   (pasteDate is newer than the calendar: a page started on 1.7.7 hands over no pasteDate, and More then leaves it out)
+//   ctx = { S, go, bookingCard, holdToDelete, sunText, newBooking(date), fromTemplate(date), can, spaceShown }
 //   S: the page's state. S.view is 'month' (the calendar in the view S.mode) or 'day' (one day, opened from a square,
 //      a day's name, Back from a booking or the search: for that visit only); S.mode is the view of this visit
 //      ('month' | 'two' | 'week' | 'three' | 'day'), S.day the one day every view is drawn around, S.only the filter
@@ -21,11 +20,19 @@ import { openHoursSheet } from './hours.js';
 import { openCalendarSheet } from './calendar.js';
 import { forecastLine, locationFor } from './weather.js';
 import { getTimes, getPosition, sunClock } from './suncalc.js';
+// Outside calendars (1.7.9): the person's other calendars as grey, read-only blocks in every view (js/outside-cal.js).
+import * as XC from './outside-cal.js';
+export { clashNote, watchForm, clashesWithOutside } from './outside-cal.js';
+// The page (js/pages/bookings.js) hands over how to draw itself again when an outside calendar has been read anew.
+export const wireOutside = redraw => { XC.onOutside(redraw); XC.startOutside(); };
 // More (moreButton) is newer than the start-up util.js of a page still running an older build, which can fetch this file
 // after a deploy (tools/compat-any.mjs): there the tools come as the row of buttons they were.
 const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
 
 let X = null; // the page's side (ctx), handed over on every draw
+let XO = new Map(); // the outside calendars' events on the days in view, by day (XC.outsideIndex)
+const xOpen = ev => XC.openOutsideEvent(ev, { make: X.newFrom || (v => X.newBooking(v.date)) }); // newFrom: a page of 1.7.9 or later
+const xSpoken = x => `${x.all ? 'All day' : `${clock(x.s)} to ${clock(x.f)}`} ${x.ev.title || 'Busy'}, ${x.ev.free ? 'free' : 'busy'} in ${XC.nameOf(x.ev)} (outside calendar)`;
 
 /* ------------------------------- the view, kept on this device ------------------------------- */
 const KEY = 'logi-cal-view';
@@ -120,6 +127,7 @@ export function calendarView(ctx) {
   if (!['', 'shoot', 'edit'].includes(S.only || '')) S.only = '';
   const mode = S.view === 'day' ? 'day' : S.mode, nav = NAV[mode], isDay = mode === 'day', squared = mode === 'month' || mode === 'two' || mode === 'week';
   const today = todayISO(), R = rangeOf(mode, S.day);
+  XC.touchOutside(); XO = XC.outsideIndex(R.first, R.last);
   const title = mode === 'month' ? monthTitle(S.day) : isDay ? fmtLong(S.day) : rangeTitle(R.first, R.last);
   // ‹ › step by the length of the view; 0 is Today. Another month: the day in view becomes today when that is this
   // month, else its 1st. The new title is said aloud: the page is drawn again at every step.
@@ -175,12 +183,12 @@ function pageTop(date) {
       h('div', { class: 'actions' },
         moreOr([
           { ico: '📐', label: 'From template', sub: 'A new booking filled in from a project template', onclick: () => X.fromTemplate(date) },
-          X.pasteDate && { ico: '📋', label: 'Paste a date', sub: 'Turn a date someone sent into a booking', onclick: () => X.pasteDate() },
           { ico: '🗂', label: 'Pipeline', sub: 'Every project by stage', onclick: () => openPipeline(b => go({ view: 'booking', id: b.id, day: b.date })) },
           { ico: '📋', label: 'Call sheets', sub: 'Each shoot’s call sheet', onclick: () => openCallSheets(b => go({ view: 'callsheet', id: b.id, day: b.date })) },
           can('money') && { ico: '💰', label: 'Money', sub: 'Quotes and invoices', onclick: () => openMoney(b => go({ view: 'money', id: b.id, kind: b.invoice && !b.quote ? 'invoice' : 'quote', day: b.date })) },
           !spaceShown() && { ico: '📊', label: 'Hours & statistics', sub: 'Hours worked, breaks and totals', onclick: () => openHoursSheet() },
           !spaceShown() && { ico: '📆', label: 'Calendar & email', sub: 'Sync with Google, Outlook or this device’s calendar', onclick: openCalendarSheet },
+          { ico: '📅', label: 'Outside calendars', sub: 'Show your Google, Outlook or iCloud calendars here', fk: 'bk-xc', onclick: () => XC.openOutsideCalendars() },
           // A booking someone shared (their "Share with crew" link), pasted or scanned: for the desktop and iPhone apps, which a link cannot open.
           { ico: '🔗', label: 'Add from a link', sub: 'A booking someone shared with you from Vdex', onclick: () => import('./share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e))) },
         ], { name: 'More booking tools', fk: 'bk-more' }),
@@ -296,9 +304,12 @@ function squares(mode, R, today, title) {
 // tall: a square of the two weeks or the week, with each booking's time and name on every screen; named: its number
 // also says the month (the first square, and a 1st).
 function dayCell(iso, today, { tall = false, lines = 2, named = false } = {}) {
-  const list = entriesOn(iso), d = parseISO(iso), edit = list.some(e => e.edit);
+  const list = entriesOn(iso), d = parseISO(iso), edit = list.some(e => e.edit), xs = XO.get(iso) || [];
   const mini = e => h('span', { class: 'mini ' + tone(e) }, tall ? [e.start && h('span', { class: 'bk-mini-time' }, e.tail ? `–${e.end}` : e.start), h('span', { class: 'bk-mini-name' }, nameOf(e))] : nameOf(e));
-  const label = `${fmtLong(iso)}${iso === today ? ', today' : ''}, ${plural(list.length, 'booking')}${edit ? ', edit day' : ''}${list.length ? ': ' + list.map(spoken).join('; ') : ''}`;
+  // An outside event: a grey line with its calendar's colour at the side, after the bookings, in the room they leave.
+  const xMini = x => h('span', { class: 'mini bk-xc' + (x.ev.free ? ' free' : ''), style: `--xc:${XC.colourOf(x.ev)}` }, tall ? [!x.all && x.s > 0 && h('span', { class: 'bk-mini-time' }, clock(x.s)), h('span', { class: 'bk-mini-name' }, x.ev.title || 'Busy')] : x.ev.title || 'Busy');
+  const xRoom = Math.max(0, lines - list.length), all = list.length + xs.length, drawn = Math.min(list.length, lines) + Math.min(xs.length, xRoom);
+  const label = `${fmtLong(iso)}${iso === today ? ', today' : ''}, ${plural(list.length, 'booking')}${edit ? ', edit day' : ''}${list.length ? ': ' + list.map(spoken).join('; ') : ''}${xs.length ? `; ${plural(xs.length, 'outside event')}: ${xs.map(xSpoken).join('; ')}` : ''}`;
   // The id is the square's name across a redraw (js/util.js redrawKeeping gives the focus back by id): a change from
   // elsewhere, or a chip, leaves the focus on the same day.
   return h('button', {
@@ -307,8 +318,8 @@ function dayCell(iso, today, { tall = false, lines = 2, named = false } = {}) {
     onclick: () => openDay(iso),
   },
     h('span', { class: 'num' }, tall && (named || d.getDate() === 1) ? monthDay(d) : d.getDate()),
-    list.length > 0 && h('span', { class: 'bk-minis' }, list.slice(0, lines).map(mini), list.length > lines && h('span', { class: 'more' }, `+${list.length - lines}`, h('span', { class: 'bk-more-word' }, ' more'))),
-    !tall && list.length > 0 && h('span', { class: 'dots', 'aria-hidden': 'true' }, list.slice(0, 4).map(e => h('i', { class: tone(e) }))));
+    all > 0 && h('span', { class: 'bk-minis' }, list.slice(0, lines).map(mini), xs.slice(0, xRoom).map(xMini), all > drawn && h('span', { class: 'more' }, `+${all - drawn}`, h('span', { class: 'bk-more-word' }, ' more'))),
+    !tall && all > 0 && h('span', { class: 'dots', 'aria-hidden': 'true' }, list.slice(0, 4).map(e => h('i', { class: tone(e) })), xs.slice(0, Math.max(0, 4 - list.length)).map(x => h('i', { class: 'bk-xc', style: `--xc:${XC.colourOf(x.ev)}` }))));
 }
 // Arrow keys move between days (up and down by a week). Past the edge of the month the month follows; past the edge of
 // the two weeks or the week they step as ‹ › do, and the focus lands on the day headed for.
@@ -339,12 +350,16 @@ function timeGrid(mode, R, today) {
   const cols = R.days.map(iso => ({ iso, list: entriesOn(iso).filter(e => !(e.tail && R.days.includes(addDays(iso, -1)))) }));
   const timed = cols.flatMap(c => c.list.filter(e => span(e)));
   const loose = cols.flatMap(c => c.list.filter(e => !span(e)));
+  // Outside events: a timed one on the hours of each of its days (cut at midnight), a whole-day one in the "All day" row.
+  for (const c of cols) { const xs = XO.get(c.iso) || []; c.xt = xs.filter(x => !x.all); c.xa = xs.filter(x => x.all); }
+  const xAny = [], xSeen = new Map();
+  cols.forEach((c, at) => c.xa.forEach(x => { const it = xSeen.get(x.ev); if (it && it.c1 === at - 1) it.c1 = at; else { const n = { x, c0: at, c1: at }; xSeen.set(x.ev, n); xAny.push(n); } }));
   const heads = !one && h('div', { class: 'bk-grid-heads' }, h('span', { 'aria-hidden': 'true' }), R.days.map(iso => h('button', {
     type: 'button', class: 'bk-grid-head' + (iso === today ? ' today' : ''), id: 'bk-gh-' + iso, 'data-date': iso, 'aria-current': iso === today ? 'date' : null,
-    'aria-label': `${fmtLong(iso)}${iso === today ? ', today' : ''}, ${plural(entriesOn(iso).length, 'booking')}. Open the day`, onclick: () => openDay(iso),
+    'aria-label': `${fmtLong(iso)}${iso === today ? ', today' : ''}, ${plural(entriesOn(iso).length, 'booking')}${(XO.get(iso) || []).length ? `, ${plural(XO.get(iso).length, 'outside event')}` : ''}. Open the day`, onclick: () => openDay(iso),
   }, dayShort(iso))));
   const frame = (...rows) => h('div', { class: 'bk-grid', style: `--n:${R.days.length};--hh:${hh}px` }, heads, rows);
-  const any = loose.length > 0 && anyRow(loose, R, one);
+  const any = (loose.length > 0 || xAny.length > 0) && anyRow(loose, R, one, xAny);
   // With nothing booked, or nothing with a time yet, the working day's hours are drawn all the same, with the sun on
   // them: a free day is where a shoot is planned. Under three free days a line says so (a free Day's list says it).
   const note = !timed.length && !loose.length ? !one && h('p', { class: 'muted small bk-none' }, X.S.only ? `No ${X.S.only === 'edit' ? 'edit' : 'shoot'} days on these three days.` : 'Nothing booked on these three days.')
@@ -354,20 +369,19 @@ function timeGrid(mode, R, today) {
   // hour at or after the latest finish (the next morning, for an overnight shoot). Every day of the grid shares them.
   let [from, to] = WORKDAY;
   for (const e of timed) { const s = span(e); from = Math.min(from, Math.floor(s.s / 60) * 60); to = Math.max(to, Math.ceil(s.f / 60) * 60); }
+  for (const c of cols) for (const x of c.xt) { from = Math.min(from, Math.floor(x.s / 60) * 60); to = Math.max(to, Math.min(1440, Math.ceil(x.f / 60) * 60)); }
   const height = (to - from) / 60 * hh;
   const hours = h('div', { class: 'bk-hours', 'aria-hidden': 'true' }, Array.from({ length: (to - from) / 60 }, (_, i) => {
     const m = from + i * 60;
     return h('span', { class: 'bk-hour', style: `top:${i * hh}px` }, clock(m), m >= 1440 && h('small', { class: 'bk-next', title: 'After midnight: the next morning' }, '+1'));
   }));
   const least = one ? Math.max(MIN_BLOCK, hitPx()) : MIN_BLOCK;
-  const column = ({ iso, list }) => {
-    const items = list.filter(e => span(e)).map(e => {
-      const s = span(e), tall = Math.max(least, (s.f - s.s) / 60 * hh);
-      return { e, top: Math.min((s.s - from) / 60 * hh, height - tall), tall }; // a short block at the very end stays inside the grid
-    });
+  const column = ({ iso, list, xt }) => {
+    const place = (s, f) => { const tall = Math.max(least, (f - s) / 60 * hh); return { top: Math.min((s - from) / 60 * hh, height - tall), tall }; }; // a short block at the very end stays inside the grid
+    const items = [...list.filter(e => span(e)).map(e => { const s = span(e); return { e, ...place(s.s, s.f) }; }), ...xt.map(x => ({ x, ...place(x.s, x.f) }))];
     lanes(items);
     return h('div', { class: 'bk-col' + (iso === today ? ' today' : ''), 'data-day': iso, role: 'group', 'aria-label': fmtLong(iso) + (iso === today ? ', today' : '') },
-      sunShade(iso, from, to, hh), items.map(it => block(it, one)));
+      sunShade(iso, from, to, hh), items.map(it => (it.x ? xBlock(it, iso) : block(it, one))));
   };
   return [frame(any, h('div', { class: 'bk-grid-body', style: `height:${height}px`, 'data-from': from, 'data-to': to }, hours, cols.map(column))), note];
 }
@@ -401,9 +415,16 @@ function block({ e, top, tall, lane, lanes: n, span: w = 1 }, one) {
     h('span', { class: 'sr-only' }, spoken(e) + (where ? `, ${where}` : '')));
   return X.holdToDelete(el, b);
 }
+// An outside event at its time: grey, read-only, its calendar's colour at the side; a tap shows it.
+function xBlock({ x, top, tall, lane, lanes: n, span: w = 1 }, iso) {
+  const style = `--xc:${XC.colourOf(x.ev)};top:${px(top)}px;height:${px(tall)}px;left:calc(${px(lane * 100 / n)}% + 1px);width:calc(${px(w * 100 / n)}% - 2px)`;
+  return h('button', { type: 'button', class: 'bk-block bk-xc' + (x.ev.free ? ' free' : '') + (n / w > 3 ? ' bk-block-slim' : ''), 'data-xc': x.ev.cal, 'data-day': iso, style, title: `${XC.nameOf(x.ev)}: tap to see it`, onclick: () => xOpen(x.ev) },
+    h('span', { class: 'bk-block-in', 'aria-hidden': 'true' }, h('strong', { class: 'bk-block-title' }, x.ev.title || 'Busy'), h('span', { class: 'bk-block-sub' }, `${clock(x.s)}–${clock(x.f % 1440)}`)),
+    h('span', { class: 'sr-only' }, xSpoken(x)));
+}
 // The "All day" row: a pill for each booking with no time on the days shown: one across all its days for a shoot over
 // several days, one a day for an edit day.
-function anyRow(loose, R, one) {
+function anyRow(loose, R, one, xAny = []) {
   const items = [], byKey = new Map();
   for (const e of loose) {
     const at = R.days.indexOf(e.iso), key = e.edit ? `${e.b.id}:${e.iso}` : e.b.id, it = byKey.get(key);
@@ -420,7 +441,9 @@ function anyRow(loose, R, one) {
       h('span', { class: 'sr-only' }, [spoken(e), days].filter(Boolean).join(', ')));
     return X.holdToDelete(el, b);
   };
-  return h('div', { class: 'bk-any', role: 'group', 'aria-label': 'All day' }, h('span', { class: 'bk-any-label', 'aria-hidden': 'true' }, 'all day'), h('div', { class: 'bk-any-pills' }, items.map(pill)));
+  const xPill = ({ x, c0, c1 }) => h('button', { type: 'button', class: 'bk-ev-any bk-xc' + (x.ev.free ? ' free' : ''), 'data-xc': x.ev.cal, style: `--xc:${XC.colourOf(x.ev)};grid-column:${c0 + 1} / ${c1 + 2}`, title: `${XC.nameOf(x.ev)}: tap to see it`, onclick: () => xOpen(x.ev) },
+    h('span', { class: 'bk-any-text', 'aria-hidden': 'true' }, x.ev.title || 'Busy'), h('span', { class: 'sr-only' }, xSpoken(x)));
+  return h('div', { class: 'bk-any', role: 'group', 'aria-label': 'All day' }, h('span', { class: 'bk-any-label', 'aria-hidden': 'true' }, 'all day'), h('div', { class: 'bk-any-pills' }, items.map(pill), xAny.map(xPill)));
 }
 
 /* ------------------------------- the sun over the hours ------------------------------- */
