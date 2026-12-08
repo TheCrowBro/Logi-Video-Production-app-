@@ -1,5 +1,5 @@
 // A tiny, explicit bridge for the page: the desktop app's version and update controls, sign-ins in the web browser, the
-// licence, and whether this copy of the app has Vdex for Organisations switched on. Nothing else from Node.
+// licence, outside calendars' files, and whether this copy of the app has Vdex for Organisations switched on. Nothing else from Node.
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('vdexDesktop', {
   platform: process.platform,
@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('vdexDesktop', {
   openSignIn: url => ipcRenderer.invoke('signin:open', url),
   googleSignIn: opts => ipcRenderer.invoke('signin:google', opts),
   icloudSignIn: opts => ipcRenderer.invoke('signin:icloud', opts),
+  // An outside calendar's file, fetched by the app itself (desktop/ical-fetch.js): → { ok, text } or { error }.
+  fetchCalendar: url => ipcRenderer.invoke('ical:fetch', String(url || '')),
   // The licence: trial, code, and this computer's place on it (desktop/licence.js).
   licence: {
     state: () => ipcRenderer.invoke('licence:state'),

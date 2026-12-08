@@ -120,6 +120,7 @@ function editBooking(b, go) {
     },
     onDelete: isNew ? null : () => { remove('bookings', b.id); go({ view: 'day' }); },
   });
+  if (cal && cal.watchForm) cal.watchForm(); // a line under the times: what the dates clash with in the outside calendars
 }
 
 const blankBooking = date => ({ title: '', client: '', type: 'brand', date, endDate: '', status: 'Enquiry', start: '', end: '', address: '', stakeholders: [], crew: [], gear: [], notes: '' });
@@ -127,9 +128,11 @@ const blankBooking = date => ({ title: '', client: '', type: 'brand', date, endD
 /* ------------------------------- the calendar ------------------------------- */
 // Month, 2 weeks, Week, 3 days and Day (js/bookings-cal.js): fetched as this page loads, apart from the start-up modules.
 let cal = null, calP = null;
-const loadCal = () => calP || (calP = import('../bookings-cal.js').then(m => (cal = m), e => { calP = null; throw e; }));
+// An outside calendar read anew (1.7.9) draws the calendar or the booking on screen again: their busy times and clashes.
+const loadCal = () => calP || (calP = import('../bookings-cal.js').then(m => { cal = m; if (m.wireOutside) m.wireOutside(() => { if (GO && document.querySelector('#page .bk-calview, #page .bk-detail')) GO({}, { top: false }); }); return m; }, e => { calP = null; throw e; }));
 loadCal().catch(() => {});
-const calCtx = go => ({ S, go, bookingCard, holdToDelete, sunText, can, spaceShown, newBooking: d => editBooking(blankBooking(d), go), fromTemplate: d => pickTemplate(t => editBooking(applyTemplateDefaults(blankBooking(d), t), go)) });
+const fromEvent = go => v => editBooking({ ...blankBooking(v.date), ...v }, go); // a booking made from an outside calendar's event
+const calCtx = go => ({ S, go, bookingCard, holdToDelete, sunText, can, spaceShown, newBooking: d => editBooking(blankBooking(d), go), newFrom: fromEvent(go), fromTemplate: d => pickTemplate(t => editBooking(applyTemplateDefaults(blankBooking(d), t), go)) });
 function calView(go) {
   if (cal) return cal.calendarView(calCtx(go));
   // The page's heading stays put while the calendar arrives (a few milliseconds after start-up, longer on a slow first visit).
@@ -231,6 +234,7 @@ function detail(go) {
       h('div', { class: 'card-row' }, h('h2', null, b.title), pill(b.status)),
       h('div', { class: 'muted' }, [dateRange(b, fmtLong), b.start && `${b.start}${b.end ? ' – ' + b.end : ''}`, typeLabel(b.type)].filter(Boolean).join(' · ')),
       ed.length > 0 && h('div', { class: 'small edit-days' }, '✂ Edit days: ' + ed.map(editDayText).join(', ')),
+      cal && cal.clashNote && cal.clashNote(b, { make: fromEvent(go) }), // the outside calendars it clashes with
       b.shared && b.shared.at && h('div', { class: 'muted small shared-by' }, `🔗 ${b.shared.by ? 'Shared by ' + b.shared.by : 'Added from a shared link'} · ${b.shared.updated ? 'updated ' + new Date(b.shared.updated).toLocaleDateString() : 'added ' + new Date(b.shared.at).toLocaleDateString()}`), // js/share-import.js
       stake.some(s => s.email) && h('div', { class: 'muted small' }, '✉ ' + stake.filter(s => s.email).map(s => s.email).join(', ')),
       b.client && h('div', null, '🏢 ', b.client),

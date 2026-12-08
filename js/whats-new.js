@@ -17,6 +17,19 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.9', date: '2026-12-07', big: true,
+    new: [
+      'Outside calendars: see your Google, Outlook or iCloud calendars on Vdex’s calendar. Bookings → ⋯ More → 📅 Outside calendars → ＋ Add a calendar, and paste the calendar’s private link (Google: Settings → the calendar → “Secret address in iCal format”; the sheet shows how for Outlook and iCloud). Add as many as you like; any calendar with an .ics or webcal:// link works.',
+      'Their events show in every view (Month, 2 weeks, Week, 3 days and Day) as grey “busy” blocks, each calendar in a colour you choose. Tap one to see it, and “＋ Make a booking from this” starts a booking with its title, dates, times, place and notes.',
+      'A booking that overlaps one of them says so: “⚠ Clashes with: …” on the booking’s page, and in the booking form as soon as you pick the dates.',
+      'On the iPhone app you can also show the calendars already on the phone, with nothing to paste.',
+      'Vdex reads them again every 15 minutes while it is open, and when you come back to it; ↻ Refresh now reads them at once. Each one can be switched off, renamed, recoloured or removed. Vdex never changes them.',
+    ],
+    changed: [
+      'A calendar’s private link is like a password to it: Vdex keeps it on your device only, never in a team’s data, a backup or a feedback email. On the website and the Android app, Vdex’s server fetches the calendar and passes it straight to your device, keeping nothing; the desktop and iPhone apps fetch it themselves.',
+    ],
+  },
+  {
     version: '1.7.7', date: '2026-12-07', big: false,
     changed: [
       'Crew: a person’s emergency contact is now a button of its own, a full row under Call, Text and Email, that calls them (“🆘 Emergency: Sam Lee, partner”). A name with no phone shows as a line.',

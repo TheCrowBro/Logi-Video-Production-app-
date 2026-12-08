@@ -69,12 +69,12 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const more = page.locator('.bk-month .more-btn');
   const menu = async () => { await more.click(); await page.waitForSelector('.more-menu'); const r = await page.evaluate(() => { const m = document.querySelector('.more-menu'), b = m.getBoundingClientRect(); return { items: [...m.querySelectorAll('[role=menuitem]')].map(e => ({ name: e.querySelector('.more-name').textContent, sub: !!(e.querySelector('.more-sub') || {}).textContent, ico: !!(e.querySelector('.more-ico') || {}).textContent })), inView: b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight }; }); return r; };
   const m0 = await menu();
-  ok('More holds the tools for every shoot, in order, each with its icon, its name and a line on what it does, all on screen on a phone', m0.items.map(i => i.name).join() === 'From template,Pipeline,Call sheets,Money,Hours & statistics,Calendar & email,Add from a link' && m0.items.every(i => i.sub && i.ico) && m0.inView, JSON.stringify(m0));
+  ok('More holds the tools for every shoot, in order, each with its icon, its name and a line on what it does, all on screen on a phone', m0.items.map(i => i.name).join() === 'From template,Pipeline,Call sheets,Money,Hours & statistics,Calendar & email,Outside calendars,Add from a link' && m0.items.every(i => i.sub && i.ico) && m0.inView, JSON.stringify(m0));
   ok('the old names still reach the same tools', (await page.getByRole('menuitem', { name: 'Call sheets' }).count()) === 1 && (await page.getByRole('menuitem', { name: 'Money' }).count()) === 1);
   await page.keyboard.press('Escape'); await sleep(150);
   await page.setViewportSize({ width: 1100, height: 900 }); await sleep(250);
   const h1 = await head(), m1 = await menu();
-  ok('on a wide screen the heading is one row and the whole menu is on screen', h1.oneRow && h1.wide && m1.inView && m1.items.length === 7, JSON.stringify({ h1, inView: m1.inView }));
+  ok('on a wide screen the heading is one row and the whole menu is on screen', h1.oneRow && h1.wide && m1.inView && m1.items.length === 8, JSON.stringify({ h1, inView: m1.inView }));
   await page.keyboard.press('Escape'); await sleep(150);
   const frameWide = await page.evaluate(() => { const p = document.querySelector('.bk-month .cal-panel'), h3 = document.querySelector('.bk-month > h3'); return { panel: !!p, calInside: !!p.querySelector('.cal') && !!p.querySelector('.cal-nav'), beside: h3.getBoundingClientRect().left > p.getBoundingClientRect().right - 10 }; });
   ok('wide: the framed calendar sits left with Next up beside it', frameWide.panel && frameWide.calInside && frameWide.beside, JSON.stringify(frameWide));

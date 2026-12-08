@@ -268,6 +268,24 @@ All of these work on your iPhone and on your computer, so pick one and link it e
 
 Deliverable due dates ride along as all-day events.
 
+### Outside calendars on an iPhone
+
+See your other calendars on Vdex's calendar as grey "busy" blocks, so a new booking never clashes with the dentist. Vdex only reads them; it never writes to them.
+
+1. Bookings → **⋯ More** → **📅 Outside calendars** → **＋ Add a calendar**, paste the calendar's secret .ics (or webcal://) link and tap **Add**. Add as many as you like.
+2. **Calendars on this phone** (App Store app only): **Choose calendars…** and tick any calendar already in the Calendar app (iCloud, Google, Exchange…), with no link at all.
+3. Their events show greyed in Month, 2 weeks, Week, 3 days and Day, each calendar in its own colour. Tap one to see it, or **＋ Make a booking from this**. A booking that overlaps one says **⚠ Clashes with: …** on its page and while you edit it.
+4. Vdex reads them again every 15 minutes while it is open, when you open the calendar, or with **↻ Refresh now**. Each calendar says when it was last read and how many events it has; **Name, colour, remove** changes or removes it, and *Show* hides it for a while.
+
+**Find the link:**
+
+- **Google Calendar**: on a computer, calendar.google.com → ⚙ *Settings* → under *Settings for my calendars* click the calendar → *Integrate calendar* → copy **Secret address in iCal format**.
+- **Outlook / Microsoft 365**: outlook.com (or Outlook on the web) → ⚙ *Settings* → *Calendar* → *Shared calendars* → *Publish a calendar* → choose the calendar and *Can view all details* → **Publish** → copy the **ICS** link.
+- **iCloud**: in the Calendar app on a Mac (or icloud.com/calendar), share the calendar as a **Public Calendar** and copy its link (it starts with webcal://).
+- **Anything else**: look for "iCal", "ICS", "subscribe" or "secret address" in its settings. Fastmail, Yahoo and Proton work too.
+
+The secret link is like a password to that calendar: anyone who has it can read it. Vdex keeps it on this device only, never in a team's shared space, your cloud copy or a report. If it ever gets out, make a new secret link in the calendar's settings (Google: *Reset*).
+
 ### Field tools on an iPhone
 
 Set your location first (Field → **Use GPS**, or Settings → *Field tool defaults*), then:
@@ -608,6 +626,23 @@ The *file in a synced folder* option you may see on a computer doesn't appear on
 3. **Two-way sync.** Vdex keeps a "Vdex bookings" calendar in your Google account (Outlook / Microsoft 365 sync is not offered for now). Bookings go up, and if you move or rename one in the calendar it comes back into Vdex. Needs the [the connection guides](connections.md).
 
 Deliverable due dates ride along as all-day events.
+
+### Outside calendars on Android
+
+See your other calendars on Vdex's calendar as grey "busy" blocks, so a new booking never clashes with the dentist. Vdex only reads them; it never writes to them.
+
+1. Bookings → **⋯ More** → **📅 Outside calendars** → **＋ Add a calendar**, paste the calendar's secret .ics (or webcal://) link and tap **Add**. Add as many as you like.
+2. Their events show greyed in Month, 2 weeks, Week, 3 days and Day, each calendar in its own colour. Tap one to see it, or **＋ Make a booking from this**. A booking that overlaps one says **⚠ Clashes with: …** on its page and while you edit it.
+3. Vdex reads them again every 15 minutes while it is open, when you open the calendar, or with **↻ Refresh now**. Each calendar says when it was last read and how many events it has; **Name, colour, remove** changes or removes it, and *Show* hides it for a while.
+
+**Find the link:**
+
+- **Google Calendar**: on a computer, calendar.google.com → ⚙ *Settings* → under *Settings for my calendars* click the calendar → *Integrate calendar* → copy **Secret address in iCal format**.
+- **Outlook / Microsoft 365**: outlook.com (or Outlook on the web) → ⚙ *Settings* → *Calendar* → *Shared calendars* → *Publish a calendar* → choose the calendar and *Can view all details* → **Publish** → copy the **ICS** link.
+- **iCloud**: in the Calendar app on a Mac (or icloud.com/calendar), share the calendar as a **Public Calendar** and copy its link (it starts with webcal://).
+- **Anything else**: look for "iCal", "ICS", "subscribe" or "secret address" in its settings. Fastmail, Yahoo and Proton work too.
+
+The secret link is like a password to that calendar: anyone who has it can read it. On Android Vdex's server fetches the calendar for the phone and keeps nothing. Vdex keeps the link on this device only, never in a team's shared space, your cloud copy or a report. If it ever gets out, make a new secret link in the calendar's settings (Google: *Reset*).
 
 ### Field tools on Android
 
