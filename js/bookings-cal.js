@@ -3,7 +3,8 @@
 // working day, with the sun and golden hour shaded. Adapted from Tourbook's calendar, which grew out of this page's
 // month grid. It loads apart from the start-up modules (js/pages/bookings.js fetches it as that page loads).
 // Everything it needs from the page arrives in ctx; it never imports the page:
-//   ctx = { S, go, bookingCard, holdToDelete, sunText, newBooking(date), fromTemplate(date), can, spaceShown }
+//   ctx = { S, go, bookingCard, holdToDelete, sunText, newBooking(date), fromTemplate(date), pasteDate(), can, spaceShown }
+//   (pasteDate is newer than the calendar: a page started on 1.7.7 hands over no pasteDate, and More then leaves it out)
 //   S: the page's state. S.view is 'month' (the calendar in the view S.mode) or 'day' (one day, opened from a square,
 //      a day's name, Back from a booking or the search: for that visit only); S.mode is the view of this visit
 //      ('month' | 'two' | 'week' | 'three' | 'day'), S.day the one day every view is drawn around, S.only the filter
@@ -174,6 +175,7 @@ function pageTop(date) {
       h('div', { class: 'actions' },
         moreOr([
           { ico: '📐', label: 'From template', sub: 'A new booking filled in from a project template', onclick: () => X.fromTemplate(date) },
+          X.pasteDate && { ico: '📋', label: 'Paste a date', sub: 'Turn a date someone sent into a booking', onclick: () => X.pasteDate() },
           { ico: '🗂', label: 'Pipeline', sub: 'Every project by stage', onclick: () => openPipeline(b => go({ view: 'booking', id: b.id, day: b.date })) },
           { ico: '📋', label: 'Call sheets', sub: 'Each shoot’s call sheet', onclick: () => openCallSheets(b => go({ view: 'callsheet', id: b.id, day: b.date })) },
           can('money') && { ico: '💰', label: 'Money', sub: 'Quotes and invoices', onclick: () => openMoney(b => go({ view: 'money', id: b.id, kind: b.invoice && !b.quote ? 'invoice' : 'quote', day: b.date })) },
