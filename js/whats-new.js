@@ -17,6 +17,12 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.9', date: '2026-12-08', big: false,
+    changed: [
+      'Google Drive stays signed in: connect once more and Vdex renews the connection itself.',
+    ],
+  },
+  {
     version: '1.7.8', date: '2026-12-07', big: true,
     new: [
       'Paste a date: when someone sends you a rough date (“Are you free Saturday 12th Dec for a wedding, 2pm till 10pm?”), copy their message and use Bookings → ⋯ More → 📋 Paste a date. Vdex says how it reads it (“Sat 12 Dec 2026 · 14:00–22:00”), warns if you are already booked then or if a date like 3/4 could be either way round (one tap swaps it), and Make a booking opens a new booking with the date and times filled in and the rest of the message in its notes. It reads days and months in words or numbers, ranges (15–17 Dec), weekdays (next Friday, tomorrow) and times (9am–5pm, 9 to 5, noon, morning).',

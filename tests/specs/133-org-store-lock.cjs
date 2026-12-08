@@ -758,8 +758,9 @@ async function toolsGroup() {
   // What its eight start-up files weighed before the organisation build (step 0). When a fix to Vdex itself that
   // changes one of them is merged into the organisation's branch, whoever merges raises that file's number here, as
   // START_BYTES is raised in spec 50.
-  // (Vdex 1.7.2 and 1.7.3 raised calendar.js by 320, money.js by 893 and hours.js by 290; 1.7.4 store.js by 16 and clock.js by 254.)
-  const WAS = { 'js/store.js': 73574, 'js/lock.js': 57713, 'js/calendar.js': 43870, 'js/backup.js': 15404, 'js/money.js': 60657, 'js/hours.js': 18526, 'js/clock.js': 10680, 'js/notify.js': 7508 };
+  // (Vdex 1.7.2 and 1.7.3 raised calendar.js by 320, money.js by 893 and hours.js by 290; 1.7.4 store.js by 16 and clock.js by 254;
+  // + 161 for Vdex 1.7.9 (Google stays signed in): store.js by 149 and lock.js by 23, and calendar.js 11 smaller.)
+  const WAS = { 'js/store.js': 73723, 'js/lock.js': 57736, 'js/calendar.js': 43859, 'js/backup.js': 15404, 'js/money.js': 60657, 'js/hours.js': 18526, 'js/clock.js': 10680, 'js/notify.js': 7508 };
   const { BUDGET } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(ROOT, 'js/org/proto.js'), 'utf8'))); // (it imports nothing)
   const weigh = f => Buffer.byteLength(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n'));
   const grown = Object.fromEntries(Object.keys(WAS).map(f => [f, weigh(f) - WAS[f]])), total = Object.values(grown).reduce((a, b) => a + b, 0);

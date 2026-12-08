@@ -47,11 +47,13 @@ function note(res, title, text) {
 }
 // The Google and Apple pages run in the web browser at this app's address (which Google and Apple know), sign in with
 // the service's own window, and post the answer back here with the one-time code.
-function googlePage(res, nonce, { client, scope, hint, key }) {
+// With code (the app's server renews Google's sign-in: js/google-refresh.js), the page asks Google for a one-time code
+// instead of an hour's access; the app has the server make it into an hour and a renewal key.
+function googlePage(res, nonce, { client, scope, hint, key, code }) {
   const sn = crypto.randomBytes(16).toString('base64');
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${sn}' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; img-src https: data:` });
-  const cfg = JSON.stringify({ client, scope, hint: hint || '', nonce, key }).replace(/</g, '\\u003c');
+  const cfg = JSON.stringify({ client, scope, hint: hint || '', nonce, key, code: !!code }).replace(/</g, '\\u003c');
   res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in to Google for Vdex</title>
 <body style="font:17px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 16px;text-align:center"><h1 style="font-size:1.4rem">Sign in to Google for Vdex</h1>
 <p id="t">Click the button, sign in and click Allow. Vdex only uses its own private area of your Google Drive.</p>
@@ -62,7 +64,9 @@ const C = ${cfg}, t = document.getElementById('t'), go = document.getElementById
 const send = r => fetch('/__vdex/google?n=' + encodeURIComponent(C.nonce), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Vdex-Key': C.key }, body: JSON.stringify(r) })
   .then(x => { go.hidden = true; if (!x.ok) { t.textContent = 'This sign-in has expired, or a newer one took over. Go back to Vdex and tap Connect again. You can close this tab.'; return; } t.textContent = r.error ? 'Sign-in not finished. Go back to Vdex and tap Connect to try again. You can close this tab.' : 'Done. Go back to Vdex; you can close this tab.'; })
   .catch(() => { t.textContent = 'Vdex has closed, or this sign-in has expired. Open Vdex and try again.'; });
-const ready = () => { go.disabled = false; go.onclick = () => google.accounts.oauth2.initTokenClient({ client_id: C.client, scope: C.scope, callback: r => send(r), error_callback: e => send({ error: e.type || 'failed' }) }).requestAccessToken(C.hint ? { prompt: '', login_hint: C.hint } : { prompt: '' }); };
+const ready = () => { go.disabled = false; go.onclick = () => C.code
+  ? google.accounts.oauth2.initCodeClient({ client_id: C.client, scope: C.scope, ux_mode: 'popup', include_granted_scopes: true, ...(C.hint ? { login_hint: C.hint } : {}), callback: r => send(r.code ? { code: r.code, scope: r.scope || C.scope } : { error: r.error || 'failed' }), error_callback: e => send({ error: e.type || 'failed' }) }).requestCode()
+  : google.accounts.oauth2.initTokenClient({ client_id: C.client, scope: C.scope, callback: r => send(r), error_callback: e => send({ error: e.type || 'failed' }) }).requestAccessToken(C.hint ? { prompt: '', login_hint: C.hint } : { prompt: '' }); };
 window.google && google.accounts ? ready() : addEventListener('load', ready);
 </script></body>`);
 }
@@ -109,7 +113,7 @@ ipcMain.handle('signin:open', (e, url) => {
 ipcMain.handle('signin:google', (e, opts = {}) => new Promise(resolve => {
   if (!fromApp(e)) return resolve({ error: 'refused' });
   if (!signinSafe()) return resolve({ error: 'address_taken' });
-  waitForPage('google', { client: String(opts.client || ''), scope: String(opts.scope || ''), hint: String(opts.hint || '') }, resolve);
+  waitForPage('google', { client: String(opts.client || ''), scope: String(opts.scope || ''), hint: String(opts.hint || ''), code: opts.code === true }, resolve);
 }));
 ipcMain.handle('signin:icloud', (e, opts = {}) => new Promise(resolve => {
   if (!fromApp(e)) return resolve({ error: 'refused' });
