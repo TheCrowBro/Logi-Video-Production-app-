@@ -212,6 +212,8 @@ body.search-open .update-bar { z-index: 80; } /* as under the menu: behind the p
 .chip { flex: none; min-height: var(--hit); background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: .85rem; cursor: pointer; } .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 800; flex: none; } .avatar.big { width: 58px; height: 58px; font-size: 1.3rem; }
 .crew-card .card-row { justify-content: flex-start; } .crew-card .icon-btn { margin-left: auto; }
+.crew-card .actions .btn.crew-emergency { flex: 1 1 100%; border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); } /* its own full row under Call, Text and Email */
+@media (forced-colors: active) { .crew-card .actions .btn.crew-emergency { border-color: ButtonText; } }
 /* crew roles: the Role button in a form, the menu of roles by department (js/role-picker.js), and the Crew page's second row of chips */
 .role-pick { min-height: var(--hit); width: 100%; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; text-align: left; cursor: pointer; }
 .role-pick:hover { border-color: var(--accent); } .role-pick-arrow { color: var(--muted); flex: none; }
@@ -1429,3 +1431,23 @@ body:has(.prompter) .update-bar, body:has(.prompter) .licence-bar, body:has(.pro
 @media (max-width: 360px) { .org-switch { padding: 0 6px; } .org-switch-name { display: none; } .org-switch-chip { display: inline-flex; } }
 .tab-badge { flex: none; min-width: 1.7em; padding: 1px 6px; margin-right: 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .78rem; font-weight: 800; text-align: center; }
 /* ---- end org: people ---- */
+/* ---- Paste a date and Copy dates & times (js/paste-date.js, 1.7.8) ---- */
+.field .pd-fill { justify-self: start; align-self: flex-start; width: auto; margin-top: 6px; }
+.pd-sheet .pd-text, .pd-copy { width: 100%; box-sizing: border-box; resize: vertical; }
+.pd-sheet .card-row label { font-weight: 600; }
+.pd-reads { margin: 0; overflow-wrap: anywhere; }
+.pd-notes:empty { display: none; }
+.pd-ambiguous { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pd-listbox:empty { display: none; }
+.pd-list { gap: 10px; }
+.pd-group { display: grid; gap: 4px; }
+.pd-head { margin: 4px 0 0; font-weight: 700; color: var(--accent-text); }
+.pd-row { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.pd-row.pd-have { opacity: .8; }
+.pd-check { display: flex; align-items: flex-start; gap: 10px; min-height: var(--hit); cursor: pointer; min-width: 0; }
+.pd-check .pd-cb { flex: none; width: 22px; height: 22px; margin: 2px 0 0; }
+.pd-what { min-width: 0; overflow-wrap: anywhere; }
+.pd-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 32px; }
+.pd-chip { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: .75rem; font-weight: 700; letter-spacing: .02em; overflow-wrap: anywhere; }
+.pd-chip.pd-in { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
+.pd-split { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; }
