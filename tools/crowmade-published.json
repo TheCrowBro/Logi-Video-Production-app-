@@ -1,6 +1,6 @@
 {
-  "commit": "f437d83176b02fa0ccf2c346298adce7d47d3b1e",
-  "at": "2026-12-07T11:14:55.455Z",
+  "commit": "76719f38453c1a59785866f0033ab42de7d6dc7d",
+  "at": "2026-12-08T03:22:32.774Z",
   "files": {
     "_redirects": "157f465fa59b8d80fce061f478320feeae2df9ce0fddf36912977ef2ed5e8c97",
     "game-server/icon.png": "38a8b27c930244307e76d54ee652f6bbd7aca15e1a26beec64f535a846c40bf0",
@@ -24,7 +24,7 @@
     "valheim/shot-worlds.jpg": "60ca450aae967e7e2280ad37e5fd717e0f89a8b17ba36e4d241305579556c154",
     "vdex/icon.png": "b54a3db338c54db2222fe7392297427cfef3cba10f273fd3ead6eecbc48fe8f8",
     "vdex/icon.svg": "39513b11e0cf166e24a3e3e08382390f659c8f1d89306fe20cf81b79b1c41149",
-    "vdex/index.html": "52d5c56dfd065380dbb24d5c83e1e0c4c9c586389fc54a8fd2d67fd15dc94887",
+    "vdex/index.html": "fc67adb9d7b778460bbcf9514c4c6b1f4463d04f9ac0f8422dd430816976a3c1",
     "vdex/shot-01-bookings.jpg": "757eb2313f9c75b21d761711acebc5b3bfcb1154d75a3a6d2df58d57fdd149a2",
     "vdex/shot-03-call-sheet.jpg": "25127256aef86e6a471f2d62c6c2265376e8ebdd6bca33b5df055370f4664db0",
     "vdex/shot-06-field.jpg": "6e12a0a85a4a74a97b6d921852f3e3d1701a47cf19d924057dbb7c10abd1de2e",
