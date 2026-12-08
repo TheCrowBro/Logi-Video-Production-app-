@@ -359,7 +359,6 @@ export function exportJSON() { return JSON.stringify(mine, null, 2); }
 export async function eraseAll() {
   clearTimeout(timer);
   await unlinkCloud(); // a sync that is reading at this moment finds its storage unlinked when the answer comes, and merges nothing (runSync)
-  if (lsGet('logi-google-refresh')) await import('./google-refresh.js').then(g => g.forget(), () => {}); // Google's renewal key, dropped
   // Vdex open in another window of this device is told first (the storage listener below): the empty copy written
   // next is an erase, not a save for that window to merge its own copy into and write back. The plain copy goes
   // before the word does, so that a full storage has room for it.

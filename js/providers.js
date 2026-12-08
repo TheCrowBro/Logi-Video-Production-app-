@@ -199,17 +199,14 @@ export const dropboxAdapter = () => ({
 // Tokens are kept for their hour across visits, so reopening Vdex within the hour needs no tap; the lock seals them.
 let gisPromise; const gTokens = (() => { try { return JSON.parse(LS.get('logi-google-tokens')) || {}; } catch { return {}; } })();
 const saveGTokens = () => { const now = Date.now(), keep = Object.fromEntries(Object.entries(gTokens).filter(([, t]) => t && t.exp > now)); Object.keys(gTokens).forEach(k => { if (!keep[k]) delete gTokens[k]; }); Object.keys(keep).length ? LS.set('logi-google-tokens', JSON.stringify(keep)) : LS.del('logi-google-tokens'); };
-const ourGoogle = () => !own('google') && !!builtIn('google'); // Vdex's own client, whose sign-ins Vdex's server renews (js/google-refresh.js)
-const renewer = () => (ourGoogle() ? import('./google-refresh.js').catch(() => null) : null);
 export const loadGIS = () => gisPromise || (gisPromise = new Promise((res, rej) => {
-  renewer()?.then(R => R?.on()); // asked now, so the answer is in before a tap opens Google's window
   if (window.google?.accounts?.oauth2) return res();
   const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = res; s.onerror = () => rej(new Error('Could not load Google sign-in')); document.head.append(s);
 }));
 
-// An hour per sign-in, renewed by Vdex's server where it can (js/google-refresh.js). Where a sign-in is needed, it
-// asks for every scope this device was granted before (Drive and Calendar together), so one window does for both,
-// and names the account (login_hint) so Google skips the account chooser.
+// Google gives a browser app an hour per sign-in and no way to renew it silently, so a renewal needs one tap. To keep
+// that to one window, a renewal asks for every scope this device was granted before (Drive and Calendar together),
+// and names the account (login_hint) so Google skips the account chooser and the window can close by itself.
 const grantedScopes = () => new Set((LS.get('logi-google-scopes') || '').split(' ').filter(Boolean));
 const liveToken = scopeStr => { // one token that covers every scope in the string, if there is one
   const parts = scopeStr.split(' ').filter(Boolean);
@@ -222,67 +219,50 @@ const liveToken = scopeStr => { // one token that covers every scope in the stri
 export async function googleToken(scope, interactive) {
   const have = liveToken(scope);
   if (have) return have;
-  // A new hour from Vdex's server, with no window. Out of reach: asked again next time, and a tap signs in as before.
-  const R = await renewer();
-  let renewed = null, away = false;
-  if (R) try { renewed = await R.renew(scope); } catch (e) { if (!interactive) throw e; away = true; }
-  if (!interactive && !renewed) { const e = new Error('Google wants you to sign in again'); e.name = 'NotAllowedError'; throw e; }
+  if (!interactive) { const e = new Error('Google wants you to sign in again'); e.name = 'NotAllowedError'; throw e; }
   const id = settings.gdriveId();
   if (!id) throw notOn('Google');
   const wanted = [...new Set([...scope.split(' ').filter(Boolean), ...grantedScopes()])], hint = LS.get('logi-google-email');
-  const take = r => {
-    if (r.error === 'replaced') { const e = new Error('A newer sign-in took over'); e.name = 'AbortError'; throw e; } // Connect was tapped again: the new one carries on
-    if (r.error) throw new Error(GOOGLE_ERR[r.error] || r.error_description || r.error);
+  const take = (r, res, rej) => {
+    if (r.error === 'replaced') { const e = new Error('A newer sign-in took over'); e.name = 'AbortError'; return rej(e); } // Connect was tapped again: the new one carries on
+    if (r.error) return rej(new Error(GOOGLE_ERR[r.error] || r.error_description || r.error));
     const got = new Set(String(r.scope || wanted.join(' ')).split(' ').filter(Boolean));
-    if (scope.split(' ').some(p => !got.has(p))) throw new Error('Google didn’t give Vdex the permission it needs. Try again and leave the boxes ticked.');
+    if (scope.split(' ').some(p => !got.has(p))) return rej(new Error('Google didn’t give Vdex the permission it needs. Try again and leave the boxes ticked.'));
     const t = { value: r.access_token, exp: Date.now() + Number(r.expires_in || 3600) * 1000 - 60000 };
     for (const g of got) gTokens[g] = t;
     saveGTokens();
     LS.set('logi-google-scopes', [...new Set([...grantedScopes(), ...got])].join(' '));
     LS.set('logi-gdrive-on', '1');
-    return r.access_token;
+    res(r.access_token);
   };
-  if (renewed) return take(renewed);
-  const desktop = window.vdexDesktop?.googleSignIn;
   // The desktop app: Google's page opens in the web browser and the answer comes back to the app.
-  if (desktop) {
+  if (window.vdexDesktop?.googleSignIn) {
     if (desktopAway()) throw new Error(AWAY);
     toast('Carry on in your web browser: sign in to Google there, then come back to Vdex.');
+    const r = await window.vdexDesktop.googleSignIn({ client: id, scope: wanted.join(' '), hint });
+    return new Promise((res, rej) => take(r || { error: 'failed' }, res, rej));
   }
-  // With the server on, a code that it makes into an hour and a renewal key, on each of the three ways below.
-  if (R && !away && await R.on()) {
-    if (!desktop && !native.auth.available()) await loadGIS();
-    const r = await R.signIn(id, wanted.join(' '), hint);
-    if (!r) throw CLOSED();
-    return take(r);
-  }
-  if (desktop) return take((await window.vdexDesktop.googleSignIn({ client: id, scope: wanted.join(' '), hint })) || { error: 'failed' });
   // The iPhone app: Google's sign-in on Vdex's own page (signin-google.html) in the phone's sign-in window, which
   // Google accepts; the answer comes back on the vdex:// address.
   if (native.auth.available()) {
     const q = new URLSearchParams({ client: id, scope: wanted.join(' ') });
     const back = await native.auth.start(`${location.origin}${location.pathname.replace(/[^/]*$/, '')}signin-google.html?${q}${hint ? '#hint=' + encodeURIComponent(hint) : ''}`); // the account's address after the #, so it never reaches a server log
     if (!back) throw CLOSED();
-    return take(Object.fromEntries(new URL(back).searchParams));
+    const r = Object.fromEntries(new URL(back).searchParams);
+    return new Promise((res, rej) => take(r, res, rej));
   }
   await loadGIS();
   return new Promise((res, rej) => {
     const client = google.accounts.oauth2.initTokenClient({
       client_id: id, scope: wanted.join(' '),
-      callback: r => { try { res(take(r)); } catch (e) { rej(e); } },
+      callback: r => take(r, res, rej),
       error_callback: e => rej(new Error(GOOGLE_ERR[e.type] || e.type || 'Google sign-in blocked')),
     });
     client.requestAccessToken(hint ? { prompt: '', login_hint: hint } : { prompt: '' });
   });
 }
 const GOOGLE_ERR = { address_taken: 'Vdex can’t open the sign-in page because another program on this computer is using the connection Vdex needs. Restart the computer, open Vdex first, and try again. Until then, More ways to keep a copy still work.', access_denied: 'Google sign-in was cancelled', popup_closed: 'The Google window was closed before signing in', popup_failed_to_open: 'The Google window was blocked. Allow pop-ups for Vdex and tap again', timed_out: 'The Google sign-in in your web browser wasn’t finished. Tap Connect to try again.', failed: 'Google sign-in did not work. Tap again to retry.' };
-// letGo: Vdex no longer uses these (Disconnect): no longer asked for at the next sign-in, and no longer renewed.
-export const forgetGoogleToken = (scope, letGo) => {
-  for (const p of scope.split(' ')) delete gTokens[p]; saveGTokens();
-  if (!letGo) return;
-  const left = [...grantedScopes()].filter(g => !scope.split(' ').includes(g)); left.length ? LS.set('logi-google-scopes', left.join(' ')) : LS.del('logi-google-scopes');
-  if (LS.get('logi-google-refresh')) renewer()?.then(R => R?.letGo(scope));
-};
+export const forgetGoogleToken = scope => { for (const p of scope.split(' ')) delete gTokens[p]; saveGTokens(); };
 const DRIVE_APP = 'https://www.googleapis.com/auth/drive.appdata', DRIVE_FILE = 'https://www.googleapis.com/auth/drive.file';
 // Storage needs only Vdex's private area (drive.appdata); the calendar feed's visible file asks for drive.file on its own.
 const gdriveToken = (interactive, scope = DRIVE_APP) => googleToken(scope, interactive);
@@ -320,7 +300,7 @@ export const gdriveAdapter = () => {
   return {
     id: 'gdrive', label: 'Google Drive', where: 'a private Vdex area of your Google Drive',
     // Tokens last an hour and can't be refreshed silently by the browser, so ask on a user gesture when expired.
-    ready: async ask => { if (hasToken()) return true; let t; try { t = await gdriveToken(ask); } catch (e) { if (ask) throw e; return false; } if (!LS.get('logi-google-email') || !who()) googleWho(t); return true; }, // unasked: renewed with no window where Vdex's server can
+    ready: async ask => { if (hasToken()) return true; if (!ask) return false; const t = await gdriveToken(true); if (!LS.get('logi-google-email') || !who()) googleWho(t); return true; },
     read: async () => {
       const id = await find(); if (!id) return null;
       const r = await gfetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`);
@@ -381,7 +361,7 @@ export const gdriveAdapter = () => {
       if (!r.ok) throw new Error('Could not share the feed file (' + r.status + ')');
       return `https://drive.google.com/uc?export=download&id=${fid}`;
     },
-    signOut: () => { forgetGoogleToken(DRIVE_APP + ' ' + DRIVE_FILE, true); LS.del('logi-gdrive-file'); LS.del('logi-gdrive-feed'); LS.del('logi-feed-drive'); LS.del('logi-gdrive-on'); LS.del('logi-google-email'); setWho(''); },
+    signOut: () => { forgetGoogleToken(DRIVE_APP + ' ' + DRIVE_FILE); LS.del('logi-gdrive-file'); LS.del('logi-gdrive-feed'); LS.del('logi-feed-drive'); LS.del('logi-gdrive-on'); LS.del('logi-google-email'); setWho(''); const left = [...grantedScopes()].filter(g => !g.includes('/auth/drive')); left.length ? LS.set('logi-google-scopes', left.join(' ')) : LS.del('logi-google-scopes'); },
   };
 };
 

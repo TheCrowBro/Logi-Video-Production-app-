@@ -45,6 +45,7 @@
       "desktop/preload.js",
       "desktop/updater.js",
       "desktop/licence.js",
+      "desktop/ical-fetch.js",
       "desktop/licence-codes.js",
       "desktop/licence-keys.json"
     ],

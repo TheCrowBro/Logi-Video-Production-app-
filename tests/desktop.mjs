@@ -58,13 +58,6 @@ const post = await fetch(gUrl, { method: 'POST', headers: { 'Content-Type': 'app
 const got = await win.evaluate(() => window.__g);
 signin.googleAnswer = post.status === 204 && got.access_token === 'gt';
 signin.googleOnce = (await fetch(gUrl)).status === 404 && (await fetch(base + '/__vdex/google?n=guess')).status === 404;
-// Asked for a code (Vdex 1.7.9: the server keeps Google signed in), the page uses Google's code window, and the code
-// comes back to the app the same way.
-await win.evaluate(() => { window.__gc = window.vdexDesktop.googleSignIn({ client: 'c.apps.googleusercontent.com', scope: 'https://www.googleapis.com/auth/drive.appdata', hint: '', code: true }); });
-await new Promise(r => setTimeout(r, 300));
-const cUrl = await app.evaluate(() => global.__vdexLastExternal), cHtml = await (await fetch(cUrl)).text(), cKey = (cHtml.match(/"key":"([^"]+)"/) || [])[1];
-const cPost = await fetch(cUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, 'X-Vdex-Key': cKey }, body: JSON.stringify({ code: '4/desk', scope: 'https://www.googleapis.com/auth/drive.appdata' }) });
-signin.googleCode = cUrl !== gUrl && /"code":true/.test(cHtml) && /initCodeClient/.test(cHtml) && cPost.status === 204 && (await win.evaluate(() => window.__gc)).code === '4/desk' && /"code":false/.test(gHtml);
 // Apple (iCloud): the same one-time page, with its own token checks, and a newer Connect replacing a waiting one
 signin.icloudRefusesOdd = (await win.evaluate(() => window.vdexDesktop.icloudSignIn({ container: 'not a container', apiToken: 'x' }))).error === 'refused';
 await win.evaluate(() => { window.__a1 = window.vdexDesktop.icloudSignIn({ container: 'iCloud.test.vdex', apiToken: 'abc123' }); });
@@ -78,7 +71,7 @@ const aPage = await fetch(aUrl), aHtml = await aPage.text(), aCsp = aPage.header
 signin.icloudPage = /\/__vdex\/icloud\?n=/.test(aUrl) && aPage.ok && /Continue with Apple/.test(aHtml) && /iCloud\.test\.vdex/.test(aHtml) && /connect-src 'self' https:\/\/api\.apple-cloudkit\.com/.test(aCsp) && /script-src 'nonce-/.test(aCsp);
 // the pages' own scripts must be valid JavaScript once served (escaping inside the template is easy to get wrong)
 const parses = html => [...html.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)].every(m => { try { new Function(m[1]); return true; } catch { return false; } }) && /<script nonce="[^"]+">/.test(html);
-signin.pagesParse = parses(gHtml) && parses(cHtml) && parses(aHtml);
+signin.pagesParse = parses(gHtml) && parses(aHtml);
 const aKey = (aHtml.match(/"key":"([^"]+)"/) || [])[1];
 const aPost = await fetch(aUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, 'X-Vdex-Key': aKey }, body: JSON.stringify({ ckSession: 'ck-session-1' }) });
 signin.icloudAnswer = aPost.status === 204 && (await win.evaluate(() => window.__a)).ckSession === 'ck-session-1' && (await fetch(aUrl)).status === 404;

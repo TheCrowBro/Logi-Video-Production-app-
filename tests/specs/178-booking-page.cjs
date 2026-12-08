@@ -56,7 +56,7 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   ok('1. More is named for a screen reader and keeps its place across a redraw', (await more.getAttribute('aria-label')) === 'More booking tools' && (await more.getAttribute('data-fk')) === 'bk-detail-more');
   await more.click(); await page.waitForSelector('.more-menu');
   const items = await page.locator('.more-menu .more-name').allInnerTexts(), subs = await page.locator('.more-menu .more-item').evaluateAll(l => l.map(b => b.querySelector('.more-sub')?.textContent || ''));
-  ok('1. More holds the booking’s tools, in order', items.join('|') === 'Share with crew|Add to calendar|Share calendar event|Copy dates & times|Email|Hours & statistics|Gear list|Save as kit|Save as template|Equipment page', items.join('|'));
+  ok('1. More holds the booking’s tools, in order', items.join('|') === 'Share with crew|Add to calendar|Share calendar event|Email|Hours & statistics|Gear list|Save as kit|Save as template|Equipment page', items.join('|'));
   ok('1. every item says what it does', subs.every(Boolean) && !items.some(n => /Call sheet|Stripboard|Shot list/.test(n)) && subs[2] === 'The dates and times as a calendar file, not the project', JSON.stringify(subs));
   await shot(page, 'booking-more-360-dark');
   await page.keyboard.press('Escape');

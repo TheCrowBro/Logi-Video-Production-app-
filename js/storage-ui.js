@@ -84,7 +84,7 @@ export function storagePanel() {
       h('p', null, 'Sign in to your own cloud storage and Vdex keeps a copy of everything there. Your phone and computer then share the same information, and a backup is made every day.'),
       h('p', { class: 'small muted' }, 'Vdex only uses a space of its own. It cannot see, change or share any of your other files.'),
       h('div', { class: 'stack cloud-choices' },
-        service('gdrive', 'google', 'Google Drive', 'Sign in and tap Allow. Vdex then keeps you signed in.', store.connectGdrive),
+        service('gdrive', 'google', 'Google Drive', 'Sign in and tap Allow. About once an hour Google asks again: one tap.', store.connectGdrive),
         service('icloud', 'icloud', 'iCloud', ICLOUD_SUB, store.connectIcloud)),
       h('p', { class: 'small muted' }, 'Use the same one on every device. Nothing is shared with anyone else.'),
       more('More ways to keep a copy', 'Dropbox, OneDrive, Nextcloud, a synced folder or backup files', [
