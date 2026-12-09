@@ -2220,6 +2220,7 @@ one, the answer is the same `unauthorised`. No secret travels: the key never lea
 - `trial-days`: give a trial 1 to 90 more days (the same note twice gives them once);
 - `allow-start`: clear an address's trial mark, so it can start one more team with a free trial;
 - `totals`: the Meter's totals: trials, the day's emails, what teams hold, the brakes, and what is on sale.
+- `checks` and `lift` (Licence checks, Lift ban): the weekly licence check's list and its bans (§10.13).
 - `wind-down` (with `confirm: 'end every team'`): for the service's end (docs/organisations.md). It walks the Meter's
   team ids (teams, trials and subscriptions) in batches of `n` (1 to 100) from `after`, and marks each team (S2's
   `down`): it takes no more writes (`busy`, why `ending`), and its alarm, whatever `ORG` says (once every Buy page
@@ -2240,6 +2241,62 @@ one, the answer is the same `unauthorised`. No secret travels: the key never lea
   `service-notice` still waiting after its last day is dropped. → { teams, queued, already, gone, busy, next }.
 
 New trials are stopped with `ORG_TRIALS_MAX=0`, which needs no tool. No tool reads content: there is none to read.
+
+### 10.13 The weekly licence check (`check.mjs`)
+
+The owner's request (4 December): every team checked once a week, at its own random day and hour, for a licence
+shared or got round; the owner told, the admin warned, and a ban after four weekly checks in a row that find the same
+team. It uses only what the server holds anyway (the content is sealed, §3), and keeps it short.
+
+**What is noted.** At each request of a device (team.mjs `device()`), once an hour: the hour, the device and its
+coarse place (`request.cf` country and region, `GB-ENG`: never a town or the internet address) in `chk_seen`; for a
+desktop sign-in, its install tag (`b64u(SHA-256('vdex-seat|' + install id))`, the 12 characters worker.mjs `tagOf`
+gives; desktop/main.js sends the id only to `/org/auth/verify`, as `X-Vdex-Install`) in `chk_dev`, and in its token
+(`it`). The check deletes the week's hours when it runs; an install tag goes with its device.
+
+**When.** The team's alarm (`weekly()` in `tick()`): its first check falls at a random moment of the week after the
+team is first seen (`checkFirstMs` in tests), then every 7 days at the same hour. The window is the week since the
+last check (at most 7 days), so nothing is counted twice.
+
+**What is found** (each a `flag`, with counts and country codes only). The thresholds are in LIMITS, set so that a
+person's normal use stays below them: one person with a phone, a laptop and the desktop app; a computer replaced;
+travel (one country at a time, whatever the number of countries); a VPN now and then.
+
+| Kind | Found when, in one week | Why that number |
+|---|---|---|
+| `shared` | two devices of one member used in the same hour from two countries, on `checkClashDays` (3) days | one person cannot be in two countries in the same hour; a flight that crosses a border at the top of an hour, or a VPN switched on and off, makes one such day, rarely two. Region alone (England and Scotland) is never a clash |
+| `devices` | `checkNewDevices` (4) new devices for one member, past their first week | a new phone, a reinstalled laptop and a browser are three at most; the first week, when a member sets up all their devices, is not counted |
+| `seats` | members taken out and new members let in, at least `checkSwapMin` (3) and `checkSwapShare` (30 %) of the seats each way, or `checkReturns` (2) people taken out and let in again | a team's normal comings and goings are one or two people a week; the admin's doing, so the admin is the member it is about |
+| `paid` | more members than seats with no over-seats notice running, stored more than `checkQuotaOver` (105 %) of the quota while trial or paid, or counted paid with its last period ended 2 days ago | the server's or Stripe's mistake as often as anyone's: it never bans |
+
+For a desktop licence code (worker.mjs `takeSeat()`, only while `ORG` is on): `checkCodeNew` (3) computers coming onto
+the code in a week past its first week (a release then a new one, or a swap when full), or `checkCodeCopies` (2) copies
+of one installation (the `stale` answer). One or two replaced computers a week is normal; a lost answer makes one
+`stale`, not two.
+
+**What happens.** Each check reports to the Meter (`check-report`: the owner's list and the week's counts) and, when it
+found something, warns the admin (the `check-warning` email and a `check` notice on the Team page: what was found,
+about whom, week N of `checkWeeks`, how to contest). A finding in the week before counts as "still"; a week with none
+starts the count again. At `checkWeeks` (4) in a row the members found at that check, except for `paid`, are banned:
+the Meter's ban list gets `a:` their address hash, `d:` each device and `i:` each install tag; their sockets close
+(`1008 banned`). Sign-in (`/org/auth/verify`, renewal, starting or joining a team) asks the Meter `ban-peek` and answers
+`403 banned` with the contact address; a banned member's device is refused at the team too. The rest of the team keeps
+working; the count starts again for whatever is found next. For a desktop code the Meter does the same at the code's
+own random moment: the buyer (the code's address, sealed) is warned; at the fourth, the computers that came on in that
+week are taken off the code's list, their tags banned, and the code takes no new computer (`n:`), or where copies were
+found every computer is taken off and the code is banned (`c:`); a refused computer gets `403 banned`.
+
+**The owner.** A weekly summary email (the Meter's alarm) at `ORG_CHECK_EMAIL`, else support@crowmade.app: counts and
+team ids, no address. The owner's page lists every team found (with its admin's address, opened only there), the
+evidence, the ban list and the desktop codes (§10.12 `checks`), and lifts a ban (`lift` with a team, a team and member,
+or a code): the team's count starts again. A Meter that does not answer never refuses a sign-in or a licence (fails
+open).
+
+**Kept.** `chk_seen` a week; `chk_dev` while the device is in the team; the team's findings (`chk`) `checkKeptWeeks`
+(5) weeks; a ban until lifted; the Meter's team row while something is found or a ban stands; a code's row while
+something is found or a ban stands, its sealed address with it. Disclosed in org-privacy.html §3, §6 and §7 and
+org-terms.html §13 (`check`, `t-check`, `c-check`, `check-contest`, `long-check`, `check-emails`, `check-terms`,
+`check-dpa` in spec 80's map). Specs 150, 151, 153, 154. Cost: §16.3.
 
 ---
 
@@ -3059,7 +3116,8 @@ the beta (stage B, §22.4); the owner now sets `ORG_PLAN=paid`. **Resend Pro, 20
 together pass 100 a day or 3,000 a month; the owner then raises `ORG_EMAILS_PER_DAY`.
 
 What each team adds to the account's bill, **a month**, with the limits of §10.8 and §16.1 as they are now
-(recalculated 9 December 2026 after the unread counts were kept and socket frames other than read marks were closed;
+(recalculated 9 December 2026 after the unread counts were kept and socket frames other than read marks were closed,
+and again with the weekly licence check of §10.13;
 Cloudflare's list prices for Workers Paid: Worker
 requests 0.30 USD a million past 10 million, processor time 0.02 USD a million ms past 30 million, object requests 0.15
 USD a million past 1 million with a socket's incoming frames counted 20 to 1, duration 12.50 USD a million GB-s past
@@ -3070,12 +3128,12 @@ account includes; the first teams fit inside it.
 
 | A team | What it does in the model | USD a month | Most of it |
 |---|---|---|---|
-| Usual | 11 people, 3,000 requests a day (most of them syncs of about 1,000 rows: records, and three small rows for each of about 30 rooms), 18,000 messages, 5 GB of files, sockets open in working hours | about 0.75 (about 9 a year) | object duration, rows written, logs, R2 |
+| Usual | 11 people, 3,000 requests a day (most of them syncs of about 1,000 rows: records, and three small rows for each of about 30 rooms), 18,000 messages, 5 GB of files, sockets open in working hours | about 0.77 (about 9 a year) | object duration, rows written, logs, R2 |
 | Paid, at its caps as a team would use them | 100,000 requests and 2,000 admin reads a day; the day's writes used up (200,000 items, about 3 rows each); 40,000 messages; 20,000 read marks; syncs of 200 rooms; 500 MiB of text, 25 GiB of files | about 40, against about 83 it pays | rows written (about 28), logs, rows read, R2 operations |
 | Paid, worst case its admin can make (10 seats) | as above, but a third of the day's requests messages, a third deleting them, a third read marks that move 200 rooms for every member: each moves the kept unread counts | about 65, against about 83 it pays | rows written (about 55) |
-| Heavy, worst case a paying admin can make: reads | 210 seats (1,050 devices); 425 GiB of files churned; 2,000 rooms of 1,000 messages that nobody marks read; every request of the day a sync (about 12,800 rows each: the kept counts are read, not counted again); every member's counts made afresh once a month | about 105, against about 1,750 it pays | rows read (about 40), rows written (about 32), R2 operations (about 13) |
-| Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them (each takes one from up to 210 members' counts), a third read marks that move 200 rooms for every member | about 755, against about 1,750 it pays | rows written (about 720) |
-| Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 2.50 for its life | object duration (about 1.90), rows written |
+| Heavy, worst case a paying admin can make: reads | 210 seats (1,050 devices); 425 GiB of files churned; 2,000 rooms of 1,000 messages that nobody marks read; every request of the day a sync (about 12,800 rows each: the kept counts are read, not counted again); every member's counts made afresh once a month | about 109, against about 1,750 it pays | rows read (about 40), rows written (about 36), R2 operations (about 13) |
+| Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them (each takes one from up to 210 members' counts), a third read marks that move 200 rooms for every member | about 759, against about 1,750 it pays | rows written (about 724) |
+| Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 2.60 for its life | object duration (about 1.90), rows written |
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
@@ -3091,6 +3149,13 @@ The two terms the final review found larger than what a team pays are bounded (X
   open sockets again) for 30 days, and so are their log events. With `head_sampling_rate` 1 each frame may still be a
   Workers Logs event; whether an object's `webSocketMessage` makes one is to be checked in the account's Workers Logs
   during the beta (the rate-limiting rule in front of the Worker counts requests, never frames).
+
+The weekly licence check (§10.13) adds, for each device, one row an hour it is used (`chk_seen`, its index a second
+row), one an hour for a desktop computer's install tag (`chk_dev`), and once a week the reading and deleting of the
+week's rows; and one Meter request at each sign-in and renewal (`ban-peek`). Counted that way: about 0.03 USD a month
+for a usual team (22 devices, 10 hours a day), 0.18 at its caps (50 devices all day), 3.80 for a heavy team (1,050
+devices all day), within the figures above. A desktop code's notes go to the Meter only when its list changes past its
+first week, and its weekly check is one row read and written.
 
 The owner's protection beyond these limits stays the account's budget alert (`docs/organisations.md`, stage B) and
 the owner's tools (`totals`, the Meter's figures). Other things the limits bound but do not charge to a team: wraps

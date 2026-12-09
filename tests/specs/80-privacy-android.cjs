@@ -100,6 +100,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const once = (f, word) => has(f, new RegExp(`^(?![\\s\\S]*${word}[\\s\\S]*${word})[\\s\\S]*${word}`));
   // [pattern in the sentence with one number captured per group, the value(s) the code gives]
   const KEEP = [/and (\d+) days after the admin deletes it/, DAYS(constOf(T, 'KEPT_AFTER_END'))]; // a thing the server keeps for a week after the admin deletes a team (destroy())
+  const CH = 'cloudflare/org/check.mjs', WK = 'cloudflare/worker.mjs'; // the weekly licence check (§10.13)
   const MAP = {
     sealed: { sec: '§3.1, §8.3', code: [has(ENV, /encrypt\(\{ name: 'AES-GCM'/), has(P, /dir: 'team',\s+\/\/ dir:<mid>  a member's name and address/), has(P, /team: 'team',\s+\/\/ team:main \(name/)] },
     'sealed-short': { sec: '§3.1', code: [has(ENV, /encrypt\(\{ name: 'AES-GCM'/)] },
@@ -226,6 +227,14 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'dpa-info': { sec: '§21.2 annex', code: [] },
     'dpa-subs': { sec: '§21.1', code: [has(WR, /"jurisdiction": "eu"/), has(MA, /api\.resend\.com/)] },
     'dpa-subs-change': { sec: '§21.2 annex', code: [], num: [[/at least (\d+) days/, 30]] },
+    't-check': { sec: '§10.13', code: [has(CH, /CREATE TABLE IF NOT EXISTS chk_seen \(hour INTEGER, did TEXT, place TEXT/), has(CH, /CREATE TABLE IF NOT EXISTS chk_dev \(did TEXT PRIMARY KEY, it TEXT\)/), has(CH, /request\.cf/), has(CH, /DELETE FROM chk_seen WHERE hour < \?/)], num: [[/the last (\d+) weekly checks/, LIMITS.checkKeptWeeks], [/the findings (\d+) weeks/, LIMITS.checkKeptWeeks]] },
+    'c-check': { sec: '§10.13', code: [has(CH, /CREATE TABLE IF NOT EXISTS chk_bans/), has(CH, /CREATE TABLE IF NOT EXISTS chk_teams/), has(CH, /CREATE TABLE IF NOT EXISTS chk_codes/), has(CH, /mail: await sealText\(env/)] },
+    check: { sec: '§10.13', code: [has(CH, /Math\.floor\(rand\(\) \* WEEK\)/), has(CH, /never at anything a member wrote/)], num: [[/on at least (\d+) days of the week/, LIMITS.checkClashDays], [/(\d+) or more new devices/, LIMITS.checkNewDevices], [/(\d+) or more computers coming onto the code/, LIMITS.checkCodeNew], [/or (\d+) copies of one installation/, LIMITS.checkCodeCopies]] },
+    'check-contest': { sec: '§10.13', code: [has(CH, /reply to \$\{CONTACT\}/), has(CH, /f\.kind !== 'paid'/), has(MEM, /reply to support@crowmade\.app/), has(WK, /error: 'banned', contact: CONTACT/)], num: [[/still found at the next (\d+) weekly checks/, LIMITS.checkWeeks - 1]] },
+    'long-check': { sec: '§10.13', code: [has(CH, /limit\('checkKeptWeeks'\) \* WEEK/)], num: [[/its findings, (\d+) weeks/, LIMITS.checkKeptWeeks]] },
+    'check-emails': { sec: '§10.13', code: [has(CH, /'check-warning'/), has(CH, /'code-warning'/), has(CH, /ORG_CHECK_EMAIL/)] },
+    'check-terms': { sec: '§10.13', code: [has(CH, /streak >= limit\('checkWeeks'\)/)], num: [[/still found at the next (\d+) weekly checks/, LIMITS.checkWeeks - 1]] },
+    'check-dpa': { sec: '§10.13', code: [has(CH, /never at anything a member wrote/)] },
   };
   // The publisher's own undertakings: done by hand, with no code to hold them to it. Listed, so none is added unseen.
   const HAND = {

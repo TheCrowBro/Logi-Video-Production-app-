@@ -232,6 +232,17 @@ export const LIMITS = freeze({
   refusedPerSignInDay: 20,          // refusals after which the Worker answers a sign-in without calling the object
   socketsPerDevice: 1,
   socketFramesBurst: 60, socketFramesPerSecond: 1, // frames a socket may send (every one wakes the team's object and is billed): 60 at once, then one a second
+  // the weekly licence check (§10.13): what a person's normal use stays below (a phone, a laptop and the desktop app;
+  // a computer replaced; travel, where every device moves together)
+  checkClashDays: 3,                // days of a week on which two devices of one member were used in the same hour from two countries
+  checkNewDevices: 4,               // new devices for one member in a week, past the member's first week
+  checkSwapMin: 3, checkSwapShare: 0.3, // members out and new members in, in a week: at least this many, and this share of the seats
+  checkReturns: 2,                  // people taken out and let in again, in a week
+  checkCodeNew: 3,                  // computers that came onto one desktop code in a week, past its first week
+  checkCodeCopies: 2,               // copies of one installation found on one desktop code in a week
+  checkQuotaOver: 1.05,             // stored past the quota by more than this share (the quota refuses writes: more is a mistake)
+  checkWeeks: 4,                    // weekly checks in a row that find something before a ban: the warning, then three more
+  checkKeptWeeks: 5,                // weeks the findings are kept (longer only while a ban stands)
 });
 export const QUOTA = freeze({
   trial: { files: 500 * MiB, text: 50 * MiB },
@@ -291,6 +302,7 @@ export const ERR = freeze({
   'read-only': 402, 'over-seats': 402, seats: 402, 'quota-text': 402, 'quota-files': 402, 'quota-free': 402, 'file-size': 413,
   devices: 409, 'too-new': 409, 'other-team': 409, 'not-invited': 403, invited: 409, member: 409, self: 409, expired: 410,
   'in-team': 409, removed: 403, ended: 410,
+  banned: 403, // the weekly licence check (§10.13): this sign-in may not sign in to any team until the owner lifts it
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
 // `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.

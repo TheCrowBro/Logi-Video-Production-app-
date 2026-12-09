@@ -32,6 +32,11 @@
 //                  email to its own admin in its own mail queue, inside the day's notices (raise ORG_EMAILS_PER_DAY
 //                  first). → { teams, queued, already, gone, busy, next }. A team is told a notice (kind and date)
 //                  once, however often the note is sent
+//   checks         the weekly licence check's list (check.mjs): each team it found something in, with what it found
+//                  (kinds and counts, never content), the week of four, its banned members and its admin's address; the
+//                  ban list; the desktop codes it found something on
+//   lift           lift a ban: { tid, mid } one member's, { tid } every one of the team's (its count of weeks starts
+//                  again), { ref } a desktop code's
 // New trials are stopped with the variable ORG_TRIALS_MAX=0 (§4.4), which needs no tool. No tool reads content: the
 // server holds none it could read.
 import codes from '../../desktop/licence-codes.js';
@@ -41,6 +46,7 @@ import { now, DAY, reply, refuse, meter, mailbox, trialbox, team as inTeam, ahOf
 import { readJson } from './router.mjs';
 import { cleanEmail } from '../worker.mjs';
 import { load, view, quota, change, shop, dayAfter, mayCancel } from './billing.mjs';
+import { ownerChecks } from './check.mjs';
 
 const MIN = 60e3;
 // The owner's page is a local file, so these answers (and no others under /org) may be read from another origin.
@@ -63,6 +69,7 @@ export async function admin(request, env) {
     const r = await meter(env, 'totals', {}), s = shop(env);
     return r.status === 200 ? out({ ok: true, ...r.body, sells: { base: s.sells('base'), seats: s.sells('seats') }, cancels: await mayCancel(env) }) : out({ error: 'server' }, ERR.server);
   }
+  if (v.op === 'checks' || v.op === 'lift') { const r = await ownerChecks(env, v); return out(r.body, r.status); } // the weekly licence check (check.mjs)
   if (v.op === 'wind-down') {
     const n = v.n === undefined ? 25 : Number(v.n), after = v.after === undefined ? '' : v.after;
     if (v.confirm !== 'end every team' || !Number.isInteger(n) || n < 1 || n > 100 || typeof after !== 'string' || (after && !/^t_[A-Za-z0-9_-]{22}$/.test(after))) return out({ error: 'bad-request' }, ERR['bad-request']);
