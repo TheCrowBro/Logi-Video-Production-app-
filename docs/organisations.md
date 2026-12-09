@@ -308,7 +308,9 @@ time Stripe fails it). A team may hold at most 20 seat subscriptions (each Add s
 
 **The emergency stop: `ORG=closed`.** Every `/org` address answers `closed`, except what lets people leave (the terms
 promise they always can): a code to delete, **Delete my organisation sign-in** and an admin's **Delete** of their team
-still work, and so do your own signed tools. Each team's live connection closes at
+still work, and so do your own signed tools. Someone still in a team who asks to delete their sign-in is told that
+leaving is a change that waits until teams are back: their admin can delete the team now, or they wait, leave, and then
+delete it (the terms' maintenance clause). Each team's live connection closes at
 its next alarm or frame. Stripe's webhook is still taken in and acted on, so no payment, refund or cancellation is
 lost. Alarms delete nothing and send nothing, except a team its admin deletes (its content goes at once; the week its
 log is kept waits for the server to open) and a team you are winding down (below); when the server opens again, the trial's end, the deletion day, the last
