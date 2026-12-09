@@ -1205,6 +1205,14 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       S.failCancelFor = new Set([qh.s.id]); const half = await endTeam(h, await h.admin.entry('end', {})); S.failCancelFor = null;
       await go(7 * HOUR); await tick(h); const owedH = (await owedList()).filter(r => r.sub === qh.s.id);
       ok('…and one that fails part way leaves the subscriptions it did not cancel running, through later alarms, with nothing on the owner\'s list for them', half.status === 500 && J(half.body.cancelled) === J([ph.s.id]) && ph.s.status === 'canceled' && qh.s.status === 'active' && owedH.length === 0 && (await queued(h)) === 0, J([half.status, half.body, qh.s.status, owedH]));
+      // A refunded older base whose cancellation still waits for Stripe when the admin's delete fails: the delete takes
+      // back only what it decided itself; the older base is still cancelled once Stripe answers.
+      const rb = await newTeam({ trial: false }), prb = await pays(rb); await all(rb, prb.events); await deliver(rb, S.refund(prb.i).events[0]); await org.flush();
+      const krb = await ticket(rb), pnb = S.pay({ ref: krb.ref, link: links.base, kind: 'base', tid: rb.tid, at: org.now() });
+      S.failCancelFor = new Set([prb.s.id]); await all(rb, pnb.events); S.failCancelFor = null; const qRb = await queued(rb);
+      S.failCancel = 503; const failRb = await endTeam(rb, await rb.admin.entry('end', {})); S.failCancel = 0;
+      await go(7 * HOUR); await tick(rb); const endRb = await bill(rb);
+      ok('…and a cancellation decided for another reason before a delete that failed (a refunded older base) is still made: the delete takes back only its own', qRb === 1 && failRb.status === 500 && prb.s.status === 'canceled' && pnb.s.status === 'active' && endRb.state === 'paid' && (await queued(rb)) === 0, J([qRb, failRb.status, prb.s.status, pnb.s.status, endRb.state]));
       // A cancellation Stripe did not answer, and then nothing is on sale (the owner unset the Buy address): no billing
       // deadline runs meanwhile, but the cancellation already decided is still made by the team's alarm.
       const fz = await newTeam(), pfz = await pays(fz); await all(fz, pfz.events);

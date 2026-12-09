@@ -384,9 +384,11 @@ const owed = (env, tid, sub, why, money) => meter(env, 'owed-put', { sub, tid, w
 // is owed, so a cancellation is never made and then forgotten. Whoever held the queue makes the cancellations once it
 // has let go of it (cancels(), below), before it answers; one Stripe does not answer is tried again by the team's
 // alarm, later each time. `mark`: the team's record shows the subscription as ended once Stripe has cancelled it.
+// A subscription already queued for a reason of its own (it pays for nothing) keeps that reason when the team's going
+// queues it too: only the going's own reason is taken back with it (stillDue(), below).
 async function stop(team, sub, why, money, owes, mark = false) {
   if (owes && (await owed(team.env, team.tid, sub, why, money)).status !== 200) refuse('server');
-  team.sql.exec('INSERT INTO cancelq VALUES (?, ?, ?, ?, 0, ?, ?) ON CONFLICT (sub) DO UPDATE SET why = excluded.why, money = excluded.money, owes = MAX(owes, excluded.owes), due = MIN(due, excluded.due), mark = MAX(mark, excluded.mark)',
+  team.sql.exec("INSERT INTO cancelq VALUES (?, ?, ?, ?, 0, ?, ?) ON CONFLICT (sub) DO UPDATE SET why = CASE WHEN cancelq.why IN ('deleted', 'ended', 'wind-down') THEN excluded.why ELSE cancelq.why END, money = excluded.money, owes = MAX(owes, excluded.owes), due = MIN(due, excluded.due), mark = MAX(mark, excluded.mark)",
     sub, why, JSON.stringify(money || null), owes ? 1 : 0, team.now(), mark ? 1 : 0);
 }
 // …and for a payment that names a team that is gone, which has no queue: at once.
