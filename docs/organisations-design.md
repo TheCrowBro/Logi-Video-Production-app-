@@ -2098,7 +2098,11 @@ and nothing a user typed.
   addresses). The screens say so when the codes run out, and when to try again.
 - **One trial team cannot use up the join codes.** Codes to addresses that are in, or invited to, one trial team: at
   most 3 a day for that team (`codesPerTrialTeamDay`). Otherwise one trial admin who invites a few addresses of their
-  own could ask for the whole day's share.
+  own could ask for the whole day's share. **Nor can many**: addresses in no paid team (trial and unpaid teams, and
+  people in no team) take at most 6 of the codes' 10 a day together (`EMAILS.codesUnpaidShare`, scaled with
+  `ORG_EMAILS_PER_DAY`; the Meter's `code:free` count), so throwaway teams never leave a paying member without a code to
+  sign in, recover or delete. (A Turnstile check on codes to join, recover or delete is not asked: the desktop app's
+  page cannot show one.)
 - **An invitation does not depend on its email.** When the day's invitation emails are used up, the invitation is made
   all the same, and the admin is told: "The email could not be sent today. Tell <address> to open
   vdex.crowmade.app/index.html#team=join and sign in." Joining needs only the address and its code.

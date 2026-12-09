@@ -263,6 +263,7 @@ export const EMAILS = freeze({
   classes: { start: 4, code: 10, invite: 8, notice: 8 }, // each has its own share: codes to start a team; codes to join, recover or forget
   lastWeekReserved: 7,                          // of the notices' share
   codesPerTrialTeamDay: 3,                      // codes to addresses in, or invited to, one trial team
+  codesUnpaidShare: 6,                          // of the codes' share, at most this many for addresses in no paid team, together: the rest is kept for paid teams' members
   invitePerTeamDay: { trial: 5, paid: 10 }, sendsPerInvitation: 3, resendMinutes: 10,
   tries: 3, devicePerMemberDay: 1,
   kinds: ['code', 'invite', 'device', 'trial-ending', 'trial-ended', 'unpaid-ending', 'card-failing', 'readonly', 'last-week', 'over-seats', 'deleted', 'wound-down', 'service-notice', 'breach'],

@@ -93,6 +93,24 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       ok('…and what was counted is a tag of the requester and the day, never an address', meter.req.length >= 9 && meter.req.every(r => /^[A-Za-z0-9_-]{16}$/.test(r.tag)) && !/10\.50|example/.test(JSON.stringify(meter)), J(meter.req.slice(0, 2)));
     }
 
+    {
+      // Teams that have not paid cannot use up the day's codes for everyone (final review): trial teams made to be
+      // thrown away, each spending its 3 codes a day on addresses it invited, together take at most 6 of the 10 codes
+      // to join, recover or delete; the rest is kept for the members of paid teams, who must always be able to sign in on a
+      // new device, recover, or ask a code to delete their sign-in.
+      const org = await open({ vars: { ORG: 'on' }, limits: { authStartMs: 0 } });
+      const sentTo = email => org.mail.filter(m => m.to === email && / is your Vdex code$/.test(m.subject)).length;
+      let n = 0; const ip = () => '10.61.' + Math.floor(++n / 200) + '.' + (1 + (n % 200));
+      await org.hooks({ state: 'paid' }); const payer = await adminOf(org, 'pay@paying.example', { ip: ip() }), mem = await memberOf(org, payer, 'mem@paying.example', ['bookings'], { ip: ip() }); await org.hooks({ reset: true });
+      const trials = []; for (let i = 0; i < 3; i++) trials.push(await adminOf(org, `owner${i}@throwaway${i}.example`, { ip: ip() }));
+      const asked = [];
+      for (const [i, t] of trials.entries()) for (let k = 0; k < 4; k++) { const email = `x${i}-${k}@throwaway${i}.example`; await t.invite(email, ['bookings'], { mail: false }); asked.push(email); }
+      for (const email of asked) { await org.fetch('/org/auth/start', { method: 'POST', ip: ip(), body: { email, purpose: 'join', terms: org.K.proto.ORG_TERMS_VERSION } }); await org.settle(); }
+      const thrown = asked.reduce((s, e) => s + sentTo(e), 0), before = sentTo(mem.email);
+      const rec = await org.fetch('/org/auth/start', { method: 'POST', ip: ip(), body: { email: mem.email, purpose: 'recover' } }); await org.settle();
+      const meter = await org.peek({ meter: 1 }), kinds = meter.teams.map(r => r.kind);
+      ok('teams that have not paid, together, take at most 6 of the day\'s 10 codes to join, recover or delete (here 3 trial teams asking 12): a member of a paid team still gets a code to recover', kinds.includes('paid') && thrown === 6 && rec.status === 200 && sentTo(mem.email) === before + 1, J([kinds, thrown, rec.status, rec.body, before, sentTo(mem.email), meter.mail]));
+    }
     /* ==================================== trials: +tags, dots, places (SEC-03) ==================================== */
     {
       // (The Worker keeps the Meter's answer to a team check for a minute, spec 139-org-cost; here the cases change the
