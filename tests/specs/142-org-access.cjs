@@ -378,6 +378,13 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       ok('while ORG=closed a person can still delete their organisation sign-in: a code to delete is sent, checked and taken; a code for anything else, and every other route, still answer `closed`',
         startAsk.status === 503 && startAsk.body.error === 'closed' && forgetAsk.status === 200 && !!code && forgot.status === 200 && !!box.m && box.m.floor > 0 && !box.m.in && sync.status === 503 && sync.body.error === 'closed' && joinAsk.status === 503 && joinAsk.body.error === 'closed' && verified.status === 200,
         J([startAsk.status, startAsk.body, forgetAsk.status, forgetAsk.body, !!code, forgot.status, forgot.body, box.m, sync.status, joinAsk.status, joinAsk.body, verified.status, verified.body]));
+      // Someone still in a team cannot (Delete my organisation sign-in works once a person is in no team, and leaving is
+      // a change the stop refuses): the terms' maintenance clause says so, and what they can do instead.
+      const tD = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: dot.ip, body: { email: dot.email, purpose: 'forget' } }); await org.settle();
+      const dotForgot = await dot.api('POST', '/auth/forget', { code: (await org.codeFor(dot.email, { after: tD })) || '000000' });
+      const clause = (/<li data-p="maintenance">([\s\S]*?)<\/li>/.exec(require('fs').readFileSync(path.join(ROOT, 'org-terms.html'), 'utf8')) || [])[1] || '';
+      ok('…but someone still in a team cannot while closed (`in-team`: leaving is a change the stop refuses), and the terms\' maintenance clause says so: they ask their admin to delete the team, or wait until the server is back',
+        dotForgot.status === 409 && dotForgot.body.error === 'in-team' && !/anyone can still delete their organisation sign-in/.test(clause) && /someone who is in no team can still delete their organisation sign-in/.test(clause) && /still in a team can ask their admin to delete the team, or wait/.test(clause), J([dotForgot.status, dotForgot.body, clause.slice(0, 300)]));
       const tE = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: eve.ip, body: { email: eve.email, purpose: 'forget' } }); await org.settle();
       const end = await eve.api('POST', TE + '/end', { entry: await eve.entry('end', {}), code: (await org.codeFor(eve.email, { after: tE })) || '000000' });
       await org.alarm({ team: eve.tid }); const pe = await org.peek({ team: eve.tid });
