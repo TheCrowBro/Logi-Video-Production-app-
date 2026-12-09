@@ -17,6 +17,7 @@
 // engine, `team._` (described at the top of space.js); this file hangs its own part there as `team._.sync`.
 import * as store from '../store.js';
 import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, scopeOfKind, scopeOfRoom, mayWriteKind, roomOfBooking, WRAP_REFUSALS } from './proto.js';
+import { SMALLER_LEVELS } from './proto.js';   // Make smaller (§9.6.1)
 import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, blindAt, ringWith, canon, safetyCode, KeyError } from './keys.js';
 import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError } from './log.js';
 import { openRecord, openMessage, EnvelopeError } from './envelope.js';
@@ -590,7 +591,7 @@ function doAssemble(x) {
       if (Number(rec.updatedAt) > newest) newest = Number(rec.updatedAt);
     } else if (SINGLES[rid]) {
       const field = SINGLES[rid]; fresh[field] = field === 'profile' ? { ...fresh.profile, ...clone(body) } : clone(body);
-    } else if (rid === 'team:main') x.name = typeof body.name === 'string' ? body.name : '';
+    } else if (rid === 'team:main') { x.name = typeof body.name === 'string' ? body.name : ''; x.smaller = SMALLER_LEVELS.includes(body.smaller) ? body.smaller : ''; }
     else if (kind === 'dir') x.dir.set(id, { name: body.name || '', email: body.email || '' });
     else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '' });
     else if (kind === 'arch') x.arch.set(id, clone(body));

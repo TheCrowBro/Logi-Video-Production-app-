@@ -6,7 +6,7 @@
 // What it does not do: decide who may write a kind (envelope.js, from the log), or keep money out of a core record
 // (split.js's join() drops it). A field no table below names is let through as plain data: a newer Vdex may have added
 // it. A new field type in a form goes into the tables in the same commit.
-import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS } from './proto.js';
+import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS } from './proto.js';
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -102,7 +102,7 @@ const KIND = {
   log: kind({ id, title: line, created: line, rate: scalar, mode: line, camera: line, bookingId: or(nil, str(128)), notes: rows(note, { max: LIST, ided: true }), sync: or(nil, obj({ frames: num, ms: num, how: line, at: line })),
     take: num, autoTakes: flag, script: or(nil, isObj), scriptAt: stamp, dead: map(stamp, LIST), practice: flag, updatedAt: stamp }, ['id']),
   role: kind({ id, name: v => line(v) && v.trim() !== '', updatedAt: stamp }, ['id', 'name']),
-  team: kind({ ...profile, notes: text }),
+  team: kind({ ...profile, notes: text, smaller: v => SMALLER_LEVELS.includes(v) }),
   dir: kind({ name: str(LIMITS.nameChars), email: str(254), updatedAt: stamp }),
   dev: kind({ label: str(LIMITS.labelChars), kind: v => DEVICE_KINDS.includes(v), updatedAt: stamp }),
   arch: kind({ id, title: line, client: line, date, endDate: date, where: line, at: stamp, size: num, updatedAt: stamp }),

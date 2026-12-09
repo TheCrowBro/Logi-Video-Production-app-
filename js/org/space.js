@@ -26,6 +26,7 @@ import * as sync from './sync.js';
 import * as outbox from './outbox.js';
 import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf } from './proto.js';
+import { SMALLER_LEVELS } from './proto.js';   // Make smaller (§9.6.1)
 import { b64u, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
@@ -156,6 +157,7 @@ function makeTeam(x) {
   const t = {
     tid: x.tid, id: x.tid, db: store.blankDb ? store.blankDb() : {}, _: x,
     get name() { return x.name; },
+    get smaller() { return x.smaller || SMALLER_LEVELS[0]; },   // the team's level for photos and files (team:main; §9.6.1)
     get me() { const m = mine(); return { mid: x.mid(), did: x.me.did, role: m ? m.role : null, pages: m ? (m.role === 'admin' ? [...PAGES] : [...m.pages]) : [], safety: x.safety.get(x.me.did) || '' }; },
     get state() { return x.state; },
     get billing() { return x.billing; },
@@ -253,6 +255,8 @@ function makeTeam(x) {
       async refuse(did) { await x.req('joinRefuse', { body: { did } }); x.waiting.delete(did); t.seen('join:' + did); return true; },
       settings: ({ admit }) => logOp(() => ({ op: 'settings', body: { admit } })).then(() => true),
       async rename(text) { const k = x.ridKey.get('team:main'), row = k ? x.rows.get(k) : null; write('team:main', { ...(row && row.body ? row.body : {}), name: String(text).slice(0, 200), updatedAt: Date.now() }); return true; },
+      // The team's level for photos and files (Make smaller, §9.6.1), in the same record as its name.
+      async smaller(level) { if (!SMALLER_LEVELS.includes(level)) throw new ApiError('bad-request', { status: 400 }); const k = x.ridKey.get('team:main'), row = k ? x.rows.get(k) : null, mine = x.local.get('team:main'); write('team:main', { ...(mine && mine.body ? mine.body : row && row.body ? row.body : {}), smaller: level, updatedAt: Date.now() }); x.smaller = level; return true; },
       // A new recovery key (§6.6): shown, typed back, and only then sent, with the new bundle and a wrap of every
       // scope at every epoch for it. Until it is in, the old paper still opens the team.
       newRecovery: Object.assign(() => {}, {

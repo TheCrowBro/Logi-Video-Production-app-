@@ -160,6 +160,8 @@ export const LOG_OPS = freeze({
 });
 export const ADMIT_VIA = freeze(['auto', 'admin', 'link', 'recovery']);
 export const ADMISSION = freeze(['auto', 'strict']);
+// Make smaller (§9.6.1): the team's level (team:main `smaller`), and one message's. The first is the default.
+export const SMALLER_LEVELS = freeze(['standard', 'high', 'original']);
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
 export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n' });
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every

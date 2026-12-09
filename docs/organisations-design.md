@@ -1753,6 +1753,16 @@ server only ever sees sealed chunks, so this cannot be done anywhere else (`js/o
   as before. `openMessage()` refuses a `z` other than `deflate`, a `raw` above 200 MiB, `z` without `raw` or the other
   way round, and a `hash` that is not 43 b64u characters.
 - The person sees a file's size as it opens (`raw`), in the chat and in an archive.
+- **Levels.** `SMALLER_LEVELS` (`proto.js`): `standard` (the default), `high`, `original`. The team's level is the field
+  `smaller` of `team:main` (the admin's sealed record, beside the name; `shape.js` refuses another value; `team.smaller`
+  reads it, `team.admin.smaller(level)` writes it), chosen in Team settings → **Photos and files**
+  (`smaller-ui.js levelRow()`). The composer shows **Send at** (`levelPick()`) for every message with files, starting at
+  the team's level; a choice holds for that message only. Original sends photos and files untouched (a job kept by an
+  older Vdex with `original: true` is sent at Original). Video and PDF shrinking are later (B5).
+- **Saved.** When a message's files have gone, the sender is told how much was kept off the team's storage
+  (`Saved 3.2 MB`: the picked sizes less the stored ones), where it is at least 1 KB.
+- Nothing new is sent to or kept by the server: it stores fewer sealed bytes, and the level travels sealed. So the
+  privacy notice and the terms are unchanged, and the server does no more work (§16.3: storage per team can only fall).
 
 ### 9.7 @mentions
 
@@ -2968,7 +2978,8 @@ A section like any other (`team = { id: 'team', label: 'Team', icon: '🤝', ren
 6. **Archive** (`archiveCard(el)`, admin) and **Archived bookings**.
 7. **Download everything**.
 8. **Team settings** (admin): name; business details for documents; billing settings and price list, checklist and
-   project templates (links to the same panels Settings uses, on the team's database); Approve each device myself; Make
+   project templates (links to the same panels Settings uses, on the team's database); Approve each device myself;
+   Photos and files (Make smaller, §9.6.1); Make
    a new recovery key; the subscription (trial days left, paid until, seats, Buy, Add seats: through `sell()`, so the
    store apps show §12.9's sentence); Delete this team (it says the subscriptions are cancelled at once and nothing is
    refunded by itself, §12.3).
