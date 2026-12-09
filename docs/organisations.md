@@ -398,7 +398,8 @@ they wait for it to open.
    it). Then, in your page's **Teams** section, press **End every team** and type `end every team`. It sends the
    signed request `wind-down` in batches until the server says it has reached the end, and shows how many teams were
    marked, how many were gone already and how many were busy. Press it again until it marks none and none is busy.
-5. Each marked team then ends by itself within minutes, whatever `ORG` says: its subscriptions are cancelled at Stripe
+5. Each marked team then ends by itself within minutes (one whose admin opened a Buy page in the last 24 hours waits
+   until that page has closed at Stripe, so a payment made on it is found and cancelled too), whatever `ORG` says: its subscriptions are cancelled at Stripe
    (what was paid for time not used goes on **Money to give back**: refund each in Stripe, then mark it **Taken care
    of**), its admin is emailed that the service has closed and the team is deleted, and the team is deleted. An email
    that finds no room in the day waits for the next, at most a week (`org alarm deleted-untold <tid>` when it never

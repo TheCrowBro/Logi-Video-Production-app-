@@ -2205,7 +2205,8 @@ one, the answer is the same `unauthorised`. No secret travels: the key never lea
 - `totals`: the Meter's totals: trials, the day's emails, what teams hold, the brakes, and what is on sale.
 - `wind-down` (with `confirm: 'end every team'`): for the service's end (docs/organisations.md). It walks the Meter's
   team ids (teams, trials and subscriptions) in batches of `n` (1 to 100) from `after`, and marks each team (S2's
-  `down`): it takes no more writes (`busy`, why `ending`), and its alarm, whatever `ORG` says, cancels every
+  `down`): it takes no more writes (`busy`, why `ending`), and its alarm, whatever `ORG` says (once every Buy page
+  opened before the mark has closed at Stripe: `heldUntil`, as on the deletion day), cancels every
   subscription through the cancellation queue (what was paid goes on the owner's list as `wind-down`), queues the
   `wound-down` notice to its admin in its own mail queue and sends it within the day's notices (waiting at most a
   week), then deletes the team as the deletion day does. → { teams, marked, gone, busy, next }.

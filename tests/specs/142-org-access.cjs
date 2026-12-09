@@ -409,6 +409,14 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
         write.status === 429 && write.body.error === 'busy' && write.body.why === 'ending' && again.status === 200 && again.body.marked === 0 && again.body.next === null, J([write.status, write.body, again.status, again.body]));
       const m0 = org.mail.length;
       for (let k = 0; k < 6; k++) { for (const p of [ana, ben, cat]) await org.alarm({ team: p.tid }); await org.settle(); }
+      // ana took a Buy ticket to Stripe's page just before the mark: that page stays open 24 hours, and a payment made on
+      // it is an event the marked team refuses (`busy`). So ana's team waits until the page has closed, then asks Stripe
+      // for it and cancels it with the rest; the other teams go on at once.
+      const anaHeld = await org.peek({ team: ana.tid }), heldCalls = st.calls.filter(c => c === 'DELETE /v1/subscriptions/' + sub).length, H = 3600e3, othersGone = (await Promise.all([ben, cat].map(p => org.peek({ team: p.tid })))).every(p => !!p.gone);
+      ok('a marked team whose Buy page may still be open (a ticket used in the last 24 hours) waits until it has closed before it cancels and goes; the others do not wait',
+        anaHeld.head !== null && !anaHeld.gone && heldCalls === 0 && anaHeld.alarm > Date.now() + 23 * H && anaHeld.alarm <= Date.now() + 24 * H + 2 * 60e3 && othersGone, J([anaHeld.head, anaHeld.gone, heldCalls, anaHeld.alarm && anaHeld.alarm - Date.now()]));
+      await org.skew(24 * H + 2 * 60e3);
+      for (let k = 0; k < 6; k++) { for (const p of [ana, ben, cat]) await org.alarm({ team: p.tid }); await org.settle(); }
       const owed = (await admin({ op: 'owed' })).body.owed || [], peeks = {}; for (const p of [ana, ben, cat]) peeks[p.email] = await org.peek({ team: p.tid });
       const told = p => org.mail.slice(m0).filter(m => m.to === p.email && /Vdex for Organisations has closed/.test(m.subject));
       const dotBox = await org.peek({ mailbox: dot.ah }), meter = await org.peek({ meter: 1 });

@@ -502,8 +502,13 @@ export async function onEnd(team) {
 // The owner's wind-down (admin.mjs `wind-down`, team.mjs windingDown()): as the admin's own end, every subscription
 // is cancelled before the team goes: a payment whose event has not come is looked for and taken first, Stripe is asked
 // about each, and each that runs on is cancelled, what was paid for time not used going on the owner's list (`wind-down`).
-// Once none is left the Meter forgets the team's subscriptions. → { all (false: one could not be cancelled), left }.
+// Once none is left the Meter forgets the team's subscriptions. A Buy page opened before the mark stays open at Stripe
+// for 24 hours, and a payment made on it is an event the marked team refuses (`busy`): so, as on the deletion day, the
+// wind-down waits until every such page has closed (`wait`), and then finds what was paid on it. → { all (false: one
+// could not be cancelled), left, wait }.
 export async function onWindDown(team) {
+  const mark = team.kv.get('down') || {}, held = heldUntil(team, mark.at || team.now());
+  if (held > team.now()) return { all: true, left: [], wait: held };
   const found = await askClaims(team, { force: true }), got = await endAsk(team);
   for (const a of found) Object.assign(got, a.got || {});
   let all = true;

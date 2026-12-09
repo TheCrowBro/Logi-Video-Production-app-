@@ -1118,6 +1118,7 @@ export class Team {
     const face = this.face(), w = this.down();
     if (!w.subs) {
       const r = hooks.onWindDown ? await hooks.onWindDown(face) : { all: true, left: [] };
+      if (r.wait) { await this.state.storage.setAlarm(Date.now() + Math.max(1e3, r.wait - now())); return; } // a Buy page may still be open at Stripe
       if (r.left.length) return; // (the cancellation queue has set the alarm for its next try)
       face.kv.put('down', { ...w, subs: t, all: r.all });
       await this.wake(Date.now() + 1e3); return;
