@@ -67,15 +67,22 @@ export class Meter {
     // email goes before the other notices: it is a security notice, so the last free place is always kept for one.
     const lastWeek = cls === 'notice' && (b.kind === 'last-week' || b.kind === 'deleted'), other = cls === 'notice' && !lastWeek;
     if (other && shareOf(this.env, 'notice') - this.mailUsed(day, 'notice') - this.lastWeekDue(day, t) < (b.kind === 'device' ? 1 : 2)) return reply({ ok: false, why: 'reserved' });
-    if (cls === 'code' && Array.isArray(b.teams) && b.teams.length) {
-      const rows = b.teams.slice(0, 8).map(tid => this.one('SELECT tid, kind, day, codes FROM teams WHERE tid = ?', tid) || { tid, kind: 'trial', day, codes: 0 });
-      if (!rows.some(r => r.kind === 'paid' || r.kind === 'late')) {
+    // Of the codes' share, those for addresses in no paid team (in or invited to teams that have not paid, or in no
+    // team) take at most a part, together (`code:free`): the rest is kept for the members of paid teams, so teams
+    // made to be thrown away, however many, never leave a paying member without a code to sign in, recover or delete.
+    let unpaid = false;
+    if (cls === 'code') {
+      const teams = Array.isArray(b.teams) ? b.teams : [], rows = teams.slice(0, 8).map(tid => this.one('SELECT tid, kind, day, codes FROM teams WHERE tid = ?', tid) || { tid, kind: 'trial', day, codes: 0 });
+      unpaid = !rows.some(r => r.kind === 'paid' || r.kind === 'late');
+      if (unpaid && this.mailUsed(day, 'code:free') >= Math.floor(limit('codesUnpaidShare', EMAILS.codesUnpaidShare) * shareOf(this.env, 'code') / EMAILS.classes.code)) return reply({ ok: false, why: 'share' });
+      if (unpaid && rows.length) {
         const free = rows.find(r => (r.day === day ? r.codes : 0) < limit('codesPerTrialTeamDay', EMAILS.codesPerTrialTeamDay));
         if (!free) return reply({ ok: false, why: 'team' });
         this.sql.exec('INSERT INTO teams (tid, kind, txt, files, day, reqs, codes) VALUES (?, ?, 0, 0, ?, 0, 1) ON CONFLICT (tid) DO UPDATE SET codes = CASE WHEN day = excluded.day THEN codes + 1 ELSE 1 END, reqs = CASE WHEN day = excluded.day THEN reqs ELSE 0 END, day = excluded.day', free.tid, free.kind, day);
       }
     }
     this.sql.exec('INSERT INTO mail VALUES (?, ?, 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1', day, cls);
+    if (unpaid) this.sql.exec("INSERT INTO mail VALUES (?, 'code:free', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
     if (lastWeek) this.sql.exec("INSERT INTO mail VALUES (?, 'notice:lw', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
     return reply({ ok: true });
   }
@@ -110,6 +117,9 @@ export class Meter {
     else if (was) this.sql.exec('DELETE FROM owed WHERE sub = ?', sub);
     return reply({ ok: true });
   }
+  // …and one put on the list for a cancellation that is no longer to be made (the team paid after all, or its admin's
+  // end failed): that line goes, if it still says that reason.
+  op_owed_withdraw(b) { if (typeof b.sub !== 'string') return no('bad-request'); this.sql.exec('DELETE FROM owed WHERE sub = ? AND why = ?', b.sub.slice(0, 200), String(b.why || '').slice(0, 20)); return reply({ ok: true }); }
   op_owed_drop(b) { this.sql.exec('DELETE FROM owed WHERE sub = ?', String(b.sub)); return reply({ ok: true }); }
   op_mail_peek(b, t) { return reply({ room: this.mailUsed(dayOf(t), b.cls) < shareOf(this.env, b.cls) }); }
 
@@ -150,6 +160,14 @@ export class Meter {
     if (planOf(this.env) !== 'free') return { text: false, files: false, requests: false };
     const s = this.one("SELECT COALESCE(SUM(txt), 0) AS txt, COALESCE(SUM(files), 0) AS files, COALESCE(SUM(CASE WHEN day = ? THEN reqs ELSE 0 END), 0) AS reqs FROM teams WHERE kind NOT IN ('paid', 'late')", day);
     return { text: s.txt >= limit('freeAllText', QUOTA.freeAll.text), files: s.files >= limit('freeAllFiles', QUOTA.freeAll.files), requests: s.reqs >= limit('freeAllRequests', QUOTA.freeAll.requestsDay) };
+  }
+  // The owner's wind-down (admin.mjs) walks every team the Meter knows of, in batches by id: those that report here,
+  // those with a trial's place (kept 31 days after it ends) and those with a subscription. A team made reports at once
+  // (team.mjs start()); one that is gone answers so when it is asked.
+  op_team_ids(b) {
+    const after = typeof b.after === 'string' ? b.after.slice(0, 40) : '', n = Math.max(1, Math.min(100, Math.floor(b.n) || 25));
+    const tids = [...this.sql.exec('SELECT tid FROM (SELECT tid FROM teams UNION SELECT tid FROM trials UNION SELECT tid FROM subs) WHERE tid > ? ORDER BY tid LIMIT ?', after, n + 1)].map(r => r.tid);
+    return reply({ tids: tids.slice(0, n), more: tids.length > n });
   }
   op_team_gone(b, t) { this.sql.exec('DELETE FROM teams WHERE tid = ?', b.tid); this.sql.exec('UPDATE trials SET ends = ? WHERE tid = ? AND ends > ?', t, b.tid, t); return reply({ ok: true }); }
   // The owner's tool (S2): the totals, never anything about one person.

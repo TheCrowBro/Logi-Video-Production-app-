@@ -71,7 +71,9 @@ async function team(T) {
   const role = T.me.role === 'admin' ? 'You are its admin.' : 'You are a member.', on = !!window.logiShell && window.logiShell.tabs().some(t => t.id === 'team');
   const gone = (T.team && T.team._ && T.team._.gone) || '';   // out of the team on this device (shell.js goneWhy())
   const out = h('div', { class: 'org-account-out' });
-  import('./shell.js').then(m => { const note = m.outNote(); if (note) out.replaceChildren(note); }).catch(() => {});
+  // Signed out (shell.js signedOut()): its note offers Sign in again and Remove from this device; a Leave could not be sent.
+  let off = false;
+  await import('./shell.js').then(m => { off = m.signedOut(); const note = m.outNote(); if (note) out.replaceChildren(note); }).catch(() => {});
   // A leave can wait here (this page, or one held when Vdex was last closed, which goes on by itself at the start).
   let held = false; try { held = await (await import('./space.js')).leave.pending(); } catch { /* none known */ }
   const waits = !!leaving || held;
@@ -86,24 +88,32 @@ async function team(T) {
     h('div', { class: 'actions' },
       T.everythingButton(),
       act('My devices', async () => { if (await T.show('team')) window.logiGo('team'); }),
-      waits ? act('Stay in the team', () => stay(T.name)) : T.me.role === 'admin' || gone ? null : act('Leave team', () => leave(T), 'btn danger')),
+      waits ? act('Stay in the team', () => stay(T.name)) : T.me.role === 'admin' || gone || off ? null : act('Leave team', () => leave(T), 'btn danger')),
     T.me.role === 'admin' ? h('p', { class: 'muted small' }, 'An admin cannot leave. To delete the team: Team → Team settings → Delete this team.') : null,
     forget(),
   ];
 }
 
 // Leave team (§11.7): what goes is named, a copy is offered first, and offline the leaving waits for the connection,
-// where "Stay in the team" (here, or in Account while it waits) takes it back.
-function leave(T) {
+// where "Stay in the team" (here, or in Account while it waits) takes it back. T: window.vdexTeam. Exported for the
+// Team page's "Leave team…" (js/pages/team.js), so there is one way to leave.
+export function leave(T = window.vdexTeam) {
+  if (!T) return;
   const name = T.name;
   const said = h('p', { class: 'org-say', role: 'status' });
   const go = act('Leave team', async () => {
     const t = T.team;
     // The history alert came up while this was open: there is no leaving to send, only the copy to remove.
     if (t && t._ && t._.gone) { s.close(); (await import('./shell.js')).removeAsk(); return; }
+    // Signed out: nothing can be sent until the device signs in again (known now, or met on the way: nothing was sent).
+    if ((await import('./shell.js')).signedOut()) { s.close(); signInFirst(name); return; }
     const space = await import('./space.js'), w = leaving = { held: space.leave(), name };
     const slow = setTimeout(() => { if (leaving === w) said.textContent = 'Could not reach Vdex. You will leave the team when the connection is back. Until then, Stay in the team takes it back.'; }, 8000);
-    try { await w.held.done; } catch (e) { if (e && e.code === 'cancelled') return; throw e; } finally { clearTimeout(slow); if (leaving === w) leaving = null; }
+    try { await w.held.done; } catch (e) {
+      if (e && e.code === 'cancelled') return;
+      if (e && e.code === 'unauthorised') { await space.leave.cancel().catch(() => {}); s.close(); signInFirst(name); return; }
+      throw e;
+    } finally { clearTimeout(slow); if (leaving === w) leaving = null; }
     s.close();
     // Only a `leave` the server took is a leaving: one that met the alert on its way removed the copy and sent nothing.
     toast(t && t._ && t._.gone === 'alert' ? `${name} was removed from this device. You are still in it on Vdex’s server: ask your admin to remove you.` : `You have left ${name}.`);
@@ -115,6 +125,19 @@ function leave(T) {
     h('div', { class: 'actions' }, T.everythingButton()),
     said,
     h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { s.close(); if (leaving) await stay(name); } }, 'Stay in the team'))), { onClose: () => { if (leaving) changed(); } });
+}
+
+// A Leave while this device is signed out of its team: it cannot be sent, so the person is told what to do instead
+// (never "start again"); the team's copy stays until they choose.
+async function signInFirst(name) {
+  const shell = await import('./shell.js');
+  const s = sheet('Sign in again first', h('div', { class: 'stack' },
+    h('p', null, `This device is signed out of ${name}, so it cannot leave the team yet. Sign in again, then leave.`),
+    h('p', { class: 'muted small' }, shell.noCodeText(name)),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); shell.signInAgain(); } }, 'Sign in again'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); shell.removeAsk(); } }, `Remove ${name} from this device`),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now'))));
 }
 
 // Delete my organisation sign-in: what Vdex's server keeps for the address (that it signed in, and its invitations).

@@ -139,7 +139,10 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
   await page.locator('.sheet form [data-key="title"]').waitFor();
   const form = await page.evaluate(() => Object.fromEntries(['title', 'date', 'endDate', 'start', 'end', 'address', 'notes'].map(k => [k, document.querySelector(`.sheet form [data-key="${k}"]`)?.value])));
   ok('＋ Make a booking from this: the form filled with its title, date, times, place and notes', form.title === 'Dentist' && form.date === TUE && form.endDate === '' && form.start === '10:00' && form.end === '11:00' && form.address === 'Harley Street, London' && /^Bring the form/.test(form.notes), JSON.stringify(form));
-  ok('…and the form says what those times clash with (the Dentist itself)', /Clashes with: Dentist \(Work/.test(await page.locator('.sheet .xc-form-clash').innerText().catch(() => '')));
+  // The booking made from an event is that event, not a clash with it: no warning about the Dentist for the Dentist.
+  ok('…and the form does not call the event it was made from a clash', !(await page.locator('.sheet .xc-form-clash').isVisible().catch(() => false)));
+  const selfClash = await page.evaluate(t => import('./js/bookings-cal.js').then(m => [m.clashesWithOutside({ title: 'Dentist', date: t, start: '10:00', end: '11:00' }).length, m.clashesWithOutside({ title: 'Brand film', date: t, start: '10:00', end: '11:00' }).map(x => x.ev.title).join()]), TUE);
+  ok('…while another booking at that time still clashes with it', selfClash[0] === 0 && selfClash[1] === 'Dentist', JSON.stringify(selfClash));
   await closeSheet();
   await page.locator('.bk-ev-any.bk-xc').click().catch(async () => { await press('three'); await page.locator('.bk-ev-any.bk-xc').click(); });
   await page.locator('.sheet .xc-event').waitFor().catch(() => {});
@@ -234,11 +237,23 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
     const names = () => page.evaluate(() => import('./js/outside-cal.js').then(m => m.calendars().map(c => c.name).join(',')));
     const was = await names();
     await setVis(true); await sleep(700);
-    const hid = await page.evaluate(async secret => { const m = await import('./js/outside-cal.js'); await m.refreshOutside({ force: true }); return { plain: Object.keys(localStorage).filter(k => (localStorage.getItem(k) || '').includes(secret)), vault: !!localStorage.getItem('logi-vault') }; }, SECRET);
+    const hid = await page.evaluate(async secret => { const m = await import('./js/outside-cal.js'); await m.refreshOutside({ force: true }); const has = t => Object.keys(localStorage).filter(k => (localStorage.getItem(k) || '').includes(t)); return { plain: has(secret), events: [...has('Dentist'), ...has('Harley Street')], vault: !!localStorage.getItem('logi-vault') }; }, SECRET);
     ok('with a PIN, while Vdex is hidden or locked no secret link is on the disk in plain, even after a refresh then (it is in the encrypted vault, as the feed’s link is)', hid.plain.length === 0 && hid.vault, JSON.stringify(hid));
+    ok('…nor what the calendars hold: their events’ titles and places are not on the disk in plain either', hid.events.length === 0, JSON.stringify(hid.events));
     await setVis(false); await sleep(700);
     const back = await page.evaluate(secret => (localStorage.getItem('logi-xcal') || '').includes(secret), SECRET);
     ok('…back in sight, the links are back as they were, none lost', back && (await names()) === was && was.split(',').length === 2, `${back} ${was}`);
+    await sleep(300);
+    const evBack = await page.evaluate(() => { const c = JSON.parse(localStorage.getItem('logi-xcal-ev') || '{}'); return Object.values(c).reduce((n, v) => n + v.ev.length, 0); });
+    ok('…and so are the events read, kept on this device again for the next start', evBack === 4, String(evBack));
+    // A calendar renamed (or added) and Vdex closed a moment later: the encrypted copy already holds the change, so
+    // closing seals at once, as it must on the way out of a page, where nothing asynchronous gets to finish.
+    await page.evaluate(() => import('./js/outside-cal.js').then(m => m.setCalendar(m.calendars()[0].id, { name: 'Office 2' })));
+    await sleep(1500);
+    const closed = await page.evaluate(secret => { dispatchEvent(new Event('pagehide')); const r = Object.keys(localStorage).filter(k => (localStorage.getItem(k) || '').includes(secret)); dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })); return r; }, SECRET);
+    ok('a calendar changed and Vdex closed a moment later: its secret link is sealed at once, not left on the disk in plain', closed.length === 0, JSON.stringify(closed));
+    await setVis(false); await sleep(700);
+    await page.evaluate(() => import('./js/outside-cal.js').then(m => m.setCalendar(m.calendars()[0].id, { name: 'Office' })));
     await page.evaluate(() => import('./js/lock.js').then(l => l.removePin()));
     await page.waitForFunction(() => !localStorage.getItem('logi-lock'), null, { timeout: 30000 });
   }
@@ -287,6 +302,61 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
   }, ['https://intranet.example.org/team.ics', WORK()]);
   ok('in the desktop app a calendar is fetched through its bridge, from any site, and not through Vdex’s server', viaBridge.n === 3 && JSON.stringify(viaBridge.bridged) === JSON.stringify(['https://intranet.example.org/team.ics']) && asked.length === n0, JSON.stringify(viaBridge));
   ok('…and the bridge’s refusals are said in the same plain words', viaBridge.bad === 'That link doesn’t lead to a calendar file (.ics).', viaBridge.bad);
+  /* ---------------------------- 11b. on a real device: coming back online, removing mid-read, two windows, storage ---------------------------- */
+  {
+    const r = await page.evaluate(async ([TUE]) => {
+      window.__tue = TUE;
+      const C = d => d.replace(/-/g, ''), E = (uid, title, d, extra = '') => `BEGIN:VEVENT\r\nUID:${uid}\r\nSUMMARY:${title}\r\nDTSTART:${C(d)}T100000Z\r\nDTEND:${C(d)}T110000Z\r\n${extra}END:VEVENT\r\n`;
+      const day = n => { const x = new Date(TUE + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+      const long = 'Join the meeting: https://teams.example.org/l/meetup-join/' + 'x'.repeat(2900);
+      const ics = u => 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n' + (/big/.test(u) ? Array.from({ length: 400 }, (_, i) => E('m' + i, 'Meeting ' + i, day(i % 300 - 20), `DESCRIPTION:${long}\r\n`)).join('') : E(u, /b\.example/.test(u) ? 'B-event' : 'A-event', TUE)) + 'END:VCALENDAR\r\n';
+      const calls = []; let slow = null;
+      window.vdexDesktop = { ...(window.vdexDesktop || {}), fetchCalendar: async u => { calls.push(u); if (slow && u.includes(slow.part)) await slow.wait; return { ok: true, text: ics(u) }; } };
+      const m = await import('./js/outside-cal.js'); const out = {};
+      for (const c of m.calendars()) m.removeCalendar(c.id);
+      const a = await m.addLink('https://a.example.org/a.ics'), b = await m.addLink('https://b.example.org/b.ics');
+      const sleep = ms => new Promise(res => setTimeout(res, ms));
+      // Coming back online: a calendar that failed for want of a connection is read again at once, not 15 minutes later.
+      const l = JSON.parse(localStorage.getItem('logi-xcal')); for (const c of l) Object.assign(c, { at: Date.now() - 5 * 60e3, err: 'offline', errAt: Date.now() - 30e3 }); localStorage.setItem('logi-xcal', JSON.stringify(l));
+      let n = calls.length; dispatchEvent(new Event('online')); await sleep(400);
+      out.online = calls.length - n; out.onlineErr = m.calendars().map(c => c.err).join();
+      // Removed while it is being read: none of its events come back onto the disk.
+      let go; slow = { part: 'b.example.org', wait: new Promise(res => { go = res; }) };
+      const p = m.refreshOutside({ force: true }); await sleep(50);
+      m.removeCalendar(b.id); go(); await p; slow = null;
+      await m.refreshOutside({ force: true });
+      out.removedKept = (localStorage.getItem('logi-xcal-ev') || '').includes('B-event');
+      // Another window changed the list (and kept fewer events): what this window holds is not read again for it.
+      const l2 = JSON.parse(localStorage.getItem('logi-xcal')); l2[0].name = 'A2'; localStorage.setItem('logi-xcal', JSON.stringify(l2)); localStorage.removeItem('logi-xcal-ev');
+      n = calls.length; await m.refreshOutside(); out.twoWindows = calls.length - n; out.stillShown = m.clashesWithOutside({ date: window.__tue, start: '09:00', end: '18:00' }).length;
+      // The desktop app offline: said as no connection, not as a site that could not be reached.
+      window.vdexDesktop.fetchCalendar = async () => ({ error: 'unreachable' });
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+      out.offlineWords = await m.addLink('https://c.example.org/c.ics').catch(e => e.message);
+      delete navigator.onLine;
+      // Storage: a work calendar of long meeting invitations is kept small, so it never crowds out the bookings.
+      window.vdexDesktop.fetchCalendar = async u => ({ ok: true, text: ics(u) });
+      for (const c of m.calendars()) m.removeCalendar(c.id);
+      await m.addLink('https://big.example.org/big.ics');
+      const kept = localStorage.getItem('logi-xcal-ev') || '';
+      out.bigKept = kept.length; out.longestDesc = Math.max(0, ...Object.values(JSON.parse(kept || '{}')).flatMap(v => v.ev.map(e => (e[6] || '').length)));
+      out.bigShown = m.calendars()[0].n;
+      // …and when the storage is full, the old copy goes rather than stays in the way.
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) { if (k === 'logi-xcal-ev') throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); };
+      try { await m.refreshOutside({ force: true }); } finally { Storage.prototype.setItem = set; }
+      out.fullGone = localStorage.getItem('logi-xcal-ev') === null;
+      for (const c of m.calendars()) m.removeCalendar(c.id);
+      delete window.vdexDesktop;
+      return out;
+    }, [TUE]).catch(e => ({ crash: String(e) }));
+    ok('back online, a calendar that failed for want of a connection is read again at once', r.online === 2 && r.onlineErr === ',', JSON.stringify(r));
+    ok('a calendar removed while it was being read leaves none of its events on the disk', r.removedKept === false, JSON.stringify(r));
+    ok('another window changing the list does not make this one read its calendars again (no request every minute)', r.twoWindows === 0 && r.stillShown > 0, JSON.stringify(r));
+    ok('the desktop app offline says “No connection”', /^No connection/.test(r.offlineWords || ''), r.offlineWords);
+    ok('a big calendar of long invitations is kept small on the disk (descriptions cut), all its events still shown', r.bigKept > 0 && r.bigKept <= 800e3 && r.longestDesc <= 501 && r.bigShown === 400, JSON.stringify({ kept: r.bigKept, longest: r.longestDesc, n: r.bigShown }));
+    ok('…and when the storage is full the old copy is removed, leaving the room to the bookings', r.fullGone === true, JSON.stringify(r));
+  }
   ok('no errors on the page', errors.length === 0, errors.slice(0, 3).join(' | '));
   await ctx.close();
 
@@ -315,8 +385,22 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
     ok('desktop: not a calendar, too big, not found, a server error: each a word the page explains', (await fetchCalendar(fake, 'https://cal.example.org/html')).error === 'not-ical' && (await fetchCalendar(fake, 'https://cal.example.org/big')).error === 'too-big' && (await fetchCalendar(fake, 'https://cal.example.org/gone')).error === 'not-found' && (await fetchCalendar(fake, 'https://cal.example.org/boom')).error === 'upstream');
     const slow = await fetchCalendar(() => new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('t'), { name: 'TimeoutError' })), 20)), 'https://cal.example.org/slow', { timeout: 10 });
     ok('desktop: a calendar that does not answer: timeout', slow.error === 'timeout');
-    let handler = null; wireCalendars({ ipcMain: { handle: (ch, fn) => { if (ch === 'ical:fetch') handler = fn; } }, fromApp: e => e.ours, fetch: fake });
-    ok('desktop: the bridge answers only the app’s own page, with a string', handler && (await handler({ ours: false }, 'https://cal.example.org/ok.ics')).error === 'refused' && (await handler({ ours: true }, { url: 1 })).error === 'refused' && (await handler({ ours: true }, 'https://cal.example.org/ok.ics')).ok === true);
+    // The local network by name: a calendar (or a redirect from one) can name the router or a printer, which the
+    // computer finds by its name. Names that are local by their form are refused outright; any other name is looked
+    // up first, and one that leads to this computer or the local network is refused before anything is asked of it.
+    ok('desktop: names of the local network by their form are refused (one word, .lan, .home.arpa, .internal, .localdomain)', ['https://router/x', 'https://nas.lan/x', 'https://box.home.arpa/x', 'https://svc.internal/x', 'https://pi.localdomain/x', 'https://cal.example.local./x'].every(u => checkUrl(u).error === 'host'), ['https://router/x', 'https://nas.lan/x'].map(u => JSON.stringify(checkUrl(u))).join(','));
+    const DNS = { 'cal.example.org': ['93.184.216.34'], 'other.example.org': ['93.184.216.35'], 'printer.example.org': ['192.168.1.20'], 'v6.example.org': ['2606:2800:220:1::1', 'fd00::5'], 'mapped.example.org': ['::ffff:10.0.0.1'], 'cgnat.example.org': ['100.100.1.1'] };
+    const lookup = async host => { if (!DNS[host]) throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }); return DNS[host].map(address => ({ address, family: address.includes(':') ? 6 : 4 })); };
+    const n1 = seen.length;
+    const viaName = await Promise.all(['printer.example.org', 'v6.example.org', 'mapped.example.org', 'cgnat.example.org'].map(hst => fetchCalendar(fake, `https://${hst}/ok.ics`, { lookup })));
+    ok('desktop: a name that leads to the local network (IPv4, IPv6 or IPv4 written as IPv6) is refused, and nothing is fetched', viaName.every(r => r.error === 'host') && seen.length === n1, JSON.stringify(viaName));
+    const fakeTo = async (url, init) => (url.endsWith('/to-printer') ? (seen.push({ url, init }), resp(302, '', { location: 'https://printer.example.org/ok.ics' })) : fake(url, init));
+    ok('desktop: …and so is a redirect to one', (await fetchCalendar(fakeTo, 'https://cal.example.org/to-printer', { lookup })).error === 'redirect-host');
+    ok('desktop: a name that leads elsewhere is fetched as before', (await fetchCalendar(fake, 'https://cal.example.org/hop', { lookup })).ok === true);
+    ok('desktop: a name that cannot be found: unreachable', (await fetchCalendar(fake, 'https://nowhere.example.org/ok.ics', { lookup })).error === 'unreachable');
+    let handler = null; wireCalendars({ ipcMain: { handle: (ch, fn) => { if (ch === 'ical:fetch') handler = fn; } }, fromApp: e => e.ours, fetch: fake, lookup });
+    ok('desktop: the bridge answers only the app’s own page, with a string', handler && (await handler({ ours: false }, 'https://cal.example.org/ok.ics')).error === 'refused' && (await handler({ ours: true }, { url: 1 })).error === 'refused' && (await handler({ ours: true }, 'https://cal.example.org/ok.ics')).ok === true && (await handler({ ours: true }, 'https://printer.example.org/ok.ics')).error === 'host');
+    ok('desktop: the bridge looks names up with the computer’s own resolver unless told otherwise', /lookup = (?:dnsLookup|\(host\) =>)/.test(require('fs').readFileSync(path.join(ROOT, 'desktop/ical-fetch.js'), 'utf8')));
     const fs = require('fs'), pre = fs.readFileSync(path.join(ROOT, 'desktop/preload.js'), 'utf8'), main = fs.readFileSync(path.join(ROOT, 'desktop/main.js'), 'utf8'), pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
     ok('desktop: preload exposes fetchCalendar on ical:fetch, main.js wires it with Electron’s net.fetch, and the installer carries the file', /fetchCalendar: url => ipcRenderer\.invoke\('ical:fetch', String\(url \|\| ''\)\)/.test(pre) && /wireCalendars\(\{ ipcMain, fromApp, fetch: \(url, init\) => web\.fetch\(url, init\) \}\)/.test(main) && pkg.build.files.includes('desktop/ical-fetch.js'));
   }
@@ -327,7 +411,8 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
     await ictx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
     await ictx.route(u => new globalThis.URL(u).pathname.startsWith('/licence/'), r => r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"not-ready"}' }));
     const viaServer = []; await ictx.route(u => new globalThis.URL(u).pathname === '/ical', r => { viaServer.push(1); r.fulfill({ status: 500, body: '' }); });
-    await ictx.addInitScript(() => { localStorage.setItem('logi-tour', 'done'); });
+    // Vdex's own calendar on this phone, renamed in the Calendar app ("Shoots"): known by its id, not only by its name.
+    await ictx.addInitScript(() => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-cal-phone', JSON.stringify({ calendarId: 'pc3', events: {} })); });
     await ictx.addInitScript(acceptTerms());
     const tue = new Date(TUE + 'T00:00:00'), at = (h, m = 0) => new Date(tue.getFullYear(), tue.getMonth(), tue.getDate(), h, m).getTime();
     await ictx.addInitScript(([ics, ev]) => {
@@ -336,7 +421,7 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
       window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: {
         CapacitorHttp: P('CapacitorHttp', { request: a => ({ status: 200, data: ics, headers: {}, url: a.url }) }),
         CapacitorCalendar: P('CapacitorCalendar', { checkAllPermissions: () => ({ result: { readCalendar: 'granted', writeCalendar: 'granted' } }), requestFullCalendarAccess: () => ({ result: 'granted' }),
-          listCalendars: () => ({ result: [{ id: 'pc1', title: 'Family', source: { title: 'iCloud' } }, { id: 'pc2', title: 'Vdex bookings' }] }), listEventsInRange: () => ({ result: ev }) }),
+          listCalendars: () => ({ result: [{ id: 'pc1', title: 'Family', source: { title: 'iCloud' } }, { id: 'pc2', title: 'Vdex bookings' }, { id: 'pc3', title: 'Shoots' }] }), listEventsInRange: () => ({ result: ev }) }),
         LocalNotifications: P('LocalNotifications', { checkPermissions: () => ({ display: 'granted' }), requestPermissions: () => ({ display: 'granted' }), registerActionTypes: () => {}, schedule: () => ({}), cancel: () => {}, getPending: () => ({ notifications: [] }) }),
         App: P('App', {}), Haptics: P('Haptics', { impact: () => {} }),
       } };
@@ -350,7 +435,7 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
     await moreTool(ip, 'Outside calendars'); await ip.locator('.sheet .xc-phone').waitFor();
     await ip.locator('.xc-phone button', { hasText: 'Choose calendars' }).click(); await sleep(200);
     const offered = await ip.locator('.xc-phone label').allInnerTexts();
-    ok('iPhone: “Calendars on this phone” offers the phone’s calendars, but not Vdex’s own', offered.length === 1 && /Family · iCloud/.test(offered[0]), JSON.stringify(offered));
+    ok('iPhone: “Calendars on this phone” offers the phone’s calendars, but not Vdex’s own (by its name, or by its id when renamed)', offered.length === 1 && /Family · iCloud/.test(offered[0]), JSON.stringify(offered));
     await ip.locator('.xc-phone label', { hasText: 'Family' }).locator('input').check(); await sleep(300);
     const fam = await ip.evaluate(t => import('./js/outside-cal.js').then(m => ({ list: m.calendars().map(c => [c.kind, c.name, c.n]), on: (m.outsideIndex(t, t).get(t) || []).map(x => x.ev.title) })), TUE);
     ok('iPhone: ticking one shows its events (nothing to paste), leaving out the events Vdex put there', JSON.stringify(fam.list[1]) === JSON.stringify(['phone', 'Family', 1]) && fam.on.includes('School run') && !fam.on.includes('Synced from Vdex') && !fam.on.includes('Brand film'), JSON.stringify(fam));

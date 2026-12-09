@@ -87,7 +87,7 @@ export const KINDS = freeze({
   dir: 'team',         // dir:<mid>  a member's name and address, written by the admin
   dev: 'team',         // dev:<did>  a device's own label ("Sam's phone") and kind, written by that device
   role: 'team',        // role:<id>  a crew role someone typed (db.myRoles)
-  arch: 'team',        // arch:<id>  the note an archived booking leaves (title, dates, where the copy went)
+  arch: 'bookings',    // arch:<id>  the note an archived booking leaves (title, client, dates, where the copy went): the booking's, so its page's
   booking: 'bookings', // booking:<id>  a booking without its money
   tpl: 'bookings',     // tpl:<id>   a project template (db.projectTemplates)
   chk: 'bookings',     // chk:main   the checklist templates (db.templates)
@@ -209,6 +209,7 @@ export const LIMITS = freeze({
   recoveryTriesDay: 5,
   // the log
   logEntries: 20000, logAdminExtra: 2000, logBatch: 20,
+  rotatesPerDay: 60,                // keys an admin changes in a day that are not due (a due key is always changed): each is a wrap for every holder, kept
   logPerMemberDay: 30,              // drop and leave by a member's devices, and admits of that member's devices; never rotate or lapse; never an admin device (§7.1)
   admitsPerMemberDay: 5,            // of those, admissions of one member's devices
   dropOlderHours: 24,               // a device admitted less than this ago cannot drop its member's older devices (the server's check, `too-new`)
@@ -216,15 +217,21 @@ export const LIMITS = freeze({
   wrapRefusals: 3,                  // refusals, per sending member and refusing member, after which that sender's wraps are not taken for that receiver (§6.4)
   // sync
   pushItems: 50, pushBytes: 8 * MiB, syncItems: 200, syncBytes: 4 * MiB, roomPage: 50, exportPage: 200, jsonBody: 64 * KiB,
+  unreadCounted: 1000,              // a room's unread count looks at its newest this many messages at most
   // sign-in
   codeMinutes: 15, codeTries: 5, codesPerAddressHour: 5, codesPerAddressDay: 4, codesPerRequesterDay: 5, startCodesPerRequesterDay: 3,
   tokenDays: 30, ticketSeconds: 30, buyTicketMinutes: 10, ticketKeptHours: 48, verifyAgainMinutes: 10,
+  buyTicketsDay: 20,                // Buy tickets a team is given in a day (one unused of a kind at a time)
+  seatSubsMax: 20,                  // seat subscriptions a team may hold (each Add seats is one; deleting the team cancels each)
   // requests
   requestsDay: { trial: 5000, paid: 100000, readonly: 1000 },
   deviceBurst: 240, devicePerSecond: 4, bulkPerMinute: 60, openPerMinute: 30, openPerDay: 300, // open: requests with no sign-in, per requester
   deviceShareOfDay: 0.25,           // one device may use this part of its team's requests for the day
+  writesPerRequest: 2, writeBytesPerRequest: 64 * KiB, // a team's day of pushed records: twice its requests in items, and 64 KiB a request in bytes (a push counts its work, not one request)
+  adminReadsDay: 2000,              // an admin's syncs and log reads past the team's day (or its quarter): an allowance of their own, then `busy-day`
   refusedPerSignInDay: 20,          // refusals after which the Worker answers a sign-in without calling the object
   socketsPerDevice: 1,
+  socketFramesBurst: 60, socketFramesPerSecond: 1, // frames a socket may send (every one wakes the team's object and is billed): 60 at once, then one a second
 });
 export const QUOTA = freeze({
   trial: { files: 500 * MiB, text: 50 * MiB },
@@ -256,9 +263,10 @@ export const EMAILS = freeze({
   classes: { start: 4, code: 10, invite: 8, notice: 8 }, // each has its own share: codes to start a team; codes to join, recover or forget
   lastWeekReserved: 7,                          // of the notices' share
   codesPerTrialTeamDay: 3,                      // codes to addresses in, or invited to, one trial team
+  codesUnpaidShare: 6,                          // of the codes' share, at most this many for addresses in no paid team, together: the rest is kept for paid teams' members
   invitePerTeamDay: { trial: 5, paid: 10 }, sendsPerInvitation: 3, resendMinutes: 10,
   tries: 3, devicePerMemberDay: 1,
-  kinds: ['code', 'invite', 'device', 'trial-ending', 'trial-ended', 'unpaid-ending', 'card-failing', 'readonly', 'last-week', 'over-seats', 'deleted'],
+  kinds: ['code', 'invite', 'device', 'trial-ending', 'trial-ended', 'unpaid-ending', 'card-failing', 'readonly', 'last-week', 'over-seats', 'deleted', 'wound-down', 'service-notice', 'breach'],
 });
 export const TIMES = freeze({
   pollMs: 60e3, pollChatMs: 15e3,                 // the polling fallback (§9.8): never reset by a failed reconnect

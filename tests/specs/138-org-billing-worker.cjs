@@ -33,9 +33,10 @@ const perms = list => (list.length < 2 ? [list] : list.flatMap((x, i) => perms([
 /* ------------------------------------------- the stand-in for Stripe ------------------------------------------- */
 // Only what the Worker may do with its restricted key: read Checkout Sessions, Subscriptions and Invoices (and the
 // invoice payments that belong to them), and cancel a subscription (DELETE, kept in `cancelled`; `noCancel` has
-// Stripe refuse it, as it does a key without "Subscriptions: Write"; `failCancel` has it fail as a server does). Any other write is counted and refused.
+// Stripe refuse it, as it does a key without "Subscriptions: Write"; `failCancel` has it fail as a server does, and
+// `failCancelFor` for those subscriptions only; `slowCancel` has it take that many milliseconds). Any other write is counted and refused.
 function standIn(key) {
-  const S = { key, subs: new Map(), sessions: [], invs: new Map(), pis: new Map(), meta: new Map(), calls: [], down: 0, downFor: null, wrote: 0, cancelled: [], noCancel: false, failCancel: 0, slow: 0, clock: () => Date.now() };
+  const S = { key, subs: new Map(), sessions: [], invs: new Map(), pis: new Map(), meta: new Map(), calls: [], down: 0, downFor: null, wrote: 0, cancelled: [], noCancel: false, failCancel: 0, failCancelFor: null, slowCancel: 0, slow: 0, clock: () => Date.now() };
   let n = 0;
   const id = p => p + '_' + (++n).toString(36).padStart(4, '0') + rnd(8);
   const list = (data, more = false) => ({ object: 'list', has_more: more, data });
@@ -57,7 +58,8 @@ function standIn(key) {
     if (S.down && (!S.downFor || S.downFor.test(p))) return res(S.down, { error: { message: 'down' } });
     if (request.headers.get('authorization') !== 'Bearer ' + S.key) return res(401, { error: { message: 'bad key' } });
     if (request.method === 'DELETE') { // cancel now: nothing refunded, nothing more charged
-      if (S.failCancel) return res(S.failCancel, { error: { message: 'down' } });
+      if (S.slowCancel) await sleep(S.slowCancel);
+      if (S.failCancel || (S.failCancelFor && S.failCancelFor.has(one[1]))) return res(S.failCancel || 500, { error: { message: 'down' } });
       if (S.noCancel) return res(403, { error: { type: 'invalid_request_error', message: 'The provided key does not have the required permissions for this endpoint.' } });
       const s = S.subs.get(one[1]); if (!s || s.erased || s.status === 'canceled') return missing();
       s.status = 'canceled'; s.ended = whole(S.clock()); S.cancelled.push(s.id);
@@ -93,11 +95,13 @@ function standIn(key) {
   // An event as Stripe sends it: a snapshot of the thing at that moment, which may be stale by the time it arrives.
   const ev = (type, object, sub, undo = null) => { const e = { id: id('evt'), object: 'event', api_version: '2025-03-31.basil', created: sec(Date.now()), livemode: false, pending_webhooks: 1, type, data: { object: JSON.parse(JSON.stringify(object)) } }; S.meta.set(e.id, { sub, undo, type }); return e; };
   S.ev = ev;
-  const invoice = (s, paid = true) => { const i = { id: id('in'), sub: s.id, customer: s.customer, status: paid ? 'paid' : 'open', amount: s.kind === 'base' ? 100000 : 10000 * s.qty, made: S.clock(), first: !s.invoices.length, from: s.from, end: s.until, pi: id('pi'), ch: id('ch'), mark: { refund: false, open: new Set(), won: new Set(), lost: new Set() } }; S.invs.set(i.id, i); S.pis.set(i.pi, i.id); s.invoices.push(i.id); return i; };
+  const invoice = (s, paid = true, amount = s.kind === 'base' ? 100000 : 10000 * s.qty) => { const i = { id: id('in'), sub: s.id, customer: s.customer, status: paid ? 'paid' : 'open', amount, made: S.clock(), first: !s.invoices.length, from: s.from, end: s.until, pi: id('pi'), ch: id('ch'), mark: { refund: false, open: new Set(), won: new Set(), lost: new Set() } }; S.invs.set(i.id, i); S.pis.set(i.pi, i.id); s.invoices.push(i.id); return i; };
   // Someone pays through a Payment Link. `counted`: whether a team may count it (it came with a ticket of that team's).
+  // `status: 'trialing'`: a link that (wrongly) gives a trial at Stripe's end: as Stripe does it, the first period is
+  // the trial's (30 days here), and its first invoice is paid at 0; the first real payment comes at the trial's end.
   S.pay = ({ ref, link, kind, tid, at, qty = 1, counted = true, status = 'active', paid = 'paid', mode = 'subscription', complete = 'complete' }) => {
-    const s = { id: id('sub'), kind, tid, counted, status, customer: id('cus'), qty, start: whole(at), from: whole(at), until: whole(at) + YEAR, invoices: [] }; S.subs.set(s.id, s);
-    const i = invoice(s, status === 'active');
+    const s = { id: id('sub'), kind, tid, counted, status, customer: id('cus'), qty, start: whole(at), from: whole(at), until: whole(at) + (status === 'trialing' ? 30 * DAY : YEAR), invoices: [] }; S.subs.set(s.id, s);
+    const i = status === 'trialing' ? invoice(s, true, 0) : invoice(s, status === 'active');
     const c = { id: 'cs_test_' + rnd(20), mode, status: complete, paid, link, ref, sub: s.id, customer: s.customer, created: whole(at) }; S.sessions.push(c);
     return { s, i, c, events: [ev('checkout.session.completed', csOut(c), s.id), ev('customer.subscription.created', subOut(s), s.id), ev('invoice.paid', invOut(i), s.id)] };
   };
@@ -131,11 +135,15 @@ function mark(i, u) {
 // `live`, as Stripe shows it now (after the team has asked about everything again). A subscription Stripe shows as
 // running counts for the whole of a period that was paid for; for one that was not, 30 days past the last one that
 // was (past its start, when none ever was). `paidUntil` is the end of the last period that was paid for.
-const paidOf = (S, s) => Math.max(0, ...s.invoices.map(x => S.invs.get(x)).filter(i => i.status === 'paid').map(i => i.end));
+// Only money paid counts: an invoice paid at 0 (a trial at Stripe's end, a 100% code) pays for nothing, and a
+// subscription whose paid invoices are all at 0 (`free`) counts for nothing, whatever Stripe calls it.
+const paidOf = (S, s) => Math.max(0, ...s.invoices.map(x => S.invs.get(x)).filter(i => i.status === 'paid' && i.amount > 0).map(i => i.end));
+const freeOf = (S, s) => { const paid = s.invoices.map(x => S.invs.get(x)).filter(i => i.status === 'paid'); return paid.length > 0 && !paid.some(i => i.amount > 0); };
 function expected(S, t, now, { live = false, base = 10 } = {}) {
-  const mine = [...S.subs.values()].filter(s => s.tid === t.tid && s.counted && t.known.has(s.id)).map(s => (live ? { ...s, paid: paidOf(S, s) } : { ...s, ...t.read.get(s.id) }));
+  const mine = [...S.subs.values()].filter(s => s.tid === t.tid && s.counted && t.known.has(s.id)).map(s => (live ? { ...s, paid: paidOf(S, s), free: freeOf(S, s) } : { ...s, ...t.read.get(s.id) }));
   const undone = s => [...S.invs.values()].some(i => i.sub === s.id && i.end >= s.until && (i.mark.refund || i.mark.open.size > 0 || i.mark.lost.size > 0));
-  const alive = s => ['active', 'trialing', 'past_due'].includes(s.status) && (s.paid >= s.until || now < (s.paid || s.start) + 30 * DAY) && !undone(s);
+  // A subscription in a trial at Stripe's end is money not yet paid: it counts once its first invoice is (and is then active).
+  const alive = s => ['active', 'past_due'].includes(s.status) && !s.free && (s.paid >= s.until || now < (s.paid || s.start) + 30 * DAY) && !undone(s);
   const paying = mine.filter(s => s.kind === 'base' && alive(s)), good = paying.filter(s => s.status !== 'past_due');
   const state = good.length ? 'paid' : paying.length ? 'late' : t.trialEnds && now < t.trialEnds ? 'trial' : !t.trialEnds && !mine.some(s => s.kind === 'base' && !['incomplete', 'incomplete_expired'].includes(s.status)) ? 'unpaid' : 'readonly';
   return { state, seats: base + mine.filter(s => s.kind === 'seats' && alive(s)).reduce((n, s) => n + s.qty, 0), paidUntil: paying.length ? [...(good.length ? good : paying)].sort((a, b) => b.until - a.until)[0].paid || null : null };
@@ -226,7 +234,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     const again = async (p, fn) => { let r = await fn(); if (r && r.status === 401) { note((await p.signIn('join')).body); r = await fn(); } return r; };
     const bill = async t => (await again(t.admin, () => t.admin.api('GET', t.T + '/billing'))).body; // the admin's look: it also asks Stripe for a payment whose event has not come
     const seen = async t => (await again(t.admin, () => t.admin.sync())).body.billing;               // what every sync carries: no asking
-    const learn = (t, s) => { t.known.add(s.id); t.read.set(s.id, { status: s.status, until: s.until, qty: s.qty, paid: paidOf(S, s) }); }; // the team has just asked Stripe about this one
+    const learn = (t, s) => { t.known.add(s.id); t.read.set(s.id, { status: s.status, until: s.until, qty: s.qty, paid: paidOf(S, s), free: freeOf(S, s) }); }; // the team has just asked Stripe about this one
     // The admin taps Buy: a ticket, then /org/buy, which sends the browser on to the Payment Link.
     const ticket = async (t, kind = 'base', who = t.admin) => {
       const res = await again(who, () => who.api('POST', t.T + '/buy', { kind })); if (res.status !== 200) return { res };
@@ -426,6 +434,21 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('a seat subscription\'s number is Stripe\'s, read back when it changes, and extra seats stop at 200', capped === 210 && (await bill(t3)).seats === 12, String(capped));
       const quota = (await adminLook(t3)).team.quota;
       ok('a paid team\'s quotas are the paid ones: 25 GiB of files and 2 GiB more for each extra seat, 500 MiB of text, 100,000 requests a day', quota.files === proto.QUOTA.paid.files + 2 * proto.QUOTA.paid.filesPerExtraSeat && quota.text === proto.QUOTA.paid.text && quota.requestsDay === 100000, J(quota));
+    }
+    {
+      // Seats past the most a team counts (200; here 5) are never sold to it: Add seats is refused at the cap, and a
+      // purchase that would take it past (the Payment Link lets the buyer choose how many) pays for nothing, whether its
+      // event comes or the admin's look finds it: cancelled at once, and what it took on the owner's list.
+      const t = await newTeam(), p = await pays(t); await all(t, p.events); await org.set({ limits: { extraSeatsMax: 5 } });
+      const q1 = await pays(t, 'seats', { qty: 3 }); await all(t, q1.events); const b1 = await bill(t);
+      const q2 = await pays(t, 'seats', { qty: 3, counted: false }), r2 = await all(t, q2.events), b2 = await bill(t), e2 = same(b2, expected(S, t, org.now()));
+      const q3 = await pays(t, 'seats', { qty: 4, counted: false }); await go(6 * MIN); const b3 = await bill(t); await org.settle(); // its events lost: the admin's look asks Stripe
+      const owedQ = (await owedList()).filter(r => r.tid === t.tid);
+      const q4 = await pays(t, 'seats', { qty: 2 }); await all(t, q4.events); const b4 = await bill(t), full = await t.admin.api('POST', t.T + '/buy', { kind: 'seats' });
+      await org.set({ limits: { extraSeatsMax: null } }); const more = await t.admin.api('POST', t.T + '/buy', { kind: 'seats' });
+      ok('a seat purchase that would take a team past the extra seats it counts (200; here 5) pays for nothing: its event is answered 200 `seats-max`, its subscription cancelled at once and what it took on the owner\'s list; the team\'s seats are as they were', b1.seats === 13 && r2.every(r => r.status === 200) && r2[0].body.ignored === 'seats-max' && q2.s.status === 'canceled' && b2.seats === 13 && e2 && owedQ.some(r => r.sub === q2.s.id && r.why === 'seats-max' && r.amount === 30000) && org.logs.some(l => l.message === 'org webhook seats-max ' + t.tid), J([b1.seats, r2.map(r => r.body), q2.s.status, b2.seats, e2, owedQ.map(r => [r.sub === q2.s.id, r.why, r.amount])]));
+      ok('…and so does one whose events were lost, found by the admin\'s look', q3.s.status === 'canceled' && b3.seats === 13 && owedQ.some(r => r.sub === q3.s.id && r.why === 'seats-max' && r.amount === 40000), J([q3.s.status, b3.seats]));
+      ok('…a purchase that fits is counted, and once the team counts all it may, Add seats is refused (400, `seats-max`) until it has room again', b4.seats === 15 && q4.s.status === 'active' && full.status === 400 && full.body.why === 'seats-max' && more.status === 200, J([b4.seats, full.status, full.body, more.status]));
     }
 
     /* ================= what an event says is never believed: Stripe is asked (§12.5) ================= */
@@ -835,18 +858,21 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       // Lost: the money is the buyer's again, and the team may buy anew; the old subscription is cancelled then, with nothing owed.
       await deliver(t3, S.close(p3.i, d.d, 'lost').events[0]); const k3 = await ticket(t3), p4 = k3.ref ? S.pay({ ref: k3.ref, link: links.base, kind: 'base', tid: t3.tid, at: org.now() }) : null; if (p4) await all(t3, p4.events);
       ok('…once the dispute is lost the team may buy anew, and the old subscription (Stripe would charge it again at its next period) is cancelled when the new one is taken, with nothing owed for it', k3.res.status === 200 && !!p4 && (await bill(t3)).state === 'paid' && p3.s.status === 'canceled' && !(await owedList()).some(x => x.sub === p3.s.id), J([k3.res.body, p3.s.status]));
-      // A refunded base that Stripe still runs is cancelled when a new one is taken; while Stripe cannot be asked to, nothing of the new one is kept.
+      // A refunded base that Stripe still runs is cancelled when a new one is taken. While Stripe does not answer that
+      // cancellation the new payment is taken all the same: the cancellation waits in the team's queue of cancellations,
+      // and the alarm makes it (review 24; before, nothing of the new payment was kept until Stripe answered).
       const t5 = await newTeam({ trial: false }), p5 = await pays(t5); await all(t5, p5.events); await deliver(t5, S.refund(p5.i).events[0]);
       const k5 = await ticket(t5), p6 = S.pay({ ref: k5.ref, link: links.base, kind: 'base', tid: t5.tid, at: org.now() }); S.failCancel = 500;
-      const r5 = await deliver(t5, p6.events[0]), mid5 = await seen(t5); S.failCancel = 0;
-      const r6 = await deliver(t5, p6.events[0]), end5 = await bill(t5), page5 = await org.fetch(k5.p);
-      ok('a refunded base that Stripe still runs is cancelled when the team buys a new one, with nothing owed for it; while Stripe cannot be asked to cancel it nothing of the new payment is kept (500, so Stripe sends it again), and then it is taken once', r5.status === 500 && mid5.state === 'readonly' && r6.status === 200 && r6.body.sub === 'base' && end5.state === 'paid' && end5.base.sub === p6.s.id && p5.s.status === 'canceled' && !(await owedList()).some(x => x.sub === p5.s.id) && page5.status === 409 && /This payment is done/.test(String(page5.body)), J([r5.status, mid5.state, r6.body, end5.state, p5.s.status, page5.status]));
-      // In that moment the Meter knows the new subscription is the team's and the team does not: a refund of it is refused, never dropped (review C14).
+      const r5 = await deliver(t5, p6.events[0]), mid5 = await seen(t5), q5 = (await org.peek({ team: t5.tid })).count.cancelq, old5 = p5.s.status; S.failCancel = 0;
+      const r6 = await deliver(t5, p6.events[0]); await go(3 * MIN); await tick(t5); const end5 = await bill(t5), page5 = await org.fetch(k5.p), q5b = (await org.peek({ team: t5.tid })).count.cancelq;
+      ok('a refunded base that Stripe still runs is cancelled when the team buys a new one, with nothing owed for it; while Stripe does not answer that cancellation the new payment is taken all the same, once, and the cancellation waits in the team\'s queue until the alarm makes it (review 24)', r5.status === 200 && r5.body.sub === 'base' && mid5.state === 'paid' && q5 === 1 && old5 === 'active' && r6.status === 200 && r6.body.again === true && end5.state === 'paid' && end5.base.sub === p6.s.id && p5.s.status === 'canceled' && q5b === 0 && !(await owedList()).some(x => x.sub === p5.s.id) && page5.status === 409 && /This payment is done/.test(String(page5.body)), J([r5.status, r5.body, mid5.state, q5, r6.body, end5.state, p5.s.status, q5b, page5.status]));
+      // In that moment a refund of the new payment comes: the team has taken the payment, so it holds the refund at once
+      // (review C14: before, the payment was not yet taken, and the refund was refused so that Stripe sent it again).
       const t7 = await newTeam({ trial: false }), p7 = await pays(t7); await all(t7, p7.events); await deliver(t7, S.refund(p7.i).events[0]);
       const k7 = await ticket(t7), p8 = S.pay({ ref: k7.ref, link: links.base, kind: 'base', tid: t7.tid, at: org.now() }), back = S.refund(p8.i).events[0]; S.failCancel = 500;
-      const c7 = await deliver(t7, p8.events[0]), f7 = await deliver(t7, back); S.failCancel = 0;
-      const c8 = await deliver(t7, p8.events[0]), mid7 = await seen(t7), f8 = await deliver(t7, back), end7 = await bill(t7);
-      ok('…and a refund of the new payment that comes in that moment (the Meter knows the subscription is the team\'s, the team does not yet) is refused (500), so that Stripe sends it again; when it does, the team holds it', c7.status === 500 && f7.status === 500 && c8.status === 200 && mid7.state === 'paid' && f8.status === 200 && !f8.body.again && end7.state === 'readonly', J([c7.status, f7.status, f7.body, c8.body, mid7.state, f8.body, end7.state]));
+      const c7 = await deliver(t7, p8.events[0]), mid7 = await seen(t7), f7 = await deliver(t7, back); S.failCancel = 0;
+      const end7 = await bill(t7);
+      ok('…and a refund of the new payment that comes in that moment is held at once: the team is read-only again', c7.status === 200 && mid7.state === 'paid' && f7.status === 200 && !f7.body.again && end7.state === 'readonly', J([c7.status, mid7.state, f7.status, f7.body, end7.state]));
     }
 
     /* ======== Stripe slow, Stripe showing nothing, a key of the other mode, a gap (review C8, C14, C18) ======== */
@@ -856,6 +882,20 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       S.slow = 6000; const t0 = Date.now(), hook = deliver(t, S.ev('customer.subscription.updated', S.out.subOut(p.s), p.s.id)); await sleep(800);
       const t1 = Date.now(), inv = await t.admin.invite('slow@crew.example'), tookInvite = Date.now() - t1, r = await hook, tookHook = Date.now() - t0; S.slow = 0;
       ok('Stripe is given 5 seconds to answer: a slower answer is a refusal (500, so Stripe sends the event again), and while the team waits for Stripe nobody else waits: an invitation (a log entry) goes through at once (review C18)', r.status === 500 && tookHook >= 4500 && tookHook < 5900 && !!inv.mid && tookInvite < 2000 && (await seen(t)).state === 'paid', J([r.status, tookHook, tookInvite]));
+      // A cancellation is Stripe's slowest write, and the team's queue does not wait for it either (review 24): the team
+      // decides in its queue what is to be cancelled, and the cancellation is made after it, before the event is answered.
+      const q = await newTeam(), pq = await pays(q); await all(q, pq.events); await q.admin.sync();
+      const strayQ = S.pay({ ref: q.tid + crypto.randomBytes(12).toString('base64url'), link: links.base, kind: 'base', tid: q.tid, at: org.now(), counted: false });
+      S.slowCancel = 3000; const hookQ = deliver(q, strayQ.events[0]); await sleep(800);
+      const q1 = Date.now(), invQ = await q.admin.invite('queue@crew.example'), tookQ = Date.now() - q1, rq = await hookQ; S.slowCancel = 0;
+      ok('while Stripe takes 3 seconds to cancel a payment that pays for nothing, nobody\'s write waits for it: an invitation (a log entry) goes through at once, and the subscription is cancelled before the event is answered (review 24)', rq.status === 200 && rq.body.ignored === 'no-ticket' && strayQ.s.status === 'canceled' && invQ.res.status === 200 && tookQ < 1500, J([rq.status, rq.body, strayQ.s.status, invQ.res.status, tookQ]));
+      // Stripe fails the cancellation: the event is taken all the same, and the cancellation waits in the team's own
+      // queue of cancellations, which its alarm tries again, later each time, until Stripe answers.
+      const rt = await newTeam(), prt = await pays(rt); await all(rt, prt.events);
+      const strayR = S.pay({ ref: rt.tid + crypto.randomBytes(12).toString('base64url'), link: links.base, kind: 'base', tid: rt.tid, at: org.now(), counted: false });
+      S.failCancel = 500; const rr = await deliver(rt, strayR.events[0]), waitR = await org.peek({ team: rt.tid }); await org.alarm({ team: rt.tid }); const stillR = (await org.peek({ team: rt.tid })).count.cancelq; S.failCancel = 0;
+      await go(3 * MIN); await tick(rt); const doneR = await org.peek({ team: rt.tid }), owedR = (await owedList()).filter(x => x.sub === strayR.s.id);
+      ok('…when Stripe fails the cancellation the event is still taken (200); the cancellation waits in the team\'s queue of cancellations, is not tried again before its time, and the alarm makes it once Stripe answers: once on the owner\'s list, nothing more', rr.status === 200 && rr.body.ignored === 'no-ticket' && waitR.count.cancelq === 1 && stillR === 1 && doneR.count.cancelq === 0 && strayR.s.status === 'canceled' && owedR.length === 1 && owedR[0].why === 'no-ticket' && prt.s.status === 'active', J([rr.status, rr.body, waitR.count, stillR, doneR.count, strayR.s.status, owedR]));
       // A refund that comes while the checkout's own read of Stripe has not got through is refused, never dropped.
       const g = await newTeam(), pg = await pays(g), rf = S.refund(pg.i).events[0]; S.down = 500; S.downFor = /^subscriptions/;
       const c1 = await deliver(g, pg.events[0]), f1 = await deliver(g, rf); S.down = 0; S.downFor = null;
@@ -986,6 +1026,9 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       // POST /t/:t/end with a fresh code and the signed `end` entry, as the admin's Vdex sends it.
       const endTeam = async (t, entry) => { const asked = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: t.admin.ip, body: { email: t.admin.email, purpose: 'forget' } }); return t.admin.api('POST', t.T + '/end', { entry, code: await org.codeFor(t.admin.email, { after: asked - 50 }) }); };
       const t = await newTeam(), p = await pays(t), seats = await (async () => { await all(t, p.events); const q = await pays(t, 'seats', { qty: 2 }); await all(t, q.events); return q; })(); await t.admin.sync();
+      // Each Add seats is a subscription of its own, and deleting a team cancels each one: a team holds at most so many.
+      await org.set({ limits: { seatSubsMax: 1 } }); const capped = await t.admin.api('POST', t.T + '/buy', { kind: 'seats' }); await org.set({ limits: { seatSubsMax: null } }); const uncapped = await t.admin.api('POST', t.T + '/buy', { kind: 'seats' });
+      ok('a team holds at most so many seat subscriptions (20; here 1): Add seats is then refused (400, `seat-subs`), so deleting a team makes a bounded number of cancellations (review 24)', capped.status === 400 && capped.body.why === 'seat-subs' && uncapped.status === 200, J([capped.status, capped.body, uncapped.status]));
       const ended = await endTeam(t, await t.admin.entry('end', {})), owed = (await owedList()).filter(r => r.tid === t.tid);
       ok('when its admin deletes a team the server first cancels every subscription the team has at Stripe, at once: nobody is charged for a team that is gone', ended.status === 200 && p.s.status === 'canceled' && seats.s.status === 'canceled' && S.cancelled.includes(p.s.id) && S.cancelled.includes(seats.s.id) && !(await org.peek({ meter: 1 })).subs.some(r => r.tid === t.tid), J([ended.body, p.s.status, seats.s.status]));
       ok('…the server refunds nothing: what was paid for the time not used is on the owner\'s list (team, subscription, the amount and the day as Stripe gives them), and the log names the team and no more', owed.length === 2 && owed.every(r => r.why === 'ended' && r.currency === 'usd' && Math.abs(r.paid - t.at) < HOUR) && owed.find(r => r.sub === p.s.id).amount === 100000 && owed.find(r => r.sub === seats.s.id).amount === 20000 && org.logs.filter(l => l.message === 'org owed ' + t.tid).length === 2 && !org.logs.some(l => l.message.includes(p.s.id) || l.message.includes(seats.s.id)), J(owed));
@@ -1033,6 +1076,19 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const a = await newTeam(), pa = await pays(a); await all(a, pa.events); await a.admin.sync();
       S.failCancel = 429; const busyA = await endTeam(a, await a.admin.entry('end', {})), keptA = await org.peek({ team: a.tid }); S.failCancel = 0;
       ok('a cancellation Stripe answers "too many requests" (429) is not a refusal but a wait: the admin\'s delete is refused (500), and the team and its subscription stay, for the admin to try again', busyA.status === 500 && keptA.head !== null && !keptA.going && pa.s.status === 'active', J([busyA.status, keptA.head, pa.s.status]));
+      // Stripe fails part way through the cancellations (review 24): the team stays and takes writes again, and the admin
+      // is told which of its subscriptions were cancelled already; the next try cancels the rest and deletes the team.
+      const eh = await newTeam(), peh = await pays(eh); await all(eh, peh.events); const qeh = await pays(eh, 'seats', { qty: 2 }); await all(eh, qeh.events); await eh.admin.sync();
+      S.failCancelFor = new Set([qeh.s.id]); const half = await endTeam(eh, await eh.admin.entry('end', {})); S.failCancelFor = null;
+      const keptEh = await org.peek({ team: eh.tid }), afterEh = await eh.admin.invite('after@crew.example'), doneEh = await endTeam(eh, await eh.admin.entry('end', {}));
+      ok('if Stripe fails part way through an admin\'s delete, the team stays (500), its writes are taken again, and the admin is told which subscriptions were cancelled already; the next try cancels the rest and deletes it', half.status === 500 && J(half.body.cancelled) === J([peh.s.id]) && peh.s.status === 'canceled' && keptEh.head !== null && !keptEh.going && afterEh.res.status === 200 && doneEh.status === 200 && qeh.s.status === 'canceled', J([half.status, half.body, peh.s.status, keptEh.going, afterEh.res.status, doneEh.status, qeh.s.status]));
+      // While the delete waits for Stripe, the team's writes are refused at once, never held in its queue.
+      const w = await newTeam(), pw = await pays(w); await all(w, pw.events); await w.admin.sync(); const entryW = await w.admin.entry('end', {});
+      const askedW = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: w.admin.ip, body: { email: w.admin.email, purpose: 'forget' } }); const codeW = await org.codeFor(w.admin.email, { after: askedW - 50 });
+      S.slowCancel = 4000; const endW = w.admin.api('POST', w.T + '/end', { entry: entryW, code: codeW }); await sleep(1200);
+      const w1 = Date.now(), invW = await w.admin.invite('during@crew.example'), buyW = await w.admin.api('POST', w.T + '/buy', { kind: 'seats' }), pushW = await w.admin.push('booking:bend', { id: 'bend', title: 'A shoot', date: '2027-01-10' }), tookW = Date.now() - w1, rw = await endW; S.slowCancel = 0;
+      const pushRefused = (pushW.status === 429 && pushW.body.why === 'ending') || (!!pushW.result && pushW.result.error === 'busy' && pushW.result.why === 'ending');
+      ok('while an admin\'s delete waits for Stripe to cancel, the team\'s writes (a log entry, a record, a Buy) are refused at once (429 `busy`, why `ending`, with a time to try again), never held in its queue; then the delete goes through (review 24)', rw.status === 200 && invW.res.status === 429 && invW.res.body.why === 'ending' && invW.res.body.retry > 0 && buyW.status === 429 && buyW.body.why === 'ending' && pushRefused && tookW < 2000 && pw.s.status === 'canceled', J([rw.status, invW.res.status, invW.res.body, buyW.status, pushW.status, pushW.result, tookW, pw.s.status]));
       S.failCancel = 400; const endA = await endTeam(a, await a.admin.entry('end', {})); S.failCancel = 0;
       const owedA = (await owedList()).filter(r => r.tid === a.tid), toldA = org.mail.filter(m => m.to === a.admin.email && /still being charged/.test(m.subject));
       ok('if Stripe refuses a cancellation with any refusal of its own (here 400, not 403) the admin\'s delete goes through all the same: the owner\'s list says the subscription is still being charged, and the admin gets the email that says how to stop it', endA.status === 200 && (await org.peek({ team: a.tid })).going !== undefined && pa.s.status === 'active' && owedA.length === 1 && owedA[0].why === 'uncancelled' && toldA.length === 1 && org.logs.some(l => l.message === 'org stripe 400 cancel') && org.logs.some(l => l.message === 'org subscription-outlives-team ' + a.tid), J([endA.status, endA.body, owedA, toldA.length]));
@@ -1063,13 +1119,14 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('an admin whose share of the team\'s day is used up is refused what does not put the team right (`busy-day`), still has the billing look, and still deletes the team: the `end` is not refused for the day once its subscription has been cancelled', joinsD.status === 429 && joinsD.body.error === 'busy-day' && lookD.status === 200 && endD.status === 200 && phd.s.status === 'canceled' && (await org.peek({ team: hd.tid })).going !== undefined, J([joinsD.status, lookD.status, lookD.body.error, endD.status, endD.body, phd.s.status]));
 
       // The alarm finds a payment whose event is late, and Stripe fails the cancellation of the older base that was
-      // refunded: nothing of that payment is kept, so when its event comes the payment is taken whole, the old base is
-      // cancelled and the ticket is spent. Never half: the new base counted and the old one charged again next year.
+      // refunded: the payment is taken, and the cancellation waits in the team's queue of cancellations (review 24); when
+      // the payment's event comes the cancellation is tried again at once. Never half: the new base counted and the old
+      // one forgotten, to be charged again next year.
       const f = await newTeam({ trial: false }), pf = await pays(f); await all(f, pf.events); await deliver(f, S.refund(pf.i).events[0]); await org.flush(); // (the alarm the refund set runs before anyone can buy again)
       const kf = await ticket(f), pg = S.pay({ ref: kf.ref, link: links.base, kind: 'base', tid: f.tid, at: org.now() });
-      await go(6 * MIN); S.failCancel = 503; await tick(f); S.failCancel = 0; const midF = await seen(f);
+      await go(6 * MIN); S.failCancel = 503; await tick(f); S.failCancel = 0; const midF = await seen(f), qF = (await org.peek({ team: f.tid })).count.cancelq, oldF = pf.s.status;
       const rf = await deliver(f, pg.events[0]), endF = await bill(f), pageF = await org.fetch(kf.p);
-      ok('when the alarm takes a payment whose event is late and Stripe fails to cancel the refunded older base, nothing of it is kept; when its event comes the payment is taken whole: the old base cancelled, the new one the team\'s, the ticket spent', midF.state === 'readonly' && rf.status === 200 && rf.body.sub === 'base' && pf.s.status === 'canceled' && endF.state === 'paid' && endF.base.sub === pg.s.id && pageF.status === 409 && /This payment is done/.test(String(pageF.body)), J([midF.state, rf.body, pf.s.status, endF.state, pageF.status]));
+      ok('when the alarm takes a payment whose event is late and Stripe fails to cancel the refunded older base, the payment is taken and the cancellation waits in the team\'s queue; when its event comes the cancellation is made: the old base cancelled, the new one the team\'s, the ticket spent (review 24)', midF.state === 'paid' && qF === 1 && oldF === 'active' && rf.status === 200 && rf.body.sub === 'base' && pf.s.status === 'canceled' && endF.state === 'paid' && endF.base.sub === pg.s.id && pageF.status === 409 && /This payment is done/.test(String(pageF.body)), J([midF.state, rf.body, pf.s.status, endF.state, pageF.status]));
       // Stripe refused to cancel the refunded base when the new one was taken; a later event of the new payment (here
       // the checkout's "payment succeeded") tries again.
       const g = await newTeam({ trial: false }), pgg = await pays(g); await all(g, pgg.events); await deliver(g, S.refund(pgg.i).events[0]);
@@ -1119,6 +1176,58 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('an over-seats warning that waited for room past the day it names is taken out of the queue at that moment: it is not sent, and the team\'s devices are not told an email failed (review 2, C21)', !!overO.over && Math.max(...queuedO) >= 1 && leftO === 0 && mailTo(o, /more members than seats/).length === 0 && !notesO.some(n => n.kind === 'mail-failed'), J([Math.max(...queuedO), leftO, notesO]));
     }
 
+    /* ====== a cancellation that waited for Stripe is looked at again before it is made (the final review of X4) ====== */
+    {
+      const endTeam = async (t, entry) => { const asked = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: t.admin.ip, body: { email: t.admin.email, purpose: 'forget' } }); return t.admin.api('POST', t.T + '/end', { entry, code: await org.codeFor(t.admin.email, { after: asked - 50 }) }); };
+      const queued = async t => (await org.peek({ team: t.tid })).count.cancelq;
+      // The deletion day decides to cancel a base Stripe still shows as unpaid; Stripe does not answer. Before the try
+      // that would make it, the buyer pays the open invoice at Link, and its events come: the team is paid, and the
+      // cancellation is no longer made.
+      const d = await newTeam(); await go(15 * DAY); const pd = await pays(d); await all(d, pd.events); await all(d, S.fail(pd.s).events); await all(d, S.end(pd.s, 'unpaid').events);
+      const rod = await bill(d); await to(rod.deleteOn + MIN); S.failCancel = 503; await tick(d); S.failCancel = 0; const waitD = await org.peek({ team: d.tid }), qD = waitD.count.cancelq;
+      await go(10 * MIN); const rd = await all(d, S.recover(pd.s).events); await go(10 * MIN); await tick(d); await tick(d);
+      const endD = await bill(d), owedD = (await owedList()).filter(r => r.sub === pd.s.id);
+      ok('a deletion-day cancellation Stripe did not answer is not made once the team has paid meanwhile (the open invoice paid at Link): the subscription runs on, the team is paid and kept, nothing waits in its queue of cancellations, and nothing is on the owner\'s list', rod.state === 'readonly' && waitD.head !== null && qD === 1 && rd.every(r => r.status === 200) && pd.s.status === 'active' && endD.state === 'paid' && endD.deleteOn === null && (await org.peek({ team: d.tid })).head !== null && (await queued(d)) === 0 && owedD.length === 0, J([rod.state, qD, rd.map(r => r.status), pd.s.status, endD.state, owedD]));
+      // …and the same when the payment's event is lost: the alarm asks Stripe on the deletion day before any try.
+      const dl = await newTeam(); await go(15 * DAY); const pdl = await pays(dl); await all(dl, pdl.events); await all(dl, S.fail(pdl.s).events); await all(dl, S.end(pdl.s, 'unpaid').events);
+      const rodl = await bill(dl); await to(rodl.deleteOn + MIN); S.failCancel = 503; await tick(dl); S.failCancel = 0; const qDl = await queued(dl);
+      S.recover(pdl.s); await go(10 * MIN); await tick(dl); await tick(dl); const endDl = await bill(dl);
+      ok('…and when the payment\'s event never comes, the alarm that would try again asks Stripe first: the team is paid and kept, its subscription runs on', qDl === 1 && pdl.s.status === 'active' && endDl.state === 'paid' && (await org.peek({ team: dl.tid })).head !== null && (await queued(dl)) === 0, J([qDl, pdl.s.status, endDl.state]));
+      // The admin's delete fails because Stripe does not answer: the admin is told nothing has ended, and nothing then
+      // does: no later alarm or event cancels the team's subscription, and the owner's list owes nothing for it.
+      const e = await newTeam(), pe = await pays(e); await all(e, pe.events); await e.admin.sync();
+      S.failCancel = 503; const failE = await endTeam(e, await e.admin.entry('end', {})); S.failCancel = 0; const qE = await queued(e);
+      await go(30 * MIN); await tick(e); await deliver(e, S.ev('customer.subscription.updated', S.out.subOut(pe.s), pe.s.id)); await go(7 * HOUR); await tick(e);
+      const endE = await bill(e), owedE = (await owedList()).filter(r => r.sub === pe.s.id);
+      ok('an admin\'s delete that fails because Stripe does not answer ("nothing has ended") leaves nothing to be cancelled later: the subscription runs on through the team\'s alarms and Stripe\'s events, the team stays paid, and the owner\'s list owes nothing for it', failE.status === 500 && J(failE.body.cancelled) === '[]' && qE === 0 && pe.s.status === 'active' && endE.state === 'paid' && owedE.length === 0 && (await queued(e)) === 0, J([failE.status, failE.body, qE, pe.s.status, endE.state, owedE]));
+      // A delete that fails part way: what was cancelled stays cancelled (the admin is told which), the rest runs on.
+      const h = await newTeam(), ph = await pays(h); await all(h, ph.events); const qh = await pays(h, 'seats', { qty: 2 }); await all(h, qh.events); await h.admin.sync();
+      S.failCancelFor = new Set([qh.s.id]); const half = await endTeam(h, await h.admin.entry('end', {})); S.failCancelFor = null;
+      await go(7 * HOUR); await tick(h); const owedH = (await owedList()).filter(r => r.sub === qh.s.id);
+      ok('…and one that fails part way leaves the subscriptions it did not cancel running, through later alarms, with nothing on the owner\'s list for them', half.status === 500 && J(half.body.cancelled) === J([ph.s.id]) && ph.s.status === 'canceled' && qh.s.status === 'active' && owedH.length === 0 && (await queued(h)) === 0, J([half.status, half.body, qh.s.status, owedH]));
+      // A refunded older base whose cancellation still waits for Stripe when the admin's delete fails: the delete takes
+      // back only what it decided itself; the older base is still cancelled once Stripe answers.
+      const rb = await newTeam({ trial: false }), prb = await pays(rb); await all(rb, prb.events); await deliver(rb, S.refund(prb.i).events[0]); await org.flush();
+      const krb = await ticket(rb), pnb = S.pay({ ref: krb.ref, link: links.base, kind: 'base', tid: rb.tid, at: org.now() });
+      S.failCancelFor = new Set([prb.s.id]); await all(rb, pnb.events); S.failCancelFor = null; const qRb = await queued(rb);
+      S.failCancel = 503; const failRb = await endTeam(rb, await rb.admin.entry('end', {})); S.failCancel = 0;
+      await go(7 * HOUR); await tick(rb); const endRb = await bill(rb);
+      ok('…and a cancellation decided for another reason before a delete that failed (a refunded older base) is still made: the delete takes back only its own', qRb === 1 && failRb.status === 500 && prb.s.status === 'canceled' && pnb.s.status === 'active' && endRb.state === 'paid' && (await queued(rb)) === 0, J([qRb, failRb.status, prb.s.status, pnb.s.status, endRb.state]));
+      // A cancellation Stripe did not answer, and then nothing is on sale (the owner unset the Buy address): no billing
+      // deadline runs meanwhile, but the cancellation already decided is still made by the team's alarm.
+      const fz = await newTeam(), pfz = await pays(fz); await all(fz, pfz.events);
+      const strayZ = S.pay({ ref: fz.tid + crypto.randomBytes(12).toString('base64url'), link: links.base, kind: 'base', tid: fz.tid, at: org.now(), counted: false });
+      S.failCancel = 500; const rz = await deliver(fz, strayZ.events[0]); S.failCancel = 0; const qz = await queued(fz);
+      await org.set({ vars: { ...SHOP, ORG_BUY_URL: '' } }); await go(3 * MIN); await tick(fz); const doneZ = await org.peek({ team: fz.tid }); await org.set({ vars: SHOP });
+      ok('while nothing is on sale (no billing deadline runs) a cancellation Stripe did not answer is still made by the team\'s alarm, not left to be charged again', rz.status === 200 && qz === 1 && !!doneZ.unsoldAt && doneZ.count.cancelq === 0 && strayZ.s.status === 'canceled' && pfz.s.status === 'active', J([rz.status, qz, doneZ.unsoldAt, doneZ.count.cancelq, strayZ.s.status]));
+      // A team made before the cancellation queue came (a beta team), that no device opens: its alarm alone makes what
+      // it lacks, and the team is still deleted on its day.
+      const o = await newTeam({ trial: false }), roo = await bill(o); const made = await org.fetch('/_test/old?team=' + o.tid, { method: 'POST' });
+      await to(roo.deleteOn + MIN); const errs0 = org.logs.filter(l => l.message === 'org alarm server ' + o.tid).length; await tick(o); await sleep(300); await org.settle();
+      const goneO = await org.peek({ team: o.tid }), errsO = org.logs.filter(l => l.message === 'org alarm server ' + o.tid).length - errs0;
+      ok('a team made before the cancellation queue, woken only by its alarm, makes the queue itself: its alarm does not fail, and the team is deleted on its day with its last email', made.status === 200 && !made.body.tables.includes('cancelq') && roo.state === 'unpaid' && errsO === 0 && goneO.head === null && mailTo(o, /has been deleted/).length === 1, J([made.body.tables, roo.state, errsO, goneO.head]));
+    }
+
     /* ================================ prices with tax (§12.6) ================================ */
     {
       const at = async country => { const r = await org.mf.dispatchFetch(org.url + '/org/price', { cf: { country } }); return { status: r.status, cache: r.headers.get('cache-control'), body: await r.json() }; };
@@ -1140,7 +1249,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const m0 = org.mail.length, sock = await warn.admin.live();
       await org.set({ vars: { ORG: 'closed' } });
       const shut = await warn.admin.api('GET', warn.T + '/billing'), shutBuy = await org.fetch('/org/price'), shutAdmin = await adminPost(await signed({ op: 'totals' }));
-      ok('ORG=closed: billing, the price and the owner\'s tools answer `closed` (503) like every other route', [shut, shutBuy, shutAdmin].every(r => r.status === 503 && r.body.error === 'closed'), J([shut.body, shutBuy.body, shutAdmin.body]));
+      ok('ORG=closed: billing and the price answer `closed` (503) like every other route; the owner\'s tools still answer (the wind-down needs them: spec 142 j)', [shut, shutBuy].every(r => r.status === 503 && r.body.error === 'closed') && shutAdmin.status === 200 && shutAdmin.body.ok === true, J([shut.body, shutBuy.body, shutAdmin.status, shutAdmin.body]));
       for (const t of [warn, end, del, cut]) await org.alarm({ team: t.tid }); const stopAt = org.now(), bye = await sock.wait('bye');
       await go(10 * DAY); S.end(cutPay.s, 'unpaid'); for (const t of [warn, end, del, paidHere]) { await org.alarm({ team: t.tid }); await org.alarm({ team: t.tid }); } await org.settle();
       const held = await Promise.all([warn, end, del].map(t => org.peek({ team: t.tid })));
@@ -1213,6 +1322,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
         'two lots of seats, one refunded in full': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 2 }), q2 = await pays(t, 'seats', { qty: 4 }); return [...q.events, ...q2.events, ...S.refund(q.i).events]; },
         'seats that end while the base renews': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 3 }); return [...q.events, ...S.end(q.s, 'canceled', org.now()).events, ...S.renew(p.s).events]; },
         'a payment with no ticket beside a real one': async t => { const p = await pays(t), x = S.pay({ ref: t.tid + crypto.randomBytes(12).toString('base64url'), link: links.base, kind: 'base', tid: t.tid, at: org.now(), counted: false }); return [...p.events, ...x.events, ...S.refund(x.i).events]; },
+        'a base on a trial at Stripe\'s end (paid at 0): not paid for': async t => (await pays(t, 'base', { status: 'trialing' })).events,
+        'a base on a trial at Stripe\'s end (paid at 0), then its first payment': async t => { const p = await pays(t, 'base', { status: 'trialing' }); return [...p.events, ...S.renew(p.s).events]; },
         'a first payment that never arrives': async t => { const p = await pays(t, 'base', { status: 'incomplete', paid: 'unpaid' }); return [...p.events.slice(0, 2), ...S.end(p.s, 'incomplete_expired').events]; },
       };
       const rng = seeded(138), stale = [];
@@ -1308,8 +1419,14 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const n1 = sent.length; await page.fill('#teamsub', 'not a subscription'); const m12 = await press('#teamowedone');
       await page.fill('#teamsub', mineOwed.sub); const m13 = await press('#teamowedone'), o13 = await out(), doneNote = JSON.parse(JSON.parse(sent[sent.length - 1].body).data);
       ok('…"Taken care of" takes one subscription off the list by a signed request naming it (and something that is not a subscription is not sent); the list then no longer has it, and nothing was asked of Stripe', /begins sub_/.test(m12) && sent.length === n1 + 1 && /is off the list/.test(m13) && doneNote.op === 'owed-done' && doneNote.sub === mineOwed.sub && !o13.includes(mineOwed.sub) && !(await owedList()).some(x => x.sub === mineOwed.sub), m12 + ' | ' + m13 + ' | ' + o13.slice(0, 200));
+      // "Email every admin": a fixed kind and a date, signed, and nothing else; a last day under 60 days ahead is refused
+      // (nobody is emailed here: the emails themselves are spec 142 k's).
+      const n2 = sent.length, m0 = org.mail.length; await page.fill('#teamnoticedate', ''); const m14 = await press('#teamnotice');
+      await page.selectOption('#teamnoticekind', 'service-notice'); await page.fill('#teamnoticedate', new Date(Date.now() + 50 * DAY).toISOString().slice(0, 10)); const m15 = await press('#teamnotice'), allNote = sent.length > n2 ? JSON.parse(JSON.parse(sent[sent.length - 1].body).data) : {};
+      ok('"Email every admin" sends nothing without a date; with one it asks first, then sends a signed request with the kind, the date and the words, and nothing else; a last day under 60 days ahead is refused in words, and nobody is emailed',
+        /last day/.test(m14) && sent.length === n2 + 1 && asked.some(a => /closes after/.test(a)) && allNote.op === 'notice-all' && allNote.kind === 'service-notice' && allNote.confirm === 'email every admin' && Object.keys(allNote).sort().join() === 'at,confirm,date,kind,op' && /at least 60 days/.test(m15) && org.mail.length === m0, m14 + ' | ' + m15 + ' | ' + J(allNote));
       // A key the server does not know, and teams switched off: words, not a code.
-      await org.set({ vars: { ORG: 'closed' } }); const m8 = await press('#teamtotals');
+      await org.set({ vars: { ORG: '' } }); const m8 = await press('#teamtotals'); // (while closed the owner's tools still answer: unset, they do not)
       await org.set({ vars: { ORG: 'on' } }); await go(11 * MIN); const m9 = await press('#teamtotals'); await to(Date.now());
       ok('with teams switched off the page says so; a request the server does not accept (this computer\'s clock 11 minutes out) gets words about the key and the clock', /switched off/.test(m8) && /did not accept the request/.test(m9) && /clock/.test(m9), m8 + ' | ' + m9);
       ok('no page errors', errors.filter(e => !/Failed to load resource|net::ERR/.test(e)).length === 0, errors.join(' | '));
@@ -1335,14 +1452,14 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('the days of each notice: the last week is 7 slots a day apart and none after; a slot is not sent twice; a deadline that moved starts its week again; the day-11 reminder is not sent once its day has gone', kindsAt({ told: { stopped: D - 183 * DAY } }, ro, D - 7 * DAY - 1) === '' && kindsAt({ told: { stopped: D - 183 * DAY } }, ro, D - 7 * DAY) === 'last-week:1' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D, n: 3 } }, ro, D - 4.5 * DAY) === '' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D, n: 3 } }, ro, D - 3.9 * DAY) === 'last-week:4' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D - DAY, n: 7 } }, ro, D - 1) === 'last-week:7' && kindsAt({ told: { stopped: D - 183 * DAY }, lw: { on: D, n: 7 } }, ro, D + 1) === ''
         && kindsAt({ told: { over0: D } }, over, D + 11 * DAY - 1) === '' && kindsAt({ told: { over0: D } }, over, D + 11 * DAY) === 'over-seats' && kindsAt({ told: { over0: D } }, over, D + 14 * DAY) === '' && kindsAt({ told: { over0: D, over11: D } }, over, D + 12 * DAY) === '' && kindsAt({}, over, D) === 'over-seats'
         && kindsAt({ told: { trialEnding: D } }, { state: 'trial', trialEnds: D }, D - DAY) === '' && kindsAt({ told: { trialEnding: D } }, { state: 'trial', trialEnds: D + 7 * DAY }, D + 5 * DAY) === 'trial-ending' && kindsAt({}, { state: 'trial', trialEnds: D }, D - 3 * DAY - 1) === '' && kindsAt({}, { state: 'paid' }, D) === '');
-      ok('the kinds of notice are the 8 the protocol lists (with the sign-in code, the invitation and the new-device email, 11 in all), and anything else is no email', NOTICES.length === 8 && NOTICES.every(k => proto.EMAILS.kinds.includes(k) && noticeMail(k, { ends: 0, deleteOn: 0, days: 2, members: 1, invitations: 0, seats: 1, readonlyOn: 0 }).subject.length > 10) && proto.EMAILS.kinds.length === 11 && noticeMail('nothing') === null && noticeMail('constructor') === null);
+      ok('the kinds of notice are the 11 the protocol lists (with the sign-in code, the invitation and the new-device email, 14 in all), and anything else is no email', NOTICES.length === 11 && NOTICES.every(k => proto.EMAILS.kinds.includes(k) && noticeMail(k, { ends: 0, deleteOn: 0, days: 2, members: 1, invitations: 0, seats: 1, readonlyOn: 0, last: 0, found: 0 }).subject.length > 10) && proto.EMAILS.kinds.length === 14 && noticeMail('nothing') === null && noticeMail('constructor') === null);
     }
     {
       const lines = stops.flatMap(h => h.logs.map(l => l.message)), text = lines.join('\n');
       const leaks = [...secrets].filter(s => text.includes(s));
       ok('nothing this run logged holds an email address, a token, Stripe\'s key, the webhook\'s secret, or an id of anything in Stripe', leaks.length === 0 && !/@[a-z0-9-]+\.example/i.test(text) && !/\b(sub|cus|cs_test|in|pi|ch|du|evt|plink)_[A-Za-z0-9]{8,}/.test(text) && !/whsec_|Bearer /.test(text), J(lines.filter(l => /@|sub_|cus_|evt_|whsec_/.test(l)).slice(0, 3)));
       const mine = lines.filter(l => /^org (webhook|stripe|alarm|owed|subscription-outlives-team|buy|buyTicket|billing|price|admin) /.test(l)), TID = 't_[A-Za-z0-9_-]{22}';
-      const known = new RegExp(`^org webhook (no-ticket ${TID}|second-base ${TID}|team-ended ${TID}|shape|mode|unauthorised|too-large|server|not-ready)$|^org stripe (\\d{3}|unreachable) (checkout|subscriptions|invoices|invoice_payments|cancel)$|^org alarm (subscription-missing|deleted-untold) ${TID}$|^org (owed|subscription-outlives-team) ${TID}$|^org (buyTicket|billing) (forbidden|apps|bad-request|not-ready|closed|removed|ended|unauthorised|busy|busy-day)( ${TID})?$|^org (buy|price|admin) (not-ready|closed|busy|unauthorised|bad-request|not-found)$`);
+      const known = new RegExp(`^org webhook (no-ticket ${TID}|second-base ${TID}|seats-max ${TID}|team-ended ${TID}|shape|mode|unauthorised|too-large|server|not-ready)$|^org stripe (\\d{3}|unreachable) (checkout|subscriptions|invoices|invoice_payments|cancel)$|^org alarm (subscription-missing|deleted-untold) ${TID}$|^org (owed|subscription-outlives-team) ${TID}$|^org (buyTicket|billing) (forbidden|apps|bad-request|not-ready|closed|removed|ended|unauthorised|busy|busy-day)( ${TID})?$|^org (buy|price|admin) (not-ready|closed|busy|unauthorised|bad-request|not-found)$`);
       ok('…and every line billing wrote is a refusal or an error by its name and, at most, a team\'s id: never a line for an event that was simply taken', mine.length > 5 && mine.every(l => known.test(l)), J([...new Set(mine.filter(l => !known.test(l)))].slice(0, 8)));
     }
     {

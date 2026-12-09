@@ -18,12 +18,18 @@
 //                 lock's encrypted vault with the other secret links (js/lock.js SEALED) whenever Vdex is locked or
 //                 hidden, when nothing is written here (L() reads it again, and saves what waited, once it is back)
 //   logi-xcal-ev  the events last read from each, for drawing them at once and offline: { [id]: { at, ev: [[uid,
-//                 title, allDay, s, e, loc, desc, free], …] } }, kept under about 1.5 MB (descriptions are cut first)
+//                 title, allDay, s, e, loc, desc, free], …] } }, kept under about 600 000 characters, descriptions cut to 500 (a
+//                 work calendar of long meeting invitations must never crowd the bookings out of the browser's few MB;
+//                 the full text is read again on opening), and taken off the disk when the browser refuses it.
+//                 With a PIN it is taken off the disk whenever Vdex is locked or hidden (js/lock.js DROPPED: too big
+//                 to keep in the vault, and read again in a moment); a window that still has them writes them back
+//                 once it is unlocked, and a start reads again each calendar it has no events for
 import { h, sheet, toast, parseISO, ymd, fmtLong, fmtShort, pad } from './util.js';
 import * as native from './native.js';
 import { endOf, isSealed } from './store.js';
+import { phoneLink } from './calendar.js';
 
-const KEY = 'logi-xcal', CACHE = 'logi-xcal-ev', CAP = 1.5e6, DAY = 864e5;
+const KEY = 'logi-xcal', CACHE = 'logi-xcal-ev', CAP = 6e5, DESC = 500, DAY = 864e5;
 const BACK = 60 * DAY, AHEAD = 400 * DAY;     // the window of events kept: 60 days back, 400 ahead
 const OFTEN = 15 * 60e3, SOON = 2 * 60e3;      // read again every 15 minutes while open; on opening or coming back, after 2
 // The colours: mid tones that read as a stripe and a tint on the dark and the light card alike (each block's words are
@@ -34,21 +40,24 @@ const colourOk = c => COLOURS.some(x => x[0] === c);
 /* ------------------------------- the list, kept on this device ------------------------------- */
 const read = (k, fallback) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? fallback : v; } catch { return fallback; } };
 const write = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
-const listOf = raw => { let v = null; try { v = JSON.parse(raw); } catch { /* damaged */ } return Array.isArray(v) ? v.filter(c => c && typeof c.id === 'string' && (c.kind === 'phone' ? typeof c.phone === 'string' : typeof c.url === 'string')) : []; };
+// Only a colour of the list is ever drawn (it goes into a style), whatever the storage holds.
+const listOf = raw => { let v = null; try { v = JSON.parse(raw); } catch { /* damaged */ } return Array.isArray(v) ? v.filter(c => c && typeof c.id === 'string' && (c.kind === 'phone' ? typeof c.phone === 'string' : typeof c.url === 'string')).map(c => (colourOk(c.colour) ? c : { ...c, colour: COLOURS[7][0] })) : []; };
 const rawList = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
 // The list as kept: listRaw is the text last read or written. While the lock has sealed it away (store.isSealed) the
 // one in memory carries on and nothing is written in plain; once it is back, what waited is saved, and a list changed
 // meanwhile in another tab is taken.
-let list = [], listRaw, waiting = false;
+let list = [], listRaw, waiting = false, wasSealed = false;
 const L = () => {
-  if (isSealed()) return list;
-  if (waiting) { waiting = false; saveList(); saveEvents(); return list; }
+  if (isSealed()) { wasSealed = true; return list; }
+  if (waiting) { waiting = false; wasSealed = false; saveList(); saveEvents(); return list; }
   const raw = rawList();
-  if (raw !== listRaw) { listRaw = raw; list = listOf(raw); events = null; memo = null; version++; }
+  if (raw !== listRaw) { listRaw = raw; list = listOf(raw); held = events || held; events = null; memo = null; version++; }
+  if (wasSealed) { wasSealed = false; if (events && events.size) saveEvents(); } // the lock took the events off the disk: put back what this window has
   return list;
 };
 const sealedNow = () => (isSealed() ? (waiting = true) : false);
-function saveList() { if (sealedNow()) return; write(KEY, list.length ? list : null); listRaw = rawList(); } // what the disk took: a write it refused keeps the list in memory
+// The lock's vault follows (vdex-secrets): its copy then holds the list as it is, so closing Vdex seals at once.
+function saveList() { if (sealedNow()) return; write(KEY, list.length ? list : null); listRaw = rawList(); try { dispatchEvent(new Event('vdex-secrets')); } catch { /* no page */ } } // what the disk took: a write it refused keeps the list in memory
 export const calendars = () => L().map(c => ({ ...c }));
 const byId = id => list.find(c => c.id === id);
 const subs = new Set();
@@ -58,6 +67,10 @@ export const onOutside = fn => { subs.add(fn); return () => subs.delete(fn); };
 
 // The events, by calendar: read from logi-xcal-ev the first time they are wanted.
 let events = null; // Map id → [{ id, cal, uid, title, allDay, s, e, loc, desc, free }]
+// What this window held when another window changed the list: a calendar the disk has no events for (over the size
+// kept, or the other window's copy was smaller) keeps this window's, rather than being read again at once (and the
+// other window then doing the same: a read a minute for as long as both are open).
+let held = null;
 const unpack = (cal, a) => ({ cal, uid: a[0], title: a[1], allDay: !!a[2], s: a[3], e: a[4], loc: a[5] || '', desc: a[6] || '', free: !!a[7] });
 const pack = x => [x.uid, x.title, x.allDay ? 1 : 0, x.s, x.e, x.loc, x.desc, x.free ? 1 : 0];
 function allEvents() {
@@ -65,18 +78,20 @@ function allEvents() {
   if (events) return events;
   events = new Map();
   const c = read(CACHE, {});
-  for (const cal of cals) { const got = c && c[cal.id]; if (got && Array.isArray(got.ev)) events.set(cal.id, got.ev.filter(Array.isArray).map(a => unpack(cal.id, a))); }
+  for (const cal of cals) { const got = c && c[cal.id]; if (got && Array.isArray(got.ev)) events.set(cal.id, got.ev.filter(Array.isArray).map(a => unpack(cal.id, a))); else if (held && held.has(cal.id)) events.set(cal.id, held.get(cal.id)); }
+  held = null;
   return events;
 }
 // Kept under CAP: long descriptions are cut, then (rarely) a calendar's events are kept for this visit only.
 function saveEvents() {
   if (sealedNow()) return;
   const out = {};
-  for (const [id, evs] of allEvents()) out[id] = { at: (byId(id) || {}).at || 0, ev: evs.map(pack) };
+  for (const [id, evs] of allEvents()) if (byId(id)) out[id] = { at: byId(id).at || 0, ev: evs.map(pack) }; // only the calendars still on the list (one removed mid-read is not)
+  for (const v of Object.values(out)) for (const a of v.ev) if (a[6] && a[6].length > DESC) a[6] = a[6].slice(0, DESC) + '…';
   let text = JSON.stringify(out);
-  if (text.length > CAP) { for (const v of Object.values(out)) for (const a of v.ev) if (a[6] && a[6].length > 300) a[6] = a[6].slice(0, 300) + '…'; text = JSON.stringify(out); }
+  if (text.length > CAP) { for (const v of Object.values(out)) for (const a of v.ev) if (a[6]) a[6] = ''; text = JSON.stringify(out); }
   while (text.length > CAP) { const big = Object.keys(out).sort((a, b) => out[b].ev.length - out[a].ev.length)[0]; if (!big) break; delete out[big]; text = JSON.stringify(out); }
-  try { if (Object.keys(out).length) localStorage.setItem(CACHE, text); else localStorage.removeItem(CACHE); } catch { /* full: this visit only */ }
+  try { if (Object.keys(out).length) localStorage.setItem(CACHE, text); else localStorage.removeItem(CACHE); } catch { try { localStorage.removeItem(CACHE); } catch { /* none to free */ } } // full: this visit only, and the old copy goes, leaving its room to the bookings
 }
 
 /* ------------------------------- days ------------------------------- */
@@ -143,8 +158,12 @@ function spans({ date, endDate, start, end }) {
 }
 // The outside events (busy, not free) of the calendars that are on that a stretch of dates and times overlaps, soonest
 // first: [{ ev, name }]. For the booking page, the booking form and anything else that wants to know (the paste sheet).
+// An event with the booking's own name that starts when it does is the event the booking was made from (＋ Make a
+// booking from this), not a clash with it.
+const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 export function clashesWithOutside(range) {
   const sp = spans(range || {}); if (!sp.length || !shown().length) return [];
+  const title = range.title || '';
   const lo = sp[0][0], hi = sp[sp.length - 1][1], on = new Set(shown().map(c => c.id)), out = [];
   for (const [id, evs] of allEvents()) {
     if (!on.has(id)) continue;
@@ -152,12 +171,13 @@ export function clashesWithOutside(range) {
       if (ev.free) continue;
       const a = ev.allDay ? midnight(ev.s) : ev.s, b = ev.allDay ? midnight(ev.e) : Math.max(ev.e, ev.s + 1);
       if (b <= lo || a >= hi) continue;
+      if (title && a === sp[0][0] && same(ev.title, title)) continue;
       if (sp.some(([s, f]) => a < f && s < b)) out.push({ ev, name: nameOf(ev), at: a });
     }
   }
   return out.sort((p, q) => p.at - q.at).slice(0, 50);
 }
-const rangeOf = b => ({ date: b.date, endDate: endOf(b), start: b.start || '', end: b.end || '' });
+const rangeOf = b => ({ title: b.title || '', date: b.date, endDate: endOf(b), start: b.start || '', end: b.end || '' });
 // "⚠ Clashes with: Dentist (Home), Team meeting (Work)" under a booking's dates; each opens the event.
 export function clashNote(b, { make } = {}) {
   if (!b || b.status === 'Cancelled') return null;
@@ -175,7 +195,7 @@ export function watchForm() {
   const note = h('div', { class: 'warn small xc-form-clash', role: 'status', 'aria-live': 'polite', hidden: true });
   field.after(note);
   const look = () => {
-    const found = clashesWithOutside({ date: val('date'), endDate: val('endDate'), start: val('start'), end: val('end') });
+    const found = clashesWithOutside({ title: val('title'), date: val('date'), endDate: val('endDate'), start: val('start'), end: val('end') });
     note.hidden = !found.length;
     note.textContent = found.length ? `⚠ Clashes with: ${found.slice(0, 3).map(x => `${x.ev.title || 'Busy'} (${x.name}, ${whenText(x.ev)})`).join('; ')}${found.length > 3 ? ` and ${found.length - 3} more` : ''}` : '';
   };
@@ -239,7 +259,8 @@ async function fetchText(url) {
   if (d && typeof d.fetchCalendar === 'function') {
     const r = await d.fetchCalendar(url).catch(() => ({ error: 'unreachable' }));
     if (r && r.ok && typeof r.text === 'string') return r.text;
-    throw fail((r && r.error) || 'unreachable');
+    const code = (r && r.error) || 'unreachable';
+    throw fail(navigator.onLine === false && (code === 'unreachable' || code === 'timeout') ? 'offline' : code);
   }
   if (native.isApp && native.http && native.http.available()) {
     const u = httpsOf(url); if (!/^https:\/\//i.test(u)) throw fail('not-https');
@@ -268,8 +289,11 @@ async function readLink(url) {
 }
 // The phone's own calendars (EventKit): the events of the ones chosen. Vdex's own calendar, and its own events, are left out.
 const VDEX_EVENT = /vdex\.crowmade\.app\/\?event=/i;
+// Vdex's own "Vdex bookings" calendar on this phone: by its name, or by its id (Calendar & email keeps it) once renamed.
+const vdexOwn = pc => pc.title === 'Vdex bookings' || pc.id === ((phoneLink && phoneLink()) || {}).calendarId;
 async function readPhone(calId) {
   if (!native.calendar.available()) throw fail('gone');
+  if (vdexOwn({ id: calId })) throw fail('vdex');
   const { from, to } = window_();
   const evs = await native.calendar.events(from, to).catch(() => { throw fail('access'); });
   return evs.filter(e => e && e.calendarId === calId && !VDEX_EVENT.test(e.url || '')).map(e => {
@@ -293,9 +317,12 @@ async function readOne(cal) {
 }
 let running = null;
 // Reads again each calendar not read for `stale` ms (all of them with force).
-export function refreshOutside({ force = false, stale = OFTEN, only = null } = {}) {
+// retry: also each one that failed for want of a connection (back online).
+const NET = ['offline', 'unreachable', 'timeout'];
+export function refreshOutside({ force = false, stale = OFTEN, only = null, retry = false } = {}) {
   if (running) return running;
-  const due = L().filter(c => c.on !== false && (!only || c.id === only) && (force || Date.now() - Math.max(c.at || 0, c.errAt || 0) >= stale));
+  const have = allEvents(); // none kept for one (taken off the disk by the lock, or over the size kept): read it now
+  const due = L().filter(c => c.on !== false && (!only || c.id === only) && (force || Date.now() - Math.max(c.at || 0, c.errAt || 0) >= stale || (!c.err && !have.has(c.id)) || (retry && NET.includes(c.err))));
   if (!due.length) return Promise.resolve(0);
   running = (async () => { let n = 0; for (const c of due) { try { await readOne(c); n++; } catch { /* its status says why */ } } return n; })()
     .finally(() => { running = null; });
@@ -307,7 +334,8 @@ export function startOutside() {
   if (started || typeof window === 'undefined') return; started = true;
   const soon = () => { if (document.visibilityState !== 'hidden') refreshOutside({ stale: SOON }); };
   setInterval(() => { if (document.visibilityState !== 'hidden') refreshOutside({ stale: OFTEN }); }, 60e3);
-  addEventListener('focus', soon); document.addEventListener('visibilitychange', soon); addEventListener('online', soon);
+  addEventListener('focus', soon); document.addEventListener('visibilitychange', soon);
+  addEventListener('online', () => refreshOutside({ stale: SOON, retry: true })); // "Vdex tries again when you're online": at once
   setTimeout(soon, 1500); // after the start, never in its way
 }
 export const touchOutside = () => { if (L().length) refreshOutside({ stale: SOON }); }; // the calendar opened
@@ -410,7 +438,7 @@ export function openOutsideCalendars() {
     h('p', { class: 'small muted' }, 'Show calendars already in the phone’s Calendar app: nothing to paste.'),
     phoneList == null
       ? h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn ghost', onclick: async () => {
-        try { if ((await native.calendar.access()) !== 'granted') throw fail('access'); phoneList = (await native.calendar.calendars()).filter(x => x && x.id && x.title !== 'Vdex bookings'); }
+        try { if ((await native.calendar.access()) !== 'granted') throw fail('access'); phoneList = (await native.calendar.calendars()).filter(x => x && x.id && !vdexOwn(x)); }
         catch (e) { toast(e.message || words('access')); phoneList = null; }
         draw();
       } }, 'Choose calendars…'))

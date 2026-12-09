@@ -93,9 +93,29 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       ok('…and what was counted is a tag of the requester and the day, never an address', meter.req.length >= 9 && meter.req.every(r => /^[A-Za-z0-9_-]{16}$/.test(r.tag)) && !/10\.50|example/.test(JSON.stringify(meter)), J(meter.req.slice(0, 2)));
     }
 
+    {
+      // Teams that have not paid cannot use up the day's codes for everyone (final review): trial teams made to be
+      // thrown away, each spending its 3 codes a day on addresses it invited, together take at most 6 of the 10 codes
+      // to join, recover or delete; the rest is kept for the members of paid teams, who must always be able to sign in on a
+      // new device, recover, or ask a code to delete their sign-in.
+      const org = await open({ vars: { ORG: 'on' }, limits: { authStartMs: 0 } });
+      const sentTo = email => org.mail.filter(m => m.to === email && / is your Vdex code$/.test(m.subject)).length;
+      let n = 0; const ip = () => '10.61.' + Math.floor(++n / 200) + '.' + (1 + (n % 200));
+      await org.hooks({ state: 'paid' }); const payer = await adminOf(org, 'pay@paying.example', { ip: ip() }), mem = await memberOf(org, payer, 'mem@paying.example', ['bookings'], { ip: ip() }); await org.hooks({ reset: true });
+      const trials = []; for (let i = 0; i < 3; i++) trials.push(await adminOf(org, `owner${i}@throwaway${i}.example`, { ip: ip() }));
+      const asked = [];
+      for (const [i, t] of trials.entries()) for (let k = 0; k < 4; k++) { const email = `x${i}-${k}@throwaway${i}.example`; await t.invite(email, ['bookings'], { mail: false }); asked.push(email); }
+      for (const email of asked) { await org.fetch('/org/auth/start', { method: 'POST', ip: ip(), body: { email, purpose: 'join', terms: org.K.proto.ORG_TERMS_VERSION } }); await org.settle(); }
+      const thrown = asked.reduce((s, e) => s + sentTo(e), 0), before = sentTo(mem.email);
+      const rec = await org.fetch('/org/auth/start', { method: 'POST', ip: ip(), body: { email: mem.email, purpose: 'recover' } }); await org.settle();
+      const meter = await org.peek({ meter: 1 }), kinds = meter.teams.map(r => r.kind);
+      ok('teams that have not paid, together, take at most 6 of the day\'s 10 codes to join, recover or delete (here 3 trial teams asking 12): a member of a paid team still gets a code to recover', kinds.includes('paid') && thrown === 6 && rec.status === 200 && sentTo(mem.email) === before + 1, J([kinds, thrown, rec.status, rec.body, before, sentTo(mem.email), meter.mail]));
+    }
     /* ==================================== trials: +tags, dots, places (SEC-03) ==================================== */
     {
-      const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '3' }, limits: { authStartMs: 0, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50 } });
+      // (The Worker keeps the Meter's answer to a team check for a minute, spec 139-org-cost; here the cases change the
+      // trial settings between checks from one requester, so it is asked each time: trialPeekMs 0.)
+      const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '3' }, limits: { authStartMs: 0, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, trialPeekMs: 0 } });
       // An address is sent 4 codes a day, whoever asks: the 5th asker is answered the same and nothing is sent.
       const T0 = org.K.proto.ORG_TERMS_VERSION, asks = [];
       for (let i = 1; i <= 5; i++) { asks.push(await org.fetch('/org/auth/start', { method: 'POST', ip: '10.61.0.' + i, body: { email: 'many@asks.example', purpose: 'start', terms: T0 } })); await org.settle(); }
@@ -140,8 +160,9 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
     /* ===================================== teams under attack ===================================== */
     // (The code limits were shown above; this run signs in more devices than they allow in a day. It also starts more
     // teams than the 10 trials that may run at once, and a team past them starts unpaid, which is read-only: here every
-    // one gets its trial, so each takes the writes its case sends.)
-    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });
+    // one gets its trial, so each takes the writes its case sends. Here the Worker does not hold back a device told
+    // `busy-day` (busyKeptMs 0): the cases lift the day's limits and go on with the same devices. Spec 139-org-cost shows it.)
+    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100, busyKeptMs: 0 } });
     const { keys, log, proto } = org.K, TERMS = proto.ORG_TERMS_VERSION, LIM = proto.LIMITS;
     const ada = await adminOf(org, 'ada@one.example'), T = '/t/' + ada.tid, tid = ada.tid;
     const bob = await memberOf(org, ada, 'bob@two.example'), cy = await memberOf(org, ada, 'cy@three.example', ['bookings', 'crew', 'gear', 'venues', 'money']);

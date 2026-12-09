@@ -66,7 +66,7 @@ const SERVER_WORDS = {
   method: () => 'Vdex could not do that. Close this and try again. If it happens again, use Report a problem in Settings.',
   'too-large': () => 'That is too large to send. Make it shorter and try again.',
   'not-found': () => 'That is not there any more: someone may have changed it. Close this and look again.',
-  unauthorised: () => 'This device’s sign-in to the team has run out. Close Vdex, open it again, and try once more.',
+  unauthorised: () => 'This device is signed out of the team. Use Sign in again, under the top bar or in Settings → Account, then try once more.',
   forbidden: () => 'Only your admin can do that.',
   server: () => 'Something went wrong on Vdex’s server, and nothing was changed. Try again in a few minutes.',
   busy: () => 'Vdex is busy just now. Wait a minute and try again.',
@@ -163,6 +163,8 @@ const BUY_WHY = {
   paid: 'The team is paid for already: its subscription runs on. Nothing was charged.',
   link: 'Your payment can still be completed at Link, where you paid. Do that instead of paying again.',
   'base-first': 'Seats are added to a team that is paid for. Buy the subscription first.',
+  'seat-subs': 'This team has bought seats as many times as it can. To change its seats, write to support.',
+  'seats-max': 'This team has all the extra seats a team can have (200). Nothing was charged.',
 };
 
 /* ------------------------------------------------ out of the team ------------------------------------------------ */

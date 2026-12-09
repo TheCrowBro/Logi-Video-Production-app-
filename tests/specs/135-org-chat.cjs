@@ -365,10 +365,14 @@ async function threadsGroup(browser, org) {
   const back = await a.page.evaluate(s => ({ menu: !!document.querySelector(s + ' .org-menu'), on: document.activeElement.classList.contains('org-msg-more'), sheet: !!document.querySelector(s) }), S);
   ok('the menu of a message is reached and worked with the keyboard: Tab to its button, Enter opens it on its first item, arrows move, Escape closes it and gives the button the focus back (the thread stays open)', onMore === 'Actions for this message' && inMenu.role === 'menuitem' && inMenu.text === 'Copy text' && inMenu.expanded && second === 'Edit' && !back.menu && back.on && back.sheet, [onMore, inMenu, second, back]);
   const box = await a.page.evaluate(s => { const m = [...document.querySelectorAll(s + ' .org-msg')].pop().querySelector('.org-msg-text').getBoundingClientRect(); return { x: m.x + 10, y: m.y + m.height / 2 }; }, S);
-  await a.page.mouse.move(box.x, box.y); await a.page.mouse.down(); await sleep(750);
+  // (held until the menu is there, not for a fixed time: a page busy past the hold's 0.55 s runs its timer after a read
+  // made at a set moment, and the release that follows the read would then cancel the hold before it ran)
+  await a.page.mouse.move(box.x, box.y); await a.page.mouse.down(); await sleep(300);
+  const early = await a.page.evaluate(s => !!document.querySelector(s + ' .org-menu'), S);
+  await a.page.waitForSelector(S + ' .org-menu [role=menuitem]', { timeout: 5000 }).catch(() => {});
   r = await a.page.evaluate(s => [...document.querySelectorAll(s + ' .org-menu [role=menuitem]')].map(x => x.textContent).join(), S);
   await a.page.mouse.up();
-  ok('a long press on a message opens the same menu as its button', r === 'Copy text,Edit,Delete', r);
+  ok('a long press on a message opens the same menu as its button (not at once: after the hold)', !early && r === 'Copy text,Edit,Delete', [early, r]);
   await pickMenu(a, 'Copy text');
   r = await until(() => a.page.evaluate(() => navigator.clipboard.readText().then(t => t === 'TEAM-SECRET look @TEAM-SECRET bea at this' && t, () => 'no clipboard here')));
   ok('Copy text copies the words of the message', r === 'TEAM-SECRET look @TEAM-SECRET bea at this' || r === 'no clipboard here', r);
@@ -670,6 +674,17 @@ async function filesGroup(browser, org) {
   r = await until(async () => !(await msgs(b)).some(m => m.problem) && (await b.page.evaluate(async () => ({ jobs: (await O.leaks()).msgs.filter(k => k.includes('"j"')).length, pending: (await O.files.pending(O.team)).length }))), 10000);
   ok('…Discard drops the message, and nothing of it is left waiting on the device', r && r.jobs === 0 && r.pending === 0 && (await msgs(a)).length === had, r);
   await b.ctx.unroute(isUpload);
+
+  // --- a message whose file the server no longer keeps (`file-gone`): named in the members' words, with no Try again ---
+  const isMsgPost = u => /^\/org\/t\/[^/]+\/msg$/.test(u.pathname);
+  await b.ctx.route(isMsgPost, route => { let fids = []; try { fids = JSON.parse(route.request().postData() || '{}').files || []; } catch (e) { /* none */ } return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'not-found', why: 'file', fids }) }); });
+  await attach(b, [{ name: 'TEAM-SECRET four.bin', mimeType: 'application/octet-stream', buffer: big.subarray(0, 120000) }]);
+  await b.page.fill(S + ' .org-input', 'TEAM-SECRET a file kept too long'); await b.page.click(S + ' .org-send');
+  r = await until(async () => { const m = (await msgs(b)).pop(); return m.problem && m; }, 30000);
+  ok('a message whose file the server no longer keeps says which file, in the Team page’s words, and offers only Discard (Try again would never bring it back)', r && r.problem === 'Not sent. The file “TEAM-SECRET four.bin” was not kept on the server: send it again.' && r.buttons.join() === 'Discard', r);
+  await b.page.evaluate(s => { [...document.querySelectorAll(s + ' .org-msg.failed .org-actions button')].find(x => x.textContent === 'Discard').click(); }, S);
+  await until(async () => !(await msgs(b)).some(m => m.problem), 10000);
+  await b.ctx.unroute(isMsgPost);
 
   // --- what is refused before anything is sent ---
   const before = reserves(b).length;

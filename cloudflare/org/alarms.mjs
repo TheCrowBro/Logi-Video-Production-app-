@@ -15,7 +15,7 @@
 import { BILLING } from '../../js/org/proto.js';
 import { DAY, meter, untilTomorrow } from './secrets.mjs';
 import { send } from './mail.mjs';
-import { load, save, forget, view, change, ask, keep, askClaims, takeSession, nextClaim, heldUntil, endSubs, moved, awake, real, OVER } from './billing.mjs';
+import { load, save, forget, view, change, ask, keep, askClaims, takeSession, nextClaim, heldUntil, endSubs, cancels, nextCancel, moved, awake, real, OVER } from './billing.mjs';
 import { noticesDue, nextNotice, noticeMail, stale, NOTICES } from './notices.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
@@ -33,8 +33,11 @@ export async function onStart(team) {
   if (next) await team.setAlarm(real(team, Math.min(next, team.now() + DAY)));
 }
 // One alarm at a time. Stripe is asked first, outside the team's queue; the rest is done inside it, so never beside
-// a webhook that is changing the same record.
+// a webhook that is changing the same record; then, outside it again, the cancellations that are due are made (those
+// the run decided on, and those Stripe did not answer before: review 24). On the deletion day the team is deleted in
+// a last short turn of the queue, once Stripe has cancelled what it decided to cancel.
 export async function onAlarm(team, t, { paused = 0 } = {}) {
+  if (team.object.ending && team.object.ending()) return t + MIN; // its admin is deleting it just now
   awake(team, t); // this alarm runs open: the clock a team's days are read by runs again
   // A stop is given back with a day more than was measured: it was first noticed by an alarm, which may have come
   // up to a day after it began (every team with a deadline wakes at least once a day, below).
@@ -46,7 +49,36 @@ export async function onAlarm(team, t, { paused = 0 } = {}) {
   const ids = Object.keys(b0.subs).filter(id => { const s = b0.subs[id]; return OVER.includes(s.status) ? stopped && !!s.gone : stopped || t >= askAt(s); });
   let got = {}, found = [], asked = true;
   try { if (ids.length) got = await ask(team, ids); found = await askClaims(team, { force: stopped }); } catch { asked = false; }
-  return team.object.serial(() => run(team, t, add, { ids, got, found, asked }));
+  const next = await team.object.serial(() => run(team, t, add, { ids, got, found, asked }));
+  const deleting = !!(next && next.deleting), c = await cancels(team, { all: deleting, deleting }), later = nextCancel(team, { deleting });
+  if (deleting) return c.left.length ? later : team.object.serial(() => deleteNow(team, t, next.deleting.all && !c.refused.length));
+  const at = [next, later].filter(x => x); return at.length ? Math.min(...at) : null;
+}
+// While nothing is on sale no billing deadline runs (team.mjs tick()), but a cancellation already decided is no
+// deadline: one Stripe did not answer is still tried again, when it is due, or the buyer is charged again meanwhile.
+export async function onUnsold(team) {
+  if (team.object.ending && team.object.ending()) return null; // its admin's end makes them
+  await cancels(team);
+  return nextCancel(team);
+}
+// The deletion day's last turn: nobody is charged for a team that is gone, so it comes once its subscriptions have
+// been cancelled (`all`: false when one could not be). The last email takes its place among the day's notices, and
+// goes, before the team does: it cannot wait in the team's queue, which goes with the team. With no place left today
+// (the Meter holds one back for it), the team waits for tomorrow's, for at most a week; then it goes all the same, and
+// the log says the email did not. (Should the team be other than it was a moment ago, the alarm runs again.)
+async function deleteNow(team, t, all) {
+  const tid = team.tid, env = team.env, v = view(team, { admin: true });
+  if (!((v.state === 'readonly' || v.state === 'unpaid') && t >= v.deleteOn)) return t + MIN;
+  if (!all) console.error('org subscription-outlives-team ' + tid);
+  const to = await team.adminAddress(), share = to ? await meter(env, 'mail-take', { cls: 'notice', kind: 'deleted' }).catch(() => null) : null;
+  if (share && share.status === 200 && share.body.ok) await send(env, { to, ...noticeMail('deleted', { charged: !all }), key: 'vdex-org-deleted-' + tid });
+  else if (to && t < v.deleteOn + BILLING.lastWeekDays * DAY) return t + untilTomorrow(t) + MIN;
+  else if (to) console.error('org alarm deleted-untold ' + tid);
+  await meter(env, 'sub-drop', { tid }).catch(() => null);
+  await meter(env, 'last-week', { tid, until: 0 }).catch(() => null);
+  await team.destroy({ keepLog: false });
+  forget(team);
+  return null;
 }
 
 async function run(team, t, add, stripe) {
@@ -88,20 +120,11 @@ async function run(team, t, add, stripe) {
     // A purchase begun before the deletion day may still be on Stripe's page: it holds the deletion until 24 hours
     // and a minute after its ticket was used, and Stripe is asked again then. One begun after that day holds nothing.
     const held = heldUntil(team, v.deleteOn); if (held > t) return held;
-    // Nobody is charged for a team that is gone: its subscriptions are cancelled before its data goes.
-    let all = true; try { all = await endSubs(team, 'deleted'); } catch { return t + HOUR; }
-    // The last email takes its place among the day's notices, and goes, before the team does: it cannot wait in the
-    // team's queue, which goes with the team. With no place left today (the Meter holds one back for it), the team
-    // waits for tomorrow's, for at most a week; then it goes all the same, and the log says the email did not.
-    const to = await team.adminAddress(), share = to ? await meter(env, 'mail-take', { cls: 'notice', kind: 'deleted' }).catch(() => null) : null;
-    if (share && share.status === 200 && share.body.ok) await send(env, { to, ...noticeMail('deleted', { charged: !all }), key: 'vdex-org-deleted-' + tid });
-    else if (to && t < v.deleteOn + BILLING.lastWeekDays * DAY) return t + untilTomorrow(t) + MIN;
-    else if (to) console.error('org alarm deleted-untold ' + tid);
-    await meter(env, 'sub-drop', { tid }).catch(() => null);
-    await meter(env, 'last-week', { tid, until: 0 }).catch(() => null);
-    await team.destroy({ keepLog: false });
-    forget(team);
-    return null;
+    // Nobody is charged for a team that is gone: its subscriptions are put in the cancellation queue, as Stripe showed
+    // them a moment ago (above), and cancelled once the queue is let go; then the team is deleted (deleteNow()).
+    const got = { ...stripe.got }; for (const a of stripe.found) Object.assign(got, a.got || {});
+    let all = true; try { all = await endSubs(team, 'deleted', got); } catch { return t + HOUR; }
+    return { deleting: { all } };
   }
 
   // The Meter holds back one of the day's notices for each team in its last week (meter.mjs): tell it who is. A team

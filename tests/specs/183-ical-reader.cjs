@@ -272,4 +272,26 @@ const FIX = path.join(__dirname, '../fixtures/ical');
   const t1 = performance.now(), br = readIcs(bigText, W), tb = performance.now() - t1;
   console.log(`a feed of 5,000 events (${Math.round(bigText.length / 1024)} KB): ${Math.round(tb)} ms, ${br.events.length} events`);
   ok('a feed of 5,000 events (100 of them weekly repeats) is read in well under a second', tb < 600 && br.events.length >= 5000, Math.round(tb) + ' ms');
+
+  /* ---------------------------- a hostile feed ---------------------------- */
+  // Someone else's calendar can be made to cost the page as much as it can: repeats counted from long ago (COUNT, so no
+  // skipping ahead), repeats that never land on a day, a zone's own rules that repeat daily, and a zone name a megabyte
+  // long. Each is read in well under a second and a half, and the page stays usable (the work is capped for the file).
+  const many = (n, body) => { let s = 'BEGIN:VCALENDAR\r\nX-WR-CALNAME:Hostile\r\n'; for (let i = 0; i < n; i++) s += `BEGIN:VEVENT\r\nUID:h${i}\r\nSUMMARY:H${i}\r\n${body}\r\nEND:VEVENT\r\n`; return s + 'END:VCALENDAR\r\n'; };
+  const hostile = {
+    'repeats counted since 1900, in a zone': many(40, 'DTSTART;TZID=Europe/London:19000101T090000\r\nDTEND;TZID=Europe/London:19000101T100000\r\nRRULE:FREQ=DAILY;COUNT=100000'),
+    'repeats counted since 1900, in UTC': many(200, 'DTSTART:19000101T090000Z\r\nDTEND:19000101T100000Z\r\nRRULE:FREQ=DAILY;COUNT=100000'),
+    'repeats that never land on a day, since the year 1': many(200, 'DTSTART:00010101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=5;BYMONTH=2;BYMONTHDAY=31'),
+    'a zone whose own rules repeat every day': 'BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Odd\r\nBEGIN:STANDARD\r\nDTSTART:19000101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0000\r\nRRULE:FREQ=DAILY\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n' + many(1, 'DTSTART;TZID=Odd:20270101T090000\r\nRRULE:FREQ=HOURLY').replace(/^BEGIN:VCALENDAR\r\nX-WR-CALNAME:Hostile\r\n/, '').replace('RRULE:FREQ=HOURLY', 'RRULE:FREQ=DAILY;COUNT=3000'),
+    'a zone name a megabyte long': many(3, `DTSTART;TZID=${'A'.repeat(1 << 20)}:20270101T090000`),
+    'a megabyte of letters before a zone name': many(2, `DTSTART;TZID=(UTC) ${'Ab'.repeat(1 << 19)}/x Europe/London:20270101T090000`),
+  };
+  for (const [what, text] of Object.entries(hostile)) {
+    const t = performance.now(), r = readIcs(text, W), ms = performance.now() - t;
+    ok(`a hostile feed (${what}) is read in well under a second and a half, without throwing`, ms < 1500 && Array.isArray(r.events), `${Math.round(ms)} ms, ${r.events.length} events`);
+  }
+  {
+    const t = performance.now(); for (const text of Object.values(hostile)) readIcs(text, W);
+    ok('…and all of them together in under three seconds', performance.now() - t < 3000, Math.round(performance.now() - t) + ' ms');
+  }
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });

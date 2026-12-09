@@ -24,8 +24,8 @@
 //   end                 the code is one asked for with purpose `forget`
 import { PROTO_V, ORG_TERMS_VERSION, PREFIX, QUOTA, LIMITS, seatsOf } from '../../js/org/proto.js';
 import { modeOf, appsOf, ready, reply, no, Refusal, refuse, team, readTicket, stubOf } from './secrets.mjs';
-import { TABLE, match, requester, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal } from './router.mjs';
-import { bearer, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
+import { TABLE, match, requester, crossSite, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal, busyKnown, busyNoted } from './router.mjs';
+import { bearer, checkSite, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
 import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
 export { Team } from './team.mjs';
 export { Mailbox } from './mailbox.mjs';
@@ -46,8 +46,10 @@ export { Meter } from './meter.mjs';
 //   mayWrite(team, mid) → true | 'read-only' | 'over-seats'      maySeat(team) → true | 'seats' | 'over-seats' | 'read-only'
 //   quota(team) → { text, files, requestsDay }
 //   onStart(team, { trial })       a team was made: `trial` says whether it took a free trial's place
+//   onSale(env) → whether anything can be bought: while not, the alarm runs no billing deadline (it notes a pause)
 //   onAlarm(team, now, { paused }) → the next time S2 wants the alarm, or null. `paused`: milliseconds the server was
 //                                   closed since the alarm last ran open (add them to every deadline, §10.11)
+//   onUnsold(team, now) → the same, in place of onAlarm while nothing is on sale: what is not a deadline goes on
 //   call(team, name, body, me)     runs inside the team's object for a route of S2's: info.hook(name, body, auth)
 //   mail(team, kind, data) → { subject, text, html } for a queued notice of S2's kinds
 //   routes[name](request, env, ctx, info) → Response, for buy, buyTicket, billing, webhook, admin and price.
@@ -60,7 +62,7 @@ export const hooks = {
   mayWrite: () => true,
   maySeat: team => { const c = team.counts(); return c.members + c.invitations < seatsOf(0) ? true : 'seats'; },
   quota: () => ({ text: QUOTA.trial.text, files: QUOTA.trial.files, requestsDay: LIMITS.requestsDay.trial }),
-  onStart: () => {}, onAlarm: () => null, call: notReady, mail: null,
+  onStart: () => {}, onAlarm: () => null, onUnsold: () => null, onSale: () => true, call: notReady, mail: null,
   routes: { buy: notReady, buyTicket: notReady, billing: notReady, webhook: notReady, admin: notReady, price: notReady },
 };
 
@@ -68,14 +70,20 @@ export const hooks = {
 // Billing and time (§12, §10.11, §10.12): the Payment Links, tickets and the webhook (billing.mjs), the notices' words
 // and days (notices.mjs), what the alarm does for a team's deadlines (alarms.mjs) and the owner's tools (admin.mjs).
 // `call` runs inside a team's own object, and only for the names below: no route hands it a name of a device's choosing.
-import { billing, deviceBilling, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook, onEnd } from './billing.mjs';
-import { onStart, onAlarm } from './alarms.mjs';
+import { billing, deviceBilling, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook, onEnd, onEnded, dropEnded, onWindDown, forget, shop } from './billing.mjs';
+import { onStart, onAlarm, onUnsold } from './alarms.mjs';
 import { mail } from './notices.mjs';
 import { admin, adminCall } from './admin.mjs';
 const CALLS = { __proto__: null, ...calls, admin: adminCall }; // the names are this track's own: only billing.mjs and admin.mjs call in
 Object.assign(hooks, {
   billing, deviceBilling, mayWrite, maySeat, quota, onStart, onAlarm, mail,
-  onEnd, // (team, body of POST /t/:t/end): the admin is deleting the team; S1's op_end asks once the `end` entry has passed every test, before it takes it. A refusal keeps the team
+  onUnsold, // (team, now) → when it is next wanted, or null: while nothing is on sale, the cancellations already decided are still made
+  onSale: env => shop(env).sells('base'), // (env): something can be bought; while nothing can, no billing deadline runs (team.mjs tick())
+  onEnd, // (team, body of POST /t/:t/end) → { all, done, left, none }: the admin is deleting the team; S1's op_end asks once the `end` entry has passed every test and the team is `ending`, outside its queue, before it takes the entry. A refusal, or `left` not empty, keeps the team
+  onEndFailed: dropEnded, // (team): the end failed and the team stays: the cancellations it decided, and has not made, are taken back
+  onEnded, // (team, what onEnd answered): in the queue, once the log has taken the `end` entry, before the team's data goes
+  onWindDown, // (team) → { all, left }: the owner's wind-down (admin.mjs): every subscription of the team cancelled at Stripe; `left`: those Stripe did not answer about (the alarm comes back for them)
+  onGone: forget, // (team): a team the wind-down deleted is forgotten by billing's own memory
   call: (team, name, body, me) => CALLS[name](team, body, me),
   routes: { buy, buyTicket, billing: billingRoute, webhook, admin, price },
 });
@@ -88,6 +96,7 @@ export async function orgMode(env) { const m = modeOf(env); return m === 'off' |
 // for byte what it was.
 export async function orgStatus(env) { return modeOf(env) === 'on' && (await ready(env)) ? { mode: 'on', apps: appsOf(env) } : null; }
 const STATUS_HEADERS = { 'Cache-Control': 'public, max-age=300' };
+const WHILE_CLOSED = ['authStart', 'authVerify', 'authForget', 'end', 'admin'];
 
 /* ------------------------------------------------- team routes ------------------------------------------------- */
 // The route's name → the operation in the team's object, and what the address carries for it.
@@ -135,18 +144,23 @@ export async function handleOrg(request, env, ctx) {
   try {
     if (name === 'status' && request.method === 'GET') {
       const m = await orgMode(env);
-      return m === 'off' ? reply({ mode: 'off' }, 200, STATUS_HEADERS) : reply({ mode: m, apps: appsOf(env), v: PROTO_V, min: PROTO_V, terms: ORG_TERMS_VERSION }, 200, STATUS_HEADERS);
+      return m === 'off' ? reply({ mode: 'off' }, 200, STATUS_HEADERS) : reply({ mode: m, apps: appsOf(env), v: PROTO_V, min: PROTO_V, terms: ORG_TERMS_VERSION, ...(checkSite(env) ? { check: checkSite(env) } : {}) }, 200, STATUS_HEADERS);
     }
     // Stripe's events are taken in whatever ORG says, so no payment, refund or cancellation is lost while closed
     // (§10.11). S2's handler checks the signature before it calls any object; the stand-in answers not-ready.
     const info = { url, params, auth: null, who, mode, hook: (hookName, body, kind = '') => team(env, params.t || (body && body.tid), 'hook', { x: { ...(info.auth || {}), tid: params.t || (body && body.tid) }, b: body || {}, p: { name: hookName, auth: kind } }) };
     if (name === 'webhook' && request.method === 'POST') return await hooks.routes.webhook(request, env, ctx, info);
     if (mode === 'off') return no('not-ready'); // dark: not logged, nothing looked at
-    if (mode === 'closed') return refusal('closed');
+    // While closed, what lets people leave stays open, as the terms promise they always can (review 36): a code to
+    // delete (auth/start and auth/verify answer `closed` for any other purpose: auth.mjs), Delete my organisation
+    // sign-in, and an admin's delete of their team; and the owner's signed tools, which the wind-down needs.
+    if (mode === 'closed' && !WHILE_CLOSED.includes(name)) return refusal('closed');
     if (!(await ready(env))) return refusal('not-ready');
     if (!found) return refusal('not-found');
     const route = TABLE[name];
     if (!route.methods.includes(request.method)) return refusal('method');
+    // Nothing that changes anything from another site's page (router.mjs). The owner's tool is a local file, signed.
+    if (name !== 'admin' && request.method !== 'GET' && request.method !== 'HEAD' && crossSite(request, url)) return refusal('forbidden');
     let res;
     if (name === 'admin') res = await hooks.routes.admin(request, env, ctx, info); // signed with the owner's key, as /licence/admin: S2 checks it
     else if (name === 'live') res = await live(request, env, params, url, who);
@@ -169,10 +183,11 @@ export async function handleOrg(request, env, ctx) {
       else if (name === 'teams') res = await teamsStart(request, env, ctx, auth, who);
       else if (name === 'join') res = await join(request, env, ctx, auth, who);
       else if (name === 'billing' || name === 'buyTicket') res = await hooks.routes[name](request, env, ctx, info);
-      else res = await teamRoute(request, env, ctx, name, params, auth, url);
+      else { busyKnown(auth, params.t, name, request.method); res = await teamRoute(request, env, ctx, name, params, auth, url); }
     }
     if (res.status >= 400 && res.status !== 101) {
-      let code = ''; try { code = (await res.clone().json()).error || ''; } catch { /* a page, or a stream */ }
+      let code = '', retry = 0; try { const body = await res.clone().json(); code = body.error || ''; retry = body.why ? 0 : body.retry; } catch { /* a page, or a stream */ }
+      if (code === 'busy-day' && auth && params.t && name !== 'billing' && name !== 'buyTicket') busyNoted(auth, params.t, name, request.method, retry);
       if (code) { logRefusal(name, code, params.t, who); if (auth && (code === 'removed' || code === 'forbidden' || code === 'unauthorised' || code === 'not-invited')) countRefused(auth); }
     }
     return res;

@@ -2200,6 +2200,9 @@ async function laterGroup(browser, org) {
   const p = await newDevice(browser), q = await newDevice(browser);
   await startTeam(org, p, 'ada.l2@example.com');
   for (const d of [p, q]) { await d.page.evaluate(recTools); await d.page.evaluate(chatTools); await d.page.evaluate(badTools); }
+  // (50 changes of key that are not due, in one day: the limit is set to just that here, LIMITS.rotatesPerDay, so the
+  // spec does not lean on the real one, and the next change below is past it at once)
+  await org.set({ limits: { rotatesPerDay: 50 } });
   const made = await p.page.evaluate(async () => {
     O.space.show(true); const x = O.team._;
     const turn = async () => { const e = O.team.state.scopes.team.e; await x.run(() => x.out.rekey('team', e)); await O.settle(); };
@@ -2236,6 +2239,17 @@ async function laterGroup(browser, org) {
   await q.ctx.unroute(isRoom, countRoom);
   await q.page.evaluate(e => { O.team._.ring.team.keys[e] = O.held51; }, e51);
   ok('…and a message that waits for its key at the top of the room counts as held in its place: the room is not fetched again at every pull for it', roomAsks === 0 && r.hi === 5 && r.seq === 5 && r.sealed.join() === '5', [roomAsks, r]);
+  // A change of key that is not due is the admin's own choice, and a team makes so many a day: the 50 above used the
+  // day's limit, so the next is refused `busy` until tomorrow. The admin's device is told how long to wait, keeps the key it
+  // had (no key of its own that no holder was given), and nothing is shown as wrong.
+  r = await p.page.evaluate(async () => {
+    const x = O.team._, e0 = O.team.state.scopes.team.e, keys0 = Object.keys(x.ring.team.keys).join(); let err = null;
+    try { await x.run(() => x.out.rekey('team', e0)); } catch (e) { err = { code: e.code, retry: e.retry }; }
+    await O.settle(); await O.pullNow();
+    return { err, e0, e: O.team.state.scopes.team.e, same: Object.keys(x.ring.team.keys).join() === keys0, alerts: O.alerts(), gone: x.gone };
+  });
+  await org.set({ limits: { rotatesPerDay: null } });
+  ok('past the day\'s changes of key that are not due (LIMITS.rotatesPerDay; here 50, all used above) the next is refused `busy` until tomorrow: the admin\'s device is told how long to wait, keeps the key it had, and shows nothing wrong', !!r.err && r.err.code === 'busy' && r.err.retry > 60e3 && r.e === r.e0 && r.same && r.alerts.length === 0 && r.gone === '', r);
   return { p, q };
 }
 
