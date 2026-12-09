@@ -1,10 +1,12 @@
 // Vdex for Organisations: photos made smaller before they are sealed, their thumbnails, and a video's poster frame
-// (docs/organisations-design.md §9.6, §25.13). A photo is drawn again at most 2,560 pixels on its long side and saved
-// as JPEG at 0.85; drawing it again leaves out everything that came with the file and is not the picture: where it
-// was taken, the camera, the time. With `original` the file goes as it is, with all of that in it.
+// (docs/organisations-design.md §9.6, §9.6.1, §25.13). A photo is made as small as it can be at its level (Make
+// smaller, smaller.js): drawn again within the level's edge, in the format and at the lowest quality whose picture
+// keeps the level's score, or the file itself with only what is not the picture taken out, whichever is smaller. Either
+// way it leaves out where it was taken, the camera, the time. At Original the file goes as it is, with all of that in it.
 // A thumbnail is a small JPEG as a data: address (text a message can carry): 320 pixels on the long side, made
 // smaller, and then coarser, until it fits the bytes it is given.
 import { LIMITS } from './proto.js';
+import { LEVEL, reference, search, better, strip, moves, kindOf } from './smaller.js';
 
 const fit = (w, h, edge) => { const k = Math.min(1, edge / Math.max(w, h, 1)); return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))]; };
 function canvas(src, w, h) {
@@ -12,7 +14,6 @@ function canvas(src, w, h) {
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(src, 0, 0, w, h); // (white under a see-through picture: JPEG has no see-through)
   return c;
 }
-const jpeg = (c, q) => new Promise(res => c.toBlob(res, 'image/jpeg', q));
 // A picture, turned as its file says it should be shown. null: not a picture this browser can read.
 async function decode(file) {
   if (typeof createImageBitmap === 'function') { try { const b = await createImageBitmap(file, { imageOrientation: 'from-image' }); return { src: b, w: b.width, h: b.height, done: () => b.close && b.close() }; } catch { /* another way, below */ } }
@@ -32,18 +33,37 @@ function thumbOf(src, w, h, budget) {
   }
   return bytesOf(data) <= max ? data : '';
 }
-// prepare(file, { original, budget }) → { blob, thumb, w, h }. blob: what is sealed and sent. thumb: a data: address
-// within `budget` bytes (a message's thumbnails share 30,000: divide by how many it carries, never under 2,000), or
-// null for what is not a picture. w, h: the size of the picture as sent.
-export async function prepare(file, { original = false, budget = LIMITS.thumbsBytes } = {}) {
+// prepare(file, { level, original, budget }) → { blob, thumb, w, h }. level: 'standard' (the default), 'high' or
+// 'original'; `original: true` is 'original'. blob: what is sealed and sent, never bigger than the file unless the
+// file could not be read without what is not the picture in it. thumb: a data: address within `budget` bytes (a
+// message's thumbnails share 30,000: divide by how many it carries, never under 2,000), or null for what is not a
+// picture. w, h: the size of the picture as sent, as it is shown (upright).
+export async function prepare(file, { original = false, level = 'standard', budget = LIMITS.thumbsBytes } = {}) {
   const pic = await decode(file);
   if (!pic) return { blob: file, thumb: null, w: 0, h: 0 };
   try {
-    const thumb = thumbOf(pic.src, pic.w, pic.h, budget) || null;
-    if (original) return { blob: file, thumb, w: pic.w, h: pic.h };
-    const [w, h] = fit(pic.w, pic.h, LIMITS.photoEdge), blob = await jpeg(canvas(pic.src, w, h), LIMITS.photoQuality);
-    return blob ? { blob, thumb, w, h } : { blob: file, thumb, w: pic.w, h: pic.h };
+    const thumb = thumbOf(pic.src, pic.w, pic.h, budget) || null, L = original || level === 'original' ? null : LEVEL[level] || LEVEL.standard;
+    if (!L) return { blob: file, thumb, w: pic.w, h: pic.h };
+    const bytes = new Uint8Array(await file.arrayBuffer()), kind = kindOf(bytes), bare0 = strip(bytes);
+    const bare = bare0 ? { blob: new Blob([bare0], { type: 'image/' + kind }), w: pic.w, h: pic.h } : null;
+    if (moves(bytes)) return { blob: bare ? bare.blob : file, thumb, w: pic.w, h: pic.h };       // drawn again, it would keep one frame
+    const [w, h] = fit(pic.w, pic.h, L.edge), see = (kind === 'png' || kind === 'webp') && seeThrough(pic.src, pic.w, pic.h);
+    const c = see ? drawn(pic.src, w, h) : canvas(pic.src, w, h), ref = reference(c);
+    const best = better(see ? null : await search(c, ref, 'image/jpeg', L.floor), await search(c, ref, 'image/webp', L.floor));
+    const made = best ? { blob: best.blob, w, h } : null;
+    // Nothing lossy keeps the score (a drawing, words): the file without what is not the picture, or else lossless.
+    const lossless = !made && !bare ? { blob: await new Promise(res => c.toBlob(res, 'image/png')), w, h } : null;
+    const pick = [made, bare, lossless].filter(x => x && x.blob).sort((a, b) => a.blob.size - b.blob.size)[0];
+    return pick ? { blob: pick.blob, thumb, w: pick.w, h: pick.h } : { blob: file, thumb, w: pic.w, h: pic.h };
   } finally { pic.done(); }
+}
+// A canvas with the picture and nothing under it (where it is see-through, it stays so).
+function drawn(src, w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(src, 0, 0, w, h); return c; }
+// Is any of the picture see-through? Looked at within 256 pixels.
+function seeThrough(src, w, h) {
+  const [sw, sh] = fit(w, h, 256), d = drawn(src, sw, sh).getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sw, sh).data;
+  for (let i = 3; i < d.length; i += 4) if (d[i] < 255) return true;
+  return false;
 }
 // poster(file) → { thumb, w, h, secs } for a video: a frame from near its start, where the browser can make one.
 // null where it cannot (a kind it does not play, or a file that is not a video).

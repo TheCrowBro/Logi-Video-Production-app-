@@ -207,7 +207,7 @@ function runJob(j) {
       } else if (!it.file) { it.state = 'lost'; continue; } else {
         it.state = 'prep'; touch(j.room, true);
         let blob = it.file;
-        if (isPhoto(it)) { const p = await image.prepare(it.file, { original: j.original, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } if (blob !== it.file && blob.type === 'image/jpeg' && !/\.jpe?g$/i.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + '.jpg'; }
+        if (isPhoto(it)) { const p = await image.prepare(it.file, { original: j.original, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } const ext = { 'image/jpeg': /\.jpe?g$/i, 'image/webp': /\.webp$/i, 'image/png': /\.png$/i }[blob.type]; if (blob !== it.file && ext && !ext.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + (blob.type === 'image/jpeg' ? '.jpg' : '.' + blob.type.slice(6)); }
         else if (isVideo(it)) { const p = await image.poster(it.file, { budget: thumbBudget(pics) }); if (p) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; it.secs = p.secs; } }
         if (signal.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
         it.state = 'up'; touch(j.room, true);

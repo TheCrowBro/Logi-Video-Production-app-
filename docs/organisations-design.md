@@ -1704,9 +1704,9 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
   time to the moment it finished; time the server was closed is added to it, §10.11.) This is shorter than
   rulings-7, 9, which kept such an upload until the booking's archive was confirmed: §22.5 lists it for the lead.
 - **Download**: `GET …/files/:fid/:i`, opened chunk by chunk and streamed to a Blob.
-- **Photos** are made smaller before sealing: 2,560 pixels on the long side, JPEG at 0.85, unless the person picks
-  **Original**. Each gets a thumbnail (320 pixels on the long side). A video gets a poster frame where the browser can
-  make one. Position data in a photo is removed with the re-encoding (not with Original, and the sheet says so).
+- **Photos** are made smaller before sealing (Make smaller, §9.6.1), unless the person picks **Original**. Each gets a
+  thumbnail (320 pixels on the long side). A video gets a poster frame where the browser can make one. Position data in
+  a photo is removed (not with Original, and the sheet says so).
 - Files can be picked, dropped, pasted, or taken with the camera (`<input capture>`).
 - **Sending is a job.** A photo being made smaller or a file being sent is kept as a job in `msgs` (`[room, 'j', id]`,
   sealed), so a reload loses nothing that had begun; a file not yet begun cannot be kept (only the person can pick it
@@ -1720,6 +1720,25 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
 - **The composer.** Enter sends where there is a keyboard and pointer; on a touch screen it starts a new line and Send
   sends. Shift+Enter is always a new line.
 - A file's name and type are inside the sealed message. The server sees sizes only.
+
+### 9.6.1 Make smaller (idea 26)
+
+Every file a team stores is made as small as it can be at a base quality, on the device, before it is sealed: the
+server only ever sees sealed chunks, so this cannot be done anywhere else (`js/org/smaller.js`, with `image.js`).
+
+- **Photos** (`image.prepare(file, { level })`). The picture is drawn again within the level's edge (Standard 2,560
+  pixels, High 4,096) and written as JPEG and as WebP (where the browser can write WebP) at qualities found by halving
+  between 0.3 and 0.95; the lowest whose picture keeps the level's **floor** wins. The score is SSIM of brightness,
+  averaged over 2 × 2 pixels (a photo is seen smaller than its pixels), in 8 × 8 windows stepped by 4, on up to 6 × 6
+  tiles of 128 pixels spread over the picture: the mean must reach the floor (Standard 0.97, High 0.985) and no tile
+  may fall more than 0.04 under it. WebP is taken over JPEG only when a tenth smaller (JPEG opens everywhere).
+  The file itself, with only what is not the picture taken out (`strip()`: JPEG's Exif, XMP, other APPn blocks and
+  comments, keeping JFIF, Adobe's colour note and an ICC profile, and an Exif block of 36 bytes that only says how the
+  photo is turned; PNG's text, time and Exif chunks; WebP's EXIF and XMP), is a candidate too, and the smallest
+  candidate is sent: so a photo is **never bigger** than it came, and never carries where it was taken. A see-through
+  PNG or WebP is never made a JPEG. A picture that moves (a GIF, an animated PNG or WebP) is only stripped. Where no
+  lossy candidate keeps the floor (a drawing, words), the stripped file or a lossless PNG goes. A thumbnail is made as
+  before. The photo's name takes the extension of what is sent.
 
 ### 9.7 @mentions
 

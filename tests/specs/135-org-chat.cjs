@@ -545,17 +545,18 @@ async function filesGroup(browser, org) {
   await b.page.fill(S + ' .org-input', 'TEAM-SECRET the harbour'); await b.page.click(S + ' .org-send');
   r = await until(async () => { const m = (await msgs(a)).pop(); return m && m.files.length === 1 && m; }, 30000);
   const sent1 = (await b.page.evaluate(async () => (await O.room('g')).pop().files))[0];
-  ok('the photo arrives as a picture in the message: a small JPEG thumbnail inside the sealed message, shown at once, the words beside it', r && r.text === 'TEAM-SECRET the harbour' && r.files[0].pic && r.files[0].button && /^data:image\/jpeg;base64,/.test(r.files[0].thumb) && r.files[0].name === 'TEAM-SECRET harbour.jpg', r);
-  ok('…the photo (3,000 by 2,000) was made smaller before it was sealed (its longest edge 2,560), and its thumbnail fits the room a single photo has (30,000 bytes)', sent1.size !== p1.length && sent1.type === 'image/jpeg' && sent1.w === 2560 && sent1.h === 1707 && jpegBytes(sent1.thumb) <= 30000 && jpegBytes(sent1.thumb) > 3000, { size: sent1.size, was: p1.length, w: sent1.w, h: sent1.h, thumb: jpegBytes(sent1.thumb) });
+  ok('the photo arrives as a picture in the message: a small JPEG thumbnail inside the sealed message, shown at once, the words beside it', r && r.text === 'TEAM-SECRET the harbour' && r.files[0].pic && r.files[0].button && /^data:image\/jpeg;base64,/.test(r.files[0].thumb) && /^TEAM-SECRET harbour\.(jpg|webp)$/.test(r.files[0].name), r);
+  const sentName = 'TEAM-SECRET harbour.' + (sent1.type === 'image/webp' ? 'webp' : 'jpg'); // (made smaller as a JPEG or a WebP, whichever is smaller: spec 190)
+  ok('…the photo (3,000 by 2,000) was made smaller before it was sealed (its longest edge 2,560), and its thumbnail fits the room a single photo has (30,000 bytes)', sent1.size !== p1.length && /^image\/(jpeg|webp)$/.test(sent1.type) && sent1.w === 2560 && sent1.h === 1707 && jpegBytes(sent1.thumb) <= 30000 && jpegBytes(sent1.thumb) > 3000, { size: sent1.size, was: p1.length, w: sent1.w, h: sent1.h, thumb: jpegBytes(sent1.thumb) });
   const g0 = gets(a).length;
   ok('…and nothing of the full photo is fetched until it is asked for', g0 === 0, gets(a));
   await a.page.click(S + ' .org-msg:last-of-type .org-file, ' + S + ' .org-file.pic');
   await a.page.waitForSelector('.sheet .org-view');
   r = await a.page.evaluate(async () => { const i = document.querySelector('.sheet .org-view'); await i.decode().catch(() => {}); return { tag: i.tagName, src: i.src.slice(0, 5), w: i.naturalWidth, h: i.naturalHeight, title: document.querySelector('.sheet:has(.org-view) h2').textContent, frames: document.querySelectorAll('iframe, object, embed').length }; });
-  ok('a tap fetches the full photo, opens it and shows it in an <img> in a sheet (never as a page)', r.tag === 'IMG' && r.src === 'blob:' && r.w === sent1.w && r.h === sent1.h && r.title === 'TEAM-SECRET harbour.jpg' && r.frames === 0 && gets(a).length === g0 + sent1.n && a.ctx.pages().length === 1, [r, gets(a).length, sent1.n]);
+  ok('a tap fetches the full photo, opens it and shows it in an <img> in a sheet (never as a page)', r.tag === 'IMG' && r.src === 'blob:' && r.w === sent1.w && r.h === sent1.h && r.title === sentName && r.frames === 0 && gets(a).length === g0 + sent1.n && a.ctx.pages().length === 1, [r, gets(a).length, sent1.n]);
   let [dl] = await Promise.all([a.page.waitForEvent('download'), a.page.click('.sheet .org-viewer .btn')]);
   let saved = fs.readFileSync(await dl.path());
-  ok('…and Save a copy saves the photo that was sent, under its name', dl.suggestedFilename() === 'TEAM-SECRET harbour.jpg' && saved.length === sent1.size && saved[0] === 0xFF && saved[1] === 0xD8, [dl.suggestedFilename(), saved.length, sent1.size]);
+  ok('…and Save a copy saves the photo that was sent, under its name', dl.suggestedFilename() === sentName && saved.length === sent1.size && (sent1.type === 'image/webp' ? saved.subarray(8, 12).toString() === 'WEBP' : saved[0] === 0xFF && saved[1] === 0xD8), [dl.suggestedFilename(), saved.length, sent1.size]);
   await a.page.evaluate(() => { document.querySelector('.sheet:has(.org-view) .sheet-head [aria-label=Close]').click(); });
   const g1 = gets(a).length;
   await a.page.click(S + ' .org-file.pic'); await a.page.waitForSelector('.sheet .org-view');
