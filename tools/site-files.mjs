@@ -4,4 +4,4 @@ export const PAGES = ['index.html', 'privacy.html', 'terms.html', 'invoice.html'
 export const ROOT_FILES = ['styles.css', 'manifest.webmanifest'];
 export const DIRS = ['js', 'vendor', 'icons'];
 // Addresses the Worker answers instead of a file (cloudflare/worker.mjs and wrangler.jsonc → assets.run_worker_first).
-export const WORKER_ROUTES = ['/buy', '/licence/*', '/org', '/org/*'];
+export const WORKER_ROUTES = ['/buy', '/licence/*', '/google/token', '/ical', '/org', '/org/*'];

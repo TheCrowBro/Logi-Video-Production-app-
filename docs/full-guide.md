@@ -232,7 +232,7 @@ Three things can be handed to someone else as a link or a QR code. Everything tr
 
 A QR code is offered when the link is short enough to scan. A long one (a big equipment list, a booking with many scenes) still goes by **Copy link**, **Share…** or **Email**.
 
-**Adding what someone shared.** Tap **Add to my Vdex** on the page. Vdex opens (after your PIN, if it is locked) and lists exactly what would be added; nothing is added until you tap **Add**. Adding the same thing again later **updates** what was added before instead of making a copy: a booking takes the new times, crew, schedule and shots and keeps your own stage and checklists, budget, quote, invoice, hours and anything you changed or added by hand (the sheet lists what is replaced and what stays); a contact keeps your rate and your notes, and a card that only shares a phone number, a name or an email address with someone on your Crew list is shown beside them, to add as a new person or to update them. With equipment, an item whose **serial number** you already have is listed as a duplicate, and for each one you choose **Skip it**, **Update mine** or **Add anyway**. With cloud storage linked, Vdex reads your cloud copy before it shows what a link holds, so a booking or a list you added on another of your devices is found on this one too. If the storage cannot be read at that moment (there is no connection, or it needs you to sign in again, as Google Drive does about an hour after the last sign-in), Vdex cannot know of it and offers to add; when it knows that it could not sync, the sheet says so. You then have two copies after the next sync, with nothing lost, and can delete the one you do not want. Adding needs no licence. While Vdex is read-only (after the trial, without a licence) it shows what a link holds but cannot add it.
+**Adding what someone shared.** Tap **Add to my Vdex** on the page. Vdex opens (after your PIN, if it is locked) and lists exactly what would be added; nothing is added until you tap **Add**. Adding the same thing again later **updates** what was added before instead of making a copy: a booking takes the new times, crew, schedule and shots and keeps your own stage and checklists, budget, quote, invoice, hours and anything you changed or added by hand (the sheet lists what is replaced and what stays); a contact keeps your rate and your notes, and a card that only shares a phone number, a name or an email address with someone on your Crew list is shown beside them, to add as a new person or to update them. With equipment, an item whose **serial number** you already have is listed as a duplicate, and for each one you choose **Skip it**, **Update mine** or **Add anyway**. With cloud storage linked, Vdex reads your cloud copy before it shows what a link holds, so a booking or a list you added on another of your devices is found on this one too. If the storage cannot be read at that moment (there is no connection, or it needs you to sign in again), Vdex cannot know of it and offers to add; when it knows that it could not sync, the sheet says so. You then have two copies after the next sync, with nothing lost, and can delete the one you do not want. Adding needs no licence. While Vdex is read-only (after the trial, without a licence) it shows what a link holds but cannot add it.
 
 **Add from a link**, under **⋯ More** on the Bookings, Crew and Equipment pages, is for a link that cannot open your copy of Vdex by itself: paste the link, or tap **Scan a QR code** and point the camera at the code on the other person's screen. On an iPhone a link opens in Safari, which keeps a separate copy from the installed app, so for the installed app copy the link first and use **Add from a link** there.
 
@@ -254,7 +254,7 @@ A QR code is offered when the link is short enough to scan. A long one (a big eq
 | On an iPhone you can link | Notes |
 |---|---|
 | **iCloud** | Sign in with your Apple ID and tick *Keep me signed in*. About every two weeks Apple wants one tap: **Sign in again**. Uses a little of your iCloud storage; it is not a file in iCloud Drive. |
-| **Google Drive** | Sign in once. About once an hour Google wants one tap: **Sign in again**. |
+| **Google Drive** | Sign in once: Vdex renews the connection itself. |
 | **Dropbox** | Under *More ways to keep a copy*. Sign in once. Stays connected. |
 | **OneDrive** | Under *More ways to keep a copy*. Personal or work account. About once a day Microsoft wants one tap: **Sign in again**. |
 | **Nextcloud and other WebDAV servers** | Under *More ways to keep a copy*: your Nextcloud address, username and an app password. |
@@ -269,6 +269,24 @@ All of these work on your iPhone and on your computer, so pick one and link it e
 4. **The phone's own calendar** (App Store app only). Bookings → **⋯ More** → **📆 Calendar & email** → *Two-way sync* → **This phone's calendar** → **Connect**, and allow calendar access when the phone asks. Vdex makes a "Vdex bookings" calendar in the Calendar app (in your iCloud calendars too, if the phone's calendars are in iCloud) and keeps it in step both ways, with no sign-in. On a booking, **📆 Add to calendar** → **This phone's calendar** opens the phone's own new-event screen, filled in, for a one-off copy.
 
 Deliverable due dates ride along as all-day events.
+
+### Outside calendars on an iPhone
+
+See your other calendars on Vdex's calendar as grey "busy" blocks, so a new booking never clashes with the dentist. Vdex only reads them; it never writes to them.
+
+1. Bookings → **⋯ More** → **📅 Outside calendars** → **＋ Add a calendar**, paste the calendar's secret .ics (or webcal://) link and tap **Add**. Add as many as you like.
+2. **Calendars on this phone** (App Store app only): **Choose calendars…** and tick any calendar already in the Calendar app (iCloud, Google, Exchange…), with no link at all.
+3. Their events show greyed in Month, 2 weeks, Week, 3 days and Day, each calendar in its own colour. Tap one to see it, or **＋ Make a booking from this**. A booking that overlaps one says **⚠ Clashes with: …** on its page and while you edit it.
+4. Vdex reads them again every 15 minutes while it is open, when you open the calendar, or with **↻ Refresh now**. Each calendar says when it was last read and how many events it has; **Name, colour, remove** changes or removes it, and *Show* hides it for a while.
+
+**Find the link:**
+
+- **Google Calendar**: on a computer, calendar.google.com → ⚙ *Settings* → under *Settings for my calendars* click the calendar → *Integrate calendar* → copy **Secret address in iCal format**.
+- **Outlook / Microsoft 365**: outlook.com (or Outlook on the web) → ⚙ *Settings* → *Calendar* → *Shared calendars* → *Publish a calendar* → choose the calendar and *Can view all details* → **Publish** → copy the **ICS** link.
+- **iCloud**: in the Calendar app on a Mac (or icloud.com/calendar), share the calendar as a **Public Calendar** and copy its link (it starts with webcal://).
+- **Anything else**: look for "iCal", "ICS", "subscribe" or "secret address" in its settings. Fastmail, Yahoo and Proton work too.
+
+The secret link is like a password to that calendar: anyone who has it can read it. Vdex keeps it on this device only, never in a team's shared space, your cloud copy or a report. If it ever gets out, make a new secret link in the calendar's settings (Google: *Reset*).
 
 ### Field tools on an iPhone
 
@@ -335,7 +353,7 @@ Only the installed app can show them, on iOS 16.4 or later. Open Vdex from the H
 They need the installed app or a secure (https) address, iOS 16.4 or later, and your permission when asked. If you refused once, see *Let Vdex use the camera…* above.
 
 **Google keeps asking me to sign in again.**
-That's Google's rule for apps like this: a sign-in lasts about an hour. Tap **Sign in again** or **Sync now**; if you are still signed in to Google, the window closes by itself. Microsoft asks about once a day; Dropbox stays connected. Nothing is lost meanwhile: changes wait on the device.
+Google gives an hour at a time, and Vdex renews it by itself (from 1.7.9: connect once more after updating, then it stays signed in). Google asks again only if you removed Vdex in your Google account, or Vdex could not reach its server to renew: tap **Sign in again** or **Sync now**. Microsoft asks about once a day; Dropbox stays connected. Nothing is lost meanwhile: changes wait on the device.
 
 **My iPhone and laptop won't link.**
 Put both on the same Wi‑Fi or on the iPhone's hotspot (no internet needed). Some office and hotel networks keep devices apart; a hotspot always works. If one side can't scan, copy the code and paste it.
@@ -576,7 +594,7 @@ Three things can be handed to someone else as a link or a QR code. Everything tr
 
 A QR code is offered when the link is short enough to scan. A long one (a big equipment list, a booking with many scenes) still goes by **Copy link**, **Share…** or **Email**.
 
-**Adding what someone shared.** Tap **Add to my Vdex** on the page. Vdex opens (after your PIN, if it is locked) and lists exactly what would be added; nothing is added until you tap **Add**. Adding the same thing again later **updates** what was added before instead of making a copy: a booking takes the new times, crew, schedule and shots and keeps your own stage and checklists, budget, quote, invoice, hours and anything you changed or added by hand (the sheet lists what is replaced and what stays); a contact keeps your rate and your notes, and a card that only shares a phone number, a name or an email address with someone on your Crew list is shown beside them, to add as a new person or to update them. With equipment, an item whose **serial number** you already have is listed as a duplicate, and for each one you choose **Skip it**, **Update mine** or **Add anyway**. With cloud storage linked, Vdex reads your cloud copy before it shows what a link holds, so a booking or a list you added on another of your devices is found on this one too. If the storage cannot be read at that moment (there is no connection, or it needs you to sign in again, as Google Drive does about an hour after the last sign-in), Vdex cannot know of it and offers to add; when it knows that it could not sync, the sheet says so. You then have two copies after the next sync, with nothing lost, and can delete the one you do not want. Adding needs no licence. While Vdex is read-only (after the trial, without a licence) it shows what a link holds but cannot add it.
+**Adding what someone shared.** Tap **Add to my Vdex** on the page. Vdex opens (after your PIN, if it is locked) and lists exactly what would be added; nothing is added until you tap **Add**. Adding the same thing again later **updates** what was added before instead of making a copy: a booking takes the new times, crew, schedule and shots and keeps your own stage and checklists, budget, quote, invoice, hours and anything you changed or added by hand (the sheet lists what is replaced and what stays); a contact keeps your rate and your notes, and a card that only shares a phone number, a name or an email address with someone on your Crew list is shown beside them, to add as a new person or to update them. With equipment, an item whose **serial number** you already have is listed as a duplicate, and for each one you choose **Skip it**, **Update mine** or **Add anyway**. With cloud storage linked, Vdex reads your cloud copy before it shows what a link holds, so a booking or a list you added on another of your devices is found on this one too. If the storage cannot be read at that moment (there is no connection, or it needs you to sign in again), Vdex cannot know of it and offers to add; when it knows that it could not sync, the sheet says so. You then have two copies after the next sync, with nothing lost, and can delete the one you do not want. Adding needs no licence. While Vdex is read-only (after the trial, without a licence) it shows what a link holds but cannot add it.
 
 **Add from a link**, under **⋯ More** on the Bookings, Crew and Equipment pages, is for a link that cannot open your copy of Vdex by itself: paste the link, or tap **Scan a QR code** and point the camera at the code on the other person's screen. In the installed Android app a shared link normally opens in the app itself; if it opens in another browser instead, copy it and use **Add from a link** in the app.
 
@@ -612,6 +630,23 @@ The *file in a synced folder* option you may see on a computer doesn't appear on
 3. **Two-way sync.** Vdex keeps a "Vdex bookings" calendar in your Google account (Outlook / Microsoft 365 sync is not offered for now). Bookings go up, and if you move or rename one in the calendar it comes back into Vdex. Needs the [the connection guides](connections.md).
 
 Deliverable due dates ride along as all-day events.
+
+### Outside calendars on Android
+
+See your other calendars on Vdex's calendar as grey "busy" blocks, so a new booking never clashes with the dentist. Vdex only reads them; it never writes to them.
+
+1. Bookings → **⋯ More** → **📅 Outside calendars** → **＋ Add a calendar**, paste the calendar's secret .ics (or webcal://) link and tap **Add**. Add as many as you like.
+2. Their events show greyed in Month, 2 weeks, Week, 3 days and Day, each calendar in its own colour. Tap one to see it, or **＋ Make a booking from this**. A booking that overlaps one says **⚠ Clashes with: …** on its page and while you edit it.
+3. Vdex reads them again every 15 minutes while it is open, when you open the calendar, or with **↻ Refresh now**. Each calendar says when it was last read and how many events it has; **Name, colour, remove** changes or removes it, and *Show* hides it for a while.
+
+**Find the link:**
+
+- **Google Calendar**: on a computer, calendar.google.com → ⚙ *Settings* → under *Settings for my calendars* click the calendar → *Integrate calendar* → copy **Secret address in iCal format**.
+- **Outlook / Microsoft 365**: outlook.com (or Outlook on the web) → ⚙ *Settings* → *Calendar* → *Shared calendars* → *Publish a calendar* → choose the calendar and *Can view all details* → **Publish** → copy the **ICS** link.
+- **iCloud**: in the Calendar app on a Mac (or icloud.com/calendar), share the calendar as a **Public Calendar** and copy its link (it starts with webcal://).
+- **Anything else**: look for "iCal", "ICS", "subscribe" or "secret address" in its settings. Fastmail, Yahoo and Proton work too.
+
+The secret link is like a password to that calendar: anyone who has it can read it. On Android Vdex's server fetches the calendar for the phone and keeps nothing. Vdex keeps the link on this device only, never in a team's shared space, your cloud copy or a report. If it ever gets out, make a new secret link in the calendar's settings (Google: *Reset*).
 
 ### Field tools on Android
 

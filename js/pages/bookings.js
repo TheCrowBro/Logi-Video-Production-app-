@@ -120,13 +120,14 @@ function editBooking(b, go) {
     },
     onDelete: isNew ? null : () => { remove('bookings', b.id); go({ view: 'day' }); },
   });
+  cal?.watchForm?.(); // the outside calendars the dates clash with
 }
 
 // Paste a date (paste-date.js); share-in.js uses the two exports.
 const paste = (fn, w) => import('../paste-date.js').then(fn).catch(e => toast(`Could not open ${w}: ` + (e.message || e)));
 const pasteTool = b => form => h('button', { type: 'button', class: 'btn ghost small pd-fill', onclick: () => paste(m => m.fillForm(form, b.id), 'Paste date & time') }, h('span', { 'aria-hidden': 'true' }, '📋 '), 'Paste date & time');
 const manyIn = go => ({ blank: d => blankBooking(d), shown: d => go({ view: 'month', day: d }) });
-const pasteNew = go => paste(m => m.openPasteDate({ onBooking: v => editBooking({ ...blankBooking(v.date), ...v }, go), many: manyIn(go) }), 'Paste a date');
+const pasteNew = go => paste(m => m.openPasteDate({ onBooking: fromEvent(go), many: manyIn(go) }), 'Paste a date');
 const goBk = p => { const to = () => GO && GO(p), r = window.logiPage && window.logiPage() !== 'bookings' && window.logiGo ? window.logiGo('bookings') : null; r && r.then ? r.then(to) : to(); };
 export const newBookingFrom = (v = {}) => editBooking({ ...blankBooking(v.date || todayISO()), ...v }, goBk);
 export const manyFrom = manyIn(goBk);
@@ -136,9 +137,11 @@ const blankBooking = date => ({ title: '', client: '', type: 'brand', date, endD
 /* ------------------------------- the calendar ------------------------------- */
 // Month, 2 weeks, Week, 3 days and Day (js/bookings-cal.js): fetched as this page loads, apart from the start-up modules.
 let cal = null, calP = null;
-const loadCal = () => calP || (calP = import('../bookings-cal.js').then(m => (cal = m), e => { calP = null; throw e; }));
+// An outside calendar read anew (1.7.10) draws the calendar or booking on screen again.
+const loadCal = () => calP || (calP = import('../bookings-cal.js').then(m => { cal = m; m.wireOutside?.(() => GO && document.querySelector('#page .bk-calview, #page .bk-detail') && GO({}, { top: false })); return m; }, e => { calP = null; throw e; }));
 loadCal().catch(() => {});
-const calCtx = go => ({ S, go, pasteDate: () => pasteNew(go), bookingCard, holdToDelete, sunText, can, spaceShown, newBooking: d => editBooking(blankBooking(d), go), fromTemplate: d => pickTemplate(t => editBooking(applyTemplateDefaults(blankBooking(d), t), go)) });
+const fromEvent = go => v => editBooking({ ...blankBooking(v.date), ...v }, go); // from an outside calendar's event, or a pasted date
+const calCtx = go => ({ S, go, pasteDate: () => pasteNew(go), bookingCard, holdToDelete, sunText, can, spaceShown, newBooking: d => editBooking(blankBooking(d), go), newFrom: fromEvent(go), fromTemplate: d => pickTemplate(t => editBooking(applyTemplateDefaults(blankBooking(d), t), go)) });
 function calView(go) {
   if (cal) return cal.calendarView(calCtx(go));
   // The page's heading stays put while the calendar arrives (a few milliseconds after start-up, longer on a slow first visit).
@@ -241,6 +244,7 @@ function detail(go) {
       h('div', { class: 'card-row' }, h('h2', null, b.title), pill(b.status)),
       h('div', { class: 'muted' }, [dateRange(b, fmtLong), b.start && `${b.start}${b.end ? ' – ' + b.end : ''}`, typeLabel(b.type)].filter(Boolean).join(' · ')),
       ed.length > 0 && h('div', { class: 'small edit-days' }, '✂ Edit days: ' + ed.map(editDayText).join(', ')),
+      cal?.clashNote?.(b, { make: fromEvent(go) }), // the outside calendars it clashes with
       b.shared && b.shared.at && h('div', { class: 'muted small shared-by' }, `🔗 ${b.shared.by ? 'Shared by ' + b.shared.by : 'Added from a shared link'} · ${b.shared.updated ? 'updated ' + new Date(b.shared.updated).toLocaleDateString() : 'added ' + new Date(b.shared.at).toLocaleDateString()}`), // js/share-import.js
       stake.some(s => s.email) && h('div', { class: 'muted small' }, '✉ ' + stake.filter(s => s.email).map(s => s.email).join(', ')),
       b.client && h('div', null, '🏢 ', b.client),

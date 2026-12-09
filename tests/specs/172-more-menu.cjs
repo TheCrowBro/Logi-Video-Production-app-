@@ -45,7 +45,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await shot(page, 'bookings-412-dark');
   await btn.click(); await page.waitForSelector('.more-menu');
   const bk = await names(page);
-  ok('1. Bookings: From template, Paste a date, Pipeline, Call sheets, Money, Hours & statistics, Calendar & email, Add from a link', bk.join('|') === 'From template|Paste a date|Pipeline|Call sheets|Money|Hours & statistics|Calendar & email|Add from a link', bk.join('|'));
+  ok('1. Bookings: From template, Paste a date, Pipeline, Call sheets, Money, Hours & statistics, Calendar & email, Outside calendars, Add from a link', bk.join('|') === 'From template|Paste a date|Pipeline|Call sheets|Money|Hours & statistics|Calendar & email|Outside calendars|Add from a link', bk.join('|'));
   ok('2. an open menu: aria-expanded true, role menu with a name, the focus on its first item', (await btn.getAttribute('aria-expanded')) === 'true' && (await page.getByRole('menu', { name: 'More booking tools' }).count()) === 1 && (await active(page)) === 'menuitem:From template');
   await shot(page, 'bookings-menu-412-dark');
   // 3
@@ -68,7 +68,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.keyboard.press('Escape'); await sleep(150);
   ok('3. closing the sheet gives the focus back to More', (await active(page)) === 'BUTTON:bk-more', await active(page));
   // each booking tool opens what it did
-  for (const [name, title] of [['From template', null], ['Pipeline', null], ['Money', 'Money'], ['Hours & statistics', 'Hours & statistics'], ['Calendar & email', 'Calendar & email'], ['Add from a link', 'Add from a link']]) {
+  for (const [name, title] of [['From template', null], ['Pipeline', null], ['Money', 'Money'], ['Hours & statistics', 'Hours & statistics'], ['Calendar & email', 'Calendar & email'], ['Outside calendars', 'Outside calendars'], ['Add from a link', 'Add from a link']]) {
     await moreTool(page, name);
     const got = await page.waitForFunction(t => { const s = document.querySelector('.sheet'); return s && (!t || s.getAttribute('aria-label') === t) && s.getAttribute('aria-label'); }, title, { timeout: 5000 }).then(h => h.jsonValue(), () => null);
     ok(`1. Bookings → More → ${name} opens its sheet`, !!got, String(got));
