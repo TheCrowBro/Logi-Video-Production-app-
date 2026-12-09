@@ -19,7 +19,8 @@
   section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-top: 18px; }
   label { display: block; margin: 12px 0 4px; font-weight: 600; } label.check { display: flex; gap: 8px; align-items: center; font-weight: 600; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; } .row > div { flex: 1 1 15rem; }
-  input, textarea, button { font: inherit; color: inherit; }
+  input, textarea, button, select { font: inherit; color: inherit; }
+  select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
   input[type=text], input[type=email], input[type=password], input[type=date], input[type=number], textarea { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: transparent; }
   textarea { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; word-break: break-all; }
   button { margin: 12px 8px 0 0; padding: 9px 16px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent); color: #14110f; font-weight: 700; cursor: pointer; }
@@ -99,6 +100,10 @@
   <button id="teamowed" class="ghost">Money to give back</button>
   <div class="row"><div><label for="teamsub">A subscription on the list (sub_…)</label><input id="teamsub" type="text" autocomplete="off" spellcheck="false" placeholder="sub_…"></div>
   <div><button id="teamowedone" class="ghost" title="Takes this subscription off the list. It changes nothing in Stripe">Taken care of</button></div></div>
+  <p class="muted">To email every team's admin (docs/organisations.md, "Telling every admin"): only the server knows their addresses, so each team emails its own admin, in fixed words. <b>The service will close</b>: give its last day, at least 60 days ahead; the email says the team works until then, how to keep a copy, and that the unused part of a year paid for is refunded. <b>A security breach</b>: give the day it was found; the email says what the server can and cannot read of a team. Each admin gets each notice once, however often you press. Raise ORG_EMAILS_PER_DAY first: what finds no room today goes tomorrow.</p>
+  <div class="row"><div><label for="teamnoticekind">Notice</label><select id="teamnoticekind"><option value="service-notice">The service will close</option><option value="breach">A security breach</option></select></div>
+  <div><label for="teamnoticedate">Last day, or the day it was found</label><input id="teamnoticedate" type="date"></div>
+  <div><button id="teamnotice" class="ghost">Email every admin</button></div></div>
   <p class="muted">Only to wind the service down for good (docs/organisations.md, "Winding the service down"), after 60 days' notice: every team stops taking changes, its subscriptions are cancelled at Stripe, its admin is emailed that the service has closed, and it is deleted. It cannot be undone.</p>
   <button id="teamwinddown" class="ghost">End every team</button>
   <div id="teamout" class="muted"></div>
@@ -485,6 +490,25 @@ const SITE = 'https://vdex.crowmade.app';
     } catch (e) { say(e.message === 'Failed to fetch' ? 'Could not reach vdex.crowmade.app, or teams are switched off there.' : e.message, true); }
   }
   $('teamwinddown').onclick = windDown;
+  // A notice to every admin: one of two kinds, a date and nothing else, in batches, each request signed as the others are.
+  async function noticeAll() {
+    try {
+      const kind = $('teamnoticekind').value, date = $('teamnoticedate').value, closing = kind === 'service-notice';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(closing ? 'Give the service\'s last day' : 'Give the day the breach was found');
+      if (!confirm(closing ? `Email every admin that Vdex for Organisations closes after ${date}?` : `Email every admin that the team server's security may have been breached, found on ${date}?`)) return;
+      let after = null, n = 0, queued = 0, already = 0, gone = 0, busy = 0;
+      for (;;) {
+        const note = await Codes.signNote('org-admin', key.privateKey, key.kid, { op: 'notice-all', confirm: 'email every admin', kind, date, at: Date.now(), ...(after ? { after } : {}) });
+        const r = await fetch(SITE + '/org/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(note) }), b = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(r.status === 401 ? 'The server did not accept the request. Is this the key built into Vdex, and is this computer\'s clock right to within 10 minutes?' : r.status === 400 ? (closing ? 'The last day must be at least 60 days from today.' : 'The day found cannot be ahead of today.') : 'The server answered ' + r.status);
+        n += b.teams; queued += b.queued; already += b.already; gone += b.gone; busy += (b.busy || []).length;
+        $('teamout').textContent = `${many(n, 'team', 'teams')} looked at: ${queued} admins to be emailed, ${already} told already, ${gone} gone, ${busy} busy.`;
+        if (!b.next) break; after = b.next;
+      }
+      say(busy ? 'Press Email every admin again until none is busy: nobody is emailed twice.' : 'Every admin is to be emailed: Totals for all teams shows the day\'s emails.');
+    } catch (e) { say(e.message === 'Failed to fetch' ? 'Could not reach vdex.crowmade.app, or teams are switched off there.' : e.message, true); }
+  }
+  $('teamnotice').onclick = noticeAll;
   $('teamlook').onclick = () => teamAsk('look'); $('teamstart').onclick = () => teamAsk('allow-start'); $('teamtrial').onclick = () => teamAsk('trial-days'); $('teamtotals').onclick = () => teamAsk('totals'); $('teamowed').onclick = () => teamAsk('owed'); $('teamowedone').onclick = () => teamAsk('owed-done');
 
   // Delete what the licence server holds for an email address. The server checks the secret (set in Cloudflare as

@@ -354,12 +354,26 @@ for a stop, never unset. The privacy notice's retention times stand still meanwh
 for longer, wind the service down (below) instead. A member who is still in a team cannot delete their sign-in while
 closed (they must leave the team first, and leaving is a change the stop refuses): their admin can delete the team.
 
+**Telling every admin.** Only the server knows the admins' addresses (it keeps them sealed), so your page's **Email
+every admin** asks every team to email its own admin, in fixed words: you choose one of two notices and give a date,
+and nothing else. **The service will close**: its last day, at least 60 days ahead (the terms promise 60 days' notice;
+the server refuses a nearer day). **A security breach**: the day it was found; the email says the team server's
+security may have been breached, what the server can and cannot read of a team (with a link to section 3 of the
+privacy notice), and to check the team's members and devices. The terms promise a breach notice without undue delay,
+with what we know: anything known beyond those words you must tell by hand, answering admins from the support address.
+Before pressing, raise `ORG_EMAILS_PER_DAY` (and Resend's plan with it) so the day's notices have room for one email to
+each admin: what finds no room goes the next day. The page sends the signed request `notice-all` in batches and shows
+how many admins are to be emailed, how many were told already, how many teams are gone and how many busy; press again
+until none is busy (nobody is emailed twice for the same notice and date). Emails are not sent while `ORG` is closed:
+they wait for it to open.
+
 **Winding the service down** (the terms promise admins 60 days' notice before the service stops):
 
 1. Decide the last day, at least 60 days ahead. Set `ORG_TRIALS_MAX=0` so no new team starts, and turn off both Payment
    Links in Stripe so nothing more is sold.
-2. Tell every admin by email, with the last day and how to save a copy (**Export** in Team). Paying teams' addresses
-   are in Stripe's customer list.
+2. Tell every admin by email: in your page's **Teams** section choose **The service will close**, give the last day
+   and press **Email every admin** (below, "Telling every admin"). The email gives the last day, how to keep a copy
+   (**Download everything** in Team) and that the unused part of a year paid for is refunded.
 3. Leave `ORG=on` until the last day, so admins can export and delete their own teams.
 4. On the last day set `ORG=closed` (no team can start from then on; people can still delete their sign-in), and
    raise `ORG_EMAILS_PER_DAY` so that the day's notices have room for one email to each admin (and Resend's plan with

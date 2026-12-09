@@ -23,6 +23,15 @@
 //                  used goes on the owner's list), emails its admin through its own queue that the service has closed,
 //                  and deletes it, whatever ORG says. → { teams, marked, gone, busy, next } (next: null at the end).
 //                  The same note again marks nothing twice
+//   notice-all     email every team's admin a notice of the owner's (docs/organisations.md "Telling every admin"): the
+//                  note must say `confirm: 'email every admin'`, a fixed `kind` and a `date`, and nothing else of its
+//                  own (no words: the server alone holds the admins' addresses, and an email is never more than fixed
+//                  words, notices.mjs). `service-notice`: the service closes after `date`, its last day, at least 60
+//                  days ahead (the terms' promise). `breach`: the server's security may have been breached, found on
+//                  `date` (not ahead). It walks the teams in batches as wind-down does, and each team queues the
+//                  email to its own admin in its own mail queue, inside the day's notices (raise ORG_EMAILS_PER_DAY
+//                  first). → { teams, queued, already, gone, busy, next }. A team is told a notice (kind and date)
+//                  once, however often the note is sent
 // New trials are stopped with the variable ORG_TRIALS_MAX=0 (§4.4), which needs no tool. No tool reads content: the
 // server holds none it could read.
 import codes from '../../desktop/licence-codes.js';
@@ -69,6 +78,22 @@ export async function admin(request, env) {
     }
     return out({ ok: true, ...got, next: ids.body.more ? ids.body.tids[ids.body.tids.length - 1] : null });
   }
+  if (v.op === 'notice-all') {
+    const n = v.n === undefined ? 25 : Number(v.n), after = v.after === undefined ? '' : v.after;
+    if (!noticeAllOk(v, n, after)) return out({ error: 'bad-request' }, ERR['bad-request']);
+    const ids = await meter(env, 'team-ids', { after, n });
+    if (ids.status !== 200) return out({ error: 'server' }, ERR.server);
+    const got = { teams: ids.body.tids.length, queued: 0, already: 0, gone: 0, busy: [] };
+    for (const tid of ids.body.tids) {
+      const r = await inTeam(env, tid, 'hook', { x: { tid }, b: { op: 'notice-all', kind: v.kind, date: v.date }, p: { name: 'admin', auth: '' } }).catch(() => ({ status: 500, body: {} }));
+      if (r.status === 200 && r.body.queued) got.queued++;
+      else if (r.status === 200 && r.body.already) got.already++;
+      else if (r.status === 200 && r.body.gone) got.gone++;
+      else if (r.status === 410 || (r.body && (r.body.error === 'ended' || r.body.error === 'forbidden'))) got.gone++; // deleted, or never made
+      else got.busy.push(tid); // (ending, or not reached): asked again with the same `after`, it is told then
+    }
+    return out({ ok: true, ...got, next: ids.body.more ? ids.body.tids[ids.body.tids.length - 1] : null });
+  }
   const email = cleanEmail(v.email);
   if (!email || !['look', 'trial-days', 'allow-start'].includes(v.op)) return out({ error: 'bad-request' }, ERR['bad-request']);
   const ah = await ahOf(env, email), th = await thOf(env, email);
@@ -81,6 +106,18 @@ export async function admin(request, env) {
   return r.status === 200 ? out({ ok: true, trial, team: r.body, owed }) : out(r.body && r.body.error ? r.body : { error: 'server' }, r.status);
 }
 
+// A notice-all note: its fields and no others, a fixed kind, and its date a real day: a last day at least 60 days
+// ahead (12:00 UTC on the day after it, the moment a last day ends, billing.mjs dayAfter), or a breach found by today.
+export const NOTICE_ALL = ['service-notice', 'breach'];
+const NOTICE_FIELDS = ['op', 'at', 'confirm', 'kind', 'date', 'n', 'after'];
+export function dayOfDate(s) { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null; const t = Date.parse(s + 'T00:00:00Z'); return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s ? t : null; }
+function noticeAllOk(v, n, after) {
+  if (v.confirm !== 'email every admin' || !NOTICE_ALL.includes(v.kind) || Object.keys(v).some(k => !NOTICE_FIELDS.includes(k))) return false;
+  if (!Number.isInteger(n) || n < 1 || n > 100 || typeof after !== 'string' || (after && !/^t_[A-Za-z0-9_-]{22}$/.test(after))) return false;
+  const day = dayOfDate(v.date), t = now(); if (day === null) return false;
+  return v.kind === 'service-notice' ? day + DAY + DAY / 2 >= t + 60 * DAY : day <= t && day > t - 365 * DAY;
+}
+
 // Inside the team's own object.
 export function adminCall(team, b) {
   return team.object.serial(async () => {
@@ -91,6 +128,16 @@ export function adminCall(team, b) {
       team.kv.put('down', { at: team.now() });
       await team.object.windDownMarked();
       return { marked: true };
+    }
+    if (b.op === 'notice-all') {
+      const st = team.state;
+      if (!st || st.ended || team.object.kv('going') || team.kv.get('down')) return { gone: true }; // (a team winding down is told it has closed)
+      if (!NOTICE_ALL.includes(b.kind) || dayOfDate(b.date) === null) refuse('bad-request');
+      const told = team.kv.get('notices') || {}, key = b.kind + ':' + b.date;
+      if (told[key]) return { already: true };
+      if (!(await team.object.mailAdmin(b.kind, { date: b.date }))) return { gone: true }; // no admin's address: nobody to tell
+      team.kv.put('notices', Object.fromEntries([...Object.entries(told), [key, team.now()]].slice(-20)));
+      return { queued: true };
     }
     if (b.op === 'trial-days') {
       const days = Number(b.days), v = view(team);

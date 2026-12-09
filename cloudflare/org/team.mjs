@@ -1140,7 +1140,8 @@ export class Team {
   // An admin's billing look and Buy are counted like `needed` (count()): paying is how a team is put right, so they
   // are never refused for the day, nor for the admin's share of it that the device's own syncs have used.
   async op_hook(b, x, p) {
-    this.alive(); if (!(p.name === 'admin' && p.auth === '' && b.op === 'wind-down')) this.notEnding(); // (an event of Stripe's refused meanwhile is sent again)
+    const owner = p.name === 'admin' && p.auth === '' && (b.op === 'wind-down' || (b.op === 'notice-all' && !this.ending())); // (the owner's tools tell a team winding down apart)
+    this.alive(); if (!owner) this.notEnding(); // (an event of Stripe's refused meanwhile is sent again)
     const name = String(p.name), pay = BILL_FREE_HOOKS.includes(name);
     const me = p.auth === 'admin' ? this.count(this.admin(x), pay) : p.auth === 'device' ? this.count(this.device(x), pay) : null;
     return hooks.call(this.face(), name, b, me);

@@ -2203,6 +2203,17 @@ one, the answer is the same `unauthorised`. No secret travels: the key never lea
   subscription through the cancellation queue (what was paid goes on the owner's list as `wind-down`), queues the
   `wound-down` notice to its admin in its own mail queue and sends it within the day's notices (waiting at most a
   week), then deletes the team as the deletion day does. → { teams, marked, gone, busy, next }.
+- `notice-all` (with `confirm: 'email every admin'`, a `kind` and a `date`, and no other field): the owner's notice
+  to every admin, which only the server can send (it alone opens the admins' sealed addresses). Two fixed kinds, fixed
+  words (notices.mjs), nothing typed but the date: `service-notice`, the service closes after `date`, its last day, at
+  least 60 days ahead (the terms' `stop-service`); `breach`, the team server's security may have been breached, found
+  on `date` (not ahead), with what the server can and cannot read of a team and a link to §3 of the privacy notice
+  (the terms' `dpa-breach`). It walks the Meter's team ids in batches as `wind-down` does; each team queues one email
+  to its own admin in its own mail queue, sent within the day's notices (raise `ORG_EMAILS_PER_DAY` first; what finds
+  no room waits for the next day), and keeps a mark (S2's `notices`: kind and date → when) so that the same notice is
+  never queued twice. A team ended, being deleted or winding down counts as `gone`; one whose admin's end is under way
+  is `busy`. Like every notice, it is not sent while `ORG` is closed: it waits for the server to open. A
+  `service-notice` still waiting after its last day is dropped. → { teams, queued, already, gone, busy, next }.
 
 New trials are stopped with `ORG_TRIALS_MAX=0`, which needs no tool. No tool reads content: there is none to read.
 

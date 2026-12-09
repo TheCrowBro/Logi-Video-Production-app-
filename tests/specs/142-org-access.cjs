@@ -18,6 +18,8 @@
 //      with it are still taken; everything new is signed with the new one only; an unusable old value is ignored
 //   j  while ORG=closed people can still delete their sign-in and admins their team; the owner's wind-down ends every
 //      team in batches (its subscriptions cancelled, its admin emailed, the team deleted), also while closed
+//   k  the owner's notice to every admin (review finding 35): the service's closing (at least 60 days ahead) or a breach,
+//      fixed words only, one email to each team's admin through the team's own queue, never twice for the same notice
 // ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -409,6 +411,51 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
         [ana, ben, cat].every(p => told(p).length === 1) && !told(ana)[0].text.includes('still being charged'), J(org.mail.slice(m0).map(m => [m.to, m.subject])));
       ok('…and deletes the team: nothing but its mark is left, its member\'s sign-in is let go, and the Meter forgets it',
         Object.values(peeks).every(p => !!p.gone && p.head === null && !p.going) && !!dotBox.m && !dotBox.m.in && ![ana, ben, cat].some(p => meter.teams.some(r => r.tid === p.tid) || meter.subs.some(r => r.tid === p.tid)), J([peeks, dotBox.m, meter.teams, meter.subs]));
+    }
+    /* ============ k: the owner's notice to every admin (review finding 35) ============ */
+    if (want('k')) {
+      // The terms promise admins 60 days' notice before the service stops, and word of a breach without undue delay.
+      // The server alone knows the admins' addresses (sealed in each team), so the owner's tool asks every team to
+      // email its own admin: fixed kinds, fixed words, nothing typed by the owner but a date.
+      const codes = require(path.join(ROOT, 'desktop/licence-codes.js'));
+      const pass = 'a passphrase made up for spec 142 k', ownerFile = await codes.createKeyFile({ kid: 1, passphrase: pass, label: 'owner', iterations: 2000 });
+      const owner = await codes.openKeyFile(ownerFile, pass);
+      const org = await open({ vars: { ...VARS }, limits: ROOMY, keys: { 1: ownerFile.publicKey } });
+      const admin = async v => org.fetch('/org/admin', { method: 'POST', body: await codes.signNote('org-admin', owner.privateKey, 1, { at: org.now(), ...v }) });
+      const ymd = t => new Date(t).toISOString().slice(0, 10), MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      const named = s => { const d = new Date(s + 'T12:00:00Z'); return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); };
+      const ana = await adminOf(org, 'ana@ana.notice.example'), ben = await adminOf(org, 'ben@ben.notice.example'), cat = await adminOf(org, 'cat@cat.notice.example');
+      const inv = await ben.invite('dot@dot.notice.example', ['bookings'], { mail: false }); if (!inv.mid) throw new Error('no invitation: ' + J(inv.res && inv.res.body)); const dot = await org.person('dot@dot.notice.example'); await dot.signIn('join'); await dot.join(ben.tid, inv.mid); await ben.sync(); await ben.admit(dot.req); await dot.joined();
+      const tC = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: cat.ip, body: { email: cat.email, purpose: 'forget' } }); await org.settle();
+      const end = await cat.api('POST', '/t/' + cat.tid + '/end', { entry: await cat.entry('end', {}), code: (await org.codeFor(cat.email, { after: tC })) || '000000' });
+      await org.settle();
+      const last = ymd(org.now() + 70 * DAY), early = ymd(org.now() + 50 * DAY), found = ymd(org.now());
+      const say = { kind: 'service-notice', date: last, confirm: 'email every admin' };
+      const unsigned = await org.fetch('/org/admin', { method: 'POST', body: { op: 'notice-all', ...say } });
+      const bad = [await admin({ op: 'notice-all', ...say, confirm: undefined }), await admin({ op: 'notice-all', ...say, kind: 'hello' }), await admin({ op: 'notice-all', ...say, text: 'Anything the owner typed' }),
+        await admin({ op: 'notice-all', ...say, date: early }), await admin({ op: 'notice-all', ...say, date: 'soon' }), await admin({ op: 'notice-all', kind: 'breach', date: ymd(org.now() + 3 * DAY), confirm: 'email every admin' })];
+      ok('a notice to every admin needs the owner\'s signature, the words "email every admin", one of the fixed kinds, no words of the owner\'s, a last day at least 60 days ahead (a breach: a day found, not ahead)',
+        end.status === 200 && unsigned.status === 401 && unsigned.body.error === 'unauthorised' && bad.every(r => r.status === 400 && r.body.error === 'bad-request'), J([end.status, unsigned.status, bad.map(r => [r.status, r.body])]));
+      const m0 = org.mail.length, pages = []; let after = null;
+      for (let i = 0; i < 10; i++) { const r = await admin({ op: 'notice-all', ...say, n: 2, ...(after ? { after } : {}) }); pages.push(r); if (r.status !== 200 || !r.body.next) break; after = r.body.next; }
+      const sum = (ps, k) => ps.reduce((n, r) => n + ((r.body && r.body[k]) || 0), 0);
+      for (let i = 0; i < 2; i++) { for (const p of [ana, ben, cat]) await org.alarm({ team: p.tid }); await org.settle(); }
+      const sent = org.mail.slice(m0), closing = p => sent.filter(m => m.to === p.email && m.subject === 'Vdex for Organisations will close after ' + named(last));
+      ok('…it walks the teams in batches and queues one email in each running team, to its admin; the team its admin deleted is counted as gone',
+        pages.length >= 2 && pages.every(r => r.status === 200 && r.body.ok === true && r.body.teams <= 2) && pages[pages.length - 1].body.next === null && sum(pages, 'queued') === 2 && sum(pages, 'gone') === 1 && pages.every(r => r.body.busy.length === 0), J(pages.map(r => [r.status, r.body])));
+      ok('…each admin gets one email, through their team\'s own queue: the service closes after the last day, how to keep a copy, the refund; nobody else is emailed',
+        closing(ana).length === 1 && closing(ben).length === 1 && sent.length === 2 && /Download everything/.test(closing(ana)[0].text) && /refunded/.test(closing(ana)[0].text) && closing(ana)[0].text.includes(named(last)) && !/https?:\/\/(?!vdex\.crowmade\.app)/.test(closing(ana)[0].text + closing(ana)[0].html),
+        J(sent.map(m => [m.to, m.subject])));
+      const m1 = org.mail.length, again = await admin({ op: 'notice-all', ...say });
+      for (const p of [ana, ben]) await org.alarm({ team: p.tid }); await org.settle();
+      ok('…the same notice again queues nothing twice (`already`), and no second email goes',
+        again.status === 200 && again.body.queued === 0 && again.body.already === 2 && org.mail.length === m1, J([again.status, again.body, org.mail.slice(m1).map(m => [m.to, m.subject])]));
+      const m2 = org.mail.length, br = await admin({ op: 'notice-all', kind: 'breach', date: found, confirm: 'email every admin' });
+      for (const p of [ana, ben]) await org.alarm({ team: p.tid }); await org.settle();
+      const breach = org.mail.slice(m2), sync = await ben.api('GET', '/t/' + ben.tid + '/sync');
+      ok('…a breach notice goes to each admin once too, with the day it was found and what the server can and cannot read; the teams carry on as before',
+        br.status === 200 && br.body.queued === 2 && breach.length === 2 && [ana, ben].every(p => breach.filter(m => m.to === p.email && /security/i.test(m.subject)).length === 1) && breach[0].text.includes(named(found)) && /sealed/.test(breach[0].text) && sync.status === 200,
+        J([br.status, br.body, breach.map(m => [m.to, m.subject]), sync.status]));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
