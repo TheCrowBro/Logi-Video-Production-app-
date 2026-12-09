@@ -863,6 +863,13 @@ async function accountGroup(browser, org) {
   s = await look(d.page);
   ok('a member of a team is refused the deleting of their sign-in, and told why and what to do first', /You are in Low Tide, and a team’s member needs their sign-in\. Leave the team first; then you can delete it\./.test(s.text) && !s.buttons.length, s);
   await closeSheet(d.page); await noSheet(d.page);
+  // While teams are stopped for maintenance leaving is a change that waits, so "Leave the team first" is not what to do
+  // (org-terms, maintenance): the admin can delete the team; a member asks the admin, or waits until teams are back.
+  await org.set({ vars: { ORG: 'closed' } });
+  await press(d.page, 'Delete my organisation sign-in'); await sheetIs(d.page, 'Delete my organisation sign-in');
+  s = await look(d.page); await closeSheet(d.page); await noSheet(d.page);
+  await org.set({ vars: { ORG: 'on' } });
+  ok('…and while teams are stopped for maintenance it says what can be done then: not leaving (a change that waits) but deleting the team, which an admin still can', /Teams are stopped for maintenance/.test(s.text) && /Delete this team/.test(s.text) && !/Leave the team first/.test(s.text) && !s.buttons.length, s);
 
   // --- as a member: leaving, held while offline ---
   const m = await memberDevice(browser, org, d, 'hana@example.com', { name: 'Hana' });

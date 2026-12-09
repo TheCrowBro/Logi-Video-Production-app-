@@ -27,7 +27,14 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       const KEYS = ['socketFramesBurst', 'socketFramesPerSecond', 'rotatesPerDay', 'unreadCounted', 'writesPerRequest', 'writeBytesPerRequest', 'adminReadsDay', 'buyTicketsDay', 'seatSubsMax'];
       const unnamed = KEYS.filter(k => !new RegExp('\\b' + k + ':').test(proto) || !s108.includes('`' + k + '`'));
       ok('§10.8 names every limit the cost review added, as it is in proto.js LIMITS', unnamed.length === 0, J(unnamed));
-      ok('§16.3 is the monthly cost of a team with the limits as they are, a heavy team\'s worst case included, and no longer says no team can cost more than it pays', /\| Heavy, worst case a paying admin can make \|/.test(s16) && /USD a month/.test(s16) && !/No\s+team can cost more than it pays/.test(s16), '');
+      // The cost table after X4G (unread counts kept, frames that are not marks closed): every team's worst case at its
+      // caps costs less than it pays, an unpaid trial a few USD; the two terms that did not are named as bounded.
+      const rowOf = name => { const r = s16.split('\n').find(l => l.startsWith('| ' + name + ' |')); return r ? r.split('|').map(c => c.trim()) : null; };
+      const usd = c => { const m = /about ([\d,.]+)/.exec(c || ''); return m ? Number(m[1].replace(/,/g, '')) : NaN; };
+      const worst = ['Paid, worst case its admin can make (10 seats)', 'Heavy, worst case a paying admin can make: reads', 'Heavy, worst case a paying admin can make: writes'].map(rowOf);
+      const pays = r => { const m = /against about ([\d,]+) it pays/.exec(r[3]); return m ? Number(m[1].replace(/,/g, '')) : NaN; };
+      const unpaidRow = rowOf('Unpaid, started by an outsider');
+      ok('§16.3 is the monthly cost of a team with the limits as they are: each worst case at its caps costs less than it pays, an unpaid trial a few USD, and the two terms the review found (unread counts, socket frames) are bounded', /USD a month/.test(s16) && !/No\s+team can cost more than it pays/.test(s16) && worst.every(r => r && usd(r[3]) < pays(r)) && !!unpaidRow && usd(unpaidRow[3]) <= 5 && /\*\*A room's unread count\*\* is kept for each member and room/.test(s16) && /`1008 bad-frame`/.test(s16) && !/does not yet bound them/.test(s16), J([worst.map(r => r && [usd(r[3]), pays(r)]), unpaidRow && usd(unpaidRow[3])]));
       ok('the owner\'s guide sets the rate-limiting rule on /org/ (600 a minute from one address, blocked a minute) and a budget alert before ORG=beta', /Rate limiting rules\*\*/.test(guide) && /\*\*600 requests\*\* in \*\*1 minute\*\*; action \*\*Block\*\*, for \*\*1 minute\*\*/.test(guide) && /\*\*Create budget alert\*\*/.test(guide) && guide.indexOf('Create budget alert') < guide.indexOf('Then `ORG=beta`'), '');
     }
     const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });
@@ -45,11 +52,19 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       // A socket's frames have a budget (here 10 at once): past it the socket is closed with 1008, whatever the frames are.
       await org.set({ limits: { socketFramesBurst: 10 } });
       const s2 = await bob.live(); await s2.wait('hello'); await sleep(100);
-      for (let i = 0; i < 9; i++) s2.send('x'); await sleep(300);
+      for (let i = 0; i < 9; i++) s2.send({ t: 'mark', room: 'g', seq: 1 }); await sleep(300);
       const within = !s2.closed;
-      for (let i = 0; i < 30; i++) s2.send('x'); await sleep(400);
-      ok('a socket\'s frames have a budget: within it nothing happens; a flood of frames (anything, not only marks) closes the socket with 1008', within && !!s2.closed && s2.closed.code === 1008, J([within, s2.closed]));
+      for (let i = 0; i < 30; i++) s2.send({ t: 'mark', room: 'g', seq: 1 }); await sleep(400);
+      ok('a socket\'s frames have a budget: within it nothing happens; a flood of frames (marks too) closes the socket with 1008', within && !!s2.closed && s2.closed.code === 1008, J([within, s2.closed]));
       await org.set({ limits: { socketFramesBurst: null } });
+      // A frame that is not a read mark (the one thing a device sends there; `ping` is answered by the runtime and never
+      // reaches the object) closes the socket at once: each wakes the object and is billed, and would count for nothing.
+      const bad = [];
+      for (const f of ['x', { t: 'hello' }, { t: 'mark', room: 7, seq: 1 }, { t: 'mark', room: 'g', seq: 'a' }, { t: 'mark', room: 'g' + 'x'.repeat(30), seq: 1 }]) {
+        const sb = await bob.live(); await sb.wait('hello'); const n0 = (await peek()).counted;
+        sb.send(f); await sleep(250); bad.push([!!sb.closed && sb.closed.code, (await peek()).counted - n0]); sb.close();
+      }
+      ok('a frame that is not a valid read mark (not JSON, another type, a room or number of the wrong kind) closes the socket at once (1008) and counts nothing', bad.every(([code, n]) => code === 1008 && n === 0), J(bad));
       // With the team's day used up, a mark is refused like any request: the socket is closed, and nothing is counted.
       const s3 = await bob.live(); await s3.wait('hello'); const c2 = (await peek()).counted;
       await org.set({ limits: { requestsDay: c2 } });
@@ -86,6 +101,40 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       await eve.sync(); await eve.api('POST', C + '/read', { marks: { g: 1000 } });
       const big = await cost();
       ok('a sync reads no table whole: with 150 more messages (all read) and 12 more keys, a device\'s sync reads about as many rows as before', big - small < 15, J([small, big]));
+    }
+
+    /* ------------- unread counts: a sync's work does not grow with what a member has not read (X4G) ------------- */
+    {
+      const ivy = await adminOf(org, 'ivy@cost14.example'), I = '/t/' + ivy.tid, ipeek = () => org.peek({ team: ivy.tid });
+      const jo = await memberOf(org, ivy, 'jo@cost15.example', ['bookings']), rooms = ['g', 'b.' + 'A'.repeat(22), 'b.' + 'B'.repeat(22)];
+      const nOf = () => rooms.map(r => (jo.last.rooms.find(x => x.room === r) || { n: -1 }).n);
+      const cost = async () => { await jo.sync(); const t0 = (await ipeek()).tally.rows; await jo.sync(); return (await ipeek()).tally.rows - t0; };
+      const said = {}; for (const r of rooms) said[r] = [null, (await ivy.say(r, 'first')).id];
+      said.g.push((await jo.say('g', 'mine')).id);
+      const small = await cost();
+      for (let i = 0; i < 150; i++) { const r = rooms[i % 3]; said[r].push((await ivy.say(r, 'm' + i)).id); }
+      const big = await cost(), counted = nOf();
+      ok('a sync does not count again what a member has not read: with 150 more unread messages in three rooms, a sync reads about as many rows as before, and each room still shows its unread count (the member\'s own messages not in it)', big - small < 15 && J(counted) === J([51, 51, 51]), J([small, big, counted]));
+      // The count follows the read mark and deletions: a mark part of the way, a deleted message past it (one fewer) and
+      // one before it (no change); a deleted message stays deleted. And a team made before the count was kept still counts.
+      await jo.api('POST', I + '/read', { marks: { g: 20, [rooms[1]]: 51 } });
+      const ed = () => ({ by: ivy.mid, at: org.now() }), d1 = await ivy.say('g', '', { id: said.g[30], ver: 2, gone: true, edited: ed() }), d2 = await ivy.say('g', '', { id: said.g[5], ver: 2, gone: true, edited: ed() });
+      const back = await ivy.say('g', 'back', { id: said.g[30], ver: 3, edited: ed() }); await ivy.say(rooms[1], 'later');
+      await jo.sync(); const after = nOf();
+      await org.fetch('/_test/old?team=' + ivy.tid, { method: 'POST' }); await jo.sync(); const old = nOf();
+      ok('…the count follows the read mark (to 20 in one room, to its end in another, then one more there) and deletions (one past the mark is one fewer, one before it changes nothing); a deleted message is not brought back (400); a team made before the count was kept counts the same', d1.status === 200 && d2.status === 200 && back.status === 400 && J(after) === J([31, 1, 51]) && J(old) === J(after), J([d1.status, d2.status, back.status, after, old]));
+      // Deleting a message reads the counts of its room only (an index on the room), however many rooms and members the
+      // team's counts hold; and a member who leaves the team, or is removed, takes their counts and read marks along (X4G).
+      const ded = async id => { const t0 = (await ipeek()).tally.rows, r = await ivy.say('g', '', { id, ver: 2, gone: true, edited: ed() }); return [r.status, (await ipeek()).tally.rows - t0, r.status === 200 ? '' : J(r.body)]; };
+      await org.set({ limits: { deviceBurst: 100000, devicePerSecond: 1e6 } }); const few = await ded(said.g[40]);
+      for (let i = 0; i < 120; i++) await ivy.say('b.' + String(i).padStart(22, 'C'), 'x');
+      await jo.sync(); const held = (await ipeek()).count.unread, many = await ded(said.g[41]);
+      ok('deleting a message reads only its room\'s kept counts: with 120 more rooms counted, a deletion reads about as many rows as before', held > 120 && few[0] === 200 && many[0] === 200 && many[1] - few[1] < 10, J([held, few, many]));
+      await ivy.sync(); const kim = await memberOf(org, ivy, 'kim@cost16.example', ['bookings']); await kim.sync(); await kim.api('POST', I + '/read', { marks: { g: 3 } });
+      const had = (await ipeek()).kept;
+      await ivy.sync(); const rm = await ivy.post('remove', { mid: jo.mid }), left = await kim.sync().then(() => kim.post('leave', {})), gone = (await ipeek()).kept;
+      ok('…and a member removed, or one who leaves, takes their kept counts and read marks along: nobody else\'s go', rm.status === 200 && left.status === 200 && had.unread[jo.mid] > 60 && had.reads[jo.mid] > 0 && had.unread[kim.mid] > 60 && had.reads[kim.mid] > 0 && !gone.unread[jo.mid] && !gone.reads[jo.mid] && !gone.unread[kim.mid] && !gone.reads[kim.mid] && J(gone.unread[ivy.mid] || 0) === J(had.unread[ivy.mid] || 0), J([rm.status, left.status, had, gone]));
+      await org.set({ limits: { deviceBurst: null, devicePerSecond: null } });
     }
 
     /* ------------------------------ Buy tickets: one unused at a time, so many a day (review 4) ------------------------------ */

@@ -145,12 +145,25 @@ async function signInFirst(name) {
 function forget() {
   return h('div', { class: 'org-forget' }, h('button', { class: 'btn ghost small', type: 'button', onclick: askForget }, 'Delete my organisation sign-in'));
 }
-function askForget() {
+// While teams are stopped for maintenance (the server's mode `closed`) leaving a team is a change, so it waits until
+// they are back: what someone in a team can do then is the terms' maintenance clause (org-terms.html).
+async function stoppedNow() {
+  const T = window.vdexTeam; if (T && T.paused) return true;
+  try { const s = await (await import('./api.js')).status({ fresh: true }); return !!s && s.mode === 'closed'; } catch { return false; }
+}
+const STOPPED = role => 'Teams are stopped for maintenance, and leaving a team is a change, so it waits until they are back. ' + (role === 'admin'
+  ? 'As its admin you can still delete the team now (Team → Team settings → Delete this team); then you can delete your sign-in.'
+  : role ? 'Ask your admin to delete the team, or wait until teams are back, leave the team, and then delete your sign-in.'
+    : 'Ask the team’s admin to delete the team (an admin can delete it now), or wait until teams are back, leave the team, and then delete your sign-in.');
+async function askForget() {
   const T = window.vdexTeam;
-  if (T || inTeam()) { sheet('Delete my organisation sign-in', h('p', null, `You are in ${T ? T.name : 'a team'}, and a team’s member needs their sign-in. Leave the team first; then you can delete it.`)); return; }
+  if (T || inTeam()) {
+    const stopped = await stoppedNow(), role = T ? T.me.role : 'member';
+    sheet('Delete my organisation sign-in', h('p', null, stopped ? `You are in ${T ? T.name : 'a team'}. ${STOPPED(role)}` : `You are in ${T ? T.name : 'a team'}, and a team’s member needs their sign-in. Leave the team first; then you can delete it.`)); return;
+  }
   const body = h('div', { class: 'org-flow stack' }), said = h('p', { class: 'org-say', role: 'alert' });
   const s = sheet('Delete my organisation sign-in', body, { dismissOnBackdrop: false });
-  const run = (btn, fn) => async () => { if (btn.disabled) return; btn.disabled = true; said.textContent = ''; try { await fn(); } catch (e) { console.warn('org:', e); said.textContent = e && e.said ? e.message : why(e); } finally { btn.disabled = false; } };
+  const run = (btn, fn) => async () => { if (btn.disabled) return; btn.disabled = true; said.textContent = ''; try { await fn(); } catch (e) { console.warn('org:', e); said.textContent = e && e.said ? e.message : e && e.code === 'in-team' && await stoppedNow() ? 'This address is in a team. ' + STOPPED(null) : why(e); } finally { btn.disabled = false; } };
   const no = text => Object.assign(new Error(text), { said: true });
   let api = null, address = '';
   const email = h('input', { id: 'org-forget-email', type: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: false, maxlength: 254 });
