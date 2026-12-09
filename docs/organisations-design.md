@@ -229,9 +229,10 @@ their Google Drive, with one tap, and only then does the server delete its chat 
 
 **Cost.** The server needs Cloudflare's Workers Paid plan, 5 USD a month, from the owner's own beta on: measured, its
 work does not fit the free plan's processor time. Beyond that nothing is paid until the first team buys: unpaid teams
-are held by brakes. A usual team costs about 7 USD a year in Cloudflare charges, and one at its caps as a team
-would use them about 41 USD a month, against the 1,000 USD a year it pays; a heavy team's worst case is still larger
-than it pays, in two terms named in §16.3.
+are held by brakes. A usual team costs about 9 USD a year in Cloudflare charges, and one at its caps as a team
+would use them about 40 USD a month, against the 1,000 USD a year it pays; every team's worst case at its caps costs
+less than it pays (a heavy team's about 755 USD a month against about 1,750), and an unpaid trial's about 2.50 USD
+(§16.3).
 
 **Building.** Ten tracks in separate worktrees (K, D1, S1, D2, S2, U1, U2, U3, C, W), merged in that order, then switched on in four
 steps the owner approves (§22).
@@ -2059,7 +2060,7 @@ All numbers are in `proto.js` (`LIMITS`, `QUOTA`, `EMAILS`).
 | A team | Text: trial 50 MiB, paid 500 MiB. Files: trial 500 MiB, paid 25 GiB plus 2 GiB for each extra seat. A file: 200 MiB | `quota-text`, `quota-files`, `file-size` |
 | A team | 50 open invitations; 30 waiting join requests; 20,000 log entries; invitation emails a day: trial 5, paid 10 | `seats`, `busy`, `mail-cap` |
 | A team | Pushed records a day: twice its requests a day in items (`writesPerRequest`: trial 10,000, paid 200,000) and 64 KiB a request in bytes (`writeBytesPerRequest`: trial about 312 MiB, paid about 6.1 GiB), team-wide, so a push counts its work and not only one request | `busy-day` with `why: 'writes'` |
-| A team | Keys changed a day that are not due: 60 (`rotatesPerDay`; each is a wrap for every holder, kept); a due key is always changed. Buy tickets: 20 a day, and one unused of a kind at a time (`buyTicketsDay`). Seat subscriptions: 20 (`seatSubsMax`); extra seats counted: 200 (`extraSeatsMax`). A room's unread count looks at its newest 1,000 messages at most (`unreadCounted`) | `busy` with `retry`; `bad-request` `seat-subs`, `seats-max` |
+| A team | Keys changed a day that are not due: 60 (`rotatesPerDay`; each is a wrap for every holder, kept); a due key is always changed. Buy tickets: 20 a day, and one unused of a kind at a time (`buyTicketsDay`). Seat subscriptions: 20 (`seatSubsMax`); extra seats counted: 200 (`extraSeatsMax`). A room's unread count is first made among its newest 1,000 messages (`unreadCounted`), then kept for each member and changed by what comes, what is read and what is deleted (§9.4) | `busy` with `retry`; `bad-request` `seat-subs`, `seats-max` |
 | The Worker | A team's `busy-day` (and a braked unpaid team's) is remembered by the running copy of the Worker for that device and route, up to 10 minutes or the `retry`, so a device past its day is answered without waking the object (`busyKeptMs`, in code). Never for log writes, billing or Buy, nor a push refused for `writes` | `busy-day` |
 | Cloudflare, in front of the Worker | The zone's rate-limiting rule (the owner's, in the dashboard, not in `proto.js`; `docs/organisations.md`, stage B): 600 requests a minute from one internet address to `/org/`, then blocked for a minute. The Worker's own limits live in each running copy; this one holds across them. It counts requests, not a socket's frames | Cloudflare's own block page (429) |
 | Everyone | 30 organisation emails a day, in four shares (§10.9); 10 trials at once; while `ORG_PLAN` is `free`, 20 trial starts in 30 days (a team past these starts `unpaid`, §12.2) | `mail-cap` |
@@ -3056,7 +3057,8 @@ the beta (stage B, §22.4); the owner now sets `ORG_PLAN=paid`. **Resend Pro, 20
 together pass 100 a day or 3,000 a month; the owner then raises `ORG_EMAILS_PER_DAY`.
 
 What each team adds to the account's bill, **a month**, with the limits of §10.8 and §16.1 as they are now
-(recalculated 9 December 2026 after the final review's fixes; Cloudflare's list prices for Workers Paid: Worker
+(recalculated 9 December 2026 after the unread counts were kept and socket frames other than read marks were closed;
+Cloudflare's list prices for Workers Paid: Worker
 requests 0.30 USD a million past 10 million, processor time 0.02 USD a million ms past 30 million, object requests 0.15
 USD a million past 1 million with a socket's incoming frames counted 20 to 1, duration 12.50 USD a million GB-s past
 400,000, rows read 0.001 USD a million past 25 billion, rows written 1 USD a million past 50 million, object storage
@@ -3066,22 +3068,28 @@ account includes; the first teams fit inside it.
 
 | A team | What it does in the model | USD a month | Most of it |
 |---|---|---|---|
-| Usual | 11 people, 3,000 requests a day (most of them syncs of about 300 rows each now that no sync reads a whole table), 18,000 messages, 5 GB of files, sockets open in working hours | about 0.60 (about 7 a year) | object duration, R2, logs |
-| Paid, at its caps as a team would use them | 100,000 requests and 2,000 admin reads a day; the day's writes used up (200,000 items, about 3 rows each); messages; a sync reading about 5,000 rows; 500 MiB of text, 25 GiB of files | about 41, against about 83 it pays | rows written (about 23), rows read, logs, R2 operations |
-| Heavy, worst case a paying admin can make | 210 seats (1,050 devices); 425 GiB of files churned; every request of the day a sync by a member who never marks a room read, in 2,000 rooms of 1,000 messages (2 million messages: 500 MiB at the 256-byte size); every socket sending a frame a second all day | about 7,800, against about 1,750 it pays | the unread counts (about 6,100) and a log event for every frame (about 1,600) |
-| The same heavy team, without those two | as above, with nothing unread past the counted rooms and frames not logged | about 80 | object requests from frames (about 21), R2 operations (about 13), R2, rows written |
-| Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets sending a frame a second, a week of messages and a week of syncs | about 40 for its life, almost all of it a log event for every frame; about 4 if frames are not logged | logs, duration |
+| Usual | 11 people, 3,000 requests a day (most of them syncs of about 1,000 rows: records, and three small rows for each of about 30 rooms), 18,000 messages, 5 GB of files, sockets open in working hours | about 0.75 (about 9 a year) | object duration, rows written, logs, R2 |
+| Paid, at its caps as a team would use them | 100,000 requests and 2,000 admin reads a day; the day's writes used up (200,000 items, about 3 rows each); 40,000 messages; 20,000 read marks; syncs of 200 rooms; 500 MiB of text, 25 GiB of files | about 40, against about 83 it pays | rows written (about 28), logs, rows read, R2 operations |
+| Paid, worst case its admin can make (10 seats) | as above, but a third of the day's requests messages, a third deleting them, a third read marks that move 200 rooms for every member: each moves the kept unread counts | about 65, against about 83 it pays | rows written (about 55) |
+| Heavy, worst case a paying admin can make: reads | 210 seats (1,050 devices); 425 GiB of files churned; 2,000 rooms of 1,000 messages that nobody marks read; every request of the day a sync (about 12,800 rows each: the kept counts are read, not counted again); every member's counts made afresh once a month | about 105, against about 1,750 it pays | rows read (about 40), rows written (about 32), R2 operations (about 13) |
+| Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them (each takes one from up to 210 members' counts), a third read marks that move 200 rooms for every member | about 755, against about 1,750 it pays | rows written (about 720) |
+| Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 2.50 for its life | object duration (about 1.90), rows written |
 
-Two terms are still larger than what a team pays, and the model does not yet bound them:
+The two terms the final review found larger than what a team pays are bounded (X4G):
 
-- **A room's unread count** reads up to `unreadCounted` (1,000) rows in each room past the member's mark, on every sync,
-  so a sync's rows grow with the number of rooms a member has not read. 1,000 bounds one room, not a sync.
-- **A socket's frames**: the bucket (60, then one a second) bounds them, but frames that are not read marks are dropped
-  without counting against the day, and with `head_sampling_rate` 1 each may be a log event (Cloudflare bills logs by
-  the event). Whether an object's `webSocketMessage` makes one is to be checked in the account's Workers Logs during
-  the beta; the rate-limiting rule in front of the Worker counts requests, never frames.
+- **A room's unread count** is kept for each member and room (§9.4): a sync reads the kept counts (one row a room)
+  and counts only messages new since that member's last sync (at most 3 a room before the count is kept again). A
+  count is made afresh (up to `unreadCounted`, 1,000 rows) once per member and room. What remains grows with
+  messages, not with syncs: a moving mark writes two rows a room, a deletion one row for each member who counted it,
+  and each message can be passed by a mark and deleted once, so these rows are at most a few for each member and
+  message (the "writes" rows above).
+- **A socket's frames**: a frame that is not a valid read mark closes the socket at once (`1008 bad-frame`), and marks
+  count against the team's day, so a month's billed frames are at most the day's requests (marks, and the tickets that
+  open sockets again) for 30 days, and so are their log events. With `head_sampling_rate` 1 each frame may still be a
+  Workers Logs event; whether an object's `webSocketMessage` makes one is to be checked in the account's Workers Logs
+  during the beta (the rate-limiting rule in front of the Worker counts requests, never frames).
 
-Until they are bounded, the owner's protection is the account's budget alert (`docs/organisations.md`, stage B) and
+The owner's protection beyond these limits stays the account's budget alert (`docs/organisations.md`, stage B) and
 the owner's tools (`totals`, the Meter's figures). Other things the limits bound but do not charge to a team: wraps
 kept for keys changed (60 changes a day × each holder, not in the text quota), and the second object call of each
 file chunk (`chunkKept`, not counted against the day).
@@ -3091,8 +3099,7 @@ Each extra seat: 2 GiB of files, about 0.03 USD a month in R2 at its quota, agai
 Payment fees (Stripe Managed Payments, with Link as the seller of record): about 64 to 96 USD of each 1,000 USD,
 depending on the card's country and currency. So of 1,000 USD a team pays, about 400 USD is left after fees and a year
 at its caps used as a team would; the account's fixed 60 USD a year is covered by the first team many times over. A
-team at its caps as a team would use them costs less than it pays; the heavy worst case above does not, until the two
-terms are bounded.
+team costs less than it pays at its caps, used as a team would or in the worst way its admin can make, heavy teams included.
 
 ---
 

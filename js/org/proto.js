@@ -217,7 +217,7 @@ export const LIMITS = freeze({
   wrapRefusals: 3,                  // refusals, per sending member and refusing member, after which that sender's wraps are not taken for that receiver (§6.4)
   // sync
   pushItems: 50, pushBytes: 8 * MiB, syncItems: 200, syncBytes: 4 * MiB, roomPage: 50, exportPage: 200, jsonBody: 64 * KiB,
-  unreadCounted: 1000,              // a room's unread count looks at its newest this many messages at most
+  unreadCounted: 1000,              // a room's unread count is first made among its newest this many messages (then kept: §9.4)
   // sign-in
   codeMinutes: 15, codeTries: 5, codesPerAddressHour: 5, codesPerAddressDay: 4, codesPerRequesterDay: 5, startCodesPerRequesterDay: 3,
   tokenDays: 30, ticketSeconds: 30, buyTicketMinutes: 10, ticketKeptHours: 48, verifyAgainMinutes: 10,

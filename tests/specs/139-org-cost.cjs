@@ -27,7 +27,14 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       const KEYS = ['socketFramesBurst', 'socketFramesPerSecond', 'rotatesPerDay', 'unreadCounted', 'writesPerRequest', 'writeBytesPerRequest', 'adminReadsDay', 'buyTicketsDay', 'seatSubsMax'];
       const unnamed = KEYS.filter(k => !new RegExp('\\b' + k + ':').test(proto) || !s108.includes('`' + k + '`'));
       ok('§10.8 names every limit the cost review added, as it is in proto.js LIMITS', unnamed.length === 0, J(unnamed));
-      ok('§16.3 is the monthly cost of a team with the limits as they are, a heavy team\'s worst case included, and no longer says no team can cost more than it pays', /\| Heavy, worst case a paying admin can make \|/.test(s16) && /USD a month/.test(s16) && !/No\s+team can cost more than it pays/.test(s16), '');
+      // The cost table after X4G (unread counts kept, frames that are not marks closed): every team's worst case at its
+      // caps costs less than it pays, an unpaid trial a few USD; the two terms that did not are named as bounded.
+      const rowOf = name => { const r = s16.split('\n').find(l => l.startsWith('| ' + name + ' |')); return r ? r.split('|').map(c => c.trim()) : null; };
+      const usd = c => { const m = /about ([\d,.]+)/.exec(c || ''); return m ? Number(m[1].replace(/,/g, '')) : NaN; };
+      const worst = ['Paid, worst case its admin can make (10 seats)', 'Heavy, worst case a paying admin can make: reads', 'Heavy, worst case a paying admin can make: writes'].map(rowOf);
+      const pays = r => { const m = /against about ([\d,]+) it pays/.exec(r[3]); return m ? Number(m[1].replace(/,/g, '')) : NaN; };
+      const unpaidRow = rowOf('Unpaid, started by an outsider');
+      ok('§16.3 is the monthly cost of a team with the limits as they are: each worst case at its caps costs less than it pays, an unpaid trial a few USD, and the two terms the review found (unread counts, socket frames) are bounded', /USD a month/.test(s16) && !/No\s+team can cost more than it pays/.test(s16) && worst.every(r => r && usd(r[3]) < pays(r)) && !!unpaidRow && usd(unpaidRow[3]) <= 5 && /\*\*A room's unread count\*\* is kept for each member and room/.test(s16) && /`1008 bad-frame`/.test(s16) && !/does not yet bound them/.test(s16), J([worst.map(r => r && [usd(r[3]), pays(r)]), unpaidRow && usd(unpaidRow[3])]));
       ok('the owner\'s guide sets the rate-limiting rule on /org/ (600 a minute from one address, blocked a minute) and a budget alert before ORG=beta', /Rate limiting rules\*\*/.test(guide) && /\*\*600 requests\*\* in \*\*1 minute\*\*; action \*\*Block\*\*, for \*\*1 minute\*\*/.test(guide) && /\*\*Create budget alert\*\*/.test(guide) && guide.indexOf('Create budget alert') < guide.indexOf('Then `ORG=beta`'), '');
     }
     const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });
