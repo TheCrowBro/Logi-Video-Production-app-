@@ -68,6 +68,7 @@ const SERVER_WORDS = {
   'not-found': () => 'That is not there any more: someone may have changed it. Close this and look again.',
   unauthorised: () => 'This device is signed out of the team. Use Sign in again, under the top bar or in Settings → Account, then try once more.',
   forbidden: () => 'Only your admin can do that.',
+  banned: () => 'Vdex’s weekly licence check has stopped this sign-in, after finding it shared four weeks in a row. If that is wrong, reply to support@crowmade.app: a person reads every reply and can lift it.',
   server: () => 'Something went wrong on Vdex’s server, and nothing was changed. Try again in a few minutes.',
   busy: () => 'Vdex is busy just now. Wait a minute and try again.',
   'busy-day': () => 'That is as often as this can be done in one day. Try again tomorrow.',
@@ -257,6 +258,7 @@ const keysSaid = (r, whom) => (r === 'done' ? KEYS_DONE.replace('them', whom) : 
 // The notices of §22.5, each in words, with what can be done about it. A kind this build has no words for is shown
 // with its own text, or a line that names it: never dropped.
 const MAIL_WHAT = { invite: 'invitation email', device: 'new-device email', code: 'sign-in code email', 'trial-ending': 'email about the trial ending', 'trial-ended': 'email about the trial ending', 'unpaid-ending': 'email about the team being deleted', 'card-failing': 'email about a declined card', readonly: 'email about the team being read-only', 'last-week': 'email about the team being deleted', 'over-seats': 'email about seats', deleted: 'email about the team being deleted' };
+const CHECK_FOUND = { shared: 'one member’s sign-in used from two countries in the same hours', devices: 'many new devices on one member’s sign-in', seats: 'members taken out and others let in, more than usual', paid: 'more used than is paid for' };
 export function noticeWords(team, n) {
   const name = who(team, n.mid), code = n.safety ? ` Its safety code is ${n.safety}.` : '';
   switch (n.kind) {
@@ -272,6 +274,11 @@ export function noticeWords(team, n) {
     case 'lost-key': return `A new key for ${PAGE_LABEL[n.s] || 'the team'} never reached this device. Vdex is making another.`;
     case 'wrap-refusals': return `${who(team, n.to, 'A member')}’s Vdex refused keys sent by ${who(team, n.by, 'another member')}’s ${plural(Number(n.n) || 1, 'time')}. One of their devices may not be what it says it is: compare their safety codes with them (Team → Members).`;
     case 'mail-failed': return `The ${MAIL_WHAT[n.what] || 'email about your team'}${n.mid && nameOf(team, n.mid) ? ' to ' + nameOf(team, n.mid) : ''} could not be sent.${n.what === 'invite' ? ' Send the invitation again from Members, or make a join link for them instead.' : ' Vdex tried three times.'}`;
+    case 'check': { // the weekly licence check (§10.13): what it found, about whom, and how to contest it
+      const names = (Array.isArray(n.mids) ? n.mids : []).map(m => nameOf(team, m) || 'a member').join(', '), out = (Array.isArray(n.banned) ? n.banned : []).map(m => nameOf(team, m) || 'a member').join(', ');
+      const found = (Array.isArray(n.kinds) ? n.kinds : []).map(k => CHECK_FOUND[k] || k).join('; ');
+      return `Vdex’s weekly licence check found ${found || 'something'}${names ? ` (${names})` : ''}. ${out ? `${out} can no longer sign in to any team.` : `This is week ${Number(n.week) || 1} of 4: if it is still found at the 4th, the members it is about can no longer sign in to any team, until it is lifted.`} If this is your team’s normal use, or you think it is wrong, reply to support@crowmade.app.`;
+    }
     default: return (typeof n.text === 'string' && n.text.trim()) || `Your team has a notice for you (${String(n.kind || 'notice')}).`;
   }
 }
