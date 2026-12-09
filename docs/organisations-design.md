@@ -526,7 +526,8 @@ written nowhere in the repository.
 | `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…`: only payments through these count |
 | `ORG_MAIL_FROM` | variable | The sender of organisation email. Default: the `teams` mailbox at vdex.crowmade.app |
 | `ORG_SECRET` | secret | 32 random bytes or more, base64. Never changed: address hashes and the mail queue's seal are made from it. Its fingerprint (a MAC of a fixed text under `k_addr`) is kept by the first server that runs, in a Mailbox named `fingerprint`; a server whose secret gives another is not ready and logs `org secret changed` |
-| `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-in tokens and tickets are signed with keys made from it. It can be changed: every device then signs in again |
+| `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-in tokens and tickets are signed with keys made from it. It can be changed: alone, every device then signs in again; with `ORG_TOKEN_SECRET_OLD`, nobody does |
+| `ORG_TOKEN_SECRET_OLD` | secret | Unset except during a change of `ORG_TOKEN_SECRET` (docs/organisations.md): the old value. `k_token` and `k_ticket` are also made from it, for verification only (a token or ticket is taken if either key's MAC matches); signing always uses the new keys. Removed after `tokenDays` (30), when every token signed with it has run out. A value that is not a key is ignored and logs `org token secret old unusable` |
 | `ORG_STRIPE_SECRET_KEY` | secret | A restricted Stripe key of its own, with exactly the permissions of §22.4 B step 2 (Subscriptions: Write is what lets the server cancel, §12.3). Not the licence's key, so a sandbox run never touches licences |
 | `ORG_STRIPE_WEBHOOK_SECRET` | secret | The signing secret of the endpoint `/org/stripe-webhook` |
 | `RESEND_API_KEY` | secret | Already there |
@@ -954,7 +955,7 @@ worker from before the split does nothing harmful: no organisation code runs on 
 | Recovery secret, 20 random bytes | The admin's device | The admin, on paper. Never stored (decision 18) | Opening the bundle |
 | Link key pair, link secret | The admin's device, for one invitation | In the join link's fragment | §6.7 |
 | Cache key | `lock.orgKey()` | memory, while unlocked | Sealing `logi-team` |
-| Server keys | the Worker | the Worker | From `ORG_SECRET`, which never changes: `k_addr`, `k_mail`. From `ORG_TOKEN_SECRET`, which can be changed: `k_token`, `k_ticket`. HKDF with a label each; none leaves the server |
+| Server keys | the Worker | the Worker | From `ORG_SECRET`, which never changes: `k_addr`, `k_mail`. From `ORG_TOKEN_SECRET`, which can be changed: `k_token`, `k_ticket` (during a change, also from `ORG_TOKEN_SECRET_OLD`, for verification only). HKDF with a label each; none leaves the server |
 
 ### 6.3 Keys at rest and the PIN
 

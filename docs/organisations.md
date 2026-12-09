@@ -35,7 +35,8 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `ORG_BUY_URL`, `ORG_SEATS_URL` | variables | The two Stripe Payment Links' addresses (`https://buy.stripe.com/…`) |
 | `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…`: only payments through these two links count |
 | `ORG_SECRET` | secret | 32 random bytes or more, base64. **Never changed** once set: every scrambled address and the mail queue's seal are made from it |
-| `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-ins and tickets are signed with keys made from it. Changing it signs every device out (each signs in again with a code) |
+| `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-ins and tickets are signed with keys made from it. Changing it alone signs every device out (each signs in again with a code); with `ORG_TOKEN_SECRET_OLD` (below) nobody is signed out |
+| `ORG_TOKEN_SECRET_OLD` | secret | Unset, except while `ORG_TOKEN_SECRET` is being changed without signing anyone out: the old value. Sign-ins and tickets signed with it are still taken; nothing new is signed with it. Removed 30 days later. A value that is not a key is ignored (log `org token secret old unusable`) |
 | `ORG_STRIPE_SECRET_KEY` | secret | A **restricted** Stripe key of its own (stage B, step 2). Not the licence shop's key |
 | `ORG_STRIPE_WEBHOOK_SECRET` | secret | The signing secret (`whsec_…`) of the endpoint `/org/stripe-webhook` |
 | `RESEND_API_KEY` | secret | Already set for the licence emails; teams use it too |
@@ -315,16 +316,33 @@ most a team id), never an address, a code, a token, a key, a record or a message
 | `org webhook shape` | An event came without its object: the endpoint sends thin events, and every event is ignored | Set the endpoint to **Snapshot** payloads |
 | `org team place <tid>` | A team was found under another `ORG_PLACE` than the one it was made in: every request to it is refused | `ORG_PLACE` was changed: put it back |
 | `org secret changed` | `ORG_SECRET` is not the value the server started with: organisations are off (every address's hash would differ) | Put the old value back from your password manager; never change it |
+| `org token secret old unusable` | `ORG_TOKEN_SECRET_OLD` is set but is not a key (too short, or not base64): it is ignored, so devices still on the old value are signed out | Paste the old value again exactly, or delete `ORG_TOKEN_SECRET_OLD` if the change is over |
 | `org secret unchecked` | The server could not ask for the fingerprint it keeps of `ORG_SECRET` (a Durable Object did not answer): it is not ready for a minute, then asks again | Nothing if it stops by itself; otherwise look at Cloudflare's status |
 | `org <route> not-ready` while `ORG` is set | A secret, a binding or `ORG_PLACE` (exactly `eu`) is missing: organisations are off | Put back what is missing |
 | `org webhook team-unknown <tid>` | A payment names a team the server cannot find (a forged reference, or `ORG_PLACE` changed): nothing is cancelled | If `ORG_PLACE` was changed, put it back; otherwise look the payment up in Stripe and refund it by hand |
 | `org webhook no-ticket <tid>`, `org webhook second-base <tid>`, `org webhook seats-max <tid>` | A payment came that bought nothing (no good ticket, a second base, or seats past the team's 200); it was cancelled and listed | Refund it by hand (see `owed`) |
 | `org webhook team-ended <tid>` | An event came for a team that is gone | Look the team up; refund by hand if it was charged |
 
-**Changing `ORG_TOKEN_SECRET`** (only after it may have leaked) signs every device out at once, and each person signs
-in again with an emailed code. Codes are capped (per internet address, per address, and `ORG_EMAILS_PER_DAY` for the
-whole service), so a large team behind one office connection could need days. Before changing it, raise
-`ORG_EMAILS_PER_DAY` (and Resend's plan if needed) for the days after, and tell the admins.
+**Changing `ORG_TOKEN_SECRET`.** There are two ways.
+
+*Without signing anyone out* (a planned change, or one after a suspicion that it leaked):
+
+1. In the Worker's **Variables and Secrets**, add the secret `ORG_TOKEN_SECRET_OLD` with the **current** value of
+   `ORG_TOKEN_SECRET` (from your password manager). Deploy it.
+2. Make a new value (32 random bytes, base64) and set it as `ORG_TOKEN_SECRET`. Keep it in your password manager. From
+   now on everything is signed with the new value; what was signed with the old one is still taken.
+3. Wait **30 days** (a sign-in's longest life, `tokenDays`): each device that is used meanwhile renews its sign-in in its
+   last week, onto the new value, without anyone noticing. Then **delete** `ORG_TOKEN_SECRET_OLD`. A device not opened in
+   those 30 days would have been signed out by then anyway. The "Don't invite this address again" link in invitation
+   emails sent before step 2 stops working once the old value is gone (later invitations carry a new one).
+
+While `ORG_TOKEN_SECRET_OLD` is set, anyone who holds the old value can still sign as the server: if it **has** leaked
+and someone may be using it, use the second way.
+
+*Signing every device out at once* (it has leaked): change `ORG_TOKEN_SECRET` and leave `ORG_TOKEN_SECRET_OLD` unset.
+Each person signs in again with an emailed code. Codes are capped (per internet address, per address, and
+`ORG_EMAILS_PER_DAY` for the whole service), so a large team behind one office connection could need days. Before
+changing it, raise `ORG_EMAILS_PER_DAY` (and Resend's plan if needed) for the days after, and tell the admins.
 
 **How long the emergency stop may last.** While `ORG` is closed or unset nothing is deleted: not a team its admin
 deleted, not an unpaid one, not an address whose owner asked for its sign-in to go (they cannot ask: every address

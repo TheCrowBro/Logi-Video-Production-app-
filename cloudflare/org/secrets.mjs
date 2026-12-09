@@ -6,6 +6,8 @@
 //                     on an address that waits in a mail queue, and on the admin's address).
 //   ORG_TOKEN_SECRET  can be changed (every device then signs in again). From it: k_token (sign-in tokens) and
 //                     k_ticket (socket tickets, purchase tickets, the "don't invite this address again" link).
+//   ORG_TOKEN_SECRET_OLD  only while ORG_TOKEN_SECRET is being changed gracefully (docs/organisations.md): the old
+//                     value. What was signed with its two keys is still taken; nothing is ever signed with them.
 //
 // Each is 32 random bytes or more, base64. Their values are written nowhere in the repository; the tests make their
 // own at run time. None of the four keys leaves this module.
@@ -77,15 +79,23 @@ const derive = async (secret, label, alg, uses) => {
   return subtle().importKey('raw', bits, alg, false, uses);
 };
 const HMAC = { name: 'HMAC', hash: 'SHA-256' };
-const made = new Map(); // by the two secrets' text: one set of keys an isolate
+const made = new Map(); // by the secrets' text: one set of keys an isolate
 function keys(env) {
-  const a = String(conf(env, 'ORG_SECRET') || ''), b = String(conf(env, 'ORG_TOKEN_SECRET') || ''), id = a + '\n' + b;
+  const a = String(conf(env, 'ORG_SECRET') || ''), b = String(conf(env, 'ORG_TOKEN_SECRET') || ''), o = String(conf(env, 'ORG_TOKEN_SECRET_OLD') || ''), id = a + '\n' + b + '\n' + o;
   if (!made.has(id)) {
     if (made.size > 4) made.clear();
     made.set(id, (async () => {
-      const s = secretBytes(a), t = secretBytes(b);
+      const s = secretBytes(a), t = secretBytes(b), old = o.trim() ? secretBytes(o) : null;
       if (!s || !t) return null;
-      return { addr: await derive(s, 'vdex-org k_addr v1', HMAC, ['sign']), mail: await derive(s, 'vdex-org k_mail v1', 'AES-GCM', ['encrypt', 'decrypt']), token: await derive(t, 'vdex-org k_token v1', HMAC, ['sign']), ticket: await derive(t, 'vdex-org k_ticket v1', HMAC, ['sign']) };
+      // An old value that is not a key (too short, not base64) is ignored, and said once a copy of the Worker: the
+      // server stays on with the new key alone (devices still on the old one sign in again).
+      if (o.trim() && !old) console.error('org token secret old unusable');
+      const k = { addr: await derive(s, 'vdex-org k_addr v1', HMAC, ['sign']), mail: await derive(s, 'vdex-org k_mail v1', 'AES-GCM', ['encrypt', 'decrypt']), token: await derive(t, 'vdex-org k_token v1', HMAC, ['sign']), ticket: await derive(t, 'vdex-org k_ticket v1', HMAC, ['sign']) };
+      // What verification takes: the new key first, then the old one while it is set. Signing uses k.token and
+      // k.ticket only.
+      k.tokens = [k.token]; k.tickets = [k.ticket];
+      if (old) { k.tokens.push(await derive(old, 'vdex-org k_token v1', HMAC, ['sign'])); k.tickets.push(await derive(old, 'vdex-org k_ticket v1', HMAC, ['sign'])); }
+      return k;
     })());
   }
   return made.get(id);
@@ -140,22 +150,25 @@ async function signed(key, purpose, payload) {
   const body = b64u.enc(utf8(canon(payload)));
   return 'v1.' + body + '.' + b64u.enc(await mac(key, purpose + '\n' + body));
 }
-async function opened(key, purpose, text) {
+// `list`: the keys it may have been signed with (the current one, and the old one during a change of ORG_TOKEN_SECRET).
+async function opened(list, purpose, text) {
   if (typeof text !== 'string' || text.length > 2000) return null;
   const m = /^v1\.([A-Za-z0-9_-]{2,1500})\.([A-Za-z0-9_-]{43})$/.exec(text); if (!m) return null;
-  if (!same(b64u.enc(await mac(key, purpose + '\n' + m[1])), m[2])) return null;
+  let good = false;
+  for (const key of list) if (same(b64u.enc(await mac(key, purpose + '\n' + m[1])), m[2])) good = true;
+  if (!good) return null;
   try { const v = JSON.parse(new TextDecoder().decode(b64u.dec(m[1]))); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
 }
 export const signToken = async (env, payload) => signed((await keys(env)).token, 'token', payload);
 // A token that is whole, signed by this server and not run out. Whether its device is still in a team, and whether it
 // was issued before its address's floor, is for the object that is asked next.
 export async function readToken(env, text) {
-  const v = await opened((await keys(env)).token, 'token', text);
+  const v = await opened((await keys(env)).tokens, 'token', text);
   return v && typeof v.ah === 'string' && typeof v.did === 'string' && Number.isFinite(v.exp) && now() < v.exp ? v : null;
 }
 export const signTicket = async (env, kind, payload) => signed((await keys(env)).ticket, kind, payload);
 export async function readTicket(env, kind, text) {
-  const v = await opened((await keys(env)).ticket, kind, text);
+  const v = await opened((await keys(env)).tickets, kind, text);
   return v && (v.exp === undefined || (Number.isFinite(v.exp) && now() < v.exp)) ? v : null;
 }
 

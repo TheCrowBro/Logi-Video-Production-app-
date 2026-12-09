@@ -14,6 +14,8 @@
 //   g  the admin's end cancels a payment whose Stripe event has not come; a $0 or trialing subscription is not paid;
 //      a key that may not cancel sells nothing
 //   h  a changed ORG_SECRET is noticed: the server stays off until the old value is back
+//   i  ORG_TOKEN_SECRET changed gracefully: while ORG_TOKEN_SECRET_OLD holds the old value, tokens and tickets signed
+//      with it are still taken; everything new is signed with the new one only; an unusable old value is ignored
 // ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -298,6 +300,35 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       await org.set({ vars: { ORG_SECRET: require('crypto').randomBytes(32).toString('base64') } }); const other = await asks();
       await org.set({ vars: { ORG_SECRET: null } }); const back = await asks();
       ok('a changed ORG_SECRET leaves the server off (not-ready, and the log says `org secret changed`) until the old value is back', first.status === 'on' && first.start === 200 && other.status === 'off' && other.start === 503 && org.logs.some(l => l.message === 'org secret changed') && back.status === 'on' && back.start === 200, J([first, other, back, org.logs.map(l => l.message)]));
+    }
+    if (want('i')) {
+      // A graceful change of ORG_TOKEN_SECRET (docs/organisations.md): the old value goes to ORG_TOKEN_SECRET_OLD, the new
+      // one to ORG_TOKEN_SECRET. Until the old one is removed, what was signed with it is still taken (devices refresh
+      // onto the new key meanwhile); nothing is ever signed with it.
+      const org = await open({ vars: VARS, limits: ROOMY }), rnd = () => require('crypto').randomBytes(32).toString('base64');
+      const A = rnd(), B = rnd();
+      const me = async t => (await org.fetch('/org/me', { token: t })).status;
+      const refresh = async p => { const at = org.now(), r = await org.fetch('/org/auth/refresh', { method: 'POST', ip: p.ip, body: { token: p.token, at, sig: await p.dev.sign('auth', { token: p.token, at }) } }); return r.status === 200 ? r.body.token : null; };
+      await org.set({ vars: { ORG_TOKEN_SECRET: A } });
+      const a = await adminOf(org, 'rot-a@example.com'), b = await org.person('rot-b@example.com'); await b.signIn('start');
+      const tA = a.token, tB = b.token, kA = await a.ticket();
+      await org.set({ vars: { ORG_TOKEN_SECRET: B, ORG_TOKEN_SECRET_OLD: A } });
+      const during = { me: await me(tA), status: (await org.fetch('/org/status')).body.mode };
+      let ws = null; try { ws = org.socket(a.tid, kA, { ip: a.ip }); during.live = (await ws.opened) === true; } catch { during.live = false; } finally { try { ws && ws.close(); } catch { /* closed */ } }
+      const tA2 = await refresh(a), c = await org.person('rot-c@example.com'); await c.signIn('start'); const tC = c.token;
+      ok('with ORG_TOKEN_SECRET_OLD set to the old value, a token and a socket ticket signed with it are still taken, and a refresh gives a new token', during.status === 'on' && during.me === 200 && during.live === true && !!tA2 && (await me(tA2)) === 200, J(during));
+      // Only the new key signs: with the old one alone, nothing made during the overlap is taken.
+      await org.set({ vars: { ORG_TOKEN_SECRET: A, ORG_TOKEN_SECRET_OLD: null } });
+      const onlyOld = { refreshed: await me(tA2), signedIn: await me(tC) };
+      ok('…and nothing is signed with the old value: a refreshed token and a new sign-in are refused by a server that has only the old key', onlyOld.refreshed === 401 && onlyOld.signedIn === 401, J(onlyOld));
+      // The old value removed: what was signed with it is refused, what was signed with the new one is taken.
+      await org.set({ vars: { ORG_TOKEN_SECRET: B, ORG_TOKEN_SECRET_OLD: null } });
+      const after = { old: await me(tB), refreshed: await me(tA2), signedIn: await me(tC) };
+      ok('…and once ORG_TOKEN_SECRET_OLD is removed, a token signed with the old value is refused and the new ones are still taken', after.old === 401 && after.refreshed === 200 && after.signedIn === 200, J(after));
+      // An unusable old value (too short, not base64) is ignored: the server stays on, the log says so, and only the new key counts.
+      await org.set({ vars: { ORG_TOKEN_SECRET: B, ORG_TOKEN_SECRET_OLD: 'not a key' } });
+      const bad = { status: (await org.fetch('/org/status')).body.mode, old: await me(tB), now: await me(tC) };
+      ok('an unusable ORG_TOKEN_SECRET_OLD is ignored: the server stays on, takes only the new key, and the log says `org token secret old unusable`', bad.status === 'on' && bad.old === 401 && bad.now === 200 && org.logs.some(l => l.message === 'org token secret old unusable'), J([bad, org.logs.map(l => l.message).slice(-5)]));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
