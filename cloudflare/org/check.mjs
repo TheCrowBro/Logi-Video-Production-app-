@@ -1,0 +1,301 @@
+// Vdex for Organisations, the server: the weekly licence check (docs/organisations-design.md §10.13). Once a week, at
+// each team's own random day and hour, the team's object looks at what the server already holds about how the team is
+// used, never at anything a member wrote (that is sealed on the devices, and the server cannot open it):
+//   shared    one member's seat used by several people: on several days of the week, two of the member's devices were
+//             used in the same hour from two countries (the country of the request, as Cloudflare names it)
+//   devices   one member's devices swapped often: many new devices in a week, past the member's first week
+//   seats     seats rotated: members taken out and new ones let in, more than a team's normal comings and goings,
+//             or people taken out and let in again; the admin's doing
+//   paid      the team uses more than it pays for: more members than seats with no over-seats notice running, more
+//             stored than its quota, or counted as paid while its last paid period ended days ago (a lost event)
+// Each finding goes to the owner (the Meter keeps the list, admin.mjs shows it, and the owner is emailed a weekly
+// summary) and the team's admin is warned, by email and on the Team page. When the same team is found again at the
+// next three weekly checks (four in a row), the members found at the fourth cannot sign in to any team: their email
+// address, their devices' keys and their desktop computers' install tags, until the owner lifts it. The rest of the
+// team keeps working. A `paid` finding never bans anyone: it is as often the server's or Stripe's mistake.
+//
+// What is kept, and how long: the hours each device was used in the week being looked at, with the country and region
+// of the request (`chk_seen`, emptied at each check); a desktop computer's install tag beside its device (`chk_dev`,
+// while the device is in the team); and the findings of the last weeks, counts and country codes only (`chk`, at most
+// checkKeptWeeks weeks, longer only while a ban stands).
+import { EMAILS } from '../../js/org/proto.js';
+import { memberOf } from '../../js/org/log.js';
+import { now, DAY, conf, limit, numberOf, modeOf, reply, no, refuse, meter, openText } from './secrets.mjs';
+import { send } from './mail.mjs';
+
+export const CONTACT = 'support@crowmade.app';
+export const WEEK = 7 * DAY;
+const HOUR = 3600e3, MiB = 1024 * 1024;
+const rand = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
+// When a team (or a desktop code) is first looked at: at a random moment of the coming week, and then every 7 days
+// at that same day and hour. A spec may set the first moment (`checkFirstMs`).
+const firstAt = t => t + Math.max(0, Number(limit('checkFirstMs', -1)) >= 0 ? Number(limit('checkFirstMs', -1)) : Math.floor(rand() * WEEK));
+const nextAfter = (at, t) => { let n = at; while (n <= t) n += WEEK; return n; };
+
+/* --------------------------------------------- what a request says --------------------------------------------- */
+// The country and region of a request, as Cloudflare names them (`GB-ENG`, `US-CA`): no town, no internet address.
+export function geoOf(request) {
+  const cf = (request && request.cf) || {}, c = typeof cf.country === 'string' && /^[A-Z]{2}$/.test(cf.country) ? cf.country : '';
+  const r = typeof cf.regionCode === 'string' && /^[A-Za-z0-9]{1,3}$/.test(cf.regionCode) ? cf.regionCode.toUpperCase() : '';
+  return c ? (r ? c + '-' + r : c) : '';
+}
+const cleanGeo = v => (typeof v === 'string' && /^[A-Z]{2}(-[A-Z0-9]{1,3})?$/.test(v) ? v : '');
+const countryOf = place => place.slice(0, 2);
+// A desktop computer's install tag: the 12 characters the licence server shows for a computer on a code's list
+// (cloudflare/worker.mjs tagOf), which the desktop app sends when it signs in to a team (desktop/main.js).
+export const cleanTag = v => (typeof v === 'string' && /^[A-Za-z0-9_-]{12}$/.test(v) ? v : '');
+
+/* ----------------------------------------------- inside a team ----------------------------------------------- */
+const fresh = () => ({ next: 0, streak: 0, weeks: [], banned: {} });
+function stateOf(team) { if (!team.chk) team.chk = { ...fresh(), ...(team.kv('chk') || {}) }; return team.chk; }
+function keep(team, c) { team.chk = c; team.put('chk', c); }
+function tables(team) {
+  if (team.chkT) return;
+  team.sql.exec('CREATE TABLE IF NOT EXISTS chk_seen (hour INTEGER, did TEXT, place TEXT, PRIMARY KEY (hour, did, place))');
+  team.sql.exec('CREATE TABLE IF NOT EXISTS chk_dev (did TEXT PRIMARY KEY, it TEXT)');
+  team.chkT = true;
+}
+// A device of the team made a request (team.mjs device()): a member who is banned is refused, and otherwise the hour,
+// the country and region, and a desktop's install tag are noted, once an hour for each place (kept in memory between).
+export function seen(team, x, mid) {
+  const c = stateOf(team);
+  if (c.banned[mid]) refuse('banned', { contact: CONTACT });
+  const place = cleanGeo(x.geo), it = cleanTag(x.it);
+  if (!place && !it) return;
+  const h = Math.floor(now() / HOUR), mem = team.chkSeen || (team.chkSeen = new Map()), k = x.did + '|' + place + '|' + it;
+  if (mem.get(k) === h) return;
+  if (mem.size > 4000) mem.clear();
+  mem.set(k, h); tables(team);
+  if (place) team.sql.exec('INSERT OR IGNORE INTO chk_seen VALUES (?, ?, ?)', h, String(x.did), place);
+  if (it) team.sql.exec('INSERT OR REPLACE INTO chk_dev VALUES (?, ?)', String(x.did), it);
+}
+// The team is deleted: what the check kept goes with the rest (team.mjs destroy()).
+export function forget(team) {
+  team.chk = null; team.chkT = false; team.chkSeen = null;
+  team.sql.exec('DROP TABLE IF EXISTS chk_seen'); team.sql.exec('DROP TABLE IF EXISTS chk_dev'); team.put('chk', null);
+}
+
+// The team's alarm (team.mjs tick()): when the check is next due. A team first gets its own random moment of the
+// week; at that moment each week the check runs, and the next is 7 days on.
+export async function weekly(team, t) {
+  const st = team.log(); if (!st || st.ended) return null;
+  const c = stateOf(team);
+  if (!c.next) { keep(team, { ...c, next: firstAt(t) }); return team.chk.next; }
+  if (t < c.next) return c.next;
+  await run(team, st, t);
+  keep(team, { ...stateOf(team), next: nextAfter(c.next, t) });
+  return team.chk.next;
+}
+
+// The four findings, each { kind, mid?, … counts }.
+function shared(team, st, from) {
+  const by = new Map(); // mid → hour → did → Set(country)
+  for (const r of team.all('SELECT hour, did, place FROM chk_seen WHERE hour >= ?', Math.floor(from / HOUR))) {
+    const mid = memberOf(st, r.did); if (!mid) continue;
+    const hours = by.get(mid) || by.set(mid, new Map()).get(mid), devs = hours.get(r.hour) || hours.set(r.hour, new Map()).get(r.hour);
+    (devs.get(r.did) || devs.set(r.did, new Set()).get(r.did)).add(countryOf(r.place));
+  }
+  const out = [];
+  for (const [mid, hours] of by) {
+    const days = new Set(), countries = new Set(); let n = 0;
+    for (const [hour, devs] of hours) {
+      const each = [...devs.values()];
+      const clash = each.some((a, i) => each.some((b, j) => j !== i && [...a].some(x => [...b].some(y => y !== x))));
+      if (clash) { n++; days.add(Math.floor(hour * HOUR / DAY)); for (const s of each) for (const x of s) countries.add(x); }
+    }
+    if (days.size >= limit('checkClashDays')) out.push({ kind: 'shared', mid, days: days.size, hours: n, countries: [...countries].sort().slice(0, 4) });
+  }
+  return out;
+}
+function devices(team, st, from) {
+  const first = new Map(), fresh = new Map();
+  for (const r of team.all('SELECT mid, since FROM devs WHERE since IS NOT NULL ORDER BY since')) {
+    if (!first.has(r.mid)) first.set(r.mid, r.since);
+    else if (r.since >= from && r.since > first.get(r.mid) + WEEK) fresh.set(r.mid, (fresh.get(r.mid) || 0) + 1);
+  }
+  return [...fresh].filter(([mid, n]) => n >= limit('checkNewDevices') && st.members[mid] && st.members[mid].state === 'member').map(([mid, n]) => ({ kind: 'devices', mid, n }));
+}
+function seats(team, st, c, from) {
+  // People taken out this week, from the log's own entries (their time is the signer's, within minutes of the server's).
+  const last = c.weeks.length ? c.weeks[c.weeks.length - 1].n : Math.max(0, st.n - 2000), out = new Set();
+  for (const r of team.all('SELECT entry FROM log WHERE n > ? ORDER BY n', last)) {
+    const e = JSON.parse(r.entry); if (!(e.at >= from)) continue;
+    if (e.op === 'remove') out.add(e.body.mid); else if (e.op === 'leave') { const mid = devOwner(team, e.by); if (mid) out.add(mid); }
+  }
+  // New members this week: their first device came in this week. Back: one of them has the address of someone who
+  // was in the team before and went.
+  const first = new Map(); for (const r of team.all('SELECT mid, MIN(since) AS at FROM devs GROUP BY mid')) first.set(r.mid, r.at);
+  const ins = [...first].filter(([mid, at]) => at >= from && mid !== st.admin).map(([mid]) => mid);
+  const gone = new Set(Object.keys(st.members).filter(mid => st.members[mid].state === 'gone' && first.has(mid)).map(mid => st.members[mid].ah));
+  const back = ins.filter(mid => st.members[mid] && gone.has(st.members[mid].ah) && Object.keys(st.members).some(o => o !== mid && st.members[o].ah === st.members[mid].ah && st.members[o].state === 'gone' && first.has(o))).length;
+  const n = Math.min(out.size, ins.length), seatsNow = Number(team.billing().seats) || 0;
+  const need = Math.max(limit('checkSwapMin'), Math.ceil(seatsNow * limit('checkSwapShare')));
+  return n >= need || back >= limit('checkReturns') ? [{ kind: 'seats', mid: st.admin, out: out.size, in: ins.length, back, seats: seatsNow }] : [];
+}
+const devOwner = (team, did) => (team.one('SELECT mid FROM devs WHERE did = ?', String(did)) || {}).mid || null;
+async function paid(team, t, hooks) {
+  const v = team.billing(), q = hooks.quota(team.face()), u = team.usage(), out = [], over = limit('checkQuotaOver');
+  if (v.members > v.seats && !v.over) out.push({ kind: 'paid', why: 'seats', members: v.members, seats: v.seats });
+  if (['trial', 'paid', 'late'].includes(v.state) && (u.files > q.files * over || u.text > q.text * over)) out.push({ kind: 'paid', why: 'storage', mb: Math.round((u.files + u.text) / MiB), quota: Math.round((q.files + q.text) / MiB) });
+  if (v.state === 'paid' && v.paidUntil && v.paidUntil < t - 2 * DAY) out.push({ kind: 'paid', why: 'payment', days: Math.floor((t - v.paidUntil) / DAY) });
+  return out;
+}
+
+async function run(team, st, t) {
+  const { hooks } = await import('./index.mjs'); // (index.mjs imports team.mjs, which imports this file)
+  // The week since the last check (at most 7 days): nothing is counted at two checks.
+  const c = stateOf(team), prev = c.weeks[c.weeks.length - 1], from = Math.max(t - WEEK, prev ? prev.at : 0);
+  tables(team);
+  const flags = [...shared(team, st, from), ...devices(team, st, from), ...seats(team, st, c, from), ...(await paid(team, t, hooks))]
+    .filter(f => !f.mid || !c.banned[f.mid]);
+  // The week looked at is not kept: only what was found in it.
+  team.sql.exec('DELETE FROM chk_seen WHERE hour < ?', Math.floor(t / HOUR));
+  team.sql.exec('DELETE FROM chk_dev WHERE did NOT IN (SELECT did FROM devs WHERE out IS NULL)');
+  const before = !!prev && prev.flags.length > 0 && t - prev.at <= WEEK + 2 * DAY;
+  let streak = flags.length ? (before ? c.streak + 1 : 1) : 0;
+  const weeks = [...c.weeks, { at: t, n: st.n, flags }].filter(w => t - w.at < limit('checkKeptWeeks') * WEEK).slice(-limit('checkKeptWeeks'));
+  // Four weekly checks in a row: the members found at this one are banned (the admin, for seats rotated).
+  const targets = streak >= limit('checkWeeks') ? [...new Set(flags.filter(f => f.kind !== 'paid' && f.mid && st.members[f.mid]).map(f => f.mid))] : [];
+  const banned = { ...c.banned };
+  for (const mid of targets) banned[mid] = { at: t, kinds: [...new Set(flags.filter(f => f.mid === mid).map(f => f.kind))] };
+  if (targets.length) streak = 0; // a new round of warnings for whatever is found next
+  keep(team, { ...c, streak, weeks, banned });
+  for (const mid of targets) await ban(team, st, mid, banned[mid].kinds, t);
+  await meter(team.env, 'check-report', { tid: team.tid, at: t, streak: targets.length ? limit('checkWeeks') : streak, flags, banned: Object.keys(banned), fresh: targets.length }).catch(() => null);
+  if (!flags.length) return;
+  const kinds = [...new Set(flags.map(f => f.kind))], week = targets.length ? limit('checkWeeks') : streak;
+  const notes = team.kv('notes') || [];
+  notes.push({ kind: 'check', kinds, week, mids: [...new Set(flags.map(f => f.mid).filter(Boolean))].slice(0, 20), banned: targets, at: t });
+  team.put('notes', notes.slice(-20)); team.changed();
+  await team.mailAdmin(targets.length ? 'check-ban' : 'check-warning', { flags: brief(flags), week, n: targets.length });
+}
+// What an email may carry of the findings: the kinds and their counts, never a member's id.
+const brief = flags => flags.map(f => ({ ...f, mid: undefined }));
+
+// The member's address, devices and desktop install tags go on the ban list (the Meter), and their sockets close.
+async function ban(team, st, mid, kinds, t) {
+  const m = st.members[mid], dids = Object.keys(m.devices || {});
+  const its = dids.length ? team.all(`SELECT it FROM chk_dev WHERE did IN (${dids.map(() => '?').join(', ')})`, ...dids).map(r => r.it) : [];
+  const keys = ['a:' + m.ah, ...dids.map(d => 'd:' + d), ...its.map(i => 'i:' + i)];
+  await meter(team.env, 'ban-add', { tid: team.tid, mid, keys, at: t, kinds }).catch(() => null);
+  team.each((ws, a) => { if (dids.includes(a.did)) try { ws.close(1008, 'banned'); } catch { /* gone */ } });
+}
+
+// The owner's tools reach the team through its object (team.mjs op_check): its admin's address, for the list; and a
+// lifted ban, which also starts the team's count of weeks again.
+export async function teamCall(team, b) {
+  if (!team.log()) return { gone: true };
+  if (b.op === 'admin') return { admin: (await team.adminAddress()) || null };
+  if (b.op === 'lift') {
+    const c = stateOf(team), banned = { ...c.banned };
+    if (typeof b.mid === 'string') delete banned[b.mid]; else for (const k of Object.keys(banned)) delete banned[k];
+    keep(team, { ...c, banned, streak: 0, weeks: c.weeks.map(w => ({ ...w, flags: [] })) });
+    return { ok: true, banned: Object.keys(banned) };
+  }
+  return { error: 'bad-request' };
+}
+
+/* --------------------------------------------------- emails --------------------------------------------------- */
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+const WHAT = {
+  shared: f => `One member's devices were used in the same hour from two countries (${(f.countries || []).join(', ')}) on ${many(f.days, 'day', 'days')} this week: a sign that one member's sign-in is used by more than one person.`,
+  devices: f => `One member's sign-in added ${many(f.n, 'new device', 'new devices')} this week.`,
+  seats: f => `${many(f.out, 'member was', 'members were')} taken out of the team and ${many(f.in, 'new member', 'new members')} let in this week${f.back ? `, ${many(f.back, 'person', 'people')} of them let in again after being taken out` : ''}: a sign that seats are passed round.`,
+  paid: f => (f.why === 'seats' ? `The team has ${f.members} members for ${many(f.seats, 'seat', 'seats')}.` : f.why === 'storage' ? `The team stores about ${f.mb} MB, more than the ${f.quota} MB it has.` : `The team's last paid period ended ${many(f.days, 'day', 'days')} ago and no payment has come.`),
+};
+const HOW = 'Vdex cannot read what your team writes: the check looks only at when your team\'s devices are used and from which country, at the member list, and at what is paid for.';
+const CONTEST = `If this is your team's normal use (for example a VPN, or new computers), or you think the check is wrong, reply to ${CONTACT}: a person reads every reply and can clear it.`;
+export const CHECK_MAILS = ['check-warning', 'check-ban', 'code-warning', 'code-ban', 'check-summary'];
+const para = (subject, lines) => ({ subject, text: lines.join('\n\n') + '\n', html: lines.map(l => `<p>${esc(l)}</p>`).join('') });
+export function checkMail(kind, d = {}) {
+  const found = (Array.isArray(d.flags) ? d.flags : []).filter(f => WHAT[f.kind]).map(f => WHAT[f.kind](f)), left = Math.max(0, limit('checkWeeks') - (d.week || 1));
+  if (kind === 'check-warning') return para('Vdex\'s weekly licence check found something in your team', [
+    'Vdex checks every team once a week for signs that a licence is shared or got round. This week\'s check found:', ...found,
+    `This is week ${d.week || 1} of ${limit('checkWeeks')}. If the next ${many(left, 'weekly check', 'weekly checks')} still ${left === 1 ? 'finds' : 'find'} it, the members it is about will not be able to sign in to any team on Vdex (their email address, their devices and their desktop computers) until we lift it. The rest of your team keeps working. Nothing changes for now.`,
+    HOW, CONTEST]);
+  if (kind === 'check-ban') return para('Vdex has stopped a sign-in in your team after four weekly checks', [
+    `Vdex's weekly licence check found the same thing four weeks in a row, so ${many(d.n || 1, 'member', 'members')} of your team can no longer sign in to any team on Vdex: their email address, their devices and their desktop computers. What was found:`, ...found,
+    'The rest of your team keeps working. You can still take that member out of the team, or keep them in until it is cleared.', HOW,
+    `To contest it, reply to ${CONTACT}: a person reads every reply, looks at what was found, and can lift it.`]);
+  return null;
+}
+
+/* --------------------------------------------------- the Meter --------------------------------------------------- */
+// The ban list, the owner's list of findings and the weekly summary are kept in the one Meter (meter.mjs), in tables
+// of their own: no address and no name, only the hashes and ids the server uses anyway.
+export function meterTables(sql) {
+  sql.exec('CREATE TABLE IF NOT EXISTS chk_bans (k TEXT PRIMARY KEY, tid TEXT, mid TEXT, ref TEXT, at INTEGER)');
+  sql.exec('CREATE TABLE IF NOT EXISTS chk_teams (tid TEXT PRIMARY KEY, at INTEGER, streak INTEGER, flags TEXT, banned TEXT)');
+  sql.exec('CREATE TABLE IF NOT EXISTS chk_meta (k TEXT PRIMARY KEY, v TEXT)');
+}
+const KEY = /^[adic]:[A-Za-z0-9_:.-]{1,64}$/;
+const metaOf = (m, k) => { const r = m.one('SELECT v FROM chk_meta WHERE k = ?', k); return r ? JSON.parse(r.v) : null; };
+const metaPut = (m, k, v) => m.sql.exec('INSERT OR REPLACE INTO chk_meta VALUES (?, ?)', k, JSON.stringify(v));
+const sumOf = (m, t) => metaOf(m, 'sum') || { next: t + WEEK, since: t, checked: 0, flagged: 0, bans: 0 };
+export const METER_OPS = {
+  // One of the day's notices for an email of the Meter's own (the owner's summary, a desktop code's notices).
+  takeNotice(t) {
+    const day = new Date(t).toISOString().slice(0, 10);
+    if (this.mailUsed(day, 'notice') >= Math.floor(EMAILS.classes.notice * numberOf(this.env, 'ORG_EMAILS_PER_DAY', EMAILS.perDay) / EMAILS.perDay)) return false; // (meter.mjs shareOf)
+    this.sql.exec("INSERT INTO mail VALUES (?, 'notice', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
+    return true;
+  },
+  // Whether any of these keys is banned: an address's hash (a:), a device (d:), a desktop install tag (i:), a code (c:).
+  op_ban_peek(b) {
+    const keys = (Array.isArray(b.keys) ? b.keys : []).filter(k => typeof k === 'string' && KEY.test(k)).slice(0, 8);
+    const hit = keys.length ? this.one(`SELECT k FROM chk_bans WHERE k IN (${keys.map(() => '?').join(', ')}) LIMIT 1`, ...keys) : null;
+    return reply({ banned: !!hit });
+  },
+  op_ban_add(b, t) {
+    if (typeof b.tid !== 'string' || typeof b.mid !== 'string') return no('bad-request');
+    for (const k of (Array.isArray(b.keys) ? b.keys : []).filter(k => typeof k === 'string' && KEY.test(k)).slice(0, 40)) this.sql.exec('INSERT OR REPLACE INTO chk_bans VALUES (?, ?, ?, NULL, ?)', k, b.tid.slice(0, 40), b.mid.slice(0, 40), t);
+    return reply({ ok: true });
+  },
+  // A team's weekly check: counted for the owner's summary, and kept on the owner's list while it found something or
+  // a ban of the team's stands.
+  op_check_report(b, t) {
+    if (typeof b.tid !== 'string') return no('bad-request');
+    const s = sumOf(this, t), flags = Array.isArray(b.flags) ? b.flags.slice(0, 40) : [], banned = Array.isArray(b.banned) ? b.banned.slice(0, 40) : [];
+    s.checked++; if (flags.length) s.flagged++; s.bans += Number(b.fresh) || 0; metaPut(this, 'sum', s);
+    if (flags.length || banned.length) this.sql.exec('INSERT OR REPLACE INTO chk_teams VALUES (?, ?, ?, ?, ?)', b.tid.slice(0, 40), t, Math.max(0, Number(b.streak) || 0), JSON.stringify(flags).slice(0, 8000), JSON.stringify(banned));
+    else this.sql.exec('DELETE FROM chk_teams WHERE tid = ?', b.tid);
+    return reply({ ok: true });
+  },
+  op_check_list() {
+    const teams = [...this.sql.exec('SELECT tid, at, streak, flags, banned FROM chk_teams ORDER BY at DESC LIMIT 200')].map(r => ({ ...r, flags: JSON.parse(r.flags), banned: JSON.parse(r.banned) }));
+    const bans = [...this.sql.exec("SELECT substr(k, 1, 1) AS kind, tid, mid, ref, at FROM chk_bans ORDER BY at DESC LIMIT 1000")];
+    return reply({ teams, bans });
+  },
+  // The owner lifts a team member's ban (or every ban of the team): their address, devices and install tags may sign in again.
+  op_check_lift(b) {
+    if (typeof b.tid === 'string') {
+      if (typeof b.mid === 'string') this.sql.exec('DELETE FROM chk_bans WHERE tid = ? AND mid = ?', b.tid, b.mid); else this.sql.exec('DELETE FROM chk_bans WHERE tid = ? AND ref IS NULL', b.tid);
+      const r = this.one('SELECT banned FROM chk_teams WHERE tid = ?', b.tid);
+      if (r) { const left = typeof b.mid === 'string' ? JSON.parse(r.banned).filter(m => m !== b.mid) : []; this.sql.exec('UPDATE chk_teams SET banned = ?, streak = 0, flags = ? WHERE tid = ?', JSON.stringify(left), '[]', b.tid); if (!left.length) this.sql.exec('DELETE FROM chk_teams WHERE tid = ?', b.tid); }
+      return reply({ ok: true });
+    }
+    return no('bad-request');
+  },
+};
+// The Meter's alarm: the owner's weekly summary, when it is due. → when the Meter next needs its alarm for this.
+export async function meterAlarm(m, t) {
+  const s = sumOf(m, t);
+  if (t >= s.next && (await summary(m, s, t))) metaPut(m, 'sum', { next: nextAfter(s.next, t), since: t, checked: 0, flagged: 0, bans: 0 });
+  else if (!metaOf(m, 'sum')) metaPut(m, 'sum', s);
+  return sumOf(m, t).next;
+}
+// One email a week to the owner (ORG_CHECK_EMAIL, else support@crowmade.app): the week's counts and the teams on the
+// list, by id. The evidence and Lift ban are in the owner's tools.
+async function summary(m, s, t) {
+  const day = x => new Date(x).toISOString().slice(0, 10), to = String(conf(m.env, 'ORG_CHECK_EMAIL') || '').trim() || CONTACT;
+  const teams = [...m.sql.exec('SELECT tid, streak, flags, banned FROM chk_teams ORDER BY tid LIMIT 50')].map(r => {
+    const f = JSON.parse(r.flags), b = JSON.parse(r.banned), kinds = [...new Set(f.map(x => x.kind))];
+    return `- team ${r.tid}: ${kinds.length ? kinds.join(', ') + (r.streak ? `, week ${r.streak} of ${limit('checkWeeks')}` : '') : 'nothing found this week'}${b.length ? `; ${many(b.length, 'member', 'members')} banned` : ''}`;
+  });
+  const lines = [`The week from ${day(s.since)} to ${day(t)}: ${many(s.checked, 'team', 'teams')} checked, ${s.flagged} with something found, ${many(s.bans, 'new ban', 'new bans')}.`,
+    teams.length ? 'On the list now:\n' + teams.join('\n') : 'Nothing is on the list.',
+    'The evidence and Lift ban are in your owner\'s page (tools/licence-generator.html, section 5, Licence checks).'];
+  if (!m.takeNotice(t)) return false;
+  return send(m.env, { to, ...para(`Vdex weekly licence check: ${many(s.checked, 'team', 'teams')} checked, ${s.flagged} flagged`, lines), key: 'vdex-org-check-' + day(t) });
+}

@@ -3,6 +3,7 @@
 // few things that exist only here and are never published:
 //   X-Test-IP          a request's internet address, so each device, socket and browser context can have its own
 //                      (live, Cloudflare sets CF-Connecting-IP and a visitor cannot)
+//   X-Test-Place       a request's country and region, as Cloudflare gives them in request.cf ('GB-ENG')
 //   POST /_test/set    { skew, vars, limits, reset, anyPlace }: the server's clock, its ORG switches and other variables, and
 //                      limits made small enough to reach (cloudflare/org/secrets.mjs `testing`: the one seam);
 //                      { r2Wait: ms }: each list of the bucket a team's object makes waits that long first, so a spec
@@ -90,7 +91,7 @@ export class Team extends RealTeam {
       const t = tables(this); if (!t.includes('kv')) return json({ exists: false, tables: t, calls: this.calls || 0 });
       const kv = k => { const r = rows(this, 'SELECT v FROM kv WHERE k = ?', k)[0]; return r ? JSON.parse(r.v) : null; }, st = kv('state');
       const count = Object.fromEntries(t.filter(n => n !== 'kv').map(n => [n, rows(this, 'SELECT COUNT(*) AS n FROM ' + n)[0].n]));
-      return json({ exists: true, calls: this.calls || 0, counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, tables: t, count, made: kv('made'), usage: kv('usage'), counter: kv('counter'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), unsoldAt: kv('unsoldAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'), tally: { ...(this.tally || { rows: 0, bytes: 0 }) },
+      return json({ exists: true, calls: this.calls || 0, chk: kv('chk'), counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, tables: t, count, made: kv('made'), usage: kv('usage'), counter: kv('counter'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), unsoldAt: kv('unsoldAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'), tally: { ...(this.tally || { rows: 0, bytes: 0 }) },
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
         devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
         kept: Object.fromEntries(['unread', 'reads'].filter(n => t.includes(n)).map(n => [n, Object.fromEntries(rows(this, 'SELECT mid, COUNT(*) AS n FROM ' + n + ' GROUP BY mid').map(r => [r.mid, r.n]))])),
@@ -112,7 +113,7 @@ export class Meter extends RealMeter {
     const p = new URL(request.url).pathname;
     if (!p.startsWith('/_')) this.calls = (this.calls || 0) + 1; // how often anything called the one Meter
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true }); }
-    if (p === '/_peek') return json({ calls: this.calls || 0, mail: rows(this, 'SELECT * FROM mail'), req: rows(this, 'SELECT * FROM req'), trials: rows(this, 'SELECT * FROM trials'), teams: rows(this, 'SELECT * FROM teams'), subs: rows(this, 'SELECT * FROM subs'), lastweek: rows(this, 'SELECT * FROM lastweek'), owed: rows(this, 'SELECT * FROM owed') });
+    if (p === '/_peek') return json({ calls: this.calls || 0, chk: { bans: rows(this, 'SELECT * FROM chk_bans'), teams: rows(this, 'SELECT * FROM chk_teams'), meta: rows(this, 'SELECT * FROM chk_meta'), ...(tables(this).includes('chk_codes') ? { codes: rows(this, 'SELECT * FROM chk_codes') } : {}) }, mail: rows(this, 'SELECT * FROM mail'), req: rows(this, 'SELECT * FROM req'), trials: rows(this, 'SELECT * FROM trials'), teams: rows(this, 'SELECT * FROM teams'), subs: rows(this, 'SELECT * FROM subs'), lastweek: rows(this, 'SELECT * FROM lastweek'), owed: rows(this, 'SELECT * FROM owed') });
     return super.fetch(request);
   }
 }
@@ -183,8 +184,10 @@ async function test(url, request, env) {
 
 export default {
   async fetch(request, env, ctx) {
-    const url = new URL(request.url), ip = request.headers.get('X-Test-IP');
+    const url = new URL(request.url), ip = request.headers.get('X-Test-IP'), place = request.headers.get('X-Test-Place');
     if (ip) { const headers = new Headers(request.headers); headers.set('CF-Connecting-IP', ip); headers.delete('X-Test-IP'); request = new Request(request, { headers }); }
+    // X-Test-Place: the country and region Cloudflare would give the request (request.cf), as 'GB-ENG'
+    if (place) { const headers = new Headers(request.headers); headers.delete('X-Test-Place'); const [country, regionCode] = place.split('-'); request = new Request(request, { headers, cf: { country, ...(regionCode ? { regionCode } : {}) } }); }
     if (url.pathname.startsWith('/_test/')) return test(url, request, env);
     return worker.fetch(request, env, ctx);
   },
