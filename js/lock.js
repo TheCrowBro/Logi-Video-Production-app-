@@ -8,7 +8,8 @@ import { haptic } from './a11y.js';
 import { refreshTour } from './tour.js';
 
 const CFG = 'logi-lock', VAULT = 'logi-vault', DB = 'logi-db-v1', SETUP = 'logi-lock-setup';
-const SEALED = ['logi-dbx-token', 'logi-ms-token', 'logi-google-tokens', 'logi-webdav', 'logi-loc', 'logi-wx', 'logi-cloud-who', 'logi-google-email', 'logi-icloud-session', 'logi-feed-url']; // secrets and private settings that live outside the database
+const SEALED = ['logi-dbx-token', 'logi-ms-token', 'logi-google-tokens', 'logi-google-refresh', 'logi-webdav', 'logi-loc', 'logi-wx', 'logi-cloud-who', 'logi-google-email', 'logi-icloud-session', 'logi-feed-url', 'logi-xcal']; // secrets and private settings that live outside the database
+const DROPPED = ['logi-xcal-ev']; // private but too big for the vault, and read again in a moment (js/outside-cal.js): taken off the disk with the rest, never kept in it
 export const AUTO_LOCK = [[0, 'Straight away'], [1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [-1, 'Only when Vdex is closed']];
 const WAITS = [[12, 900], [9, 300], [7, 60], [5, 30]]; // wrong attempts → seconds before the next try
 export const WIPE_AT = 10;
@@ -68,7 +69,7 @@ function sealSync() {
   if (!S.key || store.isSealed()) return true;
   const current = (lsGet(VAULT) || '').slice(0, 40) === S.vaultHead && store.serialize() === S.lastDb && JSON.stringify(extrasNow()) === S.vaultExtras; // this tab's own last vault, holding exactly what is on disk
   if (!current) return false;
-  for (const k of [DB, ...sealedKeys()]) lsSet(k, null);
+  for (const k of [DB, ...sealedKeys(), ...DROPPED]) lsSet(k, null);
   store.setSealed(true);
   return true;
 }
@@ -77,7 +78,7 @@ async function seal() {
   clearTimeout(S.pending);
   try { await writeVault(true); } catch { return; } // nowhere to keep the encrypted copy: the plain copy stays (storageFull has said so)
   if (store.isSealed()) return;
-  for (const k of [DB, ...sealedKeys()]) lsSet(k, null);
+  for (const k of [DB, ...sealedKeys(), ...DROPPED]) lsSet(k, null);
   store.setSealed(true);
 }
 const sealSoon = () => { if (!sealSync()) chain(seal); };

@@ -1,7 +1,7 @@
 {
   "name": "vdex",
   "productName": "Vdex",
-  "version": "1.7.7",
+  "version": "1.7.10",
   "description": "Production deck for freelance videographers: bookings, crew, kit, venues, insurance, a shoot-day clock, timecode notes and field tools.",
   "private": true,
   "main": "desktop/main.js",
@@ -47,6 +47,7 @@
       "desktop/preload.js",
       "desktop/updater.js",
       "desktop/licence.js",
+      "desktop/ical-fetch.js",
       "desktop/licence-codes.js",
       "desktop/licence-keys.json",
       "desktop/org.json"
