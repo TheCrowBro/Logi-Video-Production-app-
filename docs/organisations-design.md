@@ -1665,6 +1665,8 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
   deletion takes the message away from the counts that held it. So what a member has not read is never counted twice,
   and a sync's unread work is the messages new since that member's last sync, not every room's unread rows. A count
   is first made among the room's newest `unreadCounted` (1,000), and again so when more than that came since.
+  A deletion and an archived room find the room's counts by an index on the room (`unread_room`), never by reading
+  every count of the team; a member who leaves or is removed takes their counts and read marks along.
 - Where the counts show: on the Team tab (general plus bookings), on the Bookings tab and on each booking's row and
   Chat button (that booking), on the switch while the personal space shows. A mention shows `@` beside the number.
 - Counts are announced politely once (`announce('3 new messages in General')`), never for each message.
@@ -3082,7 +3084,8 @@ The two terms the final review found larger than what a team pays are bounded (X
   count is made afresh (up to `unreadCounted`, 1,000 rows) once per member and room. What remains grows with
   messages, not with syncs: a moving mark writes two rows a room, a deletion one row for each member who counted it,
   and each message can be passed by a mark and deleted once, so these rows are at most a few for each member and
-  message (the "writes" rows above).
+  message (the "writes" rows above). A deletion reads only its room's counts (an index on the room), and the counts
+  and read marks of a member who leaves or is removed go with them, so the table holds only members' rows.
 - **A socket's frames**: a frame that is not a valid read mark closes the socket at once (`1008 bad-frame`), and marks
   count against the team's day, so a month's billed frames are at most the day's requests (marks, and the tickets that
   open sockets again) for 30 days, and so are their log events. With `head_sampling_rate` 1 each frame may still be a

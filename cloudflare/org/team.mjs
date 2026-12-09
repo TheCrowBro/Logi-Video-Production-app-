@@ -28,6 +28,8 @@ const ENDING_MS = 15 * MIN, ENDING_RETRY = 10e3; // the longest an `end` may wai
 // Each member's kept unread count of each room (roomsFor()), and how many new messages a sync counts before it keeps
 // the count again.
 const UNREAD_TABLE = 'CREATE TABLE IF NOT EXISTS unread (mid TEXT, room TEXT, mark INTEGER, lo INTEGER, upto INTEGER, n INTEGER, PRIMARY KEY (mid, room))', UNREAD_SAVE = 4;
+// A deletion (op_msg) and an archived room (archived()) find a room's counts by this index, never by reading them all.
+const UNREAD_ROOM = 'CREATE INDEX IF NOT EXISTS unread_room ON unread (room, lo)';
 // While a team is read-only, only these operations are taken (§7.5 step 3).
 const READONLY_OPS = ['drop', 'remove', 'leave', 'uninvite', 'lapse', 'rotate', 'recovery', 'end'];
 // The membership changes an admin's device is never refused for the team's day of requests (count()); and the admin's
@@ -80,7 +82,7 @@ export class Team {
   // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
   // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
@@ -530,7 +532,7 @@ export class Team {
         } else if (op === 'remove' || op === 'leave') {
           const mid = op === 'remove' ? body.mid : signer, m = st.members[mid], dids = Object.keys(m.devices);
           if (op === 'leave') { const c = perDay(signer); if (c.n >= LIMITS.logPerMemberDay) refuse('busy', { retry: untilTomorrow(t) }); c.n++; }
-          tx.push(() => { for (const did of dids) this.dropDevice(did, n); this.sql.exec('DELETE FROM joins WHERE mid = ?', mid); });
+          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', mid); }); // (their read marks and kept counts go with them)
           after.push(() => this.bye(a => a.mid === mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: op === 'remove' ? 'removed' : 'left' }));
         } else if (op === 'pages') {

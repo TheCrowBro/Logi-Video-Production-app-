@@ -123,6 +123,18 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       await jo.sync(); const after = nOf();
       await org.fetch('/_test/old?team=' + ivy.tid, { method: 'POST' }); await jo.sync(); const old = nOf();
       ok('…the count follows the read mark (to 20 in one room, to its end in another, then one more there) and deletions (one past the mark is one fewer, one before it changes nothing); a deleted message is not brought back (400); a team made before the count was kept counts the same', d1.status === 200 && d2.status === 200 && back.status === 400 && J(after) === J([31, 1, 51]) && J(old) === J(after), J([d1.status, d2.status, back.status, after, old]));
+      // Deleting a message reads the counts of its room only (an index on the room), however many rooms and members the
+      // team's counts hold; and a member who leaves the team, or is removed, takes their counts and read marks along (X4G).
+      const ded = async id => { const t0 = (await ipeek()).tally.rows, r = await ivy.say('g', '', { id, ver: 2, gone: true, edited: ed() }); return [r.status, (await ipeek()).tally.rows - t0, r.status === 200 ? '' : J(r.body)]; };
+      await org.set({ limits: { deviceBurst: 100000, devicePerSecond: 1e6 } }); const few = await ded(said.g[40]);
+      for (let i = 0; i < 120; i++) await ivy.say('b.' + String(i).padStart(22, 'C'), 'x');
+      await jo.sync(); const held = (await ipeek()).count.unread, many = await ded(said.g[41]);
+      ok('deleting a message reads only its room\'s kept counts: with 120 more rooms counted, a deletion reads about as many rows as before', held > 120 && few[0] === 200 && many[0] === 200 && many[1] - few[1] < 10, J([held, few, many]));
+      await ivy.sync(); const kim = await memberOf(org, ivy, 'kim@cost16.example', ['bookings']); await kim.sync(); await kim.api('POST', I + '/read', { marks: { g: 3 } });
+      const had = (await ipeek()).kept;
+      await ivy.sync(); const rm = await ivy.post('remove', { mid: jo.mid }), left = await kim.sync().then(() => kim.post('leave', {})), gone = (await ipeek()).kept;
+      ok('…and a member removed, or one who leaves, takes their kept counts and read marks along: nobody else\'s go', rm.status === 200 && left.status === 200 && had.unread[jo.mid] > 60 && had.reads[jo.mid] > 0 && had.unread[kim.mid] > 60 && had.reads[kim.mid] > 0 && !gone.unread[jo.mid] && !gone.reads[jo.mid] && !gone.unread[kim.mid] && !gone.reads[kim.mid] && J(gone.unread[ivy.mid] || 0) === J(had.unread[ivy.mid] || 0), J([rm.status, left.status, had, gone]));
+      await org.set({ limits: { deviceBurst: null, devicePerSecond: null } });
     }
 
     /* ------------------------------ Buy tickets: one unused at a time, so many a day (review 4) ------------------------------ */
