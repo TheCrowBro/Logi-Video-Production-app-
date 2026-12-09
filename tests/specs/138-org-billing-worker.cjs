@@ -95,11 +95,13 @@ function standIn(key) {
   // An event as Stripe sends it: a snapshot of the thing at that moment, which may be stale by the time it arrives.
   const ev = (type, object, sub, undo = null) => { const e = { id: id('evt'), object: 'event', api_version: '2025-03-31.basil', created: sec(Date.now()), livemode: false, pending_webhooks: 1, type, data: { object: JSON.parse(JSON.stringify(object)) } }; S.meta.set(e.id, { sub, undo, type }); return e; };
   S.ev = ev;
-  const invoice = (s, paid = true) => { const i = { id: id('in'), sub: s.id, customer: s.customer, status: paid ? 'paid' : 'open', amount: s.kind === 'base' ? 100000 : 10000 * s.qty, made: S.clock(), first: !s.invoices.length, from: s.from, end: s.until, pi: id('pi'), ch: id('ch'), mark: { refund: false, open: new Set(), won: new Set(), lost: new Set() } }; S.invs.set(i.id, i); S.pis.set(i.pi, i.id); s.invoices.push(i.id); return i; };
+  const invoice = (s, paid = true, amount = s.kind === 'base' ? 100000 : 10000 * s.qty) => { const i = { id: id('in'), sub: s.id, customer: s.customer, status: paid ? 'paid' : 'open', amount, made: S.clock(), first: !s.invoices.length, from: s.from, end: s.until, pi: id('pi'), ch: id('ch'), mark: { refund: false, open: new Set(), won: new Set(), lost: new Set() } }; S.invs.set(i.id, i); S.pis.set(i.pi, i.id); s.invoices.push(i.id); return i; };
   // Someone pays through a Payment Link. `counted`: whether a team may count it (it came with a ticket of that team's).
+  // `status: 'trialing'`: a link that (wrongly) gives a trial at Stripe's end: as Stripe does it, the first period is
+  // the trial's (30 days here), and its first invoice is paid at 0; the first real payment comes at the trial's end.
   S.pay = ({ ref, link, kind, tid, at, qty = 1, counted = true, status = 'active', paid = 'paid', mode = 'subscription', complete = 'complete' }) => {
-    const s = { id: id('sub'), kind, tid, counted, status, customer: id('cus'), qty, start: whole(at), from: whole(at), until: whole(at) + YEAR, invoices: [] }; S.subs.set(s.id, s);
-    const i = invoice(s, status === 'active');
+    const s = { id: id('sub'), kind, tid, counted, status, customer: id('cus'), qty, start: whole(at), from: whole(at), until: whole(at) + (status === 'trialing' ? 30 * DAY : YEAR), invoices: [] }; S.subs.set(s.id, s);
+    const i = status === 'trialing' ? invoice(s, true, 0) : invoice(s, status === 'active');
     const c = { id: 'cs_test_' + rnd(20), mode, status: complete, paid, link, ref, sub: s.id, customer: s.customer, created: whole(at) }; S.sessions.push(c);
     return { s, i, c, events: [ev('checkout.session.completed', csOut(c), s.id), ev('customer.subscription.created', subOut(s), s.id), ev('invoice.paid', invOut(i), s.id)] };
   };
@@ -133,11 +135,15 @@ function mark(i, u) {
 // `live`, as Stripe shows it now (after the team has asked about everything again). A subscription Stripe shows as
 // running counts for the whole of a period that was paid for; for one that was not, 30 days past the last one that
 // was (past its start, when none ever was). `paidUntil` is the end of the last period that was paid for.
-const paidOf = (S, s) => Math.max(0, ...s.invoices.map(x => S.invs.get(x)).filter(i => i.status === 'paid').map(i => i.end));
+// Only money paid counts: an invoice paid at 0 (a trial at Stripe's end, a 100% code) pays for nothing, and a
+// subscription whose paid invoices are all at 0 (`free`) counts for nothing, whatever Stripe calls it.
+const paidOf = (S, s) => Math.max(0, ...s.invoices.map(x => S.invs.get(x)).filter(i => i.status === 'paid' && i.amount > 0).map(i => i.end));
+const freeOf = (S, s) => { const paid = s.invoices.map(x => S.invs.get(x)).filter(i => i.status === 'paid'); return paid.length > 0 && !paid.some(i => i.amount > 0); };
 function expected(S, t, now, { live = false, base = 10 } = {}) {
-  const mine = [...S.subs.values()].filter(s => s.tid === t.tid && s.counted && t.known.has(s.id)).map(s => (live ? { ...s, paid: paidOf(S, s) } : { ...s, ...t.read.get(s.id) }));
+  const mine = [...S.subs.values()].filter(s => s.tid === t.tid && s.counted && t.known.has(s.id)).map(s => (live ? { ...s, paid: paidOf(S, s), free: freeOf(S, s) } : { ...s, ...t.read.get(s.id) }));
   const undone = s => [...S.invs.values()].some(i => i.sub === s.id && i.end >= s.until && (i.mark.refund || i.mark.open.size > 0 || i.mark.lost.size > 0));
-  const alive = s => ['active', 'trialing', 'past_due'].includes(s.status) && (s.paid >= s.until || now < (s.paid || s.start) + 30 * DAY) && !undone(s);
+  // A subscription in a trial at Stripe's end is money not yet paid: it counts once its first invoice is (and is then active).
+  const alive = s => ['active', 'past_due'].includes(s.status) && !s.free && (s.paid >= s.until || now < (s.paid || s.start) + 30 * DAY) && !undone(s);
   const paying = mine.filter(s => s.kind === 'base' && alive(s)), good = paying.filter(s => s.status !== 'past_due');
   const state = good.length ? 'paid' : paying.length ? 'late' : t.trialEnds && now < t.trialEnds ? 'trial' : !t.trialEnds && !mine.some(s => s.kind === 'base' && !['incomplete', 'incomplete_expired'].includes(s.status)) ? 'unpaid' : 'readonly';
   return { state, seats: base + mine.filter(s => s.kind === 'seats' && alive(s)).reduce((n, s) => n + s.qty, 0), paidUntil: paying.length ? [...(good.length ? good : paying)].sort((a, b) => b.until - a.until)[0].paid || null : null };
@@ -228,7 +234,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     const again = async (p, fn) => { let r = await fn(); if (r && r.status === 401) { note((await p.signIn('join')).body); r = await fn(); } return r; };
     const bill = async t => (await again(t.admin, () => t.admin.api('GET', t.T + '/billing'))).body; // the admin's look: it also asks Stripe for a payment whose event has not come
     const seen = async t => (await again(t.admin, () => t.admin.sync())).body.billing;               // what every sync carries: no asking
-    const learn = (t, s) => { t.known.add(s.id); t.read.set(s.id, { status: s.status, until: s.until, qty: s.qty, paid: paidOf(S, s) }); }; // the team has just asked Stripe about this one
+    const learn = (t, s) => { t.known.add(s.id); t.read.set(s.id, { status: s.status, until: s.until, qty: s.qty, paid: paidOf(S, s), free: freeOf(S, s) }); }; // the team has just asked Stripe about this one
     // The admin taps Buy: a ticket, then /org/buy, which sends the browser on to the Payment Link.
     const ticket = async (t, kind = 'base', who = t.admin) => {
       const res = await again(who, () => who.api('POST', t.T + '/buy', { kind })); if (res.status !== 200) return { res };
@@ -1264,6 +1270,8 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
         'two lots of seats, one refunded in full': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 2 }), q2 = await pays(t, 'seats', { qty: 4 }); return [...q.events, ...q2.events, ...S.refund(q.i).events]; },
         'seats that end while the base renews': async t => { const p = await pays(t); await deliver(t, p.events[0]); const q = await pays(t, 'seats', { qty: 3 }); return [...q.events, ...S.end(q.s, 'canceled', org.now()).events, ...S.renew(p.s).events]; },
         'a payment with no ticket beside a real one': async t => { const p = await pays(t), x = S.pay({ ref: t.tid + crypto.randomBytes(12).toString('base64url'), link: links.base, kind: 'base', tid: t.tid, at: org.now(), counted: false }); return [...p.events, ...x.events, ...S.refund(x.i).events]; },
+        'a base on a trial at Stripe\'s end (paid at 0): not paid for': async t => (await pays(t, 'base', { status: 'trialing' })).events,
+        'a base on a trial at Stripe\'s end (paid at 0), then its first payment': async t => { const p = await pays(t, 'base', { status: 'trialing' }); return [...p.events, ...S.renew(p.s).events]; },
         'a first payment that never arrives': async t => { const p = await pays(t, 'base', { status: 'incomplete', paid: 'unpaid' }); return [...p.events.slice(0, 2), ...S.end(p.s, 'incomplete_expired').events]; },
       };
       const rng = seeded(138), stale = [];
