@@ -1899,7 +1899,7 @@ Only after that does a request count against the team's day (§10.8).
 | `POST /t/:t/live-ticket` | → `{ k }` | — |
 | `GET /t/:t/live?k=` | the WebSocket | `unauthorised` (no upgrade) |
 | `GET /t/:t/billing` | → this device's view of the billing state (§12.5), made as on every other road. An admin's look is never refused for the team's day; a member's counts and can be refused (§10.8) | `busy-day` (a member) |
-| `POST /t/:t/buy` | admin: `{ kind: 'base' \| 'seats' }` → `{ url }` (`/org/buy?p=<ticket>`, good for 10 minutes). Never refused for the team's day | `apps` (403, a store-app device), `forbidden`, `not-ready`, `bad-request` with `why`: `paid` (a base runs on), `link` (one can still be paid for), `base-first` (seats before a base), `seat-subs` (the team holds `LIMITS.seatSubsMax`, 20, seat subscriptions, counting a seats ticket used with no payment yet: each Add seats is one, and deleting the team cancels each) |
+| `POST /t/:t/buy` | admin: `{ kind: 'base' \| 'seats' }` → `{ url }` (`/org/buy?p=<ticket>`, good for 10 minutes). Never refused for the team's day | `apps` (403, a store-app device), `forbidden`, `not-ready`, `bad-request` with `why`: `paid` (a base runs on), `link` (one can still be paid for), `base-first` (seats before a base), `seat-subs` (the team holds `LIMITS.seatSubsMax`, 20, seat subscriptions, counting a seats ticket used with no payment yet: each Add seats is one, and deleting the team cancels each), `seats-max` (the team counts `LIMITS.extraSeatsMax`, 200, extra seats, §12.4) |
 | `GET /t/:t/export?cursor=` | → a page of everything this member holds: records, then messages. The last page also carries `rooms` (each with its change counter `v`, the rooms with no message yet among them at `seq` 0) and `files`: every finished upload of a room this member reads, `{ fid, room, msg, size, n }`, with `msg` null for an upload no message names | — (allowed while read-only) |
 | `POST /t/:t/archive` | admin: `{ k, how: 'drive' \| 'device', size, at, v, sig }`, signed by the device over `'vdex-org archive v1\n' + canon({ t, k, how, size, at, v })` (it deletes a chat: a token alone is not enough). `v` is the room's change counter the copy was made at. → `{ ok: true, freed }`: the room's messages and every file of it, those no message names included, are deleted, and its `rooms` row stays | `not-found`, `forbidden`, `bad-request`; `409 conflict` with `why: 'moved'` when the room's counter is no longer `v` (nothing is deleted; `moved` is not a code of `ERR`, which is frozen, so it rides in `why`) |
 | `POST /t/:t/end` | admin: `{ entry, code }`, the code one asked for with purpose `forget` → `{ ok: true }`. The code and the entry are checked first, in the team's queue, like any entry (`verify()`, §7.5), and the team is marked `ending`: from then every write is refused at once, `busy` with `why: 'ending'` and `retry` (10 s), never held in the queue. Out of the queue the server then cancels every subscription of the team at Stripe (§12.3), with 5 seconds for each call to Stripe; back in the queue the entry is checked again and the log takes it (`commit()`). It is never refused for the team's day | `code` (and `tries` once the code's tries are used up), `head` (`prev` is not the current head), `bad-entry`, `bad-request` (no `end` entry, or a body of the wrong shape), `busy` (the log is full; or `why: 'ending'`, another `end` is under way), `server` (Stripe could not be reached: the team stays and takes writes again; `cancelled` lists the subscriptions that were cancelled all the same), `not-ready` (the Stripe key is unset while the team has subscriptions) |
@@ -2129,7 +2129,7 @@ and nothing a user typed.
 | `org webhook mode` | The key's mode and the events' mode differ (a sandbox key with live events, or the other way) | Put in the key of the same mode as the webhook |
 | `org webhook shape` | An event came without its object: the endpoint sends thin events, and every event is ignored | Set the endpoint to Snapshot payloads (§22.4 B step 3) |
 | `org team place <tid>` | A team was found under another `ORG_PLACE` than the one it was made in: every request to it is refused `not-ready` | `ORG_PLACE` was changed: put it back (§10.1) |
-| `org webhook no-ticket <tid>`, `org webhook second-base <tid>` | A payment came that bought nothing (no good ticket, or a second base); it was cancelled and listed | Refund it by hand (see `owed`) |
+| `org webhook no-ticket <tid>`, `org webhook second-base <tid>`, `org webhook seats-max <tid>` | A payment came that bought nothing (no good ticket, a second base, or seats past the team's 200); it was cancelled and listed | Refund it by hand (see `owed`) |
 | `org webhook team-ended <tid>` | An event came for a team that is gone | Look the team up; refund by hand if it was charged |
 
 ### 10.11 Alarms, and what `closed` means
@@ -2434,8 +2434,12 @@ The owner finds a team from a payment by the admin's address in the owner's tool
 ### 12.4 Extra seats
 
 Each purchase through the seats link is its own yearly subscription with its own quantity and renewal day. A team's
-seats are 10 plus the quantities of its live seat subscriptions. Seats are added the moment the webhook says so. A seat
-subscription that ends takes its seats away on its last day (§12.8).
+seats are 10 plus the quantities of its live seat subscriptions, of which it counts at most `LIMITS.extraSeatsMax` (200).
+Seats are added the moment the webhook says so. A seat subscription that ends takes its seats away on its last day
+(§12.8). Seats past the 200 are never sold: `POST buy` refuses `seats-max` once a team counts 200 extra seats, and a
+seat purchase that would take it past 200 (the link's quantity is the buyer's to choose) pays for nothing: takeSession
+cancels it and puts it on the owner's list (`seats-max`), whether its event comes or a look finds it. (A quantity Stripe
+changes later on a seat subscription already counted is not refused: the team still counts at most 200.)
 
 ### 12.5 States and the webhook (decision 20)
 

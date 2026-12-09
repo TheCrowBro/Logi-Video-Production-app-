@@ -222,7 +222,7 @@ const dateOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', mo
     // ---- the refusals of Buy, in words ----
     await holdState(page, { state: 'readonly', readonlySince: Date.now() - 10 * DAY, deleteOn: Date.now() + 80 * DAY, seats: 10, members: 2, invitations: 0, sell: true });
     await page.evaluate(async () => { (await import('./js/org/billing.js')); });
-    for (const [why, words] of [['link', 'Your payment can still be completed at Link, where you paid. Do that instead of paying again.'], ['paid', 'The team is paid for already: its subscription runs on. Nothing was charged.'], ['base-first', 'Seats are added to a team that is paid for. Buy the subscription first.'], ['seat-subs', 'This team has bought seats as many times as it can. To change its seats, write to support.']]) {
+    for (const [why, words] of [['link', 'Your payment can still be completed at Link, where you paid. Do that instead of paying again.'], ['paid', 'The team is paid for already: its subscription runs on. Nothing was charged.'], ['base-first', 'Seats are added to a team that is paid for. Buy the subscription first.'], ['seat-subs', 'This team has bought seats as many times as it can. To change its seats, write to support.'], ['seats-max', 'This team has all the extra seats a team can have (200). Nothing was charged.']]) {
       await page.route('**/org/t/*/buy', r => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'bad-request', why }) }));
       await openTeam(page);
       await press(page, '[data-part="banner"]', 'Pay to carry on');

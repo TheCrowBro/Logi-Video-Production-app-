@@ -164,6 +164,7 @@ const BUY_WHY = {
   link: 'Your payment can still be completed at Link, where you paid. Do that instead of paying again.',
   'base-first': 'Seats are added to a team that is paid for. Buy the subscription first.',
   'seat-subs': 'This team has bought seats as many times as it can. To change its seats, write to support.',
+  'seats-max': 'This team has all the extra seats a team can have (200). Nothing was charged.',
 };
 
 /* ------------------------------------------------ out of the team ------------------------------------------------ */

@@ -86,8 +86,8 @@ You approve every step that publishes. Each later step needs the one before.
    vdex.crowmade.app if licence emails go from it), or set `ORG_MAIL_FROM` to the licence emails' sender.
 5. **Stripe, in the sandbox now** (again in live mode at stage C). In Stripe's Dashboard:
    1. **Two Payment Links** (Managed Payments): the base subscription, yearly, 1,000 USD; the seats, yearly, 100 USD,
-      with **an adjustable quantity**, its maximum set to 200 (a team counts at most 200 extra seats; seats bought past
-      that add nothing, and you refund them by hand). No trial at Stripe's end, no proration, and **Allow promotion codes**
+      with **an adjustable quantity**, its maximum set to 200 (a team counts at most 200 extra seats; a purchase past
+      that is cancelled and put on the owed list, and you refund it by hand). No trial at Stripe's end, no proration, and **Allow promotion codes**
       off: Vdex counts only money paid, so a subscription in a Stripe-side trial, or paid at 0 USD, pays for nothing. Both products with the tax code
       `txcd_10103001`. Put their addresses in `ORG_BUY_URL` and `ORG_SEATS_URL`, and their ids in `ORG_PAYMENT_LINKS`
       as `base=plink_…,seats=plink_…`.
@@ -318,7 +318,7 @@ most a team id), never an address, a code, a token, a key, a record or a message
 | `org secret unchecked` | The server could not ask for the fingerprint it keeps of `ORG_SECRET` (a Durable Object did not answer): it is not ready for a minute, then asks again | Nothing if it stops by itself; otherwise look at Cloudflare's status |
 | `org <route> not-ready` while `ORG` is set | A secret, a binding or `ORG_PLACE` (exactly `eu`) is missing: organisations are off | Put back what is missing |
 | `org webhook team-unknown <tid>` | A payment names a team the server cannot find (a forged reference, or `ORG_PLACE` changed): nothing is cancelled | If `ORG_PLACE` was changed, put it back; otherwise look the payment up in Stripe and refund it by hand |
-| `org webhook no-ticket <tid>`, `org webhook second-base <tid>` | A payment came that bought nothing (no good ticket, or a second base); it was cancelled and listed | Refund it by hand (see `owed`) |
+| `org webhook no-ticket <tid>`, `org webhook second-base <tid>`, `org webhook seats-max <tid>` | A payment came that bought nothing (no good ticket, a second base, or seats past the team's 200); it was cancelled and listed | Refund it by hand (see `owed`) |
 | `org webhook team-ended <tid>` | An event came for a team that is gone | Look the team up; refund by hand if it was charged |
 
 **Changing `ORG_TOKEN_SECRET`** (only after it may have leaked) signs every device out at once, and each person signs
@@ -386,5 +386,6 @@ wind the service down (below) instead.
 - **Behind a web proxy, the desktop app has no live connection to a team.** Its requests follow the computer's proxy
   settings, but the live connection cannot (`desktop/main.js`), so behind a proxy the app asks the server at intervals
   instead: chat and changes arrive within a minute rather than at once.
-- **Extra seats count up to 200** a team. Nothing stops a purchase past that (set the seats link's maximum quantity
-  to 200, stage B step 5.1): seats past 200 add nothing, and you refund them by hand.
+- **Extra seats count up to 200** a team. Add seats is refused once a team has them, and a purchase that would take
+  it past 200 (the buyer chooses the quantity at Stripe) is cancelled at once and put on the owed list (`seats-max`):
+  you refund it by hand. Set the seats link's maximum quantity to 200 too (stage B step 5.1), so fewer get that far.

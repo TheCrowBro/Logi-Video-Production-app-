@@ -429,6 +429,21 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const quota = (await adminLook(t3)).team.quota;
       ok('a paid team\'s quotas are the paid ones: 25 GiB of files and 2 GiB more for each extra seat, 500 MiB of text, 100,000 requests a day', quota.files === proto.QUOTA.paid.files + 2 * proto.QUOTA.paid.filesPerExtraSeat && quota.text === proto.QUOTA.paid.text && quota.requestsDay === 100000, J(quota));
     }
+    {
+      // Seats past the most a team counts (200; here 5) are never sold to it: Add seats is refused at the cap, and a
+      // purchase that would take it past (the Payment Link lets the buyer choose how many) pays for nothing, whether its
+      // event comes or the admin's look finds it: cancelled at once, and what it took on the owner's list.
+      const t = await newTeam(), p = await pays(t); await all(t, p.events); await org.set({ limits: { extraSeatsMax: 5 } });
+      const q1 = await pays(t, 'seats', { qty: 3 }); await all(t, q1.events); const b1 = await bill(t);
+      const q2 = await pays(t, 'seats', { qty: 3, counted: false }), r2 = await all(t, q2.events), b2 = await bill(t), e2 = same(b2, expected(S, t, org.now()));
+      const q3 = await pays(t, 'seats', { qty: 4, counted: false }); await go(6 * MIN); const b3 = await bill(t); await org.settle(); // its events lost: the admin's look asks Stripe
+      const owedQ = (await owedList()).filter(r => r.tid === t.tid);
+      const q4 = await pays(t, 'seats', { qty: 2 }); await all(t, q4.events); const b4 = await bill(t), full = await t.admin.api('POST', t.T + '/buy', { kind: 'seats' });
+      await org.set({ limits: { extraSeatsMax: null } }); const more = await t.admin.api('POST', t.T + '/buy', { kind: 'seats' });
+      ok('a seat purchase that would take a team past the extra seats it counts (200; here 5) pays for nothing: its event is answered 200 `seats-max`, its subscription cancelled at once and what it took on the owner\'s list; the team\'s seats are as they were', b1.seats === 13 && r2.every(r => r.status === 200) && r2[0].body.ignored === 'seats-max' && q2.s.status === 'canceled' && b2.seats === 13 && e2 && owedQ.some(r => r.sub === q2.s.id && r.why === 'seats-max' && r.amount === 30000) && org.logs.some(l => l.message === 'org webhook seats-max ' + t.tid), J([b1.seats, r2.map(r => r.body), q2.s.status, b2.seats, e2, owedQ.map(r => [r.sub === q2.s.id, r.why, r.amount])]));
+      ok('…and so does one whose events were lost, found by the admin\'s look', q3.s.status === 'canceled' && b3.seats === 13 && owedQ.some(r => r.sub === q3.s.id && r.why === 'seats-max' && r.amount === 40000), J([q3.s.status, b3.seats]));
+      ok('…a purchase that fits is counted, and once the team counts all it may, Add seats is refused (400, `seats-max`) until it has room again', b4.seats === 15 && q4.s.status === 'active' && full.status === 400 && full.body.why === 'seats-max' && more.status === 200, J([b4.seats, full.status, full.body, more.status]));
+    }
 
     /* ================= what an event says is never believed: Stripe is asked (§12.5) ================= */
     {
@@ -1378,7 +1393,7 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       const leaks = [...secrets].filter(s => text.includes(s));
       ok('nothing this run logged holds an email address, a token, Stripe\'s key, the webhook\'s secret, or an id of anything in Stripe', leaks.length === 0 && !/@[a-z0-9-]+\.example/i.test(text) && !/\b(sub|cus|cs_test|in|pi|ch|du|evt|plink)_[A-Za-z0-9]{8,}/.test(text) && !/whsec_|Bearer /.test(text), J(lines.filter(l => /@|sub_|cus_|evt_|whsec_/.test(l)).slice(0, 3)));
       const mine = lines.filter(l => /^org (webhook|stripe|alarm|owed|subscription-outlives-team|buy|buyTicket|billing|price|admin) /.test(l)), TID = 't_[A-Za-z0-9_-]{22}';
-      const known = new RegExp(`^org webhook (no-ticket ${TID}|second-base ${TID}|team-ended ${TID}|shape|mode|unauthorised|too-large|server|not-ready)$|^org stripe (\\d{3}|unreachable) (checkout|subscriptions|invoices|invoice_payments|cancel)$|^org alarm (subscription-missing|deleted-untold) ${TID}$|^org (owed|subscription-outlives-team) ${TID}$|^org (buyTicket|billing) (forbidden|apps|bad-request|not-ready|closed|removed|ended|unauthorised|busy|busy-day)( ${TID})?$|^org (buy|price|admin) (not-ready|closed|busy|unauthorised|bad-request|not-found)$`);
+      const known = new RegExp(`^org webhook (no-ticket ${TID}|second-base ${TID}|seats-max ${TID}|team-ended ${TID}|shape|mode|unauthorised|too-large|server|not-ready)$|^org stripe (\\d{3}|unreachable) (checkout|subscriptions|invoices|invoice_payments|cancel)$|^org alarm (subscription-missing|deleted-untold) ${TID}$|^org (owed|subscription-outlives-team) ${TID}$|^org (buyTicket|billing) (forbidden|apps|bad-request|not-ready|closed|removed|ended|unauthorised|busy|busy-day)( ${TID})?$|^org (buy|price|admin) (not-ready|closed|busy|unauthorised|bad-request|not-found)$`);
       ok('…and every line billing wrote is a refusal or an error by its name and, at most, a team\'s id: never a line for an event that was simply taken', mine.length > 5 && mine.every(l => known.test(l)), J([...new Set(mine.filter(l => !known.test(l)))].slice(0, 8)));
     }
     {

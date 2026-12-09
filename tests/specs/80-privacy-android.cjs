@@ -183,7 +183,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'one-admin': { sec: '§7.3, §11.7', code: [has(LOGJS, /the admin cannot be removed and cannot leave/), has(P, /end: 'end',/)] },
     joining: { sec: '§11', code: [has(MA, /export function codeMail/), has(P, /ADMIT_VIA = freeze\(\['auto', 'admin', 'link', 'recovery'\]\)/), has(P, /ADMISSION = freeze\(\['auto', 'strict'\]\)/)], num: [[/(\d+)-digit code/, DIGITS]] },
     devices: { sec: '§10.8, §10.9 (ruling 16)', code: [has(MB, /limit\('codesPerAddressDay'\)/), has(ME, /limit\('codesPerTrialTeamDay', EMAILS\.codesPerTrialTeamDay\)/), has(ME, /if \(!rows\.some\(r => r\.kind === 'paid' \|\| r\.kind === 'late'\)\)/), has(ME, /return reply\(\{ ok: false, why: 'share' \}\)/)], num: [[/up to (\d+) devices/, LIMITS.devicesPerMember], [/at most (\d+) sign-in codes a day/, LIMITS.codesPerAddressDay], [/about (\d+) devices in one day/, LIMITS.codesPerAddressDay], [/together get (\d+) codes a day/, EMAILS.codesPerTrialTeamDay]] },
-    seats: { sec: '§12.1, §12.4', code: [has(P, /export const seatsOf = /), has(B, /Math\.min\(LIMITS\.extraSeatsMax, extra\.reduce/), once(B, 'extraSeatsMax')], num: [[/and (\d+) seats/, BILLING.baseSeats], [/at most (\d+) extra seats/, LIMITS.extraSeatsMax], [/past (\d+) add nothing/, LIMITS.extraSeatsMax]] },
+    seats: { sec: '§12.1, §12.4', code: [has(P, /export const seatsOf = /), has(B, /const seatsMax = \(\) => limit\('extraSeatsMax'\)/), once(B, 'extraSeatsMax'), has(B, /Math\.min\(seatsMax\(\), extraSeats\(bill, t\)\)/), has(B, /extraSeats\(load\(team\), clock\(team\)\) >= seatsMax\(\)\) refuse\('bad-request', \{ why: 'seats-max' \}\)/)], num: [[/and (\d+) seats/, BILLING.baseSeats], [/at most (\d+) extra seats/, LIMITS.extraSeatsMax], [/take it past (\d+) is cancelled/, LIMITS.extraSeatsMax]] },
     trial: { sec: '§12.2', code: [has(B, /trialEnds/), has(B, /checkout\.session\.completed/)], num: [[/of (\d+) days/, BILLING.trialDays]] },
     'trial-one': { sec: '§10.5, §12.2', code: [has(SE, /export function trialName\(email\)/), has(SE, /return '@' \+ domain/), has(NO, /'unpaid-ending'/)], num: [[/after (\d+) days/, BILLING.unpaidDays], [/(\d+) days before/, BILLING.unpaidWarnDays]] },
     'trial-end': { sec: '§12.2, §12.7', code: [has(NO, /'trial-ended'/)] },
@@ -203,7 +203,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'cancel-link': { sec: '§12.5', code: [has(B, /cancelAtEnd: !!s\.cancel_at_period_end/), has(NO, /Payments for Vdex teams are handled by Link/)] },
     'end-team': { sec: '§11.7, §12.3', code: [has(BJS, /Type the team’s name exactly as it is/), has(BJS, /a fresh code \(purpose `forget`\)/), has(B, /export async function onEnd\(team\)/)] },
     'end-team-refused': { sec: '§10.9, §12.3', code: [has(B, /'uncancelled'/), has(NO, /d\.byAdmin \?/)] },
-    'pays-nothing': { sec: '§12.3 (rulings-7, 7)', code: [has(B, /second-base/), has(B, /no-ticket/)] },
+    'pays-nothing': { sec: '§12.3 (rulings-7, 7)', code: [has(B, /second-base/), has(B, /no-ticket/), has(B, /past \? 'seats-max'/)], num: [[/past its (\d+) extra seats/, LIMITS.extraSeatsMax]] },
     'refund-hand': { sec: '§12.3, §10.12', code: [has(AD, /owed-done/), lacks('cloudflare/org', /['"`\/]refunds\b/)] },
     'consumer-cancel': { sec: '§21.2', code: [has(B, /charge\.refunded/)], num: [[/within (\d+) days/, 14]] },
     over: { sec: '§12.8 (decision 10)', code: [has(NO, /'over-seats'/), has(P, /'over-seats': 402/)], num: [[/After (\d+) days' notice/, BILLING.overSeatsNoticeDays]] },
@@ -241,7 +241,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'dpa-assist': 'help with people\'s requests (Download everything is the code part)', 'dpa-subs-change': '30 days\' notice of a new sub-processor',
     tax: 'no VAT number under Managed Payments: Stripe\'s, to confirm in writing (§24 item 3)',
     'where-place': 'the team server is on only with ORG_PLACE exactly eu (secrets.mjs ready(), placeSet): the owner sets it before teams open (docs/organisations.md, B.2); unset or anything else keeps organisations off, and Cloudflare\'s own placement of the EU objects is checked live (checklist point 8)',
-    seats: 'seats bought past the 200 a team counts are refunded by the owner, by hand (the server neither refuses nor lists them)',
+    seats: 'a seat purchase that would take a team past the 200 it counts is cancelled by the server and put on the owed list; the owner refunds it by hand',
   };
   const docs = {};
   for (const f of ['org-privacy.html', 'org-terms.html']) {

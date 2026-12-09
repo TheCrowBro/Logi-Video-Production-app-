@@ -210,6 +210,11 @@ const struck = (bill, id, s) => marks(bill, id).some(u => u.until >= s.until);
 // the day after the date it falls on (dayAfter()), so the date an admin is shown is a whole last day everywhere.
 const lateEnd = s => (s.until && (s.paid || 0) >= s.until ? Infinity : dayAfter((s.paid || s.start || 0) + lateGrace()));
 const live = (bill, id, s, t) => COUNTS.includes(s.status) && !s.free && t < lateEnd(s) && !struck(bill, id, s);
+// The extra seats a team counts: those of each seat subscription that counts (`but`: leaving that one out). A team counts
+// at most `seatsMax` (200): Add seats is not sold past it, and a seat purchase that would take the team past it pays for
+// nothing (takeSession), so nobody is charged for seats that add nothing.
+const extraSeats = (bill, t, but = '') => Object.entries(bill.subs).reduce((n, [id, s]) => n + (id !== but && s.kind === 'seats' && live(bill, id, s, t) ? s.qty || 0 : 0), 0);
+const seatsMax = () => limit('extraSeatsMax');
 // A base that is paying, or that can come back by a payment at Link (it is late or unpaid, or its payment is in
 // dispute), and that does not end with its period: no second base is sold beside it, and one that arrives all the
 // same pays for nothing. (A base whose payment went back to the buyer, refunded in full or a dispute lost, is not one
@@ -230,7 +235,7 @@ export function view(team, { admin = false } = {}) {
     : !bill.trialEnds && !subs.some(([, s]) => s.kind === 'base' && !NEVER.includes(s.status || '')) ? 'unpaid' : 'readonly';
   const paying = state === 'paid' || state === 'late', stopped = state === 'readonly' || state === 'unpaid';
   const top = (good.length ? good : base).sort((a, b) => b[1].until - a[1].until)[0];
-  const seats = limit('baseSeats', BILLING.baseSeats) + Math.min(LIMITS.extraSeatsMax, extra.reduce((n, [, s]) => n + (s.qty || 0), 0)); // 10, and the seats of each seat subscription that is paid for
+  const seats = limit('baseSeats', BILLING.baseSeats) + Math.min(seatsMax(), extraSeats(bill, t)); // 10, and the seats of each seat subscription that is paid for (a number Stripe could still change past the most)
   const readonlySince = state === 'readonly' ? bill.readonlySince || (bill.trialEnds && bill.trialEnds <= t ? bill.trialEnds : t) : null;
   const deleteOn = !stopped ? null : bill.deleteOn || lastDay(t, state === 'unpaid' ? t : readonlySince, state);
   const isOver = !stopped && c.members > seats, fresh = () => ({ since: t, readonlyOn: dayAfter(t + BILLING.overSeatsNoticeDays * DAY) });
@@ -505,11 +510,14 @@ export async function takeSession(team, bill, a) {
     // (a ticket never taken to /org/buy has no time of use, so no session is within 48 hours of it)
     const good = !!row && row.kind === 'buy:' + kind && a.created <= row.used + LIMITS.ticketKeptHours * HOUR;
     const second = good && kind === 'base' && Object.keys(bill.subs).some(id => holds(bill, id, bill.subs[id]));
-    if (!good || second) {
-      console.warn('org webhook ' + (second ? 'second-base ' : 'no-ticket ') + team.tid);
-      await unpay(team, sub, got[sub].s, second ? 'second-base' : 'no-ticket');
-      if (second) team.sql.exec('UPDATE tickets SET kind = ? WHERE id = ?', 'void:' + sub, ref.id); // its ticket is spent all the same
-      return { ignored: second ? 'second-base' : 'no-ticket' };
+    // Seats past the most a team counts add nothing: a purchase that would take it past them pays for nothing.
+    const past = good && kind === 'seats' && extraSeats(bill, clock(team), sub) + readSub(got[sub].s).qty > seatsMax();
+    if (!good || second || past) {
+      const why = second ? 'second-base' : past ? 'seats-max' : 'no-ticket';
+      console.warn('org webhook ' + why + ' ' + team.tid);
+      await unpay(team, sub, got[sub].s, why);
+      if (second || past) team.sql.exec('UPDATE tickets SET kind = ? WHERE id = ?', 'void:' + sub, ref.id); // its ticket is spent all the same
+      return { ignored: why };
     }
   }
   // Stripe's later events carry no reference of ours: the Meter keeps which team a subscription belongs to (§10.6).
@@ -596,6 +604,7 @@ export const calls = {
     const v = view(team), paying = v.state === 'paid' || v.state === 'late', why = kind === 'base' ? noBase(team) : '';
     if (why) refuse('bad-request', { why });                                        // never a second subscription beside one that runs on, or that can still be paid for
     if (kind === 'seats' && !paying) refuse('bad-request', { why: 'base-first' }); // seats are added to a team that is paid for
+    if (kind === 'seats' && extraSeats(load(team), clock(team)) >= seatsMax()) refuse('bad-request', { why: 'seats-max' }); // it counts all the extra seats it may
     // Each Add seats is a subscription of its own, and deleting the team cancels each: a team holds so many at most,
     // counting those it may still be paying for at Stripe's page (a ticket used, no payment yet) (review 24).
     if (kind === 'seats' && Object.values(load(team).subs).filter(s => s.kind === 'seats' && !OVER.includes(s.status)).length + waiting(team, team.now()).filter(r => r.kind === 'buy:seats').length >= limit('seatSubsMax')) refuse('bad-request', { why: 'seat-subs' });
