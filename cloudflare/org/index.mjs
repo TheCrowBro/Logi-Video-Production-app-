@@ -49,6 +49,7 @@ export { Meter } from './meter.mjs';
 //   onSale(env) → whether anything can be bought: while not, the alarm runs no billing deadline (it notes a pause)
 //   onAlarm(team, now, { paused }) → the next time S2 wants the alarm, or null. `paused`: milliseconds the server was
 //                                   closed since the alarm last ran open (add them to every deadline, §10.11)
+//   onUnsold(team, now) → the same, in place of onAlarm while nothing is on sale: what is not a deadline goes on
 //   call(team, name, body, me)     runs inside the team's object for a route of S2's: info.hook(name, body, auth)
 //   mail(team, kind, data) → { subject, text, html } for a queued notice of S2's kinds
 //   routes[name](request, env, ctx, info) → Response, for buy, buyTicket, billing, webhook, admin and price.
@@ -61,7 +62,7 @@ export const hooks = {
   mayWrite: () => true,
   maySeat: team => { const c = team.counts(); return c.members + c.invitations < seatsOf(0) ? true : 'seats'; },
   quota: () => ({ text: QUOTA.trial.text, files: QUOTA.trial.files, requestsDay: LIMITS.requestsDay.trial }),
-  onStart: () => {}, onAlarm: () => null, onSale: () => true, call: notReady, mail: null,
+  onStart: () => {}, onAlarm: () => null, onUnsold: () => null, onSale: () => true, call: notReady, mail: null,
   routes: { buy: notReady, buyTicket: notReady, billing: notReady, webhook: notReady, admin: notReady, price: notReady },
 };
 
@@ -70,12 +71,13 @@ export const hooks = {
 // and days (notices.mjs), what the alarm does for a team's deadlines (alarms.mjs) and the owner's tools (admin.mjs).
 // `call` runs inside a team's own object, and only for the names below: no route hands it a name of a device's choosing.
 import { billing, deviceBilling, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook, onEnd, onEnded, dropEnded, onWindDown, forget, shop } from './billing.mjs';
-import { onStart, onAlarm } from './alarms.mjs';
+import { onStart, onAlarm, onUnsold } from './alarms.mjs';
 import { mail } from './notices.mjs';
 import { admin, adminCall } from './admin.mjs';
 const CALLS = { __proto__: null, ...calls, admin: adminCall }; // the names are this track's own: only billing.mjs and admin.mjs call in
 Object.assign(hooks, {
   billing, deviceBilling, mayWrite, maySeat, quota, onStart, onAlarm, mail,
+  onUnsold, // (team, now) → when it is next wanted, or null: while nothing is on sale, the cancellations already decided are still made
   onSale: env => shop(env).sells('base'), // (env): something can be bought; while nothing can, no billing deadline runs (team.mjs tick())
   onEnd, // (team, body of POST /t/:t/end) → { all, done, left, none }: the admin is deleting the team; S1's op_end asks once the `end` entry has passed every test and the team is `ending`, outside its queue, before it takes the entry. A refusal, or `left` not empty, keeps the team
   onEndFailed: dropEnded, // (team): the end failed and the team stays: the cancellations it decided, and has not made, are taken back

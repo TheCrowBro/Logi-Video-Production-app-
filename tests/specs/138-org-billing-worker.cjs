@@ -1205,6 +1205,13 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       S.failCancelFor = new Set([qh.s.id]); const half = await endTeam(h, await h.admin.entry('end', {})); S.failCancelFor = null;
       await go(7 * HOUR); await tick(h); const owedH = (await owedList()).filter(r => r.sub === qh.s.id);
       ok('…and one that fails part way leaves the subscriptions it did not cancel running, through later alarms, with nothing on the owner\'s list for them', half.status === 500 && J(half.body.cancelled) === J([ph.s.id]) && ph.s.status === 'canceled' && qh.s.status === 'active' && owedH.length === 0 && (await queued(h)) === 0, J([half.status, half.body, qh.s.status, owedH]));
+      // A cancellation Stripe did not answer, and then nothing is on sale (the owner unset the Buy address): no billing
+      // deadline runs meanwhile, but the cancellation already decided is still made by the team's alarm.
+      const fz = await newTeam(), pfz = await pays(fz); await all(fz, pfz.events);
+      const strayZ = S.pay({ ref: fz.tid + crypto.randomBytes(12).toString('base64url'), link: links.base, kind: 'base', tid: fz.tid, at: org.now(), counted: false });
+      S.failCancel = 500; const rz = await deliver(fz, strayZ.events[0]); S.failCancel = 0; const qz = await queued(fz);
+      await org.set({ vars: { ...SHOP, ORG_BUY_URL: '' } }); await go(3 * MIN); await tick(fz); const doneZ = await org.peek({ team: fz.tid }); await org.set({ vars: SHOP });
+      ok('while nothing is on sale (no billing deadline runs) a cancellation Stripe did not answer is still made by the team\'s alarm, not left to be charged again', rz.status === 200 && qz === 1 && !!doneZ.unsoldAt && doneZ.count.cancelq === 0 && strayZ.s.status === 'canceled' && pfz.s.status === 'active', J([rz.status, qz, doneZ.unsoldAt, doneZ.count.cancelq, strayZ.s.status]));
       // A team made before the cancellation queue came (a beta team), that no device opens: its alarm alone makes what
       // it lacks, and the team is still deleted on its day.
       const o = await newTeam({ trial: false }), roo = await bill(o); const made = await org.fetch('/_test/old?team=' + o.tid, { method: 'POST' });

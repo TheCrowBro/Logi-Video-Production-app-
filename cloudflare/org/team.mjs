@@ -1216,7 +1216,7 @@ export class Team {
     const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
     const unnamed = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 1 AND msg IS NULL') || {}).a; if (unnamed) due(unnamed + UNNAMED_KEPT + MIN);
     due(swept);
-    if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); }
+    if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); due(await hooks.onUnsold(this.face(), t)); }
     else { due(await hooks.onAlarm(this.face(), t, { paused })); if (unsoldAt) this.put('unsoldAt', null); }
     if (pausedAt) this.put('pausedAt', null);
     if (next !== Infinity) await this.state.storage.setAlarm(Date.now() + Math.max(1e3, next - t));

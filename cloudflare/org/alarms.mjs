@@ -54,6 +54,13 @@ export async function onAlarm(team, t, { paused = 0 } = {}) {
   if (deleting) return c.left.length ? later : team.object.serial(() => deleteNow(team, t, next.deleting.all && !c.refused.length));
   const at = [next, later].filter(x => x); return at.length ? Math.min(...at) : null;
 }
+// While nothing is on sale no billing deadline runs (team.mjs tick()), but a cancellation already decided is no
+// deadline: one Stripe did not answer is still tried again, when it is due, or the buyer is charged again meanwhile.
+export async function onUnsold(team) {
+  if (team.object.ending && team.object.ending()) return null; // its admin's end makes them
+  await cancels(team);
+  return nextCancel(team);
+}
 // The deletion day's last turn: nobody is charged for a team that is gone, so it comes once its subscriptions have
 // been cancelled (`all`: false when one could not be). The last email takes its place among the day's notices, and
 // goes, before the team does: it cannot wait in the team's queue, which goes with the team. With no place left today
