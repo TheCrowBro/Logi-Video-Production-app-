@@ -18,6 +18,7 @@ import * as outbox from './outbox.js';
 import * as live from './live.js';
 import * as files from './files.js';
 import * as image from './image.js';
+import { pack, treeHash } from './smaller.js';
 import * as idb from './idb.js';
 import * as api from './api.js';
 import { blindOf } from './keys.js';
@@ -209,9 +210,11 @@ function runJob(j) {
         let blob = it.file;
         if (isPhoto(it)) { const p = await image.prepare(it.file, { original: j.original, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } const ext = { 'image/jpeg': /\.jpe?g$/i, 'image/webp': /\.webp$/i, 'image/png': /\.png$/i }[blob.type]; if (blob !== it.file && ext && !ext.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + (blob.type === 'image/jpeg' ? '.jpg' : '.' + blob.type.slice(6)); }
         else if (isVideo(it)) { const p = await image.poster(it.file, { budget: thumbBudget(pics) }); if (p) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; it.secs = p.secs; } }
+        // Make smaller (§9.6.1): any other file is packed without loss where that saves room, unless it is to go untouched
+        const packed = !isPhoto(it) && !isVideo(it) && !j.original ? await pack(blob) : null, hash = await treeHash(blob);
         if (signal.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
         it.state = 'up'; touch(j.room, true);
-        it.desc = await files.upload(team, { room: j.room, blob, name: it.name, type: blob.type || it.type, onProgress, signal });
+        it.desc = await files.upload(team, { room: j.room, blob: packed ? packed.blob : blob, name: it.name, type: blob.type || it.type, ...(packed ? { z: packed.z, raw: blob.size } : {}), hash, onProgress, signal });
       }
       it.state = 'done'; it.file = null; await keepJob(j); touch(j.room, true);
     }
@@ -245,6 +248,7 @@ async function loadJobs() {
 }
 
 /* -------------------------------------------------------- files -------------------------------------------------------- */
+const sizeOf = f => (f.z ? f.raw : f.size);   // what the person gets back (a packed file is unpacked as it comes: §9.6.1)
 const safeThumb = t => (typeof t === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t) ? t : '');
 // How a downloaded file is shown: only what the page can show without running anything in it. Everything else is saved.
 // What may be shown in the page: a picture or a video of the kinds below, in an <img> or a <video> and nowhere else.
@@ -256,7 +260,7 @@ const showAs = f => SHOWN[String(f.type || '').toLowerCase()] || '';
 async function fullFile(f, onProgress) {
   let db = null; try { db = await idb.open(); } catch { /* closed */ }
   const kept = db ? await db.get('blobs', [f.fid, 'full']).catch(() => undefined) : undefined;
-  if (kept && kept.length === f.size) return new Blob([kept], { type: f.type || 'application/octet-stream' });
+  if (kept && kept.length === sizeOf(f)) return new Blob([kept], { type: f.type || 'application/octet-stream' });
   const blob = await files.download(T, f, { onProgress });
   if (db && blob.size <= KEEP_FULL) db.put('blobs', [f.fid, 'full'], new Uint8Array(await blob.arrayBuffer())).catch(() => {});
   return blob;
@@ -281,7 +285,7 @@ async function openFile(f, btn) {
     if (!kind) { if (await saveBlob(blob, f.name)) toast('Saved ' + f.name); return; }
     const url = URL.createObjectURL(new Blob([blob], { type: String(f.type).toLowerCase() }));
     const view = kind === 'img' ? h('img', { class: 'org-view', src: url, alt: f.name }) : h('video', { class: 'org-view', src: url, controls: true, playsInline: true });
-    sheet(f.name || 'File', h('div', { class: 'org-viewer' }, view, h('div', { class: 'org-actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { if (await saveBlob(blob, f.name)) toast('Saved ' + f.name); } }, 'Save a copy'), h('span', { class: 'muted small' }, bytesText(f.size)))), { onClose: () => URL.revokeObjectURL(url) });
+    sheet(f.name || 'File', h('div', { class: 'org-viewer' }, view, h('div', { class: 'org-actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { if (await saveBlob(blob, f.name)) toast('Saved ' + f.name); } }, 'Save a copy'), h('span', { class: 'muted small' }, bytesText(sizeOf(f))))), { onClose: () => URL.revokeObjectURL(url) });
   } catch (e) {
     const code = e && e.name === 'ApiError' ? e.code : '';
     toast(NET.includes(code) ? 'This file is not on this device yet, and there is no connection to get it.' : code === 'not-found' ? 'This file is no longer on the team’s server.' : 'This file could not be opened: it is not what its message says.');
@@ -292,11 +296,11 @@ async function openFile(f, btn) {
 const picBox = f => { const w = Number(f.w) || 0, hh = Number(f.h) || 0; if (!(w > 0 && hh > 0)) return null; const k = 14 / Math.max(w, hh); return `aspect-ratio:${w}/${hh};width:${(w * k).toFixed(2)}rem`; };
 function fileEl(f) {
   const thumb = safeThumb(f.thumb), video = showAs(f) === 'video', pic = !!thumb && !!showAs(f);
-  const label = (pic ? (video ? 'Open video ' : 'Open photo ') : 'Open file ') + f.name + ', ' + bytesText(f.size);
+  const label = (pic ? (video ? 'Open video ' : 'Open photo ') : 'Open file ') + f.name + ', ' + bytesText(sizeOf(f));
   const b = h('button', { class: 'org-file' + (pic ? ' pic' : ''), type: 'button', 'aria-label': label, title: f.name, 'data-fk': 'org-file-' + f.fid },
     pic ? h('img', { src: thumb, alt: '', style: picBox(f) }) : h('span', { class: 'org-file-ico', 'aria-hidden': 'true', html: video ? ICON.play : ICON.file }),
     pic && video ? h('span', { class: 'org-file-play', 'aria-hidden': 'true' }, '▶' + (f.secs ? ' ' + Math.floor(f.secs / 60) + ':' + String(Math.round(f.secs % 60)).padStart(2, '0') : '')) : null,
-    h('span', { class: 'org-file-words' }, pic ? null : h('span', { class: 'org-file-name' }, f.name || 'File'), h('span', { class: 'org-file-note muted small' }, bytesText(f.size))));
+    h('span', { class: 'org-file-words' }, pic ? null : h('span', { class: 'org-file-name' }, f.name || 'File'), h('span', { class: 'org-file-note muted small' }, bytesText(sizeOf(f)))));
   b.addEventListener('click', () => openFile(f, b));
   return b;
 }

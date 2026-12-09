@@ -148,3 +148,63 @@ export function moves(u) {
   if (k === 'webp') return ascii(u, 12, 4) === 'VP8X' && !!(u[20] & 0x02);
   return false;
 }
+
+/* ------------------------------------------- packing without loss ------------------------------------------- */
+// Kinds already packed (packing them again saves nothing): by their first bytes, then by name and type.
+const PACKED_NAME = /\.(zip|gz|tgz|bz2|xz|7z|rar|zst|br|lz4|jpe?g|png|gif|webp|heic|heif|avif|mp4|mov|m4v|mkv|webm|avi|mts|braw|r3d|mp3|m4a|aac|ogg|opus|flac|pdf|docx|xlsx|pptx|odt|ods|odp|key|pages|numbers|epub|apk|ipa|jar|dmg|woff2?)$/i;
+const PACKED_TYPE = /^(image\/(?!(bmp|x-ms-bmp|tiff|svg\+xml)$)|video\/|audio\/(?!(wav|x-wav|wave|aiff|x-aiff)$))|zip|compressed|gzip|x-7z|x-rar|x-bzip|x-xz|zstd|\/pdf$|openxmlformats|opendocument|epub/i;
+function packedBytes(u) {
+  const a = (at, s) => ascii(u, at, s.length) === s;
+  return a(0, 'PK\x03\x04') || (u[0] === 0x1F && u[1] === 0x8B) || a(0, '%PDF') || a(4, 'ftyp') || a(0, '7z\xBC\xAF') || a(0, 'Rar!') || a(0, 'BZh') || (u[0] === 0xFD && a(1, '7zXZ')) || (u[0] === 0x28 && u[1] === 0xB5 && u[2] === 0x2F && u[3] === 0xFD)
+    || a(0, 'OggS') || a(0, 'fLaC') || a(0, 'ID3') || (u[0] === 0x1A && u[1] === 0x45 && u[2] === 0xDF && u[3] === 0xA3) || !!kindOf(u);
+}
+const ZIP = 'deflate';
+const through = (blob, s) => new Response(blob.stream().pipeThrough(s)).blob();
+// pack(file) → { blob, z: 'deflate' } where packing without loss saves room, else null: a kind that is packed already,
+// a browser that cannot pack, or a file it does not make smaller (a large one is tried on its first MiB first).
+export async function pack(file) {
+  if (typeof CompressionStream !== 'function' || !file || !(file.size > 0)) return null;
+  if (PACKED_NAME.test(file.name || '') || PACKED_TYPE.test(file.type || '') || packedBytes(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) return null;
+  try {
+    if (file.size > 1048576 && (await through(file.slice(0, 1048576), new CompressionStream(ZIP))).size > 1048576 * 0.95) return null;
+    const blob = await through(file, new CompressionStream(ZIP));
+    return blob.size < file.size ? { blob, z: ZIP } : null;
+  } catch { return null; }
+}
+const b64u = u => btoa(String.fromCharCode(...u)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const PIECE = LIMITS.chunk;
+// treeHash(blob) → the hash a message carries of the bytes the person gets back: SHA-256 over the SHA-256 of each
+// 4 MiB piece in order (so a large file is hashed a piece at a time, as it streams), as 43 b64u characters.
+export async function treeHash(blob) {
+  const parts = [];
+  for (let i = 0, n = Math.max(1, Math.ceil(blob.size / PIECE)); i < n; i++) parts.push(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.slice(i * PIECE, (i + 1) * PIECE).arrayBuffer())));
+  return b64u(new Uint8Array(await crypto.subtle.digest('SHA-256', cat(parts))));
+}
+// opened(stream, file, fail) → the bytes the person gets back from the stored bytes of `file`: unpacked if it was
+// packed, never more than it says it holds, and checked against its hash where its message carries one. `fail(why)`
+// makes the error a stream ends with when they are not what its message says.
+export function opened(stream, file, fail) {
+  let s = stream;
+  if (file.z) { if (typeof DecompressionStream !== 'function') throw fail('unpack'); s = s.pipeThrough(new DecompressionStream(file.z)); }
+  if (!file.hash && !file.z) return s;
+  const want = file.z ? file.raw : file.size, parts = []; let held = [], heldN = 0, n = 0;
+  const piece = async last => { const all = cat(held); held = []; heldN = 0; let o = 0; while (all.length - o >= PIECE || (last && o < all.length)) { parts.push(new Uint8Array(await crypto.subtle.digest('SHA-256', all.subarray(o, o + PIECE)))); o += PIECE; } if (o < all.length) { held = [all.subarray(o)]; heldN = all.length - o; } };
+  const checked = s.pipeThrough(new TransformStream({
+    async transform(bytes, ctl) {
+      n += bytes.length; if (n > want) throw fail('size');
+      held.push(bytes); heldN += bytes.length; if (heldN >= PIECE) await piece(false);
+      ctl.enqueue(bytes);
+    },
+    async flush() {
+      if (n !== want) throw fail('size');
+      if (!file.hash) return;
+      await piece(true); if (!parts.length) parts.push(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(0))));
+      if (b64u(new Uint8Array(await crypto.subtle.digest('SHA-256', cat(parts)))) !== file.hash) throw fail('hash');
+    },
+  })), r = checked.getReader();
+  // (bytes that do not unpack end it as bytes that are not what their message says, not as the browser's own error)
+  return new ReadableStream({
+    async pull(ctl) { try { const { done, value } = await r.read(); if (done) ctl.close(); else ctl.enqueue(value); } catch (e) { ctl.error(e && /^(EnvelopeError|ApiError|AbortError)$/.test(e.name) ? e : fail('unpack')); } },
+    cancel(why) { return r.cancel(why); },
+  });
+}

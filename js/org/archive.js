@@ -126,7 +126,7 @@ function chatOf(msgs, name, title, leftOut = null) {
     else {
       row.text = m.text || '';
       if (m.edited) row.edited = { by: person(m.edited.by || m.mid), at: iso(m.edited.at) };
-      if (m.files && m.files.length) row.files = m.files.map(f => { const entry = name((++n) + '-' + fileName(f.name || 'file')); out.push({ name: entry, size: Number(f.size) || 0, file: f, streamed: true, from: row.from, at: m.at, chat: title }); return entry; });
+      if (m.files && m.files.length) row.files = m.files.map(f => { const entry = name((++n) + '-' + fileName(f.name || 'file')); out.push({ name: entry, size: Number(f.z ? f.raw : f.size) || 0, file: f, streamed: true, from: row.from, at: m.at, chat: title }); return entry; });
     }
     list.push(row);
   }

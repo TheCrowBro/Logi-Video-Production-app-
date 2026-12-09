@@ -1586,7 +1586,7 @@ Sealed like a record (`VXM1`), with `aad = utf8(canon({ t, room, id, v: ver, f: 
   by: 'd_…', mid: 'm_…', at: 1796212345678, hn: 41, hh: '…',
   text: 'Call time moved to 07:00 @Sam',           // at most 4,000 characters (code points, not UTF-16 units)
   mentions: ['m_…'],                               // at most 50
-  files: [ { fid, name, type, size, n, key, nonce, thumb?, w?, h?, secs? } ],   // at most 10
+  files: [ { fid, name, type, size, n, key, nonce, thumb?, w?, h?, secs?, z?, raw?, hash? } ],   // at most 10 (z, raw, hash: §9.6.1)
   reply: '<id>'?, edited?: { by: 'm_…', at }, sys?: 'archived' | 'joined' | …,
   sig: '<b64u ECDSA over "vdex-org msg v1\n" + canon(inner without sig)>' }
 ```
@@ -1739,6 +1739,20 @@ server only ever sees sealed chunks, so this cannot be done anywhere else (`js/o
   PNG or WebP is never made a JPEG. A picture that moves (a GIF, an animated PNG or WebP) is only stripped. Where no
   lossy candidate keeps the floor (a drawing, words), the stripped file or a lossless PNG goes. A thumbnail is made as
   before. The photo's name takes the extension of what is sent.
+- **Any other file** (`pack()`), unless it is a video or its kind is packed already (by its first bytes: zip, gzip,
+  PDF, an ISO media file, 7z, RAR, bzip2, xz, zstd, Ogg, FLAC, MP3, Matroska, a picture; or by its name or type: office
+  documents, archives, audio and video but WAV and AIFF): deflated with the browser's `CompressionStream`, and sent
+  packed only when that is smaller (a file over 1 MiB is tried on its first MiB first, and left as it is when that
+  saves under 5%). Its message then carries `z: 'deflate'` and `raw`, the size it unpacks to (`size` stays what the
+  server stores and counts), and every file sent carries `hash`: SHA-256 over the SHA-256 of each 4 MiB piece of what
+  the person gets back (so it is made, and checked, a piece at a time).
+- **Getting it back** (`files.download()`, `files.stream()`, `smaller.opened()`): the chunks are opened, unpacked as
+  they come, never past `raw`, and the hash is checked at the end. Bytes that do not unpack, unpack to more or less than
+  `raw`, or do not match the hash end it as an `EnvelopeError`: the chat says the file could not be opened and saves
+  nothing; an archive lists it among the files that did not open. A message without `hash` (sent before this) is opened
+  as before. `openMessage()` refuses a `z` other than `deflate`, a `raw` above 200 MiB, `z` without `raw` or the other
+  way round, and a `hash` that is not 43 b64u characters.
+- The person sees a file's size as it opens (`raw`), in the chat and in an archive.
 
 ### 9.7 @mentions
 
