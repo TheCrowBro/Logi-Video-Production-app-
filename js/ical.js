@@ -19,6 +19,13 @@
 // VALARM and VFREEBUSY are ignored.
 
 const DAY = 864e5;
+// A file is someone else's: what it can make the page do is capped for the whole file. Each step of working out a
+// repeat costs 1 (a year's step, scanning its days, more), each look at a zone's clock through Intl 10; once the
+// budget is spent the rest of the file is left out (the events read so far stay). A real feed of thousands of events,
+// repeats since 2009 included, spends a small part of it; a feed built to freeze the page stops in about a second.
+const BUDGET = 1.5e6;
+let budget = BUDGET;
+const spent = () => budget <= 0;
 const WINDOWS_ZONES = {
   'dateline standard time': 'Etc/GMT+12', 'utc-11': 'Etc/GMT+11', 'hawaiian standard time': 'Pacific/Honolulu', 'alaskan standard time': 'America/Anchorage',
   'pacific standard time': 'America/Los_Angeles', 'pacific standard time (mexico)': 'America/Tijuana', 'us mountain standard time': 'America/Phoenix', 'mountain standard time': 'America/Denver',
@@ -94,6 +101,7 @@ function hourOffset(tz, hour) { // the offset at the start of an hour (cached)
   offsets.set(key, off); return off;
 }
 function rawOffset(tz, ms) {
+  budget -= 10;
   const p = {}, at = Math.floor(ms / 6e4) * 6e4;
   for (const x of zoneFmt(tz).formatToParts(new Date(at))) p[x.type] = x.value;
   return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - at;
@@ -116,15 +124,22 @@ function ianaToUtc(tz, w) {
 }
 // A zone name as files write it → something Intl knows: an IANA name as it is, a Windows name through the table, or an
 // IANA name inside a longer one ("/mozilla.org/20050126_1/Europe/London", "(UTC+01:00) Amsterdam, Berlin" is Windows').
+// Remembered by name, and only the last 100 letters of a long one are looked at: a zone name a megabyte long would
+// otherwise cost the search below that many letters squared, for every time written with it.
+const ianaSeen = new Map();
 function ianaOf(name) {
   const n = String(name || '').trim();
   if (!n) return null;
-  if (zoneFmt(n)) return n;
-  const win = WINDOWS_ZONES[n.toLowerCase()];
-  if (win && zoneFmt(win)) return win;
-  const m = /([A-Z][A-Za-z]+\/[A-Za-z_]+(?:\/[A-Za-z_]+)?)\s*$/.exec(n);
-  if (m && zoneFmt(m[1])) return m[1];
-  return null;
+  if (ianaSeen.has(n)) return ianaSeen.get(n);
+  let got = null;
+  if (n.length <= 100 && zoneFmt(n)) got = n;
+  else {
+    const win = WINDOWS_ZONES[n.toLowerCase()];
+    if (win && zoneFmt(win)) got = win;
+    else { const m = /([A-Z][A-Za-z]+\/[A-Za-z_]+(?:\/[A-Za-z_]+)?)\s*$/.exec(n.slice(-100)); if (m && zoneFmt(m[1])) got = m[1]; }
+  }
+  if (ianaSeen.size > 500) ianaSeen.clear();
+  ianaSeen.set(n, got); return got;
 }
 // A VTIMEZONE, for a zone Intl does not know: its STANDARD and DAYLIGHT parts, each from its DTSTART on, repeating by
 // its RRULE (or on its RDATEs). The part that began last before a wall time gives the offset.
@@ -188,7 +203,10 @@ function* expandWall(start, rule, { stop, max = 3000, from = -Infinity, fromYear
   const [y0, m0, d0, hh, mi, ss] = start, st = wallMs(start);
   let n = 0, k = 0, guard = 0;
   const { freq, interval, byday, bymonthday, bymonth, bysetpos } = rule;
-  if (rule.count == null) { // jump close to where the window starts
+  // A COUNT is counted from DTSTART, so a repeat with one can skip ahead only when every period holds exactly one
+  // instance (no BY… part, and a day of the month every month or year has): then the periods skipped are the count.
+  const uniform = !byday && !bymonthday && !bymonth && !bysetpos && (freq === 'DAILY' || freq === 'WEEKLY' || (freq === 'MONTHLY' && d0 <= 28) || (freq === 'YEARLY' && !(m0 === 2 && d0 === 29)));
+  if (rule.count == null || uniform) { // jump close to where the window starts
     const at = fromYear != null ? Date.UTC(fromYear, 0, 1) : from;
     if (at > st) {
       const span = at - st;
@@ -197,6 +215,7 @@ function* expandWall(start, rule, { stop, max = 3000, from = -Infinity, fromYear
       else if (freq === 'MONTHLY') k = Math.max(0, Math.floor(span / (31 * DAY) / interval) - 1);
       else k = Math.max(0, Math.floor(span / (365 * DAY) / interval) - 1);
     }
+    if (rule.count != null) { n = k; if (n >= rule.count) return; } // DTSTART and one in each period after it, up to k
   }
   if (k === 0) { // DTSTART is always the first instance
     if (untilOk && !untilOk(start)) return;
@@ -204,8 +223,10 @@ function* expandWall(start, rule, { stop, max = 3000, from = -Infinity, fromYear
     if (rule.count != null && n >= rule.count) return;
   }
   const weekStart = (() => { const back = (dow(y0, m0, d0) - rule.wkst + 7) % 7; return addDaysW(start, -back); })();
+  const cost = freq === 'YEARLY' ? 30 : freq === 'MONTHLY' ? 3 : 1; // a year's or a month's step scans its days
   for (; guard < 200000 && n < max; k++) {
     guard++;
+    if ((budget -= cost) <= 0) return;
     let cands = [];
     if (freq === 'DAILY') {
       const w = addDaysW(start, k * interval);
@@ -266,6 +287,7 @@ function readDuration(v) {
 const VDEX_UID = /^vdex-.+@vdex\.app$/i, VDEX_URL = /vdex\.crowmade\.app\/\?event=/i, VDEX_LINE = /(^|\n)Vdex booking [A-Za-z0-9_-]+\s*$/;
 export function readIcs(text, opts = {}) {
   const out = { name: '', vdex: false, events: [], skipped: 0 };
+  budget = BUDGET;
   try { return read(String(text == null ? '' : text), opts, out); } catch { return out; }
 }
 function read(text, { from = Date.now() - 60 * DAY, to = Date.now() + 400 * DAY, max = 20000 } = {}, out) {
@@ -326,6 +348,7 @@ function read(text, { from = Date.now() - 60 * DAY, to = Date.now() + 400 * DAY,
   // Each event's properties, read once; RECURRENCE-ID ones are kept apart, by their UID, as changes to one instance.
   const masters = [], changes = new Map();
   for (const e of events) {
+    if (spent()) break;
     try {
       const get = n => e.props.find(p => p.name === n), all = n => e.props.filter(p => p.name === n);
       const uid = (get('UID')?.value || '').trim().slice(0, 300);
@@ -387,7 +410,7 @@ function read(text, { from = Date.now() - 60 * DAY, to = Date.now() + 400 * DAY,
     return y;
   };
   for (const x of masters) {
-    if (out.events.length >= max) break;
+    if (out.events.length >= max || spent()) break;
     const own = changes.get(x.uid) || [], changed = new Map(own.map(c => [keyOf(c.rid), c]));
     const ex = new Set(x.exdates.map(keyOf));
     const instance = (s, base) => {
@@ -397,7 +420,7 @@ function read(text, { from = Date.now() - 60 * DAY, to = Date.now() + 400 * DAY,
       if (c) { changed.delete(k); emit(changeOf(c, x), c.s, c.title || x.title); return; }
       emit(base, s);
     };
-    if (!x.rule) { instance(x.s, x); for (const r of x.rdates) instance(r, x); }
+    if (!x.rule) { instance(x.s, x); for (const r of x.rdates) { if ((budget -= 1) <= 0) break; instance(r, x); } }
     else {
       // UNTIL is in UTC, or a date: an instance after it is not made.
       const u = x.rule.until, untilOk = !u ? null : u.date || x.s.allDay ? w => isoOf(w) <= isoOf(u.w) : w => toUtc(x.s.zone || 'local', w) <= (u.utc ? wallMs(u.w) : toUtc(x.s.zone || 'local', u.w));
@@ -406,11 +429,12 @@ function read(text, { from = Date.now() - 60 * DAY, to = Date.now() + 400 * DAY,
       let n = 0;
       for (const w of expandWall(x.s.w, x.rule, { stop: stopWall, from: fromWall, untilOk, max: 100000 })) {
         if (++n > 5000 || out.events.length >= max) break; // a hard cap on one event's instances in the window
+        if (!x.s.allDay && wallMs(w) + len < fromWall) { n--; continue; } // long before the window on any clock: not worth converting
         const s = x.s.allDay ? { date: isoOf(w), w, allDay: true } : { t: toUtc(x.s.zone || 'local', w), w, zone: x.s.zone };
         if (!x.s.allDay && s.t + len < from) { n--; continue; }
         instance(s, x);
       }
-      for (const r of x.rdates) instance(r, x);
+      for (const r of x.rdates) { if ((budget -= 1) <= 0) break; instance(r, x); }
     }
     for (const c of changed.values()) emit(changeOf(c, x), c.s, c.title || x.title); // moved into the window from an instance outside it
   }
