@@ -85,7 +85,10 @@ export class Team {
   // so nothing is held in the queue and nothing the end would then lose is taken. A mark older than ENDING_MS is one
   // that a restart of the object left behind: it stands for nothing.
   ending() { const e = this.kv('ending'); return !!e && now() - e.at < ENDING_MS; }
-  notEnding() { if (this.ending()) refuse('busy', { why: 'ending', retry: ENDING_RETRY }); }
+  notEnding() { if (this.ending() || this.down()) refuse('busy', { why: 'ending', retry: ENDING_RETRY }); }
+  // The owner's wind-down (admin.mjs `wind-down`) marked this team to end: it takes no writes from then on, and its
+  // alarm ends it (windingDown()), whatever ORG says.
+  down() { return this.exists() ? this.kv('x:down') : null; }
   mayWrite(mid) { this.notEnding(); return hooks.mayWrite(this.face(), mid); }
 
   async fetch(request) {
@@ -646,7 +649,7 @@ export class Team {
   // Each email is claimed in a transaction before it is sent, so two drains at once cannot send it twice. One that
   // fails is tried 3 times over an hour, then dropped and noted for the admin.
   async drain() {
-    if (!this.exists() || (modeOf(this.env) !== 'on' && modeOf(this.env) !== 'beta')) return;
+    if (!this.exists() || (modeOf(this.env) !== 'on' && modeOf(this.env) !== 'beta' && !this.down())) return; // (a team being wound down sends its last email while closed)
     const t = now(); let rows = [];
     this.state.storage.transactionSync(() => {
       rows = this.all('SELECT id, kind, to_sealed, tries, data FROM mailq WHERE due <= ? ORDER BY due LIMIT 10', t);
@@ -1103,13 +1106,41 @@ export class Team {
     return true;
   }
 
+  // The owner's wind-down, a step each time the alarm comes (the mark: S2's `down`, put by admin.mjs): every
+  // subscription cancelled at Stripe (S2's onWindDown; one Stripe does not answer brings the alarm back), then the admin
+  // told by email through the team's own queue, within the day's notices (one that waits for tomorrow's holds the
+  // team, at most a week; then it goes all the same, and the log says the email did not), then the team deleted.
+  async windDownMarked() { this.sql.exec('DELETE FROM mailq'); await this.wake(Date.now() + 1e3); } // what waited in the queue is no longer true
+  async windingDown(t) {
+    const face = this.face(), w = this.down();
+    if (!w.subs) {
+      const r = hooks.onWindDown ? await hooks.onWindDown(face) : { all: true, left: [] };
+      if (r.left.length) return; // (the cancellation queue has set the alarm for its next try)
+      face.kv.put('down', { ...w, subs: t, all: r.all });
+      await this.wake(Date.now() + 1e3); return;
+    }
+    if (!w.told) {
+      const queued = await this.mailAdmin('wound-down', { charged: !w.all });
+      face.kv.put('down', { ...w, told: t, queued });
+      await this.wake(Date.now() + 1e3); return;
+    }
+    await this.drain();
+    const left = (this.one("SELECT MIN(due) AS d FROM mailq WHERE kind = 'wound-down'") || {}).d;
+    if (left && t < w.told + 7 * DAY) { await this.state.storage.setAlarm(Math.max(Date.now() + 1e3, left)); return; }
+    if (left || !w.queued) console.error('org alarm deleted-untold ' + this.tid);
+    if (!w.all) console.error('org subscription-outlives-team ' + this.tid);
+    await meter(this.env, 'last-week', { tid: this.tid, until: 0 }).catch(() => null);
+    await this.destroy({ keepLog: false });
+    hooks.onGone?.(face);
+  }
+
   /* --------------------------------------------------- S2's door --------------------------------------------------- */
   // A call S2's routes make into this team's object (§25.16): `auth` decides who may ('device', 'admin', or nothing
   // for the webhook and the owner's tools, which the Worker has checked).
   // An admin's billing look and Buy are counted like `needed` (count()): paying is how a team is put right, so they
   // are never refused for the day, nor for the admin's share of it that the device's own syncs have used.
   async op_hook(b, x, p) {
-    this.alive(); this.notEnding(); // (an event of Stripe's refused meanwhile is sent again)
+    this.alive(); if (!(p.name === 'admin' && p.auth === '' && b.op === 'wind-down')) this.notEnding(); // (an event of Stripe's refused meanwhile is sent again)
     const name = String(p.name), pay = BILL_FREE_HOOKS.includes(name);
     const me = p.auth === 'admin' ? this.count(this.admin(x), pay) : p.auth === 'device' ? this.count(this.device(x), pay) : null;
     return hooks.call(this.face(), name, b, me);
@@ -1135,6 +1166,15 @@ export class Team {
     // secret, a binding or the place missing) is closed too: it refuses everyone, so nobody could act on a warning.
     if ((mode !== 'on' && mode !== 'beta') || !(await ready(this.env))) {
       this.bye(() => true, 'closed');
+      // …except what a person asked for, or the owner's wind-down (review 36): while closed (and ready), a deletion
+      // under way goes on to the end of its first step (the content, the files, the members' sign-ins let go), and a
+      // team marked to wind down ends. Only the week the log is kept after an admin's end waits for the server to
+      // open, so that devices that were away can still check the end.
+      if (mode === 'closed' && (await ready(this.env))) {
+        const g = this.kv('going');
+        if (g && (!this.kv('released') || g.wipe <= g.at)) { await this.destroy({ keepLog: true }); if (!this.log()) return; }
+        else if (!g && this.down()) { await this.windingDown(t); return; }
+      }
       if (this.log() && !this.kv('pausedAt')) this.put('pausedAt', t);
       await this.state.storage.setAlarm(Date.now() + HOUR);
       return;
@@ -1143,6 +1183,7 @@ export class Team {
     const pausedAt = this.kv('pausedAt'), stopped = pausedAt ? Math.max(0, t - pausedAt) : 0;
     if (pausedAt) { this.sql.exec('UPDATE files SET at = at + ? WHERE done = 0 OR msg IS NULL', stopped); const g = this.kv('going'); if (g) this.put('going', { ...g, wipe: g.wipe + stopped }); }
     if (this.kv('going')) { if (pausedAt) this.put('pausedAt', null); await this.destroy({ keepLog: true }); return; }
+    if (this.down()) { if (pausedAt) this.put('pausedAt', null); await this.windingDown(t); return; }
     // Nothing on sale (a Stripe setting unset, §12): no team can pay, so no billing deadline runs (no trial ends, no
     // team is deleted, nobody is warned); everything else the alarm does goes on, and it looks again each hour. The
     // billing clock has stood still since the stop or the sale ended, whichever came first (`unsoldAt`, which billing's

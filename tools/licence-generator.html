@@ -99,6 +99,8 @@
   <button id="teamowed" class="ghost">Money to give back</button>
   <div class="row"><div><label for="teamsub">A subscription on the list (sub_…)</label><input id="teamsub" type="text" autocomplete="off" spellcheck="false" placeholder="sub_…"></div>
   <div><button id="teamowedone" class="ghost" title="Takes this subscription off the list. It changes nothing in Stripe">Taken care of</button></div></div>
+  <p class="muted">Only to wind the service down for good (docs/organisations.md, "Winding the service down"), after 60 days' notice: every team stops taking changes, its subscriptions are cancelled at Stripe, its admin is emailed that the service has closed, and it is deleted. It cannot be undone.</p>
+  <button id="teamwinddown" class="ghost">End every team</button>
   <div id="teamout" class="muted"></div>
 </section>
 
@@ -439,7 +441,7 @@ const SITE = 'https://vdex.crowmade.app';
     return `${email}: ${state ? state() : g.state}. ${many(g.members, 'member', 'members')} and ${many(g.invitations, 'invitation', 'invitations')} for ${many(g.seats, 'seat', 'seats')}${g.over ? `: more members than seats since ${day(g.over.since)}, read-only for members from ${day(g.over.readonlyOn)}` : ''}. It holds ${mb(t.usage.text)} of text and ${mb(t.usage.files)} of files (it may hold ${mb(t.quota.text)} and ${mb(t.quota.files)}). Started ${day(t.made.at)} ${t.made.trial ? 'with a free trial' : 'without a free trial'}.${subs}${owedWords(b.owed, t.tid)} ${trial} In the server's logs this team is ${t.tid}.`;
   }
   // The owner's list: subscriptions cancelled with money to give back, and those Stripe would not let the server cancel.
-  const WHY = { ended: 'its team was deleted by its admin', deleted: 'its team was deleted after its read-only months', gone: 'it was paid for a team that is gone', 'no-ticket': 'it was paid with no ticket of its team, or a second time under one', 'second-base': 'it was a second team licence beside one that runs on', refunded: 'its payment was refunded' };
+  const WHY = { ended: 'its team was deleted by its admin', deleted: 'its team was deleted after its read-only months', gone: 'it was paid for a team that is gone', 'no-ticket': 'it was paid with no ticket of its team, or a second time under one', 'second-base': 'it was a second team licence beside one that runs on', refunded: 'its payment was refunded', 'wind-down': 'the service was wound down' };
   const money = x => (x.amount ? `${(x.amount / 100).toFixed(2)} ${String(x.currency || '').toUpperCase()} paid${x.paid ? ' ' + day(x.paid) : ''}` : 'nothing paid that is known');
   function owedWords(list, tid) {
     const mine = (list || []).filter(x => !tid || x.tid === tid);
@@ -466,6 +468,23 @@ const SITE = 'https://vdex.crowmade.app';
       say({ look: 'Looked up.', 'trial-days': `${many(days, 'day', 'days')} added to the trial.`, 'allow-start': 'This address can start one more team with a free trial.', totals: 'Totals fetched.', owed: 'The list is fetched.', 'owed-done': `${sub} is off the list. Nothing was changed in Stripe.` }[op]);
     } catch (e) { say(e.message === 'Failed to fetch' ? 'Could not reach vdex.crowmade.app, or teams are switched off there.' : e.message, true); }
   }
+  // The wind-down: every team marked to end, in batches, each request signed as the others are.
+  async function windDown() {
+    try {
+      if (prompt('This ends every team for good. Type: end every team') !== 'end every team') return;
+      let after = null, n = 0, marked = 0, gone = 0, busy = 0;
+      for (;;) {
+        const note = await Codes.signNote('org-admin', key.privateKey, key.kid, { op: 'wind-down', confirm: 'end every team', at: Date.now(), ...(after ? { after } : {}) });
+        const r = await fetch(SITE + '/org/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(note) }), b = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(r.status === 401 ? 'The server did not accept the request. Is this the key built into Vdex, and is this computer\'s clock right to within 10 minutes?' : 'The server answered ' + r.status);
+        n += b.teams; marked += b.marked; gone += b.gone; busy += (b.busy || []).length;
+        $('teamout').textContent = `${many(n, 'team', 'teams')} looked at: ${marked} marked to end, ${gone} gone already, ${busy} busy.`;
+        if (!b.next) break; after = b.next;
+      }
+      say(marked || busy ? 'Press End every team again until it marks none and none is busy.' : 'Every team is marked: each ends by itself within minutes.');
+    } catch (e) { say(e.message === 'Failed to fetch' ? 'Could not reach vdex.crowmade.app, or teams are switched off there.' : e.message, true); }
+  }
+  $('teamwinddown').onclick = windDown;
   $('teamlook').onclick = () => teamAsk('look'); $('teamstart').onclick = () => teamAsk('allow-start'); $('teamtrial').onclick = () => teamAsk('trial-days'); $('teamtotals').onclick = () => teamAsk('totals'); $('teamowed').onclick = () => teamAsk('owed'); $('teamowedone').onclick = () => teamAsk('owed-done');
 
   // Delete what the licence server holds for an email address. The server checks the secret (set in Cloudflare as

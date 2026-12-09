@@ -151,6 +151,14 @@ export class Meter {
     const s = this.one("SELECT COALESCE(SUM(txt), 0) AS txt, COALESCE(SUM(files), 0) AS files, COALESCE(SUM(CASE WHEN day = ? THEN reqs ELSE 0 END), 0) AS reqs FROM teams WHERE kind NOT IN ('paid', 'late')", day);
     return { text: s.txt >= limit('freeAllText', QUOTA.freeAll.text), files: s.files >= limit('freeAllFiles', QUOTA.freeAll.files), requests: s.reqs >= limit('freeAllRequests', QUOTA.freeAll.requestsDay) };
   }
+  // The owner's wind-down (admin.mjs) walks every team the Meter knows of, in batches by id: those that report here,
+  // those with a trial's place (kept 31 days after it ends) and those with a subscription. A team made reports at once
+  // (team.mjs start()); one that is gone answers so when it is asked.
+  op_team_ids(b) {
+    const after = typeof b.after === 'string' ? b.after.slice(0, 40) : '', n = Math.max(1, Math.min(100, Math.floor(b.n) || 25));
+    const tids = [...this.sql.exec('SELECT tid FROM (SELECT tid FROM teams UNION SELECT tid FROM trials UNION SELECT tid FROM subs) WHERE tid > ? ORDER BY tid LIMIT ?', after, n + 1)].map(r => r.tid);
+    return reply({ tids: tids.slice(0, n), more: tids.length > n });
+  }
   op_team_gone(b, t) { this.sql.exec('DELETE FROM teams WHERE tid = ?', b.tid); this.sql.exec('UPDATE trials SET ends = ? WHERE tid = ? AND ends > ?', t, b.tid, t); return reply({ ok: true }); }
   // The owner's tool (S2): the totals, never anything about one person.
   op_totals(b, t) {

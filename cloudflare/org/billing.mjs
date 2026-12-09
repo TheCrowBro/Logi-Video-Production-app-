@@ -473,6 +473,22 @@ export async function onEnd(team) {
   const c = await cancels(team, { all: true }), mine = id => !!load(team).subs[id];
   return { all: all && !c.refused.length, done: c.done.filter(mine), left: c.left, none };
 }
+// The owner's wind-down (admin.mjs `wind-down`, team.mjs windingDown()): as the admin's own end, every subscription
+// is cancelled before the team goes: a payment whose event has not come is looked for and taken first, Stripe is asked
+// about each, and each that runs on is cancelled, what was paid for time not used going on the owner's list (`wind-down`).
+// Once none is left the Meter forgets the team's subscriptions. → { all (false: one could not be cancelled), left }.
+export async function onWindDown(team) {
+  const found = await askClaims(team, { force: true }), got = await endAsk(team);
+  for (const a of found) Object.assign(got, a.got || {});
+  let all = true;
+  await team.object.serial(async () => {
+    for (const a of found) await change(team, bill => takeSession(team, bill, a));
+    if (Object.keys(load(team).subs).length) all = await endSubs(team, 'wind-down', got);
+  });
+  const c = await cancels(team, { all: true });
+  if (!c.left.length) await meter(team.env, 'sub-drop', { tid: team.tid }).catch(() => null);
+  return { all: all && !c.refused.length, left: c.left };
+}
 // …and once the log has taken the `end` entry (in the queue): the Meter forgets its subscriptions; when one could not
 // be cancelled the admin is emailed, if the day's notices have a place; with none the email does not go (the team
 // cannot wait for tomorrow), and the log says so as the deletion day's does.

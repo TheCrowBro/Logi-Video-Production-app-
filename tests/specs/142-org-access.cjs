@@ -16,6 +16,8 @@
 //   h  a changed ORG_SECRET is noticed: the server stays off until the old value is back
 //   i  ORG_TOKEN_SECRET changed gracefully: while ORG_TOKEN_SECRET_OLD holds the old value, tokens and tickets signed
 //      with it are still taken; everything new is signed with the new one only; an unusable old value is ignored
+//   j  while ORG=closed people can still delete their sign-in and admins their team; the owner's wind-down ends every
+//      team in batches (its subscriptions cancelled, its admin emailed, the team deleted), also while closed
 // ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -329,6 +331,84 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       await org.set({ vars: { ORG_TOKEN_SECRET: B, ORG_TOKEN_SECRET_OLD: 'not a key' } });
       const bad = { status: (await org.fetch('/org/status')).body.mode, old: await me(tB), now: await me(tC) };
       ok('an unusable ORG_TOKEN_SECRET_OLD is ignored: the server stays on, takes only the new key, and the log says `org token secret old unusable`', bad.status === 'on' && bad.old === 401 && bad.now === 200 && org.logs.some(l => l.message === 'org token secret old unusable'), J([bad, org.logs.map(l => l.message).slice(-5)]));
+    }
+    /* ============ j: the service closed, and wound down (review finding 36) ============ */
+    if (want('j')) {
+      // The terms promise that people can always leave and delete what is kept about them: while ORG=closed, a code to
+      // delete, Delete my organisation sign-in and an admin's delete of their team still work. And the owner can end
+      // every team at once, for the wind-down: in batches, each team's subscriptions cancelled, its admin emailed, and
+      // the team deleted, also while the service is closed.
+      const codes = require(path.join(ROOT, 'desktop/licence-codes.js'));
+      const pass = 'a passphrase made up for spec 142', ownerFile = await codes.createKeyFile({ kid: 1, passphrase: pass, label: 'owner', iterations: 2000 }), shopPair = await codes.newKeyPair();
+      const owner = await codes.openKeyFile(ownerFile, pass);
+      const st = { refs: [], calls: [] }, sub = 'sub_' + 'W'.repeat(14), made = () => Math.floor(Date.now() / 1000);
+      const j = b => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      const session = () => ({ id: 'cs_w1', object: 'checkout.session', status: 'complete', mode: 'subscription', client_reference_id: st.refs[0], payment_link: 'plink_basebase1', subscription: sub, created: st.at });
+      const org = await open({ vars: { ...VARS, ...SHOP }, limits: ROOMY, keys: { 1: ownerFile.publicKey, 2: shopPair.publicKey }, outbound: async request => {
+        const u = new URL(request.url); if (u.hostname !== 'api.stripe.com') return undefined;
+        st.calls.push(request.method + ' ' + u.pathname);
+        if (u.pathname === '/v1/checkout/sessions') return j({ object: 'list', has_more: false, data: st.refs.length && u.searchParams.get('payment_link') === 'plink_basebase1' ? [session()] : [] });
+        if (u.pathname === '/v1/checkout/sessions/cs_w1' && st.refs.length) return j(session());
+        if (u.pathname === '/v1/subscriptions/' + sub && request.method === 'GET') return j({ id: sub, object: 'subscription', status: st.cancelled ? 'canceled' : 'active', start_date: st.at, items: { data: [{ current_period_start: st.at, current_period_end: st.at + 365 * 86400, quantity: 1 }] }, latest_invoice: { status: 'paid', amount_paid: 100000, currency: 'usd', created: st.at, status_transitions: { paid_at: st.at }, lines: { data: [{ period: { start: st.at, end: st.at + 365 * 86400 } }] } } });
+        if (u.pathname === '/v1/subscriptions/' + sub && request.method === 'DELETE') { st.cancelled = true; return j({ id: sub, object: 'subscription', status: 'canceled' }); }
+        return new Response(JSON.stringify({ error: { message: 'none' } }), { status: 404 });
+      } });
+      const T = org.K.proto.ORG_TERMS_VERSION;
+      const admin = async v => org.fetch('/org/admin', { method: 'POST', body: await codes.signNote('org-admin', owner.privateKey, 1, { at: org.now(), ...v }) });
+      // (each on a domain of its own: a free trial is one a domain.) ana has paid (Stripe's event has not come: the wind-down asks Stripe, as the admin's own end does); ben has a member, dot.
+      const ana = await adminOf(org, 'ana@ana.down.example'), TA = '/t/' + ana.tid;
+      const buy = await ana.api('POST', TA + '/buy', { kind: 'base' }), hop = buy.status === 200 ? await org.fetch(buy.body.url, { ip: ana.ip }) : null, loc = hop && hop.headers.get('location');
+      if (!loc) throw new Error('no ticket: ' + J([buy.status, buy.body, hop && hop.status]));
+      st.refs.push(new URL(loc).searchParams.get('client_reference_id')); st.at = made();
+      const ben = await adminOf(org, 'ben@ben.down.example'), cat = await adminOf(org, 'cat@cat.down.example'), eve = await adminOf(org, 'eve@eve.down.example'), TE = '/t/' + eve.tid;
+      const inv = await ben.invite('dot@dot.down.example', ['bookings'], { mail: false }); if (!inv.mid) throw new Error('no invitation: ' + J(inv.res && inv.res.body)); const dot = await org.person('dot@dot.down.example'); await dot.signIn('join'); await dot.join(ben.tid, inv.mid); await ben.sync(); await ben.admit(dot.req); await dot.joined();
+      const fay = await org.person('fay@fay.down.example'); await fay.signIn('start');
+      const gus = await org.person('gus@gus.down.example'); await gus.signIn('start');
+      const rec = await eve.push('booking:b1', { id: 'b1', title: 'A shoot', date: '2027-01-10' }), up = await eve.api('POST', TE + '/files', { room: 'g', size: 100, n: 1 });
+      await org.settle();
+
+      await org.set({ vars: { ORG: 'closed' } });
+      const t0 = Date.now();
+      const startAsk = await org.fetch('/org/auth/start', { method: 'POST', ip: fay.ip, body: { email: fay.email, purpose: 'start', terms: T } });
+      const forgetAsk = await org.fetch('/org/auth/start', { method: 'POST', ip: fay.ip, body: { email: fay.email, purpose: 'forget' } }); await org.settle();
+      const code = await org.codeFor(fay.email, { after: t0 }), forgot = await fay.api('POST', '/auth/forget', { code: code || '000000' }), box = await org.peek({ mailbox: fay.ah });
+      const sync = await ben.api('GET', '/t/' + ben.tid + '/sync'), joinAsk = await gus.signIn('join'), verified = await gus.signIn('forget');
+      ok('while ORG=closed a person can still delete their organisation sign-in: a code to delete is sent, checked and taken; a code for anything else, and every other route, still answer `closed`',
+        startAsk.status === 503 && startAsk.body.error === 'closed' && forgetAsk.status === 200 && !!code && forgot.status === 200 && !!box.m && box.m.floor > 0 && !box.m.in && sync.status === 503 && sync.body.error === 'closed' && joinAsk.status === 503 && joinAsk.body.error === 'closed' && verified.status === 200,
+        J([startAsk.status, startAsk.body, forgetAsk.status, forgetAsk.body, !!code, forgot.status, forgot.body, box.m, sync.status, joinAsk.status, joinAsk.body, verified.status, verified.body]));
+      const tE = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: eve.ip, body: { email: eve.email, purpose: 'forget' } }); await org.settle();
+      const end = await eve.api('POST', TE + '/end', { entry: await eve.entry('end', {}), code: (await org.codeFor(eve.email, { after: tE })) || '000000' });
+      await org.alarm({ team: eve.tid }); const pe = await org.peek({ team: eve.tid });
+      ok('…and an admin can still delete their team: its content goes at once (records, files), its log stays its week for devices that were away',
+        rec.result && rec.result.ok && up.status === 200 && end.status === 200 && !!pe.going && pe.count.recs === 0 && pe.files.length === 0 && pe.head !== null, J([rec.result, up.status, end.status, end.body, pe.going, pe.count, pe.files]));
+
+      // The owner's wind-down: signed, said in so many words, in batches, while closed.
+      const unsigned = await org.fetch('/org/admin', { method: 'POST', body: { op: 'wind-down', confirm: 'end every team' } }), unsaid = await admin({ op: 'wind-down' }), totals = await admin({ op: 'totals' });
+      ok('the owner\'s tools answer while closed; ending every team needs the owner\'s signature (`unauthorised`) and the words "end every team" (`bad-request`)',
+        unsigned.status === 401 && unsigned.body.error === 'unauthorised' && unsaid.status === 400 && unsaid.body.error === 'bad-request' && totals.status === 200 && totals.body.ok === true, J([unsigned.status, unsaid.status, unsaid.body, totals.status, totals.body.error]));
+      const pages = []; let after = null;
+      for (let i = 0; i < 10; i++) { const r = await admin({ op: 'wind-down', confirm: 'end every team', n: 2, ...(after ? { after } : {}) }); pages.push(r); if (r.status !== 200 || !r.body.next) break; after = r.body.next; }
+      const sum = k => pages.reduce((n, r) => n + ((r.body && r.body[k]) || 0), 0);
+      ok('…which walks the teams in batches (2 a request here, and where to go on from): the three teams that run are marked to end, the one its admin deleted is counted as gone',
+        pages.length >= 2 && pages.every(r => r.status === 200 && r.body.ok === true && r.body.teams <= 2) && pages[0].body.teams === 2 && !!pages[0].body.next && pages[pages.length - 1].body.next === null && sum('marked') === 3 && sum('gone') === 1, J(pages.map(r => [r.status, r.body])));
+      // Marked, a team takes no more writes (were the server open), and the same request again marks nothing twice.
+      await org.set({ vars: { ORG: 'on' } });
+      const write = await cat.api('POST', '/t/' + cat.tid + '/invite/prepare', { email: 'new@down.example' });
+      await org.set({ vars: { ORG: 'closed' } });
+      const again = await admin({ op: 'wind-down', confirm: 'end every team' });
+      ok('…a marked team takes no more writes (`busy`, ending) and the request made again marks nothing twice',
+        write.status === 429 && write.body.error === 'busy' && write.body.why === 'ending' && again.status === 200 && again.body.marked === 0 && again.body.next === null, J([write.status, write.body, again.status, again.body]));
+      const m0 = org.mail.length;
+      for (let k = 0; k < 6; k++) { for (const p of [ana, ben, cat]) await org.alarm({ team: p.tid }); await org.settle(); }
+      const owed = (await admin({ op: 'owed' })).body.owed || [], peeks = {}; for (const p of [ana, ben, cat]) peeks[p.email] = await org.peek({ team: p.tid });
+      const told = p => org.mail.slice(m0).filter(m => m.to === p.email && /Vdex for Organisations has closed/.test(m.subject));
+      const dotBox = await org.peek({ mailbox: dot.ah }), meter = await org.peek({ meter: 1 });
+      ok('each marked team\'s alarm, while the service is closed, cancels its subscriptions at Stripe (what was paid goes on the owner\'s list to refund) before it goes',
+        st.calls.includes('DELETE /v1/subscriptions/' + sub) && owed.some(x => x.sub === sub && x.why === 'wind-down' && x.amount === 100000), J([st.calls, owed]));
+      ok('…emails each admin once, through the team\'s own queue, that the service has closed and the team is deleted',
+        [ana, ben, cat].every(p => told(p).length === 1) && !told(ana)[0].text.includes('still being charged'), J(org.mail.slice(m0).map(m => [m.to, m.subject])));
+      ok('…and deletes the team: nothing but its mark is left, its member\'s sign-in is let go, and the Meter forgets it',
+        Object.values(peeks).every(p => !!p.gone && p.head === null && !p.going) && !!dotBox.m && !dotBox.m.in && ![ana, ben, cat].some(p => meter.teams.some(r => r.tid === p.tid) || meter.subs.some(r => r.tid === p.tid)), J([peeks, dotBox.m, meter.teams, meter.subs]));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));

@@ -16,6 +16,13 @@
 //   allow-start    clear an address's trial mark, so it can start one more team with a free trial
 //   totals         the Meter's totals: trials, the day's emails, what teams hold, the brakes; and what is on sale, and
 //                  whether the Stripe key may cancel (`cancels`: yes, no, unknown)
+//   wind-down      end every team, for the service's wind-down (docs/organisations.md "Winding the service down"):
+//                  the note must say `confirm: 'end every team'`. It walks the teams in batches (`n`, 1 to 100, 25 by
+//                  default; `after`: where the last batch ended, its `next`) and marks each to end: from then on it
+//                  takes no writes, and its own alarm cancels its subscriptions at Stripe (what was paid for time not
+//                  used goes on the owner's list), emails its admin through its own queue that the service has closed,
+//                  and deletes it, whatever ORG says. → { teams, marked, gone, busy, next } (next: null at the end).
+//                  The same note again marks nothing twice
 // New trials are stopped with the variable ORG_TRIALS_MAX=0 (§4.4), which needs no tool. No tool reads content: the
 // server holds none it could read.
 import codes from '../../desktop/licence-codes.js';
@@ -47,6 +54,21 @@ export async function admin(request, env) {
     const r = await meter(env, 'totals', {}), s = shop(env);
     return r.status === 200 ? out({ ok: true, ...r.body, sells: { base: s.sells('base'), seats: s.sells('seats') }, cancels: await mayCancel(env) }) : out({ error: 'server' }, ERR.server);
   }
+  if (v.op === 'wind-down') {
+    const n = v.n === undefined ? 25 : Number(v.n), after = v.after === undefined ? '' : v.after;
+    if (v.confirm !== 'end every team' || !Number.isInteger(n) || n < 1 || n > 100 || typeof after !== 'string' || (after && !/^t_[A-Za-z0-9_-]{22}$/.test(after))) return out({ error: 'bad-request' }, ERR['bad-request']);
+    const ids = await meter(env, 'team-ids', { after, n });
+    if (ids.status !== 200) return out({ error: 'server' }, ERR.server);
+    const got = { teams: ids.body.tids.length, marked: 0, gone: 0, busy: [] };
+    for (const tid of ids.body.tids) {
+      const r = await inTeam(env, tid, 'hook', { x: { tid }, b: { op: 'wind-down', at: v.at }, p: { name: 'admin', auth: '' } }).catch(() => ({ status: 500, body: {} }));
+      if (r.status === 200 && r.body.marked) got.marked++;
+      else if (r.status === 200 && r.body.gone) got.gone++;
+      else if (r.status === 410 || (r.body && (r.body.error === 'ended' || r.body.error === 'forbidden'))) got.gone++; // deleted, or never made
+      else if (r.status !== 200) got.busy.push(tid); // asked again with the same `after`, it is marked then
+    }
+    return out({ ok: true, ...got, next: ids.body.more ? ids.body.tids[ids.body.tids.length - 1] : null });
+  }
   const email = cleanEmail(v.email);
   if (!email || !['look', 'trial-days', 'allow-start'].includes(v.op)) return out({ error: 'bad-request' }, ERR['bad-request']);
   const ah = await ahOf(env, email), th = await thOf(env, email);
@@ -62,6 +84,14 @@ export async function admin(request, env) {
 // Inside the team's own object.
 export function adminCall(team, b) {
   return team.object.serial(async () => {
+    if (b.op === 'wind-down') {
+      const st = team.state;
+      if (!st || st.ended || team.object.kv('going')) return { gone: true };
+      if (team.kv.get('down')) return { marked: false };
+      team.kv.put('down', { at: team.now() });
+      await team.object.windDownMarked();
+      return { marked: true };
+    }
     if (b.op === 'trial-days') {
       const days = Number(b.days), v = view(team);
       if (!Number.isInteger(days) || days < 1 || days > 90) refuse('bad-request');

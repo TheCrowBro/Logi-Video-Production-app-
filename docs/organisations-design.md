@@ -2165,14 +2165,18 @@ once a day, and asks Stripe about each subscription that is not over once a day.
 
 **`ORG=closed`, and `ORG` unset after it was set**, is the emergency stop. Exactly:
 
-- every `/org` route answers `closed` (or `not-ready` when unset), and `status` says so; an open socket is closed
+- every `/org` route answers `closed` (or `not-ready` when unset), and `status` says so, except, while `closed`, what
+  lets people leave, which the terms promise always works (review 36): `auth/start` and `auth/verify` for the purpose
+  `forget`, `auth/forget`, a team's `end`, and the owner's signed `admin`; an open socket is closed
   with `bye` at its team's next alarm or its next frame, not the instant the variable is changed;
 - **the Stripe webhook is still taken in and acted on**, so no payment, refund or cancellation is lost;
 - **alarms delete nothing and send nothing.** An alarm that fires while closed notes `pausedAt` once and sets itself an
   hour on. When it first fires open again, it adds the time closed, and one day more (the stop was first noticed by an
   alarm, which can come up to a day after it began), to the trial's end, the read-only day and the deletion day, and
   carries on. Until that first open alarm a team is shown as it was when the stop began. Nothing is lost and nothing
-  is deleted while closed, however long (DOC-6);
+  is deleted while closed, however long (DOC-6), except what a person asked for: a team its admin ends while closed
+  loses its content at once (only the week its log is kept waits for the server to open), and a team the owner's
+  `wind-down` marked ends (§10.12);
 - devices keep showing the team from their cache, read-only, with one line: "Teams are paused for maintenance. Your
   work on this device is safe and will be sent when they are back." Edits already queued wait in the outbox.
 
@@ -2193,6 +2197,12 @@ one, the answer is the same `unauthorised`. No secret travels: the key never lea
 - `trial-days`: give a trial 1 to 90 more days (the same note twice gives them once);
 - `allow-start`: clear an address's trial mark, so it can start one more team with a free trial;
 - `totals`: the Meter's totals: trials, the day's emails, what teams hold, the brakes, and what is on sale.
+- `wind-down` (with `confirm: 'end every team'`): for the service's end (docs/organisations.md). It walks the Meter's
+  team ids (teams, trials and subscriptions) in batches of `n` (1 to 100) from `after`, and marks each team (S2's
+  `down`): it takes no more writes (`busy`, why `ending`), and its alarm, whatever `ORG` says, cancels every
+  subscription through the cancellation queue (what was paid goes on the owner's list as `wind-down`), queues the
+  `wound-down` notice to its admin in its own mail queue and sends it within the day's notices (waiting at most a
+  week), then deletes the team as the deletion day does. → { teams, marked, gone, busy, next }.
 
 New trials are stopped with `ORG_TRIALS_MAX=0`, which needs no tool. No tool reads content: there is none to read.
 
@@ -4333,7 +4343,7 @@ noticesDue(bill, view, t), nextNotice(bill, view, t)
 onStart(team), onAlarm(team, t, { paused })           // (its old onEnd(team, body) is still exported and called by
                                                       // nothing: X3a takes it out)
 // admin.mjs
-admin (the route), adminCall(team, body)              // ops: look, owed, owed-done, trial-days, allow-start, totals
+admin (the route), adminCall(team, body)              // ops: look, owed, owed-done, trial-days, allow-start, totals, wind-down
 ```
 
 ### 25.17 The test harness (`tests/org-harness.cjs`, S1), as built

@@ -56,6 +56,7 @@ async function passCheck(env, check, request) {
 export async function authStart(request, env, ctx, who) {
   const began = Date.now(), b = await readJson(request), email = cleanEmail(b.email), purpose = b.purpose;
   if (!email || !PURPOSES.includes(purpose)) refuse('bad-request');
+  if (modeOf(env) === 'closed' && purpose !== 'forget') refuse('closed'); // while closed, only a code to delete (index.mjs)
   if ((purpose === 'start' || purpose === 'join') && !ORG_TERMS_ACCEPTED.includes(b.terms)) refuse('terms');
   const ah = await ahOf(env, email);
   if (purpose === 'start' && !(await betaListed(env, ah))) refuse('beta');
@@ -88,6 +89,7 @@ async function sendCode(env, email, ah, purpose, teams, tag) {
 export async function authVerify(request, env, ctx) {
   const b = await readJson(request), email = cleanEmail(b.email), purpose = b.purpose, code = String(b.code || '').replace(/\D/g, ''), dev = b.device;
   if (!email || typeof b.email !== 'string' || !PURPOSES.includes(purpose) || code.length !== 6 || !isObj(dev) || !DEVICE_KINDS.includes(dev.kind) || !Number.isSafeInteger(b.at)) refuse('bad-request');
+  if (modeOf(env) === 'closed' && purpose !== 'forget') refuse('closed');
   let did; try { did = await didOf(dev); } catch { refuse('bad-request'); }
   if (did !== dev.did || !(await verifySig(dev.sign, 'auth', { email: b.email, purpose, did, at: b.at }, b.proof))) refuse('bad-request');
   const ah = await ahOf(env, email), th = await thOf(env, email), who = { ah, purpose, did, sign: dev.sign, kind: dev.kind, th };

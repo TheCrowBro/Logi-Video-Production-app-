@@ -17,6 +17,8 @@
 //                   ended, its payment was undone, or never came
 //   last-week       each of the last 7 days before deletion (decision 3)       one a day, at most 7 in all
 //   over-seats      day 0 and day 11 of the 14 days' notice (§12.8)            twice
+//   wound-down      the service has closed (the owner's wind-down): the team    once (just before the team goes)
+//                   has been deleted, and its subscriptions cancelled
 //   deleted         when the team is deleted for not being paid for; and       once (sent by alarms.mjs itself)
 //                   when its admin deletes it and Stripe will not let the
 //                   server cancel its subscription, to say what still runs
@@ -90,6 +92,10 @@ const WORDS = {
       'Copies on your devices stay there, read-only, until you remove them: open Vdex and choose Remove from this device.',
       `You can start a new team with this address at any time (${APP}), without another free trial.`,
       ...(d.charged ? [CHARGED] : [])]),
+  'wound-down': d => ['Vdex for Organisations has closed: your team has been deleted',
+    'Vdex for Organisations has now closed, as we wrote to you before, so your team has been deleted from Vdex\'s server with everything in it.',
+    d.charged ? CHARGED : 'Its subscriptions have been cancelled, so nothing more will be charged for it. The unused part of any year paid for will be refunded to the card it was paid with.',
+    'Copies on your devices stay there, read-only, until you remove them: open Vdex and choose Remove from this device. Vdex itself, for your own work, carries on as before.'],
 };
 export const NOTICES = Object.keys(WORDS);
 // A notice's email, or null for a kind that is not one of these (so the queue drops it).
@@ -109,6 +115,7 @@ function words(team, kind, queued, bill, v, t) {
   if (kind === 'trial-ended' || kind === 'unpaid-ending') return { deleteOn: v.deleteOn };
   if (kind === 'readonly') return { deleteOn: v.deleteOn, why: bill.stop, charged };
   if (kind === 'last-week') { const slot = Math.floor((t - (v.deleteOn - BILLING.lastWeekDays * DAY)) / DAY); return slot < 0 || slot >= BILLING.lastWeekDays ? null : { slot, deleteOn: v.deleteOn, days: BILLING.lastWeekDays - 1 - slot, why: bill.stop, charged }; }
+  if (kind === 'wound-down') return { charged: !!(queued && queued.charged) };
   if (kind === 'over-seats') {
     if (t >= v.over.readonlyOn) return null;
     const last = !!(queued && queued.last);

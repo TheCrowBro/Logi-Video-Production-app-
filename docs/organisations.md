@@ -274,7 +274,7 @@ flagged while Stripe shows nothing of it). In Stripe, a payment's team is on the
 **The owner's tools** (same section): **Money to give back** (the owed list: what the server cancelled whose buyer
 should have money back, and what Stripe would not let it cancel, still being charged) with **Taken care of** for each (type
 the `sub_…` id; it changes nothing in Stripe); **Give the trial more days** (1 to 90); **Allow one more start** (clears
-an address's free-trial mark); **Totals for all teams**.
+an address's free-trial mark); **Totals for all teams**; **End every team** (the wind-down only: below).
 New trials are stopped with `ORG_TRIALS_MAX=0`, no tool needed. No tool reads a team's content: there is none to read.
 
 **What deleting a team does to its subscriptions.** Whether the admin deletes it or it is deleted for not being paid
@@ -288,9 +288,12 @@ on the deletion day the alarm tries again, a minute on, then 2, 4… up to 6 hou
 taken at once and its cancellation waits in the team's own queue the same way (`org stripe 5xx cancel` in the log each
 time Stripe fails it). A team may hold at most 20 seat subscriptions (each Add seats is one).
 
-**The emergency stop: `ORG=closed`.** Every `/org` address answers `closed`, and each team's live connection closes at
+**The emergency stop: `ORG=closed`.** Every `/org` address answers `closed`, except what lets people leave (the terms
+promise they always can): a code to delete, **Delete my organisation sign-in** and an admin's **Delete** of their team
+still work, and so do your own signed tools. Each team's live connection closes at
 its next alarm or frame. Stripe's webhook is still taken in and acted on, so no payment, refund or cancellation is
-lost. Alarms delete nothing and send nothing; when the server opens again, the trial's end, the deletion day, the last
+lost. Alarms delete nothing and send nothing, except a team its admin deletes (its content goes at once; the week its
+log is kept waits for the server to open) and a team you are winding down (below); when the server opens again, the trial's end, the deletion day, the last
 week and the end of the seats' notice move on by the time it was closed and one day more. (A failing payment's 30
 days are not moved: a team whose 30 days ran out while closed is read-only on the day they ran out.) Devices keep showing the team from
 their own copy, read-only, with "Teams are paused for maintenance. Your work on this device is safe and will be sent
@@ -344,10 +347,12 @@ Each person signs in again with an emailed code. Codes are capped (per internet 
 `ORG_EMAILS_PER_DAY` for the whole service), so a large team behind one office connection could need days. Before
 changing it, raise `ORG_EMAILS_PER_DAY` (and Resend's plan if needed) for the days after, and tell the admins.
 
-**How long the emergency stop may last.** While `ORG` is closed or unset nothing is deleted: not a team its admin
-deleted, not an unpaid one, not an address whose owner asked for its sign-in to go (they cannot ask: every address
-answers `closed`). The privacy notice's retention times then stand still. Keep a stop to days, not weeks; for longer,
-wind the service down (below) instead.
+**How long the emergency stop may last.** While `ORG` is closed, people can still delete their team or their
+sign-in, but nothing else is deleted: not an unpaid team, not a stale upload, not an ended team's log after its week.
+While `ORG` is unset nothing at all is deleted and nobody can ask (every address answers `not-ready`), so use `closed`
+for a stop, never unset. The privacy notice's retention times stand still meanwhile. Keep a stop to days, not weeks;
+for longer, wind the service down (below) instead. A member who is still in a team cannot delete their sign-in while
+closed (they must leave the team first, and leaving is a change the stop refuses): their admin can delete the team.
 
 **Winding the service down** (the terms promise admins 60 days' notice before the service stops):
 
@@ -355,11 +360,21 @@ wind the service down (below) instead.
    Links in Stripe so nothing more is sold.
 2. Tell every admin by email, with the last day and how to save a copy (**Export** in Team). Paying teams' addresses
    are in Stripe's customer list.
-3. Leave `ORG=on` until the last day, so admins can export and delete their own teams. Cancel the remaining
-   subscriptions in Stripe on the last day, refunding the unused part.
-4. On the last day set `ORG=closed`, empty the `vdex-org-files` R2 bucket, and publish a migration that deletes the
-   Team, Mailbox and Meter classes (`deleted_classes` in `cloudflare/wrangler.jsonc`), which erases every object's
-   storage, so nothing is kept past what the privacy notice says.
+3. Leave `ORG=on` until the last day, so admins can export and delete their own teams.
+4. On the last day set `ORG=closed` (no team can start from then on; people can still delete their sign-in), and
+   raise `ORG_EMAILS_PER_DAY` so that the day's notices have room for one email to each admin (and Resend's plan with
+   it). Then, in your page's **Teams** section, press **End every team** and type `end every team`. It sends the
+   signed request `wind-down` in batches until the server says it has reached the end, and shows how many teams were
+   marked, how many were gone already and how many were busy. Press it again until it marks none and none is busy.
+5. Each marked team then ends by itself within minutes, whatever `ORG` says: its subscriptions are cancelled at Stripe
+   (what was paid for time not used goes on **Money to give back**: refund each in Stripe, then mark it **Taken care
+   of**), its admin is emailed that the service has closed and the team is deleted, and the team is deleted. An email
+   that finds no room in the day waits for the next, at most a week (`org alarm deleted-untold <tid>` when it never
+   went). A subscription Stripe would not cancel is listed as still being charged: cancel it in Stripe's Dashboard.
+6. When **Totals for all teams** shows no team, and **Money to give back** is done, empty the `vdex-org-files` R2
+   bucket and publish a migration that deletes the Team, Mailbox and Meter classes (`deleted_classes` in
+   `cloudflare/wrangler.jsonc`), which erases every object's storage (sign-ins, trial marks, the Meter's counts), so
+   nothing is kept past what the privacy notice says.
 
 ## Things to know
 
