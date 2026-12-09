@@ -74,7 +74,8 @@ export class Team {
     this.indexes();
     this.has = true;
   }
-  // Indexes added after the first teams were made: made by schema(), and once by any object that finds them missing.
+  // Indexes (and the cancellation queue) added after the first teams were made: made by schema(), and once by any object
+  // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
   indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
@@ -276,6 +277,7 @@ export class Team {
     let f, a; try { f = JSON.parse(text); a = ws.deserializeAttachment(); } catch { return; }
     if (!f || f.t !== FRAMES.mark || !a) return;
     const st = this.log(); if (!st || st.ended || memberOf(st, a.did) !== a.mid) return;
+    if (!this.indexed) this.indexes();
     try { this.count({ mid: a.mid, admin: false }); } catch (e) { if (!(e instanceof Refusal)) throw e; try { ws.close(1008, 'busy-day'); } catch { /* gone */ } return; }
     this.marks(a, { [f.room]: f.seq });
   }
@@ -1163,6 +1165,7 @@ export class Team {
   }
   async tick() {
     const mode = modeOf(this.env), t = now();
+    if (!this.indexed && this.log()) this.indexes(); // a team made before them, that no device has opened since, is woken by its alarm alone
     // The emergency stop (§10.11): while closed or unset, alarms delete nothing and send nothing. The time is noted
     // once and added to every deadline when the alarm first fires open again (DOC-6). A server that is not ready (a
     // secret, a binding or the place missing) is closed too: it refuses everyone, so nobody could act on a warning.

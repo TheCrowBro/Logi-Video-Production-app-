@@ -1205,6 +1205,12 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       S.failCancelFor = new Set([qh.s.id]); const half = await endTeam(h, await h.admin.entry('end', {})); S.failCancelFor = null;
       await go(7 * HOUR); await tick(h); const owedH = (await owedList()).filter(r => r.sub === qh.s.id);
       ok('…and one that fails part way leaves the subscriptions it did not cancel running, through later alarms, with nothing on the owner\'s list for them', half.status === 500 && J(half.body.cancelled) === J([ph.s.id]) && ph.s.status === 'canceled' && qh.s.status === 'active' && owedH.length === 0 && (await queued(h)) === 0, J([half.status, half.body, qh.s.status, owedH]));
+      // A team made before the cancellation queue came (a beta team), that no device opens: its alarm alone makes what
+      // it lacks, and the team is still deleted on its day.
+      const o = await newTeam({ trial: false }), roo = await bill(o); const made = await org.fetch('/_test/old?team=' + o.tid, { method: 'POST' });
+      await to(roo.deleteOn + MIN); const errs0 = org.logs.filter(l => l.message === 'org alarm server ' + o.tid).length; await tick(o); await sleep(300); await org.settle();
+      const goneO = await org.peek({ team: o.tid }), errsO = org.logs.filter(l => l.message === 'org alarm server ' + o.tid).length - errs0;
+      ok('a team made before the cancellation queue, woken only by its alarm, makes the queue itself: its alarm does not fail, and the team is deleted on its day with its last email', made.status === 200 && !made.body.tables.includes('cancelq') && roo.state === 'unpaid' && errsO === 0 && goneO.head === null && mailTo(o, /has been deleted/).length === 1, J([made.body.tables, roo.state, errsO, goneO.head]));
     }
 
     /* ================================ prices with tax (§12.6) ================================ */

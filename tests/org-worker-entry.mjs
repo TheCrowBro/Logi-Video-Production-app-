@@ -19,6 +19,8 @@
 //                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
 //   POST /_test/bill   ?team=<tid> { sub, set }: changes fields of one subscription in a team's billing record, as no
 //                      route can (a state an older server could leave behind, to show a guard that stands against it)
+//   POST /_test/old    ?team=<tid>: the team as one made before the cancellation queue and the later indexes, woken
+//                      afresh: they are dropped, and the object has not yet made them again
 //   POST /_test/flush  ?within=<ms>: runs now every team's alarm that is set to go off within that many milliseconds
 //                      (the ones a change sets a second or two ahead), as Cloudflare would have run it by then; again
 //                      for any that sets another, until none is left. A spec that moves the server's clock calls it
@@ -78,6 +80,11 @@ export class Team extends RealTeam {
       for (const [k, v] of Object.entries(b.set || {})) { if (v === null) delete s[k]; else s[k] = v; }
       save(face, bill);
       return json({ ok: true, sub: s });
+    }
+    if (p === '/_old') { // as a team made before the cancellation queue and the later indexes, woken afresh (nothing has run indexes())
+      for (const q of ['DROP TABLE IF EXISTS cancelq', 'DROP INDEX IF EXISTS wraps_did', 'DROP INDEX IF EXISTS tickets_kind']) this.state.storage.sql.exec(q);
+      this.indexed = false;
+      return json({ ok: true, tables: tables(this) });
     }
     if (p === '/_peek') {
       const t = tables(this); if (!t.includes('kv')) return json({ exists: false, tables: t, calls: this.calls || 0 });
@@ -148,6 +155,7 @@ async function test(url, request, env) {
     if (!env[binding]) return json({ exists: false, bound: false });
     return stubOf(env, binding, name).fetch('https://object' + path, { method: 'POST' });
   }
+  if (p === '/_test/old') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_old', { method: 'POST' });
   if (p === '/_test/bill') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_bill', { method: 'POST', body: await request.text() });
   if (p === '/_test/flush') {
     const within = Number(q.get('within')) || 6000; let ran = 0;
