@@ -24,6 +24,7 @@ import { hooks } from './index.mjs';
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
 const KEPT_AFTER_END = 7 * DAY; // how long an ended team's log stays, so its devices can verify the `end` entry (§7.6)
+const ENDING_MS = 15 * MIN, ENDING_RETRY = 10e3; // the longest an `end` may wait for Stripe, and when a refused write tries again (ending())
 // While a team is read-only, only these operations are taken (§7.5 step 3).
 const READONLY_OPS = ['drop', 'remove', 'leave', 'uninvite', 'lapse', 'rotate', 'recovery', 'end'];
 // The membership changes an admin's device is never refused for the team's day of requests (count()); and the admin's
@@ -66,6 +67,7 @@ export class Team {
     s.exec('CREATE TABLE IF NOT EXISTS mailq (id TEXT PRIMARY KEY, kind TEXT, to_sealed TEXT, due INTEGER, tries INTEGER, data TEXT)');
     s.exec('CREATE TABLE IF NOT EXISTS tickets (id TEXT PRIMARY KEY, kind TEXT, exp INTEGER, used INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, at INTEGER)');
+    s.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); // S2's cancellations still to be made at Stripe (billing.mjs stop())
     s.exec('CREATE TABLE IF NOT EXISTS arch (k TEXT PRIMARY KEY, how TEXT, size INTEGER, at INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS num (kind TEXT PRIMARY KEY, n INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS roomv (room TEXT PRIMARY KEY, v INTEGER)'); // each room's change counter (rulings-7, 9)
@@ -74,10 +76,17 @@ export class Team {
   }
   // Indexes added after the first teams were made: made by schema(), and once by any object that finds them missing.
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
+  // While the admin's `end` waits for Stripe to cancel the team's subscriptions, outside the queue (op_end), the team is
+  // `ending`: every write is refused at once, `busy` with a time to try again (devices already wait and retry on it),
+  // so nothing is held in the queue and nothing the end would then lose is taken. A mark older than ENDING_MS is one
+  // that a restart of the object left behind: it stands for nothing.
+  ending() { const e = this.kv('ending'); return !!e && now() - e.at < ENDING_MS; }
+  notEnding() { if (this.ending()) refuse('busy', { why: 'ending', retry: ENDING_RETRY }); }
+  mayWrite(mid) { this.notEnding(); return hooks.mayWrite(this.face(), mid); }
 
   async fetch(request) {
     const op = new URL(request.url).pathname.slice(1);
@@ -368,6 +377,7 @@ export class Team {
   }
   op_wraps(b, x) {
     return this.serial(async () => {
+      this.notEnding();
       const me = this.count(this.device(x)), wraps = await this.wrapsOk(me.st, b.wraps, x, limit('wrapsBatch'));
       if (!wraps.length && wraps.skipped) refuse('wrap-refused');
       const t = now();
@@ -462,6 +472,7 @@ export class Team {
         const perDay = mid => (d.m[mid] = d.m[mid] || { n: 0, admits: 0 });
         if (op === 'end' && !opts.end) refuse('forbidden'); // deleting a team asks for a fresh code: POST /t/:t/end
         // 3. Read-only: only the operations that take away are taken.
+        if (!opts.end) this.notEnding(); // (the `end` itself is taken while its team is ending)
         const may = hooks.mayWrite(this.face(), signer);
         if (may !== true && !READONLY_OPS.includes(op)) refuse(may);
         if (op === 'invite') {
@@ -594,7 +605,7 @@ export class Team {
   async op_invitePrepare(b, x) {
     const me = this.count(this.admin(x)), st = me.st, email = EMAIL(b.email);
     if (!email) refuse('bad-request');
-    const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may);
+    const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
     const ah = await ahOf(this.env, email);
     for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.ah !== ah || m.state === 'gone') continue; refuse(mid === st.admin ? 'self' : m.state === 'member' ? 'member' : 'invited', m.state === 'invited' ? { mid } : {}); }
     const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat);
@@ -667,6 +678,7 @@ export class Team {
   op_join(b, x) {
     return this.serial(async () => {
       if (!this.exists()) refuse('not-invited');
+      this.notEnding();
       const st = this.log(), t = now(), req = b.req, mid = b.mid;
       if (!st || st.ended) refuse('not-invited');
       const m = MID.test(mid) ? st.members[mid] : null;
@@ -784,7 +796,7 @@ export class Team {
   // the scope is not due and the epoch is its current one; the sealed size is a size class within the limit; the bytes
   // are laid out as what they claim to be; the text quota. Returns the sealed bytes, or throws the item's refusal.
   sealed(me, it, scope, magic, max, replaced = 0) {
-    const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may);
+    const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
     const sc = me.st.scopes[scope];
     if (sc.due) refuse('epoch', { due: true, e: sc.e });
     if (it.e !== sc.e) refuse('epoch', { e: sc.e });
@@ -840,7 +852,7 @@ export class Team {
     const me = this.count(this.device(x));
     if (b.kind !== 'quote' && b.kind !== 'invoice') refuse('bad-request');
     if (!me.scopes.includes('money')) refuse('forbidden');
-    const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
+    const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
     const cur = (this.one('SELECT n FROM num WHERE kind = ?', b.kind) || { n: 0 }).n;
     let n = cur + 1;
     if (b.set !== undefined) { if (!me.admin) refuse('forbidden'); if (!isInt(b.set) || b.set < cur || b.set > 1e12) refuse('bad-request'); n = b.set; } // where the counter stands: never backwards
@@ -922,7 +934,7 @@ export class Team {
     if (!scope || !isInt(b.size) || b.size < 1 || !isInt(b.n)) refuse('bad-request');
     if (!me.scopes.includes(scope)) refuse('forbidden');
     if (this.archived(b.room)) refuse('not-found');
-    const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may);
+    const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
     if (b.size > limit('fileBytes')) refuse('file-size');
     if (b.n !== chunksOf(b.size) || b.n > LIMITS.fileChunks) refuse('bad-request');
     const sealedBytes = b.size + 16 * b.n;
@@ -944,7 +956,7 @@ export class Team {
   op_chunkPut(b, x, p) {
     const me = this.count(this.device(x)), f = this.file(me, p.fid);
     if (f.mid !== me.mid || f.done) refuse('forbidden');
-    const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may);
+    const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
     if (!isInt(p.i) || p.i < 0 || p.i >= f.n) refuse('not-found');
     if (p.len !== chunkSize(f.size, f.n, p.i)) refuse(p.len > chunkSize(f.size, f.n, p.i) ? 'too-large' : 'bad-request');
     return { ok: true };
@@ -1026,25 +1038,44 @@ export class Team {
     const c = this.changed(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did);
     return { ok: true, freed: text + files };
   }
-  // POST /t/:t/end: the admin deletes the team, with a fresh code and the `end` entry (§11.7).
-  op_end(b, x) {
-    return this.serial(async () => {
+  // POST /t/:t/end: the admin deletes the team, with a fresh code and the `end` entry (§11.7). In three steps, so that
+  // Stripe never holds the team's queue (review 24): in the queue the code and the entry are checked, as any entry is,
+  // and the team marked `ending` (no write is taken from then on); out of it S2 (§12) cancels the team's subscriptions
+  // at Stripe, before its data goes; back in it the entry is checked again and taken, and the team deleted. If Stripe
+  // does not answer, the team stays, `ending` is cleared, and the refusal (`server`) names the subscriptions that were
+  // cancelled all the same (`cancelled`), for the admin to know (rulings-7, 10).
+  async op_end(b, x) {
+    const t = now();
+    await this.serial(async () => {
+      this.notEnding();
       const me = this.admin(x), st = me.st;
       if (!isObj(b.entry) || b.entry.op !== 'end') refuse('bad-request');
       const ah = st.members[me.mid].ah; // the code is the admin's own, from the admin's own mailbox (device() holds x.ah to it)
       const code = await mailbox(this.env, ah, 'code', { ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });
       if (code.status !== 200) refuse(code.body.error === 'tries' ? 'tries' : 'code');
-      // The entry is checked first, as any is; then S2 (§12) cancels the team's subscriptions at Stripe, before its data
-      // goes (a refusal there keeps the team); then the log takes it (rulings-7, 10).
-      const checked = await this.verify({ prev: b.entry.prev, entries: [b.entry] }, x, { end: true }), held = this.pending;
-      this.pending = null; // S2 sees the team as its log holds it
-      await hooks.onEnd?.(this.face(), b);
-      this.pending = held;
-      await this.commit(checked);
-      this.bye(() => true, 'ended'); // each pulls, and believes the entry it then verifies
-      await this.destroy({ keepLog: true, members: st });
-      return { ok: true };
+      await this.verify({ prev: b.entry.prev, entries: [b.entry] }, x, { end: true });
+      this.pending = null; // nothing is taken yet
+      this.put('ending', { at: t });
     });
+    let out = null, taken = false;
+    try {
+      out = hooks.onEnd ? await hooks.onEnd(this.face(), b) : { all: true, done: [], left: [], none: true };
+      if (out.left.length) refuse('server');
+      return await this.serial(async () => {
+        const st = this.log(), checked = await this.verify({ prev: b.entry.prev, entries: [b.entry] }, x, { end: true });
+        await this.commit(checked); taken = true;
+        this.put('ending', null);
+        await hooks.onEnded?.(this.face(), out);
+        this.bye(() => true, 'ended'); // each pulls, and believes the entry it then verifies
+        await this.destroy({ keepLog: true, members: st });
+        return { ok: true };
+      });
+    } catch (e) {
+      if (taken) throw e;
+      this.put('ending', null);
+      const cancelled = (out && out.done) || [];
+      throw e instanceof Refusal ? new Refusal(e.code, { ...(e.extra || {}), cancelled }) : new Refusal('server', { cancelled });
+    }
   }
   // Deleting a team (§10.11): R2 by prefix, then every table, then the members' Mailboxes are released, then the
   // storage is emptied. In steps the alarm resumes. After the admin's `end` the log alone stays a week longer, so a
@@ -1078,7 +1109,7 @@ export class Team {
   // An admin's billing look and Buy are counted like `needed` (count()): paying is how a team is put right, so they
   // are never refused for the day, nor for the admin's share of it that the device's own syncs have used.
   async op_hook(b, x, p) {
-    this.alive();
+    this.alive(); this.notEnding(); // (an event of Stripe's refused meanwhile is sent again)
     const name = String(p.name), pay = BILL_FREE_HOOKS.includes(name);
     const me = p.auth === 'admin' ? this.count(this.admin(x), pay) : p.auth === 'device' ? this.count(this.device(x), pay) : null;
     return hooks.call(this.face(), name, b, me);

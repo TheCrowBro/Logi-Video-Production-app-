@@ -373,50 +373,107 @@ export function keep(team, bill, got) {
 // the owner refunds by hand. A cancellation Stripe refused goes on the list too, as still being charged. The log
 // names the team and no more.
 const owed = (env, tid, sub, why, money) => meter(env, 'owed-put', { sub, tid, why, amount: (money && money.amount) || 0, currency: (money && money.currency) || '', paid: (money && money.on) || 0 });
-async function stop(env, tid, sub, why, money, owes) {
-  if (owes && (await owed(env, tid, sub, why, money)).status !== 200) refuse('server'); // on the list first: a cancellation is never made and then forgotten
+// A cancellation is decided inside the team's queue and made outside it (review 24): Stripe's slowest call never holds
+// a member's write. The decision is a row of the team's own cancellation queue (`cancelq`: the subscription, why, what
+// it took, whether that is owed, the tries so far and when the next is due), put on the owner's list first when money
+// is owed, so a cancellation is never made and then forgotten. Whoever held the queue makes the cancellations once it
+// has let go of it (cancels(), below), before it answers; one Stripe does not answer is tried again by the team's
+// alarm, later each time. `mark`: the team's record shows the subscription as ended once Stripe has cancelled it.
+async function stop(team, sub, why, money, owes, mark = false) {
+  if (owes && (await owed(team.env, team.tid, sub, why, money)).status !== 200) refuse('server');
+  team.sql.exec('INSERT INTO cancelq VALUES (?, ?, ?, ?, 0, ?, ?) ON CONFLICT (sub) DO UPDATE SET why = excluded.why, money = excluded.money, owes = MAX(owes, excluded.owes), due = MIN(due, excluded.due), mark = MAX(mark, excluded.mark)',
+    sub, why, JSON.stringify(money || null), owes ? 1 : 0, team.now(), mark ? 1 : 0);
+}
+// …and for a payment that names a team that is gone, which has no queue: at once.
+async function stopNow(env, tid, sub, why, money, owes) {
+  if (owes && (await owed(env, tid, sub, why, money)).status !== 200) refuse('server');
   const done = (await cancel(env, sub)) === 'done';
   if (!done) await owed(env, tid, sub, 'uncancelled', owes ? money : null).catch(() => null);
   else if (!owes) await meter(env, 'owed-cancelled', { sub, why }).catch(() => null); // a try that Stripe refused before is put right on the list
   if (owes || !done) console.warn('org owed ' + tid);
   return done;
 }
+// The cancellations that are due (`all`: every one, however soon it was to be tried again), made one at a time for a
+// team, outside its queue. Each that Stripe made, or refused, leaves the queue (a refusal is on the owner's list, as
+// still being charged); one Stripe did not answer stays, due again a minute on, then 2, 4… up to 6 hours, and the
+// team's alarm is brought to it. → { done, refused, left }: the subscriptions in each case.
+const againAfter = tries => Math.min(6 * HOUR, MIN * 2 ** Math.min(Math.max(0, tries - 1), 12));
+const cancelling = new WeakMap(); // a Team object → its cancellations under way, so two callers never make the same one at once
+export function cancels(team, { all = false } = {}) {
+  const run = () => cancelNow(team, all), p = (cancelling.get(team.object) || Promise.resolve()).then(run, run);
+  cancelling.set(team.object, p.catch(() => {}));
+  return p;
+}
+async function cancelNow(team, all) {
+  const out = { done: [], refused: [], left: [] }, list = rows(team, 'SELECT sub, why, money, owes, tries, due, mark FROM cancelq ORDER BY due');
+  for (const r of list) {
+    if (!all && r.due > team.now()) { out.left.push(r.sub); continue; }
+    let how; try { how = await cancel(team.env, r.sub); } catch { how = 'again'; }
+    if (how === 'again') { team.sql.exec('UPDATE cancelq SET tries = ?, due = ? WHERE sub = ?', r.tries + 1, team.now() + againAfter(r.tries + 1), r.sub); out.left.push(r.sub); continue; }
+    if (how === 'done') { if (!r.owes) await meter(team.env, 'owed-cancelled', { sub: r.sub, why: r.why }).catch(() => null); out.done.push(r.sub); }
+    else { await owed(team.env, team.tid, r.sub, 'uncancelled', r.owes ? JSON.parse(r.money || 'null') : null).catch(() => null); out.refused.push(r.sub); }
+    if (r.owes || how !== 'done') console.warn('org owed ' + team.tid);
+    team.sql.exec('DELETE FROM cancelq WHERE sub = ?', r.sub);
+  }
+  // The result kept, in a short turn of the queue: a subscription the team still counted is ended.
+  const marked = list.filter(r => r.mark && out.done.includes(r.sub)).map(r => r.sub);
+  if (marked.length) await team.object.serial(() => change(team, bill => { const t = team.now(); for (const id of marked) { const o = bill.subs[id]; if (!o || OVER.includes(o.status)) continue; const c = { ...o, status: 'canceled', endedAt: t }; if (o.missing) { c.gone = o.missing; delete c.missing; } bill.subs[id] = c; } })).catch(() => {});
+  const next = nextCancel(team); if (next) await team.setAlarm(real(team, next)).catch(() => {});
+  return out;
+}
+export const nextCancel = team => (rows(team, 'SELECT MIN(due) AS d FROM cancelq')[0] || {}).d || null;
 // A subscription that pays for nothing is cancelled at once. `s`: as Stripe has just shown it. One that is over
 // already is left alone (this is also how the events that follow the server's own cancellation end).
-async function unpay(env, tid, sub, s, why) {
+async function unpay(team, sub, s, why) {
   if (!s || OVER.includes(String(s.status))) return;
   const r = readSub(s);
-  await stop(env, tid, sub, why, r.money, !!(r.money && r.money.amount > 0));
+  await stop(team, sub, why, r.money, !!(r.money && r.money.amount > 0));
 }
 // Every subscription of a team that is about to be deleted is cancelled first, so nobody is charged for a team that
-// is gone. What was paid for a period that is not over goes on the owner's list. → false when one could not be
-// cancelled (Stripe refused, or shows nothing of it): it is on the list and in the log, and the caller says so in
-// the team's last email. If Stripe cannot be asked at all this is the refusal `server`, and the deletion waits.
-export async function endSubs(team, why) {
-  const bill = load(team), t = team.now(), ids = Object.keys(bill.subs).filter(id => !OVER.includes(bill.subs[id].status) || bill.subs[id].gone);
-  const got = await ask(team, ids); let all = true;
-  for (const id of ids) {
+// is gone. What was paid for a period that is not over goes on the owner's list. Stripe is asked about them outside the
+// team's queue (endAsk); in it, each that runs on is put in the cancellation queue (endSubs). → false when one cannot
+// be cancelled (Stripe shows nothing of it): it is on the list and in the log, and the caller says so in the team's
+// last email, as for one whose cancellation Stripe refuses. If Stripe was not asked about one, this is the refusal
+// `server`, and the deletion waits.
+const toEnd = bill => Object.keys(bill.subs).filter(id => !OVER.includes(bill.subs[id].status) || bill.subs[id].gone);
+export const endAsk = team => ask(team, toEnd(load(team)));
+export async function endSubs(team, why, got) {
+  const bill = load(team), t = team.now(); let all = true;
+  for (const id of toEnd(bill)) {
+    if (!got[id]) refuse('server');
     const s = got[id].s;
     if (s && OVER.includes(String(s.status))) continue;
     if (!s) { await owed(team.env, team.tid, id, 'uncancelled', null).catch(() => null); console.warn('org owed ' + team.tid); all = false; continue; }
     const r = readSub(s, bill.subs[id]), owes = r.paid > t && r.paid >= r.until && !!r.money && r.money.amount > 0 && !struck(bill, id, r);
-    if (!(await stop(team.env, team.tid, id, why, r.money, owes))) all = false;
+    await stop(team, id, why, r.money, owes);
   }
-  if (!all) console.error('org subscription-outlives-team ' + team.tid);
   return all;
 }
-// The admin deletes the team (POST /t/:t/end). S1's op_end asks here between checking the `end` entry and taking it
-// (team.mjs verify() and commit()), so the log is sure to take it: every subscription is cancelled first (if Stripe
-// cannot be asked this refuses, and the team stays). (alarms.mjs's old onEnd, which tested the entry again itself, is
-// gone: rulings-7, 10.) When a subscription could not be cancelled the admin is emailed, if the day's notices have a
-// place; with none the email does not go (the team cannot wait for tomorrow), and the log says so as the deletion day's does.
-// If Stripe cannot be asked for the payments begun in the last 48 hours, this refuses (`server`) and the team stays.
+// The admin deletes the team (POST /t/:t/end). S1's op_end asks here once it has checked the code and the `end` entry
+// and marked the team `ending` (it takes no writes meanwhile), with the team's queue let go: a payment whose event has
+// not been taken (late, or lost) is looked for first, whatever the minute's limit, and taken as its event would be;
+// then Stripe is asked about every subscription; then, in the queue, each that runs on is put in the cancellation queue;
+// then, out of it, every cancellation is made. If Stripe cannot be asked this refuses (`server`), and the team stays.
+// → { all (false: one could not be cancelled), done (those cancelled now), left (those Stripe did not answer about: the
+// team stays, and its admin is told which were cancelled already), none (the team never had a subscription) }.
 export async function onEnd(team) {
-  // A payment whose event has not been taken (late, or lost) is looked for first, whatever the minute's limit, and
-  // taken as its event would be, so that it is cancelled with the rest (op_end holds the queue: change() runs here).
-  for (const a of await askClaims(team, { force: true })) await change(team, bill => takeSession(team, bill, a));
-  if (!Object.keys(load(team).subs).length) return;
-  const all = await endSubs(team, 'ended');
+  const found = await askClaims(team, { force: true }), got = await endAsk(team);
+  for (const a of found) Object.assign(got, a.got || {});
+  let all = true, none = false;
+  await team.object.serial(async () => {
+    for (const a of found) await change(team, bill => takeSession(team, bill, a));
+    none = !Object.keys(load(team).subs).length;
+    if (!none) all = await endSubs(team, 'ended', got);
+  });
+  const c = await cancels(team, { all: true }), mine = id => !!load(team).subs[id];
+  return { all: all && !c.refused.length, done: c.done.filter(mine), left: c.left, none };
+}
+// …and once the log has taken the `end` entry (in the queue): the Meter forgets its subscriptions; when one could not
+// be cancelled the admin is emailed, if the day's notices have a place; with none the email does not go (the team
+// cannot wait for tomorrow), and the log says so as the deletion day's does.
+export async function onEnded(team, { all, none }) {
+  if (none) return;
+  if (!all) console.error('org subscription-outlives-team ' + team.tid);
   await meter(team.env, 'sub-drop', { tid: team.tid }).catch(() => null);
   if (all) return;
   // Nobody but the buyer can stop what is still being charged: the admin is told how, now (the team's queue goes with it).
@@ -450,7 +507,7 @@ export async function takeSession(team, bill, a) {
     const second = good && kind === 'base' && Object.keys(bill.subs).some(id => holds(bill, id, bill.subs[id]));
     if (!good || second) {
       console.warn('org webhook ' + (second ? 'second-base ' : 'no-ticket ') + team.tid);
-      await unpay(team.env, team.tid, sub, got[sub].s, second ? 'second-base' : 'no-ticket');
+      await unpay(team, sub, got[sub].s, second ? 'second-base' : 'no-ticket');
       if (second) team.sql.exec('UPDATE tickets SET kind = ? WHERE id = ?', 'void:' + sub, ref.id); // its ticket is spent all the same
       return { ignored: second ? 'second-base' : 'no-ticket' };
     }
@@ -461,15 +518,15 @@ export async function takeSession(team, bill, a) {
   if (fresh) bill.subs[sub] = { kind };
   keep(team, bill, { [sub]: got[sub] });
   // An older base whose payment was refunded in full, and which Stripe still runs, would be charged again at its next
-  // period for a team that now has another: it pays for nothing from here on, and nothing is owed for it. Tried each
-  // time the new base is taken (again), so one that Stripe would not cancel the first time is tried again. One that
-  // was in doubt (Stripe showed nothing of it, and so answers its cancellation 404, which counts as done) is over now,
-  // and holds no deletion; it is taken as ended (`gone`), so the deletion day asks about it once more (rulings-7, 6).
+  // period for a team that now has another: it pays for nothing from here on, and nothing is owed for it. It goes in
+  // the cancellation queue (tried again until Stripe answers, and put there again each time the new base is taken, so
+  // one that Stripe would not cancel the first time is tried again); once Stripe has cancelled it the team's record
+  // shows it ended. One that was in doubt (Stripe showed nothing of it, and so answers its cancellation 404, which
+  // counts as done) is over then, and holds no deletion; it is taken as ended (`gone`), so the deletion day asks about
+  // it once more (rulings-7, 6).
   if (kind === 'base') for (const id of Object.keys(bill.subs)) {
     const o = bill.subs[id];
-    if (id !== sub && o.kind === 'base' && PAYING.includes(o.status) && !o.cancelAtEnd && refunded(bill, id, o) && (await stop(team.env, team.tid, id, 'refunded', null, false))) {
-      const c = { ...o, status: 'canceled', endedAt: team.now() }; if (o.missing) { c.gone = o.missing; delete c.missing; } bill.subs[id] = c;
-    }
+    if (id !== sub && o.kind === 'base' && PAYING.includes(o.status) && !o.cancelAtEnd && refunded(bill, id, o)) await stop(team, id, 'refunded', null, false, true);
   }
   if (!fresh) return { sub: kind };
   // Only now, with Stripe's answer in hand, is the ticket spent: it has paid for this, and pays for nothing else. (Had
@@ -518,11 +575,12 @@ const once = (team, b, fn) => team.object.serial(async () => {
   return { ok: true, ...out };
 });
 // An event's work, in two steps: Stripe is asked first, outside the queue; then, in the queue, its answer is kept.
+// What the queue decided to cancel is cancelled once it has let go, before Stripe is answered.
 const event = async (team, b, asking, fn) => {
   if (team.state && team.state.ended) refuse('ended');
   if (seen(team, b.ev)) return { ok: true, again: true };
   const got = await asking();
-  return once(team, b, bill => fn(bill, got));
+  try { return await once(team, b, bill => fn(bill, got)); } finally { await cancels(team).catch(() => null); }
 };
 // Why no base may be bought now ('' when one may): one is paid for and runs on (`paid`), or one can still be paid
 // for at Link, where it was bought (`link`).
@@ -538,6 +596,9 @@ export const calls = {
     const v = view(team), paying = v.state === 'paid' || v.state === 'late', why = kind === 'base' ? noBase(team) : '';
     if (why) refuse('bad-request', { why });                                        // never a second subscription beside one that runs on, or that can still be paid for
     if (kind === 'seats' && !paying) refuse('bad-request', { why: 'base-first' }); // seats are added to a team that is paid for
+    // Each Add seats is a subscription of its own, and deleting the team cancels each: a team holds so many at most,
+    // counting those it may still be paying for at Stripe's page (a ticket used, no payment yet) (review 24).
+    if (kind === 'seats' && Object.values(load(team).subs).filter(s => s.kind === 'seats' && !OVER.includes(s.status)).length + waiting(team, team.now()).filter(r => r.kind === 'buy:seats').length >= limit('seatSubsMax')) refuse('bad-request', { why: 'seat-subs' });
     // One unused ticket of a kind at a time (a new one replaces it), and so many a day: each is a row kept 48 hours.
     const t = team.now(), id = randomId(12), until = t + LIMITS.buyTicketMinutes * MIN, d = team.object.daily();
     if ((d.buy || 0) >= limit('buyTicketsDay')) refuse('busy', { retry: untilTomorrow(t) });
@@ -560,7 +621,7 @@ export const calls = {
   // GET /org/t/:t/billing. The admin's look also asks Stripe for a payment whose event has not come. Each payment found
   // is taken by itself, so one that fails (Stripe not answering) takes nothing away from another that was taken.
   async billing(team, b, me) {
-    if (me.admin && waiting(team, team.now()).length) { const found = await askClaims(team).catch(() => []); for (const a of found) await team.object.serial(() => change(team, bill => takeSession(team, bill, a))).catch(() => {}); }
+    if (me.admin && waiting(team, team.now()).length) { const found = await askClaims(team).catch(() => []); for (const a of found) await team.object.serial(() => change(team, bill => takeSession(team, bill, a))).catch(() => {}); if (found.length) await cancels(team).catch(() => null); }
     return { billing: deviceBilling(team, { admin: me.admin, store: me.kind === 'play' || me.kind === 'ios' }) };
   },
   // checkout.session.completed (or a session found by another road): the session is read back and judged there.
@@ -679,7 +740,8 @@ async function orphan(env, tid, session) {
   if (!cs || cs.status !== 'complete' || cs.mode !== 'subscription') return { ignored: 'not-complete' };
   const ref = parseRef(cs.client_reference_id), sub = idOf(cs.subscription);
   if (!s.links[cs.payment_link] || !ref || ref.tid !== tid || !SUB.test(sub)) return { ignored: 'not-ours' };
-  await unpay(env, tid, sub, await subscription(env, sub), 'gone');
+  const cur = await subscription(env, sub);
+  if (cur && !OVER.includes(String(cur.status))) { const r = readSub(cur); await stopNow(env, tid, sub, 'gone', r.money, !!(r.money && r.money.amount > 0)); }
   return { ignored: 'no-team' };
 }
 const SUB_EVENTS = ['invoice.paid', 'invoice.payment_succeeded', 'invoice.payment_failed', 'invoice.voided', 'invoice.marked_uncollectible', 'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted', 'customer.subscription.paused', 'customer.subscription.resumed'];

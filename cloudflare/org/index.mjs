@@ -69,7 +69,7 @@ export const hooks = {
 // Billing and time (§12, §10.11, §10.12): the Payment Links, tickets and the webhook (billing.mjs), the notices' words
 // and days (notices.mjs), what the alarm does for a team's deadlines (alarms.mjs) and the owner's tools (admin.mjs).
 // `call` runs inside a team's own object, and only for the names below: no route hands it a name of a device's choosing.
-import { billing, deviceBilling, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook, onEnd, shop } from './billing.mjs';
+import { billing, deviceBilling, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook, onEnd, onEnded, shop } from './billing.mjs';
 import { onStart, onAlarm } from './alarms.mjs';
 import { mail } from './notices.mjs';
 import { admin, adminCall } from './admin.mjs';
@@ -77,7 +77,8 @@ const CALLS = { __proto__: null, ...calls, admin: adminCall }; // the names are 
 Object.assign(hooks, {
   billing, deviceBilling, mayWrite, maySeat, quota, onStart, onAlarm, mail,
   onSale: env => shop(env).sells('base'), // (env): something can be bought; while nothing can, no billing deadline runs (team.mjs tick())
-  onEnd, // (team, body of POST /t/:t/end): the admin is deleting the team; S1's op_end asks once the `end` entry has passed every test, before it takes it. A refusal keeps the team
+  onEnd, // (team, body of POST /t/:t/end) → { all, done, left, none }: the admin is deleting the team; S1's op_end asks once the `end` entry has passed every test and the team is `ending`, outside its queue, before it takes the entry. A refusal, or `left` not empty, keeps the team
+  onEnded, // (team, what onEnd answered): in the queue, once the log has taken the `end` entry, before the team's data goes
   call: (team, name, body, me) => CALLS[name](team, body, me),
   routes: { buy, buyTicket, billing: billingRoute, webhook, admin, price },
 });

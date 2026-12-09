@@ -281,7 +281,11 @@ for, every subscription of the team is **cancelled at Stripe first, at once, and
 What a buyer should have back goes on **Money to give back**: refund it in Stripe by hand, then mark it **Taken care
 of**. If Stripe refuses a cancellation, the team is deleted all the same and the subscription is listed as still being
 charged: cancel it in Stripe's Dashboard. (When the admin deleted the team, the admin is emailed how to stop it only if
-one of the day's notice emails was free at that moment.)
+one of the day's notice emails was free at that moment.) If Stripe does not answer a cancellation, the team is not deleted: the
+admin's delete is refused (and tells the admin which subscriptions were cancelled already) and the team carries on, and
+on the deletion day the alarm tries again, a minute on, then 2, 4… up to 6 hours. A payment that bought nothing is
+taken at once and its cancellation waits in the team's own queue the same way (`org stripe 5xx cancel` in the log each
+time Stripe fails it). A team may hold at most 20 seat subscriptions (each Add seats is one).
 
 **The emergency stop: `ORG=closed`.** Every `/org` address answers `closed`, and each team's live connection closes at
 its next alarm or frame. Stripe's webhook is still taken in and acted on, so no payment, refund or cancellation is

@@ -1247,7 +1247,8 @@ does count the request against the team's day, and the member's entries against 
 can still be refused there, `other-team`, and every claim made is then released), then the one transaction and the
 frames (step 9). The admin's `POST end` runs S2's `onEnd` between the two (§10.2): an `end` entry has no claims and no
 invitations, so once `onEnd` has run, `commit()` takes it, and the subscriptions are cancelled only for an entry the
-log will take. `onEnd` repeats none of the checks.
+log will take. `onEnd` repeats none of the checks. Since the final review (finding 24) `onEnd` runs outside the team's
+queue, with the team marked `ending` (no write taken meanwhile), and `verify()` runs again just before `commit()`.
 
 The server never signs an entry and cannot make one that verifies.
 
@@ -1898,10 +1899,10 @@ Only after that does a request count against the team's day (§10.8).
 | `POST /t/:t/live-ticket` | → `{ k }` | — |
 | `GET /t/:t/live?k=` | the WebSocket | `unauthorised` (no upgrade) |
 | `GET /t/:t/billing` | → this device's view of the billing state (§12.5), made as on every other road. An admin's look is never refused for the team's day; a member's counts and can be refused (§10.8) | `busy-day` (a member) |
-| `POST /t/:t/buy` | admin: `{ kind: 'base' \| 'seats' }` → `{ url }` (`/org/buy?p=<ticket>`, good for 10 minutes). Never refused for the team's day | `apps` (403, a store-app device), `forbidden`, `not-ready`, `bad-request` with `why`: `paid` (a base runs on), `link` (one can still be paid for), `base-first` (seats before a base) |
+| `POST /t/:t/buy` | admin: `{ kind: 'base' \| 'seats' }` → `{ url }` (`/org/buy?p=<ticket>`, good for 10 minutes). Never refused for the team's day | `apps` (403, a store-app device), `forbidden`, `not-ready`, `bad-request` with `why`: `paid` (a base runs on), `link` (one can still be paid for), `base-first` (seats before a base), `seat-subs` (the team holds `LIMITS.seatSubsMax`, 20, seat subscriptions, counting a seats ticket used with no payment yet: each Add seats is one, and deleting the team cancels each) |
 | `GET /t/:t/export?cursor=` | → a page of everything this member holds: records, then messages. The last page also carries `rooms` (each with its change counter `v`, the rooms with no message yet among them at `seq` 0) and `files`: every finished upload of a room this member reads, `{ fid, room, msg, size, n }`, with `msg` null for an upload no message names | — (allowed while read-only) |
 | `POST /t/:t/archive` | admin: `{ k, how: 'drive' \| 'device', size, at, v, sig }`, signed by the device over `'vdex-org archive v1\n' + canon({ t, k, how, size, at, v })` (it deletes a chat: a token alone is not enough). `v` is the room's change counter the copy was made at. → `{ ok: true, freed }`: the room's messages and every file of it, those no message names included, are deleted, and its `rooms` row stays | `not-found`, `forbidden`, `bad-request`; `409 conflict` with `why: 'moved'` when the room's counter is no longer `v` (nothing is deleted; `moved` is not a code of `ERR`, which is frozen, so it rides in `why`) |
-| `POST /t/:t/end` | admin: `{ entry, code }`, the code one asked for with purpose `forget` → `{ ok: true }`. The entry is checked first like any other (`verify()`, §7.5); then the server cancels every subscription of the team at Stripe (§12.3), inside the team's queue, with 5 seconds for each call to Stripe; then the log takes the entry (`commit()`). It is never refused for the team's day | `code` (and `tries` once the code's tries are used up), `head` (`prev` is not the current head), `bad-entry`, `bad-request` (no `end` entry, or a body of the wrong shape), `busy` (the log is full), `server` (Stripe could not be reached: nothing has ended), `not-ready` (the Stripe key is unset while the team has subscriptions) |
+| `POST /t/:t/end` | admin: `{ entry, code }`, the code one asked for with purpose `forget` → `{ ok: true }`. The code and the entry are checked first, in the team's queue, like any entry (`verify()`, §7.5), and the team is marked `ending`: from then every write is refused at once, `busy` with `why: 'ending'` and `retry` (10 s), never held in the queue. Out of the queue the server then cancels every subscription of the team at Stripe (§12.3), with 5 seconds for each call to Stripe; back in the queue the entry is checked again and the log takes it (`commit()`). It is never refused for the team's day | `code` (and `tries` once the code's tries are used up), `head` (`prev` is not the current head), `bad-entry`, `bad-request` (no `end` entry, or a body of the wrong shape), `busy` (the log is full; or `why: 'ending'`, another `end` is under way), `server` (Stripe could not be reached: the team stays and takes writes again; `cancelled` lists the subscriptions that were cancelled all the same), `not-ready` (the Stripe key is unset while the team has subscriptions) |
 
 While a team is read-only these still work: every `GET`, read marks, the socket, `export`, `archive`, `buy`, `end`,
 and the log operations §7.5 lists. Records and messages are not taken, tombstones included: a read-only team's
@@ -2395,11 +2396,20 @@ payment that bought nothing is told to nobody but the owner.
 
 **Every call to Stripe is given 5 seconds** (`stripeMs`); no answer in time is `server`, as no answer at all is
 (ruling C18). Webhooks and alarms read Stripe outside the team's queue before they act, so a slow read holds up no
-write. Inside the team's queue are still (only in part what C18 asked; left for the final review, §22.5): the
-cancellation of a payment that bought nothing (`takeSession`: no ticket, a second base, an older refunded base), and,
-for the admin's `end` and the deletion day, a fresh read of every subscription that could be alive (up to two calls:
-the subscription, and its last paid invoice) and then its cancellation. Each call is at most 5 seconds, so `POST end`
-can take up to about 15 seconds per subscription, and answers `500 server` when Stripe does not answer.
+write; and no cancellation is made inside it either (final review, finding 24). In the queue a cancellation is only
+decided: a row of the team's own cancellation queue (`cancelq`: the subscription, why, what it last took, whether that
+is owed, the tries so far and when the next is due), put on the owner's list first when money is owed. Whoever held
+the queue makes the cancellations once it has let go of it, before it answers (a webhook, the admin's billing look,
+the alarm); one Stripe does not answer stays in `cancelq`, due again 1 minute on, then 2, 4… up to 6 hours, and the
+team's alarm comes for it. A cancellation that was decided is therefore never lost to a slow Stripe, and the payment
+that led to it is kept at once (an older refunded base the team still counts is shown as ended once Stripe has
+cancelled it). The admin's `end` (§11.7) marks the team `ending` in the queue, asks Stripe about every subscription
+and for any payment whose event has not come, out of the queue, decides the cancellations in a short second turn,
+makes them out of the queue, and takes the `end` entry in a third; if Stripe did not answer about one, `ending` is
+cleared, the team stays, and the refusal names what was cancelled already. The deletion day does the same in the
+alarm: decided in its run, made once the run has let go of the queue, and the team deleted in a last short turn. A team
+holds at most `LIMITS.seatSubsMax` (20) seat subscriptions (`POST buy` refuses `seat-subs`), so an `end` makes a
+bounded number of calls: about 3 for each subscription, each at most 5 seconds.
 
 1. The admin taps **Buy** (or **Add seats**) on the Team page, on the website or in the desktop app.
 2. `POST /org/t/:t/buy` `{ kind }` → `{ url: '/org/buy?p=<ticket>' }`. The ticket is signed and names the team, the
@@ -3675,10 +3685,8 @@ say)
   code).
 
 **Left for the final review** (rulings-7, 12)
-- C18 in part: Stripe is still called inside the team's queue (at most 5 seconds a call, §12.3): by `op_end` and
-  the deletion day (`endSubs()` reads every subscription again, up to two calls each, then cancels it), and by
-  `takeSession()`, which cancels a payment that bought nothing (no ticket, a second base, an older refunded base)
-  where it judges it.
+- C18 in part: done since (final review, finding 24): no call to Stripe is made inside the team's queue (§12.3,
+  `cancelq`).
 - No per-scope backoff in `outbox.js` for a refused rotation: a rotation of `lostKeys()` refused for another reason
   than `wrap-refused` is tried again after every whole pull (§6.4).
 - More than 1,000 refused messages in a row can hide older ones from a device (`GAP_PAGES`, 20 pages, §9.3).
@@ -4238,14 +4246,18 @@ hooks = {
   onAlarm(team, now, { paused }) → next time | null,  // S1's alarm calls it after its own work. `paused`: milliseconds the
                                                       // server was closed since the alarm last ran open: add them to
                                                       // every deadline (§10.11)
-  onEnd(team),                                        // the admin's POST end, inside the team's queue, after the
-                                                      // entry passed verify() and before commit() (op_end passes
-                                                      // the body too; it is ignored): cancels the subscriptions; if
-                                                      // Stripe cannot be reached (`server`) the team stays; if
-                                                      // Stripe refuses a cancellation the team is still deleted,
-                                                      // and the admin is emailed only if a notice place is free
-                                                      // at that moment (§10.9). It repeats none of the entry's
+  onEnd(team) → { all, done, left, none },            // the admin's POST end, OUTSIDE the team's queue (finding 24),
+                                                      // after the entry passed verify() and the team was marked
+                                                      // `ending`, before commit() (op_end passes the body too; it
+                                                      // is ignored): cancels the subscriptions (`done`); if Stripe
+                                                      // cannot be reached (a refusal, or `left` not empty) the team
+                                                      // stays; if Stripe refuses a cancellation (`all` false) the
+                                                      // team is still deleted. It repeats none of the entry's
                                                       // checks. Stand-in: none
+  onEnded(team, what onEnd answered),                 // in the queue, once commit() took the `end`: the Meter
+                                                      // forgets the subscriptions, and when `all` is false the
+                                                      // admin is emailed only if a notice place is free at that
+                                                      // moment (§10.9). Stand-in: none
   call(team, name, body, me) → { status, body },      // runs inside the team's object, for a route of S2's. The names:
                                                       // buyTicket, buyUse, billing, checkout, subscription, undo, admin
   mail(team, kind, queued) → { subject, text, html } | null,               // the words of a queued notice, made when
@@ -4293,7 +4305,7 @@ S2's modules export, as built:
 ```js
 // billing.mjs
 PAYING, OVER, HOLD                                    // Stripe's paying states; those never come back from; a held purchase
-deviceBilling(team, { admin, store }), onEnd(team)    // the hooks of those names (X2)
+deviceBilling(team, { admin, store }), onEnd(team), onEnded(team, out) // the hooks of those names (X2; onEnded: finding 24)
 lateGrace() → ms                                      dayAfter(t) → 12:00 UTC on the day after t's date
 moved(t, add)                                         shop(env) → { links, base, seats, key, hook, sells(kind) }
                                                       // links: a Payment Link's id → 'base' | 'seats'; key and hook
@@ -4303,7 +4315,9 @@ stripe(env, path) → body | null                       cancel(env, id) → 'don
 stripeEvent(raw, header, secret, t) → event | null    load(team), save(team, bill), forget(team)
 real(team, at), soon(team), clock(team), awake(team, t)                    view(team, { admin }) → §12.5's state
 billing, mayWrite, maySeat, quota                     // the hooks
-untrue(kind, view), change(team, fn), ask(team, ids), keep(team, bill, got), endSubs(team, why) → all cancelled
+untrue(kind, view), change(team, fn), ask(team, ids), keep(team, bill, got), endAsk(team) → got, endSubs(team, why, got) → all
+                                                      // (endSubs only puts the cancellations in `cancelq`)
+cancels(team, { all }) → { done, refused, left }, nextCancel(team) // makes the cancellations in `cancelq`, outside the queue
 askSession, takeSession, askClaims, heldUntil, nextClaim
 calls                                                 // { buyTicket, buyUse, billing, checkout, subscription, undo }
 price, buyTicket, buy, billingRoute, webhook          // the routes
