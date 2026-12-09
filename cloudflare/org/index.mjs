@@ -69,7 +69,7 @@ export const hooks = {
 // Billing and time (§12, §10.11, §10.12): the Payment Links, tickets and the webhook (billing.mjs), the notices' words
 // and days (notices.mjs), what the alarm does for a team's deadlines (alarms.mjs) and the owner's tools (admin.mjs).
 // `call` runs inside a team's own object, and only for the names below: no route hands it a name of a device's choosing.
-import { billing, deviceBilling, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook, onEnd, onEnded, onWindDown, forget, shop } from './billing.mjs';
+import { billing, deviceBilling, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook, onEnd, onEnded, dropEnded, onWindDown, forget, shop } from './billing.mjs';
 import { onStart, onAlarm } from './alarms.mjs';
 import { mail } from './notices.mjs';
 import { admin, adminCall } from './admin.mjs';
@@ -78,6 +78,7 @@ Object.assign(hooks, {
   billing, deviceBilling, mayWrite, maySeat, quota, onStart, onAlarm, mail,
   onSale: env => shop(env).sells('base'), // (env): something can be bought; while nothing can, no billing deadline runs (team.mjs tick())
   onEnd, // (team, body of POST /t/:t/end) → { all, done, left, none }: the admin is deleting the team; S1's op_end asks once the `end` entry has passed every test and the team is `ending`, outside its queue, before it takes the entry. A refusal, or `left` not empty, keeps the team
+  onEndFailed: dropEnded, // (team): the end failed and the team stays: the cancellations it decided, and has not made, are taken back
   onEnded, // (team, what onEnd answered): in the queue, once the log has taken the `end` entry, before the team's data goes
   onWindDown, // (team) → { all, left }: the owner's wind-down (admin.mjs): every subscription of the team cancelled at Stripe; `left`: those Stripe did not answer about (the alarm comes back for them)
   onGone: forget, // (team): a team the wind-down deleted is forgotten by billing's own memory

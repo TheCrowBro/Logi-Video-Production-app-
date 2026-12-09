@@ -110,6 +110,9 @@ export class Meter {
     else if (was) this.sql.exec('DELETE FROM owed WHERE sub = ?', sub);
     return reply({ ok: true });
   }
+  // …and one put on the list for a cancellation that is no longer to be made (the team paid after all, or its admin's
+  // end failed): that line goes, if it still says that reason.
+  op_owed_withdraw(b) { if (typeof b.sub !== 'string') return no('bad-request'); this.sql.exec('DELETE FROM owed WHERE sub = ? AND why = ?', b.sub.slice(0, 200), String(b.why || '').slice(0, 20)); return reply({ ok: true }); }
   op_owed_drop(b) { this.sql.exec('DELETE FROM owed WHERE sub = ?', String(b.sub)); return reply({ ok: true }); }
   op_mail_peek(b, t) { return reply({ room: this.mailUsed(dayOf(t), b.cls) < shareOf(this.env, b.cls) }); }
 

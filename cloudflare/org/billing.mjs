@@ -404,15 +404,39 @@ async function stopNow(env, tid, sub, why, money, owes) {
 // team's alarm is brought to it. → { done, refused, left }: the subscriptions in each case.
 const againAfter = tries => Math.min(6 * HOUR, MIN * 2 ** Math.min(Math.max(0, tries - 1), 12));
 const cancelling = new WeakMap(); // a Team object → its cancellations under way, so two callers never make the same one at once
-export function cancels(team, { all = false } = {}) {
-  const run = () => cancelNow(team, all), p = (cancelling.get(team.object) || Promise.resolve()).then(run, run);
+export function cancels(team, { all = false, deleting = false } = {}) {
+  const run = () => cancelNow(team, all, deleting), p = (cancelling.get(team.object) || Promise.resolve()).then(run, run);
   cancelling.set(team.object, p.catch(() => {}));
   return p;
 }
-async function cancelNow(team, all) {
+// A cancellation decided because the team was going is made only while it still is: one that
+// waited for Stripe is looked at again before each try, never made on the old decision. The deletion day's ('deleted')
+// stands only while the team is still read-only or unpaid past its deletion day, and is made only by the alarm that has
+// just asked Stripe about every subscription and found it so (`deleting`): a payment made meanwhile (the open invoice
+// paid at Link) makes the team paid, and its cancellation goes. The admin's end ('ended') stands only while that end is
+// under way: one that failed takes its cancellations back with it (op_end, dropEnded()). One that goes is taken off
+// the owner's list too, where it was put as owed for that reason. → 'drop' | 'wait' | 'go'.
+const stillDue = (team, r, deleting) => {
+  if (r.why === 'ended') return team.object.ending && team.object.ending() ? 'go' : 'drop';
+  if (r.why !== 'deleted') return 'go';
+  const v = view(team, { admin: true });
+  if (!((v.state === 'readonly' || v.state === 'unpaid') && clock(team) >= v.deleteOn)) return 'drop';
+  return deleting ? 'go' : 'wait';
+};
+async function unqueue(team, r) {
+  team.sql.exec('DELETE FROM cancelq WHERE sub = ? AND why = ?', r.sub, r.why);
+  if (r.owes) await meter(team.env, 'owed-withdraw', { sub: r.sub, why: r.why }).catch(() => null);
+}
+// The admin's end failed (op_end): what it decided to cancel, and has not, is no longer to be cancelled.
+export async function dropEnded(team) {
+  for (const r of rows(team, "SELECT sub, why, owes FROM cancelq WHERE why = 'ended'")) await unqueue(team, r);
+}
+async function cancelNow(team, all, deleting) {
   const out = { done: [], refused: [], left: [] }, list = rows(team, 'SELECT sub, why, money, owes, tries, due, mark FROM cancelq ORDER BY due');
   for (const r of list) {
-    if (!all && r.due > team.now()) { out.left.push(r.sub); continue; }
+    const how0 = stillDue(team, r, deleting);
+    if (how0 === 'drop') { await unqueue(team, r); continue; }
+    if (how0 === 'wait' || (!all && r.due > team.now())) { out.left.push(r.sub); continue; }
     let how; try { how = await cancel(team.env, r.sub); } catch { how = 'again'; }
     if (how === 'again') { team.sql.exec('UPDATE cancelq SET tries = ?, due = ? WHERE sub = ?', r.tries + 1, team.now() + againAfter(r.tries + 1), r.sub); out.left.push(r.sub); continue; }
     if (how === 'done') { if (!r.owes) await meter(team.env, 'owed-cancelled', { sub: r.sub, why: r.why }).catch(() => null); out.done.push(r.sub); }
@@ -423,10 +447,12 @@ async function cancelNow(team, all) {
   // The result kept, in a short turn of the queue: a subscription the team still counted is ended.
   const marked = list.filter(r => r.mark && out.done.includes(r.sub)).map(r => r.sub);
   if (marked.length) await team.object.serial(() => change(team, bill => { const t = team.now(); for (const id of marked) { const o = bill.subs[id]; if (!o || OVER.includes(o.status)) continue; const c = { ...o, status: 'canceled', endedAt: t }; if (o.missing) { c.gone = o.missing; delete c.missing; } bill.subs[id] = c; } })).catch(() => {});
-  const next = nextCancel(team); if (next) await team.setAlarm(real(team, next)).catch(() => {});
+  const next = nextCancel(team, { deleting }); if (next) await team.setAlarm(real(team, next)).catch(() => {});
   return out;
 }
-export const nextCancel = team => (rows(team, 'SELECT MIN(due) AS d FROM cancelq')[0] || {}).d || null;
+// When the next cancellation is due. The deletion day's wait for the alarm that decides the deletion (run() comes
+// back for that day by itself), so they bring the alarm nearer only while it is deleting.
+export const nextCancel = (team, { deleting = false } = {}) => (rows(team, deleting ? 'SELECT MIN(due) AS d FROM cancelq' : "SELECT MIN(due) AS d FROM cancelq WHERE why <> 'deleted'")[0] || {}).d || null;
 // A subscription that pays for nothing is cancelled at once. `s`: as Stripe has just shown it. One that is over
 // already is left alone (this is also how the events that follow the server's own cancellation end).
 async function unpay(team, sub, s, why) {

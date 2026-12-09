@@ -2434,8 +2434,12 @@ that led to it is kept at once (an older refunded base the team still counts is 
 cancelled it). The admin's `end` (§11.7) marks the team `ending` in the queue, asks Stripe about every subscription
 and for any payment whose event has not come, out of the queue, decides the cancellations in a short second turn,
 makes them out of the queue, and takes the `end` entry in a third; if Stripe did not answer about one, `ending` is
-cleared, the team stays, and the refusal names what was cancelled already. The deletion day does the same in the
-alarm: decided in its run, made once the run has let go of the queue, and the team deleted in a last short turn. A team
+cleared, the team stays, the refusal names what was cancelled already, and the rest of what it decided is taken out of
+`cancelq` (and off the owner's list, `owed-withdraw`): a failed end cancels nothing later. The deletion day does the
+same in the alarm: decided in its run, made once the run has let go of the queue, and the team deleted in a last short
+turn. A row is looked at again before each try (billing.mjs stillDue()): an `ended` one stands only while the end is
+under way, and a `deleted` one only while the team is still read-only or unpaid past its deletion day, and it is made
+only by the alarm that has just asked Stripe about every subscription (a payment made meanwhile keeps the team). A team
 holds at most `LIMITS.seatSubsMax` (20) seat subscriptions (`POST buy` refuses `seat-subs`), so an `end` makes a
 bounded number of calls: about 3 for each subscription, each at most 5 seconds.
 
@@ -4376,7 +4380,7 @@ real(team, at), soon(team), clock(team), awake(team, t)                    view(
 billing, mayWrite, maySeat, quota                     // the hooks
 untrue(kind, view), change(team, fn), ask(team, ids), keep(team, bill, got), endAsk(team) → got, endSubs(team, why, got) → all
                                                       // (endSubs only puts the cancellations in `cancelq`)
-cancels(team, { all }) → { done, refused, left }, nextCancel(team) // makes the cancellations in `cancelq`, outside the queue
+cancels(team, { all, deleting }) → { done, refused, left }, nextCancel(team, { deleting }), dropEnded(team) // makes the cancellations in `cancelq`, outside the queue
 askSession, takeSession, askClaims, heldUntil, nextClaim
 calls                                                 // { buyTicket, buyUse, billing, checkout, subscription, undo }
 price, buyTicket, buy, billingRoute, webhook          // the routes

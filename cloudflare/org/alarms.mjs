@@ -50,8 +50,8 @@ export async function onAlarm(team, t, { paused = 0 } = {}) {
   let got = {}, found = [], asked = true;
   try { if (ids.length) got = await ask(team, ids); found = await askClaims(team, { force: stopped }); } catch { asked = false; }
   const next = await team.object.serial(() => run(team, t, add, { ids, got, found, asked }));
-  const c = await cancels(team, { all: !!(next && next.deleting) }), later = nextCancel(team);
-  if (next && next.deleting) return c.left.length ? later : team.object.serial(() => deleteNow(team, t, next.deleting.all && !c.refused.length));
+  const deleting = !!(next && next.deleting), c = await cancels(team, { all: deleting, deleting }), later = nextCancel(team, { deleting });
+  if (deleting) return c.left.length ? later : team.object.serial(() => deleteNow(team, t, next.deleting.all && !c.refused.length));
   const at = [next, later].filter(x => x); return at.length ? Math.min(...at) : null;
 }
 // The deletion day's last turn: nobody is charged for a team that is gone, so it comes once its subscriptions have

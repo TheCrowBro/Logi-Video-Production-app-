@@ -299,8 +299,10 @@ What a buyer should have back goes on **Money to give back**: refund it in Strip
 of**. If Stripe refuses a cancellation, the team is deleted all the same and the subscription is listed as still being
 charged: cancel it in Stripe's Dashboard. (When the admin deleted the team, the admin is emailed how to stop it only if
 one of the day's notice emails was free at that moment.) If Stripe does not answer a cancellation, the team is not deleted: the
-admin's delete is refused (and tells the admin which subscriptions were cancelled already) and the team carries on, and
-on the deletion day the alarm tries again, a minute on, then 2, 4… up to 6 hours. A payment that bought nothing is
+admin's delete is refused (and tells the admin which subscriptions were cancelled already) and the team carries on with
+the others running (nothing is cancelled later for that delete, and nothing stays on Money to give back for them), and
+on the deletion day the alarm tries again, a minute on, then 2, 4… up to 6 hours, asking Stripe first each time: a team
+paid for meanwhile (the open invoice paid at Link) is kept, and its subscription is not cancelled. A payment that bought nothing is
 taken at once and its cancellation waits in the team's own queue the same way (`org stripe 5xx cancel` in the log each
 time Stripe fails it). A team may hold at most 20 seat subscriptions (each Add seats is one).
 

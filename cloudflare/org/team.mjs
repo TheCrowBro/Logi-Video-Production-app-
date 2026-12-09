@@ -1076,6 +1076,7 @@ export class Team {
     } catch (e) {
       if (taken) throw e;
       this.put('ending', null);
+      try { await hooks.onEndFailed?.(this.face()); } catch { /* the queue looks again before each try (billing.mjs) */ } // what the end decided to cancel, and has not, is not to be cancelled now
       const cancelled = (out && out.done) || [];
       throw e instanceof Refusal ? new Refusal(e.code, { ...(e.extra || {}), cancelled }) : new Refusal('server', { cancelled });
     }
