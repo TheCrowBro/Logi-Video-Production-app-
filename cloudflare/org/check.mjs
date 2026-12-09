@@ -20,7 +20,7 @@
 // checkKeptWeeks weeks, longer only while a ban stands).
 import { EMAILS } from '../../js/org/proto.js';
 import { memberOf } from '../../js/org/log.js';
-import { now, DAY, conf, limit, numberOf, modeOf, reply, no, refuse, meter, openText } from './secrets.mjs';
+import { now, DAY, conf, limit, numberOf, modeOf, reply, no, refuse, meter, team as inTeam, openText } from './secrets.mjs';
 import { send } from './mail.mjs';
 
 export const CONTACT = 'support@crowmade.app';
@@ -298,4 +298,25 @@ async function summary(m, s, t) {
     'The evidence and Lift ban are in your owner\'s page (tools/licence-generator.html, section 5, Licence checks).'];
   if (!m.takeNotice(t)) return false;
   return send(m.env, { to, ...para(`Vdex weekly licence check: ${many(s.checked, 'team', 'teams')} checked, ${s.flagged} flagged`, lines), key: 'vdex-org-check-' + day(t) });
+}
+
+/* ----------------------------------------------- the owner's tools ----------------------------------------------- */
+// admin.mjs `checks` and `lift`, once the owner's signed note has been checked there. → { status, body }
+const TID = /^t_[A-Za-z0-9_-]{22}$/, MID = /^m_[A-Za-z0-9_-]{16}$/, REF = /^[A-Za-z0-9_:.-]{1,40}$/;
+export async function ownerChecks(env, v) {
+  const bad = { status: 400, body: { error: 'bad-request' } };
+  if (v.op === 'checks') {
+    const r = await meter(env, 'check-list', {}); if (r.status !== 200) return { status: 500, body: { error: 'server' } };
+    const teams = [];
+    for (const row of r.body.teams.slice(0, 50)) { const a = await inTeam(env, row.tid, 'check', { x: { tid: row.tid }, b: { op: 'admin' } }).catch(() => null); teams.push({ ...row, admin: a && a.status === 200 ? a.body.admin || null : null }); }
+    return { status: 200, body: { ok: true, teams, bans: r.body.bans, codes: r.body.codes || [] } };
+  }
+  if (typeof v.tid === 'string') {
+    if (!TID.test(v.tid) || (v.mid !== undefined && (typeof v.mid !== 'string' || !MID.test(v.mid)))) return bad;
+    const r = await meter(env, 'check-lift', { tid: v.tid, ...(v.mid ? { mid: v.mid } : {}) }); if (r.status !== 200) return { status: 500, body: { error: 'server' } };
+    const t = await inTeam(env, v.tid, 'check', { x: { tid: v.tid }, b: { op: 'lift', ...(v.mid ? { mid: v.mid } : {}) } }).catch(() => null);
+    return { status: 200, body: { ok: true, team: t && t.status === 200 ? t.body : null } };
+  }
+  if (typeof v.ref === 'string' && REF.test(v.ref)) { const r = await meter(env, 'code-lift', { ref: v.ref }); return r.status === 200 ? { status: 200, body: { ok: true } } : { status: 500, body: { error: 'server' } }; }
+  return bad;
 }
