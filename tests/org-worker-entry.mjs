@@ -81,8 +81,8 @@ export class Team extends RealTeam {
       save(face, bill);
       return json({ ok: true, sub: s });
     }
-    if (p === '/_old') { // as a team made before the cancellation queue and the later indexes, woken afresh (nothing has run indexes())
-      for (const q of ['DROP TABLE IF EXISTS cancelq', 'DROP INDEX IF EXISTS wraps_did', 'DROP INDEX IF EXISTS tickets_kind']) this.state.storage.sql.exec(q);
+    if (p === '/_old') { // as a team made before the cancellation queue, the unread counts and the later indexes, woken afresh (nothing has run indexes())
+      for (const q of ['DROP TABLE IF EXISTS cancelq', 'DROP TABLE IF EXISTS unread', 'DROP INDEX IF EXISTS wraps_did', 'DROP INDEX IF EXISTS tickets_kind']) this.state.storage.sql.exec(q);
       this.indexed = false;
       return json({ ok: true, tables: tables(this) });
     }

@@ -25,6 +25,9 @@ const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
 const KEPT_AFTER_END = 7 * DAY; // how long an ended team's log stays, so its devices can verify the `end` entry (§7.6)
 const ENDING_MS = 15 * MIN, ENDING_RETRY = 10e3; // the longest an `end` may wait for Stripe, and when a refused write tries again (ending())
+// Each member's kept unread count of each room (roomsFor()), and how many new messages a sync counts before it keeps
+// the count again.
+const UNREAD_TABLE = 'CREATE TABLE IF NOT EXISTS unread (mid TEXT, room TEXT, mark INTEGER, lo INTEGER, upto INTEGER, n INTEGER, PRIMARY KEY (mid, room))', UNREAD_SAVE = 4;
 // While a team is read-only, only these operations are taken (§7.5 step 3).
 const READONLY_OPS = ['drop', 'remove', 'leave', 'uninvite', 'lapse', 'rotate', 'recovery', 'end'];
 // The membership changes an admin's device is never refused for the team's day of requests (count()); and the admin's
@@ -74,10 +77,10 @@ export class Team {
     this.indexes();
     this.has = true;
   }
-  // Indexes (and the cancellation queue) added after the first teams were made: made by schema(), and once by any object
+  // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
   // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
@@ -788,11 +791,29 @@ export class Team {
   archived(room) { return typeof room === 'string' && room.startsWith('b.') && !!this.one('SELECT 1 AS x FROM arch WHERE k = ?', room.slice(2)); }
   // `quiet`: also the rooms that have had no message yet but whose change counter an upload moved, at number 0 (the
   // export lists them, so a device can confirm a booking's copy at that counter: rulings-7, 9).
-  // A room's unread count is of its messages past the member's mark, found by the room's own range (never a read of
-  // every message the team has), and only in rooms whose number is past that mark; at most the newest unreadCounted.
+  // A room's unread count (§9.4): its messages by others, not deleted, past the member's mark, at first only among the
+  // room's newest unreadCounted. It is kept for each member and room (`unread`: the count `n` of what lies in (lo, upto],
+  // for the mark it was counted at), so a sync counts only the messages that came since it was kept: what a member has
+  // not read is never counted again, however many rooms and messages that is. A mark takes away what it passes
+  // (marks()), a deletion takes away the message (op_msg). Kept again once UNREAD_SAVE or more came since (a row
+  // written costs as much as a thousand read). A count kept at another mark (a team made before them) is counted again.
   roomsFor(me, { quiet = false } = {}) {
-    const unread = (room, seq, mark) => (seq > mark ? this.one('SELECT COUNT(*) AS n FROM msgs WHERE room = ? AND seq > ? AND mid != ? AND (f & 1) = 0', room, Math.max(mark, seq - limit('unreadCounted')), me.mid).n : 0);
     const read = Object.fromEntries(this.all('SELECT room, seq FROM reads WHERE mid = ?', me.mid).map(r => [r.room, r.seq]));
+    const kept = Object.fromEntries(this.all('SELECT room, mark, lo, upto, n FROM unread WHERE mid = ?', me.mid).map(r => [r.room, r]));
+    const count = (room, from, to) => this.one('SELECT COUNT(*) AS n FROM msgs WHERE room = ? AND seq > ? AND seq <= ? AND mid != ? AND (f & 1) = 0', room, from, to, me.mid).n;
+    const unread = (room, seq, mark) => {
+      if (seq <= mark) return 0;
+      const k = kept[room];
+      if (k && k.mark === mark && seq - k.upto <= limit('unreadCounted')) {
+        if (seq <= k.upto) return k.n;
+        const n = k.n + count(room, k.upto, seq);
+        if (seq - k.upto >= UNREAD_SAVE) this.sql.exec('UPDATE unread SET upto = ?, n = ? WHERE mid = ? AND room = ?', seq, n, me.mid, room);
+        return n;
+      }
+      const lo = Math.max(mark, seq - limit('unreadCounted')), n = count(room, lo, seq);
+      this.sql.exec('INSERT OR REPLACE INTO unread VALUES (?, ?, ?, ?, ?, ?)', me.mid, room, mark, lo, seq, n);
+      return n;
+    };
     const live = "NOT (room LIKE 'b.%' AND substr(room, 3) IN (SELECT k FROM arch))";
     const list = [...this.all('SELECT room, s, seq FROM rooms WHERE ' + live), ...(quiet ? this.all('SELECT room, 0 AS seq FROM roomv WHERE room NOT IN (SELECT room FROM rooms) AND ' + live).map(r => ({ ...r, s: scopeOfRoom(r.room) })) : [])];
     return list.filter(r => me.scopes.includes(r.s)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread(r.room, r.seq, read[r.room] || 0) }));
@@ -870,7 +891,7 @@ export class Team {
   op_msg(b, x) {
     const me = this.count(this.device(x)), t = now(), scope = typeof b.room === 'string' ? scopeOfRoom(b.room) : null;
     if (!scope || !B22.test(b.id) || !isInt(b.ver) || b.ver < 1 || !isInt(b.e) || (b.files !== undefined && (!Array.isArray(b.files) || b.files.length > LIMITS.messageFiles || !b.files.every(f => FID.test(f))))) refuse('bad-request');
-    const cur = this.one('SELECT seq, ver, mid, size, at, ct FROM msgs WHERE room = ? AND id = ?', b.room, b.id);
+    const cur = this.one('SELECT seq, ver, mid, f, size, at, ct FROM msgs WHERE room = ? AND id = ?', b.room, b.id);
     if (!me.scopes.includes(scope)) refuse('forbidden');
     if (this.archived(b.room)) refuse('not-found');
     // The same id and version twice answers the same seq, so the outbox can retry freely.
@@ -879,6 +900,7 @@ export class Team {
     if (b.ver === 1 ? !!cur : !cur || b.ver !== cur.ver + 1) refuse(cur || b.ver === 1 ? 'replay' : 'not-found');
     // Who may edit or delete: the message's author, or the admin.
     if (cur && cur.mid !== me.mid && !me.admin) refuse('forbidden');
+    if (cur && (cur.f & 1) && !(b.f & 1)) refuse('bad-request'); // a deleted message stays deleted (so it leaves the kept unread counts once)
     // The files it names are finished uploads by this member, for this room, in no other message.
     const fids = b.f & 1 ? [] : [...new Set(b.files || [])], had = cur ? this.all('SELECT fid FROM files WHERE room = ? AND msg = ?', b.room, b.id).map(r => r.fid) : [];
     // One the server no longer has (an upload no message named, deleted after 7 days) is `not-found` with why `file`
@@ -892,6 +914,7 @@ export class Team {
         this.sql.exec('INSERT OR REPLACE INTO rooms VALUES (?, ?, ?)', b.room, scope, seq);
         this.sql.exec('INSERT INTO msgs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.room, seq, b.id, 1, me.mid, b.e, b.f, ct.length, t, ct);
       } else this.sql.exec('UPDATE msgs SET ver = ?, e = ?, f = ?, size = ?, at = ?, ct = ? WHERE room = ? AND id = ?', b.ver, b.e, b.f, ct.length, t, ct, b.room, b.id);
+      if (cur && !(cur.f & 1) && (b.f & 1)) this.sql.exec('UPDATE unread SET n = n - 1 WHERE room = ? AND lo < ? AND upto >= ? AND mid != ? AND n > 0', b.room, cur.seq, cur.seq, cur.mid); // deleted: one fewer for those who counted it
       for (const fid of fids) this.sql.exec('UPDATE files SET msg = ? WHERE fid = ?', b.id, fid);
       for (const fid of gone) freed += this.forgetFile(fid);
       this.bump(b.room);
@@ -927,6 +950,13 @@ export class Team {
       const to = Math.min(seq, r.seq), was = this.one('SELECT seq FROM reads WHERE mid = ? AND room = ?', a.mid, room);
       if (was && was.seq >= to) continue;
       this.sql.exec('INSERT OR REPLACE INTO reads VALUES (?, ?, ?)', a.mid, room, to);
+      // The kept unread count loses what the mark passed: nothing to count when it reaches what was counted (the usual
+      // case), else only the part passed, which no later mark passes again.
+      const k = this.one('SELECT mark, lo, upto, n FROM unread WHERE mid = ? AND room = ?', a.mid, room);
+      if (k && k.mark === (was ? was.seq : 0)) {
+        if (to >= k.upto) this.sql.exec('UPDATE unread SET mark = ?, lo = ?, upto = ?, n = 0 WHERE mid = ? AND room = ?', to, to, to, a.mid, room);
+        else { const gone = to > k.lo ? this.one('SELECT COUNT(*) AS n FROM msgs WHERE room = ? AND seq > ? AND seq <= ? AND mid != ? AND (f & 1) = 0', room, k.lo, to, a.mid).n : 0; this.sql.exec('UPDATE unread SET mark = ?, lo = ?, n = ? WHERE mid = ? AND room = ?', to, Math.max(k.lo, to), Math.max(0, k.n - gone), a.mid, room); }
+      }
       this.broadcast({ t: FRAMES.read, room, seq: to }, o => o.mid === a.mid && o.did !== a.did);
     }
   }
@@ -1035,7 +1065,7 @@ export class Team {
     this.state.storage.transactionSync(() => {
       text = (this.one('SELECT COALESCE(SUM(size), 0) AS n FROM msgs WHERE room = ?', room) || { n: 0 }).n;
       for (const fid of fids) files += this.forgetFile(fid);
-      this.sql.exec('DELETE FROM msgs WHERE room = ?', room); this.sql.exec('DELETE FROM reads WHERE room = ?', room);   // (the room's row stays, with its number: see archived())
+      this.sql.exec('DELETE FROM msgs WHERE room = ?', room); this.sql.exec('DELETE FROM reads WHERE room = ?', room); this.sql.exec('DELETE FROM unread WHERE room = ?', room);   // (the room's row stays, with its number: see archived())
       this.sql.exec('INSERT OR REPLACE INTO arch VALUES (?, ?, ?, ?)', b.k, b.how, b.size, t);
     });
     this.addUsage(-text, -files);
@@ -1092,7 +1122,8 @@ export class Team {
     if (!this.kv('going')) this.put('going', { at: t, wipe: keepLog ? t + KEPT_AFTER_END : t });
     if (!(await removePrefix(this.env, `t/${tid}/`))) { await this.wake(Date.now() + 1e3); return false; }
     this.wrapsMoved();
-    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv']) this.sql.exec('DELETE FROM ' + table);
+    if (!this.indexed) this.indexes();
+    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv']) this.sql.exec('DELETE FROM ' + table);
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });

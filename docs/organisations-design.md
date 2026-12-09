@@ -1658,6 +1658,12 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
 - **A device counts unread itself** for rooms it holds messages for: messages after the mark, not its member's own,
   not deleted. For rooms it has not fetched it uses the server's `n` from the sync answer, which leaves deleted
   messages out too. A deletion arrives as a `msg` frame (or by the poll), and the count is worked out again at once.
+- **The server keeps its `n`** for each member and room (table `unread`, made by any team that lacks it the first time
+  it wakes): the count of what lies between two numbers, for the mark it was counted at. A sync counts only the
+  messages that came since (and keeps the count again once 4 or more came); a mark takes away only what it passes; a
+  deletion takes the message away from the counts that held it. So what a member has not read is never counted twice,
+  and a sync's unread work is the messages new since that member's last sync, not every room's unread rows. A count
+  is first made among the room's newest `unreadCounted` (1,000), and again so when more than that came since.
 - Where the counts show: on the Team tab (general plus bookings), on the Bookings tab and on each booking's row and
   Chat button (that booking), on the switch while the personal space shows. A mention shows `@` beside the number.
 - Counts are announced politely once (`announce('3 new messages in General')`), never for each message.
@@ -1668,7 +1674,8 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
 - An edit is the same `id` with `ver + 1`, new text, and `edited: { by, at }`. A deletion is `ver + 1` with the
   tombstone flag and no text or files. Both are signed by the device that made them.
 - **The server checks** who may: the token's member is the message's author, or the admin. It keeps the newest version
-  only, frees a deleted message's files, and sends a `msg` frame.
+  only, frees a deleted message's files, and sends a `msg` frame. A deleted message stays deleted: a later version
+  without the tombstone flag is `bad-request` (no device sends one; it keeps the kept unread counts right, §9.4).
 - **Every device checks** the same from the signature: the signer's member is the author or the admin at the head the
   message names. An admin's edit shows "edited by <admin>"; a deletion shows "Message deleted", or "deleted by <admin>".
 - **No going back** (SEC-10): a device keeps the highest version it has seen of every message (`floors`), for as long
