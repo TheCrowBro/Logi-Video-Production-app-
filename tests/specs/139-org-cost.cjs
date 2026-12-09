@@ -18,6 +18,18 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
   const adminOf = async (org, email, opts) => { const a = await org.person(email, opts); await a.signIn('start'); const r = await a.startTeam(); if (r.status !== 201) throw new Error('no team: ' + J(r.body)); return a; };
   const memberOf = async (org, admin, email, pages, opts) => { const inv = await admin.invite(email, pages, { mail: false }), p = await org.person(email, opts); await p.signIn('join'); await p.join(admin.tid, inv.mid); await admin.sync(); await admin.admit(p.req); await p.joined(); p.cursor = ''; return Object.assign(p, { inv }); };
   try {
+    /* ---------------- the design and the owner's guide say what bounds the cost (review 6, 11; §10.8, §16) ---------------- */
+    {
+      const fs = require('fs'), read = f => fs.readFileSync(path.join(REPO, f), 'utf8');
+      const design = read('docs/organisations-design.md'), guide = read('docs/organisations.md'), proto = read('js/org/proto.js');
+      const part = (from, to) => design.slice(design.indexOf(from), design.indexOf(to, design.indexOf(from)));
+      const s108 = part('### 10.8 ', '### 10.9 '), s16 = part('## 16. ', '## 17. ');
+      const KEYS = ['socketFramesBurst', 'socketFramesPerSecond', 'rotatesPerDay', 'unreadCounted', 'writesPerRequest', 'writeBytesPerRequest', 'adminReadsDay', 'buyTicketsDay', 'seatSubsMax'];
+      const unnamed = KEYS.filter(k => !new RegExp('\\b' + k + ':').test(proto) || !s108.includes('`' + k + '`'));
+      ok('§10.8 names every limit the cost review added, as it is in proto.js LIMITS', unnamed.length === 0, J(unnamed));
+      ok('§16.3 is the monthly cost of a team with the limits as they are, a heavy team\'s worst case included, and no longer says no team can cost more than it pays', /\| Heavy, worst case a paying admin can make \|/.test(s16) && /USD a month/.test(s16) && !/No\s+team can cost more than it pays/.test(s16), '');
+      ok('the owner\'s guide sets the rate-limiting rule on /org/ (600 a minute from one address, blocked a minute) and a budget alert before ORG=beta', /Rate limiting rules\*\*/.test(guide) && /\*\*600 requests\*\* in \*\*1 minute\*\*; action \*\*Block\*\*, for \*\*1 minute\*\*/.test(guide) && /\*\*Create budget alert\*\*/.test(guide) && guide.indexOf('Create budget alert') < guide.indexOf('Then `ORG=beta`'), '');
+    }
     const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });
     const ada = await adminOf(org, 'ada@cost1.example'), tid = ada.tid, peek = () => org.peek({ team: tid });
     const bob = await memberOf(org, ada, 'bob@cost2.example');

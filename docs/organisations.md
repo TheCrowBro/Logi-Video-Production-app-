@@ -123,8 +123,24 @@ You approve every step that publishes. Each later step needs the one before.
         stop such subscriptions by hand from your list.
       - **Do the `charge.*` events (refunds and disputes) reach the webhook under Managed Payments?** Refund a test
         payment and see the team turn read-only.
-6. Then `ORG=beta`, and run [the checklist](#your-beta-checklist-stage-b).
-7. Decided at the end of B: Stripe's written answers on tax (below). (The place is not a decision left for later: it
+6. **Two guards in Cloudflare, before `ORG=beta`** (they stay for `ORG=on`):
+   1. **A rate-limiting rule on `/org/`.** Cloudflare → the zone **crowmade.app** → **Security** → **WAF** →
+      **Rate limiting rules** → **Create rule**, named `vdex-org`. When incoming requests match: **URI Path**
+      **starts with** `/org/` (and, where the plan offers it, **Hostname** **equals** `vdex.crowmade.app`). Count by
+      **IP**; **600 requests** in **1 minute**; action **Block**, for **1 minute**. The Worker's own limits live in each
+      running copy of it: this rule is the bound across them all. A device's own allowance is 240 at once and then 4 a
+      second, so 600 a minute from one address leaves an office of a few devices room; you may lower it. On
+      Cloudflare's Free plan a rule counts over 10 seconds only, blocks for 10 seconds only and matches on the path
+      alone: there make it **100 requests in 10 seconds**, **Block** for **10 seconds** (the same rate). The Free plan
+      has one such rule: if the zone already uses it, say so before going on. (Workers Paid also offers a Rate
+      Limiting binding inside the Worker; it is not used.)
+   2. **A billing alert.** **Manage Account** → **Billing** → **Billable Usage** → **Create budget alert**: a name
+      (`vdex usage`), a threshold of **20 USD**, and your own address as the recipient. It emails you once in a billing
+      period when the spend beyond the 5 USD of Workers Paid passes 20 USD, and it stops nothing. (**Billing** →
+      **Spend Management** can also set a monthly limit on Workers or on Durable Objects that stops them when it is
+      reached: that would stop every team and the licence check too, so leave it unset unless you choose it.)
+7. Then `ORG=beta`, and run [the checklist](#your-beta-checklist-stage-b).
+8. Decided at the end of B: Stripe's written answers on tax (below). (The place is not a decision left for later: it
    is `eu`, set at step 2 before any team exists, and the server stays off without it.)
 
 ### C. Website and desktop
