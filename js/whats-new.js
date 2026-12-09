@@ -17,6 +17,35 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.10', date: '2026-12-08', big: true,
+    new: [
+      'Outside calendars: see your Google, Outlook or iCloud calendars on Vdex’s calendar. Bookings → ⋯ More → 📅 Outside calendars → ＋ Add a calendar, and paste the calendar’s private link (Google: Settings → the calendar → “Secret address in iCal format”; the sheet shows how for Outlook and iCloud). Add as many as you like; any calendar with an .ics or webcal:// link works.',
+      'Their events show in every view (Month, 2 weeks, Week, 3 days and Day) as grey “busy” blocks, each calendar in a colour you choose. Tap one to see it, and “＋ Make a booking from this” starts a booking with its title, dates, times, place and notes.',
+      'A booking that overlaps one of them says so: “⚠ Clashes with: …” on the booking’s page, and in the booking form as soon as you pick the dates.',
+      'On the iPhone app you can also show the calendars already on the phone, with nothing to paste.',
+      'Vdex reads them again every 15 minutes while it is open, and when you come back to it; ↻ Refresh now reads them at once. Each one can be switched off, renamed, recoloured or removed. Vdex never changes them.',
+    ],
+    changed: [
+      'A calendar’s private link is like a password to it: Vdex keeps it on your device only, never in a team’s data, a backup or a feedback email. On the website and the Android app, Vdex’s server fetches the calendar and passes it straight to your device, keeping nothing; the desktop and iPhone apps fetch it themselves.',
+    ],
+  },
+  {
+    version: '1.7.9', date: '2026-12-08', big: false,
+    changed: [
+      'Google Drive stays signed in: connect once more and Vdex renews the connection itself.',
+    ],
+  },
+  {
+    version: '1.7.8', date: '2026-12-07', big: true,
+    new: [
+      'Paste a date: when someone sends you a rough date (“Are you free Saturday 12th Dec for a wedding, 2pm till 10pm?”), copy their message and use Bookings → ⋯ More → 📋 Paste a date. Vdex says how it reads it (“Sat 12 Dec 2026 · 14:00–22:00”), warns if you are already booked then or if a date like 3/4 could be either way round (one tap swaps it), and Make a booking opens a new booking with the date and times filled in and the rest of the message in its notes. It reads days and months in words or numbers, ranges (15–17 Dec), weekdays (next Friday, tomorrow) and times (9am–5pm, 9 to 5, noon, morning).',
+      'Paste a whole schedule: several dated lines (“Dec 9: [CREW CALL] and [SHOOT] 261112_CORP_Podcast”, under headings) become a list of bookings to tick. The shoots are ticked, meetings and events are not, what Vdex already has is marked, and the same project on days in a row is one booking. Add them all in one go, with Undo.',
+      'The booking form has 📋 Paste date & time beside the start date: it fills in the date and times only.',
+      'Text shared into Vdex from another app that has a date in it offers 📅 New booking from this date.',
+      'Copy dates & times: a booking’s ⋯ More copies its days and times as text (“Wed 9 Dec 2026, 07:30–17:00”, with the title above and any edit days below), ready to paste into a message.',
+    ],
+  },
+  {
     version: '1.7.7', date: '2026-12-07', big: false,
     changed: [
       'Crew: a person’s emergency contact is now a button of its own, a full row under Call, Text and Email, that calls them (“🆘 Emergency: Sam Lee, partner”). A name with no phone shows as a line.',

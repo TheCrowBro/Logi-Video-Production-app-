@@ -4,7 +4,8 @@ import { parseMapLink, geocode } from './map.js';
 import { canChange } from './store.js';
 
 /*
- fields: [{ key, label, type, options, required, placeholder, list, rows, columns, empty, hint, missing }]
+ fields: [{ key, label, type, options, required, placeholder, list, rows, columns, empty, hint, missing, tool }]
+ tool(form): an element put under the box (a button that fills boxes of the form, as Paste date & time does)
  types: text tel email url number date time textarea select checks rows matrix place role
  validate(values): { key, message } for a box that cannot be saved as it is (the form stays open, the message on that
  box), or nothing. A select whose stored value is no longer among its options keeps it (named by `missing`).
@@ -148,7 +149,7 @@ export function openForm({ title, fields, values = {}, onSave, onDelete, saveLab
     }
 
     form.append(h('div', { class: 'field' + (['checks', 'rows', 'matrix', 'place'].includes(f.type) ? ' wide' : '') },
-      h('label', { for: id }, f.label, f.required && h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), control, f.hint && h('small', { class: 'muted' }, f.hint)));
+      h('label', { for: id }, f.label, f.required && h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), control, f.hint && h('small', { class: 'muted' }, f.hint), f.tool && f.tool(form)));
   });
 
   const { close } = sheet(title, form, { dismissOnBackdrop: false });

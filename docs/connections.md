@@ -13,7 +13,7 @@ Do the same on your other devices with the same account. That's all.
 
 | Service | How long the sign-in lasts | Where Vdex keeps its copy |
 |---|---|---|
-| **Google Drive** | About an hour at a time. Then one tap on **Sign in again**; if you're still signed in to Google, the window closes by itself | A private area of your Drive that only Vdex can see |
+| **Google Drive** | Stays signed in: Vdex renews the connection itself (from 1.7.9; connect once more after updating). Until you disconnect, or remove Vdex in your Google account | A private area of your Drive that only Vdex can see |
 | **iCloud** | About two weeks with *Keep me signed in* ticked, otherwise half an hour. Then one tap on **Sign in again** | Vdex's private space in your iCloud. It counts toward your iCloud storage, and it isn't a file in iCloud Drive |
 
 Until you tap, nothing is lost: your changes wait safely on the device and are copied as soon as you do.
@@ -67,7 +67,7 @@ After the browser or the computer has been restarted, Vdex needs your permission
 2. Tap **Get the subscription link** (Google Drive, Dropbox or OneDrive). With Nextcloud or another WebDAV server, Vdex keeps `vdex-bookings.ics` up to date in its folder there: share that file from your server (Nextcloud: *Share → Share link*) and use that link. With a synced folder on a computer, pick where the file goes and share it from your sync app as a direct-download link. iCloud keeps Vdex's copy private, so it gives no link to follow. With Google Drive, each device that changes bookings has to be allowed to update the feed file once: a device that has not been says so on this card, with a button that puts it right.
 3. Subscribe once: Google Calendar on the web *Other calendars → + → From URL*; Apple Calendar *File → New Calendar Subscription*; iPhone *Settings → Calendar → Accounts → Add Account → Other → Add Subscribed Calendar*; Outlook *Add calendar → Subscribe from web*. How often it refreshes is up to the calendar app.
 
-Two-way sync with Google Calendar is in the same panel: tap **Connect** and sign in, as above. (Outlook / Microsoft 365 two-way sync is not offered for now; an account connected before keeps working, and Microsoft asks again about once a day.) Google asks again about once an hour; when it does, Vdex says so, and **Sync now** in that panel carries on.
+Two-way sync with Google Calendar is in the same panel: tap **Connect** and sign in, as above. (Outlook / Microsoft 365 two-way sync is not offered for now; an account connected before keeps working, and Microsoft asks again about once a day.) Google stays signed in, as Drive does; if it ever asks again, Vdex says so, and **Sync now** in that panel carries on.
 
 ## Using your own developer apps
 

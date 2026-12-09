@@ -1053,6 +1053,29 @@ html[data-contrast=high] .bk-block, html[data-contrast=high] .bk-ev-any { border
   .bk-views, .bk-block, .bk-ev-any { border: 1px solid CanvasText; }
   .bk-view.on, .bk-grid-head.today .bk-daynum { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
+/* ------------------------------ outside calendars (js/outside-cal.js) ------------------------------
+   Another calendar's events: grey and read-only, a hatched tint with the calendar's own colour (--xc) as the stripe at
+   the side, so they never read as bookings; "free" ones fainter, with a dashed edge. */
+.mini.bk-xc { border-left-color: var(--xc); background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 16%, transparent) 0 4px, transparent 4px 8px); color: color-mix(in srgb, var(--muted) 55%, var(--text)); font-style: italic; }
+.dots i.bk-xc { box-sizing: border-box; background: transparent; border: 2px solid var(--xc); }
+.bk-block.bk-xc, .bk-ev-any.bk-xc { --tone: var(--xc); color: color-mix(in srgb, var(--muted) 45%, var(--text)); border-color: color-mix(in srgb, var(--muted) 45%, var(--card)); border-left-color: var(--xc);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 14%, var(--card)) 0 5px, var(--card) 5px 10px); }
+.bk-block.bk-xc .bk-block-title, .bk-ev-any.bk-xc .bk-any-text { font-weight: 600; font-style: italic; }
+.bk-xc.free, .mini.bk-xc.free { opacity: .7; border-style: dashed; border-left-style: solid; }
+.xc-swatch { display: inline-block; width: .8em; height: .8em; border-radius: 3px; background: var(--xc); vertical-align: -.05em; border: 1px solid var(--line); }
+.xc-colours { display: flex; flex-wrap: wrap; gap: 8px; }
+.xc-colour { width: var(--hit); height: var(--hit); border-radius: 50%; border: 2px solid var(--line); background: var(--xc); cursor: pointer; padding: 0; }
+.xc-colour.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--text); }
+.xc-cal .card-row { align-items: flex-start; } .xc-cal .xc-on { flex: none; } .xc-edit { margin-top: 8px; } .xc-edit > summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; }
+.xc-status { overflow-wrap: anywhere; } .xc-desc { max-height: 40vh; overflow: auto; overflow-wrap: anywhere; } .xc-how p { margin: 6px 0; }
+.linklike { display: inline; padding: 0; margin: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; text-align: left; }
+.xc-clash { margin-top: 4px; }
+@media (forced-colors: active) {
+  .mini.bk-xc, .bk-block.bk-xc, .bk-ev-any.bk-xc { border: 1px dashed CanvasText; background: Canvas; color: GrayText; }
+  .xc-swatch, .xc-colour, .dots i.bk-xc { forced-color-adjust: none; border-color: CanvasText; }
+  .xc-colour.on { outline: 3px solid Highlight; }
+}
+
 /* wide: one day's hours on the left, its bookings beside them, as the month has Next up */
 @media (min-width: 1000px) {
   .bk-dayview { display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto auto 1fr; column-gap: 28px; align-items: start; }
@@ -1431,3 +1454,23 @@ body:has(.prompter) .update-bar, body:has(.prompter) .licence-bar, body:has(.pro
 @media (max-width: 360px) { .org-switch { padding: 0 6px; } .org-switch-name { display: none; } .org-switch-chip { display: inline-flex; } }
 .tab-badge { flex: none; min-width: 1.7em; padding: 1px 6px; margin-right: 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .78rem; font-weight: 800; text-align: center; }
 /* ---- end org: people ---- */
+/* ---- Paste a date and Copy dates & times (js/paste-date.js, 1.7.8) ---- */
+.field .pd-fill { justify-self: start; align-self: flex-start; width: auto; margin-top: 6px; }
+.pd-sheet .pd-text, .pd-copy { width: 100%; box-sizing: border-box; resize: vertical; }
+.pd-sheet .card-row label { font-weight: 600; }
+.pd-reads { margin: 0; overflow-wrap: anywhere; }
+.pd-notes:empty { display: none; }
+.pd-ambiguous { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pd-listbox:empty { display: none; }
+.pd-list { gap: 10px; }
+.pd-group { display: grid; gap: 4px; }
+.pd-head { margin: 4px 0 0; font-weight: 700; color: var(--accent-text); }
+.pd-row { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.pd-row.pd-have { opacity: .8; }
+.pd-check { display: flex; align-items: flex-start; gap: 10px; min-height: var(--hit); cursor: pointer; min-width: 0; }
+.pd-check .pd-cb { flex: none; width: 22px; height: 22px; margin: 2px 0 0; }
+.pd-what { min-width: 0; overflow-wrap: anywhere; }
+.pd-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 32px; }
+.pd-chip { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: .75rem; font-weight: 700; letter-spacing: .02em; overflow-wrap: anywhere; }
+.pd-chip.pd-in { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
+.pd-split { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; }
