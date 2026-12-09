@@ -325,7 +325,7 @@ The privacy notice must list exactly these (§21.1). Nothing else is kept.
   which key version sealed it. Never its kind beyond the page, never its contents.
 - **For each chat message**: its room (the general room, or a booking's scrambled id), who posted it (the member id),
   when, its size class, its files' sizes. Never the text, names or file names.
-- **Read marks**: how far each member has read each room.
+- **Read marks**: how far each member has read each room, and how many messages there they have not read (kept so a sync need not count them again, §9.4).
 - **Counts**: how many quote and invoice numbers were handed out; bytes and requests used; devices' last day of use.
 - **Archived bookings**: for each, its scrambled id, whether the copy went to Drive or to a device, its size and the day.
 - **Billing**: Stripe's ids for the subscriptions, their dates and state. No card data.
