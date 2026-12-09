@@ -20,7 +20,8 @@
 // checkKeptWeeks weeks, longer only while a ban stands).
 import { EMAILS } from '../../js/org/proto.js';
 import { memberOf } from '../../js/org/log.js';
-import { now, DAY, conf, limit, numberOf, modeOf, reply, no, refuse, meter, team as inTeam, openText } from './secrets.mjs';
+import { now, DAY, conf, limit, numberOf, modeOf, reply, no, refuse, meter, team as inTeam, openText, sealText } from './secrets.mjs';
+import { b64u } from '../../js/org/keys.js';
 import { send } from './mail.mjs';
 
 export const CONTACT = 'support@crowmade.app';
@@ -218,6 +219,17 @@ export function checkMail(kind, d = {}) {
     `Vdex's weekly licence check found the same thing four weeks in a row, so ${many(d.n || 1, 'member', 'members')} of your team can no longer sign in to any team on Vdex: their email address, their devices and their desktop computers. What was found:`, ...found,
     'The rest of your team keeps working. You can still take that member out of the team, or keep them in until it is cleared.', HOW,
     `To contest it, reply to ${CONTACT}: a person reads every reply, looks at what was found, and can lift it.`]);
+  if (kind === 'code-warning' || kind === 'code-ban') {
+    const what = (Array.isArray(d.flags) ? d.flags : []).map(f => (f.kind === 'copies' ? `Copies of one installation of Vdex were found on ${many(f.n, 'occasion', 'occasions')} this week (its licence file copied to another computer).` : `${many(f.n, 'computer', 'computers')} came onto your licence code this week, in place of others or past the first week.`));
+    const lost = d.whole ? 'your licence code' : 'the computers that came onto your code in these weeks';
+    const how = 'Vdex looks only at the list of computers on your code (a short tag for each, never its name or what is on it) and when it changed. Replacing a computer now and then is normal and is not counted against you.';
+    if (kind === 'code-warning') return para('Vdex\'s weekly licence check found something on your desktop licence code', [
+      'Vdex checks each desktop licence code once a week for signs that it is shared. This week\'s check found:', ...what,
+      `This is week ${d.week || 1} of ${limit('checkWeeks')}. If the next ${many(left, 'weekly check', 'weekly checks')} still ${left === 1 ? 'finds' : 'find'} it, ${lost} will stop working with Vdex until we lift it. Nothing changes for now.`, how, `If this is your normal use (for example new computers), or you think the check is wrong, reply to ${CONTACT}: a person reads every reply and can clear it.`]);
+    return para('Vdex has stopped computers on your desktop licence code after four weekly checks', [
+      `Vdex's weekly licence check found the same thing four weeks in a row, so ${lost} can no longer use it${d.whole ? '' : ', and the code takes no new computer'}. What was found:`, ...what, how,
+      `To contest it, reply to ${CONTACT}: a person reads every reply, looks at what was found, and can lift it.`]);
+  }
   return null;
 }
 
@@ -228,8 +240,9 @@ export function meterTables(sql) {
   sql.exec('CREATE TABLE IF NOT EXISTS chk_bans (k TEXT PRIMARY KEY, tid TEXT, mid TEXT, ref TEXT, at INTEGER)');
   sql.exec('CREATE TABLE IF NOT EXISTS chk_teams (tid TEXT PRIMARY KEY, at INTEGER, streak INTEGER, flags TEXT, banned TEXT)');
   sql.exec('CREATE TABLE IF NOT EXISTS chk_meta (k TEXT PRIMARY KEY, v TEXT)');
+  sql.exec('CREATE TABLE IF NOT EXISTS chk_codes (ref TEXT PRIMARY KEY, next INTEGER, adds INTEGER, swaps INTEGER, stale INTEGER, tags TEXT, streak INTEGER, flags TEXT, banned INTEGER, mail TEXT)');
 }
-const KEY = /^[adic]:[A-Za-z0-9_:.-]{1,64}$/;
+const KEY = /^[adicn]:[A-Za-z0-9_:.-]{1,64}$/;
 const metaOf = (m, k) => { const r = m.one('SELECT v FROM chk_meta WHERE k = ?', k); return r ? JSON.parse(r.v) : null; };
 const metaPut = (m, k, v) => m.sql.exec('INSERT OR REPLACE INTO chk_meta VALUES (?, ?)', k, JSON.stringify(v));
 const sumOf = (m, t) => metaOf(m, 'sum') || { next: t + WEEK, since: t, checked: 0, flagged: 0, bans: 0 };
@@ -241,7 +254,7 @@ export const METER_OPS = {
     this.sql.exec("INSERT INTO mail VALUES (?, 'notice', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
     return true;
   },
-  // Whether any of these keys is banned: an address's hash (a:), a device (d:), a desktop install tag (i:), a code (c:).
+  // Whether any of these keys is banned: an address's hash (a:), a device (d:), a desktop install tag (i:), a code (c:), a code's new computers (n:).
   op_ban_peek(b) {
     const keys = (Array.isArray(b.keys) ? b.keys : []).filter(k => typeof k === 'string' && KEY.test(k)).slice(0, 8);
     const hit = keys.length ? this.one(`SELECT k FROM chk_bans WHERE k IN (${keys.map(() => '?').join(', ')}) LIMIT 1`, ...keys) : null;
@@ -265,7 +278,7 @@ export const METER_OPS = {
   op_check_list() {
     const teams = [...this.sql.exec('SELECT tid, at, streak, flags, banned FROM chk_teams ORDER BY at DESC LIMIT 200')].map(r => ({ ...r, flags: JSON.parse(r.flags), banned: JSON.parse(r.banned) }));
     const bans = [...this.sql.exec("SELECT substr(k, 1, 1) AS kind, tid, mid, ref, at FROM chk_bans ORDER BY at DESC LIMIT 1000")];
-    return reply({ teams, bans });
+    return reply({ teams, bans, codes: codeList(this) });
   },
   // The owner lifts a team member's ban (or every ban of the team): their address, devices and install tags may sign in again.
   op_check_lift(b) {
@@ -283,7 +296,8 @@ export async function meterAlarm(m, t) {
   const s = sumOf(m, t);
   if (t >= s.next && (await summary(m, s, t))) metaPut(m, 'sum', { next: nextAfter(s.next, t), since: t, checked: 0, flagged: 0, bans: 0 });
   else if (!metaOf(m, 'sum')) metaPut(m, 'sum', s);
-  return sumOf(m, t).next;
+  const codes = await codeChecks(m, t);
+  return Math.min(sumOf(m, t).next, codes);
 }
 // One email a week to the owner (ORG_CHECK_EMAIL, else support@crowmade.app): the week's counts and the teams on the
 // list, by id. The evidence and Lift ban are in the owner's tools.
@@ -299,6 +313,81 @@ async function summary(m, s, t) {
   if (!m.takeNotice(t)) return false;
   return send(m.env, { to, ...para(`Vdex weekly licence check: ${many(s.checked, 'team', 'teams')} checked, ${s.flagged} flagged`, lines), key: 'vdex-org-check-' + day(t) });
 }
+
+/* ------------------------------------------------ desktop codes ------------------------------------------------ */
+// A desktop licence code is checked the same way, once a week at its own random moment, by the Meter: what is noted
+// is what worker.mjs takeSeat() does to the code's list of computers anyway, counted for the week: a computer that
+// came onto the list past the code's first week (`add`; the first computers of a new code are not noted at all), one
+// that came on in place of another (`swap`), and a copy of an installation found (`stale`, licence.json copied to
+// another computer), with the short tags of the computers that came on (at most 8). Only while organisations are on.
+// A code found four weekly checks in a row: the computers that came on in those weeks are taken off its list, their
+// install tags banned, and the code takes no new computer (`n:`); when copies were found, the code itself (`c:`): every
+// computer is taken off and none may come on, as no computer can be told from its copy. Until the owner lifts it.
+// The buyer's address (from the code) is kept sealed, only to send the warning and the ban, and goes with the row.
+const CODE_EVENTS = new Set(['add', 'swap', 'stale']);
+const on = env => modeOf(env) !== 'off' && !!env.METER;
+export async function codeSeat(env, ref, ev, tag, mail) {
+  if (!on(env)) return;
+  try { await meter(env, 'code-note', { ref, ev, tag: cleanTag(tag), ...(mail ? { mail: await sealText(env, String(mail).trim().toLowerCase()) } : {}) }); } catch { /* the check is never in the way of a licence */ }
+}
+// Whether a computer may come onto this code: refused while the code or the computer's install tag is banned. Fails
+// open: a Meter that does not answer never stops a licence.
+export async function codeBanned(env, ref, tag) {
+  if (!on(env)) return false;
+  try { const r = await meter(env, 'ban-peek', { keys: ['c:' + ref, 'n:' + ref, ...(cleanTag(tag) ? ['i:' + tag] : [])] }); return r.status === 200 && r.body.banned === true; } catch { return false; }
+}
+// Whether a code's list has a computer that came on more than a week ago: before, its first computers are coming on.
+export const pastFirstWeek = list => list.some(c => c && typeof c.added === 'string' && Date.parse(c.added) < now() - WEEK);
+const seatTag = async id => b64u.enc(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('vdex-seat|' + id)))).slice(0, 12); // = worker.mjs tagOf
+const CODE_OPS = {
+  op_code_note(b, t) {
+    if (typeof b.ref !== 'string' || !REF.test(b.ref) || !CODE_EVENTS.has(b.ev)) return no('bad-request');
+    const r = this.one('SELECT * FROM chk_codes WHERE ref = ?', b.ref) || { next: firstAt(t), adds: 0, swaps: 0, stale: 0, tags: '[]', streak: 0, flags: '[]', banned: 0, mail: null };
+    const tags = JSON.parse(r.tags), tag = cleanTag(b.tag);
+    if (tag && b.ev !== 'stale' && !tags.includes(tag)) tags.push(tag);
+    const mail = typeof b.mail === 'string' && b.mail.length < 400 ? b.mail : r.mail;
+    this.sql.exec('INSERT OR REPLACE INTO chk_codes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.ref, r.next, r.adds + (b.ev === 'add'), r.swaps + (b.ev === 'swap'), r.stale + (b.ev === 'stale'), JSON.stringify(tags.slice(-8)), r.streak, r.flags, r.banned, mail);
+    return reply({ ok: true });
+  },
+  // The owner lifts a code's ban: the code, and the computers taken off it, may come on again.
+  op_code_lift(b) {
+    if (typeof b.ref !== 'string') return no('bad-request');
+    this.sql.exec('DELETE FROM chk_bans WHERE ref = ?', b.ref); this.sql.exec('DELETE FROM chk_codes WHERE ref = ?', b.ref);
+    return reply({ ok: true });
+  },
+};
+const codeList = m => [...m.sql.exec('SELECT ref, next, streak, flags, banned FROM chk_codes WHERE streak > 0 OR banned = 1 ORDER BY ref LIMIT 200')].map(r => ({ ...r, flags: JSON.parse(r.flags), banned: !!r.banned }));
+// The codes due for their weekly check. → when the next is due
+async function codeChecks(m, t) {
+  for (const r of [...m.sql.exec('SELECT * FROM chk_codes WHERE next <= ? LIMIT 50', t)]) {
+    const flags = [], moved = r.adds + r.swaps;
+    if (moved >= limit('checkCodeNew')) flags.push({ kind: 'code', n: moved });
+    if (r.stale >= limit('checkCodeCopies')) flags.push({ kind: 'copies', n: r.stale });
+    const streak = flags.length ? r.streak + 1 : 0, banning = streak >= limit('checkWeeks') && !r.banned;
+    let banned = r.banned;
+    if (banning) {
+      const tags = JSON.parse(r.tags), whole = flags.some(f => f.kind === 'copies');
+      for (const k of whole ? ['c:' + r.ref] : ['n:' + r.ref, ...tags.map(x => 'i:' + x)]) m.sql.exec('INSERT OR REPLACE INTO chk_bans VALUES (?, NULL, NULL, ?, ?)', k, r.ref, t);
+      if (m.env.LICENCES) { // the computers that came on (or all) are taken off the code's list
+        const rec = await m.env.LICENCES.get('c:' + r.ref, 'json').catch(() => null);
+        if (rec && Array.isArray(rec.computers)) {
+          const keep = []; for (const c of rec.computers) if (!whole && !tags.includes(c && c.id ? await seatTag(c.id) : c && c.tag)) keep.push(c);
+          await m.env.LICENCES.put('c:' + r.ref, JSON.stringify({ ...rec, computers: keep }));
+        }
+      }
+      banned = 1;
+      const s = sumOf(m, t); s.bans++; metaPut(m, 'sum', s);
+    }
+    if (flags.length && r.mail && m.takeNotice(t)) {
+      const to = await openText(m.env, r.mail);
+      if (to) await send(m.env, { to, ...checkMail(banning ? 'code-ban' : 'code-warning', { flags, week: streak, whole: flags.some(f => f.kind === 'copies') }), key: 'vdex-code-check-' + r.ref + '-' + r.next }).catch(() => false);
+    }
+    if (!flags.length && !banned) m.sql.exec('DELETE FROM chk_codes WHERE ref = ?', r.ref);
+    else m.sql.exec('UPDATE chk_codes SET next = ?, adds = 0, swaps = 0, stale = 0, tags = ?, streak = ?, flags = ?, banned = ? WHERE ref = ?', nextAfter(r.next, t), '[]', banning ? 0 : streak, JSON.stringify(flags), banned, r.ref);
+  }
+  const n = m.one('SELECT MIN(next) AS n FROM chk_codes'); return n && n.n ? n.n : Infinity;
+}
+Object.assign(METER_OPS, CODE_OPS);
 
 /* ----------------------------------------------- the owner's tools ----------------------------------------------- */
 // admin.mjs `checks` and `lift`, once the owner's signed note has been checked there. → { status, body }
