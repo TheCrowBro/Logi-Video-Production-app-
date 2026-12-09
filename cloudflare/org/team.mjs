@@ -269,16 +269,18 @@ export class Team {
       console.error('org team live server ' + (this.tid || '')); return no('server');
     }
   }
-  // From a device: `mark` only (§9.8). Anything else is ignored; a frame too large to be one closes the socket.
-  // Every frame but `ping` wakes this object and is billed, so a socket has a budget of frames (a bucket that refills),
-  // and is closed (1008) past it; and a mark counts against the team's day and the member's quarter, as POST read does:
-  // once they are used, the mark is refused by closing the socket (the device then polls, and its ticket waits too).
+  // From a device: `mark` only (§9.8): `{ t: 'mark', room, seq }`, a room's name and a whole number. Every frame but
+  // `ping` (answered by the runtime) wakes this object and is billed, so anything else closes the socket at once (1008
+  // `bad-frame`: no device sends it, and it would count for nothing), as does a frame too large to be a mark; a socket
+  // has a budget of frames (a bucket that refills), and is closed (1008) past it; and a mark counts against the team's
+  // day and the member's quarter, as POST read does: once they are used, the mark is refused by closing the socket (the
+  // device then polls, and its ticket waits too).
   webSocketMessage(ws, text) {
     if (modeOf(this.env) !== 'on' && modeOf(this.env) !== 'beta') { this.frame(ws, { t: FRAMES.bye, code: 'closed' }); try { ws.close(1000, 'closed'); } catch { /* gone */ } return; }
     if (!this.frameOk(ws)) { try { ws.close(1008, 'busy'); } catch { /* gone */ } return; }
     if (typeof text !== 'string' || text.length > 200) { try { ws.close(1009, 'too large'); } catch { /* gone */ } return; }
-    let f, a; try { f = JSON.parse(text); a = ws.deserializeAttachment(); } catch { return; }
-    if (!f || f.t !== FRAMES.mark || !a) return;
+    let f, a; try { f = JSON.parse(text); a = ws.deserializeAttachment(); } catch { f = null; }
+    if (!isObj(f) || f.t !== FRAMES.mark || typeof f.room !== 'string' || !scopeOfRoom(f.room) || !isInt(f.seq) || f.seq < 0 || !a) { try { ws.close(1008, 'bad-frame'); } catch { /* gone */ } return; }
     const st = this.log(); if (!st || st.ended || memberOf(st, a.did) !== a.mid) return;
     if (!this.indexed) this.indexes();
     try { this.count({ mid: a.mid, admin: false }); } catch (e) { if (!(e instanceof Refusal)) throw e; try { ws.close(1008, 'busy-day'); } catch { /* gone */ } return; }

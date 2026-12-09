@@ -45,11 +45,19 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       // A socket's frames have a budget (here 10 at once): past it the socket is closed with 1008, whatever the frames are.
       await org.set({ limits: { socketFramesBurst: 10 } });
       const s2 = await bob.live(); await s2.wait('hello'); await sleep(100);
-      for (let i = 0; i < 9; i++) s2.send('x'); await sleep(300);
+      for (let i = 0; i < 9; i++) s2.send({ t: 'mark', room: 'g', seq: 1 }); await sleep(300);
       const within = !s2.closed;
-      for (let i = 0; i < 30; i++) s2.send('x'); await sleep(400);
-      ok('a socket\'s frames have a budget: within it nothing happens; a flood of frames (anything, not only marks) closes the socket with 1008', within && !!s2.closed && s2.closed.code === 1008, J([within, s2.closed]));
+      for (let i = 0; i < 30; i++) s2.send({ t: 'mark', room: 'g', seq: 1 }); await sleep(400);
+      ok('a socket\'s frames have a budget: within it nothing happens; a flood of frames (marks too) closes the socket with 1008', within && !!s2.closed && s2.closed.code === 1008, J([within, s2.closed]));
       await org.set({ limits: { socketFramesBurst: null } });
+      // A frame that is not a read mark (the one thing a device sends there; `ping` is answered by the runtime and never
+      // reaches the object) closes the socket at once: each wakes the object and is billed, and would count for nothing.
+      const bad = [];
+      for (const f of ['x', { t: 'hello' }, { t: 'mark', room: 7, seq: 1 }, { t: 'mark', room: 'g', seq: 'a' }, { t: 'mark', room: 'g' + 'x'.repeat(30), seq: 1 }]) {
+        const sb = await bob.live(); await sb.wait('hello'); const n0 = (await peek()).counted;
+        sb.send(f); await sleep(250); bad.push([!!sb.closed && sb.closed.code, (await peek()).counted - n0]); sb.close();
+      }
+      ok('a frame that is not a valid read mark (not JSON, another type, a room or number of the wrong kind) closes the socket at once (1008) and counts nothing', bad.every(([code, n]) => code === 1008 && n === 0), J(bad));
       // With the team's day used up, a mark is refused like any request: the socket is closed, and nothing is counted.
       const s3 = await bob.live(); await s3.wait('hello'); const c2 = (await peek()).counted;
       await org.set({ limits: { requestsDay: c2 } });

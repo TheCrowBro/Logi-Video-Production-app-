@@ -1758,7 +1758,10 @@ Frames are JSON text, `{ t: <a name from FRAMES>, … }`:
 | `bye` | `code` | `replaced`: stops, without reconnecting. `closed`: shows teams paused. Any other code only makes the device pull: it believes the log, not the frame (§7.6). The server sends `removed` both to a dropped device and to a member whose pages changed (there is no other code): either way the device pulls, and decides from the verified log alone |
 
 From the device: `mark` (`{ room, seq }`) only. Everything else a device sends goes over HTTPS, so there is one way to
-send, with one outbox.
+send, with one outbox. A frame that is not a mark (not JSON, another type, a room that is no room's name, a number
+that is not whole) closes the socket at once (`1008 bad-frame`): every frame but `ping` wakes the team's object and is
+billed, and such a frame would count for nothing against the day. `ping` is answered by the runtime and never reaches
+the object.
 
 **The polling fallback, which really polls** (`live.js`).
 
@@ -2050,7 +2053,7 @@ All numbers are in `proto.js` (`LIMITS`, `QUOTA`, `EMAILS`).
 | A requester with no sign-in | 30 requests a minute, 300 a day; 5 code emails a day; 3 start codes a day; 3 join requests an hour, 6 a day; while `ORG_PLAN` is `free`, 1 free trial in 30 days | `busy` with `retry` |
 | An address | 5 codes an hour, 4 a day; 5 tries a code; 5 open invitations | (silent), `tries` |
 | A device | A bucket of 240 requests, refilled 4 a second. Chunk and export requests have a bucket of their own, 60 a minute, so a big upload cannot starve the rest | `busy` with `retry`; the device waits and retries, up to 30 s |
-| A live-chat socket | One a device (`socketsPerDevice`). 60 frames at once, then one a second (`socketFramesBurst`, `socketFramesPerSecond`): every frame wakes the team's object and is billed, counted or not. A read mark sent over it counts against the team's day as a request does | closed `1008 busy` past the frames; `1008 busy-day` past the day |
+| A live-chat socket | One a device (`socketsPerDevice`). 60 frames at once, then one a second (`socketFramesBurst`, `socketFramesPerSecond`): every frame wakes the team's object and is billed. A frame that is not a valid read mark closes it at once; a read mark counts against the team's day as a request does, so a socket's billed frames are the day's requests plus at most one bucket | closed `1008 bad-frame` at a frame that is not a mark; `1008 busy` past the frames; `1008 busy-day` past the day |
 | A member | 5 devices; 20 open uploads; 3 waiting join requests | `devices`, `busy` |
 | A team | Requests a day: trial 5,000, paid 100,000, read-only 1,000. **A request counts against a team only once the object has found the token's device in its log.** Requests refused as `removed`, `forbidden` or `unauthorised`, and join requests by people not yet in the team, count against the requester (SEC-02); after 20 refusals in a day from one sign-in the Worker answers without calling the object. **One member** (all their devices together, so more devices are not more of the day) may use at most a quarter of the team's day (`deviceShareOfDay`). **What an admin's device needs to put the team right is counted but never refused** for the day, the quarter or the brake: log requests whose entries are all `drop`, `remove`, `lapse`, `uninvite`, `rotate`, `pages` or `end` (`DAY_FREE_OPS`). **An admin's `sync` and reading of the log** have an allowance of their own past the day (or the quarter): 2,000 a day (`adminReadsDay`), then `busy-day`. **Nor are an admin's billing look and the ticket for Buy** (`BILL_FREE_HOOKS`; the pass is only for an admin's device, so a member's billing look counts and can be refused), so a team that has used its day can still pay. The Meter is told at most the team's own day (`reqs()`), so these never count twice against the brakes | `busy-day` |
 | A team | Text: trial 50 MiB, paid 500 MiB. Files: trial 500 MiB, paid 25 GiB plus 2 GiB for each extra seat. A file: 200 MiB | `quota-text`, `quota-files`, `file-size` |
