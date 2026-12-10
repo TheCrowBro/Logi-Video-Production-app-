@@ -312,6 +312,8 @@ export function meterTables(sql) {
   // A case for the owner (`m:<team>:<member>` or `c:<code ref>`): when it opened, what a ban would put on the ban list,
   // and each week's evidence (kinds and counts). One per member or code; it goes when decided or closed by itself.
   sql.exec('CREATE TABLE IF NOT EXISTS chk_cases (id TEXT PRIMARY KEY, tid TEXT, mid TEXT, ref TEXT, at INTEGER, keys TEXT, weeks TEXT)');
+  // `retry`: when a case due to close by itself is next tried, after its team did not answer (caseLapses).
+  try { sql.exec('ALTER TABLE chk_cases ADD COLUMN retry INTEGER'); } catch { /* there already */ }
   sql.exec('CREATE TABLE IF NOT EXISTS chk_codes (ref TEXT PRIMARY KEY, next INTEGER, adds INTEGER, swaps INTEGER, stale INTEGER, tags TEXT, streak INTEGER, flags TEXT, banned INTEGER, mail TEXT)');
   // A computer let go this week (`frees`: a seat a new computer may then take, which is what counts), the code's seats,
   // and an email owed to the buyer (`owe`: a warning or ban not sent yet, for want of a notice or Resend failing).
@@ -329,7 +331,7 @@ function caseNote(m, id, { tid = null, mid = null, ref = null, at, keys, weeks }
   const r = m.one('SELECT * FROM chk_cases WHERE id = ?', id), was = r ? JSON.parse(r.weeks) : [], ats = new Set(was.map(w => w.at));
   const all = [...was, ...(Array.isArray(weeks) ? weeks : []).filter(w => w && Number.isFinite(w.at) && !ats.has(w.at)).map(w => ({ at: w.at, flags: (Array.isArray(w.flags) ? w.flags : []).slice(0, 20) }))].slice(-12);
   const k = (Array.isArray(keys) ? keys : []).filter(x => typeof x === 'string' && KEY.test(x)).slice(0, 40);
-  m.sql.exec('INSERT OR REPLACE INTO chk_cases VALUES (?, ?, ?, ?, ?, ?, ?)', id, tid, mid, ref, r ? r.at : Math.min(Number(at) || t, t), JSON.stringify(k.length || !r ? k : JSON.parse(r.keys)), JSON.stringify(all).slice(0, 16000));
+  m.sql.exec('INSERT OR REPLACE INTO chk_cases (id, tid, mid, ref, at, keys, weeks, retry) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, tid, mid, ref, r ? r.at : Math.min(Number(at) || t, t), JSON.stringify(k.length || !r ? k : JSON.parse(r.keys)), JSON.stringify(all).slice(0, 16000), r ? r.retry ?? null : null);
   if (!r) { const s = sumOf(m, t); s.opened++; metaPut(m, 'sum', s); }
 }
 // A case decided or closed by itself: off the list, and into the owner's log of decisions (the last 100).
@@ -419,18 +421,19 @@ export async function meterAlarm(m, t) {
 }
 // Cases nobody decided within CASE_DAYS close by themselves as dismissed: nothing is banned, the member's (or code's)
 // count starts again, and the admin (or buyer) is told there is nothing to act on. A team that does not answer is
-// asked again an hour on. → when the next case is due
+// asked again an hour on (the case's `retry`), never at every alarm. → when the next case is due
 async function caseLapses(m, t) {
-  let later = false;
-  for (const k of [...m.sql.exec('SELECT * FROM chk_cases WHERE at <= ? ORDER BY at LIMIT 20', t - caseDays() * DAY)].map(caseRow)) {
+  const days = caseDays() * DAY;
+  for (const k of [...m.sql.exec('SELECT * FROM chk_cases WHERE at <= ? AND (retry IS NULL OR retry <= ?) ORDER BY at LIMIT 20', t - days, t)].map(caseRow)) {
     if (k.tid) {
       const r = await inTeam(m.env, k.tid, 'check', { x: { tid: k.tid }, b: { op: 'decide', mid: k.mid, ban: false } }).catch(() => null);
-      if (!r || r.status !== 200) { later = true; continue; }
+      if (!r || r.status !== 200) { m.sql.exec('UPDATE chk_cases SET retry = ? WHERE id = ?', t + HOUR, k.id); continue; }
     } else await codeDecide(m, k, false, t);
     caseClose(m, k, 'lapsed', t);
   }
-  const n = m.one('SELECT MIN(at) AS at FROM chk_cases');
-  return Math.min(n && n.at ? n.at + caseDays() * DAY : Infinity, later ? t + HOUR : Infinity);
+  // Each case is next due when it closes by itself, or, once its team did not answer, at its retry.
+  const n = m.one('SELECT MIN(MAX(at + ?, COALESCE(retry, 0))) AS at FROM chk_cases', days);
+  return n && n.at ? n.at : Infinity;
 }
 // One email a week to the owner (ORG_CHECK_EMAIL, else support@crowmade.app): the week's counts, the open cases that
 // wait for the owner's decision and those that closed undecided, and the teams on the list, by id. The evidence, Ban,

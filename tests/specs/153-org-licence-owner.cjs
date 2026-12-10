@@ -14,6 +14,8 @@
 //   f  a case nobody decides closes by itself after 7 days, as dismissed: nothing banned, the count from zero, the
 //      admin told; the next summary lists it among those closed undecided
 //   g  one case per member: while it is open the weekly checks go on and add their evidence to it, no second case
+//   h  a case due to close by itself whose team does not answer is tried again an hour on, not at every alarm (the
+//      Meter's alarm is not set a second on), and closes once the team answers
 // ORG153=<letters> runs some groups only (a and b go together).
 const path = require('path'), fs = require('fs');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -171,6 +173,20 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       await at(Math.max(skew, meta.next - Date.now() + 1000)); await org.alarm({ meter: 1 }); await org.settle();
       const s = org.mail.slice(before).filter(z => /^Vdex weekly licence check: /.test(z.subject));
       ok('the owner\'s summary lists the open cases, waiting for Ban or Dismiss, with the day each closes by itself; no address', s.length === 1 && /cases? to decide/.test(s[0].subject) && /Open cases, waiting for your Ban or Dismiss/.test(s[0].text) && s[0].text.includes('- case ' + k.id + ': team ' + t.tid + ', member ' + x.mid) && /closes as dismissed on \d{4}-\d\d-\d\d/.test(s[0].text) && !s[0].text.includes(t.email), J(s.map(z => z.text)));
+    }
+
+    /* ---------------------------------------- h ---------------------------------------- */
+    if (want('h')) {
+      const { t, k } = await caseOf();
+      await org.set({ fail: ['team:check'] });
+      await at(skew + 7 * DAY + HOUR); const r1 = await org.alarm({ meter: 1 }); const in1 = r1.next - Date.now();
+      const r2 = await org.alarm({ meter: 1 }); const in2 = r2.next - Date.now();
+      const still = ((await org.peek({ meter: 1 })).chk.cases || []).some(z => z.id === k.id);
+      ok('a case due to close by itself whose team does not answer stays open, and the Meter\'s alarm comes back later (an hour on), not a second on', still && in1 > 4 * 60e3 && in2 > 4 * 60e3, J([still, in1, in2]));
+      await org.set({ fail: [] });
+      await at(skew + HOUR + 60e3); await org.alarm({ meter: 1 }); await org.flush(); await org.settle();
+      const l = await admin({ op: 'checks' });
+      ok('…once the team answers, the case closes as dismissed and the admin is told', !(l.body.cases || []).some(z => z.id === k.id) && l.body.decided.some(z => z.id === k.id && z.how === 'lapsed') && closed(t).length === 1, J([l.body.cases, l.body.decided]));
     }
 
     const lines = stops.flatMap(h => h.logs.map(l => l.message)).join('\n');
