@@ -97,6 +97,13 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     ok('a role change reads as one: changed the role of Bea, role: freelancer, team chat (not as a change of pages)', has(/changed the role of “TEAM-SECRET bea\.actui” · role: freelancer, team chat$/) && !r.lines.some(l => /changed the pages of “TEAM-SECRET bea\.actui” · pages: none/.test(l)), J(r.lines.slice(0, 5)));
     ok('…a guest\'s invitation says so, with the day it ends', has(new RegExp('invited “TEAM-SECRET gil” · as a guest until ' + until7 + '; pages: bookings$')), J(r.lines.slice(0, 5)));
     ok('…and a change of pages that keeps the role is still a change of pages', has(/changed the pages of “TEAM-SECRET bea\.actui” · pages: bookings, crew$/), J(r.lines.slice(0, 5)));
+    // a department's chat (B2): its files' entries name the department, from team:main's depts
+    const rt = await a.page.evaluate(async () => {
+      const D = await import('./js/org/depts.js'), P = await import('./js/org/proto.js'), d = await D.save(O.team, { name: 'TEAM-SECRET Grips' }); await O.settle();
+      const x = O.team._, acts = O.act.filesActs(x, P.roomOfDept(d.id), { id: 'm1', ver: 1, files: [{ fid: 'f1', name: 'plan.pdf' }] }, null);
+      return { named: O.act.roomTitle(x, P.roomOfDept(d.id)), gone: O.act.roomTitle(x, 'd.' + 'Z'.repeat(22)), general: O.act.roomTitle(x, 'g'), t: acts[0] && acts[0].t };
+    });
+    ok('a department\'s room is named by the department (an unknown one: a department)', rt.named === 'TEAM-SECRET Grips' && rt.t === 'TEAM-SECRET Grips' && rt.gone === 'a department' && rt.general === 'General', J(rt));
     ok('nothing the log holds reached the server in a form it can read', !/TEAM-SECRET/.test(J(await org.peek({ team: await a.page.evaluate(() => O.team.tid) }))));
     for (const d of [a, b]) ok('no page error on ' + d.ip, d.errors.length === 0, J(d.errors));
     void beaMid;
