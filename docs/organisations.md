@@ -465,6 +465,14 @@ they wait for it to open.
   2,560) and leave out where it was taken; other files are packed without losing a byte, and a teammate gets back
   exactly what was picked (checked against a hash). Original sends every file as it is. Anyone can choose another level for one message, and the sender is told what was saved.
   Videos and PDFs are not made smaller yet.
+- **Freelancers and guests.** Besides members, the admin can invite a **freelancer** (sees only the bookings their crew
+  card is on, never money or rates, never the team's people beyond the names on those bookings; changes nothing; takes a
+  seat; the team's chat only if the admin ticks it, which also shows them the member list) or a **guest** (read-only, the
+  pages the admin ticks, never Money, and bookings the admin picks, for up to 90 days, then taken out by themselves;
+  free, at most 5 at once). Set in the invitation and later in the member's **Role and sharing**. Their devices are
+  given only the keys of what they may see, and the bookings shared with them are sealed to their devices by the admin's
+  Vdex, at most a minute after a change while the admin's Vdex is open. Roles can be given only once every device in the
+  team runs a Vdex that reads them. A freelancer is in one team at a time, like everyone (decision 7).
 - **A person can add at most about 4 devices in one day**: each new device needs a sign-in code, and an address gets 4
   codes a day (for a team that has not paid, its addresses together get 3 codes a day), and the service's share of
   codes for the day can run out for everyone. The screens say so, and when to try again.

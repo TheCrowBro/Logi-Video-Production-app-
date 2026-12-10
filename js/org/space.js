@@ -159,6 +159,10 @@ function makeTeam(x) {
     get name() { return x.name; },
     get smaller() { return x.smaller || SMALLER_LEVELS[0]; },   // the team's level for photos and files (team:main; §9.6.1)
     // May a file be packed and carry its hash? Only once every device of the team has said it reads them (§9.6.1).
+    // May a freelancer or guest be given? Only once every device of the team has said it reads them (B2, §13.6).
+    get rolesReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROLE_READS)); },
+    // What is shared with this device's freelancer or guest (B2, §13.7): the bookings, opened, by date.
+    shared: () => [...(x.shared || new Map()).values()].map(v => clone(v.content)).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.title).localeCompare(String(b.title))),
     get packs() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= FILE_READS)); },
     get me() { const m = mine(); return { mid: x.mid(), did: x.me.did, role: m ? m.role : null, pages: m ? (m.role === 'admin' ? [...PAGES] : [...m.pages]) : [], safety: x.safety.get(x.me.did) || '' }; },
     get state() { return x.state; },
@@ -181,6 +185,7 @@ function makeTeam(x) {
       const st = x.state, out = Object.keys(st.members).filter(mid => st.members[mid].state !== 'gone').map(mid => {
         const m = st.members[mid], d = x.dir.get(mid) || {};
         return { mid, name: d.name || '', email: d.email || '', role: m.role, pages: m.role === 'admin' ? [...PAGES] : [...m.pages], state: m.state, ...(m.exp ? { exp: m.exp } : {}), ...(m.link ? { link: !m.link.used } : {}),
+          ...(m.until ? { until: m.until } : {}), ...(m.chat ? { chat: true } : {}), ...(typeof d.crew === 'string' && d.crew ? { crew: d.crew } : {}), ...(Array.isArray(d.shares) ? { shares: [...d.shares] } : {}), // (B2)
           devices: Object.keys(m.devices).map(did => ({ did, label: (x.devs.get(did) || {}).label || '', kind: (x.devs.get(did) || {}).kind || '', safety: x.safety.get(did) || '', me: did === x.me.did })) };
       });
       return out.sort((a, b) => (a.role === 'admin' ? -1 : b.role === 'admin' ? 1 : 0));
@@ -225,10 +230,14 @@ function makeTeam(x) {
     // while the team exists. null: offline.
     async keeping() { try { return (await x.req('keep', { quiet: true })).keep; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'server', 'not-ready', 'closed'].includes(e.code)) return null; throw e; } },
     admin: {
-      async invite({ email, name: person = '', pages = [], link = false, mail = true }) {
-        const prep = await x.req('invitePrepare', { body: { email } }), mid = newMid(), made = link ? await newLink({ tid: x.tid, mid }) : null, grant = cleanPages(pages);
-        const r = await logOp(() => ({ op: 'invite', body: { mid, ah: prep.ah, pages: grant, exp: Date.now() + LIMITS.invitationDays * TIMES.day - 60e3, ...(made ? { link: made.pub } : {}) },
-          extra: { ...(made ? { pack: made.pack, wraps: next => x.sync.wrapsFor(next, scopesFor('member', grant).flatMap(s => Object.keys((x.ring[s] || { keys: {} }).keys).map(Number).sort((a, b) => b - a).map(e => ({ s, e, to: 'link:' + mid }))).slice(0, LIMITS.wrapsBatch)) } : {}), ...(mail && prep.mail ? { mail: { mid, email } } : {}) } }));
+      // `role`, `chat`, `days` (B2): a freelancer (no page; the team's chat if `chat`) or a guest (the pages given, for
+      // `days`); given only once every device of the team reads them (t.rolesReady).
+      async invite({ email, name: person = '', pages = [], link = false, mail = true, role = 'member', chat = false, days = 0 }) {
+        const grant = roleGrant({ role, pages, chat, days });
+        if (grant.role && !t.rolesReady) throw new ApiError('roles', { status: 409 });
+        const prep = await x.req('invitePrepare', { body: { email } }), mid = newMid(), made = link ? await newLink({ tid: x.tid, mid }) : null;
+        const r = await logOp(() => ({ op: 'invite', body: { mid, ah: prep.ah, ...grant, exp: Date.now() + LIMITS.invitationDays * TIMES.day - 60e3, ...(made ? { link: made.pub } : {}) },
+          extra: { ...(made ? { pack: made.pack, wraps: next => x.sync.wrapsFor(next, scopesFor(grant.role || 'member', grant.pages, grant.chat).flatMap(s => Object.keys((x.ring[s] || { keys: {} }).keys).map(Number).sort((a, b) => b - a).map(e => ({ s, e, to: 'link:' + mid }))).slice(0, LIMITS.wrapsBatch)) } : {}), ...(mail && prep.mail ? { mail: { mid, email } } : {}) } }));
         write('dir:' + mid, { name: String(person).slice(0, LIMITS.nameChars), email: String(email).trim().toLowerCase(), updatedAt: Date.now() });
         // mail: 'sent', 'cap' (the day's emails are used up) or 'full' (the address holds too many invitations already:
         // this one is not shown to them when they sign in and no email went; the link is the way), '' when none was asked for.
@@ -236,7 +245,12 @@ function makeTeam(x) {
       },
       async resend(mid) { const d = x.dir.get(mid); if (!d || !d.email) throw new ApiError('not-found', { status: 404 }); const r = await x.req('inviteResend', { body: { mid, email: d.email } }); return { sent: r.sent !== false, left: r.left, mail: r.mail || 'sent' }; },
       uninvite: mid => logOp(() => ({ op: 'uninvite', body: { mid } })).then(() => true),
-      pages: (mid, pages) => logOp(() => ({ op: 'pages', body: { mid, pages: cleanPages(pages) } })).then(() => true),
+      // A member's pages, as they are in their role (a freelancer or guest keeps theirs: B2).
+      pages: (mid, pages) => logOp(s => { const m = s.members[mid] || {}; return { op: 'pages', body: { mid, ...roleGrant({ role: m.role, pages, chat: m.chat, until: m.until }) } }; }).then(() => true),
+      // A member's role, pages and the rest of it at once (B2): { role, pages, chat, days }.
+      async role(mid, g) { const grant = roleGrant(g); if (grant.role && !t.rolesReady) throw new ApiError('roles', { status: 409 }); await logOp(() => ({ op: 'pages', body: { mid, ...grant } })); return true; },
+      // Who a freelancer is on the crew list, and the bookings shared with a freelancer or guest (B2, §13.7): dir:<mid>.
+      async link(mid, { crew, shares }) { const d = effOf(x, 'dir:' + mid) || {}; write('dir:' + mid, { ...d, ...(crew !== undefined ? { crew: crew || '' } : {}), ...(shares !== undefined ? { shares: [...new Set(shares)].slice(0, LIMITS.sharesPerMember) } : {}), updatedAt: Date.now() }); return true; },
       remove: mid => logOp(() => ({ op: 'remove', body: { mid } })).then(() => true),
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
       // Letting a device in by the admin's own tap (strict mode, and the admin's own second device): `req` is the
@@ -302,7 +316,7 @@ function makeTeam(x) {
   // when it brought something (an edit or a deletion moves no number, so no pull would say so).
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
-  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping']);
+  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
 }
@@ -582,10 +596,16 @@ export function show(on) {
 // Bookings shared with freelancers and guests (B2, §13.7): shares.js is loaded only by a team that has one. The admin's
 // device puts and takes away what each should have, at most once a minute; theirs opens what is shared with it.
 let sharesJs = null;
+// What a role's entry names (B2): a member's pages only; a freelancer no page (and `chat`); a guest pages and an end.
+function roleGrant({ role = 'member', pages = [], chat = false, days = 0, until = 0 }) {
+  if (role === 'freelancer') return { role, pages: [], ...(chat ? { chat: true } : {}) };
+  if (role === 'guest') return { role, pages: cleanPages(pages).filter(p => p !== 'money'), until: until || Date.now() + Math.min(LIMITS.guestDays, Math.max(1, Math.floor(Number(days)) || 7)) * TIMES.day - 60e3 };
+  return { pages: cleanPages(pages) };
+}
 function shared(t) {
   const x = t._;
   if (!x.leader || x.gone || x.stopped || !Object.values(x.state.members).some(m => m.state !== 'gone' && (m.role === 'freelancer' || m.role === 'guest'))) return;
-  if (x.role() === 'admin') { if (x.shareBusy || Date.now() - (x.shareAt || 0) < 60e3) return; x.shareAt = Date.now(); }
+  if (x.role() === 'admin') { if (x.shareBusy || Date.now() - (x.shareAt || 0) < 60e3) return; x.shareAt = Date.now(); } // (a test sets shareAt to 0 to run it now)
   x.shareBusy = true;
   (sharesJs || (sharesJs = import('./shares.js'))).then(S => x.run(async () => { if (x.role() === 'admin') await S.reconcile(x); else if (await S.pull(x)) x.emit('change', { shared: true }); }))
     .catch(oops).finally(() => { x.shareBusy = false; });
