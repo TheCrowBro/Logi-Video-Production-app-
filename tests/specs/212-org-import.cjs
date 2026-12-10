@@ -55,6 +55,28 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
       guess: O.I.guess('people', ['E-mail', 'Full name', 'Dept', 'Role']), guessB: O.I.guess('bookings', ['Job', 'Shoot date', 'Customer', 'Stage', 'Location']),
       days: ['2026-03-14', '14/03/2026', '14.3.26', '2026/3/14', '31/02/2026', 'soon'].map(O.I.dayOf),
     }));
+    // What fits, counted as the server counts (team.mjs counts() and the invite op): the admin needs no seat, a guest
+    // (invited or in) takes none but a team has at most LIMITS.guestsFree, and only non-guest invitations are open ones.
+    const fits = await a.page.evaluate(() => {
+      const fake = (ms, seats = 10) => ({ billing: { seats }, members: () => ms });
+      const p = (role, n) => ({ n, v: { role, email: `r${n}@example.com` } }), lim = rows => rows.map(r => r.limit || '');
+      const admin = { role: 'admin', state: 'member' }, mem = n => Array.from({ length: n }, () => ({ role: 'member', state: 'member' }));
+      const g = (n, state = 'member') => Array.from({ length: n }, () => ({ role: 'guest', state }));
+      return {
+        nine: lim(O.I.fit(fake([admin, ...mem(1)]), 'people', Array.from({ length: 10 }, (_, i) => p('member', i)))),
+        guestsNoSeat: lim(O.I.fit(fake([admin, ...mem(10)]), 'people', [p('guest', 1), p('member', 2)])),
+        guestCap: lim(O.I.fit(fake([admin, ...g(3), ...g(1, 'invited')]), 'people', [p('guest', 1), p('guest', 2), p('member', 3)])),
+        guestsNotOpen: lim(O.I.fit(fake([admin, ...g(1, 'invited'), ...Array.from({ length: 49 }, () => ({ role: 'member', state: 'invited' }))], 100), 'people', [p('member', 1), p('member', 2), p('guest', 3)])),
+        said: O.M.say(Object.assign(new Error('seats'), { name: 'ApiError', code: 'seats', body: { error: 'seats', why: 'guests' } }), { team: O.team, admin: true }),
+        saidSeats: O.M.say(Object.assign(new Error('seats'), { name: 'ApiError', code: 'seats', body: { error: 'seats' } }), { team: O.team, admin: true, seats: 10 }),
+      };
+    });
+    ok('what fits: the admin takes no seat (10 seats, one member: 9 invitations, the tenth left out)', fits.nine.slice(0, 9).every(x => !x) && /No seat left/.test(fits.nine[9]), fits.nine);
+    ok('…a guest takes no seat: with every seat taken, a guest still fits and a member does not', !fits.guestsNoSeat[0] && /No seat left/.test(fits.guestsNoSeat[1]), fits.guestsNoSeat);
+    ok('…but a team has at most 5 guests, invited ones counted: the second guest is left out with its own words, a member still fits', !fits.guestCap[0] && /another guest/.test(fits.guestCap[1]) && !/seat left/.test(fits.guestCap[1]) && !fits.guestCap[2], fits.guestCap);
+    ok('…and the open invitations are the non-guest ones (49 and a guest\'s: one more fits), which a guest also needs room among', !fits.guestsNotOpen[0] && /invitations can wait at once/.test(fits.guestsNotOpen[1]) && /invitations can wait at once/.test(fits.guestsNotOpen[2]), fits.guestsNotOpen);
+    ok('the server\'s refusal for guests is said as such, not as seats taken', /all the guests it can have/.test(fits.said) && !/seats are taken/.test(fits.said) && /All 10 seats are taken/.test(fits.saidSeats), fits);
+
     ok('the columns are matched from their headings (People: E-mail, Full name, Dept, Role)', JSON.stringify(pure.guess) === JSON.stringify({ name: 1, email: 0, role: 3, depts: 2 }), pure.guess);
     ok('…and for bookings (Job, Shoot date, Customer, Stage, Location)', JSON.stringify(pure.guessB) === JSON.stringify({ title: 0, date: 1, client: 2, status: 3, address: 4 }), pure.guessB);
     ok('dates as people type them are read, and one that is no day is not', pure.days.join() === '2026-03-14,2026-03-14,2026-03-14,2026-03-14,,', pure.days);
@@ -72,17 +94,17 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     ok('the file is read on the device and its columns matched (name, email, role, departments)', pv.map.join() === 'name=0,email=1,role=2,depts=3', pv.map);
     ok('the preview marks each problem: no address, not an address, already in the team, twice in the file, a second admin', bad(4) && /No email address/.test(row(4)) && bad(5) && /not an email address/.test(row(5)) && bad(6) && /In the team already/.test(row(6)) && bad(7) && /earlier row/.test(row(7)) && bad(8) && /one admin/.test(row(8)), pv.rows);
     ok('…and notes what it will do: a role this team does not have becomes member, new departments are made', !bad(3) && /not a role here/.test(row(3)) && /New departments: TEAM-SECRET Sound, TEAM-SECRET Camera/.test(row(3)), row(3));
-    ok('…and the seats: a team of 10 seats with 2 in it has room for 8 invitations; the ninth and later are left out, saying why', /8 invitations to make/.test(pv.count) && bad(15) && /No seat left/.test(row(15)) && !bad(14), [pv.count, row(14), row(15)]);
+    ok('…and the seats: a team of 10 seats with its admin (who needs none) and one member has room for 9 invitations; the tenth and later are left out, saying why', /9 invitations to make/.test(pv.count) && bad(16) && /No seat left/.test(row(16)) && !bad(15), [pv.count, row(15), row(16)]);
     ok('nothing of the file was sent (not a name, not an address in plain)', !sent.some(s => /Cara Cam|cara\.imp|TEAM-SECRET Camera/.test(s)));
     await click(a, 'Next');
-    let t = await until(async () => { const s = await sheetText(a); return /Invite 8 people/.test(s) && s; });
-    ok('one confirmation: invite 8 people, with the pages new members get', !!t, await sheetText(a));
+    let t = await until(async () => { const s = await sheetText(a); return /Invite 9 people/.test(s) && s; });
+    ok('one confirmation: invite 9 people, with the pages new members get', !!t, await sheetText(a));
     await click(a, 'Do it');
-    t = await until(async () => { const s = await sheetText(a); return /8 done/.test(s) && s; }, 60000);
-    ok('…then the summary: 8 done, and the rows left out listed with why', !!t && /Left out/i.test(t) && /No seat left/.test(t) && /No email address/.test(t), await sheetText(a));
+    t = await until(async () => { const s = await sheetText(a); return /9 done/.test(s) && s; }, 60000);
+    ok('…then the summary: 9 done, and the rows left out listed with why', !!t && /Left out/i.test(t) && /No seat left/.test(t) && /No email address/.test(t), await sheetText(a));
     const team = await a.page.evaluate(async () => { await O.settle(); const ms = O.team.members(); const cara = ms.find(m => m.email === 'cara.imp@example.com'), sam = ms.find(m => m.email === 'sam.imp@example.com'); return { invited: ms.filter(m => m.state === 'invited').length, cara: cara && O.D.namesOf(O.team, cara), sam: sam && O.D.namesOf(O.team, sam).sort(), samName: sam && sam.name, depts: O.team.depts().map(d => d.name).sort(), left: O.team.pending().n }; });
-    ok('the invitations are made (8), with names and addresses, and their departments (made once each)', team.invited === 8 && team.cara.join() === 'TEAM-SECRET Camera' && team.sam.join() === 'TEAM-SECRET Camera,TEAM-SECRET Sound' && team.samName === 'Sam Sound' && team.depts.join() === 'TEAM-SECRET Camera,TEAM-SECRET Sound' && team.left === 0, team);
-    const onB = await b.page.evaluate(async () => O.wait(async () => { await O.sync.pull(O.team); return O.team.members().filter(m => m.state === 'invited').length === 8; }));
+    ok('the invitations are made (9), with names and addresses, and their departments (made once each)', team.invited === 9 && team.cara.join() === 'TEAM-SECRET Camera' && team.sam.join() === 'TEAM-SECRET Camera,TEAM-SECRET Sound' && team.samName === 'Sam Sound' && team.depts.join() === 'TEAM-SECRET Camera,TEAM-SECRET Sound' && team.left === 0, team);
+    const onB = await b.page.evaluate(async () => O.wait(async () => { await O.sync.pull(O.team); return O.team.members().filter(m => m.state === 'invited').length === 9; }));
     ok('…and a member\'s device sees them', onB === true);
     await click(a, 'Close');
     const full = await a.page.evaluate(async () => { const rows = O.I.fit(O.team, 'people', O.I.plan(O.team, 'people', [{ n: 2, cells: ['Late', 'late.imp@example.com'] }], { name: 0, email: 1 })); return rows[0].limit || ''; });
