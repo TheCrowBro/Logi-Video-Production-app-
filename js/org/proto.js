@@ -369,7 +369,7 @@ export const archiveRule = main => { const a = main && typeof main === 'object' 
 // adds its size in GiB (times its quantity) to the team's room for files, up to LIMITS.storageAddGiB. Prices in USD a year.
 export const ADDON = freeze({
   sizes: freeze({ store50: 50, store200: 200, store1000: 1000 }),
-  prices: freeze({ store50: 40, store200: 120, store1000: 500 }),
+  prices: freeze({ store50: 50, store200: 200, store1000: 2000 }),
 });
 export const isAddon = kind => Object.prototype.hasOwnProperty.call(ADDON.sizes, kind);
 // The room for files with the extra storage a team counts (`storage`, GiB, as the server's billing answer gives it).

@@ -97,7 +97,7 @@ You approve every step that publishes. Each later step needs the one before.
       `txcd_10103001`. Put their addresses in `ORG_BUY_URL` and `ORG_SEATS_URL`, and their ids in `ORG_PAYMENT_LINKS`
       as `base=plink_…,seats=plink_…`.
       **Extra storage** (idea 24), once the owner sets its prices: one more Payment Link for each size, yearly, with an
-      adjustable quantity, the same settings and tax code: 50 GiB (40 USD), 200 GiB (120 USD), 1,000 GiB (500 USD)
+      adjustable quantity, the same settings and tax code: 50 GiB (50 USD), 200 GiB (200 USD), 1,000 GiB (2,000 USD)
       (`ADDON` in `js/org/proto.js`; a team counts at most 2,000 GiB, a purchase past that is cancelled and put on the
       owed list). Their ids go in `ORG_PAYMENT_LINKS` too (`store50=plink_…,store200=plink_…,store1000=plink_…`), their
       addresses in `ORG_STORAGE_URLS` (`store50=https://buy.stripe.com/…,…`). A size with no link and address is not

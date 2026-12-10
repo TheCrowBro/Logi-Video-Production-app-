@@ -74,7 +74,7 @@ function standIn(key) {
     const early = await ticket('store50');
     ok('a team on its trial cannot add storage (base-first): it is added to a team that is paid for', early.res.status === 400 && early.res.body.why === 'base-first', J(early.res.body));
     const price = await org.fetch('/org/price');
-    ok('the price answer names each size on sale with its yearly price (store1000 has no link here, so it is not on sale)', price.status === 200 && J(Object.keys(price.body.storage)) === J(['store50', 'store200']) && price.body.storage.store50.price === '40.00' && price.body.storage.store200.price === '120.00', J(price.body));
+    ok('the price answer names each size on sale with its yearly price (store1000 has no link here, so it is not on sale)', price.status === 200 && J(Object.keys(price.body.storage)) === J(['store50', 'store200']) && price.body.storage.store50.price === '50.00' && price.body.storage.store200.price === '200.00', J(price.body));
 
     const base = await pays('base');
     let b = await bill();
