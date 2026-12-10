@@ -421,6 +421,7 @@ export function memberSheet(team, mid, redraw = () => {}) {
         if (m.link !== true) acts.push(act(F, 'Send again', async () => { await resend(team, F, m, () => { redraw(); draw(); }); }, 'btn ghost', { team, email: m.email }));
         acts.push(act(F, 'Cancel the invitation', async () => { await team.admin.uninvite(m.mid); toast(`The invitation to ${title} was cancelled.`); redraw(); F.close(); }, 'btn danger', { team }));
       } else acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => removeMember(team, m.mid, F, redraw) }, 'Remove from the team'));
+      if (m.state !== 'invited') acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => import('./offboard.js').then(O => O.handOverSheet(team, m.mid, F, redraw)).catch(() => toast('This could not be opened. Check the connection and try again.')) }, 'Remove and hand over')); // (B2, idea 10)
     }
     F.step(title,
       h('p', null, [m.email && m.email !== title ? m.email : '', stateWords(m) + (m.state === 'invited' ? until(m) : '')].filter(Boolean).join(' · ')),

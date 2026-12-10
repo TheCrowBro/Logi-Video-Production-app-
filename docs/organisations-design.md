@@ -2577,6 +2577,24 @@ says "Vdex needs a connection the first time you set up a team." (PPL-06.)
   subscriptions are cancelled at Stripe first (§12.3); nothing is refunded automatically. The server
   keeps the log alone for 7 more days, so the other devices can verify that the team really ended (§10.11).
 
+### 11.8 Remove and hand over (B2, idea 10)
+
+One action on a member's sheet for the admin (`js/org/offboard.js`, loaded only when opened). The admin picks who
+takes over (an admin or member) and which crew card is the person's (preset from the directory link, §13.6). Then, in
+this order, each step skipping what is already done, so running it again after an interruption finishes the job and
+moves nothing twice:
+
+1. Every open booking (not cancelled, not ended) with the person's crew card on it gets the new member's card in its
+   place, with its call time and status; a booking the new member is already on keeps them once. Every gear item with
+   `heldBy` set to the person goes to the new member. One ordinary write of the team's records (§7), signed as usual.
+2. The person is removed (§11.7): their devices are dropped, and an invitation still open is withdrawn instead.
+3. The keys they held are changed (§8.4), as after any removal.
+
+The admin sees a short summary: what moved to whom, that the person and their devices are out, and whether the keys
+changed. Nothing new on the server: steps 1 to 3 are the writes and log entries the team already uses. Past bookings
+keep the person's card, so the record of who worked them stays true. Tasks have no assignee yet, so none are handed
+over.
+
 ---
 
 ## 12. Billing
