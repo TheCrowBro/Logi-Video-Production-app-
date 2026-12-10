@@ -1,6 +1,6 @@
 // Vdex for Organisations, Remove and hand over (B2, idea 10; design §11.8): one action for the admin that hands a
-// person's place on every open booking (their crew card, with its call time and status) and the gear they hold to a
-// member chosen, removes them with every device, and changes the keys they held, with a short summary. Safe to run
+// person's place on every open booking (their crew card, with its call time and status) to a member chosen (gear has
+// no holder in Vdex yet: nothing of it is handed over or promised), removes them with every device, and changes the keys they held, with a short summary. Safe to run
 // again when interrupted. Real devices (js/org/space.js) against the organisation Worker in workerd.
 const { chromium } = require('playwright');
 const path = require('path');
@@ -32,15 +32,15 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
 
     // ---- the plan, and the sheet
     let r = await a.page.evaluate(async bm => { const OB = await import('./js/org/offboard.js'); return OB.plan(O.store.db, { mid: bm, from: 'cs' }); }, bmid);
-    ok('what would be handed over: the open bookings their crew card is on (not a past one), and the gear they hold', JSON.stringify(r) === JSON.stringify({ bookings: ['f1', 'f2'], gear: ['g1'] }), r);
+    ok('what would be handed over: the open bookings their crew card is on (not a past one), and no gear (it has no holder)', JSON.stringify(r) === JSON.stringify({ bookings: ['f1', 'f2'] }), r);
     r = await a.page.evaluate(async bm => { const M = await import('./js/org/members.js'); M.memberSheet(O.team, bm); await new Promise(res => setTimeout(res, 50)); return [...document.querySelectorAll('.sheet button')].map(x => x.textContent); }, bmid);
     ok('a member\'s sheet offers the admin Remove and hand over', r.includes('Remove and hand over'), r);
     await a.page.click('.sheet button:has-text("Remove and hand over")');
     r = await until(() => a.page.evaluate(() => { const s = document.querySelector('#org-ho-to'); return s ? { to: [...s.options].map(o => o.textContent), count: document.querySelector('.sheet [role=status]').textContent } : null; }));
     ok('…which asks who takes over (members, not the person) and says what will move', r && r.to.some(t => /TEAM-SECRET cleo/.test(t)) && !r.to.some(t => /sam/.test(t)) && /0 open bookings/.test(r.count), r);
     await a.page.selectOption('#org-ho-from', 'cs');
-    r = await a.page.evaluate(() => document.querySelector('.sheet [role=status]').textContent);
-    ok('…with their crew card chosen: 2 open bookings and 1 item of gear', /2 open bookings and 1 item of gear/.test(r), r);
+    r = await a.page.evaluate(() => document.querySelector('.sheet').textContent);
+    ok('…with their crew card chosen: 2 open bookings, and no word of gear anywhere on the sheet', /2 open bookings/.test(r) && !/gear/i.test(r), r);
     await a.page.keyboard.press('Escape'); await sleep(200);
 
     // ---- interrupted: the records go, then the removal fails; run again
@@ -56,15 +56,15 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
       const OB = await import('./js/org/offboard.js'), F = (await import('./js/org/members.js')).flow('test');
       const sum = await OB.handOver(O.team, { mid: bm, to: cm, from: 'cs', toCard: 'cc' }, { F }); F.close(); await O.settle();
       const db = O.team.db, bk = id => db.bookings.find(x => x.id === id);
-      return { sum, words: OB.summary(sum, 'Sam', 'Cleo'), f1: bk('f1'), f2: bk('f2'), p1: bk('p1'), f3: bk('f3'), g1: db.gear.find(x => x.id === 'g1'), g2: db.gear.find(x => x.id === 'g2'), gone: O.team.member(bm).state, due: Object.values(O.team.state.scopes).filter(s => s.due).length };
+      return { sum, words: OB.summary(sum, 'Sam', 'Cleo'), f1: bk('f1'), f2: bk('f2'), p1: bk('p1'), f3: bk('f3'), g1: db.gear.find(x => x.id === 'g1'), g2: db.gear.find(x => x.id === 'g2'), bm, gone: O.team.member(bm).state, due: Object.values(O.team.state.scopes).filter(s => s.due).length };
     }, [bmid, cmid]);
     ok('run again, it finishes: Sam is removed with their device, and the keys they held are changed', r.sum.removed === true && r.sum.devices === 1 && r.sum.keys === 'done' && r.gone === 'gone' && r.due === 0, r.sum);
     ok('…nothing is handed over twice: the second run found the bookings done', r.sum.bookings === 0 && r.f1.crew.join() === 'cc,cx' && r.f1.crewCall.cc === '08:00' && r.f1.crewStatus.cc === 'Confirmed' && !('cs' in r.f1.crewCall), r.f1);
     ok('…a booking Cleo was already on keeps her once; the past booking and one without Sam are untouched', r.f2.crew.join() === 'cc' && r.p1.crew.join() === 'cs' && r.f3.crew.join() === 'cx', { f2: r.f2.crew, p1: r.p1.crew, f3: r.f3.crew });
-    ok('…the gear Sam held is Cleo\'s now, the rest as it was', r.g1.heldBy === cmid && r.g2.heldBy === undefined, { g1: r.g1, g2: r.g2 });
+    ok('…the gear is as it was (no holder in Vdex: nothing promised)', r.g1.heldBy === r.bm && r.g2.heldBy === undefined && r.sum.gear === undefined, { g1: r.g1, g2: r.g2 });
     r = await a.page.evaluate(async ([bm, cm]) => { const OB = await import('./js/org/offboard.js'); const sum = await OB.handOver(O.team, { mid: bm, to: cm, from: 'cs', toCard: 'cc' }); return OB.summary(sum, 'Sam', 'Cleo'); }, [bmid, cmid]);
     ok('…and a third run changes nothing and says so', r.join(' ') === 'Nothing to hand over. Sam was already out of the team.', r);
-    ok('the summary of a whole run says what moved and who went', OB_SUMMARY_OK(await a.page.evaluate(async () => (await import('./js/org/offboard.js')).summary({ bookings: 2, gear: 1, devices: 1, removed: true }, 'Sam', 'Cleo'))));
+    ok('the summary of a whole run says what moved and who went', OB_SUMMARY_OK(await a.page.evaluate(async () => (await import('./js/org/offboard.js')).summary({ bookings: 2, devices: 1, removed: true }, 'Sam', 'Cleo'))));
 
     // ---- what the others see
     r = await until(async () => { await c.page.evaluate(() => O.sync.pull(O.team, { why: 'test' })); const v = await c.page.evaluate(() => O.team.db.bookings.find(x => x.id === 'f1')); return v && v.crew.join() === 'cc,cx' ? v : null; });
@@ -76,4 +76,4 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     ok('spec ran to the end', false, e && e.stack);
   } finally { if (browser) await browser.close(); if (org) await org.stop(); }
 })();
-function OB_SUMMARY_OK(words) { return Array.isArray(words) && words[0] === '2 open bookings and 1 item of gear moved to Cleo.' && words[1] === 'Sam is no longer in the team, and their 1 device stopped syncing.'; }
+function OB_SUMMARY_OK(words) { return Array.isArray(words) && words[0] === '2 open bookings moved to Cleo.' && words[1] === 'Sam is no longer in the team, and their 1 device stopped syncing.'; }

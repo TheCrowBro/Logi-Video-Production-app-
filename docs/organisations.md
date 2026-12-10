@@ -466,7 +466,7 @@ they wait for it to open.
   exactly what was picked (checked against a hash). Original sends every file as it is. Anyone can choose another level for one message, and the sender is told what was saved.
   Videos and PDFs are not made smaller yet.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
-  booking and the gear they hold go to the member you choose, then they are removed with every device, and the keys they
+  booking goes to the member you choose, then they are removed with every device, and the keys they
   held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.
 - **Freelancers and guests.** Besides members, the admin can invite a **freelancer** (sees only the bookings their crew
   card is on, never money or rates, never the team's people beyond the names on those bookings; not those bookings'

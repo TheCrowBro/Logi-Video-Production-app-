@@ -1,7 +1,7 @@
 // Vdex for Organisations: Remove and hand over (B2, idea 10; docs/organisations-design.md §11.8). One action for the
 // admin that takes a person out of the team and leaves nothing of theirs hanging: their place on every open booking
-// (their crew card, with its call time and status) and the gear they hold (`heldBy`) go to a member the admin chooses;
-// then they are removed, which takes out every device of theirs, their join requests and what was shared with them, or
+// (their crew card, with its call time and status) goes to a member the admin chooses (gear has no holder in Vdex yet,
+// so none is handed over: B3's check-out by person brings one); then they are removed, which takes out every device of theirs, their join requests and what was shared with them, or
 // their invitation is cancelled if they never came in; then the keys they held change. A short summary says what was done.
 //
 // Safe to run again if it is interrupted: each step looks at how things are now and does only what is left. The
@@ -18,11 +18,9 @@ const endOf = b => (b.endDate && b.endDate > b.date ? b.endDate : b.date);
 const open = b => b && b.status !== 'Cancelled' && String(endOf(b) || '') >= today();
 const without = (o, k) => { const out = { ...(o || {}) }; delete out[k]; return out; };
 
-// What would be handed over: { bookings: [ids], gear: [ids] }. `from`: the person's crew card; `mid`: their member id.
-export function plan(db, { mid, from }) {
-  const bookings = (db.bookings || []).filter(b => from && open(b) && Array.isArray(b.crew) && b.crew.includes(from)).map(b => b.id);
-  const gear = (db.gear || []).filter(g => g.heldBy === mid).map(g => g.id);
-  return { bookings, gear };
+// What would be handed over: { bookings: [ids] }. `from`: the person's crew card.
+export function plan(db, { from }) {
+  return { bookings: (db.bookings || []).filter(b => from && open(b) && Array.isArray(b.crew) && b.crew.includes(from)).map(b => b.id) };
 }
 // One booking with `from` replaced by `to` on its crew (or taken off, where `to` is there already or none is given),
 // with the call time and status that went with it.
@@ -36,18 +34,17 @@ export function swap(b, from, to) {
 }
 
 // The whole action. `step(text)`: said as each part starts. `F`: the sheet, for the keys' wait. → the summary:
-// { bookings, gear, devices, invitation, removed, keys }.
+// { bookings, devices, invitation, removed, keys }.
 export async function handOver(team, { mid, to, from = '', toCard = '' }, { step = () => {}, F = null } = {}) {
   if (!(store.spaceShown ? store.spaceShown() === team.tid : false)) throw said('Open the team in Vdex first.');
-  const m = team.member(mid), who = (m && (m.name || m.email)) || 'This person', sum = { bookings: 0, gear: 0, devices: 0, invitation: false, removed: false, keys: '' };
+  const m = team.member(mid), who = (m && (m.name || m.email)) || 'This person', sum = { bookings: 0, devices: 0, invitation: false, removed: false, keys: '' };
   if (to === mid || (to && !team.member(to))) throw said('Choose who takes over.');
-  // 1. Their open bookings and the gear they hold, to the member chosen.
-  step(`Handing over ${who}’s bookings and gear…`);
-  const p = plan(store.db, { mid, from });
-  if (p.bookings.length || p.gear.length) {
+  // 1. Their open bookings, to the member chosen.
+  step(`Handing over ${who}’s bookings…`);
+  const p = plan(store.db, { from });
+  if (p.bookings.length) {
     store.update(d => {
       for (const b of d.bookings) if (p.bookings.includes(b.id) && b.crew.includes(from)) { Object.assign(b, swap(b, from, toCard)); sum.bookings++; }
-      for (const g of d.gear) if (p.gear.includes(g.id) && g.heldBy === mid) { if (to) g.heldBy = to; else delete g.heldBy; sum.gear++; }
     });
   }
   // 2. Out of the team: every device, join request and share with the removal, or the invitation cancelled.
@@ -60,7 +57,7 @@ export async function handOver(team, { mid, to, from = '', toCard = '' }, { step
 }
 export function summary(sum, who, toName) {
   const out = [];
-  if (sum.bookings || sum.gear) out.push(`${[sum.bookings ? plural(sum.bookings, 'open booking') : '', sum.gear ? plural(sum.gear, 'item', 'items') + ' of gear' : ''].filter(Boolean).join(' and ')} moved to ${toName}.`);
+  if (sum.bookings) out.push(`${plural(sum.bookings, 'open booking')} moved to ${toName}.`);
   else out.push('Nothing to hand over.');
   if (sum.removed) out.push(`${who} is no longer in the team${sum.devices ? `, and their ${plural(sum.devices, 'device')} stopped syncing` : ''}.`);
   else if (sum.invitation) out.push(`${who}’s invitation is cancelled.`);
@@ -81,11 +78,11 @@ export function handOverSheet(team, mid, from, redraw = () => {}) {
   const toSel = h('select', { id: 'org-ho-to' }, others.map(o => h('option', { value: o.mid }, (o.name || o.email || 'A member') + (o.mid === team.me.mid ? ' (you)' : ''))));
   const fromCard = cardSel('org-ho-from', m.crew || ''), toCard = cardSel('org-ho-card', (others[0] && others[0].crew) || '');
   const count = h('p', { class: 'muted small', role: 'status' });
-  const show = () => { const p = plan(db, { mid, from: fromCard.value }); count.textContent = `${plural(p.bookings.length, 'open booking')} and ${plural(p.gear.length, 'item', 'items')} of gear to hand over.`; };
+  const show = () => { const p = plan(db, { from: fromCard.value }); count.textContent = `${plural(p.bookings.length, 'open booking')} to hand over.`; };
   toSel.addEventListener('change', () => { const o = others.find(x => x.mid === toSel.value); if (o && o.crew) toCard.value = o.crew; });
   fromCard.addEventListener('change', show); show();
   F.step(`Remove ${who} and hand over`,
-    h('p', null, `${who}’s place on every open booking, and the gear they hold, go to the person you choose. Then ${who} is removed with every device, and the keys they held change.`),
+    h('p', null, `${who}’s place on every open booking goes to the person you choose. Then ${who} is removed with every device, and the keys they held change.`),
     field('org-ho-to', 'Who takes over', toSel),
     field('org-ho-from', `${who}’s crew card`, fromCard),
     field('org-ho-card', 'The crew card that takes their place', toCard),

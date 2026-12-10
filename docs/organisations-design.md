@@ -2585,8 +2585,9 @@ this order, each step skipping what is already done, so running it again after a
 moves nothing twice:
 
 1. Every open booking (not cancelled, not ended) with the person's crew card on it gets the new member's card in its
-   place, with its call time and status; a booking the new member is already on keeps them once. Every gear item with
-   `heldBy` set to the person goes to the new member. One ordinary write of the team's records (§7), signed as usual.
+   place, with its call time and status; a booking the new member is already on keeps them once. One ordinary write
+   of the team's records (§7), signed as usual. Gear has no holder in Vdex yet, so none is handed over and the screens
+   promise none; B3's check-out by person (idea 1) brings a holder, and its hand-over joins this step then.
 2. The person is removed (§11.7): their devices are dropped, and an invitation still open is withdrawn instead.
 3. The keys they held are changed (§8.4), as after any removal.
 
