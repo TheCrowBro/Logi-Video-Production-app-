@@ -1739,6 +1739,11 @@ server only ever sees sealed chunks, so this cannot be done anywhere else (`js/o
   PNG or WebP is never made a JPEG. A picture that moves (a GIF, an animated PNG or WebP) is only stripped. Where no
   lossy candidate keeps the floor (a drawing, words), the stripped file or a lossless PNG goes. A thumbnail is made as
   before. The photo's name takes the extension of what is sent.
+  - *A photo the browser cannot read* (a HEIC or AVIF it has no decoder for, a damaged file) is stripped as a file
+    where its kind allows, and sent without a thumbnail. Where it cannot be stripped either, it is refused below
+    Original (`SmallerError`, code `needs-original`): the message is not sent, and the sender is told the photo can
+    only go at Original. The same for a moving PNG or WebP that cannot be stripped. (A GIF goes as it is:
+    cameras do not write where a photo was taken into one.)
 - **Any other file** (`pack()`), unless it is a video or its kind is packed already (by its first bytes: zip, gzip,
   PDF, an ISO media file, 7z, RAR, bzip2, xz, zstd, Ogg, FLAC, MP3, Matroska, a picture; or by its name or type: office
   documents, archives, audio and video but WAV and AIFF): deflated with the browser's `CompressionStream`, and sent

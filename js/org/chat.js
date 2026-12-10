@@ -232,7 +232,7 @@ function runJob(j) {
     if (signal.aborted) return;                                       // stopped by the person: said where it was stopped
     const code = e && e.name === 'ApiError' ? e.code : '';
     if (NET.includes(code)) { j.state = 'wait'; j.error = ''; }      // no connection: it goes on by itself when there is one
-    else { j.state = 'err'; j.error = code ? whyText(code) : 'This file could not be read on this device.'; if (!code) console.warn('org:', e); toast('Your message was not sent. ' + j.error); }
+    else { j.state = 'err'; j.error = code ? whyText(code) : e && e.name === 'SmallerError' ? e.message : 'This file could not be read on this device.'; if (!code) console.warn('org:', e); toast('Your message was not sent. ' + j.error); }
   }).finally(() => { j.running = false; touch(j.room); });
 }
 async function discardJob(j) {

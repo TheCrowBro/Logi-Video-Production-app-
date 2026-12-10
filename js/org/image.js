@@ -35,18 +35,26 @@ function thumbOf(src, w, h, budget) {
 }
 // prepare(file, { level, original, budget }) → { blob, thumb, w, h }. level: 'standard' (the default), 'high' or
 // 'original'; `original: true` is 'original'. blob: what is sealed and sent, never bigger than the file unless the
-// file could not be read without what is not the picture in it. thumb: a data: address within `budget` bytes (a
+// file could not be stripped. Below
+// Original, a photo this browser cannot read, nor strip, is refused (an error named SmallerError, code needs-original). thumb: a data: address within `budget` bytes (a
 // message's thumbnails share 30,000: divide by how many it carries, never under 2,000), or null for what is not a
 // picture. w, h: the size of the picture as sent, as it is shown (upright).
 export async function prepare(file, { original = false, level = 'standard', budget = LIMITS.thumbsBytes } = {}) {
-  const pic = await decode(file);
-  if (!pic) return { blob: file, thumb: null, w: 0, h: 0 };
+  const pic = await decode(file), keep = original || level === 'original';
+  if (!pic) {
+    if (keep) return { blob: file, thumb: null, w: 0, h: 0 };
+    // Not a picture this browser reads (a HEIC or AVIF it has no decoder for, a damaged file): the file without what
+    // is not the picture, where that can be done; else it goes only at Original (it may say where it was taken).
+    const bytes = new Uint8Array(await file.arrayBuffer()), bare = strip(bytes);
+    if (bare) return { blob: new Blob([bare], { type: 'image/' + kindOf(bytes) }), thumb: null, w: 0, h: 0 };
+    throw needsOriginal(file);
+  }
   try {
-    const thumb = thumbOf(pic.src, pic.w, pic.h, budget) || null, L = original || level === 'original' ? null : LEVEL[level] || LEVEL.standard;
+    const thumb = thumbOf(pic.src, pic.w, pic.h, budget) || null, L = keep ? null : LEVEL[level] || LEVEL.standard;
     if (!L) return { blob: file, thumb, w: pic.w, h: pic.h };
     const bytes = new Uint8Array(await file.arrayBuffer()), kind = kindOf(bytes), bare0 = strip(bytes);
     const bare = bare0 ? { blob: new Blob([bare0], { type: 'image/' + kind }), w: pic.w, h: pic.h } : null;
-    if (moves(bytes)) return { blob: bare ? bare.blob : file, thumb, w: pic.w, h: pic.h };       // drawn again, it would keep one frame
+    if (moves(bytes)) { if (!bare && kind !== 'gif') throw needsOriginal(file); return { blob: bare ? bare.blob : file, thumb, w: pic.w, h: pic.h }; }   // drawn again, it would keep one frame
     const [w, h] = fit(pic.w, pic.h, L.edge), see = (kind === 'png' || kind === 'webp') && seeThrough(pic.src, pic.w, pic.h);
     const c = see ? drawn(pic.src, w, h) : canvas(pic.src, w, h), ref = reference(c);
     const best = better(see ? null : await search(c, ref, 'image/jpeg', L.floor), await search(c, ref, 'image/webp', L.floor));
@@ -56,6 +64,10 @@ export async function prepare(file, { original = false, level = 'standard', budg
     const pick = [made, bare, lossless].filter(x => x && x.blob).sort((a, b) => a.blob.size - b.blob.size)[0];
     return pick ? { blob: pick.blob, thumb, w: pick.w, h: pick.h } : { blob: file, thumb, w: pic.w, h: pic.h };
   } finally { pic.done(); }
+}
+// The photo cannot be made smaller here, nor can what is not the picture be taken out of it: it goes only at Original.
+function needsOriginal(file) {
+  return Object.assign(new Error((file.name || 'This photo') + ' can only be sent at Original: it cannot be made smaller on this device, nor can where it was taken be left out. Send it again at Original if it may go as it is.'), { name: 'SmallerError', code: 'needs-original' });
 }
 // A canvas with the picture and nothing under it (where it is see-through, it stays so).
 function drawn(src, w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(src, 0, 0, w, h); return c; }
