@@ -261,7 +261,12 @@ export class Team {
   /* --------------------------------------------------- sockets --------------------------------------------------- */
   frame(ws, frame) { try { ws.send(JSON.stringify(frame)); } catch { /* gone */ } }
   each(fn) { for (const ws of this.state.getWebSockets()) { let a; try { a = ws.deserializeAttachment(); } catch { a = null; } if (a) fn(ws, a); } }
-  broadcast(frame, pred = () => true) { this.each((ws, a) => { if (pred(a)) this.frame(ws, frame); }); }
+  // A guest whose end has passed is sent no frame, whatever it is, before any device has written `lapse` (B2): their
+  // socket is closed instead (`removed`: only a reason to pull, which the server then refuses). Looked at as a frame
+  // goes, so a guest's socket costs nothing at their end.
+  broadcast(frame, pred = () => true) { const late = []; this.each((ws, a) => { if (this.pastEnd(a)) late.push(ws); else if (pred(a)) this.frame(ws, frame); }); for (const ws of late) this.closeLate(ws); }
+  pastEnd(a) { const st = this.log(), m = st && Object.prototype.hasOwnProperty.call(st.members, a.mid) ? st.members[a.mid] : null; return !!m && !!m.until && m.until <= now(); }
+  closeLate(ws) { this.frame(ws, { t: FRAMES.bye, code: 'removed' }); try { ws.close(1000, 'removed'); } catch { /* gone */ } }
   bye(pred, code) { this.each((ws, a) => { if (pred(a)) { this.frame(ws, { t: FRAMES.bye, code }); try { ws.close(1000, code); } catch { /* gone */ } } }); }
   changed() { const c = (this.c = (this.c || this.kv('counter') || 0) + 1); this.put('counter', c); return c; }
   counter() { return this.c || (this.c = this.kv('counter') || 0); }
@@ -300,6 +305,7 @@ export class Team {
     let f, a; try { f = JSON.parse(text); a = ws.deserializeAttachment(); } catch { f = null; }
     if (!isObj(f) || f.t !== FRAMES.mark || typeof f.room !== 'string' || !scopeOfRoom(f.room) || !isInt(f.seq) || f.seq < 0 || !a) { try { ws.close(1008, 'bad-frame'); } catch { /* gone */ } return; }
     const st = this.log(); if (!st || st.ended || memberOf(st, a.did) !== a.mid) return;
+    if (this.pastEnd(a)) { this.closeLate(ws); return; } // a guest whose end has passed (B2)
     if (!this.indexed) this.indexes();
     try { this.count({ mid: a.mid, admin: false }); } catch (e) { if (!(e instanceof Refusal)) throw e; try { ws.close(1008, 'busy-day'); } catch { /* gone */ } return; }
     this.marks(a, { [f.room]: f.seq });

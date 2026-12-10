@@ -189,6 +189,19 @@ const rid22 = () => require('crypto').randomBytes(16).toString('base64url').slic
     const out1 = await fred.api('GET', T + '/room/' + R), out2 = await fred.api('POST', T + '/msg', { ...(await sealAs(fred, R, 'x', { keys: { 2: k2 } })), files: [] }), out3 = (await fred.api('GET', T + '/sync?since=0')).body.rooms || [];
     ok('the share taken away, the freelancer is out of the room: no page, no post, not in their sync', r.status === 200 && out1.status === 404 && out2.status === 403 && !out3.some(x => x.room === R), J([out1.status, out2.status, out3]));
     ok('…while the guest it is still shared with stays in', (await gus.api('GET', T + '/room/' + R)).status === 200);
+    // ---- a guest's end passes while their socket is open, before any device has written `lapse`: no more live frames
+    const ivy = await join('ivy.rk@example.com', [], { role: 'guest', until: org.now() + 3 * 60e3 });
+    r = await ada.api('POST', T + '/shares', { put: [await share(ivy, R, { kind: 'booking', id: 'b1', chat: { room: R, keys: { 2: keys.b64u.enc(k2) } } }, org.now() + 20)] });
+    const sockI = await ivy.live(), sockG2 = await gus.live(); await sockI.wait('hello', 4000); await sockG2.wait('hello', 4000);
+    const before = await bea.say(R, 'TEAM-SECRET while the guest is in');
+    const iIn = await sockI.wait('msg', 4000).catch(() => null);
+    ok('(a guest given the booking hears its chat live while they are in)', r.status === 200 && before.status === 200 && iIn && iIn.room === R, J([r.status, before.status, iIn]));
+    await org.skew(org.now() - Date.now() + 4 * 60e3);
+    const gFrom = sockG2.frames.length, iFrom = sockI.frames.length, sent = await bea.say(R, 'TEAM-SECRET after the guest\'s end');
+    const gHeard = await sockG2.wait('msg', 4000, gFrom).catch(() => null), iHeard = await sockI.wait('msg', 1500, iFrom).catch(() => null);
+    ok('once a guest\'s end has passed, their open socket is sent nothing more of the chat, while another guest still in hears it', sent.status === 200 && gHeard && gHeard.id === sent.id && !iHeard, J([sent.status, gHeard && gHeard.id, iHeard]));
+    ok('…and it is closed (bye), so the device pulls and is refused', !!sockI.frames.find(f => f.t === 'bye') || !!sockI.closed, J(sockI.frames.map(f => f.t)));
+    for (const s of [sockI, sockG2]) s.close();
     // ---- the activity log names a booking's chat on a freelancer's device by the booking shared with it
     const A = await import(path.join(ROOT, 'js/org/act.js'));
     const fx = { rows: new Map(), roomKeys: new Map([[R, { keys: {}, who: {}, id: 'b1' }]]), shared: new Map([['s1', { at: 1, content: { kind: 'booking', id: 'b1', title: 'TEAM-SECRET shoot' } }]]) };
