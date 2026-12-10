@@ -4,8 +4,8 @@
 // record, beside their name, so moving one member is one signed write of its own. The server sees neither a name nor
 // who is in what. A department serves three ways: a filter on People; a crew group, to put its people on a booking at
 // once (its members, by the crew card that carries their address, and any crew cards the admin added to it); and a
-// chat room of its own (d.<id>, sealed with the team key like General: everyone in the team can open it, and its
-// members find it on this card). An older Vdex reads neither: it leaves team:main's and a dir's `depts` alone, and
+// chat room of its own (d.<id>, sealed with the team key like General: the team's admin and members can open it, never
+// a freelancer or a guest, which the server keeps to (proto.js mayRoom); its members find it on this card). An older Vdex reads neither: it leaves team:main's and a dir's `depts` alone, and
 // lists no department room. Reached only by import(), from the Team page and the booking's team tools.
 import { h, toast, announce } from '../util.js';
 import * as store from '../store.js';
@@ -85,7 +85,7 @@ export const openChat = d => window.vdexTeam && window.vdexTeam.openChat({ room:
 export function card(el, team) {
   css('people');
   const draw = () => {
-    const admin = team.can('admin') && !out(team), all = list(team), me = team.me.mid;
+    const admin = team.can('admin') && !out(team), all = list(team), me = team.me.mid, talks = team.me.role === 'admin' || team.me.role === 'member'; // (a department's chat is its admins' and members': B2)
     el.replaceChildren(h('section', { class: 'card org-card org-depts', 'aria-labelledby': 'org-depts-h' },
       h('div', { class: 'card-row wraps' }, h('h2', { id: 'org-depts-h' }, 'Departments'), admin ? h('button', { class: 'btn ghost', type: 'button', 'data-dept-new': '', onclick: () => editSheet(team, '') }, 'New department') : null),
       all.length ? h('ul', { class: 'org-people-list' }, all.map(d => {
@@ -94,10 +94,10 @@ export function card(el, team) {
           h('p', null, h('strong', null, d.name), mine ? h('span', { class: 'muted' }, ' (yours)') : null, h('span', { class: 'muted small' }, ' · ' + plural(ms.length, 'member'))),
           ms.length ? h('p', { class: 'muted small' }, ms.map(nameOf).join(', ')) : null,
           h('div', { class: 'actions' },
-            h('button', { class: 'btn ghost small', type: 'button', 'data-dept-chat': '', 'aria-label': `${d.name} chat${u.n ? ', ' + plural(u.n, 'unread message') : ''}`, onclick: () => openChat(d) }, 'Chat', u.n ? h('span', { class: 'chip-n', 'aria-hidden': 'true' }, String(u.n)) : null),
+            talks && h('button', { class: 'btn ghost small', type: 'button', 'data-dept-chat': '', 'aria-label': `${d.name} chat${u.n ? ', ' + plural(u.n, 'unread message') : ''}`, onclick: () => openChat(d) }, 'Chat', u.n ? h('span', { class: 'chip-n', 'aria-hidden': 'true' }, String(u.n)) : null),
             admin ? h('button', { class: 'btn ghost small', type: 'button', 'data-dept-edit': '', 'aria-label': `Change ${d.name}`, onclick: () => editSheet(team, d.id) }, 'Change') : null));
       })) : h('p', { class: 'muted small' }, admin ? 'Group people by what they do (Camera, Sound, Edit, Office) to filter People, to put a whole department on a booking, and to give each a chat.' : 'Your admin has not made any departments.'),
-      all.length ? h('p', { class: 'muted small' }, 'A department’s chat is sealed with the team’s key, like General: anyone in the team can open it. Its members find it here.') : null));
+      all.length ? h('p', { class: 'muted small' }, 'A department’s chat is sealed with the team’s key, like General: the team’s admin and members can open it (not freelancers or guests). Its members find it here.') : null));
   };
   draw();
   const offs = [team.on('change', () => { if (el.isConnected) draw(); }), team.on('unread', () => { if (el.isConnected) draw(); })];

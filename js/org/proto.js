@@ -155,6 +155,9 @@ export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-
 // A department's room (B2, idea 8): named by the department's random id (team:main `depts`), sealed with the team key like
 // General. An older Vdex knows no such room and leaves it out of every list (it never refuses one).
 export const roomOfDept = id => 'd.' + id;
+// Who may be in a room (B2): one who holds its scope; a department's room only the team's admins and members (a
+// freelancer given the team's chat has General, never a department's). The server asks it on every road to a room.
+export const mayRoom = (role, scopes, room) => { const s = scopeOfRoom(room); return !!s && Array.isArray(scopes) && scopes.includes(s) && (!String(room).startsWith('d.') || role === 'admin' || role === 'member'); };
 // How many departments a team has at most, and how long a name may be.
 export const DEPTS = freeze({ max: 50, name: 40 });
 // The team space's sections, in the drum's order. A page of PAGES shows when it is granted; the rest always show.

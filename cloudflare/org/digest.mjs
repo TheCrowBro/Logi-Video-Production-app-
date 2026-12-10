@@ -62,14 +62,16 @@ export const digestOps = {
   // The counts for one member since `since`, in what they can see, by the times and sizes the server holds.
   digestCounts(m, mid, since) {
     const scopes = scopesFor(m.role, m.pages || [], m.chat), books = scopes.includes('bookings') ? 1 : 0, team = scopes.includes('team') ? 1 : 0;
-    // The team's chat (g) and a department's (d.<id>, sealed with the team key; the server cannot tell whose department
-    // it is) only for those who hold the team key (B2); a booking's chat for one with Bookings.
+    // The team's chat (g) for those who hold the team key; a department's (d.<id>, sealed with the team key; the server
+    // cannot tell whose department it is) only for the team's admins and members, as every road to a room (proto.js
+    // mayRoom: a freelancer given the team's chat has General only, B2); a booking's chat for one with Bookings.
+    const depts = team && (m.role === 'admin' || m.role === 'member') ? 1 : 0;
     const room = "((? = 1 AND room = 'g') OR (? = 1 AND room LIKE 'b.%') OR (? = 1 AND room LIKE 'd.%'))";
     return {
       since,
-      msgs: this.one(`SELECT COUNT(*) AS n FROM msgs WHERE at > ? AND ver = 1 AND mid != ? AND ${room}`, since, mid, team, books, team).n,
+      msgs: this.one(`SELECT COUNT(*) AS n FROM msgs WHERE at > ? AND ver = 1 AND mid != ? AND ${room}`, since, mid, team, books, depts).n,
       books: books ? this.one("SELECT COUNT(*) AS n FROM recs WHERE s = 'bookings' AND at > ?", since).n : 0,
-      files: this.one(`SELECT COUNT(*) AS n FROM files WHERE done = 1 AND at > ? AND mid != ? AND ${room}`, since, mid, team, books, team).n,
+      files: this.one(`SELECT COUNT(*) AS n FROM files WHERE done = 1 AND at > ? AND mid != ? AND ${room}`, since, mid, team, books, depts).n,
     };
   },
   // The alarm's part (team.mjs tick()): → when it wants the alarm again, or null with nobody signed up.
