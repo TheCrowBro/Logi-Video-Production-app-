@@ -422,12 +422,6 @@ they wait for it to open.
   never exposed this way. It could also give a person joining without the join link a team of its own making, and
   read what they write in it. Teams that want certainty use the join link, which closes both; **Approve each device
   myself**, with the code read out, closes only the first.
-- **Photos and files are made smaller on the sender's device** before they are sealed (Team settings → **Photos and
-  files**, the admin's: Standard, the default; High; Original). Standard and High make each photo as small as it can be
-  while it still looks the same (High keeps full size and finer detail) and leave out where it was taken; other files
-  are packed without losing a byte, and a teammate gets back exactly what was picked (checked against a hash). Original
-  sends every file as it is. Anyone can choose another level for one message, and the sender is told what was saved.
-  Videos and PDFs are not made smaller yet.
 - **A person can add at most about 4 devices in one day**: each new device needs a sign-in code, and an address gets 4
   codes a day (for a team that has not paid, its addresses together get 3 codes a day), and the service's share of
   codes for the day can run out for everyone. The screens say so, and when to try again.
@@ -445,6 +439,10 @@ they wait for it to open.
   the period it paid for.
 - **Download everything counts against the team's requests for the day.** While a team is read-only, one member can
   save about 1 GiB of files a day: tell an admin with a large team to start early, and to share the work.
+- **The archive rule.** On the Archive card the admin chooses how many months after its last day a booking leaves the
+  lists (6, 12, 18, 24 or 36; 12 unless changed), and may tick **Archive automatically to my Google Drive**: then the
+  admin's own Vdex archives what waits by itself, once a day at most, whenever it opens the team while Google Drive is
+  still signed in. If Google needs a sign-in, the card says so and waits for a tap.
 - **"Archive without them".** A booking whose chat or files cannot all go into the copy is skipped; after a second try
   at least a day later the admin may archive it without them. The copy names what was left out, and the server
   deletes that with the rest.

@@ -1586,7 +1586,7 @@ Sealed like a record (`VXM1`), with `aad = utf8(canon({ t, room, id, v: ver, f: 
   by: 'd_…', mid: 'm_…', at: 1796212345678, hn: 41, hh: '…',
   text: 'Call time moved to 07:00 @Sam',           // at most 4,000 characters (code points, not UTF-16 units)
   mentions: ['m_…'],                               // at most 50
-  files: [ { fid, name, type, size, n, key, nonce, thumb?, w?, h?, secs?, z?, raw?, hash? } ],   // at most 10 (z, raw, hash: §9.6.1)
+  files: [ { fid, name, type, size, n, key, nonce, thumb?, w?, h?, secs? } ],   // at most 10
   reply: '<id>'?, edited?: { by: 'm_…', at }, sys?: 'archived' | 'joined' | …,
   sig: '<b64u ECDSA over "vdex-org msg v1\n" + canon(inner without sig)>' }
 ```
@@ -1704,9 +1704,9 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
   time to the moment it finished; time the server was closed is added to it, §10.11.) This is shorter than
   rulings-7, 9, which kept such an upload until the booking's archive was confirmed: §22.5 lists it for the lead.
 - **Download**: `GET …/files/:fid/:i`, opened chunk by chunk and streamed to a Blob.
-- **Photos** are made smaller before sealing (Make smaller, §9.6.1), unless the person picks **Original**. Each gets a
-  thumbnail (320 pixels on the long side). A video gets a poster frame where the browser can make one. Position data in
-  a photo is removed (not with Original, and the sheet says so).
+- **Photos** are made smaller before sealing: 2,560 pixels on the long side, JPEG at 0.85, unless the person picks
+  **Original**. Each gets a thumbnail (320 pixels on the long side). A video gets a poster frame where the browser can
+  make one. Position data in a photo is removed with the re-encoding (not with Original, and the sheet says so).
 - Files can be picked, dropped, pasted, or taken with the camera (`<input capture>`).
 - **Sending is a job.** A photo being made smaller or a file being sent is kept as a job in `msgs` (`[room, 'j', id]`,
   sealed), so a reload loses nothing that had begun; a file not yet begun cannot be kept (only the person can pick it
@@ -1720,61 +1720,6 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
 - **The composer.** Enter sends where there is a keyboard and pointer; on a touch screen it starts a new line and Send
   sends. Shift+Enter is always a new line.
 - A file's name and type are inside the sealed message. The server sees sizes only.
-
-### 9.6.1 Make smaller (idea 26)
-
-Every file a team stores is made as small as it can be at a base quality, on the device, before it is sealed: the
-server only ever sees sealed chunks, so this cannot be done anywhere else (`js/org/smaller.js`, with `image.js`).
-
-- **Photos** (`image.prepare(file, { level })`). The picture is drawn again within the level's edge (Standard 2,560
-  pixels, High 4,096) and written as JPEG and as WebP (where the browser can write WebP) at qualities found by halving
-  between 0.3 and 0.95; the lowest whose picture keeps the level's **floor** wins. The score is SSIM of brightness,
-  averaged over 2 × 2 pixels (a photo is seen smaller than its pixels), in 8 × 8 windows stepped by 4, on up to 6 × 6
-  tiles of 128 pixels spread over the picture: the mean must reach the floor (Standard 0.97, High 0.985) and no tile
-  may fall more than 0.04 under it. WebP is taken over JPEG only when a tenth smaller (JPEG opens everywhere).
-  The file itself, with only what is not the picture taken out (`strip()`: JPEG's Exif, XMP, other APPn blocks and
-  comments, keeping JFIF, Adobe's colour note and an ICC profile, and an Exif block of 36 bytes that only says how the
-  photo is turned; PNG's text, time and Exif chunks; WebP's EXIF and XMP), is a candidate too, and the smallest
-  candidate is sent: so a photo is **never bigger** than it came, and never carries where it was taken. A see-through
-  PNG or WebP is never made a JPEG. A picture that moves (a GIF, an animated PNG or WebP) is only stripped. Where no
-  lossy candidate keeps the floor (a drawing, words), the stripped file or a lossless PNG goes. A thumbnail is made as
-  before. The photo's name takes the extension of what is sent.
-- **Any other file** (`pack()`), unless it is a video or its kind is packed already (by its first bytes: zip, gzip,
-  PDF, an ISO media file, 7z, RAR, bzip2, xz, zstd, Ogg, FLAC, MP3, Matroska, a picture; or by its name or type: office
-  documents, archives, audio and video but WAV and AIFF): deflated with the browser's `CompressionStream`, and sent
-  packed only when that is smaller (a file over 1 MiB is tried on its first MiB first, and left as it is when that
-  saves under 5%). Its message then carries `z: 'deflate'` and `raw`, the size it unpacks to (`size` stays what the
-  server stores and counts), and every file sent carries `hash`: SHA-256 over the SHA-256 of each 4 MiB piece of what
-  the person gets back (so it is made, and checked, a piece at a time).
-- **Getting it back** (`files.download()`, `files.stream()`, `smaller.opened()`): the chunks are opened, unpacked as
-  they come, never past `raw`, and the hash is checked at the end. Bytes that do not unpack, unpack to more or less than
-  `raw`, or do not match the hash end it as an `EnvelopeError`: the chat says the file could not be opened and saves
-  nothing; an archive lists it among the files that did not open. A message without `hash` (sent before this) is opened
-  as before. `openMessage()` refuses a `z` other than `deflate`, a `raw` above 200 MiB, `z` without `raw` or the other
-  way round, and a `hash` that is not 43 b64u characters.
-- The person sees a file's size as it opens (`raw`), in the chat and in an archive.
-- **Older Vdex on a device of the team.** A Vdex from before Make smaller refuses a message whose files carry `z`,
-  `raw` or `hash` (its `openMessage()` knows only `thumb`, `w`, `h`, `secs`), and with it the message's text. So each
-  device says what it reads in its own record: `dev:<did>` `reads` (`FILE_READS` in `proto.js`, 1 for `z`, `raw` and
-  `hash`). A device writes it when it settles into a team, and a device updated from an older Vdex writes it the first
-  time a whole pull is in after it opens the team (`space.js reads()`). `team.packs` is true only when every device of
-  every member who has not left says so; until then the chat sends files as an older Vdex did: not packed, no hash
-  (photos are still made smaller: their keys are ones an older Vdex reads). The rollout is therefore one release: the
-  reader and the writer ship together, and the writer waits on the team's devices. A key added to a file later takes
-  the next `FILE_READS`. (A device on an older Vdex that joins after packed files were sent cannot open those messages:
-  organisations were never switched on for a build without this, so the only such builds are ones from before
-  organisations opened, and a sign-in gate on the build's version is the remedy if that ever matters.)
-- **Levels.** `SMALLER_LEVELS` (`proto.js`): `standard` (the default), `high`, `original`. The team's level is the field
-  `smaller` of `team:main` (the admin's sealed record, beside the name; `shape.js` refuses another value; `team.smaller`
-  reads it, `team.admin.smaller(level)` writes it), chosen in Team settings → **Photos and files**
-  (`smaller-ui.js levelRow()`). The composer shows **Send at** (`levelPick()`) for every message with files, starting at
-  the team's level; a choice holds for that message only. Original sends photos and files untouched (a job kept by an
-  older Vdex with `original: true` is sent at Original). Video and PDF shrinking are later (B5).
-- **Saved.** When a message's files have gone, the sender is told how much was kept off the team's storage
-  (`Saved 3.2 MB`: the picked sizes less the stored ones), where it is at least 1 KB.
-- Nothing new is sent to or kept by the server: it stores fewer sealed bytes, and the level and `reads` travel sealed
-  (a device rewrites its own record once, when it is updated). So the
-  privacy notice and the terms are unchanged, and the server does no more work (§16.3: storage per team can only fall).
 
 ### 9.7 @mentions
 
@@ -2817,6 +2762,17 @@ this device**. The Team tab shows its unread count, or a dot when there is none 
 **The archive only ever starts from the admin's tap.** No timer, no start-up run, no "a Google sign-in happens to be
 there" run. Each tap archives every booking that waits, one after another, and can be stopped. (DOC-2.)
 
+**Changed by the owner (idea 23, December 2026): the team's archive rule.** The admin chooses, on the Archive card, how
+many months after its last day a booking leaves the lists (6, 12, 18, 24 or 36; 12 unless chosen: `KEEP.archiveMonths`,
+`archiveRule()`), and may turn on **Archive automatically to my Google Drive**. The rule is sealed in `team:main` as
+`archive: { auto, months }` (an admin kind: only an admin's device writes it, and the server cannot read it); every
+device's `assemble()` takes it for the day a booking is due. With `auto` on, an admin's device that has the team open
+runs the same archive as the tap, to Google Drive only (a copy on the device needs the person's yes), at most once a day
+on that device (`archAuto` in the cache's meta `settings`), and only with a Google sign-in that needs no window (this
+visit's own, or the person's own Vdex's for `drive.file`, renewed without a window where Vdex's server can). Without one
+nothing happens and the card says to tap Archive now. Everything else of this section stands: the copy is confirmed by
+Google, the chat is checked again, nothing is deleted without it; a skip waits for a person.
+
 For each booking, `archive.js`:
 
 1. builds a zip with `js/zip-write.js`, streamed, never whole in memory:
@@ -2990,8 +2946,7 @@ A section like any other (`team = { id: 'team', label: 'Team', icon: '🤝', ren
 6. **Archive** (`archiveCard(el)`, admin) and **Archived bookings**.
 7. **Download everything**.
 8. **Team settings** (admin): name; business details for documents; billing settings and price list, checklist and
-   project templates (links to the same panels Settings uses, on the team's database); Approve each device myself;
-   Photos and files (Make smaller, §9.6.1); Make
+   project templates (links to the same panels Settings uses, on the team's database); Approve each device myself; Make
    a new recovery key; the subscription (trial days left, paid until, seats, Buy, Add seats: through `sell()`, so the
    store apps show §12.9's sentence); Delete this team (it says the subscriptions are cancelled at once and nothing is
    refunded by itself, §12.3).

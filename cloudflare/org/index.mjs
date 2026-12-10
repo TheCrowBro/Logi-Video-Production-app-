@@ -106,6 +106,7 @@ const TEAM_OPS = {
   recovery: { op: 'recovery', q: ['from'] }, pack: { op: 'pack', q: ['from'] }, joins: { op: 'joins' }, joinRefuse: { op: 'joinRefuse' },
   invitePrepare: { op: 'invitePrepare' }, inviteResend: { op: 'inviteResend' }, msg: { op: 'msg' }, room: { op: 'room', q: ['before', 'limit'] }, read: { op: 'read' },
   files: { op: 'files' }, number: { op: 'number' }, ticket: { op: 'ticket' }, exportAll: { op: 'exportAll', q: ['cursor'] }, archive: { op: 'archive' }, end: { op: 'end' },
+  keep: { op: 'keep' }, // (B1: keeping.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');

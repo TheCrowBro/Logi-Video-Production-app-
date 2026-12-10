@@ -156,7 +156,7 @@ export async function openRecord(item, ctx) {
 
 /* ---------------------------------------------------- messages ---------------------------------------------------- */
 const MSG_KEYS = ['v', 't', 'room', 'id', 'ver', 'after', 'by', 'mid', 'at', 'hn', 'hh', 'sig'], MSG_MAY = ['text', 'mentions', 'files', 'reply', 'edited', 'sys'];
-const FILE_KEYS = ['fid', 'name', 'type', 'size', 'n', 'key', 'nonce'], FILE_MAY = ['thumb', 'w', 'h', 'secs', 'z', 'raw', 'hash'];
+const FILE_KEYS = ['fid', 'name', 'type', 'size', 'n', 'key', 'nonce'], FILE_MAY = ['thumb', 'w', 'h', 'secs'];
 const afterOk = a => Array.isArray(a) && a.length === 3 && whole(a[0]) && (a[0] === 0 ? a[1] === '' && a[2] === '' : str(a[1], ID22) && str(a[2], MID));
 const chars = text => (text.length <= LIMITS.messageText ? text.length : [...text].length); // characters, not UTF-16 units
 // A message's own shape: text, mentions, files and the rest within the limits of §9.2 (the tombstone has none of them).
@@ -173,8 +173,6 @@ function messageShape(inner, gone) {
     if (has(f, 'thumb')) { if (typeof f.thumb !== 'string') bad('thumb'); thumbs += f.thumb.length; }
     for (const k of ['w', 'h']) if (has(f, k) && !(whole(f[k], 1) && f[k] <= 100000)) bad('file');
     if (has(f, 'secs') && !(typeof f.secs === 'number' && Number.isFinite(f.secs) && f.secs >= 0)) bad('file');
-    // Make smaller (§9.6.1): packed without loss, with the size unpacked (never above a file's most); the hash of what the person gets back
-    if (has(f, 'z') !== has(f, 'raw') || (has(f, 'z') && !(f.z === 'deflate' && whole(f.raw) && f.raw <= LIMITS.fileBytes)) || (has(f, 'hash') && !str(f.hash, /^[A-Za-z0-9_-]{43}$/))) bad('file');
   }
   if (thumbs > Math.ceil(LIMITS.thumbsBytes * 4 / 3) + 100 * LIMITS.messageFiles) bad('thumbs'); // 30,000 bytes as text, with room for each one's prefix
   if (has(inner, 'reply') && !str(inner.reply, ID22)) bad('reply');

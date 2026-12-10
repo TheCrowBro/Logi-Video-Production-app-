@@ -8,14 +8,12 @@
 // reload, or a break in the connection, sends the same sealed bytes again and never a fresh sealing. An upload whose
 // chunks could not all be kept (the browser's storage is full) goes on in one run and cannot be taken up again.
 import { LIMITS, scopeOfRoom } from './proto.js';
-import { newFile, sealChunk, openChunk, EnvelopeError } from './envelope.js';
-import { opened } from './smaller.js';
+import { newFile, sealChunk, openChunk } from './envelope.js';
 import { ApiError } from './api.js';
 
 const metaKey = fid => 'upload:' + fid;
 const stopped = signal => { if (signal && signal.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError'); };
-// (z, raw: packed without loss, and the size unpacked; hash: of the bytes the person gets back. Make smaller, §9.6.1)
-const fileOf = up => ({ fid: up.fid, name: up.name, type: up.type, size: up.size, n: up.n, key: up.key, nonce: up.nonce, ...(up.z ? { z: up.z, raw: up.raw } : {}), ...(up.hash ? { hash: up.hash } : {}) });
+const fileOf = up => ({ fid: up.fid, name: up.name, type: up.type, size: up.size, n: up.n, key: up.key, nonce: up.nonce });
 const running = new Map(); // fid → the send that is under way in this tab
 
 // What waits in `blobs` beyond uploads that are still open is tidied: chunks no upload names any more go, and what
@@ -29,18 +27,17 @@ async function tidy(x) {
   if (dels.length) await x.db.tx(['blobs'], t => { for (const k of dels) t.del('blobs', k); });
 }
 
-// upload(team, { room, blob, name, type, z, raw, hash, onProgress, signal }) → { fid, name, type, size, n, key, nonce,
-// z?, raw?, hash? }: what a message's `files` carries. z, raw: `blob` is packed (smaller.js pack()) from `raw` bytes;
-// hash: smaller.js treeHash() of what the person gets back (the bytes before packing). The bytes are reserved against the team's quota first. onProgress({ fid, sealed, sent, n }).
+// upload(team, { room, blob, name, type, onProgress, signal }) → { fid, name, type, size, n, key, nonce }: what a
+// message's `files` carries. The bytes are reserved against the team's quota first. onProgress({ fid, sealed, sent, n }).
 // The message that names the file is the caller's to send; a finished upload no message names is deleted after a day.
-export async function upload(team, { room, blob, name = '', type = '', z = '', raw = 0, hash = '', onProgress, signal } = {}) {
+export async function upload(team, { room, blob, name = '', type = '', onProgress, signal } = {}) {
   const x = team._;
   if (!scopeOfRoom(room) || !blob || !(blob.size > 0)) throw new ApiError('bad-request', { status: 400 });
   if (blob.size > LIMITS.fileBytes) throw new ApiError('file-size', { status: 413 });
   await tidy(x).catch(() => {});
   const size = blob.size, n = Math.max(1, Math.ceil(size / LIMITS.chunk));
   const r = await x.req('files', { body: { room, size, n }, signal }), file = newFile();
-  const up = { fid: r.fid, room, name: String(name || blob.name || '').slice(0, LIMITS.fileName), type: String(type || blob.type || '').slice(0, 100), size, n, key: file.key, nonce: file.nonce, ...(z ? { z, raw } : {}), ...(hash ? { hash } : {}), sealed: 0, sent: 0, at: Date.now() };
+  const up = { fid: r.fid, room, name: String(name || blob.name || '').slice(0, LIMITS.fileName), type: String(type || blob.type || '').slice(0, 100), size, n, key: file.key, nonce: file.nonce, sealed: 0, sent: 0, at: Date.now() };
   await x.db.put('meta', metaKey(up.fid), up);
   const tell = () => { if (onProgress) { try { onProgress({ fid: up.fid, sealed: up.sealed, sent: up.sent, n }); } catch { /* the caller's */ } } };
   const sealAt = async i => sealChunk(file, up.fid, i, n, new Uint8Array(await blob.slice(i * LIMITS.chunk, (i + 1) * LIMITS.chunk).arrayBuffer()));
@@ -106,24 +103,15 @@ export async function cancel(team, fid) {
 // One chunk of a file a message carries, fetched and opened. A chunk that does not open under the file's own key, at
 // its own place among the file's count of chunks, is refused (EnvelopeError).
 const chunkOf = async (x, file, i, signal) => openChunk(file, file.fid, i, file.n, await x.req('chunk', { params: { fid: file.fid, i }, signal }));
-// Bytes that are not what their message says (packed bytes that do not unpack to its size, or not to its hash).
-const notSo = why => new EnvelopeError('file', why);
-// The stored bytes of a file, opened chunk by chunk, one chunk in memory at a time.
-function stored(team, file, { onProgress, signal } = {}) {
-  let i = 0;
-  return new ReadableStream({ async pull(ctl) {
-    if (i >= file.n) return ctl.close();
-    try { stopped(signal); ctl.enqueue(await chunkOf(team._, file, i++, signal)); if (onProgress) { try { onProgress({ fid: file.fid, got: i, n: file.n }); } catch { /* the caller's */ } } if (i >= file.n) ctl.close(); } catch (e) { ctl.error(e); }
-  } });
-}
-// download(team, file, { onProgress, signal }) → Blob, opened chunk by chunk: what the person gets back (unpacked, and
-// checked against its hash, where its message says so). onProgress({ fid, got, n }).
+// download(team, file, { onProgress, signal }) → Blob, opened chunk by chunk. onProgress({ fid, got, n }).
 export async function download(team, file, { onProgress, signal } = {}) {
   const parts = []; let size = 0;
-  const r = opened(stored(team, file, { onProgress, signal }), file, notSo).getReader();
-  for (;;) { const { done, value } = await r.read(); if (done) break; parts.push(value); size += value.length; }
-  if (size !== (file.z ? file.raw : file.size)) throw new ApiError('bad-request', { status: 400 });   // not the size its message says
+  for (let i = 0; i < file.n; i++) { stopped(signal); const bytes = await chunkOf(team._, file, i, signal); parts.push(bytes); size += bytes.length; if (onProgress) { try { onProgress({ fid: file.fid, got: i + 1, n: file.n }); } catch { /* the caller's */ } } }
+  if (size !== file.size) throw new ApiError('bad-request', { status: 400 });   // not the size its message says
   return new Blob(parts, { type: file.type || 'application/octet-stream' });
 }
-// stream(team, file) → a ReadableStream of the file's bytes as the person gets them back, one chunk in memory at a time.
-export function stream(team, file) { return opened(stored(team, file), file, notSo); }
+// stream(team, file) → a ReadableStream of the file's bytes, one chunk in memory at a time.
+export function stream(team, file) {
+  let i = 0;
+  return new ReadableStream({ async pull(ctl) { if (i >= file.n) return ctl.close(); try { ctl.enqueue(await chunkOf(team._, file, i++)); if (i >= file.n) ctl.close(); } catch (e) { ctl.error(e); } } });
+}

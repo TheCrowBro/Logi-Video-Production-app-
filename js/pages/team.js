@@ -11,7 +11,6 @@ import * as M from '../org/members.js';
 import * as B from '../org/billing.js';
 import { outNote, goneWhy, signedOut } from '../org/shell.js';
 import { css, storeApp } from '../org/where.js';
-import { levelRow } from '../org/smaller-ui.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
@@ -62,7 +61,8 @@ export const team = {
       part('leave', () => (admin() || goneWhy() || signedOut() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
         h('p', { class: 'muted small' }, 'Leaving takes the team’s bookings and chats off this device. Your own Vdex is not touched.'),
         h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => import('../org/account.js').then(a => a.leave(window.vdexTeam)).catch(() => toast('Leaving could not be opened. Check the connection and try again.')) }, 'Leave team…'))))),
-      part('usage', () => B.usageCard(T)));
+      part('usage', () => B.usageCard(T)),
+      keepSlot(T, offs));
 
     offs.push(
       T.on('notice', () => again('notices', 'devices', 'banner')),
@@ -81,6 +81,13 @@ export const team = {
     return () => { for (const off of offs) { try { if (typeof off === 'function') off(); } catch { /* gone */ } } };
   },
 };
+
+// Keeping, the room each kind takes, and the digest (B1: js/org/keeping.js), fetched only when the Team page opens.
+function keepSlot(T, offs) {
+  const el = h('div', { class: 'org-keep-slot' });
+  import('../org/keeping.js').then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
 
 // Why this device is out of its team, if it is: the history alert's own reason first, then the shell's note (with
 // Check again and Remove from this device). Nothing else of the team's state is drawn twice.
@@ -111,8 +118,6 @@ function settingsCard(T, redraw) {
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => profileSheet(T) }, 'Business details'), link('Quotes, invoices and the price list', 'Quotes & invoices'), link('Project templates', 'Project templates'), link('Checklists', 'Workflow templates')),
     h('h3', null, 'New devices'),
     M.strictRow(T, redraw),
-    h('h3', null, 'Photos and files'),
-    levelRow(T, redraw),
     h('h3', null, 'Recovery key'),
     h('p', { class: 'muted small' }, 'The recovery key brings back the admin’s rights if every device you use the team on is lost. Make a new one if the old one may have been seen, or is lost.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => M.recoverySheet(T) }, 'Make a new recovery key')),
