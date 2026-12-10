@@ -3049,7 +3049,28 @@ taken for, never by hiding screens alone (`proto.js` `scopesFor`, `mayWriteKind`
 - **Guest**: read-only. Holds the keys of the pages the admin gives (never Money), and is shared single bookings like a
   freelancer. In until `until` (at most `LIMITS.guestDays`): after it the server refuses their devices (`expired`) and any
   device of the team appends `lapse` for them (`dueFor`), which takes them out as `remove` does, so the keys they held
-  change. Guests take no seat, up to `LIMITS.guestsFree` at once (`seats`, why `guests`, past it).
+  change. Guests take no seat, up to `LIMITS.guestsFree` (10) at once (`seats`, why `guests`, past it).
+
+  How long (the owner's decision of 10 December 2026): at most `LIMITS.guestDays` (45) days from the entry that gives
+  or moves the end, judged by every device and the server in `roleOk` (`expired`). An entry signed before
+  `LIMITS.guestDaysCut` (10 December 2026, 00:00 UTC) could name `guestDaysWas` (90) and stands: a log is never
+  rewritten, and every device replays it, so lowering the bound for old entries would refuse whole logs. A guest given
+  longer then keeps that end (nobody is cut off early), and a change of their pages may keep it as it is; moving it is
+  held to 45 days from the change. Older builds took up to 90 days and so read every entry this build writes.
+
+  Before the end (`js/org/guest-ends.js`, fetched only when such a guest exists): from `LIMITS.guestRemindDays` (7)
+  days before it (`log.js` `guestsEnding`), the admin who invited the guest is asked to extend it or remove them. That
+  is the member whose device signed the guest's invitation (or the change that made them a guest); only the admin's
+  devices sign either (rule 3 of §7.3) and a team has one admin, whose member id stays through a recovery, so it is
+  the team's admin; were that member no longer an admin, or gone, every admin would be asked. A sheet is shown as the
+  team opens (after its first pull, while nothing else is open over the app) or as the Team page opens: once as the
+  last week begins and once more on the last day, never twice in a day for a guest on that device (kept in the team's
+  sealed `settings`, `guestsAsked`; an end that moved starts again). It offers Extend 45 days (the `pages` entry with
+  the same role and pages and an end 45 days from now, so the server lets the guest's devices in past the old end and
+  no device lapses them at it), Remove guest (Remove, §11) and Later; the Team page's Notices keep a row with the first
+  two until one is done. The activity log reads a guest's later end as "extended the access of" (§10.14). Nothing is
+  asked of the guest; their Team page says until when they are one. No email is sent for it: the server would need a
+  reminder alarm and a new kind of email for what the app already asks.
 
 Neither writes a record: the server refuses their pushes, and every device refuses a record they signed (`writer`). A
 guest sends no message or file. The role is given in `invite` (`role`, `chat`, `until`) and changed with `pages` (which
@@ -3569,7 +3590,7 @@ What B2's roles add (recalculated 10 December 2026 with the same prices; one tea
   the server answers that list at most once a minute for the whole team (`sharesAllEvery`: 210 seats with 200 shares
   each is 42,000 rows); a changed booking is one row. Usual +0.01 (about 0.75); paid at its caps +0.16 (about 40,
   against about 83 it pays); heavy worst +1.90 for reads (about 107, against about 1,750 it pays). A guest's end is one
-  log entry. Remove and hand over (§11.8) adds nothing: it is the writes and entries a team already makes.
+  log entry, and so is each extension (asked of the admin on their device: no request, alarm or email of its own). Remove and hand over (§11.8) adds nothing: it is the writes and entries a team already makes.
 
 - **Departments (idea 8, §15.6)**: no route or table of their own (one check, `mayRoom`); each department's chat is a team-scope room,
   so a sync reads its few rows like any room's: usual +0.00 with 10 departments (about 0.74); paid at its caps +0.34
