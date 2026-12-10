@@ -191,7 +191,7 @@ const budget = page('Family Budget', `
 <div class="hero"><img src="icon.png" alt=""><div><h1>Family Budget</h1><p>A private household budget for two people.</p>${chips([['Available now', 'ok'], 'Free', 'Browser', 'Android', 'Windows', 'Mac'])}</div></div>
 <p>Family Budget shows where a household's money goes: income and spending for the month, what's left over, and where you could save. Bring in your bank statements, plan for the things you want to buy, and save it to a file of your own, on your computer or in Google Drive so both of you share the same numbers.</p>
 <div class="btns"><a class="btn" href="${BUDGET}">Open Family Budget</a><a class="btn alt" href="${BUDGET_DL}Family-Budget-Setup.exe">Download for Windows</a><a class="btn alt" href="${BUDGET_DL}Family-Budget.dmg">Download for Mac</a></div>
-<p class="note">Free. To look around first, open it and tap <i>Try it with sample data first</i>: every screen fills with realistic sample data.</p>
+<p class="note">Free. Version 1.4.0 is on the web now; the Windows and Mac downloads get it shortly. To look around first, open it and tap <i>Try it with sample data first</i>: every screen fills with realistic sample data.</p>
 <div class="shots"><img src="shot-home.jpg" alt="Home: safe to spend for the rest of the month, income, spending and the last 12 months"><img src="shot-bills.jpg" alt="Bills: repeating charges found automatically, and the next 30 days"><img src="shot-plans.jpg" alt="Plans: saving up for a future purchase and for yearly costs"><img src="shot-spending.jpg" alt="Spending: every purchase, by month, category and person"></div>
 <h2>What it does</h2>
 <div class="features">
@@ -202,6 +202,10 @@ ${feature('Spending and stores', 'Every purchase, filtered by month, category an
 ${feature('Where you could save', 'Estimated yearly savings from eating out, subscriptions, small purchases, online orders, fees and double charges, and a finder for unnecessary purchases that flags each one with the reason.')}
 ${feature('Plans', 'Save up for something by a date or a monthly amount, and set money aside for yearly and irregular costs like car insurance or the holidays. It checks each plan against what you usually have left over.')}
 ${feature('Accounts, net worth and debt', 'Your accounts and your net worth over time, and a plan to pay off debts, highest interest first or smallest balance first.')}
+${feature('Freelance business', 'Client income, business purchases (mark a store as always business), business miles, profit and a tax set-aside, with the four US quarterly estimated-tax dates and amounts, and a CSV for your accountant. Not tax advice.')}
+${feature('Heads-ups and what-ifs', 'See when a bill or subscription now costs more, and when a category is ahead of pace or over budget. Try cuts, cancelled subscriptions or extra income before you make them.')}
+${feature('Fun money and an emergency fund', 'A monthly allowance for each of you, and how many months of essentials your savings would cover.')}
+${feature('Year in review and receipts', 'Look back over the year, export spending by category or tag for taxes, and keep receipt photos with purchases. Quick add takes a pasted bank text or email, or one shared to the Android app.')}
 ${feature('Import, save and share', 'Bring in CSV files from any bank or card, OFX and QFX files, or Chase PDF statements. Save your budget to a file on your computer, or to one file in a Google Drive folder that both of you link; your edits are merged. An optional password encrypts the file and its backups.')}
 </div>
 <h2>Get started</h2>
@@ -213,7 +217,7 @@ ${feature('Import, save and share', 'Bring in CSV files from any bank or card, O
 <h2 id="privacy">Privacy</h2>
 <div class="card"><ul style="margin:0;padding-left:1.2em">
 <li>No server, no account, and no analytics or trackers. The developer never receives any of your data.</li>
-<li>Your budget stays in the browser or app on each device, and in the file you choose: on your computer or in your own Google Drive. Add a password and the file and its backups are encrypted.</li>
+<li>Your budget, including any receipt photos, stays in the browser or app on each device, and in the file you choose: on your computer or in your own Google Drive. Add a password and the file and its backups are encrypted.</li>
 <li>The web page blocks all outside connections, and the desktop app blocks all network requests. The one exception: the Windows app checks for updates and downloads only update files, sending no budget data. The Mac app doesn't update itself.</li>
 </ul></div>
 <p class="note"><a href="${BUDGET}privacy.html">Privacy policy</a> · <a href="${BUDGET}terms.html">Terms of use</a> · Questions: <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p>`,
