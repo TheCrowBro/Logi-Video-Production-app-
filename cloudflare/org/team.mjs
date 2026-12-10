@@ -23,6 +23,7 @@ import { hooks } from './index.mjs';
 import { seen, weekly, forget as forgetChecks, teamCall, checkMail, CHECK_MAILS } from './check.mjs'; // the weekly licence check (§10.13)
 import { keepOps, noteKeysOk, keepNotes } from './keeping.mjs';
 import { usageOps } from './usage.mjs';
+import { shareOps } from './shares.mjs';
 import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
@@ -31,6 +32,7 @@ const KEPT_AFTER_END = 7 * DAY; // how long an ended team's log stays, so its de
 const ENDING_MS = 15 * MIN, ENDING_RETRY = 10e3; // the longest an `end` may wait for Stripe, and when a refused write tries again (ending())
 // Each member's kept unread count of each room (roomsFor()), and how many new messages a sync counts before it keeps
 // the count again.
+const SHARES_TABLE = 'CREATE TABLE IF NOT EXISTS shares (mid TEXT, id TEXT, by TEXT, at INTEGER, size INTEGER, c INTEGER, gone INTEGER, tag TEXT, ct TEXT, sig TEXT, PRIMARY KEY (mid, id))'; // bookings sealed to a freelancer's or guest's devices (B2: shares.mjs)
 const UNREAD_TABLE = 'CREATE TABLE IF NOT EXISTS unread (mid TEXT, room TEXT, mark INTEGER, lo INTEGER, upto INTEGER, n INTEGER, PRIMARY KEY (mid, room))', UNREAD_SAVE = 4;
 // A deletion (op_msg) and an archived room (archived()) find a room's counts by this index, never by reading them all.
 const UNREAD_ROOM = 'CREATE INDEX IF NOT EXISTS unread_room ON unread (room, lo)';
@@ -82,13 +84,14 @@ export class Team {
     s.exec('CREATE TABLE IF NOT EXISTS roomv (room TEXT PRIMARY KEY, v INTEGER)'); // each room's change counter (rulings-7, 9)
     s.exec('CREATE TABLE IF NOT EXISTS digest (mid TEXT PRIMARY KEY, how TEXT, to_sealed TEXT, since INTEGER, due INTEGER)'); // the members who asked for the digest, each address sealed (digest.mjs)
     s.exec('CREATE TABLE IF NOT EXISTS keepnote (k TEXT PRIMARY KEY, keys TEXT, at INTEGER)'); // an archived booking's other keys, for the keeping rule (keeping.mjs)
+    s.exec(SHARES_TABLE);
     this.indexes();
     this.has = true;
   }
   // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
   // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
@@ -509,7 +512,7 @@ export class Team {
           // A guest's time ran out (B2): by this server's clock too; they go as a removed member does.
           const m = st.members[body.mid], dids = Object.keys(m.devices);
           if (!(t > m.until)) refuse('bad-entry', { why: 'time' });
-          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', body.mid); });
+          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', body.mid); this.dropShares(body.mid); });
           after.push(() => this.bye(a => a.mid === body.mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: 'removed' }));
         } else if (op === 'uninvite' || op === 'lapse') {
@@ -548,7 +551,7 @@ export class Team {
         } else if (op === 'remove' || op === 'leave') {
           const mid = op === 'remove' ? body.mid : signer, m = st.members[mid], dids = Object.keys(m.devices);
           if (op === 'leave') { const c = perDay(signer); if (c.n >= LIMITS.logPerMemberDay) refuse('busy', { retry: untilTomorrow(t) }); c.n++; }
-          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', mid); }); // (their read marks and kept counts go with them)
+          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', mid); this.dropShares(mid); }); // (their read marks and kept counts go with them, and what was shared with them: B2)
           after.push(() => this.bye(a => a.mid === mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: op === 'remove' ? 'removed' : 'left' }));
         } else if (op === 'pages') {
@@ -556,7 +559,7 @@ export class Team {
           // A change of role (B2): a guest made anything else takes a seat; anyone made a guest is one of the few.
           if (m.role === 'guest' && nm.role !== 'guest') { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
           if (m.role !== 'guest' && nm.role === 'guest' && this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' });
-          tx.push(() => { for (const s of lost) for (const id of ids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', s, id); });
+          tx.push(() => { for (const s of lost) for (const id of ids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', s, id); if (nm.role !== 'freelancer' && nm.role !== 'guest') this.dropShares(body.mid); });
           after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again with its new grants
         } else if (op === 'rotate') {
           // A key that is not due is the admin's choice: so many a day (each is a wrap for every holder, kept for good).
@@ -627,7 +630,7 @@ export class Team {
   closeInvitation(mid, joined = false) {
     this.put('pack:' + mid, null); this.put('inv:' + mid, null);
     this.sql.exec('DELETE FROM wraps WHERE did = ?', 'link:' + mid); this.wrapsMoved();
-    if (!joined) this.sql.exec('DELETE FROM joins WHERE mid = ?', mid);
+    if (!joined) { this.sql.exec('DELETE FROM joins WHERE mid = ?', mid); this.dropShares(mid); }
   }
   dropDevice(did, n) { this.sql.exec('DELETE FROM wraps WHERE did = ?', did); this.wrapsMoved(); this.sql.exec('UPDATE devs SET out = ? WHERE did = ?', n, did); }
 
@@ -1149,7 +1152,7 @@ export class Team {
     if (!(await removePrefix(this.env, `t/${tid}/`))) { await this.wake(Date.now() + 1e3); return false; }
     this.wrapsMoved();
     if (!this.indexed) this.indexes();
-    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest']) this.sql.exec('DELETE FROM ' + table);
+    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest', 'shares']) this.sql.exec('DELETE FROM ' + table);
     forgetChecks(this); // what the weekly licence check kept
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
@@ -1292,5 +1295,6 @@ export class Team {
 Object.assign(Team.prototype, keepOps);
 // What each kind of thing takes (idea 24): GET …/space, in usage.mjs.
 Object.assign(Team.prototype, usageOps);
+Object.assign(Team.prototype, shareOps); // (B2: shares.mjs)
 // The digest (idea 19): GET/POST …/digest and the alarm's part, in digest.mjs.
 Object.assign(Team.prototype, digestOps);

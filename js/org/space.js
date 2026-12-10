@@ -27,7 +27,7 @@ import * as outbox from './outbox.js';
 import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
-import { SMALLER_LEVELS, FILE_READS } from './proto.js';   // Make smaller (§9.6.1)
+import { SMALLER_LEVELS, FILE_READS, ROLE_READS } from './proto.js';   // Make smaller (§9.6.1)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
 import { merge3, MergeError } from './merge3.js';
@@ -293,7 +293,7 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: FILE_READS, updatedAt: Date.now() }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: ROLE_READS, updatedAt: Date.now() }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -505,6 +505,7 @@ async function begin(t) {
   const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (x.leader && !x.gone && !x.stopped) { live.connect(t); outbox.drain(t).catch(oops); } } }) : () => {};
   x.offs.push(onLock);
   x.offs.push(t.on('sync', () => reads(t)));   // this device says what it reads, once the team is in (Make smaller, §9.6.1)
+  x.offs.push(t.on('sync', () => shared(t)));  // bookings shared with freelancers and guests (B2, §13.7)
   const unload = e => { if (x.out && x.out.busy()) { e.preventDefault(); e.returnValue = ''; } };   // a change is still on its way into the cache
   addEventListener('beforeunload', unload); x.offs.push(() => removeEventListener('beforeunload', unload));
   x.locked = lock.isLocked();
@@ -578,11 +579,22 @@ export function show(on) {
 }
 // A device updated from an older Vdex says in its own record what it reads (Make smaller, §9.6.1): once a whole pull is
 // in (so its record, if it has one, is held), by the tab that leads, once each time the team is opened here.
+// Bookings shared with freelancers and guests (B2, §13.7): shares.js is loaded only by a team that has one. The admin's
+// device puts and takes away what each should have, at most once a minute; theirs opens what is shared with it.
+let sharesJs = null;
+function shared(t) {
+  const x = t._;
+  if (!x.leader || x.gone || x.stopped || !Object.values(x.state.members).some(m => m.state !== 'gone' && (m.role === 'freelancer' || m.role === 'guest'))) return;
+  if (x.role() === 'admin') { if (x.shareBusy || Date.now() - (x.shareAt || 0) < 60e3) return; x.shareAt = Date.now(); }
+  x.shareBusy = true;
+  (sharesJs || (sharesJs = import('./shares.js'))).then(S => x.run(async () => { if (x.role() === 'admin') await S.reconcile(x); else if (await S.pull(x)) x.emit('change', { shared: true }); }))
+    .catch(oops).finally(() => { x.shareBusy = false; });
+}
 function reads(t) {
   const x = t._, rid = 'dev:' + x.me.did, body = effOf(x, rid);
-  if (x.readsSaid || !x.leader || x.gone || !x.full.team || !x.scopes().includes('team')) return;
+  if (x.readsSaid || !x.leader || x.gone || !x.full.team || !x.scopes().includes('team') || !mayWriteKind(x.role(), 'dev')) return;
   x.readsSaid = true;
-  if (body && (Number(body.reads) || 0) >= FILE_READS) return;
+  if (body && (Number(body.reads) || 0) >= ROLE_READS) return;
   t.my.label(body ? body.label || '' : '').catch(oops);
 }
 // The first things a device writes into a team it has just opened: its own label, and for the one who started it,

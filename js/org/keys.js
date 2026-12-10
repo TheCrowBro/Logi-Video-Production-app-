@@ -243,6 +243,26 @@ export async function unwrap(w, { tid, me, byPub, kc }) {
   return { key, blind };
 }
 
+/* ----------------------------------------- a box for one device (B2) ----------------------------------------- */
+// What an admin's device shares with one freelancer's or guest's device (js/org/shares.js): a key of 32 bytes, sealed to
+// that device's ECDH key as a wrap is (§6.4), with `aad` bound in. ephemeral public key (65) | nonce (12) | AES-GCM.
+export async function sealFor({ toDh, bytes, aad }) {
+  if (!isBytes(bytes) || typeof aad !== 'string') no('format', 'sealFor: bad arguments');
+  const toPub = pointBytes(toDh), theirs = await publicKey(toDh, ECDH);
+  const eph = await subtle().generateKey(ECDH, false, ['deriveBits']), ephPub = new Uint8Array(await subtle().exportKey('raw', eph.publicKey)), nonce = random(12);
+  const k = await aes(await hkdf(await agree(eph.privateKey, theirs), await sha256(concat(ephPub, toPub)), INFO.share, 32), 'encrypt');
+  return b64u.enc(concat(ephPub, nonce, new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv: nonce, additionalData: utf8(aad) }, k, bytes))));
+}
+// Opens a box sealed for `me`. KeyError 'open' for anything else.
+export async function openFor(me, box, aad) {
+  const keys = privates.get(me); if (!keys || typeof aad !== 'string') no('format', 'openFor: not a device');
+  try {
+    const ct = b64u.dec(box), ephPub = ct.subarray(0, 65), eph = await subtle().importKey('raw', ephPub, ECDH, false, []);
+    const k = await aes(await hkdf(await agree(keys.dh, eph), await sha256(concat(ephPub, pointBytes(me.pub.dh))), INFO.share, 32), 'decrypt');
+    return new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: ct.subarray(65, 77), additionalData: utf8(aad) }, k, ct.subarray(77)));
+  } catch { return no('open', 'the box does not open'); }
+}
+
 /* -------------------------------------------------- safety codes -------------------------------------------------- */
 // 25 digits in five groups: group i is the 16-bit number at bytes 2i and 2i+1 of SHA-256('vdex-org safety v1\n' + tid
 // + '\n' + did), high byte first, written as 5 digits. §6.5.

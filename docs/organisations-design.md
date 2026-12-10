@@ -2972,6 +2972,24 @@ device gives these roles only once every device of the team says in its own reco
 ≥ `ROLE_READS`), as Make smaller did (§9.6.1); a team that uses no role writes exactly the entries it did before, and
 its state is the same letter for letter (spec 200).
 
+### 13.7 Shared bookings (B2, idea 4)
+
+A freelancer or guest holds no key of Bookings, so the bookings they may see come one at a time (`js/org/shares.js`,
+`cloudflare/org/shares.mjs`, spec 201). An admin's device, at most once a minute after a pull, works out for each
+freelancer and guest the bookings they should see: for a freelancer every booking their crew card is on (`dir:<mid>`
+`crew`, the admin's choice), and for either the bookings the admin picked (`dir:<mid>` `shares`). For each it makes
+the content (the booking's own fields a call sheet carries, the crew on it by name, role and call time, the venue's name
+and address, the gear by name: never money, a phone or an address of a person, another page's ids), seals it with a
+fresh key, seals that key to each of the person's devices (ECDH as a wrap, `keys.js` `sealFor`, `INFO.share`), and signs
+`{ t, mid, id, tag, at, h }` with the purpose `share`. `id` and `tag` are HMACs with the Bookings blind key: the server
+learns nothing from them, and `tag` changes only when the content or the person's devices do, so the device seals only
+what changed. The server (table `shares`) keeps the newest of each by `at`, gives a member only their own (GET
+`/t/:t/shares?since=`, paged by bytes), lists `mid, id, tag` to the admin only (`?all=1`), counts the bytes against the
+team's text, and deletes a member's shares when they leave, are removed, lapse, or are made a member. Their device opens
+a share only when an admin's device of its own verified log signed it for this member, and keeps the opened bookings in
+memory only. Not built: a freelancer's chats of their bookings (a booking's room is sealed with the Bookings key; it
+needs a key per booking room).
+
 ---
 
 ## 14. The 12-month archive and Download everything (decision 11)
