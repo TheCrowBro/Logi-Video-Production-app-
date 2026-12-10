@@ -215,14 +215,18 @@ async function roomWork(x, room) {
   return [...who].sort();
 }
 // Does the Bookings key owe a change (B2)? A share was taken away (noted before it was sent), or since the key last changed
-// a freelancer or guest left, was removed, ran out, lost a device or had their role changed: their devices may hold a
-// room's key of this epoch. The admin's device then changes it (the log lets an admin change a key at any time).
+// a freelancer or guest left, was removed, ran out, lost a device or had something taken away by a change of their role
+// (takesAway: a later end or more pages take nothing): their devices may hold a room's key of this epoch. The admin's
+// device then changes it (the log lets an admin change a key at any time).
 async function owed(x) {
   const e = x.state.scopes.bookings.e;
   if (x.roomOwed || Number(await x.db.get('meta', 'roomOwed')) === e) return true;
   if (x.owedAt && x.owedAt.n === x.head.n) return x.owedAt.v;   // (worked out again only when the log moved)
   const v = await owedByLog(x); x.owedAt = { n: x.head.n, v }; return v;
 }
+// Does a change of role take anything away from a freelancer or guest (the role itself, the team's chat, a page, time)?
+// A later end (Extend 45 days) or more pages owes nothing.
+const takesAway = (m, b) => (b.role || 'member') !== m.role || (!!m.chat && !b.chat) || (m.pages || []).some(p => !(b.pages || []).includes(p)) || (!!m.until && !(b.until >= m.until));
 async function owedByLog(x) {
   const all = (await x.db.all('log')).map(r => r.value.e).sort((a, b) => a.n - b.n);
   let from = 0; for (const en of all) if (en.op === 'rotate' && en.body.s === 'bookings') from = en.n;
@@ -231,6 +235,7 @@ async function owedByLog(x) {
     const before = await x.sync.stateAt(en.n - 1), mid = en.op === 'leave' ? memberOf(before, en.by) : en.op === 'drop' ? memberOf(before, en.body.did) : en.body.mid, m = mid && before.members[mid];
     if (!m || (m.role !== 'freelancer' && m.role !== 'guest')) continue;
     if (en.op === 'pages' && (en.body.role === 'freelancer' || en.body.role === 'guest') && !Object.keys(m.devices).length) continue;
+    if (en.op === 'pages' && !takesAway(m, en.body)) continue;
     if (Object.keys(m.devices).length || en.op === 'pages') return true;
   }
   return false;

@@ -140,6 +140,25 @@ const rid22 = () => require('crypto').randomBytes(16).toString('base64url').slic
     ok('…(and once every device has said it, nothing more is owed)', ada.state.scopes.bookings.e === e0 + 1, J({ e0, e: ada.state.scopes.bookings.e }));
     r = await fred.api('GET', T + '/room/' + R2);
     ok('…and the server lets the freelancer into that chat no more', r.status === 404, J(r));
+
+    // ---- 7. a change of a freelancer's or guest's role owes a new Bookings key only when it takes something away
+    const gus = await join('gus.rs@example.com', [], { role: 'guest', until: org.now() + 10 * DAY });
+    await pullRooms(); await S.reconcile(x);
+    const keyAfter = async (body, label) => { const was = ada.state.scopes.bookings.e, q = await ada.post('pages', body); if (q.status !== 200) throw new Error(label + ' ' + J(q)); await pullRooms(); await S.reconcile(x); return ada.state.scopes.bookings.e - was; };
+    r = await keyAfter({ mid: gus.mid, role: 'guest', pages: [], until: org.now() + 40 * DAY }, 'extend');
+    ok('a guest\'s end moved later (Extend 45 days) owes no new Bookings key', r === 0, r);
+    r = await keyAfter({ mid: gus.mid, role: 'guest', pages: ['gear'], until: ada.state.members[gus.mid].until }, 'more');
+    ok('…nor a page more for a guest', r === 0, r);
+    r = await keyAfter({ mid: fred.mid, role: 'freelancer', pages: [], chat: true }, 'chat');
+    ok('…nor the team\'s chat given to a freelancer', r === 0, r);
+    r = await keyAfter({ mid: gus.mid, role: 'guest', pages: ['gear'], until: org.now() + 5 * DAY }, 'earlier');
+    ok('a guest\'s end moved earlier changes the Bookings key', r === 1, r);
+    r = await keyAfter({ mid: gus.mid, role: 'guest', pages: [], until: ada.state.members[gus.mid].until }, 'page lost');
+    ok('…and so does a page taken away from a guest', r === 1, r);
+    r = await keyAfter({ mid: fred.mid, role: 'freelancer', pages: [] }, 'chat lost');
+    ok('…and the team\'s chat taken away from a freelancer', r === 1, r);
+    r = await keyAfter({ mid: gus.mid, role: 'freelancer', pages: [] }, 'role');
+    ok('…and a change of role', r === 1, r);
     void during; void second;
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);
