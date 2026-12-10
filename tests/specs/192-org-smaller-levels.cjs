@@ -226,6 +226,14 @@ async function levelsGroup(browser, org) {
   ok('the team at Original: a CSV goes untouched, and nothing is said to be saved', m && m.files[0].size === csv.length && !m.files[0].z && !(await b.page.evaluate(() => O.toasts.some(x => /^Saved /.test(x)))), m && m.files[0]);
   r = await a.page.evaluate(() => O.team.name);
   ok('the team’s name is kept when its level changes (the same record)', r === 'TEAM-SECRET films', r);
+  // --- the admin, offline, sets High and then renames the team: both go (rename builds on the level not yet sent) ---
+  await a.ctx.setOffline(true);
+  r = await a.page.evaluate(async () => { await O.team.admin.smaller('high'); await O.team.admin.rename('TEAM-SECRET renamed'); const l = O.team._.local.get('team:main'); return { level: O.team.smaller, waiting: l && l.body }; });
+  ok('renaming the team after its level was changed, before that change has gone, keeps the new level', r.level === 'high' && r.waiting && r.waiting.smaller === 'high' && r.waiting.name === 'TEAM-SECRET renamed', r);
+  await a.ctx.setOffline(false);
+  await a.page.evaluate(async () => { await O.sync.pull(O.team, { why: 'test' }); await O.settle(); });
+  r = await b.page.evaluate(async () => { await O.sync.pull(O.team, { why: 'test' }); await O.wait(() => O.team.name === 'TEAM-SECRET renamed', 15000); return { level: O.team.smaller, name: O.team.name }; });
+  ok('…and both reach the members', r.level === 'high' && r.name === 'TEAM-SECRET renamed', r);
   for (const d of [a, b]) ok('no script error on a device', d.errors.length === 0, d.errors);
   await a.ctx.close(); await b.ctx.close();
 }
