@@ -54,7 +54,7 @@ async function ui(org) {
 
     ok('the choices are the privacy notice\'s: chat and files 30 days to 3 years, archived notes 1 to 7 years, 0 meaning while the team exists', proto.KEEP && J(proto.KEEP.chatDays) === '[0,30,90,180,365,730,1095]' && J(proto.KEEP.filesDays) === '[0,30,90,180,365,730,1095]' && J(proto.KEEP.archDays) === '[0,365,730,1095,1825,2555]', J(proto.KEEP));
     r = await bea.api('GET', T + '/keep');
-    ok('every member can see how long the team keeps things: at first, everything while the team exists', r.status === 200 && J(r.body.keep) === J({ chat: 0, files: 0, arch: 0 }), J(r));
+    ok('every member can see how long the team keeps things: at first, everything while the team exists (and the admins\' activity log a year: spec 220)', r.status === 200 && J(r.body.keep) === J({ chat: 0, files: 0, arch: 0, act: 365 }), J(r));
 
     // what the team holds: old words in the general chat, a file in a booking's chat, a booking archived
     const room = 'b.' + (await keys.blindOf(ada.ring.bookings.blind, 'booking:b1'));
@@ -82,7 +82,7 @@ async function ui(org) {
 
     // chat: 30 days
     const set = await keep(ada, await signed(ada, { chat: 30, files: 0, arch: 0 }));
-    ok('the admin sets chat messages to 30 days', set.status === 200 && J(set.body.keep) === J({ chat: 30, files: 0, arch: 0 }), J(set));
+    ok('the admin sets chat messages to 30 days', set.status === 200 && J(set.body.keep) === J({ chat: 30, files: 0, arch: 0, act: 365 }), J(set));
     await sleep(31 * SEC);
     const fresh = await bea.say('g', 'TEAM-SECRET new words', { after: bea.rooms.g });
     const u0 = (await peek()).usage, v0 = (await ada.api('GET', T + '/room/g')).body.v;

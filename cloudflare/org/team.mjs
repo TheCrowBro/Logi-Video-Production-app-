@@ -24,6 +24,7 @@ import { seen, weekly, forget as forgetChecks, teamCall, checkMail, CHECK_MAILS 
 import { keepOps, noteKeysOk, keepNotes } from './keeping.mjs';
 import { usageOps } from './usage.mjs';
 import { digestOps, digestMail, digestOffLink } from './digest.mjs';
+import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -884,6 +885,7 @@ export class Team {
     if (delta) this.addUsage(delta, 0);
     }); } catch (e) { this.c = c0; this.use = undefined; throw e; }   // nothing was kept: the numbers are as they were
     if (scopes.size) { const c = this.counter(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did && a.scopes.some(s => scopes.has(s))); }
+    this.actTake(b.act, results); // its activity entry, if it brought one (activity.mjs)
     return { results };
   }
   // POST /t/:t/number (§8.7): two members never take the same quote or invoice number.
@@ -936,6 +938,7 @@ export class Team {
     if (gone.length) this.state.waitUntil(Promise.all(gone.map(fid => removeFile(this.env, this.tid, fid))).catch(() => this.sweepSoon())); // a deleted message's files are freed (or, failing that, swept)
     this.changed();
     this.broadcast({ t: FRAMES.msg, room: b.room, seq, id: b.id, ver: b.ver, mid: cur ? cur.mid : me.mid, e: b.e, f: b.f, at: t, ct: b.ct }, a => a.scopes.includes(scope) && a.did !== me.did);
+    this.actTake(b.act); // its activity entry, if it brought one (activity.mjs)
     return { seq, at: t };
   }
   forgetFile(fid) { const f = this.one('SELECT room, size, n FROM files WHERE fid = ?', fid); if (!f) return 0; this.sql.exec('DELETE FROM files WHERE fid = ?', fid); this.bump(f.room); return f.size + 16 * f.n; }
@@ -1085,6 +1088,7 @@ export class Team {
     this.addUsage(-text, -files);
     for (const fid of fids) await removeFile(this.env, this.tid, fid);
     const c = this.changed(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did);
+    this.actTake(b.act); // its activity entry (activity.mjs)
     return { ok: true, freed: text + files };
   }
   // POST /t/:t/end: the admin deletes the team, with a fresh code and the `end` entry (§11.7). In three steps, so that
@@ -1139,6 +1143,7 @@ export class Team {
     if (!this.indexed) this.indexes();
     for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest']) this.sql.exec('DELETE FROM ' + table);
     forgetChecks(this); // what the weekly licence check kept
+    this.actForget(); // the activity log (activity.mjs)
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
@@ -1269,6 +1274,7 @@ export class Team {
     due(checkAt);
     due(await this.keepTick(t).catch(() => t + HOUR)); // how long the team keeps things (keeping.mjs, idea 25)
     due(await this.digestTick(t).catch(() => t + HOUR)); // the members' digests (digest.mjs, idea 19)
+    due(await Promise.resolve().then(() => this.actTick(t)).catch(() => t + HOUR)); // the activity log's keeping (activity.mjs, B2 idea 9)
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d); // (again: the digests just queued go out in seconds, not at the next alarm)
     if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); due(await hooks.onUnsold(this.face(), t)); }
     else { due(await hooks.onAlarm(this.face(), t, { paused })); if (unsoldAt) this.put('unsoldAt', null); }
@@ -1282,3 +1288,5 @@ Object.assign(Team.prototype, keepOps);
 Object.assign(Team.prototype, usageOps);
 // The digest (idea 19): GET/POST …/digest and the alarm's part, in digest.mjs.
 Object.assign(Team.prototype, digestOps);
+// The admin activity log (B2, idea 9): GET/POST …/activity, the entries that come with writes, and the alarm's part, in activity.mjs.
+Object.assign(Team.prototype, actOps);
