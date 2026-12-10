@@ -74,18 +74,18 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
     /* ---------------------------------------- b ---------------------------------------- */
     if (want('b')) {
       const sum = async () => JSON.parse(((await org.peek({ meter: 1 })).chk.meta.find(r => r.k === 'sum') || { v: '{}' }).v);
-      const notices = async () => (await org.peek({ meter: 1 })).mail.filter(r => r.cls === 'notice').reduce((x, r) => x + r.n, 0);
+      const notices = async () => (await org.peek({ meter: 1 })).mail.filter(r => r.cls === 'notice' && r.day === new Date(org.now()).toISOString().slice(0, 10)).reduce((x, r) => x + r.n, 0); // today's (older days are cleared)
       const summaries = () => org.mail.filter(x => /^Vdex weekly licence check: /.test(x.subject));
       await org.alarm({ meter: 1 });
       const s0 = await sum(), before = summaries().length, n0 = await notices();
       await at(Math.max(skew, s0.next - Date.now() + 1000));
       org.mailStatus = 500; // Resend fails
-      const r1 = await org.alarm({ meter: 1 }), s1 = await sum(), r2 = await org.alarm({ meter: 1 }), n1 = await notices();
-      ok('a summary Resend refuses takes none of the day\'s notices, and is tried again an hour later, not every second', summaries().length === before && n1 === n0 && s1.retry >= org.now() + 50 * 60e3 && r1.next - Date.now() > 4 * 60e3 && r2.next - Date.now() > 4 * 60e3, J([s0, s1, n0, n1, r1.next - Date.now(), r2.next - Date.now()]));
+      const n0b = await notices(), r1 = await org.alarm({ meter: 1 }), s1 = await sum(), r2 = await org.alarm({ meter: 1 }), n1 = await notices();
+      ok('a summary Resend refuses takes none of the day\'s notices, and is tried again an hour later, not every second', summaries().length === before && n1 === n0b && s1.retry >= org.now() + 50 * 60e3 && r1.next - Date.now() > 4 * 60e3 && r2.next - Date.now() > 4 * 60e3, J([s0, s1, n0, n1, r1.next - Date.now(), r2.next - Date.now()]));
       org.mailStatus = 200;
-      await at(skew + HOUR + 60e3); await org.alarm({ meter: 1 }); await org.settle();
+      await at(skew + HOUR + 60e3); const n0c = await notices(); await org.alarm({ meter: 1 }); await org.settle();
       const s2 = await sum();
-      ok('…and is sent when it is tried again, counting one notice, its week kept (the next a week after the first moment)', summaries().length === before + 1 && (await notices()) === n0 + 1 && s2.next === s0.next + WEEK && !s2.retry, J([s2, s0.next, summaries().length - before]));
+      ok('…and is sent when it is tried again, counting one notice, its week kept (the next a week after the first moment)', summaries().length === before + 1 && (await notices()) === n0c + 1 && s2.next === s0.next + WEEK && !s2.retry, J([s2, s0.next, summaries().length - before]));
       await org.set({ vars: { ORG_EMAILS_PER_DAY: '1' } }); // no notice is left for the day
       await at(Math.max(skew, s2.next - Date.now() + 1000));
       const r3 = await org.alarm({ meter: 1 }), s3 = await sum();
