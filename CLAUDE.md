@@ -45,7 +45,8 @@ changing the design.
 **Every app gets a card.** The owner wants every app they make on crowmade.app: a card on the home page (with its status:
 available, early access, coming soon), a page of its own at crowmade.app/<app>/, a place in the menu and a footer column with its
 privacy policy and terms (`NAV` and the footer in `tools/build-crowmade.mjs`). Today that is Little Journee, Vdex, Tourbook
-(TheCrowBro/Gdex, at tourbook.crowmade.app) and Valheim Easy Server. When a session starts a new app, the site gets its card
+(TheCrowBro/Gdex, at tourbook.crowmade.app), Family Budget (TheCrowBro/BudgetApp, at thecrowbro.github.io/BudgetApp, page /budget/)
+and Easy Game Server (once Valheim Easy Server, page /game-server/). When a session starts a new app, the site gets its card
 as soon as the app has an address people can open. Keep each page to what is true and live now: say "coming soon" for what isn't.
 
 Who publishes what on crowmade.app:
