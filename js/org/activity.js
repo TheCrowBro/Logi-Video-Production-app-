@@ -66,14 +66,22 @@ async function doUpkeep(team) {
   const got = await x.req('activity', { query: { limit: 0 }, quiet: true }), st = x.state, admins = adminDevices(st);
   const devs = await devicesOf(x), { ring, own } = await ringOf(x, got.mine, devs);
   let key = keyOf(x), did = '';
-  if (!key || (Array.isArray(key.to) && key.to.some(d => !admins.includes(d)))) {
+  const held = Array.isArray(got.held) ? got.held : [];
+  // A key no admin device was given a box of (its boxes lost before they reached the server) is as good as none.
+  const orphan = key && !ring.has(key.n + '|' + key.kc) && !held.some(r => r.kc === key.kc && admins.includes(r.did));
+  if (!key || orphan || (Array.isArray(key.to) && key.to.some(d => !admins.includes(d)))) {
     const made = await newActKey(), n = Math.max(key ? key.n : 0, 0, ...[...ring.values()].map(k => k.n)) + 1;
     ring.set(n + '|' + made.kc, { n, pub: made.pub, d: made.d, kc: made.kc });
     key = { n, pub: made.pub, kc: made.kc, to: admins };
-    await team.admin.actKey(key); did = key.n === 1 ? 'made' : 'rotated';
+    // Its private half lives only in this memory until a box holds it: the boxes go first, and only then is the key
+    // put in team:main (a request that fails leaves team:main as it was, and the next look makes a key again).
+    const first = [];
+    for (const to of admins) { const dh = dhOf(st, to); if (dh) first.push(await boxFor(x, to, dh, ring, key)); }
+    await x.req('activity', { body: { keys: first }, quiet: true });
+    await team.admin.actKey(key); return key.n === 1 ? 'made' : 'rotated';
   }
   const cur = ring.get(key.n + '|' + key.kc); if (!cur) return did; // this device was not given the current key yet: another admin device boxes it
-  const boxes = [], held = Array.isArray(got.held) ? got.held : [];
+  const boxes = [];
   for (const to of admins) {
     const has = held.find(r => r.did === to && r.by === x.me.did);
     const need = to === x.me.did ? [...ring.values()].some(k => !own.has(k.n + '|' + k.kc)) || !has || has.kc !== key.kc : !has || has.kc !== key.kc;
