@@ -64,6 +64,8 @@ export const ROUTES = freeze({
   buyTicket: '/t/:t/buy',               // POST  admin: a purchase ticket for /org/buy
   exportAll: '/t/:t/export',            // GET   Download everything, page by page
   archive: '/t/:t/archive',             // POST  a booking's copy is confirmed: delete its chat and files
+  digest: '/t/:t/digest',               // GET   this member's digest (B1, idea 19); POST { how: 'daily' | 'weekly' | 'off', email }
+  digestOff: '/digest-off',             // GET   ?k=<signed>: a page with one button; POST: the button (and mail apps' one-click), the digest off
   space: '/t/:t/space',                 // GET   admin: what each kind of thing takes on the server, in bytes (B1, idea 24)
   keep: '/t/:t/keep',                   // GET   how long the team keeps chat, files and archived notes; POST admin, signed: sets it (B1)
   end: '/t/:t/end',                     // POST  admin: delete the team

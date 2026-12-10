@@ -108,7 +108,7 @@ async function send(name, o, s) {
   if (o.bytes) { body = o.bytes; headers['Content-Type'] = 'application/octet-stream'; }
   else if (o.body !== undefined) {
     // The person's own address rides with a start and a join, always: without it the server sends no new-device email.
-    const b = s && s.email && (name === 'teams' || name === 'join') && o.body && o.body.email === undefined ? { ...o.body, email: s.email } : o.body;
+    const b = s && s.email && (name === 'teams' || name === 'join' || name === 'digest') && o.body && o.body.email === undefined ? { ...o.body, email: s.email } : o.body;
     body = JSON.stringify(b); headers['Content-Type'] = 'application/json';
   }
   const q = o.query ? '?' + new URLSearchParams(Object.entries(o.query).filter(([, v]) => v !== undefined && v !== null && v !== '')) : '';

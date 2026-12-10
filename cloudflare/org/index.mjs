@@ -25,6 +25,7 @@
 import { PROTO_V, ORG_TERMS_VERSION, PREFIX, QUOTA, LIMITS, seatsOf } from '../../js/org/proto.js';
 import { modeOf, appsOf, ready, reply, no, Refusal, refuse, team, readTicket, stubOf } from './secrets.mjs';
 import { TABLE, match, requester, crossSite, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal, busyKnown, busyNoted } from './router.mjs';
+import { digestOff } from './digest.mjs';
 import { bearer, checkSite, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
 import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
 export { Team } from './team.mjs';
@@ -108,6 +109,7 @@ const TEAM_OPS = {
   files: { op: 'files' }, number: { op: 'number' }, ticket: { op: 'ticket' }, exportAll: { op: 'exportAll', q: ['cursor'] }, archive: { op: 'archive' }, end: { op: 'end' },
   keep: { op: 'keep' }, // (B1: keeping.mjs)
   space: { op: 'space' }, // (B1: usage.mjs)
+  digest: { op: 'digest' }, // (B1: digest.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');
@@ -172,6 +174,7 @@ export async function handleOrg(request, env, ctx) {
       else if (name === 'authVerify') res = await authVerify(request, env, ctx);
       else if (name === 'authRefresh') res = await authRefresh(request, env);
       else if (name === 'noInvites') res = await noInvites(request, env);
+      else if (name === 'digestOff') res = await digestOff(request, env); // (B1: digest.mjs)
       else res = await hooks.routes[name](request, env, ctx, info); // buy, price
     } else {
       auth = await bearer(request, env);

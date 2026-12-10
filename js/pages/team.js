@@ -87,6 +87,7 @@ function keepSlot(T, offs) {
   const el = h('div', { class: 'org-keep-slot' });
   import('../org/storage.js').then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e)); // (idea 24)
   import('../org/keeping.js').then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e));
+  import('../org/digest.js').then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e)); // (idea 19)
   return el;
 }
 

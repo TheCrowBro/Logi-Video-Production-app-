@@ -33,6 +33,7 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `ORG_TRIALS_PER_30_DAYS`, `ORG_TRIALS_PER_REQUESTER` | variables | Defaults 20 and 1: trials started in any 30 days for everyone, and from one internet connection. Only while `ORG_PLAN` is `free` |
 | `ORG_MAIL_FROM` | variable | The sender of team emails. Default `Vdex <teams@vdex.crowmade.app>`, which must be verified in Resend; or set it to the licence emails' sender |
 | `ORG_BUY_URL`, `ORG_SEATS_URL` | variables | The two Stripe Payment Links' addresses (`https://buy.stripe.com/…`) |
+| `ORG_DIGESTS_PER_DAY` | variable | How many email summaries (idea 19) the whole service may send a day, apart from the 30 of the other emails; unset or 0: none is sent. Set it with the Resend plan in mind (each team's members who turn it on, daily or weekly) |
 | `ORG_STORAGE_URLS` | variable | Extra storage's Payment Links' addresses, by size: `store50=https://…,store200=…` (idea 24; optional) |
 | `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…`: only payments through these two links count |
 | `ORG_SECRET` | secret | 32 random bytes or more, base64. **Never changed** once set: every scrambled address and the mail queue's seal are made from it |

@@ -2130,6 +2130,24 @@ and nothing a user typed.
 - The admin's address for notices: the admin's device gives it at the start and after each sign-in; it is kept sealed
   with `k_mail` in `kv`.
 
+#### 10.9.1 The email summary (idea 19, December 2026)
+
+A member may have the team's server email them a summary, once a day or once a week (`DIGEST_HOW`), from the Team
+page's **Email summary** card (`js/org/digest.js`, loaded with `import()`). `POST /t/:t/digest { how, email }` turns it
+on with the address the device signed in with (the server checks `ahOf(email)` against the token, as a join does, and
+keeps it sealed in the `digest` table) or off; `GET` answers this member's choice and whether the service sends
+summaries now (`open`). The team's alarm (`digestTick()` in `cloudflare/org/digest.mjs`) takes each member whose
+summary is due: a member who has left or been removed is deleted with their address; otherwise three counts since the
+last one, in what that member can see (`scopesFor()`): chat messages first written since by others (`ver = 1`) in the
+team chat and, with Bookings, the bookings' chats; bookings records written since; files finished since by others in
+those rooms. Nothing new: no email, and the next is due a period on. Otherwise the summary takes a place in the day's
+share of summaries (the Meter's class `digest`, `ORG_DIGESTS_PER_DAY`, 0 unless the owner sets it: apart from the 30 a
+day of codes, invitations and notices, so a summary never takes their place); with none left it waits a day and still
+counts from the last one sent. The email (`digestMail()`) holds the counts and the day they count from, a link to Vdex
+and a signed link that turns it off (`GET /org/digest-off?k=` shows one button, `POST` is the button), also given as
+`List-Unsubscribe` with `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), so a mail app turns it off in
+one click. It goes through the team's mail queue like the other emails. Cost: §16.3.
+
 ### 10.10 Logs (decisions 19 and 23)
 
 - Cloudflare's own request logs stay on (`observability.enabled`), and the privacy notice says so.
@@ -3151,6 +3169,12 @@ What B1's ideas add to these rows (recalculated 10 December 2026 with the same p
   against at least 1,000 a year it pays for that much); with Stripe's fees (about 10%) every size is paid for several
   times over. The admin's look at what takes the room reads each record, message and file row once (the heavy
   team's 2 million messages: 2 million rows, about 0.002 USD), and counts against the team's day.
+- **The email summary (idea 19, §10.9.1)**, every member daily: three scans by time for each member a day (no index on
+  `at`, so no write is added to every message) and one queued email: usual +0.07 (about 0.81); paid at its caps +0.17
+  (about 40, against about 83 it pays); heavy worst +14 for reads (about 119) and +14 for writes (about 770), against
+  about 1,750 it pays. With keeping as well, the heavy worst is about 785, against about 1,750 it pays. The emails
+  themselves are Resend's: at most `ORG_DIGESTS_PER_DAY` a day for the whole service, which the owner sets with the
+  Resend plan in mind (none until set).
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
