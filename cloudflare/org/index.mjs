@@ -106,12 +106,13 @@ const query = (url, names) => Object.fromEntries(names.map(n => [n, url.searchPa
 const TEAM_OPS = {
   sync: { op: 'sync', q: ['since'] }, push: { op: 'push' }, wraps: { op: 'wraps' }, wrapRefuse: { op: 'wrapRefuse' },
   recovery: { op: 'recovery', q: ['from'] }, pack: { op: 'pack', q: ['from'] }, joins: { op: 'joins' }, joinRefuse: { op: 'joinRefuse' },
-  invitePrepare: { op: 'invitePrepare' }, inviteResend: { op: 'inviteResend' }, msg: { op: 'msg' }, room: { op: 'room', q: ['before', 'limit'] }, read: { op: 'read' },
+  invitePrepare: { op: 'invitePrepare' }, inviteResend: { op: 'inviteResend' }, msg: { op: 'msg' }, room: { op: 'room', q: ['before', 'limit', 'unkeyed', 'after'] }, read: { op: 'read' },
   files: { op: 'files' }, number: { op: 'number' }, ticket: { op: 'ticket' }, exportAll: { op: 'exportAll', q: ['cursor'] }, archive: { op: 'archive' }, end: { op: 'end' },
   keep: { op: 'keep' }, // (B1: keeping.mjs)
   space: { op: 'space' }, // (B1: usage.mjs)
   digest: { op: 'digest' }, // (B1: digest.mjs)
   shares: { op: 'shares', q: ['since', 'all'] }, // (B2: shares.mjs)
+  reseal: { op: 'reseal' }, // (B2: shares.mjs)
   activity: { op: 'activity', q: ['before', 'limit'] }, // (B2: activity.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {

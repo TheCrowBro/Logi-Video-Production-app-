@@ -1416,7 +1416,7 @@ plaintext = utf8(canon(inner)) | 0x80 | 0x00 … up to the padded size
 { head: { n, h }, log: [ entries after the device's head ],
   wraps: [ { s, e, to, by, ct, sig } … for this device, from every sender ], needs: [ { s, e, to } … this device could supply ],
   recs: [ { s, k, ver, e, f, c, ct } … ],          // in the order of the change counter c
-  rooms: [ { room, seq, read, n } … ],             // each room's last seq, this member's read mark, unread by others
+  rooms: [ { room, seq, read, n, v } … ],          // each room's last seq, this member's read mark, unread by others, change counter (B2)
   joins: [ … waiting join requests ],
   billing: { … }, usage: { text, files }, cursor: '<c>', more: false }
 ```
@@ -1571,7 +1571,25 @@ for this; in the personal space it is as today.
 | Room | Id on the server | Sealed with | Read and written by |
 |---|---|---|---|
 | General | `g` | the `team` scope's message key | Every member |
-| A booking's chat | `b.<the booking record's blind key>` | the `bookings` scope's message key | Every member who has Bookings (decision 6) |
+| A booking's chat | `b.<the booking record's blind key>` | the `bookings` scope's message key; once every admin's and member's device reads it (`ROOM_READS`), the room's own key (below) | Every member who has Bookings (decision 6), and each freelancer and guest the booking is shared with (§13.7; a guest only reads) |
+
+**A booking room's own key** (B2, the owner's decision of 10 December, "Let freelancers see the full set of messages";
+`envelope.js roomKeyOf`): HKDF-SHA-256 of the Bookings key of an epoch, no salt, info `'vdex-org room v1\n' + room`. A
+message sealed with it carries the envelope flag `FLAGS.room` (2) beside the Bookings scope and epoch, and its message
+key is derived from the room key as from a scope key. Every holder of the Bookings key works it out; a freelancer or
+guest is given it, for every epoch, in the share of that booking (§13.7), and it opens that room and nothing else (one
+room's key is not another's, and the Bookings key cannot be worked back from it). A device opens such a message with the
+Bookings key where it holds it, else with the room key it was given (`ctx.roomKey`); its writer is one who holds
+Bookings or a freelancer (`writer()`), at the epoch of the head it names, as any message. Older Vdex refuses the flag
+(`format`), so a device seals with it only once every admin's and member's device of the team says it reads it (`dev:`
+`reads` ≥ `ROOM_READS`, 3; `team.roomsReady`), as Make smaller did (§9.6.1); until then booking rooms are sealed with the
+Bookings key as before, and freelancers and guests are given the bookings without their chats. A device's first record
+already says `ROOM_READS` (`settle`), so a new device of this Vdex never counts as an older one; while one that has not
+written its record yet (or an older one) holds the team back, the admin's device takes no chat already given out of
+its shares (`given`: the rooms the server's shares name) and seals nothing again there, so the older device still reads
+what is written meanwhile, which is sealed again once every device reads room keys. Freelancers and guests
+write no record, so cannot say what they read: theirs is a Vdex that opens shares, and a share's chat is new to it
+(an older one shows the booking without it).
 
 A room exists from its first message. A member who loses Bookings loses the `bookings` key at the next rotation and is
 sent no more booking rooms; their device drops those rooms from its cache. Given Bookings back, they get the rooms
@@ -1967,7 +1985,8 @@ Only after that does a request count against the team's day (§10.8).
 | `POST /t/:t/invite/prepare` | admin: `{ email }` → `{ ah, mail: true \| false }` (`mail: false`: the day's invitation emails are used up; the invitation can still be made, §11.1) | `self`, `member`, `invited`, `seats`, `over-seats`, `read-only` |
 | `POST /t/:t/invite/resend` | admin: `{ mid, email }` → `{ sent: true, left }`, or `{ sent: false, mail: 'full', left }` when the address holds too many open invitations (nothing went) | `not-found`, `mail-cap`, `expired` |
 | `POST /t/:t/msg` | §9.3 → `{ seq, at }` | `epoch`, `read-only`, `over-seats`, `quota-text`, `too-large`, `forbidden`, `not-found` (an archived booking's room) |
-| `GET /t/:t/room/:room?before=&limit=` | → `{ msgs: [ { seq, id, ver, mid, e, f, at, ct } ], more, v }`, newest first; `v` is the room's change counter (§10.4). A room with no message yet whose counter an upload moved answers `{ msgs: [], more: false, v }` | `not-found` (a room never used, or one whose booking was archived) |
+| `POST /t/:t/reseal` | admin (B2, §13.7): `{ room, items: [{ id, ver, e, f, ct }] }`, at most 50: a booking's messages sealed with the Bookings key, sealed again under the room's own key (the same id, version, epoch and size, the room flag added) → `{ taken }` | `forbidden`, `bad-request`, `read-only`, `not-found` (an archived booking's room) |
+| `GET /t/:t/room/:room?before=&limit=` | → `{ msgs: [ { seq, id, ver, mid, e, f, at, ct } ], more, v }`, newest first; `v` is the room's change counter (§10.4). A room with no message yet whose counter an upload moved answers `{ msgs: [], more: false, v }`. With `unkeyed=1` (an admin's device, a booking's room; B2, §13.7): only its messages not yet sealed with the room's own key, whatever their number; with `after=<seq>` too, `seq` (the room's last number) and `who` (the members who wrote after `after`) | `not-found` (a room never used, or one whose booking was archived); `forbidden` (`unkeyed` asked by another than an admin, or of another room than a booking's) |
 | `POST /t/:t/read` | `{ marks: { <room>: seq } }` → `{ ok: true }` | — |
 | `POST /t/:t/files` | `{ room, size, n }` → `{ fid, have }` | `quota-files`, `quota-free`, `file-size`, `read-only`, `over-seats`, `not-found` (an archived booking's room) |
 | `GET /t/:t/files/:fid` | → `{ size, n, have, done }` | `not-found` |
@@ -3042,12 +3061,13 @@ Two roles beside admin and member, each enforced by the keys a device is given a
 taken for, never by hiding screens alone (`proto.js` `scopesFor`, `mayWriteKind`, `mayPost`; `log.js` `roleOk`):
 
 - **Freelancer**: holds no page's key, so no record of any page reaches or opens on their devices. What they see is the
-  bookings they are crewed on, which an admin's device shares to their own devices one by one (§13.7): never money,
-  never the team's people beyond the names on those bookings. With `chat` (the admin's choice) they also hold the team's
+  bookings they are crewed on, which an admin's device shares to their own devices one by one (§13.7), with each one's
+  whole chat, in which they also write: never money, never the team's people beyond the names on those bookings and in
+  their chats. With `chat` (the admin's choice) they also hold the team's
   key, for the team's chat; that key also opens the team's member list (`dir:`), which the invitation screen says. A
   freelancer takes a seat.
 - **Guest**: read-only. Holds the keys of the pages the admin gives (never Money), and is shared single bookings like a
-  freelancer. In until `until` (at most `LIMITS.guestDays`): after it the server refuses their devices (`expired`) and any
+  freelancer, with their chats, which a guest reads and never writes in (§13.7). In until `until` (at most `LIMITS.guestDays`): after it the server refuses their devices (`expired`) and any
   device of the team appends `lapse` for them (`dueFor`), which takes them out as `remove` does, so the keys they held
   change. Guests take no seat, up to `LIMITS.guestsFree` (10) at once (`seats`, why `guests`, past it).
 
@@ -3097,12 +3117,51 @@ fresh key, seals that key to each of the person's devices (ECDH as a wrap, `keys
 `{ t, mid, id, tag, at, h }` with the purpose `share`. `id` and `tag` are HMACs with the Bookings blind key: the server
 learns nothing from them, and `tag` changes only when the content or the person's devices do, so the device seals only
 what changed. The server (table `shares`) keeps the newest of each by `at`, gives a member only their own (GET
-`/t/:t/shares?since=`, paged by bytes), lists `mid, id, tag, by` to the admin only (`?all=1`, at most once a minute a team, `sharesAllEvery`, §16.3; a share whose
+`/t/:t/shares?since=`, paged by bytes), lists `mid, id, tag, by, room` to the admin only (`?all=1`, at most once a minute a team, `sharesAllEvery`, §16.3; a share whose
 `by` is no admin's device now, one dropped as a lost phone is, opens nowhere, so the admin's device seals it again), counts the bytes against the
 team's text, and deletes a member's shares when they leave, are removed, lapse, or are made a member. Their device opens
 a share only when an admin's device of its own verified log signed it for this member, and keeps the opened bookings in
-memory only. Not built: a freelancer's chats of their bookings (a booking's room is sealed with the Bookings key; it
-needs a key per booking room).
+memory only.
+
+**Their bookings' chats** (B2, the owner's decision of 10 December; `shares.js`, `shares.mjs`, specs 204, 205). Once the
+team is ready (`roomsReady`, §9.1), each share also carries, sealed with the booking, `chat`: the booking's room, the
+room's own key for every epoch of the Bookings key the admin's device holds, and the names of those who have written in
+that chat (`who`, by member id: whoever wrote in a chat is named in it); and the share names the room to the server
+(`room`, `b.<key>`: the record's own server key, which the server knows already; a put that names no room, as an
+admin's device on an older Vdex makes, keeps the one it had). The server lets a freelancer or guest
+into a booking's room only while a live share of theirs names it (`inRoom` in `shares.mjs`, asked on every road to a
+room: the room list and unread counts, its pages, read marks, uploads and files, the live frames, the export and the
+digest). A freelancer posts there, and only what is sealed with the room's own key; a guest only reads (`mayPost`), and
+their composer says so. So a freelancer sees the whole chat of each booking shared with them: earlier messages, files,
+replies, edits and deletions, and live updates, with unread counts on their Bookings count and a Chat button on Shared
+with you; nothing of any other booking's chat, and never a department's.
+
+- **Earlier messages.** What was sealed with the Bookings key (before the switch, or while a device on an older Vdex held
+  it back) is opened by the admin's device, its writer's signature checked, and sealed again unchanged under the room's
+  key at the same epoch and size (`resealMessage`; `POST /t/:t/reseal`, admin only, 50 a request; the server checks the
+  id, version, epoch, size and that only the room flag was added, and moves the room's change counter). The admin's
+  device does this for each room shared with someone, asking the server for only the messages there not yet sealed so
+  (`unkeyed`, whatever their number: an edit keeps its own, so one sealed with the Bookings key at an old number by a
+  device that had not yet seen the last device record is found too) and for who wrote since it last looked. It keeps
+  (`meta` `rk:<room>`) the room's last number and change counter as it last looked (each pull lists every room's
+  counter): no request while neither moved, and none for a chat with no message yet, which no pull lists. A message
+  that does not open yet (this device's log or keys are behind), one its writer changed meanwhile (the server skips it)
+  and a run cut short are looked at again on the next run; one that will never open is left as it is. Nobody can change a word that way: every device checks the writer's own signature.
+  A freelancer's device fetches again what it holds sealed with the Bookings key (at most every 5 minutes a room).
+- **Taken away.** When a share that carried a room's key is taken away (noted on the admin's device before it is sent,
+  by the room the server's share names, whether or not every device reads room keys at that moment), or since the Bookings key
+  last changed a freelancer or guest left, was removed, ran out, lost a device or had their role changed, the admin's
+  device changes the Bookings key (the log lets an admin change a key at any time; within `rotatesPerDay`), at once
+  once a room's key was ever given out (`roomsGiven`), even while a device holds the team back. Every share
+  that carries keys then changes (its content names the new epoch's key), and is sealed again to those it is still
+  shared with. So one who is no longer shared a booking reads nothing written in its chat after the change, even from
+  the server's copy; until it, the server already gives them nothing. A freelancer's message waits ("Sending…") until
+  the room's key of the new epoch has come.
+- **Stated limits.** The server learns which booking chat each freelancer or guest is let into, as it learns who reads
+  and posts where. A room's key of an epoch opens what was written in it in that epoch: someone whose share was taken
+  away and who kept a copy of the server's bytes (only with the server) could read what came before the next key change,
+  which the admin's device makes at its next run (about a minute while it is open). Mentions of freelancers are made
+  from the names in `who` on their own devices; a member's device lists for `@` the members who hold Bookings.
 
 ---
 
@@ -3591,6 +3650,21 @@ What B2's roles add (recalculated 10 December 2026 with the same prices; one tea
   each is 42,000 rows); a changed booking is one row. Usual +0.01 (about 0.75); paid at its caps +0.16 (about 40,
   against about 83 it pays); heavy worst +1.90 for reads (about 107, against about 1,750 it pays). A guest's end is one
   log entry, and so is each extension (asked of the admin on their device: no request, alarm or email of its own). Remove and hand over (§11.8) adds nothing: it is the writes and entries a team already makes.
+
+- **Booking chats for freelancers and guests (the owner's decision of 10 December, §9.1, §13.7)**: a freelancer's or
+  guest's request asks the server once which rooms are shared with them (an index on the room: their own shares' rows,
+  at most `sharesPerMember`, 200); a booking's message asks once who it is shared with, for its live frames (a few rows);
+  the digest counts their shared rooms in the same query. Their reading and posting are a member's, within the same
+  day and quarter, and a freelancer takes a seat (guests at most `guestsFree`). Earlier messages are sealed again once
+  each (one row read and written, 50 a request, the room's counter one row), and an admin's device asks a shared room
+  only when its last number or change counter moved (a sync lists each room's counter: one more row a room, joined),
+  and then reads only the messages not yet sealed with the room's key (an index of those alone) and the writers of what
+  came since (the new rows). A share taken away changes the Bookings key: one log entry and a wrap for
+  every holder, within `rotatesPerDay` (60), and every share that carries keys is put again (at most 200 a freelancer or
+  guest, each a row and a share of a counted request). Usual +0.01 (about 0.75, a few keys changed a month); paid at
+  its caps +0.30 (about 40, against about 83 it pays, a key changed every working hour with 10 freelancers on 50
+  bookings each); paid worst +3.60 (about 44, against about 83 it pays: 60 keys changed a day, each putting 2,000
+  shares again); heavy worst +3.60 for writes (about 765, against about 1,750 it pays).
 
 - **Departments (idea 8, §15.6)**: no route or table of their own (one check, `mayRoom`); each department's chat is a team-scope room,
   so a sync reads its few rows like any room's: usual +0.00 with 10 departments (about 0.74); paid at its caps +0.34
