@@ -180,7 +180,7 @@ export class Meter {
     const tids = [...this.sql.exec('SELECT tid FROM (SELECT tid FROM teams UNION SELECT tid FROM trials UNION SELECT tid FROM subs) WHERE tid > ? ORDER BY tid LIMIT ?', after, n + 1)].map(r => r.tid);
     return reply({ tids: tids.slice(0, n), more: tids.length > n });
   }
-  op_team_gone(b, t) { this.sql.exec('DELETE FROM teams WHERE tid = ?', b.tid); this.sql.exec('DELETE FROM chk_teams WHERE tid = ?', b.tid); this.sql.exec('UPDATE trials SET ends = ? WHERE tid = ? AND ends > ?', t, b.tid, t); return reply({ ok: true }); }
+  op_team_gone(b, t) { this.sql.exec('DELETE FROM teams WHERE tid = ?', b.tid); this.sql.exec('DELETE FROM chk_teams WHERE tid = ?', b.tid); this.sql.exec('DELETE FROM chk_cases WHERE tid = ?', b.tid); this.sql.exec('UPDATE trials SET ends = ? WHERE tid = ? AND ends > ?', t, b.tid, t); return reply({ ok: true }); }
   // The owner's tool (S2): the totals, never anything about one person.
   op_totals(b, t) {
     const day = dayOf(t);

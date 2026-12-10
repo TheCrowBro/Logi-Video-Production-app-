@@ -1,8 +1,10 @@
-// Vdex for Organisations, the weekly licence check's ban (docs/organisations-design.md §10.13): when the same team is
-// found again at the next three weekly checks after the warning (four in a row), the members found at the fourth can no
-// longer sign in to any team: their email address, their devices' keys and their desktop computers' install tags (the
-// desktop app names its computer's tag when it signs in), until the owner lifts it. The rest of the team keeps working.
-//   a  four weeks: three warnings (week 1, 2, 3 of 4), then the ban and its email (how to contest it)
+// Vdex for Organisations, the weekly licence check's ban (docs/organisations-design.md §10.13): when the same member is
+// found again at the next three weekly checks after the warning (four in a row), nothing is banned: a case is opened for
+// the owner. Only the owner's Ban (a signed note) bans: the member can no longer sign in to any team: their email
+// address, their devices' keys and their desktop computers' install tags (the desktop app names its computer's tag when
+// it signs in), until the owner lifts it. The rest of the team keeps working.
+//   a  four weeks: three warnings (week 1, 2, 3 of 4), then a case and a warning that a person will review it, and no
+//      ban; the owner's Ban bans, with its email (how to contest it)
 //   b  the banned member's devices are refused by the team (`banned`, with the address to write to); their socket closes;
 //      everyone else in the team carries on
 //   c  the address, each device and the desktop's install tag sign in to no team (a new code, a renewal, a join, a
@@ -25,8 +27,12 @@ const TAG = 'DeskTopTag_1', TAG2 = 'OtherTag_123';
   const stops = [];
   const open = async o => { const h = await startOrg({ root: ROOT, ...o }); stops.push(h); return h; };
   try {
+    const codes = require(path.join(ROOT, 'desktop/licence-codes.js'));
+    const ownerFile = await codes.createKeyFile({ kid: 1, passphrase: 'a passphrase made up for spec 151', label: 'owner', iterations: 2000 }), owner = await codes.openKeyFile(ownerFile, 'a passphrase made up for spec 151');
     // One day of clashes a week is enough here (checkClashDays, 3 for real), so four weeks take four days of use.
-    const org = await open({ vars: VARS, limits: { ...ROOMY, checkFirstMs: WEEK - HOUR, checkClashDays: 1 } }), T = org.K.proto.ORG_TERMS_VERSION;
+    const org = await open({ vars: VARS, limits: { ...ROOMY, checkFirstMs: WEEK - HOUR, checkClashDays: 1 }, keys: { 1: ownerFile.publicKey } }), T = org.K.proto.ORG_TERMS_VERSION;
+    const admin = async v => org.fetch('/org/admin', { method: 'POST', body: await codes.signNote('org-admin', owner.privateKey, 1, { at: org.now(), ...v }) });
+    const cases = async () => (await org.peek({ meter: 1 })).chk.cases || [];
     let n = 0;
     const adminOf = async () => { const a = await org.person('admin@ban' + (++n) + '.example'); await a.signIn('start'); const r = await a.startTeam(); if (r.status !== 201) throw new Error('no team: ' + J(r.body)); return a; };
     // A sign-in as the app makes it; the desktop app's carries its computer's install tag.
@@ -59,14 +65,22 @@ const TAG = 'DeskTopTag_1', TAG2 = 'OtherTag_123';
         weeks.push(await check(a));
       }
       /* ---------------------------------------- a ---------------------------------------- */
-      const warns = mails(a, /weekly licence check found something/), banMail = mails(a, /stopped a sign-in in your team after four weekly checks/);
-      ok('weeks 1, 2 and 3 each warn the admin (week 1, 2, 3 of 4), and nobody is banned yet', J(weeks.slice(0, 3).map(c => c.streak)) === '[1,2,3]' && weeks.slice(0, 3).every(c => !Object.keys(c.banned).length) && J(warns.map(x => /week (\d) of 4/.exec(x.text)[1])) === '["1","2","3"]', J([weeks.map(c => c.streak), warns.map(x => x.subject)]));
-      const c4 = weeks[3], b = await bans(), mine = b.filter(x => x.mid === m.mid);
-      ok('the fourth week in a row bans the member it found (only them), and starts the count again', J(Object.keys(c4.banned)) === J([m.mid]) && J(c4.banned[m.mid].kinds) === J(['shared']) && c4.streak === 0, J(c4));
+      const warns = mails(a, /weekly licence check found something/);
+      ok('weeks 1, 2 and 3 each warn the admin (week 1, 2, 3 of 4), and nobody is banned yet', J(weeks.slice(0, 3).map(c => c.streak)) === '[1,2,3]' && weeks.slice(0, 3).every(c => !Object.keys(c.banned).length) && J(warns.slice(0, 3).map(x => /week (\d) of 4/.exec(x.text)[1])) === '["1","2","3"]', J([weeks.map(c => c.streak), warns.map(x => x.subject)]));
+      const c4 = weeks[3], k = (await cases()).filter(x => x.tid === a.tid), kw = k[0] && JSON.parse(k[0].weeks), keys = k[0] && JSON.parse(k[0].keys);
+      ok('the fourth week in a row bans nobody: the ban list is empty, the member\'s devices still work and the socket stays open', !Object.keys(c4.banned).length && !(await bans()).length && (await from(m, 'GB-ENG')).status === 200 && !m.socket.closed && !mails(a, /stopped a sign-in/).length, J([c4.banned, await bans(), m.socket.closed]));
+      ok('…it opens one case for the owner: the team, the member, when it opened, what a ban would cover (the address\'s hash, both devices, the desktop\'s install tag) and the four weeks\' evidence, no address', k.length === 1 && k[0].mid === m.mid && k[0].id === 'm:' + a.tid + ':' + m.mid && k[0].at > 0 && J(keys.map(x => x[0]).sort()) === J(['a', 'd', 'd', 'i']) && kw.length === 4 && kw.every(w => w.flags.length === 1 && w.flags[0].kind === 'shared') && !J(k).includes('@'), J(k));
+      ok('…and the admin\'s fourth warning says a person at Vdex will review it and may suspend that member\'s sign-in, never that a ban follows by itself', warns.length === 4 && /a person at Vdex will review it and may then suspend that member's sign-in/.test(warns[3].text) && /Nothing changes unless they decide so/.test(warns[3].text) && !/will not be able to sign in/.test(warns.map(x => x.text).join()), J(warns[3] && warns[3].text));
+      const decided = await admin({ op: 'decide', case: k[0].id, do: 'ban' }); await org.flush(); await org.settle();
+      const cb = (await peek(a.tid)).chk;
+      const b = await bans(), mine = b.filter(x => x.mid === m.mid), banMail = mails(a, /stopped a sign-in in your team after four weekly checks/);
+      ok('the owner\'s Ban (a signed note naming the case) bans the member it found, only them, and closes the case', decided.status === 200 && decided.body.how === 'banned' && J(Object.keys(cb.banned)) === J([m.mid]) && J(cb.banned[m.mid].kinds) === J(['shared']) && !(await cases()).length, J([decided, cb.banned]));
       ok('…on the ban list: the address\'s hash, both devices, and the desktop\'s install tag', J(mine.map(x => x.k[0]).sort()) === J(['a', 'd', 'd', 'i']) && !b.some(x => x.mid === o.mid || x.mid === a.mid), J(b));
-      ok('…the admin is emailed the ban, what was found, that the rest of the team works on, and how to contest it (reply to support@crowmade.app)', banMail.length === 1 && /1 member of your team can no longer sign in to any team on Vdex/.test(banMail[0].text) && /rest of your team keeps working/.test(banMail[0].text) && /To contest it, reply to support@crowmade\.app/.test(banMail[0].text) && !banMail[0].text.includes(m.mid), J(banMail.map(x => x.text)));
+      ok('…the admin is emailed the ban, that a person reviewed it, what was found, that the rest of the team works on, and how to contest it (reply to support@crowmade.app)', banMail.length === 1 && /after a person at Vdex reviewed it, 1 member of your team can no longer sign in to any team on Vdex/.test(banMail[0].text) && /rest of your team keeps working/.test(banMail[0].text) && /To contest it, reply to support@crowmade\.app/.test(banMail[0].text) && !banMail[0].text.includes(m.mid), J(banMail.map(x => x.text)));
       const row = ((await org.peek({ meter: 1 })).chk.teams || []).find(r => r.tid === a.tid);
       ok('…and the owner\'s list says the team has a banned member', !!row && JSON.parse(row.banned).includes(m.mid), J(row));
+      const again = await admin({ op: 'decide', case: k[0].id, do: 'ban' });
+      ok('a case decided already cannot be decided again (`not-found`)', again.status === 404, J(again));
 
       /* ---------------------------------------- b ---------------------------------------- */
       const [r1, r2] = [await from(m, 'GB-ENG'), await desk.api('POST', '/t/' + a.tid + '/live-ticket')];

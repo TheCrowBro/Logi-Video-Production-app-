@@ -4,7 +4,7 @@
 //   X-Test-IP          a request's internet address, so each device, socket and browser context can have its own
 //                      (live, Cloudflare sets CF-Connecting-IP and a visitor cannot)
 //   X-Test-Place       a request's country and region, as Cloudflare gives them in request.cf ('GB-ENG')
-//   POST /_test/set    { skew, vars, limits, reset, anyPlace }: the server's clock, its ORG switches and other variables, and
+//   POST /_test/set    { skew, vars, limits, reset, anyPlace, fail }: the server's clock, its ORG switches and other variables, and
 //                      limits made small enough to reach (cloudflare/org/secrets.mjs `testing`: the one seam);
 //                      { r2Wait: ms }: each list of the bucket a team's object makes waits that long first, so a spec
 //                      can send a request while the object waits on R2 (as a slow bucket would let it)
@@ -46,6 +46,10 @@ const rows = (o, q, ...a) => [...o.state.storage.sql.exec(q, ...a)];
 const alarms = new Map();
 // How long a team's object waits before each list of the bucket (/_test/set r2Wait); 0: not at all.
 let r2Wait = 0;
+// Calls to an object that fail, as a busy or broken object answers (/_test/set fail: ['check-report'] for the Meter's
+// operation of that name, 'team:check' for every team's): answered 500, the object never reached.
+let failing = new Set();
+const fails = (o, request) => { const op = new URL(request.url).pathname.slice(1); return failing.has(o + op) ? json({ error: 'server' }, 500) : null; };
 const slowBucket = b => new Proxy(b, { get(o, k) { const v = o[k]; if (k === 'list') return async (...a) => { if (r2Wait) await new Promise(r => setTimeout(r, r2Wait)); return v.apply(o, a); }; return typeof v === 'function' ? v.bind(o) : v; } });
 // The objects, each with more addresses of its own: /_alarm runs its alarm, /_due runs it if it goes off soon,
 // /_peek reads what it holds.
@@ -67,6 +71,7 @@ export class Team extends RealTeam {
   async fetch(request) {
     const p = new URL(request.url).pathname;
     if (!p.startsWith('/_')) this.calls = (this.calls || 0) + 1; // how often the Worker called this object (it must not, for a socket without a ticket)
+    const failed = fails('team:', request); if (failed) return failed;
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true, next: await this.state.storage.getAlarm() }); }
     if (p === '/_due') {
       // As the runtime does it: the alarm runs, and is then gone unless the run set another.
@@ -112,8 +117,9 @@ export class Meter extends RealMeter {
   async fetch(request) {
     const p = new URL(request.url).pathname;
     if (!p.startsWith('/_')) this.calls = (this.calls || 0) + 1; // how often anything called the one Meter
+    const failed = fails('', request); if (failed) return failed;
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true, next: await this.state.storage.getAlarm() }); }
-    if (p === '/_peek') return json({ calls: this.calls || 0, chk: { bans: rows(this, 'SELECT * FROM chk_bans'), teams: rows(this, 'SELECT * FROM chk_teams'), meta: rows(this, 'SELECT * FROM chk_meta'), ...(tables(this).includes('chk_codes') ? { codes: rows(this, 'SELECT * FROM chk_codes') } : {}) }, mail: rows(this, 'SELECT * FROM mail'), req: rows(this, 'SELECT * FROM req'), trials: rows(this, 'SELECT * FROM trials'), teams: rows(this, 'SELECT * FROM teams'), subs: rows(this, 'SELECT * FROM subs'), lastweek: rows(this, 'SELECT * FROM lastweek'), owed: rows(this, 'SELECT * FROM owed') });
+    if (p === '/_peek') return json({ calls: this.calls || 0, chk: { bans: rows(this, 'SELECT * FROM chk_bans'), teams: rows(this, 'SELECT * FROM chk_teams'), meta: rows(this, 'SELECT * FROM chk_meta'), ...(tables(this).includes('chk_cases') ? { cases: rows(this, 'SELECT * FROM chk_cases') } : {}), ...(tables(this).includes('chk_codes') ? { codes: rows(this, 'SELECT * FROM chk_codes') } : {}) }, mail: rows(this, 'SELECT * FROM mail'), req: rows(this, 'SELECT * FROM req'), trials: rows(this, 'SELECT * FROM trials'), teams: rows(this, 'SELECT * FROM teams'), subs: rows(this, 'SELECT * FROM subs'), lastweek: rows(this, 'SELECT * FROM lastweek'), owed: rows(this, 'SELECT * FROM owed') });
     return super.fetch(request);
   }
 }
@@ -122,7 +128,8 @@ async function test(url, request, env) {
   const p = url.pathname, q = url.searchParams;
   if (p === '/_test/set') {
     const b = await request.json();
-    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; }
+    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; failing = new Set(); }
+    if (Array.isArray(b.fail)) failing = new Set(b.fail);
     if (typeof b.r2Wait === 'number') r2Wait = b.r2Wait;
     if (typeof b.skew === 'number') testing.skew = b.skew;
     if (typeof b.anyPlace === 'boolean') testing.anyPlace = b.anyPlace;
