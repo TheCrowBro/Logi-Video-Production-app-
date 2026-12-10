@@ -33,13 +33,20 @@ export function shareOf(booking, { crew = () => null, venue = () => null, gear =
   return out;
 }
 // Who should be shared which bookings: { mid: [booking id…] }, for every freelancer and guest the log has in the team.
-export function wanted(state, dirOf, bookings) {
-  const out = {};
+// At most `cap` each (the server holds no more for one member): the bookings the admin picked, then those on the crew
+// card, the upcoming first (soonest first), then the past (latest first).
+const todayOf = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+export function wanted(state, dirOf, bookings, { cap = LIMITS.sharesPerMember, today = todayOf() } = {}) {
+  const out = {}, byId = new Map(bookings.map(b => [b.id, b]));
+  const last = b => String(b.endDate || b.date || ''), soon = (a, b) => {
+    const ua = last(a) >= today, ub = last(b) >= today;
+    return ua !== ub ? (ua ? -1 : 1) : ua ? String(a.date || '').localeCompare(String(b.date || '')) : String(b.date || '').localeCompare(String(a.date || ''));
+  };
   for (const mid of Object.keys(state.members).sort()) {
     const m = state.members[mid]; if (m.state === 'gone' || !ROLES_SHARED.includes(m.role)) continue;
-    const d = dirOf(mid) || {}, ids = new Set(Array.isArray(d.shares) ? d.shares.filter(i => typeof i === 'string') : []);
-    if (m.role === 'freelancer' && typeof d.crew === 'string' && d.crew) for (const b of bookings) if (Array.isArray(b.crew) && b.crew.includes(d.crew)) ids.add(b.id);
-    out[mid] = [...ids].filter(id => bookings.some(b => b.id === id)).sort();
+    const d = dirOf(mid) || {}, ids = new Set(Array.isArray(d.shares) ? d.shares.filter(i => typeof i === 'string' && byId.has(i)) : []);
+    if (m.role === 'freelancer' && typeof d.crew === 'string' && d.crew) for (const b of bookings.filter(b => Array.isArray(b.crew) && b.crew.includes(d.crew)).sort(soon)) ids.add(b.id);
+    out[mid] = [...ids].slice(0, cap).sort();
   }
   return out;
 }
@@ -107,16 +114,24 @@ export async function reconcile(x) {
   }
   const del = [];
   for (const k of have.keys()) { const [mid, id] = k.split('|'); if (!keep.has(k) && st.members[mid] && ROLES_SHARED.includes(st.members[mid].role) && st.members[mid].state !== 'gone') del.push(await unshare({ tid: x.tid, me: x.me, mid, id, at })); }
-  // In requests of at most pushItems and pushBytes each.
-  const all = [...put.map(p => ['put', p]), ...del.map(d => ['del', d])];
-  for (let i = 0; i < all.length;) {
-    const body = { put: [], del: [] }; let bytes = 0;
-    while (i < all.length && body.put.length + body.del.length < LIMITS.pushItems && (bytes === 0 || bytes + (all[i][1].ct || '').length <= LIMITS.pushBytes)) { bytes += (all[i][1].ct || '').length; body[all[i][0]].push(all[i][1]); i++; }
-    try { await x.req('shares', { body, quiet: true }); } catch (e) { x.shareHave = null; throw e; } // (asked again next time)
-    for (const p of body.put) have.set(p.mid + '|' + p.id, p.tag);
-    for (const d of body.del) have.delete(d.mid + '|' + d.id);
+  // In requests of at most pushItems and pushBytes each: what is taken away first (so a member at the server's cap has
+  // room for what replaces it), then each member's puts in requests of their own, so one member the server refuses
+  // ('busy': more than it holds for one member) holds up no one else's.
+  const groups = [del.map(d => ['del', d])], held = [];
+  for (const mid of Object.keys(want)) { const g = put.filter(p => p.mid === mid).map(p => ['put', p]); if (g.length) groups.push(g); }
+  for (const all of groups) {
+    for (let i = 0; i < all.length;) {
+      const body = { put: [], del: [] }; let bytes = 0;
+      while (i < all.length && body.put.length + body.del.length < LIMITS.pushItems && (bytes === 0 || bytes + (all[i][1].ct || '').length <= LIMITS.pushBytes)) { bytes += (all[i][1].ct || '').length; body[all[i][0]].push(all[i][1]); i++; }
+      try { await x.req('shares', { body, quiet: true }); } catch (e) {
+        if (e && e.code === 'busy' && e.body && e.body.why === 'shares' && body.put.length && !body.del.length) { held.push(body.put[0].mid); break; } // (this member's rest waits for the next run)
+        x.shareHave = null; throw e; // (asked again next time)
+      }
+      for (const p of body.put) have.set(p.mid + '|' + p.id, p.tag);
+      for (const d of body.del) have.delete(d.mid + '|' + d.id);
+    }
   }
-  return { put: put.length, del: del.length };
+  return { put: put.length, del: del.length, ...(held.length ? { held } : {}) };
 }
 // A freelancer's or guest's device, after a pull: what is shared with it, opened. Kept in memory (x.shared), from the
 // start of the list again on each start of the app.

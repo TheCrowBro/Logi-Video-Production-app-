@@ -15,7 +15,7 @@ const rid22 = () => require('crypto').randomBytes(16).toString('base64url').slic
 
 async function invite(admin, email, pages, more = {}) {
   const prep = await admin.api('POST', '/t/' + admin.tid + '/invite/prepare', { email });
-  const mid = 'm_' + rid22().slice(0, 16), res = await admin.post('invite', { mid, ah: prep.body.ah, pages: [...pages], exp: admin.org.now() + 14 * DAY, ...more });
+  const mid = more.mid || 'm_' + rid22().slice(0, 16), res = await admin.post('invite', { mid, ah: prep.body.ah, pages: [...pages], exp: admin.org.now() + 14 * DAY, ...more });
   return { mid, res };
 }
 async function joinAs(org, admin, email, pages, more) {
@@ -119,6 +119,40 @@ async function second(org, admin, p) {
     all = (await ada.api('GET', T + '/shares?all=1')).body.all;
     ok('a guest removed: what was shared with them goes', r.status === 200 && all.length === 0, J(all));
     ok('…and the room it took is given back', (await ada.sync()).body.usage.text <= usage0 + 64 * 1024, (await ada.sync()).body.usage.text - usage0);
+    // ---- reconcile, as the admin's device runs it (a stand-in for the team's engine)
+    // A freelancer crewed on more bookings than one member may be shared holds up no one else's (review, 10 Dec): the guest
+    // comes after the freelancer in the order of member ids.
+    const recX = (p, bodies, held = new Map()) => {
+      const local = new Map(), ridKey = new Map();
+      for (const [rid, body] of Object.entries(bodies)) { local.set(rid, { body }); ridKey.set(rid, rid); }
+      return { tid: p.tid, me: p.dev, state: p.state, ring: p.ring, local, ridKey, rows: new Map(), arch: new Map(), gone: false, shareHave: held,
+        async req(name, { query, body } = {}) {
+          const r = body ? await p.api('POST', T + '/shares', body) : await p.api('GET', T + '/shares?' + new URLSearchParams(query));
+          if (r.status !== 200) { const e = new Error(r.body.error); e.code = r.body.error; e.status = r.status; e.body = r.body; throw e; }
+          return r.body;
+        } };
+    };
+    const fia = await joinAs(org, ada, 'fia.share@example.com', [], { role: 'freelancer', mid: 'm_AAAAAAAAAAAAAAAA' }), zed = await joinAs(org, ada, 'zed.share@example.com', [], { role: 'guest', until: org.now() + 5 * DAY, mid: 'm_zzzzzzzzzzzzzzzz' }); await ada.sync();
+    const many = {}, cap = 200, today = new Date().toISOString().slice(0, 10);
+    for (let i = 0; i < cap + 12; i++) many['booking:m' + i] = { id: 'm' + i, title: 'Job ' + i, date: (i < 12 ? '2020-01-' : '2099-01-') + String(1 + (i % 28)).padStart(2, '0'), crew: ['cf'] };
+    many['booking:z1'] = { id: 'z1', title: 'For Zed', date: '2027-02-02', crew: [] };
+    many['dir:' + fia.mid] = { crew: 'cf' }; many['dir:' + zed.mid] = { shares: ['z1'] };
+    const w2 = S.wanted(ada.state, mid => many['dir:' + mid], Object.keys(many).filter(k => k.startsWith('booking:')).map(k => many[k]), { today });
+    ok('a freelancer is wanted at most sharesPerMember bookings, the upcoming ones first', w2[fia.mid].length === cap && !w2[fia.mid].some(id => +id.slice(1) < 12), J(w2[fia.mid].length));
+    let rec = null, recErr = null;
+    await later(); try { rec = await S.reconcile(recX(ada, many, null)); } catch (e) { recErr = e.code || e.message; }
+    let zg = (await zed.api('GET', T + '/shares?since=0')).body.shares || [];
+    ok('reconcile shares the cap with the freelancer, and the guest after them is shared theirs', !recErr && zg.length === 1 && (await S.open({ tid: zed.tid, me: zed.dev, state: zed.state, item: zg[0] })).title === 'For Zed', J({ recErr, rec, n: zg.length }));
+    const fn = ((await fia.api('GET', T + '/shares?since=0')).body.shares || []).filter(x => !x.gone).length;
+    ok('…the freelancer is given ' + cap + ' (the server\'s cap) and none of the past ones', fn === cap, fn);
+    // …and should the server refuse one member's shares all the same (busy), the others' still go
+    for (const k of Object.keys(many)) if (k.startsWith('booking:')) many[k] = { ...many[k], title: many[k].title + ' (moved)' };
+    const rx = recX(ada, many), post = rx.req; let refusedFia = 0;
+    rx.req = async (name, o = {}) => { if (o.body && (o.body.put || []).some(p => p.mid === fia.mid)) { refusedFia++; const e = new Error('busy'); e.code = 'busy'; e.body = { error: 'busy', why: 'shares' }; throw e; } return post(name, o); };
+    rx.shareHave = new Map(((await (async () => { await later(); return ada.api('GET', T + '/shares?all=1'); })()).body.all || []).map(h => [h.mid + '|' + h.id, h.tag]));
+    recErr = null; try { rec = await S.reconcile(rx); } catch (e) { recErr = e.code || e.message; }
+    zg = (await zed.api('GET', T + '/shares?since=0')).body.shares || [];
+    ok('…a member the server refuses (busy) holds up no one after them', !recErr && refusedFia === 1 && J(rec.held) === J([fia.mid]) && (await S.open({ tid: zed.tid, me: zed.dev, state: zed.state, item: zg[zg.length - 1] })).title === 'For Zed (moved)', J({ recErr, rec, refusedFia }));
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);
   } finally { if (org) await org.stop(); }

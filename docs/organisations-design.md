@@ -2995,7 +2995,10 @@ its state is the same letter for letter (spec 200).
 A freelancer or guest holds no key of Bookings, so the bookings they may see come one at a time (`js/org/shares.js`,
 `cloudflare/org/shares.mjs`, spec 201). An admin's device, at most once a minute after a pull, works out for each
 freelancer and guest the bookings they should see: for a freelancer every booking their crew card is on (`dir:<mid>`
-`crew`, the admin's choice), and for either the bookings the admin picked (`dir:<mid>` `shares`). For each it makes
+`crew`, the admin's choice), and for either the bookings the admin picked (`dir:<mid>` `shares`), at most
+`sharesPerMember` each (the picked ones, then the upcoming ones soonest first, then the past latest first). It takes away
+what is no longer wanted before it puts anything, and puts each person's in requests of their own, so one the server
+refuses (`busy`) holds up no one else. For each it makes
 the content (the booking's own fields a call sheet carries, the crew on it by name, role and call time, the venue's name
 and address, the gear by name: never money, a phone or an address of a person, another page's ids), seals it with a
 fresh key, seals that key to each of the person's devices (ECDH as a wrap, `keys.js` `sealFor`, `INFO.share`), and signs
