@@ -235,6 +235,7 @@ export const LIMITS = freeze({
   // the weekly licence check (§10.13): what a person's normal use stays below (a phone, a laptop and the desktop app;
   // a computer replaced; travel, where every device moves together)
   checkClashDays: 3,                // days of a week on which two devices of one member were used in the same hour from two countries
+  checkClashDaysWeak: 6,            // …when one of the two is a phone or tablet (roaming data shows home, a laptop's VPN another country)
   checkNewDevices: 4,               // new devices for one member in a week, past the member's first week
   checkSwapMin: 3, checkSwapShare: 0.3, // members out and new members in, in a week: at least this many, and this share of the seats
   checkReturns: 2,                  // people taken out and let in again, in a week

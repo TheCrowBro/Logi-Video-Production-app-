@@ -108,6 +108,24 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       ok('…and, once out of the team, can delete their organisation sign-in with it (privacy notice §8)', out.status === 200 && !!del && del.status === 200 && del.body.ok === true, J([out.status, del]));
     }
 
+    /* ---------------------------------------- d ---------------------------------------- */
+    if (want('d')) {
+      const a = await adminOf(), r = await memberOf(a, 'roams@fair.example', { kind: 'play' }), rl = await deviceOf(a, r, { kind: 'web' });
+      const v = await memberOf(a, 'vpn@fair.example', { kind: 'desktop' }), vp = await deviceOf(a, v, { kind: 'ios' });
+      const s = await memberOf(a, 'shares@fair.example', { kind: 'play' }), sl = await deviceOf(a, s, { kind: 'desktop' });
+      await org.alarm({ team: a.tid });
+      for (let d = 0; d < 6; d++) {
+        await at(skew + DAY);
+        if (d < 3) { await fresh(r, 'GB-ENG'); await fresh(rl, 'ES-MD'); }       // a three-day shoot in Spain: the phone roams home
+        if (d < 5) { await fresh(v, 'US-VA'); await fresh(vp, 'GB-ENG'); }       // a work laptop on a VPN that leaves from the US
+        await fresh(s, 'GB-ENG'); await fresh(sl, 'FR-IDF');                     // the same sign-in in two countries, every day
+      }
+      const c = await check(a), found = last(c).flags.filter(f => f.kind === 'shared').map(f => f.mid);
+      ok('a phone roaming on its home network while the laptop is on Wi-Fi abroad (3 days) is not a shared sign-in, even where one day of clashes is enough', !found.includes(r.mid), J(last(c)));
+      ok('…nor a work laptop on a VPN that leaves from another country while the phone is on local data, every working day', !found.includes(v.mid), J(last(c)));
+      ok('…while a phone and a computer in two countries on 6 days of a week still is', J(found) === J([s.mid]), J(last(c)));
+    }
+
     const lines = stops.flatMap(h => h.logs.map(l => l.message)).join('\n');
     ok('no error was logged', !/org [a-z]+ .*server/.test(lines), lines.slice(-1500));
   } catch (e) { console.log('FAIL the spec crashed — ' + (e && e.stack || e)); }

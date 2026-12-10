@@ -2,7 +2,8 @@
 // each team's own random day and hour, the team's object looks at what the server already holds about how the team is
 // used, never at anything a member wrote (that is sealed on the devices, and the server cannot open it):
 //   shared    one member's seat used by several people: on several days of the week, two of the member's devices were
-//             used in the same hour from two countries (the country of the request, as Cloudflare names it)
+//             used in the same hour from two countries (the country of the request, as Cloudflare names it); most
+//             days of the week when one of the two is a phone or tablet (roaming, a laptop's VPN)
 //   devices   one member's devices swapped often: many new devices in a week, past the member's first week
 //   seats     seats rotated: members taken out and new ones let in, more than a team's normal comings and goings,
 //             or people taken out and let in again; the admin's doing
@@ -96,15 +97,20 @@ function shared(team, st, from) {
     const hours = by.get(mid) || by.set(mid, new Map()).get(mid), devs = hours.get(r.hour) || hours.set(r.hour, new Map()).get(r.hour);
     (devs.get(r.did) || devs.set(r.did, new Set()).get(r.did)).add(countryOf(r.place));
   }
-  const out = [];
+  // A clash in which one of the two devices is a phone or tablet is weak: abroad, mobile data usually comes home
+  // (roaming) while the laptop is on local Wi-Fi, and a laptop on an always-on VPN that leaves from another country
+  // clashes with the phone every working day. Those need most days of the week (`checkClashDaysWeak`).
+  const mobile = new Set(team.all("SELECT did FROM devs WHERE kind IN ('play', 'ios')").map(r => r.did)), out = [];
   for (const [mid, hours] of by) {
-    const days = new Set(), countries = new Set(); let n = 0;
+    const days = new Set(), strong = new Set(), countries = new Set(); let n = 0;
     for (const [hour, devs] of hours) {
-      const each = [...devs.values()];
-      const clash = each.some((a, i) => each.some((b, j) => j !== i && [...a].some(x => [...b].some(y => y !== x))));
-      if (clash) { n++; days.add(Math.floor(hour * HOUR / DAY)); for (const s of each) for (const x of s) countries.add(x); }
+      const each = [...devs], apart = (a, b) => [...a[1]].some(x => [...b[1]].some(y => y !== x));
+      const pairs = each.flatMap((a, i) => each.slice(i + 1).filter(b => apart(a, b)).map(b => [a[0], b[0]]));
+      if (!pairs.length) continue;
+      const day = Math.floor(hour * HOUR / DAY); n++; days.add(day); for (const [, s] of each) for (const x of s) countries.add(x);
+      if (pairs.some(([a, b]) => !mobile.has(a) && !mobile.has(b))) strong.add(day);
     }
-    if (days.size >= limit('checkClashDays')) out.push({ kind: 'shared', mid, days: days.size, hours: n, countries: [...countries].sort().slice(0, 4) });
+    if (strong.size >= limit('checkClashDays') || days.size >= limit('checkClashDaysWeak')) out.push({ kind: 'shared', mid, days: days.size, hours: n, countries: [...countries].sort().slice(0, 4) });
   }
   return out;
 }

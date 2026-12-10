@@ -2260,11 +2260,15 @@ last check (at most 7 days), so nothing is counted twice.
 
 **What is found** (each a `flag`, with counts and country codes only). The thresholds are in LIMITS, set so that a
 person's normal use stays below them: one person with a phone, a laptop and the desktop app; a computer replaced;
-travel (one country at a time, whatever the number of countries); a VPN now and then.
+travel with every device in the same country, whatever the number of countries; a VPN now and then. Travel with a
+phone is not one country at a time: abroad, its mobile data usually comes home (roaming), so Cloudflare names the home
+country while the laptop on hotel or venue Wi-Fi names the local one; and a work laptop on an always-on VPN that
+leaves from another country clashes with the phone every working day. So a clash in which one of the two devices is a
+phone or tablet (`play`, `ios`) is weak, and counts only on `checkClashDaysWeak` (6) days of the week.
 
 | Kind | Found when, in one week | Why that number |
 |---|---|---|
-| `shared` | two devices of one member used in the same hour from two countries, on `checkClashDays` (3) days | one person cannot be in two countries in the same hour; a flight that crosses a border at the top of an hour, or a VPN switched on and off, makes one such day, rarely two. Region alone (England and Scotland) is never a clash |
+| `shared` | two devices of one member used in the same hour from two countries, on `checkClashDays` (3) days; on `checkClashDaysWeak` (6) when one of the two is a phone or tablet (roaming, a laptop's VPN) | one person cannot be in two countries in the same hour; a flight that crosses a border at the top of an hour, or a VPN switched on and off, makes one such day, rarely two. Region alone (England and Scotland) is never a clash |
 | `devices` | `checkNewDevices` (4) new devices for one member, past their first week | a new phone, a reinstalled laptop and a browser are three at most; the first week, when a member sets up all their devices, is not counted |
 | `seats` | members taken out and new members let in, at least `checkSwapMin` (3) and `checkSwapShare` (30 %) of the seats each way, or `checkReturns` (2) people taken out and let in again | a team's normal comings and goings are one or two people a week; the admin's doing, so the admin is the member it is about |
 | `paid` | more members than seats with no over-seats notice running, stored more than `checkQuotaOver` (105 %) of the quota while trial or paid, or counted paid with its last period ended 2 days ago | the server's or Stripe's mistake as often as anyone's: it never bans |
