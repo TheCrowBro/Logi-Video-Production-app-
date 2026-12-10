@@ -38,7 +38,7 @@ export function swap(b, from, to) {
 // The whole action. `step(text)`: said as each part starts. `F`: the sheet, for the keys' wait. → the summary:
 // { bookings, gear, devices, invitation, removed, keys }.
 export async function handOver(team, { mid, to, from = '', toCard = '' }, { step = () => {}, F = null } = {}) {
-  if (store.spaceShown() !== team.tid) throw said('Open the team in Vdex first.');
+  if (!(store.spaceShown ? store.spaceShown() === team.tid : false)) throw said('Open the team in Vdex first.');
   const m = team.member(mid), who = (m && (m.name || m.email)) || 'This person', sum = { bookings: 0, gear: 0, devices: 0, invitation: false, removed: false, keys: '' };
   if (to === mid || (to && !team.member(to))) throw said('Choose who takes over.');
   // 1. Their open bookings and the gear they hold, to the member chosen.
