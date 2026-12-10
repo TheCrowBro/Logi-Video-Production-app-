@@ -102,6 +102,35 @@ const pull = d => d.page.evaluate(async () => { O.team._.shareAt = 0; await O.sy
     r = await until(async () => { await pull(b); const v = await b.page.evaluate(() => ({ role: O.team.me.role, books: O.team.db.bookings.length, ring: Object.keys(O.team._.ring) })); return v.role === 'freelancer' && v.books === 0 ? v : null; }, 20000);
     ok('…and on their device the bookings and people are gone from the lists', r && r.ring.length === 0, r);
 
+    // ---- a guest's access near its end (the owner's decision of 10 December 2026; js/org/guest-ends.js): the admin who
+    // invited them is asked to extend it or remove them, in a sheet as the team opens and in Notices until it is done
+    const sheetText = d => d.page.evaluate(() => { const el = document.querySelector('.sheet'); return el ? el.textContent : ''; });
+    if (await a.page.$('.sheet button:has-text("Done")')) { await a.page.click('.sheet button:has-text("Done")'); await until(async () => !(await sheetText(a)), 5000); } // (the role change above)
+    await a.page.evaluate(async () => { const S = await import('./js/org/shell.js'); await S.open(O.team); });
+    await pull(a);
+    r = await until(async () => { const t = await sheetText(a); return /access ends soon/.test(t) ? t : null; }, 10000);
+    ok('as the team opens, the admin is asked about the guest whose access ends within 7 days: Extend 45 days, Remove guest or Later', r && /Gus is a guest until/.test(r) && /Extend 45 days/.test(r) && /Remove guest/.test(r) && /Later/.test(r), r || await sheetText(a));
+    await a.page.click('.sheet button:has-text("Later")');
+    r = await until(async () => !(await sheetText(a)), 5000);
+    ok('…Later closes it', r === true);
+    r = await a.page.evaluate(async () => { const G = await import('./js/org/guest-ends.js'); return { again: G.remind(O.team), mine: G.mine(O.team).length, kept: !!(O.team._.settings.guestsAsked && Object.keys(O.team._.settings.guestsAsked).length) }; });
+    ok('…and it is not asked again that day (kept with the team\'s settings on this device)', r.again === false && r.mine === 1 && r.kept, r);
+    await a.page.evaluate(async () => { const P = await import('./js/pages/team.js'); const root = document.createElement('div'); root.id = 'team-under-test'; document.body.append(root); O.teamOff = P.team.render(root); });
+    r = await until(() => a.page.evaluate(() => { const li = document.querySelector('#team-under-test [data-kind="guest-ends"]'); return li ? li.textContent : null; }), 10000);
+    ok('…the Team page\'s Notices keep it, with the same two buttons, and no second sheet', r && /Gus is a guest until/.test(r) && /Extend 45 days/.test(r) && /Remove guest/.test(r) && !(await sheetText(a)), r);
+    await a.page.click('#team-under-test [data-kind="guest-ends"] button:has-text("Remove guest")');
+    r = await until(async () => { const t = await sheetText(a); return /Remove Gus\?/.test(t) ? t : null; }, 5000);
+    ok('…Remove guest is the Remove every member has', !!r, await sheetText(a));
+    await a.page.click('.sheet button:has-text("Keep them")'); await until(async () => !(await sheetText(a)), 5000);
+    r = await g.page.evaluate(async () => { const P = await import('./js/pages/team.js'), S = await import('./js/org/shell.js'); await S.open(O.team); const root = document.createElement('div'); document.body.append(root); const off = P.team.render(root); const t = root.querySelector('.org-head').textContent; off(); root.remove(); return t; });
+    ok('the guest\'s own Team page says until when they are a guest', /You are a guest here until \d+ \w+ \d{4}\./.test(r), r);
+    await a.page.click('#team-under-test [data-kind="guest-ends"] button:has-text("Extend 45 days")');
+    r = await until(() => a.page.evaluate(gm => { const u = O.team.state.members[gm].until; return u > Date.now() + 44 * 86400e3 && !document.querySelector('#team-under-test [data-kind="guest-ends"]') ? u : null; }, gi.mid), 15000);
+    ok('…Extend 45 days gives the guest 45 days from now (no more), and the notice goes', r && r <= Date.now() + 45 * 86400e3, r);
+    r = await until(async () => { await pull(g); const u = await g.page.evaluate(() => O.team.state.members[O.team.me.mid].until); return u > Date.now() + 44 * 86400e3 ? u : null; }, 15000);
+    ok('…and the guest\'s device has the new end and goes on syncing', !!r, r);
+    await a.page.evaluate(() => { if (O.teamOff) O.teamOff(); document.getElementById('team-under-test').remove(); });
+
     for (const d of [a, b, f, g]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);

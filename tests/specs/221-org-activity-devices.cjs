@@ -87,7 +87,7 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     ok('a device that was given the key and is no longer an admin\'s: the admin\'s device makes a new key (n 2, given to admin devices only)', did === 'rotated' && k.n === 2 && !k.to.includes(bDid), J([did, k]));
     ok('…what is written after is sealed to it, and what was written before still opens', has(/created booking “TEAM-SECRET after the change”/) && has(/created booking “TEAM-SECRET shoot”/) && r.unread === 1, J([r.unread, r.lines.slice(0, 4)]));
     // roles (B2): a role change and a guest's invitation are pages and invite entries naming role, chat or until
-    let until3 = '';
+    let until3 = '', until45 = '';
     const until7 = await a.page.evaluate(async m => {
       await O.team.admin.pages(m, ['bookings', 'crew']); await O.settle();
       await O.team.admin.role(m, { role: 'freelancer', chat: true }); await O.settle();
@@ -95,13 +95,16 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
       await O.team.admin.role(m, { role: 'freelancer', chat: false }); await O.settle();
       const st = O.team._.state, [gMid, g] = Object.entries(st.members).find(([, x]) => x.role === 'guest');
       await O.team.admin.role(gMid, { role: 'guest', pages: ['bookings'], days: 3 }); await O.settle();
-      return [new Date(g.until).toISOString().slice(0, 10), new Date(O.team._.state.members[gMid].until).toISOString().slice(0, 10)];
-    }, beaMid).then(([u7, u3]) => ((until3 = u3), u7));
+      const u3 = O.team._.state.members[gMid].until;
+      await O.team.admin.role(gMid, { role: 'guest', pages: ['bookings'], days: 45 }); await O.settle(); // (Extend 45 days: js/org/guest-ends.js)
+      return [new Date(g.until).toISOString().slice(0, 10), new Date(u3).toISOString().slice(0, 10), new Date(O.team._.state.members[gMid].until).toISOString().slice(0, 10)];
+    }, beaMid).then(([u7, u3, u45]) => ((until3 = u3), (until45 = u45), u7));
     r = await read();
     ok('a role change reads as one: changed the role of Bea, role: freelancer, team chat (not as a change of pages)', has(/changed the role of “TEAM-SECRET bea\.actui” · role: freelancer, team chat$/) && !r.lines.some(l => /changed the pages of “TEAM-SECRET bea\.actui” · pages: none/.test(l)), J(r.lines.slice(0, 5)));
     ok('…a guest\'s invitation says so, with the day it ends', has(new RegExp('invited “TEAM-SECRET gil” · as a guest until ' + until7 + '; pages: bookings$')), J(r.lines.slice(0, 5)));
     ok('…taking a freelancer\'s team chat away is a change of role too, and says so (not pages: none)', has(/changed the role of “TEAM-SECRET bea\.actui” · role: freelancer \(no team chat\)$/) && !r.lines.some(l => /changed the pages of “TEAM-SECRET bea\.actui” · pages: none/.test(l)), J(r.lines.slice(0, 6)));
     ok('…and so is a guest\'s new end day, with the day', has(new RegExp('changed the role of “TEAM-SECRET gil” · role: guest until ' + until3 + '; pages: bookings$')) && !r.lines.some(l => /changed the pages of “TEAM-SECRET gil”/.test(l)), J([until3, r.lines.slice(0, 6)]));
+    ok('…and a guest\'s later end reads as an extension: extended the access of Gil, guest until the new day', has(new RegExp('extended the access of “TEAM-SECRET gil” · guest until ' + until45 + '; pages: bookings$')) && !r.lines.some(l => new RegExp('changed the role of “TEAM-SECRET gil” · role: guest until ' + until45).test(l)), J([until45, r.lines.slice(0, 6)]));
     ok('…and a change of pages that keeps the role is still a change of pages', has(/changed the pages of “TEAM-SECRET bea\.actui” · pages: bookings, crew$/), J(r.lines.slice(0, 5)));
     // a department's chat (B2): its files' entries name the department, from team:main's depts
     const rt = await a.page.evaluate(async () => {

@@ -322,7 +322,8 @@ const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const joinLive = (team, n) => { const st = team.state, m = st && has(st.members, n.mid) ? st.members[n.mid] : null; return !!m && (m.state === 'member' || (m.state === 'invited' && !(Number(m.exp) && Date.now() > Number(m.exp)))) && !has(st.seen, n.did); };
 const tidyJoins = team => { for (const n of team.notices()) if (n.kind === 'join' && !n.seen && !joinLive(team, n)) { try { Promise.resolve(team.seen(n.id)).catch(() => {}); } catch { /* read next time */ } } };
 const joinsWaiting = team => team.notices().filter(n => n.kind === 'join' && !n.seen && n.req && joinLive(team, n));
-export function noticesCard(team, redraw) {
+// `extra`: rows of notices drawn elsewhere, as fresh ones (a guest's access ending: js/org/guest-ends.js, B2).
+export function noticesCard(team, redraw, extra = []) {
   watch(team); tidyJoins(team);
   const all = team.notices().filter(n => !(n.kind === 'join' && !n.seen && !joinLive(team, n))), fresh = all.filter(n => !n.seen).sort((a, b) => b.at - a.at), old = all.filter(n => n.seen).sort((a, b) => b.at - a.at).slice(0, 20);
   const admin = team.can('admin'), me = team.me, acts = !out(team);
@@ -341,13 +342,13 @@ export function noticesCard(team, redraw) {
   const notSaved = team.notSaved();
   const probs = admin ? (problems.get(team) || []).slice(-10).reverse() : [];
   const kids = [];
-  if (fresh.length) kids.push(h('ul', { class: 'org-list' }, fresh.map(row)));
+  if (fresh.length || extra.length) kids.push(h('ul', { class: 'org-list' }, extra, fresh.map(row)));
   if (conflicts.length) kids.push(h('h3', null, 'Changes that met'), h('ul', { class: 'org-list' }, conflicts.map(c => conflictRow(team, c, redraw, acts))));
   if (notSaved.length) kids.push(h('h3', null, 'Not saved'), h('ul', { class: 'org-list' }, notSaved.map(i => notSavedRow(team, i, redraw, acts))));
   if (probs.length) kids.push(h('h3', null, 'Problems'), h('ul', { class: 'org-list' }, probs.map(p => h('li', null, h('p', null, problemText(team, p))))));
   if (!kids.length) kids.push(h('p', { class: 'muted' }, 'Nothing new.'));
   if (old.length) kids.push(h('details', { class: 'org-earlier' }, h('summary', null, 'Earlier notices'), h('ul', { class: 'org-list' }, old.map(n => h('li', null, h('p', { class: 'muted' }, noticeWords(team, n)))))));
-  return h('section', { class: 'card org-card', 'aria-labelledby': 'org-notices-h' }, h('h2', { id: 'org-notices-h' }, 'Notices', fresh.length ? h('span', { class: 'chip-n' }, String(fresh.length)) : null), kids);
+  return h('section', { class: 'card org-card', 'aria-labelledby': 'org-notices-h' }, h('h2', { id: 'org-notices-h' }, 'Notices', fresh.length + extra.length ? h('span', { class: 'chip-n' }, String(fresh.length + extra.length)) : null), kids);
 }
 const stillThere = (team, did) => team.members().some(m => m.devices.some(d => d.did === did));
 // A conflict (§8.6): this device's value stood; theirs is shown and can be put back, field by field. Several on one

@@ -154,8 +154,10 @@ async function logRows(x) {
       // A role change (B2) is a pages entry naming role, chat or until (log.js ROLE_KEYS) that changes one of them (a
       // freelancer's chat, a guest's end day); one that keeps all three (a guest's or a member's pages) is a change of
       // pages, as before roles. A freelancer has no pages: theirs is always read as their role.
+      // A guest kept a guest with a later end is an extension (the reminder's Extend 45 days: js/org/guest-ends.js).
       const had = roles.get(b.mid), now = grantOf(b); roles.set(b.mid, now);
-      if (now.role === 'freelancer' || (had === undefined ? !!b.role : had.role !== now.role || had.chat !== now.chat || had.until !== now.until)) Object.assign(r, { what: 'changed the role of', title: m, detail: ['role: ' + roleWords(b, true) + (now.role === 'freelancer' && !now.chat && had && had.chat ? ' (no team chat)' : ''), now.role === 'freelancer' ? '' : pagesWords(b)].filter(Boolean).join('; ') });
+      if (had && had.role === 'guest' && now.role === 'guest' && now.until > had.until) Object.assign(r, { what: 'extended the access of', title: m, detail: ['guest until ' + dayOf(now.until), pagesWords(b)].filter(Boolean).join('; ') });
+      else if (now.role === 'freelancer' || (had === undefined ? !!b.role : had.role !== now.role || had.chat !== now.chat || had.until !== now.until)) Object.assign(r, { what: 'changed the role of', title: m, detail: ['role: ' + roleWords(b, true) + (now.role === 'freelancer' && !now.chat && had && had.chat ? ' (no team chat)' : ''), now.role === 'freelancer' ? '' : pagesWords(b)].filter(Boolean).join('; ') });
       else Object.assign(r, { what: 'changed the pages of', title: m, detail: [pagesWords(b), b.until ? 'guest until ' + dayOf(b.until) : ''].filter(Boolean).join('; ') });
     }
     else if (e.op === 'settings') Object.assign(r, { what: 'changed how new devices are let in', detail: b.admit === 'strict' ? 'the admin approves each' : 'automatically', group: 'settings' });
