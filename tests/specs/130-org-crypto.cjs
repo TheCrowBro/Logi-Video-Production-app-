@@ -174,7 +174,7 @@ async function cases(arg) {
     t('…what is signed leaves `sig` out, so a thing can be checked as it travels, with its signature in it', (await keys.verify(made.pub.sign, 'log', { ...thing, sig }, sig)) === true && (await me.sign('log', { ...thing, sig: 'anything' })).length === 86 && (await keys.verify(made.pub.sign, 'log', { ...thing, sig: 'x' }, await me.sign('log', { ...thing, sig: 'y' }))) === true);
     const purposes = Object.keys(proto.SIGN), cross = [];
     for (const p of purposes) { const s = await me.sign(p, thing); for (const q of purposes) if ((await keys.verify(made.pub.sign, q, thing, s)) !== (p === q)) cross.push(p + ' as ' + q); }
-    t('a signature made for one purpose never counts for another (every pair of the nine purposes)', cross.length === 0 && purposes.length === 9, cross.join(', '));
+    t('a signature made for one purpose never counts for another (every pair of the ten purposes)', cross.length === 0 && purposes.length === 10, cross.join(', '));
     t('…and a purpose the protocol does not have is refused, in signing and in checking', (await kc(() => me.sign('other', thing))) === 'format' && (await kc(() => keys.verify(made.pub.sign, 'other', thing, sig))) === 'format' && (await kc(() => me.sign('toString', thing))) === 'format');
     const der = b64u.enc(cat(new Uint8Array([0x30, 0x44, 0x02, 0x20]), b64u.dec(sig).subarray(0, 32), new Uint8Array([0x02, 0x20]), b64u.dec(sig).subarray(32)));
     const falses = [await keys.verify(other.pub.sign, 'log', thing, sig), await keys.verify(made.pub.sign, 'log', { ...thing, n: 8 }, sig), await keys.verify(made.pub.sign, 'log', thing, sig.slice(0, 84)), await keys.verify(made.pub.sign, 'log', thing, der), await keys.verify(made.pub.dh, 'log', thing, sig) && false,

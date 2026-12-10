@@ -82,12 +82,11 @@ export const team = {
   },
 };
 
-// Keeping, the room each kind takes, and the digest (B1: js/org/keeping.js), fetched only when the Team page opens.
+// Storage, keeping and the email summary (B1: js/org/storage.js, keeping.js, digest.js), each fetched only when the
+// Team page opens, each into a place of its own so they are always drawn in this order.
 function keepSlot(T, offs) {
-  const el = h('div', { class: 'org-keep-slot' });
-  import('../org/storage.js').then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e)); // (idea 24)
-  import('../org/keeping.js').then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e));
-  import('../org/digest.js').then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e)); // (idea 19)
+  const el = h('div', { class: 'org-keep-slot', 'data-part': 'more' });
+  for (const load of [() => import('../org/storage.js'), () => import('../org/keeping.js'), () => import('../org/digest.js')]) { const at = h('div'); el.append(at); load().then(k => { offs.push(k.card(at, T)); }).catch(e => console.warn('org:', e)); }
   return el;
 }
 
