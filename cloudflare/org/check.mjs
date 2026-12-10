@@ -232,7 +232,7 @@ export async function teamCall(team, b) {
   }
   if (b.op === 'decide') {
     const st = team.log(), c = stateOf(team), mid = b.mid, t = now();
-    if (typeof mid !== 'string' || !(c.cases || {})[mid]) return { open: false }; // no case of this member here (decided already)
+    if (typeof mid !== 'string' || !(c.cases || {})[mid]) return { open: false, banned: Object.keys(c.banned) }; // no case of this member here (decided already): whether they are banned says how
     const cases = { ...c.cases }, runs = { ...(c.runs || {}) }, banned = { ...c.banned };
     delete cases[mid]; delete runs[mid]; // either way the member's count starts again from zero
     const weeks = c.weeks.map(w => ({ ...w, flags: w.flags.filter(f => f.mid !== mid) }));
@@ -338,7 +338,9 @@ function caseNote(m, id, { tid = null, mid = null, ref = null, at, keys, weeks }
   if (!r) { const s = sumOf(m, t); s.opened++; metaPut(m, 'sum', s); }
 }
 // A case decided or closed by itself: off the list, and into the owner's log of decisions (the last 100).
+// Once: a case already closed (by the owner while it was closing by itself, or the other way round) is not logged again.
 function caseClose(m, k, how, t) {
+  if (!m.one('SELECT id FROM chk_cases WHERE id = ?', k.id)) return;
   m.sql.exec('DELETE FROM chk_cases WHERE id = ?', k.id);
   const log = metaOf(m, 'decided') || []; log.push({ id: k.id, how, at: t }); metaPut(m, 'decided', log.slice(-100));
   const s = sumOf(m, t);
@@ -431,6 +433,9 @@ async function caseLapses(m, t) {
     if (k.tid) {
       const r = await inTeam(m.env, k.tid, 'check', { x: { tid: k.tid }, b: { op: 'decide', mid: k.mid, ban: false } }).catch(() => null);
       if (!r || r.status !== 200) { m.sql.exec('UPDATE chk_cases SET retry = ? WHERE id = ?', t + HOUR, k.id); continue; }
+      // A team that holds no case of the member any more had it decided (the owner's Ban or Dismiss whose closing here
+      // failed): logged as what the team did, banned only when the member is banned there.
+      if (bannedIn(r, k.mid)) { caseClose(m, k, 'banned', t); continue; }
     } else await codeDecide(m, k, false, t);
     caseClose(m, k, 'lapsed', t);
   }
@@ -565,6 +570,9 @@ async function codeMail(m, t, sealed, { kind, d, key }) {
 }
 Object.assign(METER_OPS, CODE_OPS);
 
+// Whether the team's answer to `decide` has the member banned there.
+const bannedIn = (r, mid) => !!(r && r.body && Array.isArray(r.body.banned) && r.body.banned.includes(mid));
+
 /* ----------------------------------------------- the owner's tools ----------------------------------------------- */
 // admin.mjs `checks`, `decide` and `lift`, once the owner's signed note has been checked there. → { status, body }
 const TID = /^t_[A-Za-z0-9_-]{22}$/, MID = /^m_[A-Za-z0-9_-]{16}$/, REF = /^[A-Za-z0-9_:.-]{1,40}$/;
@@ -577,20 +585,26 @@ export async function ownerChecks(env, v) {
     return { status: 200, body: { ok: true, teams, bans: r.body.bans, codes: r.body.codes || [], cases: r.body.cases || [], decided: r.body.decided || [] } };
   }
   // The owner decides a case: `ban` (today's ban, with its effects) or `dismiss` (nothing banned, the count from zero).
-  // A member's is done in their team first, then the case is closed in the Meter (which does a desktop code's itself).
+  // A member's is done in their team first, then the case is closed in the Meter (which does a desktop code's itself),
+  // as what the team did: `banned` only when the team has the member banned. A team that no longer holds the case (it
+  // was decided, or is closing by itself, and its closing here failed or is under way) bans nobody: a Ban is then
+  // answered not-found, and the case closes by itself as what the team did.
   if (v.op === 'decide') {
     if (typeof v.case !== 'string' || !CASE.test(v.case) || !['ban', 'dismiss'].includes(v.do)) return bad;
     const g = await meter(env, 'case-get', { id: v.case });
     if (g.status === 404) return { status: 404, body: { error: 'not-found' } }; // decided already, or closed by itself
     if (g.status !== 200) return { status: 500, body: { error: 'server' } };
     const k = g.body.case;
+    let how = v.do === 'ban' ? 'banned' : 'dismissed';
     if (k.tid) {
       const flags = (k.weeks[k.weeks.length - 1] || { flags: [] }).flags;
       const r = await inTeam(env, k.tid, 'check', { x: { tid: k.tid }, b: { op: 'decide', mid: k.mid, ban: v.do === 'ban', flags } }).catch(() => null);
       if (!r || r.status !== 200) return { status: 500, body: { error: 'server' } };
+      how = bannedIn(r, k.mid) ? 'banned' : 'dismissed';
+      if (r.body.open === false && how !== 'banned' && v.do === 'ban') return { status: 404, body: { error: 'not-found' } };
     }
-    const c = await meter(env, 'case-close', { id: v.case, how: v.do === 'ban' ? 'banned' : 'dismissed' });
-    return c.status === 200 ? { status: 200, body: { ok: true, case: v.case, how: v.do === 'ban' ? 'banned' : 'dismissed' } } : { status: c.status === 404 ? 404 : 500, body: { error: c.status === 404 ? 'not-found' : 'server' } };
+    const c = await meter(env, 'case-close', { id: v.case, how });
+    return c.status === 200 ? { status: 200, body: { ok: true, case: v.case, how } } : { status: c.status === 404 ? 404 : 500, body: { error: c.status === 404 ? 'not-found' : 'server' } };
   }
   if (typeof v.tid === 'string') {
     if (!TID.test(v.tid) || (v.mid !== undefined && (typeof v.mid !== 'string' || !MID.test(v.mid)))) return bad;

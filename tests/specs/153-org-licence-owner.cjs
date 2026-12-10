@@ -18,6 +18,9 @@
 //      Meter's alarm is not set a second on), and closes once the team answers
 //   i  a case the Meter did not take (its weekly report failed) is not kept by the team alone: the member is not stuck,
 //      and four weeks found again open a case the owner sees
+//   j  a case is logged as banned only when the team banned the member: the owner's Ban on a case the team no longer
+//      holds (decided already, its closing in the Meter failed) is refused and logs nothing; and a Ban whose closing
+//      failed, then closed by itself, is logged as banned, not as closed undecided
 // ORG153=<letters> runs some groups only (a and b go together).
 const path = require('path'), fs = require('fs');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -204,6 +207,25 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       for (let w = 1; w <= 4; w++) { await shared(x, d); await check(t); }
       const k = await inMeter(), c9 = (await peek(t.tid)).chk;
       ok('…and four weeks found again open a case, in the team and for the owner', k.length === 1 && k[0].mid === x.mid && c9.cases[x.mid] === k[0].at, J([k, c9.cases]));
+    }
+
+    /* ---------------------------------------- j ---------------------------------------- */
+    if (want('j')) {
+      // A decision whose closing in the Meter fails on purpose: its answer 500 is logged as the server's error, which is
+      // the one expected here.
+      const failing = async v => { await org.set({ fail: ['case-close'] }); const n0 = org.logs.length, r = await admin(v); await org.set({ fail: [] }); for (let i = org.logs.length - 1; i >= n0; i--) if (org.logs[i].message === 'org admin server') org.logs.splice(i, 1); return r; };
+      const one = await caseOf();
+      const dis = await failing({ op: 'decide', case: one.k.id, do: 'dismiss' });
+      const ban = await admin({ op: 'decide', case: one.k.id, do: 'ban' }); await org.flush(); await org.settle();
+      const l = await admin({ op: 'checks' }), c = (await peek(one.t.tid)).chk, row = (l.body.teams || []).find(z => z.tid === one.t.tid);
+      ok('the owner\'s Ban on a case its team no longer holds (dismissed there, its closing in the Meter failed) is refused: nothing banned, nothing logged as banned', dis.status === 500 && ban.status === 404 && !Object.keys(c.banned).length && !(await bans()).some(b => b.tid === one.t.tid) && !l.body.decided.some(z => z.id === one.k.id && z.how === 'banned') && !(row && row.banned.length), J([dis.status, ban, c.banned, l.body.decided, row]));
+      const again = await admin({ op: 'decide', case: one.k.id, do: 'dismiss' }), l2 = await admin({ op: 'checks' });
+      ok('…its Dismiss closes it, logged as dismissed', again.status === 200 && again.body.how === 'dismissed' && !l2.body.cases.some(z => z.id === one.k.id) && l2.body.decided[0].id === one.k.id && l2.body.decided[0].how === 'dismissed', J([again, l2.body.decided]));
+      const two = await caseOf();
+      const b2 = await failing({ op: 'decide', case: two.k.id, do: 'ban' });
+      await at(skew + 7 * DAY + HOUR); await org.alarm({ meter: 1 }); await org.flush(); await org.settle();
+      const l3 = await admin({ op: 'checks' }), row3 = (l3.body.teams || []).find(z => z.tid === two.t.tid);
+      ok('a Ban whose closing in the Meter failed, then closed by itself, is logged as banned (the member is), not as closed undecided', b2.status === 500 && !l3.body.cases.some(z => z.id === two.k.id) && l3.body.decided.some(z => z.id === two.k.id && z.how === 'banned') && !l3.body.decided.some(z => z.id === two.k.id && z.how === 'lapsed') && !!row3 && J(row3.banned) === J([two.x.mid]), J([b2.status, l3.body.decided, row3]));
     }
 
     const lines = stops.flatMap(h => h.logs.map(l => l.message)).join('\n');
