@@ -68,12 +68,28 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim().startsWith('Do it')).click());
     const imp = await until(async () => { const s = await sheetText(a); return /^6 done/.test(await a.page.evaluate(() => (document.querySelector('.sheet .org-bulk-summary') || {}).textContent || '')) && s; }, 60000);
     const listed = await a.page.evaluate(() => [...document.querySelectorAll('.sheet .org-bulk-noted li')].map(li => li.textContent));
-    ok('an import past the day\'s invitation emails lists who was invited without an email, and what to do', !!imp && /Invited without an email/.test(imp) && listed.length === 2 && listed.every(t => /Pat [45]/.test(t) && /Send again|join link/.test(t)), [imp || await sheetText(a), listed]);
+    ok('an import past the day\'s invitation emails lists who was invited without an email, and what to do', !!imp && /Invited, with something left to do/.test(imp) && listed.length === 2 && listed.every(t => /Pat [45]/.test(t) && /^Row \d+: Pat [45].*Not emailed.*(Send again|join link)/.test(t)), [imp || await sheetText(a), listed]);
     await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim() === 'Close').click());
     await a.page.evaluate(() => document.getElementById('mc').remove());
 
+    /* ---- a long department name (past 40 characters, with doubled spaces) on several rows is one department ---- */
+    const long = 'Post-production   and Colour Grading Department';
+    const dl = await a.page.evaluate(async long => {
+      const rows = O.I.fit(O.team, 'people', O.I.plan(O.team, 'people', [{ n: 2, cells: ['Quin', 'quin.rev@example.com', long] }, { n: 3, cells: ['Rae', 'rae.rev@example.com', long + ', ' + long.toUpperCase()] }], { name: 0, email: 1, depts: 2 }));
+      const notes = rows.map(r => r.problem + '|' + r.note);
+      const res = await O.K.run(O.team, rows, O.I.stepFor(O.team, 'people'));
+      await O.settle();
+      const ds = O.team.depts().filter(d => /^Post-production/.test(d.name));
+      const ms = O.team.members().filter(m => /^(quin|rae)\.rev/.test(m.email));
+      // an invitation refused (no seat, say): no department is left behind
+      const made = [], fake = { depts: () => [], members: () => [], admin: { depts: async l => { made.push(l); }, invite: async () => { throw Object.assign(new Error('No seat left.'), { said: true }); }, inDepts: async () => true } };
+      const bad = await O.K.run(fake, [{ n: 9, v: { email: 'x.rev@example.com', name: 'X', role: 'member', depts: ['Lighting'] }, problem: '', note: '' }], O.I.stepFor(fake, 'people'));
+      return { notes, states: res.map(r => r.state + ':' + (r.why || '')), ds: ds.map(d => d.name), inIt: ms.map(m => (m.depts || []).length), made: made.length, bad: bad[0].state };
+    }, long);
+    ok('rows naming the same long department (cut to 40 characters, spaces collapsed, any case) make it once and put each person in it', dl.states.join() === 'done:,done:' && dl.ds.length === 1 && dl.inIt.join() === '1,1' && /New department: /.test(dl.notes[0]) && /New department: /.test(dl.notes[1]) && !/,/.test(dl.notes[1].split('New department: ')[1] || ''), dl);
+    ok('…and a row whose invitation is refused leaves no new department behind', dl.bad === 'failed' && dl.made === 0, dl);
+
     /* ---- (last: it takes Bea out) a bulk removal says whether the keys were changed ---- */
-    await a.page.evaluate(async () => { await O.team.admin.invite({ email: 'ivy.rev@example.com', name: 'Ivy', pages: ['bookings'], mail: false }); await O.settle(); });
     await a.page.evaluate(async () => { const box = document.createElement('div'); box.id = 'mc'; document.body.append(box); const draw = () => box.replaceChildren(O.M.membersCard(O.team, draw)); draw(); });
     await a.page.click('#mc [data-bulk-people]');
     await until(() => a.page.evaluate(() => document.querySelectorAll('.sheet .org-bulk-pick input').length >= 2));

@@ -46,7 +46,7 @@ export function filterRow(team, redraw) {
 
 /* ---------------------------------------------------- writing ---------------------------------------------------- */
 // Each is one signed write (or one per member moved), through the team's outbox like any record.
-const clean = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, DEPTS.name);
+export const clean = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, DEPTS.name); // (a name as saved: import.js matches by it)
 export async function save(team, { id = '', name, crew = [] }) {
   const n = clean(name); if (!n) throw said('Type a name for the department.');
   const all = team.depts(), had = all.find(d => d.id === id);

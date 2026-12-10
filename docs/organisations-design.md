@@ -3289,9 +3289,11 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   seats left (and `LIMITS.invitationsOpen` waiting at once); bookings only while the team's room for text lasts
   (each counted at its padded size). Rows past them are left out, with why.
 - **Import** goes through bulk's confirmation, progress and summary (§15.7): each person is an `invite` log entry, their
-  `dir:` record and their departments (a freelancer's or guest's role is the invitation's own: `invite({ role, days })`); each booking one record. The
+  `dir:` record and their departments (a freelancer's or guest's role is the invitation's own: `invite({ role, days })`;
+  the invitation first, then its departments, matched by the name as saved, `D.clean()`, so a refused invitation
+  leaves no department behind and a long name on several rows is one department); each booking one record. The
   invitation emails follow the day's caps (`EMAILS.invitePerTeamDay`): past them an invitation is made without its email,
-  as on the invitation sheet, and the summary lists those people under "Invited without an email" with why (the day's
+  as on the invitation sheet, and the summary lists those people under "Invited, with something left to do" with why (the day's
   emails used up, or too many invitations on that address) and what to do (a step may answer `{ rids, note }`). No
   server change.
 

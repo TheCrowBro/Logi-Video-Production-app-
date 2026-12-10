@@ -75,7 +75,8 @@ export function plan(team, kind, rows, map) {
     const have = new Map(team.members().map(m => [low(m.email), m])), roles = rolesOn(team), depts = D.list(team);
     for (const r of rows) {
       const email = low(get(r, 'email')), name = get(r, 'name').slice(0, LIMITS.nameChars), role = low(get(r, 'role')) || 'member';
-      const names = get(r, 'depts').split(/[;,/|]/).map(s => s.trim()).filter(Boolean);
+      // Department names as they are saved (spaces collapsed, cut to DEPTS.name), each once whatever its case.
+      const names = get(r, 'depts').split(/[;,/|]/).map(D.clean).filter((s, i, all) => s && all.findIndex(x => low(x) === low(s)) === i);
       const v = { name, email, role, depts: names }, row = { n: r.n, v, problem: '', note: '' };
       if (!email) row.problem = 'No email address.';
       else if (!EMAIL.test(email)) row.problem = `“${email.slice(0, 80)}” is not an email address.`;
@@ -139,15 +140,19 @@ export function stepFor(team, kind) {
   if (kind === 'people') {
     return async r => {
       if (r.problem || r.limit) return { skip: r.problem || r.limit };
-      const ids = [];
-      for (const n of r.v.depts) { const d = D.list(team).find(x => low(x.name) === low(n)) || await D.save(team, { name: n }); ids.push(d.id); }
+      // The invitation first: one refused (no seat, say) leaves no new department behind.
       // The role is the invitation's own (the roles track's invite({ role, days })): a freelancer has no page, a guest
       // the pages new members get but Money, for 7 days; a member has no role named. plan() let none through before t.rolesReady.
       const role = r.v.role === 'freelancer' || r.v.role === 'guest' ? r.v.role : '';
       const made = await team.admin.invite({ email: r.v.email, name: r.v.name, pages: role === 'freelancer' ? [] : DEFAULT_PAGES.filter(p => !role || p !== 'money'), mail: true, ...(role ? { role, ...(role === 'guest' ? { days: 7 } : {}) } : {}) });
-      if (ids.length) await team.admin.inDepts(made.mid, ids);
+      const notes = made.mail === 'sent' ? [] : [NOT_MAILED[made.mail] || NOT_MAILED['']];
+      try {
+        const ids = [];
+        for (const n of r.v.depts) { const c = D.clean(n), d = D.list(team).find(x => low(x.name) === low(c)) || await D.save(team, { name: c }); if (!ids.includes(d.id)) ids.push(d.id); }
+        if (ids.length) await team.admin.inDepts(made.mid, ids);
+      } catch (e) { notes.push(`Invited, but not put in their departments (${e && e.said ? e.message : 'they could not be saved'}). Add them on Members.`); }
       r.mailed = made.mail;
-      return made.mail === 'sent' ? ['dir:' + made.mid] : { rids: ['dir:' + made.mid], note: NOT_MAILED[made.mail] || NOT_MAILED[''] };
+      return notes.length ? { rids: ['dir:' + made.mid], note: notes.join(' ') } : ['dir:' + made.mid];
     };
   }
   return async r => {
@@ -213,7 +218,7 @@ export function sheet(team, kind = 'people', redraw = () => {}) {
           go(team, F, { what: 'import', items: rows, label: r => rowLabel(kind, r), left: 'Left out', back: columns,
             words: kind === 'people' ? `Invite ${plural(good.length, 'person', 'people')} (with the pages new members get: ${DEFAULT_PAGES.length} pages; change them later on Members). Each invitation is emailed while the day’s emails last.` : `Make ${plural(good.length, 'booking')}.`,
             note: `${rows.length - good.length ? plural(rows.length - good.length, 'row') + ' marked in the preview will be left out. ' : ''}Each is made on its own: one that cannot be made leaves the others, and the list at the end says why.`,
-            noted: 'Invited without an email', step: stepFor(team, kind), after: async () => redraw() });
+            noted: 'Invited, with something left to do', step: stepFor(team, kind), after: async () => redraw() });
         }, 'btn primary', { team }),
         h('button', { class: 'btn ghost', type: 'button', onclick: choose }, 'Choose another file')));
     preview();
