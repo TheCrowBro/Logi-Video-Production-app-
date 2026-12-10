@@ -16,6 +16,8 @@
 //   g  one case per member: while it is open the weekly checks go on and add their evidence to it, no second case
 //   h  a case due to close by itself whose team does not answer is tried again an hour on, not at every alarm (the
 //      Meter's alarm is not set a second on), and closes once the team answers
+//   i  a case the Meter did not take (its weekly report failed) is not kept by the team alone: the member is not stuck,
+//      and four weeks found again open a case the owner sees
 // ORG153=<letters> runs some groups only (a and b go together).
 const path = require('path'), fs = require('fs');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -187,6 +189,21 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       await at(skew + HOUR + 60e3); await org.alarm({ meter: 1 }); await org.flush(); await org.settle();
       const l = await admin({ op: 'checks' });
       ok('…once the team answers, the case closes as dismissed and the admin is told', !(l.body.cases || []).some(z => z.id === k.id) && l.body.decided.some(z => z.id === k.id && z.how === 'lapsed') && closed(t).length === 1, J([l.body.cases, l.body.decided]));
+    }
+
+    /* ---------------------------------------- i ---------------------------------------- */
+    if (want('i')) {
+      const t = await adminOf(), x = await memberOf(t, 'missed@case' + n + '.example'), d = await deviceOf(t, x);
+      await org.alarm({ team: t.tid });
+      for (let w = 1; w <= 3; w++) { await shared(x, d); await check(t); }
+      await org.set({ fail: ['check-report'] }); await shared(x, d); const c4 = await check(t); await org.set({ fail: [] });
+      const inMeter = () => org.peek({ meter: 1 }).then(p => (p.chk.cases || []).filter(z => z.tid === t.tid));
+      ok('a case the Meter did not take at week 4 (its report failed) is not kept by the team alone', !c4.cases[x.mid] && !(await inMeter()).length, J([c4.cases, await inMeter()]));
+      await at(skew + DAY); const c5 = await check(t);
+      ok('…so a week that does not find the member leaves no case stuck in the team', !c5.cases[x.mid], J(c5.cases));
+      for (let w = 1; w <= 4; w++) { await shared(x, d); await check(t); }
+      const k = await inMeter(), c9 = (await peek(t.tid)).chk;
+      ok('…and four weeks found again open a case, in the team and for the owner', k.length === 1 && k[0].mid === x.mid && c9.cases[x.mid] === k[0].at, J([k, c9.cases]));
     }
 
     const lines = stops.flatMap(h => h.logs.map(l => l.message)).join('\n');

@@ -176,14 +176,17 @@ async function run(team, st, t) {
   for (const mid of opened) cases[mid] = t;
   keep(team, { ...c, streak, weeks, runs, cases });
   // What the owner's case gets: when it opens, the weeks in a row that found the member; while it is open, each week
-  // that finds them again. (Sent again each week, so a case the Meter missed is made again.)
+  // that finds them again.
   const evidence = Object.keys(cases).filter(mid => flags.some(f => f.mid === mid)).map(mid => ({
     mid, at: cases[mid], keys: keysOf(team, st, mid),
     weeks: weeks.slice(opened.includes(mid) ? -runs[mid] : -1).map(w => ({ at: w.at, flags: brief(w.flags.filter(f => f.mid === mid)) })).filter(w => w.flags.length),
   }));
   // The week of four is the furthest any member found here has come (0: only `paid`, which leads to no case).
   const week = Math.max(0, ...Object.values(runs));
-  await meter(team.env, 'check-report', { tid: team.tid, at: t, streak: week, flags, banned: Object.keys(c.banned), cases: evidence }).catch(() => null);
+  const told = await meter(team.env, 'check-report', { tid: team.tid, at: t, streak: week, flags, banned: Object.keys(c.banned), cases: evidence }).catch(() => null);
+  // A case the Meter did not take is not kept here alone (the owner would never see it, it would never close, and the
+  // member could have no other): it opens again at the next week that finds the member, their count kept.
+  if (opened.length && !(told && told.status === 200)) { const cur = stateOf(team), left = { ...(cur.cases || {}) }; for (const mid of opened) if (left[mid] === t) delete left[mid]; keep(team, { ...cur, cases: left }); }
   if (!flags.length) return;
   const kinds = [...new Set(flags.map(f => f.kind))];
   const notes = team.kv('notes') || [];
