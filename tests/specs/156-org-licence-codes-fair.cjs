@@ -3,6 +3,7 @@
 //   a  computers put into seats the buyer paid for are not sharing: a studio filling a 20-seat code week after week is
 //      never found; a computer counts only when it takes the place of another (a swap, or a seat let go that week), and
 //      the threshold grows with the code's seats
+//   b  a code found four weeks in a row loses every computer that came on in those four weeks, as its email says
 // ORG156=<letters> runs some groups only.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -54,6 +55,21 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000' };
       for (let i = 0; i < 6; i++) { await rel(code, 7 + i); await act(code, next++); }
       const c2 = await check(ref);
       ok('…six replaced in a week is found', !!c2 && c2.streak === 1 && /6 computers came onto your licence code/.test((mails(email)[0] || {}).text || ''), J([c2, mails(email).map(m => m.text)]));
+    }
+
+    /* ---------------------------------------- b ---------------------------------------- */
+    if (want('b')) {
+      await at(0);
+      const email = 'fourweeks@buyer.example', code = await codeFor(email, 5), ref = refOf();
+      for (const n of [100, 101, 102, 103, 104]) await act(code, n);
+      await at(skew + 8 * DAY);
+      let next = 105; const turning = [102, 103, 104], came = [];
+      for (let w = 1; w <= 4; w++) { await at(skew + DAY); for (let i = 0; i < 3; i++) { await rel(code, turning.shift()); await act(code, next); came.push(next); turning.push(next++); } await check(ref); }
+      const bans = (await meterPeek()).bans.filter(b => b.ref === ref).map(b => b.k), tags = bans.filter(k => k.startsWith('i:'));
+      ok('a code banned at the fourth week bans every computer that came on in the four weeks (12 here), not only the last week\'s', tags.length === 12 && bans.includes('n:' + ref), J(bans));
+      const last = mails(email).slice(-1)[0];
+      ok('…as the email says', !!last && /computers that came onto your code in these weeks/.test(last.text), J(last && last.text));
+      await admin({ op: 'lift', ref });
     }
 
     const lines = stops.flatMap(h => h.logs.map(l => l.message)).join('\n');

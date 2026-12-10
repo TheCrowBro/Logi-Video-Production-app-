@@ -347,7 +347,7 @@ async function summary(m, s, t) {
 // is what worker.mjs takeSeat() does to the code's list of computers anyway, counted for the week: a computer that
 // came onto the list past the code's first week (`add`; the first computers of a new code are not noted at all), one
 // that came on in place of another (`swap`), and a copy of an installation found (`stale`, licence.json copied to
-// another computer), with the short tags of the computers that came on (at most 8). Only while organisations are on.
+// another computer), with the short tags of the computers that came on (at most 32, kept while weeks are found in a row). Only while organisations are on.
 // A code found four weekly checks in a row: the computers that came on in those weeks are taken off its list, their
 // install tags banned, and the code takes no new computer (`n:`); when copies were found, the code itself (`c:`): every
 // computer is taken off and none may come on, as no computer can be told from its copy. Until the owner lifts it.
@@ -378,7 +378,7 @@ const CODE_OPS = {
     const tags = JSON.parse(r.tags), tag = cleanTag(b.tag);
     if (tag && (b.ev === 'add' || b.ev === 'swap') && !tags.includes(tag)) tags.push(tag);
     const mail = typeof b.mail === 'string' && b.mail.length < 400 ? b.mail : r.mail, seats = Number.isSafeInteger(b.seats) && b.seats > 0 ? Math.min(b.seats, 255) : r.seats || 0;
-    this.sql.exec('INSERT OR REPLACE INTO chk_codes (ref, next, adds, swaps, stale, tags, streak, flags, banned, mail, frees, seats) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.ref, r.next, r.adds + (b.ev === 'add'), r.swaps + (b.ev === 'swap'), r.stale + (b.ev === 'stale'), JSON.stringify(tags.slice(-8)), r.streak, r.flags, r.banned, mail, Math.max(0, (r.frees || 0) + (b.ev === 'free') - reuse), seats);
+    this.sql.exec('INSERT OR REPLACE INTO chk_codes (ref, next, adds, swaps, stale, tags, streak, flags, banned, mail, frees, seats) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.ref, r.next, r.adds + (b.ev === 'add'), r.swaps + (b.ev === 'swap'), r.stale + (b.ev === 'stale'), JSON.stringify(tags.slice(-32)), r.streak, r.flags, r.banned, mail, Math.max(0, (r.frees || 0) + (b.ev === 'free') - reuse), seats);
     return reply({ ok: true });
   },
   // The owner lifts a code's ban: the code, and the computers taken off it, may come on again.
@@ -415,7 +415,8 @@ async function codeChecks(m, t) {
       if (to) await send(m.env, { to, ...checkMail(banning ? 'code-ban' : 'code-warning', { flags, week: streak, whole: flags.some(f => f.kind === 'copies') }), key: 'vdex-code-check-' + r.ref + '-' + r.next }).catch(() => false);
     }
     if (!flags.length && !banned) m.sql.exec('DELETE FROM chk_codes WHERE ref = ?', r.ref);
-    else m.sql.exec('UPDATE chk_codes SET next = ?, adds = 0, swaps = 0, stale = 0, frees = 0, tags = ?, streak = ?, flags = ?, banned = ? WHERE ref = ?', nextAfter(r.next, t), '[]', banning ? 0 : streak, JSON.stringify(flags), banned, r.ref);
+    // The tags of the computers that came on are kept through the weeks found in a row (a ban takes them all off).
+    else m.sql.exec('UPDATE chk_codes SET next = ?, adds = 0, swaps = 0, stale = 0, frees = 0, tags = ?, streak = ?, flags = ?, banned = ? WHERE ref = ?', nextAfter(r.next, t), flags.length && !banning ? r.tags : '[]', banning ? 0 : streak, JSON.stringify(flags), banned, r.ref);
   }
   const n = m.one('SELECT MIN(next) AS n FROM chk_codes'); return n && n.n ? n.n : Infinity;
 }
