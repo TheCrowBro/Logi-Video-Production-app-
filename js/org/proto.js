@@ -132,11 +132,20 @@ export const FOREIGN = freeze({
   log: { bookings: ['bookingId'] },
 });
 // Grants: the scopes a member's devices hold, from their role and pages.
-export const ROLES = freeze(['admin', 'member']);
+// Roles (B2, idea 4): a `freelancer` holds no page's key: they see only the bookings they are crewed on, as the admin's
+// device shares them to their own devices (js/org/shares.js), never money, never the team's people; with `chat` (the
+// admin's choice) they also hold the team's key, for the team's chat (which opens the team's member list too). A `guest`
+// sees only what the admin shares, read-only: the pages they are given (never Money), and shared bookings, until a time
+// (`until`) after which any device of the team takes them out (`lapse`). Neither writes a record (mayWriteKind); a guest
+// sends no message (mayPost). Only once every device of the team reads them (ROLE_READS) are they given (§13.6).
+export const ROLES = freeze(['admin', 'member', 'freelancer', 'guest']);
 export const cleanPages = pages => PAGES.filter(p => Array.isArray(pages) && pages.includes(p));
 export const pagesOk = pages => { const set = cleanPages(pages); return Array.isArray(pages) && set.length === pages.length && new Set(pages).size === pages.length && set.every(p => (PAGE_NEEDS[p] || []).every(n => set.includes(n))); };
-export const scopesFor = (role, pages) => (role === 'admin' ? [...SCOPES] : ['team', ...cleanPages(pages)]);
-export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' || !ADMIN_KINDS.includes(kind));
+export const scopesFor = (role, pages, chat = false) => (role === 'admin' ? [...SCOPES] : role === 'freelancer' ? (chat === true ? ['team'] : []) : role === 'guest' ? cleanPages(pages).filter(p => p !== MONEY) : ['team', ...cleanPages(pages)]);
+export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' || (role === 'member' && !ADMIN_KINDS.includes(kind)));
+export const mayPost = role => role === 'admin' || role === 'member' || role === 'freelancer';
+// A device says in its own record (`dev:` `reads`) what it reads: FILE_READS, then this (roles and shares, B2).
+export const ROLE_READS = 2;
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
@@ -213,6 +222,8 @@ export const LIMITS = freeze({
   blobsCache: 50 * MiB, drivePiece: 8 * MiB,
   photoEdge: 2560, photoQuality: 0.85, thumbEdge: 320,
   // people
+  guestsFree: 5, guestDays: 90,     // B2: guests take no seat, at most this many at once; a guest's access lasts at most this many days
+  sharesPerMember: 200, shareSealed: 256 * KiB, // B2: bookings shared with one freelancer or guest; one share's size, sealed
   devicesPerMember: 5, extraSeatsMax: 200, invitationsOpen: 50, invitationDays: 14, invitationsPerAddress: 5,
   joinWaitingPerMember: 3, joinWaitingPerTeam: 30, joinsPerRequesterHour: 3, joinsPerRequesterDay: 6, nameChars: 80, labelChars: 40,
   recoveryTriesDay: 5,

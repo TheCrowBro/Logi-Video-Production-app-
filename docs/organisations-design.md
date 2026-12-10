@@ -2947,6 +2947,31 @@ the store, and the store asks the space.
 `pages` takes effect at each device's next sync, which a `sync` frame makes immediate for open devices. A section that
 is on screen when it is taken away is replaced by the Team page with a toast: "Your admin changed the pages you see."
 
+### 13.6 Freelancers and guests (B2, idea 4)
+
+Two roles beside admin and member, each enforced by the keys a device is given and by what a signed write by it is
+taken for, never by hiding screens alone (`proto.js` `scopesFor`, `mayWriteKind`, `mayPost`; `log.js` `roleOk`):
+
+- **Freelancer**: holds no page's key, so no record of any page reaches or opens on their devices. What they see is the
+  bookings they are crewed on, which an admin's device shares to their own devices one by one (§13.7): never money,
+  never the team's people beyond the names on those bookings. With `chat` (the admin's choice) they also hold the team's
+  key, for the team's chat; that key also opens the team's member list (`dir:`), which the invitation screen says. A
+  freelancer takes a seat.
+- **Guest**: read-only. Holds the keys of the pages the admin gives (never Money), and is shared single bookings like a
+  freelancer. In until `until` (at most `LIMITS.guestDays`): after it the server refuses their devices (`expired`) and any
+  device of the team appends `lapse` for them (`dueFor`), which takes them out as `remove` does, so the keys they held
+  change. Guests take no seat, up to `LIMITS.guestsFree` at once (`seats`, why `guests`, past it).
+
+Neither writes a record: the server refuses their pushes, and every device refuses a record they signed (`writer`). A
+guest sends no message or file. The role is given in `invite` (`role`, `chat`, `until`) and changed with `pages` (which
+names the whole grant: role, pages, chat, until; absent role is member). A change that takes keys away makes them due,
+as a page taken away does (§13.5); a guest made anything else needs a free seat.
+
+Older builds: their reducer refuses an entry with these fields (`format`), and with it the whole log. So an admin's
+device gives these roles only once every device of the team says in its own record that it reads them (`dev:` `reads`
+≥ `ROLE_READS`), as Make smaller did (§9.6.1); a team that uses no role writes exactly the entries it did before, and
+its state is the same letter for letter (spec 200).
+
 ---
 
 ## 14. The 12-month archive and Download everything (decision 11)

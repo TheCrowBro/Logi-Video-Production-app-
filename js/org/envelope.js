@@ -12,7 +12,7 @@
 // What an item says about history (the log's hash at the head it names, the version it replaces, the message it
 // follows) is its writer's word, not the server's. So the writer's signature is checked before any of it is looked at,
 // and where it does not fit what this device holds the error carries `by`: the id of the device that signed it.
-import { MAGIC, INFO, FLAGS, SCOPES, SCOPE_ID, LIMITS, ENVELOPE_V, LIST_KIND, SINGLE_KIND, REFUSED, padSizes, padTo, scopeOfKind, scopeOfRoom, mayWriteKind } from './proto.js';
+import { MAGIC, INFO, FLAGS, SCOPES, SCOPE_ID, LIMITS, ENVELOPE_V, LIST_KIND, SINGLE_KIND, REFUSED, padSizes, padTo, scopeOfKind, scopeOfRoom, mayWriteKind, mayPost } from './proto.js';
 import { b64u, utf8, canon, sha256, blindOf, verify } from './keys.js';
 import { memberOf, roleOf, scopesOf } from './log.js';
 import { check } from './shape.js';
@@ -215,6 +215,7 @@ export async function openMessage(item, ctx) {
   if (scopeOfRoom(inner.room) !== h.scope) no('kind', 'the room is not sealed with that scope');      // 3
   const w = await writer(inner, h, ctx, 'msg');                                                       // 4, 5
   // …the author is the signer's member, or, in an edit or a deletion, the signer's member is the author or the admin;
+  if (!mayPost(w.role)) no('writer', 'a guest sends no message');                                    // 4 (B2)
   if (inner.ver === 1 ? inner.mid !== w.mid : inner.mid !== w.mid && w.role !== 'admin') no('writer', 'not the author, and not the admin'); // 4 (§9.5)
   if (inner.mid !== item.mid) no('writer', 'not the author it is filed under');                       // 4
   if (has(inner, 'edited') && isObj(inner.edited) && inner.edited.by !== w.mid) no('writer', 'edited by another than its signer'); // 4

@@ -13,7 +13,7 @@
 // §7.5 step 7) and devs.out (the entry that took the device out, so a removed device is shown its own removal and
 // nothing after it); joins.kind and joins.mail (the asking device's kind; its address, sealed, for the one notice);
 // mailq.data. Nothing is created, not even a table, for an id that is not a team.
-import { LIMITS, EMAILS, SCOPES, SCOPE_ID, MAGIC, ORG_TERMS_ACCEPTED, WRAP_REFUSALS, FRAMES, padSizes, scopeOfRoom, scopesFor } from '../../js/org/proto.js';
+import { LIMITS, EMAILS, SCOPES, SCOPE_ID, MAGIC, ORG_TERMS_ACCEPTED, WRAP_REFUSALS, FRAMES, padSizes, scopeOfRoom, scopesFor, mayPost } from '../../js/org/proto.js';
 import { b64u, verify as verifySig, hashOf } from '../../js/org/keys.js';
 import { reduce, checkWrap, checkJoin, needs, holders, memberOf, roleOf, OrgLogError } from '../../js/org/log.js';
 import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, modeOf, ready, planOf, placeOf, mailbox, trialbox, meter, ahOf, sealText, openText, signTicket, randomId, same } from './secrets.mjs';
@@ -160,8 +160,9 @@ export class Team {
     // (a shared or unlocked computer) is not that member, and signs in again with the member's address to be one.
     // (A socket's ticket was given to a request that passed this check: its device is all the ticket names.)
     if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
+    if (m.until && m.until <= now()) refuse('expired', { why: 'guest' }); // a guest whose time ran out, before any device has written it (B2)
     seen(this, x, mid); // a banned member is refused; the hour, country and region are noted for the weekly check
-    return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
+    return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages, m.chat), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
   // The device's kind ('web', 'play', 'ios', 'desktop'): its latest sign-in's, from its token (a socket's ticket carries
   // it on, so `hello` and the `bill` frames follow the same sign-in as a pull, §12.9), else the one it came in with.
@@ -226,9 +227,9 @@ export class Team {
   }
   // Members and open invitations, counted apart (PPL-11). The admin needs no seat.
   counts(st = this.pending || this.log()) {
-    let members = 0, invitations = 0;
-    for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (mid === st.admin) continue; if (m.state === 'member') members++; else if (m.state === 'invited') invitations++; }
-    return { members, invitations };
+    let members = 0, invitations = 0, guests = 0;
+    for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (mid === st.admin || m.state === 'gone') continue; if (m.role === 'guest') guests++; else if (m.state === 'member') members++; else if (m.state === 'invited') invitations++; }
+    return { members, invitations, guests }; // a guest takes no seat; there are at most LIMITS.guestsFree of them (B2)
   }
   // What S2's hooks are handed as `team` (§25.16): the object's own state and a few things to do with it.
   face() {
@@ -495,7 +496,8 @@ export class Team {
         const may = hooks.mayWrite(this.face(), signer);
         if (may !== true && !READONLY_OPS.includes(op)) refuse(may);
         if (op === 'invite') {
-          const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat);
+          if (body.role === 'guest') { if (this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' }); }
+          else { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
           if (this.counts(st).invitations >= LIMITS.invitationsOpen) refuse('seats');
           // The reducer does not know addresses: a second invitation for one, or for a member, is refused here (§22.5).
           for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.ah !== body.ah || m.state === 'gone') continue; refuse(mid === st.admin ? 'self' : m.state === 'member' ? 'member' : 'invited'); }
@@ -503,6 +505,13 @@ export class Team {
           let email = '';
           if (isObj(b.mail) && b.mail.mid === body.mid) { email = EMAIL(b.mail.email); if (!email || (await ahOf(this.env, email)) !== body.ah) refuse('bad-request'); }
           invites.push({ mid: body.mid, ah: body.ah, exp: body.exp, email });
+        } else if (op === 'lapse' && st.members[body.mid].state === 'member') {
+          // A guest's time ran out (B2): by this server's clock too; they go as a removed member does.
+          const m = st.members[body.mid], dids = Object.keys(m.devices);
+          if (!(t > m.until)) refuse('bad-entry', { why: 'time' });
+          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', body.mid); });
+          after.push(() => this.bye(a => a.mid === body.mid, 'removed'));
+          after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: 'removed' }));
         } else if (op === 'uninvite' || op === 'lapse') {
           const m = st.members[body.mid];
           if (op === 'lapse' && !(t > m.exp)) refuse('bad-entry', { why: 'time' }); // the server's own clock is past it too
@@ -543,7 +552,10 @@ export class Team {
           after.push(() => this.bye(a => a.mid === mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: op === 'remove' ? 'removed' : 'left' }));
         } else if (op === 'pages') {
-          const m = st.members[body.mid], lost = m.pages.filter(pg => !next.members[body.mid].pages.includes(pg)), ids = [...Object.keys(m.devices), 'link:' + body.mid];
+          const m = st.members[body.mid], nm = next.members[body.mid], lost = scopesFor(m.role, m.pages, m.chat).filter(sc => !scopesFor(nm.role, nm.pages, nm.chat).includes(sc)), ids = [...Object.keys(m.devices), 'link:' + body.mid];
+          // A change of role (B2): a guest made anything else takes a seat; anyone made a guest is one of the few.
+          if (m.role === 'guest' && nm.role !== 'guest') { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
+          if (m.role !== 'guest' && nm.role === 'guest' && this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' });
           tx.push(() => { for (const s of lost) for (const id of ids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', s, id); });
           after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again with its new grants
         } else if (op === 'rotate') {
@@ -778,7 +790,7 @@ export class Team {
     const page = this.entries((isInt(x.head) ? x.head : isInt(cur.n) ? cur.n : -1) + 1);
     const wraps = this.wrapsFor(me.did, isInt(cur.w) ? cur.w : 0);
     // Records, in the order of the change counter. A scope the member newly holds is pulled from the start.
-    const since = isObj(cur.s) ? cur.s : {}, from = Math.min(...me.scopes.map(s => (isInt(since[s]) ? since[s] : 0)));
+    const since = isObj(cur.s) ? cur.s : {}, from = me.scopes.length ? Math.min(...me.scopes.map(s => (isInt(since[s]) ? since[s] : 0))) : this.counter(); // (a freelancer may hold no scope: B2)
     // Their sizes first, and the sealed bytes only of the ones the page takes: a page never loads more than it holds.
     const rows = this.all('SELECT s, k, ver, e, f, c, size FROM recs WHERE c > ? ORDER BY c LIMIT ?', from, LIMITS.syncItems * 4), recs = [];
     let size = 0, upTo = rows.length < LIMITS.syncItems * 4 ? this.counter() : from, more = page.more;
@@ -866,7 +878,7 @@ export class Team {
       try {
         if (!isObj(it) || !SCOPES.includes(it.s) || !B22.test(it.k) || !isInt(it.base) || it.base < 0 || !isInt(it.ver) || !isInt(it.e)) refuse('bad-request');
         const cur = this.one('SELECT ver, e, f, size, c, ct FROM recs WHERE s = ? AND k = ?', it.s, it.k);
-        if (!me.scopes.includes(it.s)) refuse('forbidden');
+        if (!me.scopes.includes(it.s) || (me.role !== 'admin' && me.role !== 'member')) refuse('forbidden'); // (a freelancer or guest writes no record: B2)
         // The same item sent twice (a lost answer) answers ok again: the stored bytes are the same.
         if (cur && cur.ver === it.ver && typeof it.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), it.ct)) { results.push({ ok: true, c: cur.c }); continue; }
         const ct = this.sealed(me, it, it.s, MAGIC.rec, LIMITS.recordSealed, cur ? cur.size : 0);
@@ -905,7 +917,7 @@ export class Team {
     const me = this.count(this.device(x)), t = now(), scope = typeof b.room === 'string' ? scopeOfRoom(b.room) : null;
     if (!scope || !B22.test(b.id) || !isInt(b.ver) || b.ver < 1 || !isInt(b.e) || (b.files !== undefined && (!Array.isArray(b.files) || b.files.length > LIMITS.messageFiles || !b.files.every(f => FID.test(f))))) refuse('bad-request');
     const cur = this.one('SELECT seq, ver, mid, f, size, at, ct FROM msgs WHERE room = ? AND id = ?', b.room, b.id);
-    if (!me.scopes.includes(scope)) refuse('forbidden');
+    if (!me.scopes.includes(scope) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing: B2)
     if (this.archived(b.room)) refuse('not-found');
     // The same id and version twice answers the same seq, so the outbox can retry freely.
     if (cur && cur.ver === b.ver && typeof b.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), b.ct)) return { seq: cur.seq, at: cur.at };
@@ -956,7 +968,7 @@ export class Team {
   }
   // Read marks (§9.4): a number for a member and room, which only goes up; the member's other devices are told.
   marks(a, marks) {
-    const st = this.log(), m = st.members[a.mid], scopes = scopesFor(m.role, m.pages);
+    const st = this.log(), m = st.members[a.mid], scopes = scopesFor(m.role, m.pages, m.chat);
     for (const room of Object.keys(marks).slice(0, 200)) {
       const seq = marks[room], scope = scopeOfRoom(room), r = scope && scopes.includes(scope) && !this.archived(room) ? this.one('SELECT seq FROM rooms WHERE room = ?', room) : null;
       if (!r || !isInt(seq) || seq < 1) continue;
@@ -980,7 +992,7 @@ export class Team {
   op_files(b, x) {
     const me = this.count(this.device(x)), scope = typeof b.room === 'string' ? scopeOfRoom(b.room) : null, t = now();
     if (!scope || !isInt(b.size) || b.size < 1 || !isInt(b.n)) refuse('bad-request');
-    if (!me.scopes.includes(scope)) refuse('forbidden');
+    if (!me.scopes.includes(scope) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing: B2)
     if (this.archived(b.room)) refuse('not-found');
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
     if (b.size > limit('fileBytes')) refuse('file-size');

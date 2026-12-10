@@ -61,7 +61,7 @@ export const digestOps = {
   op_digestOff(b) { if (!this.exists()) return { ok: true }; this.digestTable(); if (MID.test(b.mid)) this.sql.exec('DELETE FROM digest WHERE mid = ?', b.mid); return { ok: true }; },
   // The counts for one member since `since`, in what they can see, by the times and sizes the server holds.
   digestCounts(m, mid, since) {
-    const scopes = scopesFor(m.role, m.pages || []), books = scopes.includes('bookings') ? 1 : 0;
+    const scopes = scopesFor(m.role, m.pages || [], m.chat), books = scopes.includes('bookings') ? 1 : 0;
     const room = "(room = 'g' OR (? = 1 AND room LIKE 'b.%'))";
     return {
       since,
