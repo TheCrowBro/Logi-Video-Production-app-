@@ -25,6 +25,7 @@ export const TABLE = {
   files: R(['POST'], 'team'), file: R(['GET', 'DELETE'], 'team'), chunk: R(['PUT', 'GET'], 'team', { bulk: true }), fileDone: R(['POST'], 'team'),
   number: R(['POST'], 'team'), ticket: R(['POST'], 'team'), live: R(['GET'], 'ticket'),
   billing: R(['GET'], 'team'), buyTicket: R(['POST'], 'team'), exportAll: R(['GET'], 'team', { bulk: true }), archive: R(['POST'], 'team'), end: R(['POST'], 'team'),
+  keep: R(['GET', 'POST'], 'team'), // (B1: keeping.mjs)
 };
 const PARAM = { t: 't_[A-Za-z0-9_-]{22}', mid: 'm_[A-Za-z0-9_-]{16}', fid: '[A-Za-z0-9_-]{1,64}', i: '\\d{1,3}', room: 'g|b\\.[A-Za-z0-9_-]{22}' };
 const COMPILED = Object.keys(ROUTES).map(name => {

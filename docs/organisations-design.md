@@ -2855,6 +2855,34 @@ Download everything for the rest. While a team is **paid**, nothing of a booking
 
 ---
 
+### 14.5 How long a team keeps things (idea 25, December 2026)
+
+The admin chooses, on the Team page's **Keeping** card (`js/org/keeping.js`, loaded with `import()` when the Team page
+opens), how long the team server keeps three things; every member sees the choice. `KEEP` in `js/org/proto.js` holds the
+offered values, in days, 0 meaning while the team exists (the default, and the privacy notice's longest):
+
+- chat messages, from when each was last written (its `at`: a post, an edit or a deletion): 30, 90, 180, 365, 730, 1095;
+  a message deleted this way takes the files it names;
+- photos and files sent in chats, from when the upload finished (`files.at`, `done = 1` and named by a message): same;
+- the notes of archived bookings, from the archive's day (`arch.at`): 365, 730, 1095, 1825, 2555. The server cannot tell
+  which records belong to a booking, so the admin's device names them when it confirms the archive: `keys` in
+  `POST …/archive` (the note `arch:<id>`'s and the money part `bmoney:<id>`'s blind keys, under the archive's
+  signature), kept in the `keepnote` table. With them goes the booking's tombstone; the `arch` row stays (`how`
+  `kept-out`), so the booking's room stays closed.
+
+`GET /t/:t/keep` answers `{ keep: { chat, files, arch } }` to any device; `POST` takes `{ set, at, sig }` from an admin's
+device, signed with the purpose `keep` over `{ t, set, at }` (`SIGN.keep`), and stores `kv keep`. The team's alarm
+(`keepTick()` in `cloudflare/org/keeping.mjs`, a method of `Team`) runs it at most once a day (`kv kept`: the day, and
+whether a run left more), deletes by the times the server already holds and opens nothing: at most `KEEP.perRun` rows of
+each kind a run, then again a minute later until done. Deleted messages move their room's change counter (`bump()`), so
+an archive copy made before is not taken as the room as it is; the unread counts below the cut are dropped and made
+afresh at the next sync; the bytes are given back to the team's usage. A team that keeps everything costs nothing more:
+`keepTick()` returns before any query. The cost: one alarm a day per team that chose to keep less, a few indexed
+queries (§16.3).
+
+The member list (the signed log) is not trimmed: every device verifies it from its first entry, so it is kept while the
+team exists (§10.11), and the privacy notice says so.
+
 ## 15. First use, Account, the switch and the Team page
 
 ### 15.1 The first-use question (item 12)
@@ -3087,6 +3115,14 @@ account includes; the first teams fit inside it.
 | Heavy, worst case a paying admin can make: reads | 210 seats (1,050 devices); 425 GiB of files churned; 2,000 rooms of 1,000 messages that nobody marks read; every request of the day a sync (about 12,800 rows each: the kept counts are read, not counted again); every member's counts made afresh once a month | about 105, against about 1,750 it pays | rows read (about 40), rows written (about 32), R2 operations (about 13) |
 | Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them (each takes one from up to 210 members' counts), a third read marks that move 200 rooms for every member | about 755, against about 1,750 it pays | rows written (about 720) |
 | Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 2.50 for its life | object duration (about 1.90), rows written |
+
+What B1's ideas add to these rows (recalculated 10 December 2026 with the same prices; one team among a thousand):
+
+- **Keeping (idea 25, §14.5)**, for a team whose admin chose to keep less: one alarm a day, scans of the messages and
+  files the team holds by time (no index on `at`, so no write is added to every message), and each message deleted
+  once with its room's unread rows below the cut: usual +0.05 (about 0.80); paid at its caps +2.50 (about 42, against
+  about 83 it pays); paid worst +2.10 (about 67, against about 83); heavy worst +13 for reads (about 118) and +15 for
+  writes (about 770), against about 1,750 it pays. A team that keeps everything adds nothing.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

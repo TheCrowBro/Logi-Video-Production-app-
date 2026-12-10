@@ -443,6 +443,11 @@ they wait for it to open.
   lists (6, 12, 18, 24 or 36; 12 unless changed), and may tick **Archive automatically to my Google Drive**: then the
   admin's own Vdex archives what waits by itself, once a day at most, whenever it opens the team while Google Drive is
   still signed in. If Google needs a sign-in, the card says so and waits for a tap.
+- **Keeping.** On the Team page the admin chooses how long the team's server keeps chat messages (30 days to 3 years
+  after each was last written), photos and files sent in chats (the same), and the notes of archived bookings (1 to 7
+  years after archiving); unless changed, everything is kept while the team exists. Once a day the server deletes what is
+  older, for everyone, without opening it; it cannot be brought back. Tell an admin who shortens it to archive or
+  download first what they must keep (records, taxes).
 - **"Archive without them".** A booking whose chat or files cannot all go into the copy is skipped; after a second try
   at least a day later the admin may archive it without them. The copy names what was left out, and the server
   deletes that with the rest.

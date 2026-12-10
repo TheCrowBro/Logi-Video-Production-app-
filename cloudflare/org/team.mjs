@@ -20,6 +20,7 @@ import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, mode
 import { send, inviteMail, deviceMail, SITE } from './mail.mjs';
 import { removePrefix, removeFile, sweepFiles, chunkSize, chunksOf } from './files.mjs';
 import { hooks } from './index.mjs';
+import { keepOps, noteKeysOk, keepNotes } from './keeping.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -76,6 +77,7 @@ export class Team {
     s.exec('CREATE TABLE IF NOT EXISTS arch (k TEXT PRIMARY KEY, how TEXT, size INTEGER, at INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS num (kind TEXT PRIMARY KEY, n INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS roomv (room TEXT PRIMARY KEY, v INTEGER)'); // each room's change counter (rulings-7, 9)
+    s.exec('CREATE TABLE IF NOT EXISTS keepnote (k TEXT PRIMARY KEY, keys TEXT, at INTEGER)'); // an archived booking's other keys, for the keeping rule (keeping.mjs)
     this.indexes();
     this.has = true;
   }
@@ -1061,8 +1063,8 @@ export class Team {
   // it is, and nothing is deleted (409 `conflict`, why `moved`; rulings-7, 9).
   async op_archive(b, x) {
     const me = this.count(this.admin(x)), t = now();
-    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0) refuse('bad-request');
-    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v }, b.sig))) refuse('forbidden');
+    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0 || !noteKeysOk(b.keys)) refuse('bad-request');
+    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v, ...(b.keys ? { keys: b.keys } : {}) }, b.sig))) refuse('forbidden'); // (keys: the note's and the money part's, for the team's keeping rule: keeping.mjs)
     if (!this.one("SELECT 1 AS x FROM recs WHERE s = 'bookings' AND k = ?", b.k)) refuse('not-found');
     if (this.roomV('b.' + b.k) !== b.v) refuse('conflict', { why: 'moved' });
     const room = 'b.' + b.k, fids = this.all('SELECT fid FROM files WHERE room = ?', room).map(r => r.fid); let text = 0, files = 0;
@@ -1071,6 +1073,7 @@ export class Team {
       for (const fid of fids) files += this.forgetFile(fid);
       this.sql.exec('DELETE FROM msgs WHERE room = ?', room); this.sql.exec('DELETE FROM reads WHERE room = ?', room); this.sql.exec('DELETE FROM unread WHERE room = ?', room);   // (the room's row stays, with its number: see archived())
       this.sql.exec('INSERT OR REPLACE INTO arch VALUES (?, ?, ?, ?)', b.k, b.how, b.size, t);
+      keepNotes(this, b.k, b.keys, t);
     });
     this.addUsage(-text, -files);
     for (const fid of fids) await removeFile(this.env, this.tid, fid);
@@ -1127,7 +1130,7 @@ export class Team {
     if (!(await removePrefix(this.env, `t/${tid}/`))) { await this.wake(Date.now() + 1e3); return false; }
     this.wrapsMoved();
     if (!this.indexed) this.indexes();
-    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv']) this.sql.exec('DELETE FROM ' + table);
+    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote']) this.sql.exec('DELETE FROM ' + table);
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
@@ -1252,9 +1255,12 @@ export class Team {
     const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
     const unnamed = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 1 AND msg IS NULL') || {}).a; if (unnamed) due(unnamed + UNNAMED_KEPT + MIN);
     due(swept);
+    due(await this.keepTick(t).catch(() => t + HOUR)); // how long the team keeps things (keeping.mjs, idea 25)
     if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); due(await hooks.onUnsold(this.face(), t)); }
     else { due(await hooks.onAlarm(this.face(), t, { paused })); if (unsoldAt) this.put('unsoldAt', null); }
     if (pausedAt) this.put('pausedAt', null);
     if (next !== Infinity) await this.state.storage.setAlarm(Date.now() + Math.max(1e3, next - t));
   }
 }
+// How long a team keeps things (idea 25): GET/POST …/keep and the alarm's part, in keeping.mjs.
+Object.assign(Team.prototype, keepOps);
