@@ -2204,7 +2204,8 @@ keeps it sealed in the `digest` table) or off; `GET` answers this member's choic
 summaries now (`open`). The team's alarm (`digestTick()` in `cloudflare/org/digest.mjs`) takes each member whose
 summary is due: a member who has left or been removed is deleted with their address; otherwise three counts since the
 last one, in what that member can see (`scopesFor()`): chat messages first written since by others (`ver = 1`) in the
-team chat and, with Bookings, the bookings' chats; records of the Bookings page written since by anyone (bookings,
+team chat and, with Bookings, the bookings' chats, and, with the team's key, the departments' chats (`d.%`, B2: the
+server cannot tell whose department a room is, so it counts every one the member can read); records of the Bookings page written since by anyone (bookings,
 templates, checklists and archive notes alike: the server cannot tell them apart, so the email says "changes in
 Bookings", not bookings); files finished since by others in
 those rooms. Nothing new: no email, and the next is due a period on. Otherwise the summary takes a place in the day's
@@ -2882,7 +2883,7 @@ its room with it at the end of its year: nothing is deleted; new files are refus
 Every member's Team page has the Usage card's meters (text, files) with the room the extra storage adds, and the
 Storage card (`js/org/storage.js`, loaded with `import()` when the page opens). The admin's card also shows what each
 kind of thing takes, from `GET /t/:t/space` (`cloudflare/org/usage.mjs`, admin only, counted like any request): the
-records' sizes by page, the chat messages' and the files' by room kind (the team chat, the bookings' chats), summed
+records' sizes by page, the chat messages' and the files' by room kind (the team chat, the bookings' chats, the departments' chats: a row of their own, B2), summed
 from what the server already holds. It opens nothing and stores nothing new. Cost: each extra GiB is 0.015 USD a month
 in R2 (0.18 a year), so 50 GiB costs about 9 USD a year against 50 paid, 1,000 GiB about 180 against 2,000; the admin's
 look is a few grouped scans, at most the day's requests (§16.3).
@@ -3290,6 +3291,82 @@ As built by U2 (`js/org/members.js`, `js/org/billing.js`, §25.24):
 
 ---
 
+### 15.6 Departments (B2, idea 8)
+
+The admin groups members into departments (Camera, Sound, Edit, Office…); a member may be in several. Built
+(`js/org/depts.js`, spec 210):
+
+- **Where they are kept.** The list is `team:main`'s `depts`, `[{ id, name, crew }]` (at most `DEPTS.max`, 50; a name
+  at most 40 characters), beside the team's name: a `team` record of another id would be refused by an older Vdex's
+  envelope check (`ridOk`), while a field it does not know in `team:main` is let through and kept by its writes. The
+  departments a member is in are in their `dir:<mid>` record (`depts`, ids), so moving one member is one signed write
+  of its own (bulk actions, §15.7). Both are `team`-scope records only an admin's device writes (`ADMIN_KINDS`): the
+  server sees neither a name nor who is in what. `shape.js` checks both (a name that is not empty; ids unique).
+- **People** gets a Department filter (Everyone, or one department) and each person's line names their departments.
+- **A crew group.** A department's crew is the crew cards the admin ticked for it plus the crew card of each of its
+  members (a crew card with that member's address). A booking's page in a team has **Add a department** (with Crew and
+  while the team can be changed): those cards go onto its crew list once each, as an ordinary edit of the booking.
+- **A chat room** `d.<id>` (`roomOfDept`, `scopeOfRoom` → `team`), sealed with the team key like General: anyone in
+  the team can open it, and the Departments card on the Team page gives each department its Chat button with its
+  unread count; the chats of the departments a member is in count in their unread totals (`unread().departments`,
+  in the Team tab's number) and every `d.` room in the email summary (§ the digest). A key per department (a room only its members can read) would be a scope of its own, with wraps and
+  rotation on every move: not built. An older Vdex's `scopeOfRoom` answers null for `d.` rooms, so it lists none and
+  refuses none. The server takes it as any team-scope room (no new route, table or check). Download everything files
+  it under "Department <name>".
+
+### 15.7 Bulk actions (B2, idea 20)
+
+`js/org/bulk.js` (spec 211), loaded by `import()` from the Members card's **Select several** (the admin's) and the
+Bookings page's More → **Select several** (in a team, for any member who may change bookings):
+
+- **People:** Change pages; Change role (member, freelancer, guest: offered only once the team has the roles track's
+  `admin.role` and `t.rolesReady`; each change is one `role(mid, grant)` from `grantFor()`, and the keys change after,
+  as for a removal); Add to a department; Take out of a department; Remove from the team (an invitation among them is cancelled; one PIN
+  question for the lot, and the keys change once, after the last removal; the summary then says whether they were
+  changed, in the words of a single removal: changed, not yet (keep Vdex open), or stopped).
+- **Bookings:** Archive (the pipeline's last stage, `Archived`: not the 12-month archive of §14, which needs a confirmed
+  copy and stays the Archive card's), Change status, Add a crew member, Add a department (§15.6).
+- One list to tick (Select all shown; People filtered by department, Bookings by a Find box), one confirmation naming
+  what and how many, a progress line (`n of N: name`), then a summary and three lists: not done (with why, in the
+  words of `say()`), waiting to be sent, and left as they were (already so; the admin; not in that department).
+- **Each item is its own signed write**, done one after the other: a log entry (pages, remove, uninvite), or one record
+  (the member's `dir:`, or the booking) through the outbox. `run()` follows each record until the server has it, or the
+  outbox's Not saved names why it was refused (then it is "not done"), or 20 seconds pass with it still on the device
+  (then "waiting", and it goes when the connection is back, like any edit). Nothing is batched into one write, so
+  nothing is half applied: an item is done whole or not at all, and one that fails leaves the others done.
+- No server change: the writes are those a person makes one at a time, under the same limits (`pushItems`, the
+  team's day of writes, the log's limits), so the cost model is unchanged.
+
+### 15.8 Spreadsheet import (B2, idea 21)
+
+`js/org/import.js` (spec 212), loaded by `import()` from the Members card's **Import** (the admin's: people) and the
+Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Equipment keeps its own import
+(Equipment → Import, `js/gear-import-ui.js`), which already writes a team's gear when the team shows.
+
+- **On the device only.** `js/table-read.js` (no library; an .xlsx is unzipped with the browser's own
+  `DecompressionStream`) reads a CSV, TSV or .xlsx file, or pasted rows. The raw file is never sent: only what Import
+  makes goes to the team, sealed, as a record made by hand.
+- **Which column is which**: guessed from the headings (`guess()`: a heading that is one of a field's words, then one
+  that contains one), with a select for each field to change it, and a tick for "the first row is headings".
+  People: name, email (needed), role, departments (split on `,` `;` `/` `|`). Bookings: title and date (needed), end
+  date, client, status, start and end time, address, notes. Dates as typed (2026-03-14, 14/03/2026, 14.3.26) or an
+  .xlsx date cell.
+- **The preview** marks each row's problem (no or a bad address, in the team already or invited, twice in the file, a
+  second admin; no title, no date or one that cannot be read, an end before the start, a booking with that title on
+  that day already or on an earlier row, so an import done again after a partial failure makes no second booking) and notes what it will do (a
+  word that is no role: invited as a member; a freelancer or guest before `t.rolesReady`: left out; a department not there yet: made; a status not known: Enquiry).
+- **Limits, before anything is sent** (`fit()`): an invitation holds a seat, so only as many people as the team has
+  seats left (and `LIMITS.invitationsOpen` waiting at once); bookings only while the team's room for text lasts
+  (each counted at its padded size). Rows past them are left out, with why.
+- **Import** goes through bulk's confirmation, progress and summary (§15.7): each person is an `invite` log entry, their
+  `dir:` record and their departments (a freelancer's or guest's role is the invitation's own: `invite({ role, days })`;
+  the invitation first, then its departments, matched by the name as saved, `D.clean()`, so a refused invitation
+  leaves no department behind and a long name on several rows is one department); each booking one record. The
+  invitation emails follow the day's caps (`EMAILS.invitePerTeamDay`): past them an invitation is made without its email,
+  as on the invitation sheet, and the summary lists those people under "Invited, with something left to do" with why (the day's
+  emails used up, or too many invitations on that address) and what to do (a step may answer `{ rids, note }`). No
+  server change.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -3423,6 +3500,10 @@ What B2's roles add (recalculated 10 December 2026 with the same prices; one tea
   each is 42,000 rows); a changed booking is one row. Usual +0.01 (about 0.75); paid at its caps +0.16 (about 40,
   against about 83 it pays); heavy worst +1.90 for reads (about 107, against about 1,750 it pays). A guest's end is one
   log entry. Remove and hand over (§11.8) adds nothing: it is the writes and entries a team already makes.
+
+- **Departments (idea 8, §15.6)**: no route, table or check of their own; each department's chat is a team-scope room,
+  so a sync reads its few rows like any room's: usual +0.00 with 10 departments (about 0.74); paid at its caps +0.34
+  with 50 (about 40, against about 83 it pays). The heavy worst cases already count 2,000 rooms: unchanged.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
@@ -4835,7 +4916,7 @@ start()                                               // once the team is open; 
 slot(el, { room, compact }) → destroy()               // a thread mounted in el. room: an id, or { booking }
 open({ room, title }) → { close }                     // the thread in a sheet
 card(el) → destroy()                                  // the Team page's General card: the latest lines and a composer
-unread(room) → { n, mention }                         // with no room, the totals: { n, mention, general, bookings }
+unread(room) → { n, mention }                         // with no room, the totals: { n, mention, general, bookings, departments }
 ```
 
 A room of a page the member lacks counts for nothing, and neither does the chat of a booking that has left the lists.

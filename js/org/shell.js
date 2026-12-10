@@ -296,7 +296,9 @@ function hook(what, ...a) {
       const line = h('p', { class: 'org-archive-line muted small', hidden: true });
       part('archive').then(m => { const t = m.bannerText(b); if (t) { line.textContent = t; line.hidden = false; } }, () => {});
       const u = room ? unread(room) : { n: 0 };
-      root.append(h('div', { class: 'org-booking' }, line, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : ''))));
+      // (a department's people onto its crew: B2, idea 8, while the team has departments and this member has Crew)
+      const dep = team.depts && team.depts().length && team.can('crew') && team.can('edit') ? h('button', { class: 'btn ghost org-dept-add', type: 'button', onclick: () => import('./depts.js').then(d => d.addSheet(team, b), () => toast('Departments ' + MISSING)) }, 'Add a department') : null;
+      root.append(h('div', { class: 'org-booking' }, line, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
     } else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));

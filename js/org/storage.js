@@ -31,7 +31,8 @@ export function card(el, team) {
         h('ul', { class: 'org-list org-storage-kinds' },
           ...pages.map(s => one(pageName(s), space.pages[s])),
           one('Team chat', space.chat && space.chat.general), one('Bookings’ chats', space.chat && space.chat.bookings),
-          one('Files in the team chat', space.files && space.files.general), one('Files in bookings’ chats', space.files && space.files.bookings)));
+          one('Files in the team chat', space.files && space.files.general), one('Files in bookings’ chats', space.files && space.files.bookings),
+          ...(space.chat && space.chat.departments ? [one('Departments’ chats', space.chat.departments)] : []), ...(space.files && space.files.departments ? [one('Files in departments’ chats', space.files.departments)] : [])));
     }
     const subs = Array.isArray(b.storageSubs) ? b.storageSubs : [];
     if (subs.length && !storeApp()) box.append(h('ul', { class: 'org-list org-storage-subs' }, subs.map(s => h('li', null, `${(ADDON.sizes[s.kind] || 0) * (s.qty || 1)} GiB of extra storage, paid until ${dateOf(s.until)}`))));
