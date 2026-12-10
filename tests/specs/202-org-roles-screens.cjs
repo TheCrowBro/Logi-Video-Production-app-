@@ -68,7 +68,10 @@ const pull = d => d.page.evaluate(async () => { O.team._.shareAt = 0; await O.sy
 
     // ---- a guest with one page
     await a.page.evaluate(async () => { O.store.upsert('gear', { id: 'g1', name: 'TEAM-SECRET camera', qty: 1 }); await O.settle(); });
-    const gi = await a.page.evaluate(() => O.team.admin.invite({ email: 'gus.rolesui@example.com', name: 'Gus', pages: ['gear', 'money'], role: 'guest', days: 3 }));
+    await org.hooks({ maySeat: 'seats' }); // every seat used: a guest takes none, so the guest is invited all the same
+    const gi = await a.page.evaluate(() => O.team.admin.invite({ email: 'gus.rolesui@example.com', name: 'Gus', pages: ['gear', 'money'], role: 'guest', days: 3 }).catch(e => ({ err: e.code || e.message })));
+    await org.hooks({ reset: true });
+    ok('with every seat used, the admin still invites a guest', !!gi.mid, gi);
     await joinAs(org, g, 'gus.rolesui@example.com', gi.mid);
     await pull(g);
     r = await g.page.evaluate(() => ({ role: O.team.me.role, ring: Object.keys(O.team._.ring).sort(), gear: O.team.db.gear.map(x => x.name), books: O.team.db.bookings.length, until: O.team.state.members[O.team.me.mid].until }));

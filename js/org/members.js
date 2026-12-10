@@ -514,7 +514,7 @@ export function inviteSheet(team, redraw = () => {}) {
   const viaEmail = async () => {
     const p = read();
     let prep;
-    try { prep = await team._.req('invitePrepare', { body: { email: p.email } }); } catch (e) { if (refused(e)) return; throw e; }
+    try { prep = await team._.req('invitePrepare', { body: { email: p.email, ...(p.role === 'guest' ? { role: 'guest' } : {}) } }); } catch (e) { if (refused(e)) return; throw e; }
     if (!prep.mail) {
       F.step('The email can’t be sent today',
         h('p', null, `Vdex has sent all the invitation emails it can today, so no email will go to ${p.email}.`),

@@ -235,7 +235,7 @@ function makeTeam(x) {
       async invite({ email, name: person = '', pages = [], link = false, mail = true, role = 'member', chat = false, days = 0 }) {
         const grant = roleGrant({ role, pages, chat, days });
         if (grant.role && !t.rolesReady) throw new ApiError('roles', { status: 409 });
-        const prep = await x.req('invitePrepare', { body: { email } }), mid = newMid(), made = link ? await newLink({ tid: x.tid, mid }) : null;
+        const prep = await x.req('invitePrepare', { body: { email, ...(grant.role === 'guest' ? { role: 'guest' } : {}) } }), mid = newMid(), made = link ? await newLink({ tid: x.tid, mid }) : null;
         const r = await logOp(() => ({ op: 'invite', body: { mid, ah: prep.ah, ...grant, exp: Date.now() + LIMITS.invitationDays * TIMES.day - 60e3, ...(made ? { link: made.pub } : {}) },
           extra: { ...(made ? { pack: made.pack, wraps: next => x.sync.wrapsFor(next, scopesFor(grant.role || 'member', grant.pages, grant.chat).flatMap(s => Object.keys((x.ring[s] || { keys: {} }).keys).map(Number).sort((a, b) => b - a).map(e => ({ s, e, to: 'link:' + mid }))).slice(0, LIMITS.wrapsBatch)) } : {}), ...(mail && prep.mail ? { mail: { mid, email } } : {}) } }));
         write('dir:' + mid, { name: String(person).slice(0, LIMITS.nameChars), email: String(email).trim().toLowerCase(), updatedAt: Date.now() });

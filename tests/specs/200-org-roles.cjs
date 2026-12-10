@@ -17,7 +17,7 @@ const rid22 = () => require('crypto').randomBytes(16).toString('base64url').slic
 
 // An invitation with a role (the harness's invite() makes members only).
 async function invite(admin, email, pages, more = {}) {
-  const org = admin.org, prep = await admin.api('POST', '/t/' + admin.tid + '/invite/prepare', { email });
+  const org = admin.org, prep = await admin.api('POST', '/t/' + admin.tid + '/invite/prepare', { email, ...(more.role ? { role: more.role } : {}) });
   if (prep.status !== 200) return { res: prep };
   const mid = 'm_' + rid22().slice(0, 16), body = { mid, ah: prep.body.ah, pages: [...pages], exp: org.now() + 14 * DAY, ...more };
   const res = await admin.post('invite', body);
@@ -118,8 +118,12 @@ async function joinAs(org, admin, email, pages, more) {
     // ---- seats: a guest takes none; LIMITS.guestsFree of them at most
     let bill = await ada.api('GET', T + '/billing');
     ok('the freelancers take seats and the guest does not', bill.status === 200 && bill.body.members === 3, J(bill.body));
+    await org.hooks({ maySeat: 'seats' }); // every seat used
+    r = await invite(ada, 'g6.roles@example.com', ['bookings']);
+    ok('with every seat used, a member\'s invitation is refused at invite/prepare (seats)', r.res.status === 402 && r.res.body.error === 'seats', J(r.res));
     r = await invite(ada, 'g4.roles@example.com', [], { role: 'guest', until: org.now() + DAY });
-    ok('a second guest (the cap is 2 here) is let in', r.res.status === 200, J(r.res));
+    await org.hooks({ reset: true });
+    ok('a second guest (the cap is 2 here) is let in, though every seat is used (invite/prepare knows the role)', r.res.status === 200, J(r.res));
     r = await invite(ada, 'g5.roles@example.com', [], { role: 'guest', until: org.now() + DAY });
     ok('…a third is refused (seats, why guests)', r.res.status === 402 && r.res.body.error === 'seats' && r.res.body.why === 'guests', J(r.res));
     r = await ada.post('pages', { mid: bea.mid, pages: [], role: 'guest', until: org.now() + DAY });

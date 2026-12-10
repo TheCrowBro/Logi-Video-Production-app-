@@ -642,7 +642,8 @@ export class Team {
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
     const ah = await ahOf(this.env, email);
     for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.ah !== ah || m.state === 'gone') continue; refuse(mid === st.admin ? 'self' : m.state === 'member' ? 'member' : 'invited', m.state === 'invited' ? { mid } : {}); }
-    const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat);
+    if (b.role === 'guest') { if (this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' }); } // a guest takes no seat (B2), as the invite itself is checked
+    else { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
     if (this.counts(st).invitations >= LIMITS.invitationsOpen) refuse('seats');
     const room = this.daily().inv < this.inviteMailsDay() ? await meter(this.env, 'mail-peek', { cls: 'invite' }) : null;
     return { ah, mail: !!room && room.status === 200 && !!room.body.room };
