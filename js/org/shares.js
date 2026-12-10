@@ -155,8 +155,9 @@ export async function reconcile(x) {
   // In requests of at most pushItems and pushBytes each: what is taken away first (so a member at the server's cap has
   // room for what replaces it), then each member's puts in requests of their own, so one member the server refuses
   // ('busy': more than it holds for one member) holds up no one else's.
-  // A share taken away once rooms had keys: the Bookings key changes after it (noted first, so a run cut short still does it).
-  if (del.length && ready) { x.roomOwed = true; await x.db.put('meta', 'roomOwed', x.state.scopes.bookings.e); }
+  // A share taken away that carried a room's key: the Bookings key changes after it (noted first, so a run cut short
+  // still does it), whether or not every device reads room keys now: their devices hold that room's key of this epoch.
+  if (del.some(d => (have.get(d.mid + '|' + d.id) || {}).room)) { x.roomOwed = true; await x.db.put('meta', 'roomOwed', x.state.scopes.bookings.e); }
   const groups = [del.map(d => ['del', d])], held = [];
   for (const mid of Object.keys(want)) { const g = put.filter(p => p.mid === mid).map(p => ['put', p]); if (g.length) groups.push(g); }
   for (const all of groups) {
@@ -171,7 +172,9 @@ export async function reconcile(x) {
       for (const d of body.del) have.delete(d.mid + '|' + d.id);
     }
   }
-  const rotated = ready ? await rotateOwed(x) : false;
+  // (a key owed is changed once a room's key was ever given out, ready or not: `roomsGiven`, kept on this device)
+  if (given.size && !(await x.db.get('meta', 'roomsGiven'))) await x.db.put('meta', 'roomsGiven', true);
+  const rotated = ready || given.size || (await x.db.get('meta', 'roomsGiven')) ? await rotateOwed(x) : false;
   return { put: put.length, del: del.length, ...(held.length ? { held } : {}), ...(rotated ? { rotated } : {}) };
 }
 // A room shared with someone, on the admin's device: every message there not yet sealed with the room's own key, sealed

@@ -127,7 +127,20 @@ const rid22 = () => require('crypto').randomBytes(16).toString('base64url').slic
     ok('(a share put again without naming its room, as an older Vdex does)', r.status === 200 && r.body.taken === 1, J(r.body));
     ok('…keeps its room on the server: the freelancer stays in the chat', (await inR1()) === 200);
     x.shareHave = null; await S.reconcile(x);
-    void during; void second; void R2;
+
+    // ---- 6. a share taken away once it carried a room's key always leads to a new Bookings key, ready or not
+    await bea.say(R2, 'TEAM-SECRET in b2'); await pullRooms(); await S.reconcile(x);
+    ok('(the freelancer is in b2\'s chat too)', (await fred.api('GET', T + '/room/' + R2)).status === 200);
+    const e0 = ada.state.scopes.bookings.e;
+    x.devs.delete(bea.did);                                                     // (a device has not said what it reads)
+    x.local.set('booking:b2', { body: { ...x.local.get('booking:b2').body, crew: [] } });   // (fred taken off b2's crew)
+    await pullRooms(); r = await S.reconcile(x);
+    ok('a share that carried a room\'s key, taken away while a device has not said what it reads, changes the Bookings key at once', r.del === 1 && ada.state.scopes.bookings.e > e0, J({ r, e0, e: ada.state.scopes.bookings.e }));
+    said(bea, proto.ROOM_READS); await pullRooms(); await S.reconcile(x);
+    ok('…(and once every device has said it, nothing more is owed)', ada.state.scopes.bookings.e === e0 + 1, J({ e0, e: ada.state.scopes.bookings.e }));
+    r = await fred.api('GET', T + '/room/' + R2);
+    ok('…and the server lets the freelancer into that chat no more', r.status === 404, J(r));
+    void during; void second;
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);
   } finally { if (org) await org.stop(); }

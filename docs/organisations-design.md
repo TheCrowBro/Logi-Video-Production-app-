@@ -3127,9 +3127,11 @@ with you; nothing of any other booking's chat, and never a department's.
   that does not open yet (this device's log or keys are behind), one its writer changed meanwhile (the server skips it)
   and a run cut short are looked at again on the next run; one that will never open is left as it is. Nobody can change a word that way: every device checks the writer's own signature.
   A freelancer's device fetches again what it holds sealed with the Bookings key (at most every 5 minutes a room).
-- **Taken away.** When a share is taken away (noted on the admin's device before it is sent), or since the Bookings key
+- **Taken away.** When a share that carried a room's key is taken away (noted on the admin's device before it is sent,
+  by the room the server's share names, whether or not every device reads room keys at that moment), or since the Bookings key
   last changed a freelancer or guest left, was removed, ran out, lost a device or had their role changed, the admin's
-  device changes the Bookings key (the log lets an admin change a key at any time; within `rotatesPerDay`). Every share
+  device changes the Bookings key (the log lets an admin change a key at any time; within `rotatesPerDay`), at once
+  once a room's key was ever given out (`roomsGiven`), even while a device holds the team back. Every share
   that carries keys then changes (its content names the new epoch's key), and is sealed again to those it is still
   shared with. So one who is no longer shared a booking reads nothing written in its chat after the change, even from
   the server's copy; until it, the server already gives them nothing. A freelancer's message waits ("Sending…") until
