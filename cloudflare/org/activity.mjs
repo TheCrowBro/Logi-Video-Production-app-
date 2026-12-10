@@ -9,6 +9,9 @@
 //
 // An entry comes with the request that did the thing (`act` in the body of push, msg, archive and keep), never on a
 // request of its own, so the log costs no request. A malformed or missing `act` is left out quietly: the action stands.
+// What a push took is noted all the same, with or without an entry (`by`, the device that sent it, and `its`, each
+// record's scrambled id and version): the admin's device checks an entry's claims against it, and names, from the signed
+// versions it holds, what a device that wrote no entry (an older Vdex) created, edited or deleted.
 // Bounded three ways: LIMITS.activityRows and activityBytes (the oldest go first) and the team's keeping setting
 // (`act`, days: keeping.mjs), applied by the team's alarm (actTick()). These are methods of the Team object (team.mjs
 // adds them to its prototype), kept here so the team's own file changes little.
@@ -17,7 +20,7 @@ import { b64u, verify as verifySig, boxN, sha256 } from '../../js/org/keys.js';
 import { DAY, limit, now, refuse } from './secrets.mjs';
 
 const MIN = 60e3;
-const TABLES = ['CREATE TABLE IF NOT EXISTS act (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, size INTEGER, ok TEXT, ct BLOB, ev TEXT)',
+const TABLES = ['CREATE TABLE IF NOT EXISTS act (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, size INTEGER, ok TEXT, ct BLOB, ev TEXT, by TEXT, its TEXT)',
   'CREATE TABLE IF NOT EXISTS actkeys (did TEXT, by TEXT, n INTEGER, kc TEXT, ct TEXT, sig TEXT, at INTEGER, PRIMARY KEY (did, by))'];
 const B22 = /^[A-Za-z0-9_-]{22}$/, DID = /^d_[A-Za-z0-9_-]{22}$/, SIG = /^[A-Za-z0-9_-]{86}$/;
 const isInt = v => Number.isSafeInteger(v);
@@ -43,18 +46,19 @@ export const actOps = {
       this.actAdd(-k, -old.slice(0, k).reduce((s, r) => s + r.size, 0));
     }
   },
-  // A device's entry, with the request that did the thing. `results`: a push's answers, item by item: the entry is kept
-  // only if one was taken, with which ones were. → whether it was kept.
-  actTake(text, results = null) {
-    if (typeof text !== 'string' || !text || text.length > Math.ceil(LIMITS.activitySealed * 4 / 3) + 4) return false;
-    const ct = bytesOf(text);
-    if (!ct || !boxN(ct, ACT.magic) || !padSizes(LIMITS.activitySealed).includes(ct.length)) return false;
-    let ok = null;
-    if (results) { if (!results.some(r => r && r.ok)) return false; ok = results.map(r => (r && r.ok ? '1' : '0')).join(''); }
+  // A device's entry, with the request that did the thing, from the device `by`. `results` and `items`: a push's answers
+  // and its items: kept only if one was taken, with which ones were and what they were, entry or none. → whether kept.
+  actTake(text, results = null, by = null, items = null) {
+    const ct = typeof text === 'string' && text && text.length <= Math.ceil(LIMITS.activitySealed * 4 / 3) + 4 ? bytesOf(text) : null;
+    const good = !!ct && !!boxN(ct, ACT.magic) && padSizes(LIMITS.activitySealed).includes(ct.length);
+    let ok = null, its = null;
+    if (results) { if (!results.some(r => r && r.ok)) return false; ok = results.map(r => (r && r.ok ? '1' : '0')).join(''); its = (items || []).map(it => (isObj(it) && B22.test(String(it.k)) && isInt(it.ver) ? it.k + '.' + it.ver : '')).join(','); }
+    if (!good && !its) return false;
+    const size = (good ? ct.length : 0) + (its ? its.length : 0) + (by ? by.length : 0);
     this.actReady();
-    this.sql.exec('INSERT INTO act (at, size, ok, ct, ev) VALUES (?, ?, ?, ?, NULL)', now(), ct.length, ok, ct);
-    this.actAdd(1, ct.length); this.actTrim();
-    return true;
+    this.sql.exec('INSERT INTO act (at, size, ok, ct, ev, by, its) VALUES (?, ?, ?, ?, NULL, ?, ?)', now(), size, ok, good ? ct : null, by, its);
+    this.actAdd(1, size); this.actTrim();
+    return good;
   },
   // The server's own event (billing.mjs change()): no content, only what the team's billing record holds.
   actNote(ev) {
@@ -89,11 +93,11 @@ export const actOps = {
     if (b.keys !== undefined) return this.actKeys(me, b.keys);
     const before = /^\d{1,15}$/.test(String(p.before || '')) ? Number(p.before) : Number.MAX_SAFE_INTEGER;
     const n = /^\d{1,4}$/.test(String(p.limit === undefined ? '' : p.limit)) ? Math.min(LIMITS.activityPage, Number(p.limit)) : LIMITS.activityPage;
-    const rows = n ? this.all('SELECT seq, at, ok, ct, ev FROM act WHERE seq < ? ORDER BY seq DESC LIMIT ?', before, n + 1) : [];
+    const rows = n ? this.all('SELECT seq, at, ok, ct, ev, by, its FROM act WHERE seq < ? ORDER BY seq DESC LIMIT ?', before, n + 1) : [];
     this.actPrune(me.st);
     const boxes = this.all('SELECT did, by, n, kc, ct, sig FROM actkeys');
     return {
-      entries: rows.slice(0, n).map(r => ({ seq: r.seq, at: r.at, ...(r.ct ? { ct: b64u.enc(new Uint8Array(r.ct)) } : {}), ...(r.ok ? { ok: r.ok } : {}), ...(r.ev ? { ev: JSON.parse(r.ev) } : {}) })),
+      entries: rows.slice(0, n).map(r => ({ seq: r.seq, at: r.at, ...(r.ct ? { ct: b64u.enc(new Uint8Array(r.ct)) } : {}), ...(r.ok ? { ok: r.ok } : {}), ...(r.ev ? { ev: JSON.parse(r.ev) } : {}), ...(r.by ? { by: r.by } : {}), ...(r.its ? { its: r.its } : {}) })),
       more: rows.length > n,
       mine: boxes.filter(r => r.did === me.did).map(r => ({ by: r.by, n: r.n, kc: r.kc, ct: r.ct, sig: r.sig })),
       held: boxes.map(r => ({ did: r.did, by: r.by, n: r.n, kc: r.kc })),

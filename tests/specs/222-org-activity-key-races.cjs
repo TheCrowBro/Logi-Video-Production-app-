@@ -72,7 +72,7 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     const orphan = await key(a), fixed = await upkeep(a2), k4 = await key(a2);
     await write('r3', 'TEAM-SECRET after the orphan');
     const rc = await read(a), rc2 = await read(a2);
-    ok('a key in team:main whose private half no admin device holds is replaced by the next admin device to look (n 4), and what is written then opens on both', orphan.n === 3 && fixed === 'rotated' && k4.n === 4 && rc.unread === 0 && rc2.unread === 0 && rc.lines.some(l => /“TEAM-SECRET after the orphan”/.test(l)), J([orphan.n, fixed, k4, rc.unread, rc2.unread]));
+    ok('a key in team:main whose private half no admin device holds is replaced by the next admin device to look (n 4), and what is written then opens on both (only the entry of the write that put that key in, sealed to it, does not: its record is still named, from the server\'s note)', orphan.n === 3 && fixed === 'rotated' && k4.n === 4 && rc.unread === 1 && rc2.unread === 1 && rc.lines.some(l => /edited “Team settings”/.test(l)) && rc.lines.some(l => /“TEAM-SECRET after the orphan”/.test(l)), J([orphan.n, fixed, k4.n, rc.unread, rc2.unread, rc.lines.slice(0, 4)]));
     ok('nothing the log holds reached the server in a form it can read', !/TEAM-SECRET/.test(J(await org.peek({ team: tid }))));
     for (const d of [a, b, a2]) ok('no page error on ' + d.ip, d.errors.length === 0, J(d.errors));
   } catch (e) { console.log('FAIL the spec ran to its end — ' + (e && e.stack)); }

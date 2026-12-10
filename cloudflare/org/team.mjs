@@ -885,7 +885,7 @@ export class Team {
     if (delta) this.addUsage(delta, 0);
     }); } catch (e) { this.c = c0; this.use = undefined; throw e; }   // nothing was kept: the numbers are as they were
     if (scopes.size) { const c = this.counter(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did && a.scopes.some(s => scopes.has(s))); }
-    this.actTake(b.act, results); // its activity entry, if it brought one (activity.mjs)
+    this.actTake(b.act, results, me.did, items); // its activity entry, if it brought one, and what it took (activity.mjs)
     return { results };
   }
   // POST /t/:t/number (§8.7): two members never take the same quote or invoice number.
@@ -938,7 +938,7 @@ export class Team {
     if (gone.length) this.state.waitUntil(Promise.all(gone.map(fid => removeFile(this.env, this.tid, fid))).catch(() => this.sweepSoon())); // a deleted message's files are freed (or, failing that, swept)
     this.changed();
     this.broadcast({ t: FRAMES.msg, room: b.room, seq, id: b.id, ver: b.ver, mid: cur ? cur.mid : me.mid, e: b.e, f: b.f, at: t, ct: b.ct }, a => a.scopes.includes(scope) && a.did !== me.did);
-    this.actTake(b.act); // its activity entry, if it brought one (activity.mjs)
+    this.actTake(b.act, null, me.did); // its activity entry, if it brought one (activity.mjs)
     return { seq, at: t };
   }
   forgetFile(fid) { const f = this.one('SELECT room, size, n FROM files WHERE fid = ?', fid); if (!f) return 0; this.sql.exec('DELETE FROM files WHERE fid = ?', fid); this.bump(f.room); return f.size + 16 * f.n; }
@@ -1088,7 +1088,7 @@ export class Team {
     this.addUsage(-text, -files);
     for (const fid of fids) await removeFile(this.env, this.tid, fid);
     const c = this.changed(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did);
-    this.actTake(b.act); // its activity entry (activity.mjs)
+    this.actTake(b.act, null, me.did); // its activity entry (activity.mjs)
     return { ok: true, freed: text + files };
   }
   // POST /t/:t/end: the admin deletes the team, with a fresh code and the `end` entry (§11.7). In three steps, so that

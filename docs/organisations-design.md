@@ -2445,7 +2445,17 @@ Who did what and when, so a team can answer "who deleted this?". Only the team's
   the request that does the thing (push, msg, archive, keep): no request of its own. `i` is the item's place in its push;
   the server keeps the push's answers beside the entry (`ok`, e.g. `"10"`), so an action the server refused is never
   shown. A device's own `dev:` label is not logged. An entry that cannot be made (no key yet, an error) is left out: the
-  action never waits for it.
+  action never waits for it. Once the team has a key, a push always carries an entry, even with no action in it.
+- **What each push took, as the server noted it** (review fix): with or without an entry, the server keeps beside it
+  the sending device (`by`) and each item's scrambled id and version (`its`: `k.ver,…`, in the push's order). The
+  admin's device believes a record's action only if the record at its place `i` is the one the action names (the
+  admin holds every scope's blind key, so `k` maps to the record id), and an entry only if its signer is `by`. A taken
+  record no checked action names becomes a row of its own, from what the admin's device holds: created (version 1),
+  deleted (the version it holds is that one, a tombstone, and its signature names the device) or edited (what changed
+  not known); for an opened entry that simply left it out, only a deletion is shown. So a device on an older Vdex, or
+  one changed to write no entry or a false one, cannot hide a deletion or blame another record. A deletion's title comes
+  from another row about the same record (its creation's), when the log has one. Messages' files, archives and keeping
+  from an older Vdex are still not listed.
 - **The server's own events** (`cloudflare/org/activity.mjs` `actBill`, from `billing.mjs` `change()`): the billing
   state, seats, extra storage, a payment (the paid period moved on), a cancellation at the period's end. No content.
 
@@ -2458,7 +2468,11 @@ device holds (the ring, at most `ACT.ring`), is boxed (`VXK1`) for each admin de
 for admin devices (`POST …/activity { keys }`) and drops those of devices that are no longer an admin's. A device boxes
 its whole ring to itself too, so keys given by a device that has left stay. When a device in `to` is no longer an
 admin's, the next admin device to look makes key n + 1; old entries stay readable from the ring. A device not given the
-current key yet leaves the boxing to one that has it. Not built: boxing the ring for the recovery key, so an admin who
+current key yet leaves the boxing to one that has it. A new key's boxes are posted before the key is written into
+team:main, so a request that fails publishes nothing; a key in team:main that no admin device holds a box of (lost by
+an older build) is replaced by the next admin device to look. Two admin devices that make key n at the same moment both
+box their own for every admin device: the ring keeps both (by n and kc), an entry is tried with every key of its number,
+and team:main's merge decides which one is current. Not built: boxing the ring for the recovery key, so an admin who
 loses every device and comes back with the recovery key reads the log only from the new key on (stated in the guide).
 
 **Reading** (`page()`, `read()`): `GET …/activity?before=&limit=` (admin devices only; counted as a read, §10.8),

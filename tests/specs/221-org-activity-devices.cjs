@@ -74,7 +74,7 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     const adaMid = await a.page.evaluate(() => O.team.me.mid);
     await b.page.evaluate(async m => { const x = O.team._, was = x.mid; x.mid = () => m; O.store.upsert('bookings', { id: 'b3', title: 'TEAM-SECRET forged', date: '2027-03-09', status: 'Confirmed', crew: [], gear: [], kits: [] }); await O.settle(); x.mid = was; }, adaMid);
     r = await read();
-    ok('an entry whose signer is not of the member it names is left out (counted as not opened)', !has(/TEAM-SECRET forged/) && r.unread === 1, J([r.unread, r.lines.slice(0, 3)]));
+    ok('an entry whose signer is not of the member it names is left out (counted as not opened); the record is named as Bea\'s, from her signed version', !r.lines.some(l => /^TEAM-SECRET ada|^ada/.test(l) && /forged/.test(l)) && has(/^TEAM-SECRET bea\.actui created booking “TEAM-SECRET forged” · the device’s entry could not be opened or checked$/) && r.unread === 1, J([r.unread, r.lines.slice(0, 3)]));
 
     // a device given the key that is no longer an admin's: the next admin device changes it; the history stays readable
     const bDid = await b.page.evaluate(() => O.team.me.did);

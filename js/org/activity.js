@@ -15,7 +15,7 @@
 import { h, toast } from '../util.js';
 import { ACT, KEEP, LIMITS, actKeyOk } from './proto.js';
 import { b64u, newActKey, actKc, boxSeal, boxOpen, boxN, sha256, verify } from './keys.js';
-import { keyOf, aadOf } from './act.js';
+import { keyOf, aadOf, bodyOf, titleOf } from './act.js';
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 const boxAad = (tid, to) => 'vdex-org actkey\n' + tid + '\n' + to;
@@ -107,7 +107,7 @@ function rowsOfEntry(x, e, inner) {
   for (const a of Array.isArray(inner.a) ? inner.a : []) {
     if (!a || typeof a !== 'object' || !ACT.ops.includes(a.op)) continue;
     if (e.ok && Number.isInteger(a.i) && e.ok[a.i] !== '1') continue;   // the server did not take that record: nothing happened
-    const title = String(a.t || ''), k = String(a.k || ''), row = { at: e.at, who, mid: inner.mid, did: inner.by, title, key: inner.by + '|' + a.op + '|' + k + '|' + a.r + '|' + (a.op === 'edit' ? (a.f || []).join() + JSON.stringify(a.x || {}) : '') };
+    const title = String(a.t || ''), k = String(a.k || ''), row = { at: e.at, who, mid: inner.mid, did: inner.by, title, rid: a.i === undefined ? '' : k + ':' + a.r, key: inner.by + '|' + a.op + '|' + k + '|' + a.r + '|' + (a.op === 'edit' ? (a.f || []).join() + JSON.stringify(a.x || {}) : '') };
     if (a.op === 'files+' || a.op === 'files-') { const n = (a.x && a.x.n) || 0; Object.assign(row, { group: 'files', what: (a.op === 'files+' ? 'added ' : 'removed ') + n + (n === 1 ? ' file ' : ' files ') + (a.op === 'files+' ? 'to' : 'from') + ' the chat of', detail: a.x && Array.isArray(a.x.names) ? a.x.names.join(', ') : '' }); }
     else if (a.op === 'keep') Object.assign(row, { group: 'keeping', what: 'changed how long the team keeps things', title: '', detail: a.x ? keepWords(a.x) : '' });
     else if (a.op === 'archive') Object.assign(row, { group: 'keeping', what: 'archived booking', detail: a.x && a.x.how === 'drive' ? 'copy to Google Drive' : 'copy saved on a device' });
@@ -155,6 +155,23 @@ async function logRows(x) {
   }
   return out;
 }
+// What a push took, as the server noted it (`its`: each record's scrambled id and version, in the push's order), or null.
+const itemsOf = e => (typeof e.its === 'string' ? e.its.split(',').map(t => { const d = t.lastIndexOf('.'), v = Number(t.slice(d + 1)); return d > 0 && Number.isSafeInteger(v) ? { k: t.slice(0, d), ver: v } : null; }) : null);
+const ridAt = (x, k) => { const r = x.rows.get(k); return r && r.ok ? r.rid : ''; };
+// A record a push took that no checked action of its entry names (a device on an older Vdex writes none; `gone`: only
+// a deletion, for an entry that was opened and simply left it out; all, where its action named another record), as a row from what this device holds: the signed
+// version, when it is still the one the push took, names the device that wrote it; else the server's word for who sent it.
+const WHY = { omitted: 'not named in the device’s own entry', wrong: 'the device’s entry named another record here', unread: 'the device’s entry could not be opened or checked', none: 'the device sent no entry (an older Vdex, or before the log had its key): what changed is not known' };
+function rowOfItem(x, devs, e, it, why) {
+  const onlyGone = why === 'omitted';
+  const row = x.rows.get(it.k); if (!row || !row.ok || !row.rid) return null;
+  const rid = row.rid, k = rid.slice(0, rid.indexOf(':')); if (k === 'dev') return null;
+  const same = row.ver === it.ver, op = same && row.body === null ? 'gone' : it.ver === 1 ? 'new' : 'edit';
+  if (onlyGone && op !== 'gone') return null;
+  if (op === 'gone' && (k === 'booking' || k === 'bmoney') && bodyOf(x, 'arch:' + rid.slice(rid.indexOf(':') + 1))) return null; // (its archive's own entry)
+  const did = same && row.by ? row.by : e.by || '', mid = (devs.get(did) || {}).mid || '';
+  return { at: e.at, who: mid ? nameOf(x, mid) : 'A device', mid, did, rid, title: row.body ? titleOf(x, rid, row.body) : '', what: VERB[op] + (KIND[k] ? ' ' + KIND[k] : ''), detail: WHY[why], group: GROUP[k] || 'records', key: 'its|' + it.k + '.' + it.ver };
+}
 // One page of the server's entries, opened: → { rows, more, before, unread (entries this device has no key for) }.
 export async function page(team, { before = 0 } = {}) {
   const x = team._, got = await x.req('activity', { query: { ...(before ? { before } : {}), limit: LIMITS.activityPage }, quiet: true });
@@ -162,15 +179,22 @@ export async function page(team, { before = 0 } = {}) {
   for (const e of Array.isArray(got.entries) ? got.entries : []) {
     last = e.seq;
     if (e.ev && e.ev.k === 'bill') { rows.push(rowOfEvent(e)); continue; }
-    try {
+    const its = itemsOf(e), bound = new Set(), wrong = new Set(); let checked = null;
+    if (e.ct) try {
       const ct = b64u.dec(e.ct), n = boxN(ct, ACT.magic); let plain = null;
       for (const k of withN(ring, n)) { try { plain = await boxOpen(ct, { magic: ACT.magic, info: ACT.info, aad: aadOf(x.tid, n), key: k }); break; } catch (no) { /* the other key of that number */ } }
-      if (!plain) { unread++; continue; }
-      const inner = JSON.parse(dec.decode(plain).trimEnd());
-      const dev = devs.get(inner.by);
-      if (!inner || inner.t !== x.tid || !dev || dev.mid !== inner.mid || !(await verify(dev.sign, 'act', inner, inner.sig))) { unread++; continue; } // not signed by the device it names: left out
-      rows.push(...rowsOfEntry(x, e, inner));
-    } catch (err) { unread++; }
+      if (plain) {
+        const inner = JSON.parse(dec.decode(plain).trimEnd()), dev = inner && devs.get(inner.by);
+        if (inner && inner.t === x.tid && dev && dev.mid === inner.mid && (!e.by || e.by === inner.by) && (await verify(dev.sign, 'act', inner, inner.sig))) checked = inner; // not signed by the device it names, or not the one that sent it: left out
+      }
+    } catch (err) { checked = null; }
+    if (e.ct && !checked) unread++;
+    if (checked) {
+      // A record's action stands only for the record the push took at its place (`i`), as the server noted it.
+      const acts = (Array.isArray(checked.a) ? checked.a : []).filter(a => { if (!a || !Number.isInteger(a.i)) return !its; const it = its && its[a.i]; if (!it || ridAt(x, it.k) !== a.k + ':' + a.r) { wrong.add(a.i); return false; } bound.add(a.i); return true; });
+      rows.push(...rowsOfEntry(x, e, { ...checked, a: acts }));
+    }
+    if (its) its.forEach((it, i) => { if (it && e.ok && e.ok[i] === '1' && !bound.has(i)) { const r = rowOfItem(x, devs, e, it, wrong.has(i) ? 'wrong' : checked ? 'omitted' : e.ct ? 'unread' : 'none'); if (r) rows.push(r); } });
   }
   return { rows, more: !!got.more, before: last, unread, keep: got.keep };
 }
@@ -179,6 +203,8 @@ export async function read(team, { pages = 5 } = {}) {
   const x = team._, all = [...(await logRows(x))]; let before = 0, unread = 0, keep = KEEP.actDefault, more = false;
   for (let i = 0; i < pages; i++) { const p = await page(team, { before }); all.push(...p.rows); unread += p.unread; keep = p.keep || keep; before = p.before; more = p.more; if (!p.more) break; }
   const seen = new Set(), rows = all.sort((a, b) => b.at - a.at).filter(r => (seen.has(r.key) ? false : (seen.add(r.key), true)));
+  const titles = new Map(); for (const r of rows) if (r.rid && r.title && !titles.has(r.rid)) titles.set(r.rid, r.title);
+  for (const r of rows) if (r.rid && !r.title) r.title = titles.get(r.rid) || '';
   return { rows, unread, keep, more };
 }
 export const search = (rows, { text = '', group = '' } = {}) => { const q = String(text).trim().toLowerCase(); return rows.filter(r => (!group || r.group === group) && (!q || [r.who, r.what, r.title, r.detail].join(' ').toLowerCase().includes(q))); };

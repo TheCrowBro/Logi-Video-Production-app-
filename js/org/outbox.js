@@ -331,7 +331,7 @@ async function pushRecords(x) {
       if (batch.length >= LIMITS.pushItems) break;
     }
     if (!batch.length) break;
-    const entry = await act.seal(x, batch.map((b, i) => act.describe(x, b.rid, b.sent.body, b.was, i))); // (B2, idea 9)
+    const entry = await act.seal(x, batch.map((b, i) => act.describe(x, b.rid, b.sent.body, b.was, i)), true); // (B2, idea 9)
     const r = await x.req('push', { body: { items: batch.map(b => b.item), ...(entry ? { act: entry } : {}) } }), changed = [];
     for (let i = 0; i < batch.length; i++) {
       const b = batch[i], res = (r.results || [])[i] || { error: 'server' };

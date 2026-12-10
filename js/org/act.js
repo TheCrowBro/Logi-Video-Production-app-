@@ -17,11 +17,11 @@ const SKIP = ['dev'];             // a device's own label, written as it joins: 
 const SHOWN = { 'team:main': ['name', 'archive', 'smaller'] };
 export const aadOf = (tid, n) => 'vdex-org act\n' + tid + '\n' + n;
 
-const bodyOf = (x, rid) => { const l = x.local.get(rid); if (l && l.body) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok ? r.body : null; };
+export const bodyOf = (x, rid) => { const l = x.local.get(rid); if (l && l.body) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok ? r.body : null; };
 // The team's activity key, as this device holds team:main (its own edit first: an admin's device that has just made the key).
 export function keyOf(x) { const b = bodyOf(x, 'team:main'); return b && actKeyOk(b.act) ? b.act : null; }
 const clip = (v, n) => String(v == null ? '' : v).slice(0, n);
-function titleOf(x, rid, body) {
+export function titleOf(x, rid, body) {
   if (NAMES[rid]) return NAMES[rid];
   const kind = kindOf(rid), b = body || {};
   if (kind === 'bmoney') return clip((bodyOf(x, 'booking:' + idOf(rid)) || {}).title, ACT.title);
@@ -60,10 +60,12 @@ export function filesActs(x, room, p, held) {
   return out;
 }
 // The actions, signed and sealed as one entry → its text for the request's `act`, or '' (no key, nothing to say, or it
-// could not be made: the action goes without its entry, never held back by it).
-export async function seal(x, acts) {
+// could not be made: the action goes without its entry, never held back by it). `always`: a push's entry is sent even
+// with nothing to say, so the admin's device knows the records it took were left out on purpose (a device's label, a
+// re-send), not by an older Vdex that writes no entry.
+export async function seal(x, acts, always = false) {
   try {
-    const key = keyOf(x), list = (acts || []).filter(Boolean).slice(0, ACT.acts); if (!key || !list.length) return '';
+    const key = keyOf(x), list = (acts || []).filter(Boolean).slice(0, ACT.acts); if (!key || (!list.length && !always)) return '';
     const mid = x.mid(), d = (x.dir && x.dir.get(mid)) || {}, max = LIMITS.activitySealed;
     const inner = { v: ACT.v, t: x.tid, id: b64u.enc(crypto.getRandomValues(new Uint8Array(16))).slice(0, 22), by: x.me.did, mid, nm: clip(d.name || d.email, 80), at: Date.now(), a: list };
     // Too large (fifty records with long titles): first the fields go, then the titles are cut, then the actions.

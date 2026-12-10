@@ -491,7 +491,9 @@ they wait for it to open.
   settings or keeping, and the team's payments, seats and storage. Search it, filter it, and Export CSV. Each device
   seals its own entries so that only admins' devices can read them; the server cannot. Entries are kept 1 year unless the
   admin chooses 90 or 180 days or 2 or 3 years (Keeping), at most the newest 20,000 entries or 32 MB. Devices on an
-  older Vdex add no entries (their membership changes still show). An admin who comes back with the recovery key after
+  older Vdex add no entries of their own: the log still names the bookings and other records they created, edited or
+  deleted (without what changed, and a deleted record's title only when the log saw it created), but not files they add
+  to or remove from chats, archives or keeping changes. An admin who comes back with the recovery key after
   losing every device reads the log only from then on, unless another admin device still holds the key.
 - **Keeping.** On the Team page the admin chooses how long the team's server keeps chat messages (30 days to 3 years
   after each was last written), photos and files sent in chats (the same), and the notes of archived bookings (1 to 7

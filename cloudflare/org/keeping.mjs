@@ -37,7 +37,7 @@ export const keepOps = {
     this.put('keep', { chat: s.chat, files: s.files, arch: s.arch, act: act ? s.act : this.keeping().act });
     this.put('kept', null); // a new rule is looked at in the next minute, not tomorrow
     this.state.waitUntil(this.wake(Date.now() + MIN).catch(() => {}));
-    if (this.actTake) this.actTake(b.act); // its activity entry (activity.mjs)
+    if (this.actTake) this.actTake(b.act, null, me.did); // its activity entry (activity.mjs)
     return { keep: this.keeping() };
   },
   // The alarm's part (team.mjs tick()): → when it wants the alarm again, or null when the team keeps everything.
