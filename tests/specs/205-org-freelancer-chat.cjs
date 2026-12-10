@@ -116,6 +116,25 @@ const say = (d, room, text) => d.page.evaluate(async ([r, t]) => { await O.outbo
     r = await until(async () => { await pull(a); await pull(g); const t = await roomText(g, R); return t.includes('TEAM-SECRET after they left') ? t : null; }, 40000);
     ok('the guest it is still shared with reads what comes after the new key (given it again)', !!r, r);
 
+    // ---- the guest's end passes: a member's device takes them out by itself (its outbox's due work signs `lapse`),
+    // the server drops what was shared with them, and the admin's device changes the Bookings key
+    const gUntil = await a.page.evaluate(m => O.team.state.members[m].until, gi.mid), e1 = await a.page.evaluate(() => O.team.state.scopes.bookings.e);
+    const sharesBefore = (await org.peek({ team: await a.page.evaluate(() => O.team.tid) })).count.shares;
+    const FAR = gUntil - Date.now() + 3600e3;
+    await org.skew(FAR);
+    r = await b.page.evaluate(async ([far, mid]) => {
+      const real = Date.now.bind(Date); O.realNow = real; Date.now = () => real() + far;
+      await O.sync.pull(O.team, { why: 'test' }); await O.outbox.drain(O.team); await O.settle();
+      const t = O.team, last = (await t._.db.all('log', { reverse: true, limit: 4 })).map(x => x.value.e.op + ':' + (x.value.e.by === t.me.did ? 'me' : 'other'));
+      return { state: t.state.members[mid].state, last };
+    }, [FAR, gi.mid]);
+    const sharesAfter = (await org.peek({ team: await a.page.evaluate(() => O.team.tid) })).count.shares;
+    ok('a guest whose end has passed is taken out by a member\'s device by itself (lapse, signed by its own due work)', r.state === 'gone' && r.last.includes('lapse:me'), r);
+    ok('…and the server drops what was shared with them', sharesAfter < sharesBefore, [sharesBefore, sharesAfter]);
+    r = await until(async () => { await pull(a); const e = await a.page.evaluate(() => O.team.state.scopes.bookings.e); return e > e1 ? e : null; }, 30000);
+    ok('…and the admin\'s device changes the Bookings key, so what comes next is sealed with keys the guest never held', r > e1, [e1, r]);
+    await b.page.evaluate(() => { Date.now = O.realNow; }); await org.skew(0);
+
     for (const d of [a, b, f, g]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);

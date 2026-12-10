@@ -178,15 +178,18 @@ async function doLog(x, build) {
   throw new ApiError('head', { status: 409 });
 }
 // What a device does for the team before it sends anything (§7.4): `lapse` for invitations past their time by this
-// device's own clock (the server checks its own too), then a new key for every due scope this device holds, with a
-// wrap for itself, for the recovery key and for every other holder in the same request.
+// device's own clock (the server checks its own too), and for guests in the team past their end (B2: any device of the
+// team signs it, as for an invitation; the server already refuses the guest's own devices from that end), then a new
+// key for every due scope this device holds, with a wrap for itself, for the recovery key and for every other holder in
+// the same request.
+const lapses = (m, now) => !!m && ((m.state === 'invited' && now > m.exp) || (m.state === 'member' && !!m.until && now > m.until));
 async function dueWork(x) {
   for (const d of dueFor(x.state, x.me.did, Date.now())) {
     if (x.gone) return;
     if (d.do === 'lapse') {
       if (Date.now() - (x.lapsed.get(d.mid) || 0) < 60e3) continue;
       x.lapsed.set(d.mid, Date.now());
-      try { await doLog(x, s => (s.members[d.mid] && s.members[d.mid].state === 'invited' ? { op: 'lapse', body: { mid: d.mid } } : null)); } catch (e) { if (!(e instanceof ApiError) || NET.includes(e.code)) throw e; }   // the server's clock is not past it yet: later
+      try { await doLog(x, s => (lapses(s.members[d.mid], Date.now()) ? { op: 'lapse', body: { mid: d.mid } } : null)); } catch (e) { if (!(e instanceof ApiError) || NET.includes(e.code)) throw e; }   // the server's clock is not past it yet: later
     } else { try { await rotate(x, d.s); } catch (e) { if (!(e instanceof ApiError) || !REFUSED_KEY.includes(e.code)) throw e; } }   // the server would not take this device's new key: another holder changes it, and what else waits here still goes
   }
 }
