@@ -59,6 +59,7 @@ export async function run(team, items, step, { onProgress = () => {}, settleMs =
 /* --------------------------------------------------- the actions --------------------------------------------------- */
 // People: each answers { label, ready(options) → words for the confirmation, step(member) }.
 const pagesOf = m => (m.role === 'admin' ? [...PAGES] : m.pages || []);
+const sameSet = (a, b) => a.length === b.length && a.every(p => b.includes(p));
 // Roles are the roles track's (js/org/space.js, B2 idea 4): role(mid, { role, pages, chat, days }) and invite({ …, role,
 // days }), given only once every device of the team reads them (t.rolesReady). Before that (or in a build without
 // them) Change role is not offered and the import invites no freelancer or guest.
@@ -74,7 +75,16 @@ export function grantFor(m, role) {
 }
 export const PEOPLE = {
   pages: { label: 'Change pages', words: (o, n) => `Give ${plural(n, 'person', 'people')} these pages: ${o.pages.map(p => PAGE_LABEL[p]).join(', ')}.`,
-    step: (team, o) => async m => { if (m.role === 'admin') return { skip: 'The admin has every page.' }; if (pagesOf(m).join() === o.pages.join()) return { skip: 'They have these pages already.' }; await team.admin.pages(m.mid, o.pages); return []; } },
+    // As admin.pages gives them (space.js roleGrant): a freelancer has no pages (an entry would change nothing yet still
+    // be sent), and a guest never Money; so each is compared with what they would really have.
+    step: (team, o) => async m => {
+      if (m.role === 'admin') return { skip: 'The admin has every page.' };
+      if (m.role === 'freelancer') return { skip: 'A freelancer has no pages: change their role first.' };
+      const guest = m.role === 'guest', want = guest ? o.pages.filter(p => p !== 'money') : o.pages, noMoney = guest && want.length < o.pages.length ? ' Money is never given to a guest.' : '';
+      if (!want.length) return { skip: 'Money is never given to a guest.' };
+      if (sameSet(pagesOf(m), want)) return { skip: 'They have these pages already.' + noMoney };
+      await team.admin.pages(m.mid, want); return noMoney ? { rids: [], note: noMoney.trim() } : [];
+    } },
   role: { label: 'Change role', when: rolesOn, words: (o, n) => `Make ${plural(n, 'person', 'people')} ${o.role}${o.role === 'guest' ? ' (for 7 days)' : ''}.`,
     step: (team, o) => async m => { if (m.role === 'admin') return { skip: 'The admin stays the admin.' }; if ((m.role || 'member') === o.role) return { skip: `They are ${o.role === 'member' ? 'a member' : 'a ' + o.role} already.` }; if (m.mid === team.me.mid) return { skip: 'Your own role is changed from your own member sheet.' }; await team.admin.role(m.mid, grantFor(m, o.role)); return []; } },
   addDept: { label: 'Add to a department', when: team => D.list(team).length > 0, words: (o, n) => `Put ${plural(n, 'person', 'people')} in ${o.dept.name}.`,
