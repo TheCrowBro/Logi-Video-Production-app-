@@ -1739,6 +1739,10 @@ server only ever sees sealed chunks, so this cannot be done anywhere else (`js/o
   PNG or WebP is never made a JPEG. A picture that moves (a GIF, an animated PNG or WebP) is only stripped. Where no
   lossy candidate keeps the floor (a drawing, words), the stripped file or a lossless PNG goes. A thumbnail is made as
   before. The photo's name takes the extension of what is sent.
+  - *A file that cannot be stripped* (a HEIC or AVIF: `strip()` reads only JPEG, PNG and WebP; a PNG or WebP whose
+    Exif turns it) has no candidate its own size. Where the picked one is bigger than the file, `within()` takes, of
+    JPEG and WebP, the highest quality that fits in the file's bytes (the better score of the two), and if none does at
+    0.3, the picture is drawn a quarter smaller, up to three times. So the floor gives way before the size does.
   - *A photo the browser cannot read* (a HEIC or AVIF it has no decoder for, a damaged file) is stripped as a file
     where its kind allows, and sent without a thumbnail. Where it cannot be stripped either, it is refused below
     Original (`SmallerError`, code `needs-original`): the message is not sent, and the sender is told the photo can

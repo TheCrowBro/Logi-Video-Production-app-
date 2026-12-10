@@ -6,7 +6,7 @@
 // A thumbnail is a small JPEG as a data: address (text a message can carry): 320 pixels on the long side, made
 // smaller, and then coarser, until it fits the bytes it is given.
 import { LIMITS } from './proto.js';
-import { LEVEL, reference, search, better, strip, moves, kindOf } from './smaller.js';
+import { LEVEL, reference, search, better, strip, moves, kindOf, within } from './smaller.js';
 
 const fit = (w, h, edge) => { const k = Math.min(1, edge / Math.max(w, h, 1)); return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))]; };
 function canvas(src, w, h) {
@@ -34,8 +34,7 @@ function thumbOf(src, w, h, budget) {
   return bytesOf(data) <= max ? data : '';
 }
 // prepare(file, { level, original, budget }) → { blob, thumb, w, h }. level: 'standard' (the default), 'high' or
-// 'original'; `original: true` is 'original'. blob: what is sealed and sent, never bigger than the file unless the
-// file could not be stripped. Below
+// 'original'; `original: true` is 'original'. blob: what is sealed and sent, never bigger than the file. Below
 // Original, a photo this browser cannot read, nor strip, is refused (an error named SmallerError, code needs-original). thumb: a data: address within `budget` bytes (a
 // message's thumbnails share 30,000: divide by how many it carries, never under 2,000), or null for what is not a
 // picture. w, h: the size of the picture as sent, as it is shown (upright).
@@ -61,13 +60,24 @@ export async function prepare(file, { original = false, level = 'standard', budg
     const made = best ? { blob: best.blob, w, h } : null;
     // Nothing lossy keeps the score (a drawing, words): the file without what is not the picture, or else lossless.
     const lossless = !made && !bare ? { blob: await new Promise(res => c.toBlob(res, 'image/png')), w, h } : null;
-    const pick = [made, bare, lossless].filter(x => x && x.blob).sort((a, b) => a.blob.size - b.blob.size)[0];
+    let pick = [made, bare, lossless].filter(x => x && x.blob).sort((a, b) => a.blob.size - b.blob.size)[0];
+    // Never bigger than the file (only where it could not be stripped, a HEIC or AVIF): the most of the picture that fits.
+    if (pick && pick.blob.size > file.size) pick = await fitIn(pic, c, see, file.size) || pick;
     return pick ? { blob: pick.blob, thumb, w: pick.w, h: pick.h } : { blob: file, thumb, w: pic.w, h: pic.h };
   } finally { pic.done(); }
 }
 // The photo cannot be made smaller here, nor can what is not the picture be taken out of it: it goes only at Original.
 function needsOriginal(file) {
   return Object.assign(new Error((file.name || 'This photo') + ' can only be sent at Original: it cannot be made smaller on this device, nor can where it was taken be left out. Send it again at Original if it may go as it is.'), { name: 'SmallerError', code: 'needs-original' });
+}
+// The finest picture within `bytes`: at the size drawn, then smaller by a quarter at a time (up to three times).
+async function fitIn(pic, c, see, bytes) {
+  for (let i = 0; i < 4; i++) {
+    const got = await within(c, reference(c), see ? ['image/webp'] : ['image/jpeg', 'image/webp'], bytes);
+    if (got) return { blob: got.blob, w: c.width, h: c.height };
+    const [w, h] = fit(c.width, c.height, Math.round(Math.max(c.width, c.height) * 0.75)); c = see ? drawn(pic.src, w, h) : canvas(pic.src, w, h);
+  }
+  return null;
 }
 // A canvas with the picture and nothing under it (where it is see-through, it stays so).
 function drawn(src, w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(src, 0, 0, w, h); return c; }

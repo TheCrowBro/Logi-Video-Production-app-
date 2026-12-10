@@ -1,6 +1,8 @@
 // Vdex for Organisations, Make smaller: photos the browser cannot read, or cannot strip (docs/organisations-design.md
 // §9.6.1, idea 26, track B1). Below Original a photo never carries where it was taken: one this browser cannot read
-// is stripped as a file where its kind allows, and else refused (it can only go at Original). Runs in one page of the app (no server: image.js and smaller.js only).
+// is stripped as a file where its kind allows, and else refused (it can only go at Original). And a photo is never
+// bigger than its file, even where the file could not be stripped (a HEIC or AVIF the browser reads): then the most
+// of the picture that fits in the file's bytes. Runs in one page of the app (no server: image.js and smaller.js only).
 const { chromium } = require('playwright');
 const { acceptTerms } = require('../helpers.cjs');
 const URL0 = process.env.VDEX_URL || 'http://localhost:8123/';
@@ -78,6 +80,25 @@ const tools = async () => {
   });
   ok('a HEIC this browser cannot read is not sent at Standard or High (it would carry where it was taken): it can only go at Original, and the person is told so', r.std.name === 'SmallerError' && r.std.code === 'needs-original' && /IMG_0042\.HEIC can only be sent at Original/.test(r.std.message) && r.high.code === 'needs-original', r);
   ok('…and at Original (the level, or the old tick) it goes as it is', r.orig === true && r.tick === true, r);
+
+  // --- never bigger than the file, where it could not be stripped ---
+  r = await page.evaluate(async () => {
+    const pic = await O.blob(O.paint(3000, 2000, 5), 'image/jpeg', 0.95), high = await O.image.prepare(new File([pic], 'p.jpg', { type: 'image/jpeg' }), { level: 'high' });
+    const n = Math.round(high.blob.size * 0.5), file = new File([O.heic(n)], 'IMG_0043.HEIC', { type: 'image/heic' });
+    O.as.set(file.name, pic);                                         // read as this picture, as a browser with a HEIC decoder would
+    const p = await O.image.prepare(file, { level: 'high' }), s = await O.image.prepare(file);
+    return { in: file.size, made: high.blob.size, out: p.blob.size, type: p.blob.type, w: p.w, h: p.h, dims: await O.dims(p.blob), gps: await O.has(p.blob), kept: (await O.kept(pic, p.blob)).mean, std: s.blob.size, stdGps: await O.has(s.blob) };
+  });
+  ok('a photo whose file cannot be stripped (a HEIC) is never made bigger than it came: at High, the finest picture that fits in its bytes', r.out <= r.in && r.made > r.in && /^image\/(jpeg|webp)$/.test(r.type) && r.gps === false, r);
+  ok('…at its full size, still close to the original', r.w === 3000 && r.h === 2000 && r.dims.join() === '3000,2000' && r.kept >= 0.9, r);
+  ok('…and at Standard too', r.std <= r.in && r.stdGps === false, r);
+
+  // --- a PNG whose eXIf says only that it is upright ---
+  r = await page.evaluate(async () => {
+    const png = O.withPngExif(await O.bytes(await O.blob(O.paint(600, 400, 6), 'image/png'))), file = new File([png], 'still.png', { type: 'image/png' }), p = await O.image.prepare(file);
+    return { in: file.size, out: p.blob.size, gps: await O.has(p.blob), bare: O.smaller.strip(png) ? O.smaller.strip(png).length : 0 };
+  });
+  ok('a PNG with an eXIf chunk that does not turn it is stripped as other PNGs are (so its file is a candidate, and it is never bigger)', r.bare > 0 && r.bare < r.in && r.out <= r.in && r.gps === false, r);
 
   ok('no page errors', errors.length === 0, errors);
   await browser.close();

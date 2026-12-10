@@ -68,6 +68,21 @@ export async function search(c, ref, type, floor) {
   for (let i = 0; i < 4; i++) { const mid = Math.round((lo + best.q) * 50) / 100, m = await at(mid); if (!m) break; if (passes(m.s, floor)) best = m; else lo = mid; }
   return best;
 }
+// within(canvas, ref, types, bytes) → of `types`, the blob no bigger than `bytes` that keeps the most of the picture: for
+// each type the highest quality that fits (found by halving between 0.3 and 0.95), with its score; null where none fits.
+// For a photo whose file could not be stripped and whose passing picture is bigger than it (§9.6.1: never bigger).
+export async function within(c, ref, types, bytes) {
+  let best = null;
+  for (const type of types) {
+    const at = async q => { const b = await encode(c, type, q); return !b ? null : b.size <= bytes ? b : false; };
+    const first = await at(0.3); if (!first) continue;
+    let fit = { blob: first, q: 0.3 }, lo = 0.3, hi = 0.95;
+    for (let i = 0; i < 5; i++) { const mid = Math.round((lo + hi) * 50) / 100; if (mid <= lo) break; const b = await at(mid); if (b === null) break; if (b) { fit = { blob: b, q: mid }; lo = mid; } else hi = mid; }
+    fit.s = await score(fit.blob, ref);
+    if (!best || (fit.s ? fit.s.mean : 0) > (best.s ? best.s.mean : 0)) best = fit;
+  }
+  return best;
+}
 // The better of a JPEG and a WebP (WebP only when clearly smaller).
 export const better = (jpg, webp) => (!webp ? jpg : !jpg ? webp : webp.blob.size <= jpg.blob.size * WEBP_GAIN ? webp : jpg);
 
@@ -117,7 +132,7 @@ function stripPng(u) {
   while (i + 12 <= u.length) {
     const len = (u[i] << 24 | u[i + 1] << 16 | u[i + 2] << 8 | u[i + 3]) >>> 0, type = ascii(u, i + 4, 4), next = i + 12 + len;
     if (next > u.length) return null;
-    if (type === 'eXIf') return null;                // an orientation may be in it: the picture is drawn again instead
+    if (type === 'eXIf') { const d = u.subarray(i + 8, i + 8 + len), t = ascii(d, 0, 6) === 'Exif\0\0' ? d.subarray(6) : d; if (orientationOf(t) !== 1) return null; i = next; continue; }   // turned: drawn again instead
     if (PNG_KEEP.has(type)) out.push(u.subarray(i, next));
     i = next; if (type === 'IEND') { end = true; break; }
   }
