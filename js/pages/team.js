@@ -40,16 +40,19 @@ export const team = {
     const again = (...keys) => { for (const k of keys) if (parts[k]) parts[k](); };
     const all = () => again('head', 'out', 'banner', 'notices', 'members', 'devices', 'settings', 'leave', 'usage');
     const admin = () => T.can('admin');
+    const outside = () => T.me.role === 'freelancer' || T.me.role === 'guest'; // (B2: they see what is shared with them, not the team's people)
 
     const chat = h('div', { class: 'org-chat-slot' }), arch = h('div', { class: 'org-arch-slot' });
     offs.push(V.chatCard(chat), V.archiveCard(arch));
     root.append(
-      part('head', () => h('div', { class: 'page-head org-head' }, h('div', null, h('h1', null, T.name || 'Your team'), h('p', { class: 'muted small' }, admin() ? 'You are its admin.' : 'You are a member.')))),
+      part('head', () => h('div', { class: 'page-head org-head' }, h('div', null, h('h1', null, T.name || 'Your team'), h('p', { class: 'muted small' }, admin() ? 'You are its admin.' : outside() ? `You are a ${T.me.role} here.` : 'You are a member.')))),
       part('out', () => outPart(T)),
       part('banner', () => B.banner(T)),
       chat,
+      sharedSlot(T, offs, outside()),
       part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'))),
-      part('members', () => M.membersCard(T, all)),
+      part('members', () => (outside() ? null : M.membersCard(T, all))),
+      outside() ? null : deptSlot(T, offs),
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -83,11 +86,26 @@ export const team = {
   },
 };
 
-// Storage, keeping and the email summary (B1: js/org/storage.js, keeping.js, digest.js), each fetched only when the
+// A freelancer's or guest's bookings (B2: js/org/roles-ui.js), fetched only for them.
+function sharedSlot(T, offs, on) {
+  if (!on) return document.createDocumentFragment(); // (nothing, for everyone else)
+  const el = h('div', { class: 'org-shared-slot' });
+  import('../org/roles-ui.js').then(R => { offs.push(R.sharedCard(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Storage, keeping, the email summary and the activity log (B1: js/org/storage.js, keeping.js, digest.js; B2: activity.js), each fetched only when the
 // Team page opens, each into a place of its own so they are always drawn in this order.
 function keepSlot(T, offs) {
   const el = h('div', { class: 'org-keep-slot', 'data-part': 'more' });
-  for (const load of [() => import('../org/storage.js'), () => import('../org/keeping.js'), () => import('../org/digest.js')]) { const at = h('div'); el.append(at); load().then(k => { offs.push(k.card(at, T)); }).catch(e => console.warn('org:', e)); }
+  for (const load of [() => import('../org/storage.js'), () => import('../org/keeping.js'), () => import('../org/digest.js'), () => import('../org/activity.js')]) { const at = h('div'); el.append(at); load().then(k => { offs.push(k.card(at, T)); }).catch(e => console.warn('org:', e)); }
+  return el;
+}
+
+// Departments (B2, idea 8: js/org/depts.js), fetched only when the Team page opens.
+function deptSlot(T, offs) {
+  const el = h('div', { class: 'org-dept-slot', 'data-part': 'depts' });
+  import('../org/depts.js').then(d => { offs.push(d.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

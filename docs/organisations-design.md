@@ -2204,7 +2204,8 @@ keeps it sealed in the `digest` table) or off; `GET` answers this member's choic
 summaries now (`open`). The team's alarm (`digestTick()` in `cloudflare/org/digest.mjs`) takes each member whose
 summary is due: a member who has left or been removed is deleted with their address; otherwise three counts since the
 last one, in what that member can see (`scopesFor()`): chat messages first written since by others (`ver = 1`) in the
-team chat and, with Bookings, the bookings' chats; records of the Bookings page written since by anyone (bookings,
+team chat and, with Bookings, the bookings' chats, and, with the team's key, the departments' chats (`d.%`, B2: the
+server cannot tell whose department a room is, so it counts every one the member can read); records of the Bookings page written since by anyone (bookings,
 templates, checklists and archive notes alike: the server cannot tell them apart, so the email says "changes in
 Bookings", not bookings); files finished since by others in
 those rooms. Nothing new: no email, and the next is due a period on. Otherwise the summary takes a place in the day's
@@ -2426,6 +2427,73 @@ something is found or a ban stands, its sealed address with it. Disclosed in org
 org-terms.html §13 (`check`, `t-check`, `c-check`, `check-contest`, `long-check`, `check-emails`, `check-terms`,
 `check-dpa` in spec 80's map). Specs 150, 151, 153, 154. Cost: §16.3.
 
+### 10.14 The admins' activity log (B2, idea 9)
+
+Who did what and when, so a team can answer "who deleted this?". Only the team's admins read it; the server never can.
+
+**Three sources, one list on the admin's device** (`js/org/activity.js`, loaded with `import()` only):
+- **The signed membership log** (§7), which every device already holds: invited, invitation cancelled or run out, a
+  device let in or taken out, removed, left, pages (and, with the roles track, roles) changed, admission settings, a new
+  recovery key, terms agreed, the team deleted. Nothing new is stored for these. `rotate` is left out (its cause is its
+  own entry); an operation a newer Vdex adds shows by its name.
+- **Entries sealed by the device that did the thing** (`js/org/act.js`): records created, edited (the top-level fields
+  that changed; for team:main the values of `name`, `archive` and `smaller`), deleted; a booking archived (its
+  tombstones are not listed again as deletions); files added to or taken from a chat (count and names); keeping changed.
+  An entry is `{ v, t, id, by, mid, nm, at, a: [{ i, op, k, r, t, f?, x? }], sig }`, signed by the device (`SIGN.act`),
+  padded to a size class of `LIMITS.activitySealed` (16 KiB; too large, the fields go, then titles are cut, then actions),
+  sealed as a box (`keys.js` `boxSeal`: ECDH P-256 with an ephemeral key, HKDF, AES-256-GCM, `VXA1`, the key's number;
+  additional data `'vdex-org act\n' + tid + '\n' + n`) to the team's activity key. It travels as `act` in the body of
+  the request that does the thing (push, msg, archive, keep): no request of its own. `i` is the item's place in its push;
+  the server keeps the push's answers beside the entry (`ok`, e.g. `"10"`), so an action the server refused is never
+  shown. A device's own `dev:` label is not logged. An entry that cannot be made (no key yet, an error) is left out: the
+  action never waits for it. Once the team has a key, a push always carries an entry, even with no action in it.
+- **What each push took, as the server noted it** (review fix): with or without an entry, the server keeps beside it
+  the sending device (`by`) and each item's scrambled id and version (`its`: `k.ver,…`, in the push's order). The
+  admin's device believes a record's action only if the record at its place `i` is the one the action names (the
+  admin holds every scope's blind key, so `k` maps to the record id), and an entry only if its signer is `by`. A taken
+  record no checked action names becomes a row of its own, from what the admin's device holds: created (version 1),
+  deleted (the version it holds is that one, a tombstone, and its signature names the device) or edited (what changed
+  not known); for an opened entry that simply left it out, only a deletion is shown. So a device on an older Vdex, or
+  one changed to write no entry or a false one, cannot hide a deletion or blame another record. A deletion's title comes
+  from another row about the same record (its creation's), when the log has one. Messages' files, archives and keeping
+  from an older Vdex are still not listed.
+- **The server's own events** (`cloudflare/org/activity.mjs` `actBill`, from `billing.mjs` `change()`): the billing
+  state, seats, extra storage, a payment (the paid period moved on), a cancellation at the period's end. No content.
+
+**The key.** A P-256 ECDH pair made by an admin's device after a whole pull when team:main has none (`upkeep()`, from
+`sync.js`, when the log head moved or every `ACT.upkeepMs`). Its public half is written into team:main as
+`act: { n, pub, kc, to }` (`kc`: the first 22 characters of the hash of `pub`; `to`: the admin devices it was given
+to), an `ADMIN_KINDS` record, so no member and not the server can swap it. Its private half, with every older one the
+device holds (the ring, at most `ACT.ring`), is boxed (`VXK1`) for each admin device's `dh` key and signed
+(`SIGN.actkey` over `{ t, to, by, n, kc, h }`); the server keeps one box per (device, sender), takes them only from and
+for admin devices (`POST …/activity { keys }`) and drops those of devices that are no longer an admin's. A device boxes
+its whole ring to itself too, so keys given by a device that has left stay. When a device in `to` is no longer an
+admin's, the next admin device to look makes key n + 1; old entries stay readable from the ring. A device not given the
+current key yet leaves the boxing to one that has it. A new key's boxes are posted before the key is written into
+team:main, so a request that fails publishes nothing; a key in team:main that no admin device holds a box of (lost by
+an older build) is replaced by the next admin device to look. Two admin devices that make key n at the same moment both
+box their own for every admin device: the ring keeps both (by n and kc), an entry is tried with every key of its number,
+and team:main's merge decides which one is current. Not built: boxing the ring for the recovery key, so an admin who
+loses every device and comes back with the recovery key reads the log only from the new key on (stated in the guide).
+
+**Reading** (`page()`, `read()`): `GET …/activity?before=&limit=` (admin devices only; counted as a read, §10.8),
+newest first, `LIMITS.activityPage` a page. Each entry is opened with the ring, its signature checked against the
+signing key the log gave that device (also a device that has since left), and its `mid` against the member that device
+was let in for: an entry that fails is left out and counted ("could not be opened on this device"). Rows are merged
+with the log's, newest first, the same action sent twice (a retried request) shown once. Searched by words and filtered
+by kind on the device; Export CSV (`backup.js` `csvText`, so a cell that looks like a formula stays text).
+
+**Kept.** `act (seq, at, size, ok, ct, ev)` and `actkeys (did, by, n, kc, ct, sig, at)`, `kv actuse` (the totals). At
+most `activityRows` (20,000) entries and `activityBytes` (32 MiB), the oldest first; each entry `KEEP.actDays` (90, 180,
+365, 730 or 1,095 days; `actDefault` 365) after it came, by the team's alarm (`actTick`), chosen with the other keeping
+choices (`POST …/keep` `set.act`, signed; an older Vdex's set of three leaves it as it is). Deleted at once with the
+team's content (`actForget()` in `destroy()`). Disclosed in org-privacy.html §2, §3 and §6 and org-terms.html §3
+(`act-sealed`, `t-act`, `long-act`, `activity` in spec 80's map). Specs 220, 221. Cost: §16.3.
+
+**Older Vdex.** An older build ignores `act` in team:main (shape lets unknown fields through, and every build writes
+team:main back with the fields it holds), sends no entries and never asks for the log: its members' actions show only
+through the membership log. The server takes every request without `act` as before.
+
 ---
 
 ## 11. Invitations and joining
@@ -2576,6 +2644,27 @@ says "Vdex needs a connection the first time you set up a team." (PPL-06.)
   warns "This address cannot have another free trial", offers Download everything, then appends `end`. The
   subscriptions are cancelled at Stripe first (§12.3); nothing is refunded automatically. The server
   keeps the log alone for 7 more days, so the other devices can verify that the team really ended (§10.11).
+
+### 11.8 Remove and hand over (B2, idea 10)
+
+One action on a member's sheet for the admin (`js/org/offboard.js`, loaded only when opened). The admin picks who
+takes over (an admin or member) and which crew card is the person's, and which takes their place (each preset to the
+card with the member's address, else the one card with their name, else the directory link, §13.6; with no card to take
+the place the person is only taken off the crew, and the summary says so rather than "moved"). Then, in
+this order, each step skipping what is already done, so running it again after an interruption finishes the job and
+moves nothing twice:
+
+1. Every open booking (not cancelled, not ended) with the person's crew card on it gets the new member's card in its
+   place, with its call time and status; a booking the new member is already on keeps them once. One ordinary write
+   of the team's records (§7), signed as usual. Gear has no holder in Vdex yet, so none is handed over and the screens
+   promise none; B3's check-out by person (idea 1) brings a holder, and its hand-over joins this step then.
+2. The person is removed (§11.7): their devices are dropped, and an invitation still open is withdrawn instead.
+3. The keys they held are changed (§8.4), as after any removal.
+
+The admin sees a short summary: what moved to whom, that the person and their devices are out, and whether the keys
+changed. Nothing new on the server: steps 1 to 3 are the writes and log entries the team already uses. Past bookings
+keep the person's card, so the record of who worked them stays true. Tasks have no assignee yet, so none are handed
+over.
 
 ---
 
@@ -2861,7 +2950,7 @@ its room with it at the end of its year: nothing is deleted; new files are refus
 Every member's Team page has the Usage card's meters (text, files) with the room the extra storage adds, and the
 Storage card (`js/org/storage.js`, loaded with `import()` when the page opens). The admin's card also shows what each
 kind of thing takes, from `GET /t/:t/space` (`cloudflare/org/usage.mjs`, admin only, counted like any request): the
-records' sizes by page, the chat messages' and the files' by room kind (the team chat, the bookings' chats), summed
+records' sizes by page, the chat messages' and the files' by room kind (the team chat, the bookings' chats, the departments' chats: a row of their own, B2), summed
 from what the server already holds. It opens nothing and stores nothing new. Cost: each extra GiB is 0.015 USD a month
 in R2 (0.18 a year), so 50 GiB costs about 9 USD a year against 50 paid, 1,000 GiB about 180 against 2,000; the admin's
 look is a few grouped scans, at most the day's requests (§16.3).
@@ -2946,6 +3035,53 @@ the store, and the store asks the space.
 
 `pages` takes effect at each device's next sync, which a `sync` frame makes immediate for open devices. A section that
 is on screen when it is taken away is replaced by the Team page with a toast: "Your admin changed the pages you see."
+
+### 13.6 Freelancers and guests (B2, idea 4)
+
+Two roles beside admin and member, each enforced by the keys a device is given and by what a signed write by it is
+taken for, never by hiding screens alone (`proto.js` `scopesFor`, `mayWriteKind`, `mayPost`; `log.js` `roleOk`):
+
+- **Freelancer**: holds no page's key, so no record of any page reaches or opens on their devices. What they see is the
+  bookings they are crewed on, which an admin's device shares to their own devices one by one (§13.7): never money,
+  never the team's people beyond the names on those bookings. With `chat` (the admin's choice) they also hold the team's
+  key, for the team's chat; that key also opens the team's member list (`dir:`), which the invitation screen says. A
+  freelancer takes a seat.
+- **Guest**: read-only. Holds the keys of the pages the admin gives (never Money), and is shared single bookings like a
+  freelancer. In until `until` (at most `LIMITS.guestDays`): after it the server refuses their devices (`expired`) and any
+  device of the team appends `lapse` for them (`dueFor`), which takes them out as `remove` does, so the keys they held
+  change. Guests take no seat, up to `LIMITS.guestsFree` at once (`seats`, why `guests`, past it).
+
+Neither writes a record: the server refuses their pushes, and every device refuses a record they signed (`writer`). A
+guest sends no message or file. The role is given in `invite` (`role`, `chat`, `until`) and changed with `pages` (which
+names the whole grant: role, pages, chat, until; absent role is member). A change that takes keys away makes them due,
+as a page taken away does (§13.5); a guest made anything else needs a free seat.
+
+Older builds: their reducer refuses an entry with these fields (`format`), and with it the whole log. So an admin's
+device gives these roles only once every device of the team says in its own record that it reads them (`dev:` `reads`
+≥ `ROLE_READS`), as Make smaller did (§9.6.1); a team that uses no role writes exactly the entries it did before, and
+its state is the same letter for letter (spec 200).
+
+### 13.7 Shared bookings (B2, idea 4)
+
+A freelancer or guest holds no key of Bookings, so the bookings they may see come one at a time (`js/org/shares.js`,
+`cloudflare/org/shares.mjs`, spec 201). An admin's device, at most once a minute after a pull, works out for each
+freelancer and guest the bookings they should see: for a freelancer every booking their crew card is on (`dir:<mid>`
+`crew`, the admin's choice), and for either the bookings the admin picked (`dir:<mid>` `shares`), at most
+`sharesPerMember` each (the picked ones, then the upcoming ones soonest first, then the past latest first). It takes away
+what is no longer wanted before it puts anything, and puts each person's in requests of their own, so one the server
+refuses (`busy`) holds up no one else. For each it makes
+the content (the booking's own fields a call sheet carries, the crew on it by name, role and call time, the venue's name
+and address, the gear by name: never money, a phone or an address of a person, another page's ids), seals it with a
+fresh key, seals that key to each of the person's devices (ECDH as a wrap, `keys.js` `sealFor`, `INFO.share`), and signs
+`{ t, mid, id, tag, at, h }` with the purpose `share`. `id` and `tag` are HMACs with the Bookings blind key: the server
+learns nothing from them, and `tag` changes only when the content or the person's devices do, so the device seals only
+what changed. The server (table `shares`) keeps the newest of each by `at`, gives a member only their own (GET
+`/t/:t/shares?since=`, paged by bytes), lists `mid, id, tag, by` to the admin only (`?all=1`, at most once a minute a team, `sharesAllEvery`, §16.3; a share whose
+`by` is no admin's device now, one dropped as a lost phone is, opens nowhere, so the admin's device seals it again), counts the bytes against the
+team's text, and deletes a member's shares when they leave, are removed, lapse, or are made a member. Their device opens
+a share only when an admin's device of its own verified log signed it for this member, and keeps the opened bookings in
+memory only. Not built: a freelancer's chats of their bookings (a booking's room is sealed with the Bookings key; it
+needs a key per booking room).
 
 ---
 
@@ -3222,6 +3358,82 @@ As built by U2 (`js/org/members.js`, `js/org/billing.js`, §25.24):
 
 ---
 
+### 15.6 Departments (B2, idea 8)
+
+The admin groups members into departments (Camera, Sound, Edit, Office…); a member may be in several. Built
+(`js/org/depts.js`, spec 210):
+
+- **Where they are kept.** The list is `team:main`'s `depts`, `[{ id, name, crew }]` (at most `DEPTS.max`, 50; a name
+  at most 40 characters), beside the team's name: a `team` record of another id would be refused by an older Vdex's
+  envelope check (`ridOk`), while a field it does not know in `team:main` is let through and kept by its writes. The
+  departments a member is in are in their `dir:<mid>` record (`depts`, ids), so moving one member is one signed write
+  of its own (bulk actions, §15.7). Both are `team`-scope records only an admin's device writes (`ADMIN_KINDS`): the
+  server sees neither a name nor who is in what. `shape.js` checks both (a name that is not empty; ids unique).
+- **People** gets a Department filter (Everyone, or one department) and each person's line names their departments.
+- **A crew group.** A department's crew is the crew cards the admin ticked for it plus the crew card of each of its
+  members (a crew card with that member's address). A booking's page in a team has **Add a department** (with Crew and
+  while the team can be changed): those cards go onto its crew list once each, as an ordinary edit of the booking.
+- **A chat room** `d.<id>` (`roomOfDept`, `scopeOfRoom` → `team`), sealed with the team key like General: anyone in
+  the team can open it, and the Departments card on the Team page gives each department its Chat button with its
+  unread count; the chats of the departments a member is in count in their unread totals (`unread().departments`,
+  in the Team tab's number) and every `d.` room in the email summary (§ the digest). A key per department (a room only its members can read) would be a scope of its own, with wraps and
+  rotation on every move: not built. An older Vdex's `scopeOfRoom` answers null for `d.` rooms, so it lists none and
+  refuses none. The server takes it as any team-scope room (no new route, table or check). Download everything files
+  it under "Department <name>".
+
+### 15.7 Bulk actions (B2, idea 20)
+
+`js/org/bulk.js` (spec 211), loaded by `import()` from the Members card's **Select several** (the admin's) and the
+Bookings page's More → **Select several** (in a team, for any member who may change bookings):
+
+- **People:** Change pages; Change role (member, freelancer, guest: offered only once the team has the roles track's
+  `admin.role` and `t.rolesReady`; each change is one `role(mid, grant)` from `grantFor()`, and the keys change after,
+  as for a removal); Add to a department; Take out of a department; Remove from the team (an invitation among them is cancelled; one PIN
+  question for the lot, and the keys change once, after the last removal; the summary then says whether they were
+  changed, in the words of a single removal: changed, not yet (keep Vdex open), or stopped).
+- **Bookings:** Archive (the pipeline's last stage, `Archived`: not the 12-month archive of §14, which needs a confirmed
+  copy and stays the Archive card's), Change status, Add a crew member, Add a department (§15.6).
+- One list to tick (Select all shown; People filtered by department, Bookings by a Find box), one confirmation naming
+  what and how many, a progress line (`n of N: name`), then a summary and three lists: not done (with why, in the
+  words of `say()`), waiting to be sent, and left as they were (already so; the admin; not in that department).
+- **Each item is its own signed write**, done one after the other: a log entry (pages, remove, uninvite), or one record
+  (the member's `dir:`, or the booking) through the outbox. `run()` follows each record until the server has it, or the
+  outbox's Not saved names why it was refused (then it is "not done"), or 20 seconds pass with it still on the device
+  (then "waiting", and it goes when the connection is back, like any edit). Nothing is batched into one write, so
+  nothing is half applied: an item is done whole or not at all, and one that fails leaves the others done.
+- No server change: the writes are those a person makes one at a time, under the same limits (`pushItems`, the
+  team's day of writes, the log's limits), so the cost model is unchanged.
+
+### 15.8 Spreadsheet import (B2, idea 21)
+
+`js/org/import.js` (spec 212), loaded by `import()` from the Members card's **Import** (the admin's: people) and the
+Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Equipment keeps its own import
+(Equipment → Import, `js/gear-import-ui.js`), which already writes a team's gear when the team shows.
+
+- **On the device only.** `js/table-read.js` (no library; an .xlsx is unzipped with the browser's own
+  `DecompressionStream`) reads a CSV, TSV or .xlsx file, or pasted rows. The raw file is never sent: only what Import
+  makes goes to the team, sealed, as a record made by hand.
+- **Which column is which**: guessed from the headings (`guess()`: a heading that is one of a field's words, then one
+  that contains one), with a select for each field to change it, and a tick for "the first row is headings".
+  People: name, email (needed), role, departments (split on `,` `;` `/` `|`). Bookings: title and date (needed), end
+  date, client, status, start and end time, address, notes. Dates as typed (2026-03-14, 14/03/2026, 14.3.26) or an
+  .xlsx date cell.
+- **The preview** marks each row's problem (no or a bad address, in the team already or invited, twice in the file, a
+  second admin; no title, no date or one that cannot be read, an end before the start, a booking with that title on
+  that day already or on an earlier row, so an import done again after a partial failure makes no second booking) and notes what it will do (a
+  word that is no role: invited as a member; a freelancer or guest before `t.rolesReady`: left out; a department not there yet: made; a status not known: Enquiry).
+- **Limits, before anything is sent** (`fit()`): an invitation holds a seat, so only as many people as the team has
+  seats left (and `LIMITS.invitationsOpen` waiting at once); bookings only while the team's room for text lasts
+  (each counted at its padded size). Rows past them are left out, with why.
+- **Import** goes through bulk's confirmation, progress and summary (§15.7): each person is an `invite` log entry, their
+  `dir:` record and their departments (a freelancer's or guest's role is the invitation's own: `invite({ role, days })`;
+  the invitation first, then its departments, matched by the name as saved, `D.clean()`, so a refused invitation
+  leaves no department behind and a long name on several rows is one department); each booking one record. The
+  invitation emails follow the day's caps (`EMAILS.invitePerTeamDay`): past them an invitation is made without its email,
+  as on the invitation sheet, and the summary lists those people under "Invited, with something left to do" with why (the day's
+  emails used up, or too many invitations on that address) and what to do (a step may answer `{ rids, note }`). No
+  server change.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -3345,6 +3557,32 @@ What B1's ideas add to these rows (recalculated 10 December 2026 with the same p
   about 1,750 it pays. With keeping as well, the heavy worst is about 785, against about 1,750 it pays. The emails
   themselves are Resend's: at most `ORG_DIGESTS_PER_DAY` a day for the whole service, which the owner sets with the
   Resend plan in mind (none until set).
+
+What B2's roles add (recalculated 10 December 2026 with the same prices; one team among a thousand):
+
+- **Shared bookings (idea 4, §13.7)**: each a counted request within the team's day, each sealed booking within the
+  text quota, so no cap grows. A freelancer's or guest's sync asks once more for what is new for them (their own rows
+  only, at most about 400, against up to 12,800 of a sync); the admin's device lists every share once a session, and
+  the server answers that list at most once a minute for the whole team (`sharesAllEvery`: 210 seats with 200 shares
+  each is 42,000 rows); a changed booking is one row. Usual +0.01 (about 0.75); paid at its caps +0.16 (about 40,
+  against about 83 it pays); heavy worst +1.90 for reads (about 107, against about 1,750 it pays). A guest's end is one
+  log entry. Remove and hand over (§11.8) adds nothing: it is the writes and entries a team already makes.
+
+- **Departments (idea 8, §15.6)**: no route, table or check of their own; each department's chat is a team-scope room,
+  so a sync reads its few rows like any room's: usual +0.00 with 10 departments (about 0.74); paid at its caps +0.34
+  with 50 (about 40, against about 83 it pays). The heavy worst cases already count 2,000 rooms: unchanged.
+
+What B2's activity log adds (recalculated 10 December 2026 with the same prices; one team among a thousand):
+
+- **The activity log (idea 9, §10.14)**: no request of its own; an entry rides in the body of the push, message,
+  archive or keeping change it records (a push that took an item, a message that adds or takes files). Each is three
+  rows written (the entry, its sequence, the totals); once the team holds its cap of 20,000 entries or 32 MiB, the
+  oldest goes with each new one (up to 100 rows read, two more written). An admin's read of it is one of the day's
+  admin reads (`adminReadsDay`), at most 201 entries and 60 key boxes; the alarm deletes what is past the team's keeping
+  once a day. Storage at most 32 MiB a team. Usual +0.07 (about 0.81, 600 entries a day); paid at its caps +0.79
+  (about 41, against about 83 it pays); paid worst, every message with files +5.80 (about 71, against about 83 it
+  pays); heavy worst +0.63 for reads (about 105) and +5.80 for writes (about 761, against about 1,750 it pays); an
+  unpaid trial about 2.90 for its life.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
@@ -4757,7 +4995,7 @@ start()                                               // once the team is open; 
 slot(el, { room, compact }) → destroy()               // a thread mounted in el. room: an id, or { booking }
 open({ room, title }) → { close }                     // the thread in a sheet
 card(el) → destroy()                                  // the Team page's General card: the latest lines and a composer
-unread(room) → { n, mention }                         // with no room, the totals: { n, mention, general, bookings }
+unread(room) → { n, mention }                         // with no room, the totals: { n, mention, general, bookings, departments }
 ```
 
 A room of a page the member lacks counts for nothing, and neither does the chat of a booking that has left the lists.

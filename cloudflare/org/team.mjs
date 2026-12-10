@@ -13,7 +13,7 @@
 // §7.5 step 7) and devs.out (the entry that took the device out, so a removed device is shown its own removal and
 // nothing after it); joins.kind and joins.mail (the asking device's kind; its address, sealed, for the one notice);
 // mailq.data. Nothing is created, not even a table, for an id that is not a team.
-import { LIMITS, EMAILS, SCOPES, SCOPE_ID, MAGIC, ORG_TERMS_ACCEPTED, WRAP_REFUSALS, FRAMES, padSizes, scopeOfRoom, scopesFor } from '../../js/org/proto.js';
+import { LIMITS, EMAILS, SCOPES, SCOPE_ID, MAGIC, ORG_TERMS_ACCEPTED, WRAP_REFUSALS, FRAMES, padSizes, scopeOfRoom, scopesFor, mayPost } from '../../js/org/proto.js';
 import { b64u, verify as verifySig, hashOf } from '../../js/org/keys.js';
 import { reduce, checkWrap, checkJoin, needs, holders, memberOf, roleOf, OrgLogError } from '../../js/org/log.js';
 import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, modeOf, ready, planOf, placeOf, mailbox, trialbox, meter, ahOf, sealText, openText, signTicket, randomId, same } from './secrets.mjs';
@@ -23,7 +23,9 @@ import { hooks } from './index.mjs';
 import { seen, weekly, forget as forgetChecks, teamCall, checkMail, CHECK_MAILS } from './check.mjs'; // the weekly licence check (§10.13)
 import { keepOps, noteKeysOk, keepNotes } from './keeping.mjs';
 import { usageOps } from './usage.mjs';
+import { shareOps } from './shares.mjs';
 import { digestOps, digestMail, digestOffLink } from './digest.mjs';
+import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -31,6 +33,7 @@ const KEPT_AFTER_END = 7 * DAY; // how long an ended team's log stays, so its de
 const ENDING_MS = 15 * MIN, ENDING_RETRY = 10e3; // the longest an `end` may wait for Stripe, and when a refused write tries again (ending())
 // Each member's kept unread count of each room (roomsFor()), and how many new messages a sync counts before it keeps
 // the count again.
+const SHARES_TABLE = 'CREATE TABLE IF NOT EXISTS shares (mid TEXT, id TEXT, by TEXT, at INTEGER, size INTEGER, c INTEGER, gone INTEGER, tag TEXT, ct TEXT, sig TEXT, PRIMARY KEY (mid, id))'; // bookings sealed to a freelancer's or guest's devices (B2: shares.mjs)
 const UNREAD_TABLE = 'CREATE TABLE IF NOT EXISTS unread (mid TEXT, room TEXT, mark INTEGER, lo INTEGER, upto INTEGER, n INTEGER, PRIMARY KEY (mid, room))', UNREAD_SAVE = 4;
 // A deletion (op_msg) and an archived room (archived()) find a room's counts by this index, never by reading them all.
 const UNREAD_ROOM = 'CREATE INDEX IF NOT EXISTS unread_room ON unread (room, lo)';
@@ -82,13 +85,14 @@ export class Team {
     s.exec('CREATE TABLE IF NOT EXISTS roomv (room TEXT PRIMARY KEY, v INTEGER)'); // each room's change counter (rulings-7, 9)
     s.exec('CREATE TABLE IF NOT EXISTS digest (mid TEXT PRIMARY KEY, how TEXT, to_sealed TEXT, since INTEGER, due INTEGER)'); // the members who asked for the digest, each address sealed (digest.mjs)
     s.exec('CREATE TABLE IF NOT EXISTS keepnote (k TEXT PRIMARY KEY, keys TEXT, at INTEGER)'); // an archived booking's other keys, for the keeping rule (keeping.mjs)
+    s.exec(SHARES_TABLE);
     this.indexes();
     this.has = true;
   }
   // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
   // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
@@ -160,8 +164,9 @@ export class Team {
     // (a shared or unlocked computer) is not that member, and signs in again with the member's address to be one.
     // (A socket's ticket was given to a request that passed this check: its device is all the ticket names.)
     if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
+    if (m.until && m.until <= now()) refuse('expired', { why: 'guest' }); // a guest whose time ran out, before any device has written it (B2)
     seen(this, x, mid); // a banned member is refused; the hour, country and region are noted for the weekly check
-    return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
+    return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages, m.chat), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
   // The device's kind ('web', 'play', 'ios', 'desktop'): its latest sign-in's, from its token (a socket's ticket carries
   // it on, so `hello` and the `bill` frames follow the same sign-in as a pull, §12.9), else the one it came in with.
@@ -226,9 +231,9 @@ export class Team {
   }
   // Members and open invitations, counted apart (PPL-11). The admin needs no seat.
   counts(st = this.pending || this.log()) {
-    let members = 0, invitations = 0;
-    for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (mid === st.admin) continue; if (m.state === 'member') members++; else if (m.state === 'invited') invitations++; }
-    return { members, invitations };
+    let members = 0, invitations = 0, guests = 0;
+    for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (mid === st.admin || m.state === 'gone') continue; if (m.role === 'guest') guests++; else if (m.state === 'member') members++; else if (m.state === 'invited') invitations++; }
+    return { members, invitations, guests }; // a guest takes no seat; there are at most LIMITS.guestsFree of them (B2)
   }
   // What S2's hooks are handed as `team` (§25.16): the object's own state and a few things to do with it.
   face() {
@@ -495,7 +500,8 @@ export class Team {
         const may = hooks.mayWrite(this.face(), signer);
         if (may !== true && !READONLY_OPS.includes(op)) refuse(may);
         if (op === 'invite') {
-          const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat);
+          if (body.role === 'guest') { if (this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' }); }
+          else { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
           if (this.counts(st).invitations >= LIMITS.invitationsOpen) refuse('seats');
           // The reducer does not know addresses: a second invitation for one, or for a member, is refused here (§22.5).
           for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.ah !== body.ah || m.state === 'gone') continue; refuse(mid === st.admin ? 'self' : m.state === 'member' ? 'member' : 'invited'); }
@@ -503,6 +509,13 @@ export class Team {
           let email = '';
           if (isObj(b.mail) && b.mail.mid === body.mid) { email = EMAIL(b.mail.email); if (!email || (await ahOf(this.env, email)) !== body.ah) refuse('bad-request'); }
           invites.push({ mid: body.mid, ah: body.ah, exp: body.exp, email });
+        } else if (op === 'lapse' && st.members[body.mid].state === 'member') {
+          // A guest's time ran out (B2): by this server's clock too; they go as a removed member does.
+          const m = st.members[body.mid], dids = Object.keys(m.devices);
+          if (!(t > m.until)) refuse('bad-entry', { why: 'time' });
+          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', body.mid); this.dropShares(body.mid); });
+          after.push(() => this.bye(a => a.mid === body.mid, 'removed'));
+          after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: 'removed' }));
         } else if (op === 'uninvite' || op === 'lapse') {
           const m = st.members[body.mid];
           if (op === 'lapse' && !(t > m.exp)) refuse('bad-entry', { why: 'time' }); // the server's own clock is past it too
@@ -539,12 +552,15 @@ export class Team {
         } else if (op === 'remove' || op === 'leave') {
           const mid = op === 'remove' ? body.mid : signer, m = st.members[mid], dids = Object.keys(m.devices);
           if (op === 'leave') { const c = perDay(signer); if (c.n >= LIMITS.logPerMemberDay) refuse('busy', { retry: untilTomorrow(t) }); c.n++; }
-          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', mid); }); // (their read marks and kept counts go with them)
+          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', mid); this.dropShares(mid); }); // (their read marks and kept counts go with them, and what was shared with them: B2)
           after.push(() => this.bye(a => a.mid === mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: op === 'remove' ? 'removed' : 'left' }));
         } else if (op === 'pages') {
-          const m = st.members[body.mid], lost = m.pages.filter(pg => !next.members[body.mid].pages.includes(pg)), ids = [...Object.keys(m.devices), 'link:' + body.mid];
-          tx.push(() => { for (const s of lost) for (const id of ids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', s, id); });
+          const m = st.members[body.mid], nm = next.members[body.mid], lost = scopesFor(m.role, m.pages, m.chat).filter(sc => !scopesFor(nm.role, nm.pages, nm.chat).includes(sc)), ids = [...Object.keys(m.devices), 'link:' + body.mid];
+          // A change of role (B2): a guest made anything else takes a seat; anyone made a guest is one of the few.
+          if (m.role === 'guest' && nm.role !== 'guest') { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
+          if (m.role !== 'guest' && nm.role === 'guest' && this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' });
+          tx.push(() => { for (const s of lost) for (const id of ids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', s, id); if (nm.role !== 'freelancer' && nm.role !== 'guest') this.dropShares(body.mid); });
           after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again with its new grants
         } else if (op === 'rotate') {
           // A key that is not due is the admin's choice: so many a day (each is a wrap for every holder, kept for good).
@@ -615,7 +631,7 @@ export class Team {
   closeInvitation(mid, joined = false) {
     this.put('pack:' + mid, null); this.put('inv:' + mid, null);
     this.sql.exec('DELETE FROM wraps WHERE did = ?', 'link:' + mid); this.wrapsMoved();
-    if (!joined) this.sql.exec('DELETE FROM joins WHERE mid = ?', mid);
+    if (!joined) { this.sql.exec('DELETE FROM joins WHERE mid = ?', mid); this.dropShares(mid); }
   }
   dropDevice(did, n) { this.sql.exec('DELETE FROM wraps WHERE did = ?', did); this.wrapsMoved(); this.sql.exec('UPDATE devs SET out = ? WHERE did = ?', n, did); }
 
@@ -627,7 +643,8 @@ export class Team {
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
     const ah = await ahOf(this.env, email);
     for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.ah !== ah || m.state === 'gone') continue; refuse(mid === st.admin ? 'self' : m.state === 'member' ? 'member' : 'invited', m.state === 'invited' ? { mid } : {}); }
-    const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat);
+    if (b.role === 'guest') { if (this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' }); } // a guest takes no seat (B2), as the invite itself is checked
+    else { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
     if (this.counts(st).invitations >= LIMITS.invitationsOpen) refuse('seats');
     const room = this.daily().inv < this.inviteMailsDay() ? await meter(this.env, 'mail-peek', { cls: 'invite' }) : null;
     return { ah, mail: !!room && room.status === 200 && !!room.body.room };
@@ -778,7 +795,7 @@ export class Team {
     const page = this.entries((isInt(x.head) ? x.head : isInt(cur.n) ? cur.n : -1) + 1);
     const wraps = this.wrapsFor(me.did, isInt(cur.w) ? cur.w : 0);
     // Records, in the order of the change counter. A scope the member newly holds is pulled from the start.
-    const since = isObj(cur.s) ? cur.s : {}, from = Math.min(...me.scopes.map(s => (isInt(since[s]) ? since[s] : 0)));
+    const since = isObj(cur.s) ? cur.s : {}, from = me.scopes.length ? Math.min(...me.scopes.map(s => (isInt(since[s]) ? since[s] : 0))) : this.counter(); // (a freelancer may hold no scope: B2)
     // Their sizes first, and the sealed bytes only of the ones the page takes: a page never loads more than it holds.
     const rows = this.all('SELECT s, k, ver, e, f, c, size FROM recs WHERE c > ? ORDER BY c LIMIT ?', from, LIMITS.syncItems * 4), recs = [];
     let size = 0, upTo = rows.length < LIMITS.syncItems * 4 ? this.counter() : from, more = page.more;
@@ -866,7 +883,7 @@ export class Team {
       try {
         if (!isObj(it) || !SCOPES.includes(it.s) || !B22.test(it.k) || !isInt(it.base) || it.base < 0 || !isInt(it.ver) || !isInt(it.e)) refuse('bad-request');
         const cur = this.one('SELECT ver, e, f, size, c, ct FROM recs WHERE s = ? AND k = ?', it.s, it.k);
-        if (!me.scopes.includes(it.s)) refuse('forbidden');
+        if (!me.scopes.includes(it.s) || (me.role !== 'admin' && me.role !== 'member')) refuse('forbidden'); // (a freelancer or guest writes no record: B2)
         // The same item sent twice (a lost answer) answers ok again: the stored bytes are the same.
         if (cur && cur.ver === it.ver && typeof it.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), it.ct)) { results.push({ ok: true, c: cur.c }); continue; }
         const ct = this.sealed(me, it, it.s, MAGIC.rec, LIMITS.recordSealed, cur ? cur.size : 0);
@@ -884,6 +901,7 @@ export class Team {
     if (delta) this.addUsage(delta, 0);
     }); } catch (e) { this.c = c0; this.use = undefined; throw e; }   // nothing was kept: the numbers are as they were
     if (scopes.size) { const c = this.counter(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did && a.scopes.some(s => scopes.has(s))); }
+    this.actTake(b.act, results, me.did, items); // its activity entry, if it brought one, and what it took (activity.mjs)
     return { results };
   }
   // POST /t/:t/number (§8.7): two members never take the same quote or invoice number.
@@ -905,7 +923,7 @@ export class Team {
     const me = this.count(this.device(x)), t = now(), scope = typeof b.room === 'string' ? scopeOfRoom(b.room) : null;
     if (!scope || !B22.test(b.id) || !isInt(b.ver) || b.ver < 1 || !isInt(b.e) || (b.files !== undefined && (!Array.isArray(b.files) || b.files.length > LIMITS.messageFiles || !b.files.every(f => FID.test(f))))) refuse('bad-request');
     const cur = this.one('SELECT seq, ver, mid, f, size, at, ct FROM msgs WHERE room = ? AND id = ?', b.room, b.id);
-    if (!me.scopes.includes(scope)) refuse('forbidden');
+    if (!me.scopes.includes(scope) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing: B2)
     if (this.archived(b.room)) refuse('not-found');
     // The same id and version twice answers the same seq, so the outbox can retry freely.
     if (cur && cur.ver === b.ver && typeof b.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), b.ct)) return { seq: cur.seq, at: cur.at };
@@ -936,6 +954,7 @@ export class Team {
     if (gone.length) this.state.waitUntil(Promise.all(gone.map(fid => removeFile(this.env, this.tid, fid))).catch(() => this.sweepSoon())); // a deleted message's files are freed (or, failing that, swept)
     this.changed();
     this.broadcast({ t: FRAMES.msg, room: b.room, seq, id: b.id, ver: b.ver, mid: cur ? cur.mid : me.mid, e: b.e, f: b.f, at: t, ct: b.ct }, a => a.scopes.includes(scope) && a.did !== me.did);
+    this.actTake(b.act, null, me.did); // its activity entry, if it brought one (activity.mjs)
     return { seq, at: t };
   }
   forgetFile(fid) { const f = this.one('SELECT room, size, n FROM files WHERE fid = ?', fid); if (!f) return 0; this.sql.exec('DELETE FROM files WHERE fid = ?', fid); this.bump(f.room); return f.size + 16 * f.n; }
@@ -956,7 +975,7 @@ export class Team {
   }
   // Read marks (§9.4): a number for a member and room, which only goes up; the member's other devices are told.
   marks(a, marks) {
-    const st = this.log(), m = st.members[a.mid], scopes = scopesFor(m.role, m.pages);
+    const st = this.log(), m = st.members[a.mid], scopes = scopesFor(m.role, m.pages, m.chat);
     for (const room of Object.keys(marks).slice(0, 200)) {
       const seq = marks[room], scope = scopeOfRoom(room), r = scope && scopes.includes(scope) && !this.archived(room) ? this.one('SELECT seq FROM rooms WHERE room = ?', room) : null;
       if (!r || !isInt(seq) || seq < 1) continue;
@@ -980,7 +999,7 @@ export class Team {
   op_files(b, x) {
     const me = this.count(this.device(x)), scope = typeof b.room === 'string' ? scopeOfRoom(b.room) : null, t = now();
     if (!scope || !isInt(b.size) || b.size < 1 || !isInt(b.n)) refuse('bad-request');
-    if (!me.scopes.includes(scope)) refuse('forbidden');
+    if (!me.scopes.includes(scope) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing: B2)
     if (this.archived(b.room)) refuse('not-found');
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
     if (b.size > limit('fileBytes')) refuse('file-size');
@@ -1085,6 +1104,7 @@ export class Team {
     this.addUsage(-text, -files);
     for (const fid of fids) await removeFile(this.env, this.tid, fid);
     const c = this.changed(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did);
+    this.actTake(b.act, null, me.did); // its activity entry (activity.mjs)
     return { ok: true, freed: text + files };
   }
   // POST /t/:t/end: the admin deletes the team, with a fresh code and the `end` entry (§11.7). In three steps, so that
@@ -1137,8 +1157,9 @@ export class Team {
     if (!(await removePrefix(this.env, `t/${tid}/`))) { await this.wake(Date.now() + 1e3); return false; }
     this.wrapsMoved();
     if (!this.indexed) this.indexes();
-    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest']) this.sql.exec('DELETE FROM ' + table);
+    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest', 'shares']) this.sql.exec('DELETE FROM ' + table);
     forgetChecks(this); // what the weekly licence check kept
+    this.actForget(); // the activity log (activity.mjs)
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
@@ -1269,6 +1290,7 @@ export class Team {
     due(checkAt);
     due(await this.keepTick(t).catch(() => t + HOUR)); // how long the team keeps things (keeping.mjs, idea 25)
     due(await this.digestTick(t).catch(() => t + HOUR)); // the members' digests (digest.mjs, idea 19)
+    due(await Promise.resolve().then(() => this.actTick(t)).catch(() => t + HOUR)); // the activity log's keeping (activity.mjs, B2 idea 9)
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d); // (again: the digests just queued go out in seconds, not at the next alarm)
     if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); due(await hooks.onUnsold(this.face(), t)); }
     else { due(await hooks.onAlarm(this.face(), t, { paused })); if (unsoldAt) this.put('unsoldAt', null); }
@@ -1280,5 +1302,8 @@ export class Team {
 Object.assign(Team.prototype, keepOps);
 // What each kind of thing takes (idea 24): GET …/space, in usage.mjs.
 Object.assign(Team.prototype, usageOps);
+Object.assign(Team.prototype, shareOps); // (B2: shares.mjs)
 // The digest (idea 19): GET/POST …/digest and the alarm's part, in digest.mjs.
 Object.assign(Team.prototype, digestOps);
+// The admin activity log (B2, idea 9): GET/POST …/activity, the entries that come with writes, and the alarm's part, in activity.mjs.
+Object.assign(Team.prototype, actOps);

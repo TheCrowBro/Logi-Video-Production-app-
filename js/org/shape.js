@@ -6,7 +6,7 @@
 // What it does not do: decide who may write a kind (envelope.js, from the log), or keep money out of a core record
 // (split.js's join() drops it). A field no table below names is let through as plain data: a newer Vdex may have added
 // it. A new field type in a form goes into the tables in the same commit.
-import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS } from './proto.js';
+import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS } from './proto.js';
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -71,6 +71,8 @@ const shared = or(nil, obj({ rows: map(ids(20000)), by: line, at: stamp }));
 const doc = or(nil, obj({ number: line, date, until: date, due: date, lines: rows({ desc: text, qty: num, price: num, unit: line }), taxRate: num, taxLabel: line, notes: text, status: line, deposit: num, payments: rows({ date, amount: num, method: line, note: text }), calc: num, updatedAt: stamp }));
 const note = { frames: num, text, at: line, kind: line, take: num, upd: stamp, rate: scalar, quote: text, start: num, end: num, dur: num };
 const profile = { name: line, business: line, title: line, phone: line, email: line, website: line, location: line, currency: str(20), bio: text, updatedAt: stamp };
+// Departments (B2, idea 8): team:main's depts [{ id, name, crew }], and in a member's dir record the ids of theirs.
+const depts = rows({ name: v => str(DEPTS.name)(v) && v.trim() !== '', crew: ids() }, { max: DEPTS.max, ided: true });
 const moneyRows = fields => map(only(Object.fromEntries(fields.map(f => [f, f === 'rateUnit' ? str(20) : num]))), 5000);
 // For each kind: `fields` checked where they are there, `need` that must be there, and `only` where no other field may be.
 const kind = (fields, need = [], only = false) => ({ fields, need, only });
@@ -102,8 +104,8 @@ const KIND = {
   log: kind({ id, title: line, created: line, rate: scalar, mode: line, camera: line, bookingId: or(nil, str(128)), notes: rows(note, { max: LIST, ided: true }), sync: or(nil, obj({ frames: num, ms: num, how: line, at: line })),
     take: num, autoTakes: flag, script: or(nil, isObj), scriptAt: stamp, dead: map(stamp, LIST), practice: flag, updatedAt: stamp }, ['id']),
   role: kind({ id, name: v => line(v) && v.trim() !== '', updatedAt: stamp }, ['id', 'name']),
-  team: kind({ ...profile, notes: text, smaller: v => SMALLER_LEVELS.includes(v) }),
-  dir: kind({ name: str(LIMITS.nameChars), email: str(254), updatedAt: stamp }),
+  team: kind({ ...profile, notes: text, smaller: v => SMALLER_LEVELS.includes(v), depts }),
+  dir: kind({ name: str(LIMITS.nameChars), email: str(254), depts: ids(DEPTS.max), updatedAt: stamp }),
   dev: kind({ label: str(LIMITS.labelChars), kind: v => DEVICE_KINDS.includes(v), reads: num, updatedAt: stamp }),
   arch: kind({ id, title: line, client: line, date, endDate: date, where: line, at: stamp, size: num, updatedAt: stamp }),
   billing: kind({ updatedAt: stamp }),

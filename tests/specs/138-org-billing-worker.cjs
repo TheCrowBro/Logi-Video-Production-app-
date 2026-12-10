@@ -350,6 +350,10 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       // A subscription set to stop with its period is paid until then, and the next one may be bought meanwhile.
       const tc = await newTeam(), pc = await pays(tc); await all(tc, pc.events);
       await deliver(tc, S.atEnd(pc.s).events[0]); const ending = await bill(tc), next = await ticket(tc);
+      { // the admin activity log (B2, idea 9; spec 220): the server notes payments as events of its own, with no content
+        const evs = ((await tc.admin.api('GET', tc.T + '/activity')).body.entries || []).map(e => e.ev).filter(Boolean);
+        ok('the activity log notes the payment (trial → paid, paid until) and the subscription set to end with its period, as the server\'s own events', evs.some(e => e.k === 'bill' && e.state && e.state[0] === 'trial' && e.state[1] === 'paid' && e.paid > org.now()) && evs.some(e => e.k === 'bill' && e.cancel === true), J(evs));
+      }
       pc.s.atEnd = false; pc.s.cancelAt = pc.s.until; await deliver(tc, S.ev('customer.subscription.updated', S.out.subOut(pc.s), pc.s.id)); const dated = await bill(tc);
       pc.s.cancelAt = pc.s.until + 60 * DAY; await deliver(tc, S.ev('customer.subscription.updated', S.out.subOut(pc.s), pc.s.id)); const far = await bill(tc), farBuy = await tc.admin.api('POST', tc.T + '/buy', { kind: 'base' });
       ok('a `cancel_at` day later than the period\'s end is not an end with the period: the subscription renews once more first, so no second base is sold beside it (400, `paid`) (review C12)', far.state === 'paid' && !!far.base && far.base.cancelAtEnd === false && farBuy.status === 400 && farBuy.body.why === 'paid', J([far.base, farBuy.body]));

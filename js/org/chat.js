@@ -102,24 +102,25 @@ const readers = room => (T ? T.members().filter(m => m.state === 'member' && (sc
 
 // The rooms of the bookings in the lists, for a member who may read them.
 const liveRooms = () => new Set(mayRead('b.' + 'A'.repeat(22)) ? bookingsNow().map(b => roomOfId(b.id)).filter(Boolean) : []);
-// unread(room) → { n, mention } for one room; with no room, the totals: { n, mention, general, bookings }. A room of
+// unread(room) → { n, mention } for one room; with no room, the totals: { n, mention, general, bookings, departments }
+// (departments: the chats of the departments this member is in, B2). A room of
 // a page this member lacks counts for nothing, and neither does the chat of a booking that has left the lists (asked
 // for by its room too, so a booking's Chat button and the tabs never disagree).
 export function unread(room) {
-  const none = room === undefined ? { n: 0, mention: false, general: 0, bookings: 0 } : { n: 0, mention: false };
+  const none = room === undefined ? { n: 0, mention: false, general: 0, bookings: 0, departments: 0 } : { n: 0, mention: false };
   if (!T) return none;
   const all = T.rooms();
   if (room !== undefined) {
-    const r = resolve(room).room, c = r && mayRead(r) && (r === ROOM_GENERAL || liveRooms().has(r)) ? all.find(x => x.room === r) : null;
+    const r = resolve(room).room, c = r && mayRead(r) && (r === ROOM_GENERAL || r.startsWith('d.') || liveRooms().has(r)) ? all.find(x => x.room === r) : null;
     return c ? { n: c.n, mention: !!c.mention } : none;
   }
-  const live = liveRooms();
+  const live = liveRooms(), me = T.members().find(m => m.mid === T.me.mid), mine = new Set(((me && me.depts) || []).map(id => 'd.' + id));
   const out = { ...none };
   for (const c of all) {
-    if (c.room === ROOM_GENERAL) out.general += c.n; else if (live.has(c.room)) out.bookings += c.n; else continue;
+    if (c.room === ROOM_GENERAL) out.general += c.n; else if (live.has(c.room)) out.bookings += c.n; else if (mine.has(c.room) && mayRead(c.room)) out.departments += c.n; else continue;
     out.mention = out.mention || !!c.mention;
   }
-  out.n = out.general + out.bookings;
+  out.n = out.general + out.bookings + out.departments;
   return out;
 }
 

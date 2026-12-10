@@ -465,6 +465,17 @@ they wait for it to open.
   2,560) and leave out where it was taken; other files are packed without losing a byte, and a teammate gets back
   exactly what was picked (checked against a hash). Original sends every file as it is. Anyone can choose another level for one message, and the sender is told what was saved.
   Videos and PDFs are not made smaller yet.
+- **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
+  booking goes to the member you choose, then they are removed with every device, and the keys they
+  held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.
+- **Freelancers and guests.** Besides members, the admin can invite a **freelancer** (sees only the bookings their crew
+  card is on, never money or rates, never the team's people beyond the names on those bookings; not those bookings'
+  chats, which are not built for them yet; changes nothing; takes a seat; the team's chat only if the admin ticks it, which also shows them the member list) or a **guest** (read-only, the
+  pages the admin ticks, never Money, and bookings the admin picks, for up to 90 days, then taken out by themselves;
+  free, at most 5 at once). Set in the invitation and later in the member's **Role and sharing**. Their devices are
+  given only the keys of what they may see, and the bookings shared with them are sealed to their devices by the admin's
+  Vdex, at most a minute after a change while the admin's Vdex is open. Roles can be given only once every device in the
+  team runs a Vdex that reads them. A freelancer is in one team at a time, like everyone (decision 7).
 - **A person can add at most about 4 devices in one day**: each new device needs a sign-in code, and an address gets 4
   codes a day (for a team that has not paid, its addresses together get 3 codes a day), and the service's share of
   codes for the day can run out for everyone. The screens say so, and when to try again.
@@ -486,6 +497,15 @@ they wait for it to open.
   lists (6, 12, 18, 24 or 36; 12 unless changed), and may tick **Archive automatically to my Google Drive**: then the
   admin's own Vdex archives what waits by itself, once a day at most, whenever it opens the team while Google Drive is
   still signed in. If Google needs a sign-in, the card says so and waits for a tap.
+- **Activity log.** On the Team page an admin can show the team's activity log: who invited or removed whom, changed
+  pages, created, edited, archived or deleted bookings and other records, added or removed files in chats, changed
+  settings or keeping, and the team's payments, seats and storage. Search it, filter it, and Export CSV. Each device
+  seals its own entries so that only admins' devices can read them; the server cannot. Entries are kept 1 year unless the
+  admin chooses 90 or 180 days or 2 or 3 years (Keeping), at most the newest 20,000 entries or 32 MB. Devices on an
+  older Vdex add no entries of their own: the log still names the bookings and other records they created, edited or
+  deleted (without what changed, and a deleted record's title only when the log saw it created), but not files they add
+  to or remove from chats, archives or keeping changes. An admin who comes back with the recovery key after
+  losing every device reads the log only from then on, unless another admin device still holds the key.
 - **Keeping.** On the Team page the admin chooses how long the team's server keeps chat messages (30 days to 3 years
   after each was last written), photos and files sent in chats (the same), and the notes of archived bookings (1 to 7
   years after archiving); unless changed, everything is kept while the team exists. Once a day the server deletes what is
@@ -494,6 +514,16 @@ they wait for it to open.
 - **"Archive without them".** A booking whose chat or files cannot all go into the copy is skipped; after a second try
   at least a day later the admin may archive it without them. The copy names what was left out, and the server
   deletes that with the rest.
+- **Departments** (Team page → Departments, the admin's) group members, filter People, put a whole department's crew on
+  a booking (Add a department, on the booking's page) and give each a chat. A department's chat is sealed with the
+  team's key like General: everyone in the team can open it, so it is not for secrets kept from the rest of the team.
+- **Select several** (Members, the admin's; Bookings → More, in a team) does one thing to many at once. Each person or
+  booking is changed on its own, so the summary may say some were not done, and why; the rest stand. Archive there
+  marks bookings Archived in the pipeline; it is not the 12-month archive with its copy.
+- **Import** (Members, the admin's; Bookings → More, in a team) brings people or bookings from a CSV or Excel file. The
+  file is read on the device and never sent. Invitations stop at the team's free seats; a large team's import sends
+  only the day's share of invitation emails, and the rest are made without an email: the list at the end names them
+  (Invited, with something left to do), with what to do (Send again tomorrow, a join link, or tell them to sign in).
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

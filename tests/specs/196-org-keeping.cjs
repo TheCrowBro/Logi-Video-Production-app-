@@ -24,9 +24,9 @@ async function ui(org) {
     for (const d of [a, b]) await d.page.evaluate(() => O.stub('keeping'));
     const read = d => d.page.evaluate(() => { const c = document.querySelector('#org-stub .org-keep'); return c ? { lines: [...c.querySelectorAll('.org-keep-line')].map(x => x.textContent), selects: c.querySelectorAll('select').length, save: !!c.querySelector('[data-keep-save]') } : null; });
     let r = await (async () => { for (let i = 0; i < 100; i++) { const x = await read(a); if (x && x.lines.length) return x; await sleep(100); } return read(a); })();
-    ok('the Keeping card says, for each kind, that the team keeps it while it exists; the admin has a choice for each, and Save', r && r.lines.join('|') === 'Chat messages: kept while the team exists.|Photos and files in chats: kept while the team exists.|Notes of archived bookings: kept while the team exists.' && r.selects === 3 && r.save, J(r));
+    ok('the Keeping card says, for each kind, that the team keeps it while it exists (the admins\' activity log a year: spec 221); the admin has a choice for each, and Save', r && r.lines.join('|') === 'Chat messages: kept while the team exists.|Photos and files in chats: kept while the team exists.|Notes of archived bookings: kept while the team exists.|The activity log (admins only): deleted 1 year after they were written.' && r.selects === 4 && r.save, J(r));
     r = await (async () => { for (let i = 0; i < 100; i++) { const x = await read(b); if (x && x.lines.length) return x; await sleep(100); } return read(b); })();
-    ok('…a member sees the same lines and no choice', r && r.lines.length === 3 && r.selects === 0 && !r.save, J(r));
+    ok('…a member sees the same lines and no choice', r && r.lines.length === 4 && r.selects === 0 && !r.save, J(r));
     await a.page.selectOption('#org-stub select[data-keep="chat"]', '90'); await a.page.selectOption('#org-stub select[data-keep="arch"]', '1825');
     await a.page.click('#org-stub [data-keep-save]');
     const got = await (async () => { for (let i = 0; i < 100; i++) { const x = await read(a); if (x && /90 days/.test(x.lines[0])) return x; await sleep(100); } return read(a); })();
@@ -54,7 +54,7 @@ async function ui(org) {
 
     ok('the choices are the privacy notice\'s: chat and files 30 days to 3 years, archived notes 1 to 7 years, 0 meaning while the team exists', proto.KEEP && J(proto.KEEP.chatDays) === '[0,30,90,180,365,730,1095]' && J(proto.KEEP.filesDays) === '[0,30,90,180,365,730,1095]' && J(proto.KEEP.archDays) === '[0,365,730,1095,1825,2555]', J(proto.KEEP));
     r = await bea.api('GET', T + '/keep');
-    ok('every member can see how long the team keeps things: at first, everything while the team exists', r.status === 200 && J(r.body.keep) === J({ chat: 0, files: 0, arch: 0 }), J(r));
+    ok('every member can see how long the team keeps things: at first, everything while the team exists (and the admins\' activity log a year: spec 220)', r.status === 200 && J(r.body.keep) === J({ chat: 0, files: 0, arch: 0, act: 365 }), J(r));
 
     // what the team holds: old words in the general chat, a file in a booking's chat, a booking archived
     const room = 'b.' + (await keys.blindOf(ada.ring.bookings.blind, 'booking:b1'));
@@ -82,7 +82,7 @@ async function ui(org) {
 
     // chat: 30 days
     const set = await keep(ada, await signed(ada, { chat: 30, files: 0, arch: 0 }));
-    ok('the admin sets chat messages to 30 days', set.status === 200 && J(set.body.keep) === J({ chat: 30, files: 0, arch: 0 }), J(set));
+    ok('the admin sets chat messages to 30 days', set.status === 200 && J(set.body.keep) === J({ chat: 30, files: 0, arch: 0, act: 365 }), J(set));
     await sleep(31 * SEC);
     const fresh = await bea.say('g', 'TEAM-SECRET new words', { after: bea.rooms.g });
     const u0 = (await peek()).usage, v0 = (await ada.api('GET', T + '/room/g')).body.v;

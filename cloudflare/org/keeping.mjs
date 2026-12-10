@@ -24,17 +24,20 @@ export const noteKeysOk = keys => (Array.isArray(keys) && keys.length >= 1 && ke
 export function keepNotes(team, k, keys, at) { if (!keys) return; team.sql.exec(NOTES); team.sql.exec('INSERT OR REPLACE INTO keepnote VALUES (?, ?, ?)', k, JSON.stringify(keys), at); }
 
 export const keepOps = {
-  keeping() { return { ...KEEP_NONE, ...(this.kv('keep') || {}) }; },
+  keeping() { return { ...KEEP_NONE, act: KEEP.actDefault, ...(this.kv('keep') || {}) }; }, // (act: the admin activity log's entries, B2 idea 9: a year unless the admin chooses)
   // GET /t/:t/keep: how long the team keeps things (every member may see it). POST, the admin's device, signed over
-  // { t, set, at } with the purpose `keep`: { set: { chat, files, arch } }, each one of KEEP's choices.
+  // { t, set, at } with the purpose `keep`: { set: { chat, files, arch } }, each one of KEEP's choices; a newer Vdex adds
+  // `act` (the activity log, B2 idea 9), and an older one's set, without it, leaves the activity log's setting as it is.
   async op_keep(b, x) {
     if (b.set === undefined) { this.count(this.device(x)); return { keep: this.keeping() }; }
     const me = this.count(this.admin(x)), s = b.set;
-    if (!s || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).length !== 3 || !KEEP.chatDays.includes(s.chat) || !KEEP.filesDays.includes(s.files) || !KEEP.archDays.includes(s.arch) || !isInt(b.at)) refuse('bad-request');
-    if (!(await verifySig(me.sign, 'keep', { t: this.tid, set: { chat: s.chat, files: s.files, arch: s.arch }, at: b.at }, b.sig))) refuse('forbidden');
-    this.put('keep', { chat: s.chat, files: s.files, arch: s.arch });
+    const act = s && typeof s === 'object' && Object.prototype.hasOwnProperty.call(s, 'act'); // (B2: the activity log's days)
+    if (!s || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).length !== (act ? 4 : 3) || !KEEP.chatDays.includes(s.chat) || !KEEP.filesDays.includes(s.files) || !KEEP.archDays.includes(s.arch) || (act && !KEEP.actDays.includes(s.act)) || !isInt(b.at)) refuse('bad-request');
+    if (!(await verifySig(me.sign, 'keep', { t: this.tid, set: { chat: s.chat, files: s.files, arch: s.arch, ...(act ? { act: s.act } : {}) }, at: b.at }, b.sig))) refuse('forbidden');
+    this.put('keep', { chat: s.chat, files: s.files, arch: s.arch, act: act ? s.act : this.keeping().act });
     this.put('kept', null); // a new rule is looked at in the next minute, not tomorrow
     this.state.waitUntil(this.wake(Date.now() + MIN).catch(() => {}));
+    if (this.actTake) this.actTake(b.act, null, me.did); // its activity entry (activity.mjs)
     return { keep: this.keeping() };
   },
   // The alarm's part (team.mjs tick()): → when it wants the alarm again, or null when the team keeps everything.

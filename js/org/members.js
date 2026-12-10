@@ -13,6 +13,7 @@ import { scopesOf } from './log.js';
 import * as outbox from './outbox.js';
 import { safetyCode } from './keys.js';
 import { css, storeApp } from './where.js';
+import * as D from './depts.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
@@ -384,16 +385,19 @@ function notSavedRow(team, i, redraw, acts = true) {
 }
 
 /* ------------------------------------------------ members ------------------------------------------------ */
-const stateWords = m => (m.role === 'admin' ? 'Admin' : m.state === 'invited' ? (m.link === true ? 'Join link, not used yet' : 'Invited') : 'Member');
+const stateWords = m => (m.role === 'admin' ? 'Admin' : m.state === 'invited' ? (m.link === true ? 'Join link, not used yet' : 'Invited') + (ROLE_WORD[m.role] ? ' as ' + ROLE_WORD[m.role].toLowerCase() : '') : ROLE_WORD[m.role] ? ROLE_WORD[m.role] + (m.until ? ' until ' + dateOf(m.until) : '') : 'Member');
+const ROLE_WORD = { freelancer: 'Freelancer', guest: 'Guest' }; // (B2: js/org/roles-ui.js)
+const roles = () => import('./roles-ui.js');
 const until = m => (m.exp ? ` · waits until ${dateOf(m.exp)}` : '');
 // The Members card: everyone's name and role, for every member (DOC-8); the admin also sees invitations, and Invite.
 export function membersCard(team, redraw) {
-  const admin = team.can('admin') && !out(team), all = team.members(), people = all.filter(m => m.state !== 'invited'), invited = all.filter(m => m.state === 'invited');
+  const admin = team.can('admin') && !out(team), all = team.members(), people = D.filtered(team, all.filter(m => m.state !== 'invited')), invited = all.filter(m => m.state === 'invited');
   const open = m => h('button', { class: 'org-person', type: 'button', 'aria-label': `${m.name || m.email || 'A member'}, ${stateWords(m)}${m.state === 'invited' ? '' : ', ' + plural(m.devices.length, 'device')}. Open`, onclick: () => memberSheet(team, m.mid, redraw) },
     h('span', { class: 'org-person-name' }, m.name || m.email || 'A member', m.mid === team.me.mid ? h('span', { class: 'muted' }, ' (you)') : null),
-    h('span', { class: 'org-person-sub muted small' }, [stateWords(m) + (m.state === 'invited' ? until(m) : ''), m.state === 'invited' ? '' : plural(m.devices.length, 'device'), m.role === 'admin' ? 'every page' : pageList(m.pages)].filter(Boolean).join(' · ')));
+    h('span', { class: 'org-person-sub muted small' }, [stateWords(m) + (m.state === 'invited' ? until(m) : ''), m.state === 'invited' ? '' : plural(m.devices.length, 'device'), m.role === 'admin' ? 'every page' : pageList(m.pages), D.namesOf(team, m).join(', ')].filter(Boolean).join(' · ')));
   return h('section', { class: 'card org-card', 'aria-labelledby': 'org-members-h' },
-    h('div', { class: 'card-row wraps' }, h('h2', { id: 'org-members-h' }, 'Members'), admin ? h('button', { class: 'btn primary', type: 'button', onclick: () => inviteSheet(team, redraw) }, 'Invite') : null),
+    h('div', { class: 'card-row wraps' }, h('h2', { id: 'org-members-h' }, 'Members'), admin ? h('div', { class: 'actions' }, people.length + invited.length > 1 ? h('button', { class: 'btn ghost', type: 'button', 'data-bulk-people': '', onclick: () => import('./bulk.js').then(b => b.peopleSheet(team, redraw), () => toast('Select several could not be loaded. Check the connection and try again.')) }, 'Select several') : null, h('button', { class: 'btn ghost', type: 'button', 'data-import-people': '', onclick: () => import('./import.js').then(m => m.sheet(team, 'people', redraw), () => toast('Import could not be loaded. Check the connection and try again.')) }, 'Import'), h('button', { class: 'btn primary', type: 'button', onclick: () => inviteSheet(team, redraw) }, 'Invite')) : null),
+    D.filterRow(team, redraw),
     h('ul', { class: 'org-people-list' }, people.map(m => h('li', null, open(m)))),
     team.can('admin') && invited.length ? [h('h3', null, 'Invitations'), h('ul', { class: 'org-people-list' }, invited.map(m => h('li', null, open(m))))] : null,
     team.can('admin') ? null : h('p', { class: 'muted small' }, 'Every member of the team can see who is in it, their pages and their devices.'));
@@ -414,14 +418,16 @@ export function memberSheet(team, mid, redraw = () => {}) {
     const acts = [];
     if (admin && m.role !== 'admin') {
       acts.push(h('button', { class: 'btn ghost', type: 'button', onclick: () => pagesSheet(team, m.mid, () => { redraw(); draw(); }) }, 'Change pages'));
+      acts.push(h('button', { class: 'btn ghost', type: 'button', onclick: () => roles().then(R => R.roleSheet(team, m.mid, () => { redraw(); draw(); })).catch(() => toast('This could not be opened. Check the connection and try again.')) }, 'Role and sharing'));
       if (m.state === 'invited') {
         if (m.link !== true) acts.push(act(F, 'Send again', async () => { await resend(team, F, m, () => { redraw(); draw(); }); }, 'btn ghost', { team, email: m.email }));
         acts.push(act(F, 'Cancel the invitation', async () => { await team.admin.uninvite(m.mid); toast(`The invitation to ${title} was cancelled.`); redraw(); F.close(); }, 'btn danger', { team }));
       } else acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => removeMember(team, m.mid, F, redraw) }, 'Remove from the team'));
+      if (m.state !== 'invited') acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => import('./offboard.js').then(O => O.handOverSheet(team, m.mid, F, redraw)).catch(() => toast('This could not be opened. Check the connection and try again.')) }, 'Remove and hand over')); // (B2, idea 10)
     }
     F.step(title,
       h('p', null, [m.email && m.email !== title ? m.email : '', stateWords(m) + (m.state === 'invited' ? until(m) : '')].filter(Boolean).join(' · ')),
-      h('h3', null, 'Pages'), h('p', null, m.role === 'admin' ? 'Every page: the admin has them all.' : pageList(m.pages)),
+      h('h3', null, 'Pages'), h('p', null, m.role === 'admin' ? 'Every page: the admin has them all.' : m.role === 'freelancer' ? 'No pages: only the bookings shared with them' + (m.chat ? ', and the team’s chat.' : '.') : pageList(m.pages) + (m.role === 'guest' ? ', and the bookings shared with them. Read-only.' : '')),
       m.state === 'invited' ? (m.link === true ? h('p', { class: 'muted small' }, 'They join with the link you made. It works once.') : h('p', { class: 'muted small' }, 'They are added the next time someone in the team has Vdex open, after they sign in.')) : [
         h('h3', null, 'Devices'),
         devices.length ? h('ul', { class: 'org-list' }, devices) : h('p', { class: 'muted' }, 'No devices.'),
@@ -452,7 +458,7 @@ function offerLink(team, F, m, after) {
     h('p', null, `${m.email} has too many invitations waiting, so this one was not emailed. Send them the link instead: Vdex cancels this invitation and makes one with a join link, with the same pages.`),
     h('div', { class: 'actions' }, act(F, 'Make a join link instead', async () => {
       await team.admin.uninvite(m.mid);
-      const r = await team.admin.invite({ email: m.email, name: m.name, pages: m.pages, link: true, mail: false });
+      const r = await team.admin.invite({ email: m.email, name: m.name, pages: m.pages, link: true, mail: false, ...(ROLE_WORD[m.role] ? { role: m.role, chat: !!m.chat, days: 7 } : {}) });
       after(); showLink(team, F, { email: m.email, name: m.name }, r.link);
     }, 'btn primary', { team, email: m.email, name: m.name }), closeBtn(F, 'Not now')));
 }
@@ -487,11 +493,15 @@ export function inviteSheet(team, redraw = () => {}) {
   const email = h('input', { id: 'org-invite-email', type: 'email', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, maxLength: 254 });
   const name = h('input', { id: 'org-invite-name', type: 'text', autocomplete: 'off', maxLength: LIMITS.nameChars });
   const pages = ticks(DEFAULT_PAGES, 'org-invite-');
+  // The role (B2): a freelancer has no page; a guest the pages ticked (never Money) for 7 days, changed after in Role and sharing.
+  const role = h('select', { id: 'org-invite-role' }, [['member', 'Member'], ['freelancer', 'Freelancer'], ['guest', 'Guest, for 7 days']].map(([v, t]) => h('option', { value: v }, t)));
+  role.addEventListener('change', () => { pages.el.hidden = role.value === 'freelancer'; });
   const read = () => {
     const e = email.value.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { email.focus(); throw said('Type their email address.'); }
-    const p = pages.get(); if (!p.length) throw said('Tick at least one page.');
-    return { email: e, name: name.value.trim(), pages: p };
+    const r = role.value, p = r === 'freelancer' ? [] : pages.get().filter(x => r !== 'guest' || x !== 'money'); if (!p.length && r === 'member') throw said('Tick at least one page.');
+    if (r !== 'member' && !team.rolesReady) throw said('Every device in the team must be on the newest Vdex before you can add a freelancer or a guest. Ask your members to open Vdex and let it update, then try again.');
+    return { email: e, name: name.value.trim(), pages: p, ...(r !== 'member' ? { role: r, days: 7 } : {}) };
   };
   const ctx = () => { const e = email.value.trim().toLowerCase(), m = team.members().find(x => x.email === e); return { team, email: e, name: m ? m.name || m.email : '' }; };
   // (`act` takes ctx itself, read when a refusal comes, so the words name who was typed.)
@@ -506,7 +516,7 @@ export function inviteSheet(team, redraw = () => {}) {
   const viaEmail = async () => {
     const p = read();
     let prep;
-    try { prep = await team._.req('invitePrepare', { body: { email: p.email } }); } catch (e) { if (refused(e)) return; throw e; }
+    try { prep = await team._.req('invitePrepare', { body: { email: p.email, ...(p.role === 'guest' ? { role: 'guest' } : {}) } }); } catch (e) { if (refused(e)) return; throw e; }
     if (!prep.mail) {
       F.step('The email can’t be sent today',
         h('p', null, `Vdex has sent all the invitation emails it can today, so no email will go to ${p.email}.`),
@@ -532,6 +542,7 @@ export function inviteSheet(team, redraw = () => {}) {
   F.step('Invite someone',
     field('org-invite-email', 'Their email address', email),
     field('org-invite-name', 'Their name', name, 'Only your team sees it.'),
+    field('org-invite-role', 'Role', role, 'A freelancer sees only the bookings they are crewed on; a guest only what you share, read-only. Set it later in Role and sharing.'),
     pages.el,
     h('div', { class: 'org-ways' },
       h('div', { class: 'org-way' }, act(F, 'Email an invitation', viaEmail, 'btn primary', ctx), h('p', { class: 'muted small' }, 'They are added the next time someone in the team has Vdex open.')),
@@ -723,3 +734,5 @@ function typeBack(team, F, secret) {
     field('org-new-key-back', 'Your new recovery key', box),
     h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => showKey(team, F, secret) }, 'Show the key again')));
 }
+// (for js/org/roles-ui.js, B2)
+export { ticks, field, closeBtn, keysSaid };

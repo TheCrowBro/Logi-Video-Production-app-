@@ -27,10 +27,11 @@ import * as outbox from './outbox.js';
 import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
-import { SMALLER_LEVELS, FILE_READS } from './proto.js';   // Make smaller (§9.6.1)
+import { SMALLER_LEVELS, FILE_READS, ROLE_READS } from './proto.js';   // Make smaller (§9.6.1)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
 import { merge3, MergeError } from './merge3.js';
+import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
 
 const { ApiError } = api, { CacheError } = idb;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -159,6 +160,10 @@ function makeTeam(x) {
     get name() { return x.name; },
     get smaller() { return x.smaller || SMALLER_LEVELS[0]; },   // the team's level for photos and files (team:main; §9.6.1)
     // May a file be packed and carry its hash? Only once every device of the team has said it reads them (§9.6.1).
+    // May a freelancer or guest be given? Only once every device of the team has said it reads them (B2, §13.6).
+    get rolesReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROLE_READS)); },
+    // What is shared with this device's freelancer or guest (B2, §13.7): the bookings, opened, by date.
+    shared: () => [...(x.shared || new Map()).values()].map(v => clone(v.content)).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.title).localeCompare(String(b.title))),
     get packs() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= FILE_READS)); },
     get me() { const m = mine(); return { mid: x.mid(), did: x.me.did, role: m ? m.role : null, pages: m ? (m.role === 'admin' ? [...PAGES] : [...m.pages]) : [], safety: x.safety.get(x.me.did) || '' }; },
     get state() { return x.state; },
@@ -180,12 +185,15 @@ function makeTeam(x) {
     members() {
       const st = x.state, out = Object.keys(st.members).filter(mid => st.members[mid].state !== 'gone').map(mid => {
         const m = st.members[mid], d = x.dir.get(mid) || {};
-        return { mid, name: d.name || '', email: d.email || '', role: m.role, pages: m.role === 'admin' ? [...PAGES] : [...m.pages], state: m.state, ...(m.exp ? { exp: m.exp } : {}), ...(m.link ? { link: !m.link.used } : {}),
+        return { mid, name: d.name || '', email: d.email || '', depts: d.depts ? [...d.depts] : [], role: m.role, pages: m.role === 'admin' ? [...PAGES] : [...m.pages], state: m.state, ...(m.exp ? { exp: m.exp } : {}), ...(m.link ? { link: !m.link.used } : {}),
+          ...(m.until ? { until: m.until } : {}), ...(m.chat ? { chat: true } : {}), ...(typeof d.crew === 'string' && d.crew ? { crew: d.crew } : {}), ...(Array.isArray(d.shares) ? { shares: [...d.shares] } : {}), // (B2)
           devices: Object.keys(m.devices).map(did => ({ did, label: (x.devs.get(did) || {}).label || '', kind: (x.devs.get(did) || {}).kind || '', safety: x.safety.get(did) || '', me: did === x.me.did })) };
       });
       return out.sort((a, b) => (a.role === 'admin' ? -1 : b.role === 'admin' ? 1 : 0));
     },
     member(mid) { return t.members().find(m => m.mid === mid) || (x.dir.has(mid) ? { mid, name: x.dir.get(mid).name, email: x.dir.get(mid).email, role: 'member', pages: [], state: 'gone', devices: [] } : null); },
+    // The team's departments (B2, idea 8; team:main `depts`): [{ id, name, crew }], as this device last assembled them.
+    depts: () => clone(x.depts || []),
     head: () => ({ n: x.head.n, h: x.head.h }),
     on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); x.listeners[event].add(fn); return () => x.listeners[event].delete(fn); },
     notices: () => x.notices.map(n => ({ ...n })),
@@ -225,10 +233,14 @@ function makeTeam(x) {
     // while the team exists. null: offline.
     async keeping() { try { return (await x.req('keep', { quiet: true })).keep; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'server', 'not-ready', 'closed'].includes(e.code)) return null; throw e; } },
     admin: {
-      async invite({ email, name: person = '', pages = [], link = false, mail = true }) {
-        const prep = await x.req('invitePrepare', { body: { email } }), mid = newMid(), made = link ? await newLink({ tid: x.tid, mid }) : null, grant = cleanPages(pages);
-        const r = await logOp(() => ({ op: 'invite', body: { mid, ah: prep.ah, pages: grant, exp: Date.now() + LIMITS.invitationDays * TIMES.day - 60e3, ...(made ? { link: made.pub } : {}) },
-          extra: { ...(made ? { pack: made.pack, wraps: next => x.sync.wrapsFor(next, scopesFor('member', grant).flatMap(s => Object.keys((x.ring[s] || { keys: {} }).keys).map(Number).sort((a, b) => b - a).map(e => ({ s, e, to: 'link:' + mid }))).slice(0, LIMITS.wrapsBatch)) } : {}), ...(mail && prep.mail ? { mail: { mid, email } } : {}) } }));
+      // `role`, `chat`, `days` (B2): a freelancer (no page; the team's chat if `chat`) or a guest (the pages given, for
+      // `days`); given only once every device of the team reads them (t.rolesReady).
+      async invite({ email, name: person = '', pages = [], link = false, mail = true, role = 'member', chat = false, days = 0 }) {
+        const grant = roleGrant({ role, pages, chat, days });
+        if (grant.role && !t.rolesReady) throw new ApiError('roles', { status: 409 });
+        const prep = await x.req('invitePrepare', { body: { email, ...(grant.role === 'guest' ? { role: 'guest' } : {}) } }), mid = newMid(), made = link ? await newLink({ tid: x.tid, mid }) : null;
+        const r = await logOp(() => ({ op: 'invite', body: { mid, ah: prep.ah, ...grant, exp: Date.now() + LIMITS.invitationDays * TIMES.day - 60e3, ...(made ? { link: made.pub } : {}) },
+          extra: { ...(made ? { pack: made.pack, wraps: next => x.sync.wrapsFor(next, scopesFor(grant.role || 'member', grant.pages, grant.chat).flatMap(s => Object.keys((x.ring[s] || { keys: {} }).keys).map(Number).sort((a, b) => b - a).map(e => ({ s, e, to: 'link:' + mid }))).slice(0, LIMITS.wrapsBatch)) } : {}), ...(mail && prep.mail ? { mail: { mid, email } } : {}) } }));
         write('dir:' + mid, { name: String(person).slice(0, LIMITS.nameChars), email: String(email).trim().toLowerCase(), updatedAt: Date.now() });
         // mail: 'sent', 'cap' (the day's emails are used up) or 'full' (the address holds too many invitations already:
         // this one is not shown to them when they sign in and no email went; the link is the way), '' when none was asked for.
@@ -236,7 +248,12 @@ function makeTeam(x) {
       },
       async resend(mid) { const d = x.dir.get(mid); if (!d || !d.email) throw new ApiError('not-found', { status: 404 }); const r = await x.req('inviteResend', { body: { mid, email: d.email } }); return { sent: r.sent !== false, left: r.left, mail: r.mail || 'sent' }; },
       uninvite: mid => logOp(() => ({ op: 'uninvite', body: { mid } })).then(() => true),
-      pages: (mid, pages) => logOp(() => ({ op: 'pages', body: { mid, pages: cleanPages(pages) } })).then(() => true),
+      // A member's pages, as they are in their role (a freelancer or guest keeps theirs: B2).
+      pages: (mid, pages) => logOp(s => { const m = s.members[mid] || {}; return { op: 'pages', body: { mid, ...roleGrant({ role: m.role, pages, chat: m.chat, until: m.until }) } }; }).then(() => true),
+      // A member's role, pages and the rest of it at once (B2): { role, pages, chat, days }.
+      async role(mid, g) { const grant = roleGrant(g); if (grant.role && !t.rolesReady) throw new ApiError('roles', { status: 409 }); await logOp(() => ({ op: 'pages', body: { mid, ...grant } })); return true; },
+      // Who a freelancer is on the crew list, and the bookings shared with a freelancer or guest (B2, §13.7): dir:<mid>.
+      async link(mid, { crew, shares }) { const d = effOf(x, 'dir:' + mid) || {}; write('dir:' + mid, { ...d, ...(crew !== undefined ? { crew: crew || '' } : {}), ...(shares !== undefined ? { shares: [...new Set(shares)].slice(0, LIMITS.sharesPerMember) } : {}), updatedAt: Date.now() }); return true; },
       remove: mid => logOp(() => ({ op: 'remove', body: { mid } })).then(() => true),
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
       // Letting a device in by the admin's own tap (strict mode, and the admin's own second device): `req` is the
@@ -256,7 +273,8 @@ function makeTeam(x) {
         if (!b) throw new ApiError('not-found', { status: 404 });
         // (keys: the note's and the money part's server keys, so the team's keeping rule can delete them later: idea 25)
         const keys = [await blindOf(x.ring.bookings.blind, 'arch:' + id), x.ridKey.get('bmoney:' + id)].filter(Boolean);
-        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, v, keys, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v, keys }) } });
+        const entry = await act.seal(x, [{ op: 'archive', k: 'booking', r: id, t: String(b.title || '').slice(0, 80), x: { how } }]); // (B2, idea 9)
+        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, v, keys, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v, keys }), ...(entry ? { act: entry } : {}) } });
         write('arch:' + id, { id, title: b.title || '', client: b.client || '', date: b.date || '', endDate: b.endDate || '', where: String(where).slice(0, 200), at, size, updatedAt: at });
         for (const gone of [rid, 'bmoney:' + id]) { const gk = x.ridKey.get(gone), g = gk ? x.rows.get(gk) : null; if (g && g.ok && g.body) { x.local.set(gone, { body: null, text: 'gone', base: { ver: g.ver, body: g.body }, at }); outbox.record(t, gone); } }
         sync.assemble(t); await x.run(() => x.sync.archived());
@@ -265,10 +283,17 @@ function makeTeam(x) {
       },
       async refuse(did) { await x.req('joinRefuse', { body: { did } }); x.waiting.delete(did); t.seen('join:' + did); return true; },
       settings: ({ admit }) => logOp(() => ({ op: 'settings', body: { admit } })).then(() => true),
+      // Departments (B2, idea 8): the list (in team:main, beside the team's name: a team record of another id would be
+      // refused by an older Vdex), and the departments one member is in (in their dir record,
+      // beside their name and address, so each member is a write of its own).
+      async depts(list) { write('team:main', { ...(effOf(x, 'team:main') || {}), depts: clone(list), updatedAt: Date.now() }); return true; },
+      async inDepts(mid, ids) { const d = effOf(x, 'dir:' + mid); if (!d) throw new ApiError('not-found', { status: 404 }); write('dir:' + mid, { ...d, depts: [...new Set(ids)], updatedAt: Date.now() }); return true; },
       // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
       // How long the server keeps things (idea 25), signed by this device: { chat, files, arch }, each one of KEEP's choices.
-      async keeping({ chat, files, arch }) { const set = { chat, files, arch }, at = Date.now(); return (await x.req('keep', { body: { set, at, sig: await x.me.sign('keep', { t: x.tid, set, at }) } })).keep; },
+      async keeping({ chat, files, arch, act: a }) { const set = { chat, files, arch, ...(a !== undefined ? { act: a } : {}) }, at = Date.now(), entry = await act.seal(x, [{ op: 'keep', k: 'team', r: 'keep', t: 'Keeping', x: set }]); return (await x.req('keep', { body: { set, at, sig: await x.me.sign('keep', { t: x.tid, set, at }), ...(entry ? { act: entry } : {}) } })).keep; }, // (act: the activity log's days, and its entry: B2, idea 9)
       async archiveRule({ auto, months }) { const body = { ...(effOf(x, 'team:main') || {}) }; body.archive = archiveRule({ archive: { auto: auto === true, months: Number(months) } }); body.updatedAt = Date.now(); write('team:main', body); return true; },
+      // The team's activity key (B2, idea 9: js/org/activity.js), in the same record as its name.
+      async actKey(a) { write('team:main', { ...(effOf(x, 'team:main') || {}), act: a, updatedAt: Date.now() }); return true; },
       async rename(text) { write('team:main', { ...(effOf(x, 'team:main') || {}), name: String(text).slice(0, 200), updatedAt: Date.now() }); return true; },   // on what waits to go, if anything does (its level)
       // The team's level for photos and files (Make smaller, §9.6.1), in the same record as its name.
       async smaller(level) { if (!SMALLER_LEVELS.includes(level)) throw new ApiError('bad-request', { status: 400 }); write('team:main', { ...(effOf(x, 'team:main') || {}), smaller: level, updatedAt: Date.now() }); x.smaller = level; return true; },
@@ -293,7 +318,7 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: FILE_READS, updatedAt: Date.now() }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: ROLE_READS, updatedAt: Date.now() }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -302,7 +327,7 @@ function makeTeam(x) {
   // when it brought something (an edit or a deletion moves no number, so no pull would say so).
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
-  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping']);
+  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link', 'depts', 'inDepts']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
 }
@@ -505,6 +530,7 @@ async function begin(t) {
   const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (x.leader && !x.gone && !x.stopped) { live.connect(t); outbox.drain(t).catch(oops); } } }) : () => {};
   x.offs.push(onLock);
   x.offs.push(t.on('sync', () => reads(t)));   // this device says what it reads, once the team is in (Make smaller, §9.6.1)
+  x.offs.push(t.on('sync', () => shared(t)));  // bookings shared with freelancers and guests (B2, §13.7)
   const unload = e => { if (x.out && x.out.busy()) { e.preventDefault(); e.returnValue = ''; } };   // a change is still on its way into the cache
   addEventListener('beforeunload', unload); x.offs.push(() => removeEventListener('beforeunload', unload));
   x.locked = lock.isLocked();
@@ -578,11 +604,28 @@ export function show(on) {
 }
 // A device updated from an older Vdex says in its own record what it reads (Make smaller, §9.6.1): once a whole pull is
 // in (so its record, if it has one, is held), by the tab that leads, once each time the team is opened here.
+// Bookings shared with freelancers and guests (B2, §13.7): shares.js is loaded only by a team that has one. The admin's
+// device puts and takes away what each should have, at most once a minute; theirs opens what is shared with it.
+let sharesJs = null;
+// What a role's entry names (B2): a member's pages only; a freelancer no page (and `chat`); a guest pages and an end.
+function roleGrant({ role = 'member', pages = [], chat = false, days = 0, until = 0 }) {
+  if (role === 'freelancer') return { role, pages: [], ...(chat ? { chat: true } : {}) };
+  if (role === 'guest') return { role, pages: cleanPages(pages).filter(p => p !== 'money'), until: until || Date.now() + Math.min(LIMITS.guestDays, Math.max(1, Math.floor(Number(days)) || 7)) * TIMES.day - 60e3 };
+  return { pages: cleanPages(pages) };
+}
+function shared(t) {
+  const x = t._;
+  if (!x.leader || x.gone || x.stopped || !Object.values(x.state.members).some(m => m.state !== 'gone' && (m.role === 'freelancer' || m.role === 'guest'))) return;
+  if (x.role() === 'admin') { if (x.shareBusy || Date.now() - (x.shareAt || 0) < 60e3) return; x.shareAt = Date.now(); } // (a test sets shareAt to 0 to run it now)
+  x.shareBusy = true;
+  (sharesJs || (sharesJs = import('./shares.js'))).then(S => x.run(async () => { if (x.role() === 'admin') await S.reconcile(x); else if (await S.pull(x)) x.emit('change', { shared: true }); }))
+    .catch(oops).finally(() => { x.shareBusy = false; });
+}
 function reads(t) {
   const x = t._, rid = 'dev:' + x.me.did, body = effOf(x, rid);
-  if (x.readsSaid || !x.leader || x.gone || !x.full.team || !x.scopes().includes('team')) return;
+  if (x.readsSaid || !x.leader || x.gone || !x.full.team || !x.scopes().includes('team') || !mayWriteKind(x.role(), 'dev')) return;
   x.readsSaid = true;
-  if (body && (Number(body.reads) || 0) >= FILE_READS) return;
+  if (body && (Number(body.reads) || 0) >= ROLE_READS) return;
   t.my.label(body ? body.label || '' : '').catch(oops);
 }
 // The first things a device writes into a team it has just opened: its own label, and for the one who started it,

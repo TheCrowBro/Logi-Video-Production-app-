@@ -111,6 +111,8 @@ const TEAM_OPS = {
   keep: { op: 'keep' }, // (B1: keeping.mjs)
   space: { op: 'space' }, // (B1: usage.mjs)
   digest: { op: 'digest' }, // (B1: digest.mjs)
+  shares: { op: 'shares', q: ['since', 'all'] }, // (B2: shares.mjs)
+  activity: { op: 'activity', q: ['before', 'limit'] }, // (B2: activity.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');
