@@ -356,7 +356,9 @@ async function summary(m, s, t) {
 // Computers that come into free seats the buyer paid for are not sharing: an `add` counts only when it takes the seat
 // of a computer let go that week (`free`, worker.mjs release), and the threshold grows with the code's seats.
 const CODE_EVENTS = new Set(['add', 'swap', 'stale', 'free']);
-const on = env => modeOf(env) !== 'off' && !!env.METER;
+// The check of desktop codes reaches every desktop buyer, who agreed only to the main terms and privacy policy, so it
+// has a switch of its own (ORG_CODE_CHECK=on), turned on once privacy.html and terms.html describe it (§10.13).
+const on = env => modeOf(env) !== 'off' && !!env.METER && String(conf(env, 'ORG_CODE_CHECK') || '').trim() === 'on';
 export async function codeSeat(env, ref, ev, tag, mail, seats) {
   if (!on(env)) return;
   try { await meter(env, 'code-note', { ref, ev, tag: cleanTag(tag), ...(Number.isSafeInteger(seats) ? { seats } : {}), ...(mail ? { mail: await sealText(env, String(mail).trim().toLowerCase()) } : {}) }); } catch { /* the check is never in the way of a licence */ }

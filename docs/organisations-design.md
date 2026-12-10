@@ -2273,7 +2273,8 @@ phone or tablet (`play`, `ios`) is weak, and counts only on `checkClashDaysWeak`
 | `seats` | members taken out and new members let in, at least `checkSwapMin` (3) and `checkSwapShare` (30 %) of the seats each way, or `checkReturns` (2) people taken out and let in again | a team's normal comings and goings are one or two people a week; the admin's doing, so the admin is the member it is about |
 | `paid` | more members than seats with no over-seats notice running, stored more than `checkQuotaOver` (105 %) of the quota while trial or paid, or counted paid with its last period ended 2 days ago | the server's or Stripe's mistake as often as anyone's: it never bans |
 
-For a desktop licence code (worker.mjs `takeSeat()`, only while `ORG` is on): `checkCodeNew` (3) computers, and at
+For a desktop licence code (worker.mjs `takeSeat()`, only while `ORG` is on and `ORG_CODE_CHECK` is `on`: it reaches every
+desktop buyer, who agreed only to terms.html and privacy.html, so it waits until those describe it): `checkCodeNew` (3) computers, and at
 least `checkCodeShare` (30 %) of the code's seats, coming onto the code in a week past its first week in place of
 others (a swap when full, or an `add` into a seat let go that week: release notes `free`), or `checkCodeCopies` (2)
 copies of one installation (the `stale` answer). A computer put into a seat that was free is not noted at all: using

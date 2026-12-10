@@ -15,7 +15,7 @@ const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const J = v => String(JSON.stringify(v)).slice(0, 600);
 const want = g => !process.env.ORG154 || process.env.ORG154.includes(g);
 const DAY = 86400e3, WEEK = 7 * DAY, HOUR = 3600e3;
-const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000' };
+const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_CODE_CHECK: 'on' };
 
 (async () => {
   const stops = [];

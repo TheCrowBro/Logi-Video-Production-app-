@@ -6,6 +6,8 @@
 //   b  a code found four weeks in a row loses every computer that came on in those four weeks, as its email says
 //   c  a warning that cannot be sent (no notice left in the day, Resend failing) is owed and sent later, and no ban
 //      comes while it is owed
+//   d  desktop codes are checked only once ORG_CODE_CHECK is on (privacy.html and terms.html describe it), not merely
+//      because organisations are
 // ORG156=<letters> runs some groups only.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -15,7 +17,7 @@ const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const J = v => String(JSON.stringify(v)).slice(0, 600);
 const want = g => !process.env.ORG156 || process.env.ORG156.includes(g);
 const DAY = 86400e3, WEEK = 7 * DAY, HOUR = 3600e3;
-const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000' };
+const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_CODE_CHECK: 'on' };
 
 (async () => {
   const stops = [];
@@ -98,6 +100,19 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000' };
       await week(); const r5 = await check(ref);
       ok('…once it is sent, the next week found bans as before', mails(email).length >= 2 && !!r5 && r5.banned === 1, J([r5, mails(email).length]));
       await admin({ op: 'lift', ref });
+    }
+
+    /* ---------------------------------------- d ---------------------------------------- */
+    if (want('d')) {
+      await org.set({ vars: { ORG_CODE_CHECK: '' } });
+      await at(0);
+      const email = 'undisclosed@buyer.example', code = await codeFor(email, 3), ref = refOf();
+      for (const n of [300, 301, 302]) await act(code, n);
+      await at(skew + 8 * DAY);
+      let next = 303; for (let i = 0; i < 3; i++) { await rel(code, 300 + i); await act(code, next++); }
+      const r = await row(ref);
+      await org.set({ vars: { ORG_CODE_CHECK: 'on' } });
+      ok('with organisations on but ORG_CODE_CHECK not set, no desktop code is noted at all (its buyers were not told of the check)', !r && !mails(email).length, J(r));
     }
 
     const lines = stops.flatMap(h => h.logs.map(l => l.message)).join('\n');
