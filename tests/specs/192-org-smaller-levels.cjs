@@ -183,7 +183,7 @@ async function levelsGroup(browser, org) {
     const sel = box.querySelector('select');
     return { level: O.team.smaller, value: sel.value, options: [...sel.options].map(o => o.value + ':' + o.textContent), label: box.querySelector('label').textContent, hint: box.querySelector('.muted').textContent, labelled: sel.labels.length };
   });
-  ok('a new team makes files smaller at Standard; the admin’s row in Team settings offers Standard, High and Original, labelled, and says what each keeps', r.level === 'standard' && r.value === 'standard' && r.options.length === 3 && /^standard:Standard/.test(r.options[0]) && /^high:High/.test(r.options[1]) && /^original:Original/.test(r.options[2]) && r.labelled === 1 && /where a photo was taken/i.test(r.hint) && /storage/.test(r.hint), r);
+  ok('a new team makes files smaller at Standard; the admin’s row in Team settings offers Standard, High (up to 4,096 pixels: never “full size”, which a 50 MP photo is not) and Original, labelled, and says what each keeps', r.level === 'standard' && r.value === 'standard' && r.options.length === 3 && /^standard:Standard/.test(r.options[0]) && /^high:High\b.*up to 4,096 px/.test(r.options[1]) && !/full size/.test(r.options[1]) && /^original:Original/.test(r.options[2]) && r.labelled === 1 && /where a photo was taken/i.test(r.hint) && /storage/.test(r.hint), r);
   ok('…and Team settings (js/pages/team.js) carries that row', /levelRow\(T, redraw\)/.test(fs.readFileSync(path.join(ROOT, 'js/pages/team.js'), 'utf8')));
   r = await b.page.evaluate(async () => ({ level: O.team.smaller, set: await O.try(() => O.team.admin.smaller('original')) }));
   ok('a member cannot set the team’s level', r.level === 'standard' && r.set.err && r.set.err.code === 'forbidden', r);

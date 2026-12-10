@@ -6,7 +6,7 @@ import { SMALLER_LEVELS } from './proto.js';
 
 export const LEVEL_WORDS = Object.freeze({
   standard: 'Standard: smallest, for sharing',
-  high: 'High: photos at full size, finer',
+  high: 'High: finer, up to 4,096 px',   // (LEVEL.high.edge: a 48 MP photo is drawn smaller)
   original: 'Original: every file as it was',
 });
 const options = value => SMALLER_LEVELS.map(l => h('option', { value: l, selected: l === value }, LEVEL_WORDS[l]));
