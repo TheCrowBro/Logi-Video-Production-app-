@@ -22,6 +22,13 @@ const without = (o, k) => { const out = { ...(o || {}) }; delete out[k]; return 
 export function plan(db, { from }) {
   return { bookings: (db.bookings || []).filter(b => from && open(b) && Array.isArray(b.crew) && b.crew.includes(from)).map(b => b.id) };
 }
+// The crew card that is this member's: the one with their address, or else the one with their name (only when one
+// card alone matches), or their directory link (a freelancer's, §13.6). '' when none is.
+export function cardOf(crew, m) {
+  if (!m) return '';
+  const one = list => (list.length === 1 ? list[0].id : ''), low = v => String(v || '').trim().toLowerCase();
+  return (m.crew && crew.some(c => c.id === m.crew) ? m.crew : '') || (low(m.email) && one(crew.filter(c => low(c.email) === low(m.email)))) || (low(m.name) && one(crew.filter(c => low(c.name) === low(m.name)))) || '';
+}
 // One booking with `from` replaced by `to` on its crew (or taken off, where `to` is there already or none is given),
 // with the call time and status that went with it.
 export function swap(b, from, to) {
@@ -34,17 +41,17 @@ export function swap(b, from, to) {
 }
 
 // The whole action. `step(text)`: said as each part starts. `F`: the sheet, for the keys' wait. → the summary:
-// { bookings, devices, invitation, removed, keys }.
+// { bookings (moved to the card that took the place), off (the person only taken off the crew), devices, invitation, removed, keys }.
 export async function handOver(team, { mid, to, from = '', toCard = '' }, { step = () => {}, F = null } = {}) {
   if (!(store.spaceShown ? store.spaceShown() === team.tid : false)) throw said('Open the team in Vdex first.');
-  const m = team.member(mid), who = (m && (m.name || m.email)) || 'This person', sum = { bookings: 0, devices: 0, invitation: false, removed: false, keys: '' };
+  const m = team.member(mid), who = (m && (m.name || m.email)) || 'This person', sum = { bookings: 0, off: 0, devices: 0, invitation: false, removed: false, keys: '' };
   if (to === mid || (to && !team.member(to))) throw said('Choose who takes over.');
   // 1. Their open bookings, to the member chosen.
   step(`Handing over ${who}’s bookings…`);
-  const p = plan(store.db, { from });
+  const p = plan(store.db, { from }), card = toCard && toCard !== from ? toCard : ''; // (their own card taking their place is none)
   if (p.bookings.length) {
     store.update(d => {
-      for (const b of d.bookings) if (p.bookings.includes(b.id) && b.crew.includes(from)) { Object.assign(b, swap(b, from, toCard)); sum.bookings++; }
+      for (const b of d.bookings) if (p.bookings.includes(b.id) && b.crew.includes(from)) { Object.assign(b, swap(b, from, card)); if (card) sum.bookings++; else sum.off++; }
     });
   }
   // 2. Out of the team: every device, join request and share with the removal, or the invitation cancelled.
@@ -58,7 +65,8 @@ export async function handOver(team, { mid, to, from = '', toCard = '' }, { step
 export function summary(sum, who, toName) {
   const out = [];
   if (sum.bookings) out.push(`${plural(sum.bookings, 'open booking')} moved to ${toName}.`);
-  else out.push('Nothing to hand over.');
+  if (sum.off) out.push(`${who} was taken off the crew of ${plural(sum.off, 'open booking')}: no crew card took their place.`);
+  if (!sum.bookings && !sum.off) out.push('Nothing to hand over.');
   if (sum.removed) out.push(`${who} is no longer in the team${sum.devices ? `, and their ${plural(sum.devices, 'device')} stopped syncing` : ''}.`);
   else if (sum.invitation) out.push(`${who}’s invitation is cancelled.`);
   else out.push(`${who} was already out of the team.`);
@@ -76,11 +84,12 @@ export function handOverSheet(team, mid, from, redraw = () => {}) {
   const others = team.members().filter(o => o.mid !== mid && o.state === 'member' && (o.role === 'admin' || o.role === 'member'));
   const cardSel = (id, chosen) => h('select', { id }, h('option', { value: '' }, 'None'), crew.map(c => h('option', { value: c.id, selected: c.id === chosen }, c.name || 'A person')));
   const toSel = h('select', { id: 'org-ho-to' }, others.map(o => h('option', { value: o.mid }, (o.name || o.email || 'A member') + (o.mid === team.me.mid ? ' (you)' : ''))));
-  const fromCard = cardSel('org-ho-from', m.crew || ''), toCard = cardSel('org-ho-card', (others[0] && others[0].crew) || '');
+  const fromCard = cardSel('org-ho-from', cardOf(crew, m)), toCard = cardSel('org-ho-card', cardOf(crew, others[0]));
   const count = h('p', { class: 'muted small', role: 'status' });
-  const show = () => { const p = plan(db, { from: fromCard.value }); count.textContent = `${plural(p.bookings.length, 'open booking')} to hand over.`; };
-  toSel.addEventListener('change', () => { const o = others.find(x => x.mid === toSel.value); if (o && o.crew) toCard.value = o.crew; });
-  fromCard.addEventListener('change', show); show();
+  const show = () => { const p = plan(db, { from: fromCard.value }); const n = p.bookings.length, card = toCard.value && toCard.value !== fromCard.value;
+    count.textContent = !fromCard.value ? 'Choose their crew card: with none, their bookings stay as they are.' : `${plural(n, 'open booking')} to hand over.` + (n && !card ? ' With no crew card to take their place, they are only taken off the crew.' : ''); };
+  toSel.addEventListener('change', () => { toCard.value = cardOf(crew, others.find(x => x.mid === toSel.value)); show(); });
+  fromCard.addEventListener('change', show); toCard.addEventListener('change', show); show();
   F.step(`Remove ${who} and hand over`,
     h('p', null, `${who}’s place on every open booking goes to the person you choose. Then ${who} is removed with every device, and the keys they held change.`),
     field('org-ho-to', 'Who takes over', toSel),

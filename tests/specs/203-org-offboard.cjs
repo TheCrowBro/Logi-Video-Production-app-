@@ -21,7 +21,7 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     const cmid = await B.joinTeam(org, a, c, 'cleo.offb@example.com', ['bookings', 'crew', 'gear']);
     const day = off => { const d = new Date(); d.setDate(d.getDate() + off); return d.toISOString().slice(0, 10); };
     await a.page.evaluate(async ([bm, d1, d2, d0]) => {
-      O.store.upsert('crew', { id: 'cs', name: 'Sam Leaving', role: 'Sound' }); O.store.upsert('crew', { id: 'cc', name: 'Cleo Staying', role: 'Sound' });
+      O.store.upsert('crew', { id: 'cs', name: 'Sam Leaving', role: 'Sound', email: 'Sam.Offb@example.com' }); O.store.upsert('crew', { id: 'cc', name: 'Cleo Staying', role: 'Sound', email: 'cleo.offb@example.com' });
       O.store.upsert('bookings', { id: 'f1', title: 'TEAM-SECRET next week', date: d1, status: 'Confirmed', crew: ['cs', 'cx'], crewCall: { cs: '08:00' }, crewStatus: { cs: 'Confirmed' }, gear: [], kits: [] });
       O.store.upsert('bookings', { id: 'f2', title: 'TEAM-SECRET next month', date: d2, status: 'Enquiry', crew: ['cs', 'cc'], gear: [], kits: [] });
       O.store.upsert('bookings', { id: 'p1', title: 'TEAM-SECRET last month', date: d0, status: 'Confirmed', crew: ['cs'], gear: [], kits: [] });
@@ -36,8 +36,12 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     r = await a.page.evaluate(async bm => { const M = await import('./js/org/members.js'); M.memberSheet(O.team, bm); await new Promise(res => setTimeout(res, 50)); return [...document.querySelectorAll('.sheet button')].map(x => x.textContent); }, bmid);
     ok('a member\'s sheet offers the admin Remove and hand over', r.includes('Remove and hand over'), r);
     await a.page.click('.sheet button:has-text("Remove and hand over")');
-    r = await until(() => a.page.evaluate(() => { const s = document.querySelector('#org-ho-to'); return s ? { to: [...s.options].map(o => o.textContent), count: document.querySelector('.sheet [role=status]').textContent } : null; }));
-    ok('…which asks who takes over (members, not the person) and says what will move', r && r.to.some(t => /TEAM-SECRET cleo/.test(t)) && !r.to.some(t => /sam/.test(t)) && /0 open bookings/.test(r.count), r);
+    r = await until(() => a.page.evaluate(() => { const s = document.querySelector('#org-ho-to'); return s ? { to: [...s.options].map(o => o.textContent), count: document.querySelector('.sheet [role=status]').textContent, from: document.querySelector('#org-ho-from').value } : null; }));
+    ok('…which asks who takes over (members, not the person) and says what will move, their crew card found by their address', r && r.to.some(t => /TEAM-SECRET cleo/.test(t)) && !r.to.some(t => /sam/.test(t)) && /2 open bookings/.test(r.count) && r.from === 'cs', r);
+    r = await a.page.evaluate(cm => { const s = document.querySelector('#org-ho-to'); s.value = cm; s.dispatchEvent(new Event('change')); return document.querySelector('#org-ho-card').value; }, cmid);
+    ok('…and choosing Cleo chooses her crew card to take the place (by her address)', r === 'cc', r);
+    r = await a.page.evaluate(() => { const s = document.querySelector('#org-ho-card'); s.value = ''; s.dispatchEvent(new Event('change')); const t = document.querySelector('.sheet [role=status]').textContent; s.value = 'cc'; s.dispatchEvent(new Event('change')); return t; });
+    ok('…with no card to take the place, the sheet says Sam is only taken off the crew', /only taken off the crew/.test(r), r);
     await a.page.selectOption('#org-ho-from', 'cs');
     r = await a.page.evaluate(() => document.querySelector('.sheet').textContent);
     ok('…with their crew card chosen: 2 open bookings, and no word of gear anywhere on the sheet', /2 open bookings/.test(r) && !/gear/i.test(r), r);
@@ -71,6 +75,9 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     ok('Cleo\'s device has the booking with her on it', !!r, r);
     r = await until(async () => { await b.page.evaluate(() => O.sync.pull(O.team, { why: 'test' }).catch(() => {})); return b.page.evaluate(() => O.team._.gone || null); });
     ok('Sam\'s device is told it was removed', r === 'removed', r);
+    // ---- no crew card takes the place (none chosen, or the same card): taken off the crew, never 'moved to'
+    r = await a.page.evaluate(async cm => { const OB = await import('./js/org/offboard.js'); const sum = await OB.handOver(O.team, { mid: 'm_nobodyAAAAAAAAAA', to: cm, from: 'cx', toCard: 'cx' }); await O.settle(); return { sum, words: OB.summary(sum, 'Sam', 'Cleo'), f3: O.team.db.bookings.find(x => x.id === 'f3') }; }, cmid);
+    ok('a crew card taking its own place: the person is taken off the crew, and nothing is said to have moved', r.sum.bookings === 0 && r.sum.off === 2 && r.f3.crew.length === 0 && r.words[0] === 'Sam was taken off the crew of 2 open bookings: no crew card took their place.', r);
     for (const d of [a, c]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);

@@ -2580,7 +2580,9 @@ says "Vdex needs a connection the first time you set up a team." (PPL-06.)
 ### 11.8 Remove and hand over (B2, idea 10)
 
 One action on a member's sheet for the admin (`js/org/offboard.js`, loaded only when opened). The admin picks who
-takes over (an admin or member) and which crew card is the person's (preset from the directory link, §13.6). Then, in
+takes over (an admin or member) and which crew card is the person's, and which takes their place (each preset to the
+card with the member's address, else the one card with their name, else the directory link, §13.6; with no card to take
+the place the person is only taken off the crew, and the summary says so rather than "moved"). Then, in
 this order, each step skipping what is already done, so running it again after an interruption finishes the job and
 moves nothing twice:
 
