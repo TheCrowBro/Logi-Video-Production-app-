@@ -46,7 +46,7 @@ const textOf = (kind, body) => { if (body === null || body === undefined) return
 
 function wire(team) {
   const x = team._;
-  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), keepConflict: (rid, fields) => keepConflict(x, rid, fields), archived: () => dropArchived(x), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), billing: (b, o) => keepBilling(x, b, o), Stop };
+  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), keepConflict: (rid, fields) => keepConflict(x, rid, fields), archived: () => dropArchived(x), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), billing: (b, o) => keepBilling(x, b, o), retry: rooms => retryShared(x, rooms), drop: room => dropRoom(x, room), Stop };
   return x;
 }
 
@@ -632,7 +632,9 @@ const chatOf = (x, room) => { let c = x.chats.get(room); if (!c) { c = { read: 0
 const chatOut = c => ({ read: c.read, n: c.n, seq: c.seq, lo: c.lo, hi: c.hi, floors: c.floors, mention: c.mention, ...(c.anchor ? { anchor: c.anchor } : {}) });
 const saveChat = (x, room, t = null) => (t ? t.put('meta', 'chat:' + room, chatOut(chatOf(x, room))) : x.db.put('meta', 'chat:' + room, chatOut(chatOf(x, room))));
 const shown = (x, room, row, inner) => ({ room, seq: row.seq, id: row.id, ver: row.ver, mid: row.mid, at: inner.at, text: inner.text === undefined ? '' : inner.text, mentions: inner.mentions || [], files: inner.files || [], reply: inner.reply || null, edited: inner.edited || null, gone: !has(inner, 'text') && !has(inner, 'files'), sys: inner.sys || null, mine: row.mid === x.mid(), pending: false, failed: false, after: inner.after, by: inner.by });
-const msgCtx = (x, room, over = {}) => { const c = chatOf(x, room); return { tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: () => 0, held: () => null,
+// (roomKey: a booking room's own key, given to a freelancer or guest it is shared with: shares.js, B2)
+const roomKeyOf = (x, room, e) => { const r = x.roomKeys && x.roomKeys.get(room); return r && r.keys[e] ? r.keys[e] : null; };
+const msgCtx = (x, room, over = {}) => { const c = chatOf(x, room); return { tid: x.tid, ring: x.ring, roomKey: (r, e) => roomKeyOf(x, r, e), stateAt: n => stateAt(x, n), floor: () => 0, held: () => null,
   // null: this device has that part of the room and nothing is there. undefined: it has not fetched that part, or what
   // it holds there waits sealed for a key it does not hold yet (nothing can be judged against a place it cannot open).
   heldAt: (r, seq) => { const m = c.msgs.get(seq) || c.bad.get(seq) || (c.anchor && c.anchor.seq === seq ? c.anchor : null); return m ? { id: m.id, mid: m.mid } : c.sealed && c.sealed.has(seq) ? undefined : (c.lo > 0 && seq >= c.lo && seq <= c.hi) || (c.span && seq >= c.span[0] && seq <= c.span[1]) ? null : undefined; },
@@ -700,8 +702,8 @@ async function retrySealed(x) {
   const fresh = x.newKeys, moved = []; x.newKeys = null;
   if (!fresh) return moved;
   for (const room of [...x.chats.keys()]) {
-    const scope = scopeOfRoom(room); if (!fresh.has(scope)) continue;
-    const c = await loadRoom(x, room), ring = x.ring[scope];
+    const scope = scopeOfRoom(room); if (!fresh.has(scope) && !fresh.has(room)) continue;
+    const c = await loadRoom(x, room), ring = x.ring[scope] || (x.roomKeys && x.roomKeys.has(room) ? { keys: x.roomKeys.get(room).keys } : null);
     const waiting = [...new Set([...c.sealed.keys(), ...[...c.bad.entries()].filter(([, b]) => b.why === 'hole').map(([seq]) => seq)])].sort((p, q) => p - q);
     let shownNow = false;
     for (const seq of waiting) {
@@ -715,6 +717,31 @@ async function retrySealed(x) {
     }
     if (shownNow) { tellUnread(x, room); x.emit('change', { rids: [], rooms: [room] }); x.tell({ t: 'in', rooms: [room] }); moved.push(room); }
   }
+  return moved;
+}
+// A freelancer's or guest's device (B2): the shares brought keys for these rooms. What it kept of them is opened again
+// from its cache (it could not be before), what waited sealed for the keys is opened, and what was sealed with the
+// Bookings key, which this device never holds, is fetched again: the admin's device seals such messages again under
+// the room's key (shares.js roomWork). → the rooms that moved.
+async function retryShared(x, rooms) {
+  for (const room of rooms) {
+    const c = x.chats.get(room);
+    if (c) { c.loaded = false; c.msgs.clear(); c.ids.clear(); c.bad.clear(); if (c.sealed) c.sealed.clear(); }
+  }
+  let moved = [];
+  if (rooms.length) { x.newKeys = new Set([...(x.newKeys || []), ...rooms]); moved = await retrySealed(x); }
+  // (every room shared, at most every 5 minutes each: the admin's device seals such messages again after a while)
+  for (const room of x.roomKeys ? x.roomKeys.keys() : []) {
+    if (x.ring.bookings || !x.chats.has(room)) continue;
+    const at = (x.refetchAt || (x.refetchAt = new Map())).get(room) || 0; if (!rooms.includes(room) && Date.now() - at < 300e3) continue;
+    x.refetchAt.set(room, Date.now());
+    const c = await loadRoom(x, room), old = [];
+    for (const seq of c.sealed.keys()) { const row = await x.db.get('msgs', [room, seq]); if (row && !(row.f & 2)) old.push(seq); }
+    let below = Infinity;
+    for (const seq of old.sort((p, q) => q - p)) { if (seq >= below) continue; c.sealed.delete(seq); await x.db.del('msgs', [room, seq]); const got = await fetchPage(x, room, seq + 1, true); below = got.length ? Math.min(...got.map(m => m.seq)) : seq; }
+    if (old.length) { tellUnread(x, room); x.emit('change', { rids: [], rooms: [room] }); if (!moved.includes(room)) moved.push(room); }
+  }
+  if (moved.length) x.tell({ t: 'in', rooms: moved });
   return moved;
 }
 // The part of the room this device holds, [lo, hi], with one more place in it.
@@ -784,7 +811,7 @@ async function dropRoom(x, room) {
 async function takeRooms(x, rooms) {
   const moved = [], arch = await dropArchived(x);                    // (records come first in a pull: a note of archive that came with them counts at once)
   for (const r of rooms) {
-    if (!r || typeof r.room !== 'string' || !scopeOfRoom(r.room) || !scopesOf(x.state, x.me.did).includes(scopeOfRoom(r.room))) continue;
+    if (!r || typeof r.room !== 'string' || !scopeOfRoom(r.room) || !(scopesOf(x.state, x.me.did).includes(scopeOfRoom(r.room)) || (r.room.startsWith('b.') && ['freelancer', 'guest'].includes(roleOf(x.state, x.me.did))))) continue;   // (a booking's room shared with this freelancer or guest: the server lists only those, B2)
     if (arch.has(r.room)) continue;                                  // an archived booking's room: nothing is asked of it again
     const c = chatOf(x, r.room), was = JSON.stringify(chatOut(c));
     c.read = Math.max(c.read, Number(r.read) || 0); c.n = Number(r.n) || 0;

@@ -74,19 +74,22 @@ export function roleSheet(team, mid, after = () => {}) {
 export function sharedCard(el, team) {
   css('people');
   const draw = () => {
-    const list = team.shared(), me = team.me;
+    const list = team.shared(), me = team.me, chats = team.sharedChats ? team.sharedChats() : [], V = window.vdexTeam;
+    // Each booking's chat shared with them (B2): a freelancer reads and writes, a guest reads.
+    const chatBtn = b => { const c = chats.find(x => x.id === b.id); if (!c) return null; const u = V && V.unread ? V.unread(c.room) : { n: 0 }, go = { room: c.room, title: b.title || 'Booking' };
+      return h('button', { class: 'btn ghost small org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => (V && V.openChat ? V.openChat(go) : import('./chat.js').then(m => m.open(go))) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')); };
     el.replaceChildren(h('section', { class: 'card org-card org-shared', 'aria-labelledby': 'org-shared-h' },
       h('h2', { id: 'org-shared-h' }, 'Shared with you'),
-      h('p', { class: 'muted small' }, me.role === 'guest' ? 'What the admin shared with you. You can look, not change.' : 'The bookings you are crewed on.'),
+      h('p', { class: 'muted small' }, me.role === 'guest' ? 'What the admin shared with you, with each booking’s chat. You can look, not change.' : 'The bookings you are crewed on, with each booking’s chat.'),
       list.length ? h('ul', { class: 'org-list' }, list.map(b => h('li', { class: 'org-shared-item' },
         h('p', null, h('strong', null, b.title || 'A booking'), b.date ? ' · ' + b.date + (b.endDate && b.endDate !== b.date ? '–' + b.endDate : '') : '', b.start ? ' · ' + b.start + (b.end ? '–' + b.end : '') : ''),
         b.venue ? h('p', { class: 'small' }, b.venue.name + (b.venue.address ? ', ' + b.venue.address : '')) : b.address ? h('p', { class: 'small' }, b.address) : null,
         b.crew && b.crew.length ? h('p', { class: 'small' }, 'Crew: ' + b.crew.map(c => c.name + (c.role ? ' (' + c.role + ')' : '') + (c.call ? ' ' + c.call : '')).join(', ')) : null,
         b.gear && b.gear.length ? h('p', { class: 'small muted' }, 'Gear: ' + b.gear.join(', ')) : null,
-        b.notes ? h('p', { class: 'small org-shared-notes' }, String(b.notes).slice(0, 2000)) : null)))
+        b.notes ? h('p', { class: 'small org-shared-notes' }, String(b.notes).slice(0, 2000)) : null, chatBtn(b))))
         : h('p', { class: 'muted' }, 'Nothing is shared with you yet.')));
   };
   draw();
-  const off = team.on('change', e => { if (e && (e.shared || e.log)) draw(); });
-  return off;
+  const off = team.on('change', e => { if (e && (e.shared || e.log || (e.rooms && e.rooms.length))) draw(); }), off2 = team.on('unread', () => draw());
+  return () => { off(); off2(); };
 }

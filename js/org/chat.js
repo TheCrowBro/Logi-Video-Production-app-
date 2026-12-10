@@ -67,27 +67,31 @@ function dayLabel(at) {
   return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) });
 }
 // A teammate as the thread names them: the name the admin gave, else the part of their address before the @.
-const person = mid => { const m = T && T.member(mid); return m ? m.name || (m.email ? m.email.split('@')[0] : '') || 'A teammate' : 'Someone who left'; };
+// (A freelancer or guest is given the names of those who wrote in a booking's chat shared with them: B2.)
+const sharedName = mid => { for (const c of (T && T.sharedChats ? T.sharedChats() : [])) if (c.who[mid]) return c.who[mid]; return ''; };
+const person = mid => { const m = T && T.member(mid), n = m ? m.name || (m.email ? m.email.split('@')[0] : '') : ''; return n || sharedName(mid) || (m ? 'A teammate' : 'Someone who left'); };
 // The member a device belongs to, by the team's log as this device has verified it.
 const memberOfDevice = did => { const ms = (T && T.state && T.state.members) || {}; return Object.keys(ms).find(mid => ms[mid].devices && Object.prototype.hasOwnProperty.call(ms[mid].devices, did)) || ''; };
 const online = () => api.online();
 const inFront = () => document.visibilityState !== 'hidden' && !covered();
 // Why the team takes no new message just now (read-only, removed, deleted…), in the team's own words; '' when it does.
-const shutWhy = () => { if (!T) return 'Your team is not open on this device.'; const a = T.allows('chat'); return a === true ? '' : String(a); };
+const shutWhy = () => { if (!T) return 'Your team is not open on this device.'; if (T.me && T.me.role === 'guest') return 'As a guest you can read this chat, not write in it.'; const a = T.allows('chat'); return a === true ? '' : String(a); };
 
 /* --------------------------------------------------------- rooms --------------------------------------------------------- */
 const bookingsNow = () => (T && T.db && Array.isArray(T.db.bookings) ? T.db.bookings : []);
 // A booking's room is named by the booking's scrambled id, which the team's engine keeps (the id itself is never sent).
-const roomOfId = id => { const k = T && T._ && T._.ridKey ? T._.ridKey.get('booking:' + id) : ''; return k ? roomOfBooking(k) : ''; };
+// A freelancer's or guest's device holds no booking: the rooms of those shared with it come with the shares (B2).
+const sharedChats = () => (T && T.sharedChats ? T.sharedChats() : []);
+const roomOfId = id => { const k = T && T._ && T._.ridKey ? T._.ridKey.get('booking:' + id) : ''; return k ? roomOfBooking(k) : ((sharedChats().find(c => c.id === id) || {}).room || ''); };
 async function roomOfIdSlow(id) {
   const had = roomOfId(id); if (had) return had;
   const ring = T && T._ && T._.ring && T._.ring.bookings;
   return ring ? roomOfBooking(await blindOf(ring.blind, 'booking:' + id)) : '';
 }
-const bookingOfRoom = room => bookingsNow().find(b => roomOfId(b.id) === room) || null;
+const bookingOfRoom = room => bookingsNow().find(b => roomOfId(b.id) === room) || (() => { const c = sharedChats().find(x => x.room === room); return c && T.shared ? T.shared().find(b => b.id === c.id) || null : null; })();
 // (A department's room is its admins' and members' only, as the server keeps it: proto.js mayRoom, B2.)
 const deptOk = (room, role) => !String(room).startsWith('d.') || role === 'admin' || role === 'member';
-const mayRead = room => { const s = scopeOfRoom(room); return !!T && !!s && (s === 'team' || T.can(s)) && deptOk(room, T.me.role); };
+const mayRead = room => { const s = scopeOfRoom(room); return !!T && !!s && (((s === 'team' || T.can(s)) && deptOk(room, T.me.role)) || (s === 'bookings' && sharedChats().some(c => c.room === room))); };
 const titleOf = (room, b) => (room === ROOM_GENERAL ? 'General' : (b && (b.title || b.client)) || 'Booking chat');
 // What a slot was asked for → { room, title }. room '' while a booking's room cannot be named yet.
 function resolve(opts) {
@@ -100,10 +104,10 @@ function resolve(opts) {
   return { room, title: o.title || titleOf(room, bookingOfRoom(room)) };
 }
 // The members who can read a room: everyone for General; the admin and those with Bookings for a booking's chat.
-const readers = room => (T ? T.members().filter(m => m.state === 'member' && deptOk(room, m.role) && (scopeOfRoom(room) === 'team' || m.role === 'admin' || m.pages.includes(scopeOfRoom(room)))) : []);
+const readers = room => { if (!T) return []; const out = T.members().filter(m => m.state === 'member' && deptOk(room, m.role) && (scopeOfRoom(room) === 'team' || m.role === 'admin' || m.pages.includes(scopeOfRoom(room)))), c = sharedChats().find(x => x.room === room); if (c) for (const mid of Object.keys(c.who)) if (!out.some(m => m.mid === mid)) out.push({ mid, name: c.who[mid], email: '' }); return out; };
 
 // The rooms of the bookings in the lists, for a member who may read them.
-const liveRooms = () => new Set(mayRead('b.' + 'A'.repeat(22)) ? bookingsNow().map(b => roomOfId(b.id)).filter(Boolean) : []);
+const liveRooms = () => new Set([...(mayRead('b.' + 'A'.repeat(22)) ? bookingsNow().map(b => roomOfId(b.id)).filter(Boolean) : []), ...sharedChats().map(c => c.room)]);
 // unread(room) → { n, mention } for one room; with no room, the totals: { n, mention, general, bookings, departments }
 // (departments: the chats of the departments this member is in, B2). A room of
 // a page this member lacks counts for nothing, and neither does the chat of a booking that has left the lists (asked

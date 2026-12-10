@@ -27,7 +27,7 @@ import * as outbox from './outbox.js';
 import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
-import { SMALLER_LEVELS, FILE_READS, ROLE_READS } from './proto.js';   // Make smaller (§9.6.1)
+import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS } from './proto.js';   // Make smaller (§9.6.1)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
 import { merge3, MergeError } from './merge3.js';
@@ -163,7 +163,12 @@ function makeTeam(x) {
     // May a freelancer or guest be given? Only once every device of the team has said it reads them (B2, §13.6).
     get rolesReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROLE_READS)); },
     // What is shared with this device's freelancer or guest (B2, §13.7): the bookings, opened, by date.
-    shared: () => [...(x.shared || new Map()).values()].map(v => clone(v.content)).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.title).localeCompare(String(b.title))),
+    // May a booking's messages be sealed with its room's own key, which a freelancer or guest it is shared with is given?
+    // Only once every admin's and member's device of the team says it reads them (B2, December; shares.js).
+    get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
+    // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].
+    sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who } })),
+    shared: () => [...(x.shared || new Map()).values()].map(v => { const c = clone(v.content); delete c.chat; return c; }).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.title).localeCompare(String(b.title))),
     get packs() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= FILE_READS)); },
     get me() { const m = mine(); return { mid: x.mid(), did: x.me.did, role: m ? m.role : null, pages: m ? (m.role === 'admin' ? [...PAGES] : [...m.pages]) : [], safety: x.safety.get(x.me.did) || '' }; },
     get state() { return x.state; },
@@ -318,7 +323,7 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: ROLE_READS, updatedAt: Date.now() }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: ROOM_READS, updatedAt: Date.now() }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -615,7 +620,8 @@ function roleGrant({ role = 'member', pages = [], chat = false, days = 0, until 
 }
 function shared(t) {
   const x = t._;
-  if (!x.leader || x.gone || x.stopped || !Object.values(x.state.members).some(m => m.state !== 'gone' && (m.role === 'freelancer' || m.role === 'guest'))) return;
+  // (an admin's device runs it while any freelancer or guest is in the team, or ever was: a key may be owed for one who went, B2)
+  if (!x.leader || x.gone || x.stopped || !Object.values(x.state.members).some(m => (m.state !== 'gone' || x.role() === 'admin') && (m.role === 'freelancer' || m.role === 'guest'))) return;
   if (x.role() === 'admin') { if (x.shareBusy || Date.now() - (x.shareAt || 0) < 60e3) return; x.shareAt = Date.now(); } // (a test sets shareAt to 0 to run it now)
   x.shareBusy = true;
   (sharesJs || (sharesJs = import('./shares.js'))).then(S => x.run(async () => { if (x.role() === 'admin') await S.reconcile(x); else if (await S.pull(x)) x.emit('change', { shared: true }); }))
@@ -625,7 +631,7 @@ function reads(t) {
   const x = t._, rid = 'dev:' + x.me.did, body = effOf(x, rid);
   if (x.readsSaid || !x.leader || x.gone || !x.full.team || !x.scopes().includes('team') || !mayWriteKind(x.role(), 'dev')) return;
   x.readsSaid = true;
-  if (body && (Number(body.reads) || 0) >= ROLE_READS) return;
+  if (body && (Number(body.reads) || 0) >= ROOM_READS) return;
   t.my.label(body ? body.label || '' : '').catch(oops);
 }
 // The first things a device writes into a team it has just opened: its own label, and for the one who started it,

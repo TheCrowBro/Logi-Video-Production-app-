@@ -234,15 +234,21 @@ async function sendMsg(x, key, it) {
   const pk = [it.room, 'p', it.id], p = await x.db.get('msgs', pk), scope = scopeOfRoom(it.room);
   if (!p) return dropItem(x, key);
   const failed = async why => { it.error = why; p.failed = why; await x.db.tx(['msgs', 'out'], t => { t.put('msgs', pk, p); putItem(x, key, t); }); x.emit('refused', { room: it.room, id: it.id, why, item: key }); x.emit('change', { rids: [], rooms: [it.room] }); };
-  if (!x.scopes().includes(scope)) return failed('forbidden');
+  // A booking's room shared with this freelancer (B2): written with the room's own key, given in the share, for the
+  // Bookings key's epoch now; until it has come (the admin's device shares it again after a new key) the message waits.
+  const given = !x.scopes().includes(scope) && scope === 'bookings' && roleOf(x.state, x.me.did) === 'freelancer' && x.roomKeys && x.roomKeys.get(it.room);
+  if (!x.scopes().includes(scope) && !given) return failed('forbidden');
   const sc = x.state.scopes[scope];
-  if (sc.due || !x.ring[scope] || !x.ring[scope].keys[sc.e]) return 'held';
+  if (given ? !given.keys[sc.e] : sc.due || !x.ring[scope] || !x.ring[scope].keys[sc.e]) return 'held';
+  // Once every device of the team reads it, a booking's message is sealed with its room's key (ROOM_READS, B2).
+  const keyed = !!given || (scope === 'bookings' && !!x.team && x.team.roomsReady === true);
   const c = await x.sync.chat(it.room);
   let sealed = p.sealed && p.sealed.e === sc.e ? p.sealed : null;      // sent before and not answered: the same bytes again, which answers the same place
   if (!sealed) {
     const seq = c.ids.get(it.id), held = seq ? c.msgs.get(seq) : null, top = Math.max(0, ...c.msgs.keys()), last = top ? c.msgs.get(top) : null;
     try {
-      const s = await sealMessage({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, room: it.room, id: it.id, ver: p.ver, after: held ? held.after : last ? [last.seq, last.id, last.mid] : [0, '', ''], mid: p.mid, ...(p.gone ? { gone: true } : { text: p.text, mentions: p.mentions, files: p.files, reply: p.reply, edited: p.edited }), at: p.at });
+      const s = await sealMessage({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, room: it.room, id: it.id, ver: p.ver, after: held ? held.after : last ? [last.seq, last.id, last.mid] : [0, '', ''], mid: p.mid, ...(p.gone ? { gone: true } : { text: p.text, mentions: p.mentions, files: p.files, reply: p.reply, edited: p.edited }), at: p.at,
+        ...(keyed ? { keyed: true, epoch: sc.e, roomKey: (r, e) => (given ? given.keys[e] || null : null) } : {}) });
       sealed = { e: s.e, f: s.f, ct: s.ct };
     } catch (e) { if (!(e instanceof EnvelopeError)) throw e; return failed(e.code === 'size' ? 'too-large' : e.code); }
     p.sealed = sealed; await x.db.put('msgs', pk, p);
