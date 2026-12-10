@@ -121,13 +121,17 @@ export async function reconcile(x) {
   for (const [rid] of x.ridKey) if (rid.startsWith('booking:')) { const b = bodyOf(x, rid); if (b && !x.arch.has(b.id)) bookings.push(b); }
   const want = wanted(st, mid => bodyOf(x, 'dir:' + mid), bookings);
   // What the server holds, asked once and then kept up to date by this device's own puts.
-    if (!x.shareHave) x.shareHave = new Map(((await x.req('shares', { query: { all: '1' }, quiet: true })).all || []).map(h => [h.mid + '|' + h.id, { tag: h.tag, by: h.by || '' }]));
+    if (!x.shareHave) x.shareHave = new Map(((await x.req('shares', { query: { all: '1' }, quiet: true })).all || []).map(h => [h.mid + '|' + h.id, { tag: h.tag, by: h.by || '', room: h.room || '' }]));
   const have = x.shareHave, blind = x.ring.bookings.blind;
   const team = (bodyOf(x, 'team:main') || {}).name || '', at = Date.now(), put = [], keep = new Set(), ready = roomsReady(x), chats = new Map();
   // Each room shared with anyone: its older messages sealed again under its key, and who wrote there (once each a run).
+  // While not every device has said it reads them (a member's new device that has not written its record yet, or one on
+  // an older Vdex), a room already given keys keeps them in its shares, unchanged, and nothing is sealed again there
+  // (what is written meanwhile with the Bookings key waits until every device reads room keys); none is given anew.
+  const given = new Set([...have.values()].map(h => h.room).filter(Boolean));
   const chatFor = async bid => {
-    const k = x.ridKey.get('booking:' + bid), room = k ? roomOfBooking(k) : ''; if (!ready || !room) return null;
-    if (!chats.has(room)) chats.set(room, await roomWork(x, room));
+    const k = x.ridKey.get('booking:' + bid), room = k ? roomOfBooking(k) : ''; if (!room || !(ready || given.has(room))) return null;
+    if (!chats.has(room)) chats.set(room, ready ? await roomWork(x, room) : ((await x.db.get('meta', 'rk:' + room)) || { who: [] }).who);
     const keys = {}; for (const [e, key] of Object.entries(x.ring.bookings.keys)) keys[e] = b64u.enc(await roomKeyOf(key, room));
     const who = {}; for (const mid of chats.get(room)) { const d = bodyOf(x, 'dir:' + mid); who[mid] = String((d && (d.name || String(d.email || '').split('@')[0])) || ''); }
     return { room, keys, who };
@@ -163,7 +167,7 @@ export async function reconcile(x) {
         if (e && e.code === 'busy' && e.body && e.body.why === 'shares' && body.put.length && !body.del.length) { held.push(body.put[0].mid); break; } // (this member's rest waits for the next run)
         x.shareHave = null; throw e; // (asked again next time)
       }
-      for (const p of body.put) have.set(p.mid + '|' + p.id, { tag: p.tag, by: x.me.did });
+      for (const p of body.put) have.set(p.mid + '|' + p.id, { tag: p.tag, by: x.me.did, room: p.room || (have.get(p.mid + '|' + p.id) || {}).room || '' });
       for (const d of body.del) have.delete(d.mid + '|' + d.id);
     }
   }

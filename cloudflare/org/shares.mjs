@@ -67,7 +67,7 @@ export const shareOps = {
   async op_shares(b, x, p) {
     if (b.put === undefined && b.del === undefined) {
       const me = this.count(this.device(x), 'read');
-      if (p.all === '1') { if (!me.admin) refuse('forbidden'); const t0 = now(); if (t0 - (this.shareAllAt || 0) < limit('sharesAllEvery')) refuse('busy', { why: 'shares' }); this.shareAllAt = t0; return { all: this.all('SELECT mid, id, tag, by FROM shares WHERE gone = 0') }; } // (`by`: the device that signed it, so one dropped since is sealed again)
+      if (p.all === '1') { if (!me.admin) refuse('forbidden'); const t0 = now(); if (t0 - (this.shareAllAt || 0) < limit('sharesAllEvery')) refuse('busy', { why: 'shares' }); this.shareAllAt = t0; return { all: this.all('SELECT mid, id, tag, by, room FROM shares WHERE gone = 0') }; } // (`by`: the device that signed it, so one dropped since is sealed again; `room`: the chat it lets them into)
       // A page at most syncBytes long (their sizes first, then the bytes of those the page takes), in the order written.
       const since = Number(p.since) || 0, rows = this.all('SELECT id, c, size FROM shares WHERE mid = ? AND c > ? ORDER BY c LIMIT ?', me.mid, since, LIMITS.syncItems), out = [];
       let size = 0, more = rows.length === LIMITS.syncItems;
@@ -101,9 +101,11 @@ export const shareOps = {
         if (!it.gone && !cur && this.one('SELECT COUNT(*) AS n FROM shares WHERE mid = ? AND gone = 0', it.mid).n >= limit('sharesPerMember')) refuse('busy', { why: 'shares' });
         const size = it.gone ? 0 : it.ct.length, c = (this.c = this.counter() + 1);
         if (!it.gone && delta + size - (cur ? cur.size : 0) > 0 && this.usage().text + delta + size - (cur ? cur.size : 0) > limit('quotaText', hooks.quota(this.face()).text)) refuse('quota-text');
-        this.sql.exec('INSERT OR REPLACE INTO shares (mid, id, by, at, size, c, gone, tag, ct, sig, room) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', String(it.mid), it.id, me.did, it.at, size, c, it.gone ? 1 : 0, it.gone ? '' : it.tag, it.gone ? '' : it.ct, it.sig, it.gone || it.room === undefined ? null : String(it.room));
+        // (a put that names no room keeps the one it had: an admin's device on an older Vdex puts shares without it, B2)
+        const room = it.gone ? null : it.room !== undefined ? String(it.room) : cur && !cur.gone ? cur.room : null;
+        this.sql.exec('INSERT OR REPLACE INTO shares (mid, id, by, at, size, c, gone, tag, ct, sig, room) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', String(it.mid), it.id, me.did, it.at, size, c, it.gone ? 1 : 0, it.gone ? '' : it.tag, it.gone ? '' : it.ct, it.sig, room);
         // (a room no longer shared with them: their read mark and kept count there go, B2)
-        if (cur && cur.room && (it.gone || it.room !== cur.room) && !this.one('SELECT 1 AS x FROM shares WHERE mid = ? AND room = ? AND gone = 0', String(it.mid), cur.room)) { this.sql.exec('DELETE FROM reads WHERE mid = ? AND room = ?', String(it.mid), cur.room); this.sql.exec('DELETE FROM unread WHERE mid = ? AND room = ?', String(it.mid), cur.room); }
+        if (cur && cur.room && room !== cur.room && !this.one('SELECT 1 AS x FROM shares WHERE mid = ? AND room = ? AND gone = 0', String(it.mid), cur.room)) { this.sql.exec('DELETE FROM reads WHERE mid = ? AND room = ?', String(it.mid), cur.room); this.sql.exec('DELETE FROM unread WHERE mid = ? AND room = ?', String(it.mid), cur.room); }
         delta += size - (cur ? cur.size : 0); taken++;
       }
       if (taken) this.put('counter', this.c);

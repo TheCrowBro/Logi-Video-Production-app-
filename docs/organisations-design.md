@@ -1583,7 +1583,11 @@ Bookings key where it holds it, else with the room key it was given (`ctx.roomKe
 Bookings or a freelancer (`writer()`), at the epoch of the head it names, as any message. Older Vdex refuses the flag
 (`format`), so a device seals with it only once every admin's and member's device of the team says it reads it (`dev:`
 `reads` ≥ `ROOM_READS`, 3; `team.roomsReady`), as Make smaller did (§9.6.1); until then booking rooms are sealed with the
-Bookings key as before, and freelancers and guests are given the bookings without their chats. Freelancers and guests
+Bookings key as before, and freelancers and guests are given the bookings without their chats. A device's first record
+already says `ROOM_READS` (`settle`), so a new device of this Vdex never counts as an older one; while one that has not
+written its record yet (or an older one) holds the team back, the admin's device takes no chat already given out of
+its shares (`given`: the rooms the server's shares name) and seals nothing again there, so the older device still reads
+what is written meanwhile, which is sealed again once every device reads room keys. Freelancers and guests
 write no record, so cannot say what they read: theirs is a Vdex that opens shares, and a share's chat is new to it
 (an older one shows the booking without it).
 
@@ -3092,7 +3096,7 @@ fresh key, seals that key to each of the person's devices (ECDH as a wrap, `keys
 `{ t, mid, id, tag, at, h }` with the purpose `share`. `id` and `tag` are HMACs with the Bookings blind key: the server
 learns nothing from them, and `tag` changes only when the content or the person's devices do, so the device seals only
 what changed. The server (table `shares`) keeps the newest of each by `at`, gives a member only their own (GET
-`/t/:t/shares?since=`, paged by bytes), lists `mid, id, tag, by` to the admin only (`?all=1`, at most once a minute a team, `sharesAllEvery`, §16.3; a share whose
+`/t/:t/shares?since=`, paged by bytes), lists `mid, id, tag, by, room` to the admin only (`?all=1`, at most once a minute a team, `sharesAllEvery`, §16.3; a share whose
 `by` is no admin's device now, one dropped as a lost phone is, opens nowhere, so the admin's device seals it again), counts the bytes against the
 team's text, and deletes a member's shares when they leave, are removed, lapse, or are made a member. Their device opens
 a share only when an admin's device of its own verified log signed it for this member, and keeps the opened bookings in
@@ -3102,7 +3106,8 @@ memory only.
 team is ready (`roomsReady`, §9.1), each share also carries, sealed with the booking, `chat`: the booking's room, the
 room's own key for every epoch of the Bookings key the admin's device holds, and the names of those who have written in
 that chat (`who`, by member id: whoever wrote in a chat is named in it); and the share names the room to the server
-(`room`, `b.<key>`: the record's own server key, which the server knows already). The server lets a freelancer or guest
+(`room`, `b.<key>`: the record's own server key, which the server knows already; a put that names no room, as an
+admin's device on an older Vdex makes, keeps the one it had). The server lets a freelancer or guest
 into a booking's room only while a live share of theirs names it (`inRoom` in `shares.mjs`, asked on every road to a
 room: the room list and unread counts, its pages, read marks, uploads and files, the live frames, the export and the
 digest). A freelancer posts there, and only what is sealed with the room's own key; a guest only reads (`mayPost`), and

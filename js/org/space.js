@@ -639,7 +639,7 @@ function reads(t) {
 async function settle(t, { name, email } = {}) {
   const x = t._, kind = api.signIn.kind || (window.vdexDesktop ? 'desktop' : 'web');
   const put = (rid, body) => { x.local.set(rid, { body, text: x.sync.text(kindOf(rid), body), base: null, at: Date.now() }); outbox.record(t, rid); };
-  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: FILE_READS, updatedAt: Date.now() });
+  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: ROOM_READS, updatedAt: Date.now() });   // (what this Vdex reads from its first record: a new device never counts as an older one, B2)
   if (name !== undefined) { put('team:main', { name: String(name).slice(0, 200), updatedAt: Date.now() }); put('dir:' + x.mid(), { name: '', email: String(email || '').trim().toLowerCase(), updatedAt: Date.now() }); }
   sync.assemble(t);
 }

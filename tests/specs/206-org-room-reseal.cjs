@@ -106,7 +106,28 @@ const rid22 = () => require('crypto').randomBytes(16).toString('base64url').slic
     r = await ada.api('GET', T + '/room/g?unkeyed=1');
     ok('…and only of a booking\'s room (forbidden for the team\'s chat)', r.status === 403 || r.status === 404, J(r));
 
-    void second; void R2;
+    // ---- 5. a device that has not said what it reads yet (a member's new device) takes nobody's chat away
+    const fs = require('fs'), spaceJs = fs.readFileSync(path.join(ROOT, 'js/org/space.js'), 'utf8');
+    ok('a new device\'s first record already says it reads booking rooms\' own keys (settle: ROOM_READS)', /put\('dev:' \+ x\.me\.did, \{ label: '', kind, reads: ROOM_READS,/.test(spaceJs), (/put\('dev:' \+ x\.me\.did, \{[^}]*\}/.exec(spaceJs) || [''])[0]);
+    const inR1 = async () => (await fred.api('GET', T + '/room/' + R1)).status;
+    ok('(the freelancer is in the chat of the booking shared with them)', (await inR1()) === 200);
+    x.devs.delete(bea.did);                                                     // (as if bea's newest device had written no record yet)
+    r = await S.reconcile(x);
+    ok('while a device has not said what it reads, the shares that carry a chat are not put again without it', r.put === 0, J(r));
+    ok('…and the freelancer stays in the chat', (await inR1()) === 200);
+    const during = await bea.say(R1, 'TEAM-SECRET while not every device had said');
+    await pullRooms(); await S.reconcile(x);
+    ok('…where what is written meanwhile with the Bookings key is left as it is (a device that may be older reads it)', !(await keyedAll(R1)), await flags(R1));
+    said(bea, proto.ROOM_READS); await pullRooms(); await S.reconcile(x);
+    ok('…and sealed again under the room\'s key once every device has said it reads them', await keyedAll(R1), await flags(R1));
+    // the server keeps a share's room when a put names none (an admin's device on an older Vdex puts shares without it)
+    const bid1 = 'b1', fdevs = Object.fromEntries(Object.entries(ada.state.members[fred.mid].devices).map(([d, v]) => [d, v.dh]));
+    const plain = await S.seal({ tid: ada.tid, me: ada.dev, mid: fred.mid, devices: fdevs, content: { kind: 'booking', id: bid1, title: 'TEAM-SECRET one (put by an older Vdex)' }, blind: ada.ring.bookings.blind, bid: bid1, at: org.now() });
+    r = await ada.api('POST', T + '/shares', { put: [plain] });
+    ok('(a share put again without naming its room, as an older Vdex does)', r.status === 200 && r.body.taken === 1, J(r.body));
+    ok('…keeps its room on the server: the freelancer stays in the chat', (await inR1()) === 200);
+    x.shareHave = null; await S.reconcile(x);
+    void during; void second; void R2;
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);
   } finally { if (org) await org.stop(); }
