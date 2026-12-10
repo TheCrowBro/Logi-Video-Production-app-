@@ -10,8 +10,9 @@ const ROWS = [
   ['chat', 'Chat messages', 'chatDays', 'after they were last written'],
   ['files', 'Photos and files in chats', 'filesDays', 'after they were sent'],
   ['arch', 'Notes of archived bookings', 'archDays', 'after the booking was archived'],
+  ['act', 'The activity log (admins only)', 'actDays', 'after they were written'], // (B2, idea 9: js/org/activity.js)
 ];
-const words = k => ROWS.map(([key, label, , after]) => `${label}: ${k[key] ? 'deleted ' + span(k[key]) + ' ' + after : 'kept while the team exists'}.`);
+const words = k => ROWS.filter(([key]) => k[key] !== undefined).map(([key, label, , after]) => `${label}: ${k[key] ? 'deleted ' + span(k[key]) + ' ' + after : 'kept while the team exists'}.`);
 
 // card(el, team) → destroy(): draws into el, once the team's server has said what it keeps.
 export function card(el, team) {
@@ -25,9 +26,9 @@ export function card(el, team) {
     box.append(...words(kept).map(w => h('p', { class: 'small org-keep-line' }, w)));
     if (!admin) return;
     const pick = {};
-    const rows = ROWS.map(([key, label, choices]) => { pick[key] = h('select', { 'aria-label': label, 'data-keep': key, disabled: busy }, KEEP[choices].map(d => h('option', { value: String(d), selected: d === kept[key] }, d ? 'Delete after ' + span(d) : 'Keep while the team exists'))); return h('label', { class: 'small org-keep-row' }, label + ' ', pick[key]); });
+    const rows = ROWS.filter(([key]) => kept[key] !== undefined).map(([key, label, choices]) => { pick[key] = h('select', { 'aria-label': label, 'data-keep': key, disabled: busy }, KEEP[choices].map(d => h('option', { value: String(d), selected: d === kept[key] }, d ? 'Delete after ' + span(d) : 'Keep while the team exists'))); return h('label', { class: 'small org-keep-row' }, label + ' ', pick[key]); });
     const save = async () => {
-      const set = { chat: Number(pick.chat.value), files: Number(pick.files.value), arch: Number(pick.arch.value) };
+      const set = { chat: Number(pick.chat.value), files: Number(pick.files.value), arch: Number(pick.arch.value), ...(pick.act ? { act: Number(pick.act.value) } : {}) };
       busy = true; draw();
       try { kept = await team.admin.keeping(set); toast('Saved. Older chats and files are deleted from the team’s server within a day.'); } catch (e) { toast('Not saved: the team’s server could not be reached. Try again.'); }
       busy = false; draw();

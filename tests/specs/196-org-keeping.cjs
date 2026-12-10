@@ -24,9 +24,9 @@ async function ui(org) {
     for (const d of [a, b]) await d.page.evaluate(() => O.stub('keeping'));
     const read = d => d.page.evaluate(() => { const c = document.querySelector('#org-stub .org-keep'); return c ? { lines: [...c.querySelectorAll('.org-keep-line')].map(x => x.textContent), selects: c.querySelectorAll('select').length, save: !!c.querySelector('[data-keep-save]') } : null; });
     let r = await (async () => { for (let i = 0; i < 100; i++) { const x = await read(a); if (x && x.lines.length) return x; await sleep(100); } return read(a); })();
-    ok('the Keeping card says, for each kind, that the team keeps it while it exists; the admin has a choice for each, and Save', r && r.lines.join('|') === 'Chat messages: kept while the team exists.|Photos and files in chats: kept while the team exists.|Notes of archived bookings: kept while the team exists.' && r.selects === 3 && r.save, J(r));
+    ok('the Keeping card says, for each kind, that the team keeps it while it exists (the admins\' activity log a year: spec 221); the admin has a choice for each, and Save', r && r.lines.join('|') === 'Chat messages: kept while the team exists.|Photos and files in chats: kept while the team exists.|Notes of archived bookings: kept while the team exists.|The activity log (admins only): deleted 1 year after they were written.' && r.selects === 4 && r.save, J(r));
     r = await (async () => { for (let i = 0; i < 100; i++) { const x = await read(b); if (x && x.lines.length) return x; await sleep(100); } return read(b); })();
-    ok('…a member sees the same lines and no choice', r && r.lines.length === 3 && r.selects === 0 && !r.save, J(r));
+    ok('…a member sees the same lines and no choice', r && r.lines.length === 4 && r.selects === 0 && !r.save, J(r));
     await a.page.selectOption('#org-stub select[data-keep="chat"]', '90'); await a.page.selectOption('#org-stub select[data-keep="arch"]', '1825');
     await a.page.click('#org-stub [data-keep-save]');
     const got = await (async () => { for (let i = 0; i < 100; i++) { const x = await read(a); if (x && /90 days/.test(x.lines[0])) return x; await sleep(100); } return read(a); })();

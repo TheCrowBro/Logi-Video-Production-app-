@@ -22,6 +22,7 @@ import { check } from './shape.js';
 import { merge3, MergeError } from './merge3.js';
 import { ApiError } from './api.js';
 import * as live from './live.js';
+import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
 
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -247,7 +248,8 @@ async function sendMsg(x, key, it) {
     p.sealed = sealed; await x.db.put('msgs', pk, p);
   }
   let r;
-  try { r = await x.req('msg', { body: { room: it.room, id: it.id, ver: p.ver, e: sealed.e, f: sealed.f, ct: sealed.ct, files: p.gone ? [] : (p.files || []).map(f => f.fid) } }); } catch (e) {
+  const seqH = c.ids.get(it.id), entry = await act.seal(x, act.filesActs(x, it.room, p, seqH ? c.msgs.get(seqH) : null)); // files added or taken away (B2, idea 9)
+  try { r = await x.req('msg', { body: { room: it.room, id: it.id, ver: p.ver, e: sealed.e, f: sealed.f, ct: sealed.ct, files: p.gone ? [] : (p.files || []).map(f => f.fid), ...(entry ? { act: entry } : {}) } }); } catch (e) {
     if (!(e instanceof ApiError) || NET.includes(e.code) || e.code === 'removed' || e.code === 'ended' || e.code === 'unauthorised') throw e;
     if (SHUT.includes(e.code)) { shut(x, e.code); return 'shut'; }
     if (e.code === 'epoch') { p.sealed = null; await x.db.put('msgs', pk, p); return 'epoch'; }
@@ -325,11 +327,12 @@ async function pushRecords(x) {
       try { sealed = await sealRecord({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, rid, ver: (on ? on.ver : 0) + 1, pv: on ? await pvOf(on.ct) : '', body: loc.body, at }); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; await fail(x, rid, e.code === 'size' ? 'too-large' : e.code); continue; }
       if (batch.length && bytes + sealed.ct.length > LIMITS.pushBytes) break;
       bytes += sealed.ct.length;
-      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0 } });
+      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0 }, was: !on ? null : on.ok ? on.body : undefined });
       if (batch.length >= LIMITS.pushItems) break;
     }
     if (!batch.length) break;
-    const r = await x.req('push', { body: { items: batch.map(b => b.item) } }), changed = [];
+    const entry = await act.seal(x, batch.map((b, i) => act.describe(x, b.rid, b.sent.body, b.was, i))); // (B2, idea 9)
+    const r = await x.req('push', { body: { items: batch.map(b => b.item), ...(entry ? { act: entry } : {}) } }), changed = [];
     for (let i = 0; i < batch.length; i++) {
       const b = batch[i], res = (r.results || [])[i] || { error: 'server' };
       if (res.ok) { if (await x.sync.confirm(b.rid, b.sent)) await done(x, b.rid); any = true; changed.push(b.rid); }
