@@ -3,9 +3,10 @@
 //   a  computers put into seats the buyer paid for are not sharing: a studio filling a 20-seat code week after week is
 //      never found; a computer counts only when it takes the place of another (a swap, or a seat let go that week), and
 //      the threshold grows with the code's seats
-//   b  a code found four weeks in a row loses every computer that came on in those four weeks, as its email says
-//   c  a warning that cannot be sent (no notice left in the day, Resend failing) is owed and sent later, and no ban
-//      comes while it is owed
+//   b  a code found four weeks in a row and banned by the owner loses every computer that came on in those four weeks,
+//      as its email says
+//   c  a warning that cannot be sent (no notice left in the day, Resend failing) is owed and sent later, and no case
+//      opens while it is owed
 //   d  desktop codes are checked only once ORG_CODE_CHECK is on (privacy.html and terms.html describe it), not merely
 //      because organisations are
 // ORG156=<letters> runs some groups only.
@@ -69,8 +70,9 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_CODE_CHECK: 'on' };
       await at(skew + 8 * DAY);
       let next = 105; const turning = [102, 103, 104], came = [];
       for (let w = 1; w <= 4; w++) { await at(skew + DAY); for (let i = 0; i < 3; i++) { await rel(code, turning.shift()); await act(code, next); came.push(next); turning.push(next++); } await check(ref); }
+      await admin({ op: 'decide', case: 'c:' + ref, do: 'ban' });
       const bans = (await meterPeek()).bans.filter(b => b.ref === ref).map(b => b.k), tags = bans.filter(k => k.startsWith('i:'));
-      ok('a code banned at the fourth week bans every computer that came on in the four weeks (12 here), not only the last week\'s', tags.length === 12 && bans.includes('n:' + ref), J(bans));
+      ok('a code banned by the owner after the fourth week bans every computer that came on in the four weeks (12 here), not only the last week\'s', tags.length === 12 && bans.includes('n:' + ref), J(bans));
       const last = mails(email).slice(-1)[0];
       ok('…as the email says', !!last && /computers that came onto your code in these weeks/.test(last.text), J(last && last.text));
       await admin({ op: 'lift', ref });
@@ -94,11 +96,12 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_CODE_CHECK: 'on' };
       org.mailStatus = 500; // Resend fails from now on
       for (let w = 2; w <= 4; w++) { await week(); await check(ref); }
       const r4 = await row(ref), b4 = (await meterPeek()).bans.filter(b => b.ref === ref);
-      ok('while a warning is owed (Resend failing), the fourth week bans nothing: the count waits at week 3', r4.streak === 3 && !r4.banned && !b4.length && !!r4.owe, J([r4, b4]));
+      const k4 = ((await meterPeek()).cases || []).filter(k => k.ref === ref);
+      ok('while a warning is owed (Resend failing), the fourth week opens no case and bans nothing: the count waits at week 3', r4.streak === 3 && !r4.banned && !b4.length && !k4.length && !!r4.owe, J([r4, b4, k4]));
       org.mailStatus = 200;
       await at(skew + HOUR + 60e3); await org.alarm({ meter: 1 }); await org.settle();
-      await week(); const r5 = await check(ref);
-      ok('…once it is sent, the next week found bans as before', mails(email).length >= 2 && !!r5 && r5.banned === 1, J([r5, mails(email).length]));
+      await week(); const r5 = await check(ref), k5 = ((await meterPeek()).cases || []).filter(k => k.ref === ref);
+      ok('…once it is sent, the next week found opens the case as before (and bans nothing by itself)', mails(email).length >= 2 && !!r5 && !r5.banned && k5.length === 1, J([r5, k5, mails(email).length]));
       await admin({ op: 'lift', ref });
     }
 

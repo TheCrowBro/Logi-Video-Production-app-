@@ -104,8 +104,11 @@
   <div class="row"><div><label for="teamnoticekind">Notice</label><select id="teamnoticekind"><option value="service-notice">The service will close</option><option value="breach">A security breach</option></select></div>
   <div><label for="teamnoticedate">Last day, or the day it was found</label><input id="teamnoticedate" type="date"></div>
   <div><button id="teamnotice" class="ghost">Email every admin</button></div></div>
-  <p class="muted"><b>Licence checks.</b> Every team is checked once a week, at its own random day and hour, for shared sign-ins, devices swapped often, seats passed round and using more than it pays for; desktop codes for computers changed over and over (docs/organisations.md, "The weekly licence check"). The check sees only when and from which country devices are used, the member list and what is paid: never what a team wrote. The list shows what was found and the evidence; four weeks in a row bans the members found (their address, devices and desktop computers sign in to no team), until you lift it here. Read the admin's reply to support@crowmade.app before you decide.</p>
+  <p class="muted"><b>Licence checks.</b> Every team is checked once a week, at its own random day and hour, for shared sign-ins, devices swapped often, seats passed round and using more than it pays for; desktop codes for computers changed over and over (docs/organisations.md, "The weekly licence check"). The check sees only when and from which country devices are used, the member list and what is paid: never what a team wrote. The list shows what was found and the evidence. The check never bans by itself: a member (or a code) found four weeks in a row becomes an open case, and you decide it. <b>Ban</b>: their address, devices and desktop computers sign in to no team (a code's new computers, or the code, stop), until you lift it here. <b>Dismiss</b>: nothing is banned and their count starts again. A case you leave closes as dismissed after 7 days. Read the admin's reply to support@crowmade.app before you decide.</p>
   <button id="teamchecks" class="ghost">Licence checks</button>
+  <div class="row"><div><label for="checkcase">An open case (m:… or c:…)</label><input id="checkcase" type="text" autocomplete="off" spellcheck="false" placeholder="m:t_…:m_…"></div>
+  <div><button id="checkban" class="ghost" title="Bans the member (or the code) of this case, as described above, and tells the admin (or buyer) how to contest it">Ban</button></div>
+  <div><button id="checkdismiss" class="ghost" title="Bans nothing: the case closes and the count starts again from zero; the admin (or buyer) is told there is nothing to act on">Dismiss</button></div></div>
   <div class="row"><div><label for="checktid">Team (t_…)</label><input id="checktid" type="text" autocomplete="off" spellcheck="false" placeholder="t_…"></div>
   <div><label for="checkmid">Member (m_…, or empty for all the team's)</label><input id="checkmid" type="text" autocomplete="off" spellcheck="false" placeholder="m_…"></div>
   <div><label for="checkref">Or a desktop code's ref</label><input id="checkref" type="text" autocomplete="off" spellcheck="false" placeholder="1:1234"></div>
@@ -279,7 +282,7 @@ const SITE = 'https://vdex.crowmade.app';
     } catch (e) { say(e.message === 'Failed to fetch' ? 'Could not reach vdex.crowmade.app, or teams are switched off there.' : e.message, true); }
   }
   $('teamwinddown').onclick = windDown;
-  // The weekly licence check: its list with the evidence, and Lift ban (cloudflare/org/check.mjs).
+  // The weekly licence check: its list with the evidence and the open cases, Ban, Dismiss and Lift ban (cloudflare/org/check.mjs).
   const FOUND = {
     shared: f => `shared sign-ins: one member's devices used in the same hour from ${(f.countries || []).join(' and ')} on ${many(f.days, 'day', 'days')} (${many(f.hours, 'hour', 'hours')})`,
     devices: f => `devices swapped often: ${many(f.n, 'new device', 'new devices')} for one member`,
@@ -291,11 +294,18 @@ const SITE = 'https://vdex.crowmade.app';
   function checkWords(b) {
     const teams = (b.teams || []).map(t => `${t.tid} (admin ${t.admin || 'unknown'}), checked ${day(t.at)}${t.streak ? `, week ${t.streak} of 4` : ''}${t.banned.length ? `, banned: ${t.banned.join(', ')}` : ''}\n${foundWords(t.flags)}`);
     const codes = (b.codes || []).map(c => `desktop code ${c.ref}, checked ${day(c.at)}${c.streak ? `, week ${c.streak} of 4` : ''}${c.banned ? ', on hold (banned)' : ''}\n${foundWords(c.flags)}`);
-    return [teams.length ? teams.join('\n\n') : 'No team is on the list.', codes.length ? codes.join('\n\n') : 'No desktop code is on the list.', `${many((b.bans || []).length, 'entry', 'entries')} on the ban list.`].join('\n\n');
+    const cases = (b.cases || []).map(k => `case ${k.id}: ${k.ref ? 'desktop code ' + k.ref : `team ${k.tid}, member ${k.mid}`}, opened ${day(k.at)}, closes as dismissed ${day(k.due)} unless you decide\n    a ban would cover: ${(k.keys || []).map(x => ({ a: 'the address', d: 'a device', i: 'a desktop computer', n: 'new computers on the code', c: 'the code' }[x[0]] || x[0])).join(', ')}\n${(k.weeks || []).map(w => `  week of ${day(w.at)}:\n${foundWords(w.flags)}`).join('\n')}`);
+    const decided = (b.decided || []).map(d => `  ${day(d.at)} ${d.id}: ${{ banned: 'banned (your Ban)', dismissed: 'dismissed (your Dismiss)', lapsed: 'closed undecided, as dismissed' }[d.how] || d.how}`);
+    return [cases.length ? 'Open cases, waiting for your Ban or Dismiss:\n\n' + cases.join('\n\n') : 'No case is open.', teams.length ? teams.join('\n\n') : 'No team is on the list.', codes.length ? codes.join('\n\n') : 'No desktop code is on the list.', `${many((b.bans || []).length, 'entry', 'entries')} on the ban list.`, ...(decided.length ? ['Last decisions:\n' + decided.join('\n')] : [])].join('\n\n');
   }
-  async function checks(op) {
+  async function checks(op, how) {
     try {
-      const tid = $('checktid').value.trim(), mid = $('checkmid').value.trim(), ref = $('checkref').value.trim(), extra = {};
+      const tid = $('checktid').value.trim(), mid = $('checkmid').value.trim(), ref = $('checkref').value.trim(), id = $('checkcase').value.trim(), extra = {};
+      if (op === 'decide') {
+        if (!/^(m:t_[A-Za-z0-9_-]{22}:m_[A-Za-z0-9_-]{16}|c:[A-Za-z0-9_:.-]{1,40})$/.test(id)) throw new Error('Paste an open case from the list: it begins m: or c:');
+        extra.case = id; extra.do = how;
+        if (!confirm(how === 'ban' ? `Ban ${id}? Only after looking at the evidence and any reply to support@crowmade.app.` : `Dismiss ${id}? Nothing is banned and the count starts again.`)) return;
+      }
       if (op === 'lift') {
         if (tid) { if (!/^t_[A-Za-z0-9_-]{22}$/.test(tid)) throw new Error('Paste a team id from the list: it begins t_'); extra.tid = tid; if (mid) { if (!/^m_[A-Za-z0-9_-]{16}$/.test(mid)) throw new Error('Paste a member id from the list: it begins m_'); extra.mid = mid; } }
         else if (ref) extra.ref = ref; else throw new Error('Paste a team id (and a member id), or a desktop code\'s ref, from the list');
@@ -303,11 +313,12 @@ const SITE = 'https://vdex.crowmade.app';
       }
       const note = await Codes.signNote('org-admin', key.privateKey, key.kid, { op, at: Date.now(), ...extra });
       const r = await fetch(SITE + '/org/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(note) }), b = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(r.status === 401 ? 'The server did not accept the request. Is this the key built into Vdex, and is this computer\'s clock right to within 10 minutes?' : 'The server answered ' + r.status);
-      if (op === 'checks') { $('checkout').textContent = checkWords(b); say('The list is fetched.'); } else say('The ban is lifted. Press Licence checks to see the list again.');
+      if (!r.ok) throw new Error(r.status === 401 ? 'The server did not accept the request. Is this the key built into Vdex, and is this computer\'s clock right to within 10 minutes?' : r.status === 404 && op === 'decide' ? 'That case is no longer open: it was decided, or closed by itself. Press Licence checks.' : 'The server answered ' + r.status);
+      if (op === 'checks') { $('checkout').textContent = checkWords(b); say('The list is fetched.'); } else if (op === 'decide') say(`Case ${id} ${b.how === 'banned' ? 'banned' : 'dismissed'}; it is in Last decisions. Press Licence checks to see the list again.`); else say('The ban is lifted. Press Licence checks to see the list again.');
     } catch (e) { say(e.message === 'Failed to fetch' ? 'Could not reach vdex.crowmade.app, or teams are switched off there.' : e.message, true); }
   }
   $('teamchecks').onclick = () => checks('checks'); $('checklift').onclick = () => checks('lift');
+  $('checkban').onclick = () => checks('decide', 'ban'); $('checkdismiss').onclick = () => checks('decide', 'dismiss');
   // A notice to every admin: one of two kinds, a date and nothing else, in batches, each request signed as the others are.
   async function noticeAll() {
     try {

@@ -34,7 +34,11 @@
 //                  once, however often the note is sent
 //   checks         the weekly licence check's list (check.mjs): each team it found something in, with what it found
 //                  (kinds and counts, never content), the week of four, its banned members and its admin's address; the
-//                  ban list; the desktop codes it found something on
+//                  ban list; the desktop codes it found something on; the open cases with their evidence, and the
+//                  last decisions
+//   decide         a case: { case, do: 'ban' } bans the member (or the code) as the check used to by itself;
+//                  { case, do: 'dismiss' } bans nothing and starts their count again. A case nobody decides closes
+//                  as dismissed after 7 days. Nothing is banned without this
 //   lift           lift a ban: { tid, mid } one member's, { tid } every one of the team's (its count of weeks starts
 //                  again), { ref } a desktop code's
 // New trials are stopped with the variable ORG_TRIALS_MAX=0 (§4.4), which needs no tool. No tool reads content: the
@@ -69,7 +73,7 @@ export async function admin(request, env) {
     const r = await meter(env, 'totals', {}), s = shop(env);
     return r.status === 200 ? out({ ok: true, ...r.body, sells: { base: s.sells('base'), seats: s.sells('seats') }, cancels: await mayCancel(env) }) : out({ error: 'server' }, ERR.server);
   }
-  if (v.op === 'checks' || v.op === 'lift') { const r = await ownerChecks(env, v); return out(r.body, r.status); } // the weekly licence check (check.mjs)
+  if (v.op === 'checks' || v.op === 'decide' || v.op === 'lift') { const r = await ownerChecks(env, v); return out(r.body, r.status); } // the weekly licence check (check.mjs)
   if (v.op === 'wind-down') {
     const n = v.n === undefined ? 25 : Number(v.n), after = v.after === undefined ? '' : v.after;
     if (v.confirm !== 'end every team' || !Number.isInteger(n) || n < 1 || n > 100 || typeof after !== 'string' || (after && !/^t_[A-Za-z0-9_-]{22}$/.test(after))) return out({ error: 'bad-request' }, ERR['bad-request']);

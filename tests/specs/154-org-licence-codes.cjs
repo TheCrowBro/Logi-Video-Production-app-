@@ -2,10 +2,12 @@
 //   a  what a code's normal life does is never found: its first computers, one computer replaced in a week; nothing is
 //      noted while organisations are off
 //   b  computers changed over and over: the buyer is warned (week 1 of 4, how to contest), the owner's list shows the
-//      code; at the fourth week in a row the computers that came on are taken off the code and cannot come back, and
-//      the code takes no new computer, while its other computers keep working, until the owner lifts it
-//   c  copies of one installation, week after week: the code itself is stopped, until the owner lifts it
+//      code; at the fourth week in a row nothing is stopped: a case is opened for the owner; the owner's Ban takes the
+//      computers that came on off the code (they cannot come back), and the code takes no new computer, while its other
+//      computers keep working, until the owner lifts it
+//   c  copies of one installation, week after week: a case; the owner's Ban stops the code itself, until lifted
 //   d  the desktop app, refused, says why and how to contest it
+//   e  a code's case dismissed, or left 7 days, stops nothing: the count starts again, the buyer is told; one case per code
 // ORG154=<letters> runs some groups only.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -39,6 +41,7 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_CODE_CHECK: 'on' };
     // One computer replaced: the old one let go, a new one on.
     const replace = async (code, gone, fresh) => { await rel(code, gone); return act(code, fresh); };
     const mails = to => org.mail.filter(m => m.to === to);
+    const caseOf = async ref => ((await meterPeek()).cases || []).find(k => k.id === 'c:' + ref) || null;
 
     /* ---------------------------------------- a ---------------------------------------- */
     if (want('a')) {
@@ -78,8 +81,14 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_CODE_CHECK: 'on' };
       ok('…the next weeks, week 2 and 3 of 4, warned each time', mails(email).length === 3 && /week 3 of 4/.test(mails(email)[2].text), J(mails(email).map(m => m.text.slice(0, 200))));
       await at(skew + DAY); await week();
       const tags = JSON.parse((await row(ref)).tags);
-      const c4 = await check(ref), bans = (await meterPeek()).bans.filter(b => b.ref === ref), last = mails(email).slice(-1)[0];
-      ok('at the fourth week in a row the computers that came on that week are banned by their tags, and the code takes no new computer; the buyer is told how to contest', c4 && c4.banned === 1 && c4.streak === 0 && J(bans.map(b => b.k).sort()) === J(['n:' + ref, ...tags.map(t => 'i:' + t)].sort()) && /four weeks in a row/.test(last.subject + last.text) && /reply to support@crowmade\.app/.test(last.text), J([c4, bans, tags, last && last.text]));
+      const c4 = await check(ref), k = await caseOf(ref), last = mails(email).slice(-1)[0];
+      ok('at the fourth week in a row nothing is stopped: no ban, and computers still come on', c4 && !c4.banned && !(await meterPeek()).bans.some(b => b.ref === ref), J(c4));
+      ok('…a case is opened for the owner, with the four weeks\' evidence; the buyer is told a person will review it, and how to contest', !!k && JSON.parse(k.weeks).length === 4 && JSON.parse(k.weeks).every(w => w.flags[0].kind === 'code') && /a person at Vdex will review it/.test(last.text) && /reply to support@crowmade\.app/.test(last.text), J([k, last && last.text]));
+      const listed = await admin({ op: 'checks' });
+      ok('…the owner\'s list shows the case, no address', listed.body.cases.some(x => x.id === 'c:' + ref && x.ref === ref && x.weeks.length === 4) && !J(listed.body.cases).includes('@'), J(listed.body.cases));
+      const ban = await admin({ op: 'decide', case: 'c:' + ref, do: 'ban' });
+      const after4 = await row(ref), bans = (await meterPeek()).bans.filter(b => b.ref === ref); const lastB = mails(email).slice(-1)[0];
+      ok('the owner\'s Ban: the computers that came on in those weeks are banned by their tags, and the code takes no new computer; the buyer is told how to contest', ban.status === 200 && after4 && after4.banned === 1 && after4.streak === 0 && J(bans.map(b => b.k).sort()) === J(['n:' + ref, ...tags.map(t => 'i:' + t)].sort()) && /four weeks in a row, and after a person at Vdex reviewed it/.test(lastB.subject + lastB.text) && /reply to support@crowmade\.app/.test(lastB.text) && !(await caseOf(ref)), J([after4, bans, tags, lastB && lastB.text]));
       const back = await act(code, next - 1), fresh = await act(code, 900), kept = await act(code, 11);
       ok('…a banned computer is off the list and cannot come back (`banned`, with the address to contest), no new one can come on, and a computer that was there before keeps working', back.status === 403 && back.body.error === 'banned' && back.body.contact === 'support@crowmade.app' && fresh.status === 403 && kept.status === 200, J([back.status, back.body, fresh.status, kept.status, kept.body]));
       const lift = await admin({ op: 'lift', ref }), gone = !(await meterPeek()).bans.some(b => b.ref === ref) && !(await row(ref)), after = await act(code, 900);
@@ -99,9 +108,11 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_CODE_CHECK: 'on' };
       const c1 = await check(ref);
       ok('copies of an installation found twice in a week are found (copies), week 1 of 4', s1.status === 409 && s2.status === 409 && c1 && c1.streak === 1 && c1.flags && JSON.parse(c1.flags).some(f => f.kind === 'copies'), J([s1.body, c1]));
       for (let w = 2; w <= 4; w++) { await at(skew + DAY); await copy(); await copy(); await check(ref); }
+      ok('…the fourth week opens a case and stops nothing', !!(await caseOf(ref)) && !(await meterPeek()).bans.some(b => b.ref === ref) && (await act(code, 31)).status === 200);
+      await admin({ op: 'decide', case: 'c:' + ref, do: 'ban' });
       const bans = (await meterPeek()).bans.filter(b => b.ref === ref), last = mails(email).slice(-1)[0];
       const was = await act(code, 31), other = await act(code, 999);
-      ok('at the fourth week the code itself is stopped: every computer is off it and none can come on, until the owner lifts it', J(bans.map(b => b.k)) === J(['c:' + ref]) && was.status === 403 && other.status === 403 && /your licence code can no longer use it/.test(last.text), J([bans, was.status, other.status, last && last.text]));
+      ok('the owner\'s Ban stops the code itself: every computer is off it and none can come on, until the owner lifts it', J(bans.map(b => b.k)) === J(['c:' + ref]) && was.status === 403 && other.status === 403 && /your licence code can no longer use it/.test(last.text), J([bans, was.status, other.status, last && last.text]));
       const lift = await admin({ op: 'lift', ref }), again = await act(code, 31);
       ok('…and works again once lifted', lift.status === 200 && again.status === 200, J([lift.status, again.status]));
     }
@@ -114,6 +125,37 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_CODE_CHECK: 'on' };
       const r = await lic.enter(await codeFor('desk@buyer.example'));
       fs.rmSync(dir, { recursive: true, force: true });
       ok('the desktop app, refused by the check, says so and how to contest it (reply to support@crowmade.app)', r && /weekly licence check/.test(r.error) && /reply to support@crowmade\.app/.test(r.error), J(r));
+    }
+
+    /* ---------------------------------------- e ---------------------------------------- */
+    if (want('e')) {
+      // A code found four weeks in a row: its case.
+      const fourWeeks = async (email, base) => {
+        await at(0);
+        const code = await codeFor(email, 5), ref = refOf();
+        for (let n = base; n < base + 5; n++) await act(code, n);
+        await at(skew + 8 * DAY);
+        let next = base + 5; const turning = [base + 2, base + 3, base + 4];
+        const week = async () => { await at(skew + DAY); for (let i = 0; i < 3; i++) { await rel(code, turning.shift()); await act(code, next); turning.push(next++); } };
+        for (let w = 1; w <= 4; w++) { await week(); await check(ref); }
+        return { code, ref, week, next: () => next };
+      };
+      const closedMail = e => mails(e).filter(m => /nothing to act on/.test(m.subject));
+      const d = await fourWeeks('dismissed@buyer.example', 500);
+      const dis = await admin({ op: 'decide', case: 'c:' + d.ref, do: 'dismiss' }), r = await row(d.ref), l = await admin({ op: 'checks' });
+      ok('the owner\'s Dismiss stops nothing: no ban, computers come on, the count starts again from zero, the buyer is told there is nothing to act on, and it is logged', dis.status === 200 && !(await meterPeek()).bans.some(b => b.ref === d.ref) && (await act(d.code, d.next() - 1)).status === 200 && r && r.streak === 0 && !r.banned && J(JSON.parse(r.weeks)) === '[]' && !(await caseOf(d.ref)) && closedMail('dismissed@buyer.example').length === 1 && l.body.decided.some(x => x.id === 'c:' + d.ref && x.how === 'dismissed'), J([dis, r, closedMail('dismissed@buyer.example')]));
+      await d.week(); const again = await check(d.ref);
+      ok('…found again, it is week 1 of 4 and no case', again && again.streak === 1 && !(await caseOf(d.ref)) && /week 1 of 4/.test(mails('dismissed@buyer.example').slice(-1)[0].text), J(again));
+      // (The fifth weekly check falls on the day the case closes by itself: for this one, a case is left open 10 days.)
+      await org.set({ limits: { checkCaseDays: 10 } });
+      const g = await fourWeeks('lapsed@buyer.example', 600), k = await caseOf(g.ref);
+      await g.week(); await check(g.ref);
+      const k5 = await caseOf(g.ref), cases = ((await meterPeek()).cases || []).filter(x => x.ref === g.ref);
+      await org.set({ limits: { checkCaseDays: null } });
+      ok('one case per code: found again at week 5 while it is open, the same case gains the week\'s evidence; nothing is banned', cases.length === 1 && k5.at === k.at && JSON.parse(k5.weeks).length === 5 && !(await meterPeek()).bans.some(b => b.ref === g.ref), J(cases));
+      await at(Math.max(skew, k.at + 7 * DAY - Date.now() + 60e3)); await org.alarm({ meter: 1 }); await org.settle();
+      const r2 = await row(g.ref), l2 = await admin({ op: 'checks' });
+      ok('a code\'s case nobody decides closes by itself after 7 days, as dismissed: no ban, the count from zero, the buyer told, logged', !(await caseOf(g.ref)) && !(await meterPeek()).bans.some(b => b.ref === g.ref) && (!r2 || (r2.streak === 0 && !r2.banned)) && closedMail('lapsed@buyer.example').length === 1 && l2.body.decided.some(x => x.id === 'c:' + g.ref && x.how === 'lapsed'), J([r2, l2.body.decided]));
     }
 
     const lines = stops.flatMap(h => h.logs.map(l => l.message)).join('\n');

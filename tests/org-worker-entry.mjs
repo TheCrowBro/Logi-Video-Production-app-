@@ -113,7 +113,7 @@ export class Meter extends RealMeter {
     const p = new URL(request.url).pathname;
     if (!p.startsWith('/_')) this.calls = (this.calls || 0) + 1; // how often anything called the one Meter
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true, next: await this.state.storage.getAlarm() }); }
-    if (p === '/_peek') return json({ calls: this.calls || 0, chk: { bans: rows(this, 'SELECT * FROM chk_bans'), teams: rows(this, 'SELECT * FROM chk_teams'), meta: rows(this, 'SELECT * FROM chk_meta'), ...(tables(this).includes('chk_codes') ? { codes: rows(this, 'SELECT * FROM chk_codes') } : {}) }, mail: rows(this, 'SELECT * FROM mail'), req: rows(this, 'SELECT * FROM req'), trials: rows(this, 'SELECT * FROM trials'), teams: rows(this, 'SELECT * FROM teams'), subs: rows(this, 'SELECT * FROM subs'), lastweek: rows(this, 'SELECT * FROM lastweek'), owed: rows(this, 'SELECT * FROM owed') });
+    if (p === '/_peek') return json({ calls: this.calls || 0, chk: { bans: rows(this, 'SELECT * FROM chk_bans'), teams: rows(this, 'SELECT * FROM chk_teams'), meta: rows(this, 'SELECT * FROM chk_meta'), ...(tables(this).includes('chk_cases') ? { cases: rows(this, 'SELECT * FROM chk_cases') } : {}), ...(tables(this).includes('chk_codes') ? { codes: rows(this, 'SELECT * FROM chk_codes') } : {}) }, mail: rows(this, 'SELECT * FROM mail'), req: rows(this, 'SELECT * FROM req'), trials: rows(this, 'SELECT * FROM trials'), teams: rows(this, 'SELECT * FROM teams'), subs: rows(this, 'SELECT * FROM subs'), lastweek: rows(this, 'SELECT * FROM lastweek'), owed: rows(this, 'SELECT * FROM owed') });
     return super.fetch(request);
   }
 }

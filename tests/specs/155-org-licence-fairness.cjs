@@ -1,7 +1,7 @@
 // Vdex for Organisations, the weekly licence check made fair (docs/organisations-design.md §10.13), after its review:
-//   a  the count of weeks that leads to a ban is each member's own: a member is banned only when that member was found
-//      at each of four weekly checks in a row; a paid-status mismatch counts for nobody, and its warning says nothing
-//      of a ban
+//   a  the count of weeks that leads to a case for the owner is each member's own: a case opens only when that member was
+//      found at each of four weekly checks in a row; a paid-status mismatch counts for nobody, and its warning says
+//      nothing of a ban
 //   b  the owner's weekly summary, when it cannot be sent, is tried again an hour later, not every second, and takes
 //      none of the day's notices until it is sent
 //   c  a banned person can still delete their organisation sign-in (privacy notice §8), and that sign-in opens nothing else
@@ -23,8 +23,12 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
   const stops = [];
   const open = async o => { const h = await startOrg({ root: ROOT, ...o }); stops.push(h); return h; };
   try {
+    const codes = require(path.join(ROOT, 'desktop/licence-codes.js'));
+    const ownerFile = await codes.createKeyFile({ kid: 1, passphrase: 'a passphrase made up for spec 155', label: 'owner', iterations: 2000 }), owner = await codes.openKeyFile(ownerFile, 'a passphrase made up for spec 155');
+    const admin = async v => org.fetch('/org/admin', { method: 'POST', body: await codes.signNote('org-admin', owner.privateKey, 1, { at: org.now(), ...v }) });
     // One day of clashes a week is enough here (checkClashDays, 3 for real), so four weeks take four days of use.
-    const org = await open({ vars: VARS, limits: { ...ROOMY, checkFirstMs: WEEK - HOUR, checkClashDays: 1 } }), T = org.K.proto.ORG_TERMS_VERSION;
+    const org = await open({ vars: VARS, limits: { ...ROOMY, checkFirstMs: WEEK - HOUR, checkClashDays: 1 }, keys: { 1: ownerFile.publicKey } }), T = org.K.proto.ORG_TERMS_VERSION;
+    const cases = async tid => ((await org.peek({ meter: 1 })).chk.cases || []).filter(k => k.tid === tid);
     let n = 0;
     const adminOf = async () => { const a = await org.person('admin@fair' + (++n) + '.example'); await a.signIn('start'); const r = await a.startTeam(); if (r.status !== 201) throw new Error('no team: ' + J(r.body)); return a; };
     const signIn = async (p, { purpose = 'join' } = {}) => {
@@ -66,9 +70,9 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       // Member x found at weeks 1-3 (counting the one above), then member y alone: y is not banned, and x's count ends.
       await clash(x, x2); await check(a); await clash(x, x2); await check(a);
       await clash(y, y2); const c7 = await check(a);
-      ok('one member found three weeks running, then another member found once: nobody is banned (each member\'s own four weeks)', !Object.keys(c7.banned).length && !(await bans()).some(b => b.tid === a.tid), J(c7));
-      await clash(y, y2); await check(a); await clash(y, y2); await check(a); await clash(y, y2); const c10 = await check(a);
-      ok('…the member found at each of four checks in a row is banned, and only that member', J(Object.keys(c10.banned)) === J([y.mid]), J(c10));
+      ok('one member found three weeks running, then another member found once: no case and nobody banned (each member\'s own four weeks)', !Object.keys(c7.banned).length && !(await bans()).some(b => b.tid === a.tid) && !(await cases(a.tid)).length, J(c7));
+      await clash(y, y2); await check(a); await clash(y, y2); await check(a); await clash(y, y2); const c10 = await check(a), k = await cases(a.tid);
+      ok('…the member found at each of four checks in a row gets a case, and only that member; nobody is banned by the check', k.length === 1 && k[0].mid === y.mid && J(Object.keys(c10.cases)) === J([y.mid]) && !Object.keys(c10.banned).length && !(await bans()).some(b => b.tid === a.tid), J([c10, k]));
     }
 
     /* ---------------------------------------- b ---------------------------------------- */
@@ -98,6 +102,7 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       const a = await adminOf(), m = await memberOf(a, 'gone@fair.example'), m2 = await deviceOf(a, m);
       await org.alarm({ team: a.tid });
       for (let w = 1; w <= 4; w++) { await clash(m, m2); await check(a); }
+      await admin({ op: 'decide', case: 'm:' + a.tid + ':' + m.mid, do: 'ban' });
       const banned = (await bans()).filter(b => b.tid === a.tid && b.mid === m.mid).length > 0;
       await a.sync(); const out = await a.post('remove', { mid: m.mid });
       const p = await org.person(m.email), v = await signIn(p, { purpose: 'forget' });

@@ -310,14 +310,21 @@ new devices on one sign-in in a week; seats passed round (members taken out and 
 used than paid for. Desktop licence codes too: 3 computers (and 30% of its seats) coming onto a code in a week in
 place of others, or 2 copies of one installation; computers put into free seats are not counted. It looks only at what the server holds anyway (when devices are used, the country, the member list, what
 is paid), never at content. The admin (or a code's buyer) is warned by email, with how to contest it (a reply to
-support@crowmade.app). If the same member is still found at the next 3 weekly checks, that member can no
-longer sign in to any team (their address, devices and desktop computers), or a code's new computers or the code itself
-stop working, until you lift it. More used than paid for never bans anyone.
+support@crowmade.app). If the same member (or code) is still found at the next 3 weekly checks, nothing is
+banned: a **case** opens for you. Only you ban, after looking at the evidence (a person decides, never the check
+alone: that is what GDPR Article 22 asks). **Ban**: that member can no longer sign in to any team (their address,
+devices and desktop computers), or a code's new computers or the code itself stop working, until you lift it.
+**Dismiss**: nothing is banned and their count starts again from zero; the admin (or buyer) is told there is nothing to
+act on. A case you leave for 7 days closes as dismissed by itself. More used than paid for never opens a case.
 
 - **Once a week, a summary email** comes to `ORG_CHECK_EMAIL` (support@crowmade.app if unset): how many teams
-  were checked, how many found something, new bans, and the teams on the list by id.
-- **Licence checks** (section 5 of the owner's page) lists every team found, with its admin's address, the week of
-  four and the evidence (kinds, counts, countries), the ban list, and the desktop codes found.
+  were checked, how many found something, the cases opened and your bans, **the open cases waiting for you** (each
+  with the day it closes by itself) and those that closed undecided, and the teams on the list by id.
+- **Licence checks** (section 5 of the owner's page) lists the open cases first (who, the team, when it opened, what a
+  ban would cover, each week's evidence), then every team found, with its admin's address, the week of four and the
+  evidence (kinds, counts, countries), the ban list, the desktop codes found, and your last decisions.
+- **Ban** or **Dismiss**: paste the case (`m:t_…:m_…`, or `c:1:1234` for a desktop code) from the list. Read any reply
+  to support@crowmade.app first.
 - **Lift ban**: a team id alone (the team's count starts again, for a finding that was normal use), a team and member
   id (that member signs in again), or a desktop code's reference (`1:1234`). Answer every reply to support@crowmade.app
   about a warning or a ban yourself, after looking at the evidence: a person reviews every contested case. A VPN that

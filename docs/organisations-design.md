@@ -2306,7 +2306,8 @@ one, the answer is the same `unauthorised`. No secret travels: the key never lea
 - `trial-days`: give a trial 1 to 90 more days (the same note twice gives them once);
 - `allow-start`: clear an address's trial mark, so it can start one more team with a free trial;
 - `totals`: the Meter's totals: trials, the day's emails, what teams hold, the brakes, and what is on sale.
-- `checks` and `lift` (Licence checks, Lift ban): the weekly licence check's list and its bans (§10.13).
+- `checks`, `decide` and `lift` (Licence checks, Ban, Dismiss, Lift ban): the weekly licence check's list, its open
+  cases and the owner's decisions on them, and its bans (§10.13).
 - `wind-down` (with `confirm: 'end every team'`): for the service's end (docs/organisations.md). It walks the Meter's
   team ids (teams, trials and subscriptions) in batches of `n` (1 to 100) from `after`, and marks each team (S2's
   `down`): it takes no more writes (`busy`, why `ending`), and its alarm, whatever `ORG` says (once every Buy page
@@ -2332,7 +2333,10 @@ New trials are stopped with `ORG_TRIALS_MAX=0`, which needs no tool. No tool rea
 
 The owner's request (4 December): every team checked once a week, at its own random day and hour, for a licence
 shared or got round; the owner told, the admin warned, and a ban after four weekly checks in a row that find the same
-team. It uses only what the server holds anyway (the content is sealed, §3), and keeps it short.
+team. The owner's decision of 10 December: no ban by the check alone. Four weeks in a row open a case, and only the
+owner's Ban, after looking at the evidence, bans (GDPR Art. 22: no decision with legal or similarly significant effect
+based solely on automated processing). It uses only what the server holds anyway (the content is sealed, §3), and keeps
+it short.
 
 **What is noted.** At each request of a device (team.mjs `device()`), once an hour: the hour, the device and its
 coarse place (`request.cf` country and region, `GB-ENG`: never a town or the internet address) in `chk_seen`; for a
@@ -2372,31 +2376,45 @@ found something, warns the admin (the `check-warning` email and a `check` notice
 about whom, week N of `checkWeeks`, how to contest). The count is each member's own (`chk.runs`, by member id): a
 check that finds the member counts one more, a check that does not, or one more than 9 days after the last, starts
 that member's count again, and `paid` counts for nobody (its warning says nothing of a ban). A member found at
-`checkWeeks` (4) checks in a row is banned, never one found for the first time:
-the Meter's ban list gets `a:` their address hash, `d:` each device and `i:` each install tag; their sockets close
-(`1008 banned`). Sign-in (`/org/auth/verify`, renewal, starting or joining a team) asks the Meter `ban-peek` and answers
+`checkWeeks` (4) checks in a row is not banned: a **case** is opened for the owner (`chk.cases` in the team, the
+Meter's `chk_cases` row `m:<tid>:<mid>`: when it opened, the keys a ban would cover, and the evidence of the weeks in a
+row, kinds and counts only). One case per member at a time: while it is open the weekly checks go on, and each week that
+finds the member again adds its evidence to it (the team sends its open cases with each report, so a case the Meter
+missed is made again). From the fourth week the admin's warning says a person at Vdex will review it and may then
+suspend that member's sign-in, and that nothing changes unless they decide so. The owner decides in the owner's tools
+(§10.12 `decide`): **Ban** does what the check used to do by itself: the Meter's ban list gets `a:` their address hash,
+`d:` each device and `i:` each install tag; their sockets close (`1008 banned`); the admin gets `check-ban`.
+**Dismiss** bans nothing, the member's count starts again from zero (their findings cleared, as Lift ban does), and the
+admin gets `check-closed` ("nothing to act on") and a `check-closed` note on the Team page. A case not decided within
+`CASE_DAYS` (7) closes by itself as dismissed (the Meter's alarm, `caseLapses()`, asks the team, an hour on again if it
+does not answer). Each decision goes on the owner's log (`decided`, the last 100), shown with the list. Sign-in (`/org/auth/verify`, renewal, starting or joining a team) asks the Meter `ban-peek` and answers
 `403 banned` with the contact address; a banned member's device is refused at the team too. A code asked for with
 purpose `forget` is the exception: a banned person gets a sign-in marked `only: 'forget'`, which reaches Delete my
 organisation sign-in (`/org/auth/forget`) and nothing else (index.mjs answers `banned` to any other route), so the
 erasure org-privacy.html §8 promises stays open to them. The rest of the team keeps
 working; the count starts again for whatever is found next. For a desktop code the Meter does the same at the code's
-own random moment: the buyer (the code's address, sealed) is warned; at the fourth, the computers that came on in those four
-weeks are taken off the code's list, their tags banned, and the code takes no new computer (`n:`), or where copies were
-found every computer is taken off and the code is banned (`c:`); a refused computer gets `403 banned`. A code's email
+own random moment: the buyer (the code's address, sealed) is warned; at the fourth a case `c:<ref>` is opened, with
+the weeks' evidence (`chk_codes.weeks`), and the tags of the computers that came on are kept while it is open. The
+owner's Ban takes the computers that came on in those weeks off the code's list, bans their tags, and the code takes no
+new computer (`n:`), or where copies were found (in the case's last week) every computer is taken off and the code is
+banned (`c:`); a refused computer gets `403 banned`. Dismiss, or no decision within 7 days, starts the code's count
+again; the buyer is emailed the outcome either way (`code-ban`, `code-closed`). A code's email
 that cannot be sent (no notice left in the day's share, Resend failing) is kept on its row (`owe`) and tried at each
-Meter alarm, at least hourly, until sent; while one is owed the code's count waits at week 3 and nothing is banned, so
-no buyer is stopped without having been warned. The notice is counted only once an email is sent.
+Meter alarm, at least hourly, until sent; while a warning is owed the code's count waits at week 3 and no case opens, so
+no buyer comes before the owner without having been warned. The notice is counted only once an email is sent.
 
-**The owner.** A weekly summary email (the Meter's alarm) at `ORG_CHECK_EMAIL`, else support@crowmade.app: counts and
+**The owner.** A weekly summary email (the Meter's alarm) at `ORG_CHECK_EMAIL`, else support@crowmade.app: counts,
+the open cases waiting for a decision (with the day each closes by itself), those that closed undecided that week, and
 team ids, no address. A summary that cannot be sent (no notice left in the day's share, no Resend key, Resend
 failing) keeps its week and is tried again (`sum.retry`: the next UTC day, or an hour on); its notice is counted only
-once it is sent, and the Meter's alarm is never set less than 5 minutes ahead for it. The owner's page lists every team found (with its admin's address, opened only there), the
-evidence, the ban list and the desktop codes (§10.12 `checks`), and lifts a ban (`lift` with a team, a team and member,
+once it is sent, and the Meter's alarm is never set less than 5 minutes ahead for it. The owner's page lists the open cases with their evidence, every team found (with its admin's address, opened only
+there), the ban list, the desktop codes and the last decisions (§10.12 `checks`), decides a case (`decide` with
+`ban` or `dismiss`), and lifts a ban (`lift` with a team, a team and member,
 or a code): the team's count starts again. A Meter that does not answer never refuses a sign-in or a licence (fails
 open).
 
 **Kept.** `chk_seen` a week; `chk_dev` while the device is in the team; the team's findings (`chk`) `checkKeptWeeks`
-(5) weeks; a ban until lifted; the Meter's team row while something is found or a ban stands; a code's row while
+(5) weeks; a case until decided, at most 7 days; a ban until lifted; the Meter's team row while something is found or a ban stands; a code's row while
 something is found or a ban stands, its sealed address with it. Disclosed in org-privacy.html §3, §6 and §7 and
 org-terms.html §13 (`check`, `t-check`, `c-check`, `check-contest`, `long-check`, `check-emails`, `check-terms`,
 `check-dpa` in spec 80's map). Specs 150, 151, 153, 154. Cost: §16.3.
