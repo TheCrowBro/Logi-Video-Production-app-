@@ -790,7 +790,8 @@ window.vdexTeam = {
   `work/org-u3fix` and is being checked; it is not yet merged (§22.5).
 
   Track C's modules export exactly: `chat.js`: `start()`, `slot(el, opts)`, `open(opts)`, `card(el)`, `unread(room)`;
-  `archive.js`: `start()`, `card(el)`, `everythingButton()`, `offers(el)`, `waiting()`, `bannerText(b)`.
+  `archive.js`: `start()`, `card(el)`, `everythingButton()`, `offers(el)`, `waiting()`, `bannerText(b)` (and the pure
+  `silentPick()`, the automatic run's choice of token, which spec 195 checks).
   `shell.js` calls both `start()`s once the team is open (after `space.resume()`, a start, a join or a recovery), as
   `Promise.resolve(m.start()).catch(…)` inside a `try`, so a start that fails at once or later is caught and logged.
 
@@ -4599,6 +4600,7 @@ everythingButton(opts) → element                      // Download everything (
 waiting() → n                                         // bookings waiting for the admin's tap; 0 for a member
 bannerText(b) → string                                // the line of a booking's last 30 days on the lists, or ''
 offers(el, opts) → destroy()                          // what the last week's banner and sheet offer
+silentPick(tok, account, t) → token | '' | null       // the automatic run's token: this visit's, '' (ask), null (Vdex's own)
         // A run (inside the card) takes `without`: a Map of booking id → the leftOut the admin agreed to (§14.2).
         // Skips the device keeps per booking: meta settings.archSkips { [id]: { first, last, leftOut } }.
         // A Skip's code: 'holes', 'missing', 'more', 'moved', 'unopened', …; a Skip with `without` offers
