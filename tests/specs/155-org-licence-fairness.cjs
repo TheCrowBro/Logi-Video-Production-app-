@@ -93,6 +93,21 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       ok('with no notice left for the day it is tried again the next day (UTC), and the alarm is never set less than minutes ahead', summaries().length === before + 1 && s3.retry > org.now() && new Date(s3.retry).getUTCDate() !== new Date(org.now()).getUTCDate() && r3.next - Date.now() > 4 * 60e3, J([s3, org.now(), r3.next - Date.now()]));
     }
 
+    /* ---------------------------------------- c ---------------------------------------- */
+    if (want('c')) {
+      const a = await adminOf(), m = await memberOf(a, 'gone@fair.example'), m2 = await deviceOf(a, m);
+      await org.alarm({ team: a.tid });
+      for (let w = 1; w <= 4; w++) { await clash(m, m2); await check(a); }
+      const banned = (await bans()).filter(b => b.tid === a.tid && b.mid === m.mid).length > 0;
+      await a.sync(); const out = await a.post('remove', { mid: m.mid });
+      const p = await org.person(m.email), v = await signIn(p, { purpose: 'forget' });
+      const join = await p.api('POST', '/join', { tid: a.tid, mid: m.mid, req: 'x' }), start = await p.api('POST', '/teams', {}), sync = await p.api('GET', '/t/' + a.tid + '/sync?since='), me = await p.api('GET', '/me');
+      const no = r => r.status === 403 && r.body.error === 'banned';
+      ok('a banned person gets a sign-in for deleting it, which opens nothing else: no team, no join, no start (`banned`)', banned && v.status === 200 && no(join) && no(start) && no(sync) && no(me), J([banned, v.status, v.body, join, start, sync, me]));
+      const del = v.status === 200 ? await p.api('POST', '/auth/forget', { code: v.code }) : null;
+      ok('…and, once out of the team, can delete their organisation sign-in with it (privacy notice §8)', out.status === 200 && !!del && del.status === 200 && del.body.ok === true, J([out.status, del]));
+    }
+
     const lines = stops.flatMap(h => h.logs.map(l => l.message)).join('\n');
     ok('no error was logged', !/org [a-z]+ .*server/.test(lines), lines.slice(-1500));
   } catch (e) { console.log('FAIL the spec crashed — ' + (e && e.stack || e)); }

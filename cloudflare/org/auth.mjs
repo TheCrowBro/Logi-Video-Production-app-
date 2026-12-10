@@ -19,7 +19,9 @@ import { cleanTag, CONTACT } from './check.mjs';
 // Meter is asked only on those few roads; a team refuses its own banned members' devices itself.) If the Meter cannot
 // be asked, nobody is refused for it.
 const banKeys = ({ ah, did, it }) => ['a:' + ah, 'd:' + did, ...(cleanTag(it) ? ['i:' + it] : [])];
-async function notBanned(env, who) { const r = await meter(env, 'ban-peek', { keys: banKeys(who) }).catch(() => null); if (r && r.status === 200 && r.body.banned) refuse('banned', { contact: CONTACT }); }
+async function notBanned(env, who, peek = false) { const r = await meter(env, 'ban-peek', { keys: banKeys(who) }).catch(() => null); if (r && r.status === 200 && r.body.banned) { if (peek) return false; refuse('banned', { contact: CONTACT }); } return true; }
+// A banned person may still delete their organisation sign-in (org-privacy.html §8): a code asked for with purpose
+// `forget` gives them a sign-in marked `only: 'forget'`, which index.mjs lets reach Delete my organisation sign-in alone.
 
 const PURPOSES = ['start', 'join', 'recover', 'forget'];
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -107,11 +109,12 @@ export async function authVerify(request, env, ctx) {
   if (r.status !== 200) refuse(r.body.error === 'tries' ? 'tries' : r.body.error === 'code' ? 'code' : 'server');
   // The desktop app names its computer's install tag (desktop/main.js), for the weekly licence check's bans.
   const it = dev.kind === 'desktop' ? cleanTag(request.headers.get('X-Vdex-Install')) : '';
-  await notBanned(env, { ah, did, it });
+  const only = purpose === 'forget' && !(await notBanned(env, { ah, did, it }, true)) ? { only: 'forget' } : null;
+  if (!only) await notBanned(env, { ah, did, it });
   const iat = r.body.iat, exp = iat + LIMITS.tokenDays * DAY, at = r.body.in;
   // The admin's address is given to their team after each sign-in, for notices (§10.9); it is kept sealed there.
   if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email } }));
-  return reply({ token: await signToken(env, { ah, did, kind: dev.kind, ...(it ? { it } : {}), iat, exp, jti: randomId(9) }), exp, ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations: r.body.invitations });
+  return reply({ token: await signToken(env, { ah, did, kind: dev.kind, ...(it ? { it } : {}), ...only, iat, exp, jti: randomId(9) }), exp, ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations: r.body.invitations });
 }
 // POST /org/auth/refresh { token, at, sig }: the device signs 'vdex-org auth v1\n' + canon({ token, at }).
 export async function authRefresh(request, env) {

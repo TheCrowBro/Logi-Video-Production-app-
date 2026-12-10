@@ -2282,7 +2282,10 @@ that member's count again, and `paid` counts for nobody (its warning says nothin
 `checkWeeks` (4) checks in a row is banned, never one found for the first time:
 the Meter's ban list gets `a:` their address hash, `d:` each device and `i:` each install tag; their sockets close
 (`1008 banned`). Sign-in (`/org/auth/verify`, renewal, starting or joining a team) asks the Meter `ban-peek` and answers
-`403 banned` with the contact address; a banned member's device is refused at the team too. The rest of the team keeps
+`403 banned` with the contact address; a banned member's device is refused at the team too. A code asked for with
+purpose `forget` is the exception: a banned person gets a sign-in marked `only: 'forget'`, which reaches Delete my
+organisation sign-in (`/org/auth/forget`) and nothing else (index.mjs answers `banned` to any other route), so the
+erasure org-privacy.html §8 promises stays open to them. The rest of the team keeps
 working; the count starts again for whatever is found next. For a desktop code the Meter does the same at the code's
 own random moment: the buyer (the code's address, sealed) is warned; at the fourth, the computers that came on in that
 week are taken off the code's list, their tags banned, and the code takes no new computer (`n:`), or where copies were

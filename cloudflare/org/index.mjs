@@ -177,6 +177,7 @@ export async function handleOrg(request, env, ctx) {
       auth = await bearer(request, env);
       if (!auth) { openLimit(who); return refusal('unauthorised'); }
       info.auth = auth;
+      if (auth.only === 'forget' && name !== 'authForget') return refusal('banned', { contact: 'support@crowmade.app' }); // a banned person's sign-in to delete it (auth.mjs)
       deviceLimit(auth.did, !!route.bulk);
       if (route.needs === 'team' || name === 'join') refusedLimit(auth);
       if (name === 'me') res = await me(request, env, ctx, auth);
