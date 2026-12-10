@@ -64,7 +64,9 @@ The owner (5 December 2026): whenever an app changes in a way that may show on a
 a removed one, a renamed tool or button, a new version, new screenshots, a price, a name, a link or a download), the "Cloudflare
 Website Maintenance" session tells that session with `send_message`: what changed, checked against the live app, and which
 parts of its site it may touch (text, screenshots, links). Today that is the "Videography Website" session
-(session_016kxM2zx2mu2wzDUdkGRDkk), whose laurenceofcinema.com/vdex presents Vdex. Add any other session that starts showing
+(session_016kxM2zx2mu2wzDUdkGRDkk), whose laurenceofcinema.com/vdex presents Vdex and whose /apps page (from 10 December 2026) presents
+every app with its name, status, one-line description, platforms, address and crowmade.app icon: tell it about status changes and
+new apps too, as soon as an app has an address people can open. Add any other session that starts showing
 the owner's apps on a site of its own. Tell it even when the change seems small; it decides its own content.
 
 ## laurenceofcinema.com (the owner's videography website)
