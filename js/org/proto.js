@@ -232,7 +232,11 @@ export const LIMITS = freeze({
   blobsCache: 50 * MiB, drivePiece: 8 * MiB,
   photoEdge: 2560, photoQuality: 0.85, thumbEdge: 320,
   // people
-  guestsFree: 5, guestDays: 90,     // B2: guests take no seat, at most this many at once; a guest's access lasts at most this many days
+  guestsFree: 10, guestDays: 45,    // B2: guests take no seat, at most this many at once; a guest's access lasts at most this many days
+  // …from the entry that gives or moves the end (the owner's decision of 10 December 2026). An entry signed before
+  // guestDaysCut could name guestDaysWas: it stands, as a log is never rewritten (log.js roleOk; never lowered or moved).
+  guestDaysWas: 90, guestDaysCut: Date.UTC(2026, 11, 10),
+  guestRemindDays: 7,               // B2: from this many days before a guest's end their admin is asked to extend it or remove them (js/org/guest-ends.js)
   sharesAllEvery: 60e3, // B2: the admin's list of every share, at most once a minute a team (it reads every row; §16.3)
   sharesPerMember: 200, shareSealed: 768 * KiB, // B2: bookings shared with one freelancer or guest; one share's sealed text, in characters (a POST carries at most pushBytes of them)
   devicesPerMember: 5, extraSeatsMax: 200, invitationsOpen: 50, invitationDays: 14, invitationsPerAddress: 5,
