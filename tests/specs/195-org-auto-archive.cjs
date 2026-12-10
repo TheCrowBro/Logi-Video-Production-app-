@@ -154,6 +154,10 @@ async function main(browser, org) {
   await a.page.evaluate(() => O.shell());
   await sleep(1500);
   ok('the automatic run comes at most once a day on a device: a booking that falls due later the same day waits for the next day or a tap', archives(a) === 2 && g.calls.length === before, [archives(a), g.calls.slice(before)]);
+
+  // --- the silent sign-in keeps to the account the admin chose this visit (Use another account) ---
+  r = await a.page.evaluate(() => { const pick = O.archive.silentPick, t = Date.now(), tok = { value: 'T', exp: t + 6e4, account: 'other@example.com' }; return pick ? [pick(tok, '', t), pick(tok, 'other@example.com', t), pick(tok, 'chosen@example.com', t), pick({ ...tok, exp: t - 1 }, 'other@example.com', t), pick(null, '', t)] : null; });
+  ok('the automatic run\'s silent sign-in uses this visit\'s token only for the account chosen this visit, and with an account chosen never falls back to Vdex\'s own Google sign-in (another Drive)', JSON.stringify(r) === JSON.stringify(['T', 'T', '', '', null]), r);
   for (const d of [a, b]) { ok('no page error on ' + d.ip, d.errors.length === 0, d.errors); await d.ctx.close(); }
 }
 async function noGoogle(browser, org) {

@@ -19,17 +19,17 @@ async function ui(org) {
   const browser = await chromium.launch();
   try {
     const a = await B.device(browser), b = await B.device(browser);
-    const { tid } = await B.startTeam(org, a, 'ada.keepui@example.com');
+    await B.startTeam(org, a, 'ada.keepui@example.com');
     await B.joinTeam(org, a, b, 'bea.keepui@example.com', ['bookings']);
     for (const d of [a, b]) await d.page.evaluate(() => O.stub('keeping'));
     const read = d => d.page.evaluate(() => { const c = document.querySelector('#org-stub .org-keep'); return c ? { lines: [...c.querySelectorAll('.org-keep-line')].map(x => x.textContent), selects: c.querySelectorAll('select').length, save: !!c.querySelector('[data-keep-save]') } : null; });
     let r = await (async () => { for (let i = 0; i < 100; i++) { const x = await read(a); if (x && x.lines.length) return x; await sleep(100); } return read(a); })();
     ok('the Keeping card says, for each kind, that the team keeps it while it exists; the admin has a choice for each, and Save', r && r.lines.join('|') === 'Chat messages: kept while the team exists.|Photos and files in chats: kept while the team exists.|Notes of archived bookings: kept while the team exists.' && r.selects === 3 && r.save, J(r));
-    r = await read(b);
+    r = await (async () => { for (let i = 0; i < 100; i++) { const x = await read(b); if (x && x.lines.length) return x; await sleep(100); } return read(b); })();
     ok('…a member sees the same lines and no choice', r && r.lines.length === 3 && r.selects === 0 && !r.save, J(r));
     await a.page.selectOption('#org-stub select[data-keep="chat"]', '90'); await a.page.selectOption('#org-stub select[data-keep="arch"]', '1825');
     await a.page.click('#org-stub [data-keep-save]');
-    const got = await (async () => { for (let i = 0; i < 100; i++) { const p = await org.fetch('/org/t/' + tid + '/keep', { token: await b.page.evaluate(() => JSON.parse(JSON.stringify(O.api.signIn.token ? O.api.signIn.token() : ''))).catch(() => '') }).catch(() => null); void p; const x = await read(a); if (x && /90 days/.test(x.lines[0])) return x; await sleep(100); } return read(a); })();
+    const got = await (async () => { for (let i = 0; i < 100; i++) { const x = await read(a); if (x && /90 days/.test(x.lines[0])) return x; await sleep(100); } return read(a); })();
     ok('the admin\'s Save is sent signed and taken: chat deleted 90 days after it was last written, archived notes after 5 years', got && got.lines[0] === 'Chat messages: deleted 90 days after they were last written.' && got.lines[2] === 'Notes of archived bookings: deleted 5 years after the booking was archived.', J(got));
     await b.page.evaluate(() => O.stub('keeping')); r = await (async () => { for (let i = 0; i < 100; i++) { const x = await read(b); if (x && /90 days/.test(x.lines.join())) return x; await sleep(100); } return read(b); })();
     ok('…and a member\'s card says so', r && r.lines[0] === 'Chat messages: deleted 90 days after they were last written.', J(r));
@@ -67,6 +67,8 @@ async function ui(org) {
     ok('a booking\'s archive names its note\'s key with it, signed (so the note can go when the team\'s rule says)', old1.status === 200 && withFile.status === 200 && note.result && note.result.ok && archived.status === 200 && noteK === note.item.k, J([old1.status, withFile.status, archived.body]));
     const unsignedKeys = await ada.api('POST', T + '/archive', { k: b2, how: 'drive', size: 100, at, v, keys: ['Q'.repeat(22)], sig: (await ada.dev.sign('archive', { t: ada.tid, k: b2, how: 'drive', size: 100, at, v })).sig });
     ok('…keys not under the signature are refused (forbidden)', unsignedKeys.status === 403, J(unsignedKeys));
+    const noKeysBody = { k: b2, how: 'drive', size: 100, at, v }, noKeys = await ada.api('POST', T + '/archive', { ...noKeysBody, sig: await ada.dev.sign('archive', { t: ada.tid, ...noKeysBody }) });
+    ok('…and an archive that names no note keys (a build from before the keeping rule) is refused (bad-request), so no archived note outlives the rule', noKeys.status === 400 && noKeys.body.error === 'bad-request', J(noKeys));
 
     // nothing is deleted while the team keeps everything
     await sleep(3 * SEC); await org.alarm({ team: ada.tid });

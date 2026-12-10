@@ -20,7 +20,10 @@ import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, mode
 import { send, inviteMail, deviceMail, SITE } from './mail.mjs';
 import { removePrefix, removeFile, sweepFiles, chunkSize, chunksOf } from './files.mjs';
 import { hooks } from './index.mjs';
+import { seen, weekly, forget as forgetChecks, teamCall, checkMail, CHECK_MAILS } from './check.mjs'; // the weekly licence check (§10.13)
 import { keepOps, noteKeysOk, keepNotes } from './keeping.mjs';
+import { usageOps } from './usage.mjs';
+import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -77,6 +80,8 @@ export class Team {
     s.exec('CREATE TABLE IF NOT EXISTS arch (k TEXT PRIMARY KEY, how TEXT, size INTEGER, at INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS num (kind TEXT PRIMARY KEY, n INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS roomv (room TEXT PRIMARY KEY, v INTEGER)'); // each room's change counter (rulings-7, 9)
+    s.exec('CREATE TABLE IF NOT EXISTS digest (mid TEXT PRIMARY KEY, how TEXT, to_sealed TEXT, since INTEGER, due INTEGER)'); // the members who asked for the digest, each address sealed (digest.mjs)
+    s.exec('CREATE TABLE IF NOT EXISTS keepnote (k TEXT PRIMARY KEY, keys TEXT, at INTEGER)'); // an archived booking's other keys, for the keeping rule (keeping.mjs)
     this.indexes();
     this.has = true;
   }
@@ -155,6 +160,7 @@ export class Team {
     // (a shared or unlocked computer) is not that member, and signs in again with the member's address to be one.
     // (A socket's ticket was given to a request that passed this check: its device is all the ticket names.)
     if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
+    seen(this, x, mid); // a banned member is refused; the hour, country and region are noted for the weekly check
     return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
   // The device's kind ('web', 'play', 'ios', 'desktop'): its latest sign-in's, from its token (a socket's ticket carries
@@ -256,7 +262,7 @@ export class Team {
     let x; try { x = JSON.parse(request.headers.get('x-org') || '{}'); } catch { x = {}; }
     this.tid = x.tid || this.tid;
     try {
-      const me = this.device({ did: x.did, kind: x.kind, ticketed: true }), t = now();
+      const me = this.device({ did: x.did, kind: x.kind, geo: x.geo, ticketed: true }), t = now();
       if (this.one('SELECT id FROM tickets WHERE id = ?', String(x.id))) refuse('unauthorised');
       this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?, 1)', String(x.id), 'live', t + 2 * LIMITS.ticketSeconds * 1e3);
       if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
@@ -669,10 +675,12 @@ export class Team {
       const to = await openText(this.env, r.to_sealed), data = JSON.parse(r.data || '{}'); let mail = null;
       if (r.kind === 'invite') { const admin = await this.adminAddress(); mail = inviteMail({ admin: admin || 'Someone', exp: data.exp, stop: SITE + '/org/no-invites?k=' + (await signTicket(this.env, 'no-invites', { ah: data.ah })) }); }
       else if (r.kind === 'device') mail = deviceMail(data);
+      else if (CHECK_MAILS.includes(r.kind)) mail = checkMail(r.kind, data);
+      else if (r.kind === 'digest') mail = this.digestOn(data.mid) ? digestMail(data, await digestOffLink(this.env, this.tid, data.mid)) : null; // (its place in the day's digests was taken when it was queued: digest.mjs; one turned off since is dropped)
       else if (hooks.mail) mail = await hooks.mail(this.face(), r.kind, data);
       // An invitation's place in the day's emails was taken when it was queued. A notice takes its own now, from the
       // notices' share: with none left today, the new-device notice is dropped and any other waits for tomorrow.
-      if (r.kind !== 'invite' && to && mail && r.tries === 0) {
+      if (r.kind !== 'invite' && r.kind !== 'digest' && to && mail && r.tries === 0) {
         const share = await meter(this.env, 'mail-take', { cls: 'notice', kind: r.kind });
         if (share.status !== 200 || !share.body.ok) { if (r.kind === 'device') this.sql.exec('DELETE FROM mailq WHERE id = ?', r.id); else this.sql.exec('UPDATE mailq SET due = ?, tries = 0 WHERE id = ?', t + untilTomorrow(t) + MIN, r.id); continue; }
       }
@@ -1129,7 +1137,8 @@ export class Team {
     if (!(await removePrefix(this.env, `t/${tid}/`))) { await this.wake(Date.now() + 1e3); return false; }
     this.wrapsMoved();
     if (!this.indexed) this.indexes();
-    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv']) this.sql.exec('DELETE FROM ' + table);
+    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest']) this.sql.exec('DELETE FROM ' + table);
+    forgetChecks(this); // what the weekly licence check kept
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
@@ -1180,6 +1189,8 @@ export class Team {
   // for the webhook and the owner's tools, which the Worker has checked).
   // An admin's billing look and Buy are counted like `needed` (count()): paying is how a team is put right, so they
   // are never refused for the day, nor for the admin's share of it that the device's own syncs have used.
+  // The owner's tools for the weekly licence check (admin.mjs → check.mjs): never a route of a device's.
+  op_check(b) { return this.serial(() => teamCall(this, b)); }
   async op_hook(b, x, p) {
     const owner = p.name === 'admin' && p.auth === '' && (b.op === 'wind-down' || (b.op === 'notice-all' && !this.ending())); // (the owner's tools tell a team winding down apart)
     this.alive(); if (!owner) this.notEnding(); // (an event of Stripe's refused meanwhile is sent again)
@@ -1249,12 +1260,16 @@ export class Team {
     this.sql.exec('DELETE FROM tickets WHERE exp < ?', t - LIMITS.ticketKeptHours * HOUR);
     const told = this.kv('reported') || {}, u = this.usage(), d = this.daily();
     if (told.text !== u.text || told.files !== u.files || told.reqs !== this.reqs() || told.day !== d.day) await this.report().catch(() => {});
+    const checkAt = await weekly(this, t); // the weekly licence check, at the team's own day and hour (check.mjs): before the queue is looked at, as it may queue a warning
     let next = Infinity; const due = at => { if (at && at < next) next = at; };
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d);
     const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
     const unnamed = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 1 AND msg IS NULL') || {}).a; if (unnamed) due(unnamed + UNNAMED_KEPT + MIN);
     due(swept);
+    due(checkAt);
     due(await this.keepTick(t).catch(() => t + HOUR)); // how long the team keeps things (keeping.mjs, idea 25)
+    due(await this.digestTick(t).catch(() => t + HOUR)); // the members' digests (digest.mjs, idea 19)
+    due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d); // (again: the digests just queued go out in seconds, not at the next alarm)
     if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); due(await hooks.onUnsold(this.face(), t)); }
     else { due(await hooks.onAlarm(this.face(), t, { paused })); if (unsoldAt) this.put('unsoldAt', null); }
     if (pausedAt) this.put('pausedAt', null);
@@ -1263,3 +1278,7 @@ export class Team {
 }
 // How long a team keeps things (idea 25): GET/POST …/keep and the alarm's part, in keeping.mjs.
 Object.assign(Team.prototype, keepOps);
+// What each kind of thing takes (idea 24): GET …/space, in usage.mjs.
+Object.assign(Team.prototype, usageOps);
+// The digest (idea 19): GET/POST …/digest and the alarm's part, in digest.mjs.
+Object.assign(Team.prototype, digestOps);

@@ -12,6 +12,7 @@
 //           cancel: the owner's list (S2's tools show it; the owner refunds or cancels in Stripe, by hand)
 import { EMAILS, BILLING, QUOTA } from '../../js/org/proto.js';
 import { now, dayOf, DAY, untilTomorrow, reply, no, planOf, numberOf, limit } from './secrets.mjs';
+import { meterTables, meterAlarm, METER_OPS } from './check.mjs'; // the weekly licence check's lists (§10.13)
 
 const CLASSES = Object.keys(EMAILS.classes);
 // The day's emails for a class: its share of ORG_EMAILS_PER_DAY, which scales every share alike.
@@ -28,6 +29,7 @@ export class Meter {
     sql.exec('CREATE TABLE IF NOT EXISTS subs (id TEXT PRIMARY KEY, tid TEXT, kind TEXT)');
     sql.exec('CREATE TABLE IF NOT EXISTS lastweek (tid TEXT PRIMARY KEY, since INTEGER, until INTEGER)');
     sql.exec('CREATE TABLE IF NOT EXISTS owed (sub TEXT PRIMARY KEY, tid TEXT, why TEXT, amount INTEGER, currency TEXT, paid INTEGER, at INTEGER)');
+    meterTables(sql);
   }
   get sql() { return this.state.storage.sql; }
   one(q, ...a) { return [...this.sql.exec(q, ...a)][0] || null; }
@@ -40,6 +42,14 @@ export class Meter {
       if ((await this.state.storage.getAlarm()) === null) await this.state.storage.setAlarm(Date.now() + DAY);
       return out;
     } catch (e) { console.error('org meter ' + op + ' server'); return no('server'); }
+  }
+  // A digest (idea 19) has a share of its own, ORG_DIGESTS_PER_DAY (0 unless set: none is sent), apart from the 30 a
+  // day of the other classes, so no summary ever takes a sign-in code's or a notice's place.
+  digestTake(t) {
+    const day = dayOf(t), share = Math.max(0, Math.floor(numberOf(this.env, 'ORG_DIGESTS_PER_DAY', 0)) || 0);
+    if (this.mailUsed(day, 'digest') >= share) return reply({ ok: false, why: 'share' });
+    this.sql.exec("INSERT INTO mail VALUES (?, 'digest', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
+    return reply({ ok: true });
   }
   mailUsed(day, cls) { const r = this.one('SELECT n FROM mail WHERE day = ? AND cls = ?', day, cls); return r ? r.n : 0; }
 
@@ -59,6 +69,7 @@ export class Meter {
   // names the teams the address is in or invited to: codes for the addresses of one team that has not paid are at most
   // 3 a day (§10.9), so one trial's admin cannot use up everyone's sign-in codes with addresses of their own.
   op_mail_take(b, t) {
+    if (b.cls === 'digest') return this.digestTake(t); // (B1, idea 19)
     const day = dayOf(t), cls = CLASSES.includes(b.cls) ? b.cls : 'notice';
     if (this.mailUsed(day, cls) >= shareOf(this.env, cls)) return reply({ ok: false, why: 'share' });
     // Within the notices' share the last week's warnings go first, and the email that says a team has been deleted
@@ -169,7 +180,7 @@ export class Meter {
     const tids = [...this.sql.exec('SELECT tid FROM (SELECT tid FROM teams UNION SELECT tid FROM trials UNION SELECT tid FROM subs) WHERE tid > ? ORDER BY tid LIMIT ?', after, n + 1)].map(r => r.tid);
     return reply({ tids: tids.slice(0, n), more: tids.length > n });
   }
-  op_team_gone(b, t) { this.sql.exec('DELETE FROM teams WHERE tid = ?', b.tid); this.sql.exec('UPDATE trials SET ends = ? WHERE tid = ? AND ends > ?', t, b.tid, t); return reply({ ok: true }); }
+  op_team_gone(b, t) { this.sql.exec('DELETE FROM teams WHERE tid = ?', b.tid); this.sql.exec('DELETE FROM chk_teams WHERE tid = ?', b.tid); this.sql.exec('UPDATE trials SET ends = ? WHERE tid = ? AND ends > ?', t, b.tid, t); return reply({ ok: true }); }
   // The owner's tool (S2): the totals, never anything about one person.
   op_totals(b, t) {
     const day = dayOf(t);
@@ -192,6 +203,9 @@ export class Meter {
     this.sql.exec('DELETE FROM req WHERE day < ?', keep);
     this.sql.exec('DELETE FROM trials WHERE at < ? AND ends < ?', t - 31 * DAY, t);
     this.sql.exec('DELETE FROM lastweek WHERE until < ?', t - DAY);
-    await this.state.storage.setAlarm(Date.now() + DAY);
+    const checks = await meterAlarm(this, t).catch(() => null); // the weekly licence check's own (check.mjs)
+    await this.state.storage.setAlarm(Date.now() + Math.max(1e3, Math.min(DAY, checks ? checks - t : DAY)));
   }
 }
+// The weekly licence check's operations (check.mjs): the ban list, the owner's list of findings, desktop codes.
+Object.assign(Meter.prototype, METER_OPS);

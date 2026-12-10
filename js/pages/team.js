@@ -11,6 +11,7 @@ import * as M from '../org/members.js';
 import * as B from '../org/billing.js';
 import { outNote, goneWhy, signedOut } from '../org/shell.js';
 import { css, storeApp } from '../org/where.js';
+import { levelRow } from '../org/smaller-ui.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
@@ -82,10 +83,11 @@ export const team = {
   },
 };
 
-// Keeping, the room each kind takes, and the digest (B1: js/org/keeping.js), fetched only when the Team page opens.
+// Storage, keeping and the email summary (B1: js/org/storage.js, keeping.js, digest.js), each fetched only when the
+// Team page opens, each into a place of its own so they are always drawn in this order.
 function keepSlot(T, offs) {
-  const el = h('div', { class: 'org-keep-slot' });
-  import('../org/keeping.js').then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e));
+  const el = h('div', { class: 'org-keep-slot', 'data-part': 'more' });
+  for (const load of [() => import('../org/storage.js'), () => import('../org/keeping.js'), () => import('../org/digest.js')]) { const at = h('div'); el.append(at); load().then(k => { offs.push(k.card(at, T)); }).catch(e => console.warn('org:', e)); }
   return el;
 }
 
@@ -118,6 +120,8 @@ function settingsCard(T, redraw) {
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => profileSheet(T) }, 'Business details'), link('Quotes, invoices and the price list', 'Quotes & invoices'), link('Project templates', 'Project templates'), link('Checklists', 'Workflow templates')),
     h('h3', null, 'New devices'),
     M.strictRow(T, redraw),
+    h('h3', null, 'Photos and files'),
+    levelRow(T, redraw),
     h('h3', null, 'Recovery key'),
     h('p', { class: 'muted small' }, 'The recovery key brings back the admin’s rights if every device you use the team on is lost. Make a new one if the old one may have been seen, or is lost.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => M.recoverySheet(T) }, 'Make a new recovery key')),

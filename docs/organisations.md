@@ -28,11 +28,15 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `ORG_BETA_EMAILS` | variable | The addresses allowed to start teams while `ORG=beta`, separated by commas |
 | `ORG_PLAN` | variable | `free` (the default) or `paid`. `free` keeps the brakes on unpaid teams and the two extra trial limits. Set `paid` when the first team has paid. (The account itself is on Workers Paid from stage B: this setting is about the brakes, not the plan) |
 | `ORG_EMAILS_PER_DAY` | variable | Organisation emails a day for the whole service. Default 30, split 4 / 10 / 8 / 8 between codes to start a team, codes to join, recover or delete, invitations, and notices. Raise it with Resend's paid plan, to what that plan really allows a day, before `ORG=on` (stage C): it is there to bound the bill, and at 30 a few strangers asking for codes use up a day's share for everyone |
+| `ORG_CODE_CHECK` | variable | `on`: the weekly check of desktop licence codes runs too (below). Leave it unset until privacy.html and terms.html describe that check to desktop buyers (with a dated change, and the terms' version raised), as it reaches every desktop buyer, not only teams |
+| `ORG_CHECK_EMAIL` | variable | Where the weekly licence check's summary goes (below, **The weekly licence check**). Unset: support@crowmade.app |
 | `ORG_TURNSTILE_SITE`, `ORG_TURNSTILE_SECRET` | variable, secret | Cloudflare Turnstile: the check a person passes before a code to start a team is sent. Off while either is unset. With both set, a start code is sent only with a check Cloudflare passed (codes to join, recover or delete need none). **The app does not show the check yet**: leave both unset until a release that does, or nobody can start a team |
 | `ORG_TRIALS_MAX` | variable | Free trials running at once. Default 10. `0` stops new trials (a new team then starts unpaid) |
 | `ORG_TRIALS_PER_30_DAYS`, `ORG_TRIALS_PER_REQUESTER` | variables | Defaults 20 and 1: trials started in any 30 days for everyone, and from one internet connection. Only while `ORG_PLAN` is `free` |
 | `ORG_MAIL_FROM` | variable | The sender of team emails. Default `Vdex <teams@vdex.crowmade.app>`, which must be verified in Resend; or set it to the licence emails' sender |
 | `ORG_BUY_URL`, `ORG_SEATS_URL` | variables | The two Stripe Payment Links' addresses (`https://buy.stripe.com/…`) |
+| `ORG_DIGESTS_PER_DAY` | variable | How many email summaries (idea 19) the whole service may send a day, apart from the 30 of the other emails; unset or 0: none is sent. Set it with the Resend plan in mind (each team's members who turn it on, daily or weekly) |
+| `ORG_STORAGE_URLS` | variable | Extra storage's Payment Links' addresses, by size: `store50=https://…,store200=…` (idea 24; optional) |
 | `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…`: only payments through these two links count |
 | `ORG_SECRET` | secret | 32 random bytes or more, base64. **Never changed** once set: every scrambled address and the mail queue's seal are made from it |
 | `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-ins and tickets are signed with keys made from it. Changing it alone signs every device out (each signs in again with a code); with `ORG_TOKEN_SECRET_OLD` (below) nobody is signed out |
@@ -92,6 +96,12 @@ You approve every step that publishes. Each later step needs the one before.
       off: Vdex counts only money paid, so a subscription in a Stripe-side trial, or paid at 0 USD, pays for nothing. Both products with the tax code
       `txcd_10103001`. Put their addresses in `ORG_BUY_URL` and `ORG_SEATS_URL`, and their ids in `ORG_PAYMENT_LINKS`
       as `base=plink_…,seats=plink_…`.
+      **Extra storage** (idea 24), once the owner sets its prices: one more Payment Link for each size, yearly, with an
+      adjustable quantity, the same settings and tax code: 50 GiB (40 USD), 200 GiB (120 USD), 1,000 GiB (500 USD)
+      (`ADDON` in `js/org/proto.js`; a team counts at most 2,000 GiB, a purchase past that is cancelled and put on the
+      owed list). Their ids go in `ORG_PAYMENT_LINKS` too (`store50=plink_…,store200=plink_…,store1000=plink_…`), their
+      addresses in `ORG_STORAGE_URLS` (`store50=https://buy.stripe.com/…,…`). A size with no link and address is not
+      offered; with none, nothing about extra storage is shown.
    2. **A restricted key** (**Developers** → **API keys** → **Create restricted key**) with exactly these permissions
       and nothing else:
       - **Checkout Sessions: Read** (a payment is matched to its team by the Checkout Session);
@@ -293,6 +303,26 @@ the `sub_…` id; it changes nothing in Stripe); **Give the trial more days** (1
 an address's free-trial mark); **Totals for all teams**; **End every team** (the wind-down only: below).
 New trials are stopped with `ORG_TRIALS_MAX=0`, no tool needed. No tool reads a team's content: there is none to read.
 
+**The weekly licence check.** Every team is checked once a week, at its own random day and hour, for a licence shared
+or got round (design §10.13): one member's sign-in used from two countries in the same hours on 3 days of a week (6 when one of the devices is a
+phone or tablet, whose data roams home); 4
+new devices on one sign-in in a week; seats passed round (members taken out and others let in, more than normal); more
+used than paid for. Desktop licence codes too: 3 computers (and 30% of its seats) coming onto a code in a week in
+place of others, or 2 copies of one installation; computers put into free seats are not counted. It looks only at what the server holds anyway (when devices are used, the country, the member list, what
+is paid), never at content. The admin (or a code's buyer) is warned by email, with how to contest it (a reply to
+support@crowmade.app). If the same member is still found at the next 3 weekly checks, that member can no
+longer sign in to any team (their address, devices and desktop computers), or a code's new computers or the code itself
+stop working, until you lift it. More used than paid for never bans anyone.
+
+- **Once a week, a summary email** comes to `ORG_CHECK_EMAIL` (support@crowmade.app if unset): how many teams
+  were checked, how many found something, new bans, and the teams on the list by id.
+- **Licence checks** (section 5 of the owner's page) lists every team found, with its admin's address, the week of
+  four and the evidence (kinds, counts, countries), the ban list, and the desktop codes found.
+- **Lift ban**: a team id alone (the team's count starts again, for a finding that was normal use), a team and member
+  id (that member signs in again), or a desktop code's reference (`1:1234`). Answer every reply to support@crowmade.app
+  about a warning or a ban yourself, after looking at the evidence: a person reviews every contested case. A VPN that
+  switches countries can look like a shared sign-in; travel alone does not.
+
 **What deleting a team does to its subscriptions.** Whether the admin deletes it or it is deleted for not being paid
 for, every subscription of the team is **cancelled at Stripe first, at once, and nothing is refunded automatically**.
 What a buyer should have back goes on **Money to give back**: refund it in Stripe by hand, then mark it **Taken care
@@ -422,6 +452,12 @@ they wait for it to open.
   never exposed this way. It could also give a person joining without the join link a team of its own making, and
   read what they write in it. Teams that want certainty use the join link, which closes both; **Approve each device
   myself**, with the code read out, closes only the first.
+- **Photos and files are made smaller on the sender's device** before they are sealed (Team settings → **Photos and
+  files**, the admin's: Standard, the default; High; Original). Standard and High make each photo as small as it can be
+  while it still looks the same (High keeps finer detail, and up to 4,096 pixels on the long side where Standard keeps
+  2,560) and leave out where it was taken; other files are packed without losing a byte, and a teammate gets back
+  exactly what was picked (checked against a hash). Original sends every file as it is. Anyone can choose another level for one message, and the sender is told what was saved.
+  Videos and PDFs are not made smaller yet.
 - **A person can add at most about 4 devices in one day**: each new device needs a sign-in code, and an address gets 4
   codes a day (for a team that has not paid, its addresses together get 3 codes a day), and the service's share of
   codes for the day can run out for everyone. The screens say so, and when to try again.
@@ -443,6 +479,11 @@ they wait for it to open.
   lists (6, 12, 18, 24 or 36; 12 unless changed), and may tick **Archive automatically to my Google Drive**: then the
   admin's own Vdex archives what waits by itself, once a day at most, whenever it opens the team while Google Drive is
   still signed in. If Google needs a sign-in, the card says so and waits for a tap.
+- **Keeping.** On the Team page the admin chooses how long the team's server keeps chat messages (30 days to 3 years
+  after each was last written), photos and files sent in chats (the same), and the notes of archived bookings (1 to 7
+  years after archiving); unless changed, everything is kept while the team exists. Once a day the server deletes what is
+  older, for everyone, without opening it; it cannot be brought back. Tell an admin who shortens it to archive or
+  download first what they must keep (records, taxes).
 - **"Archive without them".** A booking whose chat or files cannot all go into the copy is skipped; after a second try
   at least a day later the admin may archive it without them. The copy names what was left out, and the server
   deletes that with the rest.

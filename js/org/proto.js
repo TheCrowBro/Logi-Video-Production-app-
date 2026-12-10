@@ -64,6 +64,9 @@ export const ROUTES = freeze({
   buyTicket: '/t/:t/buy',               // POST  admin: a purchase ticket for /org/buy
   exportAll: '/t/:t/export',            // GET   Download everything, page by page
   archive: '/t/:t/archive',             // POST  a booking's copy is confirmed: delete its chat and files
+  digest: '/t/:t/digest',               // GET   this member's digest (B1, idea 19); POST { how: 'daily' | 'weekly' | 'off', email }
+  digestOff: '/digest-off',             // GET   ?k=<signed>: a page with one button; POST: the button (and mail apps' one-click), the digest off
+  space: '/t/:t/space',                 // GET   admin: what each kind of thing takes on the server, in bytes (B1, idea 24)
   keep: '/t/:t/keep',                   // GET   how long the team keeps chat, files and archived notes; POST admin, signed: sets it (B1)
   end: '/t/:t/end',                     // POST  admin: delete the team
 });
@@ -161,6 +164,11 @@ export const LOG_OPS = freeze({
 });
 export const ADMIT_VIA = freeze(['auto', 'admin', 'link', 'recovery']);
 export const ADMISSION = freeze(['auto', 'strict']);
+// Make smaller (§9.6.1): the team's level (team:main `smaller`), and one message's. The first is the default.
+export const SMALLER_LEVELS = freeze(['standard', 'high', 'original']);
+// What a file in a message may carry that an older Vdex refuses (`z`, `raw`, `hash`): a device says it reads them in its
+// own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
+export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
 export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n' });
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
@@ -224,6 +232,7 @@ export const LIMITS = freeze({
   tokenDays: 30, ticketSeconds: 30, buyTicketMinutes: 10, ticketKeptHours: 48, verifyAgainMinutes: 10,
   buyTicketsDay: 20,                // Buy tickets a team is given in a day (one unused of a kind at a time)
   seatSubsMax: 20,                  // seat subscriptions a team may hold (each Add seats is one; deleting the team cancels each)
+  storageAddGiB: 2000, storageSubsMax: 10, // extra storage a team counts at most, and its storage subscriptions (idea 24: ADDON below)
   // requests
   requestsDay: { trial: 5000, paid: 100000, readonly: 1000 },
   deviceBurst: 240, devicePerSecond: 4, bulkPerMinute: 60, openPerMinute: 30, openPerDay: 300, // open: requests with no sign-in, per requester
@@ -233,6 +242,19 @@ export const LIMITS = freeze({
   refusedPerSignInDay: 20,          // refusals after which the Worker answers a sign-in without calling the object
   socketsPerDevice: 1,
   socketFramesBurst: 60, socketFramesPerSecond: 1, // frames a socket may send (every one wakes the team's object and is billed): 60 at once, then one a second
+  // the weekly licence check (§10.13): what a person's normal use stays below (a phone, a laptop and the desktop app;
+  // a computer replaced; travel, where every device moves together)
+  checkClashDays: 3,                // days of a week on which two devices of one member were used in the same hour from two countries
+  checkClashDaysWeak: 6,            // …when one of the two is a phone or tablet (roaming data shows home, a laptop's VPN another country)
+  checkNewDevices: 4,               // new devices for one member in a week, past the member's first week
+  checkSwapMin: 3, checkSwapShare: 0.3, // members out and new members in, in a week: at least this many, and this share of the seats
+  checkReturns: 2,                  // people taken out and let in again, in a week
+  checkCodeNew: 3,                  // computers that came onto one desktop code in a week, past its first week, in place of others
+  checkCodeShare: 0.3,              // …and at least this share of the code's seats (a 20-seat studio replaces more)
+  checkCodeCopies: 2,               // copies of one installation found on one desktop code in a week
+  checkQuotaOver: 1.05,             // stored past the quota by more than this share (the quota refuses writes: more is a mistake)
+  checkWeeks: 4,                    // weekly checks in a row that find something before a ban: the warning, then three more
+  checkKeptWeeks: 5,                // weeks the findings are kept (longer only while a ban stands)
 });
 export const QUOTA = freeze({
   trial: { files: 500 * MiB, text: 50 * MiB },
@@ -292,6 +314,7 @@ export const ERR = freeze({
   'read-only': 402, 'over-seats': 402, seats: 402, 'quota-text': 402, 'quota-files': 402, 'quota-free': 402, 'file-size': 413,
   devices: 409, 'too-new': 409, 'other-team': 409, 'not-invited': 403, invited: 409, member: 409, self: 409, expired: 410,
   'in-team': 409, removed: 403, ended: 410,
+  banned: 403, // the weekly licence check (§10.13): this sign-in may not sign in to any team until the owner lifts it
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
 // `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.
@@ -341,3 +364,13 @@ export const KEEP = freeze({
   perRun: 500,                                    // rows of each kind one alarm deletes; it comes back a minute later for more
 });
 export const archiveRule = main => { const a = main && typeof main === 'object' && main.archive && typeof main.archive === 'object' ? main.archive : {}; return { auto: a.auto === true, months: KEEP.archiveMonths.includes(a.months) ? a.months : BILLING.archiveMonths }; };
+// Idea 24: extra storage, bought by the admin like seats (a yearly subscription of its own for each purchase, through a
+// Payment Link of its own for each size: ORG_PAYMENT_LINKS store50=plink_…, ORG_STORAGE_URLS store50=https://…). Each
+// adds its size in GiB (times its quantity) to the team's room for files, up to LIMITS.storageAddGiB. Prices in USD a year.
+export const ADDON = freeze({
+  sizes: freeze({ store50: 50, store200: 200, store1000: 1000 }),
+  prices: freeze({ store50: 40, store200: 120, store1000: 500 }),
+});
+export const isAddon = kind => Object.prototype.hasOwnProperty.call(ADDON.sizes, kind);
+// The room for files with the extra storage a team counts (`storage`, GiB, as the server's billing answer gives it).
+export const filesQuotaWith = (state, extraSeats, storage) => filesQuota(state, extraSeats) + (state === 'trial' || state === 'unpaid' ? 0 : Math.max(0, Math.floor(Number(storage)) || 0) * GiB);

@@ -25,8 +25,9 @@ import * as idb from './idb.js';
 import * as sync from './sync.js';
 import * as outbox from './outbox.js';
 import * as live from './live.js';
-import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule } from './proto.js';
+import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
+import { SMALLER_LEVELS, FILE_READS } from './proto.js';   // Make smaller (§9.6.1)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
 import { merge3, MergeError } from './merge3.js';
@@ -156,6 +157,9 @@ function makeTeam(x) {
   const t = {
     tid: x.tid, id: x.tid, db: store.blankDb ? store.blankDb() : {}, _: x,
     get name() { return x.name; },
+    get smaller() { return x.smaller || SMALLER_LEVELS[0]; },   // the team's level for photos and files (team:main; §9.6.1)
+    // May a file be packed and carry its hash? Only once every device of the team has said it reads them (§9.6.1).
+    get packs() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= FILE_READS)); },
     get me() { const m = mine(); return { mid: x.mid(), did: x.me.did, role: m ? m.role : null, pages: m ? (m.role === 'admin' ? [...PAGES] : [...m.pages]) : [], safety: x.safety.get(x.me.did) || '' }; },
     get state() { return x.state; },
     get billing() { return x.billing; },
@@ -201,7 +205,9 @@ function makeTeam(x) {
     retry: id => outbox.retry(id), discard: id => outbox.discard(id),
     // What waits to be sent: edits (also those still on their way into the cache) and messages; not what was refused.
     pending: () => ({ n: [...x.local.keys()].filter(rid => { const key = x.byRid.get(rid); return key === undefined || !x.items.get(key).error; }).length + [...x.items.values()].filter(i => i.kind === 'msg' && !i.error).length }),
-    usage() { const s = x.billing ? x.billing.state : 'trial', seats = x.billing && Number(x.billing.seats) ? x.billing.seats : seatsOf(0); return { text: x.usage.text, files: x.usage.files, quota: { text: textQuota(s), files: filesQuota(s, seats - seatsOf(0)) } }; },
+    usage() { const s = x.billing ? x.billing.state : 'trial', seats = x.billing && Number(x.billing.seats) ? x.billing.seats : seatsOf(0); return { text: x.usage.text, files: x.usage.files, quota: { text: textQuota(s), files: filesQuotaWith(s, seats - seatsOf(0), x.billing && x.billing.storage) } }; }, // (with extra storage: idea 24)
+    // What each kind of thing takes on the server (idea 24), for the admin's Storage card. null: offline.
+    async space() { try { return (await x.req('space', { quiet: true })).space; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'busy-day', 'server', 'not-ready', 'closed'].includes(e.code)) return null; throw e; } },
     // Every room this device knows of: its last message's number, this member's read mark, and what is unread (counted
     // on the device where it holds the messages, else the server's count).
     rooms: () => [...x.chats.entries()].map(([room, c]) => ({ room, seq: Math.max(c.seq, c.hi), read: c.read, n: x.sync.unread(room), mention: !!c.mention })),
@@ -262,8 +268,10 @@ function makeTeam(x) {
       // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
       // How long the server keeps things (idea 25), signed by this device: { chat, files, arch }, each one of KEEP's choices.
       async keeping({ chat, files, arch }) { const set = { chat, files, arch }, at = Date.now(); return (await x.req('keep', { body: { set, at, sig: await x.me.sign('keep', { t: x.tid, set, at }) } })).keep; },
-      async archiveRule({ auto, months }) { const k = x.ridKey.get('team:main'), row = k ? x.rows.get(k) : null, body = { ...(row && row.body ? row.body : {}) }; body.archive = archiveRule({ archive: { auto: auto === true, months: Number(months) } }); body.updatedAt = Date.now(); write('team:main', body); return true; },
-      async rename(text) { const k = x.ridKey.get('team:main'), row = k ? x.rows.get(k) : null; write('team:main', { ...(row && row.body ? row.body : {}), name: String(text).slice(0, 200), updatedAt: Date.now() }); return true; },
+      async archiveRule({ auto, months }) { const body = { ...(effOf(x, 'team:main') || {}) }; body.archive = archiveRule({ archive: { auto: auto === true, months: Number(months) } }); body.updatedAt = Date.now(); write('team:main', body); return true; },
+      async rename(text) { write('team:main', { ...(effOf(x, 'team:main') || {}), name: String(text).slice(0, 200), updatedAt: Date.now() }); return true; },   // on what waits to go, if anything does (its level)
+      // The team's level for photos and files (Make smaller, §9.6.1), in the same record as its name.
+      async smaller(level) { if (!SMALLER_LEVELS.includes(level)) throw new ApiError('bad-request', { status: 400 }); write('team:main', { ...(effOf(x, 'team:main') || {}), smaller: level, updatedAt: Date.now() }); x.smaller = level; return true; },
       // A new recovery key (§6.6): shown, typed back, and only then sent, with the new bundle and a wrap of every
       // scope at every epoch for it. Until it is in, the old paper still opens the team.
       newRecovery: Object.assign(() => {}, {
@@ -285,7 +293,7 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', updatedAt: Date.now() }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: FILE_READS, updatedAt: Date.now() }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -496,6 +504,7 @@ async function begin(t) {
     api.on('online', () => { if (x.leader && !x.gone && !x.locked) outbox.drain(t).catch(oops); }));
   const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (x.leader && !x.gone && !x.stopped) { live.connect(t); outbox.drain(t).catch(oops); } } }) : () => {};
   x.offs.push(onLock);
+  x.offs.push(t.on('sync', () => reads(t)));   // this device says what it reads, once the team is in (Make smaller, §9.6.1)
   const unload = e => { if (x.out && x.out.busy()) { e.preventDefault(); e.returnValue = ''; } };   // a change is still on its way into the cache
   addEventListener('beforeunload', unload); x.offs.push(() => removeEventListener('beforeunload', unload));
   x.locked = lock.isLocked();
@@ -567,12 +576,21 @@ export function show(on) {
   const m = spaceMark(); if (m) ls.set(STORAGE.space, JSON.stringify({ v: 1, tid: m.tid, show: on ? 'team' : 'personal' }));
   return true;
 }
+// A device updated from an older Vdex says in its own record what it reads (Make smaller, §9.6.1): once a whole pull is
+// in (so its record, if it has one, is held), by the tab that leads, once each time the team is opened here.
+function reads(t) {
+  const x = t._, rid = 'dev:' + x.me.did, body = effOf(x, rid);
+  if (x.readsSaid || !x.leader || x.gone || !x.full.team || !x.scopes().includes('team')) return;
+  x.readsSaid = true;
+  if (body && (Number(body.reads) || 0) >= FILE_READS) return;
+  t.my.label(body ? body.label || '' : '').catch(oops);
+}
 // The first things a device writes into a team it has just opened: its own label, and for the one who started it,
 // the team's name and their own line in the directory.
 async function settle(t, { name, email } = {}) {
   const x = t._, kind = api.signIn.kind || (window.vdexDesktop ? 'desktop' : 'web');
   const put = (rid, body) => { x.local.set(rid, { body, text: x.sync.text(kindOf(rid), body), base: null, at: Date.now() }); outbox.record(t, rid); };
-  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, updatedAt: Date.now() });
+  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: FILE_READS, updatedAt: Date.now() });
   if (name !== undefined) { put('team:main', { name: String(name).slice(0, 200), updatedAt: Date.now() }); put('dir:' + x.mid(), { name: '', email: String(email || '').trim().toLowerCase(), updatedAt: Date.now() }); }
   sync.assemble(t);
 }

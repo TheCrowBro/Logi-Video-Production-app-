@@ -790,7 +790,8 @@ window.vdexTeam = {
   `work/org-u3fix` and is being checked; it is not yet merged (§22.5).
 
   Track C's modules export exactly: `chat.js`: `start()`, `slot(el, opts)`, `open(opts)`, `card(el)`, `unread(room)`;
-  `archive.js`: `start()`, `card(el)`, `everythingButton()`, `offers(el)`, `waiting()`, `bannerText(b)`.
+  `archive.js`: `start()`, `card(el)`, `everythingButton()`, `offers(el)`, `waiting()`, `bannerText(b)` (and the pure
+  `silentPick()`, the automatic run's choice of token, which spec 195 checks).
   `shell.js` calls both `start()`s once the team is open (after `space.resume()`, a start, a join or a recovery), as
   `Promise.resolve(m.start()).catch(…)` inside a `try`, so a start that fails at once or later is caught and logged.
 
@@ -1586,7 +1587,7 @@ Sealed like a record (`VXM1`), with `aad = utf8(canon({ t, room, id, v: ver, f: 
   by: 'd_…', mid: 'm_…', at: 1796212345678, hn: 41, hh: '…',
   text: 'Call time moved to 07:00 @Sam',           // at most 4,000 characters (code points, not UTF-16 units)
   mentions: ['m_…'],                               // at most 50
-  files: [ { fid, name, type, size, n, key, nonce, thumb?, w?, h?, secs? } ],   // at most 10
+  files: [ { fid, name, type, size, n, key, nonce, thumb?, w?, h?, secs?, z?, raw?, hash? } ],   // at most 10 (z, raw, hash: §9.6.1)
   reply: '<id>'?, edited?: { by: 'm_…', at }, sys?: 'archived' | 'joined' | …,
   sig: '<b64u ECDSA over "vdex-org msg v1\n" + canon(inner without sig)>' }
 ```
@@ -1704,9 +1705,9 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
   time to the moment it finished; time the server was closed is added to it, §10.11.) This is shorter than
   rulings-7, 9, which kept such an upload until the booking's archive was confirmed: §22.5 lists it for the lead.
 - **Download**: `GET …/files/:fid/:i`, opened chunk by chunk and streamed to a Blob.
-- **Photos** are made smaller before sealing: 2,560 pixels on the long side, JPEG at 0.85, unless the person picks
-  **Original**. Each gets a thumbnail (320 pixels on the long side). A video gets a poster frame where the browser can
-  make one. Position data in a photo is removed with the re-encoding (not with Original, and the sheet says so).
+- **Photos** are made smaller before sealing (Make smaller, §9.6.1), unless the person picks **Original**. Each gets a
+  thumbnail (320 pixels on the long side). A video gets a poster frame where the browser can make one. Position data in
+  a photo is removed (not with Original, and the sheet says so).
 - Files can be picked, dropped, pasted, or taken with the camera (`<input capture>`).
 - **Sending is a job.** A photo being made smaller or a file being sent is kept as a job in `msgs` (`[room, 'j', id]`,
   sealed), so a reload loses nothing that had begun; a file not yet begun cannot be kept (only the person can pick it
@@ -1720,6 +1721,70 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
 - **The composer.** Enter sends where there is a keyboard and pointer; on a touch screen it starts a new line and Send
   sends. Shift+Enter is always a new line.
 - A file's name and type are inside the sealed message. The server sees sizes only.
+
+### 9.6.1 Make smaller (idea 26)
+
+Every file a team stores is made as small as it can be at a base quality, on the device, before it is sealed: the
+server only ever sees sealed chunks, so this cannot be done anywhere else (`js/org/smaller.js`, with `image.js`).
+
+- **Photos** (`image.prepare(file, { level })`). The picture is drawn again within the level's edge (Standard 2,560
+  pixels, High 4,096) and written as JPEG and as WebP (where the browser can write WebP) at qualities found by halving
+  between 0.3 and 0.95; the lowest whose picture keeps the level's **floor** wins. The score is SSIM of brightness,
+  averaged over 2 × 2 pixels (a photo is seen smaller than its pixels), in 8 × 8 windows stepped by 4, on up to 6 × 6
+  tiles of 128 pixels spread over the picture: the mean must reach the floor (Standard 0.97, High 0.985) and no tile
+  may fall more than 0.04 under it. WebP is taken over JPEG only when a tenth smaller (JPEG opens everywhere).
+  The file itself, with only what is not the picture taken out (`strip()`: JPEG's Exif, XMP, other APPn blocks and
+  comments, keeping JFIF, Adobe's colour note and an ICC profile, and an Exif block of 36 bytes that only says how the
+  photo is turned; PNG's text, time and Exif chunks; WebP's EXIF and XMP), is a candidate too, and the smallest
+  candidate is sent: so a photo is **never bigger** than it came, and never carries where it was taken. A see-through
+  PNG or WebP is never made a JPEG. A picture that moves (a GIF, an animated PNG or WebP) is only stripped. Where no
+  lossy candidate keeps the floor (a drawing, words), the stripped file or a lossless PNG goes. A thumbnail is made as
+  before. The photo's name takes the extension of what is sent.
+  - *A file that cannot be stripped* (a HEIC or AVIF: `strip()` reads only JPEG, PNG and WebP; a PNG or WebP whose
+    Exif turns it) has no candidate its own size. Where the picked one is bigger than the file, `within()` takes, of
+    JPEG and WebP, the highest quality that fits in the file's bytes (the better score of the two), and if none does at
+    0.3, the picture is drawn a quarter smaller, up to three times. So the floor gives way before the size does.
+  - *A photo the browser cannot read* (a HEIC or AVIF it has no decoder for, a damaged file) is stripped as a file
+    where its kind allows, and sent without a thumbnail. Where it cannot be stripped either, it is refused below
+    Original (`SmallerError`, code `needs-original`): the message is not sent, and the sender is told the photo can
+    only go at Original. The same for a moving PNG or WebP that cannot be stripped. (A GIF goes as it is:
+    cameras do not write where a photo was taken into one.)
+- **Any other file** (`pack()`), unless it is a video or its kind is packed already (by its first bytes: zip, gzip,
+  PDF, an ISO media file, 7z, RAR, bzip2, xz, zstd, Ogg, FLAC, MP3, Matroska, a picture; or by its name or type: office
+  documents, archives, audio and video but WAV and AIFF): deflated with the browser's `CompressionStream`, and sent
+  packed only when that is smaller (a file over 1 MiB is tried on its first MiB first, and left as it is when that
+  saves under 5%). Its message then carries `z: 'deflate'` and `raw`, the size it unpacks to (`size` stays what the
+  server stores and counts), and every file sent carries `hash`: SHA-256 over the SHA-256 of each 4 MiB piece of what
+  the person gets back (so it is made, and checked, a piece at a time).
+- **Getting it back** (`files.download()`, `files.stream()`, `smaller.opened()`): the chunks are opened, unpacked as
+  they come, never past `raw`, and the hash is checked at the end. Bytes that do not unpack, unpack to more or less than
+  `raw`, or do not match the hash end it as an `EnvelopeError`: the chat says the file could not be opened and saves
+  nothing; an archive lists it among the files that did not open. A message without `hash` (sent before this) is opened
+  as before. `openMessage()` refuses a `z` other than `deflate`, a `raw` above 200 MiB, `z` without `raw` or the other
+  way round, and a `hash` that is not 43 b64u characters.
+- The person sees a file's size as it opens (`raw`), in the chat and in an archive.
+- **Older Vdex on a device of the team.** A Vdex from before Make smaller refuses a message whose files carry `z`,
+  `raw` or `hash` (its `openMessage()` knows only `thumb`, `w`, `h`, `secs`), and with it the message's text. So each
+  device says what it reads in its own record: `dev:<did>` `reads` (`FILE_READS` in `proto.js`, 1 for `z`, `raw` and
+  `hash`). A device writes it when it settles into a team, and a device updated from an older Vdex writes it the first
+  time a whole pull is in after it opens the team (`space.js reads()`). `team.packs` is true only when every device of
+  every member who has not left says so; until then the chat sends files as an older Vdex did: not packed, no hash
+  (photos are still made smaller: their keys are ones an older Vdex reads). The rollout is therefore one release: the
+  reader and the writer ship together, and the writer waits on the team's devices. A key added to a file later takes
+  the next `FILE_READS`. (A device on an older Vdex that joins after packed files were sent cannot open those messages:
+  organisations were never switched on for a build without this, so the only such builds are ones from before
+  organisations opened, and a sign-in gate on the build's version is the remedy if that ever matters.)
+- **Levels.** `SMALLER_LEVELS` (`proto.js`): `standard` (the default), `high`, `original`. The team's level is the field
+  `smaller` of `team:main` (the admin's sealed record, beside the name; `shape.js` refuses another value; `team.smaller`
+  reads it, `team.admin.smaller(level)` writes it), chosen in Team settings → **Photos and files**
+  (`smaller-ui.js levelRow()`). The composer shows **Send at** (`levelPick()`) for every message with files, starting at
+  the team's level; a choice holds for that message only. Original sends photos and files untouched (a job kept by an
+  older Vdex with `original: true` is sent at Original). Video and PDF shrinking are later (B5).
+- **Saved.** When a message's files have gone, the sender is told how much was kept off the team's storage
+  (`Saved 3.2 MB`: the picked sizes less the stored ones), where it is at least 1 KB.
+- Nothing new is sent to or kept by the server: it stores fewer sealed bytes, and the level and `reads` travel sealed
+  (a device rewrites its own record once, when it is updated). So the
+  privacy notice and the terms are unchanged, and the server does no more work (§16.3: storage per team can only fall).
 
 ### 9.7 @mentions
 
@@ -2130,6 +2195,27 @@ and nothing a user typed.
 - The admin's address for notices: the admin's device gives it at the start and after each sign-in; it is kept sealed
   with `k_mail` in `kv`.
 
+#### 10.9.1 The email summary (idea 19, December 2026)
+
+A member may have the team's server email them a summary, once a day or once a week (`DIGEST_HOW`), from the Team
+page's **Email summary** card (`js/org/digest.js`, loaded with `import()`). `POST /t/:t/digest { how, email }` turns it
+on with the address the device signed in with (the server checks `ahOf(email)` against the token, as a join does, and
+keeps it sealed in the `digest` table) or off; `GET` answers this member's choice and whether the service sends
+summaries now (`open`). The team's alarm (`digestTick()` in `cloudflare/org/digest.mjs`) takes each member whose
+summary is due: a member who has left or been removed is deleted with their address; otherwise three counts since the
+last one, in what that member can see (`scopesFor()`): chat messages first written since by others (`ver = 1`) in the
+team chat and, with Bookings, the bookings' chats; records of the Bookings page written since by anyone (bookings,
+templates, checklists and archive notes alike: the server cannot tell them apart, so the email says "changes in
+Bookings", not bookings); files finished since by others in
+those rooms. Nothing new: no email, and the next is due a period on. Otherwise the summary takes a place in the day's
+share of summaries (the Meter's class `digest`, `ORG_DIGESTS_PER_DAY`, 0 unless the owner sets it: apart from the 30 a
+day of codes, invitations and notices, so a summary never takes their place); with none left it waits a day and still
+counts from the last one sent. The email (`digestMail()`) holds the counts and the day they count from, a link to Vdex
+and a signed link that turns it off (`GET /org/digest-off?k=` shows one button, `POST` is the button), also given as
+`List-Unsubscribe` with `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), so a mail app turns it off in
+one click. It goes through the team's mail queue like the other emails, in seconds (the alarm that queues it looks at
+the queue again after `digestTick()`), and one the member turns off while it waits is dropped, not sent. Cost: §16.3.
+
 ### 10.10 Logs (decisions 19 and 23)
 
 - Cloudflare's own request logs stay on (`observability.enabled`), and the privacy notice says so.
@@ -2220,6 +2306,7 @@ one, the answer is the same `unauthorised`. No secret travels: the key never lea
 - `trial-days`: give a trial 1 to 90 more days (the same note twice gives them once);
 - `allow-start`: clear an address's trial mark, so it can start one more team with a free trial;
 - `totals`: the Meter's totals: trials, the day's emails, what teams hold, the brakes, and what is on sale.
+- `checks` and `lift` (Licence checks, Lift ban): the weekly licence check's list and its bans (§10.13).
 - `wind-down` (with `confirm: 'end every team'`): for the service's end (docs/organisations.md). It walks the Meter's
   team ids (teams, trials and subscriptions) in batches of `n` (1 to 100) from `after`, and marks each team (S2's
   `down`): it takes no more writes (`busy`, why `ending`), and its alarm, whatever `ORG` says (once every Buy page
@@ -2240,6 +2327,79 @@ one, the answer is the same `unauthorised`. No secret travels: the key never lea
   `service-notice` still waiting after its last day is dropped. → { teams, queued, already, gone, busy, next }.
 
 New trials are stopped with `ORG_TRIALS_MAX=0`, which needs no tool. No tool reads content: there is none to read.
+
+### 10.13 The weekly licence check (`check.mjs`)
+
+The owner's request (4 December): every team checked once a week, at its own random day and hour, for a licence
+shared or got round; the owner told, the admin warned, and a ban after four weekly checks in a row that find the same
+team. It uses only what the server holds anyway (the content is sealed, §3), and keeps it short.
+
+**What is noted.** At each request of a device (team.mjs `device()`), once an hour: the hour, the device and its
+coarse place (`request.cf` country and region, `GB-ENG`: never a town or the internet address) in `chk_seen`; for a
+desktop sign-in, its install tag (`b64u(SHA-256('vdex-seat|' + install id))`, the 12 characters worker.mjs `tagOf`
+gives; desktop/main.js sends the id only to `/org/auth/verify`, as `X-Vdex-Install`) in `chk_dev`, and in its token
+(`it`). The check deletes the week's hours when it runs; an install tag goes with its device.
+
+**When.** The team's alarm (`weekly()` in `tick()`): its first check falls at a random moment of the week after the
+team is first seen (`checkFirstMs` in tests), then every 7 days at the same hour. The window is the week since the
+last check (at most 7 days), so nothing is counted twice.
+
+**What is found** (each a `flag`, with counts and country codes only). The thresholds are in LIMITS, set so that a
+person's normal use stays below them: one person with a phone, a laptop and the desktop app; a computer replaced;
+travel with every device in the same country, whatever the number of countries; a VPN now and then. Travel with a
+phone is not one country at a time: abroad, its mobile data usually comes home (roaming), so Cloudflare names the home
+country while the laptop on hotel or venue Wi-Fi names the local one; and a work laptop on an always-on VPN that
+leaves from another country clashes with the phone every working day. So a clash in which one of the two devices is a
+phone or tablet (`play`, `ios`) is weak, and counts only on `checkClashDaysWeak` (6) days of the week.
+
+| Kind | Found when, in one week | Why that number |
+|---|---|---|
+| `shared` | two devices of one member used in the same hour from two countries, on `checkClashDays` (3) days; on `checkClashDaysWeak` (6) when one of the two is a phone or tablet (roaming, a laptop's VPN) | one person cannot be in two countries in the same hour; a flight that crosses a border at the top of an hour, or a VPN switched on and off, makes one such day, rarely two. Region alone (England and Scotland) is never a clash |
+| `devices` | `checkNewDevices` (4) new devices for one member, past their first week | a new phone, a reinstalled laptop and a browser are three at most; the first week, when a member sets up all their devices, is not counted |
+| `seats` | members taken out and new members let in, at least `checkSwapMin` (3) and `checkSwapShare` (30 %) of the seats each way, or `checkReturns` (2) people taken out and let in again | a team's normal comings and goings are one or two people a week; the admin's doing, so the admin is the member it is about |
+| `paid` | more members than seats with no over-seats notice running, stored more than `checkQuotaOver` (105 %) of the quota while trial or paid, or counted paid with its last period ended 2 days ago | the server's or Stripe's mistake as often as anyone's: it never bans |
+
+For a desktop licence code (worker.mjs `takeSeat()`, only while `ORG` is on and `ORG_CODE_CHECK` is `on`: it reaches every
+desktop buyer, who agreed only to terms.html and privacy.html, so it waits until those describe it): `checkCodeNew` (3) computers, and at
+least `checkCodeShare` (30 %) of the code's seats, coming onto the code in a week past its first week in place of
+others (a swap when full, or an `add` into a seat let go that week: release notes `free`), or `checkCodeCopies` (2)
+copies of one installation (the `stale` answer). A computer put into a seat that was free is not noted at all: using
+the seats the buyer paid for is not sharing. One or two replaced computers a week is normal; a lost answer makes one
+`stale`, not two.
+
+**What happens.** Each check reports to the Meter (`check-report`: the owner's list and the week's counts) and, when it
+found something, warns the admin (the `check-warning` email and a `check` notice on the Team page: what was found,
+about whom, week N of `checkWeeks`, how to contest). The count is each member's own (`chk.runs`, by member id): a
+check that finds the member counts one more, a check that does not, or one more than 9 days after the last, starts
+that member's count again, and `paid` counts for nobody (its warning says nothing of a ban). A member found at
+`checkWeeks` (4) checks in a row is banned, never one found for the first time:
+the Meter's ban list gets `a:` their address hash, `d:` each device and `i:` each install tag; their sockets close
+(`1008 banned`). Sign-in (`/org/auth/verify`, renewal, starting or joining a team) asks the Meter `ban-peek` and answers
+`403 banned` with the contact address; a banned member's device is refused at the team too. A code asked for with
+purpose `forget` is the exception: a banned person gets a sign-in marked `only: 'forget'`, which reaches Delete my
+organisation sign-in (`/org/auth/forget`) and nothing else (index.mjs answers `banned` to any other route), so the
+erasure org-privacy.html §8 promises stays open to them. The rest of the team keeps
+working; the count starts again for whatever is found next. For a desktop code the Meter does the same at the code's
+own random moment: the buyer (the code's address, sealed) is warned; at the fourth, the computers that came on in those four
+weeks are taken off the code's list, their tags banned, and the code takes no new computer (`n:`), or where copies were
+found every computer is taken off and the code is banned (`c:`); a refused computer gets `403 banned`. A code's email
+that cannot be sent (no notice left in the day's share, Resend failing) is kept on its row (`owe`) and tried at each
+Meter alarm, at least hourly, until sent; while one is owed the code's count waits at week 3 and nothing is banned, so
+no buyer is stopped without having been warned. The notice is counted only once an email is sent.
+
+**The owner.** A weekly summary email (the Meter's alarm) at `ORG_CHECK_EMAIL`, else support@crowmade.app: counts and
+team ids, no address. A summary that cannot be sent (no notice left in the day's share, no Resend key, Resend
+failing) keeps its week and is tried again (`sum.retry`: the next UTC day, or an hour on); its notice is counted only
+once it is sent, and the Meter's alarm is never set less than 5 minutes ahead for it. The owner's page lists every team found (with its admin's address, opened only there), the
+evidence, the ban list and the desktop codes (§10.12 `checks`), and lifts a ban (`lift` with a team, a team and member,
+or a code): the team's count starts again. A Meter that does not answer never refuses a sign-in or a licence (fails
+open).
+
+**Kept.** `chk_seen` a week; `chk_dev` while the device is in the team; the team's findings (`chk`) `checkKeptWeeks`
+(5) weeks; a ban until lifted; the Meter's team row while something is found or a ban stands; a code's row while
+something is found or a ban stands, its sealed address with it. Disclosed in org-privacy.html §3, §6 and §7 and
+org-terms.html §13 (`check`, `t-check`, `c-check`, `check-contest`, `long-check`, `check-emails`, `check-terms`,
+`check-dpa` in spec 80's map). Specs 150, 151, 153, 154. Cost: §16.3.
 
 ---
 
@@ -2658,6 +2818,29 @@ show this one sentence, and it is the only wording about buying in the store app
 
 ---
 
+### 12.10 Extra storage, and what takes the room (idea 24, December 2026)
+
+A paid team's admin buys extra storage for files as seats are bought (§12.3, §12.4): a Payment Link for each size
+(`ADDON` in `js/org/proto.js`: `store50`, `store200`, `store1000`, in GiB, at 40, 120 and 500 USD a year), each purchase
+a yearly subscription of its own with an adjustable quantity, through a ticket of its kind (`buy:store50`…), read back
+from Stripe and counted once. `ORG_PAYMENT_LINKS` names each link's kind, `ORG_STORAGE_URLS` its address; a size with
+neither is not sold (`shop().sells`). `view()` gives every device `storage`, the GiB the team counts (the subscriptions
+that count, `live()`, times their quantity, at most `LIMITS.storageAddGiB`, 2,000), and the admin `storageSubs` and,
+where Buy may be drawn, `sellStorage`; `quota()` adds it to the room for files of a paid team, and the devices' meters
+(`filesQuotaWith()`) the same. Add storage is refused to a team that is not paid for (`base-first`), at the most
+(`storage-max`), and past `LIMITS.storageSubsMax` purchases, counting tickets still at Stripe's page (`storage-subs`);
+a purchase that arrives past the most pays for nothing and is cancelled at once (`takeSession`, `storage-max`), as
+seats are. Every storage subscription is cancelled with the team (`toEnd()` takes every kind). One that ends takes
+its room with it at the end of its year: nothing is deleted; new files are refused while the team holds more.
+
+Every member's Team page has the Usage card's meters (text, files) with the room the extra storage adds, and the
+Storage card (`js/org/storage.js`, loaded with `import()` when the page opens). The admin's card also shows what each
+kind of thing takes, from `GET /t/:t/space` (`cloudflare/org/usage.mjs`, admin only, counted like any request): the
+records' sizes by page, the chat messages' and the files' by room kind (the team chat, the bookings' chats), summed
+from what the server already holds. It opens nothing and stores nothing new. Cost: each extra GiB is 0.015 USD a month
+in R2 (0.18 a year), so 50 GiB costs about 9 USD a year against 40 paid, 1,000 GiB about 180 against 500; the admin's
+look is a few grouped scans, at most the day's requests (§16.3).
+
 ## 13. Pages and permissions (decision 4)
 
 ### 13.1 What the admin sets
@@ -2855,6 +3038,35 @@ Download everything for the rest. While a team is **paid**, nothing of a booking
 
 ---
 
+### 14.5 How long a team keeps things (idea 25, December 2026)
+
+The admin chooses, on the Team page's **Keeping** card (`js/org/keeping.js`, loaded with `import()` when the Team page
+opens), how long the team server keeps three things; every member sees the choice. `KEEP` in `js/org/proto.js` holds the
+offered values, in days, 0 meaning while the team exists (the default, and the privacy notice's longest):
+
+- chat messages, from when each was last written (its `at`: a post, an edit or a deletion): 30, 90, 180, 365, 730, 1095;
+  a message deleted this way takes the files it names;
+- photos and files sent in chats, from when the upload finished (`files.at`, `done = 1` and named by a message): same;
+- the notes of archived bookings, from the archive's day (`arch.at`): 365, 730, 1095, 1825, 2555. The server cannot tell
+  which records belong to a booking, so the admin's device names them when it confirms the archive: `keys` in
+  `POST …/archive` (the note `arch:<id>`'s and the money part `bmoney:<id>`'s blind keys, under the archive's
+  signature, required: an archive without them, from a build before the rule, is refused `bad-request`, so no note
+  outlives it), kept in the `keepnote` table. With them goes the booking's tombstone; the `arch` row stays (`how`
+  `kept-out`), so the booking's room stays closed.
+
+`GET /t/:t/keep` answers `{ keep: { chat, files, arch } }` to any device; `POST` takes `{ set, at, sig }` from an admin's
+device, signed with the purpose `keep` over `{ t, set, at }` (`SIGN.keep`), and stores `kv keep`. The team's alarm
+(`keepTick()` in `cloudflare/org/keeping.mjs`, a method of `Team`) runs it at most once a day (`kv kept`: the day, and
+whether a run left more), deletes by the times the server already holds and opens nothing: at most `KEEP.perRun` rows of
+each kind a run, then again a minute later until done. Deleted messages move their room's change counter (`bump()`), so
+an archive copy made before is not taken as the room as it is; the unread counts below the cut are dropped and made
+afresh at the next sync; the bytes are given back to the team's usage. A team that keeps everything costs nothing more:
+`keepTick()` returns before any query. The cost: one alarm a day per team that chose to keep less, a few indexed
+queries (§16.3).
+
+The member list (the signed log) is not trimmed: every device verifies it from its first entry, so it is kept while the
+team exists (§10.11), and the privacy notice says so.
+
 ## 15. First use, Account, the switch and the Team page
 
 ### 15.1 The first-use question (item 12)
@@ -2946,7 +3158,8 @@ A section like any other (`team = { id: 'team', label: 'Team', icon: '🤝', ren
 6. **Archive** (`archiveCard(el)`, admin) and **Archived bookings**.
 7. **Download everything**.
 8. **Team settings** (admin): name; business details for documents; billing settings and price list, checklist and
-   project templates (links to the same panels Settings uses, on the team's database); Approve each device myself; Make
+   project templates (links to the same panels Settings uses, on the team's database); Approve each device myself;
+   Photos and files (Make smaller, §9.6.1); Make
    a new recovery key; the subscription (trial days left, paid until, seats, Buy, Add seats: through `sell()`, so the
    store apps show §12.9's sentence); Delete this team (it says the subscriptions are cancelled at once and nothing is
    refunded by itself, §12.3).
@@ -3070,7 +3283,8 @@ the beta (stage B, §22.4); the owner now sets `ORG_PLAN=paid`. **Resend Pro, 20
 together pass 100 a day or 3,000 a month; the owner then raises `ORG_EMAILS_PER_DAY`.
 
 What each team adds to the account's bill, **a month**, with the limits of §10.8 and §16.1 as they are now
-(recalculated 9 December 2026 after the unread counts were kept and socket frames other than read marks were closed;
+(recalculated 9 December 2026 after the unread counts were kept and socket frames other than read marks were closed,
+and again with the weekly licence check of §10.13;
 Cloudflare's list prices for Workers Paid: Worker
 requests 0.30 USD a million past 10 million, processor time 0.02 USD a million ms past 30 million, object requests 0.15
 USD a million past 1 million with a socket's incoming frames counted 20 to 1, duration 12.50 USD a million GB-s past
@@ -3081,12 +3295,31 @@ account includes; the first teams fit inside it.
 
 | A team | What it does in the model | USD a month | Most of it |
 |---|---|---|---|
-| Usual | 11 people, 3,000 requests a day (most of them syncs of about 1,000 rows: records, and three small rows for each of about 30 rooms), 18,000 messages, 5 GB of files, sockets open in working hours | about 0.75 (about 9 a year) | object duration, rows written, logs, R2 |
+| Usual | 11 people, 3,000 requests a day (most of them syncs of about 1,000 rows: records, and three small rows for each of about 30 rooms), 18,000 messages, 5 GB of files, sockets open in working hours | about 0.77 (about 9 a year) | object duration, rows written, logs, R2 |
 | Paid, at its caps as a team would use them | 100,000 requests and 2,000 admin reads a day; the day's writes used up (200,000 items, about 3 rows each); 40,000 messages; 20,000 read marks; syncs of 200 rooms; 500 MiB of text, 25 GiB of files | about 40, against about 83 it pays | rows written (about 28), logs, rows read, R2 operations |
 | Paid, worst case its admin can make (10 seats) | as above, but a third of the day's requests messages, a third deleting them, a third read marks that move 200 rooms for every member: each moves the kept unread counts | about 65, against about 83 it pays | rows written (about 55) |
-| Heavy, worst case a paying admin can make: reads | 210 seats (1,050 devices); 425 GiB of files churned; 2,000 rooms of 1,000 messages that nobody marks read; every request of the day a sync (about 12,800 rows each: the kept counts are read, not counted again); every member's counts made afresh once a month | about 105, against about 1,750 it pays | rows read (about 40), rows written (about 32), R2 operations (about 13) |
-| Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them (each takes one from up to 210 members' counts), a third read marks that move 200 rooms for every member | about 755, against about 1,750 it pays | rows written (about 720) |
-| Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 2.50 for its life | object duration (about 1.90), rows written |
+| Heavy, worst case a paying admin can make: reads | 210 seats (1,050 devices); 425 GiB of files churned; 2,000 rooms of 1,000 messages that nobody marks read; every request of the day a sync (about 12,800 rows each: the kept counts are read, not counted again); every member's counts made afresh once a month | about 109, against about 1,750 it pays | rows read (about 40), rows written (about 36), R2 operations (about 13) |
+| Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them (each takes one from up to 210 members' counts), a third read marks that move 200 rooms for every member | about 759, against about 1,750 it pays | rows written (about 724) |
+| Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 2.60 for its life | object duration (about 1.90), rows written |
+
+What B1's ideas add to these rows (recalculated 10 December 2026 with the same prices; one team among a thousand):
+
+- **Keeping (idea 25, §14.5)**, for a team whose admin chose to keep less: one alarm a day, scans of the messages and
+  files the team holds by time (no index on `at`, so no write is added to every message), and each message deleted
+  once with its room's unread rows below the cut: usual +0.05 (about 0.80); paid at its caps +2.50 (about 42, against
+  about 83 it pays); paid worst +2.10 (about 67, against about 83); heavy worst +13 for reads (about 118) and +15 for
+  writes (about 770), against about 1,750 it pays. A team that keeps everything adds nothing.
+- **Extra storage (idea 24, §12.10)**: R2 at 0.015 USD a GB-month, so each 50 GiB bought costs about 0.80 a month
+  (about 9.70 a year, against 40 it pays), and a team at the most, 2,000 GiB, about 32 a month (about 390 a year,
+  against at least 1,000 a year it pays for that much); with Stripe's fees (about 10%) every size is paid for several
+  times over. The admin's look at what takes the room reads each record, message and file row once (the heavy
+  team's 2 million messages: 2 million rows, about 0.002 USD), and counts against the team's day.
+- **The email summary (idea 19, §10.9.1)**, every member daily: three scans by time for each member a day (no index on
+  `at`, so no write is added to every message) and one queued email: usual +0.07 (about 0.81); paid at its caps +0.17
+  (about 40, against about 83 it pays); heavy worst +14 for reads (about 119) and +14 for writes (about 770), against
+  about 1,750 it pays. With keeping as well, the heavy worst is about 785, against about 1,750 it pays. The emails
+  themselves are Resend's: at most `ORG_DIGESTS_PER_DAY` a day for the whole service, which the owner sets with the
+  Resend plan in mind (none until set).
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
@@ -3102,6 +3335,13 @@ The two terms the final review found larger than what a team pays are bounded (X
   open sockets again) for 30 days, and so are their log events. With `head_sampling_rate` 1 each frame may still be a
   Workers Logs event; whether an object's `webSocketMessage` makes one is to be checked in the account's Workers Logs
   during the beta (the rate-limiting rule in front of the Worker counts requests, never frames).
+
+The weekly licence check (§10.13) adds, for each device, one row an hour it is used (`chk_seen`, its index a second
+row), one an hour for a desktop computer's install tag (`chk_dev`), and once a week the reading and deleting of the
+week's rows; and one Meter request at each sign-in and renewal (`ban-peek`). Counted that way: about 0.03 USD a month
+for a usual team (22 devices, 10 hours a day), 0.18 at its caps (50 devices all day), 3.80 for a heavy team (1,050
+devices all day), within the figures above. A desktop code's notes go to the Meter only when its list changes past its
+first week, and its weekly check is one row read and written.
 
 The owner's protection beyond these limits stays the account's budget alert (`docs/organisations.md`, stage B) and
 the owner's tools (`totals`, the Meter's figures). Other things the limits bound but do not charge to a team: wraps
@@ -4507,6 +4747,7 @@ everythingButton(opts) → element                      // Download everything (
 waiting() → n                                         // bookings waiting for the admin's tap; 0 for a member
 bannerText(b) → string                                // the line of a booking's last 30 days on the lists, or ''
 offers(el, opts) → destroy()                          // what the last week's banner and sheet offer
+silentPick(tok, account, t) → token | '' | null       // the automatic run's token: this visit's, '' (ask), null (Vdex's own)
         // A run (inside the card) takes `without`: a Map of booking id → the leftOut the admin agreed to (§14.2).
         // Skips the device keeps per booking: meta settings.archSkips { [id]: { first, last, leftOut } }.
         // A Skip's code: 'holes', 'missing', 'more', 'moved', 'unopened', …; a Skip with `without` offers
