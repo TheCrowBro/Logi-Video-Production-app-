@@ -61,13 +61,13 @@ export const digestOps = {
   op_digestOff(b) { if (!this.exists()) return { ok: true }; this.digestTable(); if (MID.test(b.mid)) this.sql.exec('DELETE FROM digest WHERE mid = ?', b.mid); return { ok: true }; },
   // The counts for one member since `since`, in what they can see, by the times and sizes the server holds.
   digestCounts(m, mid, since) {
-    const scopes = scopesFor(m.role, m.pages || [], m.chat), books = scopes.includes('bookings') ? 1 : 0;
-    const room = "(room = 'g' OR (? = 1 AND room LIKE 'b.%'))";
+    const scopes = scopesFor(m.role, m.pages || [], m.chat), books = scopes.includes('bookings') ? 1 : 0, team = scopes.includes('team') ? 1 : 0;
+    const room = "((? = 1 AND room = 'g') OR (? = 1 AND room LIKE 'b.%'))"; // (the team's chat only for those who hold its key: B2)
     return {
       since,
-      msgs: this.one(`SELECT COUNT(*) AS n FROM msgs WHERE at > ? AND ver = 1 AND mid != ? AND ${room}`, since, mid, books).n,
+      msgs: this.one(`SELECT COUNT(*) AS n FROM msgs WHERE at > ? AND ver = 1 AND mid != ? AND ${room}`, since, mid, team, books).n,
       books: books ? this.one("SELECT COUNT(*) AS n FROM recs WHERE s = 'bookings' AND at > ?", since).n : 0,
-      files: this.one(`SELECT COUNT(*) AS n FROM files WHERE done = 1 AND at > ? AND mid != ? AND ${room}`, since, mid, books).n,
+      files: this.one(`SELECT COUNT(*) AS n FROM files WHERE done = 1 AND at > ? AND mid != ? AND ${room}`, since, mid, team, books).n,
     };
   },
   // The alarm's part (team.mjs tick()): → when it wants the alarm again, or null with nobody signed up.

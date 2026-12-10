@@ -148,6 +148,15 @@ async function joinAs(org, admin, email, pages, more) {
     await ada.sync();
     r = await gus.sync();
     ok('…then the guest is told they are removed', r.status === 403 && r.body.error === 'removed', J(r));
+    // ---- the email summary counts only what each can see: no team chat for a freelancer without it (review, 10 Dec)
+    await org.set({ vars: { ORG_DIGESTS_PER_DAY: '10' } });
+    const dF = await fred.api('POST', T + '/digest', { how: 'daily', email: fred.email }), dC = await cat.api('POST', T + '/digest', { how: 'daily', email: cat.email });
+    await ada.sync(); await ada.rotate('team'); const said1 = await ada.say('g', 'TEAM-SECRET to everyone', { after: ada.rooms.g });
+    await org.flush(); await org.skew(3 * DAY + 2 * 3600e3);
+    await org.alarm({ team: ada.tid }); await org.alarm({ team: ada.tid }); await org.settle();
+    const sums = p => org.mail.filter(x => x.to === p.email && /What is new in your team/.test(x.subject));
+    ok('a freelancer with the team\'s chat is told of its new message; one without it is sent nothing of it', dF.status === 200 && dC.status === 200 && sums(cat).length === 1 && /: 1 new message\./.test(sums(cat)[0].text) && said1.status === 200 && sums(fred).length === 0, J([said1.status, dF.status, dC.status, sums(cat).map(x => x.text), sums(fred).map(x => x.text)]));
+    await fred.api('POST', T + '/digest', { how: 'off' }); await cat.api('POST', T + '/digest', { how: 'off' }); await org.set({ vars: { ORG_DIGESTS_PER_DAY: '0' } });
     // a lapse that comes too early is refused, by the reducer and by the server
     const early = await joinAs(org, ada, 'gia.roles@example.com', [], { role: 'guest', until: org.now() + DAY });
     r = early.p ? await ada.post('lapse', { mid: early.p.mid }) : { status: 0 };
