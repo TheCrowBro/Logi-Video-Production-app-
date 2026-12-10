@@ -444,6 +444,12 @@ they wait for it to open.
   never exposed this way. It could also give a person joining without the join link a team of its own making, and
   read what they write in it. Teams that want certainty use the join link, which closes both; **Approve each device
   myself**, with the code read out, closes only the first.
+- **Photos and files are made smaller on the sender's device** before they are sealed (Team settings → **Photos and
+  files**, the admin's: Standard, the default; High; Original). Standard and High make each photo as small as it can be
+  while it still looks the same (High keeps finer detail, and up to 4,096 pixels on the long side where Standard keeps
+  2,560) and leave out where it was taken; other files are packed without losing a byte, and a teammate gets back
+  exactly what was picked (checked against a hash). Original sends every file as it is. Anyone can choose another level for one message, and the sender is told what was saved.
+  Videos and PDFs are not made smaller yet.
 - **A person can add at most about 4 devices in one day**: each new device needs a sign-in code, and an address gets 4
   codes a day (for a team that has not paid, its addresses together get 3 codes a day), and the service's share of
   codes for the day can run out for everyone. The screens say so, and when to try again.
