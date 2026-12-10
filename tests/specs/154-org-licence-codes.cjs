@@ -64,7 +64,7 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000' };
     if (want('b')) {
       await at(0); // the computers' days are the real ones
       const email = 'sharing@buyer.example', code = await codeFor(email, 5), ref = refOf();
-      await Promise.all([11, 12, 13, 14, 15].map(n => act(code, n)));
+      for (const n of [11, 12, 13, 14, 15]) await act(code, n); // one at a time: the list is one record, and computers that come on at once can overwrite each other
       await at(skew + 8 * DAY);
       // A week of three computers coming on, each in place of one let go (11 and 12 stay all along).
       let next = 16; const turning = [13, 14, 15];

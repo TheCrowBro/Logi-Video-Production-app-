@@ -295,12 +295,13 @@ an address's free-trial mark); **Totals for all teams**; **End every team** (the
 New trials are stopped with `ORG_TRIALS_MAX=0`, no tool needed. No tool reads a team's content: there is none to read.
 
 **The weekly licence check.** Every team is checked once a week, at its own random day and hour, for a licence shared
-or got round (design §10.13): one member's sign-in used from two countries in the same hours on 3 days of a week; 4
+or got round (design §10.13): one member's sign-in used from two countries in the same hours on 3 days of a week (6 when one of the devices is a
+phone or tablet, whose data roams home); 4
 new devices on one sign-in in a week; seats passed round (members taken out and others let in, more than normal); more
-used than paid for. Desktop licence codes too: 3 computers coming onto a code in a week, or 2 copies of one
-installation. It looks only at what the server holds anyway (when devices are used, the country, the member list, what
+used than paid for. Desktop licence codes too: 3 computers (and 30% of its seats) coming onto a code in a week in
+place of others, or 2 copies of one installation; computers put into free seats are not counted. It looks only at what the server holds anyway (when devices are used, the country, the member list, what
 is paid), never at content. The admin (or a code's buyer) is warned by email, with how to contest it (a reply to
-support@crowmade.app). If the same team is still found at the next 3 weekly checks, the members it is about can no
+support@crowmade.app). If the same member is still found at the next 3 weekly checks, that member can no
 longer sign in to any team (their address, devices and desktop computers), or a code's new computers or the code itself
 stop working, until you lift it. More used than paid for never bans anyone.
 

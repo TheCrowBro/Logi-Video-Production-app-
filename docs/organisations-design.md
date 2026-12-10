@@ -2273,9 +2273,11 @@ phone or tablet (`play`, `ios`) is weak, and counts only on `checkClashDaysWeak`
 | `seats` | members taken out and new members let in, at least `checkSwapMin` (3) and `checkSwapShare` (30 %) of the seats each way, or `checkReturns` (2) people taken out and let in again | a team's normal comings and goings are one or two people a week; the admin's doing, so the admin is the member it is about |
 | `paid` | more members than seats with no over-seats notice running, stored more than `checkQuotaOver` (105 %) of the quota while trial or paid, or counted paid with its last period ended 2 days ago | the server's or Stripe's mistake as often as anyone's: it never bans |
 
-For a desktop licence code (worker.mjs `takeSeat()`, only while `ORG` is on): `checkCodeNew` (3) computers coming onto
-the code in a week past its first week (a release then a new one, or a swap when full), or `checkCodeCopies` (2) copies
-of one installation (the `stale` answer). One or two replaced computers a week is normal; a lost answer makes one
+For a desktop licence code (worker.mjs `takeSeat()`, only while `ORG` is on): `checkCodeNew` (3) computers, and at
+least `checkCodeShare` (30 %) of the code's seats, coming onto the code in a week past its first week in place of
+others (a swap when full, or an `add` into a seat let go that week: release notes `free`), or `checkCodeCopies` (2)
+copies of one installation (the `stale` answer). A computer put into a seat that was free is not noted at all: using
+the seats the buyer paid for is not sharing. One or two replaced computers a week is normal; a lost answer makes one
 `stale`, not two.
 
 **What happens.** Each check reports to the Meter (`check-report`: the owner's list and the week's counts) and, when it

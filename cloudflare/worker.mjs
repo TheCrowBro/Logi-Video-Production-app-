@@ -300,7 +300,7 @@ async function takeSeat(env, key, ref, max, b, mail) {
       list = list.filter((_, j) => j !== i); rec.swaps.push(now);
     }
     entry = { id: b.install, os: OS.has(b.os) ? b.os : 'Computer', added: day, seen: day }; list.push(entry); changed = true;
-    if (swapped || settled) await codeSeat(env, ref, swapped ? 'swap' : 'add', tag, mail);
+    if (swapped || settled) await codeSeat(env, ref, swapped ? 'swap' : 'add', tag, mail, max);
   }
   if (turns) { entry.turn = newTurn(); changed = true; }
   if (changed) await env.LICENCES.put('c:' + ref, JSON.stringify({ computers: list, swaps: rec.swaps }));
@@ -313,6 +313,7 @@ async function release(request, env) {
   const ref = r.licence.ref, rec = await seats(env, ref), tag = await tagOf(b.install);
   if (!rec.computers.some(c => isInstall(c, b.install, tag))) return json(404, { error: 'not-listed' });
   await env.LICENCES.put('c:' + ref, JSON.stringify({ computers: rec.computers.filter(c => !isInstall(c, b.install, tag)), swaps: rec.swaps }));
+  if (pastFirstWeek(rec.computers)) await codeSeat(env, ref, 'free', ''); // the weekly check: a seat let go (§10.13)
   return json(200, { ok: true });
 }
 
@@ -709,6 +710,7 @@ async function webRelease(request, env) {
   const rec = await seats(env, v.ref), tag = await tagOf(b.install);
   if (!rec.computers.some(c => isInstall(c, b.install, tag))) return json(404, { error: 'not-listed' });
   await env.LICENCES.put('c:' + v.ref, JSON.stringify({ computers: rec.computers.filter(c => !isInstall(c, b.install, tag)), swaps: rec.swaps }));
+  if (pastFirstWeek(rec.computers)) await codeSeat(env, v.ref, 'free', ''); // the weekly check: a seat let go (§10.13)
   return json(200, { ok: true });
 }
 async function sendSignIn(env, email, code) {

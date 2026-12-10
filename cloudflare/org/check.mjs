@@ -239,7 +239,7 @@ export function checkMail(kind, d = {}) {
     'The rest of your team keeps working. You can still take that member out of the team, or keep them in until it is cleared.', HOW,
     `To contest it, reply to ${CONTACT}: a person reads every reply, looks at what was found, and can lift it.`]);
   if (kind === 'code-warning' || kind === 'code-ban') {
-    const what = (Array.isArray(d.flags) ? d.flags : []).map(f => (f.kind === 'copies' ? `Copies of one installation of Vdex were found on ${many(f.n, 'occasion', 'occasions')} this week (its licence file copied to another computer).` : `${many(f.n, 'computer', 'computers')} came onto your licence code this week, in place of others or past the first week.`));
+    const what = (Array.isArray(d.flags) ? d.flags : []).map(f => (f.kind === 'copies' ? `Copies of one installation of Vdex were found on ${many(f.n, 'occasion', 'occasions')} this week (its licence file copied to another computer).` : `${many(f.n, 'computer', 'computers')} came onto your licence code this week in place of others.`));
     const lost = d.whole ? 'your licence code' : 'the computers that came onto your code in these weeks';
     const how = 'Vdex looks only at the list of computers on your code (a short tag for each, never its name or what is on it) and when it changed. Replacing a computer now and then is normal and is not counted against you.';
     if (kind === 'code-warning') return para('Vdex\'s weekly licence check found something on your desktop licence code', [
@@ -260,6 +260,8 @@ export function meterTables(sql) {
   sql.exec('CREATE TABLE IF NOT EXISTS chk_teams (tid TEXT PRIMARY KEY, at INTEGER, streak INTEGER, flags TEXT, banned TEXT)');
   sql.exec('CREATE TABLE IF NOT EXISTS chk_meta (k TEXT PRIMARY KEY, v TEXT)');
   sql.exec('CREATE TABLE IF NOT EXISTS chk_codes (ref TEXT PRIMARY KEY, next INTEGER, adds INTEGER, swaps INTEGER, stale INTEGER, tags TEXT, streak INTEGER, flags TEXT, banned INTEGER, mail TEXT)');
+  // A computer let go this week (`frees`: a seat a new computer may then take, which is what counts), and the code's seats.
+  for (const col of ['frees INTEGER DEFAULT 0', 'seats INTEGER DEFAULT 0']) try { sql.exec('ALTER TABLE chk_codes ADD COLUMN ' + col); } catch { /* there already */ }
 }
 const KEY = /^[adicn]:[A-Za-z0-9_:.-]{1,64}$/;
 const metaOf = (m, k) => { const r = m.one('SELECT v FROM chk_meta WHERE k = ?', k); return r ? JSON.parse(r.v) : null; };
@@ -350,11 +352,13 @@ async function summary(m, s, t) {
 // install tags banned, and the code takes no new computer (`n:`); when copies were found, the code itself (`c:`): every
 // computer is taken off and none may come on, as no computer can be told from its copy. Until the owner lifts it.
 // The buyer's address (from the code) is kept sealed, only to send the warning and the ban, and goes with the row.
-const CODE_EVENTS = new Set(['add', 'swap', 'stale']);
+// Computers that come into free seats the buyer paid for are not sharing: an `add` counts only when it takes the seat
+// of a computer let go that week (`free`, worker.mjs release), and the threshold grows with the code's seats.
+const CODE_EVENTS = new Set(['add', 'swap', 'stale', 'free']);
 const on = env => modeOf(env) !== 'off' && !!env.METER;
-export async function codeSeat(env, ref, ev, tag, mail) {
+export async function codeSeat(env, ref, ev, tag, mail, seats) {
   if (!on(env)) return;
-  try { await meter(env, 'code-note', { ref, ev, tag: cleanTag(tag), ...(mail ? { mail: await sealText(env, String(mail).trim().toLowerCase()) } : {}) }); } catch { /* the check is never in the way of a licence */ }
+  try { await meter(env, 'code-note', { ref, ev, tag: cleanTag(tag), ...(Number.isSafeInteger(seats) ? { seats } : {}), ...(mail ? { mail: await sealText(env, String(mail).trim().toLowerCase()) } : {}) }); } catch { /* the check is never in the way of a licence */ }
 }
 // Whether a computer may come onto this code: refused while the code or the computer's install tag is banned. Fails
 // open: a Meter that does not answer never stops a licence.
@@ -368,11 +372,13 @@ const seatTag = async id => b64u.enc(new Uint8Array(await crypto.subtle.digest('
 const CODE_OPS = {
   op_code_note(b, t) {
     if (typeof b.ref !== 'string' || !REF.test(b.ref) || !CODE_EVENTS.has(b.ev)) return no('bad-request');
-    const r = this.one('SELECT * FROM chk_codes WHERE ref = ?', b.ref) || { next: firstAt(t), adds: 0, swaps: 0, stale: 0, tags: '[]', streak: 0, flags: '[]', banned: 0, mail: null };
+    const r = this.one('SELECT * FROM chk_codes WHERE ref = ?', b.ref) || { next: firstAt(t), adds: 0, swaps: 0, stale: 0, tags: '[]', streak: 0, flags: '[]', banned: 0, mail: null, frees: 0, seats: 0 };
+    const reuse = b.ev === 'add' && (r.frees || 0) > 0; // an add into a seat the buyer had free is not noted at all
+    if (b.ev === 'add' && !reuse) return reply({ ok: true });
     const tags = JSON.parse(r.tags), tag = cleanTag(b.tag);
-    if (tag && b.ev !== 'stale' && !tags.includes(tag)) tags.push(tag);
-    const mail = typeof b.mail === 'string' && b.mail.length < 400 ? b.mail : r.mail;
-    this.sql.exec('INSERT OR REPLACE INTO chk_codes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.ref, r.next, r.adds + (b.ev === 'add'), r.swaps + (b.ev === 'swap'), r.stale + (b.ev === 'stale'), JSON.stringify(tags.slice(-8)), r.streak, r.flags, r.banned, mail);
+    if (tag && (b.ev === 'add' || b.ev === 'swap') && !tags.includes(tag)) tags.push(tag);
+    const mail = typeof b.mail === 'string' && b.mail.length < 400 ? b.mail : r.mail, seats = Number.isSafeInteger(b.seats) && b.seats > 0 ? Math.min(b.seats, 255) : r.seats || 0;
+    this.sql.exec('INSERT OR REPLACE INTO chk_codes (ref, next, adds, swaps, stale, tags, streak, flags, banned, mail, frees, seats) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.ref, r.next, r.adds + (b.ev === 'add'), r.swaps + (b.ev === 'swap'), r.stale + (b.ev === 'stale'), JSON.stringify(tags.slice(-8)), r.streak, r.flags, r.banned, mail, Math.max(0, (r.frees || 0) + (b.ev === 'free') - reuse), seats);
     return reply({ ok: true });
   },
   // The owner lifts a code's ban: the code, and the computers taken off it, may come on again.
@@ -387,7 +393,7 @@ const codeList = m => [...m.sql.exec('SELECT ref, next, streak, flags, banned FR
 async function codeChecks(m, t) {
   for (const r of [...m.sql.exec('SELECT * FROM chk_codes WHERE next <= ? LIMIT 50', t)]) {
     const flags = [], moved = r.adds + r.swaps;
-    if (moved >= limit('checkCodeNew')) flags.push({ kind: 'code', n: moved });
+    if (moved >= Math.max(limit('checkCodeNew'), Math.ceil((r.seats || 0) * limit('checkCodeShare')))) flags.push({ kind: 'code', n: moved });
     if (r.stale >= limit('checkCodeCopies')) flags.push({ kind: 'copies', n: r.stale });
     const streak = flags.length ? r.streak + 1 : 0, banning = streak >= limit('checkWeeks') && !r.banned;
     let banned = r.banned;
@@ -409,7 +415,7 @@ async function codeChecks(m, t) {
       if (to) await send(m.env, { to, ...checkMail(banning ? 'code-ban' : 'code-warning', { flags, week: streak, whole: flags.some(f => f.kind === 'copies') }), key: 'vdex-code-check-' + r.ref + '-' + r.next }).catch(() => false);
     }
     if (!flags.length && !banned) m.sql.exec('DELETE FROM chk_codes WHERE ref = ?', r.ref);
-    else m.sql.exec('UPDATE chk_codes SET next = ?, adds = 0, swaps = 0, stale = 0, tags = ?, streak = ?, flags = ?, banned = ? WHERE ref = ?', nextAfter(r.next, t), '[]', banning ? 0 : streak, JSON.stringify(flags), banned, r.ref);
+    else m.sql.exec('UPDATE chk_codes SET next = ?, adds = 0, swaps = 0, stale = 0, frees = 0, tags = ?, streak = ?, flags = ?, banned = ? WHERE ref = ?', nextAfter(r.next, t), '[]', banning ? 0 : streak, JSON.stringify(flags), banned, r.ref);
   }
   const n = m.one('SELECT MIN(next) AS n FROM chk_codes'); return n && n.n ? n.n : Infinity;
 }

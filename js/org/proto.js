@@ -239,7 +239,8 @@ export const LIMITS = freeze({
   checkNewDevices: 4,               // new devices for one member in a week, past the member's first week
   checkSwapMin: 3, checkSwapShare: 0.3, // members out and new members in, in a week: at least this many, and this share of the seats
   checkReturns: 2,                  // people taken out and let in again, in a week
-  checkCodeNew: 3,                  // computers that came onto one desktop code in a week, past its first week
+  checkCodeNew: 3,                  // computers that came onto one desktop code in a week, past its first week, in place of others
+  checkCodeShare: 0.3,              // …and at least this share of the code's seats (a 20-seat studio replaces more)
   checkCodeCopies: 2,               // copies of one installation found on one desktop code in a week
   checkQuotaOver: 1.05,             // stored past the quota by more than this share (the quota refuses writes: more is a mistake)
   checkWeeks: 4,                    // weekly checks in a row that find something before a ban: the warning, then three more
