@@ -191,7 +191,7 @@ const budget = page('Family Budget', `
 <div class="hero"><img src="icon.png" alt=""><div><h1>Family Budget</h1><p>A private household budget for two people.</p>${chips([['Available now', 'ok'], 'Free', 'Browser', 'Android', 'Windows', 'Mac'])}</div></div>
 <p>Family Budget shows where a household's money goes: income and spending for the month, what's left over, and where you could save. Bring in your bank statements, plan for the things you want to buy, and save it to a file of your own, on your computer or in Google Drive so both of you share the same numbers.</p>
 <div class="btns"><a class="btn" href="${BUDGET}">Open Family Budget</a><a class="btn alt" href="${BUDGET_DL}Family-Budget-Setup.exe">Download for Windows</a><a class="btn alt" href="${BUDGET_DL}Family-Budget.dmg">Download for Mac</a></div>
-<p class="note">Free. Version 1.4.0 is on the web now; the Windows and Mac downloads get it shortly. To look around first, open it and tap <i>Try it with sample data first</i>: every screen fills with realistic sample data.</p>
+<p class="note">Free. To look around first, open it and tap <i>Try it with sample data first</i>: every screen fills with realistic sample data.</p>
 <div class="shots"><img src="shot-home.jpg" alt="Home: safe to spend for the rest of the month, income, spending and the last 12 months"><img src="shot-bills.jpg" alt="Bills: repeating charges found automatically, and the next 30 days"><img src="shot-plans.jpg" alt="Plans: saving up for a future purchase and for yearly costs"><img src="shot-spending.jpg" alt="Spending: every purchase, by month, category and person"></div>
 <h2>What it does</h2>
 <div class="features">
