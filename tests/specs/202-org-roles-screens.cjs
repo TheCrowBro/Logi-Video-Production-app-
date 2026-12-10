@@ -65,6 +65,17 @@ const pull = d => d.page.evaluate(async () => { O.team._.shareAt = 0; await O.sy
     await a.page.evaluate(async () => { const b1 = O.team.db.bookings.find(x => x.id === 'b1'); O.store.upsert('bookings', { ...b1, crew: [] }); await O.settle(); });
     r = await until(async () => { await pull(a); await pull(f); const s = await f.page.evaluate(() => O.team.shared()); return s.length === 0 ? 'gone' : null; }, 20000);
     ok('taken off the booking\'s crew, the freelancer no longer sees it', r === 'gone', r);
+    // the admin's Role and sharing sheet opens with the crew card and the bookings picked, and saving keeps them
+    await a.page.evaluate(async m => { await O.team.admin.link(m, { crew: 'c1', shares: ['b2'] }); await O.settle(); await O.sync.pull(O.team, { why: 'test' }); await O.settle(); }, fi.mid);
+    r = await a.page.evaluate(async m => {
+      const R = await import('./js/org/roles-ui.js'), mm = O.team.member(m); R.roleSheet(O.team, m); await new Promise(res => setTimeout(res, 50));
+      const card = document.querySelector('#org-rs-crew'), b2 = document.querySelector('#org-rs-b-b2'), b1 = document.querySelector('#org-rs-b-b1');
+      return { crew: mm.crew || '', shares: mm.shares || null, card: card && card.value, b2: !!(b2 && b2.checked), b1: !!(b1 && b1.checked) };
+    }, fi.mid);
+    ok('Role and sharing opens with the freelancer\'s saved crew card and the bookings shared with them', r.crew === 'c1' && JSON.stringify(r.shares) === '["b2"]' && r.card === 'c1' && r.b2 && !r.b1, r);
+    await a.page.click('.sheet button.btn.primary:has-text("Save")');
+    r = await until(() => a.page.evaluate(async m => { if (document.querySelector('.sheet')) return null; await O.settle(); const { bodyOf } = await import('./js/org/act.js'), d = bodyOf(O.team._, 'dir:' + m) || {}; return { crew: d.crew, shares: d.shares }; }, fi.mid), 10000);
+    ok('…and saving it unchanged keeps them (nothing wiped)', r && r.crew === 'c1' && JSON.stringify(r.shares) === '["b2"]', r);
 
     // ---- a guest with one page
     await a.page.evaluate(async () => { O.store.upsert('gear', { id: 'g1', name: 'TEAM-SECRET camera', qty: 1 }); await O.settle(); });
