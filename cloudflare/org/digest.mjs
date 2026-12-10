@@ -1,5 +1,6 @@
 // Vdex for Organisations, the server: the digest (idea 19). A member who turns it on is emailed once a day or once a
-// week with counts only, since the last one: new chat messages by others in the chats they can see, bookings changed,
+// week with counts only, since the last one: new chat messages by others in the chats they can see, changes in
+// Bookings (bookings, templates, checklists and archive notes alike, anyone's: the server cannot tell them apart),
 // files added by others. Never a word of content, a name or the team's name: the server holds none of them. Off
 // unless the member turns it on, from their own device (POST …/digest, which gives the server their address, sealed,
 // as joining does); every email has a link that turns it off in one click (GET shows a button, POST is the button,
@@ -23,7 +24,7 @@ const day = t => new Date(t).toISOString().slice(0, 10);
 
 // What one email says, from counts alone. `off`: the signed link that turns it off.
 export function digestMail({ since, msgs, books, files }, off) {
-  const parts = [msgs ? word(msgs, 'new message') : '', books ? word(books, 'booking') + ' changed' : '', files ? word(files, 'file') + ' added' : ''].filter(Boolean);
+  const parts = [msgs ? word(msgs, 'new message') : '', books ? word(books, 'change') + ' in Bookings' : '', files ? word(files, 'file') + ' added' : ''].filter(Boolean);
   const line = `Since ${day(since)} in your team on Vdex: ${parts.join(', ')}.`;
   return {
     subject: 'What is new in your team on Vdex',

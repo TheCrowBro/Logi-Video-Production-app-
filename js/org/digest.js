@@ -1,5 +1,5 @@
 // Vdex for Organisations: the Team page's "Email summary" card (idea 19). Each member may have the team's server email
-// them once a day or once a week, saying only how many new messages, changed bookings and new files there are since
+// them once a day or once a week, saying only how many new messages, changes in Bookings and new files there are since
 // the last one: never a word of them. Off unless the member turns it on here; every email turns it off in one click.
 // Loaded by js/pages/team.js with import() only, while a team is open.
 import { h, toast } from '../util.js';
@@ -13,7 +13,7 @@ export function card(el, team) {
   const draw = () => {
     if (dead) return;
     box.replaceChildren(h('h2', { id: 'org-digest-h' }, 'Email summary'),
-      h('p', { class: 'muted small' }, 'An email to your sign-in address that says only how many new messages, changed bookings and new files there are in what you can see, since the last one. Never what they say.'));
+      h('p', { class: 'muted small' }, 'An email to your sign-in address that says only how many new messages, changes in Bookings and new files there are in what you can see, since the last one. Never what they say.'));
     if (!d) { box.append(h('p', { class: 'muted small' }, 'This shows when the team’s server can be reached.')); return; }
     const pick = h('select', { 'aria-label': 'Email summary', 'data-digest': '', disabled: busy, onchange: () => save(pick.value) }, Object.keys(WORDS).map(k => h('option', { value: k, selected: k === d.how }, WORDS[k])));
     box.append(h('label', { class: 'small org-digest-row' }, 'Email summary ', pick));

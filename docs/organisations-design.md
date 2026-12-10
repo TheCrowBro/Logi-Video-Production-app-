@@ -2139,7 +2139,9 @@ keeps it sealed in the `digest` table) or off; `GET` answers this member's choic
 summaries now (`open`). The team's alarm (`digestTick()` in `cloudflare/org/digest.mjs`) takes each member whose
 summary is due: a member who has left or been removed is deleted with their address; otherwise three counts since the
 last one, in what that member can see (`scopesFor()`): chat messages first written since by others (`ver = 1`) in the
-team chat and, with Bookings, the bookings' chats; bookings records written since; files finished since by others in
+team chat and, with Bookings, the bookings' chats; records of the Bookings page written since by anyone (bookings,
+templates, checklists and archive notes alike: the server cannot tell them apart, so the email says "changes in
+Bookings", not bookings); files finished since by others in
 those rooms. Nothing new: no email, and the next is due a period on. Otherwise the summary takes a place in the day's
 share of summaries (the Meter's class `digest`, `ORG_DIGESTS_PER_DAY`, 0 unless the owner sets it: apart from the 30 a
 day of codes, invitations and notices, so a summary never takes their place); with none left it waits a day and still

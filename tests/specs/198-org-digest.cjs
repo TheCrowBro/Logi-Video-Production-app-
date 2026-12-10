@@ -1,5 +1,5 @@
 // Vdex for Organisations, the digest (idea 19): a member who turns it on is emailed once a day or once a week with
-// counts only (new messages by others, bookings changed, files added by others, in what they can see) since the last
+// counts only (new messages by others, changes in Bookings, files added by others, in what they can see) since the last
 // one, never a word of content; off unless the member turns it on, with their own signed-in address; one click in the
 // email turns it off; it goes through the team's mail queue and a daily share of its own (ORG_DIGESTS_PER_DAY, none
 // unless set), and waits a day when there is no room. Through the real routes of the real Worker in workerd
@@ -41,13 +41,14 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
     await org.set({ vars: { ORG_DIGESTS_PER_DAY: '10' } });
     const room = 'b.' + (await org.K.keys.blindOf(ada.ring.bookings.blind, 'booking:d1'));
     await ada.push('booking:d1', { id: 'd1', title: 'TEAM-SECRET shoot', date: '2027-02-02' });
+    await ada.push('tpl:t1', { id: 't1', name: 'TEAM-SECRET template' }); // (a template: in the Bookings page, not a booking)
     await ada.say('g', 'TEAM-SECRET one'); await ada.say('g', 'TEAM-SECRET two', { after: ada.rooms.g });
     const up = await ada.upload('g', new Uint8Array(2000).fill(4)); await ada.say('g', 'TEAM-SECRET a photo', { files: [up.meta], after: ada.rooms.g });
     await ada.say(room, 'TEAM-SECRET about the shoot');
     await bea.say('g', 'TEAM-SECRET bea\'s own', { after: ada.rooms.g });
     await later(DAY + HOUR); await run();
     let got = to(bea);
-    ok('a day on, the member gets one email with counts only: 4 new messages by others (the booking\'s chat included), 1 booking changed, 1 file added', got.length === 1 && /: 4 new messages, 1 booking changed, 1 file added\./.test(got[0].text), J(got.map(m => m.text)));
+    ok('a day on, the member gets one email with counts only: 4 new messages by others (the booking\'s chat included), 2 changes in Bookings (a booking and a template: the server cannot tell them apart, so it does not call them bookings), 1 file added', got.length === 1 && /: 4 new messages, 2 changes in Bookings, 1 file added\./.test(got[0].text), J(got.map(m => m.text)));
     const all = org.mail.map(m => m.subject + m.text + m.html).join(' ');
     ok('…not a word of the team\'s: no message, no title, no team name, no person\'s name or address but the recipient\'s own', got.length === 1 && !/TEAM-SECRET|ada\.digest|cara\.digest/.test(all), J(got));
     ok('…with a link that turns it off, also as the mail apps\' one-click unsubscribe', got.length === 1 && /Turn it off: https:\/\/vdex\.crowmade\.app\/org\/digest-off\?k=v1\./.test(got[0].text) && got[0].headers && got[0].headers['List-Unsubscribe-Post'] === 'List-Unsubscribe=One-Click' && /^<https:\/\/vdex\.crowmade\.app\/org\/digest-off\?k=/.test(got[0].headers['List-Unsubscribe']), J(got[0] && got[0].headers));
