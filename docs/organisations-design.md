@@ -3399,6 +3399,18 @@ What B1's ideas add to these rows (recalculated 10 December 2026 with the same p
   themselves are Resend's: at most `ORG_DIGESTS_PER_DAY` a day for the whole service, which the owner sets with the
   Resend plan in mind (none until set).
 
+What B2's activity log adds (recalculated 10 December 2026 with the same prices; one team among a thousand):
+
+- **The activity log (idea 9, §10.14)**: no request of its own; an entry rides in the body of the push, message,
+  archive or keeping change it records (a push that took an item, a message that adds or takes files). Each is three
+  rows written (the entry, its sequence, the totals); once the team holds its cap of 20,000 entries or 32 MiB, the
+  oldest goes with each new one (up to 100 rows read, two more written). An admin's read of it is one of the day's
+  admin reads (`adminReadsDay`), at most 201 entries and 60 key boxes; the alarm deletes what is past the team's keeping
+  once a day. Storage at most 32 MiB a team. Usual +0.07 (about 0.81, 600 entries a day); paid at its caps +0.79
+  (about 41, against about 83 it pays); paid worst, every message with files +5.80 (about 71, against about 83 it
+  pays); heavy worst +0.63 for reads (about 105) and +5.80 for writes (about 761, against about 1,750 it pays); an
+  unpaid trial about 2.90 for its life.
+
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
 - **A room's unread count** is kept for each member and room (§9.4): a sync reads the kept counts (one row a room)
