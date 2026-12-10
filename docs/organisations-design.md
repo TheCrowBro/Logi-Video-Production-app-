@@ -1416,7 +1416,7 @@ plaintext = utf8(canon(inner)) | 0x80 | 0x00 … up to the padded size
 { head: { n, h }, log: [ entries after the device's head ],
   wraps: [ { s, e, to, by, ct, sig } … for this device, from every sender ], needs: [ { s, e, to } … this device could supply ],
   recs: [ { s, k, ver, e, f, c, ct } … ],          // in the order of the change counter c
-  rooms: [ { room, seq, read, n } … ],             // each room's last seq, this member's read mark, unread by others
+  rooms: [ { room, seq, read, n, v } … ],          // each room's last seq, this member's read mark, unread by others, change counter (B2)
   joins: [ … waiting join requests ],
   billing: { … }, usage: { text, files }, cursor: '<c>', more: false }
 ```
@@ -1982,7 +1982,7 @@ Only after that does a request count against the team's day (§10.8).
 | `POST /t/:t/invite/resend` | admin: `{ mid, email }` → `{ sent: true, left }`, or `{ sent: false, mail: 'full', left }` when the address holds too many open invitations (nothing went) | `not-found`, `mail-cap`, `expired` |
 | `POST /t/:t/msg` | §9.3 → `{ seq, at }` | `epoch`, `read-only`, `over-seats`, `quota-text`, `too-large`, `forbidden`, `not-found` (an archived booking's room) |
 | `POST /t/:t/reseal` | admin (B2, §13.7): `{ room, items: [{ id, ver, e, f, ct }] }`, at most 50: a booking's messages sealed with the Bookings key, sealed again under the room's own key (the same id, version, epoch and size, the room flag added) → `{ taken }` | `forbidden`, `bad-request`, `read-only`, `not-found` (an archived booking's room) |
-| `GET /t/:t/room/:room?before=&limit=` | → `{ msgs: [ { seq, id, ver, mid, e, f, at, ct } ], more, v }`, newest first; `v` is the room's change counter (§10.4). A room with no message yet whose counter an upload moved answers `{ msgs: [], more: false, v }` | `not-found` (a room never used, or one whose booking was archived) |
+| `GET /t/:t/room/:room?before=&limit=` | → `{ msgs: [ { seq, id, ver, mid, e, f, at, ct } ], more, v }`, newest first; `v` is the room's change counter (§10.4). A room with no message yet whose counter an upload moved answers `{ msgs: [], more: false, v }`. With `unkeyed=1` (an admin's device, a booking's room; B2, §13.7): only its messages not yet sealed with the room's own key, whatever their number; with `after=<seq>` too, `seq` (the room's last number) and `who` (the members who wrote after `after`) | `not-found` (a room never used, or one whose booking was archived); `forbidden` (`unkeyed` asked by another than an admin, or of another room than a booking's) |
 | `POST /t/:t/read` | `{ marks: { <room>: seq } }` → `{ ok: true }` | — |
 | `POST /t/:t/files` | `{ room, size, n }` → `{ fid, have }` | `quota-files`, `quota-free`, `file-size`, `read-only`, `over-seats`, `not-found` (an archived booking's room) |
 | `GET /t/:t/files/:fid` | → `{ size, n, have, done }` | `not-found` |
@@ -3114,8 +3114,13 @@ with you; nothing of any other booking's chat, and never a department's.
   it back) is opened by the admin's device, its writer's signature checked, and sealed again unchanged under the room's
   key at the same epoch and size (`resealMessage`; `POST /t/:t/reseal`, admin only, 50 a request; the server checks the
   id, version, epoch, size and that only the room flag was added, and moves the room's change counter). The admin's
-  device does this for each room shared with someone, looking only at what came since it last looked (`meta` `rk:<room>`,
-  no request while nothing came, and none for a chat with no message yet, which no pull lists). Nobody can change a word that way: every device checks the writer's own signature.
+  device does this for each room shared with someone, asking the server for only the messages there not yet sealed so
+  (`unkeyed`, whatever their number: an edit keeps its own, so one sealed with the Bookings key at an old number by a
+  device that had not yet seen the last device record is found too) and for who wrote since it last looked. It keeps
+  (`meta` `rk:<room>`) the room's last number and change counter as it last looked (each pull lists every room's
+  counter): no request while neither moved, and none for a chat with no message yet, which no pull lists. A message
+  that does not open yet (this device's log or keys are behind), one its writer changed meanwhile (the server skips it)
+  and a run cut short are looked at again on the next run; one that will never open is left as it is. Nobody can change a word that way: every device checks the writer's own signature.
   A freelancer's device fetches again what it holds sealed with the Bookings key (at most every 5 minutes a room).
 - **Taken away.** When a share is taken away (noted on the admin's device before it is sent), or since the Bookings key
   last changed a freelancer or guest left, was removed, ran out, lost a device or had their role changed, the admin's
@@ -3623,8 +3628,10 @@ What B2's roles add (recalculated 10 December 2026 with the same prices; one tea
   at most `sharesPerMember`, 200); a booking's message asks once who it is shared with, for its live frames (a few rows);
   the digest counts their shared rooms in the same query. Their reading and posting are a member's, within the same
   day and quarter, and a freelancer takes a seat (guests at most `guestsFree`). Earlier messages are sealed again once
-  each (one row read and written, 50 a request, the room's counter one row), and an admin's device asks a shared room's
-  pages only when something new came there. A share taken away changes the Bookings key: one log entry and a wrap for
+  each (one row read and written, 50 a request, the room's counter one row), and an admin's device asks a shared room
+  only when its last number or change counter moved (a sync lists each room's counter: one more row a room, joined),
+  and then reads only the messages not yet sealed with the room's key (an index of those alone) and the writers of what
+  came since (the new rows). A share taken away changes the Bookings key: one log entry and a wrap for
   every holder, within `rotatesPerDay` (60), and every share that carries keys is put again (at most 200 a freelancer or
   guest, each a row and a share of a counted request). Usual +0.01 (about 0.75, a few keys changed a month); paid at
   its caps +0.30 (about 40, against about 83 it pays, a key changed every working hour with 10 freelancers on 50

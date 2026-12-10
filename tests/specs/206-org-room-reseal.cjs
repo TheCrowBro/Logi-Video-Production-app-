@@ -70,7 +70,43 @@ const rid22 = () => require('crypto').randomBytes(16).toString('base64url').slic
     const first = await bea.say(R1, 'TEAM-SECRET first in b1');
     await pullRooms(); calls.length = 0; await S.reconcile(x);
     ok('once a message is there, the room is asked for and what was sealed with the Bookings key is sealed under the room\'s', calls.filter(c => c === 'room').length >= 1 && (await room(R1)).every(m => m.f & 2), J({ calls, msgs: (await room(R1)).map(m => m.f) }));
-    void first; void R2; void envelope;
+    const keyedAll = async R => (await room(R)).every(m => m.f & 2);
+    const flags = async R => J((await room(R)).map(m => [m.seq, m.ver, m.f]));
+
+    // ---- 2. an edit keeps its number: one sealed with the Bookings key at an old number is sealed again too
+    // (from a member's device that had not yet seen the last device record, or an outbox retry of bytes made before)
+    r = await bea.say(R1, 'TEAM-SECRET first, edited', { id: first.id, ver: 2, after: first.after, edited: { by: bea.mid, at: org.now() } });
+    ok('(a member\'s device edits the first message, sealed with the Bookings key, at its old number)', r.status === 200 && r.msg.f === 0 && r.body.seq === first.body.seq, J(r.body));
+    await pullRooms(); await S.reconcile(x);
+    ok('an edit at an old number sealed with the Bookings key is sealed again under the room\'s key', await keyedAll(R1), await flags(R1));
+
+    // ---- 3. one the admin's device cannot open yet (its log is behind the writer's: `ahead`) is tried again later
+    const second = await bea.say(R1, 'TEAM-SECRET second in b1');
+    const stateAt = x.sync.stateAt; x.sync.stateAt = () => null;               // (as a device whose log has not come yet)
+    await pullRooms(); await S.reconcile(x); x.sync.stateAt = stateAt;
+    ok('(a message the admin\'s device cannot open yet stays as it is)', !(await keyedAll(R1)), await flags(R1));
+    await pullRooms(); await S.reconcile(x);
+    ok('…and is sealed again under the room\'s key on a later run, once it opens', await keyedAll(R1), await flags(R1));
+
+    // ---- 4. one its writer changed between the admin's fetch and its reseal (the server skips it) is sealed again later
+    const third = await bea.say(R1, 'TEAM-SECRET third in b1'); let edited = null;
+    const req = x.req; x.req = async (name, o) => { if (name === 'reseal' && !edited) edited = await bea.say(R1, 'TEAM-SECRET third, edited meanwhile', { id: third.id, ver: 2, after: third.after, edited: { by: bea.mid, at: org.now() } }); return req(name, o); };
+    await pullRooms(); await S.reconcile(x); x.req = req;
+    ok('(its writer edits it while the admin\'s device seals it again: the server skips that one)', edited && edited.status === 200 && !(await keyedAll(R1)), await flags(R1));
+    await pullRooms(); await S.reconcile(x);
+    ok('…and the edited version is sealed again under the room\'s key on the next run', await keyedAll(R1), await flags(R1));
+    const opened = await Promise.all((await room(R1)).map(m => envelope.openMessage({ room: R1, ...m }, { ...fred.ctx(), roomKey: (rm, e) => envelope.roomKeyOf(ada.ring.bookings.keys[e], rm) })));
+    ok('…each opening with the room\'s key alone, as its writer wrote it', opened.map(o => o.text).sort().join('|') === 'TEAM-SECRET first, edited|TEAM-SECRET second in b1|TEAM-SECRET third, edited meanwhile', J(opened.map(o => o.text)));
+    calls.length = 0; await pullRooms(); await S.reconcile(x); await S.reconcile(x);
+    ok('once everything there is sealed under the room\'s key and nothing changed, the room is not asked for again', calls.filter(c => c === 'room').length <= 1, J({ calls, meta: meta.get('rk:' + R1), c: x.chats.get(R1) }));
+    r = await ada.api('GET', T + '/room/' + R1 + '?unkeyed=1&after=0');
+    ok('the server lists an admin\'s device only the messages not yet sealed with the room\'s key, and names who wrote after the number it gives', r.status === 200 && r.body.msgs.length === 0 && r.body.seq === 3 && r.body.who.join() === bea.mid && Number.isSafeInteger(r.body.v), J(r.body));
+    r = await bea.api('GET', T + '/room/' + R1 + '?unkeyed=1');
+    ok('…and to no one else (a member: forbidden)', r.status === 403 && r.body.error === 'forbidden', J(r));
+    r = await ada.api('GET', T + '/room/g?unkeyed=1');
+    ok('…and only of a booking\'s room (forbidden for the team\'s chat)', r.status === 403 || r.status === 404, J(r));
+
+    void second; void R2;
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);
   } finally { if (org) await org.stop(); }

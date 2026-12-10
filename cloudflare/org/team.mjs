@@ -38,6 +38,9 @@ const SHARES_ROOM = 'CREATE INDEX IF NOT EXISTS shares_room ON shares (room, mid
 const UNREAD_TABLE = 'CREATE TABLE IF NOT EXISTS unread (mid TEXT, room TEXT, mark INTEGER, lo INTEGER, upto INTEGER, n INTEGER, PRIMARY KEY (mid, room))', UNREAD_SAVE = 4;
 // A deletion (op_msg) and an archived room (archived()) find a room's counts by this index, never by reading them all.
 const UNREAD_ROOM = 'CREATE INDEX IF NOT EXISTS unread_room ON unread (room, lo)';
+// The messages not sealed with a room's own key (B2): what the admin's device seals again for a booking's chat shared
+// with a freelancer or guest is found through it, reading only those rows (op_room `unkeyed`).
+const MSGS_UNKEYED = 'CREATE INDEX IF NOT EXISTS msgs_unkeyed ON msgs (room, seq) WHERE (f & 2) = 0';
 // While a team is read-only, only these operations are taken (§7.5 step 3).
 const READONLY_OPS = ['drop', 'remove', 'leave', 'uninvite', 'lapse', 'rotate', 'recovery', 'end'];
 // The membership changes an admin's device is never refused for the team's day of requests (count()); and the admin's
@@ -93,7 +96,7 @@ export class Team {
   // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
   // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.sql.exec(MSGS_UNKEYED); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
@@ -846,8 +849,10 @@ export class Team {
       return n;
     };
     const live = "NOT (room LIKE 'b.%' AND substr(room, 3) IN (SELECT k FROM arch))";
-    const list = [...this.all('SELECT room, s, seq FROM rooms WHERE ' + live), ...(quiet ? this.all('SELECT room, 0 AS seq FROM roomv WHERE room NOT IN (SELECT room FROM rooms) AND ' + live).map(r => ({ ...r, s: scopeOfRoom(r.room) })) : [])];
-    return list.filter(r => this.inRoom(me, r.room)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread(r.room, r.seq, read[r.room] || 0) }));
+    // (`v`, each room's change counter: an edit moves no number, and an admin's device seals again what an edit brought
+    // sealed with the Bookings key into a booking's room shared with a freelancer or guest, B2)
+    const list = [...this.all('SELECT rooms.room AS room, s, seq, COALESCE(roomv.v, 0) AS v FROM rooms LEFT JOIN roomv ON roomv.room = rooms.room WHERE ' + live.replace(/\broom\b/g, 'rooms.room')), ...(quiet ? this.all('SELECT room, 0 AS seq, v FROM roomv WHERE room NOT IN (SELECT room FROM rooms) AND ' + live).map(r => ({ ...r, s: scopeOfRoom(r.room) })) : [])];
+    return list.filter(r => this.inRoom(me, r.room)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread(r.room, r.seq, read[r.room] || 0), v: r.v }));
   }
   // What a write must pass before it is looked at (§8.5, §9.3), once its writer is known to hold the scope: the team may be written;
   // the scope is not due and the epoch is its current one; the sealed size is a size class within the limit; the bytes
@@ -974,8 +979,15 @@ export class Team {
     const me = this.count(this.device(x)), scope = scopeOfRoom(String(p.room));
     if (!scope || !this.inRoom(me, String(p.room)) || (!this.one('SELECT 1 AS x FROM rooms WHERE room = ?', p.room) && !this.roomV(p.room)) || this.archived(String(p.room))) refuse('not-found');
     const limitN = Math.min(LIMITS.roomPage, Math.max(1, Number(p.limit) || LIMITS.roomPage)), before = Number(p.before) > 0 ? Number(p.before) : Number.MAX_SAFE_INTEGER;
-    const rows = this.all('SELECT seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room = ? AND seq < ? ORDER BY seq DESC LIMIT ?', p.room, before, limitN + 1);
-    return { msgs: rows.slice(0, limitN).map(r => ({ seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct: b64u.enc(new Uint8Array(r.ct)) })), more: rows.length > limitN, v: this.roomV(p.room) };
+    // `unkeyed=1` (B2, an admin's device, a booking's room): only its messages not yet sealed with the room's own key,
+    // whatever their number (an edit keeps its own), for it to seal again (shares.js roomWork); with `after`, also who
+    // wrote there after that number and the room's last number, so it names them without reading the rest.
+    const unkeyed = p.unkeyed === '1';
+    if (unkeyed && (!me.admin || scope !== 'bookings')) refuse('forbidden');
+    const v = this.roomV(p.room), rows = this.all('SELECT seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room = ? AND seq < ?' + (unkeyed ? ' AND (f & 2) = 0' : '') + ' ORDER BY seq DESC LIMIT ?', p.room, before, limitN + 1);
+    const out = { msgs: rows.slice(0, limitN).map(r => ({ seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct: b64u.enc(new Uint8Array(r.ct)) })), more: rows.length > limitN, v };
+    if (unkeyed && p.after !== undefined) { out.seq = (this.one('SELECT seq FROM rooms WHERE room = ?', p.room) || { seq: 0 }).seq; out.who = this.all('SELECT DISTINCT mid FROM msgs WHERE room = ? AND seq > ? AND seq <= ?', p.room, Math.max(0, Number(p.after) || 0), out.seq).map(r => r.mid); }
+    return out;
   }
   // Read marks (§9.4): a number for a member and room, which only goes up; the member's other devices are told.
   marks(a, marks) {

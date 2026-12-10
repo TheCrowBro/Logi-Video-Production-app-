@@ -815,6 +815,7 @@ async function takeRooms(x, rooms) {
     if (arch.has(r.room)) continue;                                  // an archived booking's room: nothing is asked of it again
     const c = chatOf(x, r.room), was = JSON.stringify(chatOut(c));
     c.read = Math.max(c.read, Number(r.read) || 0); c.n = Number(r.n) || 0;
+    if (Number.isSafeInteger(r.v)) c.v = r.v;                       // (the room's change counter, kept in memory: an edit moves no number; shares.js roomWork, B2)
     if ((Number(r.seq) || 0) > c.hi) { c.seq = Math.max(c.seq, Number(r.seq) || 0); try { await fetchPage(x, r.room, 0); await prune(x, r.room); } catch (e) { if (e instanceof Stop) throw e; if (!(e instanceof ApiError)) throw e; } moved.push(r.room); }
     if (c.read >= Math.max(c.seq, c.hi)) c.mention = false;
     if (JSON.stringify(chatOut(c)) !== was) { await saveChat(x, r.room); tellUnread(x, r.room); if (!moved.includes(r.room)) moved.push(r.room); }

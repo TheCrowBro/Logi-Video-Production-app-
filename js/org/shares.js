@@ -170,29 +170,41 @@ export async function reconcile(x) {
   const rotated = ready ? await rotateOwed(x) : false;
   return { put: put.length, del: del.length, ...(held.length ? { held } : {}), ...(rotated ? { rotated } : {}) };
 }
-// A room shared with someone, on the admin's device: its messages since this device last looked (`meta` rk:<room>: the
-// highest number looked at, and who wrote), each one sealed with the Bookings key sealed again under the room's (and
-// sent, 50 at a time). → the members who have written there.
+// A room shared with someone, on the admin's device: every message there not yet sealed with the room's own key, sealed
+// again under it (and sent, 50 at a time), and who has written there. `meta` rk:<room> keeps the room's last number and
+// change counter as this device last looked (`upto`, `v`), who wrote, the messages that will never open (`bad`, by id
+// and version) and whether something is left for later (`again`). The server lists only the messages not sealed so,
+// whatever their number (an edit keeps its own: one sealed with the Bookings key after the first look, by a device that
+// had not yet seen the last device record, is found too), and names who wrote after `upto`. A message that does not
+// open yet (`ahead`, `hole`, `epoch`, `differs`: this device's log or keys are behind), one the server skipped (its
+// writer changed it meanwhile) and a run cut short leave `again`, so the next run looks once more; nothing is asked
+// while nothing changed there, nor for a chat with no message yet (no pull lists it). → the members who have written there.
+const LATER = ['ahead', 'hole', 'epoch', 'differs'];
 async function roomWork(x, room) {
-  const had = (await x.db.get('meta', 'rk:' + room)) || { upto: 0, who: [] }, who = new Set(had.who), items = [];
-  // (a room no pull has listed has no message yet: nothing to seal and nobody named, so no request, however often this
-  // runs; one with nothing new since, none either)
-  const c = x.chats && x.chats.get(room); if (!c || Math.max(c.seq, c.hi) <= had.upto) return [...who].sort();
-  let before = 0, top = had.upto;
+  const had = (await x.db.get('meta', 'rk:' + room)) || { upto: 0, who: [] }, who = new Set(had.who), bad = { ...(had.bad || {}) };
+  const c = x.chats && x.chats.get(room); if (!c) return [...who].sort();
+  const v = Number.isSafeInteger(c.v) ? c.v : null;
+  if (Math.max(c.seq, c.hi) <= had.upto && !had.again && (v === null || v === had.v)) return [...who].sort();
   const ctx = { tid: x.tid, ring: x.ring, stateAt: n => x.sync.stateAt(n), floor: () => 0, held: () => null, heldAt: () => undefined, heldMsg: () => null, floorMsg: () => 0 };
-  for (let i = 0; i < 200; i++) {
-    let r; try { r = await x.req('room', { params: { room }, query: { ...(before ? { before } : {}), limit: LIMITS.roomPage }, quiet: true }); } catch (e) { if (e && e.code === 'not-found') break; throw e; }
-    const msgs = Array.isArray(r.msgs) ? r.msgs : [];
+  let before = 0, upto = had.upto, at = had.v, again = false;
+  for (let i = 0; ; i++) {
+    if (i === 200) { again = true; break; }   // (a room of more than 10,000 such messages: the rest on the next run)
+    let r; try { r = await x.req('room', { params: { room }, query: { unkeyed: '1', ...(before ? { before } : { after: upto }), limit: LIMITS.roomPage }, quiet: true }); } catch (e) { if (e && e.code === 'not-found') { at = v; break; } throw e; }
+    if (!before) { at = r.v; if (Number.isSafeInteger(r.seq)) upto = Math.max(upto, r.seq); for (const m of Array.isArray(r.who) ? r.who : []) if (typeof m === 'string') who.add(m); }   // (the counter as it was before anything here was read)
+    const msgs = Array.isArray(r.msgs) ? r.msgs : [], items = [];
     for (const m of msgs) {
-      if (m.seq <= had.upto) continue;
-      top = Math.max(top, m.seq); if (typeof m.mid === 'string') who.add(m.mid);
-      if (!(m.f & 2)) { try { const s = await resealMessage({ room, ...m }, ctx); items.push({ id: s.id, ver: s.ver, e: s.e, f: s.f, ct: s.ct }); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; } } // (one that does not open stays as it is)
+      if (m.f & 2 || bad[m.id] === m.ver) continue;
+      try { const s2 = await resealMessage({ room, ...m }, ctx); items.push({ id: s2.id, ver: s2.ver, e: s2.e, f: s2.f, ct: s2.ct }); } catch (e) {
+        if (!(e instanceof EnvelopeError)) throw e;
+        if (LATER.includes(e.code)) again = true; else bad[m.id] = m.ver;   // (one that will never open stays as it is, and is not tried again)
+      }
     }
-    if (!r.more || !msgs.length || msgs[msgs.length - 1].seq <= had.upto + 1) break;
+    for (let j = 0; j < items.length; j += LIMITS.pushItems) { const part = items.slice(j, j + LIMITS.pushItems), q = await x.req('reseal', { body: { room, items: part }, quiet: true }); if (!q || q.taken !== part.length) again = true; }
+    if (!r.more || !msgs.length) break;
     before = msgs[msgs.length - 1].seq;
   }
-  for (let i = 0; i < items.length; i += LIMITS.pushItems) await x.req('reseal', { body: { room, items: items.slice(i, i + LIMITS.pushItems) }, quiet: true });
-  await x.db.put('meta', 'rk:' + room, { upto: top, who: [...who].sort() });
+  for (const id of Object.keys(bad)) if (Object.keys(bad).length > 200) delete bad[id];   // (kept small: the oldest are forgotten first)
+  await x.db.put('meta', 'rk:' + room, { upto, v: at, who: [...who].sort(), ...(Object.keys(bad).length ? { bad } : {}), ...(again ? { again: true } : {}) });
   return [...who].sort();
 }
 // Does the Bookings key owe a change (B2)? A share was taken away (noted before it was sent), or since the key last changed
