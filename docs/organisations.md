@@ -469,8 +469,8 @@ they wait for it to open.
   booking and the gear they hold go to the member you choose, then they are removed with every device, and the keys they
   held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.
 - **Freelancers and guests.** Besides members, the admin can invite a **freelancer** (sees only the bookings their crew
-  card is on, never money or rates, never the team's people beyond the names on those bookings; changes nothing; takes a
-  seat; the team's chat only if the admin ticks it, which also shows them the member list) or a **guest** (read-only, the
+  card is on, never money or rates, never the team's people beyond the names on those bookings; not those bookings'
+  chats, which are not built for them yet; changes nothing; takes a seat; the team's chat only if the admin ticks it, which also shows them the member list) or a **guest** (read-only, the
   pages the admin ticks, never Money, and bookings the admin picks, for up to 90 days, then taken out by themselves;
   free, at most 5 at once). Set in the invitation and later in the member's **Role and sharing**. Their devices are
   given only the keys of what they may see, and the bookings shared with them are sealed to their devices by the admin's
