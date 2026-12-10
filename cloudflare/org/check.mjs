@@ -9,8 +9,8 @@
 //   paid      the team uses more than it pays for: more members than seats with no over-seats notice running, more
 //             stored than its quota, or counted as paid while its last paid period ended days ago (a lost event)
 // Each finding goes to the owner (the Meter keeps the list, admin.mjs shows it, and the owner is emailed a weekly
-// summary) and the team's admin is warned, by email and on the Team page. When the same team is found again at the
-// next three weekly checks (four in a row), the members found at the fourth cannot sign in to any team: their email
+// summary) and the team's admin is warned, by email and on the Team page. When the same member is found again at the
+// next three weekly checks (four in a row, each member's own count), that member cannot sign in to any team: their email
 // address, their devices' keys and their desktop computers' install tags, until the owner lifts it. The rest of the
 // team keeps working. A `paid` finding never bans anyone: it is as often the server's or Stripe's mistake.
 //
@@ -155,20 +155,32 @@ async function run(team, st, t) {
   const before = !!prev && prev.flags.length > 0 && t - prev.at <= WEEK + 2 * DAY;
   let streak = flags.length ? (before ? c.streak + 1 : 1) : 0;
   const weeks = [...c.weeks, { at: t, n: st.n, flags }].filter(w => t - w.at < limit('checkKeptWeeks') * WEEK).slice(-limit('checkKeptWeeks'));
-  // Four weekly checks in a row: the members found at this one are banned (the admin, for seats rotated).
-  const targets = streak >= limit('checkWeeks') ? [...new Set(flags.filter(f => f.kind !== 'paid' && f.mid && st.members[f.mid]).map(f => f.mid))] : [];
+  // Four weekly checks in a row that found the same member: that member is banned (the admin, for seats rotated). The
+  // count is each member's own (`runs`), so nobody is banned at their first finding; a `paid` finding counts for nobody.
+  const runs = memberRuns(c, prev, t, flags, st);
+  const targets = Object.keys(runs).filter(mid => runs[mid] >= limit('checkWeeks'));
+  for (const mid of targets) delete runs[mid];
   const banned = { ...c.banned };
   for (const mid of targets) banned[mid] = { at: t, kinds: [...new Set(flags.filter(f => f.mid === mid).map(f => f.kind))] };
   if (targets.length) streak = 0; // a new round of warnings for whatever is found next
-  keep(team, { ...c, streak, weeks, banned });
+  keep(team, { ...c, streak, weeks, banned, runs });
   for (const mid of targets) await ban(team, st, mid, banned[mid].kinds, t);
-  await meter(team.env, 'check-report', { tid: team.tid, at: t, streak: targets.length ? limit('checkWeeks') : streak, flags, banned: Object.keys(banned), fresh: targets.length }).catch(() => null);
+  // The week of four is the furthest any member found here has come (0: only `paid`, which leads to no ban).
+  const week = targets.length ? limit('checkWeeks') : Math.max(0, ...Object.values(runs));
+  await meter(team.env, 'check-report', { tid: team.tid, at: t, streak: week, flags, banned: Object.keys(banned), fresh: targets.length }).catch(() => null);
   if (!flags.length) return;
-  const kinds = [...new Set(flags.map(f => f.kind))], week = targets.length ? limit('checkWeeks') : streak;
+  const kinds = [...new Set(flags.map(f => f.kind))];
   const notes = team.kv('notes') || [];
   notes.push({ kind: 'check', kinds, week, mids: [...new Set(flags.map(f => f.mid).filter(Boolean))].slice(0, 20), banned: targets, at: t });
   team.put('notes', notes.slice(-20)); team.changed();
   await team.mailAdmin(targets.length ? 'check-ban' : 'check-warning', { flags: brief(flags), week, n: targets.length });
+}
+// Each member's own count of weekly checks in a row that found them (not for `paid`): a check more than a week and two
+// days after the last one, or one that does not find the member, starts that member's count again.
+function memberRuns(c, prev, t, flags, st) {
+  const was = prev && t - prev.at <= WEEK + 2 * DAY ? c.runs || {} : {}, runs = {};
+  for (const f of flags) if (f.kind !== 'paid' && f.mid && st.members[f.mid] && !runs[f.mid]) runs[f.mid] = (Number(was[f.mid]) || 0) + 1;
+  return runs;
 }
 // What an email may carry of the findings: the kinds and their counts, never a member's id.
 const brief = flags => flags.map(f => ({ ...f, mid: undefined }));
@@ -190,7 +202,7 @@ export async function teamCall(team, b) {
   if (b.op === 'lift') {
     const c = stateOf(team), banned = { ...c.banned };
     if (typeof b.mid === 'string') delete banned[b.mid]; else for (const k of Object.keys(banned)) delete banned[k];
-    keep(team, { ...c, banned, streak: 0, weeks: c.weeks.map(w => ({ ...w, flags: [] })) });
+    keep(team, { ...c, banned, streak: 0, runs: {}, weeks: c.weeks.map(w => ({ ...w, flags: [] })) });
     return { ok: true, banned: Object.keys(banned) };
   }
   return { error: 'bad-request' };
@@ -213,7 +225,8 @@ export function checkMail(kind, d = {}) {
   const found = (Array.isArray(d.flags) ? d.flags : []).filter(f => WHAT[f.kind]).map(f => WHAT[f.kind](f)), left = Math.max(0, limit('checkWeeks') - (d.week || 1));
   if (kind === 'check-warning') return para('Vdex\'s weekly licence check found something in your team', [
     'Vdex checks every team once a week for signs that a licence is shared or got round. This week\'s check found:', ...found,
-    `This is week ${d.week || 1} of ${limit('checkWeeks')}. If the next ${many(left, 'weekly check', 'weekly checks')} still ${left === 1 ? 'finds' : 'find'} it, the members it is about will not be able to sign in to any team on Vdex (their email address, their devices and their desktop computers) until we lift it. The rest of your team keeps working. Nothing changes for now.`,
+    d.week ? `This is week ${d.week} of ${limit('checkWeeks')} for the member it is about. If each of the next ${many(left, 'weekly check', 'weekly checks')} still ${left === 1 ? 'finds' : 'find'} it about that same member, they will not be able to sign in to any team on Vdex (their email address, their devices and their desktop computers) until we lift it. The rest of your team keeps working. Nothing changes for now.`
+      : 'A finding about what the team pays for never stops anyone\'s sign-in: it is as often our mistake or the payment service\'s. Please look at Team, Billing, or reply to us.',
     HOW, CONTEST]);
   if (kind === 'check-ban') return para('Vdex has stopped a sign-in in your team after four weekly checks', [
     `Vdex's weekly licence check found the same thing four weeks in a row, so ${many(d.n || 1, 'member', 'members')} of your team can no longer sign in to any team on Vdex: their email address, their devices and their desktop computers. What was found:`, ...found,

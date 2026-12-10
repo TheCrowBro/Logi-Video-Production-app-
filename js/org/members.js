@@ -277,7 +277,7 @@ export function noticeWords(team, n) {
     case 'check': { // the weekly licence check (§10.13): what it found, about whom, and how to contest it
       const names = (Array.isArray(n.mids) ? n.mids : []).map(m => nameOf(team, m) || 'a member').join(', '), out = (Array.isArray(n.banned) ? n.banned : []).map(m => nameOf(team, m) || 'a member').join(', ');
       const found = (Array.isArray(n.kinds) ? n.kinds : []).map(k => CHECK_FOUND[k] || k).join('; ');
-      return `Vdex’s weekly licence check found ${found || 'something'}${names ? ` (${names})` : ''}. ${out ? `${out} can no longer sign in to any team.` : `This is week ${Number(n.week) || 1} of 4: if it is still found at the 4th, the members it is about can no longer sign in to any team, until it is lifted.`} If this is your team’s normal use, or you think it is wrong, reply to support@crowmade.app.`;
+      return `Vdex’s weekly licence check found ${found || 'something'}${names ? ` (${names})` : ''}. ${out ? `${out} can no longer sign in to any team.` : Number(n.week) ? `This is week ${Number(n.week)} of 4 for the member it is about: if each check up to the 4th still finds it about them, they can no longer sign in to any team, until it is lifted.` : 'A finding about what the team pays for never stops anyone’s sign-in.'} If this is your team’s normal use, or you think it is wrong, reply to support@crowmade.app.`;
     }
     default: return (typeof n.text === 'string' && n.text.trim()) || `Your team has a notice for you (${String(n.kind || 'notice')}).`;
   }

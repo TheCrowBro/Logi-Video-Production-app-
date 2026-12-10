@@ -2276,8 +2276,10 @@ of one installation (the `stale` answer). One or two replaced computers a week i
 
 **What happens.** Each check reports to the Meter (`check-report`: the owner's list and the week's counts) and, when it
 found something, warns the admin (the `check-warning` email and a `check` notice on the Team page: what was found,
-about whom, week N of `checkWeeks`, how to contest). A finding in the week before counts as "still"; a week with none
-starts the count again. At `checkWeeks` (4) in a row the members found at that check, except for `paid`, are banned:
+about whom, week N of `checkWeeks`, how to contest). The count is each member's own (`chk.runs`, by member id): a
+check that finds the member counts one more, a check that does not, or one more than 9 days after the last, starts
+that member's count again, and `paid` counts for nobody (its warning says nothing of a ban). A member found at
+`checkWeeks` (4) checks in a row is banned, never one found for the first time:
 the Meter's ban list gets `a:` their address hash, `d:` each device and `i:` each install tag; their sockets close
 (`1008 banned`). Sign-in (`/org/auth/verify`, renewal, starting or joining a team) asks the Meter `ban-peek` and answers
 `403 banned` with the contact address; a banned member's device is refused at the team too. The rest of the team keeps
