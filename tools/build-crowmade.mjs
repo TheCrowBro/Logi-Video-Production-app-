@@ -96,7 +96,7 @@ const page = (title, body, { desc = '', icon = '/journee/icon.png', here = '/', 
 <div><b>Little Journee</b><a href="/journee/">About</a><a href="/journee/privacy/">Privacy policy</a><a href="/journee/terms/">Terms of use</a></div>
 <div><b>Vdex</b><a href="/vdex/">About</a><a href="${VDEX}">Open Vdex</a><a href="${VDEX}privacy.html">Privacy policy</a><a href="${VDEX}terms.html">Terms of service</a></div>
 <div><b>Tourbook</b><a href="/tourbook/">About</a><a href="${TOURBOOK}">Open Tourbook</a><a href="${TOURBOOK}privacy.html">Privacy policy</a><a href="${TOURBOOK}terms.html">Terms of service</a></div>
-<div><b>Family Budget</b><a href="/budget/">About</a><a href="${BUDGET}">Open Family Budget</a><a href="/budget/#privacy">Privacy</a></div>
+<div><b>Family Budget</b><a href="/budget/">About</a><a href="${BUDGET}">Open Family Budget</a><a href="${BUDGET}privacy.html">Privacy policy</a><a href="${BUDGET}terms.html">Terms of use</a></div>
 <div><b>Easy Game Server</b><a href="/game-server/">About</a></div>
 </div></footer></body></html>
 `;
@@ -214,7 +214,7 @@ ${feature('Import and share', 'Bring in Chase PDF statements, Chase CSV download
 <li>Your budget stays in the browser or app on each device, and in the one file you choose in your own Google Drive.</li>
 <li>The web page blocks all outside connections, and the desktop app blocks all network requests. The one exception: the Windows app checks for updates and downloads only update files, sending no budget data. The Mac app doesn't update itself.</li>
 </ul></div>
-<p class="note">Questions: <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p>`,
+<p class="note"><a href="${BUDGET}privacy.html">Privacy policy</a> · <a href="${BUDGET}terms.html">Terms of use</a> · Questions: <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p>`,
 { desc: 'Family Budget: a private household budget for two people, with income, spending, statement import, savings plans and a finder for unnecessary spending. Free, in the browser, on Android, Windows and Mac.', icon: '/budget/icon.svg', here: '/budget/', image: '/budget/icon.png' });
 
 const gameServer = page('Easy Game Server', `
