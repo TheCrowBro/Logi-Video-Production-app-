@@ -260,8 +260,9 @@ export function meterTables(sql) {
   sql.exec('CREATE TABLE IF NOT EXISTS chk_teams (tid TEXT PRIMARY KEY, at INTEGER, streak INTEGER, flags TEXT, banned TEXT)');
   sql.exec('CREATE TABLE IF NOT EXISTS chk_meta (k TEXT PRIMARY KEY, v TEXT)');
   sql.exec('CREATE TABLE IF NOT EXISTS chk_codes (ref TEXT PRIMARY KEY, next INTEGER, adds INTEGER, swaps INTEGER, stale INTEGER, tags TEXT, streak INTEGER, flags TEXT, banned INTEGER, mail TEXT)');
-  // A computer let go this week (`frees`: a seat a new computer may then take, which is what counts), and the code's seats.
-  for (const col of ['frees INTEGER DEFAULT 0', 'seats INTEGER DEFAULT 0']) try { sql.exec('ALTER TABLE chk_codes ADD COLUMN ' + col); } catch { /* there already */ }
+  // A computer let go this week (`frees`: a seat a new computer may then take, which is what counts), the code's seats,
+  // and an email owed to the buyer (`owe`: a warning or ban not sent yet, for want of a notice or Resend failing).
+  for (const col of ['frees INTEGER DEFAULT 0', 'seats INTEGER DEFAULT 0', 'owe TEXT']) try { sql.exec('ALTER TABLE chk_codes ADD COLUMN ' + col); } catch { /* there already */ }
 }
 const KEY = /^[adicn]:[A-Za-z0-9_:.-]{1,64}$/;
 const metaOf = (m, k) => { const r = m.one('SELECT v FROM chk_meta WHERE k = ?', k); return r ? JSON.parse(r.v) : null; };
@@ -378,7 +379,7 @@ const CODE_OPS = {
     const tags = JSON.parse(r.tags), tag = cleanTag(b.tag);
     if (tag && (b.ev === 'add' || b.ev === 'swap') && !tags.includes(tag)) tags.push(tag);
     const mail = typeof b.mail === 'string' && b.mail.length < 400 ? b.mail : r.mail, seats = Number.isSafeInteger(b.seats) && b.seats > 0 ? Math.min(b.seats, 255) : r.seats || 0;
-    this.sql.exec('INSERT OR REPLACE INTO chk_codes (ref, next, adds, swaps, stale, tags, streak, flags, banned, mail, frees, seats) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.ref, r.next, r.adds + (b.ev === 'add'), r.swaps + (b.ev === 'swap'), r.stale + (b.ev === 'stale'), JSON.stringify(tags.slice(-32)), r.streak, r.flags, r.banned, mail, Math.max(0, (r.frees || 0) + (b.ev === 'free') - reuse), seats);
+    this.sql.exec('INSERT OR REPLACE INTO chk_codes (ref, next, adds, swaps, stale, tags, streak, flags, banned, mail, frees, seats, owe) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.ref, r.next, r.adds + (b.ev === 'add'), r.swaps + (b.ev === 'swap'), r.stale + (b.ev === 'stale'), JSON.stringify(tags.slice(-32)), r.streak, r.flags, r.banned, mail, Math.max(0, (r.frees || 0) + (b.ev === 'free') - reuse), seats, r.owe || null);
     return reply({ ok: true });
   },
   // The owner lifts a code's ban: the code, and the computers taken off it, may come on again.
@@ -391,11 +392,13 @@ const CODE_OPS = {
 const codeList = m => [...m.sql.exec('SELECT ref, next, streak, flags, banned FROM chk_codes WHERE streak > 0 OR banned = 1 ORDER BY ref LIMIT 200')].map(r => ({ ...r, flags: JSON.parse(r.flags), banned: !!r.banned }));
 // The codes due for their weekly check. → when the next is due
 async function codeChecks(m, t) {
+  for (const r of [...m.sql.exec('SELECT ref, mail, owe FROM chk_codes WHERE owe IS NOT NULL LIMIT 50')]) if (await codeMail(m, t, r.mail, JSON.parse(r.owe))) m.sql.exec('UPDATE chk_codes SET owe = NULL WHERE ref = ?', r.ref);
   for (const r of [...m.sql.exec('SELECT * FROM chk_codes WHERE next <= ? LIMIT 50', t)]) {
     const flags = [], moved = r.adds + r.swaps;
     if (moved >= Math.max(limit('checkCodeNew'), Math.ceil((r.seats || 0) * limit('checkCodeShare')))) flags.push({ kind: 'code', n: moved });
     if (r.stale >= limit('checkCodeCopies')) flags.push({ kind: 'copies', n: r.stale });
-    const streak = flags.length ? r.streak + 1 : 0, banning = streak >= limit('checkWeeks') && !r.banned;
+    // No ban while a warning is still owed to the buyer: the count waits at its last week until it is sent.
+    const streak = flags.length ? Math.min(r.streak + 1, r.owe ? limit('checkWeeks') - 1 : Infinity) : 0, banning = streak >= limit('checkWeeks') && !r.banned;
     let banned = r.banned;
     if (banning) {
       const tags = JSON.parse(r.tags), whole = flags.some(f => f.kind === 'copies');
@@ -410,15 +413,23 @@ async function codeChecks(m, t) {
       banned = 1;
       const s = sumOf(m, t); s.bans++; metaPut(m, 'sum', s);
     }
-    if (flags.length && r.mail && m.takeNotice(t)) {
-      const to = await openText(m.env, r.mail);
-      if (to) await send(m.env, { to, ...checkMail(banning ? 'code-ban' : 'code-warning', { flags, week: streak, whole: flags.some(f => f.kind === 'copies') }), key: 'vdex-code-check-' + r.ref + '-' + r.next }).catch(() => false);
-    }
+    const mail = flags.length && r.mail ? { kind: banning ? 'code-ban' : 'code-warning', d: { flags, week: streak, whole: flags.some(f => f.kind === 'copies') }, key: 'vdex-code-check-' + r.ref + '-' + r.next } : null;
+    const owe = mail && !(await codeMail(m, t, r.mail, mail)) ? JSON.stringify(mail) : r.owe && flags.length ? r.owe : null;
+    if (owe !== r.owe) m.sql.exec('UPDATE chk_codes SET owe = ? WHERE ref = ?', owe, r.ref);
     if (!flags.length && !banned) m.sql.exec('DELETE FROM chk_codes WHERE ref = ?', r.ref);
     // The tags of the computers that came on are kept through the weeks found in a row (a ban takes them all off).
     else m.sql.exec('UPDATE chk_codes SET next = ?, adds = 0, swaps = 0, stale = 0, frees = 0, tags = ?, streak = ?, flags = ?, banned = ? WHERE ref = ?', nextAfter(r.next, t), flags.length && !banning ? r.tags : '[]', banning ? 0 : streak, JSON.stringify(flags), banned, r.ref);
   }
-  const n = m.one('SELECT MIN(next) AS n FROM chk_codes'); return n && n.n ? n.n : Infinity;
+  const n = m.one('SELECT MIN(next) AS n FROM chk_codes'), owed = m.one('SELECT ref FROM chk_codes WHERE owe IS NOT NULL LIMIT 1');
+  return Math.min(n && n.n ? n.n : Infinity, owed ? t + HOUR : Infinity); // an owed email is tried again an hour on
+}
+// A code's email to its buyer: one of the day's notices, counted once it is sent. → whether it was sent
+async function codeMail(m, t, sealed, { kind, d, key }) {
+  if (!m.takeNotice(t, true)) return false;
+  const to = await openText(m.env, sealed).catch(() => null); if (!to) return true; // no address to send to: nothing is owed
+  const sent = await send(m.env, { to, ...checkMail(kind, d), key }).catch(() => false);
+  if (sent) m.takeNotice(t);
+  return !!sent;
 }
 Object.assign(METER_OPS, CODE_OPS);
 

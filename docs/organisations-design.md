@@ -2295,7 +2295,10 @@ erasure org-privacy.html §8 promises stays open to them. The rest of the team k
 working; the count starts again for whatever is found next. For a desktop code the Meter does the same at the code's
 own random moment: the buyer (the code's address, sealed) is warned; at the fourth, the computers that came on in those four
 weeks are taken off the code's list, their tags banned, and the code takes no new computer (`n:`), or where copies were
-found every computer is taken off and the code is banned (`c:`); a refused computer gets `403 banned`.
+found every computer is taken off and the code is banned (`c:`); a refused computer gets `403 banned`. A code's email
+that cannot be sent (no notice left in the day's share, Resend failing) is kept on its row (`owe`) and tried at each
+Meter alarm, at least hourly, until sent; while one is owed the code's count waits at week 3 and nothing is banned, so
+no buyer is stopped without having been warned. The notice is counted only once an email is sent.
 
 **The owner.** A weekly summary email (the Meter's alarm) at `ORG_CHECK_EMAIL`, else support@crowmade.app: counts and
 team ids, no address. A summary that cannot be sent (no notice left in the day's share, no Resend key, Resend

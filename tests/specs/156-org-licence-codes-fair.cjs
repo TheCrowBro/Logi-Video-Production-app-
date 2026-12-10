@@ -4,6 +4,8 @@
 //      never found; a computer counts only when it takes the place of another (a swap, or a seat let go that week), and
 //      the threshold grows with the code's seats
 //   b  a code found four weeks in a row loses every computer that came on in those four weeks, as its email says
+//   c  a warning that cannot be sent (no notice left in the day, Resend failing) is owed and sent later, and no ban
+//      comes while it is owed
 // ORG156=<letters> runs some groups only.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -69,6 +71,32 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000' };
       ok('a code banned at the fourth week bans every computer that came on in the four weeks (12 here), not only the last week\'s', tags.length === 12 && bans.includes('n:' + ref), J(bans));
       const last = mails(email).slice(-1)[0];
       ok('…as the email says', !!last && /computers that came onto your code in these weeks/.test(last.text), J(last && last.text));
+      await admin({ op: 'lift', ref });
+    }
+
+    /* ---------------------------------------- c ---------------------------------------- */
+    if (want('c')) {
+      await at(0);
+      const email = 'owed@buyer.example', code = await codeFor(email, 5), ref = refOf();
+      for (const n of [200, 201, 202, 203, 204]) await act(code, n);
+      await at(skew + 8 * DAY);
+      let next = 205; const turning = [202, 203, 204];
+      const week = async () => { await at(skew + DAY); for (let i = 0; i < 3; i++) { await rel(code, turning.shift()); await act(code, next); turning.push(next++); } };
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '1' } }); // no notice left for the day
+      await week(); const c1 = await check(ref);
+      ok('a code\'s warning with no notice left for the day is not sent, and is owed', !!c1 && c1.streak === 1 && !!c1.owe && !mails(email).length, J(c1));
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '30000' } });
+      await at(skew + HOUR + 60e3); await org.alarm({ meter: 1 }); await org.settle();
+      const r1 = await row(ref);
+      ok('…and is sent at a later Meter alarm, once a notice is left (week 1 of 4)', mails(email).length === 1 && /week 1 of 4/.test(mails(email)[0].text) && !r1.owe, J([r1, mails(email).map(m => m.text.slice(0, 300))]));
+      org.mailStatus = 500; // Resend fails from now on
+      for (let w = 2; w <= 4; w++) { await week(); await check(ref); }
+      const r4 = await row(ref), b4 = (await meterPeek()).bans.filter(b => b.ref === ref);
+      ok('while a warning is owed (Resend failing), the fourth week bans nothing: the count waits at week 3', r4.streak === 3 && !r4.banned && !b4.length && !!r4.owe, J([r4, b4]));
+      org.mailStatus = 200;
+      await at(skew + HOUR + 60e3); await org.alarm({ meter: 1 }); await org.settle();
+      await week(); const r5 = await check(ref);
+      ok('…once it is sent, the next week found bans as before', mails(email).length >= 2 && !!r5 && r5.banned === 1, J([r5, mails(email).length]));
       await admin({ op: 'lift', ref });
     }
 
