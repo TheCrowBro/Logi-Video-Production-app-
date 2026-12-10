@@ -497,6 +497,9 @@ they wait for it to open.
 - **Departments** (Team page → Departments, the admin's) group members, filter People, put a whole department's crew on
   a booking (Add a department, on the booking's page) and give each a chat. A department's chat is sealed with the
   team's key like General: everyone in the team can open it, so it is not for secrets kept from the rest of the team.
+- **Select several** (Members, the admin's; Bookings → More, in a team) does one thing to many at once. Each person or
+  booking is changed on its own, so the summary may say some were not done, and why; the rest stand. Archive there
+  marks bookings Archived in the pipeline; it is not the 12-month archive with its copy.
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

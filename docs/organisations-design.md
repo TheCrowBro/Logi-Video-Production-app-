@@ -3244,6 +3244,27 @@ The admin groups members into departments (Camera, Sound, Edit, Office…); a me
   refuses none. The server takes it as any team-scope room (no new route, table or check). Download everything files
   it under "Department <name>".
 
+### 15.7 Bulk actions (B2, idea 20)
+
+`js/org/bulk.js` (spec 211), loaded by `import()` from the Members card's **Select several** (the admin's) and the
+Bookings page's More → **Select several** (in a team, for any member who may change bookings):
+
+- **People:** Change pages; Change role (offered only where the team object has `admin.role`, the roles track's);
+  Add to a department; Take out of a department; Remove from the team (an invitation among them is cancelled; one PIN
+  question for the lot, and the keys change once, after the last removal).
+- **Bookings:** Archive (the pipeline's last stage, `Archived`: not the 12-month archive of §14, which needs a confirmed
+  copy and stays the Archive card's), Change status, Add a crew member, Add a department (§15.6).
+- One list to tick (Select all shown; People filtered by department, Bookings by a Find box), one confirmation naming
+  what and how many, a progress line (`n of N: name`), then a summary and three lists: not done (with why, in the
+  words of `say()`), waiting to be sent, and left as they were (already so; the admin; not in that department).
+- **Each item is its own signed write**, done one after the other: a log entry (pages, remove, uninvite), or one record
+  (the member's `dir:`, or the booking) through the outbox. `run()` follows each record until the server has it, or the
+  outbox's Not saved names why it was refused (then it is "not done"), or 20 seconds pass with it still on the device
+  (then "waiting", and it goes when the connection is back, like any edit). Nothing is batched into one write, so
+  nothing is half applied: an item is done whole or not at all, and one that fails leaves the others done.
+- No server change: the writes are those a person makes one at a time, under the same limits (`pushItems`, the
+  team's day of writes, the log's limits), so the cost model is unchanged.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
