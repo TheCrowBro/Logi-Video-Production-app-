@@ -92,11 +92,11 @@ export const BOOKINGS = {
 
 /* ---------------------------------------------------- the sheets ---------------------------------------------------- */
 // The steps after choosing: Confirm once, progress, the results.
-function go(team, F, { what, items, label, words, step, after = async () => {}, back }) {
+export function go(team, F, { what, items, label, words, step, after = async () => {}, back, left = 'Left as they were', note = 'Each is done on its own: one that cannot be done leaves the others as they are, and the list at the end says why.' }) {
   F.step('Confirm',
     h('p', null, words),
     h('ul', { class: 'org-bulk-list muted small' }, items.slice(0, 12).map(i => h('li', null, label(i))), items.length > 12 ? h('li', null, `and ${items.length - 12} more`) : null),
-    h('p', { class: 'muted small' }, 'Each is done on its own: one that cannot be done leaves the others as they are, and the list at the end says why.'),
+    h('p', { class: 'muted small' }, note),
     h('div', { class: 'actions' },
       act(F, `Do it (${items.length})`, async () => {
         if (what === 'remove' && !(await pinOk(`remove ${plural(items.length, 'person', 'people')} from the team`))) return;
@@ -104,20 +104,20 @@ function go(team, F, { what, items, label, words, step, after = async () => {}, 
         F.step('Working…', line);
         const results = await run(team, items, step, { onProgress: (i, n, it) => { line.textContent = it ? `${i + 1} of ${n}: ${label(it)}` : `All ${n} done. Waiting for the server…`; } });
         await after(results, since);
-        report(team, F, results, label);
+        report(team, F, results, label, left);
       }, 'btn primary', { team }),
       h('button', { class: 'btn ghost', type: 'button', onclick: back }, 'Back')));
 }
-function report(team, F, results, label) {
+function report(team, F, results, label, left = 'Left as they were') {
   const n = s => results.filter(r => r.state === s);
   const done = n('done'), failed = n('failed'), waiting = n('waiting'), skipped = n('skipped');
-  const head = [done.length && `${done.length} done`, waiting.length && `${waiting.length} waiting to be sent`, skipped.length && `${skipped.length} left as they were`, failed.length && `${failed.length} not done`].filter(Boolean).join(', ') || 'Nothing to do';
+  const head = [done.length && `${done.length} done`, waiting.length && `${waiting.length} waiting to be sent`, skipped.length && `${skipped.length} ${left.toLowerCase()}`, failed.length && `${failed.length} not done`].filter(Boolean).join(', ') || 'Nothing to do';
   const row = r => h('li', { 'data-state': r.state }, h('strong', null, label(r.item)), r.why ? ': ' + r.why : '');
   F.step('Done',
     h('p', { role: 'status', class: 'org-bulk-summary' }, head + '.'),
     failed.length ? [h('h3', null, 'Not done'), h('ul', { class: 'org-bulk-failed' }, failed.map(row))] : null,
     waiting.length ? [h('h3', null, 'Waiting to be sent'), h('ul', { class: 'org-bulk-waiting' }, waiting.map(row))] : null,
-    skipped.length ? [h('h3', null, 'Left as they were'), h('ul', { class: 'org-bulk-skipped' }, skipped.map(row))] : null,
+    skipped.length ? [h('h3', null, left), h('ul', { class: 'org-bulk-skipped' }, skipped.map(row))] : null,
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => F.close() }, 'Close')));
   announce(head);
 }

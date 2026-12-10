@@ -3265,6 +3265,31 @@ Bookings page's More → **Select several** (in a team, for any member who may c
 - No server change: the writes are those a person makes one at a time, under the same limits (`pushItems`, the
   team's day of writes, the log's limits), so the cost model is unchanged.
 
+### 15.8 Spreadsheet import (B2, idea 21)
+
+`js/org/import.js` (spec 212), loaded by `import()` from the Members card's **Import** (the admin's: people) and the
+Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Equipment keeps its own import
+(Equipment → Import, `js/gear-import-ui.js`), which already writes a team's gear when the team shows.
+
+- **On the device only.** `js/table-read.js` (no library; an .xlsx is unzipped with the browser's own
+  `DecompressionStream`) reads a CSV, TSV or .xlsx file, or pasted rows. The raw file is never sent: only what Import
+  makes goes to the team, sealed, as a record made by hand.
+- **Which column is which**: guessed from the headings (`guess()`: a heading that is one of a field's words, then one
+  that contains one), with a select for each field to change it, and a tick for "the first row is headings".
+  People: name, email (needed), role, departments (split on `,` `;` `/` `|`). Bookings: title and date (needed), end
+  date, client, status, start and end time, address, notes. Dates as typed (2026-03-14, 14/03/2026, 14.3.26) or an
+  .xlsx date cell.
+- **The preview** marks each row's problem (no or a bad address, in the team already or invited, twice in the file, a
+  second admin; no title, no date or one that cannot be read, an end before the start) and notes what it will do (a
+  role this team does not have: invited as a member; a department not there yet: made; a status not known: Enquiry).
+- **Limits, before anything is sent** (`fit()`): an invitation holds a seat, so only as many people as the team has
+  seats left (and `LIMITS.invitationsOpen` waiting at once); bookings only while the team's room for text lasts
+  (each counted at its padded size). Rows past them are left out, with why.
+- **Import** goes through bulk's confirmation, progress and summary (§15.7): each person is an `invite` log entry, their
+  `dir:` record and their departments (the roles track's `admin.role` where it exists); each booking one record. The
+  invitation emails follow the day's caps (`EMAILS.invitePerTeamDay`): past them an invitation is made without its email,
+  as on the invitation sheet. No server change.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas

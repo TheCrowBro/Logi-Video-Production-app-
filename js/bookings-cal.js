@@ -192,6 +192,7 @@ function pageTop(date) {
           !spaceShown() && { ico: '📆', label: 'Calendar & email', sub: 'Sync with Google, Outlook or this device’s calendar', onclick: openCalendarSheet },
           // In a team: several bookings at once (js/org/bulk.js, B2), and bookings from a spreadsheet (js/org/import.js)
           spaceShown() && window.vdexTeam && { ico: '☑', label: 'Select several', sub: 'Archive, change status or add crew to many at once', fk: 'bk-bulk', onclick: () => import('./org/bulk.js').then(m => m.bookingsSheet(window.vdexTeam.team)).catch(e => toast('Could not open that: ' + (e.message || e))) },
+          spaceShown() && window.vdexTeam && { ico: '📄', label: 'Import from a spreadsheet', sub: 'Bookings from a CSV or Excel file', fk: 'bk-import', onclick: () => import('./org/import.js').then(m => m.sheet(window.vdexTeam.team, 'bookings')).catch(e => toast('Could not open that: ' + (e.message || e))) },
           { ico: '📅', label: 'Outside calendars', sub: 'Show your Google, Outlook or iCloud calendars here', fk: 'bk-xc', onclick: () => XC.openOutsideCalendars() },
           // A booking someone shared (their "Share with crew" link), pasted or scanned: for the desktop and iPhone apps, which a link cannot open.
           { ico: '🔗', label: 'Add from a link', sub: 'A booking someone shared with you from Vdex', onclick: () => import('./share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e))) },
