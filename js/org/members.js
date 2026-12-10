@@ -73,6 +73,7 @@ const SERVER_WORDS = {
   busy: () => 'Vdex is busy just now. Wait a minute and try again.',
   'busy-day': () => 'That is as often as this can be done in one day. Try again tomorrow.',
   'mail-cap': () => 'Vdex has sent all the emails it can for this just now. Try again tomorrow, or make a join link instead.',
+  'digest-off': () => 'Vdex is not sending email summaries just now.',
   code: () => 'That code is not right. Check the email and type it again.',
   tries: () => 'That was too many wrong codes. Ask for a new code.',
   head: () => 'Someone else changed the team at the same moment. Try again.',

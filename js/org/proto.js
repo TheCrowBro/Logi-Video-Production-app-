@@ -315,6 +315,7 @@ export const ERR = freeze({
   devices: 409, 'too-new': 409, 'other-team': 409, 'not-invited': 403, invited: 409, member: 409, self: 409, expired: 410,
   'in-team': 409, removed: 403, ended: 410,
   banned: 403, // the weekly licence check (§10.13): this sign-in may not sign in to any team until the owner lifts it
+  'digest-off': 409, // the email summary is switched off for now (ORG_DIGESTS_PER_DAY 0): it cannot be turned on (B1, idea 19)
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
 // `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.

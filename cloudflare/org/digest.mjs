@@ -6,7 +6,10 @@
 // as joining does); every email has a link that turns it off in one click (GET shows a button, POST is the button,
 // and mail apps' one-click unsubscribe posts to it). It goes through the team's mail queue and the service's daily
 // share for digests (ORG_DIGESTS_PER_DAY, 0 unless set: then none is sent); one that finds no room waits a day, and
-// one with nothing new is not sent. These are methods of the Team object (team.mjs adds them to its prototype), kept
+// one with nothing new is not sent. While that share is 0 the digest is switched off: the app is told (`open` false)
+// and offers it to nobody, and a member's turning it on is refused (`digest-off`), so nobody turns on what is never
+// sent; a member who turned it on before keeps their row (still not sent) and may turn it off. The owner turns it on
+// by setting ORG_DIGESTS_PER_DAY above 0, once a team asks for it. These are methods of the Team object (team.mjs adds them to its prototype), kept
 // here so the team's own file changes little.
 import { now, DAY, conf, limit, refuse, ahOf, sealText, signTicket, readTicket, team as inTeam, meter, no } from './secrets.mjs';
 import { readText } from './router.mjs';
@@ -38,12 +41,14 @@ export const digestOffLink = async (env, tid, mid) => SITE + '/org/digest-off?k=
 export const digestOps = {
   digestTable() { this.sql.exec('CREATE TABLE IF NOT EXISTS digest (mid TEXT PRIMARY KEY, how TEXT, to_sealed TEXT, since INTEGER, due INTEGER)'); },
   // GET /t/:t/digest → { digest: { how: 'off' | 'daily' | 'weekly', open } } for this device's member (`open`: the
-  // service sends digests now). POST { how, email }: on (with the member's own signed-in address) or off.
+  // service sends digests now; the app offers the digest only then). POST { how, email }: on (with the member's own
+  // signed-in address; `digest-off` while the service sends none) or off (always).
   async op_digest(b, x) {
     const me = this.count(this.device(x)); this.digestTable();
     if (b.how === undefined) { const r = this.one('SELECT how FROM digest WHERE mid = ?', me.mid); return { digest: { how: r ? r.how : 'off', open: digestShare(this.env) > 0 } }; }
     if (b.how === 'off') { this.sql.exec('DELETE FROM digest WHERE mid = ?', me.mid); return { digest: { how: 'off', open: digestShare(this.env) > 0 } }; }
     if (!DIGEST_HOW[b.how]) refuse('bad-request');
+    if (!digestShare(this.env)) refuse('digest-off'); // switched off: nothing would be sent
     const email = EMAIL(b.email); if (!email || (await ahOf(this.env, email)) !== x.ah) refuse('bad-request'); // only the address this device signed in with
     const t = now(), was = this.one('SELECT since FROM digest WHERE mid = ?', me.mid);
     this.sql.exec('INSERT OR REPLACE INTO digest VALUES (?, ?, ?, ?, ?)', me.mid, b.how, await sealText(this.env, email), was ? was.since : t, t + DIGEST_HOW[b.how]);

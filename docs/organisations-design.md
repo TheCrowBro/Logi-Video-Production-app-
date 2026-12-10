@@ -2216,6 +2216,13 @@ and a signed link that turns it off (`GET /org/digest-off?k=` shows one button, 
 one click. It goes through the team's mail queue like the other emails, in seconds (the alarm that queues it looks at
 the queue again after `digestTick()`), and one the member turns off while it waits is dropped, not sent. Cost: §16.3.
 
+**Switched off until a team asks** (the owner's decision of 10 December). While `ORG_DIGESTS_PER_DAY` is 0 or unset
+the summary is not offered: `GET` answers `open: false` and the card stays hidden (a member who turned it on before
+sees their choice, that Vdex is not sending summaries just now, and only Off); `POST` with `daily` or `weekly` is
+refused `digest-off` (409), so nobody turns on what is never sent; `off` is never refused. Rows already in the table are
+left alone and simply not sent. The owner turns it on by setting `ORG_DIGESTS_PER_DAY` above 0; everything then works
+as above.
+
 ### 10.10 Logs (decisions 19 and 23)
 
 - Cloudflare's own request logs stay on (`observability.enabled`), and the privacy notice says so.
