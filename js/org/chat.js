@@ -18,6 +18,8 @@ import * as outbox from './outbox.js';
 import * as live from './live.js';
 import * as files from './files.js';
 import * as image from './image.js';
+import { pack, treeHash } from './smaller.js';
+import { levelPick } from './smaller-ui.js';
 import * as idb from './idb.js';
 import * as api from './api.js';
 import { blindOf } from './keys.js';
@@ -128,7 +130,7 @@ export function unread(room) {
 // a file that was being sent wait in the cache and the same sealed bytes go again. A file that had not begun cannot be
 // kept (it is the person's own file, and only they can pick it again).
 const jobKey = j => [j.room, 'j', j.id];
-const jobOut = j => ({ id: j.id, room: j.room, text: j.text, mentions: j.mentions, original: j.original, at: j.at, items: j.items.map(i => ({ name: i.name, type: i.type, size: i.size, fid: i.fid || '', desc: i.desc || null, thumb: i.thumb || '', w: i.w || 0, h: i.h || 0, secs: i.secs || 0, state: i.state === 'done' ? 'done' : i.fid ? 'up' : 'wait' })) });
+const jobOut = j => ({ id: j.id, room: j.room, text: j.text, mentions: j.mentions, original: j.original, level: j.level, at: j.at, items: j.items.map(i => ({ name: i.name, type: i.type, size: i.size, fid: i.fid || '', desc: i.desc || null, thumb: i.thumb || '', w: i.w || 0, h: i.h || 0, secs: i.secs || 0, state: i.state === 'done' ? 'done' : i.fid ? 'up' : 'wait' })) });
 const keepJob = async j => { try { await (await idb.open()).put('msgs', jobKey(j), jobOut(j)); } catch { /* the cache is closed: the job goes on in memory */ } };
 // (the job's lock is let go only once the job has left the cache: a tab that waits for it then finds it gone)
 const dropJob = async j => { jobs.delete(j.id); if (j.waitCtl) j.waitCtl.abort(); try { await (await idb.open()).del('msgs', jobKey(j)); } catch { /* closed */ } touch(j.room); if (j.free) j.free(); };
@@ -197,6 +199,7 @@ function runJob(j) {
   if (!j.owned) { take(j); return; }
   j.running = true; j.state = 'run'; j.error = ''; j.ctl = new AbortController();
   const team = T, signal = j.ctl.signal;
+  const level = j.level || (j.original ? 'original' : 'standard');   // Make smaller (§9.6.1); a job kept by an older Vdex has `original` only
   (async () => {
     const pics = j.items.filter(i => isPhoto(i) || isVideo(i)).length;
     for (const it of j.items) {
@@ -207,11 +210,14 @@ function runJob(j) {
       } else if (!it.file) { it.state = 'lost'; continue; } else {
         it.state = 'prep'; touch(j.room, true);
         let blob = it.file;
-        if (isPhoto(it)) { const p = await image.prepare(it.file, { original: j.original, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } if (blob !== it.file && blob.type === 'image/jpeg' && !/\.jpe?g$/i.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + '.jpg'; }
+        if (isPhoto(it)) { const p = await image.prepare(it.file, { level, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } const ext = { 'image/jpeg': /\.jpe?g$/i, 'image/webp': /\.webp$/i, 'image/png': /\.png$/i }[blob.type]; if (blob !== it.file && ext && !ext.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + (blob.type === 'image/jpeg' ? '.jpg' : '.' + blob.type.slice(6)); }
         else if (isVideo(it)) { const p = await image.poster(it.file, { budget: thumbBudget(pics) }); if (p) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; it.secs = p.secs; } }
+        // Make smaller (§9.6.1): any other file is packed without loss where that saves room, unless it is to go untouched
+        // (packed, and with its hash, only once every device of the team reads them: an older Vdex refuses the message)
+        const packs = team.packs !== false, packed = packs && !isPhoto(it) && !isVideo(it) && level !== 'original' ? await pack(blob) : null, hash = packs ? await treeHash(blob) : '';
         if (signal.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
         it.state = 'up'; touch(j.room, true);
-        it.desc = await files.upload(team, { room: j.room, blob, name: it.name, type: blob.type || it.type, onProgress, signal });
+        it.desc = await files.upload(team, { room: j.room, blob: packed ? packed.blob : blob, name: it.name, type: blob.type || it.type, ...(packed ? { z: packed.z, raw: blob.size } : {}), hash, onProgress, signal });
       }
       it.state = 'done'; it.file = null; await keepJob(j); touch(j.room, true);
     }
@@ -219,6 +225,8 @@ function runJob(j) {
     if (lost.length && !j.goWithout) { j.state = 'lost'; j.error = (lost.length === 1 ? lost[0].name + ' was' : plural(lost.length, 'file', 'files') + ' were') + ' not kept while Vdex was closed. Add ' + (lost.length === 1 ? 'it' : 'them') + ' again in a new message, or send this one without.'; return; }
     const list = j.items.filter(i => i.state === 'done' && i.desc).map(i => ({ ...i.desc, ...(i.thumb ? { thumb: i.thumb } : {}), ...(i.w && i.h ? { w: i.w, h: i.h } : {}), ...(i.secs ? { secs: i.secs } : {}) }));
     if ((list.length || j.text.trim()) && !(j.loaded && await handedOver(team, j, list))) await outbox.message(team, { room: j.room, text: j.text, mentions: j.mentions, files: list });
+    const saved = j.items.reduce((n, i) => n + (i.state === 'done' && i.desc ? Math.max(0, (Number(i.size) || 0) - (Number(i.desc.size) || 0)) : 0), 0);
+    if (saved >= 1024) toast('Saved ' + bytesText(saved));   // what Make smaller kept off the team's storage (§9.6.1)
     await dropJob(j);
   })().catch(e => {
     if (signal.aborted) return;                                       // stopped by the person: said where it was stopped
@@ -245,6 +253,7 @@ async function loadJobs() {
 }
 
 /* -------------------------------------------------------- files -------------------------------------------------------- */
+const sizeOf = f => (f.z ? f.raw : f.size);   // what the person gets back (a packed file is unpacked as it comes: §9.6.1)
 const safeThumb = t => (typeof t === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t) ? t : '');
 // How a downloaded file is shown: only what the page can show without running anything in it. Everything else is saved.
 // What may be shown in the page: a picture or a video of the kinds below, in an <img> or a <video> and nowhere else.
@@ -256,7 +265,7 @@ const showAs = f => SHOWN[String(f.type || '').toLowerCase()] || '';
 async function fullFile(f, onProgress) {
   let db = null; try { db = await idb.open(); } catch { /* closed */ }
   const kept = db ? await db.get('blobs', [f.fid, 'full']).catch(() => undefined) : undefined;
-  if (kept && kept.length === f.size) return new Blob([kept], { type: f.type || 'application/octet-stream' });
+  if (kept && kept.length === sizeOf(f)) return new Blob([kept], { type: f.type || 'application/octet-stream' });
   const blob = await files.download(T, f, { onProgress });
   if (db && blob.size <= KEEP_FULL) db.put('blobs', [f.fid, 'full'], new Uint8Array(await blob.arrayBuffer())).catch(() => {});
   return blob;
@@ -281,7 +290,7 @@ async function openFile(f, btn) {
     if (!kind) { if (await saveBlob(blob, f.name)) toast('Saved ' + f.name); return; }
     const url = URL.createObjectURL(new Blob([blob], { type: String(f.type).toLowerCase() }));
     const view = kind === 'img' ? h('img', { class: 'org-view', src: url, alt: f.name }) : h('video', { class: 'org-view', src: url, controls: true, playsInline: true });
-    sheet(f.name || 'File', h('div', { class: 'org-viewer' }, view, h('div', { class: 'org-actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { if (await saveBlob(blob, f.name)) toast('Saved ' + f.name); } }, 'Save a copy'), h('span', { class: 'muted small' }, bytesText(f.size)))), { onClose: () => URL.revokeObjectURL(url) });
+    sheet(f.name || 'File', h('div', { class: 'org-viewer' }, view, h('div', { class: 'org-actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { if (await saveBlob(blob, f.name)) toast('Saved ' + f.name); } }, 'Save a copy'), h('span', { class: 'muted small' }, bytesText(sizeOf(f))))), { onClose: () => URL.revokeObjectURL(url) });
   } catch (e) {
     const code = e && e.name === 'ApiError' ? e.code : '';
     toast(NET.includes(code) ? 'This file is not on this device yet, and there is no connection to get it.' : code === 'not-found' ? 'This file is no longer on the team’s server.' : 'This file could not be opened: it is not what its message says.');
@@ -292,11 +301,11 @@ async function openFile(f, btn) {
 const picBox = f => { const w = Number(f.w) || 0, hh = Number(f.h) || 0; if (!(w > 0 && hh > 0)) return null; const k = 14 / Math.max(w, hh); return `aspect-ratio:${w}/${hh};width:${(w * k).toFixed(2)}rem`; };
 function fileEl(f) {
   const thumb = safeThumb(f.thumb), video = showAs(f) === 'video', pic = !!thumb && !!showAs(f);
-  const label = (pic ? (video ? 'Open video ' : 'Open photo ') : 'Open file ') + f.name + ', ' + bytesText(f.size);
+  const label = (pic ? (video ? 'Open video ' : 'Open photo ') : 'Open file ') + f.name + ', ' + bytesText(sizeOf(f));
   const b = h('button', { class: 'org-file' + (pic ? ' pic' : ''), type: 'button', 'aria-label': label, title: f.name, 'data-fk': 'org-file-' + f.fid },
     pic ? h('img', { src: thumb, alt: '', style: picBox(f) }) : h('span', { class: 'org-file-ico', 'aria-hidden': 'true', html: video ? ICON.play : ICON.file }),
     pic && video ? h('span', { class: 'org-file-play', 'aria-hidden': 'true' }, '▶' + (f.secs ? ' ' + Math.floor(f.secs / 60) + ':' + String(Math.round(f.secs % 60)).padStart(2, '0') : '')) : null,
-    h('span', { class: 'org-file-words' }, pic ? null : h('span', { class: 'org-file-name' }, f.name || 'File'), h('span', { class: 'org-file-note muted small' }, bytesText(f.size))));
+    h('span', { class: 'org-file-words' }, pic ? null : h('span', { class: 'org-file-name' }, f.name || 'File'), h('span', { class: 'org-file-note muted small' }, bytesText(sizeOf(f)))));
   b.addEventListener('click', () => openFile(f, b));
   return b;
 }
@@ -328,7 +337,7 @@ function mount(el, opts = {}) {
   const compact = !!opts.compact, id = ++uid;
   let { room, title } = resolve(opts);
   const held = new Map();                                             // seq → a message that has its place
-  let waiting = [], dead = false, turn = 0, noMore = false, mark0 = null, lastSeen = 0, editing = null, tray = [], picks = [], original = false, atEnd = true, endSeen = false, menu = null, drawn = false, loadingOlder = false, keepTop = null;
+  let waiting = [], dead = false, turn = 0, noMore = false, mark0 = null, lastSeen = 0, editing = null, tray = [], picks = [], level = '', atEnd = true, endSeen = false, menu = null, drawn = false, loadingOlder = false, keepTop = null;
   const list = h('div', { class: 'org-chat-list', role: 'list', 'aria-label': 'Messages in ' + title, tabindex: '0' });
   const end = h('div', { class: 'org-chat-end', 'aria-hidden': 'true' });
   const foot = h('div', { class: 'org-chat-foot' });
@@ -576,7 +585,7 @@ function mount(el, opts = {}) {
     if (!tray.length) return;
     for (const a of tray) trayEl.append(h('span', { class: 'org-chip' }, a.url ? h('img', { src: a.url, alt: '' }) : h('span', { class: 'org-ico', 'aria-hidden': 'true', html: isVideo(a.file) ? ICON.play : ICON.file }), h('span', { class: 'org-chip-name' }, a.file.name), h('span', { class: 'muted small' }, bytesText(a.file.size)),
       h('button', { class: 'icon-btn org-chip-x', type: 'button', 'aria-label': 'Remove ' + a.file.name, onclick: () => { if (a.url) URL.revokeObjectURL(a.url); tray = tray.filter(x => x !== a); drawTray(); input.focus(); } }, '✕')));
-    if (tray.some(a => isPhoto(a.file))) trayEl.append(h('label', { class: 'org-original small' }, h('input', { type: 'checkbox', checked: original, onchange: e => { original = e.target.checked; } }), h('span', null, 'Send photos at full size. A full-size photo keeps what the camera wrote into it, such as where it was taken; otherwise photos are made smaller and that is left out.')));
+    trayEl.append(levelPick(level || T.smaller || 'standard', v => { level = v; }));   // this message's level: the team's unless changed (§9.6.1)
   }
   function addFiles(fl) {
     const got = [...(fl || [])].filter(f => f && f.size !== undefined); if (!got.length) return;
@@ -658,9 +667,9 @@ function mount(el, opts = {}) {
     }
     if (!text.trim() && !tray.length) return;
     if (tray.length) {
-      const j = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), room, text, mentions, original, at: Date.now(), items: tray.map(a => ({ file: a.file, name: String(a.file.name || 'file').slice(0, LIMITS.fileName), type: a.file.type || '', size: a.file.size, state: 'wait' })), state: 'wait', error: '', running: false };
+      const j = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), room, text, mentions, level: level || T.smaller || 'standard', at: Date.now(), items: tray.map(a => ({ file: a.file, name: String(a.file.name || 'file').slice(0, LIMITS.fileName), type: a.file.type || '', size: a.file.size, state: 'wait' })), state: 'wait', error: '', running: false };
       for (const a of tray) if (a.url) URL.revokeObjectURL(a.url);
-      tray = []; drawTray(); jobs.set(j.id, j); keepJob(j); runJob(j);
+      tray = []; level = ''; drawTray(); jobs.set(j.id, j); keepJob(j); runJob(j);
     } else outbox.message(T, { room, text, mentions }).catch(failedToQueue);
     input.value = ''; picks = []; drafts.delete(room); note.dataset.kind = ''; say(''); grow(); atEnd = true; closeMentions();
     if (tray.length === 0) render();

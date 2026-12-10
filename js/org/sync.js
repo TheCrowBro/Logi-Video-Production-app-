@@ -16,7 +16,8 @@
 // Every function here takes the Team that js/org/space.js made. What the modules of this track share lives on its
 // engine, `team._` (described at the top of space.js); this file hangs its own part there as `team._.sync`.
 import * as store from '../store.js';
-import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, archiveRule, scopeOfKind, scopeOfRoom, mayWriteKind, roomOfBooking, WRAP_REFUSALS } from './proto.js';
+import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, scopeOfKind, scopeOfRoom, mayWriteKind, roomOfBooking, WRAP_REFUSALS } from './proto.js';
+import { SMALLER_LEVELS } from './proto.js';   // Make smaller (§9.6.1)
 import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, blindAt, ringWith, canon, safetyCode, KeyError } from './keys.js';
 import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError } from './log.js';
 import { openRecord, openMessage, EnvelopeError } from './envelope.js';
@@ -565,16 +566,15 @@ const BLANK = () => (store.blankDb ? store.blankDb() : { version: 1, updatedAt: 
 const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 // A booking's last day, edit days included; and the day from which it is due for the archive (§14.1).
 const lastDay = b => [b.date, b.endDate, ...(Array.isArray(b.editDays) ? b.editDays.map(d => d && d.date) : [])].filter(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() || '';
-const dueDay = (months = BILLING.archiveMonths) => { const d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth() - months, d.getDate())); }; // (months: the team's archive rule, idea 23)
+const dueDay = () => { const d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth() - BILLING.archiveMonths, d.getDate())); };
 // assemble(team): rebuilds the team's database from the records that verified and the edits of this device that
 // wait. The database object itself stays (the store's `db` and every page hold it): its contents are replaced. No
 // gate, no stamping, no outbox: what came from another device keeps its times (§8.10).
 export function assemble(team) { return doAssemble(wire(team)); }
 function doAssemble(x) {
-  const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [];
+  const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [], limit = dueDay();
   if (scopes.length) x.lastScopes = scopes;
   const eff = rid => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok && r.body ? r.body : null; };
-  x.rule = archiveRule(eff('team:main')); const limit = dueDay(x.rule.months); // the team's archive rule (idea 23): when a booking leaves the lists
   const raw = new Map(), drawn = new Map(); let newest = 0;
   x.dir = new Map(); x.devs = new Map(); x.arch = new Map(); x.name = '';
   for (const rid of new Set([...x.ridKey.keys(), ...x.local.keys()])) {
@@ -591,9 +591,9 @@ function doAssemble(x) {
       if (Number(rec.updatedAt) > newest) newest = Number(rec.updatedAt);
     } else if (SINGLES[rid]) {
       const field = SINGLES[rid]; fresh[field] = field === 'profile' ? { ...fresh.profile, ...clone(body) } : clone(body);
-    } else if (rid === 'team:main') x.name = typeof body.name === 'string' ? body.name : '';
+    } else if (rid === 'team:main') { x.name = typeof body.name === 'string' ? body.name : ''; x.smaller = SMALLER_LEVELS.includes(body.smaller) ? body.smaller : ''; }
     else if (kind === 'dir') x.dir.set(id, { name: body.name || '', email: body.email || '' });
-    else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '' });
+    else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '', reads: Number(body.reads) || 0 });
     else if (kind === 'arch') x.arch.set(id, clone(body));
   }
   // What mergeDb() does for a personal copy: a person, an item, a kit or a venue that was deleted is taken off the

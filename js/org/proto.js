@@ -160,6 +160,11 @@ export const LOG_OPS = freeze({
 });
 export const ADMIT_VIA = freeze(['auto', 'admin', 'link', 'recovery']);
 export const ADMISSION = freeze(['auto', 'strict']);
+// Make smaller (§9.6.1): the team's level (team:main `smaller`), and one message's. The first is the default.
+export const SMALLER_LEVELS = freeze(['standard', 'high', 'original']);
+// What a file in a message may carry that an older Vdex refuses (`z`, `raw`, `hash`): a device says it reads them in its
+// own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
+export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
 export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n' });
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
@@ -324,12 +329,3 @@ export const HASH = freeze({ link: '#team=', start: 'start', join: 'join' }); //
 // Organisations must cost a personal start nothing. The baseline (the start-up modules' bytes) is a constant in spec
 // 50, which the lead raises when a fix to Vdex itself is merged; these are what this build may add to it.
 export const BUDGET = freeze({ startupModules: 35, growth: { D1: 6000, U1: 4000, U3: 6000 }, growthAll: 16000, markerBlockBytes: 1500, bootBytes: 6000 });
-
-/* --------------------------- keeping: the archive rule, retention, storage, the digest (B1) --------------------------- */
-// Idea 23: a team's archive rule, sealed in team:main as `archive: { auto, months }` (only an admin's device writes it;
-// the server cannot read it). `months`: after a booking's last day it leaves the lists and waits for the archive; `auto`:
-// an admin's device that has Google Drive signed in archives it by itself (js/org/archive.js), at most once a day.
-export const KEEP = freeze({
-  archiveMonths: [6, 12, 18, 24, 36],
-});
-export const archiveRule = main => { const a = main && typeof main === 'object' && main.archive && typeof main.archive === 'object' ? main.archive : {}; return { auto: a.auto === true, months: KEEP.archiveMonths.includes(a.months) ? a.months : BILLING.archiveMonths }; };
