@@ -31,10 +31,18 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
       const people = O.I.plan(fake(true), 'people', [{ n: 2, cells: ['F', 'f.rev@example.com', 'Freelancer'] }, { n: 3, cells: ['G', 'g.rev@example.com', 'guest'] }, { n: 4, cells: ['E', 'e.rev@example.com', 'editor'] }], { name: 0, email: 1, role: 2 });
       const off = O.I.plan(fake(false), 'people', [{ n: 2, cells: ['F', 'f.rev@example.com', 'freelancer'] }], { name: 0, email: 1, role: 2 });
       const roleCalls = JSON.parse(JSON.stringify(calls)); calls.length = 0;
+      // Change pages, as admin.pages would really give them: never for a freelancer, never Money for a guest.
+      const pc = [], pf = { ...fake(true), admin: { pages: async (mid, pages) => { pc.push([mid, pages]); return true; } } }, ps = pages => O.K.PEOPLE.pages.step(pf, { pages });
+      const pg = [await ps(['bookings', 'crew'])(free), await ps(['bookings', 'money'])(guest), await ps(['bookings', 'crew', 'money'])(guest), await ps(['crew', 'bookings'])(guest), await ps(['bookings', 'crew'])({ mid: 'm2', pages: ['crew', 'bookings'] }), await ps(['bookings'])(mem)];
+      const pagesRun = { pg, pc };
       const st = O.I.stepFor(fake(true), 'people');
       for (const row of people) await st(row);
-      return { hidden, r, roleCalls, calls: JSON.parse(JSON.stringify(calls)), opts: O.K.ROLE_CHOICES, people: people.map(x => [x.v.role, x.problem, x.note]), off: [off[0].problem, off[0].note] };
+      return { pagesRun, hidden, r, roleCalls, calls: JSON.parse(JSON.stringify(calls)), opts: O.K.ROLE_CHOICES, people: people.map(x => [x.v.role, x.problem, x.note]), off: [off[0].problem, off[0].note] };
     });
+    const pr = roles.pagesRun, pg = pr.pg;
+    ok('Change pages leaves a freelancer alone, saying why (no entry sent)', /freelancer has no pages: change their role first/.test(pg[0].skip || '') && !pr.pc.some(c => c[0] === 'f1'), pr);
+    ok('…gives a guest the pages without Money, saying Money is never given to a guest', pr.pc.some(c => c[0] === 'g1' && c[1].join() === 'bookings') && /never given to a guest/.test(pg[1].note || '') && /never given to a guest/.test(pg[2].skip || '') && /already/.test(pg[2].skip || ''), pr);
+    ok('…and sends nothing where what they would have is what they have (in any order)', /already/.test(pg[3].skip || '') && /already/.test(pg[4].skip || '') && pr.pc.length === 2 && pr.pc[1][0] === 'm1' && pg[5].length === 0, pr);
     ok('Change role is offered only where the team has roles and every device reads them (t.rolesReady)', roles.hidden.join() === 'false,false,true', roles.hidden);
     ok('…its choices are the roles track\'s: member, freelancer, guest', String(roles.opts) === 'member,freelancer,guest', roles.opts);
     const g = Object.fromEntries((roles.roleCalls || []).map(([mid, x], i) => [mid + i, x])), rc = roles.roleCalls || [];

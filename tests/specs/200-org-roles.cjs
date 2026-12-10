@@ -105,6 +105,19 @@ async function joinAs(org, admin, email, pages, more) {
     ok('the server takes no record from a freelancer', g.result && g.result.error === 'forbidden', J(g.result));
     let m = await cat.say('g', 'hello from the freelancer');
     ok('a freelancer with the team\'s chat writes in it', m.status === 200, J(m));
+    // ---- a department's chat is the admin's and members': never a freelancer's, even one with the team's chat (key)
+    const dRoom = 'd.' + rid22(), dSaid = await ada.say(dRoom, 'TEAM-SECRET to the department');
+    m = await cat.say(dRoom, 'hello from the freelancer');
+    ok('a freelancer with the team\'s chat cannot write in a department\'s (forbidden); the admin can', dSaid.status === 200 && m.status === 403 && m.body.error === 'forbidden', J([dSaid.status, m]));
+    const dPage = await cat.api('GET', T + '/room/' + dRoom), aPage = await ada.api('GET', T + '/room/' + dRoom);
+    ok('…nor read its history (not-found), which the admin reads', dPage.status === 404 && aPage.status === 200 && aPage.body.msgs.length === 1, J([dPage, aPage.status]));
+    r = await cat.api('POST', T + '/files', { room: dRoom, size: 10, n: 1 });
+    ok('…nor send a file to it', r.status === 403, J(r));
+    await cat.api('POST', T + '/read', { marks: { [dRoom]: 1 } }); await cat.sync();
+    ok('…and their pull lists no department room (General only)', cat.last && Array.isArray(cat.last.rooms) && !cat.last.rooms.some(x => x.room.startsWith('d.')) && cat.last.rooms.some(x => x.room === 'g'), J(cat.last && cat.last.rooms));
+    let exp = { more: true, cursor: '' }, expRooms = [];
+    for (let i = 0; i < 20 && exp.more; i++) { const q = await cat.api('GET', T + '/export' + (exp.cursor ? '?cursor=' + encodeURIComponent(exp.cursor) : '')); if (q.status !== 200) { expRooms.push('status ' + q.status); break; } exp = q.body; expRooms.push(...exp.msgs.map(x => x.room), ...(exp.rooms || []).map(x => x.room)); }
+    ok('…nor does Download everything give them its messages', !expRooms.some(x => String(x).startsWith('d.')) && expRooms.includes('g'), J(expRooms));
     gus.ring.team = cat.ring.team; // (a guest that somehow had the key)
     m = await gus.say('g', 'hello from the guest');
     ok('the server takes no message from a guest', m.status === 403 && m.body.error === 'forbidden', J(m));
@@ -151,11 +164,11 @@ async function joinAs(org, admin, email, pages, more) {
     // ---- the email summary counts only what each can see: no team chat for a freelancer without it (review, 10 Dec)
     await org.set({ vars: { ORG_DIGESTS_PER_DAY: '10' } });
     const dF = await fred.api('POST', T + '/digest', { how: 'daily', email: fred.email }), dC = await cat.api('POST', T + '/digest', { how: 'daily', email: cat.email });
-    await ada.sync(); await ada.rotate('team'); const said1 = await ada.say('g', 'TEAM-SECRET to everyone', { after: ada.rooms.g });
+    await ada.sync(); await ada.rotate('team'); const said1 = await ada.say('g', 'TEAM-SECRET to everyone', { after: ada.rooms.g }); await ada.say(dRoom, 'TEAM-SECRET to the department again', { after: ada.rooms[dRoom] });
     await org.flush(); await org.skew(3 * DAY + 2 * 3600e3);
     await org.alarm({ team: ada.tid }); await org.alarm({ team: ada.tid }); await org.settle();
     const sums = p => org.mail.filter(x => x.to === p.email && /What is new in your team/.test(x.subject));
-    ok('a freelancer with the team\'s chat is told of its new message; one without it is sent nothing of it', dF.status === 200 && dC.status === 200 && sums(cat).length === 1 && /: 1 new message\./.test(sums(cat)[0].text) && said1.status === 200 && sums(fred).length === 0, J([said1.status, dF.status, dC.status, sums(cat).map(x => x.text), sums(fred).map(x => x.text)]));
+    ok('a freelancer with the team\'s chat is told of its new message (not the department\'s); one without it is sent nothing of it', dF.status === 200 && dC.status === 200 && sums(cat).length === 1 && /: 1 new message\./.test(sums(cat)[0].text) && said1.status === 200 && sums(fred).length === 0, J([said1.status, dF.status, dC.status, sums(cat).map(x => x.text), sums(fred).map(x => x.text)]));
     await fred.api('POST', T + '/digest', { how: 'off' }); await cat.api('POST', T + '/digest', { how: 'off' }); await org.set({ vars: { ORG_DIGESTS_PER_DAY: '0' } });
     // a lapse that comes too early is refused, by the reducer and by the server
     const early = await joinAs(org, ada, 'gia.roles@example.com', [], { role: 'guest', until: org.now() + DAY });

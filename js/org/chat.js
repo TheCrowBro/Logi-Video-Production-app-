@@ -85,7 +85,9 @@ async function roomOfIdSlow(id) {
   return ring ? roomOfBooking(await blindOf(ring.blind, 'booking:' + id)) : '';
 }
 const bookingOfRoom = room => bookingsNow().find(b => roomOfId(b.id) === room) || null;
-const mayRead = room => { const s = scopeOfRoom(room); return !!T && !!s && (s === 'team' || T.can(s)); };
+// (A department's room is its admins' and members' only, as the server keeps it: proto.js mayRoom, B2.)
+const deptOk = (room, role) => !String(room).startsWith('d.') || role === 'admin' || role === 'member';
+const mayRead = room => { const s = scopeOfRoom(room); return !!T && !!s && (s === 'team' || T.can(s)) && deptOk(room, T.me.role); };
 const titleOf = (room, b) => (room === ROOM_GENERAL ? 'General' : (b && (b.title || b.client)) || 'Booking chat');
 // What a slot was asked for → { room, title }. room '' while a booking's room cannot be named yet.
 function resolve(opts) {
@@ -98,7 +100,7 @@ function resolve(opts) {
   return { room, title: o.title || titleOf(room, bookingOfRoom(room)) };
 }
 // The members who can read a room: everyone for General; the admin and those with Bookings for a booking's chat.
-const readers = room => (T ? T.members().filter(m => m.state === 'member' && (scopeOfRoom(room) === 'team' || m.role === 'admin' || m.pages.includes(scopeOfRoom(room)))) : []);
+const readers = room => (T ? T.members().filter(m => m.state === 'member' && deptOk(room, m.role) && (scopeOfRoom(room) === 'team' || m.role === 'admin' || m.pages.includes(scopeOfRoom(room)))) : []);
 
 // The rooms of the bookings in the lists, for a member who may read them.
 const liveRooms = () => new Set(mayRead('b.' + 'A'.repeat(22)) ? bookingsNow().map(b => roomOfId(b.id)).filter(Boolean) : []);

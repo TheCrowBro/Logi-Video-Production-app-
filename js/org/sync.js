@@ -26,6 +26,11 @@ import { join } from './split.js';
 import { check } from './shape.js';
 import { ApiError } from './api.js';
 import { ACT } from './proto.js'; // the admin activity log's upkeep (B2, idea 9)
+// A member's dir record as space.js members() reads it: name and address, their departments (B2, idea 8), and for a
+// freelancer or guest the crew card that is theirs and the bookings shared with them (B2, §13.7; admin.link()).
+const isId = v => typeof v === 'string' && v.length > 0 && v.length <= 128;
+const dirOf = b => ({ name: b.name || '', email: b.email || '', ...(Array.isArray(b.depts) ? { depts: [...b.depts] } : {}),
+  ...(isId(b.crew) ? { crew: b.crew } : {}), ...(Array.isArray(b.shares) ? { shares: b.shares.filter(isId).slice(0, LIMITS.sharesPerMember) } : {}) });
 
 const STEP = 32;            // every 32nd log entry is kept with the state after it, so an old head is never far to replay
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -597,7 +602,7 @@ function doAssemble(x) {
     } else if (SINGLES[rid]) {
       const field = SINGLES[rid]; fresh[field] = field === 'profile' ? { ...fresh.profile, ...clone(body) } : clone(body);
     } else if (rid === 'team:main') { x.name = typeof body.name === 'string' ? body.name : ''; x.smaller = SMALLER_LEVELS.includes(body.smaller) ? body.smaller : ''; x.depts = Array.isArray(body.depts) ? clone(body.depts) : []; } // (departments: B2, idea 8)
-    else if (kind === 'dir') x.dir.set(id, { name: body.name || '', email: body.email || '', ...(Array.isArray(body.depts) ? { depts: [...body.depts] } : {}) });
+    else if (kind === 'dir') x.dir.set(id, dirOf(body));
     else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '', reads: Number(body.reads) || 0 });
     else if (kind === 'arch') x.arch.set(id, clone(body));
   }

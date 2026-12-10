@@ -3373,12 +3373,15 @@ The admin groups members into departments (Camera, Sound, Edit, Office…); a me
 - **A crew group.** A department's crew is the crew cards the admin ticked for it plus the crew card of each of its
   members (a crew card with that member's address). A booking's page in a team has **Add a department** (with Crew and
   while the team can be changed): those cards go onto its crew list once each, as an ordinary edit of the booking.
-- **A chat room** `d.<id>` (`roomOfDept`, `scopeOfRoom` → `team`), sealed with the team key like General: anyone in
-  the team can open it, and the Departments card on the Team page gives each department its Chat button with its
+- **A chat room** `d.<id>` (`roomOfDept`, `scopeOfRoom` → `team`), sealed with the team key like General: the admin
+  and every member can open it, never a freelancer (even one given the team's chat, which holds the team key) or a
+  guest. The server keeps to that on every road to a room (`mayRoom` in `proto.js`: the room list and unread counts,
+  `msg`, `room`, read marks, files, the export and the live frames), and the digest counts `d.` rooms only for an
+  admin or a member. The Departments card on the Team page gives each department its Chat button with its
   unread count; the chats of the departments a member is in count in their unread totals (`unread().departments`,
   in the Team tab's number) and every `d.` room in the email summary (§ the digest). A key per department (a room only its members can read) would be a scope of its own, with wraps and
   rotation on every move: not built. An older Vdex's `scopeOfRoom` answers null for `d.` rooms, so it lists none and
-  refuses none. The server takes it as any team-scope room (no new route, table or check). Download everything files
+  refuses none. The server takes it as any team-scope room (no new table; `GET /t/:t/room/:room` takes `d.<id>` as it takes a booking's `b.<key>`, router.mjs `PARAM.room`). Download everything files
   it under "Department <name>".
 
 ### 15.7 Bulk actions (B2, idea 20)
@@ -3568,7 +3571,7 @@ What B2's roles add (recalculated 10 December 2026 with the same prices; one tea
   against about 83 it pays); heavy worst +1.90 for reads (about 107, against about 1,750 it pays). A guest's end is one
   log entry. Remove and hand over (§11.8) adds nothing: it is the writes and entries a team already makes.
 
-- **Departments (idea 8, §15.6)**: no route, table or check of their own; each department's chat is a team-scope room,
+- **Departments (idea 8, §15.6)**: no route or table of their own (one check, `mayRoom`); each department's chat is a team-scope room,
   so a sync reads its few rows like any room's: usual +0.00 with 10 departments (about 0.74); paid at its caps +0.34
   with 50 (about 40, against about 83 it pays). The heavy worst cases already count 2,000 rooms: unchanged.
 

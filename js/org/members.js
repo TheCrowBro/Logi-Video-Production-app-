@@ -155,6 +155,7 @@ export function say(e, c = {}) {
   if (kind === 'KeyError') return KEY_WORDS;
   if (kind === 'CacheError') return code === 'locked' ? 'Unlock Vdex first, then try again.' : 'This device’s copy of the team could not be read. Close Vdex and open it again.';
   if (code === 'bad-request' && e && e.body && e.body.why) return BUY_WHY[e.body.why] || SERVER_WORDS['bad-request'](ctx);
+  if (code === 'seats' && e && e.body && e.body.why === 'guests') return `${teamName(ctx.team)} has all the guests it can have (${LIMITS.guestsFree}; a guest takes no seat). ` + (ctx.admin ? 'Remove a guest, or make one a member, first.' : 'Ask your admin.');
   if (SERVER_WORDS[code]) return SERVER_WORDS[code](ctx);
   if (REFUSED_WORDS[code]) return 'Vdex did not take it: ' + REFUSED_WORDS[code] + '.';
   return 'Vdex could not do that. ' + CONNECT;

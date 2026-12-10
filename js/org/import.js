@@ -4,8 +4,8 @@
 // changed), a preview with each row's problem marked, and Import, which makes each person's invitation (and their
 // departments) or each booking through the same signed writes as making them by hand, one at a time (js/org/bulk.js),
 // with the same summary of what was done, left out and why. It keeps to the team's limits before it starts: the seats
-// (an invitation holds one), the invitations that may be open at once, and the room for text; what does not fit is left
-// out and said. Equipment has its own import already (Equipment → Import, js/gear-import-ui.js), which a team uses as
+// (an invitation holds one; a guest's none, within the guests a team may have), the invitations that may be open at
+// once, and the room for text; what does not fit is left out and said. Equipment has its own import already (Equipment → Import, js/gear-import-ui.js), which a team uses as
 // it is. Reached only by import(), from the Members card (the admin's) and the Bookings page's More, in a team.
 import { h, uid } from '../util.js';
 import * as store from '../store.js';
@@ -113,11 +113,16 @@ export function plan(team, kind, rows, map) {
 export function fit(team, kind, rows) {
   const ok = rows.filter(r => !r.problem);
   if (kind === 'people') {
-    const ms = team.members(), invited = ms.filter(m => m.state === 'invited').length, seats = (team.billing && Number(team.billing.seats)) || seatsOf(0);
-    let seatsLeft = Math.max(0, seats - ms.length), openLeft = Math.max(0, LIMITS.invitationsOpen - invited);
+    // As the server counts (cloudflare/org/team.mjs counts(), the invite op): the admin needs no seat; a member or a
+    // non-guest invitation holds one; a guest (invited or in) holds none, but a team has at most LIMITS.guestsFree; and
+    // the invitations open at once are the non-guest ones, which a guest's invitation must also find room among.
+    const ms = team.members().filter(m => m.role !== 'admin'), seats = (team.billing && Number(team.billing.seats)) || seatsOf(0);
+    const held = ms.filter(m => m.role !== 'guest' && (m.state === 'member' || m.state === 'invited')).length, invited = ms.filter(m => m.role !== 'guest' && m.state === 'invited').length;
+    let seatsLeft = Math.max(0, seats - held), openLeft = Math.max(0, LIMITS.invitationsOpen - invited), guestsLeft = Math.max(0, LIMITS.guestsFree - ms.filter(m => m.role === 'guest').length);
     for (const r of ok) {
-      if (!seatsLeft) r.limit = `No seat left: the team has ${plural(seats, 'seat')}, and each invitation holds one.`;
-      else if (!openLeft) r.limit = `${LIMITS.invitationsOpen} invitations can wait at once.`;
+      if (!openLeft) r.limit = `${LIMITS.invitationsOpen} invitations can wait at once.`;
+      else if (r.v.role === 'guest') { if (!guestsLeft) r.limit = `No room for another guest: a team can have ${LIMITS.guestsFree} guests at once (a guest takes no seat).`; else guestsLeft--; }
+      else if (!seatsLeft) r.limit = `No seat left: the team has ${plural(seats, 'seat')}, and each invitation holds one.`;
       else { seatsLeft--; openLeft--; }
     }
   } else {

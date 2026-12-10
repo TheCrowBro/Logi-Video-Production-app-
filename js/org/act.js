@@ -45,9 +45,11 @@ export function describe(x, rid, body, was, i) {
   }
   return a;
 }
-// The room's name for an entry: the General chat, or its booking's title.
+// The room's name for an entry: the General chat, a department's name (team:main `depts`; proto.js roomOfDept), or its
+// booking's title.
 export function roomTitle(x, room) {
   if (room === 'g') return 'General';
+  if (String(room).startsWith('d.')) { const id = String(room).slice(2), ds = (bodyOf(x, 'team:main') || {}).depts, d = Array.isArray(ds) ? ds.find(v => v && v.id === id) : null; return clip(d && typeof d.name === 'string' && d.name ? d.name : 'a department', ACT.title); }
   const row = x.rows.get(String(room).slice(2)); return row && row.rid ? titleOf(x, row.rid, row.body) : '';
 }
 // The files a message adds and takes away, as actions (none for a message without files).
