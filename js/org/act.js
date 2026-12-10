@@ -50,7 +50,10 @@ export function describe(x, rid, body, was, i) {
 export function roomTitle(x, room) {
   if (room === 'g') return 'General';
   if (String(room).startsWith('d.')) { const id = String(room).slice(2), ds = (bodyOf(x, 'team:main') || {}).depts, d = Array.isArray(ds) ? ds.find(v => v && v.id === id) : null; return clip(d && typeof d.name === 'string' && d.name ? d.name : 'a department', ACT.title); }
-  const row = x.rows.get(String(room).slice(2)); return row && row.rid ? titleOf(x, row.rid, row.body) : '';
+  const row = x.rows.get(String(room).slice(2)); if (row && row.rid) return titleOf(x, row.rid, row.body);
+  // (a freelancer's device holds no booking: the title of the one shared with it, whose chat this is: B2)
+  const r = x.roomKeys && x.roomKeys.get(String(room)), s = r && x.shared ? [...x.shared.values()].find(v => v.content && v.content.id === r.id) : null;
+  return s ? clip(String(s.content.title || s.content.client || ''), ACT.title) : '';
 }
 // The files a message adds and takes away, as actions (none for a message without files).
 export function filesActs(x, room, p, held) {

@@ -96,6 +96,9 @@ const say = (d, room, text) => d.page.evaluate(async ([r, t]) => { await O.outbo
     r = await g.page.evaluate(() => O.team.notSaved().map(i => i.error));
     ok('…and a message the guest tries is never taken (forbidden)', r.includes('forbidden'), r);
 
+    // ---- Download everything on the freelancer's device: the chat shared with them, opened
+    r = await f.page.evaluate(async room => { let n = 0, refused = 0; await O.sync.exportPages(O.team, p => { n += p.msgs.filter(m => m.room === room).length; refused += p.refused; }); return { n, refused }; }, R);
+    ok('the freelancer\'s Download everything opens that chat\'s messages, refusing none', r.n >= 5 && r.refused === 0, r);
     // ---- the Shared with you card offers each booking's chat
     r = await f.page.evaluate(async () => { const R = await import('./js/org/roles-ui.js'); const el = document.createElement('div'); document.body.append(el); R.sharedCard(el, O.team); return { text: el.textContent, btn: !!el.querySelector('.org-chat-btn') }; });
     ok('the freelancer\'s Shared with you card has the booking\'s Chat button', r.btn && /TEAM-SECRET crewed job/.test(r.text), r);

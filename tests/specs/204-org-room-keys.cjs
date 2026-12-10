@@ -189,6 +189,10 @@ const rid22 = () => require('crypto').randomBytes(16).toString('base64url').slic
     const out1 = await fred.api('GET', T + '/room/' + R), out2 = await fred.api('POST', T + '/msg', { ...(await sealAs(fred, R, 'x', { keys: { 2: k2 } })), files: [] }), out3 = (await fred.api('GET', T + '/sync?since=0')).body.rooms || [];
     ok('the share taken away, the freelancer is out of the room: no page, no post, not in their sync', r.status === 200 && out1.status === 404 && out2.status === 403 && !out3.some(x => x.room === R), J([out1.status, out2.status, out3]));
     ok('…while the guest it is still shared with stays in', (await gus.api('GET', T + '/room/' + R)).status === 200);
+    // ---- the activity log names a booking's chat on a freelancer's device by the booking shared with it
+    const A = await import(path.join(ROOT, 'js/org/act.js'));
+    const fx = { rows: new Map(), roomKeys: new Map([[R, { keys: {}, who: {}, id: 'b1' }]]), shared: new Map([['s1', { at: 1, content: { kind: 'booking', id: 'b1', title: 'TEAM-SECRET shoot' } }]]) };
+    ok('an activity entry made on a freelancer\'s device names the chat by the booking shared with it', A.roomTitle(fx, R) === 'TEAM-SECRET shoot' && A.roomTitle(fx, R2) === '', A.roomTitle(fx, R));
     void log;
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);

@@ -878,7 +878,7 @@ export async function exportPages(team, onPage) {
   const x = wire(team); let cursor = '';
   for (let i = 0; i < 100000; i++) {
     const a = await x.req('exportAll', { query: { cursor } }), page = { recs: [], msgs: [], rooms: a.rooms || [], files: a.files || [], refused: 0 };
-    const ctx = { tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: () => 0, held: () => null, heldAt: () => undefined, heldMsg: () => null, floorMsg: () => 0 };
+    const ctx = { tid: x.tid, ring: x.ring, roomKey: (r, e) => roomKeyOf(x, r, e), stateAt: n => stateAt(x, n), floor: () => 0, held: () => null, heldAt: () => undefined, heldMsg: () => null, floorMsg: () => 0 };
     for (const rec of a.recs || []) { try { const inner = await openRecord(rec, ctx); page.recs.push({ rid: inner.rid, ver: inner.ver, at: inner.at, by: inner.by, body: has(inner, 'body') ? inner.body : null }); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; page.refused++; } }
     for (const m of a.msgs || []) { try { const inner = await openMessage(m, ctx); page.msgs.push(shown(x, m.room, m, inner)); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; page.refused++; } }
     await onPage(page);
