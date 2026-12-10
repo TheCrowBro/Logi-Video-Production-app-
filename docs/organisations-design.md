@@ -3005,7 +3005,8 @@ fresh key, seals that key to each of the person's devices (ECDH as a wrap, `keys
 `{ t, mid, id, tag, at, h }` with the purpose `share`. `id` and `tag` are HMACs with the Bookings blind key: the server
 learns nothing from them, and `tag` changes only when the content or the person's devices do, so the device seals only
 what changed. The server (table `shares`) keeps the newest of each by `at`, gives a member only their own (GET
-`/t/:t/shares?since=`, paged by bytes), lists `mid, id, tag` to the admin only (`?all=1`, at most once a minute a team, `sharesAllEvery`, §16.3), counts the bytes against the
+`/t/:t/shares?since=`, paged by bytes), lists `mid, id, tag, by` to the admin only (`?all=1`, at most once a minute a team, `sharesAllEvery`, §16.3; a share whose
+`by` is no admin's device now, one dropped as a lost phone is, opens nowhere, so the admin's device seals it again), counts the bytes against the
 team's text, and deletes a member's shares when they leave, are removed, lapse, or are made a member. Their device opens
 a share only when an admin's device of its own verified log signed it for this member, and keeps the opened bookings in
 memory only. Not built: a freelancer's chats of their bookings (a booking's room is sealed with the Bookings key; it

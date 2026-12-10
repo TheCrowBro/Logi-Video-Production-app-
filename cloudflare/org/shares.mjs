@@ -24,13 +24,13 @@ export const shareOps = {
     if (freed) this.addUsage(-freed, 0);
   },
   // GET /t/:t/shares?since=<c>: this member's shares changed after c, a deleted one as { id, gone }. The admin's device
-  // asks with all=1 for every share's member, id and tag (never its bytes), to see what it must put or take away.
+  // asks with all=1 for every share's member, id, tag and signing device (never its bytes), to see what it must put or take away.
   // POST, the admin's device: { put: [{ mid, id, tag, at, ct, sig }], del: [{ mid, id, at, sig }] }, each signed with the
   // purpose `share` over { t, mid, id, tag, at, h } (h: the SHA-256 of ct, '' for a deletion).
   async op_shares(b, x, p) {
     if (b.put === undefined && b.del === undefined) {
       const me = this.count(this.device(x), 'read');
-      if (p.all === '1') { if (!me.admin) refuse('forbidden'); const t0 = now(); if (t0 - (this.shareAllAt || 0) < limit('sharesAllEvery')) refuse('busy', { why: 'shares' }); this.shareAllAt = t0; return { all: this.all('SELECT mid, id, tag FROM shares WHERE gone = 0') }; }
+      if (p.all === '1') { if (!me.admin) refuse('forbidden'); const t0 = now(); if (t0 - (this.shareAllAt || 0) < limit('sharesAllEvery')) refuse('busy', { why: 'shares' }); this.shareAllAt = t0; return { all: this.all('SELECT mid, id, tag, by FROM shares WHERE gone = 0') }; } // (`by`: the device that signed it, so one dropped since is sealed again)
       // A page at most syncBytes long (their sizes first, then the bytes of those the page takes), in the order written.
       const since = Number(p.since) || 0, rows = this.all('SELECT id, c, size FROM shares WHERE mid = ? AND c > ? ORDER BY c LIMIT ?', me.mid, since, LIMITS.syncItems), out = [];
       let size = 0, more = rows.length === LIMITS.syncItems;

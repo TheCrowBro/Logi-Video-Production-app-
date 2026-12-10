@@ -98,7 +98,7 @@ export async function reconcile(x) {
   for (const [rid] of x.ridKey) if (rid.startsWith('booking:')) { const b = bodyOf(x, rid); if (b && !x.arch.has(b.id)) bookings.push(b); }
   const want = wanted(st, mid => bodyOf(x, 'dir:' + mid), bookings);
   // What the server holds, asked once and then kept up to date by this device's own puts.
-  if (!x.shareHave) x.shareHave = new Map(((await x.req('shares', { query: { all: '1' }, quiet: true })).all || []).map(h => [h.mid + '|' + h.id, h.tag]));
+    if (!x.shareHave) x.shareHave = new Map(((await x.req('shares', { query: { all: '1' }, quiet: true })).all || []).map(h => [h.mid + '|' + h.id, { tag: h.tag, by: h.by || '' }]));
   const have = x.shareHave, blind = x.ring.bookings.blind;
   const team = (bodyOf(x, 'team:main') || {}).name || '', at = Date.now(), put = [], keep = new Set();
   for (const mid of Object.keys(want)) {
@@ -109,7 +109,9 @@ export async function reconcile(x) {
       const content = shareOf(b, { crew: id => bodyOf(x, 'crew:' + id), venue: id => bodyOf(x, 'venue:' + id), gear: id => bodyOf(x, 'gear:' + id), team });
       const { id, tag } = await tagOf({ mid, devices, content, blind, bid });
       keep.add(mid + '|' + id);
-      if (have.get(mid + '|' + id) !== tag) put.push(await seal({ tid: x.tid, me: x.me, mid, devices, content, blind, bid, at }));
+      // (a share signed by a device that is no admin's now, dropped as a lost phone is, opens on no device: put again)
+      const h = have.get(mid + '|' + id);
+      if (!h || h.tag !== tag || (h.by && roleOf(st, h.by) !== 'admin')) put.push(await seal({ tid: x.tid, me: x.me, mid, devices, content, blind, bid, at }));
     }
   }
   const del = [];
@@ -127,7 +129,7 @@ export async function reconcile(x) {
         if (e && e.code === 'busy' && e.body && e.body.why === 'shares' && body.put.length && !body.del.length) { held.push(body.put[0].mid); break; } // (this member's rest waits for the next run)
         x.shareHave = null; throw e; // (asked again next time)
       }
-      for (const p of body.put) have.set(p.mid + '|' + p.id, p.tag);
+      for (const p of body.put) have.set(p.mid + '|' + p.id, { tag: p.tag, by: x.me.did });
       for (const d of body.del) have.delete(d.mid + '|' + d.id);
     }
   }

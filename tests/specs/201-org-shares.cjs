@@ -85,7 +85,7 @@ async function second(org, admin, p) {
     r = await bea.api('GET', T + '/shares?all=1');
     ok('only the admin may list every share', r.status === 403, J(r));
     r = await ada.api('GET', T + '/shares?all=1');
-    ok('…the admin\'s list holds members, ids and tags, never bytes', r.status === 200 && J(r.body.all) === J([{ mid: fred.mid, id: item.id, tag: item.tag }]), J(r.body));
+    ok('…the admin\'s list holds members, ids, tags and the signing device, never bytes', r.status === 200 && J(r.body.all) === J([{ mid: fred.mid, id: item.id, tag: item.tag, by: ada.did }]), J(r.body));
     r = await ada.api('GET', T + '/shares?all=1');
     ok('…at most once a minute for the whole team (it reads every share: what bounds its cost, §16.3)', r.status === 429 && r.body.error === 'busy', J(r));
     let skewed = 0; const later = () => org.skew(skewed += 61e3);
@@ -153,6 +153,19 @@ async function second(org, admin, p) {
     recErr = null; try { rec = await S.reconcile(rx); } catch (e) { recErr = e.code || e.message; }
     zg = (await zed.api('GET', T + '/shares?since=0')).body.shares || [];
     ok('…a member the server refuses (busy) holds up no one after them', !recErr && refusedFia === 1 && J(rec.held) === J([fia.mid]) && (await S.open({ tid: zed.tid, me: zed.dev, state: zed.state, item: zg[zg.length - 1] })).title === 'For Zed (moved)', J({ recErr, rec, refusedFia }));
+    // ---- shares signed by an admin's device that is later dropped (a lost phone) are sealed again by another
+    const ada2 = await second(org, ada, ada); await ada2.sync(); await zed.sync();
+    const rx2 = recX(ada2, many, null); await later(); await S.reconcile(rx2); // (what the server holds, as this device last asked: kept in memory)
+    const zedOpen = async () => { const it = ((await zed.api('GET', T + '/shares?since=0')).body.shares || []).filter(i => !i.gone).pop(); return it ? S.open({ tid: zed.tid, me: zed.dev, state: zed.state, item: it }) : null; };
+    ok('the guest opens what the admin\'s first device shared', ((await zedOpen()) || {}).title === 'For Zed (moved)');
+await org.skew(skewed += 25 * 3600e3); // (a device let in less than a day ago drops no older one)
+    r = await ada2.post('drop', { did: ada.did }); await zed.sync(); await ada2.sync();
+    ok('…the admin drops that device: its shares no longer open (it is no admin\'s device now)', r.status === 200 && (await zedOpen()) === null, J(r));
+    await later(); r = await ada2.api('GET', T + '/shares?all=1');
+    ok('…the admin\'s list says which device signed each share', r.status === 200 && r.body.all.some(a => a.mid === zed.mid && a.by === ada.did) && r.body.all.every(a => a.by === ada.did || a.by === ada2.did), J(r.body.all.slice(0, 2)));
+    recErr = null; rx2.state = ada2.state; try { rec = await S.reconcile(rx2); } catch (e) { recErr = e.code || e.message; }
+    const back = await zedOpen();
+    ok('…and the admin\'s other device seals them again, so they open', !recErr && back && back.title === 'For Zed (moved)', J({ recErr, rec }));
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);
   } finally { if (org) await org.stop(); }
