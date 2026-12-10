@@ -1753,6 +1753,17 @@ server only ever sees sealed chunks, so this cannot be done anywhere else (`js/o
   as before. `openMessage()` refuses a `z` other than `deflate`, a `raw` above 200 MiB, `z` without `raw` or the other
   way round, and a `hash` that is not 43 b64u characters.
 - The person sees a file's size as it opens (`raw`), in the chat and in an archive.
+- **Older Vdex on a device of the team.** A Vdex from before Make smaller refuses a message whose files carry `z`,
+  `raw` or `hash` (its `openMessage()` knows only `thumb`, `w`, `h`, `secs`), and with it the message's text. So each
+  device says what it reads in its own record: `dev:<did>` `reads` (`FILE_READS` in `proto.js`, 1 for `z`, `raw` and
+  `hash`). A device writes it when it settles into a team, and a device updated from an older Vdex writes it the first
+  time a whole pull is in after it opens the team (`space.js reads()`). `team.packs` is true only when every device of
+  every member who has not left says so; until then the chat sends files as an older Vdex did: not packed, no hash
+  (photos are still made smaller: their keys are ones an older Vdex reads). The rollout is therefore one release: the
+  reader and the writer ship together, and the writer waits on the team's devices. A key added to a file later takes
+  the next `FILE_READS`. (A device on an older Vdex that joins after packed files were sent cannot open those messages:
+  organisations were never switched on for a build without this, so the only such builds are ones from before
+  organisations opened, and a sign-in gate on the build's version is the remedy if that ever matters.)
 - **Levels.** `SMALLER_LEVELS` (`proto.js`): `standard` (the default), `high`, `original`. The team's level is the field
   `smaller` of `team:main` (the admin's sealed record, beside the name; `shape.js` refuses another value; `team.smaller`
   reads it, `team.admin.smaller(level)` writes it), chosen in Team settings → **Photos and files**
@@ -1761,7 +1772,8 @@ server only ever sees sealed chunks, so this cannot be done anywhere else (`js/o
   older Vdex with `original: true` is sent at Original). Video and PDF shrinking are later (B5).
 - **Saved.** When a message's files have gone, the sender is told how much was kept off the team's storage
   (`Saved 3.2 MB`: the picked sizes less the stored ones), where it is at least 1 KB.
-- Nothing new is sent to or kept by the server: it stores fewer sealed bytes, and the level travels sealed. So the
+- Nothing new is sent to or kept by the server: it stores fewer sealed bytes, and the level and `reads` travel sealed
+  (a device rewrites its own record once, when it is updated). So the
   privacy notice and the terms are unchanged, and the server does no more work (§16.3: storage per team can only fall).
 
 ### 9.7 @mentions

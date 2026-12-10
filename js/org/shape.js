@@ -104,7 +104,7 @@ const KIND = {
   role: kind({ id, name: v => line(v) && v.trim() !== '', updatedAt: stamp }, ['id', 'name']),
   team: kind({ ...profile, notes: text, smaller: v => SMALLER_LEVELS.includes(v) }),
   dir: kind({ name: str(LIMITS.nameChars), email: str(254), updatedAt: stamp }),
-  dev: kind({ label: str(LIMITS.labelChars), kind: v => DEVICE_KINDS.includes(v), updatedAt: stamp }),
+  dev: kind({ label: str(LIMITS.labelChars), kind: v => DEVICE_KINDS.includes(v), reads: num, updatedAt: stamp }),
   arch: kind({ id, title: line, client: line, date, endDate: date, where: line, at: stamp, size: num, updatedAt: stamp }),
   billing: kind({ updatedAt: stamp }),
   pricelist: kind({ list: or(nil, rows({ desc: text, cat: line, unit: line, price: num }, { max: LIST })), region: line, checked: line, updatedAt: stamp }),

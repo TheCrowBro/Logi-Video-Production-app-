@@ -593,7 +593,7 @@ function doAssemble(x) {
       const field = SINGLES[rid]; fresh[field] = field === 'profile' ? { ...fresh.profile, ...clone(body) } : clone(body);
     } else if (rid === 'team:main') { x.name = typeof body.name === 'string' ? body.name : ''; x.smaller = SMALLER_LEVELS.includes(body.smaller) ? body.smaller : ''; }
     else if (kind === 'dir') x.dir.set(id, { name: body.name || '', email: body.email || '' });
-    else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '' });
+    else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '', reads: Number(body.reads) || 0 });
     else if (kind === 'arch') x.arch.set(id, clone(body));
   }
   // What mergeDb() does for a personal copy: a person, an item, a kit or a venue that was deleted is taken off the

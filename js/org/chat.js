@@ -213,7 +213,8 @@ function runJob(j) {
         if (isPhoto(it)) { const p = await image.prepare(it.file, { level, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } const ext = { 'image/jpeg': /\.jpe?g$/i, 'image/webp': /\.webp$/i, 'image/png': /\.png$/i }[blob.type]; if (blob !== it.file && ext && !ext.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + (blob.type === 'image/jpeg' ? '.jpg' : '.' + blob.type.slice(6)); }
         else if (isVideo(it)) { const p = await image.poster(it.file, { budget: thumbBudget(pics) }); if (p) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; it.secs = p.secs; } }
         // Make smaller (§9.6.1): any other file is packed without loss where that saves room, unless it is to go untouched
-        const packed = !isPhoto(it) && !isVideo(it) && level !== 'original' ? await pack(blob) : null, hash = await treeHash(blob);
+        // (packed, and with its hash, only once every device of the team reads them: an older Vdex refuses the message)
+        const packs = team.packs !== false, packed = packs && !isPhoto(it) && !isVideo(it) && level !== 'original' ? await pack(blob) : null, hash = packs ? await treeHash(blob) : '';
         if (signal.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
         it.state = 'up'; touch(j.room, true);
         it.desc = await files.upload(team, { room: j.room, blob: packed ? packed.blob : blob, name: it.name, type: blob.type || it.type, ...(packed ? { z: packed.z, raw: blob.size } : {}), hash, onProgress, signal });
