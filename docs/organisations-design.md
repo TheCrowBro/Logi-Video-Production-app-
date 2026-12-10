@@ -3378,7 +3378,7 @@ The admin groups members into departments (Camera, Sound, Edit, Office…); a me
   unread count; the chats of the departments a member is in count in their unread totals (`unread().departments`,
   in the Team tab's number) and every `d.` room in the email summary (§ the digest). A key per department (a room only its members can read) would be a scope of its own, with wraps and
   rotation on every move: not built. An older Vdex's `scopeOfRoom` answers null for `d.` rooms, so it lists none and
-  refuses none. The server takes it as any team-scope room (no new route, table or check). Download everything files
+  refuses none. The server takes it as any team-scope room (no new table; `GET /t/:t/room/:room` takes `d.<id>` as it takes a booking's `b.<key>`, router.mjs `PARAM.room`). Download everything files
   it under "Department <name>".
 
 ### 15.7 Bulk actions (B2, idea 20)

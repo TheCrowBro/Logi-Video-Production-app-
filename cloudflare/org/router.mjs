@@ -31,7 +31,7 @@ export const TABLE = {
   shares: R(['GET', 'POST'], 'team', { max: LIMITS.pushBytes * 1.4 + 64 * 1024 }), // (B2: shares.mjs)
   activity: R(['GET', 'POST'], 'team', { max: 2 * MiB }), // (B2: activity.mjs; POST: an admin device's boxes of the key)
 };
-const PARAM = { t: 't_[A-Za-z0-9_-]{22}', mid: 'm_[A-Za-z0-9_-]{16}', fid: '[A-Za-z0-9_-]{1,64}', i: '\\d{1,3}', room: 'g|b\\.[A-Za-z0-9_-]{22}' };
+const PARAM = { t: 't_[A-Za-z0-9_-]{22}', mid: 'm_[A-Za-z0-9_-]{16}', fid: '[A-Za-z0-9_-]{1,64}', i: '\\d{1,3}', room: 'g|[bd]\\.[A-Za-z0-9_-]{22}' }; // General, a booking's room, a department's (B2)
 const COMPILED = Object.keys(ROUTES).map(name => {
   const keys = [], re = new RegExp('^' + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => { keys.push(k); return '(' + PARAM[k] + ')'; }) + '$');
   return { name, re, keys };
