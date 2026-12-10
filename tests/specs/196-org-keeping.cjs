@@ -67,6 +67,8 @@ async function ui(org) {
     ok('a booking\'s archive names its note\'s key with it, signed (so the note can go when the team\'s rule says)', old1.status === 200 && withFile.status === 200 && note.result && note.result.ok && archived.status === 200 && noteK === note.item.k, J([old1.status, withFile.status, archived.body]));
     const unsignedKeys = await ada.api('POST', T + '/archive', { k: b2, how: 'drive', size: 100, at, v, keys: ['Q'.repeat(22)], sig: (await ada.dev.sign('archive', { t: ada.tid, k: b2, how: 'drive', size: 100, at, v })).sig });
     ok('…keys not under the signature are refused (forbidden)', unsignedKeys.status === 403, J(unsignedKeys));
+    const noKeysBody = { k: b2, how: 'drive', size: 100, at, v }, noKeys = await ada.api('POST', T + '/archive', { ...noKeysBody, sig: await ada.dev.sign('archive', { t: ada.tid, ...noKeysBody }) });
+    ok('…and an archive that names no note keys (a build from before the keeping rule) is refused (bad-request), so no archived note outlives the rule', noKeys.status === 400 && noKeys.body.error === 'bad-request', J(noKeys));
 
     // nothing is deleted while the team keeps everything
     await sleep(3 * SEC); await org.alarm({ team: ada.tid });

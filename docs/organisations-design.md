@@ -2909,7 +2909,8 @@ offered values, in days, 0 meaning while the team exists (the default, and the p
 - the notes of archived bookings, from the archive's day (`arch.at`): 365, 730, 1095, 1825, 2555. The server cannot tell
   which records belong to a booking, so the admin's device names them when it confirms the archive: `keys` in
   `POST …/archive` (the note `arch:<id>`'s and the money part `bmoney:<id>`'s blind keys, under the archive's
-  signature), kept in the `keepnote` table. With them goes the booking's tombstone; the `arch` row stays (`how`
+  signature, required: an archive without them, from a build before the rule, is refused `bad-request`, so no note
+  outlives it), kept in the `keepnote` table. With them goes the booking's tombstone; the `arch` row stays (`how`
   `kept-out`), so the booking's room stays closed.
 
 `GET /t/:t/keep` answers `{ keep: { chat, files, arch } }` to any device; `POST` takes `{ set, at, sig }` from an admin's

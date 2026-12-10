@@ -19,7 +19,8 @@ export const KEEP_NONE = Object.freeze({ chat: 0, files: 0, arch: 0 });
 // The keys of an archived booking's other records (its note, and its money part), named by the admin's device when the
 // archive is confirmed (op_archive's `keys`, under its signature), so that they can go when the team's rule says.
 const NOTES = 'CREATE TABLE IF NOT EXISTS keepnote (k TEXT PRIMARY KEY, keys TEXT, at INTEGER)';
-export const noteKeysOk = keys => keys === undefined || (Array.isArray(keys) && keys.length >= 1 && keys.length <= 2 && keys.every(k => typeof k === 'string' && B22.test(k)));
+// They are required (review): an archive without them, from a build before the rule, would leave its note for ever.
+export const noteKeysOk = keys => (Array.isArray(keys) && keys.length >= 1 && keys.length <= 2 && keys.every(k => typeof k === 'string' && B22.test(k)));
 export function keepNotes(team, k, keys, at) { if (!keys) return; team.sql.exec(NOTES); team.sql.exec('INSERT OR REPLACE INTO keepnote VALUES (?, ?, ?)', k, JSON.stringify(keys), at); }
 
 export const keepOps = {
