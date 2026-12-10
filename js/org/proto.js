@@ -224,6 +224,7 @@ export const LIMITS = freeze({
   photoEdge: 2560, photoQuality: 0.85, thumbEdge: 320,
   // people
   guestsFree: 5, guestDays: 90,     // B2: guests take no seat, at most this many at once; a guest's access lasts at most this many days
+  sharesAllEvery: 60e3, // B2: the admin's list of every share, at most once a minute a team (it reads every row; §16.3)
   sharesPerMember: 200, shareSealed: 768 * KiB, // B2: bookings shared with one freelancer or guest; one share's sealed text, in characters (a POST carries at most pushBytes of them)
   devicesPerMember: 5, extraSeatsMax: 200, invitationsOpen: 50, invitationDays: 14, invitationsPerAddress: 5,
   joinWaitingPerMember: 3, joinWaitingPerTeam: 30, joinsPerRequesterHour: 3, joinsPerRequesterDay: 6, nameChars: 80, labelChars: 40,

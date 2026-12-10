@@ -30,7 +30,7 @@ export const shareOps = {
   async op_shares(b, x, p) {
     if (b.put === undefined && b.del === undefined) {
       const me = this.count(this.device(x), 'read');
-      if (p.all === '1') { if (!me.admin) refuse('forbidden'); return { all: this.all('SELECT mid, id, tag FROM shares WHERE gone = 0') }; }
+      if (p.all === '1') { if (!me.admin) refuse('forbidden'); const t0 = now(); if (t0 - (this.shareAllAt || 0) < limit('sharesAllEvery')) refuse('busy', { why: 'shares' }); this.shareAllAt = t0; return { all: this.all('SELECT mid, id, tag FROM shares WHERE gone = 0') }; }
       // A page at most syncBytes long (their sizes first, then the bytes of those the page takes), in the order written.
       const since = Number(p.since) || 0, rows = this.all('SELECT id, c, size FROM shares WHERE mid = ? AND c > ? ORDER BY c LIMIT ?', me.mid, since, LIMITS.syncItems), out = [];
       let size = 0, more = rows.length === LIMITS.syncItems;

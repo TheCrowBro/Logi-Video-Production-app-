@@ -3002,7 +3002,7 @@ fresh key, seals that key to each of the person's devices (ECDH as a wrap, `keys
 `{ t, mid, id, tag, at, h }` with the purpose `share`. `id` and `tag` are HMACs with the Bookings blind key: the server
 learns nothing from them, and `tag` changes only when the content or the person's devices do, so the device seals only
 what changed. The server (table `shares`) keeps the newest of each by `at`, gives a member only their own (GET
-`/t/:t/shares?since=`, paged by bytes), lists `mid, id, tag` to the admin only (`?all=1`), counts the bytes against the
+`/t/:t/shares?since=`, paged by bytes), lists `mid, id, tag` to the admin only (`?all=1`, at most once a minute a team, `sharesAllEvery`, §16.3), counts the bytes against the
 team's text, and deletes a member's shares when they leave, are removed, lapse, or are made a member. Their device opens
 a share only when an admin's device of its own verified log signed it for this member, and keeps the opened bookings in
 memory only. Not built: a freelancer's chats of their bookings (a booking's room is sealed with the Bookings key; it
@@ -3406,6 +3406,16 @@ What B1's ideas add to these rows (recalculated 10 December 2026 with the same p
   about 1,750 it pays. With keeping as well, the heavy worst is about 785, against about 1,750 it pays. The emails
   themselves are Resend's: at most `ORG_DIGESTS_PER_DAY` a day for the whole service, which the owner sets with the
   Resend plan in mind (none until set).
+
+What B2's roles add (recalculated 10 December 2026 with the same prices; one team among a thousand):
+
+- **Shared bookings (idea 4, §13.7)**: each a counted request within the team's day, each sealed booking within the
+  text quota, so no cap grows. A freelancer's or guest's sync asks once more for what is new for them (their own rows
+  only, at most about 400, against up to 12,800 of a sync); the admin's device lists every share once a session, and
+  the server answers that list at most once a minute for the whole team (`sharesAllEvery`: 210 seats with 200 shares
+  each is 42,000 rows); a changed booking is one row. Usual +0.01 (about 0.75); paid at its caps +0.16 (about 40,
+  against about 83 it pays); heavy worst +1.90 for reads (about 107, against about 1,750 it pays). A guest's end is one
+  log entry. Remove and hand over (§11.8) adds nothing: it is the writes and entries a team already makes.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

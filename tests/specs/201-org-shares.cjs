@@ -56,12 +56,12 @@ async function second(org, admin, p) {
 
     const want = S.wanted(ada.state, mid => ({ [fred.mid]: { crew: 'c1' }, [gus.mid]: { shares: ['b2', 'nope'] } })[mid], [booking, { id: 'b2', crew: ['c2'] }, { id: 'b3', crew: ['c1'] }]);
     ok('who is shared what: a freelancer every booking their crew card is on, a guest the bookings the admin picked (that exist); never a member',
-      J(want) === J({ [fred.mid]: ['b1', 'b3'], [gus.mid]: ['b2'] }), J(want));
+      Object.keys(want).length === 2 && J(want[fred.mid]) === J(['b1', 'b3']) && J(want[gus.mid]) === J(['b2']), J(want)); // (in whatever order the members come)
 
     const devs = p => Object.fromEntries(Object.entries(ada.state.members[p.mid].devices).map(([d, v]) => [d, v.dh]));
     const blind = ada.ring.bookings.blind;
     const item = await S.seal({ tid: ada.tid, me: ada.dev, mid: fred.mid, devices: devs(fred), content, blind, bid: 'b1', at: org.now() });
-    ok('the server sees an opaque id and tag, and no word of the booking', /^[A-Za-z0-9_-]{22}$/.test(item.id) && /^[A-Za-z0-9_-]{22}$/.test(item.tag) && !/TEAM-SECRET|Fred|b1/.test(item.ct + item.id), item.ct.slice(0, 200));
+    ok('the server sees an opaque id and tag, and no word of the booking', /^[A-Za-z0-9_-]{22}$/.test(item.id) && /^[A-Za-z0-9_-]{22}$/.test(item.tag) && !/TEAM-SECRET|Fred|Acme|long lens/.test(item.ct + item.id), item.ct.slice(0, 200));
     r = await bea.api('POST', T + '/shares', { put: [item] });
     ok('a member cannot share (forbidden)', r.status === 403, J(r));
     r = await ada.api('POST', T + '/shares', { put: [{ ...item, at: item.at + 1 }] });
@@ -86,6 +86,9 @@ async function second(org, admin, p) {
     ok('only the admin may list every share', r.status === 403, J(r));
     r = await ada.api('GET', T + '/shares?all=1');
     ok('…the admin\'s list holds members, ids and tags, never bytes', r.status === 200 && J(r.body.all) === J([{ mid: fred.mid, id: item.id, tag: item.tag }]), J(r.body));
+    r = await ada.api('GET', T + '/shares?all=1');
+    ok('…at most once a minute for the whole team (it reads every share: what bounds its cost, §16.3)', r.status === 429 && r.body.error === 'busy', J(r));
+    let skewed = 0; const later = () => org.skew(skewed += 61e3);
 
     // a share signed by anyone but an admin's device is not opened
     const forged = await S.seal({ tid: ada.tid, me: bea.dev, mid: fred.mid, devices: devs(fred), content: { ...content, title: 'forged' }, blind, bid: 'b1', at: org.now() });
@@ -108,9 +111,11 @@ async function second(org, admin, p) {
     const toGus = await S.seal({ tid: ada.tid, me: ada.dev, mid: gus.mid, devices: devs(gus), content, blind, bid: 'b9', at: org.now() + 20 });
     await ada.api('POST', T + '/shares', { put: [again, toGus] });
     r = await ada.post('pages', { mid: fred.mid, pages: ['bookings'] });
+    await later();
     let all = (await ada.api('GET', T + '/shares?all=1')).body.all;
     ok('a freelancer made a member: what was shared with them goes', r.status === 200 && J(all.map(a => a.mid)) === J([gus.mid]), J(all));
     r = await ada.post('remove', { mid: gus.mid });
+    await later();
     all = (await ada.api('GET', T + '/shares?all=1')).body.all;
     ok('a guest removed: what was shared with them goes', r.status === 200 && all.length === 0, J(all));
     ok('…and the room it took is given back', (await ada.sync()).body.usage.text <= usage0 + 64 * 1024, (await ada.sync()).body.usage.text - usage0);
