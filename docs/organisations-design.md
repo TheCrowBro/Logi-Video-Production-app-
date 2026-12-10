@@ -2427,6 +2427,73 @@ something is found or a ban stands, its sealed address with it. Disclosed in org
 org-terms.html §13 (`check`, `t-check`, `c-check`, `check-contest`, `long-check`, `check-emails`, `check-terms`,
 `check-dpa` in spec 80's map). Specs 150, 151, 153, 154. Cost: §16.3.
 
+### 10.14 The admins' activity log (B2, idea 9)
+
+Who did what and when, so a team can answer "who deleted this?". Only the team's admins read it; the server never can.
+
+**Three sources, one list on the admin's device** (`js/org/activity.js`, loaded with `import()` only):
+- **The signed membership log** (§7), which every device already holds: invited, invitation cancelled or run out, a
+  device let in or taken out, removed, left, pages (and, with the roles track, roles) changed, admission settings, a new
+  recovery key, terms agreed, the team deleted. Nothing new is stored for these. `rotate` is left out (its cause is its
+  own entry); an operation a newer Vdex adds shows by its name.
+- **Entries sealed by the device that did the thing** (`js/org/act.js`): records created, edited (the top-level fields
+  that changed; for team:main the values of `name`, `archive` and `smaller`), deleted; a booking archived (its
+  tombstones are not listed again as deletions); files added to or taken from a chat (count and names); keeping changed.
+  An entry is `{ v, t, id, by, mid, nm, at, a: [{ i, op, k, r, t, f?, x? }], sig }`, signed by the device (`SIGN.act`),
+  padded to a size class of `LIMITS.activitySealed` (16 KiB; too large, the fields go, then titles are cut, then actions),
+  sealed as a box (`keys.js` `boxSeal`: ECDH P-256 with an ephemeral key, HKDF, AES-256-GCM, `VXA1`, the key's number;
+  additional data `'vdex-org act\n' + tid + '\n' + n`) to the team's activity key. It travels as `act` in the body of
+  the request that does the thing (push, msg, archive, keep): no request of its own. `i` is the item's place in its push;
+  the server keeps the push's answers beside the entry (`ok`, e.g. `"10"`), so an action the server refused is never
+  shown. A device's own `dev:` label is not logged. An entry that cannot be made (no key yet, an error) is left out: the
+  action never waits for it. Once the team has a key, a push always carries an entry, even with no action in it.
+- **What each push took, as the server noted it** (review fix): with or without an entry, the server keeps beside it
+  the sending device (`by`) and each item's scrambled id and version (`its`: `k.ver,…`, in the push's order). The
+  admin's device believes a record's action only if the record at its place `i` is the one the action names (the
+  admin holds every scope's blind key, so `k` maps to the record id), and an entry only if its signer is `by`. A taken
+  record no checked action names becomes a row of its own, from what the admin's device holds: created (version 1),
+  deleted (the version it holds is that one, a tombstone, and its signature names the device) or edited (what changed
+  not known); for an opened entry that simply left it out, only a deletion is shown. So a device on an older Vdex, or
+  one changed to write no entry or a false one, cannot hide a deletion or blame another record. A deletion's title comes
+  from another row about the same record (its creation's), when the log has one. Messages' files, archives and keeping
+  from an older Vdex are still not listed.
+- **The server's own events** (`cloudflare/org/activity.mjs` `actBill`, from `billing.mjs` `change()`): the billing
+  state, seats, extra storage, a payment (the paid period moved on), a cancellation at the period's end. No content.
+
+**The key.** A P-256 ECDH pair made by an admin's device after a whole pull when team:main has none (`upkeep()`, from
+`sync.js`, when the log head moved or every `ACT.upkeepMs`). Its public half is written into team:main as
+`act: { n, pub, kc, to }` (`kc`: the first 22 characters of the hash of `pub`; `to`: the admin devices it was given
+to), an `ADMIN_KINDS` record, so no member and not the server can swap it. Its private half, with every older one the
+device holds (the ring, at most `ACT.ring`), is boxed (`VXK1`) for each admin device's `dh` key and signed
+(`SIGN.actkey` over `{ t, to, by, n, kc, h }`); the server keeps one box per (device, sender), takes them only from and
+for admin devices (`POST …/activity { keys }`) and drops those of devices that are no longer an admin's. A device boxes
+its whole ring to itself too, so keys given by a device that has left stay. When a device in `to` is no longer an
+admin's, the next admin device to look makes key n + 1; old entries stay readable from the ring. A device not given the
+current key yet leaves the boxing to one that has it. A new key's boxes are posted before the key is written into
+team:main, so a request that fails publishes nothing; a key in team:main that no admin device holds a box of (lost by
+an older build) is replaced by the next admin device to look. Two admin devices that make key n at the same moment both
+box their own for every admin device: the ring keeps both (by n and kc), an entry is tried with every key of its number,
+and team:main's merge decides which one is current. Not built: boxing the ring for the recovery key, so an admin who
+loses every device and comes back with the recovery key reads the log only from the new key on (stated in the guide).
+
+**Reading** (`page()`, `read()`): `GET …/activity?before=&limit=` (admin devices only; counted as a read, §10.8),
+newest first, `LIMITS.activityPage` a page. Each entry is opened with the ring, its signature checked against the
+signing key the log gave that device (also a device that has since left), and its `mid` against the member that device
+was let in for: an entry that fails is left out and counted ("could not be opened on this device"). Rows are merged
+with the log's, newest first, the same action sent twice (a retried request) shown once. Searched by words and filtered
+by kind on the device; Export CSV (`backup.js` `csvText`, so a cell that looks like a formula stays text).
+
+**Kept.** `act (seq, at, size, ok, ct, ev)` and `actkeys (did, by, n, kc, ct, sig, at)`, `kv actuse` (the totals). At
+most `activityRows` (20,000) entries and `activityBytes` (32 MiB), the oldest first; each entry `KEEP.actDays` (90, 180,
+365, 730 or 1,095 days; `actDefault` 365) after it came, by the team's alarm (`actTick`), chosen with the other keeping
+choices (`POST …/keep` `set.act`, signed; an older Vdex's set of three leaves it as it is). Deleted at once with the
+team's content (`actForget()` in `destroy()`). Disclosed in org-privacy.html §2, §3 and §6 and org-terms.html §3
+(`act-sealed`, `t-act`, `long-act`, `activity` in spec 80's map). Specs 220, 221. Cost: §16.3.
+
+**Older Vdex.** An older build ignores `act` in team:main (shape lets unknown fields through, and every build writes
+team:main back with the fields it holds), sends no entries and never asks for the log: its members' actions show only
+through the membership log. The server takes every request without `act` as before.
+
 ---
 
 ## 11. Invitations and joining
@@ -3504,6 +3571,18 @@ What B2's roles add (recalculated 10 December 2026 with the same prices; one tea
 - **Departments (idea 8, §15.6)**: no route, table or check of their own; each department's chat is a team-scope room,
   so a sync reads its few rows like any room's: usual +0.00 with 10 departments (about 0.74); paid at its caps +0.34
   with 50 (about 40, against about 83 it pays). The heavy worst cases already count 2,000 rooms: unchanged.
+
+What B2's activity log adds (recalculated 10 December 2026 with the same prices; one team among a thousand):
+
+- **The activity log (idea 9, §10.14)**: no request of its own; an entry rides in the body of the push, message,
+  archive or keeping change it records (a push that took an item, a message that adds or takes files). Each is three
+  rows written (the entry, its sequence, the totals); once the team holds its cap of 20,000 entries or 32 MiB, the
+  oldest goes with each new one (up to 100 rows read, two more written). An admin's read of it is one of the day's
+  admin reads (`adminReadsDay`), at most 201 entries and 60 key boxes; the alarm deletes what is past the team's keeping
+  once a day. Storage at most 32 MiB a team. Usual +0.07 (about 0.81, 600 entries a day); paid at its caps +0.79
+  (about 41, against about 83 it pays); paid worst, every message with files +5.80 (about 71, against about 83 it
+  pays); heavy worst +0.63 for reads (about 105) and +5.80 for writes (about 761, against about 1,750 it pays); an
+  unpaid trial about 2.90 for its life.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

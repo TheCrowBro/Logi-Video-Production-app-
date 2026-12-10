@@ -94,11 +94,11 @@ function sharedSlot(T, offs, on) {
   return el;
 }
 
-// Storage, keeping and the email summary (B1: js/org/storage.js, keeping.js, digest.js), each fetched only when the
+// Storage, keeping, the email summary and the activity log (B1: js/org/storage.js, keeping.js, digest.js; B2: activity.js), each fetched only when the
 // Team page opens, each into a place of its own so they are always drawn in this order.
 function keepSlot(T, offs) {
   const el = h('div', { class: 'org-keep-slot', 'data-part': 'more' });
-  for (const load of [() => import('../org/storage.js'), () => import('../org/keeping.js'), () => import('../org/digest.js')]) { const at = h('div'); el.append(at); load().then(k => { offs.push(k.card(at, T)); }).catch(e => console.warn('org:', e)); }
+  for (const load of [() => import('../org/storage.js'), () => import('../org/keeping.js'), () => import('../org/digest.js'), () => import('../org/activity.js')]) { const at = h('div'); el.append(at); load().then(k => { offs.push(k.card(at, T)); }).catch(e => console.warn('org:', e)); }
   return el;
 }
 

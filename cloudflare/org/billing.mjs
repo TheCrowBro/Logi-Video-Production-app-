@@ -319,6 +319,7 @@ export const untrue = (kind, v) => (kind === 'trial-ending' ? v.state !== 'trial
 const whatMatters = bill => JSON.stringify(bill, (k, v) => (k === 'at' || k === 'tried' ? undefined : v));
 export async function change(team, fn) {
   const state0 = view(team).state, was = JSON.stringify(load(team)), bill = JSON.parse(was);
+  const before = team.object && team.object.actBill ? view(team, { admin: true }) : null; // for the activity log (activity.mjs)
   const out = await fn(bill);
   held.set(team.object, bill);
   const v = follow(team, bill);
@@ -330,6 +331,7 @@ export async function change(team, fn) {
   if ((v.state === 'paid' || v.state === 'late') && bill.lwOn) { bill.lwOn = null; save(team, bill); await meter(team.env, 'last-week', { tid: team.tid, until: 0 }).catch(() => null); }
   // A warning still waiting in the queue for a day with room is not sent once it is no longer true.
   for (const kind of WARNINGS) if (untrue(kind, v)) team.sql.exec('DELETE FROM mailq WHERE kind = ?', kind);
+  if (before) team.object.actBill(before, v); // payments, seats and storage, in the activity log (B2, idea 9)
   team.billingChanged(); soon(team);
   if (v.state !== state0) team.object.state.waitUntil(team.object.report().catch(() => {}));
   return out;

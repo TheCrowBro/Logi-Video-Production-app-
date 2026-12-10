@@ -31,6 +31,7 @@ import { SMALLER_LEVELS, FILE_READS, ROLE_READS } from './proto.js';   // Make s
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
 import { merge3, MergeError } from './merge3.js';
+import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
 
 const { ApiError } = api, { CacheError } = idb;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -272,7 +273,8 @@ function makeTeam(x) {
         if (!b) throw new ApiError('not-found', { status: 404 });
         // (keys: the note's and the money part's server keys, so the team's keeping rule can delete them later: idea 25)
         const keys = [await blindOf(x.ring.bookings.blind, 'arch:' + id), x.ridKey.get('bmoney:' + id)].filter(Boolean);
-        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, v, keys, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v, keys }) } });
+        const entry = await act.seal(x, [{ op: 'archive', k: 'booking', r: id, t: String(b.title || '').slice(0, 80), x: { how } }]); // (B2, idea 9)
+        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, v, keys, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v, keys }), ...(entry ? { act: entry } : {}) } });
         write('arch:' + id, { id, title: b.title || '', client: b.client || '', date: b.date || '', endDate: b.endDate || '', where: String(where).slice(0, 200), at, size, updatedAt: at });
         for (const gone of [rid, 'bmoney:' + id]) { const gk = x.ridKey.get(gone), g = gk ? x.rows.get(gk) : null; if (g && g.ok && g.body) { x.local.set(gone, { body: null, text: 'gone', base: { ver: g.ver, body: g.body }, at }); outbox.record(t, gone); } }
         sync.assemble(t); await x.run(() => x.sync.archived());
@@ -288,8 +290,10 @@ function makeTeam(x) {
       async inDepts(mid, ids) { const d = effOf(x, 'dir:' + mid); if (!d) throw new ApiError('not-found', { status: 404 }); write('dir:' + mid, { ...d, depts: [...new Set(ids)], updatedAt: Date.now() }); return true; },
       // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
       // How long the server keeps things (idea 25), signed by this device: { chat, files, arch }, each one of KEEP's choices.
-      async keeping({ chat, files, arch }) { const set = { chat, files, arch }, at = Date.now(); return (await x.req('keep', { body: { set, at, sig: await x.me.sign('keep', { t: x.tid, set, at }) } })).keep; },
+      async keeping({ chat, files, arch, act: a }) { const set = { chat, files, arch, ...(a !== undefined ? { act: a } : {}) }, at = Date.now(), entry = await act.seal(x, [{ op: 'keep', k: 'team', r: 'keep', t: 'Keeping', x: set }]); return (await x.req('keep', { body: { set, at, sig: await x.me.sign('keep', { t: x.tid, set, at }), ...(entry ? { act: entry } : {}) } })).keep; }, // (act: the activity log's days, and its entry: B2, idea 9)
       async archiveRule({ auto, months }) { const body = { ...(effOf(x, 'team:main') || {}) }; body.archive = archiveRule({ archive: { auto: auto === true, months: Number(months) } }); body.updatedAt = Date.now(); write('team:main', body); return true; },
+      // The team's activity key (B2, idea 9: js/org/activity.js), in the same record as its name.
+      async actKey(a) { write('team:main', { ...(effOf(x, 'team:main') || {}), act: a, updatedAt: Date.now() }); return true; },
       async rename(text) { write('team:main', { ...(effOf(x, 'team:main') || {}), name: String(text).slice(0, 200), updatedAt: Date.now() }); return true; },   // on what waits to go, if anything does (its level)
       // The team's level for photos and files (Make smaller, §9.6.1), in the same record as its name.
       async smaller(level) { if (!SMALLER_LEVELS.includes(level)) throw new ApiError('bad-request', { status: 400 }); write('team:main', { ...(effOf(x, 'team:main') || {}), smaller: level, updatedAt: Date.now() }); x.smaller = level; return true; },

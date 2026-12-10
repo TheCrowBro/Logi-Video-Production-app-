@@ -69,6 +69,7 @@ export const ROUTES = freeze({
   space: '/t/:t/space',                 // GET   admin: what each kind of thing takes on the server, in bytes (B1, idea 24)
   shares: '/t/:t/shares',             // GET   a freelancer's or guest's shared bookings, sealed to their devices; the admin: ?all=1 each share's tag. POST admin: put and delete (B2)
   keep: '/t/:t/keep',                   // GET   how long the team keeps chat, files and archived notes; POST admin, signed: sets it (B1)
+  activity: '/t/:t/activity',           // GET   admin: the activity log, a page of sealed entries; POST admin: the activity key, sealed for admin devices (B2, idea 9)
   end: '/t/:t/end',                     // POST  admin: delete the team
 });
 export const route = (name, params = {}) => PREFIX + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => encodeURIComponent(String(params[k])));
@@ -185,7 +186,7 @@ export const SMALLER_LEVELS = freeze(['standard', 'high', 'original']);
 // own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
 export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
-export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n' });
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n' });
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
 // head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
 // of the writer's log head, in a record or message. pv: the mark of the version before.
@@ -273,6 +274,9 @@ export const LIMITS = freeze({
   checkQuotaOver: 1.05,             // stored past the quota by more than this share (the quota refuses writes: more is a mistake)
   checkWeeks: 4,                    // weekly checks in a row that find something before a ban: the warning, then three more
   checkKeptWeeks: 5,                // weeks the findings are kept (longer only while a ban stands)
+  // the admin activity log (B2, idea 9): one sealed entry is at most this; a team keeps at most this many entries and
+  // bytes of them (the oldest go first), whatever its keeping setting says
+  activitySealed: 16 * KiB, activityRows: 20000, activityBytes: 32 * MiB, activityPage: 200,
 });
 export const QUOTA = freeze({
   trial: { files: 500 * MiB, text: 50 * MiB },
@@ -380,6 +384,8 @@ export const KEEP = freeze({
   chatDays: [0, 30, 90, 180, 365, 730, 1095],     // a chat message, from when it was last written (its edit or deletion)
   filesDays: [0, 30, 90, 180, 365, 730, 1095],    // a photo or file sent in a chat, from when its upload finished
   archDays: [0, 365, 730, 1095, 1825, 2555],      // an archived booking's note (and the booking's tombstone), from its archiving
+  actDays: [90, 180, 365, 730, 1095],             // an entry of the admin activity log, from when it was written (B2, idea 9); never longer than 3 years
+  actDefault: 365,
   perRun: 500,                                    // rows of each kind one alarm deletes; it comes back a minute later for more
 });
 export const archiveRule = main => { const a = main && typeof main === 'object' && main.archive && typeof main.archive === 'object' ? main.archive : {}; return { auto: a.auto === true, months: KEEP.archiveMonths.includes(a.months) ? a.months : BILLING.archiveMonths }; };
@@ -393,3 +399,23 @@ export const ADDON = freeze({
 export const isAddon = kind => Object.prototype.hasOwnProperty.call(ADDON.sizes, kind);
 // The room for files with the extra storage a team counts (`storage`, GiB, as the server's billing answer gives it).
 export const filesQuotaWith = (state, extraSeats, storage) => filesQuota(state, extraSeats) + (state === 'trial' || state === 'unpaid' ? 0 : Math.max(0, Math.floor(Number(storage)) || 0) * GiB);
+
+/* ------------------------------------------- the admin activity log (B2, idea 9) ------------------------------------------- */
+// Who did what and when, for the team's admins only. Each entry is sealed on the device that did the thing, to the
+// team's activity key: a P-256 key pair whose public half is in team:main (`act: { n, pub, kc, to }`, written by an
+// admin's device, so every member's device can seal to it and none can swap it), and whose private half only admin
+// devices hold, sealed for each of them (POST …/activity `keys`, a box per device and sender). The server keeps an
+// entry's sealed bytes, the time it came and the push's answers (`ok`), and opens nothing: it never learns names or
+// titles. Membership changes are read from the signed log itself; payments and seats from the server's own billing.
+// An older Vdex writes no entries and never asks for them: nothing it reads changes.
+export const ACT = freeze({
+  magic: 'VXA1', box: 'VXK1',                   // an entry: magic | n (u32) | ephemeral pub (65) | nonce (12) | AES-GCM; a box of the key ring alike
+  info: 'vdex-org act v1', boxInfo: 'vdex-org actkey v1',
+  v: 1,
+  ops: ['new', 'edit', 'gone', 'archive', 'files+', 'files-', 'keep'], // what a device writes (membership and billing are read, never written)
+  title: 80, fields: 12, field: 32, acts: 50,   // an action's title in characters, its fields named at most
+  boxes: 60,                                    // boxes of the key a team keeps (admin devices x senders)
+  ring: 24,                                     // activity keys an admin device holds at most (each rotation adds one)
+  upkeepMs: 6 * HOUR,                           // how often an admin's device looks after the key (new admin devices, rotation)
+});
+export const actKeyOk = a => !!a && typeof a === 'object' && Number.isSafeInteger(a.n) && a.n >= 1 && typeof a.pub === 'string' && /^[A-Za-z0-9_-]{87}$/.test(a.pub) && typeof a.kc === 'string' && /^[A-Za-z0-9_-]{22}$/.test(a.kc);

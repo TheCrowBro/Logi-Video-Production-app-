@@ -25,6 +25,7 @@ import { merge3, MergeError } from './merge3.js';
 import { join } from './split.js';
 import { check } from './shape.js';
 import { ApiError } from './api.js';
+import { ACT } from './proto.js'; // the admin activity log's upkeep (B2, idea 9)
 
 const STEP = 32;            // every 32nd log entry is kept with the state after it, so an old head is never far to replay
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -502,6 +503,9 @@ async function doPull(x, why) {
     for (const rid of await retryHeld(x)) if (!out.recs.includes(rid)) out.recs.push(rid);
     if (!x.gone) for (const room of await retrySealed(x)) if (!out.rooms.includes(room)) out.rooms.push(room);
     if (whole && x.out && !x.gone) await lostKeys(x);
+    // An admin's device looks after the activity key (js/org/activity.js, loaded only here and only then): when the log
+    // moved, and every few hours.
+    if (whole && x.out && !x.gone && x.role() === 'admin' && (x.actHead !== x.head.n || Date.now() - (x.actAt || 0) > ACT.upkeepMs)) { x.actHead = x.head.n; x.actAt = Date.now(); import('./activity.js').then(a => a.upkeep(x.team)).catch(e => console.warn('org: activity key', e)); }
   } catch (e) { if (!(e instanceof Stop)) { if (out.recs.length) { doAssemble(x); x.emit('change', { rids: out.recs }); } throw e; } }
   out.log = x.head.n;
   if (out.recs.length) { doAssemble(x); await tidyMoney(x); if (!x.gone) await dropArchived(x); x.emit('change', { rids: out.recs }); x.tell({ t: 'in', recs: out.recs }); }
