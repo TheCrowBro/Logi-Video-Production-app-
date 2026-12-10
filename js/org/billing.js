@@ -327,3 +327,4 @@ function fullLine(kind, used, of) {
   const what = kind === 'files' ? 'files' : 'text';
   return h('p', { class: 'warn', role: 'status' }, share >= 1 ? `The team’s room for ${what} is full: new ${kind === 'files' ? 'files are' : 'changes are'} refused until there is room. ${fix}` : `The team has used ${Math.floor(share * 100)}% of its room for ${what}. ${fix}`);
 }
+export { priceOf, money }; // (for js/org/storage.js: idea 24)

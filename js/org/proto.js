@@ -64,6 +64,10 @@ export const ROUTES = freeze({
   buyTicket: '/t/:t/buy',               // POST  admin: a purchase ticket for /org/buy
   exportAll: '/t/:t/export',            // GET   Download everything, page by page
   archive: '/t/:t/archive',             // POST  a booking's copy is confirmed: delete its chat and files
+  digest: '/t/:t/digest',               // GET   this member's digest (B1, idea 19); POST { how: 'daily' | 'weekly' | 'off', email }
+  digestOff: '/digest-off',             // GET   ?k=<signed>: a page with one button; POST: the button (and mail apps' one-click), the digest off
+  space: '/t/:t/space',                 // GET   admin: what each kind of thing takes on the server, in bytes (B1, idea 24)
+  keep: '/t/:t/keep',                   // GET   how long the team keeps chat, files and archived notes; POST admin, signed: sets it (B1)
   end: '/t/:t/end',                     // POST  admin: delete the team
 });
 export const route = (name, params = {}) => PREFIX + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => encodeURIComponent(String(params[k])));
@@ -166,7 +170,7 @@ export const SMALLER_LEVELS = freeze(['standard', 'high', 'original']);
 // own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
 export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
-export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n' });
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n' });
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
 // head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
 // of the writer's log head, in a record or message. pv: the mark of the version before.
@@ -228,6 +232,7 @@ export const LIMITS = freeze({
   tokenDays: 30, ticketSeconds: 30, buyTicketMinutes: 10, ticketKeptHours: 48, verifyAgainMinutes: 10,
   buyTicketsDay: 20,                // Buy tickets a team is given in a day (one unused of a kind at a time)
   seatSubsMax: 20,                  // seat subscriptions a team may hold (each Add seats is one; deleting the team cancels each)
+  storageAddGiB: 2000, storageSubsMax: 10, // extra storage a team counts at most, and its storage subscriptions (idea 24: ADDON below)
   // requests
   requestsDay: { trial: 5000, paid: 100000, readonly: 1000 },
   deviceBurst: 240, devicePerSecond: 4, bulkPerMinute: 60, openPerMinute: 30, openPerDay: 300, // open: requests with no sign-in, per requester
@@ -343,3 +348,29 @@ export const HASH = freeze({ link: '#team=', start: 'start', join: 'join' }); //
 // Organisations must cost a personal start nothing. The baseline (the start-up modules' bytes) is a constant in spec
 // 50, which the lead raises when a fix to Vdex itself is merged; these are what this build may add to it.
 export const BUDGET = freeze({ startupModules: 35, growth: { D1: 6000, U1: 4000, U3: 6000 }, growthAll: 16000, markerBlockBytes: 1500, bootBytes: 6000 });
+
+/* --------------------------- keeping: the archive rule, retention, storage, the digest (B1) --------------------------- */
+// Idea 23: a team's archive rule, sealed in team:main as `archive: { auto, months }` (only an admin's device writes it;
+// the server cannot read it). `months`: after a booking's last day it leaves the lists and waits for the archive; `auto`:
+// an admin's device that has Google Drive signed in archives it by itself (js/org/archive.js), at most once a day.
+// Idea 25: how long the server keeps a team's chat messages, its files and its archived bookings' notes, by the admin's
+// choice (`kv` keep, set by POST …/keep, signed): days, 0 meaning while the team exists (the privacy notice's longest).
+// Deleted by the team's alarm, by the times the server holds (metadata only: it opens nothing), once a day.
+export const KEEP = freeze({
+  archiveMonths: [6, 12, 18, 24, 36],
+  chatDays: [0, 30, 90, 180, 365, 730, 1095],     // a chat message, from when it was last written (its edit or deletion)
+  filesDays: [0, 30, 90, 180, 365, 730, 1095],    // a photo or file sent in a chat, from when its upload finished
+  archDays: [0, 365, 730, 1095, 1825, 2555],      // an archived booking's note (and the booking's tombstone), from its archiving
+  perRun: 500,                                    // rows of each kind one alarm deletes; it comes back a minute later for more
+});
+export const archiveRule = main => { const a = main && typeof main === 'object' && main.archive && typeof main.archive === 'object' ? main.archive : {}; return { auto: a.auto === true, months: KEEP.archiveMonths.includes(a.months) ? a.months : BILLING.archiveMonths }; };
+// Idea 24: extra storage, bought by the admin like seats (a yearly subscription of its own for each purchase, through a
+// Payment Link of its own for each size: ORG_PAYMENT_LINKS store50=plink_…, ORG_STORAGE_URLS store50=https://…). Each
+// adds its size in GiB (times its quantity) to the team's room for files, up to LIMITS.storageAddGiB. Prices in USD a year.
+export const ADDON = freeze({
+  sizes: freeze({ store50: 50, store200: 200, store1000: 1000 }),
+  prices: freeze({ store50: 40, store200: 120, store1000: 500 }),
+});
+export const isAddon = kind => Object.prototype.hasOwnProperty.call(ADDON.sizes, kind);
+// The room for files with the extra storage a team counts (`storage`, GiB, as the server's billing answer gives it).
+export const filesQuotaWith = (state, extraSeats, storage) => filesQuota(state, extraSeats) + (state === 'trial' || state === 'unpaid' ? 0 : Math.max(0, Math.floor(Number(storage)) || 0) * GiB);

@@ -790,7 +790,8 @@ window.vdexTeam = {
   `work/org-u3fix` and is being checked; it is not yet merged (§22.5).
 
   Track C's modules export exactly: `chat.js`: `start()`, `slot(el, opts)`, `open(opts)`, `card(el)`, `unread(room)`;
-  `archive.js`: `start()`, `card(el)`, `everythingButton()`, `offers(el)`, `waiting()`, `bannerText(b)`.
+  `archive.js`: `start()`, `card(el)`, `everythingButton()`, `offers(el)`, `waiting()`, `bannerText(b)` (and the pure
+  `silentPick()`, the automatic run's choice of token, which spec 195 checks).
   `shell.js` calls both `start()`s once the team is open (after `space.resume()`, a start, a join or a recovery), as
   `Promise.resolve(m.start()).catch(…)` inside a `try`, so a start that fails at once or later is caught and logged.
 
@@ -2194,6 +2195,27 @@ and nothing a user typed.
 - The admin's address for notices: the admin's device gives it at the start and after each sign-in; it is kept sealed
   with `k_mail` in `kv`.
 
+#### 10.9.1 The email summary (idea 19, December 2026)
+
+A member may have the team's server email them a summary, once a day or once a week (`DIGEST_HOW`), from the Team
+page's **Email summary** card (`js/org/digest.js`, loaded with `import()`). `POST /t/:t/digest { how, email }` turns it
+on with the address the device signed in with (the server checks `ahOf(email)` against the token, as a join does, and
+keeps it sealed in the `digest` table) or off; `GET` answers this member's choice and whether the service sends
+summaries now (`open`). The team's alarm (`digestTick()` in `cloudflare/org/digest.mjs`) takes each member whose
+summary is due: a member who has left or been removed is deleted with their address; otherwise three counts since the
+last one, in what that member can see (`scopesFor()`): chat messages first written since by others (`ver = 1`) in the
+team chat and, with Bookings, the bookings' chats; records of the Bookings page written since by anyone (bookings,
+templates, checklists and archive notes alike: the server cannot tell them apart, so the email says "changes in
+Bookings", not bookings); files finished since by others in
+those rooms. Nothing new: no email, and the next is due a period on. Otherwise the summary takes a place in the day's
+share of summaries (the Meter's class `digest`, `ORG_DIGESTS_PER_DAY`, 0 unless the owner sets it: apart from the 30 a
+day of codes, invitations and notices, so a summary never takes their place); with none left it waits a day and still
+counts from the last one sent. The email (`digestMail()`) holds the counts and the day they count from, a link to Vdex
+and a signed link that turns it off (`GET /org/digest-off?k=` shows one button, `POST` is the button), also given as
+`List-Unsubscribe` with `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), so a mail app turns it off in
+one click. It goes through the team's mail queue like the other emails, in seconds (the alarm that queues it looks at
+the queue again after `digestTick()`), and one the member turns off while it waits is dropped, not sent. Cost: §16.3.
+
 ### 10.10 Logs (decisions 19 and 23)
 
 - Cloudflare's own request logs stay on (`observability.enabled`), and the privacy notice says so.
@@ -2796,6 +2818,29 @@ show this one sentence, and it is the only wording about buying in the store app
 
 ---
 
+### 12.10 Extra storage, and what takes the room (idea 24, December 2026)
+
+A paid team's admin buys extra storage for files as seats are bought (§12.3, §12.4): a Payment Link for each size
+(`ADDON` in `js/org/proto.js`: `store50`, `store200`, `store1000`, in GiB, at 40, 120 and 500 USD a year), each purchase
+a yearly subscription of its own with an adjustable quantity, through a ticket of its kind (`buy:store50`…), read back
+from Stripe and counted once. `ORG_PAYMENT_LINKS` names each link's kind, `ORG_STORAGE_URLS` its address; a size with
+neither is not sold (`shop().sells`). `view()` gives every device `storage`, the GiB the team counts (the subscriptions
+that count, `live()`, times their quantity, at most `LIMITS.storageAddGiB`, 2,000), and the admin `storageSubs` and,
+where Buy may be drawn, `sellStorage`; `quota()` adds it to the room for files of a paid team, and the devices' meters
+(`filesQuotaWith()`) the same. Add storage is refused to a team that is not paid for (`base-first`), at the most
+(`storage-max`), and past `LIMITS.storageSubsMax` purchases, counting tickets still at Stripe's page (`storage-subs`);
+a purchase that arrives past the most pays for nothing and is cancelled at once (`takeSession`, `storage-max`), as
+seats are. Every storage subscription is cancelled with the team (`toEnd()` takes every kind). One that ends takes
+its room with it at the end of its year: nothing is deleted; new files are refused while the team holds more.
+
+Every member's Team page has the Usage card's meters (text, files) with the room the extra storage adds, and the
+Storage card (`js/org/storage.js`, loaded with `import()` when the page opens). The admin's card also shows what each
+kind of thing takes, from `GET /t/:t/space` (`cloudflare/org/usage.mjs`, admin only, counted like any request): the
+records' sizes by page, the chat messages' and the files' by room kind (the team chat, the bookings' chats), summed
+from what the server already holds. It opens nothing and stores nothing new. Cost: each extra GiB is 0.015 USD a month
+in R2 (0.18 a year), so 50 GiB costs about 9 USD a year against 40 paid, 1,000 GiB about 180 against 500; the admin's
+look is a few grouped scans, at most the day's requests (§16.3).
+
 ## 13. Pages and permissions (decision 4)
 
 ### 13.1 What the admin sets
@@ -2900,6 +2945,17 @@ this device**. The Team tab shows its unread count, or a dot when there is none 
 **The archive only ever starts from the admin's tap.** No timer, no start-up run, no "a Google sign-in happens to be
 there" run. Each tap archives every booking that waits, one after another, and can be stopped. (DOC-2.)
 
+**Changed by the owner (idea 23, December 2026): the team's archive rule.** The admin chooses, on the Archive card, how
+many months after its last day a booking leaves the lists (6, 12, 18, 24 or 36; 12 unless chosen: `KEEP.archiveMonths`,
+`archiveRule()`), and may turn on **Archive automatically to my Google Drive**. The rule is sealed in `team:main` as
+`archive: { auto, months }` (an admin kind: only an admin's device writes it, and the server cannot read it); every
+device's `assemble()` takes it for the day a booking is due. With `auto` on, an admin's device that has the team open
+runs the same archive as the tap, to Google Drive only (a copy on the device needs the person's yes), at most once a day
+on that device (`archAuto` in the cache's meta `settings`), and only with a Google sign-in that needs no window (this
+visit's own, or the person's own Vdex's for `drive.file`, renewed without a window where Vdex's server can). Without one
+nothing happens and the card says to tap Archive now. Everything else of this section stands: the copy is confirmed by
+Google, the chat is checked again, nothing is deleted without it; a skip waits for a person.
+
 For each booking, `archive.js`:
 
 1. builds a zip with `js/zip-write.js`, streamed, never whole in memory:
@@ -2981,6 +3037,35 @@ week the banner and the sheet also offer the archive (`offers(el)`): Archive now
 Download everything for the rest. While a team is **paid**, nothing of a booking is deleted without a confirmed copy.
 
 ---
+
+### 14.5 How long a team keeps things (idea 25, December 2026)
+
+The admin chooses, on the Team page's **Keeping** card (`js/org/keeping.js`, loaded with `import()` when the Team page
+opens), how long the team server keeps three things; every member sees the choice. `KEEP` in `js/org/proto.js` holds the
+offered values, in days, 0 meaning while the team exists (the default, and the privacy notice's longest):
+
+- chat messages, from when each was last written (its `at`: a post, an edit or a deletion): 30, 90, 180, 365, 730, 1095;
+  a message deleted this way takes the files it names;
+- photos and files sent in chats, from when the upload finished (`files.at`, `done = 1` and named by a message): same;
+- the notes of archived bookings, from the archive's day (`arch.at`): 365, 730, 1095, 1825, 2555. The server cannot tell
+  which records belong to a booking, so the admin's device names them when it confirms the archive: `keys` in
+  `POST …/archive` (the note `arch:<id>`'s and the money part `bmoney:<id>`'s blind keys, under the archive's
+  signature, required: an archive without them, from a build before the rule, is refused `bad-request`, so no note
+  outlives it), kept in the `keepnote` table. With them goes the booking's tombstone; the `arch` row stays (`how`
+  `kept-out`), so the booking's room stays closed.
+
+`GET /t/:t/keep` answers `{ keep: { chat, files, arch } }` to any device; `POST` takes `{ set, at, sig }` from an admin's
+device, signed with the purpose `keep` over `{ t, set, at }` (`SIGN.keep`), and stores `kv keep`. The team's alarm
+(`keepTick()` in `cloudflare/org/keeping.mjs`, a method of `Team`) runs it at most once a day (`kv kept`: the day, and
+whether a run left more), deletes by the times the server already holds and opens nothing: at most `KEEP.perRun` rows of
+each kind a run, then again a minute later until done. Deleted messages move their room's change counter (`bump()`), so
+an archive copy made before is not taken as the room as it is; the unread counts below the cut are dropped and made
+afresh at the next sync; the bytes are given back to the team's usage. A team that keeps everything costs nothing more:
+`keepTick()` returns before any query. The cost: one alarm a day per team that chose to keep less, a few indexed
+queries (§16.3).
+
+The member list (the signed log) is not trimmed: every device verifies it from its first entry, so it is kept while the
+team exists (§10.11), and the privacy notice says so.
 
 ## 15. First use, Account, the switch and the Team page
 
@@ -3216,6 +3301,25 @@ account includes; the first teams fit inside it.
 | Heavy, worst case a paying admin can make: reads | 210 seats (1,050 devices); 425 GiB of files churned; 2,000 rooms of 1,000 messages that nobody marks read; every request of the day a sync (about 12,800 rows each: the kept counts are read, not counted again); every member's counts made afresh once a month | about 109, against about 1,750 it pays | rows read (about 40), rows written (about 36), R2 operations (about 13) |
 | Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them (each takes one from up to 210 members' counts), a third read marks that move 200 rooms for every member | about 759, against about 1,750 it pays | rows written (about 724) |
 | Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 2.60 for its life | object duration (about 1.90), rows written |
+
+What B1's ideas add to these rows (recalculated 10 December 2026 with the same prices; one team among a thousand):
+
+- **Keeping (idea 25, §14.5)**, for a team whose admin chose to keep less: one alarm a day, scans of the messages and
+  files the team holds by time (no index on `at`, so no write is added to every message), and each message deleted
+  once with its room's unread rows below the cut: usual +0.05 (about 0.80); paid at its caps +2.50 (about 42, against
+  about 83 it pays); paid worst +2.10 (about 67, against about 83); heavy worst +13 for reads (about 118) and +15 for
+  writes (about 770), against about 1,750 it pays. A team that keeps everything adds nothing.
+- **Extra storage (idea 24, §12.10)**: R2 at 0.015 USD a GB-month, so each 50 GiB bought costs about 0.80 a month
+  (about 9.70 a year, against 40 it pays), and a team at the most, 2,000 GiB, about 32 a month (about 390 a year,
+  against at least 1,000 a year it pays for that much); with Stripe's fees (about 10%) every size is paid for several
+  times over. The admin's look at what takes the room reads each record, message and file row once (the heavy
+  team's 2 million messages: 2 million rows, about 0.002 USD), and counts against the team's day.
+- **The email summary (idea 19, §10.9.1)**, every member daily: three scans by time for each member a day (no index on
+  `at`, so no write is added to every message) and one queued email: usual +0.07 (about 0.81); paid at its caps +0.17
+  (about 40, against about 83 it pays); heavy worst +14 for reads (about 119) and +14 for writes (about 770), against
+  about 1,750 it pays. With keeping as well, the heavy worst is about 785, against about 1,750 it pays. The emails
+  themselves are Resend's: at most `ORG_DIGESTS_PER_DAY` a day for the whole service, which the owner sets with the
+  Resend plan in mind (none until set).
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
@@ -4643,6 +4747,7 @@ everythingButton(opts) → element                      // Download everything (
 waiting() → n                                         // bookings waiting for the admin's tap; 0 for a member
 bannerText(b) → string                                // the line of a booking's last 30 days on the lists, or ''
 offers(el, opts) → destroy()                          // what the last week's banner and sheet offer
+silentPick(tok, account, t) → token | '' | null       // the automatic run's token: this visit's, '' (ask), null (Vdex's own)
         // A run (inside the card) takes `without`: a Map of booking id → the leftOut the admin agreed to (§14.2).
         // Skips the device keeps per booking: meta settings.archSkips { [id]: { first, last, leftOut } }.
         // A Skip's code: 'holes', 'missing', 'more', 'moved', 'unopened', …; a Skip with `without` offers

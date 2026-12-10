@@ -35,6 +35,8 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `ORG_TRIALS_PER_30_DAYS`, `ORG_TRIALS_PER_REQUESTER` | variables | Defaults 20 and 1: trials started in any 30 days for everyone, and from one internet connection. Only while `ORG_PLAN` is `free` |
 | `ORG_MAIL_FROM` | variable | The sender of team emails. Default `Vdex <teams@vdex.crowmade.app>`, which must be verified in Resend; or set it to the licence emails' sender |
 | `ORG_BUY_URL`, `ORG_SEATS_URL` | variables | The two Stripe Payment Links' addresses (`https://buy.stripe.com/…`) |
+| `ORG_DIGESTS_PER_DAY` | variable | How many email summaries (idea 19) the whole service may send a day, apart from the 30 of the other emails; unset or 0: none is sent. Set it with the Resend plan in mind (each team's members who turn it on, daily or weekly) |
+| `ORG_STORAGE_URLS` | variable | Extra storage's Payment Links' addresses, by size: `store50=https://…,store200=…` (idea 24; optional) |
 | `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…`: only payments through these two links count |
 | `ORG_SECRET` | secret | 32 random bytes or more, base64. **Never changed** once set: every scrambled address and the mail queue's seal are made from it |
 | `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-ins and tickets are signed with keys made from it. Changing it alone signs every device out (each signs in again with a code); with `ORG_TOKEN_SECRET_OLD` (below) nobody is signed out |
@@ -94,6 +96,12 @@ You approve every step that publishes. Each later step needs the one before.
       off: Vdex counts only money paid, so a subscription in a Stripe-side trial, or paid at 0 USD, pays for nothing. Both products with the tax code
       `txcd_10103001`. Put their addresses in `ORG_BUY_URL` and `ORG_SEATS_URL`, and their ids in `ORG_PAYMENT_LINKS`
       as `base=plink_…,seats=plink_…`.
+      **Extra storage** (idea 24), once the owner sets its prices: one more Payment Link for each size, yearly, with an
+      adjustable quantity, the same settings and tax code: 50 GiB (40 USD), 200 GiB (120 USD), 1,000 GiB (500 USD)
+      (`ADDON` in `js/org/proto.js`; a team counts at most 2,000 GiB, a purchase past that is cancelled and put on the
+      owed list). Their ids go in `ORG_PAYMENT_LINKS` too (`store50=plink_…,store200=plink_…,store1000=plink_…`), their
+      addresses in `ORG_STORAGE_URLS` (`store50=https://buy.stripe.com/…,…`). A size with no link and address is not
+      offered; with none, nothing about extra storage is shown.
    2. **A restricted key** (**Developers** → **API keys** → **Create restricted key**) with exactly these permissions
       and nothing else:
       - **Checkout Sessions: Read** (a payment is matched to its team by the Checkout Session);
@@ -467,6 +475,15 @@ they wait for it to open.
   the period it paid for.
 - **Download everything counts against the team's requests for the day.** While a team is read-only, one member can
   save about 1 GiB of files a day: tell an admin with a large team to start early, and to share the work.
+- **The archive rule.** On the Archive card the admin chooses how many months after its last day a booking leaves the
+  lists (6, 12, 18, 24 or 36; 12 unless changed), and may tick **Archive automatically to my Google Drive**: then the
+  admin's own Vdex archives what waits by itself, once a day at most, whenever it opens the team while Google Drive is
+  still signed in. If Google needs a sign-in, the card says so and waits for a tap.
+- **Keeping.** On the Team page the admin chooses how long the team's server keeps chat messages (30 days to 3 years
+  after each was last written), photos and files sent in chats (the same), and the notes of archived bookings (1 to 7
+  years after archiving); unless changed, everything is kept while the team exists. Once a day the server deletes what is
+  older, for everyone, without opening it; it cannot be brought back. Tell an admin who shortens it to archive or
+  download first what they must keep (records, taxes).
 - **"Archive without them".** A booking whose chat or files cannot all go into the copy is skipped; after a second try
   at least a day later the admin may archive it without them. The copy names what was left out, and the server
   deletes that with the rest.

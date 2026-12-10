@@ -21,6 +21,9 @@ import { send, inviteMail, deviceMail, SITE } from './mail.mjs';
 import { removePrefix, removeFile, sweepFiles, chunkSize, chunksOf } from './files.mjs';
 import { hooks } from './index.mjs';
 import { seen, weekly, forget as forgetChecks, teamCall, checkMail, CHECK_MAILS } from './check.mjs'; // the weekly licence check (§10.13)
+import { keepOps, noteKeysOk, keepNotes } from './keeping.mjs';
+import { usageOps } from './usage.mjs';
+import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -77,6 +80,8 @@ export class Team {
     s.exec('CREATE TABLE IF NOT EXISTS arch (k TEXT PRIMARY KEY, how TEXT, size INTEGER, at INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS num (kind TEXT PRIMARY KEY, n INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS roomv (room TEXT PRIMARY KEY, v INTEGER)'); // each room's change counter (rulings-7, 9)
+    s.exec('CREATE TABLE IF NOT EXISTS digest (mid TEXT PRIMARY KEY, how TEXT, to_sealed TEXT, since INTEGER, due INTEGER)'); // the members who asked for the digest, each address sealed (digest.mjs)
+    s.exec('CREATE TABLE IF NOT EXISTS keepnote (k TEXT PRIMARY KEY, keys TEXT, at INTEGER)'); // an archived booking's other keys, for the keeping rule (keeping.mjs)
     this.indexes();
     this.has = true;
   }
@@ -671,10 +676,11 @@ export class Team {
       if (r.kind === 'invite') { const admin = await this.adminAddress(); mail = inviteMail({ admin: admin || 'Someone', exp: data.exp, stop: SITE + '/org/no-invites?k=' + (await signTicket(this.env, 'no-invites', { ah: data.ah })) }); }
       else if (r.kind === 'device') mail = deviceMail(data);
       else if (CHECK_MAILS.includes(r.kind)) mail = checkMail(r.kind, data);
+      else if (r.kind === 'digest') mail = this.digestOn(data.mid) ? digestMail(data, await digestOffLink(this.env, this.tid, data.mid)) : null; // (its place in the day's digests was taken when it was queued: digest.mjs; one turned off since is dropped)
       else if (hooks.mail) mail = await hooks.mail(this.face(), r.kind, data);
       // An invitation's place in the day's emails was taken when it was queued. A notice takes its own now, from the
       // notices' share: with none left today, the new-device notice is dropped and any other waits for tomorrow.
-      if (r.kind !== 'invite' && to && mail && r.tries === 0) {
+      if (r.kind !== 'invite' && r.kind !== 'digest' && to && mail && r.tries === 0) {
         const share = await meter(this.env, 'mail-take', { cls: 'notice', kind: r.kind });
         if (share.status !== 200 || !share.body.ok) { if (r.kind === 'device') this.sql.exec('DELETE FROM mailq WHERE id = ?', r.id); else this.sql.exec('UPDATE mailq SET due = ?, tries = 0 WHERE id = ?', t + untilTomorrow(t) + MIN, r.id); continue; }
       }
@@ -1064,8 +1070,8 @@ export class Team {
   // it is, and nothing is deleted (409 `conflict`, why `moved`; rulings-7, 9).
   async op_archive(b, x) {
     const me = this.count(this.admin(x)), t = now();
-    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0) refuse('bad-request');
-    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v }, b.sig))) refuse('forbidden');
+    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0 || !noteKeysOk(b.keys)) refuse('bad-request');
+    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v, ...(b.keys ? { keys: b.keys } : {}) }, b.sig))) refuse('forbidden'); // (keys: the note's and the money part's, for the team's keeping rule: keeping.mjs)
     if (!this.one("SELECT 1 AS x FROM recs WHERE s = 'bookings' AND k = ?", b.k)) refuse('not-found');
     if (this.roomV('b.' + b.k) !== b.v) refuse('conflict', { why: 'moved' });
     const room = 'b.' + b.k, fids = this.all('SELECT fid FROM files WHERE room = ?', room).map(r => r.fid); let text = 0, files = 0;
@@ -1074,6 +1080,7 @@ export class Team {
       for (const fid of fids) files += this.forgetFile(fid);
       this.sql.exec('DELETE FROM msgs WHERE room = ?', room); this.sql.exec('DELETE FROM reads WHERE room = ?', room); this.sql.exec('DELETE FROM unread WHERE room = ?', room);   // (the room's row stays, with its number: see archived())
       this.sql.exec('INSERT OR REPLACE INTO arch VALUES (?, ?, ?, ?)', b.k, b.how, b.size, t);
+      keepNotes(this, b.k, b.keys, t);
     });
     this.addUsage(-text, -files);
     for (const fid of fids) await removeFile(this.env, this.tid, fid);
@@ -1130,7 +1137,7 @@ export class Team {
     if (!(await removePrefix(this.env, `t/${tid}/`))) { await this.wake(Date.now() + 1e3); return false; }
     this.wrapsMoved();
     if (!this.indexed) this.indexes();
-    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv']) this.sql.exec('DELETE FROM ' + table);
+    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest']) this.sql.exec('DELETE FROM ' + table);
     forgetChecks(this); // what the weekly licence check kept
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
@@ -1260,9 +1267,18 @@ export class Team {
     const unnamed = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 1 AND msg IS NULL') || {}).a; if (unnamed) due(unnamed + UNNAMED_KEPT + MIN);
     due(swept);
     due(checkAt);
+    due(await this.keepTick(t).catch(() => t + HOUR)); // how long the team keeps things (keeping.mjs, idea 25)
+    due(await this.digestTick(t).catch(() => t + HOUR)); // the members' digests (digest.mjs, idea 19)
+    due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d); // (again: the digests just queued go out in seconds, not at the next alarm)
     if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); due(await hooks.onUnsold(this.face(), t)); }
     else { due(await hooks.onAlarm(this.face(), t, { paused })); if (unsoldAt) this.put('unsoldAt', null); }
     if (pausedAt) this.put('pausedAt', null);
     if (next !== Infinity) await this.state.storage.setAlarm(Date.now() + Math.max(1e3, next - t));
   }
 }
+// How long a team keeps things (idea 25): GET/POST …/keep and the alarm's part, in keeping.mjs.
+Object.assign(Team.prototype, keepOps);
+// What each kind of thing takes (idea 24): GET …/space, in usage.mjs.
+Object.assign(Team.prototype, usageOps);
+// The digest (idea 19): GET/POST …/digest and the alarm's part, in digest.mjs.
+Object.assign(Team.prototype, digestOps);

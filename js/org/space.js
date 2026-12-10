@@ -25,9 +25,9 @@ import * as idb from './idb.js';
 import * as sync from './sync.js';
 import * as outbox from './outbox.js';
 import * as live from './live.js';
-import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf } from './proto.js';
+import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith } from './proto.js';
+import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { SMALLER_LEVELS, FILE_READS } from './proto.js';   // Make smaller (§9.6.1)
-import { b64u, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
 import { merge3, MergeError } from './merge3.js';
@@ -205,7 +205,9 @@ function makeTeam(x) {
     retry: id => outbox.retry(id), discard: id => outbox.discard(id),
     // What waits to be sent: edits (also those still on their way into the cache) and messages; not what was refused.
     pending: () => ({ n: [...x.local.keys()].filter(rid => { const key = x.byRid.get(rid); return key === undefined || !x.items.get(key).error; }).length + [...x.items.values()].filter(i => i.kind === 'msg' && !i.error).length }),
-    usage() { const s = x.billing ? x.billing.state : 'trial', seats = x.billing && Number(x.billing.seats) ? x.billing.seats : seatsOf(0); return { text: x.usage.text, files: x.usage.files, quota: { text: textQuota(s), files: filesQuota(s, seats - seatsOf(0)) } }; },
+    usage() { const s = x.billing ? x.billing.state : 'trial', seats = x.billing && Number(x.billing.seats) ? x.billing.seats : seatsOf(0); return { text: x.usage.text, files: x.usage.files, quota: { text: textQuota(s), files: filesQuotaWith(s, seats - seatsOf(0), x.billing && x.billing.storage) } }; }, // (with extra storage: idea 24)
+    // What each kind of thing takes on the server (idea 24), for the admin's Storage card. null: offline.
+    async space() { try { return (await x.req('space', { quiet: true })).space; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'busy-day', 'server', 'not-ready', 'closed'].includes(e.code)) return null; throw e; } },
     // Every room this device knows of: its last message's number, this member's read mark, and what is unread (counted
     // on the device where it holds the messages, else the server's count).
     rooms: () => [...x.chats.entries()].map(([room, c]) => ({ room, seq: Math.max(c.seq, c.hi), read: c.read, n: x.sync.unread(room), mention: !!c.mention })),
@@ -217,6 +219,11 @@ function makeTeam(x) {
     },
     archiveDue: () => (admin() ? x.due.map(clone) : []),
     archived: () => [...x.arch.values()].map(clone),
+    // The team's archive rule (idea 23): { auto, months }, from team:main as this device last assembled it.
+    archiveRule: () => ({ ...(x.rule || archiveRule(null)) }),
+    // How long the team's server keeps chat messages, files and archived notes (idea 25): { chat, files, arch } in days, 0
+    // while the team exists. null: offline.
+    async keeping() { try { return (await x.req('keep', { quiet: true })).keep; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'server', 'not-ready', 'closed'].includes(e.code)) return null; throw e; } },
     admin: {
       async invite({ email, name: person = '', pages = [], link = false, mail = true }) {
         const prep = await x.req('invitePrepare', { body: { email } }), mid = newMid(), made = link ? await newLink({ tid: x.tid, mid }) : null, grant = cleanPages(pages);
@@ -247,7 +254,9 @@ function makeTeam(x) {
       async archive(id, { how, size, where = '', v = 0 }) {
         const rid = 'booking:' + id, k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null, b = row && row.ok ? row.body : null;
         if (!b) throw new ApiError('not-found', { status: 404 });
-        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, v, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v }) } });
+        // (keys: the note's and the money part's server keys, so the team's keeping rule can delete them later: idea 25)
+        const keys = [await blindOf(x.ring.bookings.blind, 'arch:' + id), x.ridKey.get('bmoney:' + id)].filter(Boolean);
+        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, v, keys, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v, keys }) } });
         write('arch:' + id, { id, title: b.title || '', client: b.client || '', date: b.date || '', endDate: b.endDate || '', where: String(where).slice(0, 200), at, size, updatedAt: at });
         for (const gone of [rid, 'bmoney:' + id]) { const gk = x.ridKey.get(gone), g = gk ? x.rows.get(gk) : null; if (g && g.ok && g.body) { x.local.set(gone, { body: null, text: 'gone', base: { ver: g.ver, body: g.body }, at }); outbox.record(t, gone); } }
         sync.assemble(t); await x.run(() => x.sync.archived());
@@ -256,6 +265,10 @@ function makeTeam(x) {
       },
       async refuse(did) { await x.req('joinRefuse', { body: { did } }); x.waiting.delete(did); t.seen('join:' + did); return true; },
       settings: ({ admit }) => logOp(() => ({ op: 'settings', body: { admit } })).then(() => true),
+      // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
+      // How long the server keeps things (idea 25), signed by this device: { chat, files, arch }, each one of KEEP's choices.
+      async keeping({ chat, files, arch }) { const set = { chat, files, arch }, at = Date.now(); return (await x.req('keep', { body: { set, at, sig: await x.me.sign('keep', { t: x.tid, set, at }) } })).keep; },
+      async archiveRule({ auto, months }) { const body = { ...(effOf(x, 'team:main') || {}) }; body.archive = archiveRule({ archive: { auto: auto === true, months: Number(months) } }); body.updatedAt = Date.now(); write('team:main', body); return true; },
       async rename(text) { write('team:main', { ...(effOf(x, 'team:main') || {}), name: String(text).slice(0, 200), updatedAt: Date.now() }); return true; },   // on what waits to go, if anything does (its level)
       // The team's level for photos and files (Make smaller, §9.6.1), in the same record as its name.
       async smaller(level) { if (!SMALLER_LEVELS.includes(level)) throw new ApiError('bad-request', { status: 400 }); write('team:main', { ...(effOf(x, 'team:main') || {}), smaller: level, updatedAt: Date.now() }); x.smaller = level; return true; },
@@ -289,7 +302,7 @@ function makeTeam(x) {
   // when it brought something (an edit or a deletion moves no number, so no pull would say so).
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
-  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end']);
+  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
 }

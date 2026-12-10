@@ -62,7 +62,8 @@ export const team = {
       part('leave', () => (admin() || goneWhy() || signedOut() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
         h('p', { class: 'muted small' }, 'Leaving takes the team’s bookings and chats off this device. Your own Vdex is not touched.'),
         h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => import('../org/account.js').then(a => a.leave(window.vdexTeam)).catch(() => toast('Leaving could not be opened. Check the connection and try again.')) }, 'Leave team…'))))),
-      part('usage', () => B.usageCard(T)));
+      part('usage', () => B.usageCard(T)),
+      keepSlot(T, offs));
 
     offs.push(
       T.on('notice', () => again('notices', 'devices', 'banner')),
@@ -81,6 +82,14 @@ export const team = {
     return () => { for (const off of offs) { try { if (typeof off === 'function') off(); } catch { /* gone */ } } };
   },
 };
+
+// Storage, keeping and the email summary (B1: js/org/storage.js, keeping.js, digest.js), each fetched only when the
+// Team page opens, each into a place of its own so they are always drawn in this order.
+function keepSlot(T, offs) {
+  const el = h('div', { class: 'org-keep-slot', 'data-part': 'more' });
+  for (const load of [() => import('../org/storage.js'), () => import('../org/keeping.js'), () => import('../org/digest.js')]) { const at = h('div'); el.append(at); load().then(k => { offs.push(k.card(at, T)); }).catch(e => console.warn('org:', e)); }
+  return el;
+}
 
 // Why this device is out of its team, if it is: the history alert's own reason first, then the shell's note (with
 // Check again and Remove from this device). Nothing else of the team's state is drawn twice.

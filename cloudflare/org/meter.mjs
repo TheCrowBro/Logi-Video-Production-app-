@@ -43,6 +43,14 @@ export class Meter {
       return out;
     } catch (e) { console.error('org meter ' + op + ' server'); return no('server'); }
   }
+  // A digest (idea 19) has a share of its own, ORG_DIGESTS_PER_DAY (0 unless set: none is sent), apart from the 30 a
+  // day of the other classes, so no summary ever takes a sign-in code's or a notice's place.
+  digestTake(t) {
+    const day = dayOf(t), share = Math.max(0, Math.floor(numberOf(this.env, 'ORG_DIGESTS_PER_DAY', 0)) || 0);
+    if (this.mailUsed(day, 'digest') >= share) return reply({ ok: false, why: 'share' });
+    this.sql.exec("INSERT INTO mail VALUES (?, 'digest', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
+    return reply({ ok: true });
+  }
   mailUsed(day, cls) { const r = this.one('SELECT n FROM mail WHERE day = ? AND cls = ?', day, cls); return r ? r.n : 0; }
 
   /* ---------------------------------------------------- codes ---------------------------------------------------- */
@@ -61,6 +69,7 @@ export class Meter {
   // names the teams the address is in or invited to: codes for the addresses of one team that has not paid are at most
   // 3 a day (§10.9), so one trial's admin cannot use up everyone's sign-in codes with addresses of their own.
   op_mail_take(b, t) {
+    if (b.cls === 'digest') return this.digestTake(t); // (B1, idea 19)
     const day = dayOf(t), cls = CLASSES.includes(b.cls) ? b.cls : 'notice';
     if (this.mailUsed(day, cls) >= shareOf(this.env, cls)) return reply({ ok: false, why: 'share' });
     // Within the notices' share the last week's warnings go first, and the email that says a team has been deleted
