@@ -86,6 +86,17 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     r = await read();
     ok('a device that was given the key and is no longer an admin\'s: the admin\'s device makes a new key (n 2, given to admin devices only)', did === 'rotated' && k.n === 2 && !k.to.includes(bDid), J([did, k]));
     ok('…what is written after is sealed to it, and what was written before still opens', has(/created booking “TEAM-SECRET after the change”/) && has(/created booking “TEAM-SECRET shoot”/) && r.unread === 1, J([r.unread, r.lines.slice(0, 4)]));
+    // roles (B2): a role change and a guest's invitation are pages and invite entries naming role, chat or until
+    const until7 = await a.page.evaluate(async m => {
+      await O.team.admin.pages(m, ['bookings', 'crew']); await O.settle();
+      await O.team.admin.role(m, { role: 'freelancer', chat: true }); await O.settle();
+      await O.team.admin.invite({ email: 'gil.actui@example.com', name: 'TEAM-SECRET gil', pages: ['bookings'], mail: false, role: 'guest', days: 7 }); await O.settle();
+      const st = O.team._.state, g = Object.values(st.members).find(x => x.role === 'guest'); return new Date(g.until).toISOString().slice(0, 10);
+    }, beaMid);
+    r = await read();
+    ok('a role change reads as one: changed the role of Bea, role: freelancer, team chat (not as a change of pages)', has(/changed the role of “TEAM-SECRET bea\.actui” · role: freelancer, team chat$/) && !r.lines.some(l => /changed the pages of “TEAM-SECRET bea\.actui” · pages: none/.test(l)), J(r.lines.slice(0, 5)));
+    ok('…a guest\'s invitation says so, with the day it ends', has(new RegExp('invited “TEAM-SECRET gil” · as a guest until ' + until7 + '; pages: bookings$')), J(r.lines.slice(0, 5)));
+    ok('…and a change of pages that keeps the role is still a change of pages', has(/changed the pages of “TEAM-SECRET bea\.actui” · pages: bookings, crew$/), J(r.lines.slice(0, 5)));
     ok('nothing the log holds reached the server in a form it can read', !/TEAM-SECRET/.test(J(await org.peek({ team: await a.page.evaluate(() => O.team.tid) }))));
     for (const d of [a, b]) ok('no page error on ' + d.ip, d.errors.length === 0, J(d.errors));
     void beaMid;
