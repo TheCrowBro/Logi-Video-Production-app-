@@ -31,7 +31,8 @@ async function devicesOf(x) {
   }
   return out;
 }
-// The boxes for this device, opened: every key they hold (n → { n, pub, d, kc }), and what this device's own box holds.
+// The boxes for this device, opened: every key they hold ('n|kc' → { n, pub, d, kc }: two admin devices that made a key at
+// the same moment both made an n, and both keys stay), and what this device's own box holds.
 async function ringOf(x, mine, devs) {
   const ring = new Map(), own = new Set();
   for (const b of mine || []) {
@@ -41,7 +42,7 @@ async function ringOf(x, mine, devs) {
       const got = JSON.parse(dec.decode(await boxOpen(ct, { magic: ACT.box, info: ACT.boxInfo, aad: boxAad(x.tid, x.me.did), me: x.me })));
       for (const k of Array.isArray(got.keys) ? got.keys : []) {
         if (!actKeyOk(k) || typeof k.d !== 'string' || (await actKc(k.pub)) !== k.kc) continue;
-        ring.set(k.n, { n: k.n, pub: k.pub, d: k.d, kc: k.kc }); if (b.by === x.me.did) own.add(k.n + '|' + k.kc);
+        ring.set(k.n + '|' + k.kc, { n: k.n, pub: k.pub, d: k.d, kc: k.kc }); if (b.by === x.me.did) own.add(k.n + '|' + k.kc);
       }
     } catch (e) { /* a box that does not open or does not check is left out */ }
   }
@@ -52,6 +53,7 @@ async function boxFor(x, to, dh, ring, key) {
   const ct = await boxSeal({ magic: ACT.box, n: key.n, to: dh, info: ACT.boxInfo, aad: boxAad(x.tid, to), plain: enc.encode(JSON.stringify({ keys })) });
   return { to, n: key.n, kc: key.kc, ct: b64u.enc(ct), sig: await x.me.sign('actkey', { t: x.tid, to, by: x.me.did, n: key.n, kc: key.kc, h: b64u.enc(await sha256(ct)) }) };
 }
+const withN = (ring, n) => [...ring.values()].filter(k => k.n === n); // (more than one: a race of two admin devices)
 const dhOf = (st, did) => { for (const mid of Object.keys(st.members)) if (st.members[mid].devices[did]) return st.members[mid].devices[did].dh; return null; };
 
 // Looks after the key, on an admin's device: makes it when the team has none, makes a new one when a device that was
@@ -65,12 +67,12 @@ async function doUpkeep(team) {
   const devs = await devicesOf(x), { ring, own } = await ringOf(x, got.mine, devs);
   let key = keyOf(x), did = '';
   if (!key || (Array.isArray(key.to) && key.to.some(d => !admins.includes(d)))) {
-    const made = await newActKey(), n = Math.max(key ? key.n : 0, 0, ...ring.keys()) + 1;
-    ring.set(n, { n, pub: made.pub, d: made.d, kc: made.kc });
+    const made = await newActKey(), n = Math.max(key ? key.n : 0, 0, ...[...ring.values()].map(k => k.n)) + 1;
+    ring.set(n + '|' + made.kc, { n, pub: made.pub, d: made.d, kc: made.kc });
     key = { n, pub: made.pub, kc: made.kc, to: admins };
     await team.admin.actKey(key); did = key.n === 1 ? 'made' : 'rotated';
   }
-  const cur = ring.get(key.n); if (!cur || cur.kc !== key.kc) return did; // this device was not given the current key yet: another admin device boxes it
+  const cur = ring.get(key.n + '|' + key.kc); if (!cur) return did; // this device was not given the current key yet: another admin device boxes it
   const boxes = [], held = Array.isArray(got.held) ? got.held : [];
   for (const to of admins) {
     const has = held.find(r => r.did === to && r.by === x.me.did);
@@ -153,8 +155,10 @@ export async function page(team, { before = 0 } = {}) {
     last = e.seq;
     if (e.ev && e.ev.k === 'bill') { rows.push(rowOfEvent(e)); continue; }
     try {
-      const ct = b64u.dec(e.ct), k = ring.get(boxN(ct, ACT.magic)); if (!k) { unread++; continue; }
-      const inner = JSON.parse(dec.decode(await boxOpen(ct, { magic: ACT.magic, info: ACT.info, aad: aadOf(x.tid, k.n), key: k })).trimEnd());
+      const ct = b64u.dec(e.ct), n = boxN(ct, ACT.magic); let plain = null;
+      for (const k of withN(ring, n)) { try { plain = await boxOpen(ct, { magic: ACT.magic, info: ACT.info, aad: aadOf(x.tid, n), key: k }); break; } catch (no) { /* the other key of that number */ } }
+      if (!plain) { unread++; continue; }
+      const inner = JSON.parse(dec.decode(plain).trimEnd());
       const dev = devs.get(inner.by);
       if (!inner || inner.t !== x.tid || !dev || dev.mid !== inner.mid || !(await verify(dev.sign, 'act', inner, inner.sig))) { unread++; continue; } // not signed by the device it names: left out
       rows.push(...rowsOfEntry(x, e, inner));
