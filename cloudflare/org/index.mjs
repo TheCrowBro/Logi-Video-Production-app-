@@ -112,6 +112,7 @@ const TEAM_OPS = {
   space: { op: 'space' }, // (B1: usage.mjs)
   digest: { op: 'digest' }, // (B1: digest.mjs)
   shares: { op: 'shares', q: ['since', 'all'] }, // (B2: shares.mjs)
+  reseal: { op: 'reseal' }, // (B2: shares.mjs)
   activity: { op: 'activity', q: ['before', 'limit'] }, // (B2: activity.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {

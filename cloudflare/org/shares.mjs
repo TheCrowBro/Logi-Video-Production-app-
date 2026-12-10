@@ -4,12 +4,12 @@
 // a member only the shares made for them. Who a share is for (a member id), an opaque id and tag the admin's device
 // chose, its size and times are all it learns. Methods of the Team object (team.mjs adds them to its prototype), kept
 // here so the team's own file changes little.
-import { LIMITS, FRAMES } from '../../js/org/proto.js';
+import { LIMITS, FRAMES, MAGIC, SCOPE_ID, mayRoom } from '../../js/org/proto.js';
 import { verify as verifySig, b64u, sha256, utf8 } from '../../js/org/keys.js';
 import { hooks } from './index.mjs';
 import { now, limit, refuse } from './secrets.mjs';
 
-const B22 = /^[A-Za-z0-9_-]{22}$/;
+const B22 = /^[A-Za-z0-9_-]{22}$/, BROOM = /^b\.[A-Za-z0-9_-]{22}$/;
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const isInt = v => Number.isSafeInteger(v);
 // Who may be shared with: a freelancer or a guest the log has in the team (an invitation too: it is shared once in).
@@ -23,10 +23,47 @@ export const shareOps = {
     this.sql.exec('DELETE FROM shares WHERE mid = ?', mid);
     if (freed) this.addUsage(-freed, 0);
   },
+  // Booking chats (B2, the owner's decision of 10 December): a share may name the booking's room (`room`, `b.<key>`: the
+  // record's own server key, which the server knows already), and a freelancer or guest is then let into that room as
+  // one with Bookings is: its list and unread count, its pages, read marks, files, the live frames and the export. A
+  // freelancer also posts there (guests only read: mayPost). Every road to a room asks this.
+  inRoom(me, room) {
+    if (me.role !== 'freelancer' && me.role !== 'guest') return mayRoom(me.role, me.scopes, room);
+    if (!BROOM.test(String(room))) return mayRoom(me.role, me.scopes, room);
+    if (!me.sharedRooms) me.sharedRooms = new Set(this.all('SELECT room FROM shares WHERE mid = ? AND gone = 0 AND room IS NOT NULL', me.mid).map(r => r.room)); // (once a request)
+    return mayRoom(me.role, me.scopes, room, me.sharedRooms);
+  },
+  // The members a booking's room is shared with (for its live frames).
+  sharedWith(room) { return new Set(this.all('SELECT mid FROM shares WHERE room = ? AND gone = 0', String(room)).map(r => r.mid)); },
+  // POST /t/:t/reseal (B2): an admin's device seals again, under the room's own key, a booking's messages written before
+  // the switch (js/org/envelope.js resealMessage): the same message, version, epoch and size, the room flag set. The
+  // server checks only that: it cannot read either, and every device checks the writer's signature inside. Nothing is
+  // counted against the room for text (the size does not change); the room's change counter moves (an archive's copy
+  // is confirmed only at the counter it was made at).
+  op_reseal(b, x) {
+    const me = this.count(this.admin(x)), items = b.items;
+    if (!BROOM.test(String(b.room)) || !Array.isArray(items) || !items.length || items.length > LIMITS.pushItems) refuse('bad-request');
+    const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
+    if (this.archived(b.room)) refuse('not-found');
+    let taken = 0;
+    this.state.storage.transactionSync(() => {
+      for (const it of items) {
+        if (!isObj(it) || !B22.test(String(it.id)) || !isInt(it.ver) || !isInt(it.e) || !isInt(it.f) || typeof it.ct !== 'string' || it.ct.length > LIMITS.messageSealed * 1.4) refuse('bad-request');
+        const cur = this.one('SELECT ver, e, f, size FROM msgs WHERE room = ? AND id = ?', b.room, it.id);
+        if (!cur || cur.ver !== it.ver || cur.e !== it.e || (cur.f & 2)) continue; // (gone, changed since, or sealed so already: nothing to do)
+        let ct; try { ct = b64u.dec(it.ct); } catch { refuse('bad-request'); }
+        if (it.f !== (cur.f | 2) || ct.length !== cur.size || String.fromCharCode(...ct.subarray(0, 4)) !== MAGIC.msg || ct[4] !== it.f || ct[5] !== SCOPE_ID.bookings || new DataView(ct.buffer, ct.byteOffset).getUint32(6) !== it.e) refuse('bad-request');
+        this.sql.exec('UPDATE msgs SET f = ?, ct = ? WHERE room = ? AND id = ?', it.f, ct, b.room, it.id); taken++;
+      }
+      if (taken) this.bump(b.room);
+    });
+    return { taken };
+  },
   // GET /t/:t/shares?since=<c>: this member's shares changed after c, a deleted one as { id, gone }. The admin's device
   // asks with all=1 for every share's member, id, tag and signing device (never its bytes), to see what it must put or take away.
-  // POST, the admin's device: { put: [{ mid, id, tag, at, ct, sig }], del: [{ mid, id, at, sig }] }, each signed with the
-  // purpose `share` over { t, mid, id, tag, at, h } (h: the SHA-256 of ct, '' for a deletion).
+  // POST, the admin's device: { put: [{ mid, id, tag, at, ct, sig, room? }], del: [{ mid, id, at, sig }] }, each signed
+  // with the purpose `share` over { t, mid, id, tag, at, h } (h: the SHA-256 of ct, '' for a deletion). `room` (B2): the
+  // booking's chat the share lets them into, sent only once the team seals booking rooms with their own keys.
   async op_shares(b, x, p) {
     if (b.put === undefined && b.del === undefined) {
       const me = this.count(this.device(x), 'read');
@@ -50,6 +87,7 @@ export const shareOps = {
       if (!it.gone && (typeof it.ct !== 'string' || !B22.test(String(it.tag)))) refuse('bad-request');
       if (!it.gone && it.ct.length > limit('shareSealed')) refuse('too-large');
       if (!it.gone && !sharable(st, it.mid)) refuse('not-found', { why: 'member' });
+      if (!it.gone && it.room !== undefined && !BROOM.test(String(it.room))) refuse('bad-request');
       const h = it.gone ? '' : b64u.enc(await sha256(utf8(it.ct)));
       if (!(await verifySig(me.sign, 'share', { t: this.tid, mid: it.mid, id: it.id, tag: it.gone ? '' : it.tag, at: it.at, h }, it.sig))) refuse('forbidden');
       items.push(it);
@@ -57,13 +95,15 @@ export const shareOps = {
     const t = now(); let delta = 0, taken = 0;
     this.state.storage.transactionSync(() => {
       for (const it of items) {
-        const cur = this.one('SELECT at, size, gone FROM shares WHERE mid = ? AND id = ?', String(it.mid), it.id);
+        const cur = this.one('SELECT at, size, gone, room FROM shares WHERE mid = ? AND id = ?', String(it.mid), it.id);
         if (cur && it.at <= cur.at) continue; // an older one, or the same one again: the newest stays
         if (it.gone && !cur) continue;
         if (!it.gone && !cur && this.one('SELECT COUNT(*) AS n FROM shares WHERE mid = ? AND gone = 0', it.mid).n >= limit('sharesPerMember')) refuse('busy', { why: 'shares' });
         const size = it.gone ? 0 : it.ct.length, c = (this.c = this.counter() + 1);
         if (!it.gone && delta + size - (cur ? cur.size : 0) > 0 && this.usage().text + delta + size - (cur ? cur.size : 0) > limit('quotaText', hooks.quota(this.face()).text)) refuse('quota-text');
-        this.sql.exec('INSERT OR REPLACE INTO shares VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', String(it.mid), it.id, me.did, it.at, size, c, it.gone ? 1 : 0, it.gone ? '' : it.tag, it.gone ? '' : it.ct, it.sig);
+        this.sql.exec('INSERT OR REPLACE INTO shares (mid, id, by, at, size, c, gone, tag, ct, sig, room) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', String(it.mid), it.id, me.did, it.at, size, c, it.gone ? 1 : 0, it.gone ? '' : it.tag, it.gone ? '' : it.ct, it.sig, it.gone || it.room === undefined ? null : String(it.room));
+        // (a room no longer shared with them: their read mark and kept count there go, B2)
+        if (cur && cur.room && (it.gone || it.room !== cur.room) && !this.one('SELECT 1 AS x FROM shares WHERE mid = ? AND room = ? AND gone = 0', String(it.mid), cur.room)) { this.sql.exec('DELETE FROM reads WHERE mid = ? AND room = ?', String(it.mid), cur.room); this.sql.exec('DELETE FROM unread WHERE mid = ? AND room = ?', String(it.mid), cur.room); }
         delta += size - (cur ? cur.size : 0); taken++;
       }
       if (taken) this.put('counter', this.c);

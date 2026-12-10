@@ -65,13 +65,14 @@ export const digestOps = {
     // The team's chat (g) for those who hold the team key; a department's (d.<id>, sealed with the team key; the server
     // cannot tell whose department it is) only for the team's admins and members, as every road to a room (proto.js
     // mayRoom: a freelancer given the team's chat has General only, B2); a booking's chat for one with Bookings.
-    const depts = team && (m.role === 'admin' || m.role === 'member') ? 1 : 0;
-    const room = "((? = 1 AND room = 'g') OR (? = 1 AND room LIKE 'b.%') OR (? = 1 AND room LIKE 'd.%'))";
+    // A freelancer or guest: also the chats of the bookings shared with them (B2, December: shares.mjs inRoom).
+    const depts = team && (m.role === 'admin' || m.role === 'member') ? 1 : 0, shared = !books && (m.role === 'freelancer' || m.role === 'guest') ? 1 : 0;
+    const room = "((? = 1 AND room = 'g') OR (? = 1 AND room LIKE 'b.%') OR (? = 1 AND room LIKE 'd.%') OR (? = 1 AND room IN (SELECT room FROM shares WHERE mid = ? AND gone = 0 AND room IS NOT NULL)))";
     return {
       since,
-      msgs: this.one(`SELECT COUNT(*) AS n FROM msgs WHERE at > ? AND ver = 1 AND mid != ? AND ${room}`, since, mid, team, books, depts).n,
+      msgs: this.one(`SELECT COUNT(*) AS n FROM msgs WHERE at > ? AND ver = 1 AND mid != ? AND ${room}`, since, mid, team, books, depts, shared, mid).n,
       books: books ? this.one("SELECT COUNT(*) AS n FROM recs WHERE s = 'bookings' AND at > ?", since).n : 0,
-      files: this.one(`SELECT COUNT(*) AS n FROM files WHERE done = 1 AND at > ? AND mid != ? AND ${room}`, since, mid, team, books, depts).n,
+      files: this.one(`SELECT COUNT(*) AS n FROM files WHERE done = 1 AND at > ? AND mid != ? AND ${room}`, since, mid, team, books, depts, shared, mid).n,
     };
   },
   // The alarm's part (team.mjs tick()): → when it wants the alarm again, or null with nobody signed up.

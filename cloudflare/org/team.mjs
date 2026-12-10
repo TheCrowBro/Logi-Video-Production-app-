@@ -33,7 +33,8 @@ const KEPT_AFTER_END = 7 * DAY; // how long an ended team's log stays, so its de
 const ENDING_MS = 15 * MIN, ENDING_RETRY = 10e3; // the longest an `end` may wait for Stripe, and when a refused write tries again (ending())
 // Each member's kept unread count of each room (roomsFor()), and how many new messages a sync counts before it keeps
 // the count again.
-const SHARES_TABLE = 'CREATE TABLE IF NOT EXISTS shares (mid TEXT, id TEXT, by TEXT, at INTEGER, size INTEGER, c INTEGER, gone INTEGER, tag TEXT, ct TEXT, sig TEXT, PRIMARY KEY (mid, id))'; // bookings sealed to a freelancer's or guest's devices (B2: shares.mjs)
+const SHARES_TABLE = 'CREATE TABLE IF NOT EXISTS shares (mid TEXT, id TEXT, by TEXT, at INTEGER, size INTEGER, c INTEGER, gone INTEGER, tag TEXT, ct TEXT, sig TEXT, room TEXT, PRIMARY KEY (mid, id))'; // bookings sealed to a freelancer's or guest's devices (B2: shares.mjs); `room`: the booking's chat it lets them into
+const SHARES_ROOM = 'CREATE INDEX IF NOT EXISTS shares_room ON shares (room, mid)';
 const UNREAD_TABLE = 'CREATE TABLE IF NOT EXISTS unread (mid TEXT, room TEXT, mark INTEGER, lo INTEGER, upto INTEGER, n INTEGER, PRIMARY KEY (mid, room))', UNREAD_SAVE = 4;
 // A deletion (op_msg) and an archived room (archived()) find a room's counts by this index, never by reading them all.
 const UNREAD_ROOM = 'CREATE INDEX IF NOT EXISTS unread_room ON unread (room, lo)';
@@ -92,7 +93,7 @@ export class Team {
   // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
   // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
@@ -846,7 +847,7 @@ export class Team {
     };
     const live = "NOT (room LIKE 'b.%' AND substr(room, 3) IN (SELECT k FROM arch))";
     const list = [...this.all('SELECT room, s, seq FROM rooms WHERE ' + live), ...(quiet ? this.all('SELECT room, 0 AS seq FROM roomv WHERE room NOT IN (SELECT room FROM rooms) AND ' + live).map(r => ({ ...r, s: scopeOfRoom(r.room) })) : [])];
-    return list.filter(r => mayRoom(me.role, me.scopes, r.room)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread(r.room, r.seq, read[r.room] || 0) }));
+    return list.filter(r => this.inRoom(me, r.room)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread(r.room, r.seq, read[r.room] || 0) }));
   }
   // What a write must pass before it is looked at (§8.5, §9.3), once its writer is known to hold the scope: the team may be written;
   // the scope is not due and the epoch is its current one; the sealed size is a size class within the limit; the bytes
@@ -859,7 +860,8 @@ export class Team {
     const ct = typeof it.ct === 'string' && it.ct.length <= max * 1.4 ? bytesOf(it.ct) : null;
     if (!ct) refuse(typeof it.ct === 'string' && it.ct.length > max * 1.4 ? 'too-large' : 'bad-request');
     if (ct.length > max || !padSizes(max).includes(ct.length)) refuse(ct.length > max ? 'too-large' : 'bad-request');
-    if ((it.f !== 0 && it.f !== 1) || magicOf(ct) !== magic || ct[4] !== it.f || ct[5] !== SCOPE_ID[scope] || new DataView(ct.buffer, ct.byteOffset).getUint32(6) !== it.e) refuse('bad-request');
+    // (bit 1: a booking's message sealed with its room's own key, B2: proto.js FLAGS.room)
+    if (!(it.f === 0 || it.f === 1 || (magic === MAGIC.msg && scope === 'bookings' && (it.f === 2 || it.f === 3))) || magicOf(ct) !== magic || ct[4] !== it.f || ct[5] !== SCOPE_ID[scope] || new DataView(ct.buffer, ct.byteOffset).getUint32(6) !== it.e) refuse('bad-request');
     if (ct.length > replaced) { // only a write that adds bytes can be over a quota
       if (this.usage().text + ct.length - replaced > limit('quotaText', hooks.quota(this.face()).text)) refuse('quota-text');
       if (this.braked('text')) refuse('quota-free');
@@ -923,7 +925,8 @@ export class Team {
     const me = this.count(this.device(x)), t = now(), scope = typeof b.room === 'string' ? scopeOfRoom(b.room) : null;
     if (!scope || !B22.test(b.id) || !isInt(b.ver) || b.ver < 1 || !isInt(b.e) || (b.files !== undefined && (!Array.isArray(b.files) || b.files.length > LIMITS.messageFiles || !b.files.every(f => FID.test(f))))) refuse('bad-request');
     const cur = this.one('SELECT seq, ver, mid, f, size, at, ct FROM msgs WHERE room = ? AND id = ?', b.room, b.id);
-    if (!mayRoom(me.role, me.scopes, b.room) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing; a department's room is its admins' and members': B2)
+    if (!this.inRoom(me, b.room) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing; a department's room is its admins' and members'; a freelancer posts in a booking's room shared with them: B2)
+    if (!me.scopes.includes(scope) && !(isInt(b.f) && (b.f & 2))) refuse('forbidden'); // (one without the Bookings key writes only with the room's own: B2)
     if (this.archived(b.room)) refuse('not-found');
     // The same id and version twice answers the same seq, so the outbox can retry freely.
     if (cur && cur.ver === b.ver && typeof b.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), b.ct)) return { seq: cur.seq, at: cur.at };
@@ -953,7 +956,8 @@ export class Team {
     this.addUsage(ct.length - (cur ? cur.size : 0), -freed);
     if (gone.length) this.state.waitUntil(Promise.all(gone.map(fid => removeFile(this.env, this.tid, fid))).catch(() => this.sweepSoon())); // a deleted message's files are freed (or, failing that, swept)
     this.changed();
-    this.broadcast({ t: FRAMES.msg, room: b.room, seq, id: b.id, ver: b.ver, mid: cur ? cur.mid : me.mid, e: b.e, f: b.f, at: t, ct: b.ct }, a => a.did !== me.did && mayRoom((me.st.members[a.mid] || {}).role, a.scopes, b.room));
+    const sharedTo = b.room.startsWith('b.') ? this.sharedWith(b.room) : null; // (a freelancer or guest the booking is shared with hears it too: B2)
+    this.broadcast({ t: FRAMES.msg, room: b.room, seq, id: b.id, ver: b.ver, mid: cur ? cur.mid : me.mid, e: b.e, f: b.f, at: t, ct: b.ct }, a => a.did !== me.did && mayRoom((me.st.members[a.mid] || {}).role, a.scopes, b.room, sharedTo && sharedTo.has(a.mid) ? [b.room] : null));
     this.actTake(b.act, null, me.did); // its activity entry, if it brought one (activity.mjs)
     return { seq, at: t };
   }
@@ -968,16 +972,16 @@ export class Team {
   // confirmed at it (rulings-7, 9).
   op_room(b, x, p) {
     const me = this.count(this.device(x)), scope = scopeOfRoom(String(p.room));
-    if (!scope || !mayRoom(me.role, me.scopes, String(p.room)) || (!this.one('SELECT 1 AS x FROM rooms WHERE room = ?', p.room) && !this.roomV(p.room)) || this.archived(String(p.room))) refuse('not-found');
+    if (!scope || !this.inRoom(me, String(p.room)) || (!this.one('SELECT 1 AS x FROM rooms WHERE room = ?', p.room) && !this.roomV(p.room)) || this.archived(String(p.room))) refuse('not-found');
     const limitN = Math.min(LIMITS.roomPage, Math.max(1, Number(p.limit) || LIMITS.roomPage)), before = Number(p.before) > 0 ? Number(p.before) : Number.MAX_SAFE_INTEGER;
     const rows = this.all('SELECT seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room = ? AND seq < ? ORDER BY seq DESC LIMIT ?', p.room, before, limitN + 1);
     return { msgs: rows.slice(0, limitN).map(r => ({ seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct: b64u.enc(new Uint8Array(r.ct)) })), more: rows.length > limitN, v: this.roomV(p.room) };
   }
   // Read marks (§9.4): a number for a member and room, which only goes up; the member's other devices are told.
   marks(a, marks) {
-    const st = this.log(), m = st.members[a.mid], scopes = scopesFor(m.role, m.pages, m.chat);
+    const st = this.log(), m = st.members[a.mid], who = { mid: a.mid, role: m.role, scopes: scopesFor(m.role, m.pages, m.chat) };
     for (const room of Object.keys(marks).slice(0, 200)) {
-      const seq = marks[room], r = mayRoom(m.role, scopes, room) && !this.archived(room) ? this.one('SELECT seq FROM rooms WHERE room = ?', room) : null;
+      const seq = marks[room], r = this.inRoom(who, room) && !this.archived(room) ? this.one('SELECT seq FROM rooms WHERE room = ?', room) : null;
       if (!r || !isInt(seq) || seq < 1) continue;
       const to = Math.min(seq, r.seq), was = this.one('SELECT seq FROM reads WHERE mid = ? AND room = ?', a.mid, room);
       if (was && was.seq >= to) continue;
@@ -999,7 +1003,7 @@ export class Team {
   op_files(b, x) {
     const me = this.count(this.device(x)), scope = typeof b.room === 'string' ? scopeOfRoom(b.room) : null, t = now();
     if (!scope || !isInt(b.size) || b.size < 1 || !isInt(b.n)) refuse('bad-request');
-    if (!mayRoom(me.role, me.scopes, b.room) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing; a department's room is its admins' and members': B2)
+    if (!this.inRoom(me, b.room) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing; a department's room is its admins' and members'; a freelancer's booking rooms are those shared with them: B2)
     if (this.archived(b.room)) refuse('not-found');
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
     if (b.size > limit('fileBytes')) refuse('file-size');
@@ -1016,7 +1020,7 @@ export class Team {
   }
   file(me, fid) {
     const f = FID.test(String(fid)) ? this.one('SELECT fid, room, msg, mid, size, n, done FROM files WHERE fid = ?', fid) : null;
-    if (!f || !mayRoom(me.role, me.scopes, f.room)) refuse('not-found');
+    if (!f || !this.inRoom(me, f.room)) refuse('not-found');
     return f;
   }
   op_fileState(b, x, p) { const me = this.count(this.device(x)), f = this.file(me, p.fid); if (p.mine && f.mid !== me.mid) refuse('forbidden'); return { size: f.size, n: f.n, done: !!f.done }; }
@@ -1063,7 +1067,7 @@ export class Team {
       : this.all('SELECT seq AS c, room, seq, id, ver, mid, e, f, at, size FROM msgs WHERE room > ? OR (room = ? AND seq > ?) ORDER BY room, seq LIMIT ?', room0, room0, after, LIMITS.exportPage * 4);
     let full = false;
     for (const r of rows) {
-      if (phase === 0 ? me.scopes.includes(r.s) : mayRoom(me.role, me.scopes, r.room)) {
+      if (phase === 0 ? me.scopes.includes(r.s) : this.inRoom(me, r.room)) {
         if (out.recs.length + out.msgs.length >= LIMITS.exportPage || (size && size + r.size > limit('syncBytes'))) { full = true; break; }
         size += r.size; const ct = b64u.enc(new Uint8Array(phase === 0 ? this.one('SELECT ct FROM recs WHERE s = ? AND k = ?', r.s, r.k).ct : this.one('SELECT ct FROM msgs WHERE room = ? AND seq = ?', r.room, r.seq).ct));
         if (phase === 0) out.recs.push({ s: r.s, k: r.k, ver: r.ver, e: r.e, f: r.f, c: r.c, ct }); else out.msgs.push({ room: r.room, seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct });
@@ -1078,7 +1082,7 @@ export class Team {
       // Each room with its change counter; and every finished file, also an upload no message names yet (`msg` null),
       // which goes with its room when a booking's copy is confirmed: so a device sees it first (rulings-7, 9).
       out.rooms = this.roomsFor(me, { quiet: true }).map(r => ({ ...r, v: this.roomV(r.room) }));
-      out.files = this.all('SELECT fid, room, msg, size, n FROM files WHERE done = 1').filter(f => mayRoom(me.role, me.scopes, f.room));
+      out.files = this.all('SELECT fid, room, msg, size, n FROM files WHERE done = 1').filter(f => this.inRoom(me, f.room));
     }
     return out;
   }
