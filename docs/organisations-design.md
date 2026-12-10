@@ -2762,6 +2762,17 @@ this device**. The Team tab shows its unread count, or a dot when there is none 
 **The archive only ever starts from the admin's tap.** No timer, no start-up run, no "a Google sign-in happens to be
 there" run. Each tap archives every booking that waits, one after another, and can be stopped. (DOC-2.)
 
+**Changed by the owner (idea 23, December 2026): the team's archive rule.** The admin chooses, on the Archive card, how
+many months after its last day a booking leaves the lists (6, 12, 18, 24 or 36; 12 unless chosen: `KEEP.archiveMonths`,
+`archiveRule()`), and may turn on **Archive automatically to my Google Drive**. The rule is sealed in `team:main` as
+`archive: { auto, months }` (an admin kind: only an admin's device writes it, and the server cannot read it); every
+device's `assemble()` takes it for the day a booking is due. With `auto` on, an admin's device that has the team open
+runs the same archive as the tap, to Google Drive only (a copy on the device needs the person's yes), at most once a day
+on that device (`archAuto` in the cache's meta `settings`), and only with a Google sign-in that needs no window (this
+visit's own, or the person's own Vdex's for `drive.file`, renewed without a window where Vdex's server can). Without one
+nothing happens and the card says to tap Archive now. Everything else of this section stands: the copy is confirmed by
+Google, the chat is checked again, nothing is deleted without it; a skip waits for a person.
+
 For each booking, `archive.js`:
 
 1. builds a zip with `js/zip-write.js`, streamed, never whole in memory:

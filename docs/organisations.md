@@ -439,6 +439,10 @@ they wait for it to open.
   the period it paid for.
 - **Download everything counts against the team's requests for the day.** While a team is read-only, one member can
   save about 1 GiB of files a day: tell an admin with a large team to start early, and to share the work.
+- **The archive rule.** On the Archive card the admin chooses how many months after its last day a booking leaves the
+  lists (6, 12, 18, 24 or 36; 12 unless changed), and may tick **Archive automatically to my Google Drive**: then the
+  admin's own Vdex archives what waits by itself, once a day at most, whenever it opens the team while Google Drive is
+  still signed in. If Google needs a sign-in, the card says so and waits for a tap.
 - **"Archive without them".** A booking whose chat or files cannot all go into the copy is skipped; after a second try
   at least a day later the admin may archive it without them. The copy names what was left out, and the server
   deletes that with the rest.

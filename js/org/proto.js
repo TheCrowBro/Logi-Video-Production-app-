@@ -324,3 +324,12 @@ export const HASH = freeze({ link: '#team=', start: 'start', join: 'join' }); //
 // Organisations must cost a personal start nothing. The baseline (the start-up modules' bytes) is a constant in spec
 // 50, which the lead raises when a fix to Vdex itself is merged; these are what this build may add to it.
 export const BUDGET = freeze({ startupModules: 35, growth: { D1: 6000, U1: 4000, U3: 6000 }, growthAll: 16000, markerBlockBytes: 1500, bootBytes: 6000 });
+
+/* --------------------------- keeping: the archive rule, retention, storage, the digest (B1) --------------------------- */
+// Idea 23: a team's archive rule, sealed in team:main as `archive: { auto, months }` (only an admin's device writes it;
+// the server cannot read it). `months`: after a booking's last day it leaves the lists and waits for the archive; `auto`:
+// an admin's device that has Google Drive signed in archives it by itself (js/org/archive.js), at most once a day.
+export const KEEP = freeze({
+  archiveMonths: [6, 12, 18, 24, 36],
+});
+export const archiveRule = main => { const a = main && typeof main === 'object' && main.archive && typeof main.archive === 'object' ? main.archive : {}; return { auto: a.auto === true, months: KEEP.archiveMonths.includes(a.months) ? a.months : BILLING.archiveMonths }; };
