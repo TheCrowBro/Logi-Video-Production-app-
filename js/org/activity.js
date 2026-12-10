@@ -135,14 +135,15 @@ const pagesWords = b => (Array.isArray(b.pages) ? 'pages: ' + (b.pages.join(', '
 // A role as an entry names it: 'freelancer, team chat', 'a guest until 2026-03-14' (bare: 'guest until …').
 const roleWords = (b, bare = false) => (b.role === 'freelancer' ? (bare ? '' : 'a ') + 'freelancer' + (b.chat ? (bare ? ', team chat' : ' with the team chat') : '')
   : b.role === 'guest' ? (bare ? '' : 'a ') + 'guest' + (b.until ? ' until ' + dayOf(b.until) : '') : (bare ? '' : 'a ') + (b.role || 'member'));
+const grantOf = b => ({ role: b.role || 'member', chat: !!b.chat, until: b.until || 0 });
 async function logRows(x) {
-  const out = [], devs = await devicesOf(x), mOf = did => (devs.get(did) || {}).mid, roles = new Map(); // (each mid's role, as the log so far gave it)
+  const out = [], devs = await devicesOf(x), mOf = did => (devs.get(did) || {}).mid, roles = new Map(); // (each mid's role, chat and end, as the log so far gave them)
   const es = (await x.db.all('log')).map(({ value }) => value && value.e).filter(e => e && e.body).sort((a, b) => a.n - b.n);
   for (const e of es) {
     const by = mOf(e.by) || (e.op === 'genesis' ? e.body.admin && e.body.admin.mid : ''), who = by ? nameOf(x, by) : 'A device', b = e.body, r = { at: e.at, who, mid: by, did: e.by, title: '', detail: '', group: 'people', key: 'log|' + e.n };
     const m = b.mid ? nameOf(x, b.mid, 'someone') : '';
     if (e.op === 'genesis') Object.assign(r, { what: 'started the team' });
-    else if (e.op === 'invite') { roles.set(b.mid, b.role || 'member'); Object.assign(r, { what: 'invited', title: m, detail: [b.role ? 'as ' + roleWords(b) : '', b.role === 'freelancer' ? '' : pagesWords(b)].filter(Boolean).join('; ') }); }
+    else if (e.op === 'invite') { roles.set(b.mid, grantOf(b)); Object.assign(r, { what: 'invited', title: m, detail: [b.role ? 'as ' + roleWords(b) : '', b.role === 'freelancer' ? '' : pagesWords(b)].filter(Boolean).join('; ') }); }
     else if (e.op === 'uninvite') Object.assign(r, { what: 'cancelled the invitation of', title: m });
     else if (e.op === 'lapse') Object.assign(r, { what: 'noted that an invitation ran out:', title: m });
     else if (e.op === 'admit') Object.assign(r, { what: 'let a device in for', title: m, detail: b.via === 'auto' ? 'automatically' : b.via === 'admin' ? 'by the admin' : b.via === 'link' ? 'by the join link' : 'with the recovery key' });
@@ -150,10 +151,11 @@ async function logRows(x) {
     else if (e.op === 'remove') Object.assign(r, { what: 'removed', title: m });
     else if (e.op === 'leave') Object.assign(r, { what: 'left the team' });
     else if (e.op === 'pages') {
-      // A role change (B2) is a pages entry naming role, chat or until (log.js ROLE_KEYS); one that keeps the role
-      // (a guest's or a member's pages) is a change of pages, as before roles.
-      const had = roles.get(b.mid), now = b.role || 'member'; roles.set(b.mid, now);
-      if (had === undefined ? !!b.role : had !== now) Object.assign(r, { what: 'changed the role of', title: m, detail: ['role: ' + roleWords(b, true), now === 'freelancer' ? '' : pagesWords(b)].filter(Boolean).join('; ') });
+      // A role change (B2) is a pages entry naming role, chat or until (log.js ROLE_KEYS) that changes one of them (a
+      // freelancer's chat, a guest's end day); one that keeps all three (a guest's or a member's pages) is a change of
+      // pages, as before roles. A freelancer has no pages: theirs is always read as their role.
+      const had = roles.get(b.mid), now = grantOf(b); roles.set(b.mid, now);
+      if (now.role === 'freelancer' || (had === undefined ? !!b.role : had.role !== now.role || had.chat !== now.chat || had.until !== now.until)) Object.assign(r, { what: 'changed the role of', title: m, detail: ['role: ' + roleWords(b, true) + (now.role === 'freelancer' && !now.chat && had && had.chat ? ' (no team chat)' : ''), now.role === 'freelancer' ? '' : pagesWords(b)].filter(Boolean).join('; ') });
       else Object.assign(r, { what: 'changed the pages of', title: m, detail: [pagesWords(b), b.until ? 'guest until ' + dayOf(b.until) : ''].filter(Boolean).join('; ') });
     }
     else if (e.op === 'settings') Object.assign(r, { what: 'changed how new devices are let in', detail: b.admit === 'strict' ? 'the admin approves each' : 'automatically', group: 'settings' });
