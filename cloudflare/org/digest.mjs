@@ -49,6 +49,8 @@ export const digestOps = {
     await this.wake(Date.now() + DIGEST_HOW[b.how]);
     return { digest: { how: b.how, open: digestShare(this.env) > 0 } };
   },
+  // Whether the member's digest is still on (a queued one turned off since is dropped, drain()).
+  digestOn(mid) { this.digestTable(); return !!this.one('SELECT 1 AS x FROM digest WHERE mid = ?', mid); },
   // From the link in the email (open: the Worker has read the signed ticket): off.
   op_digestOff(b) { if (!this.exists()) return { ok: true }; this.digestTable(); if (MID.test(b.mid)) this.sql.exec('DELETE FROM digest WHERE mid = ?', b.mid); return { ok: true }; },
   // The counts for one member since `since`, in what they can see, by the times and sizes the server holds.

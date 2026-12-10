@@ -56,24 +56,30 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
     await later(DAY + HOUR); await run();
     ok('a day with nothing new sends nothing', to(bea).length === 1, J(to(bea).length));
 
+    // the alarm that queues a digest sends it in seconds, not at the team's next alarm (about a day on)
+    await ada.say('g', 'TEAM-SECRET soon', { after: ada.rooms.g });
+    await later(DAY + HOUR); await org.alarm({ team: ada.tid }); await org.flush(); await org.settle();
+    got = to(bea);
+    ok('the digest the alarm queues goes out seconds later, not a day later at the next alarm', got.length === 2 && /: 1 new message\./.test(got[1].text), J(got.map(m => m.text)));
+
     // no room today: it waits, and the next counts everything since the last one sent
     await org.set({ vars: { ORG_DIGESTS_PER_DAY: '0' } });
     await ada.say('g', 'TEAM-SECRET three', { after: ada.rooms.g });
     await later(DAY + HOUR); await run();
-    ok('with no room in the day\'s share of digests nothing is sent…', to(bea).length === 1, J(to(bea).length));
+    ok('with no room in the day\'s share of digests nothing is sent…', to(bea).length === 2, J(to(bea).length));
     await org.set({ vars: { ORG_DIGESTS_PER_DAY: '10' } });
     await ada.say('g', 'TEAM-SECRET four', { after: ada.rooms.g });
     await later(DAY + HOUR); await run();
     got = to(bea);
-    ok('…and the next day\'s says everything since the last one that went (2 new messages)', got.length === 2 && /: 2 new messages\./.test(got[1].text), J(got.map(m => m.text)));
+    ok('…and the next day\'s says everything since the last one that went (2 new messages)', got.length === 3 && /: 2 new messages\./.test(got[2].text), J(got.map(m => m.text)));
 
     // weekly, and only what the member can see
     await later(5 * DAY); await run();
     got = to(cara);
-    ok('the weekly one comes a week on, counting only what that member can see (no bookings page: neither the booking nor its chat)', got.length === 1 && /: 6 new messages, 1 file added\./.test(got[0].text) && !/booking/.test(got[0].text), J(got.map(m => m.text)));
+    ok('the weekly one comes a week on, counting only what that member can see (no bookings page: neither the booking nor its chat)', got.length === 1 && /: 7 new messages, 1 file added\./.test(got[0].text) && !/booking/.test(got[0].text), J(got.map(m => m.text)));
 
     // one click off
-    const link = /Turn it off: (\S+)/.exec(to(bea)[1].text)[1], u = new URL(link);
+    const link = /Turn it off: (\S+)/.exec(to(bea)[2].text)[1], u = new URL(link);
     const page = await org.fetch(u.pathname + u.search, { raw: true }), still = (await bea.api('GET', T + '/digest')).body.digest.how;
     ok('the link\'s page shows one button and changes nothing by itself (mail scanners open links)', page.status === 200 && /Turn off the summary/.test(page.body.toString()) && still === 'daily', J([page.status, still]));
     const bad = await org.fetch('/org/digest-off?k=v1.AAAA.' + 'A'.repeat(43), { method: 'POST', body: '' });
@@ -83,7 +89,15 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
     ok('one click (the button, or the mail app\'s one-click post) turns it off', off.status === 200 && /The summary is off/.test(off.body.toString()) && r.body.digest.how === 'off', J([off.status, r.body]));
     await ada.say('g', 'TEAM-SECRET five', { after: ada.rooms.g });
     await later(DAY + HOUR); await run();
-    ok('…and nothing more is sent', to(bea).length === 2, J(to(bea).length));
+    ok('…and nothing more is sent', to(bea).length === 3, J(to(bea).length));
+    // a digest already queued when the member turns it off is not sent
+    await bea.api('POST', T + '/digest', { how: 'daily', email: bea.email });
+    await ada.say('g', 'TEAM-SECRET six', { after: ada.rooms.g });
+    await later(DAY + HOUR);
+    const q = await org.alarm({ team: ada.tid }), qd = (await org.peek({ team: ada.tid })).count.mailq;
+    r = await bea.api('POST', T + '/digest', { how: 'off' });
+    await org.flush(); await org.settle();
+    ok('a digest queued when the member turns it off is dropped, not sent', qd === 1 && r.status === 200 && to(bea).length === 3 && (await org.peek({ team: ada.tid })).count.mailq === 0, J([q, qd, r.status, to(bea).length]));
     const peek = await org.peek({ team: ada.tid });
     ok('the server keeps an address only for a member whose digest is on (sealed)', peek.count.digest === 1, J(peek.count));
     const logs = org.logs.filter(l => /TEAM-SECRET|digest@example/.test(l.message));

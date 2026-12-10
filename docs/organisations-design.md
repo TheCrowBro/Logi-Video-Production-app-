@@ -2146,7 +2146,8 @@ day of codes, invitations and notices, so a summary never takes their place); wi
 counts from the last one sent. The email (`digestMail()`) holds the counts and the day they count from, a link to Vdex
 and a signed link that turns it off (`GET /org/digest-off?k=` shows one button, `POST` is the button), also given as
 `List-Unsubscribe` with `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), so a mail app turns it off in
-one click. It goes through the team's mail queue like the other emails. Cost: §16.3.
+one click. It goes through the team's mail queue like the other emails, in seconds (the alarm that queues it looks at
+the queue again after `digestTick()`), and one the member turns off while it waits is dropped, not sent. Cost: §16.3.
 
 ### 10.10 Logs (decisions 19 and 23)
 
