@@ -428,8 +428,7 @@ export async function meterAlarm(m, t) {
 // count starts again, and the admin (or buyer) is told there is nothing to act on. A team that does not answer is
 // asked again an hour on (the case's `retry`), never at every alarm. → when the next case is due
 async function caseLapses(m, t) {
-  const days = caseDays() * DAY;
-  for (const k of [...m.sql.exec('SELECT * FROM chk_cases WHERE at <= ? AND (retry IS NULL OR retry <= ?) ORDER BY at LIMIT 20', t - days, t)].map(caseRow)) {
+  for (const k of [...m.sql.exec('SELECT * FROM chk_cases WHERE at <= ? AND (retry IS NULL OR retry <= ?) ORDER BY at LIMIT 20', t - caseDays() * DAY, t)].map(caseRow)) {
     if (k.tid) {
       const r = await inTeam(m.env, k.tid, 'check', { x: { tid: k.tid }, b: { op: 'decide', mid: k.mid, ban: false } }).catch(() => null);
       if (!r || r.status !== 200) { m.sql.exec('UPDATE chk_cases SET retry = ? WHERE id = ?', t + HOUR, k.id); continue; }
@@ -440,7 +439,7 @@ async function caseLapses(m, t) {
     caseClose(m, k, 'lapsed', t);
   }
   // Each case is next due when it closes by itself, or, once its team did not answer, at its retry.
-  const n = m.one('SELECT MIN(MAX(at + ?, COALESCE(retry, 0))) AS at FROM chk_cases', days);
+  const n = m.one('SELECT MIN(MAX(at + ?, COALESCE(retry, 0))) AS at FROM chk_cases', caseDays() * DAY);
   return n && n.at ? n.at : Infinity;
 }
 // One email a week to the owner (ORG_CHECK_EMAIL, else support@crowmade.app): the week's counts, the open cases that
