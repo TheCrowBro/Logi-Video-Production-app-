@@ -1,0 +1,55 @@
+// Vdex for Organisations, bulk actions and import after review (B2, ideas 20 and 21; docs/organisations-design.md
+// §15.7, §15.8): roles written as the roles track writes them (a grant, and only once every device reads roles), who was
+// invited without an email, bookings that are there already, long department names, the departments' chat in the
+// unread totals and the email summary, and the keys after a bulk removal. Real devices against the Worker in workerd.
+const path = require('path');
+const { chromium } = require('playwright');
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1500) : ''));
+const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
+const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const B = require(path.join(REPO, 'tests/org-browser.cjs'));
+
+const sheetText = d => d.page.evaluate(() => { const s = [...document.querySelectorAll('.sheet')].pop(); return s ? s.innerText : ''; });
+const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => false); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 100)); } };
+
+(async () => {
+  let org = null; const browser = await chromium.launch();
+  try {
+    org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: B.LIMITS });
+    const a = await B.device(browser), b = await B.device(browser);
+    await B.startTeam(org, a, 'ada.rev@example.com');
+    await B.joinTeam(org, a, b, 'bea.rev@example.com', ['bookings', 'crew']);
+    for (const d of [a, b]) await d.page.evaluate(async () => { O.I = await import('./js/org/import.js'); O.K = await import('./js/org/bulk.js'); O.M = await import('./js/org/members.js'); O.D = await import('./js/org/depts.js'); });
+
+    /* ---- roles: the roles track's API (role(mid, grant), invite({ role, days }), t.rolesReady) ---- */
+    const roles = await a.page.evaluate(async () => {
+      const calls = [], fake = ready => ({ me: { mid: 'me' }, rolesReady: ready, admin: { role: async (mid, g) => { calls.push([mid, g]); return true; }, invite: async p => { calls.push(['invite', p]); return { mid: 'n' + calls.length, mail: 'sent' }; }, inDepts: async () => true }, members: () => [], depts: () => [], roles: undefined });
+      const hidden = [O.K.PEOPLE.role.when(fake(false)), O.K.PEOPLE.role.when({ admin: {}, rolesReady: true }), O.K.PEOPLE.role.when(fake(true))];
+      const f = fake(true), step = role => O.K.PEOPLE.role.step(f, { role });
+      const guest = { mid: 'g1', role: 'guest', pages: ['bookings', 'crew'], until: Date.now() + 86400e3 }, free = { mid: 'f1', role: 'freelancer', pages: [], chat: true }, mem = { mid: 'm1', pages: ['bookings', 'money'] };
+      const r = [await step('member')(guest), await step('member')(free), await step('freelancer')(mem), await step('guest')(mem), await step('member')(mem)];
+      const people = O.I.plan(fake(true), 'people', [{ n: 2, cells: ['F', 'f.rev@example.com', 'Freelancer'] }, { n: 3, cells: ['G', 'g.rev@example.com', 'guest'] }, { n: 4, cells: ['E', 'e.rev@example.com', 'editor'] }], { name: 0, email: 1, role: 2 });
+      const off = O.I.plan(fake(false), 'people', [{ n: 2, cells: ['F', 'f.rev@example.com', 'freelancer'] }], { name: 0, email: 1, role: 2 });
+      const roleCalls = JSON.parse(JSON.stringify(calls)); calls.length = 0;
+      const st = O.I.stepFor(fake(true), 'people');
+      for (const row of people) await st(row);
+      return { hidden, r, roleCalls, calls: JSON.parse(JSON.stringify(calls)), opts: O.K.ROLE_CHOICES, people: people.map(x => [x.v.role, x.problem, x.note]), off: [off[0].problem, off[0].note] };
+    });
+    ok('Change role is offered only where the team has roles and every device reads them (t.rolesReady)', roles.hidden.join() === 'false,false,true', roles.hidden);
+    ok('…its choices are the roles track\'s: member, freelancer, guest', String(roles.opts) === 'member,freelancer,guest', roles.opts);
+    const g = Object.fromEntries((roles.roleCalls || []).map(([mid, x], i) => [mid + i, x])), rc = roles.roleCalls || [];
+    const isG = (i, mid, role, fn) => rc[i] && rc[i][0] === mid && typeof rc[i][1] === 'object' && rc[i][1].role === role && fn(rc[i][1]);
+    void g;
+    ok('…and each change is a grant, as role(mid, { role, pages… }) takes it: a guest made a member keeps their pages; a freelancer made a member gets the pages new members get; a member made a freelancer has none (chat kept), a guest has no Money and 7 days',
+      rc.length === 4 && isG(0, 'g1', 'member', x => x.pages.join() === 'bookings,crew') && isG(1, 'f1', 'member', x => x.pages.join() === 'bookings,crew,gear,venues') && isG(2, 'm1', 'freelancer', x => x.pages.length === 0 && x.chat === false) && isG(3, 'm1', 'guest', x => x.pages.join() === 'bookings' && x.days === 7), rc);
+    ok('…a member already a member is left as they were', roles.r[4] && /already/.test(roles.r[4].skip || ''), roles.r);
+    ok('the import reads freelancer and guest as roles (any case); a word that is no role is a member, said so', roles.people[0][0] === 'freelancer' && !roles.people[0][1] && roles.people[1][0] === 'guest' && !roles.people[1][1] && /not a role here/.test(roles.people[2][2]), roles.people);
+    ok('…before every device reads roles, a freelancer row is left out, saying why (never invited as a member with pages)', /newest Vdex/.test(roles.off[0] || ''), roles.off);
+    const inv = roles.calls.filter(c => c[0] === 'invite').map(c => c[1]);
+    ok('…and the role goes in the invitation itself: invite({ role: freelancer, pages: [] }), invite({ role: guest, days: 7 }), a member with no role', inv.length === 3 && inv[0].role === 'freelancer' && inv[0].pages.length === 0 && inv[1].role === 'guest' && inv[1].days === 7 && !inv[1].pages.includes('money') && inv[1].pages.length > 0 && !('role' in inv[2]) && !roles.calls.some(c => c[0] !== 'invite'), roles.calls);
+
+    for (const d of [a, b]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
+  } catch (err) { console.log('FAIL the spec crashed — ' + ((err && err.stack) || err)); process.exitCode = 1; }
+  await browser.close();
+  if (org) await org.stop();
+})();

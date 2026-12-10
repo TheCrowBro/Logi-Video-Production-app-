@@ -13,7 +13,7 @@ import { STATUSES } from '../workflow.js';
 import { LIMITS, DEFAULT_PAGES, padTo, seatsOf } from './proto.js';
 import { flow, act, said, plural, refusedOut, out } from './members.js';
 import * as D from './depts.js';
-import { go } from './bulk.js';
+import { go, rolesOn, ROLE_CHOICES } from './bulk.js';
 import { css } from './where.js';
 
 const ACCEPT = '.csv,.tsv,.txt,.xlsx,.xls,text/csv,text/tab-separated-values,text/plain,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -72,7 +72,7 @@ export function plan(team, kind, rows, map) {
   const get = (r, f) => (map[f] === undefined || map[f] === '' ? '' : String(r.cells[map[f]] == null ? '' : r.cells[map[f]]).trim());
   const out = [], seen = new Set();
   if (kind === 'people') {
-    const have = new Map(team.members().map(m => [low(m.email), m])), roles = team.roles ? team.roles() : ['member'], depts = D.list(team);
+    const have = new Map(team.members().map(m => [low(m.email), m])), roles = rolesOn(team), depts = D.list(team);
     for (const r of rows) {
       const email = low(get(r, 'email')), name = get(r, 'name').slice(0, LIMITS.nameChars), role = low(get(r, 'role')) || 'member';
       const names = get(r, 'depts').split(/[;,/|]/).map(s => s.trim()).filter(Boolean);
@@ -82,7 +82,8 @@ export function plan(team, kind, rows, map) {
       else if (seen.has(email)) row.problem = 'This address is on an earlier row.';
       else if (have.has(email)) row.problem = have.get(email).state === 'invited' ? 'Invited already.' : 'In the team already.';
       else if (role === 'admin') row.problem = 'A team has one admin: this person can be invited as a member.';
-      else if (!roles.includes(role)) row.note = `“${get(r, 'role').slice(0, 40)}” is not a role here: invited as a member.`;
+      else if (ROLE_CHOICES.includes(role) && role !== 'member' && !roles) row.problem = `A ${role} can be invited once every device in the team has the newest Vdex.`;
+      else if (!ROLE_CHOICES.includes(role)) { row.note = `“${get(r, 'role').slice(0, 40)}” is not a role here: invited as a member.`; v.role = 'member'; }
       if (!row.problem && names.length) { const fresh = names.filter(n => !depts.some(d => low(d.name) === low(n))); if (fresh.length) row.note = (row.note ? row.note + ' ' : '') + `New department${fresh.length === 1 ? '' : 's'}: ${fresh.join(', ')}.`; }
       seen.add(email); out.push(row);
     }
@@ -123,14 +124,14 @@ export function fit(team, kind, rows) {
 // One row's write(s): an invitation (the log entry, the member's name and address, and their departments), or a booking.
 export function stepFor(team, kind) {
   if (kind === 'people') {
-    const roles = team.roles ? team.roles() : ['member'];
     return async r => {
       if (r.problem || r.limit) return { skip: r.problem || r.limit };
       const ids = [];
       for (const n of r.v.depts) { const d = D.list(team).find(x => low(x.name) === low(n)) || await D.save(team, { name: n }); ids.push(d.id); }
-      const role = roles.includes(r.v.role) && r.v.role !== 'member' ? r.v.role : '';
-      const made = await team.admin.invite({ email: r.v.email, name: r.v.name, pages: DEFAULT_PAGES, mail: true });
-      if (role && team.admin.role) await team.admin.role(made.mid, role);
+      // The role is the invitation's own (the roles track's invite({ role, days })): a freelancer has no page, a guest
+      // the pages new members get but Money, for 7 days; a member has no role named. plan() let none through before t.rolesReady.
+      const role = r.v.role === 'freelancer' || r.v.role === 'guest' ? r.v.role : '';
+      const made = await team.admin.invite({ email: r.v.email, name: r.v.name, pages: role === 'freelancer' ? [] : DEFAULT_PAGES.filter(p => !role || p !== 'money'), mail: true, ...(role ? { role, ...(role === 'guest' ? { days: 7 } : {}) } : {}) });
       if (ids.length) await team.admin.inDepts(made.mid, ids);
       r.mailed = made.mail;
       return ['dir:' + made.mid];

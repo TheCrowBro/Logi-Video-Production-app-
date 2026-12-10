@@ -60,7 +60,7 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     ok('dates as people type them are read, and one that is no day is not', pure.days.join() === '2026-03-14,2026-03-14,2026-03-14,2026-03-14,,', pure.days);
 
     /* ---- people from a CSV, by the admin's screen ---- */
-    const csv = 'Name,Email,Role,Departments\nCara Cam,cara.imp@example.com,member,TEAM-SECRET Camera\nSam Sound,SAM.imp@example.com,freelancer,TEAM-SECRET Sound; TEAM-SECRET Camera\nNo Mail,,member,\nBad Mail,not-an-address,member,\nBea again,bea.imp@example.com,member,\nCara twice,cara.imp@example.com,member,\nBoss,boss.imp@example.com,admin,\n'
+    const csv = 'Name,Email,Role,Departments\nCara Cam,cara.imp@example.com,member,TEAM-SECRET Camera\nSam Sound,SAM.imp@example.com,editor,TEAM-SECRET Sound; TEAM-SECRET Camera\nNo Mail,,member,\nBad Mail,not-an-address,member,\nBea again,bea.imp@example.com,member,\nCara twice,cara.imp@example.com,member,\nBoss,boss.imp@example.com,admin,\n'
       + Array.from({ length: 9 }, (_, i) => `Extra ${i},extra${i}.imp@example.com,member,`).join('\n') + '\n';
     await a.page.evaluate(async () => { const box = document.createElement('div'); box.id = 'mc'; document.body.append(box); const draw = () => box.replaceChildren(O.M.membersCard(O.team, draw)); draw(); });
     await a.page.click('#mc [data-import-people]');

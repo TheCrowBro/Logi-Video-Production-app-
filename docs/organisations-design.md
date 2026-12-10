@@ -3249,8 +3249,9 @@ The admin groups members into departments (Camera, Sound, Edit, Office…); a me
 `js/org/bulk.js` (spec 211), loaded by `import()` from the Members card's **Select several** (the admin's) and the
 Bookings page's More → **Select several** (in a team, for any member who may change bookings):
 
-- **People:** Change pages; Change role (offered only where the team object has `admin.role`, the roles track's);
-  Add to a department; Take out of a department; Remove from the team (an invitation among them is cancelled; one PIN
+- **People:** Change pages; Change role (member, freelancer, guest: offered only once the team has the roles track's
+  `admin.role` and `t.rolesReady`; each change is one `role(mid, grant)` from `grantFor()`, and the keys change after,
+  as for a removal); Add to a department; Take out of a department; Remove from the team (an invitation among them is cancelled; one PIN
   question for the lot, and the keys change once, after the last removal).
 - **Bookings:** Archive (the pipeline's last stage, `Archived`: not the 12-month archive of §14, which needs a confirmed
   copy and stays the Archive card's), Change status, Add a crew member, Add a department (§15.6).
@@ -3281,12 +3282,12 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   .xlsx date cell.
 - **The preview** marks each row's problem (no or a bad address, in the team already or invited, twice in the file, a
   second admin; no title, no date or one that cannot be read, an end before the start) and notes what it will do (a
-  role this team does not have: invited as a member; a department not there yet: made; a status not known: Enquiry).
+  word that is no role: invited as a member; a freelancer or guest before `t.rolesReady`: left out; a department not there yet: made; a status not known: Enquiry).
 - **Limits, before anything is sent** (`fit()`): an invitation holds a seat, so only as many people as the team has
   seats left (and `LIMITS.invitationsOpen` waiting at once); bookings only while the team's room for text lasts
   (each counted at its padded size). Rows past them are left out, with why.
 - **Import** goes through bulk's confirmation, progress and summary (§15.7): each person is an `invite` log entry, their
-  `dir:` record and their departments (the roles track's `admin.role` where it exists); each booking one record. The
+  `dir:` record and their departments (a freelancer's or guest's role is the invitation's own: `invite({ role, days })`); each booking one record. The
   invitation emails follow the day's caps (`EMAILS.invitePerTeamDay`): past them an invitation is made without its email,
   as on the invitation sheet. No server change.
 

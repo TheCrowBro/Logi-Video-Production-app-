@@ -9,7 +9,7 @@
 import { h, toast, announce } from '../util.js';
 import * as store from '../store.js';
 import { STATUSES } from '../workflow.js';
-import { PAGES, PAGE_LABEL, PAGE_NEEDS } from './proto.js';
+import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES } from './proto.js';
 import { flow, act, said, say, plural, pinOk, keysChange, refusedOut, out } from './members.js';
 import * as D from './depts.js';
 import { css } from './where.js';
@@ -57,11 +57,24 @@ export async function run(team, items, step, { onProgress = () => {}, settleMs =
 /* --------------------------------------------------- the actions --------------------------------------------------- */
 // People: each answers { label, ready(options) → words for the confirmation, step(member) }.
 const pagesOf = m => (m.role === 'admin' ? [...PAGES] : m.pages || []);
+// Roles are the roles track's (js/org/space.js, B2 idea 4): role(mid, { role, pages, chat, days }) and invite({ …, role,
+// days }), given only once every device of the team reads them (t.rolesReady). Before that (or in a build without
+// them) Change role is not offered and the import invites no freelancer or guest.
+export const ROLE_CHOICES = ['member', 'freelancer', 'guest'];
+export const rolesOn = team => !!(team && team.admin && typeof team.admin.role === 'function' && team.rolesReady);
+// The grant for one person: a member keeps their pages (the pages new members get, if they had none); a freelancer has
+// none (and keeps the team's chat as it was); a guest keeps them but Money, for 7 days (as the invitation gives).
+export function grantFor(m, role) {
+  if (role === 'freelancer') return { role, pages: [], chat: !!m.chat };
+  const had = m.role === 'freelancer' ? [] : (m.pages || []).filter(p => PAGES.includes(p) && (role !== 'guest' || p !== 'money'));
+  const pages = had.length ? had : DEFAULT_PAGES.filter(p => role !== 'guest' || p !== 'money');
+  return role === 'guest' ? { role, pages, days: 7 } : { role, pages };
+}
 export const PEOPLE = {
   pages: { label: 'Change pages', words: (o, n) => `Give ${plural(n, 'person', 'people')} these pages: ${o.pages.map(p => PAGE_LABEL[p]).join(', ')}.`,
     step: (team, o) => async m => { if (m.role === 'admin') return { skip: 'The admin has every page.' }; if (pagesOf(m).join() === o.pages.join()) return { skip: 'They have these pages already.' }; await team.admin.pages(m.mid, o.pages); return []; } },
-  role: { label: 'Change role', when: team => !!(team.admin && team.admin.role), words: (o, n) => `Make ${plural(n, 'person', 'people')} ${o.role}.`,
-    step: (team, o) => async m => { if (m.role === o.role) return { skip: `They are ${o.role} already.` }; if (m.mid === team.me.mid) return { skip: 'Your own role is changed from your own member sheet.' }; await team.admin.role(m.mid, o.role); return []; } },
+  role: { label: 'Change role', when: rolesOn, words: (o, n) => `Make ${plural(n, 'person', 'people')} ${o.role}${o.role === 'guest' ? ' (for 7 days)' : ''}.`,
+    step: (team, o) => async m => { if (m.role === 'admin') return { skip: 'The admin stays the admin.' }; if ((m.role || 'member') === o.role) return { skip: `They are ${o.role === 'member' ? 'a member' : 'a ' + o.role} already.` }; if (m.mid === team.me.mid) return { skip: 'Your own role is changed from your own member sheet.' }; await team.admin.role(m.mid, grantFor(m, o.role)); return []; } },
   addDept: { label: 'Add to a department', when: team => D.list(team).length > 0, words: (o, n) => `Put ${plural(n, 'person', 'people')} in ${o.dept.name}.`,
     step: (team, o) => async m => ((await D.move(team, m.mid, { add: [o.dept.id] })) ? ['dir:' + m.mid] : { skip: `They are in ${o.dept.name} already.` }) },
   dropDept: { label: 'Take out of a department', when: team => D.list(team).length > 0, words: (o, n) => `Take ${plural(n, 'person', 'people')} out of ${o.dept.name}.`,
@@ -153,7 +166,7 @@ export function peopleSheet(team, redraw = () => {}) {
       const k = what.s.value;
       if (k === 'pages') { const boxes = PAGES.map(p => h('input', { type: 'checkbox', id: 'org-bulk-p-' + p, checked: ['bookings', 'crew', 'gear', 'venues'].includes(p) })); opts.replaceChildren(h('fieldset', { class: 'org-pages' }, h('legend', null, 'Pages they will have'), PAGES.map((p, i) => h('label', { class: 'check', for: 'org-bulk-p-' + p }, boxes[i], h('span', null, PAGE_LABEL[p]))))); get = () => { const pages = PAGES.filter((p, i) => boxes[i].checked); if (!pages.length) throw said('Tick at least one page.'); if (pages.some(p => (PAGE_NEEDS[p] || []).some(n => !pages.includes(n)))) throw said('Money needs Bookings.'); return { pages }; }; }
       else if (k === 'addDept' || k === 'dropDept') { const d = select('org-bulk-d', 'Department', depts.map(x => [x.id, x.name])); opts.replaceChildren(d.el); get = () => ({ dept: depts.find(x => x.id === d.s.value) }); }
-      else if (k === 'role') { const r = select('org-bulk-r', 'Role', (team.roles ? team.roles() : ['member']).filter(x => x !== 'admin').map(x => [x, x])); opts.replaceChildren(r.el); get = () => ({ role: r.s.value }); }
+      else if (k === 'role') { const r = select('org-bulk-r', 'Role', ROLE_CHOICES.map(x => [x, x])); opts.replaceChildren(r.el); get = () => ({ role: r.s.value }); }
       else { opts.replaceChildren(); get = () => ({}); }
     };
     what.s.addEventListener('change', drawOpts); drawOpts();
@@ -163,7 +176,7 @@ export function peopleSheet(team, redraw = () => {}) {
           const items = pick.chosen(); if (!items.length) throw said('Tick at least one person.');
           const k = what.s.value, a = PEOPLE[k], o = get();
           go(team, F, { what: k, items, label: nameOf, words: a.words(o, items.length), step: a.step(team, o), back: choose,
-            after: async (results, since) => { redraw(); if (k === 'remove' && results.some(r => r.state === 'done' && r.item.state !== 'invited')) { F.step('Changing the keys', h('p', { role: 'status' }, 'Changing the keys…')); await keysChange(team, F, since); } } });
+            after: async (results, since) => { redraw(); if ((k === 'remove' || k === 'role') && results.some(r => r.state === 'done' && r.item.state !== 'invited')) { F.step('Changing the keys', h('p', { role: 'status' }, 'Changing the keys…')); await keysChange(team, F, since); } } });
         }, 'btn primary', { team }),
         h('button', { class: 'btn ghost', type: 'button', onclick: () => F.close() }, 'Cancel')));
   };
