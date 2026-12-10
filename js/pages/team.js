@@ -12,6 +12,7 @@ import * as B from '../org/billing.js';
 import { outNote, goneWhy, signedOut } from '../org/shell.js';
 import { css, storeApp } from '../org/where.js';
 import { levelRow } from '../org/smaller-ui.js';
+import { guestsEnding } from '../org/log.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
@@ -41,16 +42,26 @@ export const team = {
     const all = () => again('head', 'out', 'banner', 'notices', 'members', 'devices', 'settings', 'leave', 'usage');
     const admin = () => T.can('admin');
     const outside = () => T.me.role === 'freelancer' || T.me.role === 'guest'; // (B2: they see what is shared with them, not the team's people)
+    // A guest's access near its end (B2: js/org/guest-ends.js), fetched only then, for the admin who is asked about it:
+    // its rows in Notices, and its sheet as the page opens.
+    let ends = null;
+    const endsRows = () => (ends ? ends.rows(T, () => again('notices', 'members')) : []);
+    const lookEnds = (ask = false) => {
+      if (!admin() || !guestsEnding(T.state, Date.now()).length) { if (ends) again('notices'); return; }
+      const go = g => { const had = ends; ends = g; if (!had) again('notices'); if (ask && root.isConnected) g.remind(T, () => again('notices', 'members')); };
+      if (ends) go(ends); else import('../org/guest-ends.js').then(go, e => console.warn('org:', e));
+    };
+    const youAre = () => (admin() ? 'You are its admin.' : T.me.role === 'guest' && (T.state.members[T.me.mid] || {}).until ? `You are a guest here until ${M.dateOf(T.state.members[T.me.mid].until)}.` : outside() ? `You are a ${T.me.role} here.` : 'You are a member.');
 
     const chat = h('div', { class: 'org-chat-slot' }), arch = h('div', { class: 'org-arch-slot' });
     offs.push(V.chatCard(chat), V.archiveCard(arch));
     root.append(
-      part('head', () => h('div', { class: 'page-head org-head' }, h('div', null, h('h1', null, T.name || 'Your team'), h('p', { class: 'muted small' }, admin() ? 'You are its admin.' : outside() ? `You are a ${T.me.role} here.` : 'You are a member.')))),
+      part('head', () => h('div', { class: 'page-head org-head' }, h('div', null, h('h1', null, T.name || 'Your team'), h('p', { class: 'muted small' }, youAre())))),
       part('out', () => outPart(T)),
       part('banner', () => B.banner(T)),
       chat,
       sharedSlot(T, offs, outside()),
-      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'))),
+      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), endsRows())),
       part('members', () => (outside() ? null : M.membersCard(T, all))),
       outside() ? null : deptSlot(T, offs),
       part('devices', () => M.devicesCard(T, all)),
@@ -82,6 +93,8 @@ export const team = {
     addEventListener('org-change', signed); offs.push(() => removeEventListener('org-change', signed));
     // The last week (§12.7): a sheet as the page opens, once a visit.
     setTimeout(() => { if (root.isConnected) B.lastWeekSheet(T); }, 0);
+    offs.push(T.on('sync', () => lookEnds()), T.on('change', e => { if (e && e.log) lookEnds(); }));
+    setTimeout(() => lookEnds(true), 0);
     return () => { for (const off of offs) { try { if (typeof off === 'function') off(); } catch { /* gone */ } } };
   },
 };

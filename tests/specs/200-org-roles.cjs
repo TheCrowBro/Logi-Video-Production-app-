@@ -2,7 +2,8 @@
 // which scope keys their devices are given (the log's grants, js/org/log.js); what each may change is what a signed
 // write by them is taken for, by the server and by every device (proto.js mayWriteKind, mayPost; envelope.js). A guest
 // is in until a time, after which any device of the team takes them out (`lapse`), and the server already refuses them.
-// Guests take no seat, up to LIMITS.guestsFree. Through the real routes of the real Worker in workerd.
+// Guests take no seat, up to LIMITS.guestsFree (10), each in for at most LIMITS.guestDays (45), which the admin may
+// extend. Through the real routes of the real Worker in workerd.
 const path = require('path'), fs = require('fs'), os = require('os');
 const { execFileSync } = require('child_process');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -174,6 +175,19 @@ async function joinAs(org, admin, email, pages, more) {
     const early = await joinAs(org, ada, 'gia.roles@example.com', [], { role: 'guest', until: org.now() + DAY });
     r = early.p ? await ada.post('lapse', { mid: early.p.mid }) : { status: 0 };
     ok('a guest is not taken out before the end (time)', r.status === 422 && r.body.why === 'time', J(r));
+    // ---- extending a guest (the owner's decision of 10 December 2026): the admin's pages entry moves the end, at most 45
+    // days from then; the guest's devices go on past the old end, and nobody takes them out at it
+    const gia = early.p; await ada.sync();
+    ok('a guest whose end is within 7 days is one their admin is asked about (guestsEnding); not 8 days before, and never a member', typeof log.guestsEnding === 'function' && J(log.guestsEnding(ada.state, org.now()).map(x => x.mid)) === J([gia.mid]) && J(log.guestsEnding(ada.state, ada.state.members[gia.mid].until - 8 * DAY)) === '[]' && J(log.guestsEnding(ada.state, ada.state.members[gia.mid].until + 1)) === '[]', J(typeof log.guestsEnding === 'function' && log.guestsEnding(ada.state, org.now())));
+    r = await ada.post('pages', { mid: gia.mid, pages: [], role: 'guest', until: org.now() + 46 * DAY });
+    ok('…an extension past 45 days from now is refused (expired)', r.status === 422 && r.body.why === 'expired', J(r));
+    const longer = org.now() + 45 * DAY - 60e3; r = await ada.post('pages', { mid: gia.mid, pages: [], role: 'guest', until: longer });
+    ok('…45 days from now is taken', r.status === 200 && ada.state.members[gia.mid].until === longer, J(r));
+    await org.skew(DAY + 60e3);
+    r = await gia.sync();
+    ok('…past the old end the guest\'s devices go on (the server reads the new end)', r.status === 200, J(r));
+    r = await ada.post('lapse', { mid: gia.mid });
+    ok('…no device is asked to take them out at it, and a lapse is refused (time)', !log.dueFor(ada.state, ada.did, org.now()).some(d => d.mid === gia.mid) && r.status === 422 && r.body.why === 'time', J(r));
 
     let oldSays = null; try { let s = null; for (const e of ada.entries) s = await oldLog.reduce(s, e); } catch (e) { oldSays = e.code; }
     ok('…and a log with a freelancer is refused by that build (format): roles are given only once every device reads them', oldSays === 'format', oldSays);

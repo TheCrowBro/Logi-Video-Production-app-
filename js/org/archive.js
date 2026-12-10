@@ -719,6 +719,7 @@ async function planEverything(team, server) {
   const json = teamJson(team, server.recs), inZip = uniquer(), chats = [], fileEntries = [];
   const bookings = new Map();
   for (const [rid, body] of server.recs) if (rid.startsWith('booking:') && body) { const room = await roomOfId(team, rid.slice(8)).catch(() => ''); if (room) bookings.set(room, body); }
+  for (const c of team.sharedChats ? team.sharedChats() : []) if (!bookings.has(c.room)) { const sb = team.shared().find(v => v.id === c.id); if (sb) bookings.set(c.room, sb); } // (a freelancer's or guest's: the bookings shared with them, B2)
   let messages = 0;
   for (const [room, msgs] of [...server.msgs].sort((a, b) => (a[0] === ROOM_GENERAL ? -1 : b[0] === ROOM_GENERAL ? 1 : a[0] < b[0] ? -1 : 1))) {
     if (!scopeOfRoom(room)) continue;

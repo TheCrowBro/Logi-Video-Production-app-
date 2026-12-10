@@ -469,13 +469,19 @@ they wait for it to open.
   booking goes to the member you choose, then they are removed with every device, and the keys they
   held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.
 - **Freelancers and guests.** Besides members, the admin can invite a **freelancer** (sees only the bookings their crew
-  card is on, never money or rates, never the team's people beyond the names on those bookings; not those bookings'
-  chats, which are not built for them yet; changes nothing; takes a seat; the team's chat only if the admin ticks it, which also shows them the member list) or a **guest** (read-only, the
-  pages the admin ticks, never Money, and bookings the admin picks, for up to 90 days, then taken out by themselves;
-  free, at most 5 at once). Set in the invitation and later in the member's **Role and sharing**. Their devices are
+  card is on, never money or rates, never the team's people beyond the names on those bookings and on their chats; each of those bookings' whole chat,
+  earlier messages included, in which they also write; changes no booking; takes a seat; the team's chat only if the admin ticks it, which also shows them the member list) or a **guest** (read-only, the
+  pages the admin ticks, never Money, and bookings the admin picks, with their chats, which a guest reads but cannot write in, for up to 45 days, then taken out by themselves;
+  free, at most 10 at once). From a week before a guest's access ends, the admin is asked as Vdex opens the team (once
+  then, and again on the last day) to **Extend 45 days**, **Remove guest** or decide **Later**, and the Team page's
+  Notices keep it until one is done; extending gives 45 days from that day, never more. A guest given longer before
+  10 December 2026 keeps the end they were given; saving their **Role and sharing** keeps it too unless the days are changed. Set in the invitation and later in the member's **Role and sharing**. Their devices are
   given only the keys of what they may see, and the bookings shared with them are sealed to their devices by the admin's
   Vdex, at most a minute after a change while the admin's Vdex is open. Roles can be given only once every device in the
-  team runs a Vdex that reads them. A freelancer is in one team at a time, like everyone (decision 7).
+  team runs a Vdex that reads them, and the bookings' chats are shared with them once every admin's and member's device
+  runs a Vdex that reads a booking chat's own key (until then a freelancer or guest sees the bookings without their chats).
+  When a booking is no longer shared with someone, or a freelancer or guest leaves or is removed, the admin's Vdex changes
+  the bookings' key, so they cannot read what is written after. A freelancer is in one team at a time, like everyone (decision 7).
 - **A person can add at most about 4 devices in one day**: each new device needs a sign-in code, and an address gets 4
   codes a day (for a team that has not paid, its addresses together get 3 codes a day), and the service's share of
   codes for the day can run out for everyone. The screens say so, and when to try again.

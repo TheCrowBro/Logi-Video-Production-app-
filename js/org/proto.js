@@ -67,6 +67,7 @@ export const ROUTES = freeze({
   digest: '/t/:t/digest',               // GET   this member's digest (B1, idea 19); POST { how: 'daily' | 'weekly' | 'off', email }
   digestOff: '/digest-off',             // GET   ?k=<signed>: a page with one button; POST: the button (and mail apps' one-click), the digest off
   space: '/t/:t/space',                 // GET   admin: what each kind of thing takes on the server, in bytes (B1, idea 24)
+  reseal: '/t/:t/reseal',             // POST  admin: a booking's messages from before its room had a key of its own, sealed again under it (B2)
   shares: '/t/:t/shares',             // GET   a freelancer's or guest's shared bookings, sealed to their devices; the admin: ?all=1 each share's tag. POST admin: put and delete (B2)
   keep: '/t/:t/keep',                   // GET   how long the team keeps chat, files and archived notes; POST admin, signed: sets it (B1)
   activity: '/t/:t/activity',           // GET   admin: the activity log, a page of sealed entries; POST admin: the activity key, sealed for admin devices (B2, idea 9)
@@ -148,6 +149,10 @@ export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' |
 export const mayPost = role => role === 'admin' || role === 'member' || role === 'freelancer';
 // A device says in its own record (`dev:` `reads`) what it reads: FILE_READS, then this (roles and shares, B2).
 export const ROLE_READS = 2;
+// …then this (B2, the owner's decision of 10 December): a booking's messages sealed with the room's own key (FLAGS.room),
+// which a freelancer or guest the booking is shared with is given (js/org/shares.js). Sent only once every admin's and
+// member's device of the team says so; until then a booking's room is sealed with the Bookings key as before (§9.1).
+export const ROOM_READS = 3;
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
@@ -157,7 +162,10 @@ export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-
 export const roomOfDept = id => 'd.' + id;
 // Who may be in a room (B2): one who holds its scope; a department's room only the team's admins and members (a
 // freelancer given the team's chat has General, never a department's). The server asks it on every road to a room.
-export const mayRoom = (role, scopes, room) => { const s = scopeOfRoom(room); return !!s && Array.isArray(scopes) && scopes.includes(s) && (!String(room).startsWith('d.') || role === 'admin' || role === 'member'); };
+// `shared` (B2, December): the booking rooms shared with a freelancer or guest (the server's `shares` rows, a device's
+// opened shares): they may be in those, and no other booking's (a guest only reads: mayPost).
+const inShared = (shared, room) => !!shared && (shared instanceof Set ? shared.has(room) : Array.isArray(shared) && shared.includes(room));
+export const mayRoom = (role, scopes, room, shared = null) => { const s = scopeOfRoom(room); return !!s && ((Array.isArray(scopes) && scopes.includes(s) && (!String(room).startsWith('d.') || role === 'admin' || role === 'member')) || (s === 'bookings' && (role === 'freelancer' || role === 'guest') && inShared(shared, room))); };
 // How many departments a team has at most, and how long a name may be.
 export const DEPTS = freeze({ max: 50, name: 40 });
 // The team space's sections, in the drum's order. A page of PAGES shows when it is granted; the rest always show.
@@ -195,9 +203,9 @@ export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n',
 // of the writer's log head, in a record or message. pv: the mark of the version before.
 export const CHARS = freeze({ hash: 43, id: 22, hh: 22, kc: 22, blind: 22, pv: 16 });
 // HKDF info strings and other labels (§6.2).
-export const INFO = freeze({ wrap: 'vdex-org wrap v1', rec: 'vdex-org rec key v1', msg: 'vdex-org msg key v1', blind: 'vdex-org blind v1', kc: 'vdex-org kc v1', recovery: 'vdex-org recovery v1', link: 'vdex-org link v1', cache: 'vdex-org cache v1', safety: 'vdex-org safety v1', file: 'vdex-org file v1', share: 'vdex-org share v1' });
+export const INFO = freeze({ wrap: 'vdex-org wrap v1', rec: 'vdex-org rec key v1', msg: 'vdex-org msg key v1', blind: 'vdex-org blind v1', kc: 'vdex-org kc v1', recovery: 'vdex-org recovery v1', link: 'vdex-org link v1', cache: 'vdex-org cache v1', safety: 'vdex-org safety v1', file: 'vdex-org file v1', share: 'vdex-org share v1', room: 'vdex-org room v1' });
 export const MAGIC = freeze({ rec: 'VXR1', msg: 'VXM1', wrap: 'VXW1', bundle: 'VXB1', pack: 'VXP1' }); // the first 4 bytes of each sealed thing
-export const FLAGS = freeze({ gone: 1 }); // envelope flags byte: bit 0, a tombstone
+export const FLAGS = freeze({ gone: 1, room: 2 }); // envelope flags byte: bit 0, a tombstone; bit 1, a booking's message sealed with its room's own key (ROOM_READS)
 
 /* ------------------------------------------- socket frames (§9.8) ------------------------------------------- */
 export const FRAMES = freeze({
@@ -232,7 +240,11 @@ export const LIMITS = freeze({
   blobsCache: 50 * MiB, drivePiece: 8 * MiB,
   photoEdge: 2560, photoQuality: 0.85, thumbEdge: 320,
   // people
-  guestsFree: 5, guestDays: 90,     // B2: guests take no seat, at most this many at once; a guest's access lasts at most this many days
+  guestsFree: 10, guestDays: 45,    // B2: guests take no seat, at most this many at once; a guest's access lasts at most this many days
+  // …from the entry that gives or moves the end (the owner's decision of 10 December 2026). An entry signed before
+  // guestDaysCut could name guestDaysWas: it stands, as a log is never rewritten (log.js roleOk; never lowered or moved).
+  guestDaysWas: 90, guestDaysCut: Date.UTC(2026, 11, 10),
+  guestRemindDays: 7,               // B2: from this many days before a guest's end their admin is asked to extend it or remove them (js/org/guest-ends.js)
   sharesAllEvery: 60e3, // B2: the admin's list of every share, at most once a minute a team (it reads every row; §16.3)
   sharesPerMember: 200, shareSealed: 768 * KiB, // B2: bookings shared with one freelancer or guest; one share's sealed text, in characters (a POST carries at most pushBytes of them)
   devicesPerMember: 5, extraSeatsMax: 200, invitationsOpen: 50, invitationDays: 14, invitationsPerAddress: 5,

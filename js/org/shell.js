@@ -17,6 +17,7 @@ import * as space from './space.js';
 import * as outbox from './outbox.js';
 import * as live from './live.js';
 import { CacheError } from './idb.js';
+import { guestsEnding } from './log.js';
 import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, ROOM_GENERAL, roomOfBooking } from './proto.js';
 import { css, maySell } from './where.js';
 export { css };
@@ -501,6 +502,14 @@ export async function open(t, { front = false } = {}) {
     const heard = () => { if (unsigned && team === t) api.session().then(s => { if (s && unsigned && team === t && s.tid === t.tid && s.mid === t.me.mid) signedIn(t); }, () => {}); };
     offs.push(t.on('change', heard), t.on('sync', heard));
     const forms = new MutationObserver(formLine); forms.observe(document.body, { childList: true }); offs.push(() => forms.disconnect());
+    // A guest's access near its end (B2: js/org/guest-ends.js): the admin who is asked about it is shown a sheet as the
+    // team opens, once its first pull is in, while nothing else is open over the app.
+    const ends = () => {
+      if (team !== t || goneWhy() || !t.can('admin') || !guestsEnding(t.state, Date.now()).length) return;
+      const app = document.getElementById('app'); if (!app || app.inert || tourActive() || document.querySelector('.sheet')) return;
+      import('./guest-ends.js').then(g => { if (team === t) g.remind(t); }, () => {});
+    };
+    let endsOff = t.on('sync', () => { if (endsOff) { endsOff(); endsOff = null; } ends(); }); offs.push(() => { if (endsOff) endsOff(); });
     lookOut(t);
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));

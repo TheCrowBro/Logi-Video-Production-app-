@@ -25,7 +25,10 @@ export function rolePicker(team, { role = 'member', pages = [], chat = false, un
   const chatEl = h('label', { class: 'check', for: idp + 'chat' }, chatBox, h('span', null, 'The team’s chat ', h('em', null, '(they also see the team’s member list)')));
   const left = until ? Math.max(1, Math.ceil((until - Date.now()) / TIMES.day)) : 7;
   const days = h('input', { id: idp + 'days', type: 'number', min: 1, max: LIMITS.guestDays, value: String(Math.min(LIMITS.guestDays, left)) });
-  const daysEl = field(idp + 'days', 'Days they can see it', days, `At most ${LIMITS.guestDays}. Then they are taken out by themselves.`);
+  // A guest's end stays as it is (`until`, which the log keeps however far away it is, even one given before the 45 days)
+  // unless the admin changes the days: only then is a new end of that many days from now written.
+  let touched = false; days.addEventListener('input', () => { touched = true; });
+  const daysEl = field(idp + 'days', 'Days they can see it', days, (role === 'guest' && until ? `Now until ${dateOf(until)}; change this for a new end. ` : '') + `At most ${LIMITS.guestDays}. Then they are taken out by themselves.`);
   const show = () => { const r = sel.value; hint.textContent = ROLE_HINT[r]; box.el.hidden = r === 'freelancer'; chatEl.hidden = r !== 'freelancer'; daysEl.hidden = r !== 'guest'; };
   sel.addEventListener('change', show); show();
   return {
@@ -36,7 +39,7 @@ export function rolePicker(team, { role = 'member', pages = [], chat = false, un
       const p = r === 'freelancer' ? [] : box.get().filter(x => r !== 'guest' || x !== 'money');
       if (r === 'member' && !p.length) throw said('Tick at least one page.');
       const d = Math.floor(Number(days.value)); if (r === 'guest' && !(d >= 1 && d <= LIMITS.guestDays)) { days.focus(); throw said(`Choose between 1 and ${LIMITS.guestDays} days.`); }
-      return { role: r, pages: p, chat: r === 'freelancer' && chatBox.checked, days: d };
+      return { role: r, pages: p, chat: r === 'freelancer' && chatBox.checked, days: d, ...(r === 'guest' && role === 'guest' && until && !touched ? { until } : {}) };
     },
   };
 }
@@ -57,7 +60,7 @@ export function roleSheet(team, mid, after = () => {}) {
     field('org-rs-crew', 'Their crew card', card, 'A freelancer sees every booking this card is on.'),
     list,
     h('div', { class: 'actions' }, act(F, 'Save', async () => {
-      const g = picker.get(), since = team.head().n, same = g.role === (m.role || 'member') && g.chat === !!m.chat && String(g.pages) === String(m.pages) && g.role !== 'guest';
+      const g = picker.get(), since = team.head().n, same = g.role === (m.role || 'member') && g.chat === !!m.chat && String(g.pages) === String(m.pages) && (g.role !== 'guest' || g.until === m.until);
       if (!same) await team.admin.role(mid, g);
       if (g.role !== 'member') await team.admin.link(mid, { crew: card.value, shares: [...picked] });
       after();
@@ -74,19 +77,22 @@ export function roleSheet(team, mid, after = () => {}) {
 export function sharedCard(el, team) {
   css('people');
   const draw = () => {
-    const list = team.shared(), me = team.me;
+    const list = team.shared(), me = team.me, chats = team.sharedChats ? team.sharedChats() : [], V = window.vdexTeam;
+    // Each booking's chat shared with them (B2): a freelancer reads and writes, a guest reads.
+    const chatBtn = b => { const c = chats.find(x => x.id === b.id); if (!c) return null; const u = V && V.unread ? V.unread(c.room) : { n: 0 }, go = { room: c.room, title: b.title || 'Booking' };
+      return h('button', { class: 'btn ghost small org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => (V && V.openChat ? V.openChat(go) : import('./chat.js').then(m => m.open(go))) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')); };
     el.replaceChildren(h('section', { class: 'card org-card org-shared', 'aria-labelledby': 'org-shared-h' },
       h('h2', { id: 'org-shared-h' }, 'Shared with you'),
-      h('p', { class: 'muted small' }, me.role === 'guest' ? 'What the admin shared with you. You can look, not change.' : 'The bookings you are crewed on.'),
+      h('p', { class: 'muted small' }, me.role === 'guest' ? 'What the admin shared with you, with each booking’s chat. You can look, not change.' : 'The bookings you are crewed on, with each booking’s chat.'),
       list.length ? h('ul', { class: 'org-list' }, list.map(b => h('li', { class: 'org-shared-item' },
         h('p', null, h('strong', null, b.title || 'A booking'), b.date ? ' · ' + b.date + (b.endDate && b.endDate !== b.date ? '–' + b.endDate : '') : '', b.start ? ' · ' + b.start + (b.end ? '–' + b.end : '') : ''),
         b.venue ? h('p', { class: 'small' }, b.venue.name + (b.venue.address ? ', ' + b.venue.address : '')) : b.address ? h('p', { class: 'small' }, b.address) : null,
         b.crew && b.crew.length ? h('p', { class: 'small' }, 'Crew: ' + b.crew.map(c => c.name + (c.role ? ' (' + c.role + ')' : '') + (c.call ? ' ' + c.call : '')).join(', ')) : null,
         b.gear && b.gear.length ? h('p', { class: 'small muted' }, 'Gear: ' + b.gear.join(', ')) : null,
-        b.notes ? h('p', { class: 'small org-shared-notes' }, String(b.notes).slice(0, 2000)) : null)))
+        b.notes ? h('p', { class: 'small org-shared-notes' }, String(b.notes).slice(0, 2000)) : null, chatBtn(b))))
         : h('p', { class: 'muted' }, 'Nothing is shared with you yet.')));
   };
   draw();
-  const off = team.on('change', e => { if (e && (e.shared || e.log)) draw(); });
-  return off;
+  const off = team.on('change', e => { if (e && (e.shared || e.log || (e.rooms && e.rooms.length))) draw(); }), off2 = team.on('unread', () => draw());
+  return () => { off(); off2(); };
 }

@@ -60,13 +60,16 @@ const isTerms = v => typeof v === 'string' && v.length >= 1 && v.length <= 64;
 // has the team's chat, and until when a guest is in. Each only where it means something.
 const ROLE_KEYS = ['role', 'chat', 'until'], ROLE_GIVEN = ['member', 'freelancer', 'guest'];
 const roleShape = b => (b.role === undefined || ROLE_GIVEN.includes(b.role)) && (b.chat === undefined || (b.chat === true && b.role === 'freelancer')) && (b.until === undefined ? b.role !== 'guest' : b.role === 'guest' && time(b.until));
-// What a role may be given, judged at the entry's time: a freelancer no page, a guest no Money and at most guestDays.
-function roleOk(b, at) {
+// What a role may be given, judged at the entry's time: a freelancer no page, a guest no Money and at most guestDays
+// from the entry (guestDaysWas for an entry signed before guestDaysCut, which stands). `kept`: a guest's end as it is
+// now, which a change of their pages may keep as it is however far away it is (an end given before the change).
+export const guestDaysAt = at => (at < LIMITS.guestDaysCut ? LIMITS.guestDaysWas : LIMITS.guestDays);
+function roleOk(b, at, kept = 0) {
   const role = b.role || 'member';
   if (!pagesOk(b.pages)) bad('pages');
   if (role === 'freelancer' && b.pages.length) bad('pages', 'a freelancer is given no page');
   if (role === 'guest' && b.pages.includes(MONEY)) bad('pages', 'a guest is never given Money');
-  if (role === 'guest' && !(b.until > at && b.until <= at + LIMITS.guestDays * TIMES.day)) bad('expired', 'a guest is in for at most ' + LIMITS.guestDays + ' days');
+  if (role === 'guest' && !(b.until > at && (b.until === kept || b.until <= at + guestDaysAt(at) * TIMES.day))) bad('expired', 'a guest is in for at most ' + guestDaysAt(at) + ' days');
   return { role, pages: cleanPages(b.pages), ...(b.chat ? { chat: true } : {}), ...(b.until ? { until: b.until } : {}) };
 }
 const JOIN_KEYS = ['t', 'mid', 'did', 'sign', 'dh', 'at', 'terms', 'sig'];
@@ -106,6 +109,14 @@ export function dueFor(state, did, now) {
   for (const mid of Object.keys(state.members).sort()) { const m = state.members[mid]; if ((m.state === 'invited' && now > m.exp) || (m.state === 'member' && m.until && now > m.until)) out.push({ do: 'lapse', mid }); }
   for (const s of SCOPES) if (state.scopes[s].due && mine.includes(s)) out.push({ do: 'rotate', s });
   return out;
+}
+// The guests in the team whose end comes within LIMITS.guestRemindDays of `now` (the device's own clock) and has not
+// come yet, soonest first: their admin is asked to extend it or remove them (B2: js/org/guest-ends.js). → [{ mid, until }]
+export function guestsEnding(state, now) {
+  if (!state || state.ended) return [];
+  return Object.keys(state.members).map(mid => ({ mid, m: state.members[mid] }))
+    .filter(({ m }) => m.role === 'guest' && m.state === 'member' && m.until > now && m.until - now <= LIMITS.guestRemindDays * TIMES.day)
+    .map(({ mid, m }) => ({ mid, until: m.until })).sort((a, b) => a.until - b.until || (a.mid < b.mid ? -1 : 1));
 }
 // The wraps that are missing: every epoch of every scope, for everything that holds it. `have`: the wraps (and keys)
 // that exist already, as { s, e, to }.
@@ -274,7 +285,7 @@ export async function reduce(state, entry) {
     const m = member(s, b.mid);
     if (b.mid === s.admin) bad('admin', 'the admin has every page');
     if (!m || (m.state !== 'invited' && m.state !== 'member')) bad('member', 'no such member');
-    const r = roleOk(b, at), had = grants(m), lost = had.filter(x => !grants(r).includes(x));
+    const r = roleOk(b, at, m.role === 'guest' ? m.until : 0), had = grants(m), lost = had.filter(x => !grants(r).includes(x));
     if (lost.length && (Object.keys(m.devices).length || openLink(m))) due(s, lost); // 6. a page taken away (or a role's keys)
     delete m.chat; delete m.until;
     Object.assign(m, r);

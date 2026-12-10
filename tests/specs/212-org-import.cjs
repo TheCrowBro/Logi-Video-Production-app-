@@ -65,7 +65,7 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
       return {
         nine: lim(O.I.fit(fake([admin, ...mem(1)]), 'people', Array.from({ length: 10 }, (_, i) => p('member', i)))),
         guestsNoSeat: lim(O.I.fit(fake([admin, ...mem(10)]), 'people', [p('guest', 1), p('member', 2)])),
-        guestCap: lim(O.I.fit(fake([admin, ...g(3), ...g(1, 'invited')]), 'people', [p('guest', 1), p('guest', 2), p('member', 3)])),
+        guestCap: lim(O.I.fit(fake([admin, ...g(8), ...g(1, 'invited')]), 'people', [p('guest', 1), p('guest', 2), p('member', 3)])),
         guestsNotOpen: lim(O.I.fit(fake([admin, ...g(1, 'invited'), ...Array.from({ length: 49 }, () => ({ role: 'member', state: 'invited' }))], 100), 'people', [p('member', 1), p('member', 2), p('guest', 3)])),
         said: O.M.say(Object.assign(new Error('seats'), { name: 'ApiError', code: 'seats', body: { error: 'seats', why: 'guests' } }), { team: O.team, admin: true }),
         saidSeats: O.M.say(Object.assign(new Error('seats'), { name: 'ApiError', code: 'seats', body: { error: 'seats' } }), { team: O.team, admin: true, seats: 10 }),
@@ -73,9 +73,9 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     });
     ok('what fits: the admin takes no seat (10 seats, one member: 9 invitations, the tenth left out)', fits.nine.slice(0, 9).every(x => !x) && /No seat left/.test(fits.nine[9]), fits.nine);
     ok('…a guest takes no seat: with every seat taken, a guest still fits and a member does not', !fits.guestsNoSeat[0] && /No seat left/.test(fits.guestsNoSeat[1]), fits.guestsNoSeat);
-    ok('…but a team has at most 5 guests, invited ones counted: the second guest is left out with its own words, a member still fits', !fits.guestCap[0] && /another guest/.test(fits.guestCap[1]) && !/seat left/.test(fits.guestCap[1]) && !fits.guestCap[2], fits.guestCap);
+    ok('…but a team has at most 10 guests, invited ones counted (9 there): the second guest is left out with its own words, a member still fits', !fits.guestCap[0] && /another guest/.test(fits.guestCap[1]) && !/seat left/.test(fits.guestCap[1]) && !fits.guestCap[2], fits.guestCap);
     ok('…and the open invitations are the non-guest ones (49 and a guest\'s: one more fits), which a guest also needs room among', !fits.guestsNotOpen[0] && /invitations can wait at once/.test(fits.guestsNotOpen[1]) && /invitations can wait at once/.test(fits.guestsNotOpen[2]), fits.guestsNotOpen);
-    ok('the server\'s refusal for guests is said as such, not as seats taken', /all the guests it can have/.test(fits.said) && !/seats are taken/.test(fits.said) && /All 10 seats are taken/.test(fits.saidSeats), fits);
+    ok('the server\'s refusal for guests is said as such, with how many (10), not as seats taken', /all the guests it can have \(10;/.test(fits.said) && !/seats are taken/.test(fits.said) && /All 10 seats are taken/.test(fits.saidSeats), fits);
 
     ok('the columns are matched from their headings (People: E-mail, Full name, Dept, Role)', JSON.stringify(pure.guess) === JSON.stringify({ name: 1, email: 0, role: 3, depts: 2 }), pure.guess);
     ok('…and for bookings (Job, Shoot date, Customer, Stage, Location)', JSON.stringify(pure.guessB) === JSON.stringify({ title: 0, date: 1, client: 2, status: 3, address: 4 }), pure.guessB);

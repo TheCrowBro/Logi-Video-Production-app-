@@ -85,7 +85,7 @@ async function second(org, admin, p) {
     r = await bea.api('GET', T + '/shares?all=1');
     ok('only the admin may list every share', r.status === 403, J(r));
     r = await ada.api('GET', T + '/shares?all=1');
-    ok('…the admin\'s list holds members, ids, tags and the signing device, never bytes', r.status === 200 && J(r.body.all) === J([{ mid: fred.mid, id: item.id, tag: item.tag, by: ada.did }]), J(r.body));
+    ok('…the admin\'s list holds members, ids, tags and the signing device, never bytes (and the chat it lets them into: none here)', r.status === 200 && J(r.body.all) === J([{ mid: fred.mid, id: item.id, tag: item.tag, by: ada.did, room: null }]), J(r.body));
     r = await ada.api('GET', T + '/shares?all=1');
     ok('…at most once a minute for the whole team (it reads every share: what bounds its cost, §16.3)', r.status === 429 && r.body.error === 'busy', J(r));
     let skewed = 0; const later = () => org.skew(skewed += 61e3);
@@ -125,7 +125,9 @@ async function second(org, admin, p) {
     const recX = (p, bodies, held = new Map()) => {
       const local = new Map(), ridKey = new Map();
       for (const [rid, body] of Object.entries(bodies)) { local.set(rid, { body }); ridKey.set(rid, rid); }
+      const meta = new Map();
       return { tid: p.tid, me: p.dev, state: p.state, ring: p.ring, local, ridKey, rows: new Map(), arch: new Map(), gone: false, shareHave: held,
+        db: { get: async (st, k) => meta.get(k), put: async (st, k, v) => { meta.set(k, v); }, del: async (st, k) => { meta.delete(k); } },
         async req(name, { query, body } = {}) {
           const r = body ? await p.api('POST', T + '/shares', body) : await p.api('GET', T + '/shares?' + new URLSearchParams(query));
           if (r.status !== 200) { const e = new Error(r.body.error); e.code = r.body.error; e.status = r.status; e.body = r.body; throw e; }
