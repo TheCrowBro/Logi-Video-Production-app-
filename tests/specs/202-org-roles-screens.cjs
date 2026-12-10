@@ -163,6 +163,35 @@ const pull = d => d.page.evaluate(async () => { O.team._.shareAt = 0; await O.sy
     ok('…their pages changed, the end sent is the one they have (80 days away)', r.pages && r.pages.length === 1 && r.pages[0][1].until === r.far && JSON.stringify(r.pages[0][1].pages) === '["gear","venues"]', r);
     ok('…the days changed, a new end of that many days is asked for, and no kept end', r.days && r.days.length === 1 && r.days[0][1].days === 10 && !r.days[0][1].until, r);
 
+    // ---- two guests due at once: Remove guest (then Keep them) or closing the sheet never skips the other one
+    r = await a.page.evaluate(async () => {
+      const G = await import('./js/org/guest-ends.js'), now = Date.now(), wait = ms => new Promise(res => setTimeout(res, ms));
+      const text = () => { const s = [...document.querySelectorAll('.sheet')].pop(); return s ? s.textContent : ''; };
+      const click = label => { const s = [...document.querySelectorAll('.sheet')].pop(), b = s && [...s.querySelectorAll('button')].find(x => x.textContent.trim() === label); if (b) b.click(); };
+      const members = { madm: { role: 'admin', state: 'member', devices: {} }, mgA: { role: 'guest', state: 'member', pages: ['gear'], until: now + 3 * 86400e3, devices: {} }, mgB: { role: 'guest', state: 'member', pages: ['gear'], until: now + 4 * 86400e3, devices: {} } };
+      const names = { madm: 'Ada', mgA: 'Anna', mgB: 'Bert' };
+      const team = { _: { settings: {} }, state: { admin: 'madm', members }, me: { mid: 'madm', role: 'admin' }, can: k => k === 'admin', rolesReady: true,
+        member: mid => (members[mid] ? { mid, name: names[mid], ...members[mid] } : null), head: () => ({ n: 1 }), admin: {} };
+      const out = {};
+      out.shown = G.remind(team); await wait(30); out.first = text();
+      click('Remove guest'); await wait(30); out.removeAsk = text();
+      click('Keep them'); await wait(30); out.afterKeep = text();
+      click('Later'); await wait(30); out.second = text();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await wait(30);
+      // closed from its header on the first guest: the second is still asked about (only the guest shown is noted)
+      const team2 = { ...team, _: { settings: {} } };
+      G.remind(team2); await wait(30); out.first2 = text();
+      [...document.querySelectorAll('.sheet [aria-label="Close"]')].pop().click(); await wait(30);
+      out.again = G.remind(team2); await wait(30); out.again2 = text();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await wait(30);
+      out.left = !document.querySelector('.sheet');
+      return out;
+    });
+    ok('two guests due: the sheet asks about the first (1 of 2)', r.shown === true && /Anna is a guest/.test(r.first) && /1 of 2/.test(r.first), r);
+    ok('…Remove guest asks over it, and Keep them goes back to the same guest, the sheet still open', /Remove Anna\?/.test(r.removeAsk) && /Anna is a guest/.test(r.afterKeep) && /1 of 2/.test(r.afterKeep), r);
+    ok('…then Later moves on to the second guest', /Bert is a guest/.test(r.second) && /2 of 2/.test(r.second), r);
+    ok('…closed on the first guest, the second is asked about the next time', /Anna is a guest/.test(r.first2) && r.again === true && /Bert is a guest/.test(r.again2) && !/Anna is a guest/.test(r.again2) && r.left, r);
+
     for (const d of [a, b, f, g]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);

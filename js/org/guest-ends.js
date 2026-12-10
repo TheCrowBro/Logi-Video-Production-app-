@@ -40,7 +40,8 @@ export async function extend(team, mid) {
 }
 const buttons = (team, g, F, after) => [
   act(F, `Extend ${LIMITS.guestDays} days`, async () => { const until = await extend(team, g.mid); toast(`${nameOf(team, g.mid)} can see it until ${dateOf(until)}.`); after(); }, 'btn primary', { team, name: nameOf(team, g.mid) }),
-  h('button', { class: 'btn danger', type: 'button', onclick: () => removeMember(team, g.mid, F && F.s ? F : null, () => after(true)) }, 'Remove guest'),
+  // (its sheet opens over the reminder, which stays: Keep them goes back to the same guest, a removal moves on)
+  h('button', { class: 'btn danger', type: 'button', onclick: () => removeMember(team, g.mid, null, () => after(true)) }, 'Remove guest'),
 ];
 
 // The Notices card's rows (js/org/members.js noticesCard): one for each guest, until it is done.
@@ -74,12 +75,12 @@ async function note(team, list, now = Date.now()) {
 }
 
 // The sheet, as the team opens or the Team page does: for the guests not asked about yet at this stage, one at a time.
+// Each is noted as asked only as their step is shown, so a sheet closed early leaves the others to the next time.
 // `redraw`: the Team page's Notices, after one is done. → true when it was shown
 let open = null;
 export function remind(team, redraw = () => {}) {
   if (!team || open || out(team) || document.querySelector('.sheet')) return false;
   const list = due(team); if (!list.length) return false;
-  note(team, list);
   css('people');
   const F = open = flow('A guest’s access ends soon', { keeps: true });
   const prev = F.onClose; F.onClose = () => { if (open === F) open = null; if (prev) prev(); };
@@ -88,9 +89,10 @@ export function remind(team, redraw = () => {}) {
     const g = list[i]; if (!g) { F.close(); return; }
     if (!mine(team).some(x => x.mid === g.mid)) { i++; step(); return; } // (done meanwhile, on another device)
     const next = () => { i++; redraw(); step(); };
+    note(team, [g]);
     F.step(list.length > 1 ? `A guest’s access ends soon (${i + 1} of ${list.length})` : 'A guest’s access ends soon',
       h('p', null, words(team, g)),
-      h('div', { class: 'actions' }, buttons(team, g, F, gone => (gone ? redraw() : next())), h('button', { class: 'btn ghost', type: 'button', onclick: next }, 'Later')));
+      h('div', { class: 'actions' }, buttons(team, g, F, next), h('button', { class: 'btn ghost', type: 'button', onclick: next }, 'Later')));
   };
   step();
   return true;
