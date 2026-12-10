@@ -486,6 +486,13 @@ they wait for it to open.
   lists (6, 12, 18, 24 or 36; 12 unless changed), and may tick **Archive automatically to my Google Drive**: then the
   admin's own Vdex archives what waits by itself, once a day at most, whenever it opens the team while Google Drive is
   still signed in. If Google needs a sign-in, the card says so and waits for a tap.
+- **Activity log.** On the Team page an admin can show the team's activity log: who invited or removed whom, changed
+  pages, created, edited, archived or deleted bookings and other records, added or removed files in chats, changed
+  settings or keeping, and the team's payments, seats and storage. Search it, filter it, and Export CSV. Each device
+  seals its own entries so that only admins' devices can read them; the server cannot. Entries are kept 1 year unless the
+  admin chooses 90 or 180 days or 2 or 3 years (Keeping), at most the newest 20,000 entries or 32 MB. Devices on an
+  older Vdex add no entries (their membership changes still show). An admin who comes back with the recovery key after
+  losing every device reads the log only from then on, unless another admin device still holds the key.
 - **Keeping.** On the Team page the admin chooses how long the team's server keeps chat messages (30 days to 3 years
   after each was last written), photos and files sent in chats (the same), and the notes of archived bookings (1 to 7
   years after archiving); unless changed, everything is kept while the team exists. Once a day the server deletes what is
