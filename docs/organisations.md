@@ -28,7 +28,6 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `ORG_BETA_EMAILS` | variable | The addresses allowed to start teams while `ORG=beta`, separated by commas |
 | `ORG_PLAN` | variable | `free` (the default) or `paid`. `free` keeps the brakes on unpaid teams and the two extra trial limits. Set `paid` when the first team has paid. (The account itself is on Workers Paid from stage B: this setting is about the brakes, not the plan) |
 | `ORG_EMAILS_PER_DAY` | variable | Organisation emails a day for the whole service. Default 30, split 4 / 10 / 8 / 8 between codes to start a team, codes to join, recover or delete, invitations, and notices. Raise it with Resend's paid plan, to what that plan really allows a day, before `ORG=on` (stage C): it is there to bound the bill, and at 30 a few strangers asking for codes use up a day's share for everyone |
-| `ORG_CHECK_EMAIL` | variable | Where the weekly licence check's summary goes (below, **The weekly licence check**). Unset: support@crowmade.app |
 | `ORG_TURNSTILE_SITE`, `ORG_TURNSTILE_SECRET` | variable, secret | Cloudflare Turnstile: the check a person passes before a code to start a team is sent. Off while either is unset. With both set, a start code is sent only with a check Cloudflare passed (codes to join, recover or delete need none). **The app does not show the check yet**: leave both unset until a release that does, or nobody can start a team |
 | `ORG_TRIALS_MAX` | variable | Free trials running at once. Default 10. `0` stops new trials (a new team then starts unpaid) |
 | `ORG_TRIALS_PER_30_DAYS`, `ORG_TRIALS_PER_REQUESTER` | variables | Defaults 20 and 1: trials started in any 30 days for everyone, and from one internet connection. Only while `ORG_PLAN` is `free` |
@@ -294,25 +293,6 @@ the `sub_…` id; it changes nothing in Stripe); **Give the trial more days** (1
 an address's free-trial mark); **Totals for all teams**; **End every team** (the wind-down only: below).
 New trials are stopped with `ORG_TRIALS_MAX=0`, no tool needed. No tool reads a team's content: there is none to read.
 
-**The weekly licence check.** Every team is checked once a week, at its own random day and hour, for a licence shared
-or got round (design §10.13): one member's sign-in used from two countries in the same hours on 3 days of a week; 4
-new devices on one sign-in in a week; seats passed round (members taken out and others let in, more than normal); more
-used than paid for. Desktop licence codes too: 3 computers coming onto a code in a week, or 2 copies of one
-installation. It looks only at what the server holds anyway (when devices are used, the country, the member list, what
-is paid), never at content. The admin (or a code's buyer) is warned by email, with how to contest it (a reply to
-support@crowmade.app). If the same team is still found at the next 3 weekly checks, the members it is about can no
-longer sign in to any team (their address, devices and desktop computers), or a code's new computers or the code itself
-stop working, until you lift it. More used than paid for never bans anyone.
-
-- **Once a week, a summary email** comes to `ORG_CHECK_EMAIL` (support@crowmade.app if unset): how many teams
-  were checked, how many found something, new bans, and the teams on the list by id.
-- **Licence checks** (section 5 of the owner's page) lists every team found, with its admin's address, the week of
-  four and the evidence (kinds, counts, countries), the ban list, and the desktop codes found.
-- **Lift ban**: a team id alone (the team's count starts again, for a finding that was normal use), a team and member
-  id (that member signs in again), or a desktop code's reference (`1:1234`). Answer every reply to support@crowmade.app
-  about a warning or a ban yourself, after looking at the evidence: a person reviews every contested case. A VPN that
-  switches countries can look like a shared sign-in; travel alone does not.
-
 **What deleting a team does to its subscriptions.** Whether the admin deletes it or it is deleted for not being paid
 for, every subscription of the team is **cancelled at Stripe first, at once, and nothing is refunded automatically**.
 What a buyer should have back goes on **Money to give back**: refund it in Stripe by hand, then mark it **Taken care
@@ -459,6 +439,10 @@ they wait for it to open.
   the period it paid for.
 - **Download everything counts against the team's requests for the day.** While a team is read-only, one member can
   save about 1 GiB of files a day: tell an admin with a large team to start early, and to share the work.
+- **The archive rule.** On the Archive card the admin chooses how many months after its last day a booking leaves the
+  lists (6, 12, 18, 24 or 36; 12 unless changed), and may tick **Archive automatically to my Google Drive**: then the
+  admin's own Vdex archives what waits by itself, once a day at most, whenever it opens the team while Google Drive is
+  still signed in. If Google needs a sign-in, the card says so and waits for a tap.
 - **"Archive without them".** A booking whose chat or files cannot all go into the copy is skipped; after a second try
   at least a day later the admin may archive it without them. The copy names what was left out, and the server
   deletes that with the rest.

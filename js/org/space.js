@@ -25,7 +25,7 @@ import * as idb from './idb.js';
 import * as sync from './sync.js';
 import * as outbox from './outbox.js';
 import * as live from './live.js';
-import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf } from './proto.js';
+import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule } from './proto.js';
 import { b64u, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
@@ -213,6 +213,8 @@ function makeTeam(x) {
     },
     archiveDue: () => (admin() ? x.due.map(clone) : []),
     archived: () => [...x.arch.values()].map(clone),
+    // The team's archive rule (idea 23): { auto, months }, from team:main as this device last assembled it.
+    archiveRule: () => ({ ...(x.rule || archiveRule(null)) }),
     admin: {
       async invite({ email, name: person = '', pages = [], link = false, mail = true }) {
         const prep = await x.req('invitePrepare', { body: { email } }), mid = newMid(), made = link ? await newLink({ tid: x.tid, mid }) : null, grant = cleanPages(pages);
@@ -252,6 +254,8 @@ function makeTeam(x) {
       },
       async refuse(did) { await x.req('joinRefuse', { body: { did } }); x.waiting.delete(did); t.seen('join:' + did); return true; },
       settings: ({ admit }) => logOp(() => ({ op: 'settings', body: { admit } })).then(() => true),
+      // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
+      async archiveRule({ auto, months }) { const k = x.ridKey.get('team:main'), row = k ? x.rows.get(k) : null, body = { ...(row && row.body ? row.body : {}) }; body.archive = archiveRule({ archive: { auto: auto === true, months: Number(months) } }); body.updatedAt = Date.now(); write('team:main', body); return true; },
       async rename(text) { const k = x.ridKey.get('team:main'), row = k ? x.rows.get(k) : null; write('team:main', { ...(row && row.body ? row.body : {}), name: String(text).slice(0, 200), updatedAt: Date.now() }); return true; },
       // A new recovery key (§6.6): shown, typed back, and only then sent, with the new bundle and a wrap of every
       // scope at every epoch for it. Until it is in, the old paper still opens the team.
@@ -283,7 +287,7 @@ function makeTeam(x) {
   // when it brought something (an edit or a deletion moves no number, so no pull would say so).
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
-  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end']);
+  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
 }

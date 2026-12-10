@@ -124,7 +124,7 @@
 
   <h2 id="archive">11. The archive, and your copies</h2>
   <ul>
-    <li data-p="archive">Twelve months after a booking ends, it leaves everyone's lists. The admin's Team page then offers to archive it: a zip with the booking, its chat and its files, saved to the admin's Google Drive or to the admin's device. Only once that copy is confirmed does the server delete the booking's chat and files. Archiving never starts by itself. Some messages or files may not go into the copy: ones the admin's device cannot read and check, or files no message names. Then the booking is skipped. After a second try at least a day later, the admin may choose "Archive without them". The copy then names what was left out, and the server deletes that too, with the rest of the booking's chat and files.</li>
+    <li data-p="archive">Twelve months after a booking ends (or 6, 18, 24 or 36 months, if the admin chose that), it leaves everyone's lists. The admin's Team page then offers to archive it: a zip with the booking, its chat and its files, saved to the admin's Google Drive or to the admin's device. Only once that copy is confirmed does the server delete the booking's chat and files. Archiving starts only from the admin's tap or, if the admin turns on automatic archiving, on the admin's own device while it is signed in to the admin's Google Drive, at most once a day; the server never archives or reads anything by itself. Some messages or files may not go into the copy: ones the admin's device cannot read and check, or files no message names. Then the booking is skipped. After a second try at least a day later, the admin may choose "Archive without them". The copy then names what was left out, and the server deletes that too, with the rest of the booking's chat and files.</li>
     <li data-p="download-any">Anyone in the team can use Download everything at any time, also while the team is read-only. Its downloads count against the team's daily requests (section 10), so while a team is read-only one member can save about 1 GiB of files a day. Start early, and share the work between members.</li>
     <li data-p="copies-own">Archive copies and downloads are the customer's to keep. They go from the admin's device straight to the admin's Google Drive or device; we do not keep a copy of them, and we cannot restore a team or a booking once it is deleted from the server.</li>
   </ul>
@@ -143,7 +143,6 @@
 
   <h2 id="use">13. Using a team fairly</h2>
   <p data-p="-">Do not use a team to break the law or anyone's rights, to store or send material you have no right to, to send unwanted messages or invitations, to attack, overload or probe the server, or to get round its limits, its payments or the store apps' rules. Do not invite addresses that are not expecting it. Doing so breaks these terms.</p>
-  <p data-p="check-terms">Each team, and each desktop licence code, is checked once a week, on a day and at an hour picked at random, for signs that a licence is shared or got round, as section 3 of the organisation privacy notice says. What it finds is told to the admin as a warning. If the same team is still found at the next 3 weekly checks, the members it is about can no longer sign in to any team until we lift it, and the rest of the team keeps working; for a desktop code, the computers that came onto it, or the code itself. To contest it, reply to support@crowmade.app: a person reads every reply and can lift it.</p>
 
   <h2 id="service">14. Changes to the service, and stopping it</h2>
   <ul>
@@ -174,7 +173,6 @@
   <h3>B. Our duties</h3>
   <ul>
     <li data-p="dpa-instructions">We process the team's data only to provide the team service as these terms describe, which is the customer's instruction, and as the team's own devices ask. We do not use it for anything else, and we cannot read what is sealed.</li>
-    <li data-p="check-dpa">The weekly licence check (section 13) is ours, not the customer's instruction: for it we use only the facts the server holds anyway, never what is sealed.</li>
     <li data-p="dpa-confidential">Anyone we allow to work on the team service is bound to keep what they see confidential.</li>
     <li data-p="dpa-security">Security: content and files are sealed on the devices with keys only the team's devices hold, and signed by the device that wrote them. Addresses are kept scrambled, or sealed where an email must be sent. The team server's own log lines hold no addresses, tokens or content; Cloudflare's request logs show each request's address, with any short-lived ticket in it (section 10 of the organisation privacy notice). Each request is checked against the sender's sign-in and the team's signed log.</li>
     <li data-p="dpa-breach">If we become aware of a breach of the team's data, we tell the admin by email without undue delay, with what we know.</li>

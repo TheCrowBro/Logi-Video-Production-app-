@@ -12,14 +12,6 @@ import { now, dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no,
 import { readJson, readText, joinLimit } from './router.mjs';
 import { send, codeMail, plainPage } from './mail.mjs';
 import { cleanEmail, isReview, checkReview, requesterOf } from '../worker.mjs';
-import { cleanTag, CONTACT } from './check.mjs';
-
-// The weekly licence check's bans (check.mjs, §10.13): an address, a device or a desktop computer's install tag that
-// is on the list signs in to no team, renews no sign-in, and joins or starts no team, until the owner lifts it. (The
-// Meter is asked only on those few roads; a team refuses its own banned members' devices itself.) If the Meter cannot
-// be asked, nobody is refused for it.
-const banKeys = ({ ah, did, it }) => ['a:' + ah, 'd:' + did, ...(cleanTag(it) ? ['i:' + it] : [])];
-async function notBanned(env, who) { const r = await meter(env, 'ban-peek', { keys: banKeys(who) }).catch(() => null); if (r && r.status === 200 && r.body.banned) refuse('banned', { contact: CONTACT }); }
 
 const PURPOSES = ['start', 'join', 'recover', 'forget'];
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -105,23 +97,19 @@ export async function authVerify(request, env, ctx) {
   if (reviewer(env, email)) { if (!(await checkReview(env, code, requesterOf(request)))) refuse('code'); r = await mailbox(env, ah, 'verify', { ...who, trusted: true }); }
   else r = await mailbox(env, ah, 'verify', { ...who, code });
   if (r.status !== 200) refuse(r.body.error === 'tries' ? 'tries' : r.body.error === 'code' ? 'code' : 'server');
-  // The desktop app names its computer's install tag (desktop/main.js), for the weekly licence check's bans.
-  const it = dev.kind === 'desktop' ? cleanTag(request.headers.get('X-Vdex-Install')) : '';
-  await notBanned(env, { ah, did, it });
   const iat = r.body.iat, exp = iat + LIMITS.tokenDays * DAY, at = r.body.in;
   // The admin's address is given to their team after each sign-in, for notices (§10.9); it is kept sealed there.
   if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email } }));
-  return reply({ token: await signToken(env, { ah, did, kind: dev.kind, ...(it ? { it } : {}), iat, exp, jti: randomId(9) }), exp, ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations: r.body.invitations });
+  return reply({ token: await signToken(env, { ah, did, kind: dev.kind, iat, exp, jti: randomId(9) }), exp, ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations: r.body.invitations });
 }
 // POST /org/auth/refresh { token, at, sig }: the device signs 'vdex-org auth v1\n' + canon({ token, at }).
 export async function authRefresh(request, env) {
   const b = await readJson(request), v = typeof b.token === 'string' ? await readToken(env, b.token) : null;
   if (!v) refuse('unauthorised');
-  await notBanned(env, v);
   const r = await mailbox(env, v.ah, 'refresh', { did: v.did, iat: v.iat, token: b.token, at: b.at, sig: b.sig });
   if (r.status !== 200) refuse(r.body.error === 'removed' ? 'removed' : 'unauthorised');
   const exp = r.body.iat + LIMITS.tokenDays * DAY;
-  return reply({ token: await signToken(env, { ah: v.ah, did: v.did, kind: v.kind, ...(cleanTag(v.it) ? { it: v.it } : {}), iat: r.body.iat, exp, jti: randomId(9) }), exp });
+  return reply({ token: await signToken(env, { ah: v.ah, did: v.did, kind: v.kind, iat: r.body.iat, exp, jti: randomId(9) }), exp });
 }
 // The link in an invitation email. GET shows one button and changes nothing; POST is the button.
 export async function noInvites(request, env) {
@@ -181,7 +169,6 @@ export async function teamsStart(request, env, ctx, auth, who) {
   if ((auth.kind === 'play' || auth.kind === 'ios') && appsOf(env) !== 'on') refuse('apps');
   if (!(await betaListed(env, auth.ah))) refuse('beta');
   await live(env, auth);
-  await notBanned(env, auth);
   if (!ORG_TERMS_ACCEPTED.includes(b.terms)) refuse('terms');
   if (!isObj(b.genesis)) refuse('bad-request');
   let tid; try { tid = 't_' + (await hashOf(b.genesis)).slice(0, 22); } catch { refuse('bad-request'); }
@@ -195,7 +182,6 @@ export async function join(request, env, ctx, auth, who) {
     if (typeof b.tid !== 'string' || !/^t_[A-Za-z0-9_-]{22}$/.test(b.tid)) refuse('bad-request');
     joinLimit(who, false);
     await live(env, auth);
-    await notBanned(env, auth);
     const r = await team(env, b.tid, 'join', { x: { ...auth, tid: b.tid }, b });
     if (r.status === 200 && r.body.fresh) joinLimit(who, true); // a repeat is no new request
     if (r.status === 200) delete r.body.fresh;

@@ -52,7 +52,6 @@ import { verifyAppleJws } from './apple-jws.mjs';
 import { PRICE, withTax } from '../js/tax.js';
 import KEYS from '../desktop/licence-keys.json';
 import { handleOrg, orgStatus, Team, Mailbox, Meter } from './org/index.mjs';
-import { codeSeat, codeBanned, pastFirstWeek, CONTACT } from './org/check.mjs'; // the weekly licence check of desktop codes (§10.13)
 import { handleGoogleToken } from './google-token.mjs';
 import { handleIcal } from './ical.mjs';
 
@@ -271,18 +270,17 @@ async function activate(request, env) {
   if (r.status === 'expired') return json(403, { error: 'expired' });
   if (await env.LICENCES.get('x:' + r.licence.ref)) return json(403, { error: 'cancelled' });
   if (r.licence.email) await linkEmail(env, r.licence.email, r.licence); // so the website can sign in with this code's email
-  return takeSeat(env, key, r.licence.ref, r.licence.seats, b, r.licence.email);
+  return takeSeat(env, key, r.licence.ref, r.licence.seats, b);
 }
 // Puts the install b.install on the licence's list (b.release: the tag of a device to move it from when it is full;
-// b.turn: the desktop app's turn, above; mail: the code's address, for the weekly check's notices).
-async function takeSeat(env, key, ref, max, b, mail) {
+// b.turn: the desktop app's turn, above).
+async function takeSeat(env, key, ref, max, b) {
   const rec = await seats(env, ref), now = Date.now(), day = today(now);
   let list = rec.computers, changed = false;
   const turns = typeof b.turn === 'string', mine = list.find(c => c.id === b.install);
   const tag = mine ? '' : await tagOf(b.install), kept = mine ? -1 : list.findIndex(c => !c.id && c.tag === tag); // back after a deletion: its kept place
   if (mine && mine.turn && !(turns && same(b.turn, mine.turn))) { // a copy, or an answer lost: off the list
     await env.LICENCES.put('c:' + ref, JSON.stringify({ computers: list.filter(c => c !== mine), swaps: rec.swaps }));
-    await codeSeat(env, ref, 'stale', '', mail);
     return json(409, { error: 'stale' });
   }
   if (!mine && kept < 0 && turns && b.turn) return json(409, { error: 'stale' }); // a turn given to an entry that is no longer listed
@@ -290,8 +288,6 @@ async function takeSeat(env, key, ref, max, b, mail) {
   let entry = mine;
   if (mine) { if (!mine.seen || now - Date.parse(mine.seen) > 6 * DAY) { mine.seen = day; changed = true; } }
   else {
-    if (await codeBanned(env, ref, tag)) return json(403, { error: 'banned', contact: CONTACT }); // the weekly check (§10.13)
-    const settled = kept < 0 && pastFirstWeek(list), swapped = list.length >= max;
     if (list.length >= max) {
       const tags = await Promise.all(list.map(tagFor));
       const i = typeof b.release === 'string' ? tags.indexOf(b.release) : -1;
@@ -300,7 +296,6 @@ async function takeSeat(env, key, ref, max, b, mail) {
       list = list.filter((_, j) => j !== i); rec.swaps.push(now);
     }
     entry = { id: b.install, os: OS.has(b.os) ? b.os : 'Computer', added: day, seen: day }; list.push(entry); changed = true;
-    if (swapped || settled) await codeSeat(env, ref, swapped ? 'swap' : 'add', tag, mail);
   }
   if (turns) { entry.turn = newTurn(); changed = true; }
   if (changed) await env.LICENCES.put('c:' + ref, JSON.stringify({ computers: list, swaps: rec.swaps }));
@@ -593,7 +588,7 @@ async function webActivate(request, env) {
       }
     }
   }
-  return takeSeat(env, key, l.ref, l.seats || 3, { install: b.install, os, release: b.release, ...clockOf(b) }, v.email);
+  return takeSeat(env, key, l.ref, l.seats || 3, { install: b.install, os, release: b.release, ...clockOf(b) });
 }
 
 /* ---------------------------- the App Store ---------------------------- */

@@ -37,7 +37,6 @@ const WORDS = {
   'not-ready': 'Teams are switched off for now. Try again later.', closed: 'Teams are switched off for now. Try again later.',
   unauthorised: 'Your sign-in has run out. Close this and start again.',
   removed: 'You are no longer in this team.', ended: 'This team has been deleted.',
-  banned: 'Vdex’s weekly licence check has stopped this sign-in, after finding it shared four weeks in a row. If that is wrong, reply to support@crowmade.app: a person reads every reply and can lift it.',
 };
 // Why something failed, in words with a next step; never a code name alone.
 export const why = e => (e && e.name === 'ApiError' && WORDS[e.code]) || (e && e.name === 'CacheError' && e.code === 'locked' && 'Unlock Vdex first, then try again.') || 'Vdex could not do that. ' + CONNECT;
