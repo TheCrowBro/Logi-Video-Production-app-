@@ -45,6 +45,8 @@ export async function prepare(file, { original = false, level = 'standard', budg
     // Not a picture this browser reads (a HEIC or AVIF it has no decoder for, a damaged file): the file without what
     // is not the picture, where that can be done; else it goes only at Original (it may say where it was taken).
     const bytes = new Uint8Array(await file.arrayBuffer()), bare = strip(bytes);
+    // Not a picture at all (no picture's start, and neither its type nor its name says photo): it goes as it is.
+    if (!kindOf(bytes) && !/^image\//i.test(file.type || '') && !/\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.test(file.name || '')) return { blob: file, thumb: null, w: 0, h: 0 };
     if (bare) return { blob: new Blob([bare], { type: 'image/' + kindOf(bytes) }), thumb: null, w: 0, h: 0 };
     throw needsOriginal(file);
   }
