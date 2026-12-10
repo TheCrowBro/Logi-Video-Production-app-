@@ -21,7 +21,8 @@ const titleOf = b => b.title || b.client || 'A booking';
 /* ------------------------------------------------------ the run ------------------------------------------------------ */
 // run(team, items, step, { onProgress, settleMs }) → [{ item, state: 'done' | 'failed' | 'waiting' | 'skipped', why }].
 // step(item) does one item's write(s) and answers the record ids it wrote ([] for a log entry, which is the server's
-// answer itself), or { skip: words } for an item it leaves alone. A step that throws is that item's failure; the run
+// answer itself), or { rids, note } for one done with something the admin must still do (the summary lists it), or
+// { skip: words } for an item it leaves alone. A step that throws is that item's failure; the run
 // goes on with the next.
 export async function run(team, items, step, { onProgress = () => {}, settleMs = 20000 } = {}) {
   const out = [];
@@ -30,6 +31,7 @@ export async function run(team, items, step, { onProgress = () => {}, settleMs =
     try {
       const r = await step(items[i]);
       if (r && r.skip) out.push({ item: items[i], state: 'skipped', why: r.skip });
+      else if (r && Array.isArray(r.rids)) out.push({ item: items[i], state: 'done', rids: r.rids, note: r.note || '' });
       else out.push({ item: items[i], state: 'done', rids: Array.isArray(r) ? r : [] });
     } catch (e) { out.push({ item: items[i], state: 'failed', why: e && e.said ? e.message : say(e, { team }) }); }
   }
@@ -105,7 +107,7 @@ export const BOOKINGS = {
 
 /* ---------------------------------------------------- the sheets ---------------------------------------------------- */
 // The steps after choosing: Confirm once, progress, the results.
-export function go(team, F, { what, items, label, words, step, after = async () => {}, back, left = 'Left as they were', note = 'Each is done on its own: one that cannot be done leaves the others as they are, and the list at the end says why.' }) {
+export function go(team, F, { what, items, label, words, step, after = async () => {}, back, left = 'Left as they were', noted = 'Done, with something left to do', note = 'Each is done on its own: one that cannot be done leaves the others as they are, and the list at the end says why.' }) {
   F.step('Confirm',
     h('p', null, words),
     h('ul', { class: 'org-bulk-list muted small' }, items.slice(0, 12).map(i => h('li', null, label(i))), items.length > 12 ? h('li', null, `and ${items.length - 12} more`) : null),
@@ -117,19 +119,20 @@ export function go(team, F, { what, items, label, words, step, after = async () 
         F.step('Working…', line);
         const results = await run(team, items, step, { onProgress: (i, n, it) => { line.textContent = it ? `${i + 1} of ${n}: ${label(it)}` : `All ${n} done. Waiting for the server…`; } });
         const more = await after(results, since); // (words for the summary, or nothing)
-        report(team, F, results, label, left, typeof more === 'string' ? more : '');
+        report(team, F, results, label, left, typeof more === 'string' ? more : '', noted);
       }, 'btn primary', { team }),
       h('button', { class: 'btn ghost', type: 'button', onclick: back }, 'Back')));
 }
-function report(team, F, results, label, left = 'Left as they were', more = '') {
+function report(team, F, results, label, left = 'Left as they were', more = '', noted = 'Done, with something left to do') {
   const n = s => results.filter(r => r.state === s);
-  const done = n('done'), failed = n('failed'), waiting = n('waiting'), skipped = n('skipped');
+  const done = n('done'), notes = done.filter(r => r.note), failed = n('failed'), waiting = n('waiting'), skipped = n('skipped');
   const head = [done.length && `${done.length} done`, waiting.length && `${waiting.length} waiting to be sent`, skipped.length && `${skipped.length} ${left.toLowerCase()}`, failed.length && `${failed.length} not done`].filter(Boolean).join(', ') || 'Nothing to do';
   const row = r => h('li', { 'data-state': r.state }, h('strong', null, label(r.item)), r.why ? ': ' + r.why : '');
   F.step('Done',
     h('p', { role: 'status', class: 'org-bulk-summary' }, head + '.'),
     more ? h('p', { class: 'org-bulk-more' }, more) : null,
     failed.length ? [h('h3', null, 'Not done'), h('ul', { class: 'org-bulk-failed' }, failed.map(row))] : null,
+    notes.length ? [h('h3', null, noted), h('ul', { class: 'org-bulk-noted' }, notes.map(r => h('li', { 'data-state': 'noted' }, h('strong', null, label(r.item)), ': ' + r.note)))] : null,
     waiting.length ? [h('h3', null, 'Waiting to be sent'), h('ul', { class: 'org-bulk-waiting' }, waiting.map(row))] : null,
     skipped.length ? [h('h3', null, left), h('ul', { class: 'org-bulk-skipped' }, skipped.map(row))] : null,
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => F.close() }, 'Close')));

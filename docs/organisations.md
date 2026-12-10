@@ -502,7 +502,8 @@ they wait for it to open.
   marks bookings Archived in the pipeline; it is not the 12-month archive with its copy.
 - **Import** (Members, the admin's; Bookings → More, in a team) brings people or bookings from a CSV or Excel file. The
   file is read on the device and never sent. Invitations stop at the team's free seats; a large team's import sends
-  only the day's share of invitation emails, and the rest are made without an email (tell those people to sign in).
+  only the day's share of invitation emails, and the rest are made without an email: the list at the end names them
+  (Invited without an email), with what to do (Send again tomorrow, a join link, or tell them to sign in).
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

@@ -121,6 +121,13 @@ export function fit(team, kind, rows) {
 }
 
 /* -------------------------------------------------- the writes -------------------------------------------------- */
+// An invitation made without its email (as on the invitation sheet, members.js): why, and what the admin can do.
+const JOIN_AT = 'vdex.crowmade.app/index.html#team=join';
+const NOT_MAILED = {
+  cap: `Not emailed: the team’s invitation emails for today are used up. Open them on Members and use Send again tomorrow, or make a join link, or tell them to open ${JOIN_AT} and sign in with this address.`,
+  full: 'Not emailed: this address has too many invitations waiting. Open them on Members and make a join link instead.',
+  '': `Not emailed. Open them on Members and use Send again, or make a join link, or tell them to open ${JOIN_AT} and sign in with this address.`,
+};
 // One row's write(s): an invitation (the log entry, the member's name and address, and their departments), or a booking.
 export function stepFor(team, kind) {
   if (kind === 'people') {
@@ -134,7 +141,7 @@ export function stepFor(team, kind) {
       const made = await team.admin.invite({ email: r.v.email, name: r.v.name, pages: role === 'freelancer' ? [] : DEFAULT_PAGES.filter(p => !role || p !== 'money'), mail: true, ...(role ? { role, ...(role === 'guest' ? { days: 7 } : {}) } : {}) });
       if (ids.length) await team.admin.inDepts(made.mid, ids);
       r.mailed = made.mail;
-      return ['dir:' + made.mid];
+      return made.mail === 'sent' ? ['dir:' + made.mid] : { rids: ['dir:' + made.mid], note: NOT_MAILED[made.mail] || NOT_MAILED[''] };
     };
   }
   return async r => {
@@ -200,7 +207,7 @@ export function sheet(team, kind = 'people', redraw = () => {}) {
           go(team, F, { what: 'import', items: rows, label: r => rowLabel(kind, r), left: 'Left out', back: columns,
             words: kind === 'people' ? `Invite ${plural(good.length, 'person', 'people')} (with the pages new members get: ${DEFAULT_PAGES.length} pages; change them later on Members). Each invitation is emailed while the day’s emails last.` : `Make ${plural(good.length, 'booking')}.`,
             note: `${rows.length - good.length ? plural(rows.length - good.length, 'row') + ' marked in the preview will be left out. ' : ''}Each is made on its own: one that cannot be made leaves the others, and the list at the end says why.`,
-            step: stepFor(team, kind), after: async () => redraw() });
+            noted: 'Invited without an email', step: stepFor(team, kind), after: async () => redraw() });
         }, 'btn primary', { team }),
         h('button', { class: 'btn ghost', type: 'button', onclick: choose }, 'Choose another file')));
     preview();

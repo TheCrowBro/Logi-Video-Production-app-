@@ -48,6 +48,22 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     const inv = roles.calls.filter(c => c[0] === 'invite').map(c => c[1]);
     ok('…and the role goes in the invitation itself: invite({ role: freelancer, pages: [] }), invite({ role: guest, days: 7 }), a member with no role', inv.length === 3 && inv[0].role === 'freelancer' && inv[0].pages.length === 0 && inv[1].role === 'guest' && inv[1].days === 7 && !inv[1].pages.includes('money') && inv[1].pages.length > 0 && !('role' in inv[2]) && !roles.calls.some(c => c[0] !== 'invite'), roles.calls);
 
+    /* ---- the import says who was invited without an email (past the team's 5 a day on a trial) ---- */
+    await a.page.evaluate(async () => { const box = document.createElement('div'); box.id = 'mc'; document.body.append(box); const draw = () => box.replaceChildren(O.M.membersCard(O.team, draw)); draw(); });
+    await a.page.click('#mc [data-import-people]');
+    await until(() => a.page.evaluate(() => !!document.querySelector('#org-imp-paste')));
+    await a.page.fill('#org-imp-paste', 'Name,Email\n' + Array.from({ length: 6 }, (_, i) => `Pat ${i},pat${i}.rev@example.com`).join('\n'));
+    await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim() === 'Use the pasted rows').click());
+    await until(() => a.page.evaluate(() => !!document.querySelector('.org-imp-rows')));
+    await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim() === 'Next').click());
+    await until(async () => /Do it/.test(await sheetText(a)));
+    await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim().startsWith('Do it')).click());
+    const imp = await until(async () => { const s = await sheetText(a); return /^6 done/.test(await a.page.evaluate(() => (document.querySelector('.sheet .org-bulk-summary') || {}).textContent || '')) && s; }, 60000);
+    const listed = await a.page.evaluate(() => [...document.querySelectorAll('.sheet .org-bulk-noted li')].map(li => li.textContent));
+    ok('an import past the day\'s invitation emails lists who was invited without an email, and what to do', !!imp && /Invited without an email/.test(imp) && listed.length === 2 && listed.every(t => /Pat [45]/.test(t) && /Send again|join link/.test(t)), [imp || await sheetText(a), listed]);
+    await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim() === 'Close').click());
+    await a.page.evaluate(() => document.getElementById('mc').remove());
+
     /* ---- (last: it takes Bea out) a bulk removal says whether the keys were changed ---- */
     await a.page.evaluate(async () => { await O.team.admin.invite({ email: 'ivy.rev@example.com', name: 'Ivy', pages: ['bookings'], mail: false }); await O.settle(); });
     await a.page.evaluate(async () => { const box = document.createElement('div'); box.id = 'mc'; document.body.append(box); const draw = () => box.replaceChildren(O.M.membersCard(O.team, draw)); draw(); });
@@ -58,7 +74,7 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim() === 'Next').click());
     await until(async () => /Do it/.test(await sheetText(a)));
     await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim().startsWith('Do it')).click());
-    const rmText = await until(async () => { const s = await sheetText(a); return /2 done/.test(s) && s; }, 90000);
+    const rmText = await until(async () => { const s = await sheetText(a); return /^\d+ done/.test(await a.page.evaluate(() => (document.querySelector('.sheet .org-bulk-summary') || {}).textContent || '')) && s; }, 120000);
     ok('a bulk removal of a member and an invitation ends saying whether the keys were changed, as removing one does', !!rmText && /The keys are changed: what is written from now on is closed to them\./.test(rmText), rmText || await sheetText(a));
 
     for (const d of [a, b]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);

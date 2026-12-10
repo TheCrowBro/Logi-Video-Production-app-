@@ -3290,7 +3290,9 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
 - **Import** goes through bulk's confirmation, progress and summary (§15.7): each person is an `invite` log entry, their
   `dir:` record and their departments (a freelancer's or guest's role is the invitation's own: `invite({ role, days })`); each booking one record. The
   invitation emails follow the day's caps (`EMAILS.invitePerTeamDay`): past them an invitation is made without its email,
-  as on the invitation sheet. No server change.
+  as on the invitation sheet, and the summary lists those people under "Invited without an email" with why (the day's
+  emails used up, or too many invitations on that address) and what to do (a step may answer `{ rids, note }`). No
+  server change.
 
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
