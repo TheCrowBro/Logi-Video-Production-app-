@@ -3115,7 +3115,7 @@ with you; nothing of any other booking's chat, and never a department's.
   key at the same epoch and size (`resealMessage`; `POST /t/:t/reseal`, admin only, 50 a request; the server checks the
   id, version, epoch, size and that only the room flag was added, and moves the room's change counter). The admin's
   device does this for each room shared with someone, looking only at what came since it last looked (`meta` `rk:<room>`,
-  no request while nothing came). Nobody can change a word that way: every device checks the writer's own signature.
+  no request while nothing came, and none for a chat with no message yet, which no pull lists). Nobody can change a word that way: every device checks the writer's own signature.
   A freelancer's device fetches again what it holds sealed with the Bookings key (at most every 5 minutes a room).
 - **Taken away.** When a share is taken away (noted on the admin's device before it is sent), or since the Bookings key
   last changed a freelancer or guest left, was removed, ran out, lost a device or had their role changed, the admin's

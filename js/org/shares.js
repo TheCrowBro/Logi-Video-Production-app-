@@ -175,7 +175,9 @@ export async function reconcile(x) {
 // sent, 50 at a time). → the members who have written there.
 async function roomWork(x, room) {
   const had = (await x.db.get('meta', 'rk:' + room)) || { upto: 0, who: [] }, who = new Set(had.who), items = [];
-  const c = x.chats && x.chats.get(room); if (c && Math.max(c.seq, c.hi) <= had.upto) return [...who].sort();   // (nothing new there since: no request)
+  // (a room no pull has listed has no message yet: nothing to seal and nobody named, so no request, however often this
+  // runs; one with nothing new since, none either)
+  const c = x.chats && x.chats.get(room); if (!c || Math.max(c.seq, c.hi) <= had.upto) return [...who].sort();
   let before = 0, top = had.upto;
   const ctx = { tid: x.tid, ring: x.ring, stateAt: n => x.sync.stateAt(n), floor: () => 0, held: () => null, heldAt: () => undefined, heldMsg: () => null, floorMsg: () => 0 };
   for (let i = 0; i < 200; i++) {
