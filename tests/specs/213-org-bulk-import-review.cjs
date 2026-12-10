@@ -48,6 +48,14 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     const inv = roles.calls.filter(c => c[0] === 'invite').map(c => c[1]);
     ok('…and the role goes in the invitation itself: invite({ role: freelancer, pages: [] }), invite({ role: guest, days: 7 }), a member with no role', inv.length === 3 && inv[0].role === 'freelancer' && inv[0].pages.length === 0 && inv[1].role === 'guest' && inv[1].days === 7 && !inv[1].pages.includes('money') && inv[1].pages.length > 0 && !('role' in inv[2]) && !roles.calls.some(c => c[0] !== 'invite'), roles.calls);
 
+    /* ---- bookings already there (an import done again, or a row twice in the file) are left out ---- */
+    const dup = await a.page.evaluate(async () => {
+      O.store.update(d => { d.bookings.push({ id: 'rv1', title: 'Alpha Shoot', date: '2030-05-01', status: 'Confirmed', crew: [], updatedAt: Date.now() }); });
+      const rows = O.I.plan(O.team, 'bookings', [['alpha shoot ', '01/05/2030'], ['Alpha shoot', '2030-05-02'], ['Bravo', '2030-05-03'], ['BRAVO', '3.5.30'], ['Charlie', '2030-05-04']].map((cells, i) => ({ n: i + 2, cells })), { title: 0, date: 1 });
+      return rows.map(r => r.problem);
+    });
+    ok('a booking import leaves out a row whose title and day are a booking\'s already (any case), and a row that repeats an earlier one', /already/i.test(dup[0]) && !dup[1] && !dup[2] && /earlier row/.test(dup[3]) && !dup[4], dup);
+
     /* ---- the import says who was invited without an email (past the team's 5 a day on a trial) ---- */
     await a.page.evaluate(async () => { const box = document.createElement('div'); box.id = 'mc'; document.body.append(box); const draw = () => box.replaceChildren(O.M.membersCard(O.team, draw)); draw(); });
     await a.page.click('#mc [data-import-people]');

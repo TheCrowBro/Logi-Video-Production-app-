@@ -88,6 +88,9 @@ export function plan(team, kind, rows, map) {
       seen.add(email); out.push(row);
     }
   } else {
+    // A booking with the same title (any case and spacing) on the same day is there already: an import done again after
+    // some rows failed, or a row twice in the file, makes no second one.
+    const key = (t, d) => low(t).replace(/\s+/g, ' ') + '|' + d, there = new Set(((team.db && team.db.bookings) || []).filter(b => b && b.title && b.date).map(b => key(b.title, b.date)));
     for (const r of rows) {
       const v = { title: get(r, 'title').slice(0, 200), date: dayOf(get(r, 'date')), endDate: dayOf(get(r, 'endDate')), client: get(r, 'client').slice(0, 200), status: statusOf(get(r, 'status')), start: timeOf(get(r, 'start')), end: timeOf(get(r, 'end')), address: get(r, 'address').slice(0, 2000), notes: get(r, 'notes').slice(0, 20000) };
       const row = { n: r.n, v, problem: '', note: '' };
@@ -95,7 +98,10 @@ export function plan(team, kind, rows, map) {
       else if (!get(r, 'date')) row.problem = 'No date.';
       else if (!v.date) row.problem = `“${get(r, 'date').slice(0, 40)}” is not a date Vdex can read (try 2026-03-14 or 14/03/2026).`;
       else if (v.endDate && v.endDate < v.date) row.problem = 'It ends before it starts.';
+      else if (there.has(key(v.title, v.date))) row.problem = 'Already there: the team has a booking with this title on this day.';
+      else if (seen.has(key(v.title, v.date))) row.problem = 'This booking is on an earlier row.';
       else if (get(r, 'status') && !v.status) row.note = `“${get(r, 'status').slice(0, 40)}” is not a status here: it comes in as Enquiry.`;
+      if (v.title && v.date) seen.add(key(v.title, v.date));
       out.push(row);
     }
   }

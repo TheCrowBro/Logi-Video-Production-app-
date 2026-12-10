@@ -3282,7 +3282,8 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   date, client, status, start and end time, address, notes. Dates as typed (2026-03-14, 14/03/2026, 14.3.26) or an
   .xlsx date cell.
 - **The preview** marks each row's problem (no or a bad address, in the team already or invited, twice in the file, a
-  second admin; no title, no date or one that cannot be read, an end before the start) and notes what it will do (a
+  second admin; no title, no date or one that cannot be read, an end before the start, a booking with that title on
+  that day already or on an earlier row, so an import done again after a partial failure makes no second booking) and notes what it will do (a
   word that is no role: invited as a member; a freelancer or guest before `t.rolesReady`: left out; a department not there yet: made; a status not known: Enquiry).
 - **Limits, before anything is sent** (`fit()`): an invitation holds a seat, so only as many people as the team has
   seats left (and `LIMITS.invitationsOpen` waiting at once); bookings only while the team's room for text lasts
