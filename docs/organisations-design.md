@@ -2821,7 +2821,7 @@ show this one sentence, and it is the only wording about buying in the store app
 ### 12.10 Extra storage, and what takes the room (idea 24, December 2026)
 
 A paid team's admin buys extra storage for files as seats are bought (§12.3, §12.4): a Payment Link for each size
-(`ADDON` in `js/org/proto.js`: `store50`, `store200`, `store1000`, in GiB, at 40, 120 and 500 USD a year), each purchase
+(`ADDON` in `js/org/proto.js`: `store50`, `store200`, `store1000`, in GiB, at 50, 200 and 2,000 USD a year), each purchase
 a yearly subscription of its own with an adjustable quantity, through a ticket of its kind (`buy:store50`…), read back
 from Stripe and counted once. `ORG_PAYMENT_LINKS` names each link's kind, `ORG_STORAGE_URLS` its address; a size with
 neither is not sold (`shop().sells`). `view()` gives every device `storage`, the GiB the team counts (the subscriptions
@@ -2838,7 +2838,7 @@ Storage card (`js/org/storage.js`, loaded with `import()` when the page opens). 
 kind of thing takes, from `GET /t/:t/space` (`cloudflare/org/usage.mjs`, admin only, counted like any request): the
 records' sizes by page, the chat messages' and the files' by room kind (the team chat, the bookings' chats), summed
 from what the server already holds. It opens nothing and stores nothing new. Cost: each extra GiB is 0.015 USD a month
-in R2 (0.18 a year), so 50 GiB costs about 9 USD a year against 40 paid, 1,000 GiB about 180 against 500; the admin's
+in R2 (0.18 a year), so 50 GiB costs about 9 USD a year against 50 paid, 1,000 GiB about 180 against 2,000; the admin's
 look is a few grouped scans, at most the day's requests (§16.3).
 
 ## 13. Pages and permissions (decision 4)
@@ -3310,8 +3310,8 @@ What B1's ideas add to these rows (recalculated 10 December 2026 with the same p
   about 83 it pays); paid worst +2.10 (about 67, against about 83); heavy worst +13 for reads (about 118) and +15 for
   writes (about 770), against about 1,750 it pays. A team that keeps everything adds nothing.
 - **Extra storage (idea 24, §12.10)**: R2 at 0.015 USD a GB-month, so each 50 GiB bought costs about 0.80 a month
-  (about 9.70 a year, against 40 it pays), and a team at the most, 2,000 GiB, about 32 a month (about 390 a year,
-  against at least 1,000 a year it pays for that much); with Stripe's fees (about 10%) every size is paid for several
+  (about 9.70 a year, against 50 it pays), and a team at the most, 2,000 GiB, about 32 a month (about 390 a year,
+  against at least 4,000 a year it pays for that much); with Stripe's fees (about 10%) every size is paid for several
   times over. The admin's look at what takes the room reads each record, message and file row once (the heavy
   team's 2 million messages: 2 million rows, about 0.002 USD), and counts against the team's day.
 - **The email summary (idea 19, §10.9.1)**, every member daily: three scans by time for each member a day (no index on
