@@ -48,6 +48,22 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     const inv = roles.calls.filter(c => c[0] === 'invite').map(c => c[1]);
     ok('…and the role goes in the invitation itself: invite({ role: freelancer, pages: [] }), invite({ role: guest, days: 7 }), a member with no role', inv.length === 3 && inv[0].role === 'freelancer' && inv[0].pages.length === 0 && inv[1].role === 'guest' && inv[1].days === 7 && !inv[1].pages.includes('money') && inv[1].pages.length > 0 && !('role' in inv[2]) && !roles.calls.some(c => c[0] !== 'invite'), roles.calls);
 
+    /* ---- a department's chat counts in the member's unread totals (the Team tab's number) ---- */
+    const du = await a.page.evaluate(async () => {
+      const cam = await O.D.save(O.team, { name: 'Unread Camera' }); await O.settle();
+      const bea = O.team.members().find(m => /bea\.rev/.test(m.email)); await O.D.move(O.team, bea.mid, { add: [cam.id] }); await O.settle();
+      const other = await O.D.save(O.team, { name: 'Unread Sound' }); await O.settle();
+      for (const [room, text] of [['d.' + cam.id, 'TEAM-SECRET to camera'], ['d.' + cam.id, 'TEAM-SECRET again'], ['d.' + other.id, 'TEAM-SECRET to sound']]) { await O.outbox.message(O.team, { room, text }); await O.settle(); }
+      await O.settle(); return { cam: cam.id, other: other.id };
+    });
+    const bu = await b.page.evaluate(async ([cam, other]) => {
+      const C = await import('./js/org/chat.js'); await C.start();
+      const got = await O.wait(async () => { await O.sync.pull(O.team); const u = C.unread(); return u.departments === 2 && u; }, 15000);
+      const u = got || C.unread();
+      return { u, cam: C.unread('d.' + cam).n, other: C.unread('d.' + other).n };
+    }, [du.cam, du.other]);
+    ok('a member\'s unread totals count their own departments\' chats (2 in Camera), not the chats of departments they are not in', bu.u.departments === 2 && bu.u.n === bu.u.general + bu.u.bookings + 2 && bu.cam === 2 && bu.other === 1, bu);
+
     /* ---- bookings already there (an import done again, or a row twice in the file) are left out ---- */
     const dup = await a.page.evaluate(async () => {
       O.store.update(d => { d.bookings.push({ id: 'rv1', title: 'Alpha Shoot', date: '2030-05-01', status: 'Confirmed', crew: [], updatedAt: Date.now() }); });
@@ -101,7 +117,31 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     const rmText = await until(async () => { const s = await sheetText(a); return /^\d+ done/.test(await a.page.evaluate(() => (document.querySelector('.sheet .org-bulk-summary') || {}).textContent || '')) && s; }, 120000);
     ok('a bulk removal of a member and an invitation ends saying whether the keys were changed, as removing one does', !!rmText && /The keys are changed: what is written from now on is closed to them\./.test(rmText), rmText || await sheetText(a));
 
+
     for (const d of [a, b]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
+
+    /* ---- the server: a department's chat in the email summary and on the admin's Storage card (the clock moves: last) ---- */
+    const DAY = 86400e3, HOUR = 3600e3;
+    await org.set({ limits: { codesPerAddressDay: 100, codesPerAddressHour: 100 } });
+    await org.trialClear('ada.revd@example.com');
+    const ada = await org.person('ada.revd@example.com'); await ada.signIn('start');
+    if ((await ada.startTeam()).status !== 201) throw new Error('no team');
+    const T = '/t/' + ada.tid;
+    const inv2 = await ada.invite('bea.revd@example.com', ['bookings'], { mail: false }), bea = await org.person('bea.revd@example.com');
+    await bea.signIn('join'); await bea.join(ada.tid, inv2.mid); await ada.sync(); await ada.admit(bea.req, 'admin'); await bea.joined(); await bea.sync();
+    await org.set({ vars: { ORG_DIGESTS_PER_DAY: '10' } });
+    const on = await bea.api('POST', T + '/digest', { how: 'daily', email: bea.email });
+    const droom = 'd.' + 'Q'.repeat(22);
+    await ada.say(droom, 'TEAM-SECRET to the department'); await ada.say(droom, 'TEAM-SECRET again', { after: ada.rooms[droom] });
+    await ada.say('g', 'TEAM-SECRET to everyone');
+    const space = await ada.api('GET', T + '/space');
+    await org.flush(); await org.skew(DAY + HOUR); for (const p of [ada, bea]) await p.signIn('join');
+    await org.alarm({ team: ada.tid }); await org.alarm({ team: ada.tid }); await org.settle();
+    const mail = org.mail.filter(m => m.to === bea.email && /What is new in your team/.test(m.subject));
+    ok('the email summary counts a department\'s chat with General (3 new messages by others)', on.status === 200 && mail.length === 1 && /: 3 new messages\./.test(mail[0].text), JSON.stringify([on.status, mail.map(m => m.text)]));
+    const sc = space.body && space.body.space && space.body.space.chat;
+    ok('the admin\'s Storage card has departments\' chats on a row of their own, not under bookings', space.status === 200 && sc && sc.departments && sc.departments.count === 2 && sc.general.count === 1 && !sc.bookings, JSON.stringify(space.body));
+    await org.set({ vars: { ORG_DIGESTS_PER_DAY: null }, skew: 0, reset: true });
   } catch (err) { console.log('FAIL the spec crashed — ' + ((err && err.stack) || err)); process.exitCode = 1; }
   await browser.close();
   if (org) await org.stop();

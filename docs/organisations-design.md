@@ -2204,7 +2204,8 @@ keeps it sealed in the `digest` table) or off; `GET` answers this member's choic
 summaries now (`open`). The team's alarm (`digestTick()` in `cloudflare/org/digest.mjs`) takes each member whose
 summary is due: a member who has left or been removed is deleted with their address; otherwise three counts since the
 last one, in what that member can see (`scopesFor()`): chat messages first written since by others (`ver = 1`) in the
-team chat and, with Bookings, the bookings' chats; records of the Bookings page written since by anyone (bookings,
+team chat and, with Bookings, the bookings' chats, and, with the team's key, the departments' chats (`d.%`, B2: the
+server cannot tell whose department a room is, so it counts every one the member can read); records of the Bookings page written since by anyone (bookings,
 templates, checklists and archive notes alike: the server cannot tell them apart, so the email says "changes in
 Bookings", not bookings); files finished since by others in
 those rooms. Nothing new: no email, and the next is due a period on. Otherwise the summary takes a place in the day's
@@ -2861,7 +2862,7 @@ its room with it at the end of its year: nothing is deleted; new files are refus
 Every member's Team page has the Usage card's meters (text, files) with the room the extra storage adds, and the
 Storage card (`js/org/storage.js`, loaded with `import()` when the page opens). The admin's card also shows what each
 kind of thing takes, from `GET /t/:t/space` (`cloudflare/org/usage.mjs`, admin only, counted like any request): the
-records' sizes by page, the chat messages' and the files' by room kind (the team chat, the bookings' chats), summed
+records' sizes by page, the chat messages' and the files' by room kind (the team chat, the bookings' chats, the departments' chats: a row of their own, B2), summed
 from what the server already holds. It opens nothing and stores nothing new. Cost: each extra GiB is 0.015 USD a month
 in R2 (0.18 a year), so 50 GiB costs about 9 USD a year against 50 paid, 1,000 GiB about 180 against 2,000; the admin's
 look is a few grouped scans, at most the day's requests (§16.3).
@@ -3239,7 +3240,8 @@ The admin groups members into departments (Camera, Sound, Edit, Office…); a me
   while the team can be changed): those cards go onto its crew list once each, as an ordinary edit of the booking.
 - **A chat room** `d.<id>` (`roomOfDept`, `scopeOfRoom` → `team`), sealed with the team key like General: anyone in
   the team can open it, and the Departments card on the Team page gives each department its Chat button with its
-  unread count. A key per department (a room only its members can read) would be a scope of its own, with wraps and
+  unread count; the chats of the departments a member is in count in their unread totals (`unread().departments`,
+  in the Team tab's number) and every `d.` room in the email summary (§ the digest). A key per department (a room only its members can read) would be a scope of its own, with wraps and
   rotation on every move: not built. An older Vdex's `scopeOfRoom` answers null for `d.` rooms, so it lists none and
   refuses none. The server takes it as any team-scope room (no new route, table or check). Download everything files
   it under "Department <name>".
@@ -4838,7 +4840,7 @@ start()                                               // once the team is open; 
 slot(el, { room, compact }) → destroy()               // a thread mounted in el. room: an id, or { booking }
 open({ room, title }) → { close }                     // the thread in a sheet
 card(el) → destroy()                                  // the Team page's General card: the latest lines and a composer
-unread(room) → { n, mention }                         // with no room, the totals: { n, mention, general, bookings }
+unread(room) → { n, mention }                         // with no room, the totals: { n, mention, general, bookings, departments }
 ```
 
 A room of a page the member lacks counts for nothing, and neither does the chat of a booking that has left the lists.
