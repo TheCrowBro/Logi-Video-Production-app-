@@ -25,7 +25,10 @@ export function rolePicker(team, { role = 'member', pages = [], chat = false, un
   const chatEl = h('label', { class: 'check', for: idp + 'chat' }, chatBox, h('span', null, 'The team’s chat ', h('em', null, '(they also see the team’s member list)')));
   const left = until ? Math.max(1, Math.ceil((until - Date.now()) / TIMES.day)) : 7;
   const days = h('input', { id: idp + 'days', type: 'number', min: 1, max: LIMITS.guestDays, value: String(Math.min(LIMITS.guestDays, left)) });
-  const daysEl = field(idp + 'days', 'Days they can see it', days, `At most ${LIMITS.guestDays}. Then they are taken out by themselves.`);
+  // A guest's end stays as it is (`until`, which the log keeps however far away it is, even one given before the 45 days)
+  // unless the admin changes the days: only then is a new end of that many days from now written.
+  let touched = false; days.addEventListener('input', () => { touched = true; });
+  const daysEl = field(idp + 'days', 'Days they can see it', days, (role === 'guest' && until ? `Now until ${dateOf(until)}; change this for a new end. ` : '') + `At most ${LIMITS.guestDays}. Then they are taken out by themselves.`);
   const show = () => { const r = sel.value; hint.textContent = ROLE_HINT[r]; box.el.hidden = r === 'freelancer'; chatEl.hidden = r !== 'freelancer'; daysEl.hidden = r !== 'guest'; };
   sel.addEventListener('change', show); show();
   return {
@@ -36,7 +39,7 @@ export function rolePicker(team, { role = 'member', pages = [], chat = false, un
       const p = r === 'freelancer' ? [] : box.get().filter(x => r !== 'guest' || x !== 'money');
       if (r === 'member' && !p.length) throw said('Tick at least one page.');
       const d = Math.floor(Number(days.value)); if (r === 'guest' && !(d >= 1 && d <= LIMITS.guestDays)) { days.focus(); throw said(`Choose between 1 and ${LIMITS.guestDays} days.`); }
-      return { role: r, pages: p, chat: r === 'freelancer' && chatBox.checked, days: d };
+      return { role: r, pages: p, chat: r === 'freelancer' && chatBox.checked, days: d, ...(r === 'guest' && role === 'guest' && until && !touched ? { until } : {}) };
     },
   };
 }
@@ -57,7 +60,7 @@ export function roleSheet(team, mid, after = () => {}) {
     field('org-rs-crew', 'Their crew card', card, 'A freelancer sees every booking this card is on.'),
     list,
     h('div', { class: 'actions' }, act(F, 'Save', async () => {
-      const g = picker.get(), since = team.head().n, same = g.role === (m.role || 'member') && g.chat === !!m.chat && String(g.pages) === String(m.pages) && g.role !== 'guest';
+      const g = picker.get(), since = team.head().n, same = g.role === (m.role || 'member') && g.chat === !!m.chat && String(g.pages) === String(m.pages) && (g.role !== 'guest' || g.until === m.until);
       if (!same) await team.admin.role(mid, g);
       if (g.role !== 'member') await team.admin.link(mid, { crew: card.value, shares: [...picked] });
       after();

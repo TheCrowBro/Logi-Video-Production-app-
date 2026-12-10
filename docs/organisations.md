@@ -475,7 +475,7 @@ they wait for it to open.
   free, at most 10 at once). From a week before a guest's access ends, the admin is asked as Vdex opens the team (once
   then, and again on the last day) to **Extend 45 days**, **Remove guest** or decide **Later**, and the Team page's
   Notices keep it until one is done; extending gives 45 days from that day, never more. A guest given longer before
-  10 December 2026 keeps the end they were given. Set in the invitation and later in the member's **Role and sharing**. Their devices are
+  10 December 2026 keeps the end they were given; saving their **Role and sharing** keeps it too unless the days are changed. Set in the invitation and later in the member's **Role and sharing**. Their devices are
   given only the keys of what they may see, and the bookings shared with them are sealed to their devices by the admin's
   Vdex, at most a minute after a change while the admin's Vdex is open. Roles can be given only once every device in the
   team runs a Vdex that reads them. A freelancer is in one team at a time, like everyone (decision 7).

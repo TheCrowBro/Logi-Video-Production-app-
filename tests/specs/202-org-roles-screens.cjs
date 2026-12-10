@@ -131,6 +131,38 @@ const pull = d => d.page.evaluate(async () => { O.team._.shareAt = 0; await O.sy
     ok('…and the guest\'s device has the new end and goes on syncing', !!r, r);
     await a.page.evaluate(() => { if (O.teamOff) O.teamOff(); document.getElementById('team-under-test').remove(); });
 
+    // ---- the guest's Role and sharing sheet saved without touching the days keeps their end as it is
+    const endWas = await a.page.evaluate(gm => O.team.state.members[gm].until, gi.mid);
+    await a.page.evaluate(async gm => { const R = await import('./js/org/roles-ui.js'); R.roleSheet(O.team, gm); await new Promise(res => setTimeout(res, 50)); }, gi.mid);
+    await a.page.click('.sheet button.btn.primary:has-text("Save")');
+    await until(async () => { if (await a.page.$('.sheet button:has-text("Done")')) await a.page.click('.sheet button:has-text("Done")'); return !(await sheetText(a)); }, 15000);
+    r = await a.page.evaluate(async gm => { await O.settle(); return O.team.state.members[gm].until; }, gi.mid);
+    ok('a guest\'s Role and sharing saved with the days untouched keeps the end they have, to the millisecond', r === endWas, { r, endWas });
+    // …and one given longer before the 45 days (an end 80 days away) keeps it when only their pages change; a new end is
+    // written only when the admin changes the days
+    r = await a.page.evaluate(async () => {
+      const R = await import('./js/org/roles-ui.js'), out = {}, far = Date.now() + 80 * 86400e3;
+      const fake = days => {
+        const calls = [], m = { mid: 'mfar', role: 'guest', state: 'invited', name: 'Old Guest', pages: ['gear'], until: far };
+        return { calls, team: { _: {}, rolesReady: true, db: {}, head: () => ({ n: 1 }), member: () => m,
+          admin: { role: async (mid, g) => { calls.push(['role', g]); }, pages: async (mid, p) => { calls.push(['pages', p]); }, link: async () => {} } }, days };
+      };
+      for (const [k, edit] of [['same', null], ['pages', 'tick'], ['days', '10']]) {
+        const f = fake(); R.roleSheet(f.team, 'mfar'); await new Promise(res => setTimeout(res, 30));
+        if (k === 'same') out.shown = document.querySelector('#org-rs-days').value;
+        if (edit === 'tick') document.querySelector('#org-rs-p-venues').click();
+        if (k === 'days') { const d = document.querySelector('#org-rs-days'); d.value = edit; d.dispatchEvent(new Event('input', { bubbles: true })); }
+        [...document.querySelectorAll('.sheet button.btn.primary')].find(b => /Save/.test(b.textContent)).click();
+        await new Promise(res => setTimeout(res, 60));
+        out[k] = f.calls; const s = document.querySelector('.sheet'); if (s) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await new Promise(res => setTimeout(res, 30));
+      }
+      out.far = far; return out;
+    });
+    ok('…a guest given 80 days before the cut: saved unchanged, nothing is written', r.same && r.same.length === 0, r);
+    ok('…their pages changed, the end sent is the one they have (80 days away)', r.pages && r.pages.length === 1 && r.pages[0][1].until === r.far && JSON.stringify(r.pages[0][1].pages) === '["gear","venues"]', r);
+    ok('…the days changed, a new end of that many days is asked for, and no kept end', r.days && r.days.length === 1 && r.days[0][1].days === 10 && !r.days[0][1].until, r);
+
     for (const d of [a, b, f, g]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);

@@ -250,7 +250,7 @@ function makeTeam(x) {
       uninvite: mid => logOp(() => ({ op: 'uninvite', body: { mid } })).then(() => true),
       // A member's pages, as they are in their role (a freelancer or guest keeps theirs: B2).
       pages: (mid, pages) => logOp(s => { const m = s.members[mid] || {}; return { op: 'pages', body: { mid, ...roleGrant({ role: m.role, pages, chat: m.chat, until: m.until }) } }; }).then(() => true),
-      // A member's role, pages and the rest of it at once (B2): { role, pages, chat, days }.
+      // A member's role, pages and the rest of it at once (B2): { role, pages, chat, days }, or a guest's `until` as it is.
       async role(mid, g) { const grant = roleGrant(g); if (grant.role && !t.rolesReady) throw new ApiError('roles', { status: 409 }); await logOp(() => ({ op: 'pages', body: { mid, ...grant } })); return true; },
       // Who a freelancer is on the crew list, and the bookings shared with a freelancer or guest (B2, §13.7): dir:<mid>.
       async link(mid, { crew, shares }) { const d = effOf(x, 'dir:' + mid) || {}; write('dir:' + mid, { ...d, ...(crew !== undefined ? { crew: crew || '' } : {}), ...(shares !== undefined ? { shares: [...new Set(shares)].slice(0, LIMITS.sharesPerMember) } : {}), updatedAt: Date.now() }); return true; },
