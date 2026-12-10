@@ -251,9 +251,14 @@ async function googleSignIn(choose) {
 }
 // A sign-in that needs no window (idea 23's automatic run): this visit's own, or the person's own Vdex's that is still
 // good for the files Vdex makes (renewed without a window where Vdex's server can). Else a Trouble: a tap is needed.
+// This visit's token when it is still good and of the account chosen this visit (as googleSignIn), '' when an account
+// was chosen and the token is not good for it (Vdex's own Google sign-in may be another Drive), null: ask Vdex's own.
+export function silentPick(tok, acct, t = Date.now()) { if (tok && tok.exp > t && (!acct || tok.account === acct)) return tok.value; return acct ? '' : null; }
 async function silentToken() {
-  if (gToken && gToken.exp > Date.now() && !account) return gToken.value;
-  try { return await providers.googleToken(DRIVE_FILE, false); } catch { throw new Trouble('Google Drive needs you to sign in again: tap Archive now.', 'sign-in'); }
+  const v = silentPick(gToken, account); if (v) return v;
+  const again = () => new Trouble('Google Drive needs you to sign in again: tap Archive now.', 'sign-in');
+  if (v === '') throw again();
+  try { return await providers.googleToken(DRIVE_FILE, false); } catch { throw again(); }
 }
 async function gfetch(token, url, opts = {}) {
   let r;
