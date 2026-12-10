@@ -10,7 +10,7 @@ import { h, toast, announce } from '../util.js';
 import * as store from '../store.js';
 import { STATUSES } from '../workflow.js';
 import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES } from './proto.js';
-import { flow, act, said, say, plural, pinOk, keysChange, refusedOut, out } from './members.js';
+import { flow, act, said, say, plural, pinOk, keysChange, keysSaid, refusedOut, out } from './members.js';
 import * as D from './depts.js';
 import { css } from './where.js';
 
@@ -116,23 +116,24 @@ export function go(team, F, { what, items, label, words, step, after = async () 
         const since = team.head().n, line = h('p', { role: 'status', class: 'org-bulk-progress' }, 'Starting…');
         F.step('Working…', line);
         const results = await run(team, items, step, { onProgress: (i, n, it) => { line.textContent = it ? `${i + 1} of ${n}: ${label(it)}` : `All ${n} done. Waiting for the server…`; } });
-        await after(results, since);
-        report(team, F, results, label, left);
+        const more = await after(results, since); // (words for the summary, or nothing)
+        report(team, F, results, label, left, typeof more === 'string' ? more : '');
       }, 'btn primary', { team }),
       h('button', { class: 'btn ghost', type: 'button', onclick: back }, 'Back')));
 }
-function report(team, F, results, label, left = 'Left as they were') {
+function report(team, F, results, label, left = 'Left as they were', more = '') {
   const n = s => results.filter(r => r.state === s);
   const done = n('done'), failed = n('failed'), waiting = n('waiting'), skipped = n('skipped');
   const head = [done.length && `${done.length} done`, waiting.length && `${waiting.length} waiting to be sent`, skipped.length && `${skipped.length} ${left.toLowerCase()}`, failed.length && `${failed.length} not done`].filter(Boolean).join(', ') || 'Nothing to do';
   const row = r => h('li', { 'data-state': r.state }, h('strong', null, label(r.item)), r.why ? ': ' + r.why : '');
   F.step('Done',
     h('p', { role: 'status', class: 'org-bulk-summary' }, head + '.'),
+    more ? h('p', { class: 'org-bulk-more' }, more) : null,
     failed.length ? [h('h3', null, 'Not done'), h('ul', { class: 'org-bulk-failed' }, failed.map(row))] : null,
     waiting.length ? [h('h3', null, 'Waiting to be sent'), h('ul', { class: 'org-bulk-waiting' }, waiting.map(row))] : null,
     skipped.length ? [h('h3', null, left), h('ul', { class: 'org-bulk-skipped' }, skipped.map(row))] : null,
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => F.close() }, 'Close')));
-  announce(head);
+  announce(more ? head + '. ' + more : head);
 }
 // The list to choose from, with Select all (of what shows) and a count.
 function chooser(items, { key, label, sub, filter }) {
@@ -176,7 +177,7 @@ export function peopleSheet(team, redraw = () => {}) {
           const items = pick.chosen(); if (!items.length) throw said('Tick at least one person.');
           const k = what.s.value, a = PEOPLE[k], o = get();
           go(team, F, { what: k, items, label: nameOf, words: a.words(o, items.length), step: a.step(team, o), back: choose,
-            after: async (results, since) => { redraw(); if ((k === 'remove' || k === 'role') && results.some(r => r.state === 'done' && r.item.state !== 'invited')) { F.step('Changing the keys', h('p', { role: 'status' }, 'Changing the keys…')); await keysChange(team, F, since); } } });
+            after: async (results, since) => { redraw(); if ((k === 'remove' || k === 'role') && results.some(r => r.state === 'done' && r.item.state !== 'invited')) { F.step('Changing the keys', h('p', { role: 'status' }, 'Changing the keys…')); return keysSaid(await keysChange(team, F, since), 'them'); } } });
         }, 'btn primary', { team }),
         h('button', { class: 'btn ghost', type: 'button', onclick: () => F.close() }, 'Cancel')));
   };

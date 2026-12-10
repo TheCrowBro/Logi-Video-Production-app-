@@ -3252,7 +3252,8 @@ Bookings page's More → **Select several** (in a team, for any member who may c
 - **People:** Change pages; Change role (member, freelancer, guest: offered only once the team has the roles track's
   `admin.role` and `t.rolesReady`; each change is one `role(mid, grant)` from `grantFor()`, and the keys change after,
   as for a removal); Add to a department; Take out of a department; Remove from the team (an invitation among them is cancelled; one PIN
-  question for the lot, and the keys change once, after the last removal).
+  question for the lot, and the keys change once, after the last removal; the summary then says whether they were
+  changed, in the words of a single removal: changed, not yet (keep Vdex open), or stopped).
 - **Bookings:** Archive (the pipeline's last stage, `Archived`: not the 12-month archive of §14, which needs a confirmed
   copy and stays the Archive card's), Change status, Add a crew member, Add a department (§15.6).
 - One list to tick (Select all shown; People filtered by department, Bookings by a Find box), one confirmation naming

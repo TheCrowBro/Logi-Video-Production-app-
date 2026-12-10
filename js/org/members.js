@@ -725,3 +725,5 @@ function typeBack(team, F, secret) {
     field('org-new-key-back', 'Your new recovery key', box),
     h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => showKey(team, F, secret) }, 'Show the key again')));
 }
+// (for js/org/roles-ui.js, B2)
+export { ticks, field, closeBtn, keysSaid };

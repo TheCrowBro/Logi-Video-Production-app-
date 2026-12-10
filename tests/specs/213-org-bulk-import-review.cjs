@@ -9,7 +9,7 @@ const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || R
 const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const B = require(path.join(REPO, 'tests/org-browser.cjs'));
 
-const sheetText = d => d.page.evaluate(() => { const s = [...document.querySelectorAll('.sheet')].pop(); return s ? s.innerText : ''; });
+const sheetText = d => d.page.evaluate(() => { const s = [...document.querySelectorAll('.sheet')].pop(); return s ? s.textContent : ''; });
 const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => false); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 100)); } };
 
 (async () => {
@@ -47,6 +47,19 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     ok('…before every device reads roles, a freelancer row is left out, saying why (never invited as a member with pages)', /newest Vdex/.test(roles.off[0] || ''), roles.off);
     const inv = roles.calls.filter(c => c[0] === 'invite').map(c => c[1]);
     ok('…and the role goes in the invitation itself: invite({ role: freelancer, pages: [] }), invite({ role: guest, days: 7 }), a member with no role', inv.length === 3 && inv[0].role === 'freelancer' && inv[0].pages.length === 0 && inv[1].role === 'guest' && inv[1].days === 7 && !inv[1].pages.includes('money') && inv[1].pages.length > 0 && !('role' in inv[2]) && !roles.calls.some(c => c[0] !== 'invite'), roles.calls);
+
+    /* ---- (last: it takes Bea out) a bulk removal says whether the keys were changed ---- */
+    await a.page.evaluate(async () => { await O.team.admin.invite({ email: 'ivy.rev@example.com', name: 'Ivy', pages: ['bookings'], mail: false }); await O.settle(); });
+    await a.page.evaluate(async () => { const box = document.createElement('div'); box.id = 'mc'; document.body.append(box); const draw = () => box.replaceChildren(O.M.membersCard(O.team, draw)); draw(); });
+    await a.page.click('#mc [data-bulk-people]');
+    await until(() => a.page.evaluate(() => document.querySelectorAll('.sheet .org-bulk-pick input').length >= 2));
+    await a.page.click('.sheet [data-bulk-all]');
+    await a.page.selectOption('#org-bulk-what', 'remove');
+    await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim() === 'Next').click());
+    await until(async () => /Do it/.test(await sheetText(a)));
+    await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim().startsWith('Do it')).click());
+    const rmText = await until(async () => { const s = await sheetText(a); return /2 done/.test(s) && s; }, 90000);
+    ok('a bulk removal of a member and an invitation ends saying whether the keys were changed, as removing one does', !!rmText && /The keys are changed: what is written from now on is closed to them\./.test(rmText), rmText || await sheetText(a));
 
     for (const d of [a, b]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) { console.log('FAIL the spec crashed — ' + ((err && err.stack) || err)); process.exitCode = 1; }
