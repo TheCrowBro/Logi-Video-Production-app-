@@ -13,6 +13,7 @@ import { scopesOf } from './log.js';
 import * as outbox from './outbox.js';
 import { safetyCode } from './keys.js';
 import { css, storeApp } from './where.js';
+import * as D from './depts.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
@@ -388,12 +389,13 @@ const stateWords = m => (m.role === 'admin' ? 'Admin' : m.state === 'invited' ? 
 const until = m => (m.exp ? ` · waits until ${dateOf(m.exp)}` : '');
 // The Members card: everyone's name and role, for every member (DOC-8); the admin also sees invitations, and Invite.
 export function membersCard(team, redraw) {
-  const admin = team.can('admin') && !out(team), all = team.members(), people = all.filter(m => m.state !== 'invited'), invited = all.filter(m => m.state === 'invited');
+  const admin = team.can('admin') && !out(team), all = team.members(), people = D.filtered(team, all.filter(m => m.state !== 'invited')), invited = all.filter(m => m.state === 'invited');
   const open = m => h('button', { class: 'org-person', type: 'button', 'aria-label': `${m.name || m.email || 'A member'}, ${stateWords(m)}${m.state === 'invited' ? '' : ', ' + plural(m.devices.length, 'device')}. Open`, onclick: () => memberSheet(team, m.mid, redraw) },
     h('span', { class: 'org-person-name' }, m.name || m.email || 'A member', m.mid === team.me.mid ? h('span', { class: 'muted' }, ' (you)') : null),
-    h('span', { class: 'org-person-sub muted small' }, [stateWords(m) + (m.state === 'invited' ? until(m) : ''), m.state === 'invited' ? '' : plural(m.devices.length, 'device'), m.role === 'admin' ? 'every page' : pageList(m.pages)].filter(Boolean).join(' · ')));
+    h('span', { class: 'org-person-sub muted small' }, [stateWords(m) + (m.state === 'invited' ? until(m) : ''), m.state === 'invited' ? '' : plural(m.devices.length, 'device'), m.role === 'admin' ? 'every page' : pageList(m.pages), D.namesOf(team, m).join(', ')].filter(Boolean).join(' · ')));
   return h('section', { class: 'card org-card', 'aria-labelledby': 'org-members-h' },
     h('div', { class: 'card-row wraps' }, h('h2', { id: 'org-members-h' }, 'Members'), admin ? h('button', { class: 'btn primary', type: 'button', onclick: () => inviteSheet(team, redraw) }, 'Invite') : null),
+    D.filterRow(team, redraw),
     h('ul', { class: 'org-people-list' }, people.map(m => h('li', null, open(m)))),
     team.can('admin') && invited.length ? [h('h3', null, 'Invitations'), h('ul', { class: 'org-people-list' }, invited.map(m => h('li', null, open(m))))] : null,
     team.can('admin') ? null : h('p', { class: 'muted small' }, 'Every member of the team can see who is in it, their pages and their devices.'));

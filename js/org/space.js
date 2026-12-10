@@ -180,12 +180,14 @@ function makeTeam(x) {
     members() {
       const st = x.state, out = Object.keys(st.members).filter(mid => st.members[mid].state !== 'gone').map(mid => {
         const m = st.members[mid], d = x.dir.get(mid) || {};
-        return { mid, name: d.name || '', email: d.email || '', role: m.role, pages: m.role === 'admin' ? [...PAGES] : [...m.pages], state: m.state, ...(m.exp ? { exp: m.exp } : {}), ...(m.link ? { link: !m.link.used } : {}),
+        return { mid, name: d.name || '', email: d.email || '', depts: d.depts ? [...d.depts] : [], role: m.role, pages: m.role === 'admin' ? [...PAGES] : [...m.pages], state: m.state, ...(m.exp ? { exp: m.exp } : {}), ...(m.link ? { link: !m.link.used } : {}),
           devices: Object.keys(m.devices).map(did => ({ did, label: (x.devs.get(did) || {}).label || '', kind: (x.devs.get(did) || {}).kind || '', safety: x.safety.get(did) || '', me: did === x.me.did })) };
       });
       return out.sort((a, b) => (a.role === 'admin' ? -1 : b.role === 'admin' ? 1 : 0));
     },
     member(mid) { return t.members().find(m => m.mid === mid) || (x.dir.has(mid) ? { mid, name: x.dir.get(mid).name, email: x.dir.get(mid).email, role: 'member', pages: [], state: 'gone', devices: [] } : null); },
+    // The team's departments (B2, idea 8; team:main `depts`): [{ id, name, crew }], as this device last assembled them.
+    depts: () => clone(x.depts || []),
     head: () => ({ n: x.head.n, h: x.head.h }),
     on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); x.listeners[event].add(fn); return () => x.listeners[event].delete(fn); },
     notices: () => x.notices.map(n => ({ ...n })),
@@ -265,6 +267,11 @@ function makeTeam(x) {
       },
       async refuse(did) { await x.req('joinRefuse', { body: { did } }); x.waiting.delete(did); t.seen('join:' + did); return true; },
       settings: ({ admit }) => logOp(() => ({ op: 'settings', body: { admit } })).then(() => true),
+      // Departments (B2, idea 8): the list (in team:main, beside the team's name: a team record of another id would be
+      // refused by an older Vdex), and the departments one member is in (in their dir record,
+      // beside their name and address, so each member is a write of its own).
+      async depts(list) { write('team:main', { ...(effOf(x, 'team:main') || {}), depts: clone(list), updatedAt: Date.now() }); return true; },
+      async inDepts(mid, ids) { const d = effOf(x, 'dir:' + mid); if (!d) throw new ApiError('not-found', { status: 404 }); write('dir:' + mid, { ...d, depts: [...new Set(ids)], updatedAt: Date.now() }); return true; },
       // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
       // How long the server keeps things (idea 25), signed by this device: { chat, files, arch }, each one of KEEP's choices.
       async keeping({ chat, files, arch }) { const set = { chat, files, arch }, at = Date.now(); return (await x.req('keep', { body: { set, at, sig: await x.me.sign('keep', { t: x.tid, set, at }) } })).keep; },
@@ -302,7 +309,7 @@ function makeTeam(x) {
   // when it brought something (an edit or a deletion moves no number, so no pull would say so).
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
-  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping']);
+  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'depts', 'inDepts']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
 }

@@ -494,6 +494,9 @@ they wait for it to open.
 - **"Archive without them".** A booking whose chat or files cannot all go into the copy is skipped; after a second try
   at least a day later the admin may archive it without them. The copy names what was left out, and the server
   deletes that with the rest.
+- **Departments** (Team page → Departments, the admin's) group members, filter People, put a whole department's crew on
+  a booking (Add a department, on the booking's page) and give each a chat. A department's chat is sealed with the
+  team's key like General: everyone in the team can open it, so it is not for secrets kept from the rest of the team.
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

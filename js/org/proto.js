@@ -140,7 +140,12 @@ export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' |
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
-export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-z0-9_-]{22}$/.test(room) ? 'bookings' : null);
+export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-z0-9_-]{22}$/.test(room) ? 'bookings' : /^d\.[A-Za-z0-9_-]{22}$/.test(room) ? 'team' : null);
+// A department's room (B2, idea 8): named by the department's random id (team:main `depts`), sealed with the team key like
+// General. An older Vdex knows no such room and leaves it out of every list (it never refuses one).
+export const roomOfDept = id => 'd.' + id;
+// How many departments a team has at most, and how long a name may be.
+export const DEPTS = freeze({ max: 50, name: 40 });
 // The team space's sections, in the drum's order. A page of PAGES shows when it is granted; the rest always show.
 export const TEAM_TABS = freeze(['bookings', 'crew', 'gear', 'venues', 'insurance', 'team', 'field', 'tcnotes', 'settings']);
 export const TAB_PAGE = freeze({ bookings: 'bookings', crew: 'crew', gear: 'gear', venues: 'venues', insurance: 'insurance', tcnotes: 'tcnotes' });

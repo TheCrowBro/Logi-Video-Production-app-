@@ -577,7 +577,7 @@ function doAssemble(x) {
   const eff = rid => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok && r.body ? r.body : null; };
   x.rule = archiveRule(eff('team:main')); const limit = dueDay(x.rule.months); // the team's archive rule (idea 23): when a booking leaves the lists
   const raw = new Map(), drawn = new Map(); let newest = 0;
-  x.dir = new Map(); x.devs = new Map(); x.arch = new Map(); x.name = '';
+  x.dir = new Map(); x.devs = new Map(); x.arch = new Map(); x.name = ''; x.depts = [];
   for (const rid of new Set([...x.ridKey.keys(), ...x.local.keys()])) {
     const kind = kindOf(rid), id = idOf(rid), scope = scopeOfKind(kind);
     if (!scope || !scopes.includes(scope) || Object.values(MONEY_OF).includes(kind)) continue;
@@ -592,8 +592,8 @@ function doAssemble(x) {
       if (Number(rec.updatedAt) > newest) newest = Number(rec.updatedAt);
     } else if (SINGLES[rid]) {
       const field = SINGLES[rid]; fresh[field] = field === 'profile' ? { ...fresh.profile, ...clone(body) } : clone(body);
-    } else if (rid === 'team:main') { x.name = typeof body.name === 'string' ? body.name : ''; x.smaller = SMALLER_LEVELS.includes(body.smaller) ? body.smaller : ''; }
-    else if (kind === 'dir') x.dir.set(id, { name: body.name || '', email: body.email || '' });
+    } else if (rid === 'team:main') { x.name = typeof body.name === 'string' ? body.name : ''; x.smaller = SMALLER_LEVELS.includes(body.smaller) ? body.smaller : ''; x.depts = Array.isArray(body.depts) ? clone(body.depts) : []; } // (departments: B2, idea 8)
+    else if (kind === 'dir') x.dir.set(id, { name: body.name || '', email: body.email || '', ...(Array.isArray(body.depts) ? { depts: [...body.depts] } : {}) });
     else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '', reads: Number(body.reads) || 0 });
     else if (kind === 'arch') x.arch.set(id, clone(body));
   }

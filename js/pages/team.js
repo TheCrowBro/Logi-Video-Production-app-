@@ -50,6 +50,7 @@ export const team = {
       chat,
       part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'))),
       part('members', () => M.membersCard(T, all)),
+      deptSlot(T, offs),
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -88,6 +89,13 @@ export const team = {
 function keepSlot(T, offs) {
   const el = h('div', { class: 'org-keep-slot', 'data-part': 'more' });
   for (const load of [() => import('../org/storage.js'), () => import('../org/keeping.js'), () => import('../org/digest.js')]) { const at = h('div'); el.append(at); load().then(k => { offs.push(k.card(at, T)); }).catch(e => console.warn('org:', e)); }
+  return el;
+}
+
+// Departments (B2, idea 8: js/org/depts.js), fetched only when the Team page opens.
+function deptSlot(T, offs) {
+  const el = h('div', { class: 'org-dept-slot', 'data-part': 'depts' });
+  import('../org/depts.js').then(d => { offs.push(d.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

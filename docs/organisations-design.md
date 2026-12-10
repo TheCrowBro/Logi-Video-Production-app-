@@ -3222,6 +3222,28 @@ As built by U2 (`js/org/members.js`, `js/org/billing.js`, §25.24):
 
 ---
 
+### 15.6 Departments (B2, idea 8)
+
+The admin groups members into departments (Camera, Sound, Edit, Office…); a member may be in several. Built
+(`js/org/depts.js`, spec 210):
+
+- **Where they are kept.** The list is `team:main`'s `depts`, `[{ id, name, crew }]` (at most `DEPTS.max`, 50; a name
+  at most 40 characters), beside the team's name: a `team` record of another id would be refused by an older Vdex's
+  envelope check (`ridOk`), while a field it does not know in `team:main` is let through and kept by its writes. The
+  departments a member is in are in their `dir:<mid>` record (`depts`, ids), so moving one member is one signed write
+  of its own (bulk actions, §15.7). Both are `team`-scope records only an admin's device writes (`ADMIN_KINDS`): the
+  server sees neither a name nor who is in what. `shape.js` checks both (a name that is not empty; ids unique).
+- **People** gets a Department filter (Everyone, or one department) and each person's line names their departments.
+- **A crew group.** A department's crew is the crew cards the admin ticked for it plus the crew card of each of its
+  members (a crew card with that member's address). A booking's page in a team has **Add a department** (with Crew and
+  while the team can be changed): those cards go onto its crew list once each, as an ordinary edit of the booking.
+- **A chat room** `d.<id>` (`roomOfDept`, `scopeOfRoom` → `team`), sealed with the team key like General: anyone in
+  the team can open it, and the Departments card on the Team page gives each department its Chat button with its
+  unread count. A key per department (a room only its members can read) would be a scope of its own, with wraps and
+  rotation on every move: not built. An older Vdex's `scopeOfRoom` answers null for `d.` rooms, so it lists none and
+  refuses none. The server takes it as any team-scope room (no new route, table or check). Download everything files
+  it under "Department <name>".
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -3345,6 +3367,12 @@ What B1's ideas add to these rows (recalculated 10 December 2026 with the same p
   about 1,750 it pays. With keeping as well, the heavy worst is about 785, against about 1,750 it pays. The emails
   themselves are Resend's: at most `ORG_DIGESTS_PER_DAY` a day for the whole service, which the owner sets with the
   Resend plan in mind (none until set).
+
+What B2 adds (recalculated 10 December 2026, the same way):
+
+- **Departments (idea 8, §15.6)**: no route, table or check of their own; each department's chat is a team-scope room,
+  so a sync reads its few rows like any room's: usual +0.00 with 10 departments (about 0.74); paid at its caps +0.34
+  with 50 (about 40, against about 83 it pays). The heavy worst cases already count 2,000 rooms: unchanged.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

@@ -722,12 +722,13 @@ async function planEverything(team, server) {
   let messages = 0;
   for (const [room, msgs] of [...server.msgs].sort((a, b) => (a[0] === ROOM_GENERAL ? -1 : b[0] === ROOM_GENERAL ? 1 : a[0] < b[0] ? -1 : 1))) {
     if (!scopeOfRoom(room)) continue;
-    const b = bookings.get(room), title = room === ROOM_GENERAL ? 'General' : b ? ((lastDay(b) || '') + ' ' + titleOf(b)).trim() : 'A booking that was deleted (' + room.slice(2, 8) + ')';
+    const dept = room.startsWith('d.') && team.depts ? team.depts().find(d => 'd.' + d.id === room) : null; // a department's room (B2, idea 8)
+    const b = bookings.get(room), title = room === ROOM_GENERAL ? 'General' : room.startsWith('d.') ? 'Department ' + (dept ? dept.name : room.slice(2, 8)) : b ? ((lastDay(b) || '') + ' ' + titleOf(b)).trim() : 'A booking that was deleted (' + room.slice(2, 8) + ')';
     const base = fileName(title, 80), folder = inZip('files/' + base + '/').replace(/\/$/, ''), own = uniquer();
     const chat = chatOf(msgs, n => folder + '/' + own(n), title);
     chats.push(textEntry(inZip('chats/' + base + '.json'), chat.json)); fileEntries.push(...chat.files); messages += msgs.length;
   }
-  const members = team.members().map(m => ({ name: m.name, email: m.email, role: m.role, pages: m.pages, state: m.state })), archived = team.archived();
+  const members = team.members().map(m => ({ name: m.name, email: m.email, role: m.role, pages: m.pages, state: m.state, ...(m.depts && m.depts.length ? { departments: m.depts.map(id => ((team.depts ? team.depts() : []).find(d => d.id === id) || {}).name).filter(Boolean) } : {}) })), archived = team.archived();
   // The team's business details are a record like any other, so they are in the download; they are kept out of
   // team.json, where an import would put them in the place of the person's own.
   const profile = server.recs.get(SINGLE_KIND.profile);

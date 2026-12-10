@@ -110,7 +110,7 @@ export function unread(room) {
   if (!T) return none;
   const all = T.rooms();
   if (room !== undefined) {
-    const r = resolve(room).room, c = r && mayRead(r) && (r === ROOM_GENERAL || liveRooms().has(r)) ? all.find(x => x.room === r) : null;
+    const r = resolve(room).room, c = r && mayRead(r) && (r === ROOM_GENERAL || r.startsWith('d.') || liveRooms().has(r)) ? all.find(x => x.room === r) : null;
     return c ? { n: c.n, mention: !!c.mention } : none;
   }
   const live = liveRooms();
