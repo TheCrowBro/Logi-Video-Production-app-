@@ -189,7 +189,7 @@ ${feature('Yours, and in sync', 'No account: your information stays on your own 
 
 const budget = page('Family Budget', `
 <div class="hero"><img src="icon.png" alt=""><div><h1>Family Budget</h1><p>A private household budget for two people.</p>${chips([['Available now', 'ok'], 'Free', 'Browser', 'Android', 'Windows', 'Mac'])}</div></div>
-<p>Family Budget shows where a household's money goes: income and spending for the month, what's left over, and where you could save. Bring in your bank statements, plan for the things you want to buy, and keep both of you on the same numbers through one file in your own Google Drive.</p>
+<p>Family Budget shows where a household's money goes: income and spending for the month, what's left over, and where you could save. Bring in your bank statements, plan for the things you want to buy, and save it to a file of your own, on your computer or in Google Drive so both of you share the same numbers.</p>
 <div class="btns"><a class="btn" href="${BUDGET}">Open Family Budget</a><a class="btn alt" href="${BUDGET_DL}Family-Budget-Setup.exe">Download for Windows</a><a class="btn alt" href="${BUDGET_DL}Family-Budget.dmg">Download for Mac</a></div>
 <p class="note">Free. To look around first, open it and tap <i>Try it with sample data first</i>: every screen fills with realistic sample data.</p>
 <div class="shots"><img src="shot-home.jpg" alt="Home: income, spending, money left over and the last 12 months"><img src="shot-insights.jpg" alt="Insights: where you could save, with estimated yearly savings"><img src="shot-plans.jpg" alt="Plans: saving up for a future purchase"><img src="shot-spending.jpg" alt="Spending: every purchase, by month, category and person"></div>
@@ -200,7 +200,7 @@ ${feature('Spending and stores', 'Every purchase, filtered by month, category an
 ${feature('Where you could save', 'Estimated yearly savings from eating out, subscriptions, small purchases, online orders, fees and double charges.')}
 ${feature('Find unnecessary purchases', 'Flags double charges, fees, unusually big buys, delivery orders, subscriptions and small habits, each with the reason. Everyday needs are only checked for double charges.')}
 ${feature('Plans', 'Save up for something by a date or a monthly amount. It checks the plan against what you usually have left over, tracks what you\'ve set aside, and shows how much sooner cutting unnecessary spending gets you there.')}
-${feature('Import and share', 'Bring in Chase PDF statements, Chase CSV downloads or pasted statement text. Set income and budgets, and share between two people through one family-budget.json file in your own Google Drive.')}
+${feature('Import, save and share', 'Bring in Chase PDF statements, Chase CSV downloads or pasted statement text, and set income and budgets. Save your budget to a file on your computer, or to one file in a Google Drive folder that both of you link; your edits are merged. The Windows and Mac apps open it every time and notice the other person\'s changes.')}
 </div>
 <h2>Get started</h2>
 <ol class="steps">
@@ -211,7 +211,7 @@ ${feature('Import and share', 'Bring in Chase PDF statements, Chase CSV download
 <h2 id="privacy">Privacy</h2>
 <div class="card"><ul style="margin:0;padding-left:1.2em">
 <li>No server, no account, and no analytics or trackers. The developer never receives any of your data.</li>
-<li>Your budget stays in the browser or app on each device, and in the one file you choose in your own Google Drive.</li>
+<li>Your budget stays in the browser or app on each device, and in the file you choose: on your computer or in your own Google Drive.</li>
 <li>The web page blocks all outside connections, and the desktop app blocks all network requests. The one exception: the Windows app checks for updates and downloads only update files, sending no budget data. The Mac app doesn't update itself.</li>
 </ul></div>
 <p class="note"><a href="${BUDGET}privacy.html">Privacy policy</a> · <a href="${BUDGET}terms.html">Terms of use</a> · Questions: <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p>`,
