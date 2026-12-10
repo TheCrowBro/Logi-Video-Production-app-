@@ -2289,7 +2289,9 @@ week are taken off the code's list, their tags banned, and the code takes no new
 found every computer is taken off and the code is banned (`c:`); a refused computer gets `403 banned`.
 
 **The owner.** A weekly summary email (the Meter's alarm) at `ORG_CHECK_EMAIL`, else support@crowmade.app: counts and
-team ids, no address. The owner's page lists every team found (with its admin's address, opened only there), the
+team ids, no address. A summary that cannot be sent (no notice left in the day's share, no Resend key, Resend
+failing) keeps its week and is tried again (`sum.retry`: the next UTC day, or an hour on); its notice is counted only
+once it is sent, and the Meter's alarm is never set less than 5 minutes ahead for it. The owner's page lists every team found (with its admin's address, opened only there), the
 evidence, the ban list and the desktop codes (§10.12 `checks`), and lifts a ban (`lift` with a team, a team and member,
 or a code): the team's count starts again. A Meter that does not answer never refuses a sign-in or a licence (fails
 open).

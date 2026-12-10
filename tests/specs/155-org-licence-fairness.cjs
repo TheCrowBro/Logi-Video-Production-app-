@@ -71,6 +71,28 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       ok('…the member found at each of four checks in a row is banned, and only that member', J(Object.keys(c10.banned)) === J([y.mid]), J(c10));
     }
 
+    /* ---------------------------------------- b ---------------------------------------- */
+    if (want('b')) {
+      const sum = async () => JSON.parse(((await org.peek({ meter: 1 })).chk.meta.find(r => r.k === 'sum') || { v: '{}' }).v);
+      const notices = async () => (await org.peek({ meter: 1 })).mail.filter(r => r.cls === 'notice').reduce((x, r) => x + r.n, 0);
+      const summaries = () => org.mail.filter(x => /^Vdex weekly licence check: /.test(x.subject));
+      await org.alarm({ meter: 1 });
+      const s0 = await sum(), before = summaries().length, n0 = await notices();
+      await at(Math.max(skew, s0.next - Date.now() + 1000));
+      org.mailStatus = 500; // Resend fails
+      const r1 = await org.alarm({ meter: 1 }), s1 = await sum(), r2 = await org.alarm({ meter: 1 }), n1 = await notices();
+      ok('a summary Resend refuses takes none of the day\'s notices, and is tried again an hour later, not every second', summaries().length === before && n1 === n0 && s1.retry >= org.now() + 50 * 60e3 && r1.next - Date.now() > 4 * 60e3 && r2.next - Date.now() > 4 * 60e3, J([s0, s1, n0, n1, r1.next - Date.now(), r2.next - Date.now()]));
+      org.mailStatus = 200;
+      await at(skew + HOUR + 60e3); await org.alarm({ meter: 1 }); await org.settle();
+      const s2 = await sum();
+      ok('…and is sent when it is tried again, counting one notice, its week kept (the next a week after the first moment)', summaries().length === before + 1 && (await notices()) === n0 + 1 && s2.next === s0.next + WEEK && !s2.retry, J([s2, s0.next, summaries().length - before]));
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '1' } }); // no notice is left for the day
+      await at(Math.max(skew, s2.next - Date.now() + 1000));
+      const r3 = await org.alarm({ meter: 1 }), s3 = await sum();
+      await org.set({ vars: { ORG_EMAILS_PER_DAY: '30000' } });
+      ok('with no notice left for the day it is tried again the next day (UTC), and the alarm is never set less than minutes ahead', summaries().length === before + 1 && s3.retry > org.now() && new Date(s3.retry).getUTCDate() !== new Date(org.now()).getUTCDate() && r3.next - Date.now() > 4 * 60e3, J([s3, org.now(), r3.next - Date.now()]));
+    }
+
     const lines = stops.flatMap(h => h.logs.map(l => l.message)).join('\n');
     ok('no error was logged', !/org [a-z]+ .*server/.test(lines), lines.slice(-1500));
   } catch (e) { console.log('FAIL the spec crashed — ' + (e && e.stack || e)); }

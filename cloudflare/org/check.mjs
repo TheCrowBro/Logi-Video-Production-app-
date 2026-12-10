@@ -261,10 +261,10 @@ const metaPut = (m, k, v) => m.sql.exec('INSERT OR REPLACE INTO chk_meta VALUES 
 const sumOf = (m, t) => metaOf(m, 'sum') || { next: t + WEEK, since: t, checked: 0, flagged: 0, bans: 0 };
 export const METER_OPS = {
   // One of the day's notices for an email of the Meter's own (the owner's summary, a desktop code's notices).
-  takeNotice(t) {
+  takeNotice(t, peek = false) {
     const day = new Date(t).toISOString().slice(0, 10);
     if (this.mailUsed(day, 'notice') >= Math.floor(EMAILS.classes.notice * numberOf(this.env, 'ORG_EMAILS_PER_DAY', EMAILS.perDay) / EMAILS.perDay)) return false; // (meter.mjs shareOf)
-    this.sql.exec("INSERT INTO mail VALUES (?, 'notice', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
+    if (!peek) this.sql.exec("INSERT INTO mail VALUES (?, 'notice', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day); // peek: only whether one is left
     return true;
   },
   // Whether any of these keys is banned: an address's hash (a:), a device (d:), a desktop install tag (i:), a code (c:), a code's new computers (n:).
@@ -305,12 +305,17 @@ export const METER_OPS = {
   },
 };
 // The Meter's alarm: the owner's weekly summary, when it is due. → when the Meter next needs its alarm for this.
+// A summary that could not be sent (no notice left today, no Resend key, Resend failed) is tried again later (`retry`:
+// the next UTC day when the day's notices are used up, else an hour on), its week kept; never every second.
 export async function meterAlarm(m, t) {
   const s = sumOf(m, t);
-  if (t >= s.next && (await summary(m, s, t))) metaPut(m, 'sum', { next: nextAfter(s.next, t), since: t, checked: 0, flagged: 0, bans: 0 });
-  else if (!metaOf(m, 'sum')) metaPut(m, 'sum', s);
-  const codes = await codeChecks(m, t);
-  return Math.min(sumOf(m, t).next, codes);
+  if (t >= (s.retry || s.next)) {
+    const sent = await summary(m, s, t);
+    if (sent === true) metaPut(m, 'sum', { next: nextAfter(s.next, t), since: t, checked: 0, flagged: 0, bans: 0 });
+    else metaPut(m, 'sum', { ...s, retry: sent === 'no-notice' ? (Math.floor(t / DAY) + 1) * DAY + 10 * 60e3 : t + HOUR });
+  } else if (!metaOf(m, 'sum')) metaPut(m, 'sum', s);
+  const codes = await codeChecks(m, t), sum = sumOf(m, t);
+  return Math.min(Math.max(sum.retry || sum.next, t + 5 * 60e3), codes);
 }
 // One email a week to the owner (ORG_CHECK_EMAIL, else support@crowmade.app): the week's counts and the teams on the
 // list, by id. The evidence and Lift ban are in the owner's tools.
@@ -323,8 +328,10 @@ async function summary(m, s, t) {
   const lines = [`The week from ${day(s.since)} to ${day(t)}: ${many(s.checked, 'team', 'teams')} checked, ${s.flagged} with something found, ${many(s.bans, 'new ban', 'new bans')}.`,
     teams.length ? 'On the list now:\n' + teams.join('\n') : 'Nothing is on the list.',
     'The evidence and Lift ban are in your owner\'s page (tools/licence-generator.html, section 5, Licence checks).'];
-  if (!m.takeNotice(t)) return false;
-  return send(m.env, { to, ...para(`Vdex weekly licence check: ${many(s.checked, 'team', 'teams')} checked, ${s.flagged} flagged`, lines), key: 'vdex-org-check-' + day(t) });
+  if (!m.takeNotice(t, true)) return 'no-notice';
+  const sent = await send(m.env, { to, ...para(`Vdex weekly licence check: ${many(s.checked, 'team', 'teams')} checked, ${s.flagged} flagged`, lines), key: 'vdex-org-check-' + day(t) }).catch(() => false);
+  if (sent) m.takeNotice(t); // the notice is counted once the email is sent
+  return !!sent;
 }
 
 /* ------------------------------------------------ desktop codes ------------------------------------------------ */
