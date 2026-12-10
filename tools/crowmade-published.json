@@ -1,6 +1,6 @@
 {
-  "commit": "80bda29f59216dd4769295e28ae37e87c4cd9a57",
-  "at": "2026-12-10T10:05:54.451Z",
+  "commit": "af94c2da7913603c1fc365160b89a5257f2f9cee",
+  "at": "2026-12-10T10:22:56.342Z",
   "files": {
     "_redirects": "157f465fa59b8d80fce061f478320feeae2df9ce0fddf36912977ef2ed5e8c97",
     "budget/icon.png": "deb6f727493e6ee13d7aeae2d9e16c606a33f3de6c00fda6e5078e7164d6388d",
@@ -11,7 +11,7 @@
     "budget/shot-plans.jpg": "655bbb0929c76dabdc4c7eec89a6f2f2a24fd91aca9c1bcee57647521ce71221",
     "budget/shot-spending.jpg": "a1197a77065e766247130f478e4d53919b2cb86d91618302a480c71c943270e8",
     "game-server/icon.png": "38a8b27c930244307e76d54ee652f6bbd7aca15e1a26beec64f535a846c40bf0",
-    "game-server/index.html": "30d8f363b5ef7e254ef53d06da21e0847c8a5e7a8cd37108ca4cf6295f053d07",
+    "game-server/index.html": "518666950201e2e293a27b741367696897ef3556e34676dc4c0956ac2f29b930",
     "game-server/shot-home.jpg": "b556734cbcd5d7609d276bce88342268972d39e4f66d832084dab90fd98130d4",
     "game-server/shot-players.jpg": "226eee2563dd6273adcb4d54aa06a8a004e9564f7f674a821fbd4f2217bcb520",
     "game-server/shot-stats.jpg": "f19e9d1a9103f843e1b145bd34cf2d214fbe4e52a840b40889c34e0959462ec1",
