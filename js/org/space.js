@@ -25,7 +25,7 @@ import * as idb from './idb.js';
 import * as sync from './sync.js';
 import * as outbox from './outbox.js';
 import * as live from './live.js';
-import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule } from './proto.js';
+import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign } from './split.js';
@@ -201,7 +201,9 @@ function makeTeam(x) {
     retry: id => outbox.retry(id), discard: id => outbox.discard(id),
     // What waits to be sent: edits (also those still on their way into the cache) and messages; not what was refused.
     pending: () => ({ n: [...x.local.keys()].filter(rid => { const key = x.byRid.get(rid); return key === undefined || !x.items.get(key).error; }).length + [...x.items.values()].filter(i => i.kind === 'msg' && !i.error).length }),
-    usage() { const s = x.billing ? x.billing.state : 'trial', seats = x.billing && Number(x.billing.seats) ? x.billing.seats : seatsOf(0); return { text: x.usage.text, files: x.usage.files, quota: { text: textQuota(s), files: filesQuota(s, seats - seatsOf(0)) } }; },
+    usage() { const s = x.billing ? x.billing.state : 'trial', seats = x.billing && Number(x.billing.seats) ? x.billing.seats : seatsOf(0); return { text: x.usage.text, files: x.usage.files, quota: { text: textQuota(s), files: filesQuotaWith(s, seats - seatsOf(0), x.billing && x.billing.storage) } }; }, // (with extra storage: idea 24)
+    // What each kind of thing takes on the server (idea 24), for the admin's Storage card. null: offline.
+    async space() { try { return (await x.req('space', { quiet: true })).space; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'busy-day', 'server', 'not-ready', 'closed'].includes(e.code)) return null; throw e; } },
     // Every room this device knows of: its last message's number, this member's read mark, and what is unread (counted
     // on the device where it holds the messages, else the server's count).
     rooms: () => [...x.chats.entries()].map(([room, c]) => ({ room, seq: Math.max(c.seq, c.hi), read: c.read, n: x.sync.unread(room), mention: !!c.mention })),

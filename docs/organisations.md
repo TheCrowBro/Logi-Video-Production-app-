@@ -33,6 +33,7 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `ORG_TRIALS_PER_30_DAYS`, `ORG_TRIALS_PER_REQUESTER` | variables | Defaults 20 and 1: trials started in any 30 days for everyone, and from one internet connection. Only while `ORG_PLAN` is `free` |
 | `ORG_MAIL_FROM` | variable | The sender of team emails. Default `Vdex <teams@vdex.crowmade.app>`, which must be verified in Resend; or set it to the licence emails' sender |
 | `ORG_BUY_URL`, `ORG_SEATS_URL` | variables | The two Stripe Payment Links' addresses (`https://buy.stripe.com/…`) |
+| `ORG_STORAGE_URLS` | variable | Extra storage's Payment Links' addresses, by size: `store50=https://…,store200=…` (idea 24; optional) |
 | `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…`: only payments through these two links count |
 | `ORG_SECRET` | secret | 32 random bytes or more, base64. **Never changed** once set: every scrambled address and the mail queue's seal are made from it |
 | `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-ins and tickets are signed with keys made from it. Changing it alone signs every device out (each signs in again with a code); with `ORG_TOKEN_SECRET_OLD` (below) nobody is signed out |
@@ -92,6 +93,12 @@ You approve every step that publishes. Each later step needs the one before.
       off: Vdex counts only money paid, so a subscription in a Stripe-side trial, or paid at 0 USD, pays for nothing. Both products with the tax code
       `txcd_10103001`. Put their addresses in `ORG_BUY_URL` and `ORG_SEATS_URL`, and their ids in `ORG_PAYMENT_LINKS`
       as `base=plink_…,seats=plink_…`.
+      **Extra storage** (idea 24), once the owner sets its prices: one more Payment Link for each size, yearly, with an
+      adjustable quantity, the same settings and tax code: 50 GiB (40 USD), 200 GiB (120 USD), 1,000 GiB (500 USD)
+      (`ADDON` in `js/org/proto.js`; a team counts at most 2,000 GiB, a purchase past that is cancelled and put on the
+      owed list). Their ids go in `ORG_PAYMENT_LINKS` too (`store50=plink_…,store200=plink_…,store1000=plink_…`), their
+      addresses in `ORG_STORAGE_URLS` (`store50=https://buy.stripe.com/…,…`). A size with no link and address is not
+      offered; with none, nothing about extra storage is shown.
    2. **A restricted key** (**Developers** → **API keys** → **Create restricted key**) with exactly these permissions
       and nothing else:
       - **Checkout Sessions: Read** (a payment is matched to its team by the Checkout Session);

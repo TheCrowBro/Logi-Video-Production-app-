@@ -64,6 +64,7 @@ export const ROUTES = freeze({
   buyTicket: '/t/:t/buy',               // POST  admin: a purchase ticket for /org/buy
   exportAll: '/t/:t/export',            // GET   Download everything, page by page
   archive: '/t/:t/archive',             // POST  a booking's copy is confirmed: delete its chat and files
+  space: '/t/:t/space',                 // GET   admin: what each kind of thing takes on the server, in bytes (B1, idea 24)
   keep: '/t/:t/keep',                   // GET   how long the team keeps chat, files and archived notes; POST admin, signed: sets it (B1)
   end: '/t/:t/end',                     // POST  admin: delete the team
 });
@@ -224,6 +225,7 @@ export const LIMITS = freeze({
   tokenDays: 30, ticketSeconds: 30, buyTicketMinutes: 10, ticketKeptHours: 48, verifyAgainMinutes: 10,
   buyTicketsDay: 20,                // Buy tickets a team is given in a day (one unused of a kind at a time)
   seatSubsMax: 20,                  // seat subscriptions a team may hold (each Add seats is one; deleting the team cancels each)
+  storageAddGiB: 2000, storageSubsMax: 10, // extra storage a team counts at most, and its storage subscriptions (idea 24: ADDON below)
   // requests
   requestsDay: { trial: 5000, paid: 100000, readonly: 1000 },
   deviceBurst: 240, devicePerSecond: 4, bulkPerMinute: 60, openPerMinute: 30, openPerDay: 300, // open: requests with no sign-in, per requester
@@ -341,3 +343,13 @@ export const KEEP = freeze({
   perRun: 500,                                    // rows of each kind one alarm deletes; it comes back a minute later for more
 });
 export const archiveRule = main => { const a = main && typeof main === 'object' && main.archive && typeof main.archive === 'object' ? main.archive : {}; return { auto: a.auto === true, months: KEEP.archiveMonths.includes(a.months) ? a.months : BILLING.archiveMonths }; };
+// Idea 24: extra storage, bought by the admin like seats (a yearly subscription of its own for each purchase, through a
+// Payment Link of its own for each size: ORG_PAYMENT_LINKS store50=plink_…, ORG_STORAGE_URLS store50=https://…). Each
+// adds its size in GiB (times its quantity) to the team's room for files, up to LIMITS.storageAddGiB. Prices in USD a year.
+export const ADDON = freeze({
+  sizes: freeze({ store50: 50, store200: 200, store1000: 1000 }),
+  prices: freeze({ store50: 40, store200: 120, store1000: 500 }),
+});
+export const isAddon = kind => Object.prototype.hasOwnProperty.call(ADDON.sizes, kind);
+// The room for files with the extra storage a team counts (`storage`, GiB, as the server's billing answer gives it).
+export const filesQuotaWith = (state, extraSeats, storage) => filesQuota(state, extraSeats) + (state === 'trial' || state === 'unpaid' ? 0 : Math.max(0, Math.floor(Number(storage)) || 0) * GiB);

@@ -21,6 +21,7 @@ import { send, inviteMail, deviceMail, SITE } from './mail.mjs';
 import { removePrefix, removeFile, sweepFiles, chunkSize, chunksOf } from './files.mjs';
 import { hooks } from './index.mjs';
 import { keepOps, noteKeysOk, keepNotes } from './keeping.mjs';
+import { usageOps } from './usage.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -1264,3 +1265,5 @@ export class Team {
 }
 // How long a team keeps things (idea 25): GET/POST …/keep and the alarm's part, in keeping.mjs.
 Object.assign(Team.prototype, keepOps);
+// What each kind of thing takes (idea 24): GET …/space, in usage.mjs.
+Object.assign(Team.prototype, usageOps);

@@ -85,6 +85,7 @@ export const team = {
 // Keeping, the room each kind takes, and the digest (B1: js/org/keeping.js), fetched only when the Team page opens.
 function keepSlot(T, offs) {
   const el = h('div', { class: 'org-keep-slot' });
+  import('../org/storage.js').then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e)); // (idea 24)
   import('../org/keeping.js').then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }

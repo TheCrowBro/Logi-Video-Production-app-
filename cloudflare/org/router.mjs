@@ -26,6 +26,7 @@ export const TABLE = {
   number: R(['POST'], 'team'), ticket: R(['POST'], 'team'), live: R(['GET'], 'ticket'),
   billing: R(['GET'], 'team'), buyTicket: R(['POST'], 'team'), exportAll: R(['GET'], 'team', { bulk: true }), archive: R(['POST'], 'team'), end: R(['POST'], 'team'),
   keep: R(['GET', 'POST'], 'team'), // (B1: keeping.mjs)
+  space: R(['GET'], 'team'), // (B1: usage.mjs)
 };
 const PARAM = { t: 't_[A-Za-z0-9_-]{22}', mid: 'm_[A-Za-z0-9_-]{16}', fid: '[A-Za-z0-9_-]{1,64}', i: '\\d{1,3}', room: 'g|b\\.[A-Za-z0-9_-]{22}' };
 const COMPILED = Object.keys(ROUTES).map(name => {
