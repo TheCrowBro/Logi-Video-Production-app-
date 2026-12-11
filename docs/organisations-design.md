@@ -3551,7 +3551,7 @@ and 134's numbers raised with a note). The personal Vdex's service log is untouc
   `note`, `by` and `bookingId` (the condition's four fields), with the item, the team, its own id and the log entry it
   stood at (`signed: { dev, hn, sig }`, `conditionSigned`). Another device names the writer only when the signature
   checks with that device's key as the verified log gives it (now, or at `hn` for a device since taken out:
-  `sync.signerAt`) and the device is the member's that `by` names; otherwise "writer not confirmed". An entry changed
+  the sync's `stateAt`) and the device is the member's that `by` names; otherwise "writer not confirmed". An entry changed
   after it was written no longer checks: entries stay as written, or are removed. Checked on the device as the log is
   shown (a few signatures, cached); nothing new on the server. An older Vdex takes the field as any other it does not
   know.

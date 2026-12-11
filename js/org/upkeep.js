@@ -16,7 +16,7 @@ import { openForm } from '../form.js';
 import { LOG_KINDS, lastService, serviceState } from '../pages/gear.js';
 import { mayWriteKind, ROOM_GENERAL, roomOfBooking, LIMITS } from './proto.js';
 import { verify } from './keys.js';
-import { signerAt } from './sync.js';
+import { memberOf } from './log.js';
 
 export const CONDITIONS = [['ok', 'In use'], ['repair', 'In repair'], ['retired', 'Retired']];
 export const KINDS = [...LOG_KINDS.filter(k => k[0] !== 'other'), ['damage', '⚠️ Damage'], ['other', '📝 Other']];
@@ -42,6 +42,13 @@ const who = (T, mid) => { const m = mid && T && T.member ? T.member(mid) : null;
 const ENTRY = ['id', 'date', 'kind', 'note', 'by', 'bookingId'], COND = ['condition', 'conditionNote', 'conditionAt', 'conditionBy'];
 const what = (T, gid, o, fields, dev, hn) => ({ t: T.tid, g: gid, ...Object.fromEntries(fields.filter(f => o[f] !== undefined).map(f => [f, o[f]])), dev, hn });
 async function signOf(T, gid, o, fields) { const x = T._, dev = x.me.did, hn = x.head.n; return { dev, hn, sig: await x.me.sign('gear', what(T, gid, o, fields, dev, hn)) }; }
+// The member a device was and its signing key, as the verified log has them now or, for a device since taken out of
+// the team, at log entry n (the sync's stateAt). → { mid, sign } or null.
+async function signerAt(T, did, n) {
+  const x = T._;
+  for (const st of [x.state, Number.isSafeInteger(n) && n !== x.head.n && x.sync ? await x.sync.stateAt(n) : null]) { const mid = st && memberOf(st, did); if (mid) return { mid, sign: st.members[mid].devices[did].sign }; }
+  return null;
+}
 const checked = new Map();   // what was looked at → true (confirmed) or false
 const checkKey = (T, gid, o, fields, mid, s) => JSON.stringify([T.tid, gid, fields.map(f => o[f]), mid, s || null]);
 async function confirmed(T, gid, o, fields, mid, s) {
