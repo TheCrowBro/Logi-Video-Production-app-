@@ -32,6 +32,7 @@ import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, sco
 import { split, foreign } from './split.js';
 import { merge3, MergeError } from './merge3.js';
 import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
+import { verify as verifySig } from './keys.js'; // a check-out's own signature (B3a)
 
 const { ApiError } = api, { CacheError } = idb;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -199,6 +200,16 @@ function makeTeam(x) {
     member(mid) { return t.members().find(m => m.mid === mid) || (x.dir.has(mid) ? { mid, name: x.dir.get(mid).name, email: x.dir.get(mid).email, role: 'member', pages: [], state: 'gone', devices: [] } : null); },
     // The team's departments (B2, idea 8; team:main `depts`): [{ id, name, crew }], as this device last assembled them.
     depts: () => clone(x.depts || []),
+    // A gear item's check-out or check-in (B3a, idea 1: js/org/checkout.js), signed by this device for the item `gid`, and
+    // checked: signed by a device of the member it names, which held Equipment and could write it at the head it names.
+    async gearSign(gid, e) { const body = { ...e, by: x.mid(), d: x.me.did, hn: x.head.n }; return { ...body, sig: await x.me.sign('gout', { t: x.tid, g: gid, ...body }) }; },
+    async gearCheck(gid, e) {
+      try {
+        const { sig, ...body } = e, st = await x.sync.stateAt(body.hn), mid = st && memberOf(st, body.d);
+        if (!mid || mid !== body.by || !scopesOf(st, body.d).includes('gear') || !mayWriteKind(roleOf(st, body.d), 'gear')) return false;
+        return await verifySig(st.members[mid].devices[body.d].sign, 'gout', { t: x.tid, g: gid, ...body }, sig);
+      } catch { return false; }
+    },
     head: () => ({ n: x.head.n, h: x.head.h }),
     on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); x.listeners[event].add(fn); return () => x.listeners[event].delete(fn); },
     notices: () => x.notices.map(n => ({ ...n })),

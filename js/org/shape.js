@@ -96,7 +96,9 @@ const KIND = {
   // A person's emergency contact (emergencyName, emergencyPhone) is PRIVATE (proto.js): split.js never sends it.
   crew: kind({ id, name: line, role: line, phone: line, email: line, link: line, notes: text, shared, updatedAt: stamp }, ['id']),
   gear: kind({ id, name: line, category: line, value: num, serial: line, qty: num, notes: text, location: line, purchased: date, warranty: date, firmware: line, serviceEvery: num, description: text,
-    log: rows({ date, kind: line, cost: num, note: text }), shared, updatedAt: stamp }, ['id']),
+    log: rows({ date, kind: line, cost: num, note: text }), shared, updatedAt: stamp,
+    // Check-out (B3a, idea 1: js/org/checkout.js): the label's code, who has it now, and each check-out and check-in signed.
+    label: str(40), out: or(nil, obj({ id, to: id, at: stamp, due: date, bk: line, by: line })), outLog: rows({ a: v => v === 'out' || v === 'in', to: line, due: date, bk: line, at: stamp, by: line, d: line, hn: num, sig: line }, { max: 200, ided: true }) }, ['id']),
   kit: kind({ id, name: line, description: text, gear: ids(), gearQty: map(num), notes: text, shared, updatedAt: stamp }, ['id']),
   venue: kind({ id, name: line, type: line, address: text, geo: or(nil, obj({ lat: num, lon: num })), contact: line, phone: line, email: line, perms: map(scalar, 200), rules: text, permit: line, permitNotes: text,
     access: text, parking: text, power: text, hospital: text, mapLink: line, checked: date, notes: text, shared, updatedAt: stamp }, ['id']),
