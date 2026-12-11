@@ -810,6 +810,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
     return { bad: bad.join('; '), buttons: root.querySelectorAll('button').length };
   }, scope);
   const VIEWS = ['the card on the booking page', 'the editor on a new palette', 'the editor on a stored palette', 'the Scenes sheet', 'Copy from another booking', 'the stripboard page'], bad = VIEWS.map(() => []), seenButtons = VIEWS.map(() => 0);
+  let rowBtn = null;
   const note = async (i, at, scope) => { const m = await fit(scope); if (m.bad) bad[i].push(`${at}: ${m.bad}`); seenButtons[i] = Math.max(seenButtons[i], m.buttons); };
   for (const text of ['large', 'xlarge']) for (const width of [320, 360]) {
     const at = `${text} ${width}`, last = text === 'xlarge' && width === 320;
@@ -827,9 +828,12 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
     await openScenes('pC'); await note(3, at); if (last) await shot('palette-scenes-320-xlarge'); await shut();
     await page.locator(`${card} [data-fk="pal-copy"]`).click(); await page.waitForSelector('.sheet .pal-from'); await sleep(150); await note(4, at); if (last) await shot('palette-copy-from-320-xlarge'); await shut();
     await openBoard(page); await page.waitForSelector('.sb-page .sb-board'); await sleep(250); await note(5, at, '.sb-page');
+    // whatever the font, a button with more words than its row holds wraps them: measured with a label no font fits on one line
+    if (last) rowBtn = await page.evaluate(() => { const b = document.querySelector('.sb-page .sb-tools .btn'), was = b.textContent; b.textContent = '📄 Scenes from a script, with a label that is longer than the row'; const r = b.getBoundingClientRect(), m = { right: Math.round(r.right), page: document.documentElement.scrollWidth, inner: innerWidth, high: Math.round(r.height) }; b.textContent = was; return m; });
     if (last) { await page.evaluate(() => window.scrollTo(0, 0)); await shot('palette-board-320-xlarge'); await page.evaluate(() => document.getElementById('sb-shots').scrollIntoView({ block: 'start' })); await page.evaluate(() => scrollBy(0, -70)); await shot('palette-board-section-320-xlarge'); }
     await page.locator('.sb-page .page-head .back-btn').click(); await page.waitForSelector('.bk-detail'); await sleep(200);
   }
+  ok('the stripboard page at 320 px in Extra large text: a button whose words are wider than its row wraps them, and the page is no wider than the screen', !!rowBtn && rowBtn.right <= rowBtn.inner && rowBtn.page <= rowBtn.inner && rowBtn.high > 60, JSON.stringify(rowBtn));
   for (const [i, view] of VIEWS.entries()) ok(`${view}: at 320 and 360 px in Large and Extra large text, nothing is wider than the screen and every button and field is at least 44 px high`, bad[i].length === 0 && seenButtons[i] > 2, bad[i].join(' | ') || `${seenButtons[i]} buttons`);
   await page.evaluate(() => { document.documentElement.dataset.text = 'normal'; }); await page.setViewportSize({ width: 360, height: 800 }); await sleep(200);
   // The chosen chip, in the dark theme and the light. It wears the theme's own button colours (--accent and --accent-ink,

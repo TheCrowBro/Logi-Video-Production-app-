@@ -331,6 +331,8 @@ button, .btn, a.btn, .chip, .check, .day, .tab, summary { touch-action: manipula
 .card.tap { min-height: var(--hit); }
 .req { color: var(--danger); }
 .actions .btn, .card-row .btn { flex: none; }
+/* a button whose words are wider than its row wraps them instead of pushing the page sideways (1.7.12) */
+.actions .btn { max-width: 100%; }
 .actions { gap: 10px; }
 .card .actions .btn { flex: 1 1 auto; justify-content: center; }
 @media (min-width: 560px) { .card .actions .btn { flex: 0 0 auto; } }
