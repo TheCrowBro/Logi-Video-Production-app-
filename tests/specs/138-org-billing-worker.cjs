@@ -164,7 +164,13 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
     const pass = 'a passphrase made up for spec 138', ownerFile = await codes.createKeyFile({ kid: 1, passphrase: pass, label: 'owner', iterations: 2000 }), spareFile = await codes.createKeyFile({ kid: 9, passphrase: pass, label: 'spare', iterations: 2000 }), shopPair = await codes.newKeyPair(), strangerPair = await codes.newKeyPair();
     const KEYS = { 1: ownerFile.publicKey, 2: shopPair.publicKey, 9: spareFile.publicKey };
     const owner = await codes.openKeyFile(ownerFile, pass), shopKey = await codes.importPrivate(codes.b64u.enc(shopPair.pkcs8)), strangerKey = await codes.importPrivate(codes.b64u.enc(strangerPair.pkcs8));
-    const ROOMY = { authStartMs: 0, codesPerTrialTeamDay: 1000, codesPerAddressDay: 100, codesPerAddressHour: 100 };
+    // The weekly licence check (check.mjs, specs 150-156) first runs at a random moment of a team's first week, and
+    // then every 7 days at that moment; it is one more thing a team's alarm comes back for. Left random here it would
+    // now and then fall just before a billing deadline this spec reads off the team's alarm (an hour after a failed
+    // look at Stripe, a day and a minute after a ticket's use), and the alarm would rightly be set for the check
+    // instead. Here it is first due a century on, past every day this spec moves the clock to, so the team's alarm is
+    // billing's alone and each such deadline is measured exactly.
+    const ROOMY = { authStartMs: 0, codesPerTrialTeamDay: 1000, codesPerAddressDay: 100, codesPerAddressHour: 100, checkFirstMs: 100 * YEAR };
     const S = standIn(apiKey);
     const open = async (o = {}) => { const h = await startOrg({ root: ROOT, keys: KEYS, outbound: S.handle, ...o }); stops.push(h); return h; };
     const sign = (raw, secret, t) => 't=' + t + ',v1=' + crypto.createHmac('sha256', secret).update(t + '.' + raw).digest('hex');
