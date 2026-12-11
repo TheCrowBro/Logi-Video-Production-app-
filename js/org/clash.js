@@ -22,6 +22,9 @@ export function meet(a, b) {
   if ([s1, e1, s2, e2].some(v => v === null) || e1 <= s1 || e2 <= s2) return true;
   return s1 < e2 && s2 < e1;
 }
+// The time a booking takes on day d, in minutes [from, to): its times when it is that one day with times that make
+// sense (as meet() reads them), otherwise all of it.
+const span = (b, d) => { const s = mins(b.start), e = mins(b.end); return b.date === d && endOf(b) === d && s !== null && e !== null && e > s ? [s, e] : [-Infinity, Infinity]; };
 // Does a booking count at all? A date, and not cancelled or archived.
 export const counts = b => isObj(b) && typeof b.id === 'string' && typeof b.date === 'string' && DAY.test(b.date) && !DEAD.includes(b.status);
 const ids = (b, k) => (Array.isArray(b[k]) ? b[k].filter(x => typeof x === 'string') : []);
@@ -43,11 +46,15 @@ export function find(booking, { bookings = [], gear = [], crew = [], seen = null
   for (const id of new Set(ids(booking, 'gear'))) {
     const g = byId.get(id); if (!g) continue;
     const on = others.filter(o => ids(o, 'gear').includes(id)), have = qtyOf(g);
-    // the most needed on any one day of this booking: a day on which another one starts, or its own first day
+    // the most needed at any one time of this booking: on a day on which another one starts, or its own first day, at
+    // a time at which one starts (two others on that day that do not meet each other are never out at once)
     let need = 0, worst = [];
     for (const d of new Set([booking.date, ...on.map(o => o.date).filter(d => d > booking.date && d <= endOf(booking))])) {
-      const that = on.filter(o => o.date <= d && d <= endOf(o)), n = usedOf(booking, id) + that.reduce((s, o) => s + usedOf(o, id), 0);
-      if (n > need) { need = n; worst = that; }
+      const that = on.filter(o => o.date <= d && d <= endOf(o)), [s0, e0] = span(booking, d);
+      for (const t of new Set([s0, ...that.map(o => span(o, d)[0]).filter(t => t > s0 && t < e0)])) {
+        const at = that.filter(o => { const [s, e] = span(o, d); return s <= t && t < e; }), n = usedOf(booking, id) + at.reduce((s, o) => s + usedOf(o, id), 0);
+        if (n > need) { need = n; worst = at; }
+      }
     }
     if (need > have) out.gear.push({ id, name: String(g.name || 'An item'), need, have, with: worst.map(name) });
     if (CONDITIONS[g.condition] && endOf(booking) >= today) out.cond.push({ id, name: String(g.name || 'An item'), condition: g.condition });

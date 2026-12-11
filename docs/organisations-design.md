@@ -3523,7 +3523,7 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
 device's own copy of the team (`find(booking, { bookings, gear, crew })`): no request, no record, no server change.
 
 - **Gear**: an item on overlapping bookings is double-booked only when, on one day of this booking, more units are
-  needed than `qty` (the peak over the days another booking starts, not the sum of every overlap). **Crew**: the same
+  needed than `qty` (the peak over the days another booking starts and, on one day, the times one starts: not the sum of every overlap). **Crew**: the same
   crew card on two overlapping bookings, whoever put it there (one by one, Add a department, a freelancer's card).
   On one and the same day, two bookings whose start and end times are both given and do not meet do not clash.
 - Cancelled bookings and the Archived stage do not count; one archived under §14 is on no list. Edit days do not count

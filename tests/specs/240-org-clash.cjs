@@ -52,6 +52,17 @@ const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.ge
     ok('on one day, bookings whose times do not meet do not clash (9–12 and 13–17); one across both clashes with each', r.bk6.crew.join() === 'c2 bk8' && r.bk8.crew.join() === 'c2 bk6+bk7', r);
     ok('equipment in repair or retired on a booking not yet over is said; on a past booking it is not', r.bk8.cond.join() === 'g2 repair,g3 retired' && r.bk9.cond.length === 0, r);
 
+    // Two others on the same day that do not meet each other are never out at once: the peak is over the times.
+    const peak = await b.page.evaluate(() => {
+      const C = O.C, g = [{ id: 'q', name: 'Panel', qty: 2 }], bk = (id, o) => ({ id, title: id, status: 'Confirmed', date: '2031-05-05', gear: ['q'], ...o });
+      const all = [bk('A'), bk('B', { start: '09:00', end: '12:00' }), bk('C', { start: '13:00', end: '17:00' })], f = (id, list) => C.find(list.find(x => x.id === id), { bookings: list, gear: g }).gear.map(x => x.need + '/' + x.have + ' ' + x.with.map(w => w.id).join('+'));
+      const more = [...all, bk('D', { start: '11:00', end: '14:00' })], multi = [bk('M', { endDate: '2031-05-06' }), bk('N', { start: '09:00', end: '10:00' }), bk('P', { date: '2031-05-06', start: '09:00', end: '10:00' })];
+      return { A: f('A', all), B: f('B', all), Dm: f('A', more), D: f('D', more), M: f('M', multi) };
+    });
+    ok('an item owned twice, on one day all day and on two others 9–12 and 13–17: never 3 out at once, so no clash', peak.A.length === 0 && peak.B.length === 0, peak);
+    ok('…one more at 11–14 meets the morning one and the afternoon one: 3 needed (at 11:00 or 13:00), never 4', ['3/2 B+D', '3/2 C+D'].includes(peak.Dm.join()) && peak.D.join() === '3/2 A+B', peak);
+    ok('…over two days, the others on different days each count only on their own day', peak.M.length === 0, peak);
+
     /* ---- a whole department, and what a device cannot see ---- */
     const dept = await a.page.evaluate(async () => {
       const Dm = await import('./js/org/depts.js'); const d = await Dm.save(O.team, { name: 'Lighting', crew: ['c1'] }); await O.settle();
