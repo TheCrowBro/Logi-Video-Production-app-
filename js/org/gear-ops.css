@@ -10,3 +10,6 @@
 .org-gear-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line, rgba(128,128,128,.3)); }
 .org-gear-list > li > span { flex: 1 1 12em; }
 .org-gear-list > li.late strong { color: var(--danger); }
+/* A button keeps its words on one line where styles.css says .actions .btn { flex: none }: "Check out a booking’s gear…"
+   is wider than a 320 or 360 px screen in Extra large text. Here a button may shrink to the row and its words wrap. */
+.org-gear-ops .btn, .org-gout .btn, .org-gear-list .btn { flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; }
