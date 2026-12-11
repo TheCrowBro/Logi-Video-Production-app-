@@ -127,6 +127,11 @@ const MORE = {
   booking: b => (b.endDate && dayOf(b.endDate) - dayOf(b.date) > 5 * 366 * 864e5 ? 'endDate' : null), // not more than 5 years after the start
 };
 
+// The insurance and asset report's fields (B3, idea 22: js/org/asset-report.js): what one item was bought for, and the
+// policy that covers an item or a kit (an insurance record's id). Kept apart from the tables above for a clean merge.
+Object.assign(KIND.gear.fields, { price: num, policy: or(nil, str(128)) });
+Object.assign(KIND.kit.fields, { policy: or(nil, str(128)) });
+
 // check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
 // the field that did not pass (for the Problems list; never shown as a reason to trust anything).
 export function check(kind, body) {

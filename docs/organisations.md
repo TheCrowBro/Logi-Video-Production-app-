@@ -554,6 +554,19 @@ they wait for it to open.
   Costs logged with an older Vdex stay in the item until then (members with Equipment hold them but are not shown
   them); the first device with Money then moves them to Money by itself.
   Admins are reminded of what is due when the team opens.
+- **Reports** (Team page, the admin's). **Insurance and assets** lists every item of the team's equipment with its
+  serial number, the day it was bought, what was paid (type it in the report's Paid column, on a device that holds Money,
+  or bring it in with a Purchase price column of a list you import), its replacement value, its condition, who has it now and the
+  insurance policy that covers it; link an item or a whole kit to one of the team's policies right there (a kit covers
+  only as many of an item as it holds: 2 of your 4 lights leave 2 uncovered). Items no policy
+  in force covers are marked, with totals by category and by policy. Filter by the day bought and by condition, save it
+  as a spreadsheet (CSV) or print it. It is worked out on your device: nothing about it is sent anywhere. What was paid
+  and the replacement value are kept with each item, so everyone whose pages include Equipment can read them, Money
+  or not; the report shows its figures only with Money. The privacy notice says so (asset-report).
+  **How things are used** (the admin and members with Bookings; never freelancers or guests): for a period you choose,
+  how many days each item was booked and checked out, by item and category, the most and least used and the idle ones;
+  the days each person was crewed, by person and department; and bookings by month and status, with small charts and a
+  spreadsheet (CSV). A member sees only what their pages show them.
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

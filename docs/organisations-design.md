@@ -3621,6 +3621,41 @@ and 134's numbers raised with a note). The personal Vdex's service log is untouc
   notice on the Equipment page (with what is in repair); an admin is told by a toast as the team opens, at most every
   three days. Equipment in repair or retired is said on a booking (§15.10).
 
+### 15.12 Reports: insurance and assets, and how things are used (B3c, ideas 22 and 6)
+
+`js/org/reports.js` (the Team page's **Reports** card, fetched by `import()` when the page opens, not for a freelancer or
+guest) offers each report this device may draw; each is fetched only when opened. Both are worked out on the device from
+the team's records it holds: no route, no request and nothing stored on the server for them (§16.3).
+
+- **Insurance and assets** (`js/org/asset-report.js`, spec 250): the admin's, on a device holding Equipment and
+  Insurance (`mayAssets`). Every item with its serial, the day bought (`purchased`), what was paid for one (`price`, new:
+  typed in the report's Paid column, `setPrice`, only where the device holds Money; and read from an imported list's
+  purchase-price column when another column gives the value, js/gear-columns.js; not on the Equipment form, which is a
+  start-up module with no budget left, spec 50),
+  its replacement value (`value`), its condition (track B3b's `condition`, read defensively: absent or unknown is OK),
+  who has it now (track B3a's `out.to`, by the member's name; absent is nobody) and the policy that covers it: an item's
+  own `policy` (new: an insurance record's id), else that of a kit it is in (`kit.policy`, new), for only as many units as
+  the kit holds (its `gearQty`, none named: 1; two kits' units are never added, as kits may share them). A policy past its renewal
+  date, or one that is gone, covers nothing, and the item is flagged. Totals by category and by policy (a policy whose sum
+  insured is below its items' value is marked) and the items not covered. Filters: bought between two days (an item with
+  no day is then left out) and condition. **Spreadsheet (CSV)** (a cell a spreadsheet would run as a formula is saved as
+  text) and **Print** (`printElement`, the browser's print dialog). The links are made in the report (a select per item
+  and per kit): each is one ordinary write of that record. The new fields are let through by an older Vdex's `shape.js`
+  (fields it does not know, §8.6) and kept by its writes; this build checks `price` as a number and `policy` as an id.
+- **How things are used** (`js/org/use-report.js`, spec 251): the admin and members holding Bookings (`mayUse`), never a
+  freelancer or guest. For a period (Last 30 days, Last 3 months, the default, This year, Last 12 months, or two days):
+  bookings per month (a booking running into the period counts in its first month) and by status; with Equipment, each
+  item's days booked (each unit a booking takes, a cancelled booking none, clipped to the period), its days checked out
+  (track B3a's `outLog`, each `out` until the next `in`, and `out` still held until now; read defensively) and its use
+  (days booked against the period's days for every unit owned), by item and by category, the five most and least used
+  and the idle items; with Crew, each crew card's days and bookings, and each department's person-days (its crew group,
+  §15.6). A part the member's pages do not give is not worked out, and the sheet says which. Small horizontal bar charts
+  drawn in SVG (`bars()`: one colour, a tooltip a bar, the numbers in the table beside), and a CSV. No money.
+- **Money.** What was paid and what an item is worth are drawn and saved only where the device holds Money (an admin's
+  always does): without it the report has no figure, the CSV no money column. `price` is kept on the gear record, under
+  the Equipment key, as `value` is (§8.2: equipment values are not Money), so anyone holding Equipment can read both;
+  the privacy notice says so (asset-report). The Money gate is the report's and its Paid column's, not the record's.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -3795,6 +3830,11 @@ What B3b adds (recalculated 11 December 2026 with the same prices; one team amon
   +0.00 with 20 entries with costs a day (about 0.74); paid at its caps and heavy worst unchanged, because the day's
   write budget and a sync's 800 records are already their caps (paid about 40, against about 83 it pays; heavy worst
   for reads about 105, and for writes about 761, against about 1,750).
+
+What B3c's reports add (recalculated 11 December 2026 with the same prices): nothing. **The insurance and asset report
+and the utilisation report (ideas 22 and 6, §15.12)** are worked out on the device from records it already holds: no
+route, request, row, alarm or email of their own; linking an item or a kit to a policy is an ordinary push of that
+record. Every figure above is unchanged (+0.00).
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
