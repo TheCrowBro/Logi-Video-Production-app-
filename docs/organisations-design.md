@@ -3562,6 +3562,65 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
 - **Cost.** No route and no server work of its own: a check-out is one item of an ordinary push, within the write
   budget (§10.8); an item's history adds at most about 16 KB to its sealed record, within the team's text quota.
 
+### 15.10 Double-booking warnings (B3, idea 14)
+
+`js/org/clash.js` (spec 240), fetched as a team opens (`shell.js`), never in the person's own Vdex. Pure work on the
+device's own copy of the team (`find(booking, { bookings, gear, crew })`): no request, no record, no server change.
+
+- **Gear**: an item on overlapping bookings is double-booked only when, on one day of this booking, more units are
+  needed than `qty` (the peak over the days another booking starts and, on one day, the times one starts: not the sum of every overlap). **Crew**: the same
+  crew card on two overlapping bookings, whoever put it there (one by one, Add a department, a freelancer's card).
+  On one and the same day, two bookings whose start and end times are both given and do not meet do not clash.
+- Cancelled bookings and the Archived stage do not count; one archived under §14 is on no list. Edit days do not count
+  (as `gearClash()`).
+- **Condition** (B3b's field, §15.11): equipment `repair` or `retired` on a booking that is not over is said.
+- **Names**: another booking is named only if the device may show it (`seen`), else "another booking"; a crew card the
+  device cannot open (no Crew page) is "Someone on the crew"; equipment it cannot open is not judged.
+- **Where**: the shell's `booking` hook puts the warning under the booking's summary; the booking editor's Save calls
+  the shell's `booking-save` (one line in `js/pages/bookings.js`, 177 start-up bytes, spec 50 and 134's numbers raised
+  with a note), which asks with a sheet (Change it: the form again with what was typed; Save anyway) only when the
+  change brings a clash the saved booking did not have.
+
+### 15.11 The maintenance and damage log (B3, idea 15)
+
+`js/org/upkeep.js` (spec 241), loaded by the shell when a team's Equipment page asks (`window.logiHook` 'gear-log',
+'gear-card', 'gear-page', 'gear-line': four calls in `js/pages/gear.js` and `bookings.js`, 187 start-up bytes, spec 50
+and 134's numbers raised with a note). The personal Vdex's service log is untouched; in a team the 🔧 opens this one.
+
+- **In the item's record** (`gear:`, Equipment key; every version signed, §8.3): the log `log[]` (the personal kinds and
+  `damage`; each entry `by` its writer's member id, `bookingId` when reported from a booking, `photo`), `condition`
+  (`ok`, `repair`, `retired`; with `conditionNote`, `conditionAt`, `conditionBy`), and reminders `serviceDue` (a date),
+  `serviceDays`, `serviceUses` beside the personal `serviceEvery` months. Anyone who may write Equipment (an admin, a
+  member with the page; never a guest or freelancer) writes them. Any of them writes the whole record, so who wrote an
+  entry, or set the condition, is signed apart (`SIGN.gear`): the writing device signs the entry's `id`, `date`, `kind`,
+  `note`, `by` and `bookingId` (the condition's four fields), with the item, the team, its own id and the log entry it
+  stood at (`signed: { dev, hn, sig }`, `conditionSigned`). Another device names the writer only when the signature
+  checks with that device's key as the verified log gives it (now, or at `hn` for a device since taken out:
+  the sync's `stateAt`) and the device is the member's that `by` names; otherwise "writer not confirmed". An entry changed
+  after it was written no longer checks: entries stay as written, or are removed. Checked on the device as the log is
+  shown (a few signatures, cached); nothing new on the server. An older Vdex takes the field as any other it does not
+  know.
+- **Costs are money**: `MONEY_SPLIT.gear` moves each entry's `cost` into the item's money part `gmoney:<gear id>` under
+  the Money key, so a member without Money, a guest or a freelancer never holds it, and a cost in the core is dropped
+  and said (as a booking's). An older Vdex refuses a kind it does not know, so a device's record says `reads: 4`
+  (`GEAR_READS`) and a cost is written only once every admin's and member's device of the team says so (`t.gearReady`;
+  until then no Cost box, and a cost given is not written). Every Vdex before this one kept an entry's cost in the
+  item's record, and an older one in the team still does: while the item has no money part, such a cost is not taken
+  for one planted. A device with Money shows it, a device without drops it from what it shows (`join`), every edit
+  keeps it where it was (`split.keepRows` in `changed()`: nothing else may hold it yet, and a member without Money never
+  saw it), and once the team is `gearReady` the first device with Money that may write Equipment looks at the record
+  again (sync.js assemble) and moves the costs into `gmoney:`. Only after that is a cost in the record planted: dropped
+  and said. Until it is moved the devices of members with Equipment hold it sealed and do not show it (the privacy
+  notice's `pages-keys` says so).
+- **Report damage** (the item's card, its log, a booking's gear list): a note, and an optional photo; the item is set to
+  `repair` and a `damage` entry is added. The photo goes through Make smaller (`image.prepare`, the team's level) and the
+  chat's sealed files (`files.upload`), in a message in the booking's chat (from a booking) or the general chat; the
+  entry keeps the message's room and id and a thumbnail of at most 8,000 bytes (the newest 30 in a record).
+- **Reminders**: what is due by a date, every N days (from the last service, or the purchase), or every N uses (bookings
+  with the item, not cancelled or archived, that ended since the last service) is said on the item's card and in a
+  notice on the Equipment page (with what is in repair); an admin is told by a toast as the team opens, at most every
+  three days. Equipment in repair or retired is said on a booking (§15.10).
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -3726,6 +3785,16 @@ What B2's activity log adds (recalculated 10 December 2026 with the same prices;
   (about 41, against about 83 it pays); paid worst, every message with files +5.80 (about 71, against about 83 it
   pays); heavy worst +0.63 for reads (about 105) and +5.80 for writes (about 761, against about 1,750 it pays); an
   unpaid trial about 2.90 for its life.
+
+What B3b adds (recalculated 11 December 2026 with the same prices; one team among a thousand):
+
+- **Double-booking warnings (idea 14, §15.10)**: worked out on the device; no request, row or route. +0.00.
+- **The maintenance and damage log (idea 15, §15.11)**: no route or table of its own. An entry's cost is a record of
+  its own (`gmoney:`), so an entry with a cost is one more record in a push (3 rows written, one item of the day's
+  write budget) and one more changed record for the syncs after it; a damage photo is a chat file and message. Usual
+  +0.00 with 20 entries with costs a day (about 0.74); paid at its caps and heavy worst unchanged, because the day's
+  write budget and a sync's 800 records are already their caps (paid about 40, against about 83 it pays; heavy worst
+  for reads about 105, and for writes about 761, against about 1,750).
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

@@ -132,6 +132,7 @@ export const gear = {
           h('button', { class: S.view === 'items' ? 'on' : '', role: 'tab', 'aria-selected': S.view === 'items', onclick: () => { S.view = 'items'; draw(); } }, `Items (${db.gear.reduce((s, g) => s + qtyOf(g), 0)})`),
           h('button', { class: S.view === 'kits' ? 'on' : '', role: 'tab', 'aria-selected': S.view === 'kits', onclick: () => { S.view = 'kits'; draw(); } }, `Kits (${db.kits.length})`)),
         S.view === 'kits' ? kitsView(sym) : [
+        window.logiHook?.('gear-page'), // (a team's notice: B3, idea 15)
         serviceAlerts().length > 0 && h('div', { class: 'warn small' }, h('strong', null, '🔧 Due: '), serviceAlerts().map(x => `${x.g.name} (${x.states.map(st => st.text.toLowerCase()).join(', ')})`).join(' · ')),
         db.gear.length > 0 && h('div', { class: 'stats' },
           stat(units, 'items'), stat(money(total, sym), 'total value'), stat(out, 'booked ahead')),
@@ -225,9 +226,10 @@ function card(g, today, sym) {
       // phone, large text) they take the line below it as one (.gear-acts in styles.css).
       h('div', { class: 'gear-acts' },
         h('span', { class: 'pill ' + (ahead.length ? 'st-confirmed' : 'st-delivered') }, ahead.length ? `${ahead.length} booked` : 'Free'),
-        h('button', { class: 'icon-btn', 'aria-label': 'Service log for ' + g.name, title: 'Service log', onclick: () => serviceSheet(g) }, '🔧'),
+        h('button', { class: 'icon-btn', 'aria-label': 'Service log for ' + g.name, title: 'Service log', onclick: () => window.logiHook?.('gear-log', g) || serviceSheet(g) }, '🔧'),
         h('button', { class: 'icon-btn', 'aria-label': 'Edit ' + g.name, onclick: () => edit(g) }, '✎'))),
     serviceState(g).map(st => h('div', { class: (st.level === 'due' ? 'warn' : 'note') + ' small' }, (st.level === 'due' ? '⚠ ' : '⏰ ') + st.text)),
+    window.logiHook?.('gear-card', g),
     ahead.length > 0 && h('ul', { class: 'bk-list' }, ahead.slice(0, 5).map(b => h('li', null, h('b', null, fmtShort(b.date) + (endOf(b) > b.date ? ' – ' + fmtShort(endOf(b)) : '')), (usedQty(b, g.id) > 1 ? ` ×${usedQty(b, g.id)}` : ''), ' — ', b.title, b.client && h('span', { class: 'muted' }, ` (${b.client})`)))),
     past > 0 && h('div', { class: 'muted small' }, `Used on ${past} past shoot${past > 1 ? 's' : ''}`),
     g.notes && h('div', { class: 'muted small prewrap' }, g.notes)), 'item', g.name, () => remove('gear', g.id));

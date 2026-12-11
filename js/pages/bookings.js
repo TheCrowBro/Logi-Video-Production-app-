@@ -64,11 +64,11 @@ export const bookings = {
   },
 };
 
-function editBooking(b, go) {
+function editBooking(b, go, vals = b) {
   const isNew = !b.id;
   openForm({
     title: isNew ? 'New booking' : 'Edit booking',
-    values: b,
+    values: vals,
     fields: [
       { key: 'title', label: 'Project', required: true, placeholder: 'e.g. Brand film for…' },
       { key: 'client', label: 'Client' },
@@ -92,7 +92,9 @@ function editBooking(b, go) {
     ],
     // An end date before the start date is a slip of the finger, and is said so on the box instead of being thrown away.
     validate: v => (v.endDate && v.date && v.endDate < v.date ? { key: 'endDate', message: 'The end date is before the start date' } : null),
-    onSave: v => {
+    // (a team's shell may ask first: B3, idea 14)
+    onSave: function save(v, ok) {
+      if (!ok && window.logiHook?.('booking-save', v, b, () => save(v, 1), () => editBooking(b, go, v))) return;
       const item = { ...v, id: v.id || uid() };
       if (item.breakMinutes === '' || item.breakMinutes == null) delete item.breakMinutes;
       if (!item.endDate || item.endDate <= item.date) delete item.endDate;
@@ -275,7 +277,7 @@ function detail(go) {
               const c = gearClash(b, g.id);
               return h('div', { class: 'card-row gear-line' + (c.length ? ' clash' : '') },
                 h('span', null, g.name, usedQty(b, g.id) > 1 && h('b', { class: 'qty' }, ` ×${usedQty(b, g.id)}`), c.length > 0 && h('em', { class: 'clash-note' }, ' ⚠ also on: ' + c.map(x => x.title).join(', '))),
-                h('span', { class: 'muted' }, [g.location && '📍 ' + g.location, g.serial].filter(Boolean).join(' · ')));
+                h('span', { class: 'muted' }, [g.location && '📍 ' + g.location, g.serial].filter(Boolean).join(' · ')), window.logiHook?.('gear-line', g, b));
             }))), stay)
           : h('p', { class: 'muted' }, 'No equipment selected.'),
         gear.length > 0 && h('div', { class: 'muted small' }, `Kit value on this shoot: ${(db.profile.currency || '$')}${total.toLocaleString()}`),

@@ -539,6 +539,21 @@ they wait for it to open.
   only when Use the camera is tapped; nothing of the picture leaves the device) or a typed code, and offers Check in
   or Check out; with a booking's gear list open, it ticks the item Out, then In. The privacy notice says all this
   (gear-checkout, gear-labels, gear-camera).
+- **Double-booking warnings.** In a team, a booking whose dates overlap another that needs the same item (more of it
+  than the team owns on one day) or the same crew card (a whole department or a freelancer's card included) says so
+  under its summary, and the booking editor asks before saving a change that brings a new clash (Change it, or Save
+  anyway). Equipment in repair or retired on a booking is said too. Cancelled bookings and those at the Archived stage
+  do not count. It is worked out on each device from what it holds: nothing new is sent or stored, and a booking or
+  person the device cannot see is not named.
+- **Maintenance and damage log.** In a team, each item's 🔧 log keeps services, repairs and damage with who wrote each
+  (signed by their device: an entry that names someone else, or was changed afterwards, says "writer not confirmed"),
+  the booking it happened on and a photo; its condition (in use, in repair, retired); and service reminders (a date,
+  every so many months or days, or every so many uses). **Report damage** (on the item, or on a booking's gear list)
+  marks it in repair; its photo is made smaller and sent in that booking's chat, or the general chat. Costs are Money:
+  only those with the Money page see them, and they can be kept only once every device of the team runs this Vdex.
+  Costs logged with an older Vdex stay in the item until then (members with Equipment hold them but are not shown
+  them); the first device with Money then moves them to Money by itself.
+  Admins are reminded of what is due when the team opens.
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

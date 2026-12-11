@@ -68,6 +68,7 @@ const rows = (fields = {}, { max = 5000, ided = false } = {}) => v => Array.isAr
 
 /* ---------------------------------------------------- kinds ---------------------------------------------------- */
 const shared = or(nil, obj({ rows: map(ids(20000)), by: line, at: stamp }));
+const signed = or(nil, obj({ dev: str(128), hn: num, sig: str(128) }));   // (who wrote an equipment log entry, B3: js/org/upkeep.js)
 const doc = or(nil, obj({ number: line, date, until: date, due: date, lines: rows({ desc: text, qty: num, price: num, unit: line }), taxRate: num, taxLabel: line, notes: text, status: line, deposit: num, payments: rows({ date, amount: num, method: line, note: text }), calc: num, updatedAt: stamp }));
 const note = { frames: num, text, at: line, kind: line, take: num, upd: stamp, rate: scalar, quote: text, start: num, end: num, dur: num };
 const profile = { name: line, business: line, title: line, phone: line, email: line, website: line, location: line, currency: str(20), bio: text, updatedAt: stamp };
@@ -97,9 +98,11 @@ const KIND = {
   // A person's emergency contact (emergencyName, emergencyPhone) is PRIVATE (proto.js): split.js never sends it.
   crew: kind({ id, name: line, role: line, phone: line, email: line, link: line, notes: text, shared, updatedAt: stamp }, ['id']),
   gear: kind({ id, name: line, category: line, value: num, serial: line, qty: num, notes: text, location: line, purchased: date, warranty: date, firmware: line, serviceEvery: num, description: text,
-    log: rows({ date, kind: line, cost: num, note: text }), shared, updatedAt: stamp,
+    log: rows({ date, kind: line, cost: num, note: text, by: line, bookingId: line, photo: or(nil, obj({ thumb: str(16000), room: line, msg: line })), signed }), shared, updatedAt: stamp,
     // Check-out (B3a, idea 1: js/org/checkout.js): the label's code, who has it now, and each check-out and check-in signed.
-    label: str(40), out: or(nil, obj({ id, to: id, at: stamp, due: date, bk: line, by: line })), outLog: rows({ a: v => v === 'out' || v === 'in', to: line, due: date, bk: line, at: stamp, by: line, d: line, hn: num, sig: line }, { max: 200, ided: true }) }, ['id']),
+    label: str(40), out: or(nil, obj({ id, to: id, at: stamp, due: date, bk: line, by: line })), outLog: rows({ a: v => v === 'out' || v === 'in', to: line, due: date, bk: line, at: stamp, by: line, d: line, hn: num, sig: line }, { max: 200, ided: true }),
+    // (B3, idea 15: its condition, who set it and why, and its service reminders; js/org/upkeep.js)
+    condition: line, conditionNote: text, conditionAt: stamp, conditionBy: line, conditionSigned: signed, serviceDue: date, serviceDays: num, serviceUses: num }, ['id']),
   kit: kind({ id, name: line, description: text, gear: ids(), gearQty: map(num), notes: text, shared, updatedAt: stamp }, ['id']),
   venue: kind({ id, name: line, type: line, address: text, geo: or(nil, obj({ lat: num, lon: num })), contact: line, phone: line, email: line, perms: map(scalar, 200), rules: text, permit: line, permitNotes: text,
     access: text, parking: text, power: text, hospital: text, mapLink: line, checked: date, notes: text, shared, updatedAt: stamp }, ['id']),
@@ -117,6 +120,7 @@ const KIND = {
   bmoney: kind({ quote: doc, invoice: doc, quoteGoneAt: stamp, invoiceGoneAt: stamp, budget: or(nil, obj({ lines: rows({ desc: text, cat: line, unit: line, qty: num, rate: num, actual: num, supplier: line, note: text }), updatedAt: stamp })),
     rows: only(Object.fromEntries(Object.entries(MONEY_SPLIT.booking.rows).map(([list, fields]) => [list, moneyRows(fields)]))), updatedAt: stamp }, [], true),
   cmoney: kind({ rate: num, rateUnit: str(20), updatedAt: stamp }, [], true),
+  gmoney: kind({ rows: only({ log: moneyRows(['cost']) }), updatedAt: stamp }, [], true), // (B3, idea 15)
 };
 // Rules a table cannot say.
 const MORE = {

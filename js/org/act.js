@@ -26,6 +26,7 @@ export function titleOf(x, rid, body) {
   const kind = kindOf(rid), b = body || {};
   if (kind === 'bmoney') return clip((bodyOf(x, 'booking:' + idOf(rid)) || {}).title, ACT.title);
   if (kind === 'cmoney') return clip((bodyOf(x, 'crew:' + idOf(rid)) || {}).name, ACT.title);
+  if (kind === 'gmoney') return clip((bodyOf(x, 'gear:' + idOf(rid)) || {}).name, ACT.title); // (B3, idea 15)
   return clip(b.title || b.name || b.label || b.business || b.email || '', ACT.title);
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);

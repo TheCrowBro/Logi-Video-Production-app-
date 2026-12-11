@@ -110,7 +110,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'members-see': { sec: '§3.3 (DOC-8)', code: [has(P, /log: '\/t\/:t\/log',/), has(MEM, /m\.devices\.length/)] },
     'own-vdex': { sec: '§5.1, §5.2', code: [has(P, /idb: 'logi-team',/), has('js/store.js', /export function showSpace\(next\)/)] },
     contact: { sec: '§21.1', code: [] },
-    'pages-keys': { sec: '§13.2', code: [has(P, /export const scopesFor = \(role, pages, chat = false\) =>/), has(LOGJS, /pages/), has(P, /arch: 'bookings',/)] },
+    'pages-keys': { sec: '§13.2, §15.10', code: [has(P, /export const scopesFor = \(role, pages, chat = false\) =>/), has(LOGJS, /pages/), has(P, /arch: 'bookings',/), has(P, /gear: \{ into: 'gmoney', fields: \[\], rows: \{ log: \['cost'\] \} \}/), has(P, /gmoney: 'money',/), has('js/org/sync.js', /if \(money\) rec = keepRows\(kind, rec, body\)/), has('js/org/sync.js', /for \(const rid of legacy\) raw\.set\(rid, ''\)/), has('js/org/space.js', /parts\.core = keepRows\(kind, parts\.core, effOf\(x, rid\)\)/)] },
     sizes: { sec: '§3.3, §3.4 point 8', code: [has(P, /export const padTo = /), has(T, /'INSERT INTO files VALUES \(\?, \?, NULL, \?, \?, \?, NULL, 0, \?\)', fid, b\.room, me\.mid, b\.size,/)], same: [/padded up to a size class[^.]*\. A file's exact size is stored with it\./] },
     'limit-code': { sec: '§3.4 point 1', code: [has('package.json', /"js\/\*\*"/)] },
     'limit-auto': { sec: '§3.4 point 2, §11.3', code: [has(LOGJS, /an admin device is never let in automatically/), has(MA, /A new device joined your team on Vdex/), has(T, /'device'/), has(P, /ADMIT_VIA = freeze\(\['auto', 'admin', 'link', 'recovery'\]\)/), has(P, /ADMISSION = freeze\(\['auto', 'strict'\]\)/)], num: [[/the (\d+)-digit code/, DIGITS]] },
