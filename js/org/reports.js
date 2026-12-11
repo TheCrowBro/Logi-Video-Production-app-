@@ -1,4 +1,4 @@
-// Vdex for Organisations: the Team page's Reports card (B3, ideas 22 and 6; docs/organisations-design.md §15.10). It
+// Vdex for Organisations: the Team page's Reports card (B3, ideas 22 and 6; docs/organisations-design.md §15.12). It
 // offers each report this device may draw, and fetches the report itself (js/org/asset-report.js, js/org/use-report.js)
 // only when it is opened. Both are worked out on this device from the team's records it holds: nothing is asked of
 // the server for them and nothing is stored there.

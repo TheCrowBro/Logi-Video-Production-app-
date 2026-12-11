@@ -1,4 +1,4 @@
-// Vdex for Organisations, how things are used (B3, idea 6; docs/organisations-design.md §15.10). For a chosen period,
+// Vdex for Organisations, how things are used (B3, idea 6; docs/organisations-design.md §15.12). For a chosen period,
 // worked out on the device from the records it holds: gear days booked and checked out per item and category (most
 // and least used, idle items), crew days per person and per department, bookings per month and by status; tables, small
 // bar charts drawn in SVG, and a CSV. The admin sees everything; a member only the parts their pages give; a freelancer

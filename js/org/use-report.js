@@ -1,4 +1,4 @@
-// Vdex for Organisations: how things are used (B3, idea 6; docs/organisations-design.md §15.10). For a chosen period:
+// Vdex for Organisations: how things are used (B3, idea 6; docs/organisations-design.md §15.12). For a chosen period:
 // the days each item of equipment was booked and checked out, by item and by category, with the most and least used
 // and the items that stood idle; the days each person was crewed, by person and by department; and the bookings by
 // month and by status. Simple tables and small bar charts drawn here (no library), and a spreadsheet (CSV).

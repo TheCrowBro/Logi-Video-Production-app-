@@ -1,4 +1,4 @@
-// Vdex for Organisations: the insurance and asset report (B3, idea 22; docs/organisations-design.md §15.10). For the
+// Vdex for Organisations: the insurance and asset report (B3, idea 22; docs/organisations-design.md §15.12). For the
 // admin, on a device that holds Equipment and Insurance: every item of the team's gear with its serial number, the day
 // it was bought, what was paid for it, what it would cost to replace, its condition, who has it now and which of the
 // team's insurance policies covers it, with totals by category and by policy and the items no live policy covers.

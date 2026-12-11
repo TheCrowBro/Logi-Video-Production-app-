@@ -1,4 +1,4 @@
-// Vdex for Organisations, the insurance and asset report (B3, idea 22; docs/organisations-design.md §15.10). The admin,
+// Vdex for Organisations, the insurance and asset report (B3, idea 22; docs/organisations-design.md §15.12). The admin,
 // on a device holding Equipment and Insurance, sees every item with its serial, the day bought, what was paid, its
 // replacement value, its condition (track B3b's field, read defensively), who has it (track B3a's), and the policy that
 // covers it (an item's or a kit's link to one of the team's policies), with totals by category and by policy and the
