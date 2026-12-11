@@ -60,7 +60,8 @@ function sweep(x) {
 // The draft becomes a stored palette: over what is stored under that id, so a field a later version added survives.
 // Left without a name it gets one from its scheme and main colour; a name another palette has gets a number.
 // What the editor did not change is left exactly as it is stored. The name: a palette from a crew link may have the
-// name of one of this booking's own, and the next link finds it again by that name. The colours: a scheme, a strength
+// name of one of this booking's own; the next link finds it by its key (or, without one, by its name) and writes the
+// link's name on it again. The colours: a scheme, a strength
 // or a wheel of a later Vdex is read here as one this version knows, and writing that back would be the end of it.
 function savePal(b, draft, id) {
   return write(b, x => {

@@ -9,7 +9,7 @@ import { pack } from './link-pack.js';
 import { SITE } from './version.js';
 import { boardPlan, hasScheduled, ieOf, dnOf, stripClass, fmtEighths } from './board.js';
 import { QR_MAX, QR_LARGE, qrCaution } from './share-data.js';
-import { palsOf, linksOf, toLink, linkKey } from './palette-core.js';
+import { palsOf, linksOf, toLink, linkKey, keyOf } from './palette-core.js';
 
 // What the producer can leave out. Client contacts are off unless chosen: they are the client's details, not the crew's.
 export const PARTS = [
@@ -51,12 +51,14 @@ export function crewSnapshot(b, inc = choices()) {
   if (inc.contacts) { snap.contacts = (b.stakeholders || []).map(person); snap.onSet = str(cs.attendees); }
   if (inc.scenes) {
     // Palettes go only with the scenes, and only when ticked: each as its name and where it sits on the colour wheel
-    // (toLink: never its note), with a key made from its id (linkKey: never the id), by which whoever added an earlier
+    // (toLink: never its note), with a key (linkKey, made from its id: never the id; one that came here from someone
+    // else's link goes on with the key it came with, so a third person still finds it after this booking's record of it
+    // was remade), by which whoever added an earlier
     // link finds the palette again whatever was changed on it. A scene names its palette by its place in that list.
     // A booking without palettes makes the very snapshot it made before there were any.
     const plan = boardPlan(b), pals = inc.colours ? scenePalettes(b, plan) : null, palOf = x => { const i = pals ? pals.of(x) : undefined; return i === undefined ? {} : { pal: i }; };
     snap.scenes = plan.days.filter(d => d.items.some(x => x.type === 'scene')).map(d => ({ n: d.n, date: str(d.date), pages: fmtEighths(d.eighths), items: d.items.map(x => (x.type === 'scene' ? { scene: str(x.scene), ie: ieOf(x), set: str(x.set), tod: str(x.tod) || dnOf(x).toUpperCase(), desc: str(x.desc), cast: x.cast.map(str), pages: fmtEighths(x.eighths), kind: stripClass(x), ...palOf(x) } : { banner: str(x.text) })) }));
-    if (pals && pals.list.length) snap.palettes = pals.list.map(p => { const key = linkKey(p.id); return { ...toLink(p), ...(key && { key }) }; });
+    if (pals && pals.list.length) snap.palettes = pals.list.map(p => { const key = (p.linked === true && keyOf(p)) || linkKey(p.id); return { ...toLink(p), ...(key && { key }) }; });
   }
   if (inc.shots) snap.shots = (b.shots || []).map(s => ({ text: str(s.text), done: !!s.done }));
   if (inc.kit) snap.kit = (b.gear || []).map(id => byId('gear', id)).filter(Boolean).map(g => ({ name: str(g.name), cat: str(g.category), qty: usedQty(b, g.id) }));

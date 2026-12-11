@@ -174,14 +174,14 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   // The key goes with the palette, not with what it looks like. In a later link Harbour at night, renamed, recoloured
   // and moved to another scene, has the key it had; a duplicate of Golden hour (its name and its colours under an id of
   // its own, as Save as a copy makes one) has another. And the key is always made from the id here: Golden hour is
-  // now stored as a palette that came from someone else's link, with the key that link had for it.
+  // now stored as a palette that came from someone else's link, with the key that link had for it, and goes on with it.
   const DUPLICATE = { ...GOLDEN, id: 'pal-twin-id' }, CAME = 'cameinkey00001';
   await setLook({ palettes: [{ ...GOLDEN, linked: true, key: CAME }, LOFT, { ...HARBOUR, name: 'Renamed', scheme: 'mono', hue: 7, sat: 'faded', cols: [{ k: 0, r: 1 }, { k: 0, r: 4 }] }, NOWHERE, NEON, DUPLICATE], scenes: { sc2: GOLDEN.id, sc3: HARBOUR.id, sc5: DUPLICATE.id }, updatedAt: 9 });
   const snapLater = await unpack(await crewLink({ ...EVERYTHING, colours: true })), keyIn = (snap, name, n = 0) => ((snap.palettes || []).filter(p => p.name === name)[n] || {}).key;
   await setLook(LOOK); await sleep(200);
-  ok('a palette has the same key in a later link, though it was renamed, recoloured and moved to another scene meanwhile', !!keyIn(snap1, 'Harbour at night') && keyIn(snapLater, 'Renamed') === keyIn(snap1, 'Harbour at night') && !!keyIn(snap1, 'Golden hour') && keyIn(snapLater, 'Golden hour') === keyIn(snap1, 'Golden hour'), J((snapLater.palettes || []).map(p => [p.name, p.key])));
+  ok('a palette has the same key in a later link, though it was renamed, recoloured and moved to another scene meanwhile', !!keyIn(snap1, 'Harbour at night') && keyIn(snapLater, 'Renamed') === keyIn(snap1, 'Harbour at night'), J((snapLater.palettes || []).map(p => [p.name, p.key])));
   ok('…and a duplicate of a palette, with its very name and colours, has another key; still no id is in the link', (snapLater.palettes || []).length === 3 && /^[0-9a-z]{14}$/.test(keyIn(snapLater, 'Golden hour', 1) || '') && keyIn(snapLater, 'Golden hour', 1) !== keyIn(snapLater, 'Golden hour') && !/pal-\w+-id/.test(J(snapLater)), J((snapLater.palettes || []).map(p => [p.name, p.key])));
-  ok('…and a palette that came here from someone else’s link goes on with the key made from its id here, as before: never the key it came with, and not its mark', keyIn(snapLater, 'Golden hour') === JSON.parse(SENT)[0].key && !J(snapLater).includes(CAME) && !/linked/.test(J(snapLater.palettes || null)), J((snapLater.palettes || []).map(p => [p.name, p.key])));
+  ok('…and a palette that came here from someone else’s link goes on with the key it came with, so a third person who added this booking still finds it after this booking’s record of it was remade; not its mark, and never its id', keyIn(snapLater, 'Golden hour') === CAME && !/pal-\w+-id/.test(J(snapLater)) && !/linked/.test(J(snapLater.palettes || null)), J((snapLater.palettes || []).map(p => [p.name, p.key])));
   // linkKey itself (js/palette-core.js). What it gives for an id is stored format: the palettes a link made keep
   // their keys.
   const made = await A.page.evaluate(() => import('./js/palette-core.js').then(m => {
@@ -189,10 +189,12 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
     const key = id => m.linkKey(id), base = 'k3j9x0ab1z2q', long = 'x'.repeat(128), other = (s, i) => s.slice(0, i) + 'y' + s.slice(i + 1), ids = Array.from({ length: 2000 }, (_, i) => 'p' + i);
     return { pins: ['pal-golden-id', 'a', long].map(key), none: ['', null, undefined, 7, 0, true, {}, [], ['a']].map(key), again: key(base) === key(base) && key(long) === key('x'.repeat(128)),
       near: [base, other(base, 0), other(base, 6), other(base, 11), base + '0', base.slice(1), base.slice(0, -1), [...base].reverse().join(''), long, other(long, 0), other(long, 64), other(long, 127)].map(key),
+      cased: key('ab12cd34ef56') !== key('AB12CD34EF56'), wide: key('a') !== key('š') && key('pal-a') !== key('pal-š') && key('ŝ') !== key('š'),
       many: new Set(ids.map(key)).size, shaped: ids.every(id => /^[0-9a-z]{14}$/.test(key(id))) };
   }));
   ok('linkKey gives the same key for the same id every time, these keys for these ids, and none for what is no id (an empty text, a number, a list)', !!made && J(made.pins) === J(['1fll5yu1ysj3st', '10ae7sx0m87353', '0xvqwqs1ixqqlo']) && made.again && made.none.every(k => k === ''), J(made && [made.pins, made.none]));
   ok('…every character of an id counts: one that differs in its first, a middle or its last character, in its length or in the order of its characters has another key, in an id of 12 characters and in one of 128; and 2,000 ids have 2,000 keys, each 14 characters of 0-9 and a-z', !!made && made.near.length === 12 && new Set(made.near).size === 12 && made.near.every(k => /^[0-9a-z]{14}$/.test(k)) && made.many === 2000 && made.shaped, J(made && [made.near, made.many]));
+  ok('…and so does its case, and the whole of a character past the first 256 (“a” and “š” have other keys)', !!made && made.cased && made.wide, J(made && [made.cased, made.wide]));
 
   // ---- 2. what a link may carry ----
   const cleaned = await A.page.evaluate(([MARKUP]) => import('./js/share-data.js').then(sd => {

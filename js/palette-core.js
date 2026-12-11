@@ -245,8 +245,9 @@ export function toLink(p) {
   const { wheel, ...rest } = recipe(p);
   return { name: line(p.name), ...(wheel === 'screen' && { wheel }), ...rest };
 }
-// Which palette is which, from one link to the next: the sender's link gives each palette a key made from its id, and
-// whoever adds the link keeps the key on the palette it makes (js/share-import.js). The id itself never leaves: the key
+// Which palette is which, from one link to the next: the sender's link gives each palette a key made from its id (one
+// that came from someone else's link keeps the key it came with: js/crew-link.js), and whoever adds the link keeps the
+// key on the palette it makes (js/share-import.js). The id itself never leaves: the key
 // is two sums over the id's characters, each seven characters in base 36, so 14 characters of 0-9 and a-z. The same
 // id gives the same key every time, also after the palette was renamed, recoloured and given to other scenes, and a
 // palette made anew has another. '' for what is no id. Stored format: a sum changed here would make every palette
