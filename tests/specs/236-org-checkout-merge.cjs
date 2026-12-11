@@ -33,6 +33,10 @@ async function conditionMerge() {
   const r1 = merge3('gear', base, mine, theirs), r2 = merge3('gear', base, theirs, mine);
   ok('merge3: a condition set on both sides while offline stands whole, the later one (who, why and its signature together), whichever device merges', pick(r1.merged) === pick(m1) && pick(r2.merged) === pick(m1), [r1.merged, r2.merged]);
   ok('…with nothing about it noted to settle, and both damage entries kept in the log', !r1.conflicts.concat(r2.conflicts).some(c => COND.includes(c.path[0])) && r1.merged.log.length === 2, [r1.conflicts, r2.conflicts]);
+  const s1 = set('repair', 'cracked', 300, 'M1', 'dA', 5, 'sigA1'), s2 = set('repair', 'lens loose', 250, 'M2', 'dB', 7, 'sigB2');
+  const sm = { ...base, ...s1, updatedAt: 3 }, st = { ...base, ...s2, updatedAt: 2 };
+  const r4 = merge3('gear', base, sm, st), r5 = merge3('gear', base, st, sm);
+  ok('…the same condition set on both sides keeps the earlier report whole (who reported it first), whichever device merges', pick(r4.merged) === pick(s2) && pick(r5.merged) === pick(s2) && !r4.conflicts.concat(r5.conflicts).some(c => COND.includes(c.path[0])), [r4, r5]);
   const r3 = merge3('gear', base, { ...base, name: 'Lens B' }, theirs);
   ok('…a condition set on one side only is taken whole from that side, beside the other side\'s change', pick(r3.merged) === pick(m2) && r3.merged.name === 'Lens B' && !r3.conflicts.length, r3);
 }
