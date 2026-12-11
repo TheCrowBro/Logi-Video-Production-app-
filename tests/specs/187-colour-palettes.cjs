@@ -83,6 +83,8 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   await ctx.addInitScript(() => { localStorage.setItem('logi-tour', 'done'); });
   // every toast the page shows, kept for the spec to read (a toast is gone again after three seconds)
   await ctx.addInitScript(() => { window.__toasts = []; addEventListener('DOMContentLoaded', () => new MutationObserver(l => { for (const m of l) for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList.contains('toast')) window.__toasts.push(n.textContent); }).observe(document.body, { childList: true })); });
+  // every card of palettes that was ever put on the page, by the element it was put in: a fold's body is to be given its card once
+  await ctx.addInitScript(() => { window.__cards = new Map(); addEventListener('DOMContentLoaded', () => new MutationObserver(l => { for (const m of l) for (const n of m.addedNodes) if (n.nodeType === 1) for (const c of n.matches('.pal-card') ? [n] : n.querySelectorAll('.pal-card')) { const into = c === n ? m.target : c.parentNode; window.__cards.set(into, (window.__cards.get(into) || new Set()).add(c)); } }).observe(document.body, { childList: true, subtree: true })); });
   await ctx.addInitScript(acceptTerms());
   const page = await ctx.newPage();
   const errors = []; let quiet = false; // (quiet: while the spec itself makes a request fail)
@@ -316,11 +318,15 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   const heads = () => page.evaluate(() => [...document.querySelectorAll('#bk-shots .shot-group h4')].map(x => x.textContent.trim().replace(/\s+/g, ' ') + (x.querySelector('.pal-of > .pal-dots[aria-hidden=true]') && x.querySelector('.pal-of > .pal-name.muted.small') ? ' [dots]' : '')));
   f = await fold();
   ok('with the Shot list open and a scene that has a palette, the file is fetched once and the list is drawn again with the colours', dotted && fetched.length === 1 && !f.open && f.cards === 0, J({ dotted, fetched: fetched.length, f }));
-  ok('…a scene’s heading shows its palette’s colours and name; a scene without one and Unsorted show none', J(await heads()) === J(['Scene 4 · HARBOUR WALL Harbour at night [dots]', 'Scene 10 · FISH MARKET Golden hour [dots]', 'Scene 8 · HARBOUR WALL', 'Unsorted']), J(await heads()));
+  ok('…a scene’s heading shows its palette’s colours and name; a scene without one and Unsorted show none', J(await heads()) === J(['Scene 4 · HARBOUR WALL palette Harbour at night [dots]', 'Scene 10 · FISH MARKET palette Golden hour [dots]', 'Scene 8 · HARBOUR WALL', 'Unsorted']), J(await heads()));
+  const word = await page.evaluate(() => { const w = document.querySelector('#bk-shots h4 .pal-of > .sr-only'), r = w && w.getBoundingClientRect(); return w ? `${w.textContent}|${w.nextElementSibling.className}|${r.width <= 1 && r.height <= 1}` : 'no word'; });
+  ok('…the word “palette” before the name is there for a screen reader, which would otherwise run the name into the heading, and takes no room on the page', word === 'palette |pal-name muted small|true', word);
   await reopen(['palettes']);
   await page.waitForSelector('#bk-palettes .twirl-body .pal-card', { timeout: 5000 }).catch(() => {}); await sleep(300);
   f = await fold();
-  ok('a fold that is drawn open fetches the file once, not twice, and shows the card', fetched.length === 1 && f.open && f.cards === 1, J({ fetched: fetched.length, f: f && f.cards }));
+  // (A browser fetches a module once however often it is asked for, so the request alone would not show a second asking: the cards the fold's body was given do.)
+  const given = await page.evaluate(() => { const c = document.querySelector('#bk-palettes .twirl-body .pal-card'), all = c && window.__cards.get(c.parentNode); return all ? all.size : 0; });
+  ok('a fold that is drawn open asks for the palettes once, not twice: the file is fetched once, and the fold’s body is given its card once', fetched.length === 1 && given === 1 && f.open && f.cards === 1, J({ fetched: fetched.length, given, f: f && f.cards }));
   // damaged looks: the booking page, with both folds open, and the stripboard page
   await page.locator('#bk-shots > summary').click(); await sleep(200);
   const DAMAGED = [[5, 'No palettes yet'], ['junk', 'No palettes yet'], [[], 'No palettes yet'], [{ palettes: [null], scenes: null }, 'No palettes yet'], [{ palettes: 'x', scenes: [] }, 'No palettes yet'],
@@ -421,8 +427,10 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   ok('Escape on a palette that was not changed closes it without a question', (await page.locator('.sheet').count()) === 0 && dialogs.length === asked);
   // the wheel by mouse
   await newPalette();
-  await cell(9, 2).click();
+  await cell(9, 2).click({ force: true }); // the middle of that cell is under its colour's dot, and the dot takes the tap: nothing to wait for on the cell itself
   ok('a tap on a dot selects that colour and moves nothing', J(await rows()) === J(['1 Blue-green Main · #21A097', '2 Red-orange Second · #D26139 *']) && (await held()) === '3:2 9:2' && (await said()) === 'Colour 2 selected: red-orange', J(await rows()) + ' ' + await said());
+  const onCell = await active(); await page.keyboard.press('ArrowRight'); const nextCell = await active(); await page.keyboard.press('ArrowLeft');
+  ok('…and it leaves the keyboard on that colour’s cell, as a tap on the cell itself did: the arrow keys go on from there', onCell.cell && onCell.at === '9:2' && nextCell.cell && nextCell.at === '10:2' && (await held()) === '3:2 9:2', J([onCell.at, nextCell.at, onCell.label]));
   await cell(10, 2).click();
   ok('a tap on another hue puts the selected colour there and turns the whole scheme with it', (await held()) === '4:2 10:2' && J((await rows()).map(x => x.replace(/ · #.*?(?= \*|$)/, ''))) === J(['1 Blue Main', '2 Orange Second *']) && (await said()) === 'Second colour: orange', await held() + ' ' + J(await rows()));
   await cell(10, 4).click();
@@ -537,6 +545,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   const openPalette = async pid => { await page.locator(`${card} [data-fk="pal-${pid}"]`).click(); await page.waitForSelector('.sheet .pal-editor'); await sleep(150); };
   await openPalette(P1);
   ok('a stored palette opens under its name with what it holds, without the looks, and with Save as a copy and Delete', (await page.locator('.sheet').getAttribute('aria-label')) === 'Harbour at night' && (await page.locator('.pal-looks').count()) === 0 && (await page.locator('.pal-editor .actions button').allInnerTexts()).join('|') === 'Save|⧉ Save as a copy|Delete' && (await nameBox()) === 'Harbour at night' && (await page.locator('#pal-note').inputValue()) === 'Wardrobe and the night exteriors.' && J(await rows()) === J(['1 Red-orange Main · #D26139 *', '2 Pale blue-green Second · kept vivid · #A6E1DD']), J(await rows()));
+  ok('the line under the note says where the note goes: never in a crew link, and with Copy colours and Save picture', (await page.locator('#pal-note + small').innerText()) === 'A crew link never carries this note. Copy colours and Save picture include it.', await page.locator('#pal-note + small').innerText());
   asked = dialogs.length; await page.keyboard.press('Escape'); await sleep(250);
   ok('…and Escape closes it unasked while nothing was changed', (await page.locator('.sheet').count()) === 0 && dialogs.length === asked);
   await openPalette(P1); await page.locator('#pal-note').fill('Wardrobe and the night exteriors. Not the interiors.'); await saveBtn().click(); await sleep(300);
@@ -555,6 +564,25 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   ok('Delete asks first, and “no” deletes nothing', keptIt && dialogs[asked] === 'Delete the palette “Harbour at night 3”? The scenes that have it will have none.', dialogs[asked]);
   ok('…“yes” removes the palette and says so', L.palettes.length === 4 && !L.palettes.some(p => p.id === P5) && (await page.locator('.sheet').count()) === 0 && J(await toasts()) === '["Palette deleted"]', L.palettes.map(p => p.name).join('|'));
   ok('…and the focus lands on ＋ New palette…', (await active()).fk === 'pal-new', J(await active()));
+  // Save writes what was changed in the editor and no more. Two palettes that only another Vdex can have made: one from a
+  // crew link, with the name one of this booking's own has (spec 188 brings one in that way), and one whose scheme is a
+  // later version's, which this one can only show as the first scheme it knows.
+  const asItWas = await look();
+  const TWIN = { id: 'twin', name: 'Golden hour', scheme: 'complementary', hue: 3, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 1, r: 2 }], note: '', linked: true, updatedAt: 1 };
+  const LATER = { id: 'later', name: 'Five corners', scheme: 'pentadic', hue: 3, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 1, r: 2 }, { k: 2, r: 2 }, { k: 3, r: 2 }, { k: 4, r: 2 }], note: '', updatedAt: 1 };
+  await setLook({ ...asItWas, palettes: [...asItWas.palettes, TWIN, LATER] }); await sleep(250);
+  const stored = async pid => (await look()).palettes.find(p => p.id === pid) || {};
+  const noteOnly = async (pid, text) => { await openPalette(pid); await page.locator('#pal-note').fill(text); await saveBtn().click(); await sleep(300); return stored(pid); };
+  let twin = await noteOnly('twin', 'From the producer.');
+  L = await look();
+  ok('a palette that has the name of another keeps its name, and its id, when only its note is changed', L.palettes.length === 6 && L.palettes.map(p => p.name).join('|') === 'Harbour at night|Golden hour|Complementary: blue-green|Harbour at night 2|Golden hour|Five corners' && L.palettes[4].id === 'twin' && twin.note === 'From the producer.' && twin.linked === true && twin.updatedAt > 1e12 && J(await toasts()).includes('Palette saved'), J(L.palettes.map(p => [p.id, p.name])));
+  await openPalette('later'); const shownAs = `${await checked('Colour scheme')} ${(await rows()).length}`; await shut();
+  const later = await noteOnly('later', 'Not for this Vdex to change.');
+  ok('a palette whose scheme this version does not know keeps its scheme and its colours when only its note is changed, though the editor can show it only as one hue', shownAs === 'Monochromatic 1' && later.scheme === 'pentadic' && J(later.cols) === J(LATER.cols) && later.hue === 3 && later.sat === 'natural' && later.note === 'Not for this Vdex to change.' && later.name === 'Five corners', shownAs + ' ' + J(later));
+  await openPalette('twin'); await tool('Lighter').click(); await page.locator('#pal-name').fill('Harbour at night'); await saveBtn().click(); await sleep(300);
+  twin = await stored('twin');
+  ok('…and a palette whose colours and name were changed is stored as the editor has it, as before: its colours, its wheel, and a number after a name another palette has', twin.name === 'Harbour at night 3' && J(twin.cols) === '[{"k":0,"r":3},{"k":1,"r":2}]' && twin.wheel === 'paint' && twin.scheme === 'complementary' && twin.hue === 3 && twin.sat === 'natural' && twin.note === 'From the producer.' && twin.linked === true, J(twin));
+  await setLook(asItWas); await sleep(250);
 
   // ---- 4. the Scenes sheet ----
   const openScenes = async pid => { await page.locator(`${card} [data-fk="pal-sc-${pid}"]`).click(); await page.waitForSelector('.sheet .pal-scenes'); await sleep(150); };
@@ -607,7 +635,10 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   ok('while Vdex is read-only its Save changes nothing and says nothing', stillOpen);
   const noScenes = await page.evaluate(x => Promise.all([import('./js/store.js'), import('./js/palette.js')]).then(([s, P]) => { const b = s.byId('bookings', x); P.openScenes({ ...b, id: 'no-such-booking', board: { list: [{ id: 'day-1', type: 'break' }], cast: [] } }, b.look.palettes[0]); const sh = [...document.querySelectorAll('.sheet')].pop(); return [sh.getAttribute('aria-label'), sh.querySelector('.sheet-body').innerText.trim(), sh.querySelectorAll('button.btn').length].join(' | '); }), id);
   ok('a board with no scenes says where scenes come from, and offers nothing to save', noScenes === 'Scenes in “Harbour at night” | There are no scenes yet. Add them on the stripboard, from a script, a shot list or by hand, and give them this palette here. | 0', noScenes);
-  await page.keyboard.press('Escape'); await sleep(250);
+  const above = await page.evaluate(() => document.querySelector('.sheet').getBoundingClientRect().top);
+  await page.mouse.click(180, above / 2); await sleep(250);
+  ok('…and with nothing in it to lose, a tap beside that sheet closes it', above > 40 && (await page.locator('.sheet').count()) === 0, `${Math.round(above)} px above the sheet`);
+  if (await page.locator('.sheet').count()) { await page.keyboard.press('Escape'); await sleep(250); }
 
   // ---- 6. the card’s extras ----
   const script = await page.evaluate(sel => { const c = document.querySelector(sel), s = c.querySelector('.pal-script'), k = [...c.children], h4 = c.querySelector('h4'); return s && { head: h4.textContent, line: h4.nextElementSibling.textContent, role: s.getAttribute('role'), label: s.getAttribute('aria-label'), before: k.indexOf(s) < k.indexOf(c.querySelector('.pal-list')),
@@ -615,7 +646,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   ok('the colour script appears once a scene has a palette, above the palettes, and says how many scenes have one', !!script && script.head === 'Colour script' && script.line === 'Every scene in story order, as wide as its pages.' && script.role === 'img' && script.label === 'Colour script: 7 of 9 scenes have a palette' && script.before, J(script && [script.head, script.label]));
   ok('…one column for each scene in story order, in its palette’s colours from top to bottom, and hatched where a scene has none', !!script && J(script.cols) === J(['Scene 1 · Golden hour 8 colours', 'Scene 2 · Golden hour 4 colours', 'Scene 3 · Harbour at night 6 colours', 'Scene 4 · Golden hour 11 colours', 'Scene 5A · Golden hour 3 colours', 'Scene 7 · Golden hour 16 colours', 'Scene 8 · no palette 1 none', 'Scene 9 · no palette 5 none', 'Scene 10 · Harbour at night 2 colours']), J(script && script.cols));
   ok('…each as wide as its pages, in a bar about 56 px high that stays inside the card', !!script && Math.abs(script.widths[5] / script.widths[0] - 2) < 0.1 && Math.abs(script.widths[3] / script.widths[6] - 11) < 0.6 && script.high >= 50 && script.high <= 62 && script.inside, J(script && [script.widths.map(Math.round), script.high]));
-  ok('the shot list’s headings follow the links', J(await (async () => { await page.locator('#bk-shots > summary').click(); await sleep(200); return heads(); })()) === J(['Scene 4 · HARBOUR WALL Golden hour [dots]', 'Scene 10 · FISH MARKET Harbour at night [dots]', 'Scene 8 · HARBOUR WALL', 'Unsorted']), J(await heads()));
+  ok('the shot list’s headings follow the links', J(await (async () => { await page.locator('#bk-shots > summary').click(); await sleep(200); return heads(); })()) === J(['Scene 4 · HARBOUR WALL palette Golden hour [dots]', 'Scene 10 · FISH MARKET palette Harbour at night [dots]', 'Scene 8 · HARBOUR WALL', 'Unsorted']), J(await heads()));
   await page.evaluate(sel => document.querySelector(sel).scrollIntoView({ block: 'start' }), '#bk-palettes'); await page.evaluate(() => scrollBy(0, -70)); await shot('palette-card-360-dark');
   // Copy colours
   const act = (pid, text) => page.locator(`${card} .pal-item`, { has: page.locator(`[data-fk="pal-${pid}"]`) }).locator('.actions button', { hasText: text });
@@ -631,12 +662,23 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   await page.evaluate(() => { navigator.clipboard.writeText = window.__write; });
   // Save picture: a download here (where a phone would offer its share sheet)
   await page.evaluate(() => { try { navigator.canShare = () => false; } catch (e) { /* a download anyway */ } }); await toasts();
+  // What is drawn on the picture is noted as it is drawn: every text written, and every rectangle filled with the colour it was filled in.
+  await page.evaluate(() => { const C = CanvasRenderingContext2D.prototype, text = C.fillText, rect = C.fillRect, shape = C.fill; window.__drawn = { texts: [], rects: [], shapes: [] };
+    C.fill = function (...a) { window.__drawn.shapes.push(String(this.fillStyle)); return shape.apply(this, a); };
+    C.fillText = function (t, ...a) { window.__drawn.texts.push(String(t)); return text.call(this, t, ...a); };
+    C.fillRect = function (x, y, w, hh) { window.__drawn.rects.push({ fill: String(this.fillStyle), x, y, w, h: hh }); return rect.call(this, x, y, w, hh); }; });
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }).catch(() => null), act(P1, 'Save picture').click()]);
   const png = dl ? fs.readFileSync(await dl.path()) : Buffer.alloc(0);
   if (dl && SHOTS) fs.writeFileSync(`${SHOTS}/palette-picture.png`, png);
   await sleep(200);
   ok('🖼 Save picture saves a PNG named after the palette', !!dl && dl.suggestedFilename() === 'harbour-at-night.png' && png.slice(1, 4).toString() === 'PNG' && J(await toasts()) === '["Picture saved"]', dl ? dl.suggestedFilename() : 'no file');
   ok('…1200 by 630, with something drawn on it', png.length > 5000 && png.readUInt32BE(16) === 1200 && png.readUInt32BE(20) === 630, png.length > 24 ? `${png.readUInt32BE(16)} × ${png.readUInt32BE(20)}, ${png.length} bytes` : 'no file');
+  const drawn = await page.evaluate(() => window.__drawn);
+  // the first rectangle is the picture's ground; the others are the bar, one for each colour
+  const ground = drawn.rects[0] || {}, bar = drawn.rects.slice(1), barWide = bar.reduce((t, x) => t + x.w, 0);
+  ok('…on it are written the palette’s name, each colour’s name and code, and the note', ['Harbour at night', 'Red-orange', '#D26139', '#A6E1DD'].every(t => drawn.texts.includes(t)) && drawn.texts.filter(t => /^#[0-9A-F]{6}$/.test(t)).join() === '#D26139,#A6E1DD' && /(^| )Pale blue-green( |$)/.test(drawn.texts.join(' ')) && drawn.texts.join(' ').includes('Wardrobe and the night exteriors. Not the interiors.'), J(drawn.texts));
+  ok('…and its bar is the palette’s colours in their order, side by side, each as wide as its share of the frame', ground.w === 1200 && ground.h === 630 && J(bar.map(x => x.fill)) === J(['#d26139', '#a6e1dd']) && barWide > 900 && [70, 30].every((share, i) => Math.abs(bar[i].w / barWide * 100 - share) < 1) && Math.abs(bar[1].x - bar[0].x - bar[0].w) <= 2 && bar[0].y === bar[1].y && bar[0].h === bar[1].h && bar[0].h > 20, J(drawn.rects));
+  ok('…and under the bar each colour has a block of its own, filled with that colour, in the same order', J(drawn.shapes) === J(['#d26139', '#a6e1dd']), J(drawn.shapes));
   // Copy from another booking
   ok('Copy from another booking is not offered while no other booking has a palette', (await page.locator(`${card} [data-fk="pal-copy"]`).count()) === 0);
   const elsewhere = { id: 'other1', name: 'Golden hour', scheme: 'triadic', hue: 8, sat: 'vivid', cols: [{ k: 0, r: 2 }, { k: 2, r: 2 }, { k: 1, r: 2 }], note: 'From the other job', linked: true, updatedAt: 5 };
@@ -672,7 +714,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   const squeezed = await page.locator('.sb-set').evaluateAll(els => els.filter(e => e.getBoundingClientRect().width < 60).length);
   ok('strips with bands are as readable on a 360 px phone as before, with nothing wider than the screen', squeezed === 0 && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   const sbHeads = await page.evaluate(() => [...document.querySelectorAll('#sb-shots .shot-group h4')].map(x => x.textContent.trim().replace(/\s+/g, ' ') + (x.querySelector('.pal-of > .pal-dots[aria-hidden=true]') && /^background:linear-gradient/.test(x.querySelector('.pal-dots').getAttribute('style')) && x.querySelector('.pal-of > .pal-name.muted.small') ? ' [dots]' : '')));
-  ok('the shot list under the board shows a scene’s palette beside its heading: its colours and its name', J(sbHeads) === J(['Scene 4 · HARBOUR WALL Golden hour [dots]', 'Scene 10 · FISH MARKET Harbour at night [dots]', 'Scene 8 · HARBOUR WALL', 'Unsorted']), J(sbHeads));
+  ok('the shot list under the board shows a scene’s palette beside its heading: its colours and its name', J(sbHeads) === J(['Scene 4 · HARBOUR WALL palette Golden hour [dots]', 'Scene 10 · FISH MARKET palette Harbour at night [dots]', 'Scene 8 · HARBOUR WALL', 'Unsorted']), J(sbHeads));
   await page.evaluate(() => window.scrollTo(0, 0)); await shot('palette-board-360');
   // the scene form
   const palField = () => page.locator('.sheet').last().locator('.field:has(label:text-is("Colour palette"))');
@@ -699,7 +741,8 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   bk = await booking(); st = await strips();
   const fresh = bk.board.list.find(x => x.set === 'LIGHTHOUSE');
   ok('a new scene gets its palette under its new id', !!fresh && fresh.scene === '11' && bk.look.scenes[fresh.id] === P2 && of('11').band === 'Golden hour' && Object.keys(bk.look.scenes).length === 8, J([fresh && fresh.scene, bk.look.scenes]));
-  // the printed board
+  // the printed board, with one of the cast in a scene, so that it has its Cast section for the palettes to come after
+  await page.evaluate(x => import('./js/store.js').then(s => s.update(D => { const b = D.bookings.find(z => z.id === x); b.board.cast = ['Ana']; b.board.list.find(z => z.id === 's5A').cast = ['Ana']; b.board.updatedAt = b.updatedAt = Date.now(); })), id); await sleep(300);
   await page.evaluate(() => { window.print = () => {}; });
   await moreTool(page, 'Print the board'); await sleep(300);
   const printed = await page.evaluate(() => { const root = document.getElementById('print-root'); if (!root) return null; const trs = [...root.querySelectorAll('tr.sb-row')], cellOf = n => { const tr = trs.find(t => t.children[0].textContent === n); return tr && tr.children[2]; }, sec = [...root.querySelectorAll('section.cs-sec')].find(s => s.querySelector('h4').textContent === 'Colour palettes');
@@ -708,7 +751,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
     window.dispatchEvent(new Event('afterprint')); return out; });
   ok('the printed board shows a scene’s palette in its row, under its set and what happens: a small strip of its colours and its name', !!printed && printed.rows === 10 && printed.three === 'B:TOM\'S VAN / DIV:Tom drives along the coast road. / DIV: Harbour at night' && /^display:inline-block;width:3\.6em;height:\.8em;.*background:linear-gradient\(90deg, #d26139 0 70%, #a6e1dd 70% 100%\);.*print-color-adjust:exact/.test(printed.chip), printed && `${printed.three} [${printed.chip}]`);
   ok('…and nothing in the row of a scene without one', !!printed && printed.eight === '<b>HARBOUR WALL</b><div>Morning after. Gulls.</div>', printed && printed.eight);
-  ok('…with a Colour palettes section after the cast and before the footer: each palette’s name, scheme and strength', !!printed && printed.last && J(printed.pals) === J(['Harbour at night · Complementary · natural', 'Golden hour · Analogous · natural', 'Complementary: blue-green · Complementary · natural', 'Harbour at night 2 · Complementary · natural', 'Golden hour 2 · Triadic · muted']), printed && J([printed.last, printed.after, printed.pals]));
+  ok('…with a Colour palettes section after the cast and before the footer: each palette’s name, scheme and strength', !!printed && printed.after === 'Cast' && printed.last && J(printed.pals) === J(['Harbour at night · Complementary · natural', 'Golden hour · Analogous · natural', 'Complementary: blue-green · Complementary · natural', 'Harbour at night 2 · Complementary · natural', 'Golden hour 2 · Triadic · muted']), printed && J([printed.last, printed.after, printed.pals]));
   ok('…each colour a square with its name and its code in capitals, and no note on paper', !!printed && printed.colours === 'Red-orange #D26139 Pale blue-green #A6E1DD' && printed.squares === 13 && !/Wardrobe|From the other job/.test(printed.text), printed && `${printed.colours} (${printed.squares} squares)`);
   // a new draft of the script
   await page.locator('.sb-tools button', { hasText: 'Scenes from a script' }).click(); await page.waitForSelector('.sheet input[type=file]', { state: 'attached' });
@@ -808,6 +851,28 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   ok('…the others read at 4.5 to 1 or better in both, and the chosen one at 4.5 to 1 or better in the dark theme', themes.every(t => t.plain >= 4.5) && themes.slice(0, 2).every(t => t.chosen >= 4.5), J(themes.map(t => [t.scheme, t.plain, t.chosen])));
   ok('…and in the light theme the chosen one reads as well as the app’s main button there, 3 to 1 or better', themes.slice(2).every(t => t.chosen >= 3 && t.chosen === t.main), J(themes.slice(2).map(t => [t.chosen, t.main])));
   await page.emulateMedia({ colorScheme: 'dark' }); await sleep(200);
+  // On a wide screen there is room beside the sheet to press. The editor stays, and so must its question: the press took
+  // the focus out of the sheet, and the Escape after it would otherwise never reach the sheet to be asked about.
+  await page.setViewportSize({ width: 1280, height: 800 }); await sleep(250);
+  await openPalette('pA'); await tool('Lighter').click(); const lit = await rows();
+  await page.mouse.click(20, 400); await sleep(150);
+  const pressed = `${await page.locator('.sheet .pal-editor').count()} ${(await active()).inSheet}`;
+  asked = dialogs.length; answer = false; await page.keyboard.press('Escape'); await sleep(250);
+  ok('after a press beside the editor, Escape still asks before a changed palette is thrown away, and “no” keeps the sheet with the change in it', pressed === '1 true' && dialogs.length === asked + 1 && dialogs[asked] === 'Close without saving this palette?' && (await page.locator('.sheet .pal-editor').count()) === 1 && /^1 Blue-green Main/.test(lit[0]) && J(await rows()) === J(lit), `${pressed} / ${dialogs.slice(asked).join(' | ')} / ${J(lit)}`);
+  // The right and the middle button of a mouse are no click, and take the focus out of the sheet just the same.
+  const others = [];
+  for (const button of ['right', 'middle']) { await page.mouse.click(20, 400, { button }); await sleep(150); asked = dialogs.length; await page.keyboard.press('Escape'); await sleep(250); others.push(`${button}: ${dialogs.length - asked} asked, ${await page.locator('.sheet .pal-editor').count()} open`); }
+  ok('…and the same after a press beside it with the right or the middle button', J(others) === J(['right: 1 asked, 1 open', 'middle: 1 asked, 1 open']), J(others));
+  // A drag that selects the name and is let go beside the sheet ends as a click on the dimmed page too: the box keeps the focus.
+  let dragged = 'no editor';
+  if (await page.locator('.sheet .pal-editor').count()) {
+    await page.locator('#pal-name').scrollIntoViewIfNeeded(); const nb = await page.locator('#pal-name').boundingBox(), mid = nb.y + nb.height / 2;
+    await page.mouse.move(nb.x + nb.width - 6, mid); await page.mouse.down(); await page.mouse.move(nb.x + 40, mid, { steps: 5 }); await page.mouse.move(20, mid, { steps: 8 }); await page.mouse.up(); await sleep(150);
+    dragged = await page.evaluate(() => { const a = document.activeElement; return `${a.id || a.className} “${a.id === 'pal-name' ? a.value.slice(a.selectionStart, a.selectionEnd) : ''}”`; });
+  }
+  ok('…while a drag that selects the name and ends beside the sheet leaves the focus in the name box, with the name selected', dragged === 'pal-name “Harbour at night”', dragged);
+  answer = true; if (await page.locator('.sheet').count()) await shut();
+  await page.setViewportSize({ width: 360, height: 800 }); await sleep(200);
 
   // ---- on a phone: press and hold ----
   const tctx = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block', hasTouch: true, isMobile: true });
@@ -828,6 +893,58 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   await tp.locator('.sheet .btn.danger').tap(); await sleep(400);
   const afterHold = await tp.evaluate(x => import('./js/store.js').then(s => { const l = s.byId('bookings', x).look; return `${l.palettes.map(p => p.name).join()} ${JSON.stringify(l.scenes)} ${document.querySelectorAll('.sheet').length} ${document.querySelectorAll('#bk-palettes .pal-item').length}`; }), tid);
   ok('…and Delete there removes it, leaving its scenes’ links to be ignored (in a team the palette can come back, its scenes with it)', afterHold === 'Golden hour {"s4":"pA"} 0 1' && (await tp.locator('#bk-palettes > summary .twirl-sub').innerText()) === '1 palette', afterHold);
+
+  // ---- on a phone: the sheets under a finger ----
+  const LONG = 'Sonnenuntergangsstimmungsfarbtonpaletten'; // one word of 40 letters, as a compound or the name of a LUT can be
+  const TRI = { id: 'pT', name: 'Three corners', scheme: 'triadic', hue: 3, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 1, r: 0 }, { k: 2, r: 4 }], note: '', updatedAt: 1 }; // its second colour is on the very dark ring
+  await tp.evaluate(([x, pals, long]) => import('./js/store.js').then(s => { const o = s.db.bookings.find(z => z.id !== x); s.update(D => { const b = D.bookings.find(z => z.id === x); b.look = { palettes: pals, scenes: { s4: 'pA' }, updatedAt: 1 }; b.updatedAt = Date.now(); const other = D.bookings.find(z => z.id === o.id); other.title = long; other.look = { palettes: [pals[0]], scenes: {}, updatedAt: 1 }; }); }), [tid, [A, { ...A, id: 'pL', name: LONG }, TRI], LONG]); await sleep(300);
+  const tOpen = async (fk, what) => { await tp.locator(`#bk-palettes [data-fk="${fk}"]`).tap(); await tp.waitForSelector('.sheet ' + what); await sleep(200); };
+  const tClose = async () => { if (await tp.locator('.sheet').count()) { await tp.evaluate(() => document.querySelector('.sheet .icon-btn[aria-label=Close]').click()); await sleep(300); } }; // whatever is open, closed without a tap that could miss
+  const tRows = () => tp.locator('.pal-row').evaluateAll(l => l.map(r => r.querySelector('strong').textContent + (r.getAttribute('aria-pressed') === 'true' ? ' *' : '')).join(', '));
+  // a long word in a name
+  await tOpen('pal-pL', '.pal-editor');
+  const cross = await tp.evaluate(() => { const c = document.querySelector('.sheet .icon-btn[aria-label=Close]').getBoundingClientRect(); return { left: Math.round(c.left), right: Math.round(c.right), screen: innerWidth, letters: document.querySelector('.sheet-head h2').textContent.length }; });
+  const crossTaps = await tp.locator('.sheet .icon-btn[aria-label=Close]').tap({ timeout: 3000 }).then(() => sleep(300)).then(async () => (await tp.locator('.sheet').count()) === 0, () => false);
+  ok('on a phone a palette named by one word of 40 letters leaves the editor’s ✕ on the screen, where a tap closes the sheet', cross.letters === 40 && cross.left >= 0 && cross.right <= cross.screen && crossTaps, J(cross));
+  await tClose();
+  await tp.evaluate(() => { document.documentElement.dataset.text = 'xlarge'; }); await sleep(250); // (at the usual size 40 letters of a title just fit a 360 px screen)
+  await tOpen('pal-copy', '.pal-from');
+  const fromWide = await tp.evaluate(() => { const b = document.querySelector('.sheet .sheet-body'); return { title: b.querySelector('.pal-from h4').textContent.split(' · ')[0].length, sideways: b.scrollWidth - b.clientWidth, page: document.documentElement.scrollWidth - innerWidth }; });
+  ok('…and in Extra large text a booking whose title is such a word does not make Copy from another booking scroll sideways', fromWide.title === 40 && fromWide.sideways <= 0 && fromWide.page <= 0, J(fromWide));
+  await tClose();
+  await tp.evaluate(() => { document.documentElement.dataset.text = 'normal'; }); await sleep(250);
+  // a tap on a dot: colour 2's, from its centre towards the middle of the wheel, where the next ring's cell lies under the dot
+  await tOpen('pal-pT', '.pal-editor');
+  const onDot = [];
+  for (const inward of [0, 5, 8]) {
+    await tp.locator('.pal-row').first().tap(); await sleep(150); // the main colour selected, so the dot of colour 2 is its smaller size each time
+    await tp.locator('.pal-wheel').scrollIntoViewIfNeeded(); await sleep(150);
+    const at = await tp.evaluate(inward => { const w = document.querySelector('.pal-wheel'), r = w.getBoundingClientRect(), k = r.width / 424, n = [...w.querySelectorAll('.pal-n')].find(t => t.textContent === '2'), x = r.left + (212 + +n.getAttribute('x')) * k, y = r.top + (212 + +n.getAttribute('y')) * k, mx = r.left + r.width / 2, my = r.top + r.height / 2, far = Math.hypot(mx - x, my - y); return [x + (mx - x) / far * inward, y + (my - y) / far * inward]; }, inward);
+    await tp.touchscreen.tap(at[0], at[1]); await sleep(200);
+    onDot.push(`${inward} px: ${await tp.evaluate(() => (document.getElementById('sr-live') || {}).textContent || '')} / ${await tRows()} / ${await tp.locator('.pal-cell[aria-pressed=true]').evaluateAll(l => l.map(c => c.dataset.h + ':' + c.dataset.r).join(' '))}`);
+  }
+  ok('on a phone a tap on a dot picks that dot’s colour wherever on the dot it lands, and moves nothing: a dot on the very dark ring, tapped at its centre and 5 and 8 px from it towards the middle of the wheel', J(onDot) === J([0, 5, 8].map(n => `${n} px: Colour 2 selected: very dark red-purple / Blue-green, Very dark red-purple *, Pale yellow-orange / 3:2 7:0 11:4`)), J(onDot));
+  await tClose();
+  // a tool tapped again in the same place: the rows above the tools grow and shrink, and the tool must stay under the finger
+  await tp.setViewportSize({ width: 360, height: 740 }); await sleep(200);
+  await tOpen('pal-new', '.pal-editor');
+  const tapsOn = async (text, times) => { const b = tp.locator('.pal-tools button', { hasText: text }); await b.scrollIntoViewIfNeeded(); await sleep(200); const q = await b.boundingBox(), out = [];
+    for (let i = 0; i < times; i++) { await tp.touchscreen.tap(q.x + q.width / 2, q.y + q.height / 2); await sleep(450); out.push(await tRows()); }
+    return out; };
+  const tints = await tapsOn('Tint or shade', 3), fewer = await tapsOn('Remove', 2);
+  ok('on a phone three taps in one place on ＋ Tint or shade add three colours and reorder nothing', J(tints) === J(['Blue-green, Red-orange, Light blue-green *', 'Blue-green, Red-orange, Light blue-green, Pale blue-green *', 'Blue-green, Red-orange, Light blue-green, Pale blue-green, Dark blue-green *']), J(tints));
+  ok('…and two taps in one place on ✕ Remove take two colours away', J(fewer) === J(['Blue-green, Red-orange, Light blue-green, Pale blue-green *', 'Blue-green, Red-orange, Light blue-green *']), J(fewer));
+  await tClose();
+  // the Scenes sheet: its ticks are written only by Save, so a tap beside it must not throw them away
+  await tOpen('pal-sc-pA', '.pal-scenes');
+  for (const n of ['1', '10']) await tp.locator('.pal-checks .check', { hasText: new RegExp(`^${n} · `) }).locator('input').tap();
+  const headroom = await tp.evaluate(() => document.querySelector('.sheet').getBoundingClientRect().top);
+  await tp.touchscreen.tap(180, headroom / 2); await sleep(300);
+  const tTicked = await tp.evaluate(() => (document.querySelector('.sheet .pal-scenes') ? [...document.querySelectorAll('.pal-checks .check')].filter(x => x.querySelector('input').checked).map(x => x.querySelector('span').firstChild.textContent.split(' · ')[0]).join() : 'no sheet'));
+  if (tTicked !== 'no sheet') { await tp.locator('.pal-scenes .btn.primary').tap(); await sleep(300); }
+  const tLinks = await tp.evaluate(x => import('./js/store.js').then(s => JSON.stringify(Object.entries(s.byId('bookings', x).look.scenes).sort())), tid);
+  ok('on a phone a tap beside the Scenes sheet leaves it open with its ticks, which Save then writes', headroom > 20 && tTicked === '4,1,10' && tLinks === J([['s1', 'pA'], ['s10', 'pA'], ['s4', 'pA']]) && (await tp.locator('.sheet').count()) === 0, `${Math.round(headroom)} px above the sheet / ${tTicked} / ${tLinks}`);
+  await tClose();
   await tctx.close();
 
   // ---- 8. two devices ----
@@ -839,10 +956,14 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
     let phone = plain(), laptop = plain();
     bk(phone).look = pal('Made on the phone', t + 200); bk(phone).updatedAt = t + 200; bk(laptop).notes = 'Changed on the laptop'; bk(laptop).updatedAt = t + 300;
     let m = both(phone, laptop); out.later = tell(m); out.laterSame = J(m[0]) === J(m[1]);
+    // …and what comes of it is neither copy: its time is past both (a device on 1.7.10 takes a booking by its newer
+    // copy, whole, and must take this one), and merged again with either copy, either way round, it stays as it is
+    out.past = m.map(b => b.updatedAt - (t + 300)); const whole = s.mergeDb(phone, laptop);
+    out.settled = [s.mergeDb(whole, phone), s.mergeDb(phone, whole), s.mergeDb(whole, laptop), s.mergeDb(laptop, whole)].map(d => J(bk(d)) === J(m[0]));
     // the other order: the laptop changes the notes first, the phone makes the palette later
     phone = plain(); laptop = plain(); const notes = bk(phone).notes;
     bk(laptop).notes = 'Changed on the laptop'; bk(laptop).updatedAt = t + 200; bk(phone).look = pal('Made on the phone', t + 300); bk(phone).updatedAt = t + 300;
-    m = both(phone, laptop); out.earlier = tell(m); out.earlierSame = J(m[0]) === J(m[1]); out.notes = notes;
+    m = both(phone, laptop); out.earlier = tell(m); out.earlierSame = J(m[0]) === J(m[1]); out.notes = notes; out.kept = m.map(b => b.updatedAt - (t + 300));
     // both have the palettes; the phone changes one, the laptop changes the notes later
     phone = plain(); laptop = plain();
     bk(phone).look = pal('Renamed on the phone', t + 200); bk(phone).updatedAt = t + 200; bk(laptop).look = pal('As it was', t - 5000); bk(laptop).notes = 'Changed on the laptop'; bk(laptop).updatedAt = t + 300;
@@ -853,11 +974,25 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
     return out;
   }), id);
   ok('a palette made on the phone survives a later change to the booking on a laptop that did not have it, whichever side merges', J(sync.later) === J(Array(2).fill('Changed on the laptop / Made on the phone {"s4":"sync1"}')) && sync.laterSame, J(sync.later));
+  ok('…the booking that comes of it is neither copy, so its time is past both: a device still on 1.7.10, which takes a booking by its newer copy whole, takes this one, palettes and all, instead of uploading its own at every sync', J(sync.past) === '[1,1]', J(sync.past));
+  ok('…and merged again with either copy, whichever side merges, it stays as it is', J(sync.settled) === '[true,true,true,true]' && sync.laterSame, J(sync.settled));
   ok('…and in the other order too: the laptop’s change first, the palette later', J(sync.earlier) === J(Array(2).fill(`${sync.notes} / Made on the phone {"s4":"sync1"}`)) && sync.earlierSame, J(sync.earlier));
+  ok('…where the newer copy is the one with the palettes, it is taken as it is, its time with it', J(sync.kept) === '[0,0]', J(sync.kept));
   ok('where both devices have palettes, the newer palettes go with the newer booking', J(sync.newer) === J(Array(2).fill('Changed on the laptop / Renamed on the phone {"s4":"sync1"}')), J(sync.newer));
   ok('a booking without palettes merges as before: its newer copy, whole, with no look added', J(sync.plain) === '[true,true]', J(sync.plain));
   const restored = await page.evaluate(x => import('./js/store.js').then(s => { const data = JSON.parse(s.serialize()), b = data.bookings.find(z => z.id === x), t = Date.now(); b.look.updatedAt = 5; s.replaceAll(data); const l = s.byId('bookings', x).look; return [l.updatedAt >= t, l.palettes.length, Object.keys(l.scenes).length].join(); }), id);
   ok('a restored backup brings the palettes back and counts them as changed now, as it does the stripboard', restored === 'true,3,7', restored);
+  // A backup made before the booking had palettes (every backup of a Vdex from before them): the cloud, and the other
+  // devices, still hold the palettes, and the next sync merges this device's copy with theirs.
+  const old = await page.evaluate(x => import('./js/store.js').then(s => {
+    const J = JSON.stringify, bk = d => d.bookings.find(b => b.id === x), cloud = JSON.parse(s.serialize()), backup = JSON.parse(s.serialize()), plain = cloud.bookings.find(b => b.id !== x && !('look' in b));
+    delete bk(backup).look;
+    s.replaceAll(backup);
+    const here = JSON.parse(s.serialize()), l = bk(here).look, pals = d => { const k = bk(d).look; return k ? k.palettes.length + ' ' + J(k.scenes) : 'no look'; };
+    return { had: bk(cloud).look.palettes.length, left: pals(here), past: !!l && l.updatedAt > bk(cloud).look.updatedAt, synced: [pals(s.mergeDb(here, cloud)), pals(s.mergeDb(cloud, here))], never: plain ? ['look' in here.bookings.find(b => b.id === plain.id), 'look' in s.mergeDb(here, cloud).bookings.find(b => b.id === plain.id)] : 'no such booking' };
+  }), id);
+  ok('a backup made before the booking had palettes takes them away when it is restored, and the next sync does not hand them back, whichever side merges', old.had === 3 && old.left === '0 {}' && old.past && J(old.synced) === J(['0 {}', '0 {}']), J(old));
+  ok('…while a booking that never had palettes gets nothing put on it by the restore, nor by the sync after it', J(old.never) === '[false,false]', J(old.never));
 
   ok('no errors', !errors.length, errors.slice(0, 3).join(' | '));
   fs.rmSync(file, { force: true });

@@ -324,6 +324,7 @@ export function replaceAll(data) {
     // being restored is no change to them)
     if (o.board && typeof o.board === 'object') o.board = { ...o.board, editedAt: Number(o.board.editedAt) || Number(o.board.updatedAt) || 0 };
     for (const k of ['budget', 'board', 'look']) if (o[k] && typeof o[k] === 'object') o[k] = { ...o[k], updatedAt: now };
+    if (!o.look && top.has(`${o.id}/look`)) o.look = { palettes: [], scenes: {}, updatedAt: now }; // (not in the backup: none, or the next sync would hand them back)
     for (const k of ['quote', 'invoice']) { if (o[k] && typeof o[k] === 'object') { o[k] = { ...o[k], updatedAt: now }; delete o[k + 'GoneAt']; } else o[k + 'GoneAt'] = now; }
     return o;
   });
@@ -696,7 +697,7 @@ const mergeBooking = (x, y) => {
   const base = newer(x, y), other = base === x ? y : x; let out = base;
   if (budgetAt(other) > budgetAt(base)) out = { ...out, budget: other.budget };
   if (boardAt(other) > boardAt(base)) out = { ...out, board: other.board };
-  if (lookAt(other) > lookAt(base)) out = { ...out, look: other.look }; // the colour palettes too: one made on the phone is not lost because the laptop, not yet in step, changed the notes later
+  if (lookAt(other) > lookAt(base)) out = { ...out, look: other.look, updatedAt: Math.max(ts(x), ts(y)) + 1 }; // the colour palettes too: one made on the phone is not lost because the laptop, not yet in step, changed the notes later (the result newer than both, as below)
   for (const k of ['quote', 'invoice']) if (docAt(other, k) > docAt(base, k)) {
     out = { ...out }; delete out[k]; delete out[k + 'GoneAt'];
     if (other[k]) out[k] = other[k]; else out[k + 'GoneAt'] = other[k + 'GoneAt'];

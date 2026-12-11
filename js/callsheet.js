@@ -14,11 +14,12 @@ import { boardPlan, ieOf, dnOf, fmtEighths, castNumbers } from './board.js';
 const INCLUDE = { kit: true, rules: true, sun: true, contacts: true, notes: true, scenes: true };
 // A booking's colour palettes (b.look, js/palette.js), read with care: a damaged look never stops a page drawing.
 // lookOf → ps: the palettes; of(strip id): that scene's. A sheet shows them only with Colours on (not in INCLUDE: it
-// starts off) and Scenes; js/palette-core.js works the colours out, and wait() is its promise where one still needs it.
+// starts off) and Scenes; js/palette-core.js works the colours out, and wait() is its promise where one still needs it
+// (→ whether to draw again). lost: the file did not come, so a sheet names each palette, as its text does.
 export const lookOf = b => { const l = b.look || {}, ps = (Array.isArray(l.palettes) ? l.palettes : []).filter(p => p && p.id && typeof p.id === 'string'), sc = l.scenes && typeof l.scenes === 'object' ? l.scenes : {}; return { ps, of: id => ps.find(p => p.id === sc[id]) }; };
 const colours = inc => inc.colours === true && inc.scenes !== false;
-let core = null;
-const wait = inc => !core && colours(inc) && import('./palette-core.js').then(m => { core = m; }, () => {});
+let core = null, lost = 0;
+const wait = inc => !core && colours(inc) && import('./palette-core.js').then(m => (lost = 0, core = m), () => !lost && (lost = 1));
 // A venue's rules, one per line, on one line: a space after a rule that ends a sentence, "; " after one that doesn't.
 const ruleLine = text => String(text || '').split('\n').map(x => x.trim()).filter(Boolean).reduce((all, x) => (all ? all + (/[.!?;:]$/.test(all) ? ' ' : '; ') + x : x), '');
 const BLANK = { generalCall: '', lunch: '', wrap: '', schedule: [], attendees: '', weather: '', dress: '', emergency: '', notes: '', version: 0, editedAt: 0, sentAt: 0 };
@@ -36,7 +37,7 @@ const hasContent = cs => !!(cs.generalCall || cs.lunch || cs.wrap || cs.schedule
 // after the sending is past sentEdited on whatever clock.)
 const boardTime = b => Number(b.board && (b.board.editedAt || b.board.updatedAt)) || 0;
 const editedNow = cs => Math.max(Date.now(), (Number(cs && cs.editedAt) || 0) + 1);
-export const sheetState = b => { const cs = sheetOf(b), boardAt = boardTime(b); return cs.sentAt ? (cs.editedAt > Math.max(cs.sentAt, Number(cs.sentEdited) || 0) || (cs.include.scenes !== false && boardAt > Math.max(cs.sentAt, Number(cs.sentBoard) || 0)) || (!!cs.sentHash && cs.sentHash !== sentPrint(b)) ? 'changed' : 'sent') : hasContent(cs) ? 'draft' : 'none'; };
+export const sheetState = b => { const cs = sheetOf(b), boardAt = boardTime(b); return cs.sentAt ? (cs.editedAt > Math.max(cs.sentAt, Number(cs.sentEdited) || 0) || (cs.include.scenes !== false && boardAt > Math.max(cs.sentAt, Number(cs.sentBoard) || 0)) || (!!cs.sentHash && cs.sentHash !== sentPrint(b)) || (colours(cs.include) && cs.sentLook !== lookPrint(b)) ? 'changed' : 'sent') : hasContent(cs) ? 'draft' : 'none'; };
 const STATE_LABEL = { none: 'Not started', draft: 'Draft', sent: 'Sent', changed: 'Changed since it was sent' };
 const dateLabel = (b, f = fmtLong) => (endOf(b) > b.date ? `${f(b.date)} → ${f(endOf(b))}` : f(b.date));
 const multiDay = b => endOf(b) > b.date;
@@ -82,16 +83,16 @@ export function callSheetData(b, cs = sheetOf(b), crewCall = b.crewCall || {}) {
 // What a sheet shows of the booking and everything it draws on, as one short mark that is the same on every device
 // (no times or dates as a device writes them, and not the device's own location): kept when the sheet is marked sent.
 function sentPrint(b) {
-  const d = callSheetData(b), { cs, v } = d, inc = cs.include, sd = inc.scenes !== false ? sceneDays(b) : null, of = colours(inc) && lookOf(b).of;
+  const d = callSheetData(b), { cs, v } = d, inc = cs.include, sd = inc.scenes !== false ? sceneDays(b) : null;
   return shortHash(JSON.stringify([b.title, b.client, b.date, endOf(b), d.generalCall, cs.lunch, d.wrap, d.address, d.breaks, d.producerLine,
     v ? [v.name, v.access, v.parking, v.power, v.hospital, inc.rules !== false && v.rules, inc.sun !== false && d.atVenue && [d.loc.lat, d.loc.lon]] : 0,
     d.schedule.map(r => [r.date, r.time, r.item]), d.crew.map(c => [c.name, c.role, c.call, c.phone, c.email]),
     inc.contacts !== false && [(b.stakeholders || []).map(s => [s.name, s.role, s.phone]), cs.attendees, cs.emergency],
     inc.kit !== false && [Object.entries(d.kit), d.hires.map(x => [x.item, x.from])], cs.weather, cs.dress, cs.notes, inc.notes !== false && b.notes,
-    sd && sd.days.map(dd => [dd.n, dd.date, dd.eighths, dd.scenes.map(x => sceneRow(x, sd.cast))]),
-    // (the scenes' palettes, only with Colours on: a sheet sent without them keeps its mark)
-    ...(of ? [sd.days.map(dd => dd.scenes.map(x => (p => p && [p.name, p.wheel, p.scheme, p.hue, p.sat, p.cols])(of(x.id))))] : [])]));
+    sd && sd.days.map(dd => [dd.n, dd.date, dd.eighths, dd.scenes.map(x => sceneRow(x, sd.cast))])]));
 }
+// The scenes' palettes, a mark of their own (sentLook, read only with Colours on): a Vdex from before them agrees on sentHash.
+const lookPrint = (b, of = lookOf(b).of) => shortHash(JSON.stringify(sceneDays(b).days.map(dd => dd.scenes.map(x => (p => p && [p.name, p.wheel, p.scheme, p.hue, p.sat, p.cols])(of(x.id))))));
 
 /* ----------------------------------- text ----------------------------------- */
 const line = (k, v) => (v ? `${k}: ${v}` : null);
@@ -140,7 +141,7 @@ export function renderDoc(b, { cs = sheetOf(b), crewCall = b.crewCall || {}, edi
   const d = callSheetData(b, cs, crewCall), { v, p } = d, inc = cs.include, multi = multiDay(b), sd = sceneDays(b), of = lookOf(b).of;
   // Colours is offered where a scene of the sheet has a palette: on, a strip of it follows the scene's set. Ticking
   // it, or Scenes, draws the sheet again (re): the toggle comes and goes with Scenes, the strips with Colours.
-  const any = sd.days.some(dd => dd.scenes.some(x => of(x.id))), show = core && colours(inc);
+  const any = sd.days.some(dd => dd.scenes.some(x => of(x.id))), on = colours(inc);
   const sec = (title, ...kids) => { const body = nodes(...kids); return body.length ? h('section', { class: 'cs-sec' }, h('h4', null, title), ...body) : null; };
   const kv = (k, val) => val && h('div', { class: 'cs-kv' }, h('span', null, k), h('b', null, val));
   const table = (head, rows, free = []) => rows.length > 0 && h('table', null, h('thead', null, h('tr', null, ...head.map(x => h('th', null, x)))), h('tbody', null, ...rows.map(r => h('tr', null, ...r.map((x, i) => h('td', free.includes(i) ? { class: 'free' } : null, x == null ? '' : x)))))); // free: the columns whose cells may wrap inside a word (styles.css)
@@ -173,7 +174,7 @@ export function renderDoc(b, { cs = sheetOf(b), crewCall = b.crewCall || {}, edi
       include('rules') && v && (v.rules || '').trim() && kv('Venue rules', ruleLine(v.rules)),
       d.address && h('div', { class: 'cs-kv' }, h('span', null, 'Map'), h('a', { href: mapsUrl(d.address), target: '_blank', rel: 'noopener noreferrer' }, mapsUrl(d.address)))),
     edit ? sec('Schedule', scheduleEditor()) : d.schedule.length ? sec('Schedule', ...d.days.map(day => { const rows = scheduleRows(day); return rows.length > 0 && [multi && h('div', { class: 'cs-day' }, fmtLong(day)), table(['Time', 'What'], rows)]; })) : null,
-    include('scenes') && (sd.days.length ? sec('Scenes', ...sd.days.map(dd => [needsDayLabel(sd, multi) && h('div', { class: 'cs-day' }, sceneDayLabel(dd)), table(['Sc', 'I/E', 'Set', 'Time', 'Cast', 'Pages'], dd.scenes.map(x => { const r = sceneRow(x, sd.cast), t = show && core.tidyPal(of(x.id)); if (t) r[2] = [r[2], ' ', h('span', { class: 'cs-pal', title: t.name, style: core.chipStyle(t) }), ' ' + t.name]; return r; }))]),
+    include('scenes') && (sd.days.length ? sec('Scenes', ...sd.days.map(dd => [needsDayLabel(sd, multi) && h('div', { class: 'cs-day' }, sceneDayLabel(dd)), table(['Sc', 'I/E', 'Set', 'Time', 'Cast', 'Pages'], dd.scenes.map(x => { const r = sceneRow(x, sd.cast), p = on && of(x.id), t = p && core && core.tidyPal(p), n = lost && p && p.name; if (t) r[2] = [r[2], ' ', h('span', { class: 'cs-pal', role: 'img', 'aria-label': 'Colours:', title: t.name, style: core.chipStyle(t) }), ' ' + t.name]; if (n && typeof n === 'string') r[2] += ' · Colours: ' + n; return r; }))]),
       sd.castLine && kv('Cast', sd.castLine), edit && h('p', { class: 'cs-hint' }, 'From the stripboard: arrange the scenes there.')) : null),
     sec('Crew', d.crew.length ? table(['Name', 'Role', 'Call', 'Phone', 'Email'], d.crew.map(c => [c.name, c.role || 'crew', crewCell(c), c.phone, c.email]), [3, 4]) : h('p', null, 'No crew assigned yet. Add people on the booking and they appear here with their call times.'),
       edit && d.crew.length > 0 && h('p', { class: 'cs-hint' }, 'A blank call time means the general call.')),
@@ -301,7 +302,7 @@ function markSent(id, quiet = true) {
   if (!(quiet ? canChangeQuietly() : canChange())) return;
   const cur = byId('bookings', id); if (!cur) return;
   setCheck(cur, itemId('Prepped', 'Call sheet sent'), true);
-  upsert('bookings', { ...byId('bookings', id), callSheet: { ...sheetOf(cur), sentAt: Date.now(), sentBoard: boardTime(byId('bookings', id)), sentEdited: Number(sheetOf(cur).editedAt) || 0, sentHash: sentPrint(byId('bookings', id)) } });
+  upsert('bookings', { ...byId('bookings', id), callSheet: { ...sheetOf(cur), sentAt: Date.now(), sentBoard: boardTime(byId('bookings', id)), sentEdited: Number(sheetOf(cur).editedAt) || 0, sentHash: sentPrint(byId('bookings', id)), sentLook: lookPrint(byId('bookings', id)) } });
   toast('Marked: call sheet sent');
 }
 export function callSheetPage(b, go) {
@@ -330,7 +331,7 @@ export function callSheetPage(b, go) {
     state !== 'sent' && hasContent(cs) && { ico: '✓', label: 'Mark as sent', sub: 'It has gone out another way', onclick: () => markSent(b.id, false) },
   ], { name: 'More call sheet tools', fk: 'cs-more' });
   // A sheet that shows colours is drawn again once they can be worked out.
-  const w = wait((editing ? E.draft : cs).include); if (w) w.then(() => core && document.querySelector('.cs-page') && unpressed(redraw));
+  const w = wait((editing ? E.draft : cs).include); if (w) w.then(n => n && document.querySelector('.cs-page') && unpressed(redraw));
   return h('div', { class: 'cs-page' },
     h('div', { class: 'page-head one-line' },
       backBtn('Booking', () => { commitDraft(); go({ view: 'booking', id: b.id }); }),

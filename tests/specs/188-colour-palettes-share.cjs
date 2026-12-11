@@ -12,15 +12,19 @@
 //     keeps the notes written on them, removes the ones it dropped and leaves the receiver's own alone; a link
 //     without palettes leaves them all alone, and reads on Vdex 1.7.10 as it always did;
 //  5. the call sheet: a Colours box, there only when a scene of the sheet has a palette, off to begin with; a sheet
-//     sent without it stays Sent when a palette changes; with it, each scene has its strip on screen, on paper, in
-//     the saved web page and by name in the text, and a palette changed afterwards marks the sheet as changed;
-//  6. the privacy policy says what a crew link carries of a palette, under the date it had.
+//     sent without it stays Sent when a palette changes, or a scene is given one (also in the scene's own form); with
+//     it, each scene has its strip on screen, on paper, in the saved web page and by name in the text and the PDF,
+//     and a palette changed afterwards marks the sheet as changed, by a mark of the palettes' own: the mark of the
+//     booking stays the one a Vdex from before the palettes works out; without js/palette-core.js the sheet names
+//     the palettes instead;
+//  6. the privacy policy says what a crew link carries of a palette, under the date it had;
+//  7. in a team: the shape of a booking's palettes that a team takes, and what it refuses (js/org/shape.js).
 // Screenshots when SHOTS is set.
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { chromium } = require('playwright');
-const { acceptTerms, moreTool, openCallSheet, openTwirl } = require('../helpers.cjs');
+const { acceptTerms, moreTool, openCallSheet, openTwirl, openBoard } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
 const SHOTS = process.env.SHOTS || '';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -341,6 +345,23 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   await B.page.waitForSelector('.bk-detail'); await sleep(400);
   m = await mine();
   ok('…and its update leaves the receiver’s look completely alone: every palette, every scene’s palette and its time', J(m.L) === kept && m.b.shared.updated > 0, J(m.L).slice(0, 120));
+  // A copy the receiver saves of a palette that came from the link is the receiver's own: the next link, which no
+  // longer has that palette, removes the link's and leaves the copy, with the note written on it.
+  const storm = m.by('Storm');
+  await openTwirl(B.page, 'bk-palettes'); await B.page.waitForSelector('#bk-palettes .pal-card', { timeout: 8000 });
+  await B.page.locator(`#bk-palettes [data-fk="pal-${storm.id}"]`).click(); await B.page.waitForSelector('.sheet .pal-editor');
+  await B.page.locator('#pal-note').fill('MY COPY: for the pick-ups'); await B.page.locator('.pal-editor .actions .btn', { hasText: 'Save as a copy' }).click(); await B.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(200);
+  m = await mine();
+  const copies = m.L.palettes.filter(p => p.note === 'MY COPY: for the pick-ups'), copy = copies[0] || {};
+  ok('Save as a copy of a palette that came from a link makes a palette of the receiver’s own: not marked as the link’s, with the note typed and the same colours, and the link’s is left as it was', copies.length === 1 && !('linked' in copy) && copy.id !== storm.id && recipe(copy) === recipe(storm) && J(m.by('Storm')) === J(storm) && m.L.palettes.length === 5, J(m.L.palettes.map(p => [p.name, p.linked, p.note])));
+  await setLook({ palettes: [GOLDEN, LOFT, HARBOUR2, NOWHERE, NEON, STORM], scenes: { sc1: HARBOUR.id, sc3: NEON.id, sc4: LOFT.id }, updatedAt: 11 }); // the sender takes Storm off its scene
+  const link4 = await crewLink({ ...EVERYTHING, colours: true });
+  await sleep(5);
+  await viaPage(link4);
+  await B.page.locator('.sheet button:has-text("Update the booking")').click();
+  await B.page.waitForSelector('.bk-detail'); await sleep(400);
+  m = await mine();
+  ok('…and a newer link that no longer has that palette removes the link’s and leaves the copy, with its note', !m.by('Storm') && !m.L.palettes.some(p => p.id === storm.id) && J(m.L.palettes.find(p => p.id === copy.id)) === J(copy) && m.L.palettes.map(p => (p.linked ? 'link' : 'own')).join() === 'link,link,own,own' && !(m.strip['5'] in m.L.scenes), J(m.L.palettes.map(p => [p.name, p.linked, p.note])));
   // A device still on 1.7.10 reads only the fields it knows (the allow-list of point 2), so what matters to it is that
   // nothing else in a link changed: the link with palettes, less its palettes, is the link without them.
   const older = await A.page.evaluate(([l2, l3]) => Promise.all([import('./js/share-data.js'), import('./js/link-pack.js'), import('./js/share-import.js'), import('./js/store.js')]).then(async ([sd, lp, si, s]) => {
@@ -373,14 +394,16 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
     const list = await A.page.evaluate(x => import('./js/store.js').then(s => {
       const b = s.byId('bookings', x), look = b.look || {}, sec = [...document.querySelectorAll('.cs-page .cs-doc .cs-sec')].find(e => e.querySelector('h4').textContent === 'Scenes');
       return [...(sec ? sec.querySelectorAll('tbody tr') : [])].map(tr => { const n = tr.cells[0].textContent, strip = tr.querySelector('.cs-pal'), id = (b.board.list.find(y => y.scene === n) || {}).id, p = (look.palettes || []).find(q => q.id === (look.scenes || {})[id]);
-        return { n, title: strip ? strip.title : '', pal: p ? JSON.parse(JSON.stringify(p)) : null, placed: !strip || (strip.parentElement === tr.cells[2] && strip === tr.cells[2].lastElementChild && tr.cells[2].textContent.trim().length > 3), size: strip ? [Math.round(strip.getBoundingClientRect().width), Math.round(strip.getBoundingClientRect().height)] : [], style: strip ? strip.getAttribute('style') : '' }; });
+        return { n, title: strip ? strip.title : '', said: strip ? strip.getAttribute('role') + ' ' + strip.getAttribute('aria-label') : '', set: tr.cells[2].textContent, pal: p ? JSON.parse(JSON.stringify(p)) : null, placed: !strip || (strip.parentElement === tr.cells[2] && strip === tr.cells[2].lastElementChild && tr.cells[2].textContent.trim().length > 3), size: strip ? [Math.round(strip.getBoundingClientRect().width), Math.round(strip.getBoundingClientRect().height)] : [], style: strip ? strip.getAttribute('style') : '' }; });
     }), seed.id);
     for (const r of list) r.right = r.placed && (!r.style || (!!r.pal && r.style === await chipOf(r.pal)));
     return list;
   };
   const titles = list => list.map(r => r.n + ':' + r.title).join(' | ');
   // Printing, as spec 20 catches it: what is about to be printed is read in place of the print dialog.
-  const stubPrint = () => A.page.evaluate(() => { window.__printed = null; window.print = () => { const root = document.getElementById('print-root'); window.__printed = { docs: root.querySelectorAll('.cs-doc').length, strips: [...root.querySelectorAll('.cs-pal')].map(e => e.title + '=' + e.getAttribute('style')) }; window.dispatchEvent(new Event('afterprint')); }; });
+  const stubPrint = () => A.page.evaluate(() => { window.__printed = null; window.print = () => { const root = document.getElementById('print-root'); window.__printed = { docs: root.querySelectorAll('.cs-doc').length, strips: [...root.querySelectorAll('.cs-pal')].map(e => e.title + '=' + e.getAttribute('style')), said: [...root.querySelectorAll('.cs-pal')].map(e => e.getAttribute('role') + ' ' + e.getAttribute('aria-label')), sets: [...root.querySelectorAll('.cs-sec')].filter(e => e.querySelector('h4').textContent === 'Scenes').flatMap(e => [...e.querySelectorAll('tbody tr')]).map(tr => tr.cells[2].textContent) }; window.dispatchEvent(new Event('afterprint')); }; });
+  // The Set cells of the Scenes table on the page, as they read at this moment.
+  const setCells = () => A.page.evaluate(() => [...document.querySelectorAll('.cs-page .cs-doc .cs-sec')].filter(e => e.querySelector('h4').textContent === 'Scenes').flatMap(e => [...e.querySelectorAll('tbody tr')]).map(tr => tr.cells[2].textContent));
   const printed = async () => { await A.page.waitForFunction(() => window.__printed, null, { timeout: 8000 }).catch(() => {}); return A.page.evaluate(() => { const p = window.__printed; window.__printed = null; return p; }); };
 
   await setLook(null); await restart(); await toSheet();
@@ -413,6 +436,18 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   let L = await lookA();
   ok('(the palette was changed in its editor, and scene 5 given it)', L.palettes.find(p => p.id === HARBOUR.id).sat === 'muted' && L.scenes.sc5 === HARBOUR.id && L.updatedAt > 1e12, J(L.scenes));
   ok('a sheet sent without colours stays Sent when a palette is changed and when a scene is given one', /^Sent ✅/.test(await foldSays()), await foldSays());
+  // …also in the scene's own form on the stripboard, with nothing else of the scene touched: which palette a scene has
+  // is kept beside the board, so the board is not written and keeps its time (scene 2 is given another, then its own again)
+  const boardAt = () => A.page.evaluate(x => import('./js/store.js').then(s => s.byId('bookings', x).board.updatedAt), seed.id);
+  const inForm = async (strip, pid) => { await A.page.locator(`.sb-page [data-fk="b${strip}"]`).click(); await A.page.waitForSelector('.sheet form'); await A.page.locator('.sheet form .field:has(label:text-is("Colour palette")) select').selectOption(pid); await A.page.locator('.sheet').last().locator('button[type=submit]').click(); await A.page.waitForSelector('.sheet', { state: 'detached' }).catch(() => {}); await sleep(250); };
+  const boardWas = await boardAt();
+  await openBoard(A.page); await A.page.waitForSelector('.sb-page .sb-board');
+  await inForm('sc2', NEON.id);
+  const viaForm = { pal: (await lookA()).scenes.sc2, board: await boardAt() };
+  await inForm('sc2', GOLDEN.id);
+  L = await lookA();
+  await toBooking(A.page);
+  ok('…and when a scene is given a palette in its own form on the stripboard: the stripboard is not written, so it keeps its time, and the sheet stays Sent', viaForm.pal === NEON.id && viaForm.board === boardWas && L.scenes.sc2 === GOLDEN.id && (await boardAt()) === boardWas && /^Sent ✅/.test(await foldSays()), J([viaForm, boardWas]) + ' ' + await foldSays());
   await toSheet();
   ok('…on its own page too', /Sent/.test(await status()) && !/Changed/.test(await status()) && (await A.page.locator('.cs-doc .cs-pal').count()) === 0, await status());
   // Colours on
@@ -421,7 +456,9 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   await A.page.locator('.cs-doc .cs-toggle', { hasText: 'Colours' }).locator('input').check();
   await A.page.waitForSelector('.cs-doc .cs-pal', { timeout: 8000 }).catch(() => {}); await sleep(200);
   let rows = await strips();
+  const cellSays = await A.page.locator('.cs-page .cs-doc .cs-sec', { hasText: 'Scenes' }).first().locator('tbody tr').first().locator('td').nth(2).ariaSnapshot().catch(e => 'no snapshot: ' + e.message);
   ok('ticking Colours puts each scene’s palette in its row: one small strip after the set, with the palette’s name as its title', titles(rows) === '1:Harbour at night | 2:Golden hour | 3:Neon night | 5:Harbour at night' && rows.every(r => r.right && r.size[0] > 30 && r.size[1] > 6), J(rows.map(r => [r.n, r.title, r.right, r.size])));
+  ok('…to a screen reader the strip is a picture called “Colours:”, so the cell reads “QUAY — The boats come in Colours: Harbour at night” and the name does not run on from the set', rows.every(r => r.said === 'img Colours:') && cellSays.includes('cell "QUAY — The boats come in Colours: Harbour at night"') && cellSays.includes('- img "Colours:"'), J(rows.map(r => r.said)) + ' ' + cellSays.replace(/\n\s*/g, ' '));
   ok('…the strip is the one js/palette-core.js makes of that palette, colours and print settings and all', rows[1].style === 'display:inline-block;width:3.6em;height:.8em;vertical-align:middle;border:1px solid #0003;border-radius:2px;background:linear-gradient(90deg, #edba3d 0 55%, #e1973e 55% 80%, #fff761 80% 92%, #714c1f 92% 100%);-webkit-print-color-adjust:exact;print-color-adjust:exact;forced-color-adjust:none', rows[1].style);
   ok('…the box is ticked, the sheet is still being edited, and what was typed is still there', (await toggles()) === NO_COLOURS.replace('Scenes ✓|', 'Scenes ✓|Colours ✓|') && (await A.page.locator('.cs-paper.editing').count()) === 1 && (await A.page.locator('.cs-doc input[aria-label^="e.g. All black"]').inputValue()) === 'Warm layers', await toggles());
   const editFits = await A.page.evaluate(() => ({ page: document.documentElement.scrollWidth <= innerWidth, row: [...document.querySelectorAll('.cs-doc .cs-include .cs-toggle')].every(l => l.getBoundingClientRect().right <= innerWidth) }));
@@ -437,6 +474,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   let release; hold = new Promise(r => { release = r; });
   await toSheet(); await stubPrint();
   const early = titles(await A.page.evaluate(() => [...document.querySelectorAll('.cs-page .cs-doc .cs-sec')].filter(e => e.querySelector('h4').textContent === 'Scenes').flatMap(e => [...e.querySelectorAll('tbody tr')]).map(tr => ({ n: tr.cells[0].textContent, title: (tr.querySelector('.cs-pal') || {}).title || '' }))));
+  const earlySets = await setCells();
   await A.page.getByRole('button', { name: 'Print' }).click(); await sleep(500);
   const waited = await A.page.evaluate(() => window.__printed === null && !document.getElementById('print-root'));
   hold = null; release();
@@ -445,6 +483,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('until js/palette-core.js has arrived the sheet is drawn without strips, and drawn again with them when it has; the file is asked for once', early === '1: | 2: | 3: | 5:' && titles(rows) === '1:Harbour at night | 2:Golden hour | 3:Neon night | 5:Harbour at night' && rows.every(r => r.right) && coreAsked.length === 1, early + ' / ' + titles(rows) + ' / ' + coreAsked.length);
   ok('Print waits for it, so the printed sheet has every scene’s strip', waited && !!pr && pr.docs === 1 && J(pr.strips) === J(rows.map(r => r.title + '=' + r.style)) && pr.strips.length === 4 && pr.strips.every(s => /print-color-adjust:exact/.test(s)), J({ waited, strips: pr && pr.strips.map(s => s.split('=')[0]) }));
   ok('…and is marked as sent', /Sent/.test(await status()) && !/Changed/.test(await status()), await status());
+  ok('a sheet that is only waiting for js/palette-core.js never writes the palettes’ names out meanwhile: not before the strips arrive, not beside them, not on the printed sheet', earlySets.length === 4 && earlySets[0] === 'QUAY — The boats come in' && ![...earlySets, ...rows.map(r => r.set), ...(pr ? pr.sets : ['Colours: no print'])].some(t => /Colours:/.test(t)) && !!pr && pr.said.every(x => x === 'img Colours:'), J([earlySets, rows.map(r => r.set), pr && pr.sets]));
   // the sheet as text, and as a web page
   await moreTool(A.page, 'Copy text'); await sleep(400);
   const text = await A.page.evaluate(() => navigator.clipboard.readText()), scLines = text.split('\n').filter(l => /^Sc /.test(l));
@@ -452,13 +491,33 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   const [dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 10000 }).catch(() => null), moreTool(A.page, 'Web page')]);
   const html = dl ? fs.readFileSync(await dl.path(), 'utf8') : '';
   ok('the saved web page has the four strips, each with its own style inside it', (html.match(/class="cs-pal"/g) || []).length === 4 && (html.match(/print-color-adjust:exact/g) || []).length >= 4 && /title="Neon night"/.test(html) && !/SECRET PALETTE/.test(html), dl ? dl.suggestedFilename() : 'no file');
+  const spans = html.match(/<span[^>]*class="cs-pal"[^>]*>/g) || [];
+  ok('…each a picture called “Colours:” there too, with no name written out beside it', spans.length === 4 && spans.every(x => /\srole="img"/.test(x) && /\saria-label="Colours:"/.test(x)) && !/ · Colours: /.test(html), spans.slice(0, 1).join().slice(0, 120));
+  // …and as a PDF, which names each scene's palette as the text does and draws no strip (every word the file shows, in order)
+  const pdfWords = on => A.page.evaluate(([x, on]) => Promise.all([import('./js/store.js'), import('./js/callsheet.js')]).then(async ([s, m]) => { const b = s.byId('bookings', x), bytes = await m.callSheetPdf({ ...b, callSheet: { ...b.callSheet, include: { ...b.callSheet.include, colours: on } } }); return Array.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(await new Response(bytes).arrayBuffer())); }), [seed.id, on]).then(list => { const pdf = Buffer.from(list), t = pdf.toString('latin1'), parts = []; for (const k of t.matchAll(/stream\r?\n/g)) { const from = k.index + k[0].length, to = t.indexOf('endstream', from); try { parts.push(zlib.inflateSync(pdf.subarray(from, to)).toString('latin1')); } catch (e) { parts.push(t.slice(from, to)); } } return [...parts.join('\n').matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)].map(k => k[1]).join(' ').replace(/\s+/g, ' '); }, e => 'no file: ' + e.message);
+  const pdfOn = await pdfWords(true), pdfOff = await pdfWords(false), named = t => [...t.matchAll(/Colours: (Harbour at night|Golden hour|Neon night)/g)].map(k => k[1]).join('|');
+  ok('the sheet as a PDF names each scene’s palette after its set, in the order of the scenes', (await sheetOf()).include.colours === true && named(pdfOn) === 'Harbour at night|Golden hour|Neon night|Harbour at night' && (pdfOn.match(/Colours:/g) || []).length === 4 && /The boats come in . Colours: Harbour at night/.test(pdfOn) && !/SECRET PALETTE/.test(pdfOn), named(pdfOn) || pdfOn.slice(0, 200));
+  ok('…and with Colours off it is the same sheet without a word of them', (pdfOff.match(/Colours:/g) || []).length === 0 && /The boats come in/.test(pdfOff) && /Invoices/.test(pdfOff) && !/Harbour at night|Neon night/.test(pdfOff), (pdfOff.match(/.{0,30}(Colours:|Harbour at night|Neon night).{0,20}/) || ['no palette named'])[0]);
   await sleep(300);
   ok('(the sheet is Sent)', /Sent/.test(await status()) && !/Changed/.test(await status()), await status());
-  // a palette changed after the sheet went out with its colours on it
+  // What a sent sheet keeps to be set against later: the mark of the booking (sentHash) is the one a Vdex from before
+  // the palettes works out, whatever Colours says, and the palettes have a mark of their own (sentLook). `plain` is
+  // the stored sheet as such a Vdex reads it (it knows no Colours, so only sentHash counts), `off` with Colours off:
+  // either reads Sent only while sentHash is the mark the booking gets without its palettes.
+  const marks = () => A.page.evaluate(x => Promise.all([import('./js/store.js'), import('./js/callsheet.js')]).then(([s, m]) => { const b = s.byId('bookings', x), cs = b.callSheet || {}, { colours, ...inc } = cs.include || {}, as = include => m.sheetState({ ...b, callSheet: { ...cs, include } }); return { on: colours === true, hash: cs.sentHash, look: cs.sentLook, state: m.sheetState(b), plain: as(inc), off: as({ ...inc, colours: false }) }; }), seed.id);
+  let mk = await marks();
+  ok('a sheet sent with Colours on keeps the mark of the booking that it gets with Colours off, so a Vdex from before the palettes reads it as Sent too; the palettes have a mark of their own beside it', mk.on && mk.state === 'sent' && mk.plain === 'sent' && mk.off === 'sent' && typeof mk.hash === 'string' && mk.hash.length > 3 && typeof mk.look === 'string' && mk.look.length > 3 && mk.look !== mk.hash, J(mk));
+  // a palette changed after the sheet went out with its colours on it: first its note, which no sheet shows
   await backToBooking();
   await openTwirl(A.page, 'bk-palettes'); await A.page.waitForSelector('#bk-palettes .pal-card', { timeout: 8000 });
+  await A.page.locator(`#bk-palettes [data-fk="pal-${HARBOUR.id}"]`).click(); await A.page.waitForSelector('.sheet .pal-editor');
+  await A.page.locator('#pal-note').fill('SECRET PALETTE NOTE: written after the sheet went out'); await A.page.locator('.pal-editor .actions .btn.primary').click(); await A.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(250);
+  mk = await marks();
+  ok('with Colours on, a note written on a palette after the sheet was sent leaves it Sent: a note is on no sheet', (await lookA()).palettes.find(p => p.id === HARBOUR.id).note === 'SECRET PALETTE NOTE: written after the sheet went out' && mk.state === 'sent' && /^Sent ✅/.test(await foldSays()), J(mk) + ' ' + await foldSays());
   await edit(HARBOUR.id, 'Faded');
   ok('with Colours on, a palette changed after the sheet was sent turns it to Changed', /^Changed/.test(await foldSays()), await foldSays());
+  mk = await marks();
+  ok('…by the palettes’ own mark: the mark of the booking is still the one that went out, which is all a Vdex from before the palettes sets the sheet against', mk.state === 'changed' && mk.plain === 'sent' && mk.off === 'sent', J(mk));
   await toSheet();
   rows = await strips();
   ok('…on its own page too, where the strip now shows the new colours', /Changed since it was sent/.test(await status()) && rows.every(r => r.right) && titles(rows) === '1:Harbour at night | 2:Golden hour | 3:Neon night | 5:Harbour at night' && rows[0].style !== pr.strips[0].split('=')[1], await status());
@@ -477,11 +536,24 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   // The colour maths out of reach (no signal, on a Vdex that has not shown a colour yet): the sheet is still a sheet.
   await setLook(LOOK); unreachable = true;
   const quiet = errors.length;
-  await restart(); await toSheet(); await sleep(500); await stubPrint();
+  await restart(); await toSheet(); await sleep(500);
+  const askedLost = coreAsked.length; await sleep(600); const askedLater = coreAsked.length; // (how often the page has asked for the file by now, and a while later)
+  await stubPrint();
   await A.page.getByRole('button', { name: 'Print' }).click(); pr = await printed(); await sleep(300);
+  // (what the sheet then shows in place of the strips, on the page and in the saved web page; and a look whose names are no text)
+  const lostSets = await setCells(), [dl2] = await Promise.all([A.page.waitForEvent('download', { timeout: 10000 }).catch(() => null), moreTool(A.page, 'Web page')]), html2 = dl2 ? fs.readFileSync(await dl2.path(), 'utf8') : ''; await sleep(300);
+  const lostOdd = await A.page.evaluate(x => Promise.all([import('./js/store.js'), import('./js/callsheet.js')]).then(([s, m]) => { try { const doc = m.renderDoc({ ...s.byId('bookings', x), look: { palettes: [{ id: 'p', name: { toString: 5 }, cols: 'no', scheme: {} }, { id: 'q', name: 7 }, { id: 'r', name: '' }, { id: 't', name: 'A name that is text' }], scenes: { sc1: 'p', sc2: 'q', sc3: 'r', sc5: 't' } } }); return [...doc.querySelectorAll('.cs-sec')].filter(e => e.querySelector('h4').textContent === 'Scenes').flatMap(e => [...e.querySelectorAll('tbody tr')]).map(tr => tr.cells[2].textContent).join(' | '); } catch (e) { return 'threw: ' + e.message; } }), seed.id);
   const noted = errors.splice(quiet); // the browser's own word that a file did not come is no fault of the page
   ok('when js/palette-core.js cannot be fetched, the sheet with Colours on is drawn and printed all the same, without strips, and no script fails', (await sheetOf()).include.colours === true && coreAsked.length > 0 && (await A.page.locator('.cs-page .cs-doc .cs-sec').count()) > 3 && titles(await strips()) === '1: | 2: | 3: | 5:' && !!pr && pr.docs === 1 && pr.strips.length === 0 && noted.every(e => /Failed to load resource|ERR_FAILED/.test(e)), J({ asked: coreAsked.length, printed: pr, noted }));
+  const NAMED = ['QUAY — The boats come in · Colours: Harbour at night', 'TAPROOM — Last orders · Colours: Golden hour', 'BREAKWATER — The storm · Colours: Neon night', 'OFFICE — Invoices'];
+  ok('…each scene then names its palette after its set, as the sheet’s text and its PDF do, and a scene without one names none: on the page, on the printed sheet', J(lostSets) === J(NAMED) && !!pr && J(pr.sets) === J(NAMED), J([lostSets, pr && pr.sets]));
+  ok('…the page is drawn once more for that, and then leaves the file alone until it is drawn again: it does not go on asking', askedLost >= 2 && askedLost <= 4 && askedLater === askedLost, `${askedLost} then ${askedLater}`);
+  ok('…and in the saved web page', NAMED.every(t => html2.includes('>' + t + '<')) && (html2.match(/ · Colours: /g) || []).length === 3 && !/class="cs-pal"/.test(html2), dl2 ? dl2.suggestedFilename() : 'no file');
+  ok('…a name that is no text (a damaged look) is not written out, and stops nothing', lostOdd === 'QUAY — The boats come in | TAPROOM — Last orders | BREAKWATER — The storm | OFFICE — Invoices · Colours: A name that is text', lostOdd);
   unreachable = false;
+  await setLook(LOOK); await A.page.waitForSelector('.cs-page .cs-doc .cs-pal', { timeout: 8000 }).catch(() => {}); await sleep(300);
+  rows = await strips();
+  ok('once the file can be fetched again, the sheet drawn next has its strips, and the names are no longer written out', titles(rows) === '1:Harbour at night | 2:Golden hour | 3:Neon night | 5:' && rows.every(r => r.right && !/Colours:/.test(r.set)), J(rows.map(r => r.set)));
 
   // ---- 6. the privacy policy ----
   const P = watch(await A.ctx.newPage());
@@ -501,6 +573,20 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('the policy keeps the date it had: the terms’ own date, the one everyone agreed to', !!policy.updated && policy.updated === termsDate && !!asked && policy.updated === `${Number(asked[3])} ${MONTHS[asked[2] - 1]} ${asked[1]}`, `${policy.updated} / ${termsDate} / ${asked && asked[0]}`);
   ok('…and its list of changes begins with that date still, with no entry for the palettes', policy.changes.length > 0 && policy.changes[0].startsWith(policy.updated) && !policy.changes.some(x => /palette/i.test(x)), policy.changes[0] && policy.changes[0].slice(0, 60));
   await P.close();
+
+  // ---- 7. in a team ----
+  // What a team takes of a booking is checked against a shape (js/org/shape.js): one line of it decides whether a team
+  // mate's booking with palettes is taken, or refused whole.
+  const shape = await A.page.evaluate(([look, pal]) => import('./js/org/shape.js').then(sh => {
+    const says = (...l) => { const r = sh.check('booking', { id: 'b1', title: 'T', date: '2027-01-05', updatedAt: 5, ...(l.length ? { look: l[0] } : {}) }); return r.ok ? 'ok' : String(r.why); };
+    const one = over => ({ palettes: [{ ...pal, ...over }], scenes: { s1: pal.id }, updatedAt: 5 }), many = (n, x) => Array.from({ length: n }, (_, i) => x(i));
+    return { plain: says(), nil: says(null), good: says(look), mine: says(one({})), later: [says(one({ hue: 13 })), says(one({ scheme: 'hexadic' })), says(one({ cols: many(7, i => ({ k: 0, r: i % 5 })) }))],
+      edge: [says({ ...one({}), palettes: many(500, i => ({ ...pal, id: 'p' + i })) }), says(one({ cols: many(60, () => ({ k: 0, r: 0 })) }))],
+      bad: [says({ ...one({}), palettes: 'x' }), says(one({ id: '' })), says({ ...one({}), palettes: many(501, i => ({ ...pal, id: 'p' + i })) }), says(one({ cols: many(61, () => ({ k: 0, r: 0 })) })), says({ ...one({}), scenes: [] })] };
+  }), [LOOK, HARBOUR]);
+  ok('a team takes a booking with palettes (this spec’s sender’s, with its notes and its link’s mark), and one with none', shape.good === 'ok' && shape.mine === 'ok' && shape.plain === 'ok' && shape.nil === 'ok', J([shape.good, shape.mine, shape.plain, shape.nil]));
+  ok('…also what a later Vdex may write, which the reader tidies: a hue past the wheel, a scheme this version does not know, a seventh colour', J(shape.later) === '["ok","ok","ok"]' && J(shape.edge) === '["ok","ok"]', J([shape.later, shape.edge]));
+  ok('…and refuses a booking whose look is no look: palettes that are no list, a palette without an id, 501 palettes, 61 colours in one palette, scenes that are a list', J(shape.bad) === J(Array(5).fill('booking.look')), J(shape.bad));
 
   ok('no script errors, and nothing refused by the pages’ content security policies', errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();

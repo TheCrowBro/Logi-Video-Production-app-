@@ -186,7 +186,10 @@ function editScene(b, scene) {
       const e = parseEighths(v.pages); if (e == null) toast('Pages not understood, so they were left as they were: use eighths, like 1 3/8');
       const cast = [...new Set(String(v.cast || '').split(',').map(s => s.trim().toUpperCase()).filter(Boolean))];
       const next = { ...(scene || { id: uid(), type: 'scene' }), scene: v.scene.trim(), ie: v.ie, set: v.set.trim().toUpperCase(), tod: v.tod.trim().toUpperCase(), dn: v.dn, desc: v.desc.trim(), cast, eighths: e == null ? (scene ? scene.eighths : 1) : e, notes: v.notes.trim() };
-      const done = saveBoard(b, bd => {
+      // Only the palette was changed, which is kept beside the board: the board is not written, so its time stays, and
+      // with it a call sheet that was sent stays Sent (and a strip moved on another device meanwhile stays moved).
+      const palNew = !!L.options && v.pal !== pal;
+      const done = (palNew && !isNew && v.day === values.day && JSON.stringify(next) === JSON.stringify(scene)) || saveBoard(b, bd => {
         bd.cast = [...bd.cast, ...cast.filter(n => !bd.cast.includes(n))];
         const i = bd.list.findIndex(x => x.id === next.id);
         if (i >= 0) bd.list[i] = next; else bd.list.push(next);
@@ -194,7 +197,7 @@ function editScene(b, scene) {
       });
       // The palette is written only when it was changed here, so saving the form for something else never puts back
       // what another device has changed meanwhile; and only once the scene is on the board (a new one has a new id).
-      if (done !== false && L.options && v.pal !== pal) linkScene(b, next.id, v.pal);
+      if (done !== false && palNew) linkScene(b, next.id, v.pal);
       toast(isNew ? 'Scene added' : 'Scene saved'); UI.focus = 'b' + next.id;
     },
     onDelete: scene ? () => { focusNeighbour(b, scene.id); saveBoard(b, bd => { bd.list = bd.list.filter(x => x.id !== scene.id); }); toast('Scene removed'); } : null,

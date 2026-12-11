@@ -24,8 +24,8 @@ export const NOTES = [
       'Or start from a look: thirty of them in five sets (Classic, Genre, Time of day, Mood and Era), such as Orange and teal, Golden hour, Thriller, Blue hour and Bleach bypass. A look is only a start: everything can still be changed.',
       '★ Keep vivid holds one colour at full strength while the rest are muted, like one red coat in a faded street. ⧉ Save as a copy makes a variation of a palette, and ⧉ Copy from another booking… brings one over from another shoot.',
       'Give a palette to scenes with 🎬 Scenes…, all at once or set by set, or choose it in a scene’s own form. The scene’s strip on the stripboard then carries its colours along its lower edge, the shot list shows them beside the scene, and the printed board lists them. The colour script shows every scene’s palette in story order, so you can see how the colour moves through the film.',
-      '⧉ Copy colours copies a palette’s colour codes as text and 🖼 Save picture saves it as a picture, to send to wardrobe, the art department or the colourist.',
-      'A crew link can carry the scenes’ palettes: Share with crew has a new tick, “Colour palettes of the scenes: names and colours (no notes)”. Crew see each scene’s colours on their page, and Add to my Vdex brings the palettes into their own copy of the shoot. A palette’s note always stays in your Vdex.',
+      '⧉ Copy colours copies a palette’s colour codes as text and 🖼 Save picture saves it as a picture, to send to wardrobe, the art department or the colourist. Both include the palette’s note.',
+      'A crew link can carry the scenes’ palettes: Share with crew has a new tick, “Colour palettes of the scenes: names and colours (no notes)”. Crew see each scene’s colours on their page, and Add to my Vdex brings the palettes into their own copy of the shoot. A crew link never carries a palette’s note.',
       'The call sheet can show them too: in Edit sheet, tick Colours beside Scenes. It is off until you switch it on.',
     ],
     changed: [

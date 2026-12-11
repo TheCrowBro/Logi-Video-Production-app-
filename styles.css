@@ -924,7 +924,7 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 .fold-more { margin-top: 6px; }
 .shot-group { margin-top: 6px; } .shot-group h4 { margin: 8px 0 2px; }
 .shot-list .card-row { margin-bottom: 4px; }
-/* Colour palettes (1.7.11): a booking's palettes and its colour script, the editor with its colour wheel, the scenes a palette has, and the band of colours along a scene's strip. A palette is always ONE element whose background (its colours as bands, set inline) is worked out by js/palette-core.js; the colours are the same in every theme, with a hairline round them. */
+/* Colour palettes (1.7.12): a booking's palettes and its colour script, the editor with its colour wheel, the scenes a palette has, and the band of colours along a scene's strip. A palette is always ONE element whose background (its colours as bands, set inline) is worked out by js/palette-core.js; the colours are the same in every theme, with a hairline round them. */
 .sb-strip { grid-template-rows: 1fr auto; } /* the strip's own row takes any spare height: the band stays on the lower edge */
 .pal-band { grid-column: 1 / -1; display: block; height: 8px; min-width: 0; border-top: 1px solid #0006; border-radius: 0 0 7px 7px; forced-color-adjust: none; } /* its background (the palette's gradient) is set inline */
 .pal-bar { display: block; height: 22px; border: 1px solid #0003; border-radius: 6px; forced-color-adjust: none; } .pal-bar-big { height: 44px; border-radius: 10px; }
@@ -938,7 +938,8 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 .pal-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
 .pal-open, .pal-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; background: var(--bg2); } .pal-open .pal-bar, .pal-pick .pal-bar { margin-bottom: 4px; }
 .pal-card .pal-open { margin-bottom: 0; } .pal-card .actions .btn { flex: 0 0 auto; } .pal-card .pal-item .actions { margin-top: 6px; }
-.pal-note { white-space: pre-wrap; } .pal-from h4 { margin: 12px 0 6px; } .pal-from h4:first-child { margin-top: 0; }
+.pal-note { white-space: pre-wrap; } .pal-from h4 { margin: 12px 0 6px; overflow-wrap: anywhere; } .pal-from h4:first-child { margin-top: 0; }
+.sheet-head h2 { min-width: 0; overflow-wrap: anywhere; } /* every sheet's title, not only these: a name of one long word wraps inside the word instead of pushing the sheet's ✕ off a phone's screen */
 .pal-editor, .pal-scenes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; } .pal-editor p, .pal-editor .actions { margin: 0; } .pal-editor p.small { margin-top: 6px; }
 .pal-label { margin-bottom: 4px; font-size: .8rem; font-weight: 600; color: var(--muted); } .pal-scenes .pal-label { margin-bottom: -8px; }
 .pal-chips, .pal-several { display: flex; flex-wrap: wrap; gap: 6px; } /* they wrap: the app's .chips is one row that scrolls sideways */
@@ -951,6 +952,7 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 .pal-look[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); font-weight: 700; }
 .pal-wheel { display: block; width: min(100%, 400px); margin: 0 auto; touch-action: manipulation; -webkit-user-select: none; user-select: none; } /* no dragging on it: the sheet still scrolls under a finger that lands on the wheel */
 .pal-cell { stroke: #fff; stroke-width: 1.2; cursor: pointer; } .pal-wheel [role=button] { outline: none; } /* an outline on a path is a rectangle: the ring is .pal-focus, the focused cell's own shape */
+.pal-wheel circle[data-h] { cursor: pointer; } /* a colour's dot takes the taps that land on it, as the cell under its middle would */
 .pal-rim { font-weight: 700; } .pal-n { font-weight: 800; }
 .pal-focus { fill: none; stroke: var(--focus); stroke-width: 5; stroke-linejoin: round; pointer-events: none; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
 .pal-rows { display: grid; gap: 6px; margin-bottom: 10px; }

@@ -59,11 +59,16 @@ function sweep(x) {
 }
 // The draft becomes a stored palette: over what is stored under that id, so a field a later version added survives.
 // Left without a name it gets one from its scheme and main colour; a name another palette has gets a number.
+// What the editor did not change is left exactly as it is stored. The name: a palette from a crew link may have the
+// name of one of this booking's own, and the next link finds it again by that name. The colours: a scheme, a strength
+// or a wheel of a later Vdex is read here as one this version knows, and writing that back would be the end of it.
 function savePal(b, draft, id) {
   return write(b, x => {
     const look = lookFor(x), at = look.palettes.findIndex(p => isObj(p) && p.id === id), taken = palsOf(x).filter(p => p.id !== id).map(p => p.name), t = tidyPal({ ...draft, id });
-    t.name = t.name ? uniqueName(t.name, taken) : defaultName(t, taken);
-    const next = { ...(at >= 0 ? look.palettes[at] : null), ...t, updatedAt: Date.now() };
+    const old = at >= 0 ? look.palettes[at] : null, was = old && tidyPal(old), { wheel, scheme, hue, sat, cols, ...rest } = t;
+    if (!(was && t.name && t.name === was.name)) t.name = rest.name = t.name ? uniqueName(t.name, taken) : defaultName(t, taken);
+    const same = was && JSON.stringify([wheel, scheme, hue, sat, cols]) === JSON.stringify([was.wheel, was.scheme, was.hue, was.sat, was.cols]);
+    const next = { ...old, ...(same ? rest : t), updatedAt: Date.now() };
     if (at >= 0) look.palettes[at] = next; else look.palettes.push(next);
   });
 }
@@ -122,8 +127,9 @@ export function lookup(b) {
     idOf: id => (of.get(id) || { id: '' }).id,
     band: s => { const p = at(s); return p ? h('span', { class: 'pal-band', 'aria-hidden': 'true', title: p.name, style: bar(p) }) : null; },
     label: s => { const p = at(s); return p ? `, palette ${p.name}` : ''; },
-    // the space is for a screen reader, which would otherwise run the heading's words into the palette's name
-    dots: n => { const p = numbered(n); return p ? h('span', { class: 'pal-of' }, ' ', h('span', { class: 'pal-dots', 'aria-hidden': 'true', style: bar(p) }), h('span', { class: 'pal-name muted small' }, p.name)) : null; },
+    // the space and the word are for a screen reader, which would otherwise run the heading's words into the palette's
+    // name with nothing to say that it is one ("Scene 10 · FISH MARKET Golden hour")
+    dots: n => { const p = numbered(n); return p ? h('span', { class: 'pal-of' }, ' ', h('span', { class: 'pal-dots', 'aria-hidden': 'true', style: bar(p) }), h('span', { class: 'sr-only' }, 'palette '), h('span', { class: 'pal-name muted small' }, p.name)) : null; },
     options: pals.length ? [['', 'None'], ...pals.map(p => [p.id, p.name])] : null,
     // Paper has no style sheet of ours to lean on (js/doc-css.js is loaded at the start and stays as it is): sizes and colours are inline.
     printRow: s => { const p = at(s); return p ? h('div', { style: 'margin-top:3px;font-size:.9em' }, h('span', { style: chip(p) }), ' ' + p.name) : null; },
@@ -264,8 +270,11 @@ function wheelOf(d, sel, tap) {
   const R = DOT[cols[0].r], hues = steps.map(st => (d.hue + st) % 12);
   const shape = hues.length === 1 ? `M${xy(hues[0], DOT[0])}L${xy(hues[0], DOT[4])}` : d.scheme === 'analogous' ? `M${xy(d.hue - 1, R)}A${R} ${R} 0 0 1 ${xy(d.hue + 1, R)}`
     : 'M' + [...hues].sort((a, b) => a - b).map(x => xy(x, R)).join('L') + (hues.length > 2 ? 'Z' : '');
-  const dot = (c, i) => { const [cx, cy] = xy(hueOf(c), DOT[c.r]).split(' '), r = i === sel ? 14 : 10.5;
-    return [svg('circle', { cx, cy, r: r + 2.2, fill: 'none', stroke: '#000', 'stroke-width': 1.4, opacity: .75 }), svg('circle', { cx, cy, r, fill: c.hex, stroke: '#fff', 'stroke-width': 3 }),
+  // A dot takes the taps that land on it, as its colour's cell (its circles, out to the dark line round it): a dot on
+  // the rim ring reaches over the next ring, and a tap there would otherwise move the selected colour to that cell
+  // instead of picking this one.
+  const dot = (c, i) => { const [cx, cy] = xy(hueOf(c), DOT[c.r]).split(' '), r = i === sel ? 14 : 10.5, mine = { 'data-h': hueOf(c), 'data-r': c.r, 'pointer-events': 'all' };
+    return [svg('circle', { cx, cy, r: r + 2.2, fill: 'none', stroke: '#000', 'stroke-width': 1.4, opacity: .75, ...mine }), svg('circle', { cx, cy, r, fill: c.hex, stroke: '#fff', 'stroke-width': 3, ...mine }),
       svg('text', { x: cx, y: cy, class: 'pal-n', 'font-size': i === sel ? 16 : 13, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: inkOn(c.hex) }, String(i + 1))]; };
   // The ring round the cell that has the keyboard focus is a path of its own, drawn last. An outline on a path is a
   // rectangle, and bringing the focused cell to the front would take its focus away.
@@ -280,8 +289,10 @@ function wheelOf(d, sel, tap) {
       svg('path', { d: shape, fill: 'none', stroke: '#fff', 'stroke-width': 2.6, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'stroke-dasharray': '7 5' }),
       cols.map((c, i) => i !== sel && dot(c, i)), dot(cols[sel], sel)), // the selected one last: on top where two overlap
     ring);
-  const cellOf = e => (e.target.closest ? e.target.closest('.pal-cell') : null);
-  el.addEventListener('click', e => { const c = cellOf(e); if (c) tap(+c.dataset.h, +c.dataset.r); });
+  const cellOf = e => (e.target.closest ? e.target.closest('[data-h]') : null); // a cell, or the dot of the colour on it
+  // A dot cannot hold the keyboard focus, and a press on it would leave the focus on the sheet: its colour's cell takes
+  // it, as when the cell itself was pressed, so the arrow keys and Tab go on from that colour.
+  el.addEventListener('click', e => { const c = cellOf(e); if (!c) return; const cell = cells[+c.dataset.h * 5 + +c.dataset.r]; if (c !== cell) cell.focus({ preventScroll: true }); tap(+c.dataset.h, +c.dataset.r); });
   // One listener for the whole wheel: ← → round the hues, ↑ towards the rim, ↓ towards the middle, Enter or Space
   // chooses. Each key stops here: Space would scroll the sheet, and the arrows belong to nothing else while a cell has them.
   el.addEventListener('keydown', e => {
@@ -335,7 +346,14 @@ export function openEditor(b, pal, start) {
     let next = setWheel(draft, key); if (back != null && next !== draft) next = { ...next, hue: back }; // back where it was: the nearest hue is not always the one it came from
     changed(next, sel, () => `${WHEEL_KINDS.find(x => x[0] === key)[1]}. ${partOf(sel)}: ${nameNow()}`, true);
   };
-  const tool = (text, ok, fn, pressed) => h('button', { class: 'btn ghost small', type: 'button', 'aria-disabled': ok ? null : 'true', 'aria-pressed': pressed == null ? null : String(pressed), onclick: () => { if (ok) fn(); } }, text);
+  // A tool that was pressed stays under the finger: the rows above the tools come and go with its own press, so the
+  // sheet is scrolled by however far the tool moved. A second tap in the same place then presses the same tool again.
+  const tool = (text, ok, fn, pressed) => h('button', { class: 'btn ghost small', type: 'button', 'aria-disabled': ok ? null : 'true', 'aria-pressed': pressed == null ? null : String(pressed), onclick: e => {
+    if (!ok) return;
+    const top = e.currentTarget.getBoundingClientRect().top; fn();
+    const now = [...body.querySelectorAll('.pal-tools .btn')].find(x => x.textContent === text);
+    if (now && body.parentNode) body.parentNode.scrollTop += now.getBoundingClientRect().top - top;
+  } }, text);
   const build = () => {
     const d = draft, cols = coloursOf(d), can = canDo(d, sel), [wheel, show] = wheelOf(d, sel, tap);
     showRing = show;
@@ -370,7 +388,7 @@ export function openEditor(b, pal, start) {
         h('input', { id: 'pal-name', type: 'text', maxlength: 80, autocomplete: 'off', placeholder: 'e.g. Harbour at night', value: d.name, oninput: e => { draft = { ...draft, name: e.target.value }; dirty = true; } })),
       h('div', { class: 'field' }, h('label', { for: 'pal-note' }, 'What it is for'),
         h('textarea', { id: 'pal-note', rows: 2, maxlength: 600, placeholder: 'The mood, and where it belongs: wardrobe, the set, the light, the grade', value: d.note, oninput: e => { draft = { ...draft, note: e.target.value }; dirty = true; } }),
-        h('small', { class: 'muted' }, 'The note stays in your Vdex: a crew link carries the name and the colours only.')),
+        h('small', { class: 'muted' }, 'A crew link never carries this note. Copy colours and Save picture include it.')),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => save(false) }, 'Save'),
         stored && h('button', { class: 'btn ghost', type: 'button', onclick: () => save(true) }, '⧉ Save as a copy'),
         stored && h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'Delete')));
@@ -403,6 +421,12 @@ export function openEditor(b, pal, start) {
   // Escape closes a sheet (js/util.js), which here would throw the palette away: it asks first, and a key that was
   // answered "no" is marked as used, which that handler respects.
   sh.el.addEventListener('keydown', e => { if (e.key === 'Escape' && dirty && !confirm('Close without saving this palette?')) e.preventDefault(); });
+  // A press beside the sheet does not close it, but it takes the focus out of the sheet, and the listener above hears
+  // a key only while the focus is inside: the sheet takes the focus back, so the Escape after such a press still asks.
+  // (On the click, not on the press: a box that was being typed in still loses the focus, and a phone puts its keyboard
+  // away. And only when the focus has left: a drag that selects the name and ends beside the sheet is a click there too.)
+  // The right and the middle button are no click, and take the focus away just the same.
+  for (const press of ['click', 'auxclick', 'contextmenu']) sh.el.parentNode.addEventListener(press, e => { if (e.target === e.currentTarget && !sh.el.contains(document.activeElement)) { sh.el.tabIndex = -1; sh.el.focus({ preventScroll: true }); } });
   return sh;
 }
 
@@ -446,6 +470,8 @@ export function openScenes(b, pal) {
     sh.close(); toast(n ? `${count(n, 'scene')} ${n === 1 ? 'has' : 'have'} this palette` : 'No scene has this palette now');
   };
   if (scenes.length) draw(); else body.append(h('p', null, 'There are no scenes yet. Add them on the stripboard, from a script, a shot list or by hand, and give them this palette here.'));
-  const sh = sheet(`Scenes in “${p.name}”`, body);
+  // The ticks are written only by Save, so a tap beside the sheet does not close it and throw them away. With no
+  // scenes there is nothing in it to lose.
+  const sh = sheet(`Scenes in “${p.name}”`, body, { dismissOnBackdrop: !scenes.length });
   return sh;
 }
