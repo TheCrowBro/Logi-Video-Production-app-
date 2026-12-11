@@ -617,8 +617,8 @@ function doAssemble(x) {
     for (const k of fresh.kits) { less(k, 'gear', noGear); lessQty(k); }
     for (const l of fresh.logs) if (l.bookingId != null && noBooking(l.bookingId)) delete l.bookingId; }
   // A call sheet whose parts were never chosen (no `include`) and that has not been sent starts from the team's sending
-  // defaults: they are put in its booking as it is drawn, so the sheet, its print and its PDF show them, and the first
-  // save of the booking keeps them as the sheet's own. A sheet with choices of its own, or one already sent, is left as
+  // defaults: they are put in its booking as it is drawn, so the sheet, its print and its PDF show them; a save of the
+  // call sheet itself keeps them as its own (any other edit leaves them out: space.js unsent()). A sheet with choices of its own, or one already sent, is left as
   // it is, whatever the defaults say later. (Before the raw texts below: drawing them in is no edit to send.)
   if (Object.keys(x.send.sheet).length) for (const b of fresh.bookings) { const cs = b.callSheet && typeof b.callSheet === 'object' ? b.callSheet : null; if (!cs || (cs.include === undefined && !cs.sentAt)) b.callSheet = { ...(cs || {}), include: { ...x.send.sheet } }; }
   for (const list of Object.keys(LIST_KIND)) for (const rec of fresh[list]) raw.set(LIST_KIND[list] + ':' + rec.id, JSON.stringify(rec));

@@ -94,9 +94,11 @@ const row = (d, rid) => d.page.evaluate(rid => { const x = O.team._, r = x.rows.
     const quiet = await b.page.evaluate(() => O.team.pending().n);
     ok('drawing the defaults into a call sheet is no edit: nothing waits to be sent from the member\'s device', quiet === 0, quiet);
 
-    /* ---- a sheet's own from its first save; the defaults changed later do not move it ---- */
-    const later = await b.page.evaluate(async () => { O.store.upsert('bookings', { ...O.store.byId('bookings', 'new'), title: 'New shoot, renamed', updatedAt: Date.now() }); await O.settle(); const x = O.team._, r = x.rows.get(x.ridKey.get('booking:new')); return r && r.body && r.body.callSheet ? r.body.callSheet.include : null; });
-    ok('the first save of the booking keeps the call sheet\'s parts as its own', later && later.sun === false && later.notes === false, later);
+    /* ---- the defaults are never saved by an unrelated edit; a sheet's own once its parts are saved; later defaults do not move it ---- */
+    const later = await b.page.evaluate(async () => { O.store.upsert('bookings', { ...O.store.byId('bookings', 'new'), title: 'New shoot, renamed', updatedAt: Date.now() }); await O.settle(); const x = O.team._, r = x.rows.get(x.ridKey.get('booking:new')), cs = await import('./js/callsheet.js'); return { title: r && r.body && r.body.title, saved: r && r.body && r.body.callSheet ? r.body.callSheet.include : null, shown: cs.sheetOf(O.store.byId('bookings', 'new')).include, left: O.team.pending().n }; });
+    ok('renaming the booking does not save the team\'s defaults into its call sheet (it still has no choices of its own), and the sheet still shows them', later.title === 'New shoot, renamed' && later.saved == null && later.shown.sun === false && later.shown.notes === false && later.left === 0, later);
+    const chose = await b.page.evaluate(async () => { const cs = await import('./js/callsheet.js'), cur = O.store.byId('bookings', 'new'), sheet = cs.sheetOf(cur); O.store.upsert('bookings', { ...cur, callSheet: { ...sheet, lunch: '13:30', editedAt: Date.now() }, updatedAt: Date.now() }); await O.settle(); const x = O.team._, r = x.rows.get(x.ridKey.get('booking:new')); return r && r.body && r.body.callSheet ? r.body.callSheet.include : null; });
+    ok('saving the call sheet itself keeps its parts as its own (all six, the team\'s defaults among them)', chose && Object.keys(chose).length === 6 && chose.sun === false && chose.notes === false && chose.kit === true, chose);
     await a.page.evaluate(async D => { await O.team.admin.sendDefaults({ sheet: { sun: true } }); O.store.upsert('bookings', { id: 'newer', title: 'Newer shoot', date: D.ahead, updatedAt: Date.now() }); await O.settle(); }, { ahead: day(11) });
     const after = await b.page.evaluate(async () => { await O.wait(async () => { await O.sync.pull(O.team); return O.team.sendDefaults().sheet.sun === true && O.store.byId('bookings', 'newer'); }); const cs = await import('./js/callsheet.js'), inc = id => cs.sheetOf(O.store.byId('bookings', id)).include; return { saved: inc('new'), newer: inc('newer') }; });
     ok('the admin turns sun times back on: a new call sheet takes them, one already saved keeps its choice', after.newer.sun === true && after.newer.notes === false && after.saved.sun === false, after);
@@ -109,12 +111,12 @@ const row = (d, rid) => d.page.evaluate(rid => { const x = O.team._, r = x.rows.
 
     /* ---- the person's own Vdex is untouched ---- */
     const own = await b.page.evaluate(async () => {
-      await window.vdexTeam.show(false); await new Promise(r => setTimeout(r, 300));
+      await window.vdexTeam.show('personal'); await new Promise(r => setTimeout(r, 300));
       const hook = window.logiHook ? window.logiHook('send-defaults', 'share') : undefined;
       O.store.upsert('bookings', { id: 'mine', title: 'My own shoot', date: '2030-01-02', updatedAt: Date.now() });
       const s = await O.shareTicks('mine', { deliverables: false }), cs = await import('./js/callsheet.js');
       const r = { hook: hook === undefined ? 'none' : hook, s, mem: O.mem(), sheet: cs.sheetOf(O.store.byId('bookings', 'mine')).include };
-      await window.vdexTeam.show(true); return r;
+      await window.vdexTeam.show('team'); return r;
     });
     ok('in the person\'s own space the shell answers nothing about sending', own.hook === 'none', own.hook);
     ok('…Share with crew opens with this device\'s own memory of the ticks (equipment on, client contacts off), as it always has', own.s.first.kit === true && own.s.first.contacts === false, own.s.first);
@@ -141,6 +143,18 @@ const row = (d, rid) => d.page.evaluate(rid => { const x = O.team._, r = x.rows.
     const m2 = merge3('team', { name: 'T', updatedAt: 1 }, { name: 'T', send: { share: { client: false } }, updatedAt: 2 }, { name: 'T', send: { sheet: { notes: false } }, updatedAt: 3 });
     ok('merge: two admins\' devices that each changed another tick (or the name) while offline both keep theirs, with nothing to settle', JSON.stringify(m1.merged.send) === JSON.stringify({ share: { kit: false, client: false }, sheet: { sun: false } }) && m1.merged.name === 'T2' && m1.conflicts.length === 0, m1);
     ok('…also the first time either chose any (no setting before)', JSON.stringify(m2.merged.send) === JSON.stringify({ share: { client: false }, sheet: { notes: false } }) && m2.conflicts.length === 0, m2);
+
+    /* ---- an unrelated edit made offline never overwrites another member's call-sheet choice ---- */
+    await a.page.evaluate(async D => { O.store.upsert('bookings', { id: 'both', title: 'Both at once', date: D.ahead, updatedAt: Date.now() }); await O.settle(); }, { ahead: day(12) });
+    const seen = await b.page.evaluate(async () => !!(await O.wait(async () => { await O.sync.pull(O.team); return O.store.spaceShown() && O.store.byId('bookings', 'both'); }, 15000)));
+    ok('the other member\'s device, back in the team, has the new booking', seen, seen);
+    await a.ctx.setOffline(true);
+    await a.page.evaluate(async () => { O.store.upsert('bookings', { ...O.store.byId('bookings', 'both'), title: 'Both at once, renamed offline', updatedAt: Date.now() }); await new Promise(r => setTimeout(r, 300)); });
+    const chosen = { scenes: true, sun: true, rules: true, contacts: true, kit: false, notes: true };
+    await b.page.evaluate(async inc => { const cs = await import('./js/callsheet.js'), cur = O.store.byId('bookings', 'both'); O.store.upsert('bookings', { ...cur, callSheet: { ...cs.sheetOf(cur), include: inc, editedAt: Date.now() }, updatedAt: Date.now() }); await O.settle(); }, chosen);
+    await a.ctx.setOffline(false);
+    const both = await a.page.evaluate(async () => { await O.wait(async () => { await O.sync.pull(O.team); return (await O.settle(O.team, 3000)) === 0; }, 20000); const x = O.team._, r = x.rows.get(x.ridKey.get('booking:both')); return { body: r && r.body, conflicts: O.team.conflicts().filter(c => c.rid === 'booking:both').flatMap(c => c.fields.map(f => f.path.join('.'))) }; });
+    ok('a member renames a booking offline while another chooses its call sheet\'s parts: both stand, with no conflict about parts the first never touched', both.body && both.body.title === 'Both at once, renamed offline' && both.body.callSheet && Object.keys(chosen).every(k => both.body.callSheet.include[k] === chosen[k]) && Object.keys(both.body.callSheet.include).length === 6 && both.conflicts.length === 0, both);
 
     /* ---- an older Vdex in the team ---- */
     const old = await older(), body = await row(a, 'team:main');

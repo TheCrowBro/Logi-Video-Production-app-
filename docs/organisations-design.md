@@ -3705,9 +3705,13 @@ The admin chooses which parts are ticked to begin with when anyone in the team s
   loaded on first use: no start-up bytes).
 - **New call sheets.** As the team's bookings are assembled (js/org/sync.js), a booking whose `callSheet` has no
   `include` and no `sentAt` gets the team's `sheet` defaults as its `include`, before the raw texts the next edit is
-  measured against, so drawing them is no edit. The call sheet, its print and its PDF show them; the first save of the
-  booking writes them into the record, from when they are the sheet's own and later changes of the defaults leave it
-  alone. A sheet that has its own `include`, or has been sent, is never touched (a sent sheet's print would read as
+  measured against, so drawing them is no edit. The call sheet, its print and its PDF show them. They become the
+  sheet's own only when the call sheet itself is saved (js/callsheet.js writes all six parts, through `sheetOf`); from
+  then on later changes of the defaults leave it alone. Any other edit of the booking (its title, say) does not save
+  them: js/org/space.js `unsent()` takes `include` out of an edit whose copy before had none and whose `include` is
+  exactly the defaults drawn in, before it is compared, merged or queued. Otherwise a rename made offline would carry
+  defaults nobody chose to the server and, merged over another member's choice of the sheet's parts, keep its own
+  values with a conflict about parts that person never touched. A sheet that has its own `include`, or has been sent, is never touched (a sent sheet's print would read as
   changed). js/callsheet.js is not changed: it is a start-up module, and spec 50's organisation budget and spec 134's
   share are spent.
 - **Not included.** Sharing a booking with a freelancer or guest (§13) is about who may see a booking, not what a send

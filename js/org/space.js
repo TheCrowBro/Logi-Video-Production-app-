@@ -396,6 +396,22 @@ const confirmedText = (x, rid) => { if (has(x.texts, rid)) return x.texts[rid]; 
 // A field the person typed over without having seen the value another device had just put there: theirs is kept as
 // it would be by a merge (§8.6), beside whatever was noted of the record before, so that the person can still use it.
 function unseen(x, rid, fields) { if (rowOf(x, rid)) x.sync.keepConflict(rid, fields).catch(oops); }
+// The team's call-sheet defaults are drawn into a booking whose call sheet has no parts of its own (sync.js assemble);
+// nobody chose them, so an edit of something else (its title, say) must not save them as the sheet's own: then they
+// would be sent as an edit, and could undo another member's choice of the sheet's parts with a conflict about parts
+// this person never touched. A booking whose copy before the edit had no `include`, and whose edit holds exactly the
+// defaults drawn in, is kept without them. A save of the call sheet itself (js/callsheet.js sheetOf) names all six
+// parts, so it is kept as the sheet's own.
+function unsent(x, body, before) {
+  const cs = body.callSheet, def = x.send && x.send.sheet, had = before && before.callSheet;
+  if (!cs || typeof cs !== 'object' || !cs.include || typeof cs.include !== 'object' || !def || !Object.keys(def).length) return body;
+  if (had && typeof had === 'object' && had.include !== undefined) return body;
+  const keys = Object.keys(cs.include);
+  if (keys.length !== Object.keys(def).length || !keys.every(k => cs.include[k] === def[k])) return body;
+  const { include, ...rest } = cs, out = { ...body };
+  if (Object.keys(rest).length || (had && typeof had === 'object')) out.callSheet = rest; else delete out.callSheet;
+  return out;
+}
 
 /* ------------------------------------------- what changed (store.update) ------------------------------------------- */
 // Runs after every update() on the team's database (§8.8). Each record that differs from what the server holds is
@@ -416,6 +432,7 @@ function changed(x, t) {
     // A booking's money part may have been drawn as none at all (null) and made since by another device: that too is
     // a version the page did not show, merged the same way (from nothing), never written over (rulings-7, 13).
     const drawn = x.drawn && x.drawn.get(rid), now = effOf(x, rid), shown = drawn || (drawn === null && x.drawn.has(rid)); let over = false, from = drawn !== undefined ? drawn : now;
+    if (kind === 'booking' && body) body = unsent(x, body, drawn !== undefined ? drawn : now);
     if (shown && now && body !== null && drawn !== now) {
       try { const m = merge3(kind, drawn, body, now); if (!m.gone && m.merged !== null) { body = m.merged; from = now; over = back = true; if (m.conflicts.length) unseen(x, rid, m.conflicts); } } catch (e) { if (!(e instanceof MergeError)) throw e; }
     } else if (x.leader && drawn && now && body === null && drawn !== now) {

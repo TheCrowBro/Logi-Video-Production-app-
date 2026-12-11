@@ -469,8 +469,9 @@ they wait for it to open.
   anyone in the team sends a booking. For **Share with crew**, the sheet opens at the team's ticks every time in the
   team (a tick changed is for that send only; the device's own memory of the ticks belongs to the person's own Vdex and
   is neither used nor changed in the team). For **New call sheets**, a call sheet whose parts were never chosen and that
-  has not been sent starts from them; once the booking is saved, the sheet keeps them as its own, and one that already
-  had its own choices, or was sent, is left as it is. Only the parts Vdex's own sheets offer can be ticked: prices,
+  has not been sent starts from them; once the call sheet itself is saved, it keeps them as its own (editing something
+  else in the booking, such as its title, does not), and one that already had its own choices, or was sent, is left as
+  it is. Only the parts Vdex's own sheets offer can be ticked: prices,
   rates, budgets, quotes, invoices and kit values are never sent. The setting is sealed in the team's main record like
   its name, read by every member; members cannot change it. Outside a team nothing changes.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
