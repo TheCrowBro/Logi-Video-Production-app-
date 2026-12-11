@@ -3556,6 +3556,10 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   links (`js/qr.js`, lazy, no new bytes); a code can always be typed (`readCode()` takes O for 0, I and L for 1, any
   case, spaces and dashes). The code is looked up in this device's copy of the team's gear, so a scan works offline
   and its change waits in the outbox (§8.8). Pictures never leave the device.
+- **In repair or retired** (the condition of §15.11). The scan says it, with why; Check out to me then asks first
+  (Check out all the same, or Cancel), and the Check out… sheet (an item, a kit, a booking's gear) names each such item
+  and keeps Check out until "Check out all the same" is ticked. Asked, never forbidden: a repair may be checked out to
+  whoever takes it to be mended (`gear-ops.js` `conditionWords`, spec 234).
 - **Gear lists ticked on screen.** `js/gear-ticks.js`, with a booking's gear list (personal and team): Out and In for
   each item, kept on the booking as `gearTicks { out: { <gear id>: time }, in: { … } }` (merged key by key, §8.6). In a
   team, Scan to tick ticks the scanned item as a tap does: Out first, then In. Only a viewer whose change to the booking

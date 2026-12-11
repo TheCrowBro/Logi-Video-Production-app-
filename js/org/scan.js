@@ -10,7 +10,7 @@ import { h, sheet, toast } from '../util.js';
 import * as store from '../store.js';
 import { css } from './where.js';
 import * as C from './checkout.js';
-import { outWords, outSheet, checkInNow } from './gear-ops.js';
+import { outWords, outSheet, checkInNow, conditionWords } from './gear-ops.js';
 
 // The camera, read with BarcodeDetector where the browser has it, else with jsQR. → { el, stop }
 async function camera(onText, status) {
@@ -80,12 +80,17 @@ export function show(T, text, el, { onItem = null, again = () => {} } = {}) {
   if (!found.length) { el.replaceChildren(h('p', { class: 'warn small' }, `No item of this team has the code ${C.showCode(code)}.`)); return null; }
   const g = found[0];
   if (onItem && onItem(g)) { el.replaceChildren(h('p', { class: 'small', 'data-scan-ticked': g.id }, `✓ ${g.name} ticked.`), h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: again }, 'Scan another'))); return g; }
-  const s = C.stateOf(g), may = C.mayWrite(T), done = () => show(T, code, el, { onItem, again });
+  const s = C.stateOf(g), may = C.mayWrite(T), done = () => show(T, code, el, { onItem, again }), cond = conditionWords(g);
+  const toMe = async () => { if (!T.gate()) return; const ids = await C.checkOut(T, [g.id], { to: T.me.mid }); if (ids.length) toast(`${g.name} is checked out to you.`); done(); };
+  // In repair or retired (B3b): asked first, never forbidden.
+  const ask = () => el.replaceChildren(h('div', { class: 'card org-scan-item' }, h('p', { class: 'warn small' }, `${g.name} is ${cond.startsWith('In repair') ? 'in repair' : 'retired'}. Check it out to you all the same?`),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', 'data-scan-anyway': '', onclick: toMe }, 'Check out all the same'), h('button', { class: 'btn ghost', type: 'button', onclick: done }, 'Cancel'))));
   el.replaceChildren(h('div', { class: 'card org-scan-item', 'data-scan-item': g.id },
     h('strong', null, g.name), h('p', { class: 'small' + (C.overdue(g) ? ' warn' : ' muted') }, s ? outWords(T, g) : 'In'),
+    cond && h('p', { class: 'warn small', 'data-scan-cond': '' }, '⚠ ' + cond),
     h('div', { class: 'actions' },
       may && s && h('button', { class: 'btn primary', type: 'button', 'data-scan-in': '', onclick: async () => { await checkInNow(T, [g.id]); done(); } }, 'Check in'),
-      may && !(s && s.to === T.me.mid) && h('button', { class: s ? 'btn ghost' : 'btn primary', type: 'button', 'data-scan-me': '', onclick: async () => { if (!T.gate()) return; const ids = await C.checkOut(T, [g.id], { to: T.me.mid }); if (ids.length) toast(`${g.name} is checked out to you.`); done(); } }, 'Check out to me'),
+      may && !(s && s.to === T.me.mid) && h('button', { class: s ? 'btn ghost' : 'btn primary', type: 'button', 'data-scan-me': '', onclick: () => (cond ? ask() : toMe()) }, 'Check out to me'),
       may && h('button', { class: 'btn ghost', type: 'button', 'data-scan-to': '', onclick: () => outSheet(T, [g.id], g.name, { onDone: done }) }, 'Check out to…'),
       h('button', { class: 'btn ghost', type: 'button', onclick: again }, 'Scan another')),
     !may && h('p', { class: 'muted small' }, 'You can see who has it; the team’s admins and members with Equipment check gear in and out.')));

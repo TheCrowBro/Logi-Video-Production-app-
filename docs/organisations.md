@@ -537,7 +537,8 @@ they wait for it to open.
   a booking they are crewed on, and sees it on that booking, never its value; a guest only looks. **Labels…** prints
   QR labels from the print dialog: the QR holds only a random code of the item's. **Scan** reads a label (the camera
   only when Use the camera is tapped; nothing of the picture leaves the device) or a typed code, and offers Check in
-  or Check out; with a booking's gear list open, it ticks the item Out, then In. The privacy notice says all this
+  or Check out; with a booking's gear list open, it ticks the item Out, then In. An item in repair or retired is said
+  so on the scan and on Check out…, which then asks before it checks it out. The privacy notice says all this
   (gear-checkout, gear-labels, gear-camera).
 - **Double-booking warnings.** In a team, a booking whose dates overlap another that needs the same item (more of it
   than the team owns on one day) or the same crew card (a whole department or a freelancer's card included) says so
