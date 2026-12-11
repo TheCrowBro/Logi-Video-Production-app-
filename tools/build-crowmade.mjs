@@ -206,7 +206,7 @@ ${feature('Freelance business', 'Client income, business purchases (mark a store
 ${feature('Heads-ups and what-ifs', 'See when a bill or subscription now costs more, and when a category is ahead of pace or over budget. Try cuts, cancelled subscriptions or extra income before you make them.')}
 ${feature('Fun money and an emergency fund', 'A monthly allowance for each of you, and how many months of essentials your savings would cover.')}
 ${feature('Year in review and receipts', 'Look back over the year, export spending by category or tag for taxes, and keep receipt photos with purchases. Quick add takes a pasted bank text or email, or one shared to the Android app.')}
-${feature('Import, save and share', 'Bring in CSV files from any bank or card, OFX and QFX files, or Chase PDF statements. Save your budget to a file on your computer, or to one file in a Google Drive folder that both of you link; your edits are merged. An optional password encrypts the file and its backups.')}
+${feature('Import, save and share', 'Bring in PDF statements and CSV downloads from the big US banks and cards (Chase, Bank of America, Wells Fargo, Citi, Capital One, American Express, Discover, Apple Card and more), most credit unions\' CSVs, and OFX or QFX files from any bank; it tells you which bank it recognised. Save your budget to a file on your computer, or to one file in a Google Drive folder that both of you link; your edits are merged. An optional password encrypts the file and its backups.')}
 </div>
 <h2>Get started</h2>
 <ol class="steps">
