@@ -129,6 +129,8 @@ js/lock.js       PIN / biometric lock and the encrypted vault     js/crypto.js  
 js/pin-offer.js  the one-time offer of a longer PIN to people whose PIN is from before PINs could be longer than 8 digits (loaded only when it is due)
 js/update.js     service worker registration, update checks, the "new version" bar     tools/stamp-build.mjs   stamps a deploy
 js/board.js      the stripboard's data: days, page totals in eighths, strip colours     js/stripboard.js   the stripboard page, script → scenes, dragging
+js/palette.js    colour palettes (booking.look: the palettes, and which palette each scene has, by strip id): the card with its colour script, the editor with its colour wheel, giving a palette to scenes, and what the stripboard, the shot list and the printed board show of them (loaded on first use)
+js/palette-core.js   the colour maths under them: the two wheels, the seven schemes, the starting looks, a stored palette → its colours and their names (a palette stores places in these tables, never colours, so their order is stored format); pure, it imports nothing, so the call sheet, the crew link, the crew page and the link import each load it on their own
 js/price-list.js the price list for quotes and invoices     js/price-rates.js   typical rates by region (sources in docs/price-list-sources.md)
 js/roles.js      the crew roles by department, their other names, search, and My roles (db.myRoles)     js/role-picker.js   the role menu behind the form's Role button
 tools/stage-site.mjs   copies only the website's files for publishing     cloudflare/   the vdex.crowmade.app Worker: config, pinned Wrangler, worker.mjs (selling and activating licences)

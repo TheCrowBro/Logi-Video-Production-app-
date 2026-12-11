@@ -82,6 +82,7 @@ const KIND = {
     crew: ids(), kits: ids(), gear: ids(), gearQty: map(num), crewStatus: map(scalar), crewCall: map(scalar),
     breakMinutes: num, breakNote: line, notes: text, checks: map(scalar, 20000),
     shots: rows({ text, done: flag }), media: rows({ label: line }), deliverables: rows({ name: line, duration: line, due: date, status: line, link: line, delivered: date }),
+    look: or(nil, obj({ palettes: rows({ name: line, wheel: line, scheme: line, hue: num, sat: line, cols: rows({ k: num, r: num, v: flag }, { max: 60 }), note: text, linked: flag, updatedAt: stamp }, { max: 500 }), scenes: map(scalar, 20000), updatedAt: stamp })), // the colour palettes (js/palette-core.js reads them with care: no closed list of schemes, no range of hues)
     licences: rows({ kind: line, title: line, licence: line, source: line }), rentals: rows({ item: line, from: line, pickup: date, return: date, booked: scalar }),
     hires: rows({ name: line, role: line, phone: line, email: line, notes: text }),
     callSheet: or(nil, obj({ schedule: rows({ time: scalar, date, text }), generalCall: clock, lunch: clock, wrap: clock, dress: text, emergency: text, notes: text, weather: text, editedAt: stamp, sentAt: stamp })),

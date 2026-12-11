@@ -1,0 +1,507 @@
+// Colour palettes (Vdex 1.7.12), where they leave the device, and on the call sheet (spec 187 has them inside one):
+//  1. the crew link: a tick for the palettes, there only when a scene on a shooting day has one, on to begin with, and
+//     only beside a ticked Scenes; the link carries each palette's name and where it sits on the colour wheel, never
+//     its note, its id or a time; with the tick off, or for a booking without palettes, the link is the one Vdex 1.7.10
+//     made;
+//  2. what a link may carry (cleanCrew in js/share-data.js): a link made by hand comes out capped and typed, and a
+//     link without palettes is cleaned to what it was before there were any;
+//  3. the crew page: a strip and the palette's name under a scene that has one, a Colour palettes section with each
+//     colour's name and code, colours worked out by js/palette-core.js, nothing wider than a 320 px phone, the colours
+//     kept on paper, and nothing a hostile link holds drawn as anything but text;
+//  4. Add to my Vdex: the palettes come in on the receiver's own strips; a newer link changes the palettes it made,
+//     keeps the notes written on them, removes the ones it dropped and leaves the receiver's own alone; a link
+//     without palettes leaves them all alone, and reads on Vdex 1.7.10 as it always did;
+//  5. the call sheet: a Colours box, there only when a scene of the sheet has a palette, off to begin with; a sheet
+//     sent without it stays Sent when a palette changes; with it, each scene has its strip on screen, on paper, in
+//     the saved web page and by name in the text, and a palette changed afterwards marks the sheet as changed;
+//  6. the privacy policy says what a crew link carries of a palette, under the date it had.
+// Screenshots when SHOTS is set.
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const { chromium } = require('playwright');
+const { acceptTerms, moreTool, openCallSheet, openTwirl } = require('../helpers.cjs');
+const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
+const SHOTS = process.env.SHOTS || '';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
+const J = JSON.stringify;
+const sorted = o => J(Object.keys(o || {}).sort().map(k => [k, o[k]])); // an object, whatever order its keys are stored in
+const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const read = file => fs.readFileSync(path.join(__dirname, '..', '..', file), 'utf8');
+
+// The sender's board: scenes 1 and 2 with a banner between them on day one, 3 and 5 on day two, and scene 4 not on a day yet.
+const LIST = [{ id: 'sc1', type: 'scene', scene: '1', ie: 'EXT', set: 'QUAY', tod: 'DAWN', dn: 'D', desc: 'The boats come in', cast: ['ANA', 'TOM'], eighths: 12, notes: 'SECRET STRIP NOTE' }, { id: 'bn1', type: 'banner', text: 'Company move' },
+  { id: 'sc2', type: 'scene', scene: '2', ie: 'INT', set: 'TAPROOM', tod: '', dn: 'N', desc: 'Last orders', cast: ['ANA'], eighths: 5, notes: '' }, { id: 'day-1', type: 'break' },
+  { id: 'sc3', type: 'scene', scene: '3', ie: 'EXT', set: 'BREAKWATER', tod: 'NIGHT', dn: 'N', desc: 'The storm', cast: [], eighths: 8, notes: '' }, { id: 'sc5', type: 'scene', scene: '5', ie: 'INT', set: 'OFFICE', tod: 'DAY', dn: 'D', desc: 'Invoices', cast: [], eighths: 2, notes: '' }, { id: 'day-2', type: 'break' },
+  { id: 'sc4', type: 'scene', scene: '4', ie: 'INT', set: 'LOFT', tod: 'DAY', dn: 'D', desc: 'Not on a day yet', cast: [], eighths: 3, notes: '' }];
+// Its palettes, in the booking's order: three are on scenes that have a day (2, 1 and 3), one only on the scene that has
+// none, one on no scene at all. Each has a note, and one came from somebody else's link (linked).
+const GOLDEN = { id: 'pal-golden-id', name: 'Golden hour', scheme: 'analogous', hue: 11, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 2, r: 2 }, { k: 1, r: 3, v: true }, { k: 2, r: 0 }], note: 'SECRET PALETTE NOTE: the exteriors', updatedAt: 5 };
+const LOFT = { id: 'pal-loft-id', name: 'Only in the loft', scheme: 'mono', hue: 4, sat: 'faded', cols: [{ k: 0, r: 3 }, { k: 0, r: 1 }], note: 'SECRET PALETTE NOTE: the loft', updatedAt: 5 };
+const HARBOUR = { id: 'pal-harbour-id', name: 'Harbour at night', scheme: 'complementary', hue: 3, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 1, r: 2 }], note: 'SECRET PALETTE NOTE: wardrobe and the grade', linked: true, updatedAt: 5 };
+const NOWHERE = { id: 'pal-nowhere-id', name: 'On no scene', scheme: 'triadic', hue: 8, sat: 'vivid', cols: [{ k: 0, r: 2 }, { k: 2, r: 2 }, { k: 1, r: 2 }], note: '', updatedAt: 5 };
+const NEON = { id: 'pal-neon-id', name: 'Neon night', wheel: 'screen', scheme: 'triadic', hue: 8, sat: 'vivid', cols: [{ k: 0, r: 2 }, { k: 2, r: 2 }, { k: 1, r: 3 }], note: 'SECRET PALETTE NOTE: the storm', updatedAt: 5 };
+const LOOK = { palettes: [GOLDEN, LOFT, HARBOUR, NOWHERE, NEON], scenes: { sc1: HARBOUR.id, sc2: GOLDEN.id, sc3: NEON.id, sc4: LOFT.id, sc5: 'no such palette', gone: NOWHERE.id, constructor: NOWHERE.id }, updatedAt: 9 };
+// What the link holds of them: the three that scenes with a day have, in the booking's order.
+const SENT = '[{"name":"Golden hour","scheme":"analogous","hue":11,"sat":"natural","cols":[{"k":0,"r":2},{"k":2,"r":2},{"k":1,"r":3,"v":true},{"k":2,"r":0}]},{"name":"Harbour at night","scheme":"complementary","hue":3,"sat":"natural","cols":[{"k":0,"r":2},{"k":1,"r":2}]},{"name":"Neon night","wheel":"screen","scheme":"triadic","hue":8,"sat":"vivid","cols":[{"k":0,"r":2},{"k":2,"r":2},{"k":1,"r":3}]}]';
+// A link as Vdex 1.7.10 made it and read it: the parts of a shoot, and what a scene is made of.
+const SNAP_KEYS = 'v,kind,made,ref,title,type,date,endDate,start,end,producer,by,call,location,schedule,client,crew,contacts,onSet,scenes,shots,kit,deliverables,notes';
+const CLEAN_KEYS = 'kind,v,newer,made,ref,title,type,date,endDate,start,end,producer,client,by,call,location,schedule,crew,contacts,onSet,scenes,cut,shots,kit,deliverables,notes';
+const SCENE_KEYS = 'scene,ie,set,tod,desc,cast,pages,kind';
+const EVERYTHING = { client: true, crew: true, contacts: true, scenes: true, shots: true, kit: true, deliverables: true, rules: true, notes: true }; // every part ticked, as a caller of 1.7.10 named them: nothing about colours
+const MARKUP = '<img src=x onerror="window.__x=1"><script>window.__x=1</script>';
+// Every style a palette puts on the crew page: one background, of colour codes and shares and nothing else.
+const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+%)+\)|#[0-9a-f]{6})$/;
+
+(async () => {
+  const browser = await chromium.launch();
+  const errors = [];
+  const watch = p => { p.on('pageerror', e => errors.push(e.message)); p.on('console', m => { if (m.type() === 'error' || /Content Security Policy|Refused to/.test(m.text())) errors.push(m.text()); }); p.on('dialog', d => d.accept()); return p; };
+  // A browser of its own, which has agreed to the terms and seen the tour.
+  const open = async ({ width = 420, height = 900 } = {}) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, serviceWorkers: 'block', acceptDownloads: true });
+    await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
+    await ctx.addInitScript(() => { localStorage.setItem('logi-tour', 'done'); });
+    await ctx.addInitScript(acceptTerms());
+    return { ctx, page: watch(await ctx.newPage()) };
+  };
+  const shot = async (page, name, full = false) => { if (SHOTS) { await sleep(300); await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full }); } };
+  const db = page => page.evaluate(() => import('./js/store.js').then(s => JSON.parse(s.serialize())));
+  const sheetText = page => page.locator('.sheet').last().innerText();
+
+  /* ============================== the sender ============================== */
+  const A = await open();
+  await A.ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+  // js/palette-core.js works the colours out, and only what shows colours may ask for it: every request for it is counted
+  const coreAsked = []; A.page.on('request', r => { if (/\/js\/palette-core\.js(\?|$)/.test(r.url())) coreAsked.push(r.url()); });
+  let hold = null, unreachable = false; // while set, that file is kept waiting; or cannot be fetched at all
+  await A.page.route('**/js/palette-core.js', async r => { if (unreachable) return r.abort(); if (hold) await hold; r.continue().catch(() => {}); });
+  await A.page.goto(BASE); await A.page.waitForSelector('#rolodex .drum-btn');
+  const seed = await A.page.evaluate(([list, d1, d2]) => import('./js/store.js').then(s => {
+    s.loadSample();
+    const b = s.db.bookings.find(x => /Harbour/.test(x.title)) || s.db.bookings[0];
+    s.update(d => {
+      d.profile = { ...d.profile, name: 'Pat Producer', business: 'Quay Films', phone: '+44 20 7946 0100', email: 'pat@quayfilms.example', updatedAt: Date.now() };
+      Object.assign(d.bookings.find(y => y.id === b.id), { title: 'Harbour Brewing brand film', date: d1, endDate: d2, start: '07:30', end: '17:00', notes: 'SECRET BOOKING NOTE', shots: [{ id: 's1', text: 'Wide of the harbour at dawn', done: false }], board: { list, cast: ['ANA', 'TOM'], updatedAt: Date.now() }, updatedAt: Date.now() });
+      delete d.bookings.find(y => y.id === b.id).look;
+    });
+    return { id: b.id };
+  }), [LIST, iso(3), iso(4)]);
+  const toBooking = async page => { await page.evaluate(() => window.logiGo('bookings')); await page.waitForFunction(x => import('./js/pages/bookings.js').then(m => m.openBooking(x)), seed.id); await page.waitForSelector('.bk-detail'); await sleep(300); };
+  // The look written as a sync or a backup file would have left it (null: none at all).
+  const setLook = l => A.page.evaluate(([x, l]) => import('./js/store.js').then(s => s.update(D => { const b = D.bookings.find(z => z.id === x); if (l) b.look = l; else delete b.look; b.updatedAt = Date.now(); })), [seed.id, l || null]);
+  const lookA = () => A.page.evaluate(x => import('./js/store.js').then(s => JSON.parse(JSON.stringify(s.byId('bookings', x).look || null))), seed.id);
+  const crewLink = inc => A.page.evaluate(([id, inc]) => Promise.all([import('./js/store.js'), import('./js/crew-link.js')]).then(([s, m]) => m.crewLink(s.byId('bookings', id), inc)), [seed.id, inc]);
+  const unpack = link => A.page.evaluate(u => import('./js/link-pack.js').then(m => m.unpack(new URL(u).hash)), link);
+  const pack = o => A.page.evaluate(x => import('./js/link-pack.js').then(m => m.pack(x)), o);
+
+  // ---- 1. the crew link ----
+  await toBooking(A.page);
+  const shareSheet = async () => { await moreTool(A.page, 'Share with crew', '.bk-detail'); await A.page.waitForFunction(() => (document.querySelector('.sheet textarea.share-link') || {}).value?.includes('crew.html#'), null, { timeout: 8000 }); };
+  const ticks = () => A.page.evaluate(() => [...document.querySelectorAll('.sheet .crew-parts label.check')].map(l => ({ text: l.textContent, on: l.querySelector('input').checked, shown: l.getBoundingClientRect().height > 0 })));
+  const linkNow = () => A.page.locator('.sheet textarea.share-link').inputValue();
+  // a tick, then the link made anew (every link carries the moment it was made, so a new one is never the old one)
+  const tick = async (label, on) => { const was = await linkNow(), box = A.page.locator('.sheet .crew-parts label.check', { hasText: label }).locator('input'); await (on ? box.check() : box.uncheck()); await A.page.waitForFunction(prev => { const v = document.querySelector('.sheet textarea.share-link').value; return v.includes('crew.html#') && v !== prev; }, was, { timeout: 8000 }); };
+  const shut = async page => { await page.keyboard.press('Escape'); await sleep(200); };
+  const TICK = 'Colour palettes of the scenes: names and colours (no notes)';
+
+  await shareSheet();
+  let t = await ticks();
+  ok('with no palettes on the booking, Share with crew has no tick for them', t.length === 9 && !t.some(x => /palette/i.test(x.text)) && t.some(x => /^Scenes from the stripboard/.test(x.text)), t.map(x => x.text).join(' | '));
+  await shut(A.page);
+  await setLook({ palettes: [LOFT, NOWHERE], scenes: { sc4: LOFT.id }, updatedAt: 9 }); await sleep(200);
+  await shareSheet(); t = await ticks();
+  ok('…nor when its only palettes are on a scene that has no shooting day yet, or on no scene', t.length === 9 && !t.some(x => /palette/i.test(x.text)), t.map(x => x.text).join(' | '));
+  await shut(A.page);
+  await setLook(LOOK); await sleep(200);
+  await shareSheet(); t = await ticks();
+  const at = t.findIndex(x => x.text === TICK);
+  ok('once a scene on a shooting day has a palette, the tick is there, straight after Scenes', t.length === 10 && at > 0 && /^Scenes from the stripboard/.test(t[at - 1].text), t.map(x => x.text).join(' | '));
+  ok('…ticked to begin with, and shown', at > 0 && t[at].on && t[at].shown && t[at - 1].on, J(t[at]));
+  const sheetFits = await A.page.evaluate(() => { const s = document.querySelector('.sheet').getBoundingClientRect(); return { page: document.documentElement.scrollWidth <= innerWidth, sheet: s.left >= 0 && s.right <= innerWidth, rows: [...document.querySelectorAll('.sheet .crew-parts label.check')].filter(l => l.getBoundingClientRect().height > 0).every(l => l.getBoundingClientRect().height >= 44) }; });
+  ok('…a row as tall as the others, in a sheet no wider than the screen', sheetFits.page && sheetFits.sheet && sheetFits.rows, J(sheetFits));
+  await shot(A.page, 'share-crew-sheet-420');
+  const link1 = await linkNow(), snap1 = await unpack(link1);
+  ok('the link then carries the palettes of the scenes that have a day, in the booking’s order: each one’s name, its wheel when it is the screen’s, its scheme, where it sits, its strength and its colours', J(snap1.palettes) === SENT, J(snap1.palettes));
+  const items1 = snap1.scenes.flatMap(d => d.items);
+  ok('…and each scene names its palette by its place in that list, as its last field; a scene without one, and a banner, name none', items1.map(x => (x.banner != null ? 'banner' : x.scene) + ':' + ('pal' in x ? x.pal : '-')).join() === '1:1,banner:-,2:0,3:2,5:-' && Object.keys(items1[0]).join() === SCENE_KEYS + ',pal' && Object.keys(items1[4]).join() === SCENE_KEYS && J(items1[1]) === '{"banner":"Company move"}', J(items1.map(x => Object.keys(x).join())));
+  const palKeys = new Set(); (function walk(o) { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (!Array.isArray(o)) palKeys.add(k); walk(v); } })(snap1.palettes);
+  ok('a palette in a link has a name, a wheel, a scheme, a hue, a strength and colours, and nothing else: no note, no id, no “linked”, no time', [...palKeys].sort().join() === 'cols,hue,k,name,r,sat,scheme,v,wheel' && !/SECRET|pal-\w+-id|updatedAt|linked|"note"/.test(J(snap1)), [...palKeys].join());
+  ok('the palettes of a scene with no day, and of no scene, stay at home', !/loft|On no scene/i.test(J(snap1)) && snap1.scenes.length === 2);
+  ok('the rest of the link is what it was: the same parts in the same order, with the palettes after the scenes', Object.keys(snap1).join() === SNAP_KEYS.replace(',contacts,onSet', '').replace(',scenes,', ',scenes,palettes,'), Object.keys(snap1).join());
+  // the palettes go with the scenes
+  await tick('Scenes from the stripboard', false);
+  t = await ticks(); const noScenes = await unpack(await linkNow());
+  ok('unticking Scenes takes the palettes’ tick away, and the link then carries neither', t.length === 10 && !t[at].shown && !('scenes' in noScenes) && !('palettes' in noScenes) && !/Harbour at night|Golden hour/.test(J(noScenes)), J({ shown: t[at].shown, keys: Object.keys(noScenes).join() }));
+  await tick('Scenes from the stripboard', true);
+  t = await ticks();
+  ok('…and ticking Scenes brings it back, still ticked', t[at].shown && t[at].on && J((await unpack(await linkNow())).palettes) === SENT, J(t[at]));
+  await tick(TICK, false);
+  const unticked = await unpack(await linkNow()), remembered = await A.page.evaluate(() => JSON.parse(localStorage.getItem('logi-crew-share')));
+  // The same booking with its look taken away is the booking 1.7.10 knew: the links below are compared with its link.
+  const plain = await A.page.evaluate(([id, every, saved, loft, damaged]) => Promise.all([import('./js/store.js'), import('./js/crew-link.js')]).then(([s, m]) => {
+    const J = JSON.stringify, snap = inc => J({ ...m.crewSnapshot(s.byId('bookings', id), inc), made: 0 });
+    const look = s.byId('bookings', id).look, put = l => s.update(D => { const b = D.bookings.find(z => z.id === id); if (l === null) delete b.look; else b.look = l; });
+    const on = snap({ ...every, colours: true }), off = snap({ ...every, colours: false }), unnamed = snap(every), ui = snap(saved);
+    put(null);
+    const bare = snap({ ...every, colours: true }), out = { on: on !== bare && /"palettes":\[/.test(on), off: off === bare, unnamed: unnamed === bare, bareUnnamed: snap(every) === bare, bareUi: snap({ ...saved, colours: true }), ui, keys: Object.keys(JSON.parse(bare)).join(), item: Object.keys(JSON.parse(bare).scenes[0].items[0]).join(), secret: /palette|"pal"/i.test(bare) };
+    put(loft); out.loft = snap({ ...every, colours: true }) === bare;
+    out.damaged = damaged.map(l => { put(l); try { return snap({ ...every, colours: true }) === bare; } catch (e) { return String(e && e.message); } });
+    put(look);
+    return out;
+  }), [seed.id, EVERYTHING, remembered, { palettes: [LOFT, NOWHERE], scenes: { sc4: LOFT.id }, updatedAt: 9 }, [5, 'junk', [], { palettes: [null], scenes: null }, { palettes: 'x', scenes: [] }, { palettes: [{ id: 'p', name: 'Kept' }], scenes: { sc1: 'nothing', nowhere: 'p' } }, { palettes: [{ name: 'No id' }, { id: 7 }], scenes: { sc1: 7 } }]]);
+  ok('with the tick off, the link is exactly the one the same booking made before it had palettes', J({ ...unticked, made: 0 }) === plain.bareUi && plain.ui === plain.bareUi && !('palettes' in unticked) && unticked.scenes.flatMap(d => d.items).every(x => !('pal' in x)), Object.keys(unticked).join());
+  ok('…and the choice is remembered for the next link', remembered.colours === false && remembered.scenes === true, J(remembered));
+  ok('with every part ticked: the tick on puts the palettes in, the tick off gives exactly the link without them', plain.on && plain.off, J([plain.on, plain.off]));
+  ok('a caller that names its parts as 1.7.10 did, with no word about colours, gets no palettes', plain.unnamed && plain.bareUnnamed, J([plain.unnamed, plain.bareUnnamed]));
+  ok('a booking without palettes makes the link it made in 1.7.10: the same parts in the same order, a scene made of the same fields, no word of a palette', plain.keys === SNAP_KEYS && plain.item === SCENE_KEYS && !plain.secret, plain.keys + ' / ' + plain.item);
+  ok('…and so does one whose only palettes are on a scene without a day, with the tick on', plain.loft === true);
+  ok(`…and one whose look is damaged (a look of 5, palettes: [null], a link to nothing…): each of ${plain.damaged.length} still makes that link`, plain.damaged.every(x => x === true), J(plain.damaged));
+  await tick(TICK, true); await shut(A.page);
+
+  // ---- 2. what a link may carry ----
+  const cleaned = await A.page.evaluate(([MARKUP]) => import('./js/share-data.js').then(sd => {
+    const J = JSON.stringify, r = {};
+    const base = (over = {}) => ({ v: 1, kind: 'crew', ref: 'REF-H', made: 5, title: 'By hand', date: '2027-01-05', call: {}, location: {}, ...over });
+    const good = (name, more = {}) => ({ name, scheme: 'split', hue: 11, sat: 'natural', cols: [{ k: 2, r: 1 }, { k: 1, r: 1 }, { k: 0, r: 2 }], ...more });
+    const sc = (scene, pal) => ({ scene, ie: 'INT', set: 'SET ' + scene, tod: 'DAY', desc: '', cast: [], pages: '1', kind: 'sb-int-day', ...(pal === undefined ? {} : { pal }) });
+    const clean = o => sd.cleanShared(JSON.parse(J(o))), pals = c => c.palettes || [], places = c => c.scenes.flatMap(d => d.items).map(x => ('pal' in x ? x.pal : '-')).join();
+    // 500 palettes, and scenes that name the first, the sixtieth, the sixty-first, the last and one that was never there
+    let c = clean(base({ palettes: Array.from({ length: 500 }, (_, i) => good('P' + i)), scenes: [{ n: 1, items: [sc('1', 0), sc('2', 59), sc('3', 60), sc('4', 499), sc('5', 999)] }] }));
+    r.many = [pals(c).length, pals(c)[59].name, places(c)];
+    // fifty colours in one palette
+    c = clean(base({ palettes: [good('Fifty', { scheme: 'mono', cols: Array.from({ length: 50 }, (_, i) => ({ k: 0, r: i % 5 })) })] }));
+    r.fifty = J(pals(c)[0].cols);
+    // a place that is no place
+    const bad = [999, 'x', '0', 1.5, -1, null, true, false, {}, [0], '__proto__', 'constructor', 1e99, 2];
+    c = clean(base({ palettes: [good('A'), good('B')], scenes: [{ n: 1, items: [...bad.map((p, i) => sc('b' + i, p)), sc('ok0', 0), sc('ok1', 1), { banner: 'Move', pal: 0 }] }] }));
+    r.places = places(c); r.banner = J(c.scenes[0].items.find(x => x.banner != null));
+    // a palette whose every field is hostile, and fields no palette in a link has
+    c = clean(base({ palettes: [{ name: 'N'.repeat(10000), wheel: '<img src=x onerror=alert(1)>', scheme: { toString: 5 }, hue: 'x', sat: ['vivid'], cols: [{ k: '1', r: 1 }, { k: 0, r: -1 }, { k: 0.5, r: 1 }, { k: 0, r: 2, v: 'true' }, { k: 0, r: 3, v: 1 }, { k: 0, r: 4, v: true }, null, 7, 'x', [0, 1], { k: 100, r: 0 }, { k: 0, r: 100 }], note: 'SECRET', id: 'x', linked: true, updatedAt: 5, style: 'color:red', hex: '#ff0000' },
+      { name: MARKUP + '\nsecond line\u0000', wheel: 'screen', scheme: '<script>alert(1)</script>'.repeat(40), hue: 11, sat: 'red;background:url(//evil.example/x)'.repeat(9), cols: 'not a list' }, { name: 7, wheel: ['screen'], hue: 12.5 }, { hue: -3 }, { hue: 99 }, { hue: 100 }] }));
+    r.hostile = J(pals(c)[0]).replace('N'.repeat(80), 'N×80'); r.second = J(pals(c)[1]); r.hues = pals(c).map(p => p.hue).join();
+    r.typed = pals(c).every(p => Object.keys(p).join() === 'name,wheel,scheme,hue,sat,cols' && typeof p.name === 'string' && p.name.length <= 80 && (p.wheel === '' || p.wheel === 'screen') && typeof p.scheme === 'string' && p.scheme.length <= 20 && typeof p.sat === 'string' && p.sat.length <= 20 && Number.isInteger(p.hue) && p.hue >= 0 && p.hue < 100 && Array.isArray(p.cols) && p.cols.length <= 6
+      && p.cols.every(x => Number.isInteger(x.k) && Number.isInteger(x.r) && x.k >= 0 && x.r >= 0 && x.k < 100 && x.r < 100 && Object.keys(x).every(k => k === 'k' || k === 'r' || (k === 'v' && x.v === true))));
+    // things in the list that are no palette, and palettes that are no list
+    c = clean(base({ palettes: [null, 'x', good('A'), [], good('B'), 5], scenes: [{ n: 1, items: [sc('1', 0), sc('2', 1), sc('3', 2), sc('4', 3), sc('5', 4), sc('6', 5)] }] }));
+    r.junk = [pals(c).map(p => p.name).join(), places(c)];
+    r.noList = [{}, 'x', 7, null, true, { 0: good('A') }, []].map(v => { const k = clean(base({ palettes: v, scenes: [{ n: 1, items: [sc('1', 0)] }] })); return 'palettes' in k || 'pal' in k.scenes[0].items[0]; }).join();
+    // a link without palettes, as 1.7.10 read it
+    c = clean(base({ scenes: [{ n: 1, items: [sc('1'), { banner: 'Move' }] }], shots: [{ text: 'Wide', done: true }] }));
+    r.keys = Object.keys(c).join(); r.item = Object.keys(c.scenes[0].items[0]).join();
+    r.with = Object.keys(clean(base({ palettes: [good('A')], scenes: [{ n: 1, items: [sc('1', 0)] }] }))).join();
+    return r;
+  }), [MARKUP]);
+  ok('a link with 500 palettes keeps the first 60, and a scene keeps its palette only when it names one of those', cleaned.many[0] === 60 && cleaned.many[1] === 'P59' && cleaned.many[2] === '0,59,-,-,-', J(cleaned.many));
+  ok('a palette of fifty colours keeps the first six', cleaned.fifty === '[{"k":0,"r":0},{"k":0,"r":1},{"k":0,"r":2},{"k":0,"r":3},{"k":0,"r":4},{"k":0,"r":0}]', cleaned.fifty);
+  ok('a scene’s palette that is no place in the list (999, “x”, “0”, 1.5, -1, null, true, an object, “constructor”…) is dropped, and a banner never has one', cleaned.places === '-,-,-,-,-,-,-,-,-,-,-,-,-,-,0,1,-' && cleaned.banner === '{"banner":"Move"}', cleaned.places + ' ' + cleaned.banner);
+  ok('a hostile palette comes out as six typed fields: a name cut to 80 characters, a wheel that is “screen” or nothing, a scheme and a strength that are short text or nothing, a hue that is a whole number, colours that are whole numbers with “vivid” only when true; no note, id, style or colour code', cleaned.hostile === '{"name":"N×80","wheel":"","scheme":"","hue":0,"sat":"","cols":[{"k":0,"r":2},{"k":0,"r":3},{"k":0,"r":4,"v":true}]}', cleaned.hostile);
+  ok('…markup in a name stays the text it is, on one line; long words are cut to 20 characters; colours that are no list are none', cleaned.second === J({ name: (MARKUP + ' second line').slice(0, 80), wheel: 'screen', scheme: '<script>alert(1)</sc', hue: 11, sat: 'red;background:url(/', cols: [] }), cleaned.second);
+  ok('…a hue is a whole number from 0 to 99, and 0 when it is anything else', cleaned.hues === '0,11,0,0,99,0' && cleaned.typed, cleaned.hues);
+  ok('what is no palette is left out of the list, and the scenes’ places follow', cleaned.junk[0] === 'A,B' && cleaned.junk[1] === '-,-,0,-,1,-', J(cleaned.junk));
+  ok('palettes that are no list, or an empty one, give a link without palettes', cleaned.noList === 'false,false,false,false,false,false,false', cleaned.noList);
+  ok('a link without palettes is cleaned to what it was in 1.7.10: the same fields in the same order, no list of palettes, a scene made of the same fields', cleaned.keys === CLEAN_KEYS && cleaned.item === SCENE_KEYS, cleaned.keys + ' / ' + cleaned.item);
+  ok('…and one with palettes has them after the scenes, and nothing else new', cleaned.with === CLEAN_KEYS.replace(',cut,', ',cut,palettes,'), cleaned.with);
+
+  // ---- 3. the crew page ----
+  const C = await open({ width: 320, height: 720 }); // a small phone that never used Vdex
+  const outside = []; C.ctx.on('request', q => { if (!q.url().startsWith(BASE) && !/^(data|blob):/.test(q.url())) outside.push(q.url()); });
+  await C.page.goto(link1); await C.page.waitForSelector('.paper h1');
+  // What the page shows of the palettes, beside what js/palette-core.js makes of the link's palettes there.
+  const crewPage = () => C.page.evaluate(() => Promise.all([import('./js/palette-core.js'), import('./js/share-data.js')]).then(async ([core, sd]) => {
+    const snap = await sd.readShared(location.hash), want = (snap.palettes || []).map(x => { const p = core.fromLink(x); return p && { name: p.name, about: core.summary(p), bar: 'background:' + core.gradient(p), cols: core.coloursOf(p).map(c => [c.name, c.hex.toUpperCase(), 'background:' + c.hex]) }; });
+    const rgb = e => getComputedStyle(e).backgroundColor, box = e => e.getBoundingClientRect();
+    return { want,
+      heads: [...document.querySelectorAll('.paper h2')].map(x => x.textContent),
+      rows: [...document.querySelectorAll('.paper table.scenes tr')].map(tr => { const l = tr.querySelector('.pal-line'), s = l && l.querySelector('.pal-strip'); return { sc: tr.classList.contains('banner') ? 'banner' : tr.cells[0].textContent, line: l ? l.textContent : '', seen: l ? [...l.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('') : '', said: l && l.querySelector('.sr') ? Math.round(box(l.querySelector('.sr')).width * box(l.querySelector('.sr')).height) : -1, strip: s ? s.getAttribute('style') : '', hidden: s ? s.getAttribute('aria-hidden') : '', size: s ? [Math.round(box(s).width), Math.round(box(s).height)] : [], image: s ? getComputedStyle(s).backgroundImage : '', last: !l || l === l.parentElement.lastElementChild }; }),
+      pals: [...document.querySelectorAll('.paper .pal')].map(p => ({ name: p.querySelector('.pal-head b').textContent, about: p.querySelector('.pal-about').textContent, bar: p.querySelector('.pal-head .pal-strip').getAttribute('style'), cols: [...p.querySelectorAll('.pal-cols li')].map(li => { const chip = li.querySelector('.pal-chip'), code = li.querySelector('.pal-code'); return [li.textContent.replace(code.textContent, ''), code.textContent, chip.getAttribute('style'), rgb(chip), Math.round(box(chip).width)]; }) })),
+      styles: [...document.querySelectorAll('#doc [style]')].map(e => e.getAttribute('style')).filter(s => s !== 'width:5.5em;white-space:nowrap'), // (a schedule line's time has a style of the page's own)
+      wide: document.documentElement.scrollWidth - innerWidth, out: [...document.querySelectorAll('#doc *')].filter(e => box(e).width > 0 && (box(e).right > innerWidth + 0.5 || box(e).left < -0.5)).map(e => e.className || e.tagName).slice(0, 5), text: document.querySelector('.paper').innerText };
+  }));
+  let cp = await crewPage();
+  ok('on the crew page a scene that has a palette shows it under its text: one small strip of its colours, then its name', cp.rows.map(r => r.sc + ':' + r.seen).join(' | ') === '1:Harbour at night | banner: | 2:Golden hour | 3:Neon night | 5:' && cp.rows.filter(r => r.strip).every(r => r.size[0] > 30 && r.size[1] > 6 && /^linear-gradient/.test(r.image) && r.last), J(cp.rows.map(r => [r.sc, r.seen, r.size])));
+  ok('…the strip is a picture for the eye (hidden from a screen reader), and the name is said as “Colour palette: …”, in words that take no room on the page', cp.rows.filter(r => r.strip).every(r => r.hidden === 'true' && r.said >= 0 && r.said <= 1) && cp.rows[0].line === 'Colour palette: Harbour at night', cp.rows[0].line + ' ' + cp.rows[0].said);
+  ok('a Colour palettes section follows Scenes, before the Shot list', cp.heads.indexOf('Colour palettes') === cp.heads.indexOf('Scenes') + 1 && cp.heads.indexOf('Shot list') === cp.heads.indexOf('Colour palettes') + 1, cp.heads.join(' > '));
+  ok('…with each palette’s name, its scheme and strength, and its wheel when it is the screen’s', cp.pals.map(p => p.name + ': ' + p.about).join(' | ') === 'Golden hour: Analogous · natural | Harbour at night: Complementary · natural | Neon night: Triadic · vivid · screen wheel', cp.pals.map(p => p.name + ': ' + p.about).join(' | '));
+  ok('…and each colour’s name beside its code in capitals', J(cp.pals[1].cols.map(c => c.slice(0, 2))) === '[["Blue-green","#21A097"],["Red-orange","#D26139"]]' && cp.pals[0].cols.length === 4 && J(cp.pals[2].cols.map(c => c.slice(0, 2)).slice(0, 2)) === '[["Magenta","#FF00FF"],["Cyan","#00FFFF"]]' && cp.pals.every(p => p.cols.every(c => /^#[0-9A-F]{6}$/.test(c[1]) && c[0].length > 2)), J(cp.pals.map(p => p.cols.map(c => c.slice(0, 2)))));
+  ok('every colour on the page is the one js/palette-core.js works out from the link: each swatch, each palette’s strip, each scene’s strip', cp.want.length === 3 && cp.pals.every((p, i) => p.bar === cp.want[i].bar && J(p.cols.map(c => c.slice(0, 3))) === J(cp.want[i].cols)) && J(cp.rows.filter(r => r.strip).map(r => r.strip)) === J([1, 0, 2].map(i => cp.want[i].bar)), J(cp.pals.map(p => p.bar)));
+  ok('…painted as that colour: Harbour at night is blue-green beside red-orange', J(cp.pals[1].cols.map(c => c[3])) === '["rgb(33, 160, 151)","rgb(210, 97, 57)"]' && cp.pals[1].bar === 'background:linear-gradient(90deg, #21a097 0 70%, #d26139 70% 100%)' && cp.pals.every(p => p.cols.every(c => c[4] >= 24)), J(cp.pals[1].cols.map(c => c[3])) + ' ' + cp.pals[1].bar);
+  ok('no style on the page holds anything but worked-out colour codes', cp.styles.length === 15 && cp.styles.every(s => WORKED_OUT.test(s)), cp.styles.filter(s => !WORKED_OUT.test(s)).slice(0, 3).join(' | ') || String(cp.styles.length));
+  ok('nothing is wider than a 320-pixel phone, and nothing scrolls sideways', cp.wide <= 0 && cp.out.length === 0, J({ wide: cp.wide, out: cp.out }));
+  ok('no note, no id and nothing private is on the page', !/SECRET|pal-\w+-id|loft|On no scene/i.test(cp.text) && !/SECRET/.test(await C.page.content()));
+  await shot(C.page, 'crew-page-320', true);
+  // on paper: a browser prints no backgrounds unless a page asks for them, and here the colours are the content
+  await C.page.emulateMedia({ media: 'print' });
+  const paper = await C.page.evaluate(() => { const adj = e => getComputedStyle(e).getPropertyValue('print-color-adjust'), seen = e => { const b = e.getBoundingClientRect(), st = getComputedStyle(e); return b.width > 0 && b.height > 0 && st.display !== 'none' && st.visibility !== 'hidden'; };
+    const chips = [...document.querySelectorAll('.paper .pal-chip')], strips = [...document.querySelectorAll('.paper .pal-strip')];
+    return { chips: chips.length, strips: strips.length, exact: [...chips, ...strips].every(e => adj(e) === 'exact' && seen(e)), colours: chips.slice(4, 6).map(e => getComputedStyle(e).backgroundColor), images: strips.every(e => /^linear-gradient/.test(getComputedStyle(e).backgroundImage)), border: chips.every(e => parseFloat(getComputedStyle(e).borderTopWidth) > 0) && strips.every(e => parseFloat(getComputedStyle(e).borderTopWidth) > 0), plain: adj(document.querySelector('.paper h1')), whole: [...document.querySelectorAll('.paper .pal')].every(e => getComputedStyle(e).breakInside === 'avoid'), bar: getComputedStyle(document.getElementById('bar')).display }; });
+  ok('printed, every swatch and strip keeps its colour (the page asks the printer for exactly that) and its hairline', paper.chips === 9 && paper.strips === 6 && paper.exact && paper.images && paper.border && J(paper.colours) === '["rgb(33, 160, 151)","rgb(210, 97, 57)"]' && paper.plain === 'economy', J(paper));
+  ok('…and a palette is not split over two sheets', paper.whole && paper.bar === 'none', J([paper.whole, paper.bar]));
+  // …and in the file a browser makes of it with background graphics off: the two colours of Harbour at night are painted
+  const inks = await C.page.pdf({ printBackground: false }).then(pdf => { const s = pdf.toString('latin1'), out = []; for (const m of s.matchAll(/stream\r?\n/g)) { const from = m.index + m[0].length, to = s.indexOf('endstream', from); try { out.push(zlib.inflateSync(pdf.subarray(from, to)).toString('latin1')); } catch (e) { /* not a packed stream */ } } return out.join('\n'); }, e => 'no file: ' + e.message);
+  const fills = [...inks.matchAll(/([\d.]+) ([\d.]+) ([\d.]+) rg\b/g)].map(x => x.slice(1, 4).map(Number)), painted = (...c) => fills.some(f => c.every((v, i) => Math.abs(f[i] - v / 255) < 0.002));
+  ok('…also in the PDF a browser makes with “background graphics” off', painted(33, 160, 151) && painted(210, 97, 57) && !painted(1, 2, 3), `${fills.length} fills` + (fills.length ? '' : ': ' + inks.slice(0, 80)));
+  await C.page.emulateMedia({ media: 'screen' });
+  // a link without palettes: the page as it was
+  await C.page.goto(await crewLink({ ...EVERYTHING, colours: false })); await C.page.waitForSelector('.paper h1'); await sleep(200);
+  cp = await crewPage();
+  ok('a link without palettes draws the page as before: the scenes, no strip, no Colour palettes section', cp.rows.length === 5 && cp.rows.every(r => !r.line) && cp.pals.length === 0 && !cp.heads.includes('Colour palettes') && cp.heads.includes('Scenes') && cp.styles.length === 0, cp.heads.join(' > '));
+  // a link made by hand
+  const good = (name, more = {}) => ({ name, scheme: 'split', hue: 11, sat: 'natural', cols: [{ k: 2, r: 1 }, { k: 1, r: 1 }, { k: 0, r: 2 }], ...more });
+  const sc = (scene, pal) => ({ scene, ie: 'INT', set: 'SET ' + scene, tod: 'DAY', desc: '', cast: [], pages: '1', kind: 'sb-int-day', ...(pal === undefined ? {} : { pal }) });
+  const hostile = { v: 1, kind: 'crew', ref: 'REF-HOSTILE', made: Date.now(), title: 'A link made by hand', date: '2027-01-05', call: {}, location: {},
+    palettes: [{ name: MARKUP, wheel: '<img src=x onerror="window.__x=1">', scheme: 'complementary', hue: 3, sat: '"><script>window.__x=1</script>', cols: [{ k: 0, r: 2 }, { k: 1, r: 2 }], note: 'SECRET NOTE IN A LINK', id: 'evil-id', style: 'background:url(https://evil.example/a.png)', hex: 'red;background:url(https://evil.example/b.png)', colours: ['url(https://evil.example/c.png)'] },
+      good('A scheme of a later Vdex', { scheme: 'hexadic' }), good('W'.repeat(10000), { scheme: 'complementary', cols: Array.from({ length: 50 }, (_, i) => ({ k: i % 2, r: i % 5 })) }), good('No colours', { cols: [] }), ...Array.from({ length: 200 }, (_, i) => good('Extra ' + i))],
+    scenes: [{ n: 1, items: [sc('1', 0), sc('2', 1), sc('3', 2), sc('4', 999), sc('5', 'x'), sc('6', 4), sc('7', 150)] }] };
+  outside.length = 0;
+  await C.page.goto(BASE + 'crew.html#' + await pack(hostile)); await C.page.waitForSelector('.paper h1'); await sleep(400);
+  cp = await crewPage();
+  const drawn = await C.page.evaluate(() => ({ ran: window.__x, made: document.querySelectorAll('#doc img, #doc script, #doc iframe, #doc object, #doc link, #doc a[href*="evil"]').length, secret: /SECRET|evil\.example|evil-id/.test(document.documentElement.innerHTML) }));
+  ok('a palette whose name is markup shows it as the text it is: no script runs, no picture or other element is made of it, nothing is fetched from elsewhere', drawn.ran === undefined && drawn.made === 0 && outside.length === 0 && cp.pals[0].name === MARKUP.slice(0, 80) && cp.rows[0].seen === MARKUP.slice(0, 80), J(drawn) + ' ' + outside.join());
+  ok('…its wheel and strength, which were markup too, are read as the painter’s wheel and natural, and its colours are worked out', cp.pals[0].about === 'Complementary · natural' && J(cp.pals[0].cols.map(c => c.slice(0, 2))) === '[["Blue-green","#21A097"],["Red-orange","#D26139"]]', cp.pals[0].about);
+  ok('…no style holds anything from the link: every one is a background of worked-out colour codes', cp.styles.length > 100 && cp.styles.every(s => WORKED_OUT.test(s)), cp.styles.filter(s => !WORKED_OUT.test(s)).slice(0, 3).join(' | '));
+  ok('…a note, an id and addresses written into the link are nowhere on the page', !drawn.secret);
+  ok('a palette of a scheme this version does not know, or with no colours, is left out, and the scenes that name it show none; the others keep their places', cp.pals.length === 58 && !cp.pals.some(p => /later Vdex|No colours/.test(p.name)) && cp.rows.map(r => r.sc + ':' + r.seen.slice(0, 7)).join(' | ') === `1:${MARKUP.slice(0, 7)} | 2: | 3:WWWWWWW | 4: | 5: | 6:Extra 0 | 7:`, cp.rows.map(r => r.sc + ':' + r.seen.slice(0, 7)).join(' | '));
+  ok('…at most 60 palettes are read, a name is at most 80 characters, a palette at most six colours', Math.max(...cp.pals.map(p => p.name.length)) === 80 && Math.max(...cp.pals.map(p => p.cols.length)) === 6 && cp.pals[cp.pals.length - 1].name === 'Extra 55', cp.pals[cp.pals.length - 1].name);
+  ok('…and the page still fits a 320-pixel phone, a name of 80 letters without a space wrapped inside it', cp.wide <= 0 && cp.out.length === 0, J({ wide: cp.wide, out: cp.out }));
+  await shot(C.page, 'crew-page-hostile-320');
+  await C.ctx.close();
+
+  /* ============================== the receiver ============================== */
+  // ---- 4. Add to my Vdex ----
+  const B = await open({ width: 360, height: 740 }); // a workmate's phone, which has never held any of this
+  // The crew page, then its "Add to my Vdex" button, then the app's preview sheet.
+  const viaPage = async link => { await B.page.goto(link); await B.page.waitForSelector('a.btn.primary'); await Promise.all([B.page.waitForURL(/index\.html/), B.page.locator('a.btn.primary', { hasText: 'Add to my Vdex' }).click()]); await B.page.waitForSelector('.sheet .add-preview', { timeout: 15000 }); };
+  const row = name => B.page.evaluate(n => { const li = [...document.querySelectorAll('.sheet .add-list li')].find(x => x.querySelector('b').textContent === n); return li ? li.querySelector('span').textContent : ''; }, name);
+  const mine = async () => { const d = await db(B.page), b = d.bookings[0], L = b.look || null, strip = Object.fromEntries(b.board.list.filter(x => x.type === 'scene').map(x => [x.scene, x.id])), pal = id => ((L ? L.palettes : []).find(p => p.id === id) || {}).name;
+    return { d, b, L, strip, by: n => (L ? L.palettes : []).find(p => p.name === n && p.linked === true), given: Object.fromEntries(Object.entries(strip).filter(([, id]) => L && id in L.scenes).map(([n, id]) => [n, pal(L.scenes[id])])) }; };
+  await viaPage(link1);
+  let pv = await sheetText(B.page);
+  ok('the preview of a link with palettes counts them where it counts the scenes, and names them', (await row('Colour palettes')) === '3 colour palettes for its scenes (Golden hour, Harbour at night, Neon night)' && /4 scenes and 1 banner on its stripboard, over 2 shooting days/.test(await row('Scenes')) && /Add this booking\?/.test(pv), await row('Colour palettes'));
+  ok('…and says nothing about replacing palettes: there is nothing here to replace', (await B.page.locator('.sheet .add-pals').count()) === 0 && (await db(B.page)).bookings.length === 0);
+  const pvFits = await B.page.evaluate(() => { const s = document.querySelector('.sheet').getBoundingClientRect(); return { page: document.documentElement.scrollWidth <= innerWidth, sheet: s.left >= 0 && s.right <= innerWidth, rows: [...document.querySelectorAll('.sheet .add-list li')].every(li => li.getBoundingClientRect().right <= innerWidth) }; });
+  ok('…in a sheet that still fits a 360-pixel phone', pvFits.page && pvFits.sheet && pvFits.rows, J(pvFits));
+  await shot(B.page, 'add-preview-palettes-360');
+  await B.page.locator('.sheet button:has-text("Add to my Bookings")').click();
+  await B.page.waitForSelector('.bk-detail', { timeout: 8000 }); await sleep(400);
+  let m = await mine();
+  const first = m, recipe = p => J([p.wheel, p.scheme, p.hue, p.sat, p.cols]);
+  ok('Add gives the new booking the link’s palettes, each with its recipe', !!m.L && m.L.palettes.map(p => p.name).join('|') === 'Golden hour|Harbour at night|Neon night' && recipe(m.L.palettes[0]) === recipe({ ...GOLDEN, wheel: 'paint' }) && recipe(m.L.palettes[1]) === recipe({ ...HARBOUR, wheel: 'paint' }) && recipe(m.L.palettes[2]) === recipe(NEON), J(m.L && m.L.palettes.map(recipe)));
+  ok('…each marked as the link’s, with an id of its own, no note, a time, and no field besides', !!m.L && m.L.palettes.every(p => p.linked === true && p.note === '' && typeof p.id === 'string' && p.id.length > 3 && !/^pal-/.test(p.id) && p.updatedAt > 1e12 && Object.keys(p).sort().join() === 'cols,hue,id,linked,name,note,sat,scheme,updatedAt,wheel') && new Set(m.L.palettes.map(p => p.id)).size === 3, J(m.L && m.L.palettes.map(p => Object.keys(p).sort().join())));
+  ok('…and each scene its palette, under the id of the receiver’s OWN strip: scene 1 Harbour at night, 2 Golden hour, 3 Neon night, 5 none', !!m.L && J(m.given) === '{"1":"Harbour at night","2":"Golden hour","3":"Neon night"}' && Object.keys(m.L.scenes).length === 3 && Object.keys(m.L.scenes).every(k => Object.values(m.strip).includes(k) && !/^sc\d$/.test(k)) && Object.values(m.L.scenes).every(v => m.L.palettes.some(p => p.id === v)), J(m.L && m.L.scenes));
+  ok('…the look stamped with the booking’s time, so a sync between the receiver’s devices carries it', !!m.L && m.L.updatedAt === m.b.updatedAt && m.L.updatedAt > 1e12, J(m.L && [m.L.updatedAt, m.b.updatedAt]));
+  ok('…and nothing private with it: no note of the sender’s, none of the sender’s ids, no palette of a scene without a day', !/SECRET|pal-\w+-id|loft|On no scene/i.test(J(m.d)) && m.b.board.list.filter(x => x.type === 'scene').length === 4);
+  ok('the booking’s page counts them in its Colour palettes fold', (await B.page.locator('#bk-palettes > summary .twirl-sub').innerText()) === '3 palettes · 3 scenes', await B.page.locator('#bk-palettes > summary .twirl-sub').innerText());
+  // The receiver's own work: a note on a palette the link made (in the editor, as anyone would), a palette of their own
+  // under the very name of one of the link's, and a scene of their own that has it.
+  await openTwirl(B.page, 'bk-palettes'); await B.page.waitForSelector('#bk-palettes .pal-card', { timeout: 8000 });
+  const cardB = await B.page.evaluate(() => ({ items: document.querySelectorAll('#bk-palettes .pal-item').length, wide: document.documentElement.scrollWidth - innerWidth, script: document.querySelectorAll('#bk-palettes .pal-script > *').length }));
+  ok('…and shows them there, with the colour script of the four scenes', cardB.items === 3 && cardB.script === 4 && cardB.wide <= 0, J(cardB));
+  await B.page.evaluate(() => document.getElementById('bk-palettes').scrollIntoView({ block: 'start' })); await shot(B.page, 'receiver-palettes-360');
+  await B.page.locator(`#bk-palettes [data-fk="pal-${m.by('Harbour at night').id}"]`).click(); await B.page.waitForSelector('.sheet .pal-editor');
+  await B.page.locator('#pal-note').fill('MY NOTE: grade towards teal'); await B.page.locator('.pal-editor .actions .btn.primary').click(); await B.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(200);
+  m = await mine();
+  ok('a note the receiver writes on a palette from the link is kept on it, and it stays the link’s palette', m.by('Harbour at night') && m.by('Harbour at night').note === 'MY NOTE: grade towards teal' && m.by('Harbour at night').id === first.by('Harbour at night').id && m.L.palettes.length === 3, J(m.L.palettes.map(p => [p.name, p.linked, p.note])));
+  const OWN = { id: 'mine-pal', name: 'Harbour at night', scheme: 'mono', hue: 4, sat: 'faded', cols: [{ k: 0, r: 3 }, { k: 0, r: 1 }], note: 'my own note', updatedAt: 7 };
+  await B.page.evaluate(own => import('./js/store.js').then(s => s.update(d => { const x = d.bookings[0]; x.look.palettes.push(own); x.board.list.splice(1, 0, { id: 'mine-strip', type: 'scene', scene: '9', ie: 'INT', set: 'MY OWN SET', tod: 'DAY', dn: 'D', desc: 'A pick-up of my own', cast: [], eighths: 1, notes: '' }); x.look.scenes['mine-strip'] = own.id; x.look.updatedAt = x.board.updatedAt = x.updatedAt = Date.now(); })), OWN);
+  const before = await mine();
+  // The sender changes the look: another strength and other rings for Harbour at night, Golden hour off its scene, and a new palette on scene 5.
+  const STORM = { id: 'pal-storm-id', name: 'Storm', scheme: 'mono', hue: 5, sat: 'muted', cols: [{ k: 0, r: 1 }, { k: 0, r: 3 }, { k: 0, r: 0 }], note: 'SECRET PALETTE NOTE: the storm', updatedAt: 5 };
+  const HARBOUR2 = { ...HARBOUR, sat: 'muted', cols: [{ k: 0, r: 1 }, { k: 1, r: 3, v: true }, { k: 0, r: 4 }] };
+  await setLook({ palettes: [GOLDEN, LOFT, HARBOUR2, NOWHERE, NEON, STORM], scenes: { sc1: HARBOUR.id, sc3: NEON.id, sc4: LOFT.id, sc5: STORM.id }, updatedAt: 10 });
+  const link2 = await crewLink({ ...EVERYTHING, colours: true }), link3 = await crewLink({ ...EVERYTHING, colours: false });
+  await sleep(5); // (a later moment than the receiver's last change, whatever the speed of the machine)
+  await viaPage(link2);
+  pv = await sheetText(B.page);
+  const said = (await B.page.locator('.sheet .add-pals').count()) ? await B.page.locator('.sheet .add-pals').innerText() : '';
+  ok('the same shoot again offers an update, counts the palettes the link now has', /Update this booking\?/.test(pv) && (await row('Colour palettes')) === '3 colour palettes for its scenes (Harbour at night, Neon night, Storm)', await row('Colour palettes'));
+  ok('…and says what happens to palettes: the link’s come in, one from before keeps the note written on it, one the link dropped is removed, the receiver’s own stay', /^Colour palettes: the link’s palettes come in/.test(said) && /keeps the note you wrote on it/.test(said) && /one the link no longer has is removed/.test(said) && /Palettes you made yourself stay/.test(said), said);
+  const pv2Fits = await B.page.evaluate(() => ({ page: document.documentElement.scrollWidth <= innerWidth, para: document.querySelector('.sheet .add-pals').getBoundingClientRect().right <= innerWidth }));
+  ok('…still inside a 360-pixel phone', pv2Fits.page && pv2Fits.para, J(pv2Fits));
+  await shot(B.page, 'add-preview-update-360');
+  await B.page.locator('.sheet button:has-text("Update the booking")').click();
+  await B.page.waitForSelector('.bk-detail'); await sleep(400);
+  m = await mine();
+  const h1 = before.by('Harbour at night'), h2 = m.by('Harbour at night');
+  ok('the update replaces the recipe of a palette the link made before, and keeps its id and the note the receiver wrote on it', (await db(B.page)).bookings.length === 1 && !!h2 && h2.id === h1.id && h2.note === 'MY NOTE: grade towards teal' && recipe(h2) === recipe({ ...HARBOUR2, wheel: 'paint' }) && recipe(h2) !== recipe(h1) && h2.updatedAt > h1.updatedAt, J(h2));
+  ok('…leaves a palette the link did not change exactly as it was, with its time', J(m.by('Neon night')) === J(before.by('Neon night')), J(m.by('Neon night')));
+  ok('…removes a palette of the link’s that the link dropped, and takes it off its scene', !m.L.palettes.some(p => p.name === 'Golden hour') && !(m.strip['2'] in m.L.scenes) && before.strip['2'] === m.strip['2'], m.L.palettes.map(p => p.name).join('|'));
+  ok('…brings a new palette in as the link’s, on the scene the link gives it', !!m.by('Storm') && m.by('Storm').note === '' && recipe(m.by('Storm')) === recipe({ ...STORM, wheel: 'paint' }) && m.given['5'] === 'Storm' && m.L.scenes[m.strip['5']] === m.by('Storm').id, J(m.by('Storm')));
+  ok('…and leaves the receiver’s own palette alone, though it has the name of one of the link’s, and its scene with it', J(m.L.palettes.find(p => p.id === 'mine-pal')) === J(OWN) && m.L.scenes['mine-strip'] === 'mine-pal' && m.strip['9'] === 'mine-strip' && m.L.palettes.filter(p => p.name === 'Harbour at night').length === 2, J(m.L.palettes.map(p => [p.id === 'mine-pal' ? 'own' : 'link', p.name])));
+  ok('the scenes then have: 1 the link’s Harbour at night, 3 Neon night, 5 Storm, the receiver’s own scene its own palette, 2 none', sorted(m.L.scenes) === sorted({ [m.strip['1']]: h2.id, [m.strip['3']]: m.by('Neon night').id, [m.strip['5']]: m.by('Storm').id, 'mine-strip': 'mine-pal' }) && ['1', '3', '5'].every(n => m.strip[n] === first.strip[n]), J(m.given));
+  ok('…the link’s palettes first, the receiver’s own after them, and the look stamped anew', m.L.palettes.map(p => (p.linked ? 'link:' : 'own:') + p.name).join('|') === 'link:Harbour at night|link:Neon night|link:Storm|own:Harbour at night' && m.L.updatedAt > before.L.updatedAt && m.L.updatedAt === m.b.updatedAt, m.L.palettes.map(p => (p.linked ? 'link:' : 'own:') + p.name).join('|'));
+  ok('…and still no note of the sender’s', !/SECRET|pal-\w+-id/.test(J(m.d)));
+  // a link without palettes: the sender unticked them, or has a Vdex from before there were any
+  const kept = J(m.L);
+  await viaPage(link3);
+  pv = await sheetText(B.page);
+  ok('a link without palettes says nothing about them in its preview', /Update this booking\?/.test(pv) && (await row('Colour palettes')) === '' && (await B.page.locator('.sheet .add-pals').count()) === 0 && /4 scenes and 1 banner/.test(await row('Scenes')), await row('Colour palettes'));
+  await B.page.locator('.sheet button:has-text("Update the booking")').click();
+  await B.page.waitForSelector('.bk-detail'); await sleep(400);
+  m = await mine();
+  ok('…and its update leaves the receiver’s look completely alone: every palette, every scene’s palette and its time', J(m.L) === kept && m.b.shared.updated > 0, J(m.L).slice(0, 120));
+  // A device still on 1.7.10 reads only the fields it knows (the allow-list of point 2), so what matters to it is that
+  // nothing else in a link changed: the link with palettes, less its palettes, is the link without them.
+  const older = await A.page.evaluate(([l2, l3]) => Promise.all([import('./js/share-data.js'), import('./js/link-pack.js'), import('./js/share-import.js'), import('./js/store.js')]).then(async ([sd, lp, si, s]) => {
+    const J = JSON.stringify, [a, b] = await Promise.all([l2, l3].map(u => sd.readShared(u))), had = (a.palettes || []).length, pals = a.scenes.flatMap(d => d.items).filter(x => 'pal' in x).length;
+    const less = { ...a, made: 0, scenes: a.scenes.map(d => ({ ...d, items: d.items.map(({ pal, ...x }) => x) })) }; delete less.palettes;
+    // …and what the import makes of that link is a booking without a look, as it always was (worked out against an empty Vdex, changing nothing)
+    const keep = s.db.bookings; let plan; try { s.db.bookings = []; plan = si.planBooking(b); } finally { s.db.bookings = keep; }
+    return { had, pals, same: J(less) === J({ ...b, made: 0 }), keys: Object.keys(b).join(), look: 'look' in plan.booking, names: plan.palettes.length, strips: plan.booking.board.list.filter(x => x.type === 'scene').length };
+  }), [link2, link3]);
+  ok('a link with palettes, less the two fields a Vdex from before does not know, is field for field the link without them: such a device reads the shoot as it always did', older.had === 3 && older.pals === 3 && older.same && older.keys === CLEAN_KEYS, J(older));
+  ok('…and a link without palettes still makes a booking with its scenes and no look at all', older.look === false && older.names === 0 && older.strips === 4, J(older));
+  await B.ctx.close();
+
+  /* ============================== the call sheet ============================== */
+  // ---- 5. the call sheet ----
+  // A new start with every fold closed: until a sheet shows colours, nothing here has asked for the colour maths.
+  const restart = async () => { await A.page.evaluate(() => localStorage.removeItem('logi-bk-open')); coreAsked.length = 0; await A.page.reload(); await A.page.waitForSelector('#rolodex .drum-btn'); await toBooking(A.page); };
+  const toSheet = async () => { await openCallSheet(A.page); await A.page.waitForSelector('.cs-page .cs-doc'); };
+  const backToBooking = async () => { await A.page.getByRole('button', { name: '‹ Booking' }).click(); await A.page.waitForSelector('.bk-detail'); await sleep(200); };
+  const toggles = () => A.page.evaluate(() => [...document.querySelectorAll('.cs-doc .cs-include .cs-toggle')].map(l => l.textContent + (l.querySelector('input').checked ? ' ✓' : '')).join('|'));
+  const status = () => A.page.locator('.cs-page .status-line').innerText();
+  const foldSays = () => A.page.locator('#bk-callsheet > summary .twirl-sub').innerText();
+  const sheetOf = () => A.page.evaluate(x => import('./js/store.js').then(s => JSON.parse(JSON.stringify(s.byId('bookings', x).callSheet || {}))), seed.id);
+  // The spec's own sums are done on a page apart, so that the page under test fetches only what it asks for itself.
+  const K = await open(); await K.page.goto(BASE + 'crew.html'); await K.page.waitForSelector('.msg');
+  const chipOf = p => K.page.evaluate(p => import('./js/palette-core.js').then(core => core.chipStyle(core.tidyPal(p))), p);
+  // The Scenes table of the sheet on the page: each scene's number and its strip; `right` when the strip is the one
+  // js/palette-core.js makes of the palette that scene has in the store, and sits at the end of the Set cell.
+  const strips = async () => {
+    const list = await A.page.evaluate(x => import('./js/store.js').then(s => {
+      const b = s.byId('bookings', x), look = b.look || {}, sec = [...document.querySelectorAll('.cs-page .cs-doc .cs-sec')].find(e => e.querySelector('h4').textContent === 'Scenes');
+      return [...(sec ? sec.querySelectorAll('tbody tr') : [])].map(tr => { const n = tr.cells[0].textContent, strip = tr.querySelector('.cs-pal'), id = (b.board.list.find(y => y.scene === n) || {}).id, p = (look.palettes || []).find(q => q.id === (look.scenes || {})[id]);
+        return { n, title: strip ? strip.title : '', pal: p ? JSON.parse(JSON.stringify(p)) : null, placed: !strip || (strip.parentElement === tr.cells[2] && strip === tr.cells[2].lastElementChild && tr.cells[2].textContent.trim().length > 3), size: strip ? [Math.round(strip.getBoundingClientRect().width), Math.round(strip.getBoundingClientRect().height)] : [], style: strip ? strip.getAttribute('style') : '' }; });
+    }), seed.id);
+    for (const r of list) r.right = r.placed && (!r.style || (!!r.pal && r.style === await chipOf(r.pal)));
+    return list;
+  };
+  const titles = list => list.map(r => r.n + ':' + r.title).join(' | ');
+  // Printing, as spec 20 catches it: what is about to be printed is read in place of the print dialog.
+  const stubPrint = () => A.page.evaluate(() => { window.__printed = null; window.print = () => { const root = document.getElementById('print-root'); window.__printed = { docs: root.querySelectorAll('.cs-doc').length, strips: [...root.querySelectorAll('.cs-pal')].map(e => e.title + '=' + e.getAttribute('style')) }; window.dispatchEvent(new Event('afterprint')); }; });
+  const printed = async () => { await A.page.waitForFunction(() => window.__printed, null, { timeout: 8000 }).catch(() => {}); return A.page.evaluate(() => { const p = window.__printed; window.__printed = null; return p; }); };
+
+  await setLook(null); await restart(); await toSheet();
+  await A.page.getByRole('button', { name: 'Edit sheet' }).click(); await A.page.waitForSelector('.cs-paper.editing');
+  const NO_COLOURS = 'Scenes ✓|Sun ✓|Venue rules ✓|Contacts ✓|Kit ✓|Booking notes ✓';
+  ok('a call sheet whose scenes have no palette offers no Colours box', (await toggles()) === NO_COLOURS, await toggles());
+  await setLook({ palettes: [LOFT, NOWHERE], scenes: { sc4: LOFT.id }, updatedAt: 9 }); await sleep(250);
+  ok('…nor one whose only palette is on a scene that is not on the sheet', (await toggles()) === NO_COLOURS && (await A.page.locator('.cs-paper.editing').count()) === 1, await toggles());
+  await setLook(LOOK); await sleep(250);
+  ok('once a scene of the sheet has a palette, Include has a Colours box straight after Scenes, and it starts off', (await toggles()) === NO_COLOURS.replace('Scenes ✓|', 'Scenes ✓|Colours|'), await toggles());
+  ok('…the sheet shows no strip, and has not asked for the colour maths', (await A.page.locator('.cs-doc .cs-pal').count()) === 0 && titles(await strips()) === '1: | 2: | 3: | 5:' && coreAsked.length === 0, titles(await strips()) + ' / ' + coreAsked.length);
+  await A.page.locator('.cs-doc .cs-toggle', { hasText: 'Scenes' }).locator('input').uncheck(); await sleep(200);
+  const without = await toggles();
+  await A.page.locator('.cs-doc .cs-toggle', { hasText: 'Scenes' }).locator('input').check(); await sleep(200);
+  ok('the box goes when Scenes is unticked and comes back with it, still off', without === NO_COLOURS.replace('Scenes ✓', 'Scenes') && (await toggles()) === NO_COLOURS.replace('Scenes ✓|', 'Scenes ✓|Colours|'), without + ' / ' + await toggles());
+  await A.page.getByRole('button', { name: 'Cancel' }).click(); await A.page.waitForFunction(() => !document.querySelector('.cs-paper.editing'));
+  // sent without colours, as every sheet was before there were any
+  await stubPrint();
+  await A.page.getByRole('button', { name: 'Print' }).click();
+  let pr = await printed(); await sleep(300);
+  ok('printed with Colours off, the sheet has no strip, and is marked as sent', !!pr && pr.docs === 1 && pr.strips.length === 0 && /Sent/.test(await status()) && !/Changed/.test(await status()) && coreAsked.length === 0, J(pr) + ' ' + await status());
+  await backToBooking();
+  ok('the booking’s Call sheet fold says Sent', /^Sent ✅/.test(await foldSays()), await foldSays());
+  // a palette is changed in the editor, and another scene is given it
+  await openTwirl(A.page, 'bk-palettes'); await A.page.waitForSelector('#bk-palettes .pal-card', { timeout: 8000 });
+  const edit = async (pid, strength) => { await A.page.locator(`#bk-palettes [data-fk="pal-${pid}"]`).click(); await A.page.waitForSelector('.sheet .pal-editor'); await A.page.locator('.pal-chips[aria-label="Colour strength"] [role=radio]', { hasText: new RegExp('^' + strength + '$') }).click(); await A.page.locator('.pal-editor .actions .btn.primary').click(); await A.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(250); };
+  await edit(HARBOUR.id, 'Muted');
+  await A.page.locator(`#bk-palettes [data-fk="pal-sc-${HARBOUR.id}"]`).click(); await A.page.waitForSelector('.sheet .pal-checks');
+  await A.page.locator('.sheet .pal-checks label.check', { hasText: 'OFFICE' }).locator('input').check(); await A.page.locator('.sheet .pal-scenes .actions .btn.primary').click(); await A.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(250);
+  let L = await lookA();
+  ok('(the palette was changed in its editor, and scene 5 given it)', L.palettes.find(p => p.id === HARBOUR.id).sat === 'muted' && L.scenes.sc5 === HARBOUR.id && L.updatedAt > 1e12, J(L.scenes));
+  ok('a sheet sent without colours stays Sent when a palette is changed and when a scene is given one', /^Sent ✅/.test(await foldSays()), await foldSays());
+  await toSheet();
+  ok('…on its own page too', /Sent/.test(await status()) && !/Changed/.test(await status()) && (await A.page.locator('.cs-doc .cs-pal').count()) === 0, await status());
+  // Colours on
+  await A.page.getByRole('button', { name: 'Edit sheet' }).click(); await A.page.waitForSelector('.cs-paper.editing');
+  await A.page.locator('.cs-doc input[aria-label^="e.g. All black"]').fill('Warm layers');
+  await A.page.locator('.cs-doc .cs-toggle', { hasText: 'Colours' }).locator('input').check();
+  await A.page.waitForSelector('.cs-doc .cs-pal', { timeout: 8000 }).catch(() => {}); await sleep(200);
+  let rows = await strips();
+  ok('ticking Colours puts each scene’s palette in its row: one small strip after the set, with the palette’s name as its title', titles(rows) === '1:Harbour at night | 2:Golden hour | 3:Neon night | 5:Harbour at night' && rows.every(r => r.right && r.size[0] > 30 && r.size[1] > 6), J(rows.map(r => [r.n, r.title, r.right, r.size])));
+  ok('…the strip is the one js/palette-core.js makes of that palette, colours and print settings and all', rows[1].style === 'display:inline-block;width:3.6em;height:.8em;vertical-align:middle;border:1px solid #0003;border-radius:2px;background:linear-gradient(90deg, #edba3d 0 55%, #e1973e 55% 80%, #fff761 80% 92%, #714c1f 92% 100%);-webkit-print-color-adjust:exact;print-color-adjust:exact;forced-color-adjust:none', rows[1].style);
+  ok('…the box is ticked, the sheet is still being edited, and what was typed is still there', (await toggles()) === NO_COLOURS.replace('Scenes ✓|', 'Scenes ✓|Colours ✓|') && (await A.page.locator('.cs-paper.editing').count()) === 1 && (await A.page.locator('.cs-doc input[aria-label^="e.g. All black"]').inputValue()) === 'Warm layers', await toggles());
+  const editFits = await A.page.evaluate(() => ({ page: document.documentElement.scrollWidth <= innerWidth, row: [...document.querySelectorAll('.cs-doc .cs-include .cs-toggle')].every(l => l.getBoundingClientRect().right <= innerWidth) }));
+  ok('…and the Include row, one box longer, still fits the screen', editFits.page && editFits.row, J(editFits));
+  await shot(A.page, 'call-sheet-colours-edit-420');
+  await A.page.getByRole('button', { name: 'Done' }).click(); await A.page.waitForFunction(() => !document.querySelector('.cs-paper.editing')); await sleep(250);
+  rows = await strips();
+  ok('Done keeps the choice on the sheet, which shows the strips', (await sheetOf()).include.colours === true && titles(rows) === '1:Harbour at night | 2:Golden hour | 3:Neon night | 5:Harbour at night' && rows.every(r => r.right), titles(rows));
+  await A.page.locator('.cs-doc .cs-sec', { hasText: 'Scenes' }).first().scrollIntoViewIfNeeded(); await shot(A.page, 'call-sheet-colours-420');
+  // A new start: the sheet is drawn before the colour maths has arrived, and so is the tap on Print.
+  await restart();
+  ok('a booking’s page asks for no colour maths for a sheet that is not on the screen', coreAsked.length === 0, coreAsked.join());
+  let release; hold = new Promise(r => { release = r; });
+  await toSheet(); await stubPrint();
+  const early = titles(await A.page.evaluate(() => [...document.querySelectorAll('.cs-page .cs-doc .cs-sec')].filter(e => e.querySelector('h4').textContent === 'Scenes').flatMap(e => [...e.querySelectorAll('tbody tr')]).map(tr => ({ n: tr.cells[0].textContent, title: (tr.querySelector('.cs-pal') || {}).title || '' }))));
+  await A.page.getByRole('button', { name: 'Print' }).click(); await sleep(500);
+  const waited = await A.page.evaluate(() => window.__printed === null && !document.getElementById('print-root'));
+  hold = null; release();
+  pr = await printed(); await A.page.waitForSelector('.cs-page .cs-doc .cs-pal', { timeout: 8000 }).catch(() => {}); await sleep(300);
+  rows = await strips();
+  ok('until js/palette-core.js has arrived the sheet is drawn without strips, and drawn again with them when it has; the file is asked for once', early === '1: | 2: | 3: | 5:' && titles(rows) === '1:Harbour at night | 2:Golden hour | 3:Neon night | 5:Harbour at night' && rows.every(r => r.right) && coreAsked.length === 1, early + ' / ' + titles(rows) + ' / ' + coreAsked.length);
+  ok('Print waits for it, so the printed sheet has every scene’s strip', waited && !!pr && pr.docs === 1 && J(pr.strips) === J(rows.map(r => r.title + '=' + r.style)) && pr.strips.length === 4 && pr.strips.every(s => /print-color-adjust:exact/.test(s)), J({ waited, strips: pr && pr.strips.map(s => s.split('=')[0]) }));
+  ok('…and is marked as sent', /Sent/.test(await status()) && !/Changed/.test(await status()), await status());
+  // the sheet as text, and as a web page
+  await moreTool(A.page, 'Copy text'); await sleep(400);
+  const text = await A.page.evaluate(() => navigator.clipboard.readText()), scLines = text.split('\n').filter(l => /^Sc /.test(l));
+  ok('the sheet as text names each scene’s palette at the end of its line, and nothing after a scene without one', J(scLines) === J(['Sc 1  EXT  QUAY — The boats come in — DAWN  1 4/8 pg  Cast 1, 2  Colours: Harbour at night', 'Sc 2  INT  TAPROOM — Last orders — NIGHT  5/8 pg  Cast 1  Colours: Golden hour', 'Sc 3  EXT  BREAKWATER — The storm — NIGHT  1 pg  Colours: Neon night', 'Sc 5  INT  OFFICE — Invoices — DAY  2/8 pg  Colours: Harbour at night']) && !/SECRET PALETTE/.test(text), J(scLines));
+  const [dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 10000 }).catch(() => null), moreTool(A.page, 'Web page')]);
+  const html = dl ? fs.readFileSync(await dl.path(), 'utf8') : '';
+  ok('the saved web page has the four strips, each with its own style inside it', (html.match(/class="cs-pal"/g) || []).length === 4 && (html.match(/print-color-adjust:exact/g) || []).length >= 4 && /title="Neon night"/.test(html) && !/SECRET PALETTE/.test(html), dl ? dl.suggestedFilename() : 'no file');
+  await sleep(300);
+  ok('(the sheet is Sent)', /Sent/.test(await status()) && !/Changed/.test(await status()), await status());
+  // a palette changed after the sheet went out with its colours on it
+  await backToBooking();
+  await openTwirl(A.page, 'bk-palettes'); await A.page.waitForSelector('#bk-palettes .pal-card', { timeout: 8000 });
+  await edit(HARBOUR.id, 'Faded');
+  ok('with Colours on, a palette changed after the sheet was sent turns it to Changed', /^Changed/.test(await foldSays()), await foldSays());
+  await toSheet();
+  rows = await strips();
+  ok('…on its own page too, where the strip now shows the new colours', /Changed since it was sent/.test(await status()) && rows.every(r => r.right) && titles(rows) === '1:Harbour at night | 2:Golden hour | 3:Neon night | 5:Harbour at night' && rows[0].style !== pr.strips[0].split('=')[1], await status());
+  // …while one that no scene of the sheet has changes nothing on it
+  await stubPrint(); await A.page.getByRole('button', { name: 'Print' }).click(); await printed(); await sleep(300);
+  await backToBooking(); await openTwirl(A.page, 'bk-palettes'); await A.page.waitForSelector('#bk-palettes .pal-card', { timeout: 8000 });
+  await edit(LOFT.id, 'Vivid');
+  ok('a change to a palette that no scene of the sheet has leaves a sent sheet Sent', /^Sent ✅/.test(await foldSays()) && (await lookA()).palettes.find(p => p.id === LOFT.id).sat === 'vivid', await foldSays());
+  // a damaged look, with Colours on
+  const odd = [];
+  for (const l of [5, { palettes: [null, 5, { id: 7 }], scenes: null }, { palettes: 'x', scenes: [] }, { palettes: [{ id: 'p', name: { toString: 5 }, cols: 'no', scheme: {} }], scenes: { sc1: 'p', sc2: 'nothing', constructor: 'p' } }]) {
+    await setLook(l); await sleep(150);
+    odd.push(await A.page.evaluate(x => Promise.all([import('./js/store.js'), import('./js/callsheet.js')]).then(([s, m]) => { try { const b = s.byId('bookings', x), doc = m.renderDoc(b); return `${m.sheetState(b)} ${doc.querySelectorAll('.cs-pal').length} ${/Colours: \S/.test(m.callSheetText(b))}`; } catch (e) { return 'threw: ' + e.message; } }), seed.id));
+  }
+  ok('a damaged look never stops a sheet with Colours on from being drawn, written as text or compared with what was sent', J(odd) === J(['changed 0 false', 'changed 0 false', 'changed 0 false', 'changed 1 false']) && (await A.page.locator('.bk-detail').count()) === 1, J(odd));
+  // The colour maths out of reach (no signal, on a Vdex that has not shown a colour yet): the sheet is still a sheet.
+  await setLook(LOOK); unreachable = true;
+  const quiet = errors.length;
+  await restart(); await toSheet(); await sleep(500); await stubPrint();
+  await A.page.getByRole('button', { name: 'Print' }).click(); pr = await printed(); await sleep(300);
+  const noted = errors.splice(quiet); // the browser's own word that a file did not come is no fault of the page
+  ok('when js/palette-core.js cannot be fetched, the sheet with Colours on is drawn and printed all the same, without strips, and no script fails', (await sheetOf()).include.colours === true && coreAsked.length > 0 && (await A.page.locator('.cs-page .cs-doc .cs-sec').count()) > 3 && titles(await strips()) === '1: | 2: | 3: | 5:' && !!pr && pr.docs === 1 && pr.strips.length === 0 && noted.every(e => /Failed to load resource|ERR_FAILED/.test(e)), J({ asked: coreAsked.length, printed: pr, noted }));
+  unreachable = false;
+
+  // ---- 6. the privacy policy ----
+  const P = watch(await A.ctx.newPage());
+  await P.goto(BASE + 'privacy.html');
+  const policy = await P.evaluate(() => { const p = [...document.querySelectorAll('p')].find(x => /A crew link always carries/.test(x.textContent)), li = [...document.querySelectorAll('li')].find(x => /^Colour palettes on your bookings/.test(x.textContent));
+    // the parts the sender chooses, which are set apart by semicolons (one inside brackets belongs to its part)
+    const list = p ? (/You choose whether it also carries (.*?)\. It never carries/.exec(p.textContent) || [])[1] || '' : '', parts = ['']; let depth = 0;
+    for (const ch of list) { if (ch === '(') depth++; if (ch === ')') depth--; if (ch === ';' && !depth) parts.push(''); else parts[parts.length - 1] += ch; }
+    return { parts: parts.map(x => x.trim()), stored: li ? li.textContent : '', before: li && li.previousElementSibling ? li.previousElementSibling.textContent.slice(0, 11) : '', updated: (/Last updated (\d{1,2} \w+ \d{4})/.exec(document.body.innerText) || [])[1], changes: [...document.querySelectorAll('#changes li')].map(x => x.textContent) }; });
+  const clause = policy.parts.findIndex(x => /colour palette/.test(x));
+  ok('the privacy policy says a crew link may carry the colour palette of each scene: its name and its colours, never its note', policy.parts[clause] === 'the colour palette of each of those scenes (its name and its colours; never its note)', policy.parts[clause]);
+  ok('…straight after the scenes, among the parts the sender chooses', clause > 0 && /^the scenes from the stripboard, by day/.test(policy.parts[clause - 1]) && /never a strip's notes\)$/.test(policy.parts[clause - 1]) && policy.parts[clause + 1] === 'the shot list' && policy.parts.length === 10, policy.parts.map(x => x.slice(0, 24)).join(' | '));
+  ok('…and lists colour palettes among what Vdex stores on a booking, with the note on each', policy.stored === 'Colour palettes on your bookings: their names, their colours, your note on each, and the scenes they belong to.' && policy.before === 'Stripboards', policy.stored);
+  await P.goto(BASE + 'terms.html');
+  const termsDate = (/Last updated (\d{1,2} \w+ \d{4})/.exec(await P.locator('body').innerText()) || [])[1], asked = /TERMS_VERSION = '(\d{4})-(\d{2})-(\d{2})/.exec(read('js/terms.js'));
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  ok('the policy keeps the date it had: the terms’ own date, the one everyone agreed to', !!policy.updated && policy.updated === termsDate && !!asked && policy.updated === `${Number(asked[3])} ${MONTHS[asked[2] - 1]} ${asked[1]}`, `${policy.updated} / ${termsDate} / ${asked && asked[0]}`);
+  ok('…and its list of changes begins with that date still, with no entry for the palettes', policy.changes.length > 0 && policy.changes[0].startsWith(policy.updated) && !policy.changes.some(x => /palette/i.test(x)), policy.changes[0] && policy.changes[0].slice(0, 60));
+  await P.close();
+
+  ok('no script errors, and nothing refused by the pages’ content security policies', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await browser.close();
+})().catch(e => { console.log('FAIL spec crashed — ' + (e.stack || e.message)); process.exit(1); });

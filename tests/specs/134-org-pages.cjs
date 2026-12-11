@@ -650,8 +650,9 @@ async function barGroup(browser, org, admin) {
 // This track's start-up files, as they were before it (b22ad2c's sizes carried on through the merged tracks): its share
 // of the growth is 6,000 bytes (BUDGET.growth.U3 in js/org/proto.js). A Vdex release that grows one of them for its own
 // sense (not the organisation's) raises that file's number here, as spec 133's WAS: + 498 bookings.js for Vdex 1.7.10
-// (outside calendars: the clash note, the form's clash line and the redraw when a calendar is read anew).
-const BASE = { 'js/pages/bookings.js': 36769, 'js/pages/gear.js': 20410, 'js/pages/venues.js': 9744, 'js/callsheet.js': 37980, 'js/workflow.js': 47286 };
+// (outside calendars: the clash note, the form's clash line and the redraw when a calendar is read anew); + 1747 bookings.js,
+// + 2442 callsheet.js and + 95 workflow.js for Vdex 1.7.12 (colour palettes).
+const BASE = { 'js/pages/bookings.js': 38516, 'js/pages/gear.js': 20410, 'js/pages/venues.js': 9744, 'js/callsheet.js': 40422, 'js/workflow.js': 47381 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

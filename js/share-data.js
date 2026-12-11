@@ -23,6 +23,7 @@ const VERSION = 1, LINK_MAX = 400000, JSON_MAX = 3e6; // characters in a link, b
 // database: the totals are far above any honest shoot or kit list, and keep a hand-built link from filling the storage.
 export const GEAR_MAX = 2000; // items in one equipment link: the sender is told to share a longer list in parts
 const STRIPS_MAX = 2500, CAST_MAX = 1000, PLACES_MAX = 5000; // strips over all the days of a shoot, different cast names, places in all the kits together
+const PALS_MAX = 60, COLS_MAX = 6; // colour palettes in one shoot, and colours in one palette
 
 const SAY = {
   none: 'That does not look like a Vdex link. A shared link starts with vdex.crowmade.app and has a long run of letters after a # sign: copy all of it.',
@@ -62,15 +63,25 @@ const STRIPS = ['sb-int-day', 'sb-ext-day', 'sb-int-night', 'sb-ext-night']; // 
 // A person on a shoot. email is an address or nothing; what was written there without being plainly an address
 // ("sam at example", or an address with a subject tacked on) stays readable as emailText and is never made a link.
 const person = p => { const e = line(p.email), ok = mail(e); return { name: line(p.name), role: line(p.role), phone: line(p.phone, 60), email: ok, ...(e && !ok ? { emailText: e } : {}), call: line(p.call, 40) }; };
+// A scene's colour palette. A link never carries colours: it says where the palette sits on the colour wheel, in a name,
+// three short words and small whole numbers, and whoever reads it works the colours out (js/palette-core.js, which
+// also decides whether the words and numbers mean anything). So nothing written into a link can reach a style.
+const nth = v => (Number.isInteger(v) && v >= 0 && v < 100 ? v : -1); // a place in a list, counted from 0; -1 for anything else
+const palette = p => ({ name: line(p.name, 80), wheel: p.wheel === 'screen' ? 'screen' : '', scheme: line(p.scheme, 20), hue: Math.max(0, nth(p.hue)), sat: line(p.sat, 20),
+  cols: (Array.isArray(p.cols) ? p.cols : []).filter(x => isObj(x) && nth(x.k) >= 0 && nth(x.r) >= 0).slice(0, COLS_MAX).map(x => ({ k: x.k, r: x.r, ...(x.v === true ? { v: true } : {}) })) });
 function cleanCrew(r) {
   const c = isObj(r.call) ? r.call : {}, l = isObj(r.location) ? r.location : {}, by = isObj(r.by) ? r.by : {};
   const date = day(r.date); if (!date) throw fail('damaged');
+  // The palettes first: a scene names its palette by its place in the link's list, and keeps that only when the place
+  // holds a palette. palAt: the place given → the place in the cleaned list, which leaves out what was no palette at all.
+  const palettes = [], palAt = new Map();
+  (Array.isArray(r.palettes) ? r.palettes.slice(0, PALS_MAX) : []).forEach((p, i) => { if (isObj(p)) { palAt.set(i, palettes.length); palettes.push(palette(p)); } });
   // Strips are counted over the whole shoot and cast names over the whole link; what is over is left out and counted (cut).
   let strips = 0, cut = 0; const cast = new Set();
   const names = v => { const out = []; for (const n of Array.isArray(v) ? v.slice(0, 100) : []) { const t = line(n); if (!t || out.includes(t) || (!cast.has(t) && cast.size >= CAST_MAX)) continue; cast.add(t); out.push(t); } return out; };
   const items = v => { const all = Array.isArray(v) ? v.filter(isObj) : [], take = all.slice(0, Math.max(0, Math.min(400, STRIPS_MAX - strips))); strips += take.length; cut += all.length - take.length; return take; };
   const scenes = list(r.scenes, 200, d => ({ n: Math.min(999, count(d.n)), date: day(d.date), pages: line(d.pages, 20), items: items(d.items).map(x => (x.banner != null ? { banner: line(x.banner, 300) }
-    : { scene: line(x.scene, 40), ie: line(x.ie, 20), set: line(x.set, 300), tod: line(x.tod, 60), desc: text(x.desc, 2000), cast: names(x.cast), pages: line(x.pages, 20), kind: STRIPS.includes(x.kind) ? x.kind : 'sb-int-day' })) }));
+    : { scene: line(x.scene, 40), ie: line(x.ie, 20), set: line(x.set, 300), tod: line(x.tod, 60), desc: text(x.desc, 2000), cast: names(x.cast), pages: line(x.pages, 20), kind: STRIPS.includes(x.kind) ? x.kind : 'sb-int-day', ...(palAt.has(x.pal) ? { pal: palAt.get(x.pal) } : {}) })) }));
   return {
     kind: 'crew', ...head(r), ref: line(r.ref, 80), title: line(r.title), type: line(r.type, 60), date, endDate: day(r.endDate) > date ? day(r.endDate) : '',
     start: time(r.start), end: time(r.end), producer: line(r.producer, 500), client: line(r.client),
@@ -80,6 +91,7 @@ function cleanCrew(r) {
     schedule: list(r.schedule, 400, x => ({ date: day(x.date), time: line(x.time, 40), item: line(x.item, 400) })),
     crew: list(r.crew, 400, person), contacts: list(r.contacts, 200, person), onSet: text(r.onSet, 3000),
     scenes, cut, // cut: strips left out because the link holds more than one shoot may bring
+    ...(palettes.length ? { palettes } : {}), // only when the link has some: a link without palettes reads as it did before there were any
     shots: list(r.shots, 2000, x => ({ text: line(x.text, 600), done: x.done === true })),
     kit: list(r.kit, 2000, k => ({ name: line(k.name), cat: line(k.cat, 60), qty: count(k.qty) })),
     deliverables: list(r.deliverables, 300, x => ({ name: line(x.name), duration: line(x.duration, 60), due: day(x.due), status: line(x.status, 40) })),

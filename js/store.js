@@ -159,7 +159,7 @@ function* stamps(d) {
   for (const list of [...LISTS, 'logs']) for (const x of d[list] || []) {
     if (!x || typeof x !== 'object') continue;
     yield [`${list}/${x.id}`, x, 'updatedAt', x.id];
-    if (list === 'bookings') { for (const k of ['budget', 'board', 'quote', 'invoice']) { if (x[k] && typeof x[k] === 'object') yield [`${x.id}/${k}`, x[k], 'updatedAt', `${x.id}/${k}`]; } for (const k of ['quote', 'invoice']) if (x[k + 'GoneAt']) yield [`${x.id}/${k}GoneAt`, x, k + 'GoneAt', `${x.id}/${k}`]; }
+    if (list === 'bookings') { for (const k of ['budget', 'board', 'look', 'quote', 'invoice']) { if (x[k] && typeof x[k] === 'object') yield [`${x.id}/${k}`, x[k], 'updatedAt', `${x.id}/${k}`]; } for (const k of ['quote', 'invoice']) if (x[k + 'GoneAt']) yield [`${x.id}/${k}GoneAt`, x, k + 'GoneAt', `${x.id}/${k}`]; }
     if (list === 'logs') { yield [`${x.id}/script`, x, 'scriptAt', `${x.id}/script`]; for (const n of x.notes || []) { if (n && n.id) yield [`${x.id}/note/${n.id}`, n, 'upd', n.id]; } for (const id of Object.keys(x.dead || {})) yield [`${x.id}/dead/${id}`, x.dead, id, id]; }
   }
   for (const id of Object.keys(d.deleted || {})) yield [`deleted/${id}`, d.deleted, id, id];
@@ -323,7 +323,7 @@ export function replaceAll(data) {
     // (the stripboard also says when its scenes were last changed, which is what a sent call sheet is set against:
     // being restored is no change to them)
     if (o.board && typeof o.board === 'object') o.board = { ...o.board, editedAt: Number(o.board.editedAt) || Number(o.board.updatedAt) || 0 };
-    for (const k of ['budget', 'board']) if (o[k] && typeof o[k] === 'object') o[k] = { ...o[k], updatedAt: now };
+    for (const k of ['budget', 'board', 'look']) if (o[k] && typeof o[k] === 'object') o[k] = { ...o[k], updatedAt: now };
     for (const k of ['quote', 'invoice']) { if (o[k] && typeof o[k] === 'object') { o[k] = { ...o[k], updatedAt: now }; delete o[k + 'GoneAt']; } else o[k + 'GoneAt'] = now; }
     return o;
   });
@@ -680,7 +680,7 @@ function later(x, y, tx, ty, view = v => v) {
 const newer = (x, y) => (later(x, y, ts(x), ts(y)) ? y : x);
 // A booking follows its newer copy, except its budget, which follows the newer budget: one device can plan costs while
 // another ticks the checklist, and neither loses the other's work.
-const budgetAt = b => Number(b && b.budget && b.budget.updatedAt) || 0, boardAt = b => Number(b && b.board && b.board.updatedAt) || 0;
+const budgetAt = b => Number(b && b.budget && b.budget.updatedAt) || 0, boardAt = b => Number(b && b.board && b.board.updatedAt) || 0, lookAt = b => Number(b && b.look && b.look.updatedAt) || 0;
 // The budget and the stripboard each keep their own time, so a newer one survives a newer edit elsewhere on the booking.
 // On a booking added from a shared link, which strips the link made is written beside the board, by id
 // (shared.rows.strips, js/share-import.js). Both copies' lists are joined: an id is in a list only if a link made that
@@ -696,6 +696,7 @@ const mergeBooking = (x, y) => {
   const base = newer(x, y), other = base === x ? y : x; let out = base;
   if (budgetAt(other) > budgetAt(base)) out = { ...out, budget: other.budget };
   if (boardAt(other) > boardAt(base)) out = { ...out, board: other.board };
+  if (lookAt(other) > lookAt(base)) out = { ...out, look: other.look }; // the colour palettes too: one made on the phone is not lost because the laptop, not yet in step, changed the notes later
   for (const k of ['quote', 'invoice']) if (docAt(other, k) > docAt(base, k)) {
     out = { ...out }; delete out[k]; delete out[k + 'GoneAt'];
     if (other[k]) out[k] = other[k]; else out[k + 'GoneAt'] = other[k + 'GoneAt'];

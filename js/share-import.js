@@ -5,12 +5,14 @@
 // as the link left it and keeps what was changed or added by hand. Everything comes in already cleaned
 // (js/share-data.js) and is written in one change, which the store refuses while Vdex is read-only, after a check
 // that it fits the browser's storage. Equipment has its own module (js/gear-import.js). Loaded on first use.
+// The scenes' colour palettes come in too (lookFrom below), read by js/palette-core.js.
 import { uid, parseISO } from './util.js';
 import { db, byId, update } from './store.js';
 import { TYPES, DELIV_STATUS } from './workflow.js';
 import { parseEighths } from './board.js';
 import { isTime, mail, fromLine } from './share-data.js';
 import { roomFor } from './gear-import.js';
+import { fromLink, toLink, defaultName } from './palette-core.js';
 
 const low = v => String(v == null ? '' : v).trim().toLowerCase();
 const squash = v => low(v).replace(/[\s,]+/g, ' ');
@@ -41,8 +43,9 @@ export const ownBooking = snap => (snap.ref && byId('bookings', snap.ref)) || nu
 // in the link's order, day by day. A strip the link made before (made(id) says so) is found again by what it is (a
 // scene's number and set, a banner's words), else by its place in its day, and keeps its id and the notes written on
 // it; one the link no longer has is gone. Strips the receiver made stay, at the end of the day they were in, or after
-// the last day when that day is gone. → { board, strips: the ids of the strips the link made }, or null when the link
-// brings no strip.
+// the last day when that day is gone. → { board, strips: the ids of the strips the link made, pals: which of the
+// link's palettes each of those scenes has (strip id → its place in the link's list) }, or null when the link brings
+// no strip.
 function boardFrom(snap, days, old, made) {
   const byDay = new Map(snap.scenes.map(d => [d.n, d])), count = Math.max(days, ...snap.scenes.map(d => d.n).filter(n => n <= 366));
   // The board as it is: the link's strips with their day and their place among the link's strips of that day, one's
@@ -62,7 +65,7 @@ function boardFrom(snap, days, old, made) {
     let i = 0;
     for (const x of (byDay.get(n) || { items: [] }).items) {
       if (x.banner != null) { if (x.banner) coming.push({ n, i: i++, strip: { type: 'banner', text: x.banner } }); continue; }
-      coming.push({ n, i: i++, strip: { type: 'scene', scene: x.scene, ie: x.ie, set: x.set, tod: x.tod, dn: /night$/.test(x.kind) ? 'N' : 'D', desc: x.desc, cast: [...x.cast], eighths: parseEighths(x.pages) || 0 } });
+      coming.push({ n, i: i++, pal: x.pal, strip: { type: 'scene', scene: x.scene, ie: x.ie, set: x.set, tod: x.tod, dn: /night$/.test(x.kind) ? 'N' : 'D', desc: x.desc, cast: [...x.cast], eighths: parseEighths(x.pages) || 0 } });
     }
   }
   if (!coming.length) return null;
@@ -70,21 +73,51 @@ function boardFrom(snap, days, old, made) {
   // notes of the one that moved up into its place.
   for (const c of coming) { const o = (byKey.get(key(c.strip)) || []).find(y => !used.has(y.x.id)); if (o) { c.old = o.x; used.add(o.x.id); } }
   for (const c of coming) { if (c.old) continue; const o = byPlace.get(`${c.strip.type}|${c.n}|${c.i}`); if (o && !used.has(o.x.id)) { c.old = o.x; used.add(o.x.id); } }
-  const list = [], strips = [], cast = new Set(old && Array.isArray(old.cast) ? old.cast.map(String) : []);
+  const list = [], strips = [], pals = new Map(), cast = new Set(old && Array.isArray(old.cast) ? old.cast.map(String) : []);
   const ids = new Set([...breaks.slice(0, count), ...mine.map(o => String(o.x.id)), ...used]);
   let c = 0;
   for (let n = 1; n <= count; n++) {
     for (; c < coming.length && coming[c].n === n; c++) {
-      const { strip, old: o } = coming[c], id = o ? o.id : uid();
+      const { strip, old: o, pal } = coming[c], id = o ? o.id : uid();
       list.push(strip.type === 'scene' ? { id, ...strip, notes: o ? String(o.notes || '') : '' } : { id, ...strip });
-      strips.push(id); if (strip.cast) strip.cast.forEach(name => cast.add(name));
+      strips.push(id); if (pal != null) pals.set(id, pal); if (strip.cast) strip.cast.forEach(name => cast.add(name));
     }
     for (const o of mine) if (o.day === n) list.push(o.x);
     let id = breaks[n - 1]; if (!id) { id = ids.has('day-' + n) ? uid() : 'day-' + n; ids.add(id); }
     list.push({ id, type: 'break' });
   }
   for (const o of mine) if (o.day > count) list.push(o.x); // from a day that is gone, or not scheduled yet: after the last day
-  return { board: { list, cast: [...cast], updatedAt: Date.now() }, strips };
+  return { board: { list, cast: [...cast], updatedAt: Date.now() }, strips, pals };
+}
+
+// The colour palettes a link carries, merged into the look the booking has (old). They live beside the board, in
+// booking.look: the palettes, and which palette each strip has, by the strip's id (js/palette.js writes the same).
+// A palette the link made before (it is marked `linked`) is found again by its name, the first not yet taken, and
+// keeps its id and the note written on it here; its colours become the link's. One the link no longer has is gone.
+// Palettes made here are not touched. Each strip the link made gets the palette the link gives it, or none; the
+// palettes given to one's own strips stay. strips, pals: from boardFrom; gone: the strips the link made before and has
+// no more. A palette this version cannot read (a scheme of a newer Vdex) changes nothing: the one of its name stays as
+// it is. → { look, names: the palettes that come in }, or null for a link without a palette it can read, which
+// leaves the booking's look alone: an older Vdex made it, or the palettes were not ticked.
+function lookFrom(snap, old, strips, pals, gone, now) {
+  const nameOf = x => (toLink(x) || {}).name || '', isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const given = (Array.isArray(snap.palettes) ? snap.palettes : []).map(x => { const p = fromLink(x); return p ? { ...p, name: p.name || defaultName(p) } : { name: nameOf(x), unread: true }; });
+  if (!given.some(p => !p.unread)) return null;
+  const look = isObj(old) ? old : {}, had = Array.isArray(look.palettes) ? look.palettes : [], theirs = had.filter(p => isObj(p) && p.linked === true);
+  const used = new Set(), fresh = [], names = [];
+  const ids = given.map(({ unread, ...p }) => {
+    const o = theirs.find(y => !used.has(y) && nameOf(y) === p.name), id = (o && typeof o.id === 'string' && o.id) || uid(); if (o) used.add(o);
+    if (unread) { if (o) fresh.push(o); return o && o.id; }
+    const next = { ...(o || { id, note: '' }), ...p, id, linked: true };
+    // A palette's own time moves only when the link changed it; the look's time moves with every update.
+    fresh.push(o && o.id === id && JSON.stringify(toLink(o)) === JSON.stringify(toLink(next)) ? o : { ...next, updatedAt: now }); names.push(p.name);
+    return id;
+  });
+  // The links are changed key by key in a copy of the map, so those of one's own strips are carried over as they are.
+  const scenes = isObj(look.scenes) ? { ...look.scenes } : {};
+  for (const id of gone) delete scenes[id];
+  for (const id of strips) { const to = ids[pals.get(id)]; if (to) scenes[id] = to; else delete scenes[id]; }
+  return { look: { ...look, palettes: [...fresh, ...had.filter(p => !theirs.includes(p))], scenes, updatedAt: now }, names };
 }
 
 const VENUE = { name: 'the venue’s name', address: 'the venue’s address', access: 'the venue’s access notes', parking: 'the venue’s parking', power: 'the venue’s power', hospital: 'the venue’s nearest hospital', rules: 'the venue’s rules' };
@@ -98,6 +131,9 @@ const VENUE = { name: 'the venue’s name', address: 'the venue’s address', ac
 //     the link's, the ones made by hand stay. A person still on the link keeps the rate, days and notes given to them,
 //     a strip its notes, a shot its tick, a deliverable its link. Which lines the link made is kept by id in
 //     shared.rows as well as on the line (`shared`), because editing a line in a form writes it anew without the mark.
+//   colour palettes: the ones the link made follow the link and keep the notes written on them, the ones made by hand
+//     stay, and each strip the link made has the palette the link gives it (lookFrom above). Only a link that carries
+//     palettes touches them.
 //   one's own stage, checklists, crew, equipment, budget, quote, invoice, hours and notes are never touched.
 // An empty part of a link changes nothing. A booking added before Vdex kept shared.sent has no record of what the link
 // supplied: every detail of it then counts as unchanged, and every strip on its board as the link's.
@@ -223,11 +259,14 @@ function build(snap, d) {
   const strips = new Set(rowsWas.strips || []), old = cur && cur.board, board = snap.scenes.length ? boardFrom(snap, days, old, legacy ? () => true : id => strips.has(id)) : null;
   if (board) booking.board = board.board;
   rows.strips = board ? board.strips : legacy ? ((old && Array.isArray(old.list) && old.list) || []).filter(x => x && x.type !== 'break').map(x => x.id) : rowsWas.strips || [];
+  // The colour palettes, only from a link that carries some: any other leaves the booking's look as it is.
+  const made = new Set(board ? board.strips : []), look = lookFrom(snap, cur && cur.look, [...made], board ? board.pals : new Map(), board ? [...strips].filter(id => !made.has(id)) : [], now);
+  if (look) booking.look = look.look;
   booking.shared = { ref: snap.ref, by: from || was.by || '', at: was.at || now, updated: cur ? now : 0, made: snap.made, note, ...(whole ? {} : { kitNote }), contacts, producer: producer || was.producer || null, sent, rows };
-  // For the preview: who the link is from, the contacts it brings, the details kept as they were changed by hand, and
-  // how much of one's own is on the board.
+  // For the preview: who the link is from, the contacts it brings, the details kept as they were changed by hand,
+  // how much of one's own is on the board, and the names of the colour palettes that come in.
   const theirs = new Set(rows.strips), ownStrips = board ? board.board.list.filter(x => x.type !== 'break' && !theirs.has(x.id)).length : 0;
-  return { booking, venue, existing: cur, from, people: fresh, kept: [...kept], ownStrips };
+  return { booking, venue, existing: cur, from, people: fresh, kept: [...kept], ownStrips, palettes: look ? look.names : [] };
 }
 // For the preview: what adding would do, with nothing changed.
 export const planBooking = snap => ({ own: ownBooking(snap), ...build(snap, db) });

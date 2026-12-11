@@ -9,7 +9,7 @@ import { openAddToCalendar, shareBooking, mailtoLink } from '../calendar.js';
 import { openHoursSheet, editShift, stats, fmtHm, defaultBreak, kindOf } from '../hours.js';
 import { clockCard, clockLine } from '../clock.js';
 import { STATUSES as WF_STATUSES, STAGES, typeOptions, templateById, applyTemplateDefaults, applyTemplateExtras, saveBookingAsTemplate, pickTemplate, typeLabel, slugStatus, workflowBlock, hiresBlock, rentalsBlock, rentalsOf, hiredPeople, shotsBlock, mediaBlock, deliverablesBlock, licencesBlock, crewRow, progress } from '../workflow.js';
-import { callSheetPage, sheetState, sheetOf, commitDraft } from '../callsheet.js';
+import { callSheetPage, sheetState, sheetOf, commitDraft, lookOf } from '../callsheet.js';
 import { moneyPage, moneyBlock, budgetBlock, budgetTotals, docOf, totals, isOverdue, fmtMoney } from '../money.js';
 import { forecastBar, locationFor } from '../weather.js';
 import { getTimes, sunClock } from '../suncalc.js';
@@ -251,7 +251,7 @@ function detail(go) {
       b.address && h('div', null, '📍 ', h('a', { href: mapsUrl(b.address.replace(/\n/g, ', ')), target: '_blank', rel: 'noopener' }, b.address))), b),
     foldGroup('production', 'Production',
       callTwirl(b, actions.callsheet), stripTwirl(b, go, plan),
-      twirl('shots', '🎞', 'Shot list', shots.length ? `${shots.length} shot${shots.length === 1 ? '' : 's'} · ${shots.filter(x => x.done).length} done` : 'No shots yet', shotsBlock(b)),
+      palFolds(b, plan, stay, twirl('shots', '🎞', 'Shot list', shots.length ? `${shots.length} shot${shots.length === 1 ? '' : 's'} · ${shots.filter(x => x.done).length} done` : 'No shots yet', shotsBlock(b, palMod && palMod.lookup(b).dots))),
       b.notes && twirl('notes', '📝', 'Notes', b.notes.trim().split('\n')[0], h('p', { class: 'prewrap' }, b.notes))),
     foldGroup('people', 'People & places',
       twirl('people', '👥', 'People', [`${crewN} crew`, `${yes} confirmed`, `${hires.length} hire${hires.length === 1 ? '' : 's'}`, `${stake.length} stakeholder${stake.length === 1 ? '' : 's'}`].join(' · '),
@@ -348,6 +348,25 @@ function stripTwirl(b, go, plan) {
         h('button', { class: 'btn ghost small', onclick: () => update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x.shotImportReview; x.updatedAt = Date.now(); } }) }, 'Checked'))));
 }
 const fmtPages = e => (e > 0 ? `${fmtEighths(e)} ${e === 8 ? 'page' : 'pages'}` : '0 pages');
+// Colour palettes (js/palette.js), fetched when their fold, or a shot list that shows a scene's beside its heading, is
+// first open; from then on they are drawn at once, in an open fold only.
+let palMod = null, palP = null;
+const loadPal = () => palP || (palP = import('../palette.js').then(m => (palMod = m), e => { palP = null; throw e; }));
+function palFolds(b, plan, stay, shots) {
+  const L = lookOf(b), np = L.ps.length, n = plan.scenes.filter(s => L.of(s.id)).length, host = h('div'), had = palMod;
+  const el = twirl('palettes', '🎨', 'Colour palettes', np ? `${np} palette${np === 1 ? '' : 's'}${n ? ` · ${n} scene${n === 1 ? '' : 's'}` : ''}` : 'No palettes yet', host);
+  let asked = false; // (a fold drawn open is heard twice: here, and in the toggle event its open attribute queued)
+  const show = () => {
+    if (asked || !el.open) return; asked = true;
+    if (palMod) return host.replaceChildren(palMod.palettesBlock(b));
+    host.replaceChildren(h('p', { class: 'muted small' }, 'Opening the palettes…'));
+    loadPal().then(m => { if (el.isConnected) host.replaceChildren(m.palettesBlock(b)); }, e => { asked = false; host.replaceChildren(h('p', { class: 'warn' }, 'The palettes could not be loaded. Check the connection and try again. ' + (e.message || ''))); });
+  };
+  // The shot list's are decoration: one drawn without them (had) is drawn again when they can be shown, and nothing is said if not.
+  const dots = () => { if (n && shots.open && !had) loadPal().then(() => unpressed(() => shots.isConnected && stay()), () => {}); };
+  el.addEventListener('toggle', show); show(); shots.addEventListener('toggle', dots); dots();
+  return [shots, el];
+}
 
 function hoursBlock(b) {
   const shifts = db.shifts.filter(s => s.bookingId === b.id);
