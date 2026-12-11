@@ -256,7 +256,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     // QR holds a random code only; the camera only on a tap, read on the device.
     'gear-checkout': { sec: '§15.9', code: [has('js/org/checkout.js', /g\.outLog = \[\.\.\.historyOf\(g\), e\]\.slice\(-HISTORY\)/), has('js/org/space.js', /sig: await x\.me\.sign\('gout'/), has('js/org/space.js', /async gearCheck\(gid, e\)/), has('js/org/shares.js', /if \(held\.length\) out\.held = held;/)], num: [[/the newest (\d+) entries/, Number((/export const HISTORY = (\d+);/.exec(src('js/org/checkout.js')) || [])[1])]] },
     'gear-labels': { sec: '§15.9', code: [has('js/org/labels.js', /export const qrText = code => QR_PREFIX \+ code;/), has('js/org/checkout.js', /crypto\.getRandomValues\(new Uint8Array\(CODE_LEN\)\)/)] },
-    'gear-camera': { sec: '§15.9', code: [has('js/org/scan.js', /'data-scan-camera': '', onclick: async/), has('js/org/scan.js', /\{ onClose: stopCam \}/), lacks('js/org', /getUserMedia[^\n]*(fetch|req\(|upload)/)] },
+    'gear-camera': { sec: '§15.9', code: [has('js/org/scan.js', /'data-scan-camera': '', onclick: async/), has('js/org/scan.js', /onClose: \(\) => \{ closed = true; opening\+\+; stopCam\(\); \}/), has('js/org/scan.js', /if \(closed \|\| mine !== opening\) c\.stop\(\)/), lacks('js/org', /getUserMedia[^\n]*(fetch|req\(|upload)/)] },
   };
   // The publisher's own undertakings: done by hand, with no code to hold them to it. Listed, so none is added unseen.
   const HAND = {
