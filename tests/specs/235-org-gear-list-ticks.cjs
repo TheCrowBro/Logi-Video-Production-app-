@@ -74,6 +74,19 @@ const typeCode = async (d, code) => { await d.page.fill('#org-scan-code', code);
     ok('a guest with Equipment and Bookings sees the ticks but cannot tap them, and is offered no Scan to tick', look.all === 4 && look.disabled === 4 && !look.scan && /2 of 2 out · 1 of 2 back/.test(look.text), look);
     ok('…a tick or a scan on a guest\'s device writes nothing and answers false (so Scan never says "ticked"), with no refusal to undo', look.scanned === false && look.tapped === false && JSON.stringify(await ticks(gd)) === JSON.stringify({ out: 'g1,g2', in: 'g1' }) && !/admin/i.test(look.said), look);
 
+    // ---- a team that takes no changes (read-only: billing lapsed): the admin is told that, not that it is a role matter
+    const shutLook = await a.page.evaluate(async () => {
+      const x = O.team._, had = x.billing; x.billing = { ...(had || {}), state: 'readonly' };
+      (await import('./js/gear-list.js')).openBookingList('b1');
+      const end = Date.now() + 10000; let c = null;
+      while (Date.now() < end) { c = document.querySelector('.gl-ticks'); if (c && c.querySelector('[data-tick]')) break; await new Promise(r => setTimeout(r, 100)); }
+      await new Promise(r => setTimeout(r, 300));
+      const chips = [...document.querySelectorAll('[data-tick]')], r = { all: chips.length, disabled: chips.filter(z => z.disabled).length, scan: !!document.querySelector('[data-tick-scan]'), text: c ? c.innerText : '' };
+      x.billing = had; return r;
+    });
+    ok('an admin of a team that takes no changes sees the ticks disabled, told the team is not taking changes (not that admins tick them)', shutLook.all === 4 && shutLook.disabled === 4 && !shutLook.scan && /not taking changes/.test(shutLook.text) && !/admins and members with Bookings/.test(shutLook.text), shutLook);
+    await a.page.keyboard.press('Escape');
+
     // ---- one's own Vdex: taps, no Scan
     await p.page.evaluate(() => { O.store.update(d => { d.gear.push({ id: 'p1', name: 'My camera', category: 'Camera', qty: 1 }); d.bookings.push({ id: 'pb', title: 'My shoot', date: '2030-06-01', status: 'Confirmed', gear: ['p1'], crew: [] }); }); });
     await p.page.evaluate(async () => { (await import('./js/gear-list.js')).openBookingList('pb'); });
