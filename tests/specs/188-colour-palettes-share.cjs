@@ -425,6 +425,14 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('a palette the link no longer has is still removed, with the note on it, when the link’s new palette has neither its name, nor its colours, nor a scene it was on; and the new one comes in new, with an id of its own and no note', !m.L.palettes.some(q => q.id === nid) && !m.by('Neon night') && !(m.strip['3'] in m.L.scenes) && !J(m.L).includes(NEON_NOTE) && !!st.id && st.id !== nid && st.id !== pid && st.note === '' && recipe(st) === recipe({ ...STORM, wheel: 'paint' }) && onScene(m, '5') === st.id, tell(m, pid));
   ok('…a palette of the receiver’s own with those very colours (the copy saved before) is never taken for the link’s', J(palOf(m, copy.id)) === J(copy) && !('linked' in palOf(m, copy.id)) && recipe(copy) === recipe(st) && m.L.palettes.length === was.L.palettes.length, J(palOf(m, copy.id)));
   ok('…and through all these links the first palette stayed the one the first link made: one id, the receiver’s note on it, the receiver’s scenes, and the receiver’s own palette of its first name beside it', pid === first.by('Harbour at night').id && palOf(m, pid).name === 'Storm light' && palOf(m, pid).note === NOTE && mineHave(m, pid) && J(palOf(m, 'mine-pal')) === J(OWN) && m.L.scenes['mine-strip'] === 'mine-pal' && !/SECRET|pal-\w+-id/.test(J(m.d)), tell(m, pid));
+  // A booking from before Vdex kept what a link supplied: this once every scene on its stripboard is the link's, so
+  // the preview does not speak of scenes of one's own. (The record is put back afterwards; nothing is updated.)
+  const sharedWas = await B.page.evaluate(() => import('./js/store.js').then(s => { const keep = JSON.stringify(s.db.bookings[0].shared); s.update(d => { const x = d.bookings[0], sh = x.shared; x.shared = { ref: sh.ref, by: sh.by, at: sh.at, updated: sh.updated, made: sh.made, note: sh.note, contacts: sh.contacts }; }); s.flush(); return keep; }));
+  await viaPage(await crewLink({ ...EVERYTHING, colours: true }));
+  const pvOld = await sheetText(B.page), saidOld = (await B.page.locator('.sheet .add-pals').count()) ? await B.page.locator('.sheet .add-pals').innerText() : '';
+  ok('on a booking from before Vdex kept what a link supplied, where this once every scene is the link’s, the preview does not speak of scenes of one’s own: the receiver’s palettes stay, and no scene has them afterwards', /this booking was added before Vdex kept track of what a link supplied/.test(pvOld) && saidOld === 'Colour palettes: the link’s palettes come in, and each scene takes the one the link gives it. Palettes you made yourself stay, but no scene has them afterwards: this once every scene on the stripboard is the link’s.', saidOld);
+  await B.page.keyboard.press('Escape'); await sleep(250);
+  await B.page.evaluate(j => import('./js/store.js').then(s => { s.update(d => { d.bookings[0].shared = JSON.parse(j); }); s.flush(); }), sharedWas);
   // The rule itself, case by case, worked out against a booking made for each (planBooking changes nothing): six scenes
   // that came from a link, and the palettes that link made, each with a note, on some of them; then what a newer link
   // makes of them. Read as "id:name:note:colours" for each of the link's palettes afterwards (new: an id made now; an =
@@ -437,16 +445,19 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
     const had = (id, name, r) => ({ id, name, ...R[r], note: 'note ' + id, linked: true, updatedAt: 5 }), g = (name, r) => ({ name, ...R[r] }), later = name => ({ name, scheme: 'hexadic', hue: 1, sat: 'natural', cols: [{ k: 0, r: 2 }] });
     // look: the receiver's; given: the link's palettes; on: which of them each scene of the link has (scene → place in given);
     // own: the ids of scenes the receiver added to the board (what each has afterwards is then told last); sent: the
-    // scenes the link has (all six, unless told); legacy: the booking is from before a link’s rows were kept
-    const run = (look, given, on, own = [], sent = N, legacy = false) => {
+    // scenes the link has (all six, unless told); legacy: the booking is from before a link’s rows were kept; more: other
+    // items on the receiver’s board (a banner); rows: further ids the booking’s rows name as the link’s; again: the same
+    // link is then applied a second time, and what that leaves is told too when it is not the same
+    const run = (look, given, on, own = [], sent = N, legacy = false, { more = [], rows = [], again = false } = {}) => {
       const strips = N.map(n => ({ id: 's' + n, type: 'scene', scene: String(n), ie: 'INT', set: 'SET ' + n, tod: 'DAY', dn: 'D', desc: '', cast: [], eighths: 8, notes: '' }));
-      const cur = { id: 'bk-rule', title: 'T', date: '2027-01-05', updatedAt: 5, shared: legacy ? { ref: 'REF-RULE', by: '', at: 5 } : { ref: 'REF-RULE', by: '', at: 5, sent: {}, rows: { strips: strips.map(x => x.id) } }, board: { list: [...strips, ...own.map((id, i) => ({ ...strips[0], id, scene: 'O' + (i + 1), set: 'OWN ' + (i + 1) })), { id: 'day-1', type: 'break' }], cast: [], updatedAt: 5 }, look };
+      const cur = { id: 'bk-rule', title: 'T', date: '2027-01-05', updatedAt: 5, shared: legacy ? { ref: 'REF-RULE', by: '', at: 5 } : { ref: 'REF-RULE', by: '', at: 5, sent: {}, rows: { strips: [...strips.map(x => x.id), ...rows] } }, board: { list: [...strips, ...own.map((id, i) => ({ ...strips[0], id, scene: 'O' + (i + 1), set: 'OWN ' + (i + 1) })), ...more, { id: 'day-1', type: 'break' }], cast: [], updatedAt: 5 }, look };
       const snap = sd.cleanShared(JSON.parse(J({ v: 1, kind: 'crew', ref: 'REF-RULE', made: 6, title: 'T', date: '2027-01-05', call: {}, location: {}, palettes: given, scenes: [{ n: 1, items: sent.map(n => ({ scene: String(n), ie: 'INT', set: 'SET ' + n, tod: 'DAY', desc: '', cast: [], pages: '1', kind: 'sb-int-day', ...(n in on ? { pal: on[n] } : {}) })) }] })));
-      const keep = s.db.bookings; let L;
-      try { s.db.bookings = [cur]; L = si.planBooking(snap).booking.look; } catch (e) { return 'threw: ' + (e && e.message); } finally { s.db.bookings = keep; }
-      const id = v => (KNOWN.includes(v) ? v : typeof v === 'string' && L.palettes.some(q => q && q.id === v) ? 'new' : '?');
+      const keep = s.db.bookings; let L, L2 = null;
+      try { s.db.bookings = [cur]; const made = si.planBooking(snap).booking; L = made.look; if (again) { s.db.bookings = [JSON.parse(J(made))]; L2 = si.planBooking(snap).booking.look; } } catch (e) { return 'threw: ' + (e && e.message); } finally { s.db.bookings = keep; }
+      const tell = L => { const id = v => (KNOWN.includes(v) ? v : typeof v === 'string' && L.palettes.some(q => q && q.id === v) ? 'new' : '?');
       return L.palettes.filter(q => q && q.linked === true).map(q => `${id(q.id)}:${q.name}:${q.note}:${colours(q)}${q.updatedAt === 5 ? '=' : ''}`).join('|') + ' ; ' + N.filter(n => Object.prototype.hasOwnProperty.call(L.scenes, 's' + n)).map(n => `${n}:${id(L.scenes['s' + n])}`).join(' ')
-        + (own.length ? ' ; ' + own.map(o => `${o}:${Object.prototype.hasOwnProperty.call(L.scenes, o) ? id(L.scenes[o]) : '-'}`).join(' ') : '');
+        + (own.length ? ' ; ' + own.map(o => `${o}:${Object.prototype.hasOwnProperty.call(L.scenes, o) ? id(L.scenes[o]) : '-'}`).join(' ') : ''); };
+      return tell(L) + (L2 && tell(L2) !== tell(L) ? ' THEN ' + tell(L2) : '');
     };
     const AB = { palettes: [had('a', 'Dusk', 0), had('b', 'Night', 1)], scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }, A1 = { palettes: [had('a', 'A', 0)], scenes: { s1: 'a' }, updatedAt: 5 };
     // (a look whose scenes have keys every object answers to, as a file or a sync can hold them)
@@ -461,6 +472,18 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
       twins: [[g('C', 0), g('D', 0)], [g('C', 0), g('A', 0)]].map(given => run({ palettes: [had('a', 'A', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }, given, { 4: 0, 5: 1 })),
       twin: run({ palettes: [had('a', 'A', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }, [g('C', 0)], { 2: 0 }),
       voted: [run({ palettes: [had('a', 'A', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }, [g('C', 0), g('D', 0)], { 4: 0, 1: 1 }), run(A1, [g('C', 0), g('D', 0)], { 4: 0, 1: 1 })],
+      taken: run({ palettes: [had('a', 'A', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }, [g('A', 0), g('D', 0)], { 4: 0, 1: 1 }),
+      level: run({ palettes: [had('a', 'A', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }, [g('C', 0)], { 1: 0, 2: 0 }),
+      mostly: run({ palettes: [had('a', 'A', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'b', s3: 'b' }, updatedAt: 5 }, [g('C', 0)], { 1: 0, 2: 0, 3: 0 }),
+      inOrder: [run({ palettes: [had('a', 'A', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'a' }, updatedAt: 5 }, [g('C', 0), g('D', 0)], { 1: 0, 2: 1 }), run({ palettes: [had('a', 'A', 0)], scenes: { s1: 'a', s2: 'a', s3: 'a' }, updatedAt: 5 }, [g('C', 0), g('D', 0)], { 1: 0, 2: 1, 3: 1 })],
+      split: run({ palettes: [had('a', 'A', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'a', s3: 'b' }, updatedAt: 5 }, [g('C', 0), g('D', 0)], { 4: 0, 1: 1, 2: 1, 3: 1 }),
+      next: run({ palettes: [had('a', 'A', 0), had('c', 'C', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'a', s3: 'b' }, updatedAt: 5 }, [g('A', 0), g('D', 0)], { 4: 0, 1: 1, 2: 1, 3: 1 }),
+      unreadFirst: run({ palettes: [{ id: 'a', name: 'A', note: 'note a', linked: true, updatedAt: 5 }], scenes: { s1: 'a', s2: 'a' }, updatedAt: 5 }, [later('Later'), { name: 'P', scheme: 'mono', hue: 0, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 0, r: 4 }, { k: 0, r: 0 }, { k: 0, r: 3 }, { k: 0, r: 1 }] }], { 1: 0, 2: 1 }),
+      banner: run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { m1: 'a', o1: 'b' }, updatedAt: 5 }, [g('X', 2)], { 3: 0 }, ['o1'], N, false, { more: [{ id: 'm1', type: 'banner', text: 'Company move' }] }),
+      number: run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { 201: 'a', s1: 'b' }, updatedAt: 5 }, [g('X', 2)], { 3: 0 }, [201]),
+      rowsKnow: run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { s1: 'b', o1: 'a' }, updatedAt: 5 }, [g('X', 2)], {}, ['o1'], []),
+      mixed: run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { s1: 'a', 102: 'b' }, updatedAt: 5 }, [g('X', 2)], { 1: 0 }, [102], [1, 2], false, { rows: ['102'], again: true }),
+      twice: [run({ palettes: [had('a', 'A', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'b', o1: 'a' }, updatedAt: 5 }, [g('C', 0), g('D', 0)], { 4: 0, 1: 1 }, ['o1'], [1, 2, 4], false, { again: true }), run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { s1: 'a', s2: 'b', o1: 'a' }, updatedAt: 5 }, [g('X', 2)], { 3: 0 }, ['o1'], [2, 3], false, { again: true })],
       kept: run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { s1: 'a', s2: 'b', o1: 'a' }, updatedAt: 5 }, [g('X', 2)], { 3: 0 }, ['o1']),
       back: run({ palettes: [had('a', 'A', 0)], scenes: { o1: 'a' }, updatedAt: 5 }, [g('A', 1)], { 1: 0 }, ['o1']),
       stale: run({ palettes: [had('a', 'A', 0)], scenes: { s1: 'a', zz: 'a' }, updatedAt: 5 }, [g('X', 2)], { 3: 0 }),
@@ -481,6 +504,12 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('…by its colours, of two palettes here with the same colours a renamed one is the first not yet taken: both renamed, each stays the one it was, in the list’s order; one renamed, the other is still found by its name first', J(rule.twins) === J(['a:C:note a:0|b:D:note b:0 ; 4:a 5:b', 'b:C:note b:0|a:A:note a:0= ; 4:b 5:a']), J(rule.twins));
   ok('…unless its scenes say which: of two with the same colours, a renamed palette is the one its scene had, not the first', rule.twin === 'b:C:note b:0 ; 2:b', rule.twin);
   ok('…and the palettes whose scenes say which choose before the others: of two renamed twins, the one still on its scene stays that scene’s palette though the link lists the other first; and of two of the link’s with the colours of one here, the one on its scene is that one', J(rule.voted) === J(['b:C:note b:0|a:D:note a:0 ; 1:a 4:b', 'new:C::0|a:D:note a:0 ; 1:a 4:new']), J(rule.voted));
+  ok('…a palette already taken by its name is not taken again by the one whose scene had it: that one takes its twin', rule.taken === 'a:A:note a:0=|b:D:note b:0 ; 1:b 4:a', rule.taken);
+  ok('…of two twins that as many of its scenes had, a renamed palette is the first in the receiver’s list; otherwise the one most of its scenes had, not the first', rule.level === 'a:C:note a:0 ; 1:a 2:a' && rule.mostly === 'b:C:note b:0 ; 1:b 2:b 3:b', J([rule.level, rule.mostly]));
+  ok('…of two of the link’s whose scenes had the same palette, the first in the link takes it; the other takes the twin that is left, or comes in new when there is none', J(rule.inOrder) === J(['a:C:note a:0|b:D:note b:0 ; 1:a 2:b', 'a:C:note a:0|new:D::0 ; 1:a 2:new 3:new']), J(rule.inOrder));
+  ok('…a palette whose scenes had both twins still chooses before one whose scenes had none, and takes the one most of its scenes had', rule.split === 'b:C:note b:0|a:D:note a:0 ; 1:a 2:a 3:a 4:b', rule.split);
+  ok('…when the one most of its scenes had is taken by its name, it takes the next its scenes had, not the first that is left', rule.next === 'a:A:note a:0=|b:D:note b:0 ; 1:b 2:b 3:b 4:a', rule.next);
+  ok('…a palette this version cannot read does not choose by colours in the first round either: the readable one whose scene had the palette takes it', rule.unreadFirst === 'a:P:note a:-1 ; 2:a', rule.unreadFirst);
   ok('…and when none of its scenes had one, it comes in new and the one the link no longer has goes', rule.none === 'new:X::2 ; 2:new', rule.none);
   ok('…but one the link no longer has stays, exactly as it was, when a scene of the receiver’s own has it, and that scene keeps its colours; the other, on no scene of the receiver’s own, goes', rule.kept === 'new:X::2|a:A:note a:0= ; 3:new ; o1:a', rule.kept);
   ok('…it is still the link’s palette: found again by its name when the link has it once more; and a scene that is no longer on the board keeps no palette here', rule.back === 'a:A:note a:1 ; 1:a ; o1:a' && rule.stale === 'new:X::2 ; 3:new', J([rule.back, rule.stale]));
@@ -488,6 +517,11 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('…a link with palettes and no scene at all (one made by hand) leaves the board alone, and keeps the palette a scene of the receiver’s own has', rule.bare === 'new:X::2|a:A:note a:0= ;  ; o1:a', rule.bare);
   ok('…on a booking from before a link’s rows were kept, every strip counts as the link’s, so none is the receiver’s own: there the palette goes', rule.before === 'new:X::2 ;  ; o1:a', rule.before);
   ok('…and only a scene keeps a palette here: one that a stored look gives to a day’s break goes, the one the receiver’s own scene has stays', rule.marks === 'new:X::2|b:B:note b:1= ; 3:new ; o1:b', rule.marks);
+  ok('…a banner of the receiver’s own keeps no palette here either: the one a stored look gives it goes', rule.banner === 'new:X::2|b:B:note b:1= ; 3:new ; o1:b', rule.banner);
+  ok('…a scene of the receiver’s own whose id is a number keeps its palette as any other does', rule.number === 'new:X::2|a:A:note a:0= ; 3:new ; 201:a', rule.number);
+  ok('…a link with no scene at all still knows the link’s scenes from the rows: the palette only one of those has goes', rule.rowsKnow === 'new:X::2|a:A:note a:0= ; 1:b ; o1:a', rule.rowsKnow);
+  ok('…the same link a second time changes nothing more: where a kept palette and a renamed twin are both in play, and where scenes left the link', J(rule.twice) === J(['b:C:note b:0|a:D:note a:0 ; 1:a 4:b ; o1:a', 'new:X::2|a:A:note a:0= ; 3:new ; o1:a']), J(rule.twice));
+  ok('…nor where a damaged record names a strip both ways (a number on the board, text in the rows): its palette goes at once, not one update later', rule.mixed === 'a:X:note a:2 ; 1:a ; 102:-', rule.mixed);
   ok('…a palette this version cannot read leaves the one its scene had exactly as it was, on that scene', rule.unread === 'a:A:note a:0=|new:Ok::1 ; 1:a 2:new', rule.unread);
   ok('…and is never found by colours: it has none here (a palette stored without colours reads as the plainest one, and is not taken for it)', rule.plainest === 'new:Ok::1 ; 3:new', rule.plainest);
   ok('…a name or an id that every object answers to (“__proto__”, “constructor”, “toString”) is one like any other: found by name, by colours and by scene', rule.odd === 'constructor:__proto__:note constructor:3|__proto__:hasOwnProperty:note __proto__:0|toString:isPrototypeOf:note toString:3 ; 3:toString 4:constructor 5:__proto__', rule.odd);

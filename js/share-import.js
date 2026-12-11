@@ -96,17 +96,19 @@ function boardFrom(snap, days, old, made) {
 // the first not yet taken; else by its colours (one with the same recipe: it was only renamed, there or here);
 // else by the scenes it was on (the one most of the strips that the link gives this palette had, at least one, and of
 // equals the first in the list here). Each way is tried for all the link's palettes before the next, so that a palette
-// found by its colours or its scenes is never one that another of the link's has the name of. (Of several with the
-// same colours: first each of the link's palettes whose strips had one of them takes the one most of those strips had,
-// then the others take the first that is left. So where its scenes say which, a renamed palette is not taken for its
-// twin; where they say nothing, it can be.) A palette found again keeps its id, the note written on it here and every
-// strip that has it, one's own too; its name and colours become the link's. One the link no longer has is gone, unless
-// a scene of one's own has it (mine: the ids of the scenes on the board afterwards that are not the link's): that one
-// stays as it is, still the link's, and is found again when the link has it once more. Palettes made here are not
-// touched. Each strip the link made gets the palette the link gives it, or none; the palettes given to one's own
-// strips stay. strips, pals: from boardFrom; gone: the strips the link made before and has no more. A palette this
-// version cannot read (a scheme of a newer Vdex) changes nothing: it is found by its name or its scenes, never by
-// colours, and the one found stays as it is.
+// found by its colours or its scenes is never one that another of the link's has the name of. By colours there are two
+// rounds: first each of the link's palettes whose strips had a palette here with its colours, not yet taken, takes the
+// one most of those strips had (in the link's order; of equals the first in the list here); then the others take the
+// first that is left. So a renamed palette is not taken for one with the same colours when its scenes say which and
+// that one is still free; otherwise it can be. Without an id on the link no rule is right every time: a new palette
+// with the colours of a renamed one, put on the scene the renamed one had, takes its id and its note. A palette found
+// again keeps its id, the note written on it here and every strip that has it, one's own too; its name and colours
+// become the link's. One the link no longer has is gone, unless a scene of one's own has it (mine: the ids of the
+// scenes on the board afterwards that are not the link's): that one stays as it is, still the link's, and is found
+// again when the link has it once more. Palettes made here are not touched. Each strip the link made gets the palette
+// the link gives it, or none; the palettes given to one's own strips stay. strips, pals: from boardFrom; gone: the
+// strips the link made before and has no more. A palette this version cannot read (a scheme of a newer Vdex) changes
+// nothing: it is found by its name or its scenes, never by colours, and the one found stays as it is.
 // → { look, names: the palettes that come in }, or null for a link without a palette it can read, which leaves the
 // booking's look alone: an older Vdex made it, or the palettes were not ticked.
 function lookFrom(snap, old, strips, pals, gone, mine, now) {
@@ -139,8 +141,9 @@ function lookFrom(snap, old, strips, pals, gone, mine, now) {
   const scenes = isObj(look.scenes) ? { ...look.scenes } : {};
   for (const id of gone) delete scenes[id];
   for (const id of strips) { const to = ids[pals.get(id)]; if (to) scenes[id] = to; else delete scenes[id]; }
-  // (a palette of the link's that it has no more, on a strip of one's own: it stays, so that strip keeps its colours)
-  const stays = p => !used.has(p) && typeof p.id === 'string' && !!p.id && mine.some(id => was.get(id) === p.id);
+  // (a palette of the link's that it has no more, on a strip of one's own: it stays, so that strip keeps its colours.
+  // Asked of the links as they are stored now, so the same link a second time finds the same.)
+  const stays = p => !used.has(p) && typeof p.id === 'string' && !!p.id && mine.some(id => scenes[id] === p.id);
   return { look: { ...look, palettes: [...fresh, ...had.filter(p => !theirs.includes(p) || stays(p))], scenes, updatedAt: now }, names };
 }
 
@@ -286,7 +289,7 @@ function build(snap, d) {
   // The colour palettes, only from a link that carries some: any other leaves the booking's look as it is.
   // mine: the scenes on the board afterwards that are not the link’s (rows.strips says which are), by their ids
   const made = new Set(board ? board.strips : []), list = (board ? board.board : old || {}).list, linkHas = new Set(rows.strips);
-  const mine = (Array.isArray(list) ? list : []).filter(x => x && x.id && x.type !== 'break' && x.type !== 'banner' && !linkHas.has(x.id)).map(x => String(x.id));
+  const mine = (Array.isArray(list) ? list : []).filter(x => x && x.id && x.type !== 'break' && x.type !== 'banner' && !linkHas.has(x.id)).map(x => x.id);
   const look = lookFrom(snap, cur && cur.look, [...made], board ? board.pals : new Map(), board ? [...strips].filter(id => !made.has(id)) : [], mine, now);
   if (look) booking.look = look.look;
   booking.shared = { ref: snap.ref, by: from || was.by || '', at: was.at || now, updated: cur ? now : 0, made: snap.made, note, ...(whole ? {} : { kitNote }), contacts, producer: producer || was.producer || null, sent, rows };
