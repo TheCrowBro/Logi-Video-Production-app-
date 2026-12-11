@@ -485,6 +485,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
       mixed: run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { s1: 'a', 102: 'b' }, updatedAt: 5 }, [g('X', 2)], { 1: 0 }, [102], [1, 2], false, { rows: ['102'], again: true }),
       twice: [run({ palettes: [had('a', 'A', 0), had('b', 'B', 0)], scenes: { s1: 'a', s2: 'b', o1: 'a' }, updatedAt: 5 }, [g('C', 0), g('D', 0)], { 4: 0, 1: 1 }, ['o1'], [1, 2, 4], false, { again: true }), run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { s1: 'a', s2: 'b', o1: 'a' }, updatedAt: 5 }, [g('X', 2)], { 3: 0 }, ['o1'], [2, 3], false, { again: true })],
       kept: run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { s1: 'a', s2: 'b', o1: 'a' }, updatedAt: 5 }, [g('X', 2)], { 3: 0 }, ['o1']),
+      anyOwn: [{ s1: 'a', o2: 'b' }, { s1: 'a', o1: 'b' }].map(scenes => run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes, updatedAt: 5 }, [g('X', 2)], { 3: 0 }, ['o1', 'o2'])),
       back: run({ palettes: [had('a', 'A', 0)], scenes: { o1: 'a' }, updatedAt: 5 }, [g('A', 1)], { 1: 0 }, ['o1']),
       stale: run({ palettes: [had('a', 'A', 0)], scenes: { s1: 'a', zz: 'a' }, updatedAt: 5 }, [g('X', 2)], { 3: 0 }),
       left: run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { s1: 'a', s2: 'b', o1: 'b' }, updatedAt: 5 }, [g('X', 2)], { 3: 0 }, ['o1'], [2, 3, 4, 5, 6]),
@@ -512,6 +513,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('…a palette this version cannot read does not choose by colours in the first round either: the readable one whose scene had the palette takes it', rule.unreadFirst === 'a:P:note a:-1 ; 2:a', rule.unreadFirst);
   ok('…and when none of its scenes had one, it comes in new and the one the link no longer has goes', rule.none === 'new:X::2 ; 2:new', rule.none);
   ok('…but one the link no longer has stays, exactly as it was, when a scene of the receiver’s own has it, and that scene keeps its colours; the other, on no scene of the receiver’s own, goes', rule.kept === 'new:X::2|a:A:note a:0= ; 3:new ; o1:a', rule.kept);
+  ok('…whichever of the receiver’s own scenes has it: the last of two, or the first', J(rule.anyOwn) === J(['new:X::2|b:B:note b:1= ; 3:new ; o1:- o2:b', 'new:X::2|b:B:note b:1= ; 3:new ; o1:b o2:-']), J(rule.anyOwn));
   ok('…it is still the link’s palette: found again by its name when the link has it once more; and a scene that is no longer on the board keeps no palette here', rule.back === 'a:A:note a:1 ; 1:a ; o1:a' && rule.stale === 'new:X::2 ; 3:new', J([rule.back, rule.stale]));
   ok('…a scene the link no longer has is not one of the receiver’s own: the palette only it had goes with it, and the one a scene of the receiver’s own has as well stays', rule.left === 'new:X::2|b:B:note b:1= ; 3:new ; o1:b', rule.left);
   ok('…a link with palettes and no scene at all (one made by hand) leaves the board alone, and keeps the palette a scene of the receiver’s own has', rule.bare === 'new:X::2|a:A:note a:0= ;  ; o1:a', rule.bare);
