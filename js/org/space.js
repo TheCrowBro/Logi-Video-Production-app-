@@ -25,7 +25,7 @@ import * as idb from './idb.js';
 import * as sync from './sync.js';
 import * as outbox from './outbox.js';
 import * as live from './live.js';
-import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith } from './proto.js';
+import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith, SEND, sendDefaults } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS, GEAR_READS } from './proto.js';   // Make smaller (§9.6.1)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
@@ -249,6 +249,9 @@ function makeTeam(x) {
     archived: () => [...x.arch.values()].map(clone),
     // The team's archive rule (idea 23): { auto, months }, from team:main as this device last assembled it.
     archiveRule: () => ({ ...(x.rule || archiveRule(null)) }),
+    // The team's sending defaults ({ share, sheet }: the parts the admin chose to be ticked, or not, when a booking is sent;
+    // team:main `send`, proto.js SEND), from team:main as this device last assembled it. Every member reads them.
+    sendDefaults: () => clone(x.send || sendDefaults(null)),
     // How long the team's server keeps chat messages, files and archived notes (idea 25): { chat, files, arch } in days, 0
     // while the team exists. null: offline.
     async keeping() { try { return (await x.req('keep', { quiet: true })).keep; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'server', 'not-ready', 'closed'].includes(e.code)) return null; throw e; } },
@@ -311,6 +314,14 @@ function makeTeam(x) {
       // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
       // How long the server keeps things (idea 25), signed by this device: { chat, files, arch }, each one of KEEP's choices.
       async keeping({ chat, files, arch, act: a }) { const set = { chat, files, arch, ...(a !== undefined ? { act: a } : {}) }, at = Date.now(), entry = await act.seal(x, [{ op: 'keep', k: 'team', r: 'keep', t: 'Keeping', x: set }]); return (await x.req('keep', { body: { set, at, sig: await x.me.sign('keep', { t: x.tid, set, at }), ...(entry ? { act: entry } : {}) } })).keep; }, // (act: the activity log's days, and its entry: B2, idea 9)
+      // The sending defaults: set holds the parts to change ({ share: { kit: false } }), and only those are written, in
+      // the same record as the team's name; a part not named keeps what it was. Only the parts proto.js SEND names. Two
+      // admins' devices that each changed another tick while offline both keep theirs (merge3 merges key by key).
+      async sendDefaults(set) {
+        const body = { ...(effOf(x, 'team:main') || {}) }, send = { ...(body.send && typeof body.send === 'object' ? body.send : {}) };
+        for (const part of Object.keys(SEND)) { const v = set && set[part]; if (v && typeof v === 'object') send[part] = { ...(send[part] && typeof send[part] === 'object' ? send[part] : {}), ...Object.fromEntries(SEND[part].filter(k => typeof v[k] === 'boolean').map(k => [k, v[k]])) }; }
+        body.send = send; body.updatedAt = Date.now(); write('team:main', body); return true;
+      },
       async archiveRule({ auto, months }) { const body = { ...(effOf(x, 'team:main') || {}) }; body.archive = archiveRule({ archive: { auto: auto === true, months: Number(months) } }); body.updatedAt = Date.now(); write('team:main', body); return true; },
       // The team's activity key (B2, idea 9: js/org/activity.js), in the same record as its name.
       async actKey(a) { write('team:main', { ...(effOf(x, 'team:main') || {}), act: a, updatedAt: Date.now() }); return true; },
@@ -347,7 +358,7 @@ function makeTeam(x) {
   // when it brought something (an edit or a deletion moves no number, so no pull would say so).
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
-  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link', 'depts', 'inDepts']);
+  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link', 'depts', 'inDepts', 'sendDefaults']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
 }
@@ -385,6 +396,22 @@ const confirmedText = (x, rid) => { if (has(x.texts, rid)) return x.texts[rid]; 
 // A field the person typed over without having seen the value another device had just put there: theirs is kept as
 // it would be by a merge (§8.6), beside whatever was noted of the record before, so that the person can still use it.
 function unseen(x, rid, fields) { if (rowOf(x, rid)) x.sync.keepConflict(rid, fields).catch(oops); }
+// The team's call-sheet defaults are drawn into a booking whose call sheet has no parts of its own (sync.js assemble);
+// nobody chose them, so an edit of something else (its title, say) must not save them as the sheet's own: then they
+// would be sent as an edit, and could undo another member's choice of the sheet's parts with a conflict about parts
+// this person never touched. A booking whose copy before the edit had no `include`, and whose edit holds exactly the
+// defaults drawn in, is kept without them. A save of the call sheet itself (js/callsheet.js sheetOf) names all six
+// parts, so it is kept as the sheet's own.
+function unsent(x, body, before) {
+  const cs = body.callSheet, def = x.send && x.send.sheet, had = before && before.callSheet;
+  if (!cs || typeof cs !== 'object' || !cs.include || typeof cs.include !== 'object' || !def || !Object.keys(def).length) return body;
+  if (had && typeof had === 'object' && had.include !== undefined) return body;
+  const keys = Object.keys(cs.include);
+  if (keys.length !== Object.keys(def).length || !keys.every(k => cs.include[k] === def[k])) return body;
+  const { include, ...rest } = cs, out = { ...body };
+  if (Object.keys(rest).length || (had && typeof had === 'object')) out.callSheet = rest; else delete out.callSheet;
+  return out;
+}
 
 /* ------------------------------------------- what changed (store.update) ------------------------------------------- */
 // Runs after every update() on the team's database (§8.8). Each record that differs from what the server holds is
@@ -405,6 +432,7 @@ function changed(x, t) {
     // A booking's money part may have been drawn as none at all (null) and made since by another device: that too is
     // a version the page did not show, merged the same way (from nothing), never written over (rulings-7, 13).
     const drawn = x.drawn && x.drawn.get(rid), now = effOf(x, rid), shown = drawn || (drawn === null && x.drawn.has(rid)); let over = false, from = drawn !== undefined ? drawn : now;
+    if (kind === 'booking' && body) body = unsent(x, body, drawn !== undefined ? drawn : now);
     if (shown && now && body !== null && drawn !== now) {
       try { const m = merge3(kind, drawn, body, now); if (!m.gone && m.merged !== null) { body = m.merged; from = now; over = back = true; if (m.conflicts.length) unseen(x, rid, m.conflicts); } } catch (e) { if (!(e instanceof MergeError)) throw e; }
     } else if (x.leader && drawn && now && body === null && drawn !== now) {

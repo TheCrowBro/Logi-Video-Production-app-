@@ -17,7 +17,7 @@
 // engine, `team._` (described at the top of space.js); this file hangs its own part there as `team._.sync`.
 import * as store from '../store.js';
 import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, archiveRule, scopeOfKind, scopeOfRoom, mayWriteKind, roomOfBooking, WRAP_REFUSALS } from './proto.js';
-import { SMALLER_LEVELS } from './proto.js';   // Make smaller (§9.6.1)
+import { SMALLER_LEVELS, sendDefaults } from './proto.js';   // Make smaller (§9.6.1); the sending defaults
 import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, blindAt, ringWith, canon, safetyCode, KeyError } from './keys.js';
 import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError } from './log.js';
 import { openRecord, openMessage, EnvelopeError } from './envelope.js';
@@ -585,6 +585,7 @@ function doAssemble(x) {
   if (scopes.length) x.lastScopes = scopes;
   const eff = rid => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok && r.body ? r.body : null; };
   x.rule = archiveRule(eff('team:main')); const limit = dueDay(x.rule.months); // the team's archive rule (idea 23): when a booking leaves the lists
+  x.send = sendDefaults(eff('team:main'));   // the team's sending defaults (team:main `send`): what a new call sheet includes, below
   const raw = new Map(), drawn = new Map(); let newest = 0;
   x.dir = new Map(); x.devs = new Map(); x.arch = new Map(); x.name = ''; x.depts = [];
   for (const rid of new Set([...x.ridKey.keys(), ...x.local.keys()])) {
@@ -615,6 +616,11 @@ function doAssemble(x) {
     for (const b of fresh.bookings) { less(b, 'gear', noGear); less(b, 'crew', noCrew); less(b, 'kits', noKit); lessQty(b); if (b.venueId != null && noVenue(b.venueId)) delete b.venueId; }
     for (const k of fresh.kits) { less(k, 'gear', noGear); lessQty(k); }
     for (const l of fresh.logs) if (l.bookingId != null && noBooking(l.bookingId)) delete l.bookingId; }
+  // A call sheet whose parts were never chosen (no `include`) and that has not been sent starts from the team's sending
+  // defaults: they are put in its booking as it is drawn, so the sheet, its print and its PDF show them; a save of the
+  // call sheet itself keeps them as its own (any other edit leaves them out: space.js unsent()). A sheet with choices of its own, or one already sent, is left as
+  // it is, whatever the defaults say later. (Before the raw texts below: drawing them in is no edit to send.)
+  if (Object.keys(x.send.sheet).length) for (const b of fresh.bookings) { const cs = b.callSheet && typeof b.callSheet === 'object' ? b.callSheet : null; if (!cs || (cs.include === undefined && !cs.sentAt)) b.callSheet = { ...(cs || {}), include: { ...x.send.sheet } }; }
   for (const list of Object.keys(LIST_KIND)) for (const rec of fresh[list]) raw.set(LIST_KIND[list] + ':' + rec.id, JSON.stringify(rec));
   for (const [field, rid] of Object.entries(SINGLE_KIND)) raw.set(rid, JSON.stringify(fresh[field]));
   // Costs an older Vdex kept in an item's own record (gear.log[].cost, before its money part: B3) are not planted while
