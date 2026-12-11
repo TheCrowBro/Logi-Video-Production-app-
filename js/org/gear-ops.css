@@ -1,0 +1,12 @@
+/* Vdex for Organisations: who has what on the team's Equipment page, labels and the scan (js/org/gear-ops.js,
+   labels.js, scan.js). Loaded by where.js css('gear-ops'). Everything wraps and stays on a 320 px screen. */
+.org-gear-ops { display: grid; gap: 6px; margin: 4px 0 8px; overflow-wrap: anywhere; }
+.org-gear-ops .actions { flex-wrap: wrap; }
+.org-gout { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; overflow-wrap: anywhere; }
+.org-gout > span { flex: 1 1 12em; }
+.org-gout.late > span:first-child { color: var(--danger); font-weight: 700; }
+.org-gear-sheet { overflow-wrap: anywhere; }
+.org-gear-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.org-gear-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line, rgba(128,128,128,.3)); }
+.org-gear-list > li > span { flex: 1 1 12em; }
+.org-gear-list > li.late strong { color: var(--danger); }

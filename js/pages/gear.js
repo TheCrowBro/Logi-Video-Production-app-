@@ -146,6 +146,7 @@ export const gear = {
           ? groups.map(([cat, items]) => h('section', { class: 'block' }, h('h3', null, cat),
             h('div', { class: 'list' }, items.sort((a, b) => a.name.localeCompare(b.name)).map(item => card(item, today, sym)))))
           : empty(db.gear.length ? 'No matches.' : 'Log every camera, lens, light and mic you own. Then assign them to shoots on the Bookings page.', db.gear.length ? null : h('div', { class: 'actions center' }, h('button', { class: 'btn primary', onclick: () => edit() }, 'Add first item'), h('button', { class: 'btn ghost', onclick: importList }, '📥 Import a list you already have')))]));
+      if (spaceShown()) import('../org/gear-ops.js').then(m => m.decorate(root)).catch(() => {}); // a team's: who has what (B3a)
     };
     draw();
   },
