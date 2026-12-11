@@ -114,6 +114,26 @@ const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.ge
     ok('…Save anyway saves it', e.asked && /"start":"10:00"/.test(e.after), e);
     const heard = await a.page.evaluate(async () => O.wait(async () => { await O.sync.pull(O.team); const x = O.store.db.bookings.find(y => y.id === 'bk7'); return x && x.start === '10:00'; }));
     ok('…and the team has it', heard === true);
+    // Change it, then Save again: the form is the booking as saved, with what was typed. A dated call sheet moves with
+    // the start date (2 days), as when nothing was asked.
+    const D2 = { from: day(18), to: day(19), at: day(20), end: day(21) };
+    const again = await b.page.evaluate(async D2 => {
+      O.store.upsert('bookings', { id: 'bk10', title: 'Shoot bk10', status: 'Confirmed', date: D2.from, endDate: D2.to, crew: ['c2'], gear: [], callSheet: { schedule: [{ date: D2.from, time: '08:00', what: 'Load in' }, { date: D2.to, time: '08:00', what: 'Day two' }] }, updatedAt: Date.now() });
+      await O.settle();
+      const bk = await import('./js/pages/bookings.js'); bk.openBooking('bk10'); await O.wait(() => document.querySelector('.bk-detail'));
+      [...document.querySelectorAll('.bk-detail .page-head button')].find(x => x.textContent === 'Edit').click();
+      await O.wait(() => document.querySelector('.sheet form'));
+      const set = (k, v) => { const el = document.querySelector(`.sheet form [data-key="${k}"]`) || document.querySelector(`.sheet form [name="${k}"]`); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+      set('date', D2.at); set('endDate', D2.end);
+      const submit = async () => { document.querySelector('.sheet form [type=submit]').click(); await O.wait(() => document.querySelector('.org-clash-sheet')); };
+      await submit(); document.querySelector('.org-clash-sheet [data-clash="back"]').click();
+      await O.wait(() => document.querySelector('.sheet form') && !document.querySelector('.org-clash-sheet'));
+      const shown = (document.querySelector('.sheet form [name="date"]') || document.querySelector('.sheet form [data-key="date"]')).value;
+      await submit(); document.querySelector('.org-clash-sheet [data-clash="save"]').click();
+      await O.wait(() => O.store.byId('bookings', 'bk10').date === D2.at);
+      const x = O.store.byId('bookings', 'bk10'); return { shown, date: x.date, schedule: x.callSheet.schedule.map(r => r.date) };
+    }, D2);
+    ok('…Change it, then Save anyway: the form showed what was typed, and a dated call sheet moves with the start date as if nothing was asked', again.shown === D2.at && again.date === D2.at && again.schedule.join() === [D2.at, D2.end].join(), { again, D2 });
     const own = await b.page.evaluate(async () => { const r = window.logiHook && (await import('./js/org/space.js')); window.vdexTeam.show(false); await new Promise(x => setTimeout(x, 200)); const v = window.logiHook ? window.logiHook('booking-save', { id: 'x', date: '2030-01-01', crew: ['c2'] }, {}, () => {}, () => {}) : undefined; window.vdexTeam.show(true); return { r: !!r, v: v || false }; });
     ok('in the person\'s own space the editor saves as it always has (the shell answers nothing)', own.v === false, own);
     for (const d of [a, b, c]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);

@@ -778,8 +778,9 @@ async function barGroup(browser, org, admin) {
 // sense (not the organisation's) raises that file's number here, as spec 133's WAS: + 498 bookings.js for Vdex 1.7.10
 // (outside calendars: the clash note, the form's clash line and the redraw when a calendar is read anew); + 177 bookings.js
 // for B3b (the editor's Save asks a team's shell first, for double-bookings: not this track's share); + 38 bookings.js and
-// + 149 gear.js for B3b's maintenance log (the shell's 'gear-log', 'gear-card', 'gear-page' and 'gear-line').
-const BASE = { 'js/pages/bookings.js': 36984, 'js/pages/gear.js': 20559, 'js/pages/venues.js': 9744, 'js/callsheet.js': 37980, 'js/workflow.js': 47286 };
+// + 149 gear.js for B3b's maintenance log (the shell's 'gear-log', 'gear-card', 'gear-page' and 'gear-line'); + 16
+// bookings.js for a fix of B3b's (Change it reopens the editor on the booking as saved, with what was typed).
+const BASE = { 'js/pages/bookings.js': 37000, 'js/pages/gear.js': 20559, 'js/pages/venues.js': 9744, 'js/callsheet.js': 37980, 'js/workflow.js': 47286 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

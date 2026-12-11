@@ -64,11 +64,11 @@ export const bookings = {
   },
 };
 
-function editBooking(b, go) {
+function editBooking(b, go, vals = b) {
   const isNew = !b.id;
   openForm({
     title: isNew ? 'New booking' : 'Edit booking',
-    values: b,
+    values: vals,
     fields: [
       { key: 'title', label: 'Project', required: true, placeholder: 'e.g. Brand film for…' },
       { key: 'client', label: 'Client' },
@@ -94,7 +94,7 @@ function editBooking(b, go) {
     validate: v => (v.endDate && v.date && v.endDate < v.date ? { key: 'endDate', message: 'The end date is before the start date' } : null),
     // (a team's shell may ask first: B3, idea 14)
     onSave: function save(v, ok) {
-      if (!ok && window.logiHook?.('booking-save', v, b, () => save(v, 1), () => editBooking(v, go))) return;
+      if (!ok && window.logiHook?.('booking-save', v, b, () => save(v, 1), () => editBooking(b, go, v))) return;
       const item = { ...v, id: v.id || uid() };
       if (item.breakMinutes === '' || item.breakMinutes == null) delete item.breakMinutes;
       if (!item.endDate || item.endDate <= item.date) delete item.endDate;
