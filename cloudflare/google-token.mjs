@@ -20,6 +20,7 @@
 //  - without the secret GOOGLE_CLIENT_SECRET (set in the Cloudflare dashboard, never in the repository) every request
 //    is answered { error: 'off' }, and the app signs in to Google as it did before, an hour at a time.
 import { CLOUD_APPS } from '../js/cloud-config.js';
+import { dropRest } from './body.mjs';
 
 const SITE = 'https://vdex.crowmade.app', DESKTOP = 'http://localhost:47831';
 export const REDIRECTS = ['postmessage', SITE + '/signin-google.html'];
@@ -58,7 +59,7 @@ async function readBody(request) {
       const { done, value } = await reader.read();
       if (done) break;
       n += value.byteLength;
-      if (n > 4096) { try { await reader.cancel(); } catch { /* gone */ } return null; }
+      if (n > 4096) { await dropRest(reader); return null; }
       parts.push(value);
     }
     const b = new Uint8Array(n); let at = 0; for (const p of parts) { b.set(p, at); at += p.byteLength; }

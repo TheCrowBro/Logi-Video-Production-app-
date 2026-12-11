@@ -33,6 +33,12 @@ export const NOTES = [
     ],
   },
   {
+    version: '1.7.11', date: '2026-12-11', big: false,
+    changed: [
+      'Check for updates has a button of its own: Settings → General → About & Licence → Updates, right under the version and above the licence, shows whether Vdex is up to date, with a big “🔄 Check for updates” button.',
+    ],
+  },
+  {
     version: '1.7.10', date: '2026-12-08', big: true,
     new: [
       'Outside calendars: see your Google, Outlook or iCloud calendars on Vdex’s calendar. Bookings → ⋯ More → 📅 Outside calendars → ＋ Add a calendar, and paste the calendar’s private link (Google: Settings → the calendar → “Secret address in iCal format”; the sheet shows how for Outlook and iCloud). Add as many as you like; any calendar with an .ics or webcal:// link works.',

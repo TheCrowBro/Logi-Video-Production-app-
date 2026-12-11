@@ -47,82 +47,89 @@ async function workerPart() {
   const opts = bindings => convertV4MiniflareOptions({ modules: true, script, compatibilityDate: '2026-10-01', kvNamespaces: ['LICENCES'], bindings, outboundService: outbound, serviceBindings: { ASSETS: req => new Response('static file ' + new URL(req.url).pathname) } });
   let ipN = 0; const nextIp = () => `198.51.100.${++ipN}`;
   const post = (mf, body, { origin = SITE, site = 'same-origin', ip = nextIp(), raw = null, method = 'POST', extra = {} } = {}) => mf.dispatchFetch(SITE + '/google/token', { method, headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip, ...(origin ? { Origin: origin } : {}), ...(site ? { 'Sec-Fetch-Site': site } : {}), ...extra }, body: method === 'POST' || method === 'PUT' ? (raw != null ? raw : JSON.stringify(body)) : undefined });
-  const read = async r => { const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch { /* not JSON */ } return { status: r.status, text, j, cc: r.headers.get('cache-control') || '', acao: r.headers.get('access-control-allow-origin') }; };
+  // A request that fails on the way (the connection cut, Miniflare gone) comes back as status 0 with the reason, so the
+  // check it belongs to fails and says why, and the spec carries on.
+  const read = async rp => {
+    let r, text;
+    try { r = await rp; text = await r.text(); } catch (e) { return { status: 0, text: 'the request failed: ' + (e && e.message) + (e && e.cause ? ' (' + (e.cause.code || e.cause.message) + ')' : ''), j: {}, cc: '', acao: null }; }
+    let j = null; try { j = JSON.parse(text); } catch { /* not JSON */ }
+    return { status: r.status, text, j, cc: r.headers.get('cache-control') || '', acao: r.headers.get('access-control-allow-origin') };
+  };
   let off, mf, mf2;
   try {
     /* ------------------------------ off without the secret ------------------------------ */
     off = new Miniflare(opts({}));
-    const o1 = await read(await post(off, { check: true })), o2 = await read(await post(off, { code: 'c', redirect_uri: 'postmessage' }));
+    const o1 = await read(post(off, { check: true })), o2 = await read(post(off, { code: 'c', redirect_uri: 'postmessage' }));
     ok('without GOOGLE_CLIENT_SECRET the route answers { error: "off" } to any request and asks Google nothing', o1.status === 200 && o1.j && o1.j.error === 'off' && o2.j && o2.j.error === 'off' && calls.length === 0 && /no-store/.test(o1.cc), JSON.stringify([o1, o2]));
     ok('…and the rest of the site is the static files as before', (await (await off.dispatchFetch(SITE + '/index.html')).text()) === 'static file /index.html');
 
     mf = new Miniflare(opts({ GOOGLE_CLIENT_SECRET: SECRET }));
     /* ------------------------------------ who may ask ------------------------------------ */
-    const chk = await read(await post(mf, { check: true }));
+    const chk = await read(post(mf, { check: true }));
     ok('with the secret set, Vdex\'s own page is told renewals are on', chk.status === 200 && chk.j && chk.j.on === true && /no-store/.test(chk.cc) && !chk.acao, JSON.stringify(chk));
-    const evil = await read(await post(mf, { check: true }, { origin: 'https://evil.example', site: 'cross-site' }));
-    const lookalike = await read(await post(mf, { check: true }, { origin: 'https://vdex.crowmade.app.evil.example', site: 'cross-site' }));
-    const otherPort = await read(await post(mf, { check: true }, { origin: 'http://localhost:47832', site: 'cross-site' }));
-    const crossSite = await read(await post(mf, { check: true }, { origin: SITE, site: 'cross-site' }));
-    const bare = await read(await post(mf, { check: true }, { origin: null, site: null }));
-    const bareSame = await read(await post(mf, { check: true }, { origin: null, site: 'same-origin' }));
+    const evil = await read(post(mf, { check: true }, { origin: 'https://evil.example', site: 'cross-site' }));
+    const lookalike = await read(post(mf, { check: true }, { origin: 'https://vdex.crowmade.app.evil.example', site: 'cross-site' }));
+    const otherPort = await read(post(mf, { check: true }, { origin: 'http://localhost:47832', site: 'cross-site' }));
+    const crossSite = await read(post(mf, { check: true }, { origin: SITE, site: 'cross-site' }));
+    const bare = await read(post(mf, { check: true }, { origin: null, site: null }));
+    const bareSame = await read(post(mf, { check: true }, { origin: null, site: 'same-origin' }));
     ok('another site, a look-alike name, the desktop app\'s address on another port, a cross-site request and one naming no page are refused', [evil, lookalike, otherPort, crossSite, bare].every(r => r.status === 403 && r.j.error === 'origin' && !r.acao) && bareSame.status === 200 && bareSame.j.on === true, JSON.stringify([evil, lookalike, otherPort, crossSite, bare, bareSame].map(r => r.status)));
-    const desk = await read(await post(mf, { check: true }, { origin: DESKTOP, site: 'cross-site' }));
+    const desk = await read(post(mf, { check: true }, { origin: DESKTOP, site: 'cross-site' }));
     const pre = await mf.dispatchFetch(SITE + '/google/token', { method: 'OPTIONS', headers: { Origin: DESKTOP, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' } });
     const preEvil = await mf.dispatchFetch(SITE + '/google/token', { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'POST' } });
     ok('the desktop app\'s page (http://localhost:47831) is answered, with CORS for that origin alone, its preflight too', desk.status === 200 && desk.j.on === true && desk.acao === DESKTOP && pre.status === 204 && pre.headers.get('access-control-allow-origin') === DESKTOP && /POST/.test(pre.headers.get('access-control-allow-methods') || '') && /content-type/i.test(pre.headers.get('access-control-allow-headers') || '') && preEvil.status === 403 && !preEvil.headers.get('access-control-allow-origin'), JSON.stringify([desk, pre.status, preEvil.status]));
-    const get = await read(await mf.dispatchFetch(SITE + '/google/token', { headers: { Origin: SITE } }));
+    const get = await read(mf.dispatchFetch(SITE + '/google/token', { headers: { Origin: SITE } }));
     ok('only POST', get.status === 405 && get.j.error === 'method', JSON.stringify(get));
 
     /* ------------------------------------ the code ------------------------------------ */
     calls.length = 0;
-    const ex = await read(await post(mf, { code: '4/0Ab-code_1', redirect_uri: 'postmessage', client_id: 'someone-else.apps.googleusercontent.com', client_secret: 'theirs' }));
+    const ex = await read(post(mf, { code: '4/0Ab-code_1', redirect_uri: 'postmessage', client_id: 'someone-else.apps.googleusercontent.com', client_secret: 'theirs' }));
     const sent = calls[0] || { form: {} };
     ok('a code from Google\'s window is exchanged with Vdex\'s own client and secret, whatever client the request names', ex.status === 200 && calls.length === 1 && sent.url === 'https://oauth2.googleapis.com/token' && sent.form.grant_type === 'authorization_code' && sent.form.code === '4/0Ab-code_1' && sent.form.redirect_uri === 'postmessage' && sent.form.client_id === CLIENT && sent.form.client_secret === SECRET && !('code_verifier' in sent.form), JSON.stringify({ ...sent.form, client_secret: sent.form.client_secret === SECRET ? '(the secret)' : sent.form.client_secret }));
     ok('…and only access_token, expires_in, scope and refresh_token come back: no id_token, nothing else of Google\'s, never the secret', ex.j && JSON.stringify(Object.keys(ex.j).sort()) === JSON.stringify(['access_token', 'expires_in', 'refresh_token', 'scope']) && ex.j.refresh_token === '1//rt-new' && ex.j.access_token === 'ya29.fresh' && !ex.text.includes(SECRET) && /no-store/.test(ex.cc), ex.text.replace(SECRET, '(the secret)'));
     calls.length = 0;
-    const page = await read(await post(mf, { code: '4/page', redirect_uri: SITE + '/signin-google.html', code_verifier: 'v'.repeat(43) + '-._~' }));
+    const page = await read(post(mf, { code: '4/page', redirect_uri: SITE + '/signin-google.html', code_verifier: 'v'.repeat(43) + '-._~' }));
     ok('the iPhone page\'s other way: its own address and the PKCE verifier are passed on', page.status === 200 && calls[0] && calls[0].form.redirect_uri === SITE + '/signin-google.html' && calls[0].form.code_verifier === 'v'.repeat(43) + '-._~', JSON.stringify(calls[0] && calls[0].form.redirect_uri));
     calls.length = 0;
-    const badRedirects = await Promise.all(['https://evil.example/cb', SITE + '/signin-google.html?x=1', 'http://vdex.crowmade.app/signin-google.html', SITE + '/', '', null, 'POSTMESSAGE'].map(r => post(mf, { code: '4/x', redirect_uri: r }).then(read)));
-    const badVerifier = await read(await post(mf, { code: '4/x', redirect_uri: 'postmessage', code_verifier: 'short' }));
-    const badCode = await read(await post(mf, { code: 'a b&c', redirect_uri: 'postmessage' }));
+    const badRedirects = await Promise.all(['https://evil.example/cb', SITE + '/signin-google.html?x=1', 'http://vdex.crowmade.app/signin-google.html', SITE + '/', '', null, 'POSTMESSAGE'].map(r => read(post(mf, { code: '4/x', redirect_uri: r }))));
+    const badVerifier = await read(post(mf, { code: '4/x', redirect_uri: 'postmessage', code_verifier: 'short' }));
+    const badCode = await read(post(mf, { code: 'a b&c', redirect_uri: 'postmessage' }));
     // Vdex asks for a code on the page's own address only with PKCE (js/google-refresh.js signIn), so a code for that
     // address without a verifier comes from a sign-in someone else started (a crafted link to Google's page): refused.
-    const noVerifier = await read(await post(mf, { code: '4/x', redirect_uri: SITE + '/signin-google.html' }));
+    const noVerifier = await read(post(mf, { code: '4/x', redirect_uri: SITE + '/signin-google.html' }));
     ok('a code for the iPhone page\'s address without the PKCE verifier is refused before Google is asked', noVerifier.status === 400 && noVerifier.j.error === 'bad-request' && calls.length === 0, noVerifier.text);
     ok('any other return address, a malformed verifier or code is refused before Google is asked',badRedirects.every(r => r.status === 400 && r.j.error === 'redirect') && badVerifier.status === 400 && badCode.status === 400 && calls.length === 0, JSON.stringify(badRedirects.map(r => r.j && r.j.error)));
 
     /* ------------------------------ renewing and giving back ------------------------------ */
     calls.length = 0;
-    const rn = await read(await post(mf, { refresh: '1//rt-new' }));
+    const rn = await read(post(mf, { refresh: '1//rt-new' }));
     ok('a renewal key gets a new hour: refresh_token grant, Vdex\'s client, only the four fields back', rn.status === 200 && rn.j.access_token === 'ya29.fresh' && !('refresh_token' in rn.j) && !('id_token' in rn.j) && calls[0] && calls[0].form.grant_type === 'refresh_token' && calls[0].form.refresh_token === '1//rt-new' && calls[0].form.client_id === CLIENT && !rn.text.includes(SECRET), rn.text);
-    const gone = await read(await post(mf, { refresh: 'rt-gone' }));
+    const gone = await read(post(mf, { refresh: 'rt-gone' }));
     ok('a key Google no longer honours is said in Google\'s word, invalid_grant, with nothing else of its answer', gone.status === 400 && JSON.stringify(gone.j) === '{"error":"invalid_grant"}', gone.text);
     calls.length = 0;
-    const rv = await read(await post(mf, { revoke: '1//rt-new' }));
+    const rv = await read(post(mf, { revoke: '1//rt-new' }));
     ok('revoking passes the key to Google\'s revoke address and nothing else', rv.status === 200 && rv.j.ok === true && calls.length === 1 && calls[0].url === 'https://oauth2.googleapis.com/revoke' && JSON.stringify(calls[0].form) === '{"token":"1//rt-new"}', JSON.stringify(calls));
     googleSays = () => new Response('<html>Server Error with ' + SECRET + '</html>', { status: 500 });
-    const up = await read(await post(mf, { refresh: '1//rt-new' }));
+    const up = await read(post(mf, { refresh: '1//rt-new' }));
     googleSays = () => Response.json({ error: 'invalid_client', error_description: 'The OAuth client was not found.', secret: SECRET }, { status: 401 });
-    const ic = await read(await post(mf, { refresh: '1//rt-new' }));
+    const ic = await read(post(mf, { refresh: '1//rt-new' }));
     googleSays = null; down = true;
-    const unreach = await read(await post(mf, { refresh: '1//rt-new' }));
+    const unreach = await read(post(mf, { refresh: '1//rt-new' }));
     down = false;
     ok('Google failing is a short word (upstream, invalid_client; unreachable, which Miniflare\'s stand-in for Google reports as a 500 and so as upstream), never Google\'s own text or the secret', up.status === 502 && up.j.error === 'upstream' && ic.j.error === 'invalid_client' && ((unreach.status === 504 && unreach.j.error === 'unreachable') || (unreach.status === 502 && unreach.j.error === 'upstream')) && ![up, ic, unreach].some(r => r.text.includes(SECRET) || /Server Error|not found/.test(r.text)), JSON.stringify([up.j, ic.j, unreach.j]));
     calls.length = 0;
-    const big = await read(await post(mf, null, { raw: JSON.stringify({ refresh: 'x'.repeat(5000) }) }));
-    const bigNoLength = await read(await mf.dispatchFetch(SITE + '/google/token', { method: 'POST', headers: { Origin: SITE, 'Sec-Fetch-Site': 'same-origin', 'CF-Connecting-IP': nextIp() }, body: new ReadableStream({ start(c) { for (let i = 0; i < 4; i++) c.enqueue(new TextEncoder().encode('{"refresh":"' + 'y'.repeat(1500))); c.close(); } }), duplex: 'half' }));
-    const junk = await read(await post(mf, null, { raw: 'not json' })), arr = await read(await post(mf, [1, 2])), none = await read(await post(mf, { hello: 1 }));
+    const big = await read(post(mf, null, { raw: JSON.stringify({ refresh: 'x'.repeat(5000) }) }));
+    const bigNoLength = await read(mf.dispatchFetch(SITE + '/google/token', { method: 'POST', headers: { Origin: SITE, 'Sec-Fetch-Site': 'same-origin', 'CF-Connecting-IP': nextIp() }, body: new ReadableStream({ start(c) { for (let i = 0; i < 4; i++) c.enqueue(new TextEncoder().encode('{"refresh":"' + 'y'.repeat(1500))); c.close(); } }), duplex: 'half' }));
+    const junk = await read(post(mf, null, { raw: 'not json' })), arr = await read(post(mf, [1, 2])), none = await read(post(mf, { hello: 1 }));
     ok('a body over 4 KB, with or without its length said, and one that is not a request are refused, and Google is not asked', big.status === 400 && bigNoLength.status === 400 && junk.status === 400 && arr.status === 400 && none.status === 400 && calls.length === 0, JSON.stringify([big.status, bigNoLength.status, junk.status, arr.status, none.status, calls.length]));
 
     /* ------------------------------------ the rate limit ------------------------------------ */
     const ip = '203.0.113.9', statuses = [];
-    for (let i = 0; i < 31; i++) statuses.push((await post(mf, { check: true }, { ip })).status);
-    const other = await post(mf, { check: true }, { ip: '203.0.113.10' });
+    for (let i = 0; i < 31; i++) statuses.push((await read(post(mf, { check: true }, { ip }))).status);
+    const other = await read(post(mf, { check: true }, { ip: '203.0.113.10' }));
     const v6a = '2001:db8:1:2::1', v6b = '2001:db8:1:2:ffff::7';
-    for (let i = 0; i < 30; i++) await post(mf, { check: true }, { ip: v6a });
-    const sameBlock = await post(mf, { check: true }, { ip: v6b });
+    for (let i = 0; i < 30; i++) await read(post(mf, { check: true }, { ip: v6a }));
+    const sameBlock = await read(post(mf, { check: true }, { ip: v6b }));
     ok('each connection may ask 30 times a minute (an IPv6 /64 counts as one); the next gets 429, others carry on', statuses.slice(0, 30).every(s => s === 200) && statuses[30] === 429 && other.status === 200 && sameBlock.status === 429, JSON.stringify(statuses.slice(28)) + ' ' + sameBlock.status);
 
     /* ------------------------------- the client id, set by the owner ------------------------------- */

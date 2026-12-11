@@ -19,6 +19,8 @@
 //    (BEGIN:VCALENDAR), or it is refused;
 //  - each connection (an IPv4 address, or an IPv6 /64) may ask 30 times a minute and 600 times a day, counted in this
 //    copy of the Worker's memory only (nothing is stored).
+import { dropRest } from './body.mjs';
+
 const SITE = 'https://vdex.crowmade.app';
 export const MAX_BYTES = 5 * 1024 * 1024;
 const TIMEOUT = 10e3, REDIRECTS = 3, PER_MINUTE = 30, PER_DAY = 600;
@@ -74,7 +76,7 @@ export async function handleIcal(request, who) {
         const { done, value } = await reader.read();
         if (done) break;
         n += value.byteLength;
-        if (n > 4096) { try { await reader.cancel(); } catch { /* gone */ } parts.length = 0; break; }
+        if (n > 4096) { await dropRest(reader); parts.length = 0; break; }
         parts.push(value);
       }
       if (parts.length) { const b = new Uint8Array(n); let at = 0; for (const p of parts) { b.set(p, at); at += p.byteLength; } body = JSON.parse(new TextDecoder().decode(b)); }

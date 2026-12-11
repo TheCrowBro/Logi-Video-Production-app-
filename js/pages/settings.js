@@ -11,7 +11,7 @@ import { calendarPanel, calState, phoneLink, phoneState } from '../calendar.js';
 import { openInstallHelp, installState } from '../install.js';
 import { startTour } from '../tour.js';
 import { VERSION, BUILD, BUILT } from '../version.js';
-import { updatePanel } from '../update.js';
+import { updateState, desktop, onChange, checkForUpdates, reloadNow } from '../update.js';
 import * as notify from '../notify.js';
 import { templatesPanel, projectTemplatesPanel, projectTemplates } from '../workflow.js';
 import { billingPanel, billing } from '../money.js';
@@ -65,6 +65,49 @@ export function editProfile() {
     ],
     onSave: v => update(d => { d.profile = { ...d.profile, ...v, updatedAt: Date.now() }; }),
   });
+}
+
+/* ------------------------ About & Licence → Updates ------------------------ */
+// A block of its own, above the licence: where this copy stands, and a button to check now. The check is the main
+// button, unless there is something to do with a new version (restart, reload or download): then that one is.
+export function updatePanel() {
+  const el = h('div', { class: 'stack updates-box', role: 'group', 'aria-labelledby': 'updates-title' });
+  let busy = false;
+  const draw = () => {
+    const st = updateState(), d = desktop(), ds = st.desktop;
+    const when = st.lastCheck ? new Date(st.lastCheck).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    let line, actions = [];
+    if (d) {
+      const s = ds ? ds.status : 'idle';
+      line = s === 'dev' ? 'Development run: updates are only checked in the installed app.'
+        : s === 'checking' ? 'Checking for updates…'
+        : s === 'downloading' ? `Downloading Vdex ${ds.available}… ${ds.progress || 0}%`
+        : s === 'ready' ? `Vdex ${ds.available} is ready to install.`
+        : s === 'available' ? `Vdex ${ds.available} is available to download.`
+        : s === 'current' ? `Up to date${when ? ' · checked ' + when : ''}.`
+        : s === 'error' ? `Could not check for updates (${ds.error || 'no connection'}).`
+        : s === 'store' ? 'Updates come from the store this copy was installed from.'
+        : 'Vdex checks for new versions when it starts and every few hours.';
+      if (s === 'ready') actions.push(h('button', { class: 'btn primary', onclick: () => d.installUpdate() }, '↻ Restart to update'));
+      if (s === 'available') actions.push(h('button', { class: 'btn primary', onclick: () => d.openDownload() }, '⤓ Download the new version'));
+      if (s === 'error') actions.push(h('button', { class: 'btn ghost', onclick: () => d.openDownload() }, 'Open the download page')); // no new version is known: the page lists what there is
+    } else {
+      line = st.ready ? 'A new version has been downloaded. Reload to use it.'
+        : !st.supported ? 'Updates arrive when the site is reloaded (this browser keeps no offline copy).'
+        : st.coming ? 'A new version is downloading…'
+        : st.failed ? `Could not check for updates (no connection).${when ? ' Last checked ' + when + '.' : ''}`
+        : `Up to date${when ? ' · checked ' + when : ''}. New versions are fetched in the background whenever you open Vdex.`;
+      if (st.ready) actions.push(h('button', { class: 'btn primary', onclick: reloadNow }, '↻ Reload now'));
+    }
+    const showCheck = d ? (ds ? !['dev', 'store'].includes(ds.status) : true) : st.supported && !st.ready;
+    const main = !actions.some(b => b.classList.contains('primary'));
+    if (showCheck) actions.unshift(h('button', { class: 'btn ' + (main ? 'primary' : 'ghost') + ' update-check', type: 'button', disabled: busy, onclick: async () => { busy = true; draw(); try { await checkForUpdates(); } finally { busy = false; draw(); } } }, busy ? '🔄 Checking…' : '🔄 Check for updates'));
+    if (!main) actions.sort((a, b) => b.classList.contains('primary') - a.classList.contains('primary')); // the thing to do first
+    el.replaceChildren(h('h3', { class: 'licence-title', id: 'updates-title' }, 'Updates'), h('p', { class: 'small muted update-line' }, line), actions.length ? h('div', { class: 'actions' }, ...actions) : '');
+  };
+  draw();
+  const off = onChange(draw);
+  return { el, destroy: off };
 }
 
 export const settings = {
@@ -128,10 +171,10 @@ export const settings = {
         !team && section('Profile', db.profile.name || 'not set', profilePanel()),
         section(ABOUT, 'v' + VERSION + (BUILD !== 'dev' ? ' · ' + BUILD : ''), h('div', { class: 'stack' },
           h('p', { class: 'small muted' }, `Vdex ${VERSION}${BUILD !== 'dev' ? ` · build ${BUILD}${BUILT ? ' (' + BUILT + ')' : ''}` : ''}. Bookings, crew, kit, venues, insurance, field tools and timecode notes for freelance videographers. Runs entirely in your browser; your data stays on your device and in the storage you link.`),
+          panels[3].el, // Updates: a block of its own, above the licence
           acceptance() && h('p', { class: 'small muted' }, `You agreed to the terms of service on this device on ${new Date(acceptance().at || Date.now()).toLocaleDateString()}.`),
           licenceSlot,
           team && h('p', { class: 'small muted org-licence-note' }, 'Your team’s licence is separate from this one.'),
-          panels[3].el,
           // What's new (js/whats-new.js): every version's notes, and whether they open by themselves after a big update.
           whatsNewAuto,
           h('div', { class: 'actions' },
