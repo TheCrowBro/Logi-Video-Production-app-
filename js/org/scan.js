@@ -45,16 +45,21 @@ async function camera(onText, status) {
 // ticks it); it answers true when it took the item. → the sheet
 export function scanSheet(T, { onItem = null, title = 'Scan' } = {}) {
   css('gear-ops');
-  let cam = null;
+  let cam = null, closed = false, opening = 0;
   const result = h('div', { class: 'org-scan-result', 'aria-live': 'polite' });
   const status = h('p', { class: 'muted small org-scan-status' }, 'Scan the label on an item, or type its code.');
   const camSlot = h('div', { class: 'org-scan-cam' });
   const stopCam = () => { if (cam) { cam.stop(); cam = null; } camSlot.replaceChildren(); };
   const box = h('input', { id: 'org-scan-code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'e.g. 7KQ2-M9XD', maxLength: 20 });
   const find = text => { stopCam(); show(T, text, result, { onItem, again }); };
+  // The camera takes a moment to open (its decoder may still be loading): the button waits meanwhile, and a camera that
+  // opens after the sheet closed, or after another was asked for, is stopped at once.
   const camBtn = h('button', { class: 'btn primary', type: 'button', 'data-scan-camera': '', onclick: async () => {
+    if (camBtn.disabled || closed) return;
     stopCam(); status.textContent = 'Point the camera at the label.';
-    try { cam = await camera(find, status); camSlot.replaceChildren(cam.el); } catch (e) { status.textContent = 'The camera could not be used. Type the code instead.'; }
+    const mine = ++opening; camBtn.disabled = true;
+    try { const c = await camera(find, status); if (closed || mine !== opening) c.stop(); else { cam = c; camSlot.replaceChildren(c.el); } } catch (e) { if (!closed) status.textContent = 'The camera could not be used. Type the code instead.'; }
+    if (mine === opening) camBtn.disabled = false;
   } }, 'Use the camera');
   const again = () => { result.replaceChildren(); box.value = ''; box.focus(); };
   const s = sheet(title, h('div', { class: 'stack org-gear-sheet org-scan' },
@@ -64,7 +69,7 @@ export function scanSheet(T, { onItem = null, title = 'Scan' } = {}) {
     h('form', { class: 'org-scan-type', onsubmit: e => { e.preventDefault(); find(box.value); } },
       h('div', { class: 'field wide' }, h('label', { for: 'org-scan-code' }, 'Or type the code on the label'), box),
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'submit' }, 'Find'))),
-    result), { onClose: stopCam });
+    result), { onClose: () => { closed = true; opening++; stopCam(); } });
   return s;
 }
 

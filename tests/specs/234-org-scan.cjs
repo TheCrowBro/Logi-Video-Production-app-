@@ -90,6 +90,26 @@ const fakeCamera = () => {
     t = await until(() => g.page.evaluate(() => { const r = document.querySelector('[data-scan-item]'); return r && r.innerText; }));
     const gb = await g.page.evaluate(() => document.querySelectorAll('[data-scan-in],[data-scan-me],[data-scan-to]').length);
     ok('a guest\'s scan finds the item and says who has it, with no Check in or Check out', !!t && /Aputure/.test(t) && gb === 0, { t, gb });
+    // ---- the camera is slow to open (its decoder still loading): closing the sheet meanwhile, or tapping twice, leaves
+    // no camera running
+    await b.page.evaluate(() => {
+      window.__streams = []; const get = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = async () => { const s = await get(); window.__streams.push(s); return s; };
+      const was = window.BarcodeDetector.getSupportedFormats; window.BarcodeDetector.getSupportedFormats = async () => { await new Promise(r => { window.__open = r; }); return was(); };
+    });
+    const live = () => b.page.evaluate(() => window.__streams.filter(s => s.getTracks().some(x => x.readyState !== 'ended')).length);
+    const slowTap = async () => { await b.page.click('[data-gear-scan]'); await until(() => b.page.evaluate(() => !!document.querySelector('[data-scan-camera]'))); await b.page.evaluate(() => { window.__seen = ''; window.__open = null; }); await b.page.click('[data-scan-camera]'); await until(() => b.page.evaluate(() => !!window.__open)); };
+    await slowTap();
+    await b.page.keyboard.press('Escape');
+    await b.page.evaluate(() => window.__open());
+    await new Promise(r => setTimeout(r, 600));
+    ok('the sheet closed while the camera was still opening: no camera is left running behind it', await live() === 0, { live: await live(), n: await b.page.evaluate(() => window.__streams.length) });
+    await slowTap();
+    await b.page.evaluate(() => { const first = window.__open; document.querySelector('[data-scan-camera]').click(); setTimeout(() => { first(); if (window.__open !== first) window.__open(); }, 50); });
+    await until(async () => (await b.page.evaluate(() => window.__streams.length)) >= 2, 3000);
+    await new Promise(r => setTimeout(r, 400));
+    await b.page.keyboard.press('Escape');
+    await new Promise(r => setTimeout(r, 400));
+    ok('…and Use the camera tapped twice while it opens: once the sheet closes, no camera is left running', await live() === 0, { live: await live(), n: await b.page.evaluate(() => window.__streams.length) });
     for (const d of [a, b, g, o]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) { console.log('FAIL the spec crashed — ' + ((err && err.stack) || err)); process.exitCode = 1; }
   await browser.close();
