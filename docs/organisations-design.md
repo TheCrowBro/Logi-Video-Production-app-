@@ -3536,6 +3536,32 @@ device's own copy of the team (`find(booking, { bookings, gear, crew })`): no re
   with a note), which asks with a sheet (Change it: the form again with what was typed; Save anyway) only when the
   change brings a clash the saved booking did not have.
 
+### 15.10 The maintenance and damage log (B3, idea 15)
+
+`js/org/upkeep.js` (spec 241), loaded by the shell when a team's Equipment page asks (`window.logiHook` 'gear-log',
+'gear-card', 'gear-page', 'gear-line': four calls in `js/pages/gear.js` and `bookings.js`, 187 start-up bytes, spec 50
+and 134's numbers raised with a note). The personal Vdex's service log is untouched; in a team the 🔧 opens this one.
+
+- **In the item's record** (`gear:`, Equipment key; every version signed, §8.3): the log `log[]` (the personal kinds and
+  `damage`; each entry `by` its writer's member id, `bookingId` when reported from a booking, `photo`), `condition`
+  (`ok`, `repair`, `retired`; with `conditionNote`, `conditionAt`, `conditionBy`), and reminders `serviceDue` (a date),
+  `serviceDays`, `serviceUses` beside the personal `serviceEvery` months. Anyone who may write Equipment (an admin, a
+  member with the page; never a guest or freelancer) writes them. `by` is what the writing device says: the record's
+  signature proves who wrote each version, not each entry (the activity log, §10.14, keeps who changed `log`).
+- **Costs are money**: `MONEY_SPLIT.gear` moves each entry's `cost` into the item's money part `gmoney:<gear id>` under
+  the Money key, so a member without Money, a guest or a freelancer never holds it, and a cost in the core is dropped
+  and said (as a booking's). An older Vdex refuses a kind it does not know, so a device's record says `reads: 4`
+  (`GEAR_READS`) and a cost is written only once every admin's and member's device of the team says so (`t.gearReady`;
+  until then no Cost box, and a cost given is not written).
+- **Report damage** (the item's card, its log, a booking's gear list): a note, and an optional photo; the item is set to
+  `repair` and a `damage` entry is added. The photo goes through Make smaller (`image.prepare`, the team's level) and the
+  chat's sealed files (`files.upload`), in a message in the booking's chat (from a booking) or the general chat; the
+  entry keeps the message's room and id and a thumbnail of at most 8,000 bytes (the newest 30 in a record).
+- **Reminders**: what is due by a date, every N days (from the last service, or the purchase), or every N uses (bookings
+  with the item, not cancelled or archived, that ended since the last service) is said on the item's card and in a
+  notice on the Equipment page (with what is in repair); an admin is told by a toast as the team opens, at most every
+  three days. Equipment in repair or retired is said on a booking (§15.9).
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -3700,6 +3726,16 @@ What B2's activity log adds (recalculated 10 December 2026 with the same prices;
   (about 41, against about 83 it pays); paid worst, every message with files +5.80 (about 71, against about 83 it
   pays); heavy worst +0.63 for reads (about 105) and +5.80 for writes (about 761, against about 1,750 it pays); an
   unpaid trial about 2.90 for its life.
+
+What B3b adds (recalculated 11 December 2026 with the same prices; one team among a thousand):
+
+- **Double-booking warnings (idea 14, §15.9)**: worked out on the device; no request, row or route. +0.00.
+- **The maintenance and damage log (idea 15, §15.10)**: no route or table of its own. An entry's cost is a record of
+  its own (`gmoney:`), so an entry with a cost is one more record in a push (3 rows written, one item of the day's
+  write budget) and one more changed record for the syncs after it; a damage photo is a chat file and message. Usual
+  +0.00 with 20 entries with costs a day (about 0.74); paid at its caps and heavy worst unchanged, because the day's
+  write budget and a sync's 800 records are already their caps (paid about 40, against about 83 it pays; heavy worst
+  for reads about 105, and for writes about 761, against about 1,750).
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

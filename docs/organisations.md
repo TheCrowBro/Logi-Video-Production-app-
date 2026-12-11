@@ -536,6 +536,12 @@ they wait for it to open.
   anyway). Equipment in repair or retired on a booking is said too. Cancelled bookings and those at the Archived stage
   do not count. It is worked out on each device from what it holds: nothing new is sent or stored, and a booking or
   person the device cannot see is not named.
+- **Maintenance and damage log.** In a team, each item's 🔧 log keeps services, repairs and damage with who wrote each,
+  the booking it happened on and a photo; its condition (in use, in repair, retired); and service reminders (a date,
+  every so many months or days, or every so many uses). **Report damage** (on the item, or on a booking's gear list)
+  marks it in repair; its photo is made smaller and sent in that booking's chat, or the general chat. Costs are Money:
+  only those with the Money page see them, and they can be kept only once every device of the team runs this Vdex.
+  Admins are reminded of what is due when the team opens.
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

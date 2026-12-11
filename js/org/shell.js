@@ -302,6 +302,12 @@ function hook(what, ...a) {
       root.append(h('div', { class: 'org-booking' }, line, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
       clashOn(root, b);
     } else if (what === 'booking-save') return clashSave(...a);   // the booking editor's Save (B3, idea 14): → true while a sheet asks first
+    else if (what === 'gear-log') { upkeep(m => m.logSheet(team, a[0])); return true; }   // the equipment's log (B3, idea 15: js/org/upkeep.js)
+    else if (what === 'gear-card' || what === 'gear-page' || what === 'gear-line') {      // …its card, the page's notice, a booking's gear list
+      const el = h(what === 'gear-line' ? 'span' : 'div', { class: 'org-upkeep-slot' }), T = team;
+      upkeep(m => { if (team === T) (what === 'gear-card' ? m.cardBits(T, a[0], el) : what === 'gear-page' ? m.notice(T, el) : m.lineBits(T, a[0], a[1], el)); });
+      return el;
+    }
     else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
@@ -312,6 +318,8 @@ function hook(what, ...a) {
 // summary; and before the booking editor saves. Until the module has come, Save waits for it.
 let clash = null;
 const clashLoad = () => import('./clash.js').then(m => { clash = m; return m; });
+let upkeepMod = null;
+const upkeep = fn => (upkeepMod ? Promise.resolve(upkeepMod) : import('./upkeep.js').then(m => { upkeepMod = m; return m; })).then(fn, () => {});
 function clashOn(root, b) {
   const put = m => { const el = m.box(b, store.db, id => { const bk = import('../pages/bookings.js'); bk.then(p => p.openBooking(id), () => {}); }); if (el) (root.querySelector('.hero') || root.lastChild).after(el); };
   if (clash) put(clash); else clashLoad().then(m => { if (root.isConnected) put(m); }, () => {});
@@ -526,7 +534,7 @@ export async function open(t, { front = false } = {}) {
       const app = document.getElementById('app'); if (!app || app.inert || tourActive() || document.querySelector('.sheet')) return;
       import('./guest-ends.js').then(g => { if (team === t) g.remind(t); }, () => {});
     };
-    let endsOff = t.on('sync', () => { if (endsOff) { endsOff(); endsOff = null; } ends(); }); offs.push(() => { if (endsOff) endsOff(); });
+    let endsOff = t.on('sync', () => { if (endsOff) { endsOff(); endsOff = null; } ends(); if (team === t && t.can('admin')) upkeep(m => m.nudge(t)); }); offs.push(() => { if (endsOff) endsOff(); });   // (and equipment due for service: B3, idea 15)
     lookOut(t);
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));

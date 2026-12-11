@@ -609,7 +609,7 @@ async function cases(arg) {
       role: { id: 'gaffer', name: 'Gaffer', updatedAt: T0 }, team: { name: 'Harbour Films', notes: 'Read the code out when you let someone in.' }, dir: { name: 'Sam Rivera', email: 'sam@example.com' }, dev: { label: 'Sam\'s phone', kind: 'ios' }, arch: { id: 'b0', title: 'Old job', date: '2025-01-01', where: 'drive', at: T0 },
       billing: { taxRate: 20, prefix: 'INV-', updatedAt: T0 }, pricelist: { list: [{ id: 'p', desc: 'Shoot day', cat: 'Crew', unit: 'day', price: 900 }], region: 'UK', updatedAt: T0 },
       bmoney: { quote: { number: 'Q-1', date: '2026-12-02', lines: [{ id: 'l', desc: 'Shoot day', qty: '1', price: '900' }], taxRate: 20, status: 'Draft', deposit: '' }, invoiceGoneAt: T0, budget: { lines: [{ id: 'x', desc: 'Van', rate: 80 }], updatedAt: T0 }, rows: { hires: { h1: { rate: 450, rateUnit: 'day', days: 2 } }, rentals: { r1: { cost: 60 } }, licences: {} } },
-      cmoney: { rate: 450, rateUnit: 'day' } };
+      cmoney: { rate: 450, rateUnit: 'day' }, gmoney: { rows: { log: { x: { cost: 120 } } } } }; // (gmoney: B3, idea 15)
     const missing = Object.keys(proto.KINDS).filter(k => !okBody[k]), refusedGood = Object.keys(okBody).filter(k => !shape.check(k, okBody[k]).ok).map(k => k + ' (' + shape.check(k, okBody[k]).why + ')');
     t('shape: every kind of the protocol has a shape, and a good body of each kind passes and comes back as an equal copy', missing.length === 0 && refusedGood.length === 0 && Object.keys(okBody).every(k => same(shape.check(k, okBody[k]).body, okBody[k]) && shape.check(k, okBody[k]).body !== okBody[k]), missing.concat(refusedGood).join(', '));
     const b = okBody.booking, bad = {

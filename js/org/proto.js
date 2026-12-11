@@ -105,6 +105,7 @@ export const KINDS = freeze({
   cmoney: 'money',     // cmoney:<crew id>     a person's rate
   billing: 'money',    // billing:main         db.billing
   pricelist: 'money',  // pricelist:main       db.priceList
+  gmoney: 'money',     // gmoney:<gear id>     the costs in an item's maintenance and damage log (B3, idea 15; GEAR_READS)
   policy: 'insurance', // policy:<id>
   log: 'tcnotes',      // log:<id>   a timecode log with its notes and script
 });
@@ -121,6 +122,7 @@ export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:mai
 export const MONEY_SPLIT = freeze({
   booking: { into: 'bmoney', fields: ['quote', 'invoice', 'quoteGoneAt', 'invoiceGoneAt', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'], rentals: ['cost'], licences: ['cost'] } },
   crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
+  gear: { into: 'gmoney', fields: [], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost)
 });
 // Fields that never leave the device for a team (§8.2 does the same for money, to a key of its own): a person's
 // emergency contact is for whoever keeps their card on their own phone. split() leaves them out of what is sealed and
@@ -153,6 +155,10 @@ export const ROLE_READS = 2;
 // which a freelancer or guest the booking is shared with is given (js/org/shares.js). Sent only once every admin's and
 // member's device of the team says so; until then a booking's room is sealed with the Bookings key as before (§9.1).
 export const ROOM_READS = 3;
+// …then this (B3, idea 15): an equipment item's money part (`gmoney:<gear id>`: the costs in its maintenance and damage
+// log, MONEY_SPLIT.gear). An older Vdex refuses a kind it does not know, so a cost is written only once every admin's and
+// member's device of the team says it reads it (space.js gearReady); until then a log entry has no cost.
+export const GEAR_READS = 4;
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)

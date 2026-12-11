@@ -96,7 +96,9 @@ const KIND = {
   // A person's emergency contact (emergencyName, emergencyPhone) is PRIVATE (proto.js): split.js never sends it.
   crew: kind({ id, name: line, role: line, phone: line, email: line, link: line, notes: text, shared, updatedAt: stamp }, ['id']),
   gear: kind({ id, name: line, category: line, value: num, serial: line, qty: num, notes: text, location: line, purchased: date, warranty: date, firmware: line, serviceEvery: num, description: text,
-    log: rows({ date, kind: line, cost: num, note: text }), shared, updatedAt: stamp }, ['id']),
+    log: rows({ date, kind: line, cost: num, note: text, by: line, bookingId: line, photo: or(nil, obj({ thumb: str(16000), room: line, msg: line })) }), shared, updatedAt: stamp,
+    // (B3, idea 15: its condition, who set it and why, and its service reminders; js/org/upkeep.js)
+    condition: line, conditionNote: text, conditionAt: stamp, conditionBy: line, serviceDue: date, serviceDays: num, serviceUses: num }, ['id']),
   kit: kind({ id, name: line, description: text, gear: ids(), gearQty: map(num), notes: text, shared, updatedAt: stamp }, ['id']),
   venue: kind({ id, name: line, type: line, address: text, geo: or(nil, obj({ lat: num, lon: num })), contact: line, phone: line, email: line, perms: map(scalar, 200), rules: text, permit: line, permitNotes: text,
     access: text, parking: text, power: text, hospital: text, mapLink: line, checked: date, notes: text, shared, updatedAt: stamp }, ['id']),
@@ -114,6 +116,7 @@ const KIND = {
   bmoney: kind({ quote: doc, invoice: doc, quoteGoneAt: stamp, invoiceGoneAt: stamp, budget: or(nil, obj({ lines: rows({ desc: text, cat: line, unit: line, qty: num, rate: num, actual: num, supplier: line, note: text }), updatedAt: stamp })),
     rows: only(Object.fromEntries(Object.entries(MONEY_SPLIT.booking.rows).map(([list, fields]) => [list, moneyRows(fields)]))), updatedAt: stamp }, [], true),
   cmoney: kind({ rate: num, rateUnit: str(20), updatedAt: stamp }, [], true),
+  gmoney: kind({ rows: only({ log: moneyRows(['cost']) }), updatedAt: stamp }, [], true), // (B3, idea 15)
 };
 // Rules a table cannot say.
 const MORE = {

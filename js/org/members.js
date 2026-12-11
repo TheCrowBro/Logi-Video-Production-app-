@@ -353,8 +353,8 @@ export function noticesCard(team, redraw, extra = []) {
 const stillThere = (team, did) => team.members().some(m => m.devices.some(d => d.did === did));
 // A conflict (§8.6): this device's value stood; theirs is shown and can be put back, field by field. Several on one
 // record add up (the engine keeps them together), and two tabs of one browser can meet too: the later tab's value stands.
-const KIND_NAME = { booking: 'a booking', crew: 'a crew member', gear: 'an item of equipment', kit: 'a kit', venue: 'a venue', policy: 'an insurance policy', log: 'a timecode log', tpl: 'a project template', chk: 'the checklist templates', bmoney: 'a booking’s money', cmoney: 'a crew member’s rate', billing: 'the billing settings', pricelist: 'the price list', team: 'the team’s details', dir: 'a member’s details', dev: 'a device’s name', role: 'a crew role' };
-const LIST_OF = { booking: 'bookings', crew: 'crew', gear: 'gear', kit: 'kits', venue: 'venues', policy: 'insurance', log: 'logs', tpl: 'projectTemplates', bmoney: 'bookings', cmoney: 'crew' };
+const KIND_NAME = { booking: 'a booking', crew: 'a crew member', gear: 'an item of equipment', kit: 'a kit', venue: 'a venue', policy: 'an insurance policy', log: 'a timecode log', tpl: 'a project template', chk: 'the checklist templates', bmoney: 'a booking’s money', cmoney: 'a crew member’s rate', gmoney: 'an item’s maintenance costs', billing: 'the billing settings', pricelist: 'the price list', team: 'the team’s details', dir: 'a member’s details', dev: 'a device’s name', role: 'a crew role' };
+const LIST_OF = { booking: 'bookings', crew: 'crew', gear: 'gear', kit: 'kits', venue: 'venues', policy: 'insurance', log: 'logs', tpl: 'projectTemplates', bmoney: 'bookings', cmoney: 'crew', gmoney: 'gear' };
 function recordName(team, rid) {
   const [kind, id] = String(rid).split(/:(.*)/s), list = team.db && team.db[LIST_OF[kind]], r = Array.isArray(list) ? list.find(x => x && x.id === id) : null;
   const title = r && (r.title || r.name || r.label);
