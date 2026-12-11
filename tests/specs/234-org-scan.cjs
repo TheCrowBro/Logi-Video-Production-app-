@@ -18,7 +18,8 @@ async function joinAs(org, a, d, email, pages, more) {
   return inv.mid;
 }
 const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => false); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 100)); } };
-const gearPage = async d => { await d.page.evaluate(() => window.logiGo('gear')); await until(() => d.page.evaluate(() => !!document.querySelector('.org-gear-ops'))); };
+// (the team's shell is opened as the app opens it, so the Equipment page reaches js/org/gear-ops.js through window.logiHook)
+const gearPage = async d => { await d.page.evaluate(async () => { if (!window.logiHook) await (await import('./js/org/shell.js')).open(O.team); await window.logiGo('gear'); }); await until(() => d.page.evaluate(() => !!document.querySelector('.org-gear-ops'))); };
 const pull = d => d.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); });
 // A stand-in camera and BarcodeDetector: what the "camera" sees is window.__seen; getUserMedia calls are counted.
 const fakeCamera = () => {
@@ -34,7 +35,7 @@ const fakeCamera = () => {
     const a = await B.device(browser), b = await B.device(browser), g = await B.device(browser), o = await B.device(browser);
     await B.startTeam(org, a, 'ada.gscan@example.com');
     const bea = await B.joinTeam(org, a, b, 'bea.gscan@example.com', ['gear']);
-    await joinAs(org, a, g, 'gus.gscan@example.com', ['gear'], { role: 'guest', days: 5 });
+    await joinAs(org, a, g, 'gus.gscan@example.com', ['gear'], { role: 'guest', days: 30 } /* (far from its end: no reminder sheet) */);
     await B.startTeam(org, o, 'oz.gscan@example.com'); // another team
     const codes = await a.page.evaluate(async () => { O.store.update(d => { for (const [id, n] of [['g1', 'FX6 body'], ['g2', 'Aputure 600d']]) d.gear.push({ id, name: n, category: 'Camera', qty: 1, updatedAt: Date.now() }); }); const C = await import('./js/org/checkout.js'); const its = C.ensureLabels(['g1', 'g2']); await O.settle(); return its.map(C.labelOf); });
     const other = await o.page.evaluate(async () => { O.store.update(d => { d.gear.push({ id: 'x1', name: 'Their camera', category: 'Camera', qty: 1, updatedAt: Date.now() }); }); const C = await import('./js/org/checkout.js'); const c = C.labelOf(C.ensureLabels(['x1'])[0]); await O.settle(); return c; });

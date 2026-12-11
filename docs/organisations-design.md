@@ -3520,8 +3520,9 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
 ### 15.9 Gear check-out, labels and scan (B3a, ideas 1 and 16)
 
 `js/org/checkout.js`, `gear-ops.js` (+ `gear-ops.css`), `labels.js`, `scan.js` and `js/gear-ticks.js` (specs 230 to
-235). `js/pages/gear.js` draws the Equipment page as before and, in a team only, fetches `gear-ops.js` after each draw
-(one line, 130 bytes of start-up: spec 50 and spec 134's BASE say so); everything else is fetched when used.
+235). `js/pages/gear.js` draws the Equipment page as before and calls `window.logiHook('gear', root)` after each draw
+(one line, 91 bytes of start-up: spec 50 and spec 134's BASE say so); only a team's shell answers it, by fetching
+`gear-ops.js` (no start-up module imports js/org/, spec 140). Everything else is fetched when used.
 
 - **Fields on the team's gear record** (shape-checked in `shape.js`; an older Vdex lets them through as plain data,
   §8.6): `out` `{ id, to, at, due, bk, by }` or null (who has it now: a member id, since when, the day due back, the

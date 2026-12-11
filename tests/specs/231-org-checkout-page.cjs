@@ -21,7 +21,8 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
 const cardText = (d, id) => d.page.evaluate(i => { const c = document.querySelector(`.gear-card[data-id="${i}"] .org-gout`); return c ? c.innerText : ''; }, id);
 const sheetText = d => d.page.evaluate(() => { const s = [...document.querySelectorAll('.sheet')].pop(); return s ? s.innerText : ''; });
 const clickText = (d, text) => d.page.evaluate(t => { const b = [...[...document.querySelectorAll('.sheet')].pop().querySelectorAll('button')].find(x => x.textContent.trim().startsWith(t)); if (b) b.click(); return !!b; }, text);
-const gearPage = async d => { await d.page.evaluate(() => window.logiGo('gear')); await until(() => d.page.evaluate(() => !!document.querySelector('.org-gear-ops'))); };
+// (the team's shell is opened as the app opens it, so the Equipment page reaches js/org/gear-ops.js through window.logiHook)
+const gearPage = async d => { await d.page.evaluate(async () => { if (!window.logiHook) await (await import('./js/org/shell.js')).open(O.team); await window.logiGo('gear'); }); await until(() => d.page.evaluate(() => !!document.querySelector('.org-gear-ops'))); };
 
 (async () => {
   let org = null; const browser = await chromium.launch();
@@ -30,7 +31,7 @@ const gearPage = async d => { await d.page.evaluate(() => window.logiGo('gear'))
     const a = await B.device(browser), b = await B.device(browser), g = await B.device(browser);
     await B.startTeam(org, a, 'ada.gpage@example.com');
     const bea = await B.joinTeam(org, a, b, 'bea.gpage@example.com', ['gear', 'bookings']);
-    await joinAs(org, a, g, 'gus.gpage@example.com', ['gear'], { role: 'guest', days: 5 });
+    await joinAs(org, a, g, 'gus.gpage@example.com', ['gear'], { role: 'guest', days: 30 } /* (far from its end: no reminder sheet) */);
     await a.page.evaluate(async () => {
       O.store.update(d => {
         for (const [id, n] of [['g1', 'FX6 body'], ['g2', 'Aputure 600d'], ['g3', 'Sennheiser MKH 416'], ['g4', 'Sachtler tripod']]) d.gear.push({ id, name: n, category: 'Camera', qty: 1, value: 4000, updatedAt: Date.now() });

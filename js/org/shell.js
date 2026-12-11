@@ -288,7 +288,7 @@ function everythingButton() {
 }
 // window.logiHook(name, …): 'booking' (root, b, go) where a booking's page is drawn: the Chat button with its count,
 // and the line that says when the booking will be archived; 'booking-row' (el, b) for each booking's row in the
-// lists: its unread count. Nothing while the personal space shows.
+// lists: its unread count; 'gear' (root) after the Equipment page is drawn (B3a). Nothing while the personal space shows.
 function hook(what, ...a) {
   try {
     if (!shown()) return;
@@ -300,6 +300,9 @@ function hook(what, ...a) {
       // (a department's people onto its crew: B2, idea 8, while the team has departments and this member has Crew)
       const dep = team.depts && team.depts().length && team.can('crew') && team.can('edit') ? h('button', { class: 'btn ghost org-dept-add', type: 'button', onclick: () => import('./depts.js').then(d => d.addSheet(team, b), () => toast('Departments ' + MISSING)) }, 'Add a department') : null;
       root.append(h('div', { class: 'org-booking' }, line, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
+    } else if (what === 'gear') {
+      // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
+      const [root] = a; if (root) import('./gear-ops.js').then(m => m.decorate(root), e => console.warn('org:', e));
     } else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
