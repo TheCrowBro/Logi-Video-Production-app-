@@ -312,6 +312,17 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     if (!/^§\d/.test(e.sec)) failures.push(`${id}: no design section`);
   }
   ok('every promise has a design section and code behind it, and every number it gives is the one the code uses', failures.length === 0, failures.join(' | '));
+  // B3's sections were renumbered as its tracks merged (15.9 check-out, 15.10 double-booking, 15.11 the maintenance log,
+  // 15.12 the reports): each of its files, its specs and its promises in the map must still point at its own section.
+  { const heads = new Map([...src('docs/organisations-design.md').matchAll(/^### (15\.\d+) (.*)$/gm)].map(m => [m[1], m[2]]));
+    const TOPIC = [[/checkout|labels|scan|gear-ops|23\d-org/, /check-out/], [/clash|240-org/, /Double-booking/], [/upkeep|241-org/, /maintenance/], [/asset-report|use-report|reports|25\d-org/, /^Reports/]];
+    const SPECS = __dirname, read = f => (f.startsWith('tests/specs/') ? fs.readFileSync(SPECS + '/' + f.slice(12), 'utf8') : src(f));   // (ROOT is the app, without its tests)
+    const files = [...fs.readdirSync(ROOT + '/js/org').map(f => 'js/org/' + f), ...fs.readdirSync(SPECS).map(f => 'tests/specs/' + f)].filter(f => /\.c?js$/.test(f));
+    const wrong = [];
+    for (const f of files) { const topic = TOPIC.find(([re]) => re.test(f)); if (!topic) continue;
+      for (const m of read(f).split('\n').slice(0, 4).join(' ').matchAll(/organisations-design\.md §(15\.\d+)/g)) if (!topic[1].test(heads.get(m[1]) || '')) wrong.push(`${f}: §${m[1]} is "${heads.get(m[1])}"`); }
+    for (const [id, re] of [['gear-checkout', /check-out/], ['gear-labels', /check-out/], ['gear-camera', /check-out/], ['asset-report', /^Reports/]]) for (const n of MAP[id].sec.match(/15\.\d+/g) || []) if (!re.test(heads.get(n) || '')) wrong.push(`${id}: §${n} is "${heads.get(n)}"`);
+    ok('B3\'s files, specs and promises name their own sections of the design (check-out, double-booking, the maintenance log, the reports)', wrong.length === 0 && heads.size >= 11, wrong.join(' | ')); }
   // What the server keeps, read from team.mjs: every table, and every key of its kv table, has a row in section 3. What
   // destroy() does not empty at once (the tables outside its list, and every kv key but the deletion's own marks) is
   // kept a week longer after the admin deletes the team: its row says so, and section 6 names it.

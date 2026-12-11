@@ -167,6 +167,7 @@ export const monthsLater = (iso, n) => { const d = parseISO(iso), first = new Da
 export const lastService = g => (g.log || []).filter(e => ['service', 'clean', 'calibration', 'check'].includes(e.kind) && e.date).map(e => e.date).sort().pop() || '';
 export const serviceDue = g => { const every = Number(g.serviceEvery) || 0; if (!every) return ''; const from = lastService(g) || g.purchased; return from ? monthsLater(from, every) : ''; };
 export function serviceState(g) {
+  if (g.condition === 'retired') return []; // (retired in a team: B3b)
   const out = [], due = serviceDue(g), today = todayISO();
   if (due && due <= today) out.push({ level: 'due', text: `Service overdue (was due ${fmtShort(due)})` });
   else if (due && daysUntil(due) <= 30) out.push({ level: 'soon', text: `Service due ${fmtShort(due)}` });

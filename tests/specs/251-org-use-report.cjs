@@ -1,4 +1,4 @@
-// Vdex for Organisations, how things are used (B3, idea 6; docs/organisations-design.md §15.10). For a chosen period,
+// Vdex for Organisations, how things are used (B3, idea 6; docs/organisations-design.md §15.12). For a chosen period,
 // worked out on the device from the records it holds: gear days booked and checked out per item and category (most
 // and least used, idle items), crew days per person and per department, bookings per month and by status; tables, small
 // bar charts drawn in SVG, and a CSV. The admin sees everything; a member only the parts their pages give; a freelancer
@@ -62,8 +62,8 @@ const DB = {
     ok('without Equipment or Crew among the pages, those parts are not worked out at all', U.bare.gear === null && U.bare.crew === null && U.bare.n === 4, U.bare);
     ok('a period counts both its days', U.span.join() === '30,0', U.span);
     const lines = U.csv.replace(/^﻿/, '').split('\r\n');
-    ok('the CSV holds the months, statuses, items, categories, people and departments', lines[0].startsWith('How things are used,2026-04-01 to 2026-04-30,30 days') && lines.includes('2026-04,4') && lines.includes('Item,Category,Quantity,Days booked,Days checked out,Use %') && lines.includes('Ann,DoP,4,2') && lines.includes('Camera dept,2,4'), lines);
-    ok('…an item name a spreadsheet would run as a formula is saved as text', lines.includes("'=Panel,Lighting,4,6,0,5"), lines.filter(l => /Panel/.test(l)));
+    ok('the CSV holds the months, statuses, items, categories, people and departments', lines[0].startsWith('How things are used,2026-04-01 to 2026-04-30,30 days') && lines.includes('2026-04,4') && lines.includes('Item,Category,Quantity,Days booked,Days checked out,Use %,Days checked out counted from') && lines.includes('Ann,DoP,4,2') && lines.includes('Camera dept,2,4'), lines);
+    ok('…an item name a spreadsheet would run as a formula is saved as text', lines.includes("'=Panel,Lighting,4,6,0,5,"), lines.filter(l => /Panel/.test(l)));
     ok('the chart: a bar for each row, each with its own tooltip, scaled to the largest; a long name shortened on the bar only', U.chart.bars === 2 && U.chart.titles[0] === 'A very long name for a bar: 4' && U.chart.widths[1] === 0 && U.chart.widths[0] > 100 && U.chart.label === 'chart', U.chart);
 
     /* ---- days checked out are counted the same in every time zone, east of UTC+12 too ---- */
@@ -80,6 +80,24 @@ const DB = {
     }
     ok('an item out from 1 to 10 December counts 10 days wherever the device is (and 11 across a change of clocks)', Object.values(zones).every(v => v === '10,11'), zones);
 
+    /* ---- an item's check-out history keeps its newest 50 entries (B3a): days out before them are not known ---- */
+    const busy = await b.page.evaluate(async () => {
+      const M = await import('./js/org/use-report.js'), at = (d, h) => new Date(d + 'T' + String(h).padStart(2, '0') + ':00:00').getTime();
+      const day = k => { const d = new Date(Date.UTC(2026, 2, 3 + k)); return d.toISOString().slice(0, 10); };
+      // its oldest kept entry is a check-in whose check-out was trimmed; then 24 days out and back; then out since 27 March
+      const log = [{ id: 'i0', a: 'in', at: at('2026-03-02', 12) }];
+      for (let k = 0; k < 24; k++) log.push({ id: 'o' + k, a: 'out', at: at(day(k), 9) }, { id: 'n' + k, a: 'in', at: at(day(k), 17) });
+      log.push({ id: 'last', a: 'out', at: at('2026-03-27', 9) });
+      const db = { gear: [{ id: 'busy', name: 'Busy cam', category: 'Camera', qty: 1, outLog: log, out: { id: 'last', to: 'm1', at: at('2026-03-27', 9) } }, { id: 'calm', name: 'Calm cam', category: 'Camera', qty: 1, outLog: [{ id: 'x', a: 'out', at: at('2026-02-02', 9) }, { id: 'y', a: 'in', at: at('2026-02-04', 9) }] }], bookings: [], crew: [] };
+      const U = M.usage(db, { from: '2026-01-01', to: '2026-03-31', now: at('2026-03-28', 12), gear: true });
+      const later = M.usage(db, { from: '2026-03-05', to: '2026-03-31', now: at('2026-03-28', 12), gear: true });
+      const it = (u, id) => u.gear.items.find(i => i.id === id);
+      return { n: log.length, busy: it(U, 'busy'), calm: it(U, 'calm'), later: it(later, 'busy'), csv: M.useCsv(U).replace(/^\ufeff/, '').split('\r\n') };
+    });
+    ok('an item whose kept history starts with a check-in counts that day out too (its check-out was trimmed, not undone)', busy.n === 50 && busy.busy.out === 27, busy.busy);
+    ok('…and says its days out are counted from its oldest kept entry when the period starts before it; an item with all its history, or a period within it, says nothing', busy.busy.outFrom === '2026-03-02' && busy.calm.outFrom === '' && busy.later.outFrom === '', [busy.busy, busy.calm, busy.later]);
+    ok('…the CSV says so for that item', busy.csv.includes('Item,Category,Quantity,Days booked,Days checked out,Use %,Days checked out counted from') && busy.csv.includes('Busy cam,Camera,1,0,27,0,2026-03-02') && busy.csv.includes('Calm cam,Camera,1,0,3,0,'), busy.csv.filter(l => /cam|Item/.test(l)));
+
     /* ---- who gets it ---- */
     const may = await b.page.evaluate(async () => {
       const r = await import('./js/org/reports.js'), M = await import('./js/org/use-report.js');
@@ -93,8 +111,9 @@ const DB = {
     ok('nothing of it is fetched before it is opened', !loaded.some(p => /use-report\.js$/.test(p)), loaded.filter(p => /report/.test(p)));
     await a.page.evaluate(async src => {
       const db = src, today = new Date(), iso = d => d.toISOString().slice(0, 10), back = n => iso(new Date(today.getTime() - n * 864e5));
+      const busy = [{ id: 'i0', a: 'in', at: Date.parse(back(50) + 'T12:00:00') }]; for (let k = 49; k > 24; k--) busy.push({ id: 'o' + k, a: 'out', at: Date.parse(back(k) + 'T09:00:00') }, { id: 'n' + k, a: 'in', at: Date.parse(back(k) + 'T17:00:00') });
       O.store.update(d => {
-        d.gear.push(...db.gear.map(g => ({ id: g.id, name: 'TEAM-SECRET ' + g.name, category: g.category, qty: g.qty })));
+        d.gear.push(...db.gear.map(g => ({ id: g.id, name: 'TEAM-SECRET ' + g.name, category: g.category, qty: g.qty })), { id: 'busy', name: 'TEAM-SECRET Busy cam', category: 'Camera', qty: 1, outLog: busy });
         d.crew.push(...db.crew.map(c => ({ ...c })));
         d.bookings.push({ id: 'r1', title: 'TEAM-SECRET recent', date: back(10), endDate: back(8), status: 'Confirmed', gear: ['cam'], crew: ['c1'] }, { id: 'r2', title: 'TEAM-SECRET recent 2', date: back(3), status: 'Enquiry', crew: ['c2'] });
       });
@@ -106,6 +125,7 @@ const DB = {
     await a.page.click('[data-report="use"]');
     await a.page.waitForSelector('.org-rep svg.org-rep-chart', { timeout: 15000 });
     const adminSees = await a.page.evaluate(() => ({ heads: [...document.querySelectorAll('.org-rep h3')].map(x => x.textContent), text: document.querySelector('.org-rep').innerText, missing: !!document.querySelector('[data-missing]') }));
+    ok('…and is told whose days out are counted from a later day than the period\'s first, and from when', /Days out are counted from the oldest check-out history an item keeps/.test(adminSees.text) && /TEAM-SECRET Busy cam from /.test(adminSees.text), adminSees.text.slice(0, 1500));
     ok('the admin sees bookings, equipment and crew for the last three months', adminSees.heads.join('|') === 'Bookings (2)|Equipment|Crew' && /TEAM-SECRET FX6/.test(adminSees.text) && /Ann/.test(adminSees.text) && !adminSees.missing, adminSees);
     // a period chosen
     await a.page.fill('input[data-period="from"]', '2001-01-01'); await a.page.dispatchEvent('input[data-period="from"]', 'change'); await a.page.fill('input[data-period="to"]', '2001-12-31');

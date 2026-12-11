@@ -19,7 +19,26 @@ const state = (d, id) => d.page.evaluate(async i => {
 }, id);
 const tick = () => new Promise(r => setTimeout(r, 30));
 
+// B3b's condition (condition, conditionNote, conditionAt, conditionBy and conditionSigned) is one signed set, as `out`
+// is: set on both sides while offline, the later one stands whole (who, why, when and its signature), never one set
+// with another's writer or device, and nothing about it is noted to settle (its damage entries in the log stay both).
+async function conditionMerge() {
+  const { merge3 } = await import(path.join(ROOT, 'js/org/merge3.js'));
+  const COND = ['condition', 'conditionNote', 'conditionAt', 'conditionBy', 'conditionSigned'];
+  const set = (c, note, at, by, dev, hn, sig) => ({ condition: c, conditionNote: note, conditionAt: at, conditionBy: by, conditionSigned: { dev, hn, sig } });
+  const pick = o => JSON.stringify(COND.map(k => o[k]));
+  const base = { id: 'g1', name: 'Lens', ...set('ok', '', 100, 'M1', 'dA', 5, 'sig0'), log: [], updatedAt: 1 };
+  const m1 = set('repair', 'cracked', 300, 'M1', 'dA', 5, 'sigA1'), m2 = set('retired', 'write off', 200, 'M2', 'dB', 7, 'sigB1');
+  const mine = { ...base, ...m1, log: [{ id: 'e1', kind: 'damage', note: 'cracked' }], updatedAt: 3 }, theirs = { ...base, ...m2, log: [{ id: 'e2', kind: 'other', note: 'write off' }], updatedAt: 2 };
+  const r1 = merge3('gear', base, mine, theirs), r2 = merge3('gear', base, theirs, mine);
+  ok('merge3: a condition set on both sides while offline stands whole, the later one (who, why and its signature together), whichever device merges', pick(r1.merged) === pick(m1) && pick(r2.merged) === pick(m1), [r1.merged, r2.merged]);
+  ok('…with nothing about it noted to settle, and both damage entries kept in the log', !r1.conflicts.concat(r2.conflicts).some(c => COND.includes(c.path[0])) && r1.merged.log.length === 2, [r1.conflicts, r2.conflicts]);
+  const r3 = merge3('gear', base, { ...base, name: 'Lens B' }, theirs);
+  ok('…a condition set on one side only is taken whole from that side, beside the other side\'s change', pick(r3.merged) === pick(m2) && r3.merged.name === 'Lens B' && !r3.conflicts.length, r3);
+}
+
 (async () => {
+  try { await conditionMerge(); } catch (err) { console.log('FAIL the condition merge crashed — ' + ((err && err.stack) || err)); }
   let org = null; const browser = await chromium.launch();
   try {
     org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: B.LIMITS });

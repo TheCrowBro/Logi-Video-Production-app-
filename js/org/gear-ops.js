@@ -15,6 +15,9 @@ const teamOf = () => (window.vdexTeam && window.vdexTeam.team) || current() || n
 const nameOf = (T, mid) => { const m = mid && T.member(mid); return (m && (m.name || m.email)) || (T.me.role === 'guest' || T.me.role === 'freelancer' ? 'a team member' : 'someone no longer in the team'); };
 const dayOf = at => (at ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
 const ymd = at => { const d = new Date(at); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+// An item's condition (B3b, js/org/upkeep.js), read defensively: "In repair: why" or "Retired: why", or '' while in use.
+// Checking out such an item is asked first, never forbidden.
+export const conditionWords = g => { const c = g && (g.condition === 'repair' || g.condition === 'retired') ? g.condition : ''; return c ? (c === 'repair' ? 'In repair' : 'Retired') + (g.conditionNote ? ': ' + String(g.conditionNote).split('\n')[0].slice(0, 120) : '') : ''; };
 // "With Bea since 3 Dec · due back Fri 12 Dec", the words the card, the lists and the scan say.
 export function outWords(T, g) {
   const s = C.stateOf(g); if (!s) return '';
@@ -76,8 +79,11 @@ export function outSheet(T, ids, title, { bk = '', onDone } = {}) {
   };
   const due = h('input', { id: 'org-out-due', type: 'date', min: todayISO() });
   bkBox.onchange = fill;
+  const bad = ids.map(id => store.byId('gear', id)).filter(g => conditionWords(g));   // in repair or retired: asked first
+  const anyway = bad.length ? h('input', { id: 'org-out-anyway', type: 'checkbox', onchange: () => { go.disabled = !anyway.checked; } }) : null;
   const go = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     if (!who.value) { toast('Choose who takes it.'); return; }
+    if (anyway && !anyway.checked) { anyway.focus(); return; }
     if (!T.gate()) return;
     go.disabled = true;
     const done = await C.checkOut(T, ids, { to: who.value, due: due.value || '', bk: bkBox.value || '' }).finally(() => { go.disabled = false; });
@@ -86,11 +92,13 @@ export function outSheet(T, ids, title, { bk = '', onDone } = {}) {
   } }, ids.length > 1 ? `Check out ${ids.length} items` : 'Check out');
   const s = sheet('Check out: ' + title, h('div', { class: 'stack org-gear-sheet' },
     ids.length > 1 && h('p', { class: 'muted small' }, ids.map(id => (store.byId('gear', id) || {}).name).filter(Boolean).join(', ')),
+    anyway && h('div', { class: 'warn small org-out-cond', role: 'note' }, h('p', null, bad.map(g => `⚠ ${g.name}: ${conditionWords(g)}`).join(' · ')),
+      h('label', { class: 'check' }, anyway, ' Check out all the same')),
     books.length > 0 && h('div', { class: 'field wide' }, h('label', { for: 'org-out-bk' }, 'For a booking'), bkBox),
     h('div', { class: 'field wide' }, h('label', { for: 'org-out-to' }, 'Who takes it'), who),
     h('div', { class: 'field wide' }, h('label', { for: 'org-out-due' }, 'Due back (optional)'), due),
     h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'))), { dismissOnBackdrop: false });
-  fill();
+  fill(); if (anyway) go.disabled = true;
   return s;
 }
 

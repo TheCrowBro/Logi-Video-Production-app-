@@ -3556,9 +3556,15 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   links (`js/qr.js`, lazy, no new bytes); a code can always be typed (`readCode()` takes O for 0, I and L for 1, any
   case, spaces and dashes). The code is looked up in this device's copy of the team's gear, so a scan works offline
   and its change waits in the outbox (§8.8). Pictures never leave the device.
+- **In repair or retired** (the condition of §15.11). The scan says it, with why; Check out to me then asks first
+  (Check out all the same, or Cancel), and the Check out… sheet (an item, a kit, a booking's gear) names each such item
+  and keeps Check out until "Check out all the same" is ticked. Asked, never forbidden: a repair may be checked out to
+  whoever takes it to be mended (`gear-ops.js` `conditionWords`, spec 234).
 - **Gear lists ticked on screen.** `js/gear-ticks.js`, with a booking's gear list (personal and team): Out and In for
   each item, kept on the booking as `gearTicks { out: { <gear id>: time }, in: { … } }` (merged key by key, §8.6). In a
-  team, Scan to tick ticks the scanned item as a tap does: Out first, then In.
+  team, Scan to tick ticks the scanned item as a tap does: Out first, then In. Only a viewer whose change to the booking
+  the team takes ticks (an admin, or a member with Bookings, while the team takes changes): a guest sees the ticks as
+  status, with no Scan to tick, and `setTick`/`tickNext` answer false without writing (spec 235).
 - **Cost.** No route and no server work of its own: a check-out is one item of an ordinary push, within the write
   budget (§10.8); an item's history adds at most about 16 KB to its sealed record, within the team's text quota.
 
@@ -3599,7 +3605,10 @@ and 134's numbers raised with a note). The personal Vdex's service log is untouc
   the sync's `stateAt`) and the device is the member's that `by` names; otherwise "writer not confirmed". An entry changed
   after it was written no longer checks: entries stay as written, or are removed. Checked on the device as the log is
   shown (a few signatures, cached); nothing new on the server. An older Vdex takes the field as any other it does not
-  know.
+  know. The condition's five fields (with `conditionSigned`) are one signed set: `merge3()` (§8.6) never merges them
+  field by field. Set on both sides while offline, the later one (`conditionAt`; the same time: mine) stands whole, and
+  nothing about it is left to settle, so the writer named is the one whose signature it carries (each side's `damage`
+  entry stays in the log, which merges by id; spec 236).
 - **Costs are money**: `MONEY_SPLIT.gear` moves each entry's `cost` into the item's money part `gmoney:<gear id>` under
   the Money key, so a member without Money, a guest or a freelancer never holds it, and a cost in the core is dropped
   and said (as a booking's). An older Vdex refuses a kind it does not know, so a device's record says `reads: 4`
@@ -3617,9 +3626,12 @@ and 134's numbers raised with a note). The personal Vdex's service log is untouc
   chat's sealed files (`files.upload`), in a message in the booking's chat (from a booking) or the general chat; the
   entry keeps the message's room and id and a thumbnail of at most 8,000 bytes (the newest 30 in a record).
 - **Reminders**: what is due by a date, every N days (from the last service, or the purchase), or every N uses (bookings
-  with the item, not cancelled or archived, that ended since the last service) is said on the item's card and in a
+  with the item, not cancelled, that ended since the last service; an archived one is a finished job and counts, as
+  in the utilisation report) is said on the item's card and in a
   notice on the Equipment page (with what is in repair); an admin is told by a toast as the team opens, at most every
-  three days. Equipment in repair or retired is said on a booking (§15.10).
+  three days. A retired item is due for nothing: `serviceState` in `js/pages/gear.js` (the months) says nothing of one
+  either (72 start-up bytes, spec 50 and 134's numbers raised with a note), so the card, the page's 🔧 Due line, the
+  log and the admins' toast agree. Equipment in repair or retired is said on a booking (§15.10).
 
 ### 15.12 Reports: insurance and assets, and how things are used (B3c, ideas 22 and 6)
 
@@ -3646,11 +3658,18 @@ the team's records it holds: no route, no request and nothing stored on the serv
   freelancer or guest. For a period (Last 30 days, Last 3 months, the default, This year, Last 12 months, or two days):
   bookings per month (a booking running into the period counts in its first month) and by status; with Equipment, each
   item's days booked (each unit a booking takes, a cancelled booking none, clipped to the period), its days checked out
-  (track B3a's `outLog`, each `out` until the next `in`, and `out` still held until now; read defensively) and its use
+  (track B3a's `outLog`, each `out` until the next `in`, and `out` still held until now; read defensively; a history
+  that starts with an `in`, its `out` trimmed, counts that day) and its use
   (days booked against the period's days for every unit owned), by item and by category, the five most and least used
   and the idle items; with Crew, each crew card's days and bookings, and each department's person-days (its crew group,
   §15.6). A part the member's pages do not give is not worked out, and the sheet says which. Small horizontal bar charts
   drawn in SVG (`bars()`: one colour, a tooltip a bar, the numbers in the table beside), and a CSV. No money.
+  The check-out history keeps an item's newest 50 entries (`HISTORY`, §15.9), so for a busy item it may not reach the
+  period's first day: when it is full and its oldest entry is later, the item's days out are counted from that day
+  (`outFrom`), and the sheet (a line naming each such item and its day) and the CSV (a column) say so (spec 251). A
+  tally of days out kept on the item was weighed and left out: it would be a new unsigned field that an older Vdex's
+  check-ins never add to, that two devices checking in offline would both add to (a conflict in the record's notice),
+  and that any member could change; the history it would stand for is signed entry by entry.
 - **Money.** What was paid and what an item is worth are drawn and saved only where the device holds Money (an admin's
   always does): without it the report has no figure, the CSV no money column. `price` is kept on the gear record, under
   the Equipment key, as `value` is (§8.2: equipment values are not Money), so anyone holding Equipment can read both;

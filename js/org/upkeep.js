@@ -22,7 +22,6 @@ export const CONDITIONS = [['ok', 'In use'], ['repair', 'In repair'], ['retired'
 export const KINDS = [...LOG_KINDS.filter(k => k[0] !== 'other'), ['damage', '⚠️ Damage'], ['other', '📝 Other']];
 const kindLabel = k => (KINDS.find(x => x[0] === k) || KINDS[KINDS.length - 1])[1];
 export const conditionOf = g => (g && (g.condition === 'repair' || g.condition === 'retired') ? g.condition : 'ok');
-const DEAD = ['Cancelled', 'Archived'];
 const holdDelete = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el); // (a page on an older build: tools/compat-any.mjs)
 const THUMB = 8000;            // bytes of a photo's thumbnail kept in the entry (the record holds the last PHOTOS of them)
 const PHOTOS = 30;
@@ -66,10 +65,12 @@ function signedBy(T, gid, o, fields, mid, s, redraw) {
   return '';
 }
 
-// How many times an item went out since its last service: bookings with it (not cancelled or archived) that are over.
+// How many times an item went out since its last service: bookings with it that are over, a cancelled one not counted.
+// (Archived is the last stage of a finished job, so it counts, as in the utilisation report; clash.js leaves it out of
+// overlaps, where it is right to.)
 export function uses(g, bookings, today = todayISO()) {
   const since = lastService(g);
-  return bookings.filter(b => b && !DEAD.includes(b.status) && Array.isArray(b.gear) && b.gear.includes(g.id) && typeof b.date === 'string' && endOf(b) < today && (!since || endOf(b) > since)).length;
+  return bookings.filter(b => b && b.status !== 'Cancelled' && Array.isArray(b.gear) && b.gear.includes(g.id) && typeof b.date === 'string' && endOf(b) < today && (!since || endOf(b) > since)).length;
 }
 // reminders(g, bookings) → [{ level: 'due' | 'soon' | 'repair' | 'retired', text }]: the item's condition and the team's
 // reminders beyond the months gear.js counts (a date, every N days, every N uses).
@@ -85,7 +86,8 @@ export function reminders(g, bookings = [], today = todayISO()) {
   if (n > 0) { const u = uses(g, bookings, today); if (u >= n) out.push({ level: 'due', text: `Service due: used ${u} time${u === 1 ? '' : 's'} since the last service (every ${n})` }); else if (u === n - 1) out.push({ level: 'soon', text: `Service due after the next use (every ${n})` }); }
   return out;
 }
-// Everything due for an item, the months of gear.js included: what the admins are reminded of.
+// Everything due for an item, the months of gear.js included: what the admins are reminded of. (A retired item is due
+// for nothing: reminders() stops at it, and gear.js's serviceState says nothing of one.)
 export const dueOf = (g, bookings, today) => [...serviceState(g).filter(s => s.level === 'due'), ...reminders(g, bookings, today).filter(s => s.level === 'due')];
 
 /* ------------------------------------------------- writing ------------------------------------------------- */

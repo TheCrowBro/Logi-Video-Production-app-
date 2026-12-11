@@ -90,6 +90,34 @@ const fakeCamera = () => {
     t = await until(() => g.page.evaluate(() => { const r = document.querySelector('[data-scan-item]'); return r && r.innerText; }));
     const gb = await g.page.evaluate(() => document.querySelectorAll('[data-scan-in],[data-scan-me],[data-scan-to]').length);
     ok('a guest\'s scan finds the item and says who has it, with no Check in or Check out', !!t && /Aputure/.test(t) && gb === 0, { t, gb });
+    // ---- an item in repair or retired (B3b's condition): the scan says so, and a check-out asks first (it is not forbidden)
+    await b.page.evaluate(async () => { O.store.update(d => { const x = id => d.gear.find(y => y.id === id); Object.assign(x('g2'), { condition: 'repair', conditionNote: 'Lens mount cracked\nsecond line', updatedAt: Date.now() }); Object.assign(x('g1'), { condition: 'retired', conditionNote: '', updatedAt: Date.now() }); }); await O.settle(); });
+    await b.page.click('[data-gear-scan]');
+    await until(() => b.page.evaluate(() => !!document.querySelector('#org-scan-code')));
+    await b.page.fill('#org-scan-code', codes[1]);
+    await b.page.evaluate(() => document.querySelector('.org-scan-type button[type=submit]').click());
+    t = await until(() => b.page.evaluate(() => { const r = document.querySelector('[data-scan-item]'); return r && r.innerText; }));
+    ok('a scan of an item in repair says so, with why', !!t && /In repair: Lens mount cracked/.test(t) && !/second line/.test(t), t);
+    await b.page.click('[data-scan-me]');
+    const asked = await until(() => b.page.evaluate(async () => { const r = document.querySelector('[data-scan-anyway]'); const C = await import('./js/org/checkout.js'); return r && { text: document.querySelector('.org-scan-result').innerText, out: !!C.stateOf(O.store.byId('gear', 'g2')) }; }));
+    ok('…Check out to me asks first, and nothing is checked out until it is confirmed', !!asked && /in repair/i.test(asked.text) && /all the same/i.test(asked.text) && asked.out === false, asked);
+    await b.page.click('[data-scan-anyway]');
+    t = await until(() => b.page.evaluate(() => { const r = document.querySelector('[data-scan-item]'); return r && /With TEAM-SECRET bea/.test(r.innerText) && r.innerText; }));
+    ok('…and once confirmed it is checked out, still said to be in repair', !!t && /In repair/.test(t), t);
+    await b.page.keyboard.press('Escape');
+    await b.page.evaluate(async () => { (await import('./js/org/gear-ops.js')).outSheet(O.team, ['g1'], 'FX6 body'); });
+    await until(() => b.page.evaluate(() => !!document.querySelector('#org-out-to')));
+    const sh = await b.page.evaluate(() => { const go = [...document.querySelectorAll('.org-gear-sheet button')].find(x => /^Check out/.test(x.textContent)); return { text: document.querySelector('.org-gear-sheet').innerText, disabled: go.disabled, box: !!document.querySelector('#org-out-anyway') }; });
+    ok('the Check out… sheet of a retired item says so, and Check out waits for "Check out all the same" to be ticked', /Retired/.test(sh.text) && sh.box && sh.disabled === true, sh);
+    await b.page.check('#org-out-anyway');
+    await b.page.evaluate(() => [...document.querySelectorAll('.org-gear-sheet button')].find(x => /^Check out/.test(x.textContent)).click());
+    const went = await until(() => b.page.evaluate(async () => { const C = await import('./js/org/checkout.js'); return !!C.stateOf(O.store.byId('gear', 'g1')); }));
+    ok('…then it is checked out', !!went);
+    await b.page.evaluate(async () => { const C = await import('./js/org/checkout.js'); await C.checkIn(O.team, ['g1', 'g2']); O.store.update(d => { for (const x of d.gear) { x.condition = 'ok'; x.conditionNote = ''; x.updatedAt = Date.now(); } }); await O.settle(); });
+    const plain = await b.page.evaluate(async () => { (await import('./js/org/gear-ops.js')).outSheet(O.team, ['g1'], 'FX6 body'); await new Promise(r => setTimeout(r, 100)); const go = [...document.querySelectorAll('.org-gear-sheet button')].find(x => /^Check out/.test(x.textContent)); return { box: !!document.querySelector('#org-out-anyway'), disabled: go.disabled }; });
+    await b.page.evaluate(() => [...document.querySelectorAll('.org-gear-sheet button')].find(x => x.textContent === 'Cancel').click());
+    ok('…an item in use asks nothing', plain.box === false && plain.disabled === false, plain);
+
     // ---- the camera is slow to open (its decoder still loading): closing the sheet meanwhile, or tapping twice, leaves
     // no camera running
     await b.page.evaluate(() => {
