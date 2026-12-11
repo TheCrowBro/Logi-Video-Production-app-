@@ -5,7 +5,8 @@
 // Filtered by the day bought and by condition; saved as a spreadsheet (CSV) or printed from the print dialog.
 //
 // Worked out on this device from the team's own records: nothing new is asked of the server, and nothing is sent but
-// the links the admin makes (an item's or a kit's `policy`, an ordinary write of that record). Fetched by import() from
+// the links the admin makes (an item's or a kit's `policy`) and what was paid (`price`, typed in the Paid column), each
+// an ordinary write of that record. Fetched by import() from
 // the Team page's Reports card (js/org/reports.js) only when it is opened.
 //
 // Fields it reads: its own, `price` (what one was bought for) and `policy` (the id of the policy that covers it, on an
@@ -132,6 +133,20 @@ export function link(T, list, id, policy) {
   return true;
 }
 
+// setPrice(T, id, typed): what one of an item was bought for, entered in the report's Paid column ('' takes it away).
+// Only where the device holds Money, as the column is; one ordinary write of the item, as link() is.
+export function setPrice(T, id, typed) {
+  if (!may(T) || !T.can('money')) return false;
+  const g = (store.db.gear || []).find(x => x.id === id); if (!g) return false;
+  const n = String(typed ?? '').trim() === '' ? null : Number(typed);
+  if (n != null && !(Number.isFinite(n) && n >= 0 && n <= 1e9)) return false;
+  if ((amount(g.price) ?? null) === n) return true;
+  if (!T.gate()) return false;
+  const next = { ...g }; if (n == null) delete next.price; else next.price = Math.round(n * 100) / 100;
+  store.upsert('gear', next);
+  return true;
+}
+
 function table(head, rows, cls = '') {
   return h('div', { class: 'org-rep-scroll' }, h('table', { class: 'org-rep-table ' + cls },
     h('thead', null, h('tr', null, head.map(x => h('th', { scope: 'col' }, x)))),
@@ -146,7 +161,7 @@ function body(T, R, redraw) {
   const date = (key, label) => h('label', { class: 'org-rep-filter' }, label, h('input', { type: 'date', value: S[key], 'data-filter': key, onchange: e => { S[key] = e.target.value; redraw(); } }));
   const gearById = new Map((store.db.gear || []).map(g => [g.id, g]));
   return [
-    h('p', { class: 'muted small' }, 'Every item of the team’s equipment, with what covers it. Link an item, or a whole kit, to one of the team’s policies. Vdex only compares the figures entered: your policy and your insurer decide what a claim pays.'),
+    h('p', { class: 'muted small' }, 'Every item of the team’s equipment, with what covers it. Enter what one of each was bought for under Paid. Link an item, or a whole kit, to one of the team’s policies. Vdex only compares the figures entered: your policy and your insurer decide what a claim pays.'),
     h('div', { class: 'org-rep-filters' }, date('from', 'Bought from'), date('to', 'to'),
       h('label', { class: 'org-rep-filter' }, 'Condition', h('select', { 'data-filter': 'condition', onchange: e => { S.condition = e.target.value; redraw(); } },
         h('option', { value: '' }, 'Any'), CONDITIONS.map(c => h('option', { value: c, selected: S.condition === c }, CONDITION_WORDS[c]))))),
@@ -160,7 +175,7 @@ function body(T, R, redraw) {
       ? table(['Item', 'Serial', 'Bought', ...(m ? ['Paid', 'Value'] : []), 'Condition', 'Who has it', 'Policy'], R.rows.map(r => h('tr', { 'data-id': r.id, class: r.covered ? '' : 'org-rep-uncovered' },
         h('th', { scope: 'row' }, r.name + (r.qty > 1 ? ` ×${r.qty}` : ''), h('div', { class: 'muted small' }, r.category)),
         h('td', null, r.serial), h('td', null, r.purchased),
-        m && h('td', { class: 'num' }, f(r.price)), m && h('td', { class: 'num' }, f(r.total || r.value)),
+        m && h('td', { class: 'num' }, h('input', { type: 'number', min: 0, step: 'any', inputmode: 'decimal', class: 'org-rep-paid', 'aria-label': 'Paid for one ' + r.name, 'data-paid': r.id, value: r.price ?? '', onchange: e => { if (!setPrice(T, r.id, e.target.value)) redraw(); } })), m && h('td', { class: 'num' }, f(r.total || r.value)),
         h('td', null, CONDITION_WORDS[r.condition]), h('td', null, r.holder, r.due && h('div', { class: 'muted small' }, 'due ' + r.due)),
         h('td', null, gearById.has(r.id) && pick('gear', gearById.get(r.id), 'Policy for ' + r.name),
           r.via === 'kit' && h('div', { class: 'muted small' }, 'Covered with the kit ' + r.kit),

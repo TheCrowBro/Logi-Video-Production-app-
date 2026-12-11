@@ -12,6 +12,7 @@
 .org-rep-filter { display: flex; flex-direction: column; gap: 2px; font-size: .8rem; color: var(--muted); }
 .org-rep-kit { display: flex; gap: 8px; align-items: center; }
 .org-rep-policy { max-width: 14rem; }
+.org-rep-paid { width: 7rem; text-align: right; }
 .org-rep-chart { width: 100%; height: auto; display: block; }
 .org-rep-chart .bar { fill: var(--accent, #3b6fd8); }
 .org-rep-chart text { fill: var(--text, currentColor); font-size: 11px; }

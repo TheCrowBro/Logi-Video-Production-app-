@@ -133,8 +133,8 @@ const DB = {
     ok('the Team page fetches the Reports card by import(), not for a freelancer or guest, and not the report until it is opened', /outside\(\) \? null : reportSlot\(T, offs\)/.test(TP) && /import\('\.\.\/org\/reports\.js'\)\.then\(r => \{ offs\.push\(r\.card\(el, T\)\); \}\)/.test(TP) && !/^import .*reports/m.test(TP) && !loaded.some(p => /asset-report\.js$/.test(p)) && loaded.some(p => /\/js\/org\/reports\.js$/.test(p)), loaded.filter(p => /report/.test(p)));
     await a.page.click('[data-report="assets"]');
     await a.page.waitForSelector('.org-rep tr[data-id="ga"]', { timeout: 15000 });
-    const shown = await a.page.evaluate(() => ({ text: document.querySelector('.org-rep').innerText, flagged: [...document.querySelectorAll('.org-rep-uncovered[data-id]')].map(r => r.dataset.id).sort(), warn: (document.querySelector('[data-uncovered]') || {}).textContent || '' }));
-    ok('the admin\'s sheet lists the items with serial and figures, and marks both uncovered ones', /SER-1/.test(shown.text) && /3,?100/.test(shown.text) && shown.flagged.join() === 'ga,gb' && /2 items are not covered/.test(shown.warn), shown);
+    const shown = await a.page.evaluate(() => ({ text: document.querySelector('.org-rep').innerText, flagged: [...document.querySelectorAll('.org-rep-uncovered[data-id]')].map(r => r.dataset.id).sort(), warn: (document.querySelector('[data-uncovered]') || {}).textContent || '', paid: (document.querySelector('input[data-paid="ga"]') || {}).value }));
+    ok('the admin\'s sheet lists the items with serial and figures, and marks both uncovered ones', /SER-1/.test(shown.text) && shown.paid === '3100' && /2,?500/.test(shown.text) && shown.flagged.join() === 'ga,gb' && /2 items are not covered/.test(shown.warn), shown);
 
     // links: an item, and a kit
     await a.page.selectOption('select[data-link="gear:ga"]', 'p1');
@@ -146,6 +146,27 @@ const DB = {
     // print
     const printed = await a.page.evaluate(async () => { let n = 0; const was = window.print; window.print = () => { n++; }; document.querySelector('[data-rep="print"]').click(); await new Promise(r => setTimeout(r, 400)); const root = document.getElementById('print-root'); const out = { n, text: root ? root.innerText : '' }; window.print = was; window.dispatchEvent(new Event('afterprint')); return out; });
     ok('Print opens the print dialog with the report as paper', printed.n === 1 && /Insurance and assets/.test(printed.text) && /TEAM-SECRET Camera/.test(printed.text) && /TEAM-SECRET Insurer/.test(printed.text), printed);
+
+    // what was paid is typed in the report's Paid column (the admin's, on a device holding Money)
+    const sentBefore = sent.length;
+    await a.page.fill('input[data-paid="gb"]', '180.5'); await a.page.dispatchEvent('input[data-paid="gb"]', 'change');
+    const paid = await a.page.evaluate(async () => {
+      await O.settle(); await new Promise(r => setTimeout(r, 200));
+      const A = await import('./js/org/asset-report.js'), T = O.team, noMoney = { ...T, can: w => w !== 'money' && T.can(w), gate: () => T.gate() };
+      return { gb: O.store.db.gear.find(g => g.id === 'gb').price, noMoney: A.setPrice(noMoney, 'gb', '1'), bad: A.setPrice(T, 'gb', '-5'), after: O.store.db.gear.find(g => g.id === 'gb').price, shown: document.querySelector('input[data-paid="gb"]').value, left: O.team.pending().n };
+    });
+    ok('the admin types what one was paid in the report\'s Paid column and the item keeps it; never without Money, nor a negative', paid.gb === 180.5 && paid.noMoney === false && paid.bad === false && paid.after === 180.5 && paid.shown === '180.5' && paid.left === 0, paid);
+    ok('…sealed: the server never saw it in plain', sent.length > sentBefore && !sent.slice(sentBefore).some(s => /"price"|180\.5|Tripod/.test(s)), sent.slice(sentBefore).filter(s => /price|180/.test(s)).slice(0, 1));
+    const imp = await a.page.evaluate(async () => {
+      const C = await import('./js/gear-columns.js'), I = await import('./js/gear-import.js');
+      const head = ['Item', 'Replacement value', 'Purchase price'], body = [{ n: 2, cells: ['TEAM-SECRET Mixer', '£3,500', '£4,000'] }];
+      const cols = C.guessColumns({ head, body, width: 3 }), lone = C.guessColumns({ head: ['Item', 'Purchase price'], body: [{ n: 2, cells: ['X', '£10'] }], width: 2 });
+      const built = C.buildItems({ head, body, width: 3 }, cols);
+      I.applyGearImport(I.planGearImport(built.items)); await O.settle();
+      const g = O.store.db.gear.find(x => x.name === 'TEAM-SECRET Mixer') || {};
+      return { cols, lone, item: built.items[0], stored: [g.value, g.price], target: C.TARGETS.some(([k]) => k === 'price') };
+    });
+    ok('an imported list\'s purchase-price column beside a replacement value fills what was paid (alone it is still the value)', imp.cols.join() === 'name,value,price' && imp.lone.join() === 'name,value' && imp.item.price === 4000 && imp.stored.join() === '3500,4000' && imp.target, imp);
 
     // the member's device: reads the links; no report offered
     const mem = await b.page.evaluate(async () => {

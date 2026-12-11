@@ -56,6 +56,7 @@ export const planCounts = plan => plan.rows.reduce((c, r) => { c[doing(r)]++; re
 const fields = (item, fresh) => {
   const o = {};
   for (const f of GEAR_FIELDS) { const v = f === 'qty' ? (has(item.qty) ? qty(item.qty) : fresh ? 1 : '') : tidy(item[f]); if (has(v)) o[f] = v; else if (fresh) o[f] = ''; }
+  if (has(item.price) && Number.isFinite(Number(item.price))) o.price = Number(item.price); // what was paid, from a spreadsheet's column (never in a shared list)
   return o;
 };
 
