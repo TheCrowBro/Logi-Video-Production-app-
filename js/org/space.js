@@ -594,6 +594,7 @@ let wiping = Promise.resolve();
 const there = async () => { await wiping; return idb.exists(); };
 const goneFromDisk = async () => { const until = Date.now() + 5000; try { while (Date.now() < until && (await idb.exists())) await new Promise(res => setTimeout(res, 100)); } catch { /* cannot be asked: go on */ } };
 async function tidy() {
+  while (adopting) await adopting;                                    // (a team being taken in has its head before its mark)
   if (spaceMark() || !(await there())) return;
   let orphan = false;
   try { const db = await idb.open(); orphan = !!(await db.get('meta', 'head')) && !(await db.get('meta', 'draft')) && !(await db.get('meta', 'joining')); } catch (e) { if (!(e instanceof CacheError)) throw e; orphan = e.code === 'gone'; }
@@ -605,7 +606,8 @@ let resuming = null;
 export function resume() {
   if (team) return Promise.resolve(team);
   return resuming || (resuming = (async () => {
-    await tidy();
+    await tidy();                                                     // (which waits for a start or a join being taken in:
+    if (team) return team;                                            // its Team is the one)
     const m = spaceMark(); if (!m) return null;
     if (!(await there())) throw new CacheError('gone', 'this device\'s copy of the team is gone');
     const db = await idb.open(), t = await build(db);
@@ -660,7 +662,15 @@ async function settle(t, { name, email } = {}) {
   sync.assemble(t);
 }
 // A team this device has just come into: the verified log, the keys it was given, and the mark that it is in one.
-async function adopt({ tid, entries, state, ring, mid, name, email }) {
+// resume() waits while one is under way (`adopting`) instead of building a second Team from the cache it is writing:
+// two Teams of one cache would each lead, and the one current() names would not be the one the start or join gave.
+let adopting = null;
+function adopt(them) {
+  const p = take(them), w = adopting = p.catch(() => {});
+  w.then(() => { if (adopting === w) adopting = null; });   // (the first to hear it: whoever waits on `adopting` finds it cleared)
+  return p;
+}
+async function take({ tid, entries, state, ring, mid, name, email }) {
   const db = await idb.open();
   await db.tx(['log', 'meta'], async t => {
     let st = null; for (const e of entries) { st = await reduce(st, e); t.put('log', e.n, e.n % 32 === 0 ? { e, s: st } : { e }); }

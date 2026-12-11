@@ -323,13 +323,17 @@ async function oneGroup(browser, org) {
   letIn(); await d.ctx.unroute(teams, held);
   const looked = r;
   r = await d.page.evaluate(async () => {
+    // resume() asked over and over while the answer is taken in gives no Team but the start's (never a second one built
+    // from the cache being written, nor the cache deleted as an orphan between its head and its mark)
+    const seen = new Set(); let over = false; O.h.done.finally(() => { over = true; });
+    while (!over) { try { const x = await O.space.resume(); if (x) seen.add(x); } catch (e) { seen.add(String(e)); } await new Promise(res => setTimeout(res, 0)); }   // (each round lets the page's other work run)
     O.team = await O.h.done; O.listen();
     await O.settle();
     const t = O.team, m = t.members();
-    return { tid: t.tid, id: t.id, name: t.name, me: t.me, head: t.head(), members: m, space: JSON.parse(localStorage.getItem('logi-space')), pendAfter: await O.space.start.pending(), cur: O.space.current() === t, billing: t.billing && t.billing.state, usage: t.usage(), held: await O.api.held.names(), mark: await caches.has('logi-org') };
+    return { tid: t.tid, id: t.id, name: t.name, me: t.me, head: t.head(), members: m, space: JSON.parse(localStorage.getItem('logi-space')), pendAfter: await O.space.start.pending(), cur: O.space.current() === t, billing: t.billing && t.billing.state, usage: t.usage(), held: await O.api.held.names(), mark: await caches.has('logi-org'), others: [...seen].filter(x => x !== t).map(String) };
   });
   Object.assign(r, looked);
-  ok('after a reload the confirmed start is still pending, and start.send() opens the team', r.pend === true && r.resumed === null && /^t_[A-Za-z0-9_-]{22}$/.test(r.tid) && r.id === r.tid && r.cur && r.pendAfter === false && r.held.length === 0, r);
+  ok('after a reload the confirmed start is still pending, and start.send() opens the team (resume() asked meanwhile answers that team or none)', r.pend === true && r.resumed === null && /^t_[A-Za-z0-9_-]{22}$/.test(r.tid) && r.id === r.tid && r.cur && r.pendAfter === false && r.held.length === 0 && r.others.length === 0, r);
   const kept = await d.page.evaluate(async () => ({ gone: await O.space.start.discard(), cur: !!O.space.current(), head: !!(await (await O.idb.open()).get('meta', 'head')) }));
   ok('start.discard() once the team is open throws nothing away: it answers false, and the team and its cache stay', kept.gone === false && kept.cur === true && kept.head === true, kept);
   ok('logi-space names the team and nothing else; the offline mark is made', r.space && r.space.v === 1 && r.space.tid === r.tid && r.space.show === 'team' && Object.keys(r.space).sort().join() === 'show,tid,v' && r.mark === true, r.space);
