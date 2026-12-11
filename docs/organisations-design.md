@@ -3623,7 +3623,9 @@ and 134's numbers raised with a note). The personal Vdex's service log is untouc
   with the item, not cancelled, that ended since the last service; an archived one is a finished job and counts, as
   in the utilisation report) is said on the item's card and in a
   notice on the Equipment page (with what is in repair); an admin is told by a toast as the team opens, at most every
-  three days. Equipment in repair or retired is said on a booking (§15.10).
+  three days. A retired item is due for nothing: `serviceState` in `js/pages/gear.js` (the months) says nothing of one
+  either (72 start-up bytes, spec 50 and 134's numbers raised with a note), so the card, the page's 🔧 Due line, the
+  log and the admins' toast agree. Equipment in repair or retired is said on a booking (§15.10).
 
 ### 15.12 Reports: insurance and assets, and how things are used (B3c, ideas 22 and 6)
 

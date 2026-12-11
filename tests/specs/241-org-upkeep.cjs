@@ -37,7 +37,7 @@ const photoInto = sel => new Promise(res => { const c = document.createElement('
       const T = Date.now(), up = O.store.upsert;
       up('gear', { id: 'g1', name: 'TEAM-SECRET Lens', qty: 1, value: 2000, updatedAt: T });
       up('gear', { id: 'g2', name: 'Gimbal', qty: 1, serviceUses: 2, log: [{ id: 'l0', date: D.past1, kind: 'service', note: 'clean' }], updatedAt: T });
-      up('gear', { id: 'g3', name: 'Monitor', qty: 1, serviceDays: 30, purchased: '2020-01-01', updatedAt: T });
+      up('gear', { id: 'g3', name: 'Monitor', qty: 1, serviceDays: 30, serviceEvery: 6, purchased: '2020-01-01', updatedAt: T });
       up('gear', { id: 'g4', name: 'Slider', qty: 1, serviceDue: D.soon, updatedAt: T });
       up('bookings', { id: 'b1', title: 'Past shoot one', date: D.past2, gear: ['g2'], updatedAt: T });
       up('bookings', { id: 'b2', title: 'Past shoot two', date: D.past3, gear: ['g2', 'g1'], updatedAt: T });
@@ -84,13 +84,16 @@ const photoInto = sel => new Promise(res => { const c = document.createElement('
     ok('a retired item says so, and nothing else is reminded of it', rem.g3.length === 1 && /^retired: Retired: TEAM-SECRET screen dead/.test(rem.g3[0]), rem);
     const words = await a.page.evaluate(() => O.U.nudge(O.team, { force: true }));
     const quiet = await b.page.evaluate(() => O.U.nudge(O.team, { force: true }));
+    const retiredDue = await a.page.evaluate(() => { const g = O.store.byId('gear', 'g3'); return { due: O.U.dueOf(g, O.store.db.bookings).length, months: (O.store.byId('gear', 'g3').serviceEvery) }; });
+    ok('a retired item is due for nothing, not even by the months gear.js counts', retiredDue.due === 0 && retiredDue.months === 6, retiredDue);
     ok('an admin is told what of the team\'s equipment is due for service (a member is not)', /1 item is due for service/.test(words || '') && quiet === null, [words, quiet]);
 
     /* ---- on the Equipment page, and Report damage ---- */
     await b.page.evaluate(async () => { const sh = await import('./js/org/shell.js'); await sh.open(O.team, { front: true }); await window.logiGo('gear'); });
-    const page = await b.page.evaluate(async () => { await O.wait(() => document.querySelector('.org-upkeep-notice') && document.querySelector('.gear-card[data-id="g1"] .org-damage-btn')); return { notice: (document.querySelector('.org-upkeep-notice') || {}).textContent, card: (document.querySelector('.gear-card[data-id="g3"]') || {}).textContent, btn3: !!document.querySelector('.gear-card[data-id="g3"] .org-damage-btn') }; });
+    const page = await b.page.evaluate(async () => { await O.wait(() => document.querySelector('.org-upkeep-notice') && document.querySelector('.gear-card[data-id="g1"] .org-damage-btn')); return { due: [...document.querySelectorAll('.warn')].map(x => x.textContent).filter(t => /^🔧 Due:/.test(t)).join(' '), notice: (document.querySelector('.org-upkeep-notice') || {}).textContent, card: (document.querySelector('.gear-card[data-id="g3"]') || {}).textContent, btn3: !!document.querySelector('.gear-card[data-id="g3"] .org-damage-btn') }; });
     ok('the Equipment page says what is due for service by the team\'s reminders', /Service due: Gimbal/.test(page.notice || ''), page);
     ok('a retired item\'s card says so, with no Report damage', /Retired: TEAM-SECRET screen dead/.test(page.card || '') && !page.btn3, page);
+    ok('…and neither its card nor the page\'s 🔧 Due line calls it overdue for service', !/Service overdue/.test(page.card || '') && !/Monitor/.test(page.due), page);
     await b.page.evaluate(() => document.querySelector('.gear-card[data-id="g1"] .org-damage-btn').click());
     await b.page.waitForSelector('#org-damage-note');
     await b.page.fill('#org-damage-note', 'TEAM-SECRET front element cracked');

@@ -86,7 +86,8 @@ export function reminders(g, bookings = [], today = todayISO()) {
   if (n > 0) { const u = uses(g, bookings, today); if (u >= n) out.push({ level: 'due', text: `Service due: used ${u} time${u === 1 ? '' : 's'} since the last service (every ${n})` }); else if (u === n - 1) out.push({ level: 'soon', text: `Service due after the next use (every ${n})` }); }
   return out;
 }
-// Everything due for an item, the months of gear.js included: what the admins are reminded of.
+// Everything due for an item, the months of gear.js included: what the admins are reminded of. (A retired item is due
+// for nothing: reminders() stops at it, and gear.js's serviceState says nothing of one.)
 export const dueOf = (g, bookings, today) => [...serviceState(g).filter(s => s.level === 'due'), ...reminders(g, bookings, today).filter(s => s.level === 'due')];
 
 /* ------------------------------------------------- writing ------------------------------------------------- */
