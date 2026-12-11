@@ -3529,6 +3529,10 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   booking, who checked it out); `outLog` (its history, newest last, at most `HISTORY` 50) of
   `{ id, a: 'out' | 'in', to, due, bk, at, by, d, hn, sig }`; `label`, the item's label code. The other gear tracks read
   these defensively (absent: not checked out). No new kind: an older Vdex would refuse a record of one.
+- **Two devices offline.** `merge3()` (§8.6) never merges `out` field by field: after the history merges by id, `out`
+  is its newest entry (by `at`, then id), whole, or null when that is a check-in, and nothing about it is noted to
+  settle. So two check-outs made offline end with one holder, the later, whichever synced last, never one holder with
+  the other's due day or booking (spec 236).
 - **Signed twice.** Each check-out or check-in is a new version of the item's record, signed and sealed as every record
   is (§8.3), and its history entry is signed again by itself with the purpose `gout` over
   `{ t, g: <gear id>, …entry }` (`T.gearSign`), naming the device `d`, its member `by` and its log head `hn`. Every
