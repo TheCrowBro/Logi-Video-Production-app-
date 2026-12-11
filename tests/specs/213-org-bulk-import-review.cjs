@@ -10,7 +10,10 @@ const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const B = require(path.join(REPO, 'tests/org-browser.cjs'));
 
 const sheetText = d => d.page.evaluate(() => { const s = [...document.querySelectorAll('.sheet')].pop(); return s ? s.textContent : ''; });
-const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => false); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 100)); } };
+// Waits for fn() to answer something, asking every tenth of a second, `ms` worth of asking at most. The budget is the
+// asking done, not the clock: a machine paused meanwhile (the page, the server and this spec with it) moves the clock
+// on, and a deadline on the clock then ran out at the first look after the pause, before the page had run again.
+const until = async (fn, ms = 20000) => { for (let left = ms; ; left -= 100) { const v = await fn().catch(() => false); if (v || left <= 0) return v; await new Promise(r => setTimeout(r, 100)); } };
 
 (async () => {
   let org = null; const browser = await chromium.launch();
