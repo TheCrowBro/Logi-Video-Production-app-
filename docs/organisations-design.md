@@ -3620,7 +3620,8 @@ and 134's numbers raised with a note). The personal Vdex's service log is untouc
   chat's sealed files (`files.upload`), in a message in the booking's chat (from a booking) or the general chat; the
   entry keeps the message's room and id and a thumbnail of at most 8,000 bytes (the newest 30 in a record).
 - **Reminders**: what is due by a date, every N days (from the last service, or the purchase), or every N uses (bookings
-  with the item, not cancelled or archived, that ended since the last service) is said on the item's card and in a
+  with the item, not cancelled, that ended since the last service; an archived one is a finished job and counts, as
+  in the utilisation report) is said on the item's card and in a
   notice on the Equipment page (with what is in repair); an admin is told by a toast as the team opens, at most every
   three days. Equipment in repair or retired is said on a booking (§15.10).
 

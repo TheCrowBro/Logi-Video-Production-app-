@@ -78,6 +78,8 @@ const photoInto = sel => new Promise(res => { const c = document.createElement('
     /* ---- reminders ---- */
     const rem = await a.page.evaluate(() => { const r = id => O.U.reminders(O.store.byId('gear', id), O.store.db.bookings).map(x => x.level + ': ' + x.text); return { g2: r('g2'), g3: r('g3'), g4: r('g4'), g1: r('g1'), uses: O.U.uses(O.store.byId('gear', 'g2'), O.store.db.bookings) }; });
     ok('every N uses: bookings with the item that are over since its last service, cancelled ones not counted (2 of every 2: due)', rem.uses === 2 && rem.g2.some(t => /^due: Service due: used 2 times/.test(t)), rem);
+    const archived = await a.page.evaluate(D => { const g = O.store.byId('gear', 'g2'), bx = { id: 'bx', title: 'Archived shoot', date: D.past3, status: 'Archived', gear: ['g2'] }; return { uses: O.U.uses(g, [...O.store.db.bookings, bx]), due: O.U.reminders({ ...g, serviceUses: 3 }, [...O.store.db.bookings, bx]).map(x => x.text) }; }, D);
+    ok('…a booking moved to Archived (the last stage of a finished job) is still a use, as the utilisation report counts it', archived.uses === 3 && archived.due.some(t => /used 3 times/.test(t)), archived);
     ok('a date set: due soon is said ahead of it', rem.g4.some(t => /^soon: Service due .*date set/.test(t)), rem);
     ok('a retired item says so, and nothing else is reminded of it', rem.g3.length === 1 && /^retired: Retired: TEAM-SECRET screen dead/.test(rem.g3[0]), rem);
     const words = await a.page.evaluate(() => O.U.nudge(O.team, { force: true }));
