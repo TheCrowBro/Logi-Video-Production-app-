@@ -11,9 +11,23 @@ const spaceShown = () => (store.spaceShown ? store.spaceShown() : null); // (new
 const unpressed = draw => (util.unpressed ? util.unpressed(draw) : draw());
 const ticksOf = b => { const t = b && b.gearTicks && typeof b.gearTicks === 'object' ? b.gearTicks : {}; const m = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}); return { out: m(t.out), in: m(t.in) }; };
 export const ticked = (b, gid, which) => !!ticksOf(b)[which][gid];
+// May this viewer tick? Always in one's own Vdex. In a team, as the team takes a change to a booking: an admin, or a
+// member with Bookings, while the team takes changes (a guest only looks, B2; a write would be refused and undone).
+// Known once the team's modules answer (they are already loaded while a team is shown): `may` { id, v } for that team.
+let may = null;
+const mayTick = () => { const id = spaceShown(); return !id || (!!may && may.id === id && may.v); };
+function whoMay(then) {
+  const id = spaceShown(); if (!id) return;
+  Promise.all([import('./org/space.js'), import('./org/proto.js')]).then(([sp, P]) => {
+    const T = (window.vdexTeam && window.vdexTeam.team) || sp.current(), v = !!T && spaceShown() === id && T.can('bookings') && T.can('edit') && !!T.me && P.mayWriteKind(T.me.role, 'booking');
+    if (!may || may.id !== id || may.v !== v) { may = { id, v }; then(); }
+  }).catch(() => {});
+}
 
-// Ticks (or unticks) one item's Out or In on the booking. → true when the booking holds the item.
+// Ticks (or unticks) one item's Out or In on the booking. → true when the booking holds the item and it was ticked
+// (false too for a viewer who may not tick: nothing is written).
 export function setTick(bid, gid, which, on) {
+  if (!mayTick()) return false;
   const b = byId('bookings', bid); if (!b || !(b.gear || []).includes(gid) || (which !== 'out' && which !== 'in')) return false;
   if (ticked(b, gid, which) === !!on) return true;
   update(d => {
@@ -34,15 +48,17 @@ export function tickNext(bid, gid) {
 export function ticksCard(bid) {
   const el = h('section', { class: 'card gl-ticks', 'aria-labelledby': 'gl-ticks-h' });
   const draw = () => {
-    const b = byId('bookings', bid); if (!b) { el.replaceChildren(); return; }
+    whoMay(draw);
+    const b = byId('bookings', bid); if (!b || (spaceShown() && !(may && may.id === spaceShown()))) { el.replaceChildren(); return; }
+    const w = mayTick();
     const items = (b.gear || []).map(id => byId('gear', id)).filter(Boolean);
     const n = which => items.filter(g => ticked(b, g.id, which)).length;
     const btn = (g, which) => { const on = ticked(b, g.id, which), label = which === 'out' ? 'Out' : 'In';
-      return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': on, 'aria-label': `${label}: ${g.name}`, 'data-tick': which + ':' + g.id, onclick: () => setTick(bid, g.id, which, !on) }, (on ? '✓ ' : '') + label); };
+      return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': on, 'aria-label': `${label}: ${g.name}`, 'data-tick': which + ':' + g.id, disabled: !w, onclick: () => setTick(bid, g.id, which, !on) }, (on ? '✓ ' : '') + label); };
     el.replaceChildren(
       h('h3', { id: 'gl-ticks-h' }, 'Packed and returned'),
-      h('p', { class: 'small muted' }, items.length ? `${n('out')} of ${items.length} out · ${n('in')} of ${items.length} back. Tap Out as each item is packed and In as it comes back.` : 'No equipment on this booking.'),
-      spaceShown() && items.length > 0 && h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', 'data-tick-scan': '', onclick: () => scan(bid) }, '📷 Scan to tick')),
+      h('p', { class: 'small muted' }, items.length ? `${n('out')} of ${items.length} out · ${n('in')} of ${items.length} back. ` + (w ? 'Tap Out as each item is packed and In as it comes back.' : 'The team’s admins and members with Bookings tick them.') : 'No equipment on this booking.'),
+      spaceShown() && w && items.length > 0 && h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', 'data-tick-scan': '', onclick: () => scan(bid) }, '📷 Scan to tick')),
       items.length > 0 && h('ul', { class: 'gl-tick-list' }, items.map(g => h('li', null, h('span', null, g.name, usedQty(b, g.id) > 1 ? ` ×${usedQty(b, g.id)}` : ''), h('span', { class: 'gl-tick-btns' }, btn(g, 'out'), btn(g, 'in'))))));
   };
   const off = subscribe(r => { if (!el.isConnected) { off(); return; } if (r !== 'status') unpressed(draw); }); // (put on the page at once: gone with it)
@@ -54,6 +70,6 @@ export function ticksCard(bid) {
 // Scan to tick (a team's labels: js/org/scan.js): each label read ticks its item on this booking's list.
 function scan(bid) {
   const T = window.vdexTeam && window.vdexTeam.team;
-  Promise.all([import('./org/scan.js'), import('./org/space.js')]).then(([S, sp]) => S.scanSheet(T || sp.current(), { title: 'Scan to tick', onItem: g => tickNext(bid, g.id) || (toast(`${g.name} is not on this booking’s list.`), false) }))
+  Promise.all([import('./org/scan.js'), import('./org/space.js')]).then(([S, sp]) => S.scanSheet(T || sp.current(), { title: 'Scan to tick', onItem: g => tickNext(bid, g.id) || (toast(mayTick() ? `${g.name} is not on this booking’s list.` : 'The team’s admins and members with Bookings tick the list.'), false) }))
     .catch(e => toast('Scan could not be opened: ' + (e.message || e)));
 }

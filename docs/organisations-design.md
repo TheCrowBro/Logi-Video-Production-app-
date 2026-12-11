@@ -3558,7 +3558,9 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   and its change waits in the outbox (§8.8). Pictures never leave the device.
 - **Gear lists ticked on screen.** `js/gear-ticks.js`, with a booking's gear list (personal and team): Out and In for
   each item, kept on the booking as `gearTicks { out: { <gear id>: time }, in: { … } }` (merged key by key, §8.6). In a
-  team, Scan to tick ticks the scanned item as a tap does: Out first, then In.
+  team, Scan to tick ticks the scanned item as a tap does: Out first, then In. Only a viewer whose change to the booking
+  the team takes ticks (an admin, or a member with Bookings, while the team takes changes): a guest sees the ticks as
+  status, with no Scan to tick, and `setTick`/`tickNext` answer false without writing (spec 235).
 - **Cost.** No route and no server work of its own: a check-out is one item of an ordinary push, within the write
   budget (§10.8); an item's history adds at most about 16 KB to its sealed record, within the team's text quota.
 
