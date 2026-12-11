@@ -34,6 +34,7 @@ export function decorate(root) {
       late.length > 0 && h('p', { class: 'warn small org-gear-late' }, `⚠ ${late.length} overdue: ` + late.slice(0, 4).map(x => `${x.g.name} (${nameOf(T, x.s.to)})`).join(', ') + (late.length > 4 ? '…' : '')),
       h('div', { class: 'actions' },
         h('button', { class: 'btn ghost small', type: 'button', 'data-gear-who': '', onclick: () => whoSheet(T) }, `Who has what (${out.length} out)`),
+        gear.length > 0 && h('button', { class: 'btn ghost small', type: 'button', 'data-gear-scan': '', onclick: () => import('./scan.js').then(m => m.scanSheet(T)).catch(e => toast('Scan could not be opened: ' + (e.message || e))) }, '📷 Scan'),
         may && h('button', { class: 'btn ghost small', type: 'button', 'data-gear-booking': '', onclick: () => bookingSheet(T) }, 'Check out a booking’s gear…'),
         may && gear.length > 0 && h('button', { class: 'btn ghost small', type: 'button', 'data-gear-labels': '', onclick: () => import('./labels.js').then(m => m.labelSheet(T)).catch(e => toast('Labels could not be opened: ' + (e.message || e))) }, 'Labels…'))));
   }

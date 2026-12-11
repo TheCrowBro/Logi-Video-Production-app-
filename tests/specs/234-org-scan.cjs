@@ -1,0 +1,96 @@
+// Vdex for Organisations, Scan to check gear in and out (B3a, idea 16; docs/organisations-design.md §15.9): Scan opens a
+// sheet that asks for the camera only when Use the camera is tapped; it reads the label's QR with the browser's own
+// BarcodeDetector where there is one (here a stand-in, with a stand-in camera), or the code is typed; the item is found
+// by its label code within this team only, and offers Check in / Check out to me / Check out to…. Offline, the scan
+// still finds it and the change waits in the outbox until the connection is back. A guest sees who has it and changes
+// nothing. Real devices against the Worker in workerd.
+const path = require('path');
+const { chromium } = require('playwright');
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1500) : ''));
+const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
+const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const B = require(path.join(REPO, 'tests/org-browser.cjs'));
+
+async function joinAs(org, a, d, email, pages, more) {
+  const inv = await a.page.evaluate(([e, p, m]) => O.team.admin.invite({ email: e, name: 'TEAM-SECRET ' + e.split('@')[0], pages: p, ...m }), [email, pages, more]);
+  const s = await B.signIn(org, d, email, 'join'), i = s.invitations.find(x => x.mid === inv.mid) || {};
+  await d.page.evaluate(async ([tid, mid]) => { const r = await O.space.join({ tid, mid }); O.team = typeof r === 'string' ? await O.space.join.wait() : r; O.space.show(true); await O.settle(); }, [i.tid, i.mid]);
+  return inv.mid;
+}
+const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => false); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 100)); } };
+const gearPage = async d => { await d.page.evaluate(() => window.logiGo('gear')); await until(() => d.page.evaluate(() => !!document.querySelector('.org-gear-ops'))); };
+const pull = d => d.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); });
+// A stand-in camera and BarcodeDetector: what the "camera" sees is window.__seen; getUserMedia calls are counted.
+const fakeCamera = () => {
+  window.__cam = 0; window.__seen = '';
+  navigator.mediaDevices.getUserMedia = async () => { window.__cam++; const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').fillRect(0, 0, 8, 8); const s = c.captureStream(5); window.__stream = s; return s; };
+  window.BarcodeDetector = class { constructor(o) { this.o = o; } static async getSupportedFormats() { return ['qr_code', 'ean_13']; } async detect() { return window.__seen ? [{ rawValue: window.__seen, format: 'qr_code' }] : []; } };
+};
+
+(async () => {
+  let org = null; const browser = await chromium.launch();
+  try {
+    org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: B.LIMITS });
+    const a = await B.device(browser), b = await B.device(browser), g = await B.device(browser), o = await B.device(browser);
+    await B.startTeam(org, a, 'ada.gscan@example.com');
+    const bea = await B.joinTeam(org, a, b, 'bea.gscan@example.com', ['gear']);
+    await joinAs(org, a, g, 'gus.gscan@example.com', ['gear'], { role: 'guest', days: 5 });
+    await B.startTeam(org, o, 'oz.gscan@example.com'); // another team
+    const codes = await a.page.evaluate(async () => { O.store.update(d => { for (const [id, n] of [['g1', 'FX6 body'], ['g2', 'Aputure 600d']]) d.gear.push({ id, name: n, category: 'Camera', qty: 1, updatedAt: Date.now() }); }); const C = await import('./js/org/checkout.js'); const its = C.ensureLabels(['g1', 'g2']); await O.settle(); return its.map(C.labelOf); });
+    const other = await o.page.evaluate(async () => { O.store.update(d => { d.gear.push({ id: 'x1', name: 'Their camera', category: 'Camera', qty: 1, updatedAt: Date.now() }); }); const C = await import('./js/org/checkout.js'); const c = C.labelOf(C.ensureLabels(['x1'])[0]); await O.settle(); return c; });
+    for (const d of [b, g]) await pull(d);
+    for (const d of [b, g]) await d.page.evaluate(fakeCamera);
+
+    // ---- the camera only on a tap
+    await gearPage(b);
+    await b.page.click('[data-gear-scan]');
+    await until(() => b.page.evaluate(() => !!document.querySelector('[data-scan-camera]')));
+    ok('Scan opens a sheet and asks for no camera until Use the camera is tapped', await b.page.evaluate(() => window.__cam) === 0);
+    await b.page.click('[data-scan-camera]');
+    await until(() => b.page.evaluate(() => window.__cam === 1));
+    await b.page.evaluate(c => { window.__seen = 'VXG:' + c; }, codes[0]);
+    let t = await until(() => b.page.evaluate(() => { const r = document.querySelector('[data-scan-item]'); return r && r.innerText; }));
+    ok('…then the camera reads the label (BarcodeDetector) and finds the item, in, with Check out to me and Check out to…', !!t && /FX6 body/.test(t) && /Check out to me/.test(t) && /Check out to…/.test(t) && !/Check in/.test(t), t);
+    ok('…and the camera is stopped once the code is read', await b.page.evaluate(() => window.__stream.getTracks().every(x => x.readyState === 'ended')));
+    await b.page.click('[data-scan-me]');
+    t = await until(() => b.page.evaluate(() => { const r = document.querySelector('[data-scan-item]'); return r && /With/.test(r.innerText) && r.innerText; }));
+    ok('Check out to me: it is with the one who scanned it, and the sheet now offers Check in', !!t && /With TEAM-SECRET bea/.test(t) && /Check in/.test(t), t);
+    await b.page.evaluate(() => O.settle());
+    // ---- typed, and another team's code finds nothing
+    await b.page.fill('#org-scan-code', other.toLowerCase());
+    await b.page.evaluate(() => document.querySelector('.org-scan-type button[type=submit]').click());
+    t = await until(() => b.page.evaluate(() => { const r = document.querySelector('.org-scan-result'); return r && /No item/.test(r.innerText) && r.innerText; }));
+    ok('a code typed by hand is looked up too; another team\'s label finds nothing here', !!t, t);
+    await b.page.fill('#org-scan-code', 'hello');
+    await b.page.evaluate(() => document.querySelector('.org-scan-type button[type=submit]').click());
+    t = await until(() => b.page.evaluate(() => /not the code of a Vdex label/.test(document.querySelector('.org-scan-result').innerText)));
+    ok('…and what is no code at all says so', !!t);
+
+    // ---- offline: found, checked in, waits, and goes when the connection is back
+    await b.ctx.setOffline(true);
+    await b.page.fill('#org-scan-code', codes[0].slice(0, 4) + ' ' + codes[0].slice(4));
+    await b.page.evaluate(() => document.querySelector('.org-scan-type button[type=submit]').click());
+    await until(() => b.page.evaluate(() => !!document.querySelector('[data-scan-in]')));
+    await b.page.click('[data-scan-in]');
+    const waits = await until(() => b.page.evaluate(async () => { const C = await import('./js/org/checkout.js'); return !C.stateOf(O.store.byId('gear', 'g1')) && O.team.pending().n > 0; }));
+    ok('offline, a scan still finds the item and Check in is made on the device, waiting to be sent', !!waits);
+    await b.ctx.setOffline(false);
+    await b.page.evaluate(() => O.settle());
+    const there = await until(async () => { await pull(a); return a.page.evaluate(async () => { const C = await import('./js/org/checkout.js'); const it = O.store.byId('gear', 'g1'); return !C.stateOf(it) && (it.outLog || []).length === 2; }); });
+    ok('…and once the connection is back the admin\'s device has it checked in, with both entries', !!there);
+    await b.page.keyboard.press('Escape');
+
+    // ---- a guest sees, and has no buttons
+    await pull(g); await gearPage(g);
+    await g.page.click('[data-gear-scan]');
+    await until(() => g.page.evaluate(() => !!document.querySelector('#org-scan-code')));
+    await g.page.fill('#org-scan-code', codes[1]);
+    await g.page.evaluate(() => document.querySelector('.org-scan-type button[type=submit]').click());
+    t = await until(() => g.page.evaluate(() => { const r = document.querySelector('[data-scan-item]'); return r && r.innerText; }));
+    const gb = await g.page.evaluate(() => document.querySelectorAll('[data-scan-in],[data-scan-me],[data-scan-to]').length);
+    ok('a guest\'s scan finds the item and says who has it, with no Check in or Check out', !!t && /Aputure/.test(t) && gb === 0, { t, gb });
+    for (const d of [a, b, g, o]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
+  } catch (err) { console.log('FAIL the spec crashed — ' + ((err && err.stack) || err)); process.exitCode = 1; }
+  await browser.close();
+  if (org) await org.stop();
+})();
