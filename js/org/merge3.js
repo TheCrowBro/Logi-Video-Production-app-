@@ -14,6 +14,9 @@
 //  - A gear item's holder (`out`, B3a: js/org/checkout.js) is never merged field by field: it is the newest entry of
 //    its merged history (`outLog`, by its time, then its id), whole, or none when that entry is a check-in. Two devices
 //    that checked it out or in while offline so agree on one holder, the later one, whichever synced last.
+//  - Its condition (B3b: js/org/upkeep.js setCondition) is one signed set too: condition, conditionNote, conditionAt,
+//    conditionBy and conditionSigned. Set on both sides, the later one (by conditionAt; the same time: mine) stands
+//    whole, and nothing about it is left to settle, so the writer named is always the one whose signature it carries.
 //  - Deleted by them and edited by me: merged is mine, gone is 'theirs' (the caller asks: restore it?). Edited by
 //    them and deleted by me: merged is null, gone is 'mine' (the deletion wins, and the caller says so). Deleted on
 //    one side and untouched on the other, or on both: merged is null, gone is null.
@@ -107,6 +110,16 @@ function holder(merged, m, t, conflicts) {
   return conflicts.filter(c => c.path[0] !== 'out');
 }
 
+// A gear item's condition set on both sides: the later set stands whole (each side's damage entries are in the log).
+const COND = ['condition', 'conditionNote', 'conditionAt', 'conditionBy', 'conditionSigned'];
+function condition(merged, b, m, t, conflicts) {
+  const pick = o => Object.fromEntries(COND.filter(k => has(o, k)).map(k => [k, o[k]])), B = pick(b || {}), M = pick(m), T = pick(t);
+  if (same(M, T) || same(B, M) || same(B, T)) return conflicts;
+  const win = (Number(T.conditionAt) || 0) > (Number(M.conditionAt) || 0) ? T : M;
+  for (const k of COND) { if (has(win, k)) merged[k] = win[k]; else delete merged[k]; }
+  return conflicts.filter(c => !COND.includes(c.path[0]));
+}
+
 export function merge3(kind, base, mine, theirs) {
   const take = v => { if (v === null || v === undefined) return null; if (!isObj(v)) throw new MergeError('shape', 'a body is an object, or null for deleted'); return plain(v, 0); };
   let b, m, t;
@@ -117,7 +130,7 @@ export function merge3(kind, base, mine, theirs) {
   const conflicts = [], ctx = { kind };
   try {
     const merged = kind === 'log' ? log(b || {}, m, t, conflicts, ctx) : object(b || {}, m, t, [], conflicts, ctx);
-    if (kind === 'gear') return { merged, conflicts: holder(merged, m, t, conflicts), gone: null };
+    if (kind === 'gear') return { merged, conflicts: condition(merged, b, m, t, holder(merged, m, t, conflicts)), gone: null };
     return { merged, conflicts, gone: null };
   } catch (e) { if (e instanceof MergeError) throw e; throw new MergeError(e instanceof RangeError ? 'depth' : 'shape', String(e && e.message)); }
 }

@@ -3599,7 +3599,10 @@ and 134's numbers raised with a note). The personal Vdex's service log is untouc
   the sync's `stateAt`) and the device is the member's that `by` names; otherwise "writer not confirmed". An entry changed
   after it was written no longer checks: entries stay as written, or are removed. Checked on the device as the log is
   shown (a few signatures, cached); nothing new on the server. An older Vdex takes the field as any other it does not
-  know.
+  know. The condition's five fields (with `conditionSigned`) are one signed set: `merge3()` (§8.6) never merges them
+  field by field. Set on both sides while offline, the later one (`conditionAt`; the same time: mine) stands whole, and
+  nothing about it is left to settle, so the writer named is the one whose signature it carries (each side's `damage`
+  entry stays in the log, which merges by id; spec 236).
 - **Costs are money**: `MONEY_SPLIT.gear` moves each entry's `cost` into the item's money part `gmoney:<gear id>` under
   the Money key, so a member without Money, a guest or a freelancer never holds it, and a cost in the core is dropped
   and said (as a booking's). An older Vdex refuses a kind it does not know, so a device's record says `reads: 4`
