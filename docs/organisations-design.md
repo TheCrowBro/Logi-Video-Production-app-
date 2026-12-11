@@ -3517,6 +3517,46 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   emails used up, or too many invitations on that address) and what to do (a step may answer `{ rids, note }`). No
   server change.
 
+### 15.9 Gear check-out, labels and scan (B3a, ideas 1 and 16)
+
+`js/org/checkout.js`, `gear-ops.js` (+ `gear-ops.css`), `labels.js`, `scan.js` and `js/gear-ticks.js` (specs 230 to
+235). `js/pages/gear.js` draws the Equipment page as before and, in a team only, fetches `gear-ops.js` after each draw
+(one line, 130 bytes of start-up: spec 50 and spec 134's BASE say so); everything else is fetched when used.
+
+- **Fields on the team's gear record** (shape-checked in `shape.js`; an older Vdex lets them through as plain data,
+  §8.6): `out` `{ id, to, at, due, bk, by }` or null (who has it now: a member id, since when, the day due back, the
+  booking, who checked it out); `outLog` (its history, newest last, at most `HISTORY` 50) of
+  `{ id, a: 'out' | 'in', to, due, bk, at, by, d, hn, sig }`; `label`, the item's label code. The other gear tracks read
+  these defensively (absent: not checked out). No new kind: an older Vdex would refuse a record of one.
+- **Signed twice.** Each check-out or check-in is a new version of the item's record, signed and sealed as every record
+  is (§8.3), and its history entry is signed again by itself with the purpose `gout` over
+  `{ t, g: <gear id>, …entry }` (`T.gearSign`), naming the device `d`, its member `by` and its log head `hn`. Every
+  device checks each entry (`T.gearCheck`): the device was the member's at that head, held Equipment and could write
+  gear, and the signature checks. An entry that does not (written by hand, or copied onto other words) and a current
+  holder with no entry that checks are shown as not confirmed. So whoever writes the item next cannot change who did
+  what, or when, unseen. They can still drop entries (the list is theirs to write): a stated limit.
+- **Who.** Admins and members with Equipment check out and in (`mayWrite`). An item goes to an admin or member; to a
+  freelancer only for a booking their crew card is on (`holders()`, the booking then named); never to a guest. A
+  guest with Equipment sees who has what (as "a team member": a guest is not given the team's people) and changes
+  nothing. A freelancer holds no key of Equipment: the booking's share (§13.7, `shareOf(…, { mid })`) carries
+  `held`, the booking's gear checked out to them by name and due day, never a value, only where there is some.
+- **The page.** On each item's card: who has it, since when, for which booking, due back (overdue in red), with
+  Check out… / Check in and History; on a kit's card, Check out the kit…; above the list, the overdue items, Who has
+  what, Check out a booking's gear…, Labels… and Scan.
+- **Labels.** `labels.js` prints, through `printElement`, a sheet of labels: a QR code, the item's name and its short
+  code. The QR holds only `VXG:` and the code (8 of Crockford's 32 letters, random, `newCode()`), given to an item the
+  first time a label is printed for it and kept. The generator is `js/qr.js` (vendor/qrcode.js), lazy.
+- **Scan.** `scan.js` asks for the camera only on Use the camera and stops it when a code is read or the sheet closes;
+  it reads with `BarcodeDetector` where the browser has one, else with the jsQR decoder Vdex already has for shared
+  links (`js/qr.js`, lazy, no new bytes); a code can always be typed (`readCode()` takes O for 0, I and L for 1, any
+  case, spaces and dashes). The code is looked up in this device's copy of the team's gear, so a scan works offline
+  and its change waits in the outbox (§8.8). Pictures never leave the device.
+- **Gear lists ticked on screen.** `js/gear-ticks.js`, with a booking's gear list (personal and team): Out and In for
+  each item, kept on the booking as `gearTicks { out: { <gear id>: time }, in: { … } }` (merged key by key, §8.6). In a
+  team, Scan to tick ticks the scanned item as a tap does: Out first, then In.
+- **Cost.** No route and no server work of its own: a check-out is one item of an ordinary push, within the write
+  budget (§10.8); an item's history adds at most about 16 KB to its sealed record, within the team's text quota.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -3604,7 +3644,7 @@ together pass 100 a day or 3,000 a month; the owner then raises `ORG_EMAILS_PER_
 
 What each team adds to the account's bill, **a month**, with the limits of §10.8 and §16.1 as they are now
 (recalculated 9 December 2026 after the unread counts were kept and socket frames other than read marks were closed,
-and again with the weekly licence check of §10.13;
+and again with the weekly licence check of §10.13; gear check-out, labels and scan (§15.9) add no server work and change no figure;
 Cloudflare's list prices for Workers Paid: Worker
 requests 0.30 USD a million past 10 million, processor time 0.02 USD a million ms past 30 million, object requests 0.15
 USD a million past 1 million with a socket's incoming frames counted 20 to 1, duration 12.50 USD a million GB-s past

@@ -252,6 +252,11 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'check-emails': { sec: '§10.13', code: [has(CH, /'check-warning'/), has(CH, /'code-warning'/), has(CH, /'check-closed'/), has(CH, /ORG_CHECK_EMAIL/), has(CH, /Open cases, waiting for your Ban or Dismiss/)] },
     'check-terms': { sec: '§10.13', code: [has(CH, /streak >= limit\('checkWeeks'\) && !r\.banned && !open/), has(CH, /runs\[mid\] >= limit\('checkWeeks'\) && !cases\[mid\]/), has(CH, /Nothing is banned here\./)], num: [[/still found at the next (\d+) weekly checks/, LIMITS.checkWeeks - 1], [/not decided within (\d+) days/, constOf(CH, 'CASE_DAYS')]] },
     'check-dpa': { sec: '§10.13', code: [has(CH, /never at anything a member wrote/)] },
+    // Check-out, labels and the scan (B3a, ideas 1 and 16): in the item's sealed record, signed entry by entry; a label's
+    // QR holds a random code only; the camera only on a tap, read on the device.
+    'gear-checkout': { sec: '§15.9', code: [has('js/org/checkout.js', /g\.outLog = \[\.\.\.historyOf\(g\), e\]\.slice\(-HISTORY\)/), has('js/org/space.js', /sig: await x\.me\.sign\('gout'/), has('js/org/space.js', /async gearCheck\(gid, e\)/), has('js/org/shares.js', /if \(held\.length\) out\.held = held;/)], num: [[/the newest (\d+) entries/, Number((/export const HISTORY = (\d+);/.exec(src('js/org/checkout.js')) || [])[1])]] },
+    'gear-labels': { sec: '§15.9', code: [has('js/org/labels.js', /export const qrText = code => QR_PREFIX \+ code;/), has('js/org/checkout.js', /crypto\.getRandomValues\(new Uint8Array\(CODE_LEN\)\)/)] },
+    'gear-camera': { sec: '§15.9', code: [has('js/org/scan.js', /'data-scan-camera': '', onclick: async/), has('js/org/scan.js', /\{ onClose: stopCam \}/), lacks('js/org', /getUserMedia[^\n]*(fetch|req\(|upload)/)] },
   };
   // The publisher's own undertakings: done by hand, with no code to hold them to it. Listed, so none is added unseen.
   const HAND = {

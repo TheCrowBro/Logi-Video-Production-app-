@@ -530,6 +530,15 @@ they wait for it to open.
   file is read on the device and never sent. Invitations stop at the team's free seats; a large team's import sends
   only the day's share of invitation emails, and the rest are made without an email: the list at the end names them
   (Invited, with something left to do), with what to do (Send again tomorrow, a join link, or tell them to sign in).
+- **Who has what** (Equipment, in a team). Each item's card says who has it, since when and when it is due back
+  (overdue in red), with Check out… and Check in; a kit or a booking's whole gear list goes out at once; Who has what
+  lists everything out. Each check-out and check-in is signed by the device that made it and kept as the item's
+  history (the newest 50). Admins and members with Equipment check gear out and in; a freelancer can hold gear only for
+  a booking they are crewed on, and sees it on that booking, never its value; a guest only looks. **Labels…** prints
+  QR labels from the print dialog: the QR holds only a random code of the item's. **Scan** reads a label (the camera
+  only when Use the camera is tapped; nothing of the picture leaves the device) or a typed code, and offers Check in
+  or Check out; with a booking's gear list open, it ticks the item Out, then In. The privacy notice says all this
+  (gear-checkout, gear-labels, gear-camera).
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.
