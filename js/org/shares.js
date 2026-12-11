@@ -35,12 +35,16 @@ export const SHARE_FIELDS = ['id', 'title', 'client', 'type', 'status', 'date', 
 
 // What one booking becomes for them: its own fields, the crew on it by name and role with their call times, the venue's
 // name and address, the gear by name, and the team's name.
-export function shareOf(booking, { crew = () => null, venue = () => null, gear = () => null, team = '' } = {}) {
+export function shareOf(booking, { crew = () => null, venue = () => null, gear = () => null, team = '', mid = '' } = {}) {
   const out = { kind: 'booking', team: String(team || '') };
   for (const f of SHARE_FIELDS) if (booking[f] !== undefined) out[f] = booking[f];
   out.crew = (Array.isArray(booking.crew) ? booking.crew : []).map(id => { const c = crew(id); return c ? { name: String(c.name || ''), role: String(c.role || ''), call: (booking.crewCall || {})[id] || '', status: (booking.crewStatus || {})[id] || '' } : null; }).filter(Boolean);
   const v = booking.venueId ? venue(booking.venueId) : null; if (v) out.venue = { name: String(v.name || ''), address: String(v.address || '') };
   out.gear = (Array.isArray(booking.gear) ? booking.gear : []).map(id => { const g = gear(id); return g ? String(g.name || '') : ''; }).filter(Boolean);
+  // The booking's gear checked out to this member now (B3a: js/org/checkout.js), by name and the day it is due back: never a
+  // value. Only where there is some, so a share is the same as before for everyone else (and an older Vdex ignores it).
+  const held = !mid ? [] : (Array.isArray(booking.gear) ? booking.gear : []).map(gear).filter(g => g && g.out && typeof g.out === 'object' && g.out.to === mid).map(g => ({ name: String(g.name || ''), due: typeof g.out.due === 'string' ? g.out.due : '' }));
+  if (held.length) out.held = held;
   return out;
 }
 // Who should be shared which bookings: { mid: [booking id…] }, for every freelancer and guest the log has in the team.
@@ -141,7 +145,7 @@ export async function reconcile(x) {
     if (!Object.keys(devices).length) continue; // an invitation: shared once a device is in
     for (const bid of want[mid]) {
       const b = bodyOf(x, 'booking:' + bid); if (!b) continue;
-      const content = shareOf(b, { crew: id => bodyOf(x, 'crew:' + id), venue: id => bodyOf(x, 'venue:' + id), gear: id => bodyOf(x, 'gear:' + id), team });
+      const content = shareOf(b, { crew: id => bodyOf(x, 'crew:' + id), venue: id => bodyOf(x, 'venue:' + id), gear: id => bodyOf(x, 'gear:' + id), team, mid });
       const chat = await chatFor(bid); if (chat) content.chat = chat;
       const { id, tag } = await tagOf({ mid, devices, content, blind, bid });
       keep.add(mid + '|' + id);

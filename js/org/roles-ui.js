@@ -89,6 +89,7 @@ export function sharedCard(el, team) {
         b.venue ? h('p', { class: 'small' }, b.venue.name + (b.venue.address ? ', ' + b.venue.address : '')) : b.address ? h('p', { class: 'small' }, b.address) : null,
         b.crew && b.crew.length ? h('p', { class: 'small' }, 'Crew: ' + b.crew.map(c => c.name + (c.role ? ' (' + c.role + ')' : '') + (c.call ? ' ' + c.call : '')).join(', ')) : null,
         b.gear && b.gear.length ? h('p', { class: 'small muted' }, 'Gear: ' + b.gear.join(', ')) : null,
+        Array.isArray(b.held) && b.held.length ? h('p', { class: 'small org-shared-held' }, 'Checked out to you: ' + b.held.map(g => String(g.name || '') + (g.due ? ' (due back ' + g.due + ')' : '')).join(', ')) : null, // (B3a)
         b.notes ? h('p', { class: 'small org-shared-notes' }, String(b.notes).slice(0, 2000)) : null, chatBtn(b))))
         : h('p', { class: 'muted' }, 'Nothing is shared with you yet.')));
   };
