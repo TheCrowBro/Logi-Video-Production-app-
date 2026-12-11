@@ -4,7 +4,9 @@
 // In a team, Scan ticks the item whose label it reads, as a tap does: Out first, then In. Loaded with the gear list.
 import { h, toast } from './util.js';
 import * as util from './util.js';
-import { byId, update, subscribe, usedQty, spaceShown } from './store.js';
+import { byId, update, subscribe, usedQty } from './store.js';
+import * as store from './store.js';
+const spaceShown = () => (store.spaceShown ? store.spaceShown() : null); // (newer than 1.6.0: tools/compat-any.mjs)
 
 const unpressed = draw => (util.unpressed ? util.unpressed(draw) : draw());
 const ticksOf = b => { const t = b && b.gearTicks && typeof b.gearTicks === 'object' ? b.gearTicks : {}; const m = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}); return { out: m(t.out), in: m(t.in) }; };
