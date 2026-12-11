@@ -85,6 +85,7 @@ const typeCode = async (d, code) => { await d.page.fill('#org-scan-code', code);
       x.billing = had; return r;
     });
     ok('an admin of a team that takes no changes sees the ticks disabled, told the team is not taking changes (not that admins tick them)', shutLook.all === 4 && shutLook.disabled === 4 && !shutLook.scan && /not taking changes/.test(shutLook.text) && !/admins and members with Bookings/.test(shutLook.text), shutLook);
+    ok('…and a card without Scan to tick shows no stray word where the button would be (a guest\'s, a shut team\'s)', !/\b(false|null|undefined)\b/.test(shutLook.text) && !/\b(false|null|undefined)\b/.test(look.text), [shutLook.text, look.text]);
     await a.page.keyboard.press('Escape');
 
     // ---- one's own Vdex: taps, no Scan
