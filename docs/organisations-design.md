@@ -3654,11 +3654,18 @@ the team's records it holds: no route, no request and nothing stored on the serv
   freelancer or guest. For a period (Last 30 days, Last 3 months, the default, This year, Last 12 months, or two days):
   bookings per month (a booking running into the period counts in its first month) and by status; with Equipment, each
   item's days booked (each unit a booking takes, a cancelled booking none, clipped to the period), its days checked out
-  (track B3a's `outLog`, each `out` until the next `in`, and `out` still held until now; read defensively) and its use
+  (track B3a's `outLog`, each `out` until the next `in`, and `out` still held until now; read defensively; a history
+  that starts with an `in`, its `out` trimmed, counts that day) and its use
   (days booked against the period's days for every unit owned), by item and by category, the five most and least used
   and the idle items; with Crew, each crew card's days and bookings, and each department's person-days (its crew group,
   §15.6). A part the member's pages do not give is not worked out, and the sheet says which. Small horizontal bar charts
   drawn in SVG (`bars()`: one colour, a tooltip a bar, the numbers in the table beside), and a CSV. No money.
+  The check-out history keeps an item's newest 50 entries (`HISTORY`, §15.9), so for a busy item it may not reach the
+  period's first day: when it is full and its oldest entry is later, the item's days out are counted from that day
+  (`outFrom`), and the sheet (a line naming each such item and its day) and the CSV (a column) say so (spec 251). A
+  tally of days out kept on the item was weighed and left out: it would be a new unsigned field that an older Vdex's
+  check-ins never add to, that two devices checking in offline would both add to (a conflict in the record's notice),
+  and that any member could change; the history it would stand for is signed entry by entry.
 - **Money.** What was paid and what an item is worth are drawn and saved only where the device holds Money (an admin's
   always does): without it the report has no figure, the CSV no money column. `price` is kept on the gear record, under
   the Equipment key, as `value` is (§8.2: equipment values are not Money), so anyone holding Equipment can read both;

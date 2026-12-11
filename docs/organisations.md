@@ -566,7 +566,9 @@ they wait for it to open.
   **How things are used** (the admin and members with Bookings; never freelancers or guests): for a period you choose,
   how many days each item was booked and checked out, by item and category, the most and least used and the idle ones;
   the days each person was crewed, by person and department; and bookings by month and status, with small charts and a
-  spreadsheet (CSV). A member sees only what their pages show them.
+  spreadsheet (CSV). A member sees only what their pages show them. Each item keeps its last 50 check-outs and
+  check-ins, so for an item that goes out very often the days checked out may start later than the period: the report
+  and the spreadsheet say from which day for each such item.
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.
