@@ -315,7 +315,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // B3's sections were renumbered as its tracks merged (15.9 check-out, 15.10 double-booking, 15.11 the maintenance log,
   // 15.12 the reports): each of its files, its specs and its promises in the map must still point at its own section.
   { const heads = new Map([...src('docs/organisations-design.md').matchAll(/^### (15\.\d+) (.*)$/gm)].map(m => [m[1], m[2]]));
-    const TOPIC = [[/checkout|labels|scan|gear-ops|23\d-org/, /check-out/], [/clash|240-org/, /Double-booking/], [/upkeep|241-org/, /maintenance/], [/asset-report|use-report|reports|25\d-org/, /^Reports/]];
+    const TOPIC = [[/checkout|labels|scan|gear-ops|23\d-org/, /check-out/], [/clash|240-org/, /Double-booking/], [/upkeep|241-org/, /maintenance/], [/asset-report|use-report|reports|25[01]-org/, /^Reports/], [/send-defaults|252-org/, /^Sending defaults/]];   // (252, the sending defaults: §15.13, after B3's)
     const SPECS = __dirname, read = f => (f.startsWith('tests/specs/') ? fs.readFileSync(SPECS + '/' + f.slice(12), 'utf8') : src(f));   // (ROOT is the app, without its tests)
     const files = [...fs.readdirSync(ROOT + '/js/org').map(f => 'js/org/' + f), ...fs.readdirSync(SPECS).map(f => 'tests/specs/' + f)].filter(f => /\.c?js$/.test(f));
     const wrong = [];

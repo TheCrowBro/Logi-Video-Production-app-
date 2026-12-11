@@ -25,7 +25,7 @@ import * as idb from './idb.js';
 import * as sync from './sync.js';
 import * as outbox from './outbox.js';
 import * as live from './live.js';
-import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith } from './proto.js';
+import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith, SEND, sendDefaults } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS, GEAR_READS } from './proto.js';   // Make smaller (§9.6.1)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
@@ -249,6 +249,9 @@ function makeTeam(x) {
     archived: () => [...x.arch.values()].map(clone),
     // The team's archive rule (idea 23): { auto, months }, from team:main as this device last assembled it.
     archiveRule: () => ({ ...(x.rule || archiveRule(null)) }),
+    // The team's sending defaults ({ share, sheet }: the parts the admin chose to be ticked, or not, when a booking is sent;
+    // team:main `send`, proto.js SEND), from team:main as this device last assembled it. Every member reads them.
+    sendDefaults: () => clone(x.send || sendDefaults(null)),
     // How long the team's server keeps chat messages, files and archived notes (idea 25): { chat, files, arch } in days, 0
     // while the team exists. null: offline.
     async keeping() { try { return (await x.req('keep', { quiet: true })).keep; } catch (e) { if (e instanceof ApiError && ['offline', 'timeout', 'busy', 'server', 'not-ready', 'closed'].includes(e.code)) return null; throw e; } },
@@ -311,6 +314,14 @@ function makeTeam(x) {
       // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
       // How long the server keeps things (idea 25), signed by this device: { chat, files, arch }, each one of KEEP's choices.
       async keeping({ chat, files, arch, act: a }) { const set = { chat, files, arch, ...(a !== undefined ? { act: a } : {}) }, at = Date.now(), entry = await act.seal(x, [{ op: 'keep', k: 'team', r: 'keep', t: 'Keeping', x: set }]); return (await x.req('keep', { body: { set, at, sig: await x.me.sign('keep', { t: x.tid, set, at }), ...(entry ? { act: entry } : {}) } })).keep; }, // (act: the activity log's days, and its entry: B2, idea 9)
+      // The sending defaults: set holds the parts to change ({ share: { kit: false } }), and only those are written, in
+      // the same record as the team's name; a part not named keeps what it was. Only the parts proto.js SEND names. Two
+      // admins' devices that each changed another tick while offline both keep theirs (merge3 merges key by key).
+      async sendDefaults(set) {
+        const body = { ...(effOf(x, 'team:main') || {}) }, send = { ...(body.send && typeof body.send === 'object' ? body.send : {}) };
+        for (const part of Object.keys(SEND)) { const v = set && set[part]; if (v && typeof v === 'object') send[part] = { ...(send[part] && typeof send[part] === 'object' ? send[part] : {}), ...Object.fromEntries(SEND[part].filter(k => typeof v[k] === 'boolean').map(k => [k, v[k]])) }; }
+        body.send = send; body.updatedAt = Date.now(); write('team:main', body); return true;
+      },
       async archiveRule({ auto, months }) { const body = { ...(effOf(x, 'team:main') || {}) }; body.archive = archiveRule({ archive: { auto: auto === true, months: Number(months) } }); body.updatedAt = Date.now(); write('team:main', body); return true; },
       // The team's activity key (B2, idea 9: js/org/activity.js), in the same record as its name.
       async actKey(a) { write('team:main', { ...(effOf(x, 'team:main') || {}), act: a, updatedAt: Date.now() }); return true; },
@@ -347,7 +358,7 @@ function makeTeam(x) {
   // when it brought something (an edit or a deletion moves no number, so no pull would say so).
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
-  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link', 'depts', 'inDepts']);
+  through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link', 'depts', 'inDepts', 'sendDefaults']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
   return t;
 }

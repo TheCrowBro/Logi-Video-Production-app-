@@ -3400,7 +3400,7 @@ A section like any other (`team = { id: 'team', label: 'Team', icon: '🤝', ren
 7. **Download everything**.
 8. **Team settings** (admin): name; business details for documents; billing settings and price list, checklist and
    project templates (links to the same panels Settings uses, on the team's database); Approve each device myself;
-   Photos and files (Make smaller, §9.6.1); Make
+   Photos and files (Make smaller, §9.6.1); Sending defaults (§15.13); Make
    a new recovery key; the subscription (trial days left, paid until, seats, Buy, Add seats: through `sell()`, so the
    store apps show §12.9's sentence); Delete this team (it says the subscriptions are cancelled at once and nothing is
    refunded by itself, §12.3).
@@ -3675,6 +3675,44 @@ the team's records it holds: no route, no request and nothing stored on the serv
   always does): without it the report has no figure, the CSV no money column. `price` is kept on the gear record, under
   the Equipment key, as `value` is (§8.2: equipment values are not Money), so anyone holding Equipment can read both;
   the privacy notice says so (asset-report). The Money gate is the report's and its Paid column's, not the record's.
+
+### 15.13 Sending defaults (the owner's request, December 2026)
+
+The admin chooses which parts are ticked to begin with when anyone in the team sends a booking. Built
+(`js/org/send-defaults.js`, spec 252):
+
+- **Where it is kept.** `team:main`'s `send`, `{ share: { part: true | false }, sheet: { part: true | false } }`, beside
+  the team's name (as `depts` and `smaller`: a `team` record of another id would be refused by an older Vdex's `ridOk`,
+  while a field it does not know in `team:main` is let through and kept by its writes). The parts are proto.js `SEND`:
+  `share` is js/crew-link.js `PARTS`' keys, `sheet` js/callsheet.js `INCLUDE`'s; `sendDefaults(main)` reads only those,
+  and only booleans. A part not chosen keeps Vdex's own default. Only an admin's device writes it (`team` is in
+  `ADMIN_KINDS`; `team.admin.sendDefaults(set)`, forbidden to anyone else), every member's device reads it
+  (`team.sendDefaults()`); the server sees neither. `shape.js` checks each part it knows as a boolean and lets a part it
+  does not know through, so a later Vdex may add one.
+- **Merging.** Each tick is saved when changed, and only that tick is written (`admin.sendDefaults({ share: { kit: false
+  } })`), so `merge3`'s key-by-key merge keeps both of two admins' devices' offline changes of different ticks, also
+  the first time either sets any.
+- **Where it is set.** Team page → Team settings (§15.4 point 8) → **Sending defaults**: two groups of ticks, Share with
+  crew and New call sheets, fetched by `import()` the first time the card draws. The words say prices, rates, budgets,
+  quotes, invoices and kit values are never sent, whatever is ticked: the parts are the personal sheets' own, so
+  nothing the personal Vdex leaves out of a send can be ticked on.
+- **Share with crew.** js/crew-link.js asks `window.logiHook('send-defaults', 'share')`, which only a team's shell
+  answers, and only while the team shows. In the team, the sheet starts from the team's defaults every time it opens,
+  and a tick changed is for that send; the device's own memory (`logi-crew-share`) is neither read nor written there.
+  Why not let the device's memory win: the same phone sends for the person's own business and for the team, and what a
+  person chose for their own clients (client contacts on, say) must not carry into a team that chose otherwise, nor the
+  team's choice into their own Vdex. Outside a team the sheet reads and writes its memory as before (crew-link.js is
+  loaded on first use: no start-up bytes).
+- **New call sheets.** As the team's bookings are assembled (js/org/sync.js), a booking whose `callSheet` has no
+  `include` and no `sentAt` gets the team's `sheet` defaults as its `include`, before the raw texts the next edit is
+  measured against, so drawing them is no edit. The call sheet, its print and its PDF show them; the first save of the
+  booking writes them into the record, from when they are the sheet's own and later changes of the defaults leave it
+  alone. A sheet that has its own `include`, or has been sent, is never touched (a sent sheet's print would read as
+  changed). js/callsheet.js is not changed: it is a start-up module, and spec 50's organisation budget and spec 134's
+  share are spent.
+- **Not included.** Sharing a booking with a freelancer or guest (§13) is about who may see a booking, not what a send
+  holds: its fields are fixed (`SHARE_FIELDS`). Share calendar event and Email send fixed fields with no ticks. The
+  call sheet's Save PDF and Share use its include toggles, so they follow it.
 
 ## 16. Quotas and the cost model (decisions 13 and 15)
 

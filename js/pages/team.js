@@ -142,6 +142,15 @@ function outPart(T) {
 
 function openSettings(title) { return import('./settings.js').then(m => m.openSettingsSection(title)).catch(() => toast('Settings could not be opened. Check the connection and try again.')); }
 
+// The sending defaults (js/org/send-defaults.js), fetched the first time Team settings draws; drawn at once after that.
+let sendMod = null;
+function sendSlot(T, redraw) {
+  const el = h('div', { class: 'org-send-slot' });
+  if (sendMod) el.append(sendMod.row(T, redraw));
+  else import('../org/send-defaults.js').then(m => { sendMod = m; el.replaceChildren(m.row(T, redraw)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
 // Team settings, the admin's (§15.4 point 8).
 function settingsCard(T, redraw) {
   const nameBox = h('input', { id: 'org-team-name', type: 'text', maxLength: 80, value: T.name || '', autocomplete: 'off' });
@@ -161,6 +170,8 @@ function settingsCard(T, redraw) {
     M.strictRow(T, redraw),
     h('h3', null, 'Photos and files'),
     levelRow(T, redraw),
+    h('h3', null, 'Sending defaults'),
+    sendSlot(T, redraw),
     h('h3', null, 'Recovery key'),
     h('p', { class: 'muted small' }, 'The recovery key brings back the admin’s rights if every device you use the team on is lost. Make a new one if the old one may have been seen, or is lost.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => M.recoverySheet(T) }, 'Make a new recovery key')),
