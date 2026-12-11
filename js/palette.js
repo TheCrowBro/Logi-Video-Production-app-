@@ -195,7 +195,8 @@ async function savePicture(b, p) {
   if (m && m.saveOrShare) { if (await m.saveOrShare(blob, file, 'image/png')) toast('Picture saved'); return; }
   const a = h('a', { href: URL.createObjectURL(blob), download: file }); document.body.append(a); a.click(); a.remove(); toast('Picture saved');
 }
-// A palette made for another job, as the start of a new one here. The copy is its own: nothing ties it to the original.
+// A palette made for another job, as the start of a new one here. The copy is its own: nothing ties it to the original,
+// nor to the crew link that made the original (without `linked` it keeps no key of a link either: tidyPal).
 function copyFrom(b) {
   const others = db.bookings.filter(x => isObj(x) && x.id !== b.id && isObj(x.look)).map(x => [x, palsFor(x)]).filter(([, l]) => l.length).sort(([x], [y]) => String(y.date || '').localeCompare(String(x.date || '')));
   const pick = p => { s.close(); const { id, linked, updatedAt, ...d } = p; openEditor(b, null, { ...d, name: uniqueName(p.name, palsFor(current(b)).map(q => q.name)) }); };
@@ -402,7 +403,8 @@ export function openEditor(b, pal, start) {
     if (inside && !body.contains(document.activeElement)) { const row = body.querySelector('.pal-row[aria-pressed=true]'); if (row) row.focus({ preventScroll: true }); }
     showRing();
   };
-  // Save as a copy leaves the stored palette as it was and makes a second one of the draft, which is this booking's own.
+  // Save as a copy leaves the stored palette as it was and makes a second one of the draft, which is this booking's own:
+  // of a palette that came from a crew link, the copy has neither the link's mark nor, without it, the link's key.
   const save = copy => {
     if (!canChange()) return;
     const id = stored && !copy ? stored.id : uid(), { linked, ...own } = draft;

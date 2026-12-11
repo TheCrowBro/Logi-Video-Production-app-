@@ -66,9 +66,14 @@ const person = p => { const e = line(p.email), ok = mail(e); return { name: line
 // A scene's colour palette. A link never carries colours: it says where the palette sits on the colour wheel, in a name,
 // three short words and small whole numbers, and whoever reads it works the colours out (js/palette-core.js, which
 // also decides whether the words and numbers mean anything). So nothing written into a link can reach a style.
+// Its key says which palette it is from one link to the next (linkKey in js/palette-core.js makes it, and
+// js/share-import.js goes by it): kept only when it is 6 to 24 characters of 0-9 and a-z. Anything else is dropped,
+// and the palette is then one without a key.
 const nth = v => (Number.isInteger(v) && v >= 0 && v < 100 ? v : -1); // a place in a list, counted from 0; -1 for anything else
+const KEY = /^[0-9a-z]{6,24}$/;
 const palette = p => ({ name: line(p.name, 80), wheel: p.wheel === 'screen' ? 'screen' : '', scheme: line(p.scheme, 20), hue: Math.max(0, nth(p.hue)), sat: line(p.sat, 20),
-  cols: (Array.isArray(p.cols) ? p.cols : []).filter(x => isObj(x) && nth(x.k) >= 0 && nth(x.r) >= 0).slice(0, COLS_MAX).map(x => ({ k: x.k, r: x.r, ...(x.v === true ? { v: true } : {}) })) });
+  cols: (Array.isArray(p.cols) ? p.cols : []).filter(x => isObj(x) && nth(x.k) >= 0 && nth(x.r) >= 0).slice(0, COLS_MAX).map(x => ({ k: x.k, r: x.r, ...(x.v === true ? { v: true } : {}) })),
+  ...(typeof p.key === 'string' && KEY.test(p.key) ? { key: p.key } : {}) });
 function cleanCrew(r) {
   const c = isObj(r.call) ? r.call : {}, l = isObj(r.location) ? r.location : {}, by = isObj(r.by) ? r.by : {};
   const date = day(r.date); if (!date) throw fail('damaged');

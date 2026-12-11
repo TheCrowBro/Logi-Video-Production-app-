@@ -1,18 +1,19 @@
 // Colour palettes (Vdex 1.7.12), where they leave the device, and on the call sheet (spec 187 has them inside one):
 //  1. the crew link: a tick for the palettes, there only when a scene on a shooting day has one, on to begin with, and
-//     only beside a ticked Scenes; the link carries each palette's name and where it sits on the colour wheel, never
-//     its note, its id or a time; with the tick off, or for a booking without palettes, the link is the one Vdex 1.7.10
-//     made;
+//     only beside a ticked Scenes; the link carries each palette's name, where it sits on the colour wheel and a key
+//     that says which palette it is (made from its id, never the id), never its note, its id or a time; with the tick
+//     off, or for a booking without palettes, the link is the one Vdex 1.7.10 made;
 //  2. what a link may carry (cleanCrew in js/share-data.js): a link made by hand comes out capped and typed, and a
 //     link without palettes is cleaned to what it was before there were any;
 //  3. the crew page: a strip and the palette's name under a scene that has one, a Colour palettes section with each
 //     colour's name and code, colours worked out by js/palette-core.js, nothing wider than a 320 px phone, the colours
 //     kept on paper, and nothing a hostile link holds drawn as anything but text;
 //  4. Add to my Vdex: the palettes come in on the receiver's own strips; a newer link changes the palettes it made,
-//     keeps the notes written on them, removes the ones it dropped and leaves the receiver's own alone; a palette
-//     renamed by the sender or by the receiver is found again by its colours, else by the scenes it was on, and stays
-//     the palette it was (its id, its note, the receiver's own scenes that have it); a link without palettes leaves
-//     them all alone, and reads on Vdex 1.7.10 as it always did;
+//     keeps the notes written on them, removes the ones it dropped and leaves the receiver's own alone; a palette is
+//     found again by its key, whatever was done to its name, its colours and its scenes, and stays the palette it was
+//     (its id, its note, the receiver's own scenes that have it), and a new palette never takes the place of another;
+//     one stored before there were keys is found by its name, else by its colours, else by the scenes it was on, and
+//     then keeps the key; a link without palettes leaves them all alone, and reads on Vdex 1.7.10 as it always did;
 //  5. the call sheet: a Colours box, there only when a scene of the sheet has a palette, off to begin with; a sheet
 //     sent without it stays Sent when a palette changes, or a scene is given one (also in the scene's own form); with
 //     it, each scene has its strip on screen, on paper, in the saved web page and by name in the text and the PDF,
@@ -49,8 +50,10 @@ const HARBOUR = { id: 'pal-harbour-id', name: 'Harbour at night', scheme: 'compl
 const NOWHERE = { id: 'pal-nowhere-id', name: 'On no scene', scheme: 'triadic', hue: 8, sat: 'vivid', cols: [{ k: 0, r: 2 }, { k: 2, r: 2 }, { k: 1, r: 2 }], note: '', updatedAt: 5 };
 const NEON = { id: 'pal-neon-id', name: 'Neon night', wheel: 'screen', scheme: 'triadic', hue: 8, sat: 'vivid', cols: [{ k: 0, r: 2 }, { k: 2, r: 2 }, { k: 1, r: 3 }], note: 'SECRET PALETTE NOTE: the storm', updatedAt: 5 };
 const LOOK = { palettes: [GOLDEN, LOFT, HARBOUR, NOWHERE, NEON], scenes: { sc1: HARBOUR.id, sc2: GOLDEN.id, sc3: NEON.id, sc4: LOFT.id, sc5: 'no such palette', gone: NOWHERE.id, constructor: NOWHERE.id }, updatedAt: 9 };
-// What the link holds of them: the three that scenes with a day have, in the booking's order.
-const SENT = '[{"name":"Golden hour","scheme":"analogous","hue":11,"sat":"natural","cols":[{"k":0,"r":2},{"k":2,"r":2},{"k":1,"r":3,"v":true},{"k":2,"r":0}]},{"name":"Harbour at night","scheme":"complementary","hue":3,"sat":"natural","cols":[{"k":0,"r":2},{"k":1,"r":2}]},{"name":"Neon night","wheel":"screen","scheme":"triadic","hue":8,"sat":"vivid","cols":[{"k":0,"r":2},{"k":2,"r":2},{"k":1,"r":3}]}]';
+// What the link holds of them: the three that scenes with a day have, in the booking's order, each with its key last.
+// A key is worked out from the palette's id (linkKey in js/palette-core.js) and kept by whoever adds the link, so
+// these three never change: the key of 'pal-golden-id' is this one for good.
+const SENT = '[{"name":"Golden hour","scheme":"analogous","hue":11,"sat":"natural","cols":[{"k":0,"r":2},{"k":2,"r":2},{"k":1,"r":3,"v":true},{"k":2,"r":0}],"key":"1fll5yu1ysj3st"},{"name":"Harbour at night","scheme":"complementary","hue":3,"sat":"natural","cols":[{"k":0,"r":2},{"k":1,"r":2}],"key":"1w3pw060f9sr8o"},{"name":"Neon night","wheel":"screen","scheme":"triadic","hue":8,"sat":"vivid","cols":[{"k":0,"r":2},{"k":2,"r":2},{"k":1,"r":3}],"key":"1214a5o1wso0aw"}]';
 // A link as Vdex 1.7.10 made it and read it: the parts of a shoot, and what a scene is made of.
 const SNAP_KEYS = 'v,kind,made,ref,title,type,date,endDate,start,end,producer,by,call,location,schedule,client,crew,contacts,onSet,scenes,shots,kit,deliverables,notes';
 const CLEAN_KEYS = 'kind,v,newer,made,ref,title,type,date,endDate,start,end,producer,client,by,call,location,schedule,crew,contacts,onSet,scenes,cut,shots,kit,deliverables,notes';
@@ -129,11 +132,14 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('…a row as tall as the others, in a sheet no wider than the screen', sheetFits.page && sheetFits.sheet && sheetFits.rows, J(sheetFits));
   await shot(A.page, 'share-crew-sheet-420');
   const link1 = await linkNow(), snap1 = await unpack(link1);
-  ok('the link then carries the palettes of the scenes that have a day, in the booking’s order: each one’s name, its wheel when it is the screen’s, its scheme, where it sits, its strength and its colours', J(snap1.palettes) === SENT, J(snap1.palettes));
+  ok('the link then carries the palettes of the scenes that have a day, in the booking’s order: each one’s name, its wheel when it is the screen’s, its scheme, where it sits, its strength, its colours and its key', J(snap1.palettes) === SENT, J(snap1.palettes));
   const items1 = snap1.scenes.flatMap(d => d.items);
   ok('…and each scene names its palette by its place in that list, as its last field; a scene without one, and a banner, name none', items1.map(x => (x.banner != null ? 'banner' : x.scene) + ':' + ('pal' in x ? x.pal : '-')).join() === '1:1,banner:-,2:0,3:2,5:-' && Object.keys(items1[0]).join() === SCENE_KEYS + ',pal' && Object.keys(items1[4]).join() === SCENE_KEYS && J(items1[1]) === '{"banner":"Company move"}', J(items1.map(x => Object.keys(x).join())));
   const palKeys = new Set(); (function walk(o) { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (!Array.isArray(o)) palKeys.add(k); walk(v); } })(snap1.palettes);
-  ok('a palette in a link has a name, a wheel, a scheme, a hue, a strength and colours, and nothing else: no note, no id, no “linked”, no time', [...palKeys].sort().join() === 'cols,hue,k,name,r,sat,scheme,v,wheel' && !/SECRET|pal-\w+-id|updatedAt|linked|"note"/.test(J(snap1)), [...palKeys].join());
+  ok('a palette in a link has a name, a wheel, a scheme, a hue, a strength, colours and a key, and nothing else: no note, no id, no “linked”, no time', [...palKeys].sort().join() === 'cols,hue,k,key,name,r,sat,scheme,v,wheel' && !/SECRET|pal-\w+-id|updatedAt|linked|"note"/.test(J(snap1)), [...palKeys].join());
+  const keys1 = (snap1.palettes || []).map(p => p.key), SENDER_IDS = [GOLDEN, LOFT, HARBOUR, NOWHERE, NEON].map(p => p.id);
+  ok('…the key is 14 characters of 0-9 and a-z, made from the palette’s id and never the id itself: no id of the sender’s is anywhere in the link', keys1.length === 3 && keys1.every(k => /^[0-9a-z]{14}$/.test(k) && !SENDER_IDS.includes(k)) && SENDER_IDS.every(id => !J(snap1).includes(id)), J(keys1));
+  ok('…and each palette has a key of its own', keys1.length === 3 && keys1.every(k => typeof k === 'string' && k) && new Set(keys1).size === 3, J(keys1));
   ok('the palettes of a scene with no day, and of no scene, stay at home', !/loft|On no scene/i.test(J(snap1)) && snap1.scenes.length === 2);
   ok('the rest of the link is what it was: the same parts in the same order, with the palettes after the scenes', Object.keys(snap1).join() === SNAP_KEYS.replace(',contacts,onSet', '').replace(',scenes,', ',scenes,palettes,'), Object.keys(snap1).join());
   // the palettes go with the scenes
@@ -165,6 +171,28 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('…and so does one whose only palettes are on a scene without a day, with the tick on', plain.loft === true);
   ok(`…and one whose look is damaged (a look of 5, palettes: [null], a link to nothing…): each of ${plain.damaged.length} still makes that link`, plain.damaged.every(x => x === true), J(plain.damaged));
   await tick(TICK, true); await shut(A.page);
+  // The key goes with the palette, not with what it looks like. In a later link Harbour at night, renamed, recoloured
+  // and moved to another scene, has the key it had; a duplicate of Golden hour (its name and its colours under an id of
+  // its own, as Save as a copy makes one) has another. And the key is always made from the id here: Golden hour is
+  // now stored as a palette that came from someone else's link, with the key that link had for it.
+  const DUPLICATE = { ...GOLDEN, id: 'pal-twin-id' }, CAME = 'cameinkey00001';
+  await setLook({ palettes: [{ ...GOLDEN, linked: true, key: CAME }, LOFT, { ...HARBOUR, name: 'Renamed', scheme: 'mono', hue: 7, sat: 'faded', cols: [{ k: 0, r: 1 }, { k: 0, r: 4 }] }, NOWHERE, NEON, DUPLICATE], scenes: { sc2: GOLDEN.id, sc3: HARBOUR.id, sc5: DUPLICATE.id }, updatedAt: 9 });
+  const snapLater = await unpack(await crewLink({ ...EVERYTHING, colours: true })), keyIn = (snap, name, n = 0) => ((snap.palettes || []).filter(p => p.name === name)[n] || {}).key;
+  await setLook(LOOK); await sleep(200);
+  ok('a palette has the same key in a later link, though it was renamed, recoloured and moved to another scene meanwhile', !!keyIn(snap1, 'Harbour at night') && keyIn(snapLater, 'Renamed') === keyIn(snap1, 'Harbour at night') && !!keyIn(snap1, 'Golden hour') && keyIn(snapLater, 'Golden hour') === keyIn(snap1, 'Golden hour'), J((snapLater.palettes || []).map(p => [p.name, p.key])));
+  ok('…and a duplicate of a palette, with its very name and colours, has another key; still no id is in the link', (snapLater.palettes || []).length === 3 && /^[0-9a-z]{14}$/.test(keyIn(snapLater, 'Golden hour', 1) || '') && keyIn(snapLater, 'Golden hour', 1) !== keyIn(snapLater, 'Golden hour') && !/pal-\w+-id/.test(J(snapLater)), J((snapLater.palettes || []).map(p => [p.name, p.key])));
+  ok('…and a palette that came here from someone else’s link goes on with the key made from its id here, as before: never the key it came with, and not its mark', keyIn(snapLater, 'Golden hour') === JSON.parse(SENT)[0].key && !J(snapLater).includes(CAME) && !/linked/.test(J(snapLater.palettes || null)), J((snapLater.palettes || []).map(p => [p.name, p.key])));
+  // linkKey itself (js/palette-core.js). What it gives for an id is stored format: the palettes a link made keep
+  // their keys.
+  const made = await A.page.evaluate(() => import('./js/palette-core.js').then(m => {
+    if (typeof m.linkKey !== 'function') return null;
+    const key = id => m.linkKey(id), base = 'k3j9x0ab1z2q', long = 'x'.repeat(128), other = (s, i) => s.slice(0, i) + 'y' + s.slice(i + 1), ids = Array.from({ length: 2000 }, (_, i) => 'p' + i);
+    return { pins: ['pal-golden-id', 'a', long].map(key), none: ['', null, undefined, 7, 0, true, {}, [], ['a']].map(key), again: key(base) === key(base) && key(long) === key('x'.repeat(128)),
+      near: [base, other(base, 0), other(base, 6), other(base, 11), base + '0', base.slice(1), base.slice(0, -1), [...base].reverse().join(''), long, other(long, 0), other(long, 64), other(long, 127)].map(key),
+      many: new Set(ids.map(key)).size, shaped: ids.every(id => /^[0-9a-z]{14}$/.test(key(id))) };
+  }));
+  ok('linkKey gives the same key for the same id every time, these keys for these ids, and none for what is no id (an empty text, a number, a list)', !!made && J(made.pins) === J(['1fll5yu1ysj3st', '10ae7sx0m87353', '0xvqwqs1ixqqlo']) && made.again && made.none.every(k => k === ''), J(made && [made.pins, made.none]));
+  ok('…every character of an id counts: one that differs in its first, a middle or its last character, in its length or in the order of its characters has another key, in an id of 12 characters and in one of 128; and 2,000 ids have 2,000 keys, each 14 characters of 0-9 and a-z', !!made && made.near.length === 12 && new Set(made.near).size === 12 && made.near.every(k => /^[0-9a-z]{14}$/.test(k)) && made.many === 2000 && made.shaped, J(made && [made.near, made.many]));
 
   // ---- 2. what a link may carry ----
   const cleaned = await A.page.evaluate(([MARKUP]) => import('./js/share-data.js').then(sd => {
@@ -193,6 +221,10 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
     c = clean(base({ palettes: [null, 'x', good('A'), [], good('B'), 5], scenes: [{ n: 1, items: [sc('1', 0), sc('2', 1), sc('3', 2), sc('4', 3), sc('5', 4), sc('6', 5)] }] }));
     r.junk = [pals(c).map(p => p.name).join(), places(c)];
     r.noList = [{}, 'x', 7, null, true, { 0: good('A') }, []].map(v => { const k = clean(base({ palettes: v, scenes: [{ n: 1, items: [sc('1', 0)] }] })); return 'palettes' in k || 'pal' in k.scenes[0].items[0]; }).join();
+    // a palette's key: 6 to 24 characters of 0-9 and a-z, or none at all
+    const KEYS = ['abc123', '0123456789abcdefghijklmn', '1fll5yu1ysj3st', 'abc12', '0123456789abcdefghijklmno', 'ABCDEF1234', 'abc 123', 'abc-123', 'ábc1234', 'abcdef\n', ' abcdef', '', 7, 1234567, null, true, ['abcdef'], { toString: 5 }, '<img src=x>'];
+    c = clean(base({ palettes: KEYS.map((key, i) => good('K' + i, { key })) }));
+    r.keyed = pals(c).map(p => ('key' in p ? p.key : '-')).join('|'); r.keyLast = [0, 3].map(i => Object.keys(pals(c)[i]).join()).join(' / ');
     // a link without palettes, as 1.7.10 read it
     c = clean(base({ scenes: [{ n: 1, items: [sc('1'), { banner: 'Move' }] }], shots: [{ text: 'Wide', done: true }] }));
     r.keys = Object.keys(c).join(); r.item = Object.keys(c.scenes[0].items[0]).join();
@@ -205,6 +237,8 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('a hostile palette comes out as six typed fields: a name cut to 80 characters, a wheel that is “screen” or nothing, a scheme and a strength that are short text or nothing, a hue that is a whole number, colours that are whole numbers with “vivid” only when true; no note, id, style or colour code', cleaned.hostile === '{"name":"N×80","wheel":"","scheme":"","hue":0,"sat":"","cols":[{"k":0,"r":2},{"k":0,"r":3},{"k":0,"r":4,"v":true}]}', cleaned.hostile);
   ok('…markup in a name stays the text it is, on one line; long words are cut to 20 characters; colours that are no list are none', cleaned.second === J({ name: (MARKUP + ' second line').slice(0, 80), wheel: 'screen', scheme: '<script>alert(1)</sc', hue: 11, sat: 'red;background:url(/', cols: [] }), cleaned.second);
   ok('…a hue is a whole number from 0 to 99, and 0 when it is anything else', cleaned.hues === '0,11,0,0,99,0' && cleaned.typed, cleaned.hues);
+  ok('a palette’s key comes through only when it is 6 to 24 characters of 0-9 and a-z, as the palette’s last field', cleaned.keyed.split('|').slice(0, 3).join('|') === 'abc123|0123456789abcdefghijklmn|1fll5yu1ysj3st' && cleaned.keyLast === 'name,wheel,scheme,hue,sat,cols,key / name,wheel,scheme,hue,sat,cols', cleaned.keyed + ' ' + cleaned.keyLast);
+  ok('…anything else is dropped, and the palette is then one without a key: five characters, 25, capitals, a space, a hyphen, an accent, a line end, an empty text, a number, a list, an object, markup', cleaned.keyed.split('|').length === 19 && cleaned.keyed.split('|').slice(3).every(k => k === '-'), cleaned.keyed);
   ok('what is no palette is left out of the list, and the scenes’ places follow', cleaned.junk[0] === 'A,B' && cleaned.junk[1] === '-,-,0,-,1,-', J(cleaned.junk));
   ok('palettes that are no list, or an empty one, give a link without palettes', cleaned.noList === 'false,false,false,false,false,false,false', cleaned.noList);
   ok('a link without palettes is cleaned to what it was in 1.7.10: the same fields in the same order, no list of palettes, a scene made of the same fields', cleaned.keys === CLEAN_KEYS && cleaned.item === SCENE_KEYS, cleaned.keys + ' / ' + cleaned.item);
@@ -294,7 +328,8 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   let m = await mine();
   const first = m, recipe = p => J([p.wheel, p.scheme, p.hue, p.sat, p.cols]);
   ok('Add gives the new booking the link’s palettes, each with its recipe', !!m.L && m.L.palettes.map(p => p.name).join('|') === 'Golden hour|Harbour at night|Neon night' && recipe(m.L.palettes[0]) === recipe({ ...GOLDEN, wheel: 'paint' }) && recipe(m.L.palettes[1]) === recipe({ ...HARBOUR, wheel: 'paint' }) && recipe(m.L.palettes[2]) === recipe(NEON), J(m.L && m.L.palettes.map(recipe)));
-  ok('…each marked as the link’s, with an id of its own, no note, a time, and no field besides', !!m.L && m.L.palettes.every(p => p.linked === true && p.note === '' && typeof p.id === 'string' && p.id.length > 3 && !/^pal-/.test(p.id) && p.updatedAt > 1e12 && Object.keys(p).sort().join() === 'cols,hue,id,linked,name,note,sat,scheme,updatedAt,wheel') && new Set(m.L.palettes.map(p => p.id)).size === 3, J(m.L && m.L.palettes.map(p => Object.keys(p).sort().join())));
+  ok('…each marked as the link’s, with an id of its own, the key the link has for it, no note, a time, and no field besides', !!m.L && m.L.palettes.every(p => p.linked === true && p.note === '' && typeof p.id === 'string' && p.id.length > 3 && !/^pal-/.test(p.id) && p.updatedAt > 1e12 && Object.keys(p).sort().join() === 'cols,hue,id,key,linked,name,note,sat,scheme,updatedAt,wheel') && new Set(m.L.palettes.map(p => p.id)).size === 3, J(m.L && m.L.palettes.map(p => Object.keys(p).sort().join())));
+  ok('…the key is the link’s, never the receiver’s id for the palette nor made from it', !!m.L && J(m.L.palettes.map(p => p.key)) === J(keys1) && keys1.length === 3 && m.L.palettes.every(p => typeof p.key === 'string' && p.key !== p.id && !p.key.includes(p.id)), J(m.L && m.L.palettes.map(p => p.key)));
   ok('…and each scene its palette, under the id of the receiver’s OWN strip: scene 1 Harbour at night, 2 Golden hour, 3 Neon night, 5 none', !!m.L && J(m.given) === '{"1":"Harbour at night","2":"Golden hour","3":"Neon night"}' && Object.keys(m.L.scenes).length === 3 && Object.keys(m.L.scenes).every(k => Object.values(m.strip).includes(k) && !/^sc\d$/.test(k)) && Object.values(m.L.scenes).every(v => m.L.palettes.some(p => p.id === v)), J(m.L && m.L.scenes));
   ok('…the look stamped with the booking’s time, so a sync between the receiver’s devices carries it', !!m.L && m.L.updatedAt === m.b.updatedAt && m.L.updatedAt > 1e12, J(m.L && [m.L.updatedAt, m.b.updatedAt]));
   ok('…and nothing private with it: no note of the sender’s, none of the sender’s ids, no palette of a scene without a day', !/SECRET|pal-\w+-id|loft|On no scene/i.test(J(m.d)) && m.b.board.list.filter(x => x.type === 'scene').length === 4);
@@ -309,6 +344,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   await B.page.locator('#pal-note').fill('MY NOTE: grade towards teal'); await B.page.locator('.pal-editor .actions .btn.primary').click(); await B.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(200);
   m = await mine();
   ok('a note the receiver writes on a palette from the link is kept on it, and it stays the link’s palette', m.by('Harbour at night') && m.by('Harbour at night').note === 'MY NOTE: grade towards teal' && m.by('Harbour at night').id === first.by('Harbour at night').id && m.L.palettes.length === 3, J(m.L.palettes.map(p => [p.name, p.linked, p.note])));
+  ok('…with its key: the editor writes the note and leaves the key as it was', /^[0-9a-z]{14}$/.test((m.by('Harbour at night') || {}).key || '') && m.by('Harbour at night').key === first.by('Harbour at night').key, J(m.L.palettes.map(p => [p.name, p.key])));
   const OWN = { id: 'mine-pal', name: 'Harbour at night', scheme: 'mono', hue: 4, sat: 'faded', cols: [{ k: 0, r: 3 }, { k: 0, r: 1 }], note: 'my own note', updatedAt: 7 };
   await B.page.evaluate(own => import('./js/store.js').then(s => s.update(d => { const x = d.bookings[0]; x.look.palettes.push(own); x.board.list.splice(1, 0, { id: 'mine-strip', type: 'scene', scene: '9', ie: 'INT', set: 'MY OWN SET', tod: 'DAY', dn: 'D', desc: 'A pick-up of my own', cast: [], eighths: 1, notes: '' }); x.look.scenes['mine-strip'] = own.id; x.look.updatedAt = x.board.updatedAt = x.updatedAt = Date.now(); })), OWN);
   const before = await mine();
@@ -358,6 +394,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   m = await mine();
   const copies = m.L.palettes.filter(p => p.note === 'MY COPY: for the pick-ups'), copy = copies[0] || {};
   ok('Save as a copy of a palette that came from a link makes a palette of the receiver’s own: not marked as the link’s, with the note typed and the same colours, and the link’s is left as it was', copies.length === 1 && !('linked' in copy) && copy.id !== storm.id && recipe(copy) === recipe(storm) && J(m.by('Storm')) === J(storm) && m.L.palettes.length === 5, J(m.L.palettes.map(p => [p.name, p.linked, p.note])));
+  ok('…the copy has no key either: the key stays with the link’s palette, which a newer link finds by it', copies.length === 1 && !('key' in copy) && /^[0-9a-z]{14}$/.test(storm.key || '') && (m.by('Storm') || {}).key === storm.key, J([copy.key, storm.key]));
   await setLook({ palettes: [GOLDEN, LOFT, HARBOUR2, NOWHERE, NEON, STORM], scenes: { sc1: HARBOUR.id, sc3: NEON.id, sc4: LOFT.id }, updatedAt: 11 }); // the sender takes Storm off its scene
   const link4 = await crewLink({ ...EVERYTHING, colours: true });
   await sleep(5);
@@ -366,9 +403,10 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   await B.page.waitForSelector('.bk-detail'); await sleep(400);
   m = await mine();
   ok('…and a newer link that no longer has that palette removes the link’s and leaves the copy, with its note', !m.by('Storm') && !m.L.palettes.some(p => p.id === storm.id) && J(m.L.palettes.find(p => p.id === copy.id)) === J(copy) && m.L.palettes.map(p => (p.linked ? 'link' : 'own')).join() === 'link,link,own,own' && !(m.strip['5'] in m.L.scenes), J(m.L.palettes.map(p => [p.name, p.linked, p.note])));
-  // A link carries no id for a palette, so one whose name changed between two links (the sender renamed it, or the
-  // receiver renamed the copy) is found again by its colours, else by the scenes it was on, and stays one palette: its
-  // id, the note written on it here, and the receiver's own scenes that have it.
+  // A link carries a key for each palette in place of its id, and the palette it makes here keeps that key. So one
+  // whose name or colours changed between two links (the sender renamed it, or the receiver renamed the copy) is found
+  // again by its key and stays one palette: its id, the note written on it here, and the receiver's own scenes that
+  // have it. (How a palette stored before there were keys is found, by name, colours and scenes: the rule table below.)
   const NOTE = 'MY NOTE: grade towards teal', OWN_SCENES = ['10', '11'];
   // The receiver's own work, wherever it is not there yet: that note on the link's palette that scene 1 has, and the
   // same palette on two scenes of the receiver's own. → that palette's id
@@ -386,14 +424,14 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   let pid = await settle(), was = await mine();
   m = await sendAgain(sentLook({ ...HARBOUR2, name: 'Blue dusk' }, { sc1: HARBOUR.id, sc3: NEON.id }, 12));
   let p = palOf(m, pid);
-  ok('a palette the sender renamed, its colours left as they were, is found again by its colours: it has the new name under the id it had, with the note the receiver wrote on it, and no palette of the old name is left beside it', p.name === 'Blue dusk' && p.linked === true && p.note === NOTE && recipe(p) === recipe(palOf(was, pid)) && p.updatedAt > palOf(was, pid).updatedAt && !m.by('Harbour at night') && m.L.palettes.length === was.L.palettes.length, tell(m, pid));
+  ok('a palette the sender renamed, its colours left as they were, is found again by its key: it has the new name under the id it had, with the note the receiver wrote on it, and no palette of the old name is left beside it', p.name === 'Blue dusk' && p.linked === true && p.note === NOTE && recipe(p) === recipe(palOf(was, pid)) && p.updatedAt > palOf(was, pid).updatedAt && !m.by('Harbour at night') && m.L.palettes.length === was.L.palettes.length, tell(m, pid));
   ok('…the receiver’s own scenes that had it still have it, and so does scene 1', mineHave(was, pid) && mineHave(m, pid), tell(m, pid));
   ok('…as the booking’s page shows: its Colour palettes fold counts the palettes and the scenes it counted before', (await foldSaysB()) === '4 palettes · 5 scenes', await foldSaysB());
   // the sender renames it and changes its colours
   const TEAL = { ...HARBOUR, name: 'Teal quay', scheme: 'triadic', hue: 5, sat: 'vivid', cols: [{ k: 0, r: 2 }, { k: 1, r: 1 }, { k: 2, r: 3 }] };
   pid = await settle(); was = await mine();
   m = await sendAgain(sentLook(TEAL, { sc1: HARBOUR.id, sc3: NEON.id }, 13)); p = palOf(m, pid);
-  ok('a palette the sender renamed and recoloured is found again by the scene it was on: the new name and the new colours under the id it had, with the receiver’s note, and still one palette', p.name === 'Teal quay' && p.linked === true && p.note === NOTE && recipe(p) === recipe({ ...TEAL, wheel: 'paint' }) && recipe(p) !== recipe(palOf(was, pid)) && !m.by(palOf(was, pid).name) && m.L.palettes.length === was.L.palettes.length, tell(m, pid));
+  ok('a palette the sender renamed and recoloured is found again by its key: the new name and the new colours under the id it had, with the receiver’s note, and still one palette', p.name === 'Teal quay' && p.linked === true && p.note === NOTE && recipe(p) === recipe({ ...TEAL, wheel: 'paint' }) && recipe(p) !== recipe(palOf(was, pid)) && !m.by(palOf(was, pid).name) && m.L.palettes.length === was.L.palettes.length, tell(m, pid));
   ok('…and the receiver’s own scenes still have it', mineHave(was, pid) && mineHave(m, pid), tell(m, pid));
   // the receiver renames the copy, in its editor, and the sender's look comes again as it is
   pid = await settle();
@@ -404,19 +442,19 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   was = await mine();
   ok('(the receiver renames it in its editor: it is still the link’s palette, with its id, its note and its scenes)', palOf(was, pid).name === 'My name for the quay' && palOf(was, pid).linked === true && palOf(was, pid).note === NOTE && mineHave(was, pid), tell(was, pid));
   m = await sendAgain(); p = palOf(m, pid);
-  ok('a palette the receiver renamed is found again by its colours when the link comes again: it has the link’s name once more, under the id it had, with the receiver’s note, and still one palette', p.name === 'Teal quay' && p.linked === true && p.note === NOTE && recipe(p) === recipe(palOf(was, pid)) && !m.by('My name for the quay') && m.L.palettes.length === was.L.palettes.length, tell(m, pid));
+  ok('a palette the receiver renamed is found again by its key when the link comes again: it has the link’s name once more, under the id it had, with the receiver’s note, and still one palette', p.name === 'Teal quay' && p.linked === true && p.note === NOTE && recipe(p) === recipe(palOf(was, pid)) && !m.by('My name for the quay') && m.L.palettes.length === was.L.palettes.length, tell(m, pid));
   ok('…and the receiver’s own scenes still have it', mineHave(m, pid), tell(m, pid));
-  // Each way of finding is tried for all the link's palettes before the next one, so a renamed palette never takes the
-  // place of one another palette of the link has the name of: the sender renames the first and gives it the very
-  // colours of Neon night, which the link still has. (The receiver has written a note on Neon night too.)
+  // The key says which palette is which, so a renamed palette never takes the place of another: the sender renames the
+  // first and gives it the very colours of Neon night, which the link still has. (The receiver has written a note on
+  // Neon night too. Without keys the names are tried for all the link's palettes first: “like” in the rule table.)
   const NEON_NOTE = 'MY NOTE: the storm, by night', nid = m.by('Neon night').id;
   pid = await settle();
   await B.page.evaluate(([id, note]) => import('./js/store.js').then(s => s.update(d => { d.bookings[0].look.palettes.find(q => q.id === id).note = note; })), [nid, NEON_NOTE]);
   was = await mine();
   const LIGHT = { ...NEON, id: HARBOUR.id, name: 'Storm light' };
   m = await sendAgain(sentLook(LIGHT, { sc1: HARBOUR.id, sc3: NEON.id }, 14)); p = palOf(m, pid);
-  ok('a palette renamed and given the very colours of another palette of the link does not take that one’s place: it is found by its scene, and has its id, the receiver’s note and the receiver’s scenes', p.name === 'Storm light' && p.linked === true && p.note === NOTE && recipe(p) === recipe(NEON) && mineHave(m, pid) && m.L.palettes.length === was.L.palettes.length, tell(m, pid));
-  ok('…and the other is still found by its name: Neon night exactly as it was, with its id, its own note and its scene', palOf(m, nid).name === 'Neon night' && palOf(m, nid).note === NEON_NOTE && J(palOf(m, nid)) === J(palOf(was, nid)) && onScene(m, '3') === nid && nid !== pid, J(palOf(m, nid)));
+  ok('a palette renamed and given the very colours of another palette of the link does not take that one’s place: it is found by its key, and has its id, the receiver’s note and the receiver’s scenes', p.name === 'Storm light' && p.linked === true && p.note === NOTE && recipe(p) === recipe(NEON) && mineHave(m, pid) && m.L.palettes.length === was.L.palettes.length, tell(m, pid));
+  ok('…and the other is found by its own key: Neon night exactly as it was, with its id, its own note and its scene', palOf(m, nid).name === 'Neon night' && palOf(m, nid).note === NEON_NOTE && J(palOf(m, nid)) === J(palOf(was, nid)) && onScene(m, '3') === nid && nid !== pid, J(palOf(m, nid)));
   // …and a palette the link no longer has is not taken for a new one it has nothing in common with: the sender takes
   // Neon night off scene 3 and puts Storm on scene 5, which had none.
   was = m;
@@ -433,16 +471,65 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('on a booking from before Vdex kept what a link supplied, where this once every scene is the link’s, the preview does not speak of scenes of one’s own: the receiver’s palettes stay, and no scene has them afterwards', /this booking was added before Vdex kept track of what a link supplied/.test(pvOld) && saidOld === 'Colour palettes: the link’s palettes come in, and each scene takes the one the link gives it. Palettes you made yourself stay, but no scene has them afterwards: this once every scene on the stripboard is the link’s.', saidOld);
   await B.page.keyboard.press('Escape'); await sleep(250);
   await B.page.evaluate(j => import('./js/store.js').then(s => { s.update(d => { d.bookings[0].shared = JSON.parse(j); }); s.flush(); }), sharedWas);
+  // What the key is for, each case as it really happens: every palette of the sender's has an id of its own, one made
+  // anew has a new id whatever its colours, and one renamed keeps its id. Day has the look every new palette starts
+  // from, so a palette made later has its very colours more often than not.
+  const DAY = { id: 'pal-day-id', name: 'Day', scheme: 'complementary', hue: 3, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 1, r: 2 }], note: 'SECRET PALETTE NOTE: the day scenes', updatedAt: 5 }, INTERIOR = { ...DAY, id: 'pal-interior-id', name: 'Interior', note: '' };
+  const NIGHT = { id: 'pal-night-id', name: 'Night', scheme: 'split', hue: 4, sat: 'muted', cols: [{ k: 0, r: 0 }, { k: 0, r: 1 }, { k: 2, r: 3 }, { k: 1, r: 1 }], note: '', updatedAt: 5 };
+  const DUSK = { id: 'pal-dusk-id', name: 'Dusk', scheme: 'analogous', hue: 10, sat: 'faded', cols: [{ k: 0, r: 3 }, { k: 1, r: 4 }, { k: 2, r: 3 }, { k: 0, r: 1 }], note: '', updatedAt: 5 }, EXTERIOR = { ...DUSK, id: 'pal-exterior-id', name: 'Exterior' };
+  // The receiver, as anyone would: a note written on a palette in its editor, and a scene of their own ticked in its
+  // Scenes sheet.
+  const toPalettes = async () => { await B.page.evaluate(() => window.logiGo('bookings')); await B.page.waitForFunction(x => import('./js/pages/bookings.js').then(k => k.openBooking(x)), m.b.id); await B.page.waitForSelector('.bk-detail'); await sleep(300); await openTwirl(B.page, 'bk-palettes'); await B.page.waitForSelector('#bk-palettes .pal-card', { timeout: 8000 }); };
+  const noteOn = async (id, note) => { await toPalettes(); await B.page.locator(`#bk-palettes [data-fk="pal-${id}"]`).click(); await B.page.waitForSelector('.sheet .pal-editor'); await B.page.locator('#pal-note').fill(note); await B.page.locator('.pal-editor .actions .btn.primary').click(); await B.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(200); };
+  const giveScene9 = async id => { await toPalettes(); await B.page.locator(`#bk-palettes [data-fk="pal-sc-${id}"]`).click(); await B.page.waitForSelector('.sheet .pal-checks'); await B.page.locator('.sheet .pal-checks label.check', { hasText: /^9 · / }).locator('input').check(); await B.page.locator('.sheet .pal-scenes .actions .btn.primary').click(); await B.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(250); };
+  // (a) The link has Day on one scene and Night on another. The receiver writes a note on Day and gives Day to a scene
+  // of their own. The sender deletes Day, and later makes a new palette for another scene, which starts from the same
+  // look.
+  const DAY_NOTE = 'MY NOTE: keep the windows warm';
+  m = await sendAgain({ palettes: [DAY, NIGHT], scenes: { sc2: DAY.id, sc3: NIGHT.id }, updatedAt: 16 });
+  const dayId = (m.by('Day') || {}).id;
+  await noteOn(dayId, DAY_NOTE); await giveScene9(dayId);
+  was = await mine();
+  const day = palOf(was, dayId);
+  ok('(the link brings Day and Night; the receiver writes a note on Day, and gives Day to a scene of their own)', day.name === 'Day' && day.linked === true && day.note === DAY_NOTE && onScene(was, '2') === dayId && was.L.scenes['mine-strip'] === dayId && !!was.by('Night'), tell(was, dayId));
+  m = await sendAgain({ palettes: [NIGHT], scenes: { sc3: NIGHT.id }, updatedAt: 17 });
+  ok('the sender deletes a palette that a scene of the receiver’s own has: it stays here exactly as it was, on that scene, and the link’s scene has it no more', J(palOf(m, dayId)) === J(day) && m.L.scenes['mine-strip'] === dayId && !(m.strip['2'] in m.L.scenes), tell(m, dayId));
+  m = await sendAgain({ palettes: [NIGHT, INTERIOR], scenes: { sc3: NIGHT.id, sc5: INTERIOR.id }, updatedAt: 18 });
+  const interior = m.by('Interior') || {};
+  ok('a new palette of the sender’s with the very colours of that kept one comes in new: an id of its own and no note, on the scene the link gives it', !!interior.id && interior.id !== dayId && interior.note === '' && recipe(interior) === recipe(day) && onScene(m, '5') === interior.id && m.L.palettes.filter(q => q.linked === true && recipe(q) === recipe(day)).length === 2, tell(m, dayId));
+  ok('…and the kept one is exactly as it was, with its id, its name and the receiver’s note, and the receiver’s own scene still has it', J(palOf(m, dayId)) === J(day) && m.L.scenes['mine-strip'] === dayId, tell(m, dayId));
+  // (b) The link has a palette the receiver wrote a note on. In one update the sender deletes it and makes a new one
+  // with the same look, for a scene that had no palette.
+  const DUSK_NOTE = 'MY NOTE: the quay as the lamps come on';
+  m = await sendAgain({ palettes: [NIGHT, INTERIOR, DUSK], scenes: { sc3: NIGHT.id, sc5: INTERIOR.id, sc1: DUSK.id }, updatedAt: 19 });
+  const duskId = (m.by('Dusk') || {}).id;
+  await noteOn(duskId, DUSK_NOTE);
+  was = await mine();
+  ok('(the link brings Dusk, and the receiver writes a note on it; no scene of the receiver’s own has it)', palOf(was, duskId).note === DUSK_NOTE && onScene(was, '1') === duskId && Object.values(was.L.scenes).filter(v => v === duskId).length === 1, tell(was, duskId));
+  m = await sendAgain({ palettes: [NIGHT, INTERIOR, EXTERIOR], scenes: { sc3: NIGHT.id, sc5: INTERIOR.id, sc2: EXTERIOR.id }, updatedAt: 20 });
+  const exterior = m.by('Exterior') || {};
+  ok('a palette dropped, and a new one with its very colours brought for an unrelated scene, in one update: the new one comes in new, with an id of its own and no note', !!exterior.id && exterior.id !== duskId && exterior.note === '' && recipe(exterior) === recipe(palOf(was, duskId)) && onScene(m, '2') === exterior.id, tell(m, duskId));
+  ok('…and the dropped one is gone with the note on it: no palette here has its id, none has that note, and its scene has no palette', !m.L.palettes.some(q => q.id === duskId) && !m.by('Dusk') && !J(m.L).includes(DUSK_NOTE) && !(m.strip['1'] in m.L.scenes), tell(m, duskId));
+  // One palette renamed, recoloured and moved to a scene that had no palette, all in one update: only its key says
+  // which it is.
+  const NIGHT_NOTE = 'MY NOTE: sodium light', nightId = (m.by('Night') || {}).id, HOURS = { ...NIGHT, name: 'Small hours', scheme: 'triadic', hue: 2, sat: 'faded', cols: [{ k: 0, r: 3 }, { k: 1, r: 1 }, { k: 2, r: 4 }] };
+  await noteOn(nightId, NIGHT_NOTE);
+  was = await mine();
+  m = await sendAgain({ palettes: [HOURS, INTERIOR, EXTERIOR], scenes: { sc1: NIGHT.id, sc5: INTERIOR.id, sc2: EXTERIOR.id }, updatedAt: 21 }); p = palOf(m, nightId);
+  ok('a palette the sender renamed, recoloured and moved to a scene that had none, all in one update, is the same palette here: the new name and colours under the id it had, with the receiver’s note, on its new scene and off the old one', palOf(was, nightId).note === NIGHT_NOTE && !(was.strip['1'] in was.L.scenes) && p.name === 'Small hours' && p.linked === true && p.note === NIGHT_NOTE && recipe(p) === recipe({ ...HOURS, wheel: 'paint' }) && recipe(p) !== recipe(palOf(was, nightId)) && onScene(m, '1') === nightId && !(m.strip['3'] in m.L.scenes) && !m.by('Night') && m.L.palettes.length === was.L.palettes.length, tell(m, nightId));
+  ok('…and of all these palettes of the sender’s, still no note and no id came with them', !/SECRET|pal-\w+-id/.test(J(m.d)) && [dayId, duskId, nightId, interior.id, exterior.id].every(id => typeof id === 'string' && !/^pal-/.test(id)), J([dayId, duskId, nightId]));
   // The rule itself, case by case, worked out against a booking made for each (planBooking changes nothing): six scenes
   // that came from a link, and the palettes that link made, each with a note, on some of them; then what a newer link
-  // makes of them. Read as "id:name:note:colours" for each of the link's palettes afterwards (new: an id made now; an =
-  // at the end: left exactly as it was), then the palette each scene has.
+  // makes of them. Read as "id:name:note:colours" for each of the link's palettes afterwards (new: an id made now; #
+  // and its key, when it has one; an = at the end: left exactly as it was), then the palette each scene has.
   const rule = await B.page.evaluate(() => Promise.all([import('./js/store.js'), import('./js/share-import.js'), import('./js/share-data.js')]).then(([s, si, sd]) => {
     const J = JSON.stringify, N = [1, 2, 3, 4, 5, 6], KNOWN = ['a', 'b', '__proto__', 'constructor', 'toString'];
     const R = [{ scheme: 'complementary', hue: 3, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 1, r: 2 }] }, { scheme: 'mono', hue: 5, sat: 'muted', cols: [{ k: 0, r: 1 }, { k: 0, r: 3 }] }, { scheme: 'triadic', hue: 8, sat: 'vivid', cols: [{ k: 0, r: 2 }, { k: 1, r: 2 }, { k: 2, r: 2 }] }, { scheme: 'analogous', hue: 1, sat: 'faded', cols: [{ k: 0, r: 2 }, { k: 1, r: 3 }, { k: 2, r: 1 }] }];
     const colours = q => R.findIndex(r => J([r.scheme, r.hue, r.sat, r.cols]) === J([q.scheme, q.hue, q.sat, q.cols]));
-    // a palette a link made before, one a link brings now, and one of a Vdex to come, which this one cannot read
-    const had = (id, name, r) => ({ id, name, ...R[r], note: 'note ' + id, linked: true, updatedAt: 5 }), g = (name, r) => ({ name, ...R[r] }), later = name => ({ name, scheme: 'hexadic', hue: 1, sat: 'natural', cols: [{ k: 0, r: 2 }] });
+    // a palette a link made before, one a link brings now, and one of a Vdex to come, which this one cannot read; each
+    // with a key when one is given (k(n): a key as a link has them), and without one as before there were keys
+    const keyed = key => (key === undefined ? {} : { key }), k = n => 'key00' + n;
+    const had = (id, name, r, key) => ({ id, name, ...R[r], note: 'note ' + id, linked: true, ...keyed(key), updatedAt: 5 }), g = (name, r, key) => ({ name, ...R[r], ...keyed(key) }), later = (name, key) => ({ name, scheme: 'hexadic', hue: 1, sat: 'natural', cols: [{ k: 0, r: 2 }], ...keyed(key) });
     // look: the receiver's; given: the link's palettes; on: which of them each scene of the link has (scene → place in given);
     // own: the ids of scenes the receiver added to the board (what each has afterwards is then told last); sent: the
     // scenes the link has (all six, unless told); legacy: the booking is from before a link’s rows were kept; more: other
@@ -455,14 +542,40 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
       const keep = s.db.bookings; let L, L2 = null;
       try { s.db.bookings = [cur]; const made = si.planBooking(snap).booking; L = made.look; if (again) { s.db.bookings = [JSON.parse(J(made))]; L2 = si.planBooking(snap).booking.look; } } catch (e) { return 'threw: ' + (e && e.message); } finally { s.db.bookings = keep; }
       const tell = L => { const id = v => (KNOWN.includes(v) ? v : typeof v === 'string' && L.palettes.some(q => q && q.id === v) ? 'new' : '?');
-      return L.palettes.filter(q => q && q.linked === true).map(q => `${id(q.id)}:${q.name}:${q.note}:${colours(q)}${q.updatedAt === 5 ? '=' : ''}`).join('|') + ' ; ' + N.filter(n => Object.prototype.hasOwnProperty.call(L.scenes, 's' + n)).map(n => `${n}:${id(L.scenes['s' + n])}`).join(' ')
+      return L.palettes.filter(q => q && q.linked === true).map(q => `${id(q.id)}:${q.name}:${q.note}:${colours(q)}${'key' in q ? '#' + (typeof q.key === 'string' ? q.key : J(q.key)) : ''}${q.updatedAt === 5 ? '=' : ''}`).join('|') + ' ; ' + N.filter(n => Object.prototype.hasOwnProperty.call(L.scenes, 's' + n)).map(n => `${n}:${id(L.scenes['s' + n])}`).join(' ')
         + (own.length ? ' ; ' + own.map(o => `${o}:${Object.prototype.hasOwnProperty.call(L.scenes, o) ? id(L.scenes[o]) : '-'}`).join(' ') : ''); };
-      return tell(L) + (L2 && tell(L2) !== tell(L) ? ' THEN ' + tell(L2) : '');
+      // (the second time, not only the same words: every palette is the very record the first time left, ids and all)
+      return tell(L) + (L2 && tell(L2) !== tell(L) ? ' THEN ' + tell(L2) : L2 && J(L2.palettes) !== J(L.palettes) ? ' THEN other palettes under the same words' : '');
     };
     const AB = { palettes: [had('a', 'Dusk', 0), had('b', 'Night', 1)], scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }, A1 = { palettes: [had('a', 'A', 0)], scenes: { s1: 'a' }, updatedAt: 5 };
     // (a look whose scenes have keys every object answers to, as a file or a sync can hold them)
     const ODD = { palettes: [had('__proto__', 'constructor', 0), had('constructor', '__proto__', 1), had('toString', 'valueOf', 2)], scenes: JSON.parse('{"s1":"__proto__","s2":"constructor","s3":"toString","__proto__":"constructor","constructor":"__proto__"}'), updatedAt: 5 };
+    // …and with keys: two palettes a keyed link made, one alone, one stored before there were keys, and twins in
+    // either order
+    const KAB = { palettes: [had('a', 'Dusk', 0, k(1)), had('b', 'Night', 1, k(2))], scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }, K1 = { palettes: [had('a', 'Dusk', 0, k(1))], scenes: { s1: 'a' }, updatedAt: 5 }, OLD1 = { palettes: [had('a', 'Dusk', 0)], scenes: { s1: 'a' }, updatedAt: 5 };
+    const TWINS = order => ({ palettes: order.map(id => had(id, id.toUpperCase(), 0, k(id === 'a' ? 1 : 2))), scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }), KEPT = { palettes: [had('a', 'A', 0, k(1))], scenes: { o1: 'a' }, updatedAt: 5 };
+    const NO_KEY = [7, 'x', 'ABCDEF1234', 'a'.repeat(30), { a: 1 }];
     return {
+      keys: {
+        found: run(KAB, [g('Ember', 2, k(1))], { 4: 0 }),
+        first: run({ palettes: [had('b', 'B', 1), had('a', 'A', 0, k(1))], scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }, [g('B', 1, k(1))], { 2: 0 }),
+        swapped: run(KAB, [g('Night', 0, k(1)), g('Dusk', 1, k(2))], { 1: 0, 2: 1 }),
+        stranger: [run(K1, [g('Dusk', 0, k(9))], { 1: 0 }), run(K1, [g('Interior', 0, k(9))], { 4: 0 }), run(K1, [g('Interior', 2, k(9))], { 1: 0 })],
+        kept: run({ palettes: [had('b', 'Night', 1, k(2)), had('a', 'Day', 0, k(1))], scenes: { s2: 'b', o1: 'a' }, updatedAt: 5 }, [g('Night', 1, k(2)), g('Interior', 0, k(3))], { 2: 0, 3: 1 }, ['o1']),
+        dropped: run({ palettes: [had('a', 'Day', 0, k(1)), had('b', 'Night', 1, k(2))], scenes: { s1: 'a', s2: 'b' }, updatedAt: 5 }, [g('Night', 1, k(2)), g('Interior', 0, k(3))], { 2: 0, 4: 1 }),
+        adopts: [[g('Dusk', 0, k(1)), 1], [g('Dusk', 2, k(1)), 4], [g('Other', 0, k(1)), 4], [g('Other', 2, k(1)), 1]].map(([pal, scene]) => run(OLD1, [pal], { [scene]: 0 }, [], N, false, { again: true })),
+        keyless: run(K1, [g('Dusk', 0)], { 1: 0 }),
+        notTheirs: run({ palettes: [{ ...had('a', 'Dusk', 0, k(1)), linked: false }], scenes: { s1: 'a' }, updatedAt: 5 }, [g('Dusk', 0, k(1))], { 1: 0 }),
+        twins: [['a', 'b'], ['b', 'a']].flatMap(order => [run(TWINS(order), [g('C', 0, k(1)), g('D', 0, k(2))], { 4: 0, 5: 1 }), run(TWINS(order), [g('D', 0, k(2)), g('C', 0, k(1))], { 4: 0, 5: 1 })]),
+        unread: [run(KAB, [later('Elsewhere', k(1)), g('Night', 1, k(2))], { 5: 0, 2: 1 }), run(OLD1, [later('Dusk', k(1)), g('Ok', 1, k(2))], { 1: 0, 2: 1 })],
+        back: [run(KEPT, [g('Z', 1, k(1))], { 1: 0 }, ['o1']), run(KEPT, [g('A', 0, k(9))], { 1: 0 }, ['o1'])],
+        same: run(K1, [g('X', 2, k(1)), g('Y', 3, k(1))], { 1: 0, 2: 1 }, [], N, false, { again: true }),
+        none: NO_KEY.map(key => run(OLD1, [g('Dusk', 0, key)], { 1: 0 })),
+        stored: NO_KEY.map(key => run({ palettes: [{ ...had('a', 'Dusk', 0), key }], scenes: { s1: 'a' }, updatedAt: 5 }, [g('Dusk', 0)], { 1: 0 })),
+        takes: run({ palettes: [{ ...had('a', 'Dusk', 0), key: 'x' }], scenes: { s1: 'a' }, updatedAt: 5 }, [g('Dusk', 0, k(1))], { 1: 0 }),
+        twice: run({ ...KAB, scenes: { s1: 'a', s2: 'b', o1: 'b' } }, [g('Ember', 2, k(1)), g('New', 3, k(5))], { 4: 0, 5: 1 }, ['o1'], N, false, { again: true }),
+      },
+      like: run({ palettes: [had('a', 'Teal quay', 3), had('b', 'Neon night', 2)], scenes: { s1: 'a', s3: 'b', o1: 'a' }, updatedAt: 5 }, [g('Storm light', 2), g('Neon night', 2)], { 1: 0, 3: 1 }, ['o1']),
       swap: run(AB, [g('Dusk', 1), g('Night', 0)], { 1: 0, 2: 1 }),
       order: run(AB, [g('Ember', 2), g('Blue night', 1)], { 2: 0, 3: 1 }),
       most: run({ palettes: [had('a', 'A', 0), had('b', 'B', 1)], scenes: { s1: 'a', s2: 'b', s3: 'b' }, updatedAt: 5 }, [g('X', 2)], { 1: 0, 2: 0, 3: 0 }),
@@ -499,8 +612,9 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
         .map(l => run(l, [g('X', 2), g('Y', 3)], { 1: 0, 2: 0, 3: 1, 4: 1 })),
     };
   }));
-  ok('the rule, case by case. Names come first: two palettes whose names the sender swapped follow their names, each with its own note and the other’s colours', rule.swap === 'a:Dusk:note a:1|b:Night:note b:0 ; 1:a 2:b', rule.swap);
+  ok('the rule, case by case, for palettes without a key (stored before there were keys, or from a link made by hand). Names come first: two palettes whose names the sender swapped follow their names, each with its own note and the other’s colours', rule.swap === 'a:Dusk:note a:1|b:Night:note b:0 ; 1:a 2:b', rule.swap);
   ok('…colours come before scenes, for all the link’s palettes: a new palette put on scene 2 does not take the palette scene 2 had, which the link still has, renamed and on another scene', rule.order === 'new:Ember::2|b:Blue night:note b:1 ; 2:new 3:b', rule.order);
+  ok('…a palette renamed and given the very colours of another that the link still has does not take that one’s place: the other is taken by its name first, and the renamed one is found by its scene', rule.like === 'a:Storm light:note a:2|b:Neon night:note b:2= ; 1:a 3:b ; o1:a', rule.like);
   ok('…by its scenes, a palette is the one most of its scenes had; of two that as many had, the first in the receiver’s list; and a palette is found for one of the link’s only', rule.most === 'b:X:note b:2 ; 1:b 2:b 3:b' && rule.tie === 'b:X:note b:2 ; 1:b 2:b' && rule.once === 'a:X:note a:2|new:Y::3 ; 1:a 2:new', J([rule.most, rule.tie, rule.once]));
   ok('…by its colours, of two palettes here with the same colours a renamed one is the first not yet taken: both renamed, each stays the one it was, in the list’s order; one renamed, the other is still found by its name first', J(rule.twins) === J(['a:C:note a:0|b:D:note b:0 ; 4:a 5:b', 'b:C:note b:0|a:A:note a:0= ; 4:b 5:a']), J(rule.twins));
   ok('…unless its scenes say which: of two with the same colours, a renamed palette is the one its scene had, not the first', rule.twin === 'b:C:note b:0 ; 2:b', rule.twin);
@@ -528,6 +642,23 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   ok('…and is never found by colours: it has none here (a palette stored without colours reads as the plainest one, and is not taken for it)', rule.plainest === 'new:Ok::1 ; 3:new', rule.plainest);
   ok('…a name or an id that every object answers to (“__proto__”, “constructor”, “toString”) is one like any other: found by name, by colours and by scene', rule.odd === 'constructor:__proto__:note constructor:3|__proto__:hasOwnProperty:note __proto__:0|toString:isPrototypeOf:note toString:3 ; 3:toString 4:constructor 5:__proto__', rule.odd);
   ok(`…and a damaged look (null, 7, “x”, lists where objects belong, scenes that name no palette) stops nothing: each of ${rule.damaged.length} takes the link’s palettes in new`, rule.damaged.length === 8 && rule.damaged.every(x => x === 'new:X::2|new:Y::3 ; 1:new 2:new 3:new 4:new'), J(rule.damaged));
+  // …and with keys, as every link Vdex makes has them: the key decides, and name, colours and scenes are not asked.
+  const RK = rule.keys || {};
+  ok('the rule with keys. A palette is found by its key though its name, its colours and its scenes all changed; and the key is asked first: it is not the palette here that has its name', RK.found === 'a:Ember:note a:2#key001 ; 4:a' && RK.first === 'a:B:note a:1#key001 ; 2:a', J([RK.found, RK.first]));
+  ok('…two palettes whose names the sender swapped each stay themselves: the keys decide, not the names', RK.swapped === 'a:Night:note a:0#key001|b:Dusk:note b:1#key002 ; 1:a 2:b', RK.swapped);
+  ok('…a palette with a key never takes a palette here that has another key: not with its very name, colours and scene, not with its colours on another scene, not on its scene with other colours. It comes in new, with its key', J(RK.stranger) === J(['new:Dusk::0#key009 ; 1:new', 'new:Interior::0#key009 ; 4:new', 'new:Interior::2#key009 ; 1:new']), J(RK.stranger));
+  ok('…so a new palette with the colours of one that was dropped and kept for a scene of the receiver’s own comes in new, and the kept one stays exactly as it was', RK.kept === 'b:Night:note b:1#key002=|new:Interior::0#key003|a:Day:note a:0#key001= ; 2:b 3:new ; o1:a', RK.kept);
+  ok('…and a new palette with the colours of one dropped in the same update comes in new: the dropped one goes, with its id and its note', RK.dropped === 'b:Night:note b:1#key002=|new:Interior::0#key003 ; 2:b 4:new', RK.dropped);
+  ok('…a palette stored before there were keys is still found the old ways (here: as it is in every way, by its name alone, by its colours alone, by its scene alone), and is then stored with the link’s key; the same link a second time finds it by that key and changes nothing', J(RK.adopts) === J(['a:Dusk:note a:0#key001 ; 1:a', 'a:Dusk:note a:2#key001 ; 4:a', 'a:Other:note a:0#key001 ; 4:a', 'a:Other:note a:2#key001 ; 1:a']), J(RK.adopts));
+  ok('…a palette of a link without keys never takes a palette here that has one, though its name, its colours and its scene are the same', RK.keyless === 'new:Dusk::0 ; 1:new', RK.keyless);
+  ok('…and a palette no link made is never found by a key, whatever is written on it: the link’s palette comes in new beside it', RK.notTheirs === 'new:Dusk::0#key001 ; 1:new', RK.notTheirs);
+  ok('…two palettes with the same colours each stay themselves, whichever the link lists first and whichever is first here', J(RK.twins) === J([0, 1].flatMap(() => ['a:C:note a:0#key001|b:D:note b:0#key002 ; 4:a 5:b', 'b:D:note b:0#key002|a:C:note a:0#key001 ; 4:b 5:a'])), J(RK.twins));
+  ok('…a palette this version cannot read is found by its key too: the one found stays exactly as it was, on the scene the link gives it; and one it finds by its name, stored before there were keys, stays exactly as it was as well, so without the key', J(RK.unread) === J(['a:Dusk:note a:0#key001=|b:Night:note b:1#key002= ; 2:b 5:a', 'a:Dusk:note a:0=|new:Ok::1#key002 ; 1:a 2:new']), J(RK.unread));
+  ok('…a palette kept for a scene of the receiver’s own is found again by its key when the link has it once more, under another name; one that has only its name, under another key, is not it and comes in new beside it', J(RK.back) === J(['a:Z:note a:1#key001 ; 1:a ; o1:a', 'new:A::0#key009|a:A:note a:0#key001= ; 1:new ; o1:a']), J(RK.back));
+  ok('…two palettes of a link with one key (only a link made by hand has them): the first is the palette here, the second comes in new, and the same link a second time changes nothing more', RK.same === 'a:X:note a:2#key001|new:Y::3#key001 ; 1:a 2:new', RK.same);
+  ok('…a key that is no key (7, “x”, capitals, 30 characters, an object) reads as none. In a link: its palette is found by its name, and nothing of the key is kept', J(RK.none) === J(Array(5).fill('a:Dusk:note a:0= ; 1:a')), J(RK.none));
+  ok('…and on a palette here: one of a link without keys still finds it by its name and leaves it as it was, and one with a key finds it the same way and gives it that key', J(RK.stored) === J(['7', 'x', 'ABCDEF1234', 'a'.repeat(30), '{"a":1}'].map(key => `a:Dusk:note a:0#${key}= ; 1:a`)) && RK.takes === 'a:Dusk:note a:0#key001 ; 1:a', J([RK.stored, RK.takes]));
+  ok('…the same link with keys a second time changes nothing: one found by its key, one new, one kept for a scene of the receiver’s own', RK.twice === 'a:Ember:note a:2#key001|new:New::3#key005|b:Night:note b:1#key002= ; 4:a 5:new ; o1:b', RK.twice);
   // A device still on 1.7.10 reads only the fields it knows (the allow-list of point 2), so what matters to it is that
   // nothing else in a link changed: the link with palettes, less its palettes, is the link without them.
   const older = await A.page.evaluate(([l2, l3]) => Promise.all([import('./js/share-data.js'), import('./js/link-pack.js'), import('./js/share-import.js'), import('./js/store.js')]).then(async ([sd, lp, si, s]) => {
@@ -746,11 +877,12 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   const shape = await A.page.evaluate(([look, pal]) => import('./js/org/shape.js').then(sh => {
     const says = (...l) => { const r = sh.check('booking', { id: 'b1', title: 'T', date: '2027-01-05', updatedAt: 5, ...(l.length ? { look: l[0] } : {}) }); return r.ok ? 'ok' : String(r.why); };
     const one = over => ({ palettes: [{ ...pal, ...over }], scenes: { s1: pal.id }, updatedAt: 5 }), many = (n, x) => Array.from({ length: n }, (_, i) => x(i));
-    return { plain: says(), nil: says(null), good: says(look), mine: says(one({})), later: [says(one({ hue: 13 })), says(one({ scheme: 'hexadic' })), says(one({ cols: many(7, i => ({ k: 0, r: i % 5 })) }))],
+    return { plain: says(), nil: says(null), good: says(look), mine: says(one({})), key: [says(one({ key: '1w3pw060f9sr8o' })), says(one({ key: 7 })), says(one({ key: ['1w3pw060f9sr8o'] }))], later: [says(one({ hue: 13 })), says(one({ scheme: 'hexadic' })), says(one({ cols: many(7, i => ({ k: 0, r: i % 5 })) }))],
       edge: [says({ ...one({}), palettes: many(500, i => ({ ...pal, id: 'p' + i })) }), says(one({ cols: many(60, () => ({ k: 0, r: 0 })) }))],
       bad: [says({ ...one({}), palettes: 'x' }), says(one({ id: '' })), says({ ...one({}), palettes: many(501, i => ({ ...pal, id: 'p' + i })) }), says(one({ cols: many(61, () => ({ k: 0, r: 0 })) })), says({ ...one({}), scenes: [] })] };
   }), [LOOK, HARBOUR]);
   ok('a team takes a booking with palettes (this spec’s sender’s, with its notes and its link’s mark), and one with none', shape.good === 'ok' && shape.mine === 'ok' && shape.plain === 'ok' && shape.nil === 'ok', J([shape.good, shape.mine, shape.plain, shape.nil]));
+  ok('…a palette with the key of the link that made it is taken as it is; a key that is no text is no look, and that booking is refused', J(shape.key) === J(['ok', 'booking.look', 'booking.look']), J(shape.key));
   ok('…also what a later Vdex may write, which the reader tidies: a hue past the wheel, a scheme this version does not know, a seventh colour', J(shape.later) === '["ok","ok","ok"]' && J(shape.edge) === '["ok","ok"]', J([shape.later, shape.edge]));
   ok('…and refuses a booking whose look is no look: palettes that are no list, a palette without an id, 501 palettes, 61 colours in one palette, scenes that are a list', J(shape.bad) === J(Array(5).fill('booking.look')), J(shape.bad));
 

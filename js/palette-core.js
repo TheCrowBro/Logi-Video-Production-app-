@@ -114,10 +114,12 @@ function recipe(p, strict) {
   return { wheel: wheelOf(p.wheel), scheme, hue: wrap(p.hue), sat: strengthOf(p.sat, 1)[0], cols };
 }
 // A stored palette made safe: only these fields, of the right types. The writer spreads the stored record under it.
+// One a crew link made (linked) also has the key that link had for it. Only that one: a copy of it, which is saved
+// without the mark, has no key either, so the next link never takes the copy for its own palette.
 export function tidyPal(p) {
   if (!isObj(p)) return null;
-  const out = { id: typeof p.id === 'string' && p.id.length <= 128 ? p.id : '', name: line(p.name), ...recipe(p), note: cut(p.note, 600) };
-  if (p.linked === true) out.linked = true;
+  const out = { id: typeof p.id === 'string' && p.id.length <= 128 ? p.id : '', name: line(p.name), ...recipe(p), note: cut(p.note, 600) }, key = keyOf(p);
+  if (p.linked === true) { out.linked = true; if (key) out.key = key; }
   out.updatedAt = Number.isFinite(p.updatedAt) ? p.updatedAt : 0;
   return out;
 }
@@ -236,12 +238,30 @@ export function canDo(d, sel) {
 }
 
 /* ------------------------------ the crew link ------------------------------ */
-// What a link carries of a palette: its name and its recipe, never its id, its note or its times.
+// What a link carries of a palette: its name and its recipe, never its id, its note or its times. (The link adds a
+// key to each, below; two palettes are compared by what this gives, so the key is not in it.)
 export function toLink(p) {
   if (!isObj(p)) return null;
   const { wheel, ...rest } = recipe(p);
   return { name: line(p.name), ...(wheel === 'screen' && { wheel }), ...rest };
 }
+// Which palette is which, from one link to the next: the sender's link gives each palette a key made from its id, and
+// whoever adds the link keeps the key on the palette it makes (js/share-import.js). The id itself never leaves: the key
+// is two sums over the id's characters, each seven characters in base 36, so 14 characters of 0-9 and a-z. The same
+// id gives the same key every time, also after the palette was renamed, recoloured and given to other scenes, and a
+// palette made anew has another. '' for what is no id. Stored format: a sum changed here would make every palette
+// that a link made before a stranger to the next link, so this is never changed.
+export function linkKey(id) {
+  if (typeof id !== 'string' || !id) return '';
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < id.length; i++) { const c = id.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return [a, b].map(n => (n >>> 0).toString(36).padStart(7, '0')).join('');
+}
+// The key a palette has, in a link or stored: 6 to 24 characters of 0-9 and a-z (room for another way of making
+// one), or '' for anything else. js/share-data.js lets the same through, by a test of its own.
+export const keyOf = p => (isObj(p) && typeof p.key === 'string' && /^[0-9a-z]{6,24}$/.test(p.key) ? p.key : '');
 // A palette read from a link, or null when it is not one this version can draw.
 export function fromLink(x) {
   const r = isObj(x) ? recipe(x, true) : null;

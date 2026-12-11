@@ -135,6 +135,10 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
     out.empty = J(run('tidyPal', () => m.tidyPal(ice({}))));
     out.hostile = J(run('tidyPal of a hostile record', () => m.tidyPal(ice({ id: 'x'.repeat(129), name: bomb(), wheel: '<img src=x onerror=alert(1)>', scheme: bomb(), hue: bomb(), sat: bomb(), cols: bomb(), note: bomb(), linked: 'yes', updatedAt: '5', hex: ['#000'], style: 'background:url(//x)' }))));
     out.tidied = J(run('tidyPal', () => m.tidyPal(ice({ id: 'p'.repeat(128), name: '  Harbour \n\t at   night ', wheel: 'screen', scheme: 'triadic', hue: 13, sat: 'faded', cols: [{ k: 0, r: 2 }, { k: '1', r: '3' }, { k: 0, r: 2 }, { k: 3, r: 1 }, { k: 1, r: 5 }, { k: 1.5, r: 2 }, { k: -1, r: 0 }, null, 'x', [0, 1], { k: 2, r: 0, v: true }, { k: 2, r: 1, v: 1 }], note: ' line one\nline two ', linked: true, updatedAt: 123, later: 'x' }))));
+    // the key of the crew link that made a palette: kept on the link's palette alone, and only when it is one
+    out.keys = run('tidyPal', () => { const of = (linked, key) => { const t = m.tidyPal(ice({ id: 'x', linked, key })); return 'key' in t ? t.key : '-'; };
+      return [of(true, 'abc123'), of(true, '0123456789abcdefghijklmn'), Object.keys(m.tidyPal(ice({ id: 'x', linked: true, key: 'abc123' }))).slice(-3).join('>'), of(false, 'abc123'), of(undefined, 'abc123'), of('yes', 'abc123'), of(1, 'abc123'),
+        of(true, 'abc12'), of(true, '0123456789abcdefghijklmno'), of(true, 'ABC123'), of(true, 'abc 123'), of(true, 'abc123\n'), of(true, 7), of(true, null), of(true, bomb()), of(true, ['abc123'])].join(); });
     out.hues = [13, -1, '4', 2.5, 'NaN', null, Infinity, -13, 11.4, '', ' 7 '].map(hue => run('hue', () => m.tidyPal(ice({ hue })).hue)).join();
     out.fallbacks = run('tidyPal', () => { const t = m.tidyPal(ice({ scheme: 'constructor', sat: 'loud', wheel: 'SCREEN', updatedAt: NaN, linked: 1 })); return [t.scheme, t.sat, t.wheel, t.updatedAt, 'linked' in t].join(); });
     const film = '\u{1F3AC}';
@@ -194,7 +198,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
     out.canDo = [J(run('canDo', () => m.canDo(d0, 0))), J(m.canDo(three, 2)), m.canDo(vividAll, 0).vivid, m.canDo(full, 0).add].join(' ');
     out.unchanged = J(d0) === out.newDraft && J(three.cols) === '[{"k":0,"r":2},{"k":1,"r":2},{"k":0,"r":3}]';
     // what a crew link carries of a palette
-    const stored = ice({ id: 'x', name: ' Harbour  at night ', wheel: 'screen', scheme: 'triadic', hue: 8, sat: 'vivid', cols: [{ k: 0, r: 2, v: true }, { k: 1, r: 3 }, { k: 2, r: 0 }], note: 'secret', linked: true, updatedAt: 5 });
+    const stored = ice({ id: 'x', name: ' Harbour  at night ', wheel: 'screen', scheme: 'triadic', hue: 8, sat: 'vivid', cols: [{ k: 0, r: 2, v: true }, { k: 1, r: 3 }, { k: 2, r: 0 }], note: 'secret', linked: true, key: 'abc123', updatedAt: 5 });
     out.toLink = [J(run('toLink', () => m.toLink(stored))), J(m.toLink(d0))];
     out.fromLink = [J(run('fromLink', () => m.fromLink(ice(m.toLink(stored))))), m.fromLink(null), m.fromLink(ice({ scheme: 'nope', cols: [{ k: 0, r: 2 }] })), m.fromLink(ice({ scheme: 'mono', cols: [] }))];
     return out;
@@ -218,6 +222,8 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   ok('an empty record is read as a palette of one hue, natural, with no name', core.empty === EMPTY, core.empty);
   ok('a record whose every field is hostile is read as that same empty palette, with nothing of it kept', core.hostile === EMPTY, core.hostile);
   ok('a stored palette is tidied field by field: white space in the name, the hue wrapped, colours that are no place on its scheme or are there twice left out, "vivid" only when true, and no field it does not know', core.tidied === `{"id":"${'p'.repeat(128)}","name":"Harbour at night","wheel":"screen","scheme":"triadic","hue":1,"sat":"faded","cols":[{"k":0,"r":2},{"k":1,"r":3},{"k":2,"r":0,"v":true},{"k":2,"r":1}],"note":" line one\\nline two ","linked":true,"updatedAt":123}`, core.tidied);
+  ok('a palette a crew link made keeps the key the link had for it, 6 to 24 characters of 0-9 and a-z, after its mark', String(core.keys).split(',').slice(0, 3).join() === 'abc123,0123456789abcdefghijklmn,linked>key>updatedAt', String(core.keys));
+  ok('…a palette that is not marked as a link’s keeps no key (so a copy of one has none), and a key that is no such text is dropped: five characters, 25, capitals, a space, a line end, a number, an object, a list', String(core.keys).split(',').length === 16 && String(core.keys).split(',').slice(3).every(x => x === '-'), String(core.keys));
   ok('a hue is wrapped into 0 to 11, read from text, and 0 when it is no number', core.hues === '1,11,4,3,0,0,0,11,11,0,7', core.hues);
   ok('an unknown scheme is the first one, an unknown strength natural, an unknown wheel the painter’s', core.fallbacks === 'mono,natural,paint,0,false', core.fallbacks);
   ok('a name is cut to 80 characters and a note to 600, never through the middle of an emoji', core.long === '80,600,true,600,true', core.long);
@@ -253,7 +259,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   ok('Keep vivid marks one colour, a second time unmarks it, and does nothing when every colour is vivid', J(core.keep) === J({ on: '3: 02! 12 sel 0', off: '{"k":0,"r":2}', vivid: 'same 0' }), J(core.keep));
   ok('what a tool can do is asked of the moves themselves', core.canDo === '{"lighter":true,"darker":true,"up":false,"down":true,"add":true,"remove":false,"vivid":true} {"lighter":true,"darker":true,"up":true,"down":false,"add":true,"remove":true,"vivid":true} false false', core.canDo);
   ok('no move changed the draft it was given (each was frozen)', core.threw.length === 0 && core.unchanged, core.threw.join(' | '));
-  ok('a crew link carries a palette’s name and recipe: no id, no note, no times', J(core.toLink) === J(['{"name":"Harbour at night","wheel":"screen","scheme":"triadic","hue":8,"sat":"vivid","cols":[{"k":0,"r":2,"v":true},{"k":1,"r":3},{"k":2,"r":0}]}', '{"name":"","scheme":"complementary","hue":3,"sat":"natural","cols":[{"k":0,"r":2},{"k":1,"r":2}]}']), J(core.toLink));
+  ok('a crew link carries a palette’s name and recipe: no id, no note, no times, and not the key another link gave it', J(core.toLink) === J(['{"name":"Harbour at night","wheel":"screen","scheme":"triadic","hue":8,"sat":"vivid","cols":[{"k":0,"r":2,"v":true},{"k":1,"r":3},{"k":2,"r":0}]}', '{"name":"","scheme":"complementary","hue":3,"sat":"natural","cols":[{"k":0,"r":2},{"k":1,"r":2}]}']), J(core.toLink));
   ok('…and is read back as that palette, or as none when its scheme is unknown or it has no colours', J(core.fromLink) === J(['{"name":"Harbour at night","wheel":"screen","scheme":"triadic","hue":8,"sat":"vivid","cols":[{"k":0,"r":2,"v":true},{"k":1,"r":3},{"k":2,"r":0}]}', null, null, null]), J(core.fromLink));
 
   // ---- the booking ----
@@ -568,7 +574,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   // crew link, with the name one of this booking's own has (spec 188 brings one in that way), and one whose scheme is a
   // later version's, which this one can only show as the first scheme it knows.
   const asItWas = await look();
-  const TWIN = { id: 'twin', name: 'Golden hour', scheme: 'complementary', hue: 3, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 1, r: 2 }], note: '', linked: true, updatedAt: 1 };
+  const TWIN = { id: 'twin', name: 'Golden hour', scheme: 'complementary', hue: 3, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 1, r: 2 }], note: '', linked: true, key: 'twinkey0000001', updatedAt: 1 };
   const LATER = { id: 'later', name: 'Five corners', scheme: 'pentadic', hue: 3, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 1, r: 2 }, { k: 2, r: 2 }, { k: 3, r: 2 }, { k: 4, r: 2 }], note: '', updatedAt: 1 };
   await setLook({ ...asItWas, palettes: [...asItWas.palettes, TWIN, LATER] }); await sleep(250);
   const stored = async pid => (await look()).palettes.find(p => p.id === pid) || {};
@@ -576,12 +582,19 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   let twin = await noteOnly('twin', 'From the producer.');
   L = await look();
   ok('a palette that has the name of another keeps its name, and its id, when only its note is changed', L.palettes.length === 6 && L.palettes.map(p => p.name).join('|') === 'Harbour at night|Golden hour|Complementary: blue-green|Harbour at night 2|Golden hour|Five corners' && L.palettes[4].id === 'twin' && twin.note === 'From the producer.' && twin.linked === true && twin.updatedAt > 1e12 && J(await toasts()).includes('Palette saved'), J(L.palettes.map(p => [p.id, p.name])));
+  ok('…and the key of the link that made it', twin.key === TWIN.key && twin.linked === true, J(twin));
   await openPalette('later'); const shownAs = `${await checked('Colour scheme')} ${(await rows()).length}`; await shut();
   const later = await noteOnly('later', 'Not for this Vdex to change.');
   ok('a palette whose scheme this version does not know keeps its scheme and its colours when only its note is changed, though the editor can show it only as one hue', shownAs === 'Monochromatic 1' && later.scheme === 'pentadic' && J(later.cols) === J(LATER.cols) && later.hue === 3 && later.sat === 'natural' && later.note === 'Not for this Vdex to change.' && later.name === 'Five corners', shownAs + ' ' + J(later));
   await openPalette('twin'); await tool('Lighter').click(); await page.locator('#pal-name').fill('Harbour at night'); await saveBtn().click(); await sleep(300);
   twin = await stored('twin');
   ok('…and a palette whose colours and name were changed is stored as the editor has it, as before: its colours, its wheel, and a number after a name another palette has', twin.name === 'Harbour at night 3' && J(twin.cols) === '[{"k":0,"r":3},{"k":1,"r":2}]' && twin.wheel === 'paint' && twin.scheme === 'complementary' && twin.hue === 3 && twin.sat === 'natural' && twin.note === 'From the producer.' && twin.linked === true, J(twin));
+  ok('…still the link’s palette, with the link’s key', twin.key === TWIN.key && twin.linked === true && Object.keys(twin).sort().join() === 'cols,hue,id,key,linked,name,note,sat,scheme,updatedAt,wheel', J(twin));
+  // …and Save as a copy of it makes a palette of this booking's own: without the link's mark, and without its key
+  await openPalette('twin'); await page.locator('#pal-note').fill('My copy of the producer’s.'); await page.locator('.pal-editor .actions button', { hasText: 'Save as a copy' }).click(); await sleep(300);
+  L = await look();
+  const twinCopy = L.palettes.find(p => p.note === 'My copy of the producer’s.') || {};
+  ok('⧉ Save as a copy of a palette a crew link made is this booking’s own: it has neither the link’s mark nor its key, and the link’s palette keeps both', !!twinCopy.id && twinCopy.id !== 'twin' && !('linked' in twinCopy) && !('key' in twinCopy) && J(twinCopy.cols) === J(twin.cols) && J(await stored('twin')) === J(twin), J(twinCopy));
   await setLook(asItWas); await sleep(250);
 
   // ---- 4. the Scenes sheet ----
@@ -681,7 +694,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   ok('…and under the bar each colour has a block of its own, filled with that colour, in the same order', J(drawn.shapes) === J(['#d26139', '#a6e1dd']), J(drawn.shapes));
   // Copy from another booking
   ok('Copy from another booking is not offered while no other booking has a palette', (await page.locator(`${card} [data-fk="pal-copy"]`).count()) === 0);
-  const elsewhere = { id: 'other1', name: 'Golden hour', scheme: 'triadic', hue: 8, sat: 'vivid', cols: [{ k: 0, r: 2 }, { k: 2, r: 2 }, { k: 1, r: 2 }], note: 'From the other job', linked: true, updatedAt: 5 };
+  const elsewhere = { id: 'other1', name: 'Golden hour', scheme: 'triadic', hue: 8, sat: 'vivid', cols: [{ k: 0, r: 2 }, { k: 2, r: 2 }, { k: 1, r: 2 }], note: 'From the other job', linked: true, key: 'otherkey000001', updatedAt: 5 };
   const otherId = await page.evaluate(([x, p]) => import('./js/store.js').then(s => { const o = s.db.bookings.find(z => z.id !== x); s.update(D => { const b = D.bookings.find(z => z.id === o.id); b.look = { palettes: [p], scenes: {}, updatedAt: 5 }; }); return o.id; }), [id, elsewhere]); await sleep(300);
   const theirs = () => page.evaluate(x => import('./js/store.js').then(s => JSON.stringify(s.byId('bookings', x).look)), otherId);
   const theirs0 = await theirs();
@@ -694,6 +707,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   L = await look();
   const P6 = L.palettes[4];
   ok('saved, the copy is a palette of this booking with an id of its own, and the original is as it was', L.palettes.length === 5 && P6.name === 'Golden hour 2' && P6.id !== 'other1' && !('linked' in P6) && P6.sat === 'muted' && P6.note === 'From the other job' && (await theirs()) === theirs0, J(P6));
+  ok('…the copy of a palette a crew link made is not the link’s: it has neither the link’s mark nor its key, which the original keeps', !('linked' in P6) && !('key' in P6) && Object.keys(P6).sort().join() === 'cols,hue,id,name,note,sat,scheme,updatedAt,wheel' && JSON.parse(theirs0).palettes[0].key === elsewhere.key && JSON.parse(theirs0).palettes[0].linked === true, J(P6));
   await page.evaluate(x => import('./js/store.js').then(s => s.update(D => { const b = D.bookings.find(z => z.id === x); b.look.palettes[0].sat = 'faded'; b.look.palettes[0].name = 'Changed over there'; b.look.updatedAt = Date.now(); })), otherId); await sleep(200);
   L = await look();
   ok('…and a later change to the original does not reach the copy', L.palettes[4].name === 'Golden hour 2' && L.palettes[4].sat === 'muted' && J(L.palettes[4].cols) === J(elsewhere.cols));
