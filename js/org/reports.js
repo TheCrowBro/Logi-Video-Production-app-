@@ -10,7 +10,7 @@ import { h, toast } from '../util.js';
 
 const outside = T => !!T && !!T.me && (T.me.role === 'freelancer' || T.me.role === 'guest');
 export const mayAssets = T => !!T && !outside(T) && T.can('admin') && T.can('gear') && T.can('insurance');
-export const mayUse = () => false; // (idea 6, next)
+export const mayUse = T => !!T && !outside(T) && T.can('bookings');
 
 const MISSING = 'could not be opened. Check the connection and try again.';
 const openAssets = T => import('./asset-report.js').then(m => m.open(T), () => toast('The report ' + MISSING));

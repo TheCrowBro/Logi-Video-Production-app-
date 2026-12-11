@@ -50,7 +50,7 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       const actCaps = /activityRows: (\d+), activityBytes: (\d+) \* MiB/.exec(proto), capsSaid = actCaps && b2a.includes(Number(actCaps[1]).toLocaleString('en-US') + ' entries') && b2a.includes(actCaps[2] + ' MiB');
       ok('§16.3 says what B2\'s activity log adds (idea 9: an entry with the request it records, within its caps in proto.js), still costing less than the team pays', /\*\*The activity log \(idea 9/.test(b2a) && !!capsSaid && b2aPairs.length >= 3 && b2aPairs.every(([c, p]) => c < p), J([b2aPairs, actCaps && actCaps.slice(1)]));
       // B3c's reports (ideas 22 and 6): no server work of their own, so every figure stands.
-      const b3c = (s16.split("What B3c's reports add")[1] || '').split('\n\n')[0], reportFiles = ['js/org/asset-report.js'];
+      const b3c = (s16.split("What B3c's reports add")[1] || '').split('\n\n')[0], reportFiles = ['js/org/asset-report.js', 'js/org/use-report.js'];
       ok('§16.3 says B3c\'s reports add nothing (+0.00), and their code asks nothing of the server (no api.js, no fetch)', /\*\*The insurance and asset report/.test(b3c) && /\+0\.00/.test(b3c) && reportFiles.every(f => !/from '\.\/api\.js'|\bfetch\(|\.req\(/.test(read(f))), b3c.slice(0, 300));
       ok('the owner\'s guide sets the rate-limiting rule on /org/ (600 a minute from one address, blocked a minute) and a budget alert before ORG=beta', /Rate limiting rules\*\*/.test(guide) && /\*\*600 requests\*\* in \*\*1 minute\*\*; action \*\*Block\*\*, for \*\*1 minute\*\*/.test(guide) && /\*\*Create budget alert\*\*/.test(guide) && guide.indexOf('Create budget alert') < guide.indexOf('Then `ORG=beta`'), '');
     }

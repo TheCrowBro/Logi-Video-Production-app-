@@ -254,7 +254,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'check-dpa': { sec: '§10.13', code: [has(CH, /never at anything a member wrote/)] },
     // The reports (B3c, ideas 22 and 6): worked out on the device; a link and a price in the item's or kit's own record;
     // figures only with Money.
-    'asset-report': { sec: '§15.10', code: [has('js/org/asset-report.js', /money: T\.can\('money'\)/), has('js/org/asset-report.js', /if \(money\) \{ row\.price = amount\(g\.price\)/), has('js/org/asset-report.js', /store\.upsert\(list, next\)/), lacks('js/org', /^\/\/ Vdex for Organisations: the insurance and asset report[\s\S]*(from '\.\/api\.js'|fetch\()/)] },
+    'asset-report': { sec: '§15.10', code: [has('js/org/asset-report.js', /money: T\.can\('money'\)/), has('js/org/asset-report.js', /if \(money\) \{ row\.price = amount\(g\.price\)/), has('js/org/asset-report.js', /store\.upsert\(list, next\)/), has('js/org/use-report.js', /gear: T\.can\('gear'\), crew/), lacks('js/org', /^\/\/ Vdex for Organisations: (the insurance and asset report|how things are used)[\s\S]*(from '\.\/api\.js'|fetch\()/)] },
   };
   // The publisher's own undertakings: done by hand, with no code to hold them to it. Listed, so none is added unseen.
   const HAND = {

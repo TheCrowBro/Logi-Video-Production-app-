@@ -3534,6 +3534,15 @@ the team's records it holds: no route, no request and nothing stored on the serv
   text) and **Print** (`printElement`, the browser's print dialog). The links are made in the report (a select per item
   and per kit): each is one ordinary write of that record. The new fields are let through by an older Vdex's `shape.js`
   (fields it does not know, §8.6) and kept by its writes; this build checks `price` as a number and `policy` as an id.
+- **How things are used** (`js/org/use-report.js`, spec 251): the admin and members holding Bookings (`mayUse`), never a
+  freelancer or guest. For a period (Last 30 days, Last 3 months, the default, This year, Last 12 months, or two days):
+  bookings per month (a booking running into the period counts in its first month) and by status; with Equipment, each
+  item's days booked (each unit a booking takes, a cancelled booking none, clipped to the period), its days checked out
+  (track B3a's `outLog`, each `out` until the next `in`, and `out` still held until now; read defensively) and its use
+  (days booked against the period's days for every unit owned), by item and by category, the five most and least used
+  and the idle items; with Crew, each crew card's days and bookings, and each department's person-days (its crew group,
+  §15.6). A part the member's pages do not give is not worked out, and the sheet says which. Small horizontal bar charts
+  drawn in SVG (`bars()`: one colour, a tooltip a bar, the numbers in the table beside), and a CSV. No money.
 - **Money.** What was paid and what an item is worth are drawn and saved only where the device holds Money (an admin's
   always does): without it the report has no figure, the CSV no money column. `price` is kept on the gear record, under
   the Equipment key, as `value` is (§8.2); see the report of track B3c for moving both under the Money key.
