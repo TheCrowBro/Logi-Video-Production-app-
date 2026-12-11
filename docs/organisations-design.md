@@ -3517,6 +3517,25 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   emails used up, or too many invitations on that address) and what to do (a step may answer `{ rids, note }`). No
   server change.
 
+### 15.9 Double-booking warnings (B3, idea 14)
+
+`js/org/clash.js` (spec 240), fetched as a team opens (`shell.js`), never in the person's own Vdex. Pure work on the
+device's own copy of the team (`find(booking, { bookings, gear, crew })`): no request, no record, no server change.
+
+- **Gear**: an item on overlapping bookings is double-booked only when, on one day of this booking, more units are
+  needed than `qty` (the peak over the days another booking starts, not the sum of every overlap). **Crew**: the same
+  crew card on two overlapping bookings, whoever put it there (one by one, Add a department, a freelancer's card).
+  On one and the same day, two bookings whose start and end times are both given and do not meet do not clash.
+- Cancelled bookings and the Archived stage do not count; one archived under §14 is on no list. Edit days do not count
+  (as `gearClash()`).
+- **Condition** (B3b's field, §15.10): equipment `repair` or `retired` on a booking that is not over is said.
+- **Names**: another booking is named only if the device may show it (`seen`), else "another booking"; a crew card the
+  device cannot open (no Crew page) is "Someone on the crew"; equipment it cannot open is not judged.
+- **Where**: the shell's `booking` hook puts the warning under the booking's summary; the booking editor's Save calls
+  the shell's `booking-save` (one line in `js/pages/bookings.js`, 177 start-up bytes, spec 50 and 134's numbers raised
+  with a note), which asks with a sheet (Change it: the form again with what was typed; Save anyway) only when the
+  change brings a clash the saved booking did not have.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas

@@ -92,7 +92,9 @@ function editBooking(b, go) {
     ],
     // An end date before the start date is a slip of the finger, and is said so on the box instead of being thrown away.
     validate: v => (v.endDate && v.date && v.endDate < v.date ? { key: 'endDate', message: 'The end date is before the start date' } : null),
-    onSave: v => {
+    // (a team's shell may ask first: B3, idea 14)
+    onSave: function save(v, ok) {
+      if (!ok && window.logiHook?.('booking-save', v, b, () => save(v, 1), () => editBooking(v, go))) return;
       const item = { ...v, id: v.id || uid() };
       if (item.breakMinutes === '' || item.breakMinutes == null) delete item.breakMinutes;
       if (!item.endDate || item.endDate <= item.date) delete item.endDate;
