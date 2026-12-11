@@ -465,6 +465,15 @@ they wait for it to open.
   2,560) and leave out where it was taken; other files are packed without losing a byte, and a teammate gets back
   exactly what was picked (checked against a hash). Original sends every file as it is. Anyone can choose another level for one message, and the sender is told what was saved.
   Videos and PDFs are not made smaller yet.
+- **Sending defaults** (Team settings → **Sending defaults**, the admin's): which parts are ticked to begin with when
+  anyone in the team sends a booking. For **Share with crew**, the sheet opens at the team's ticks every time in the
+  team (a tick changed is for that send only; the device's own memory of the ticks belongs to the person's own Vdex and
+  is neither used nor changed in the team). For **New call sheets**, a call sheet whose parts were never chosen and that
+  has not been sent starts from them; once the call sheet itself is saved, it keeps them as its own (editing something
+  else in the booking, such as its title, does not), and one that already had its own choices, or was sent, is left as
+  it is. Only the parts Vdex's own sheets offer can be ticked: prices,
+  rates, budgets, quotes, invoices and kit values are never sent. The setting is sealed in the team's main record like
+  its name, read by every member; members cannot change it. Outside a team nothing changes.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
   booking goes to the member you choose, then they are removed with every device, and the keys they
   held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.

@@ -127,7 +127,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await sleep(3500); // (the page's "cleanup" after its own first take-over has gone out by now)
   await cdp.send('ServiceWorker.stopAllWorkers'); // the browser puts an idle worker to sleep after half a minute
   const begun = await deploy('test0');
-  const fetching = await p2.evaluate(() => import('./js/update.js').then(m => ({ coming: m.updateState().coming, line: m.updatePanel().el.textContent })));
+  const fetching = await p2.evaluate(() => Promise.all([import('./js/update.js'), import('./js/pages/settings.js')]).then(([m, sp]) => ({ coming: m.updateState().coming, line: sp.updatePanel().el.textContent })));
   ok('while a new build is still being fetched, About & Licence says a new version is downloading, not “Up to date”', begun && fetching.coming === true && /A new version is downloading/.test(fetching.line) && !/Up to date/.test(fetching.line), JSON.stringify(fetching));
   await p2.evaluate(() => fetch('js/pages/crew.js').then(r => r.text())); await sleep(400); // a first tap on Crew: the sleeping worker wakes to answer it, and tidies up
   const during = (await p2.evaluate(() => caches.keys())).sort().join();
@@ -198,19 +198,19 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   down = true;
   const cut4 = await opens(p5, () => p5.reload(), 'field', 'Field');
   // A start with no connection (the page came from the offline copy) checked nothing: it does not say "checked" with the time of that start.
-  const offStart = await p5.evaluate(() => import('./js/update.js').then(async m => { for (let i = 0; i < 40 && !m.updateState().failed; i++) await new Promise(r => setTimeout(r, 100)); return { line: m.updatePanel().el.textContent, last: m.updateState().lastCheck }; }));
+  const offStart = await p5.evaluate(() => Promise.all([import('./js/update.js'), import('./js/pages/settings.js')]).then(async ([m, sp]) => { for (let i = 0; i < 40 && !m.updateState().failed; i++) await new Promise(r => setTimeout(r, 100)); return { line: sp.updatePanel().el.textContent, last: m.updateState().lastCheck }; }));
   ok('a start with no connection says it could not check for updates, not “Up to date · checked” at the time of that start', /Could not check for updates \(no connection\)/.test(offStart.line) && !/Up to date/.test(offStart.line) && offStart.last === 0, JSON.stringify(offStart));
   // found by the last check: …and once the connection is back it asks again by itself (the browser says "online"),
   // not ten minutes later: until then it went on saying it could not check, with the connection long back.
   down = false; await sleep(5200); // (a check that failed is not repeated within five seconds)
-  const backBy = await p5.evaluate(() => import('./js/update.js').then(async m => { window.dispatchEvent(new Event('online')); for (let i = 0; i < 80 && m.updateState().failed; i++) await new Promise(r => setTimeout(r, 100)); return { line: m.updatePanel().el.textContent, failed: m.updateState().failed, last: m.updateState().lastCheck > 0 }; }));
+  const backBy = await p5.evaluate(() => Promise.all([import('./js/update.js'), import('./js/pages/settings.js')]).then(async ([m, sp]) => { window.dispatchEvent(new Event('online')); for (let i = 0; i < 80 && m.updateState().failed; i++) await new Promise(r => setTimeout(r, 100)); return { line: sp.updatePanel().el.textContent, failed: m.updateState().failed, last: m.updateState().lastCheck > 0 }; }));
   down = true;
   ok('…and when the connection comes back it checks again by itself and says up to date', !backBy.failed && backBy.last && /Up to date/.test(backBy.line) && !/Could not check/.test(backBy.line), JSON.stringify(backBy));
   // A check that cannot be made (the server cannot be reached) is not a check that found nothing.
-  const cutOff = await p5.evaluate(() => import('./js/update.js').then(async m => { const before = m.updateState().lastCheck; await new Promise(r => setTimeout(r, 1100)); const r = await m.checkForUpdates(); return { status: r.status, kept: m.updateState().lastCheck === before, line: m.updatePanel().el.textContent }; }));
+  const cutOff = await p5.evaluate(() => Promise.all([import('./js/update.js'), import('./js/pages/settings.js')]).then(async ([m, sp]) => { const before = m.updateState().lastCheck; await new Promise(r => setTimeout(r, 1100)); const r = await m.checkForUpdates(); return { status: r.status, kept: m.updateState().lastCheck === before, line: sp.updatePanel().el.textContent }; }));
   down = false;
   ok('a check that cannot reach the server says it could not check, and keeps the time of the last check that got through', cutOff.status === 'offline' && /Could not check for updates \(no connection\)/.test(cutOff.line) && !/Up to date/.test(cutOff.line) && cutOff.kept, JSON.stringify(cutOff));
-  const backOn = await p5.evaluate(() => import('./js/update.js').then(async m => { const r = await m.checkForUpdates(); return { status: r.status, line: m.updatePanel().el.textContent }; }));
+  const backOn = await p5.evaluate(() => Promise.all([import('./js/update.js'), import('./js/pages/settings.js')]).then(async ([m, sp]) => { const r = await m.checkForUpdates(); return { status: r.status, line: sp.updatePanel().el.textContent }; }));
   ok('…and the next check that gets through says up to date again', backOn.status === 'current' && /Up to date/.test(backOn.line), JSON.stringify(backOn));
   ok('a put-back that failed for want of a connection is tried again once there is one, by the same worker: the start with a connection ends with every file in the offline copy, not only the ones it asked for', lostStart !== 'opened' && again && left === 0, JSON.stringify([lostStart, again, left]));
   ok('…so Vdex then opens without a connection, with a section never opened', /^opened/.test(cut4), cut4);
@@ -262,6 +262,11 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await openSetting(page, 'About & Licence');
   const about = await page.locator('details.settings-section:has(> summary:has-text("About"))').innerText();
   ok('Settings → General → About & Licence offers the reload', /new version has been downloaded/i.test(about) && /Reload now/.test(about));
+  // Updates are a block of their own in About & Licence (1.7.11): headed, right under the version line and above the
+  // licence, with its main button first and prominent.
+  const updBlock = () => page.evaluate(() => { const sec = [...document.querySelectorAll('details.settings-section')].find(d => /About/.test(d.querySelector('summary').textContent)); const box = sec && sec.querySelector('.updates-box'); if (!box) return null; const stack = box.parentElement, kids = [...stack.children], slot = stack.querySelector('.licence-slot'); return { head: box.querySelector('h3') && box.querySelector('h3').textContent, named: box.getAttribute('aria-labelledby') === box.querySelector('h3').id, afterVersion: /^Vdex /.test(kids[kids.indexOf(box) - 1].textContent), aboveLicence: !!slot && kids.indexOf(box) < kids.indexOf(slot), buttons: [...box.querySelectorAll('button')].map(b => ({ text: b.textContent, primary: b.classList.contains('primary') })) }; });
+  const ub1 = await updBlock();
+  ok('…in its own Updates block, under the version line and above the licence, with Reload now as its main button', !!ub1 && ub1.head === 'Updates' && ub1.named && ub1.afterVersion && ub1.aboveLicence && ub1.buttons.length === 1 && ub1.buttons[0].primary && /Reload now/.test(ub1.buttons[0].text), JSON.stringify(ub1));
   // A section that cannot be loaded while a new version is waiting (the new files may not fit the ones running): the
   // cure is to reload, not the connection.
   fs.renameSync(tcPath, tcHeld);
@@ -284,6 +289,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await openSetting(page, 'About & Licence');
   const about2 = await page.locator('details.settings-section:has(> summary:has-text("About"))').innerText();
   ok('About shows the running version is up to date', /Up to date/.test(about2) && /9\.9\.9/.test(about2));
+  const ub2 = await updBlock();
+  ok('…and “🔄 Check for updates” is the Updates block’s main button, prominent', !!ub2 && ub2.head === 'Updates' && ub2.afterVersion && ub2.aboveLicence && ub2.buttons.length === 1 && ub2.buttons[0].primary && ub2.buttons[0].text === '🔄 Check for updates', JSON.stringify(ub2));
+  for (const w of [360, 1280]) { await page.setViewportSize({ width: w, height: 900 }); await sleep(200); await page.locator('.updates-box').scrollIntoViewIfNeeded(); const bx = await page.locator('.updates-box').boundingBox(), bt = await page.locator('.updates-box button').boundingBox(); ok(`…which fits the screen ${w} px wide`, !!bx && !!bt && bx.x >= 0 && bx.x + bx.width <= w && bt.x + bt.width <= bx.x + bx.width && (await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)), JSON.stringify([bx, bt])); if (process.env.S) await page.screenshot({ path: `${process.env.S}/updates-${w}.png` }); }
+  await page.setViewportSize({ width: 420, height: 860 });
   // A build that takes over while the lock screen is up at a start. Every device has a PIN, and the app (with its
   // listener for a take-over) starts only once the PIN is in: the old page must still learn of the new build.
   await page.evaluate(() => import('./js/lock.js').then(l => l.setPin('246810'))); await page.waitForFunction(() => !!localStorage.getItem('logi-vault'), null, { timeout: 60000 });

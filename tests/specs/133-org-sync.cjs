@@ -16,7 +16,10 @@ const { acceptTerms } = require('../helpers.cjs');
 const URL0 = process.env.VDEX_URL || 'http://localhost:8123/';
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
-const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)) : ''));
+// A failing check prints what it was given; what came back from the page can hold a cycle (a member points to its
+// team), which is shown as [cycle] rather than crashing the spec.
+const show = v => { const seen = new WeakSet(); return JSON.stringify(v, (k, x) => { if (x && typeof x === 'object') { if (seen.has(x)) return '[cycle]'; seen.add(x); } return x; }); };
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : show(extra)) : ''));
 const want = g => !process.env.ORG133S || process.env.ORG133S.includes(g);
 const PIN = '246813';
 const ORGP = u => u.pathname.startsWith('/org/'); // the organisation's routes (never the app's own files under js/org/)
@@ -305,16 +308,32 @@ async function oneGroup(browser, org) {
   ok('start.draft() makes the recovery key (8 groups of 4) and keeps nothing: no draft in the cache, nothing sent', r.shape && r.pend1 === false && !r.leak1 && !d.requests.some(q => q.includes('/org/teams')), [r, d.requests]);
   ok('start.confirm() with a wrong group says which one (5), and with something else the first; still nothing is kept', r.bad.ok === false && r.bad.group === 5 && r.junk.ok === false && r.junk.group === 1 && r.pend2 === false, r);
   ok('…and typed back in any case and spacing, with o for 0, it is taken: the start is sealed into the cache, without the recovery key', r.good.ok === true && r.pend3 === true && !r.leak3 && r.space === null && r.keptSecret === false && r.keptName === true, r);
-  // a reload before the send: the draft is still there, and is sent; the same start twice is one team
+  // a reload before the send: the draft is still there, and is sent; the same start twice is one team.
+  // (The app's own start carries a sealed start on by itself, js/org/first-use.js carryOn(), and may get there before
+  // this spec has looked: the start's request is held at the server's door until the spec has, then let through.)
+  let letIn; const door = new Promise(res => { letIn = res; });
+  const teams = u => u.pathname === '/org/teams', held = async route => { await door; await route.continue().catch(() => {}); };
+  await d.ctx.route(teams, held);
   await d.page.close(); await openPage(d);
   r = await d.page.evaluate(async () => {
     const pend = await O.space.start.pending(), resumed = await O.space.resume();
-    const h = O.space.start.send(); O.team = await h.done; O.listen();
+    O.h = O.space.start.send();
+    return { pend, resumed };
+  });
+  letIn(); await d.ctx.unroute(teams, held);
+  const looked = r;
+  r = await d.page.evaluate(async () => {
+    // resume() asked over and over while the answer is taken in gives no Team but the start's (never a second one built
+    // from the cache being written, nor the cache deleted as an orphan between its head and its mark)
+    const seen = new Set(); let over = false; O.h.done.finally(() => { over = true; });
+    while (!over) { try { const x = await O.space.resume(); if (x) seen.add(x); } catch (e) { seen.add(String(e)); } await new Promise(res => setTimeout(res, 0)); }   // (each round lets the page's other work run)
+    O.team = await O.h.done; O.listen();
     await O.settle();
     const t = O.team, m = t.members();
-    return { pend, resumed, tid: t.tid, id: t.id, name: t.name, me: t.me, head: t.head(), members: m, space: JSON.parse(localStorage.getItem('logi-space')), pendAfter: await O.space.start.pending(), cur: O.space.current() === t, billing: t.billing && t.billing.state, usage: t.usage(), held: await O.api.held.names(), mark: await caches.has('logi-org') };
+    return { tid: t.tid, id: t.id, name: t.name, me: t.me, head: t.head(), members: m, space: JSON.parse(localStorage.getItem('logi-space')), pendAfter: await O.space.start.pending(), cur: O.space.current() === t, billing: t.billing && t.billing.state, usage: t.usage(), held: await O.api.held.names(), mark: await caches.has('logi-org'), others: [...seen].filter(x => x !== t).map(String) };
   });
-  ok('after a reload the confirmed start is still pending, and start.send() opens the team', r.pend === true && r.resumed === null && /^t_[A-Za-z0-9_-]{22}$/.test(r.tid) && r.id === r.tid && r.cur && r.pendAfter === false && r.held.length === 0, r);
+  Object.assign(r, looked);
+  ok('after a reload the confirmed start is still pending, and start.send() opens the team (resume() asked meanwhile answers that team or none)', r.pend === true && r.resumed === null && /^t_[A-Za-z0-9_-]{22}$/.test(r.tid) && r.id === r.tid && r.cur && r.pendAfter === false && r.held.length === 0 && r.others.length === 0, r);
   const kept = await d.page.evaluate(async () => ({ gone: await O.space.start.discard(), cur: !!O.space.current(), head: !!(await (await O.idb.open()).get('meta', 'head')) }));
   ok('start.discard() once the team is open throws nothing away: it answers false, and the team and its cache stay', kept.gone === false && kept.cur === true && kept.head === true, kept);
   ok('logi-space names the team and nothing else; the offline mark is made', r.space && r.space.v === 1 && r.space.tid === r.tid && r.space.show === 'team' && Object.keys(r.space).sort().join() === 'show,tid,v' && r.mark === true, r.space);

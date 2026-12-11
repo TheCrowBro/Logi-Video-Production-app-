@@ -199,6 +199,20 @@ export const ADMIT_VIA = freeze(['auto', 'admin', 'link', 'recovery']);
 export const ADMISSION = freeze(['auto', 'strict']);
 // Make smaller (§9.6.1): the team's level (team:main `smaller`), and one message's. The first is the default.
 export const SMALLER_LEVELS = freeze(['standard', 'high', 'original']);
+// Sending defaults (team:main `send`, only an admin's device writes it): what is ticked to begin with when someone in the
+// team sends a booking. `share`: the parts of Share with crew (js/crew-link.js PARTS); `sheet`: what a new call sheet
+// includes (js/callsheet.js INCLUDE). Each is { part: true | false }; a part the admin has not chosen keeps Vdex's own
+// default. Only these parts: nothing the personal Vdex leaves out of a send (prices, rates, notes it never sends) can be
+// ticked on. sendDefaults(main) → { share, sheet }, each holding only the parts the admin chose.
+export const SEND = freeze({
+  share: ['client', 'crew', 'contacts', 'scenes', 'shots', 'kit', 'deliverables', 'rules', 'notes'],
+  sheet: ['scenes', 'sun', 'rules', 'contacts', 'kit', 'notes'],
+});
+export const sendDefaults = main => {
+  const s = main && typeof main === 'object' && main.send && typeof main.send === 'object' ? main.send : {};
+  const pick = part => { const o = s[part] && typeof s[part] === 'object' && !Array.isArray(s[part]) ? s[part] : {}; return Object.fromEntries(SEND[part].filter(k => typeof o[k] === 'boolean').map(k => [k, o[k]])); };
+  return { share: pick('share'), sheet: pick('sheet') };
+};
 // What a file in a message may carry that an older Vdex refuses (`z`, `raw`, `hash`): a device says it reads them in its
 // own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
 export const FILE_READS = 1;

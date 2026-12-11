@@ -288,7 +288,9 @@ function everythingButton() {
 }
 // window.logiHook(name, …): 'booking' (root, b, go) where a booking's page is drawn: the Chat button with its count,
 // and the line that says when the booking will be archived; 'booking-row' (el, b) for each booking's row in the
-// lists: its unread count; 'gear' (root) after the Equipment page is drawn (B3a). Nothing while the personal space shows.
+// lists: its unread count; 'gear' (root) after the Equipment page is drawn (B3a); 'send-defaults' (part) the team's
+// sending defaults for Share with crew (js/crew-link.js): { part: on }, {} where the admin chose none. Nothing while the
+// personal space shows.
 function hook(what, ...a) {
   try {
     if (!shown()) return;
@@ -311,6 +313,7 @@ function hook(what, ...a) {
       upkeep(m => { if (team === T) (what === 'gear-card' ? m.cardBits(T, a[0], el) : what === 'gear-page' ? m.notice(T, el) : m.lineBits(T, a[0], a[1], el)); });
       return el;
     }
+    else if (what === 'send-defaults') return team.sendDefaults ? team.sendDefaults()[a[0]] || {} : {};   // what a send starts with in a team ('share': Share with crew)
     else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));

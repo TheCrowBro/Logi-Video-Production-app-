@@ -17,8 +17,12 @@ export const PARTS = [
   ['rules', 'Venue rules', true], ['notes', 'Call sheet instructions', true],
 ];
 const KEY = 'logi-crew-share';
-const choices = () => { let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* defaults */ } return Object.fromEntries(PARTS.map(([k, , on]) => [k, typeof saved[k] === 'boolean' ? saved[k] : on])); };
-const remember = inc => { try { localStorage.setItem(KEY, JSON.stringify(inc)); } catch { /* fine */ } };
+// In a team (Vdex for Organisations: a team's shell answers window.logiHook), the sheet starts each time from the team's
+// sending defaults, which its admin chooses, and a tick changed is for that send only. This device's memory of the ticks
+// is the person's own Vdex's, used and changed only there.
+const team = () => window.logiHook?.('send-defaults', 'share');
+const choices = () => { let saved = team(); if (!saved) { saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* defaults */ } } return Object.fromEntries(PARTS.map(([k, , on]) => [k, typeof saved[k] === 'boolean' ? saved[k] : on])); };
+const remember = inc => { if (!team()) try { localStorage.setItem(KEY, JSON.stringify(inc)); } catch { /* fine */ } };
 const str = v => (v == null ? '' : String(v));
 const person = p => ({ name: str(p.name), role: str(p.role), phone: str(p.phone), email: str(p.email) });
 
