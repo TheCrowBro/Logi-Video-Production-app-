@@ -89,6 +89,7 @@ const KIND = {
     callSheet: or(nil, obj({ schedule: rows({ time: scalar, date, text }), generalCall: clock, lunch: clock, wrap: clock, dress: text, emergency: text, notes: text, weather: text, editedAt: stamp, sentAt: stamp })),
     board: or(nil, obj({ list: or(nil, v => Array.isArray(v)), cast: or(nil, v => Array.isArray(v)), updatedAt: stamp, editedAt: stamp })),
     shared, practice: flag, ticksOwn: flag, updatedAt: stamp,
+    gearTicks: or(nil, obj({ out: map(stamp), in: map(stamp) })), // its gear list's Out and In, tapped or scanned (B3a: js/gear-ticks.js)
   }, ['id', 'date']),
   tpl: kind({ id, name: line, base: line, icon: str(40), start: clock, end: clock, breakMinutes: num, breakNote: line, crew: ids(), kits: ids(), gear: ids(), gearQty: map(num),
     deliverables: rows({ name: line, duration: line, dueDays: num }), schedule: rows({ time: scalar, text }), shots: or(text, rows({ text })), notes: text, updatedAt: stamp }, ['id']),
