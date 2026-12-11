@@ -598,7 +598,8 @@ async function tidy() {
   if (spaceMark() || !(await there())) return;
   let orphan = false;
   try { const db = await idb.open(); orphan = !!(await db.get('meta', 'head')) && !(await db.get('meta', 'draft')) && !(await db.get('meta', 'joining')); } catch (e) { if (!(e instanceof CacheError)) throw e; orphan = e.code === 'gone'; }
-  if (orphan) { await idb.destroy(); await mark(false); }
+  // (asked again now: a start or a join taken in since the look above has its head written and its mark not yet set)
+  if (orphan && !adopting && !spaceMark()) { await idb.destroy(); await mark(false); }
 }
 // resume() → the Team this device is in, from `logi-space` and the cache; no network. null: in no team.
 // CacheError('locked'): Vdex is locked. CacheError('gone'): this device's copy is not there any more (§18).
