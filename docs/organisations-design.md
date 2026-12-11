@@ -3517,6 +3517,145 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   emails used up, or too many invitations on that address) and what to do (a step may answer `{ rids, note }`). No
   server change.
 
+### 15.9 Gear check-out, labels and scan (B3a, ideas 1 and 16)
+
+`js/org/checkout.js`, `gear-ops.js` (+ `gear-ops.css`), `labels.js`, `scan.js` and `js/gear-ticks.js` (specs 230 to
+235). `js/pages/gear.js` draws the Equipment page as before and calls `window.logiHook('gear', root)` after each draw
+(one line, 91 bytes of start-up: spec 50 and spec 134's BASE say so); only a team's shell answers it, by fetching
+`gear-ops.js` (no start-up module imports js/org/, spec 140). Everything else is fetched when used.
+
+- **Fields on the team's gear record** (shape-checked in `shape.js`; an older Vdex lets them through as plain data,
+  §8.6): `out` `{ id, to, at, due, bk, by }` or null (who has it now: a member id, since when, the day due back, the
+  booking, who checked it out); `outLog` (its history, newest last, at most `HISTORY` 50) of
+  `{ id, a: 'out' | 'in', to, due, bk, at, by, d, hn, sig }`; `label`, the item's label code. The other gear tracks read
+  these defensively (absent: not checked out). No new kind: an older Vdex would refuse a record of one.
+- **Two devices offline.** `merge3()` (§8.6) never merges `out` field by field: after the history merges by id, `out`
+  is its newest entry (by `at`, then id), whole, or null when that is a check-in, and nothing about it is noted to
+  settle. So two check-outs made offline end with one holder, the later, whichever synced last, never one holder with
+  the other's due day or booking (spec 236).
+- **Signed twice.** Each check-out or check-in is a new version of the item's record, signed and sealed as every record
+  is (§8.3), and its history entry is signed again by itself with the purpose `gout` over
+  `{ t, g: <gear id>, …entry }` (`T.gearSign`), naming the device `d`, its member `by` and its log head `hn`. Every
+  device checks each entry (`T.gearCheck`): the device was the member's at that head, held Equipment and could write
+  gear, and the signature checks. An entry that does not (written by hand, or copied onto other words) and a current
+  holder with no entry that checks are shown as not confirmed. So whoever writes the item next cannot change who did
+  what, or when, unseen. They can still drop entries (the list is theirs to write): a stated limit.
+- **Who.** Admins and members with Equipment check out and in (`mayWrite`). An item goes to an admin or member; to a
+  freelancer only for a booking their crew card is on (`holders()`, the booking then named); never to a guest. A
+  guest with Equipment sees who has what (as "a team member": a guest is not given the team's people) and changes
+  nothing. A freelancer holds no key of Equipment: the booking's share (§13.7, `shareOf(…, { mid })`) carries
+  `held`, the booking's gear checked out to them by name and due day, never a value, only where there is some.
+- **The page.** On each item's card: who has it, since when, for which booking, due back (overdue in red), with
+  Check out… / Check in and History; on a kit's card, Check out the kit…; above the list, the overdue items, Who has
+  what, Check out a booking's gear…, Labels… and Scan.
+- **Labels.** `labels.js` prints, through `printElement`, a sheet of labels: a QR code, the item's name and its short
+  code. The QR holds only `VXG:` and the code (8 of Crockford's 32 letters, random, `newCode()`), given to an item the
+  first time a label is printed for it and kept. The generator is `js/qr.js` (vendor/qrcode.js), lazy.
+- **Scan.** `scan.js` asks for the camera only on Use the camera and stops it when a code is read or the sheet closes;
+  it reads with `BarcodeDetector` where the browser has one, else with the jsQR decoder Vdex already has for shared
+  links (`js/qr.js`, lazy, no new bytes); a code can always be typed (`readCode()` takes O for 0, I and L for 1, any
+  case, spaces and dashes). The code is looked up in this device's copy of the team's gear, so a scan works offline
+  and its change waits in the outbox (§8.8). Pictures never leave the device.
+- **Gear lists ticked on screen.** `js/gear-ticks.js`, with a booking's gear list (personal and team): Out and In for
+  each item, kept on the booking as `gearTicks { out: { <gear id>: time }, in: { … } }` (merged key by key, §8.6). In a
+  team, Scan to tick ticks the scanned item as a tap does: Out first, then In.
+- **Cost.** No route and no server work of its own: a check-out is one item of an ordinary push, within the write
+  budget (§10.8); an item's history adds at most about 16 KB to its sealed record, within the team's text quota.
+
+### 15.10 Double-booking warnings (B3, idea 14)
+
+`js/org/clash.js` (spec 240), fetched as a team opens (`shell.js`), never in the person's own Vdex. Pure work on the
+device's own copy of the team (`find(booking, { bookings, gear, crew })`): no request, no record, no server change.
+
+- **Gear**: an item on overlapping bookings is double-booked only when, on one day of this booking, more units are
+  needed than `qty` (the peak over the days another booking starts and, on one day, the times one starts: not the sum of every overlap). **Crew**: the same
+  crew card on two overlapping bookings, whoever put it there (one by one, Add a department, a freelancer's card).
+  On one and the same day, two bookings whose start and end times are both given and do not meet do not clash.
+- Cancelled bookings and the Archived stage do not count; one archived under §14 is on no list. Edit days do not count
+  (as `gearClash()`).
+- **Condition** (B3b's field, §15.11): equipment `repair` or `retired` on a booking that is not over is said.
+- **Names**: another booking is named only if the device may show it (`seen`), else "another booking"; a crew card the
+  device cannot open (no Crew page) is "Someone on the crew"; equipment it cannot open is not judged.
+- **Where**: the shell's `booking` hook puts the warning under the booking's summary; the booking editor's Save calls
+  the shell's `booking-save` (one line in `js/pages/bookings.js`, 177 start-up bytes, spec 50 and 134's numbers raised
+  with a note), which asks with a sheet (Change it: the form again with what was typed; Save anyway) only when the
+  change brings a clash the saved booking did not have.
+
+### 15.11 The maintenance and damage log (B3, idea 15)
+
+`js/org/upkeep.js` (spec 241), loaded by the shell when a team's Equipment page asks (`window.logiHook` 'gear-log',
+'gear-card', 'gear-page', 'gear-line': four calls in `js/pages/gear.js` and `bookings.js`, 187 start-up bytes, spec 50
+and 134's numbers raised with a note). The personal Vdex's service log is untouched; in a team the 🔧 opens this one.
+
+- **In the item's record** (`gear:`, Equipment key; every version signed, §8.3): the log `log[]` (the personal kinds and
+  `damage`; each entry `by` its writer's member id, `bookingId` when reported from a booking, `photo`), `condition`
+  (`ok`, `repair`, `retired`; with `conditionNote`, `conditionAt`, `conditionBy`), and reminders `serviceDue` (a date),
+  `serviceDays`, `serviceUses` beside the personal `serviceEvery` months. Anyone who may write Equipment (an admin, a
+  member with the page; never a guest or freelancer) writes them. Any of them writes the whole record, so who wrote an
+  entry, or set the condition, is signed apart (`SIGN.gear`): the writing device signs the entry's `id`, `date`, `kind`,
+  `note`, `by` and `bookingId` (the condition's four fields), with the item, the team, its own id and the log entry it
+  stood at (`signed: { dev, hn, sig }`, `conditionSigned`). Another device names the writer only when the signature
+  checks with that device's key as the verified log gives it (now, or at `hn` for a device since taken out:
+  the sync's `stateAt`) and the device is the member's that `by` names; otherwise "writer not confirmed". An entry changed
+  after it was written no longer checks: entries stay as written, or are removed. Checked on the device as the log is
+  shown (a few signatures, cached); nothing new on the server. An older Vdex takes the field as any other it does not
+  know.
+- **Costs are money**: `MONEY_SPLIT.gear` moves each entry's `cost` into the item's money part `gmoney:<gear id>` under
+  the Money key, so a member without Money, a guest or a freelancer never holds it, and a cost in the core is dropped
+  and said (as a booking's). An older Vdex refuses a kind it does not know, so a device's record says `reads: 4`
+  (`GEAR_READS`) and a cost is written only once every admin's and member's device of the team says so (`t.gearReady`;
+  until then no Cost box, and a cost given is not written). Every Vdex before this one kept an entry's cost in the
+  item's record, and an older one in the team still does: while the item has no money part, such a cost is not taken
+  for one planted. A device with Money shows it, a device without drops it from what it shows (`join`), every edit
+  keeps it where it was (`split.keepRows` in `changed()`: nothing else may hold it yet, and a member without Money never
+  saw it), and once the team is `gearReady` the first device with Money that may write Equipment looks at the record
+  again (sync.js assemble) and moves the costs into `gmoney:`. Only after that is a cost in the record planted: dropped
+  and said. Until it is moved the devices of members with Equipment hold it sealed and do not show it (the privacy
+  notice's `pages-keys` says so).
+- **Report damage** (the item's card, its log, a booking's gear list): a note, and an optional photo; the item is set to
+  `repair` and a `damage` entry is added. The photo goes through Make smaller (`image.prepare`, the team's level) and the
+  chat's sealed files (`files.upload`), in a message in the booking's chat (from a booking) or the general chat; the
+  entry keeps the message's room and id and a thumbnail of at most 8,000 bytes (the newest 30 in a record).
+- **Reminders**: what is due by a date, every N days (from the last service, or the purchase), or every N uses (bookings
+  with the item, not cancelled or archived, that ended since the last service) is said on the item's card and in a
+  notice on the Equipment page (with what is in repair); an admin is told by a toast as the team opens, at most every
+  three days. Equipment in repair or retired is said on a booking (§15.10).
+
+### 15.12 Reports: insurance and assets, and how things are used (B3c, ideas 22 and 6)
+
+`js/org/reports.js` (the Team page's **Reports** card, fetched by `import()` when the page opens, not for a freelancer or
+guest) offers each report this device may draw; each is fetched only when opened. Both are worked out on the device from
+the team's records it holds: no route, no request and nothing stored on the server for them (§16.3).
+
+- **Insurance and assets** (`js/org/asset-report.js`, spec 250): the admin's, on a device holding Equipment and
+  Insurance (`mayAssets`). Every item with its serial, the day bought (`purchased`), what was paid for one (`price`, new:
+  typed in the report's Paid column, `setPrice`, only where the device holds Money; and read from an imported list's
+  purchase-price column when another column gives the value, js/gear-columns.js; not on the Equipment form, which is a
+  start-up module with no budget left, spec 50),
+  its replacement value (`value`), its condition (track B3b's `condition`, read defensively: absent or unknown is OK),
+  who has it now (track B3a's `out.to`, by the member's name; absent is nobody) and the policy that covers it: an item's
+  own `policy` (new: an insurance record's id), else that of a kit it is in (`kit.policy`, new), for only as many units as
+  the kit holds (its `gearQty`, none named: 1; two kits' units are never added, as kits may share them). A policy past its renewal
+  date, or one that is gone, covers nothing, and the item is flagged. Totals by category and by policy (a policy whose sum
+  insured is below its items' value is marked) and the items not covered. Filters: bought between two days (an item with
+  no day is then left out) and condition. **Spreadsheet (CSV)** (a cell a spreadsheet would run as a formula is saved as
+  text) and **Print** (`printElement`, the browser's print dialog). The links are made in the report (a select per item
+  and per kit): each is one ordinary write of that record. The new fields are let through by an older Vdex's `shape.js`
+  (fields it does not know, §8.6) and kept by its writes; this build checks `price` as a number and `policy` as an id.
+- **How things are used** (`js/org/use-report.js`, spec 251): the admin and members holding Bookings (`mayUse`), never a
+  freelancer or guest. For a period (Last 30 days, Last 3 months, the default, This year, Last 12 months, or two days):
+  bookings per month (a booking running into the period counts in its first month) and by status; with Equipment, each
+  item's days booked (each unit a booking takes, a cancelled booking none, clipped to the period), its days checked out
+  (track B3a's `outLog`, each `out` until the next `in`, and `out` still held until now; read defensively) and its use
+  (days booked against the period's days for every unit owned), by item and by category, the five most and least used
+  and the idle items; with Crew, each crew card's days and bookings, and each department's person-days (its crew group,
+  §15.6). A part the member's pages do not give is not worked out, and the sheet says which. Small horizontal bar charts
+  drawn in SVG (`bars()`: one colour, a tooltip a bar, the numbers in the table beside), and a CSV. No money.
+- **Money.** What was paid and what an item is worth are drawn and saved only where the device holds Money (an admin's
+  always does): without it the report has no figure, the CSV no money column. `price` is kept on the gear record, under
+  the Equipment key, as `value` is (§8.2: equipment values are not Money), so anyone holding Equipment can read both;
+  the privacy notice says so (asset-report). The Money gate is the report's and its Paid column's, not the record's.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -3604,7 +3743,7 @@ together pass 100 a day or 3,000 a month; the owner then raises `ORG_EMAILS_PER_
 
 What each team adds to the account's bill, **a month**, with the limits of §10.8 and §16.1 as they are now
 (recalculated 9 December 2026 after the unread counts were kept and socket frames other than read marks were closed,
-and again with the weekly licence check of §10.13;
+and again with the weekly licence check of §10.13; gear check-out, labels and scan (§15.9) add no server work and change no figure;
 Cloudflare's list prices for Workers Paid: Worker
 requests 0.30 USD a million past 10 million, processor time 0.02 USD a million ms past 30 million, object requests 0.15
 USD a million past 1 million with a socket's incoming frames counted 20 to 1, duration 12.50 USD a million GB-s past
@@ -3681,6 +3820,21 @@ What B2's activity log adds (recalculated 10 December 2026 with the same prices;
   (about 41, against about 83 it pays); paid worst, every message with files +5.80 (about 71, against about 83 it
   pays); heavy worst +0.63 for reads (about 105) and +5.80 for writes (about 761, against about 1,750 it pays); an
   unpaid trial about 2.90 for its life.
+
+What B3b adds (recalculated 11 December 2026 with the same prices; one team among a thousand):
+
+- **Double-booking warnings (idea 14, §15.10)**: worked out on the device; no request, row or route. +0.00.
+- **The maintenance and damage log (idea 15, §15.11)**: no route or table of its own. An entry's cost is a record of
+  its own (`gmoney:`), so an entry with a cost is one more record in a push (3 rows written, one item of the day's
+  write budget) and one more changed record for the syncs after it; a damage photo is a chat file and message. Usual
+  +0.00 with 20 entries with costs a day (about 0.74); paid at its caps and heavy worst unchanged, because the day's
+  write budget and a sync's 800 records are already their caps (paid about 40, against about 83 it pays; heavy worst
+  for reads about 105, and for writes about 761, against about 1,750).
+
+What B3c's reports add (recalculated 11 December 2026 with the same prices): nothing. **The insurance and asset report
+and the utilisation report (ideas 22 and 6, §15.12)** are worked out on the device from records it already holds: no
+route, request, row, alarm or email of their own; linking an item or a kit to a policy is an ordinary push of that
+record. Every figure above is unchanged (+0.00).
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

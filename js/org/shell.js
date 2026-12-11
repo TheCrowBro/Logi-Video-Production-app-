@@ -288,7 +288,7 @@ function everythingButton() {
 }
 // window.logiHook(name, …): 'booking' (root, b, go) where a booking's page is drawn: the Chat button with its count,
 // and the line that says when the booking will be archived; 'booking-row' (el, b) for each booking's row in the
-// lists: its unread count. Nothing while the personal space shows.
+// lists: its unread count; 'gear' (root) after the Equipment page is drawn (B3a). Nothing while the personal space shows.
 function hook(what, ...a) {
   try {
     if (!shown()) return;
@@ -300,11 +300,39 @@ function hook(what, ...a) {
       // (a department's people onto its crew: B2, idea 8, while the team has departments and this member has Crew)
       const dep = team.depts && team.depts().length && team.can('crew') && team.can('edit') ? h('button', { class: 'btn ghost org-dept-add', type: 'button', onclick: () => import('./depts.js').then(d => d.addSheet(team, b), () => toast('Departments ' + MISSING)) }, 'Add a department') : null;
       root.append(h('div', { class: 'org-booking' }, line, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
-    } else if (what === 'booking-row') {
+      clashOn(root, b);
+    } else if (what === 'gear') {
+      // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
+      const [root] = a; if (root) import('./gear-ops.js').then(m => m.decorate(root), e => console.warn('org:', e));
+    } else if (what === 'booking-save') return clashSave(...a);   // the booking editor's Save (B3, idea 14): → true while a sheet asks first
+    else if (what === 'gear-log') { upkeep(m => m.logSheet(team, a[0])); return true; }   // the equipment's log (B3, idea 15: js/org/upkeep.js)
+    else if (what === 'gear-card' || what === 'gear-page' || what === 'gear-line') {      // …its card, the page's notice, a booking's gear list
+      const el = h(what === 'gear-line' ? 'span' : 'div', { class: 'org-upkeep-slot' }), T = team;
+      upkeep(m => { if (team === T) (what === 'gear-card' ? m.cardBits(T, a[0], el) : what === 'gear-page' ? m.notice(T, el) : m.lineBits(T, a[0], a[1], el)); });
+      return el;
+    }
+    else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
     }
   } catch (e) { console.warn('org:', e); }
+}
+// Double-booking warnings (B3, idea 14: js/org/clash.js), fetched as the team opens: on a booking's page, after its
+// summary; and before the booking editor saves. Until the module has come, Save waits for it.
+let clash = null;
+const clashLoad = () => import('./clash.js').then(m => { clash = m; return m; });
+let upkeepMod = null;
+const upkeep = fn => (upkeepMod ? Promise.resolve(upkeepMod) : import('./upkeep.js').then(m => { upkeepMod = m; return m; })).then(fn, () => {});
+function clashOn(root, b) {
+  const put = m => { const el = m.box(b, store.db, id => { const bk = import('../pages/bookings.js'); bk.then(p => p.openBooking(id), () => {}); }); if (el) (root.querySelector('.hero') || root.lastChild).after(el); };
+  if (clash) put(clash); else clashLoad().then(m => { if (root.isConnected) put(m); }, () => {});
+}
+const saved = v => (v.id ? store.byId('bookings', v.id) || null : null);   // the booking as it is saved now (not as the form was opened)
+function clashSave(v, b, save, back) {
+  if (!v || typeof save !== 'function') return false;
+  if (clash) return clash.beforeSave(v, store.db, save, back, saved(v));
+  clashLoad().then(m => { if (!m.beforeSave(v, store.db, save, back, saved(v))) save(); }, () => save());
+  return true;
 }
 // window.vdexTeam (§5.6, §25.14): null until a team is open on this device. Beyond the design's members it has
 // `roomOf(booking)` (the id of a booking's chat room, '' until the booking has been sent once) and `paused` (the
@@ -493,7 +521,7 @@ export async function open(t, { front = false } = {}) {
     // The server's switch, asked at most once an hour while in a team, so a team's device hears `closed` quickly (§4.4).
     const ask = () => api.status({ fresh: true }).then(s => { paused = !(s && (s.mode === 'on' || s.mode === 'beta')); }, () => {});
     const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => { clearInterval(timer); clearTimeout(soon); });
-    fetchParts(t);
+    fetchParts(t); clashLoad().catch(() => {});
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to
@@ -509,7 +537,7 @@ export async function open(t, { front = false } = {}) {
       const app = document.getElementById('app'); if (!app || app.inert || tourActive() || document.querySelector('.sheet')) return;
       import('./guest-ends.js').then(g => { if (team === t) g.remind(t); }, () => {});
     };
-    let endsOff = t.on('sync', () => { if (endsOff) { endsOff(); endsOff = null; } ends(); }); offs.push(() => { if (endsOff) endsOff(); });
+    let endsOff = t.on('sync', () => { if (endsOff) { endsOff(); endsOff = null; } ends(); if (team === t && t.can('admin')) upkeep(m => m.nudge(t)); }); offs.push(() => { if (endsOff) endsOff(); });   // (and equipment due for service: B3, idea 15)
     lookOut(t);
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));

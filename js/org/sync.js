@@ -22,7 +22,7 @@ import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, blindAt
 import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError } from './log.js';
 import { openRecord, openMessage, EnvelopeError } from './envelope.js';
 import { merge3, MergeError } from './merge3.js';
-import { join } from './split.js';
+import { join, keepRows } from './split.js';
 import { check } from './shape.js';
 import { ApiError } from './api.js';
 import { ACT } from './proto.js'; // the admin activity log's upkeep (B2, idea 9)
@@ -581,7 +581,7 @@ const dueDay = (months = BILLING.archiveMonths) => { const d = new Date(); retur
 // gate, no stamping, no outbox: what came from another device keeps its times (§8.10).
 export function assemble(team) { return doAssemble(wire(team)); }
 function doAssemble(x) {
-  const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [];
+  const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [], legacy = [];
   if (scopes.length) x.lastScopes = scopes;
   const eff = rid => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok && r.body ? r.body : null; };
   x.rule = archiveRule(eff('team:main')); const limit = dueDay(x.rule.months); // the team's archive rule (idea 23): when a booking leaves the lists
@@ -595,7 +595,7 @@ function doAssemble(x) {
     if (!body) { if (list) { const l = x.local.get(rid), k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; if (l || (r && r.ok && r.body === null)) dead[id] = l ? l.at || Date.now() : r.at; } continue; }
     if (list) {
       let rec = clone(body);
-      if (MONEY_OF[kind]) { const j = join(kind, rec, money ? eff(MONEY_OF[kind] + ':' + id) : null); rec = j.record; if (j.dropped.length && !x.planted.has(rid)) { x.planted.add(rid); x.emit('refused', { rid, why: 'shape', detail: j.dropped.join(', ') }); } } // money found in a core record: dropped, and said
+      if (MONEY_OF[kind]) { const j = join(kind, rec, money ? eff(MONEY_OF[kind] + ':' + id) : null); rec = j.record; if (kind === 'gear' && j.dropped.includes('log.cost') && !x.ridKey.has('gmoney:' + id) && !x.local.has('gmoney:' + id)) { j.dropped = j.dropped.filter(f => f !== 'log.cost'); if (money) rec = keepRows(kind, rec, body); legacy.push(rid); } if (j.dropped.length && !x.planted.has(rid)) { x.planted.add(rid); x.emit('refused', { rid, why: 'shape', detail: j.dropped.join(', ') }); } } // money found in a core record: dropped, and said
       if (kind === 'booking' && lastDay(rec) && lastDay(rec) <= limit) { due.push(rec); continue; }    // 12 months back: on no list (§14.1)
       fresh[list].push(rec); raw.set(rid, JSON.stringify(rec));
       if (Number(rec.updatedAt) > newest) newest = Number(rec.updatedAt);
@@ -617,6 +617,11 @@ function doAssemble(x) {
     for (const l of fresh.logs) if (l.bookingId != null && noBooking(l.bookingId)) delete l.bookingId; }
   for (const list of Object.keys(LIST_KIND)) for (const rec of fresh[list]) raw.set(LIST_KIND[list] + ':' + rec.id, JSON.stringify(rec));
   for (const [field, rid] of Object.entries(SINGLE_KIND)) raw.set(rid, JSON.stringify(fresh[field]));
+  // Costs an older Vdex kept in an item's own record (gear.log[].cost, before its money part: B3) are not planted while
+  // the item has no money part: shown with Money only (above), kept there by every edit (space.js changed()), and moved
+  // into the money part by the first device with Money that may write Equipment once every device reads it: changed()
+  // looks at the record again and splits them out.
+  if (legacy.length && money && !x.gone && x.team.gearReady && x.team.can('gear') && x.team.can('edit') && mayWriteKind(x.role(), 'gear')) { for (const rid of legacy) raw.set(rid, ''); setTimeout(() => x.team.changed(), 0); }
   fresh.deleted = dead;
   const db = x.team.db;
   fresh.updatedAt = Math.max(Number(db.updatedAt) || 0, newest);

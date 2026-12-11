@@ -27,11 +27,12 @@ import * as outbox from './outbox.js';
 import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
-import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS } from './proto.js';   // Make smaller (§9.6.1)
+import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS, GEAR_READS } from './proto.js';   // Make smaller (§9.6.1)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
-import { split, foreign } from './split.js';
+import { split, foreign, keepRows } from './split.js';
 import { merge3, MergeError } from './merge3.js';
 import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
+import { verify as verifySig } from './keys.js'; // a check-out's own signature (B3a)
 
 const { ApiError } = api, { CacheError } = idb;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -44,6 +45,8 @@ const b64s = (o, f) => Object.fromEntries(Object.entries(o).map(([e, k]) => [e, 
 const ringOut = ring => Object.fromEntries(Object.entries(ring).map(([s, r]) => [s, { blind: b64u.enc(r.blind), keys: b64s(r.keys, b64u.enc), ...(r.blinds ? { blinds: b64s(r.blinds, b64u.enc) } : {}) }]));
 const ringIn = kept => Object.fromEntries(Object.entries(kept || {}).map(([s, r]) => [s, { blind: b64u.dec(r.blind), keys: b64s(r.keys, b64u.dec), ...(r.blinds ? { blinds: b64s(r.blinds, b64u.dec) } : {}) }]));
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
+// Every admin's and member's device of the team reads an item's money part (GEAR_READS; B3, idea 15)?
+const gearReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= GEAR_READS));
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 // The mark that keeps the team's files offline (sw.js): an empty cache whose presence says "this device is in a team".
 async function mark(on) {
@@ -165,6 +168,8 @@ function makeTeam(x) {
     // What is shared with this device's freelancer or guest (B2, §13.7): the bookings, opened, by date.
     // May a booking's messages be sealed with its room's own key, which a freelancer or guest it is shared with is given?
     // Only once every admin's and member's device of the team says it reads them (B2, December; shares.js).
+    // May an item's maintenance costs be written (gmoney, B3 idea 15)? Only once every admin's and member's device says it reads them.
+    get gearReady() { return gearReady(x); },
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
     // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].
     sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who } })),
@@ -199,6 +204,16 @@ function makeTeam(x) {
     member(mid) { return t.members().find(m => m.mid === mid) || (x.dir.has(mid) ? { mid, name: x.dir.get(mid).name, email: x.dir.get(mid).email, role: 'member', pages: [], state: 'gone', devices: [] } : null); },
     // The team's departments (B2, idea 8; team:main `depts`): [{ id, name, crew }], as this device last assembled them.
     depts: () => clone(x.depts || []),
+    // A gear item's check-out or check-in (B3a, idea 1: js/org/checkout.js), signed by this device for the item `gid`, and
+    // checked: signed by a device of the member it names, which held Equipment and could write it at the head it names.
+    async gearSign(gid, e) { const body = { ...e, by: x.mid(), d: x.me.did, hn: x.head.n }; return { ...body, sig: await x.me.sign('gout', { t: x.tid, g: gid, ...body }) }; },
+    async gearCheck(gid, e) {
+      try {
+        const { sig, ...body } = e, st = await x.sync.stateAt(body.hn), mid = st && memberOf(st, body.d);
+        if (!mid || mid !== body.by || !scopesOf(st, body.d).includes('gear') || !mayWriteKind(roleOf(st, body.d), 'gear')) return false;
+        return await verifySig(st.members[mid].devices[body.d].sign, 'gout', { t: x.tid, g: gid, ...body }, sig);
+      } catch { return false; }
+    },
     head: () => ({ n: x.head.n, h: x.head.h }),
     on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); x.listeners[event].add(fn); return () => x.listeners[event].delete(fn); },
     notices: () => x.notices.map(n => ({ ...n })),
@@ -323,7 +338,7 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: ROOM_READS, updatedAt: Date.now() }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: GEAR_READS, updatedAt: Date.now() }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -423,8 +438,9 @@ function changed(x, t) {
       if (!may) { back = refused = true; continue; }
       if (has(FOREIGN, kind) && x.raw.has(rid)) { const fixed = foreign(kind, rec, JSON.parse(x.raw.get(rid)), scopes); if (JSON.stringify(fixed) !== raw) { arr[i] = rec = fixed; raw = JSON.stringify(rec); } }
       const parts = into ? split(kind, rec) : { core: rec, money: null };
+      if (into === 'gmoney' && (!money || !gearReady(x)) && !x.ridKey.has(into + ':' + rec.id) && !x.local.has(into + ':' + rec.id)) parts.core = keepRows(kind, parts.core, effOf(x, rid)); // (costs an older Vdex kept in the item's record stay there until they can be moved: sync.js assemble, B3)
       note(rid, kind, parts.core);
-      if (into) { const mrid = into + ':' + rec.id; if (!money) { if (parts.money) back = true; } else if (parts.money || x.ridKey.has(mrid) || x.local.has(mrid)) note(mrid, into, parts.money || {}); }
+      if (into) { const mrid = into + ':' + rec.id; if (!money || (into === 'gmoney' && !gearReady(x) && !x.ridKey.has(mrid))) { if (parts.money) back = true; } else if (parts.money || x.ridKey.has(mrid) || x.local.has(mrid)) note(mrid, into, parts.money || {}); }   // (an item's costs: only once every device reads them, B3)
       x.raw.set(rid, raw);
     }
     for (const rid of [...x.raw.keys()]) {                                             // what is on the list no more was deleted
@@ -631,7 +647,7 @@ function reads(t) {
   const x = t._, rid = 'dev:' + x.me.did, body = effOf(x, rid);
   if (x.readsSaid || !x.leader || x.gone || !x.full.team || !x.scopes().includes('team') || !mayWriteKind(x.role(), 'dev')) return;
   x.readsSaid = true;
-  if (body && (Number(body.reads) || 0) >= ROOM_READS) return;
+  if (body && (Number(body.reads) || 0) >= GEAR_READS) return;
   t.my.label(body ? body.label || '' : '').catch(oops);
 }
 // The first things a device writes into a team it has just opened: its own label, and for the one who started it,
@@ -639,7 +655,7 @@ function reads(t) {
 async function settle(t, { name, email } = {}) {
   const x = t._, kind = api.signIn.kind || (window.vdexDesktop ? 'desktop' : 'web');
   const put = (rid, body) => { x.local.set(rid, { body, text: x.sync.text(kindOf(rid), body), base: null, at: Date.now() }); outbox.record(t, rid); };
-  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: ROOM_READS, updatedAt: Date.now() });   // (what this Vdex reads from its first record: a new device never counts as an older one, B2)
+  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: GEAR_READS, updatedAt: Date.now() });   // (what this Vdex reads from its first record: a new device never counts as an older one, B2)
   if (name !== undefined) { put('team:main', { name: String(name).slice(0, 200), updatedAt: Date.now() }); put('dir:' + x.mid(), { name: '', email: String(email || '').trim().toLowerCase(), updatedAt: Date.now() }); }
   sync.assemble(t);
 }

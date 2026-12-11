@@ -108,7 +108,7 @@ const rid22 = () => require('crypto').randomBytes(16).toString('base64url').slic
 
     // ---- 5. a device that has not said what it reads yet (a member's new device) takes nobody's chat away
     const fs = require('fs'), spaceJs = fs.readFileSync(path.join(ROOT, 'js/org/space.js'), 'utf8');
-    ok('a new device\'s first record already says it reads booking rooms\' own keys (settle: ROOM_READS)', /put\('dev:' \+ x\.me\.did, \{ label: '', kind, reads: ROOM_READS,/.test(spaceJs), (/put\('dev:' \+ x\.me\.did, \{[^}]*\}/.exec(spaceJs) || [''])[0]);
+    ok('a new device\'s first record already says it reads booking rooms\' own keys (settle: ROOM_READS)', /put\('dev:' \+ x\.me\.did, \{ label: '', kind, reads: (ROOM_READS|GEAR_READS),/.test(spaceJs), (/put\('dev:' \+ x\.me\.did, \{[^}]*\}/.exec(spaceJs) || [''])[0]);
     const inR1 = async () => (await fred.api('GET', T + '/room/' + R1)).status;
     ok('(the freelancer is in the chat of the booking shared with them)', (await inR1()) === 200);
     x.devs.delete(bea.did);                                                     // (as if bea's newest device had written no record yet)
