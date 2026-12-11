@@ -252,6 +252,9 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'check-emails': { sec: '§10.13', code: [has(CH, /'check-warning'/), has(CH, /'code-warning'/), has(CH, /'check-closed'/), has(CH, /ORG_CHECK_EMAIL/), has(CH, /Open cases, waiting for your Ban or Dismiss/)] },
     'check-terms': { sec: '§10.13', code: [has(CH, /streak >= limit\('checkWeeks'\) && !r\.banned && !open/), has(CH, /runs\[mid\] >= limit\('checkWeeks'\) && !cases\[mid\]/), has(CH, /Nothing is banned here\./)], num: [[/still found at the next (\d+) weekly checks/, LIMITS.checkWeeks - 1], [/not decided within (\d+) days/, constOf(CH, 'CASE_DAYS')]] },
     'check-dpa': { sec: '§10.13', code: [has(CH, /never at anything a member wrote/)] },
+    // The reports (B3c, ideas 22 and 6): worked out on the device; a link and a price in the item's or kit's own record;
+    // figures only with Money.
+    'asset-report': { sec: '§15.10', code: [has('js/org/asset-report.js', /money: T\.can\('money'\)/), has('js/org/asset-report.js', /if \(money\) \{ row\.price = amount\(g\.price\)/), has('js/org/asset-report.js', /store\.upsert\(list, next\)/), lacks('js/org', /^\/\/ Vdex for Organisations: the insurance and asset report[\s\S]*(from '\.\/api\.js'|fetch\()/)] },
   };
   // The publisher's own undertakings: done by hand, with no code to hold them to it. Listed, so none is added unseen.
   const HAND = {

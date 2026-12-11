@@ -3517,6 +3517,27 @@ Bookings page's More → **Import from a spreadsheet** (in a team: bookings). Eq
   emails used up, or too many invitations on that address) and what to do (a step may answer `{ rids, note }`). No
   server change.
 
+### 15.10 Reports: insurance and assets, and how things are used (B3c, ideas 22 and 6)
+
+`js/org/reports.js` (the Team page's **Reports** card, fetched by `import()` when the page opens, not for a freelancer or
+guest) offers each report this device may draw; each is fetched only when opened. Both are worked out on the device from
+the team's records it holds: no route, no request and nothing stored on the server for them (§16.3).
+
+- **Insurance and assets** (`js/org/asset-report.js`, spec 250): the admin's, on a device holding Equipment and
+  Insurance (`mayAssets`). Every item with its serial, the day bought (`purchased`), what was paid for one (`price`, new),
+  its replacement value (`value`), its condition (track B3b's `condition`, read defensively: absent or unknown is OK),
+  who has it now (track B3a's `out.to`, by the member's name; absent is nobody) and the policy that covers it: an item's
+  own `policy` (new: an insurance record's id), else that of a kit it is in (`kit.policy`, new). A policy past its renewal
+  date, or one that is gone, covers nothing, and the item is flagged. Totals by category and by policy (a policy whose sum
+  insured is below its items' value is marked) and the items not covered. Filters: bought between two days (an item with
+  no day is then left out) and condition. **Spreadsheet (CSV)** (a cell a spreadsheet would run as a formula is saved as
+  text) and **Print** (`printElement`, the browser's print dialog). The links are made in the report (a select per item
+  and per kit): each is one ordinary write of that record. The new fields are let through by an older Vdex's `shape.js`
+  (fields it does not know, §8.6) and kept by its writes; this build checks `price` as a number and `policy` as an id.
+- **Money.** What was paid and what an item is worth are drawn and saved only where the device holds Money (an admin's
+  always does): without it the report has no figure, the CSV no money column. `price` is kept on the gear record, under
+  the Equipment key, as `value` is (§8.2); see the report of track B3c for moving both under the Money key.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -3681,6 +3702,11 @@ What B2's activity log adds (recalculated 10 December 2026 with the same prices;
   (about 41, against about 83 it pays); paid worst, every message with files +5.80 (about 71, against about 83 it
   pays); heavy worst +0.63 for reads (about 105) and +5.80 for writes (about 761, against about 1,750 it pays); an
   unpaid trial about 2.90 for its life.
+
+What B3c's reports add (recalculated 11 December 2026 with the same prices): nothing. **The insurance and asset report
+and the utilisation report (ideas 22 and 6, §15.10)** are worked out on the device from records it already holds: no
+route, request, row, alarm or email of their own; linking an item or a kit to a policy is an ordinary push of that
+record. Every figure above is unchanged (+0.00).
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

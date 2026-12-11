@@ -64,6 +64,7 @@ export const team = {
       part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), endsRows())),
       part('members', () => (outside() ? null : M.membersCard(T, all))),
       outside() ? null : deptSlot(T, offs),
+      outside() ? null : reportSlot(T, offs),
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -119,6 +120,13 @@ function keepSlot(T, offs) {
 function deptSlot(T, offs) {
   const el = h('div', { class: 'org-dept-slot', 'data-part': 'depts' });
   import('../org/depts.js').then(d => { offs.push(d.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Reports (B3, ideas 22 and 6: js/org/reports.js), fetched only when the Team page opens; each report only when opened.
+function reportSlot(T, offs) {
+  const el = h('div', { class: 'org-report-slot', 'data-part': 'reports' });
+  import('../org/reports.js').then(r => { offs.push(r.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 
