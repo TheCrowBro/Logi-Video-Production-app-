@@ -542,6 +542,8 @@ they wait for it to open.
   every so many months or days, or every so many uses). **Report damage** (on the item, or on a booking's gear list)
   marks it in repair; its photo is made smaller and sent in that booking's chat, or the general chat. Costs are Money:
   only those with the Money page see them, and they can be kept only once every device of the team runs this Vdex.
+  Costs logged with an older Vdex stay in the item until then (members with Equipment hold them but are not shown
+  them); the first device with Money then moves them to Money by itself.
   Admins are reminded of what is due when the team opens.
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3

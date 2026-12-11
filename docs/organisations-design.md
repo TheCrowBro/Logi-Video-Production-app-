@@ -3559,7 +3559,14 @@ and 134's numbers raised with a note). The personal Vdex's service log is untouc
   the Money key, so a member without Money, a guest or a freelancer never holds it, and a cost in the core is dropped
   and said (as a booking's). An older Vdex refuses a kind it does not know, so a device's record says `reads: 4`
   (`GEAR_READS`) and a cost is written only once every admin's and member's device of the team says so (`t.gearReady`;
-  until then no Cost box, and a cost given is not written).
+  until then no Cost box, and a cost given is not written). Every Vdex before this one kept an entry's cost in the
+  item's record, and an older one in the team still does: while the item has no money part, such a cost is not taken
+  for one planted. A device with Money shows it, a device without drops it from what it shows (`join`), every edit
+  keeps it where it was (`split.keepRows` in `changed()`: nothing else may hold it yet, and a member without Money never
+  saw it), and once the team is `gearReady` the first device with Money that may write Equipment looks at the record
+  again (sync.js assemble) and moves the costs into `gmoney:`. Only after that is a cost in the record planted: dropped
+  and said. Until it is moved the devices of members with Equipment hold it sealed and do not show it (the privacy
+  notice's `pages-keys` says so).
 - **Report damage** (the item's card, its log, a booking's gear list): a note, and an optional photo; the item is set to
   `repair` and a `damage` entry is added. The photo goes through Make smaller (`image.prepare`, the team's level) and the
   chat's sealed files (`files.upload`), in a message in the booking's chat (from a booking) or the general chat; the

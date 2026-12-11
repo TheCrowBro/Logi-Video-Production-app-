@@ -154,6 +154,43 @@ const photoInto = sel => new Promise(res => { const c = document.createElement('
     });
     ok('while a device of the team is on an older build: not ready, no Cost box, and a cost given is not written', gate.ready === false && gate.ask === false && gate.held === false && gate.kept === undefined, gate);
 
+    /* ---- costs an older Vdex kept in the item's record ---- */
+    // Every Vdex before the money part wrote an entry's cost into the item's record. b plays such a device: it says it
+    // reads 3, and writes a cost into the record as that Vdex did.
+    const RAW = `O.rawPut = async (rid, body) => { const x = O.team._, k = x.ridKey.get(rid), row = k && x.rows.get(k);
+      x.local.set(rid, { body, text: x.sync.text(rid.split(':')[0], body), base: row && row.ok ? { ver: row.ver, body: row.body } : null, at: Date.now() });
+      (await import('./js/org/outbox.js')).record(O.team, rid); await O.settle(); };`;
+    for (const d of [a, b, c]) await d.page.evaluate(RAW);
+    const rowOf = (d, rid) => d.page.evaluate(rid => { const x = O.team._, r = x.rows.get(x.ridKey.get(rid)); return r && r.ok ? JSON.parse(JSON.stringify(r.body)) : null; }, rid);
+    await b.page.evaluate(async () => { const x = O.team._, rid = 'dev:' + x.me.did, r = x.rows.get(x.ridKey.get(rid)); await O.rawPut(rid, { ...r.body, reads: 3, updatedAt: Date.now() });
+      await O.rawPut('gear:g5', { id: 'g5', name: 'Old camera', qty: 1, log: [{ id: 'o1', date: '2026-01-01', kind: 'repair', note: 'OLD-BUILD sensor', cost: 77 }], updatedAt: Date.now() }); });
+    const legacy = await a.page.evaluate(async () => {
+      await O.wait(async () => { await O.sync.pull(O.team); return !!O.store.byId('gear', 'g5') && O.team.gearReady === false; });
+      const e = O.store.byId('gear', 'g5').log[0]; return { cost: e.cost, planted: O.team._.planted.has('gear:g5') };
+    });
+    ok('a cost an older Vdex kept in the item\'s record: an admin (Money) sees it, and it is not taken for one planted', legacy.cost === 77 && legacy.planted === false, legacy);
+    const onB2 = await b.page.evaluate(async () => { await O.wait(async () => { await O.sync.pull(O.team); return !!O.store.byId('gear', 'g5'); }); return O.store.byId('gear', 'g5').log[0].cost; });
+    ok('…a member without Money is not shown it', onB2 === undefined, onB2);
+    await a.page.evaluate(async () => { await O.U.setCondition(O.team, O.store.byId('gear', 'g5'), 'repair', 'checking'); await O.settle(); });
+    const keptA = await rowOf(a, 'gear:g5');
+    ok('…an edit by a device with Money while a device of the team is older keeps the cost where it was (nothing else may hold it yet)', keptA && keptA.condition === 'repair' && keptA.log[0].cost === 77, keptA);
+    await b.page.evaluate(async () => { await O.wait(async () => { await O.sync.pull(O.team); return O.store.byId('gear', 'g5').condition === 'repair'; }); const g = O.store.byId('gear', 'g5'); O.store.upsert('gear', { ...g, name: 'Old camera B' }); await O.settle(); });
+    const keptB = await rowOf(b, 'gear:g5');
+    ok('…and so does an edit by a member without Money, who never saw it', keptB && keptB.name === 'Old camera B' && keptB.log[0].cost === 77, keptB);
+    // b's device is brought up to date: every device reads the money part, and the first Money holder's moves the cost.
+    await b.page.evaluate(async () => { const x = O.team._, rid = 'dev:' + x.me.did, r = x.rows.get(x.ridKey.get(rid)); await O.rawPut(rid, { ...r.body, reads: 4, updatedAt: Date.now() }); });
+    const moved = await a.page.evaluate(async () => {
+      const x = O.team._, body = rid => { const r = x.rows.get(x.ridKey.get(rid)); return r && r.ok ? r.body : null; };
+      const done = await O.wait(async () => { await O.sync.pull(O.team); const m = body('gmoney:g5'), g = body('gear:g5'); return O.team.gearReady && m && g && g.name === 'Old camera B' && !JSON.stringify(g).includes('"cost"') && m.rows.log.o1.cost === 77; }, 15000).catch(() => false);
+      return { done, core: JSON.stringify(body('gear:g5')), money: body('gmoney:g5'), shown: O.store.byId('gear', 'g5').log[0].cost, planted: x.planted.has('gear:g5') };
+    });
+    ok('…once every device reads the money part, an admin\'s device moves the cost out of the record into it', moved.done === true && moved.shown === 77 && moved.planted === false, moved);
+    const onC2 = await c.page.evaluate(async () => { await O.wait(async () => { await O.sync.pull(O.team); const g = O.store.byId('gear', 'g5'); return g && g.log[0].cost === 77 && O.team._.ridKey.has('gmoney:g5'); }, 15000).catch(() => false); return O.store.byId('gear', 'g5').log[0].cost; });
+    ok('…and a member with Money sees it from there', onC2 === 77, onC2);
+    await b.page.evaluate(async () => { const x = O.team._, r = x.rows.get(x.ridKey.get('gear:g5')); await O.rawPut('gear:g5', { ...r.body, log: r.body.log.map(e => ({ ...e, cost: 5 })), updatedAt: Date.now() }); });
+    const planted = await a.page.evaluate(async () => { await O.wait(async () => { await O.sync.pull(O.team); return O.team._.planted.has('gear:g5'); }, 15000).catch(() => false); return { planted: O.team._.planted.has('gear:g5'), shown: O.store.byId('gear', 'g5').log[0].cost }; });
+    ok('…after that, a cost put into the item\'s record is one planted: dropped and said, the money part\'s stands', planted.planted === true && planted.shown === 77, planted);
+
     /* ---- an older Vdex in the team ---- */
     const old = await older();
     const recs = await a.page.evaluate(() => JSON.parse(JSON.stringify(O.team._.rows.get(O.team._.ridKey.get('gear:g1')).body)));
