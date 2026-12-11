@@ -92,21 +92,40 @@ function boardFrom(snap, days, old, made) {
 
 // The colour palettes a link carries, merged into the look the booking has (old). They live beside the board, in
 // booking.look: the palettes, and which palette each strip has, by the strip's id (js/palette.js writes the same).
-// A palette the link made before (it is marked `linked`) is found again by its name, the first not yet taken, and
-// keeps its id and the note written on it here; its colours become the link's. One the link no longer has is gone.
-// Palettes made here are not touched. Each strip the link made gets the palette the link gives it, or none; the
-// palettes given to one's own strips stay. strips, pals: from boardFrom; gone: the strips the link made before and has
-// no more. A palette this version cannot read (a scheme of a newer Vdex) changes nothing: the one of its name stays as
-// it is. → { look, names: the palettes that come in }, or null for a link without a palette it can read, which
-// leaves the booking's look alone: an older Vdex made it, or the palettes were not ticked.
-function lookFrom(snap, old, strips, pals, gone, now) {
+// A link carries no id for a palette, so one the link made before (it is marked `linked`) is found again by its name,
+// the first not yet taken; else by its colours (the first with the same recipe: it was only renamed, there or here);
+// else by the scenes it was on (the one most of the strips that the link gives this palette had, at least one, and of
+// equals the first in the list here). Each way is tried for all the link's palettes before the next, so that a palette
+// found by its colours or its scenes is never one that another of the link's has the name of. (Of several with the
+// same colours, the one most of those strips had, else the first: two palettes left at the same starting look are not
+// taken for each other.) A palette found again keeps its id, the note written on it here and every strip that has it,
+// one's own too; its name and colours become the link's. One the link no longer has is gone, unless a strip of one's
+// own has it (mine: their ids): that one stays as it is, still the link's, and is found again when the link has it
+// once more. Palettes made here are not touched. Each strip the link made gets the palette the link gives it, or
+// none; the palettes given to one's own strips stay. strips, pals: from boardFrom; gone: the strips the link made
+// before and has no more. A palette this version cannot read (a scheme of a newer Vdex) changes nothing: it is found
+// by its name or its scenes, never by colours, and the one found stays as it is.
+// → { look, names: the palettes that come in }, or null for a link without a palette it can read, which leaves the
+// booking's look alone: an older Vdex made it, or the palettes were not ticked.
+function lookFrom(snap, old, strips, pals, gone, mine, now) {
   const nameOf = x => (toLink(x) || {}).name || '', isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
   const given = (Array.isArray(snap.palettes) ? snap.palettes : []).map(x => { const p = fromLink(x); return p ? { ...p, name: p.name || defaultName(p) } : { name: nameOf(x), unread: true }; });
   if (!given.some(p => !p.unread)) return null;
   const look = isObj(old) ? old : {}, had = Array.isArray(look.palettes) ? look.palettes : [], theirs = had.filter(p => isObj(p) && p.linked === true);
-  const used = new Set(), fresh = [], names = [];
-  const ids = given.map(({ unread, ...p }) => {
-    const o = theirs.find(y => !used.has(y) && nameOf(y) === p.name), id = (o && typeof o.id === 'string' && o.id) || uid(); if (o) used.add(o);
+  const used = new Set(), found = given.map(() => null), fresh = [], names = [];
+  // pick(p, i): the palette here that the link's i-th palette is, of those not yet taken. A recipe is compared without
+  // the name, and the scenes are counted in a Map: a name or an id from outside is never the key of an object.
+  const pass = pick => given.forEach((p, i) => { const o = !found[i] && pick(p, i); if (o) { found[i] = o; used.add(o); } });
+  const free = test => theirs.find(y => !used.has(y) && test(y)), recipe = x => JSON.stringify({ ...toLink(x), name: '' }), was = new Map(isObj(look.scenes) ? Object.entries(look.scenes) : []);
+  pass(p => free(y => nameOf(y) === p.name));
+  // votes(i): how many of the strips the link gives its i-th palette had each palette here before; most(n, ok): of the
+  // palettes not yet taken that ok() lets through, the one with the most of those votes, of equals the first.
+  const votes = i => { const n = new Map(); for (const id of strips) { const v = pals.get(id) === i && was.get(id); if (v && typeof v === 'string') n.set(v, (n.get(v) || 0) + 1); } return n; };
+  const most = (n, ok) => { let o = null; for (const y of theirs) if (!used.has(y) && ok(y) && (!o || (n.get(y.id) || 0) > (n.get(o.id) || 0))) o = y; return o; };
+  pass((p, i) => { const r = !p.unread && recipe(p); return r && most(votes(i), y => recipe(y) === r); });
+  pass((p, i) => { const n = votes(i); return most(n, y => (n.get(y.id) || 0) > 0); });
+  const ids = given.map(({ unread, ...p }, i) => {
+    const o = found[i], id = (o && typeof o.id === 'string' && o.id) || uid();
     if (unread) { if (o) fresh.push(o); return o && o.id; }
     const next = { ...(o || { id, note: '' }), ...p, id, linked: true };
     // A palette's own time moves only when the link changed it; the look's time moves with every update.
@@ -117,7 +136,9 @@ function lookFrom(snap, old, strips, pals, gone, now) {
   const scenes = isObj(look.scenes) ? { ...look.scenes } : {};
   for (const id of gone) delete scenes[id];
   for (const id of strips) { const to = ids[pals.get(id)]; if (to) scenes[id] = to; else delete scenes[id]; }
-  return { look: { ...look, palettes: [...fresh, ...had.filter(p => !theirs.includes(p))], scenes, updatedAt: now }, names };
+  // (a palette of the link's that it has no more, on a strip of one's own: it stays, so that strip keeps its colours)
+  const stays = p => !used.has(p) && typeof p.id === 'string' && !!p.id && mine.some(id => was.get(id) === p.id);
+  return { look: { ...look, palettes: [...fresh, ...had.filter(p => !theirs.includes(p) || stays(p))], scenes, updatedAt: now }, names };
 }
 
 const VENUE = { name: 'the venue’s name', address: 'the venue’s address', access: 'the venue’s access notes', parking: 'the venue’s parking', power: 'the venue’s power', hospital: 'the venue’s nearest hospital', rules: 'the venue’s rules' };
@@ -260,7 +281,8 @@ function build(snap, d) {
   if (board) booking.board = board.board;
   rows.strips = board ? board.strips : legacy ? ((old && Array.isArray(old.list) && old.list) || []).filter(x => x && x.type !== 'break').map(x => x.id) : rowsWas.strips || [];
   // The colour palettes, only from a link that carries some: any other leaves the booking's look as it is.
-  const made = new Set(board ? board.strips : []), look = lookFrom(snap, cur && cur.look, [...made], board ? board.pals : new Map(), board ? [...strips].filter(id => !made.has(id)) : [], now);
+  const made = new Set(board ? board.strips : []), list = (board ? board.board : old || {}).list, mine = (Array.isArray(list) ? list : []).map(x => x && x.id).filter(id => id && !(board ? made : strips).has(id));
+  const look = lookFrom(snap, cur && cur.look, [...made], board ? board.pals : new Map(), board ? [...strips].filter(id => !made.has(id)) : [], mine, now);
   if (look) booking.look = look.look;
   booking.shared = { ref: snap.ref, by: from || was.by || '', at: was.at || now, updated: cur ? now : 0, made: snap.made, note, ...(whole ? {} : { kitNote }), contacts, producer: producer || was.producer || null, sent, rows };
   // For the preview: who the link is from, the contacts it brings, the details kept as they were changed by hand,
