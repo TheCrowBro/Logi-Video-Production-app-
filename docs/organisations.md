@@ -531,12 +531,14 @@ they wait for it to open.
   only the day's share of invitation emails, and the rest are made without an email: the list at the end names them
   (Invited, with something left to do), with what to do (Send again tomorrow, a join link, or tell them to sign in).
 - **Reports** (Team page, the admin's). **Insurance and assets** lists every item of the team's equipment with its
-  serial number, the day it was bought, what was paid, its replacement value, its condition, who has it now and the
+  serial number, the day it was bought, what was paid (type it in the report's Paid column, on a device that holds Money,
+  or bring it in with a Purchase price column of a list you import), its replacement value, its condition, who has it now and the
   insurance policy that covers it; link an item or a whole kit to one of the team's policies right there (a kit covers
   only as many of an item as it holds: 2 of your 4 lights leave 2 uncovered). Items no policy
   in force covers are marked, with totals by category and by policy. Filter by the day bought and by condition, save it
-  as a spreadsheet (CSV) or print it. It is worked out on your device: nothing about it is sent anywhere. The privacy
-  notice says so (asset-report).
+  as a spreadsheet (CSV) or print it. It is worked out on your device: nothing about it is sent anywhere. What was paid
+  and the replacement value are kept with each item, so everyone whose pages include Equipment can read them, Money
+  or not; the report shows its figures only with Money. The privacy notice says so (asset-report).
   **How things are used** (the admin and members with Bookings; never freelancers or guests): for a period you choose,
   how many days each item was booked and checked out, by item and category, the most and least used and the idle ones;
   the days each person was crewed, by person and department; and bookings by month and status, with small charts and a

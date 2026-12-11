@@ -3524,7 +3524,10 @@ guest) offers each report this device may draw; each is fetched only when opened
 the team's records it holds: no route, no request and nothing stored on the server for them (§16.3).
 
 - **Insurance and assets** (`js/org/asset-report.js`, spec 250): the admin's, on a device holding Equipment and
-  Insurance (`mayAssets`). Every item with its serial, the day bought (`purchased`), what was paid for one (`price`, new),
+  Insurance (`mayAssets`). Every item with its serial, the day bought (`purchased`), what was paid for one (`price`, new:
+  typed in the report's Paid column, `setPrice`, only where the device holds Money; and read from an imported list's
+  purchase-price column when another column gives the value, js/gear-columns.js; not on the Equipment form, which is a
+  start-up module with no budget left, spec 50),
   its replacement value (`value`), its condition (track B3b's `condition`, read defensively: absent or unknown is OK),
   who has it now (track B3a's `out.to`, by the member's name; absent is nobody) and the policy that covers it: an item's
   own `policy` (new: an insurance record's id), else that of a kit it is in (`kit.policy`, new), for only as many units as
@@ -3546,7 +3549,8 @@ the team's records it holds: no route, no request and nothing stored on the serv
   drawn in SVG (`bars()`: one colour, a tooltip a bar, the numbers in the table beside), and a CSV. No money.
 - **Money.** What was paid and what an item is worth are drawn and saved only where the device holds Money (an admin's
   always does): without it the report has no figure, the CSV no money column. `price` is kept on the gear record, under
-  the Equipment key, as `value` is (§8.2); see the report of track B3c for moving both under the Money key.
+  the Equipment key, as `value` is (§8.2: equipment values are not Money), so anyone holding Equipment can read both;
+  the privacy notice says so (asset-report). The Money gate is the report's and its Paid column's, not the record's.
 
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
