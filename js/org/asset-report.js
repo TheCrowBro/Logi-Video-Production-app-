@@ -35,15 +35,21 @@ export const policyName = p => [p.type || 'Policy', p.provider, p.policy && '#' 
 // A policy covers from the day it is added until its renewal date; one with no date is taken as live.
 const live = (p, today) => !isDay(p.renewal) || p.renewal >= today;
 
-// coverOf(db, g, today) → { policy, via: 'item' | 'kit', kit?, expired } or null: the policy linked to the item itself,
-// else the first linked to a kit the item is in (a live one first). A link to a policy that is gone is no cover.
+// How many of an item a kit holds (its gearQty; none named: 1, as on the Equipment page), never more than are owned.
+const kitUnits = (k, g) => Math.min(qtyOf(g), Math.max(1, Math.floor(Number(k.gearQty && k.gearQty[g.id])) || 1));
+
+// coverOf(db, g, today) → { policy, via: 'item' | 'kit', kit?, units, expired } or null: the policy linked to the item
+// itself (all its units), else that of a kit the item is in (a live one first, then the one holding most), covering
+// only the units that kit holds. Kits may share units, so two kits' units are never added up. A link to a policy that
+// is gone is no cover.
 export function coverOf(db, g, today) {
   const byId = new Map((db.insurance || []).filter(p => p && p.id).map(p => [p.id, p]));
   const found = [];
-  if (g.policy && byId.has(g.policy)) found.push({ policy: byId.get(g.policy), via: 'item' });
-  for (const k of db.kits || []) if (k && k.policy && byId.has(k.policy) && Array.isArray(k.gear) && k.gear.includes(g.id)) found.push({ policy: byId.get(k.policy), via: 'kit', kit: k });
+  if (g.policy && byId.has(g.policy)) found.push({ policy: byId.get(g.policy), via: 'item', units: qtyOf(g) });
+  for (const k of db.kits || []) if (k && k.policy && byId.has(k.policy) && Array.isArray(k.gear) && k.gear.includes(g.id)) found.push({ policy: byId.get(k.policy), via: 'kit', kit: k, units: kitUnits(k, g) });
   if (!found.length) return null;
-  const best = found.find(c => live(c.policy, today)) || found[0];
+  const rank = c => (live(c.policy, today) ? 2e9 : 0) + (c.via === 'item' ? 1e9 : 0) + c.units;
+  const best = found.reduce((a, c) => (rank(c) > rank(a) ? c : a));
   return { ...best, expired: !live(best.policy, today) };
 }
 
@@ -64,23 +70,25 @@ export function assets(db, { from = '', to = '', condition = '', today = todayIS
       id: g.id, name: g.name || '', category: categoryOf(g), serial: g.serial || '', purchased: isDay(g.purchased) ? g.purchased : '', qty, condition: cond,
       holder: out ? (nameOf(out.to) || 'A team member') : '', due: out && isDay(out.due) ? out.due : '',
       policy: cover ? cover.policy.id : '', policyName: cover ? policyName(cover.policy) : '', via: cover ? cover.via : '', kit: cover && cover.kit ? cover.kit.name || '' : '',
-      linked: g.policy || '', expired: !!(cover && cover.expired), covered: !!(cover && !cover.expired),
+      linked: g.policy || '', expired: !!(cover && cover.expired), units: cover && !cover.expired ? cover.units : 0,
     };
+    row.covered = row.units >= qty; // a kit holding some of the units covers those only (row.units of row.qty)
     if (money) { row.price = amount(g.price); row.value = amount(g.value); row.total = (row.value || 0) * qty; row.paid = (row.price || 0) * qty; }
     rows.push(row);
   }
   rows.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
-  const sum = list => ({ items: list.reduce((s, r) => s + r.qty, 0), ...(money ? { value: list.reduce((s, r) => s + r.total, 0), paid: list.reduce((s, r) => s + r.paid, 0) } : {}) });
+  // sum(list, n): the items and figures of the rows, n(row) of each one's units (all of them unless said)
+  const sum = (list, n = r => r.qty) => ({ items: list.reduce((s, r) => s + n(r), 0), ...(money ? { value: list.reduce((s, r) => s + n(r) * (r.value || 0), 0), paid: list.reduce((s, r) => s + n(r) * (r.price || 0), 0) } : {}) });
   const group = key => { const m = new Map(); for (const r of rows) { const k = key(r); if (k == null) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
   const byCategory = [...group(r => r.category)].map(([category, list]) => ({ category, ...sum(list) }));
   const policies = new Map((db.insurance || []).filter(p => p && p.id).map(p => [p.id, p]));
-  const byPolicy = [...group(r => (r.covered ? r.policy : null))].map(([id, list]) => {
-    const p = policies.get(id), out = { id, name: policyName(p), ...sum(list) };
+  const byPolicy = [...group(r => (r.units ? r.policy : null))].map(([id, list]) => {
+    const p = policies.get(id), out = { id, name: policyName(p), ...sum(list, r => r.units) };
     if (money) { out.cover = amount(p.cover); out.short = out.cover != null && out.cover < out.value; }
     return out;
   }).sort((a, b) => a.name.localeCompare(b.name));
   const left = rows.filter(r => !r.covered);
-  return { rows, byCategory, byPolicy, uncovered: { ...sum(left), ids: left.map(r => r.id) }, total: sum(rows), money: !!money };
+  return { rows, byCategory, byPolicy, uncovered: { ...sum(left, r => r.qty - r.units), ids: left.map(r => r.id) }, total: sum(rows), money: !!money };
 }
 
 /* --------------------------------------------------- the CSV --------------------------------------------------- */
@@ -91,7 +99,7 @@ const line = cells => cells.map(cell).join(',');
 export function assetCsv(R, sym = '') {
   const m = R.money, c = sym ? ` (${sym})` : '';
   const out = [line(['Item', 'Category', 'Serial number', 'Bought', 'Quantity', ...(m ? ['Paid each' + c, 'Replacement value each' + c, 'Replacement value' + c] : []), 'Condition', 'Who has it', 'Due back', 'Insurance policy', 'Covered'])];
-  for (const r of R.rows) out.push(line([r.name, r.category, r.serial, r.purchased, r.qty, ...(m ? [r.price ?? '', r.value ?? '', r.total || ''] : []), CONDITION_WORDS[r.condition], r.holder, r.due, r.policyName + (r.via === 'kit' ? ` (kit ${r.kit})` : ''), r.covered ? 'Yes' : r.expired ? 'No: the policy has expired' : 'No']));
+  for (const r of R.rows) out.push(line([r.name, r.category, r.serial, r.purchased, r.qty, ...(m ? [r.price ?? '', r.value ?? '', r.total || ''] : []), CONDITION_WORDS[r.condition], r.holder, r.due, r.policyName + (r.via === 'kit' ? ` (kit ${r.kit})` : ''), r.covered ? 'Yes' : r.units ? `Partly: ${r.units} of ${r.qty}` : r.expired ? 'No: the policy has expired' : 'No']));
   out.push('', line(['By category', 'Items', ...(m ? ['Paid' + c, 'Replacement value' + c] : [])]));
   for (const x of R.byCategory) out.push(line([x.category, x.items, ...(m ? [x.paid, x.value] : [])]));
   out.push('', line(['By policy', 'Items', ...(m ? ['Replacement value' + c, 'Sum insured' + c] : [])]));
@@ -156,10 +164,10 @@ function body(T, R, redraw) {
         h('td', null, CONDITION_WORDS[r.condition]), h('td', null, r.holder, r.due && h('div', { class: 'muted small' }, 'due ' + r.due)),
         h('td', null, gearById.has(r.id) && pick('gear', gearById.get(r.id), 'Policy for ' + r.name),
           r.via === 'kit' && h('div', { class: 'muted small' }, 'Covered with the kit ' + r.kit),
-          !r.covered && h('div', { class: 'org-rep-flag' }, r.expired ? 'Policy expired' : 'Not covered')))))
+          !r.covered && h('div', { class: 'org-rep-flag' }, r.units ? `Partly covered: ${r.units} of ${r.qty} in the kit` : r.expired ? 'Policy expired' : 'Not covered')))))
       : h('p', { class: 'muted' }, store.db.gear.length ? 'No item matches these filters.' : 'The team has no equipment yet.'),
     (store.db.kits || []).length > 0 && h('div', null, h('h3', null, 'Kits'),
-      h('p', { class: 'muted small' }, 'A kit linked to a policy covers every item in it that has no policy of its own.'),
+      h('p', { class: 'muted small' }, 'A kit linked to a policy covers the items in it that have no policy of their own, as many of each as the kit holds.'),
       h('div', { class: 'stack' }, store.db.kits.map(k => h('div', { class: 'org-rep-kit' }, h('span', { class: 'grow' }, k.name || 'Kit'), pick('kits', k, 'Policy for the kit ' + (k.name || '')))))),
     h('h3', null, 'By category'),
     table(['Category', 'Items', ...(m ? ['Paid', 'Value'] : [])], R.byCategory.map(x => h('tr', null, h('th', { scope: 'row' }, x.category), h('td', { class: 'num' }, String(x.items)), m && h('td', { class: 'num' }, f(x.paid)), m && h('td', { class: 'num' }, f(x.value))))),
@@ -177,7 +185,7 @@ function paper(T, R) {
   return h('div', { class: 'org-rep-paper' },
     h('h1', null, 'Insurance and assets'), h('p', null, [T.name, new Date().toLocaleDateString(), filters].filter(Boolean).join(' · ')),
     h('table', { class: 'org-rep-table' }, h('thead', null, h('tr', null, ['Item', 'Category', 'Serial', 'Bought', 'Qty', ...(m ? ['Paid each', 'Value'] : []), 'Condition', 'Who has it', 'Policy'].map(x => h('th', null, x)))),
-      h('tbody', null, R.rows.map(r => h('tr', null, [r.name, r.category, r.serial, r.purchased, r.qty, ...(m ? [f(r.price), f(r.total || r.value)] : []), CONDITION_WORDS[r.condition], r.holder, r.covered ? r.policyName + (r.via === 'kit' ? ' (kit)' : '') : r.expired ? 'EXPIRED' : 'NOT COVERED'].map(v => h('td', null, String(v))))))),
+      h('tbody', null, R.rows.map(r => h('tr', null, [r.name, r.category, r.serial, r.purchased, r.qty, ...(m ? [f(r.price), f(r.total || r.value)] : []), CONDITION_WORDS[r.condition], r.holder, r.covered ? r.policyName + (r.via === 'kit' ? ' (kit)' : '') : r.units ? `PARTLY: ${r.units} of ${r.qty} (kit)` : r.expired ? 'EXPIRED' : 'NOT COVERED'].map(v => h('td', null, String(v))))))),
     h('h2', null, 'By policy'),
     h('table', { class: 'org-rep-table' }, h('tbody', null, [...R.byPolicy.map(x => [x.name, x.items, ...(m ? [f(x.value), f(x.cover)] : [])]), ['Not covered', R.uncovered.items, ...(m ? [f(R.uncovered.value), ''] : [])], ['Total', R.total.items, ...(m ? [f(R.total.value), ''] : [])]].map(c => h('tr', null, c.map(v => h('td', null, String(v))))))));
 }

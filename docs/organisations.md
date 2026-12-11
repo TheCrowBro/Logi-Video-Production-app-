@@ -532,7 +532,8 @@ they wait for it to open.
   (Invited, with something left to do), with what to do (Send again tomorrow, a join link, or tell them to sign in).
 - **Reports** (Team page, the admin's). **Insurance and assets** lists every item of the team's equipment with its
   serial number, the day it was bought, what was paid, its replacement value, its condition, who has it now and the
-  insurance policy that covers it; link an item or a whole kit to one of the team's policies right there. Items no policy
+  insurance policy that covers it; link an item or a whole kit to one of the team's policies right there (a kit covers
+  only as many of an item as it holds: 2 of your 4 lights leave 2 uncovered). Items no policy
   in force covers are marked, with totals by category and by policy. Filter by the day bought and by condition, save it
   as a spreadsheet (CSV) or print it. It is worked out on your device: nothing about it is sent anywhere. The privacy
   notice says so (asset-report).

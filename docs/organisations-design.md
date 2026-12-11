@@ -3527,7 +3527,8 @@ the team's records it holds: no route, no request and nothing stored on the serv
   Insurance (`mayAssets`). Every item with its serial, the day bought (`purchased`), what was paid for one (`price`, new),
   its replacement value (`value`), its condition (track B3b's `condition`, read defensively: absent or unknown is OK),
   who has it now (track B3a's `out.to`, by the member's name; absent is nobody) and the policy that covers it: an item's
-  own `policy` (new: an insurance record's id), else that of a kit it is in (`kit.policy`, new). A policy past its renewal
+  own `policy` (new: an insurance record's id), else that of a kit it is in (`kit.policy`, new), for only as many units as
+  the kit holds (its `gearQty`, none named: 1; two kits' units are never added, as kits may share them). A policy past its renewal
   date, or one that is gone, covers nothing, and the item is flagged. Totals by category and by policy (a policy whose sum
   insured is below its items' value is marked) and the items not covered. Filters: bought between two days (an item with
   no day is then left out) and condition. **Spreadsheet (CSV)** (a cell a spreadsheet would run as a formula is saved as

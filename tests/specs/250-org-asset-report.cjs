@@ -28,7 +28,7 @@ const DB = {
     { id: 'p-dr', type: 'Drone', provider: 'Sky Ins', cover: 100, renewal: '2099-01-01' },
     { id: 'p-old', type: 'Equipment', provider: 'Gone Ltd', cover: 9999, renewal: '2020-01-01' },
   ],
-  kits: [{ id: 'k1', name: 'Interview kit', gear: ['g-mic', 'g-cam'], policy: 'p-eq' }],
+  kits: [{ id: 'k1', name: 'Interview kit', gear: ['g-mic', 'g-cam'], gearQty: { 'g-mic': 2 }, policy: 'p-eq' }],
   gear: [
     { id: 'g-cam', name: 'FX6', category: 'cameras', serial: 'S1', purchased: '2024-03-01', price: 4000, value: 3500, policy: 'p-eq', condition: 'ok', out: { id: 'o1', to: 'm-bea', at: 1, due: '2030-01-02' } },
     { id: 'g-mic', name: 'Lav', category: 'Audio', serial: '=HYPERLINK("x")', purchased: '2025-06-01', price: 200, value: 150, qty: 2, condition: 'repair' },
@@ -62,6 +62,12 @@ const DB = {
         ok: A.assets(db, { condition: 'ok', today: '2026-12-11' }).rows.map(r => r.id).sort(),
         noRows: no.rows.map(r => ['price', 'value', 'total', 'paid'].filter(k => k in r)).flat(), noTot: Object.keys(no.total), noPol: no.byPolicy.map(p => Object.keys(p)).flat(),
         csv: A.assetCsv(all, '£'), csvNo: A.assetCsv(no, ''),
+        part: (() => { // a kit covers only the units it holds: 2 of 4 lights; a kit that names no quantity holds 1
+          const d = { insurance: [{ id: 'p', type: 'Equipment', cover: 1000, renewal: '2099-01-01' }], kits: [{ id: 'k', name: 'Two', gear: ['l'], gearQty: { l: 2 }, policy: 'p' }, { id: 'k2', name: 'Old', gear: ['m'], policy: 'p' }, { id: 'k3', name: 'Too many', gear: ['c'], gearQty: { c: 9 }, policy: 'p' }],
+            gear: [{ id: 'l', name: 'Light', qty: 4, value: 100 }, { id: 'm', name: 'Mic', qty: 3, value: 10 }, { id: 'c', name: 'Cable', qty: 2, value: 5 }] };
+          const r = A.assets(d, { today: '2026-12-11', money: true });
+          return { rows: r.rows.map(x => [x.id, x.units, x.covered, x.total]), pol: r.byPolicy.map(x => [x.id, x.items, x.value]), un: [r.uncovered.items, r.uncovered.value, r.uncovered.ids.sort().join()], tot: [r.total.items, r.total.value], csv: A.assetCsv(r, '') };
+        })(),
       };
     }, DB);
     const row = id => R.rows.find(r => r[0] === id) || [];
@@ -75,6 +81,8 @@ const DB = {
     ok('totals by policy: the equipment policy holds the camera and the kit\'s lavs (3 items, 3,800); its cover is enough', pol('p-eq').items === 3 && pol('p-eq').value === 3800 && pol('p-eq').short === false && !R.byPolicy.some(p => p.id === 'p-old'), R.byPolicy);
     ok('…a policy whose sum insured is below its items\' value is marked short', pol('p-dr').value === 1200 && pol('p-dr').cover === 100 && pol('p-dr').short === true, R.byPolicy);
     ok('the items no live policy covers are counted with their value', R.uncovered.items === 2 && R.uncovered.value === 300 && R.uncovered.ids.sort().join() === 'g-light,g-stand' && R.total.items === 6 && R.total.value === 5300, R.uncovered);
+    ok('a kit covers only the units it holds: 2 of 4 lights, 1 of 3 mics (no quantity named), both cables (never more than owned)', JSON.stringify(R.part.rows) === JSON.stringify([['c', 2, true, 10], ['l', 2, false, 400], ['m', 1, false, 30]]) && JSON.stringify(R.part.pol) === JSON.stringify([['p', 5, 220]]), R.part);
+    ok('…the units outside the kit are counted as not covered, and the CSV says partly', R.part.un.join('|') === '4|220|l,m' && R.part.tot.join() === '9,440' && /,Partly: 2 of 4$/m.test(R.part.csv.replace(/\r/g, '')), [R.part.un, R.part.tot, R.part.csv]);
     ok('totals by category', JSON.stringify(R.byCategory.find(c => c.category === 'Audio')) === JSON.stringify({ category: 'Audio', items: 2, value: 300, paid: 400 }) && R.byCategory.length === 5, R.byCategory);
     ok('filtered by the day bought (an item with no day is left out while a date is set)', R.bought.join() === 'g-cam' && R.since.join() === 'g-mic', [R.bought, R.since]);
     ok('filtered by condition', R.repair.join() === 'g-mic' && R.ok.join() === 'g-cam,g-light,g-stand', [R.repair, R.ok]);
