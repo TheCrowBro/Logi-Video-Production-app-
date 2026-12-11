@@ -66,6 +66,20 @@ const DB = {
     ok('…an item name a spreadsheet would run as a formula is saved as text', lines.includes("'=Panel,Lighting,4,6,0,5"), lines.filter(l => /Panel/.test(l)));
     ok('the chart: a bar for each row, each with its own tooltip, scaled to the largest; a long name shortened on the bar only', U.chart.bars === 2 && U.chart.titles[0] === 'A very long name for a bar: 4' && U.chart.widths[1] === 0 && U.chart.widths[0] > 100 && U.chart.label === 'chart', U.chart);
 
+    /* ---- days checked out are counted the same in every time zone, east of UTC+12 too ---- */
+    const zones = {};
+    for (const tz of ['Pacific/Auckland', 'Pacific/Kiritimati', 'Europe/London', 'America/Los_Angeles', 'Pacific/Pago_Pago']) {
+      const ctx = await browser.newContext({ timezoneId: tz }), page = await ctx.newPage();
+      await page.goto(process.env.VDEX_URL || 'http://localhost:8123/');
+      zones[tz] = await page.evaluate(async () => {
+        const M = await import('./js/org/use-report.js'), at = (d, h = 12) => new Date(d + 'T' + String(h).padStart(2, '0') + ':00:00').getTime();
+        return [M.outDays({ outLog: [{ a: 'out', at: at('2026-12-01') }, { a: 'in', at: at('2026-12-10') }] }, '2026-12-01', '2026-12-31'),
+          M.outDays({ outLog: [{ a: 'out', at: at('2026-03-27', 23) }, { a: 'in', at: at('2026-04-06', 1) }] }, '2026-01-01', '2026-12-31')].join();
+      });
+      await ctx.close();
+    }
+    ok('an item out from 1 to 10 December counts 10 days wherever the device is (and 11 across a change of clocks)', Object.values(zones).every(v => v === '10,11'), zones);
+
     /* ---- who gets it ---- */
     const may = await b.page.evaluate(async () => {
       const r = await import('./js/org/reports.js'), M = await import('./js/org/use-report.js');

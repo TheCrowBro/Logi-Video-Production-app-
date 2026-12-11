@@ -38,9 +38,10 @@ export function outDays(g, from, to, now = Date.now()) {
   if (open != null && cur) spans.push([open, now]);
   const days = new Set();
   for (const [a, b] of spans) {
-    let d = ymd(new Date(a)); const last = ymd(new Date(b));
-    if (d < from) d = from;
-    for (let n = 0; d <= last && d <= to && n < 4000; n++) { days.add(d); d = ymd(new Date(t(d) + DAY + 12 * 36e5)); }
+    // The first and last local days it touches, then each day between, stepped as whole days in UTC (the local date
+    // of a UTC moment can be a day on, east of UTC+12, so a step must never pass through one).
+    const first = ymd(new Date(a)), last = ymd(new Date(b)), end = t(last < to ? last : to);
+    for (let n = 0, at = t(first < from ? from : first); at <= end && n < 4000; n++, at += DAY) days.add(new Date(at).toISOString().slice(0, 10));
   }
   return days.size;
 }
