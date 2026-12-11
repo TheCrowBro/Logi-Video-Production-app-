@@ -84,6 +84,24 @@ const DB = {
     ok('…a serial that a spreadsheet would run as a formula is saved as text', lines.some(l => l.includes('"\'=HYPERLINK(""x"")"')), lines.filter(l => /HYPER/.test(l)));
     ok('…and without Money it has no money column', !/Paid|value|Sum insured/i.test(R.csvNo.split('\r\n')[0]) && R.csvNo.includes('Not covered,2'), R.csvNo.split('\r\n')[0]);
 
+    /* ---- the day is the device's own: 7 pm in Los Angeles on a policy's renewal day is already tomorrow in UTC ---- */
+    {
+      const ctx = await browser.newContext({ timezoneId: 'America/Los_Angeles' }), page = await ctx.newPage();
+      await page.clock.setFixedTime(new Date('2026-12-11T19:00:00-08:00'));
+      await page.goto(process.env.VDEX_URL || 'http://localhost:8123/');
+      const Z = await page.evaluate(async () => {
+        const A = await import('./js/org/asset-report.js'), store = await import('./js/store.js');
+        const db = { insurance: [{ id: 'p', type: 'Equipment', renewal: '2026-12-11' }], kits: [], gear: [{ id: 'g', name: 'Cam', policy: 'p' }] };
+        const pure = A.assets(db).rows[0];
+        store.db.insurance.push(...db.insurance); store.db.gear.push(...db.gear);
+        A.open({ can: () => true, members: () => [], name: 'T', gate: () => true });
+        const tr = document.querySelector('.org-rep tr[data-id="g"]');
+        return { pure: [pure.covered, pure.expired], sheet: tr ? tr.className : 'none' };
+      });
+      await ctx.close();
+      ok('on a policy\'s renewal day it still covers, by the device\'s own date (not UTC\'s, a day ahead in the evening in the Americas)', Z.pure.join() === 'true,false' && Z.sheet === '', Z);
+    }
+
     /* ---- who may see it ---- */
     const who = await b.page.evaluate(async () => {
       const r = await import('./js/org/reports.js');

@@ -13,7 +13,7 @@
 // gear tracks, read defensively: `condition` ('ok' | 'repair' | 'retired', absent: ok; js/org/upkeep.js) and `out`
 // (who has it now, absent: nobody; js/org/checkout.js). What was paid and what it is worth are money: drawn and saved
 // only on a device that holds the Money page (an admin's always does).
-import { h, sheet, toast, money as fmt } from '../util.js';
+import { h, sheet, toast, money as fmt, todayISO } from '../util.js';
 import * as store from '../store.js';
 import { css } from './where.js';
 
@@ -49,8 +49,8 @@ export function coverOf(db, g, today) {
 
 // assets(db, { from, to, condition, today, money, nameOf }) → the report: { rows, byCategory, byPolicy, uncovered,
 // total, money }. from / to: the days bought between (an item with no day bought is left out while either is set);
-// condition: '' for every one; money: false leaves every figure out; nameOf(mid): a member's name, for who has it.
-export function assets(db, { from = '', to = '', condition = '', today = new Date().toISOString().slice(0, 10), money = false, nameOf = () => '' } = {}) {
+// today: the device's own date (renewal dates are local days); condition: '' for every one; money: false leaves every figure out; nameOf(mid): a member's name, for who has it.
+export function assets(db, { from = '', to = '', condition = '', today = todayISO(), money = false, nameOf = () => '' } = {}) {
   const rows = [];
   for (const g of db.gear || []) {
     if (!g || !g.id) continue;
@@ -109,7 +109,7 @@ const S = { from: '', to: '', condition: '' }; // the filters, kept while Vdex i
 
 function report(T) {
   const db = store.db, names = new Map((T.members ? T.members() : []).map(m => [m.mid, m.name || m.email || '']));
-  return assets(db, { ...S, today: new Date().toISOString().slice(0, 10), money: T.can('money'), nameOf: mid => names.get(mid) || '' });
+  return assets(db, { ...S, today: todayISO(), money: T.can('money'), nameOf: mid => names.get(mid) || '' });
 }
 
 // link(T, list, id, policy): an item ('gear') or a kit ('kits') linked to a policy ('' takes the link away). One
@@ -187,7 +187,7 @@ export async function saveCsv(T) {
   if (!store.requirePaid('export')) return false;
   const { saveOrShare } = await import('../backup.js');
   const sym = (store.db.profile && store.db.profile.currency) || '';
-  const ok = await saveOrShare(assetCsv(report(T), T.can('money') ? sym : ''), `vdex-insurance-assets-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv');
+  const ok = await saveOrShare(assetCsv(report(T), T.can('money') ? sym : ''), `vdex-insurance-assets-${todayISO()}.csv`, 'text/csv');
   if (ok) toast('Spreadsheet saved');
   return ok;
 }
