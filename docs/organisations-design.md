@@ -3546,8 +3546,15 @@ and 134's numbers raised with a note). The personal Vdex's service log is untouc
   `damage`; each entry `by` its writer's member id, `bookingId` when reported from a booking, `photo`), `condition`
   (`ok`, `repair`, `retired`; with `conditionNote`, `conditionAt`, `conditionBy`), and reminders `serviceDue` (a date),
   `serviceDays`, `serviceUses` beside the personal `serviceEvery` months. Anyone who may write Equipment (an admin, a
-  member with the page; never a guest or freelancer) writes them. `by` is what the writing device says: the record's
-  signature proves who wrote each version, not each entry (the activity log, §10.14, keeps who changed `log`).
+  member with the page; never a guest or freelancer) writes them. Any of them writes the whole record, so who wrote an
+  entry, or set the condition, is signed apart (`SIGN.gear`): the writing device signs the entry's `id`, `date`, `kind`,
+  `note`, `by` and `bookingId` (the condition's four fields), with the item, the team, its own id and the log entry it
+  stood at (`signed: { dev, hn, sig }`, `conditionSigned`). Another device names the writer only when the signature
+  checks with that device's key as the verified log gives it (now, or at `hn` for a device since taken out:
+  `sync.signerAt`) and the device is the member's that `by` names; otherwise "writer not confirmed". An entry changed
+  after it was written no longer checks: entries stay as written, or are removed. Checked on the device as the log is
+  shown (a few signatures, cached); nothing new on the server. An older Vdex takes the field as any other it does not
+  know.
 - **Costs are money**: `MONEY_SPLIT.gear` moves each entry's `cost` into the item's money part `gmoney:<gear id>` under
   the Money key, so a member without Money, a guest or a freelancer never holds it, and a cost in the core is dropped
   and said (as a booking's). An older Vdex refuses a kind it does not know, so a device's record says `reads: 4`

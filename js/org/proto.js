@@ -203,7 +203,7 @@ export const SMALLER_LEVELS = freeze(['standard', 'high', 'original']);
 // own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
 export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
-export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n' });
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gear: 'vdex-org gear v1\n' }); // (gear: who wrote an equipment log entry or set its condition, B3)
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
 // head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
 // of the writer's log head, in a record or message. pv: the mark of the version before.

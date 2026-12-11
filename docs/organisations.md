@@ -536,7 +536,8 @@ they wait for it to open.
   anyway). Equipment in repair or retired on a booking is said too. Cancelled bookings and those at the Archived stage
   do not count. It is worked out on each device from what it holds: nothing new is sent or stored, and a booking or
   person the device cannot see is not named.
-- **Maintenance and damage log.** In a team, each item's 🔧 log keeps services, repairs and damage with who wrote each,
+- **Maintenance and damage log.** In a team, each item's 🔧 log keeps services, repairs and damage with who wrote each
+  (signed by their device: an entry that names someone else, or was changed afterwards, says "writer not confirmed"),
   the booking it happened on and a photo; its condition (in use, in repair, retired); and service reminders (a date,
   every so many months or days, or every so many uses). **Report damage** (on the item, or on a booking's gear list)
   marks it in repair; its photo is made smaller and sent in that booking's chat, or the general chat. Costs are Money:

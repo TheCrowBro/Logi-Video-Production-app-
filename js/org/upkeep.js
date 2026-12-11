@@ -15,6 +15,8 @@ import * as store from '../store.js';
 import { openForm } from '../form.js';
 import { LOG_KINDS, lastService, serviceState } from '../pages/gear.js';
 import { mayWriteKind, ROOM_GENERAL, roomOfBooking, LIMITS } from './proto.js';
+import { verify } from './keys.js';
+import { signerAt } from './sync.js';
 
 export const CONDITIONS = [['ok', 'In use'], ['repair', 'In repair'], ['retired', 'Retired']];
 export const KINDS = [...LOG_KINDS.filter(k => k[0] !== 'other'), ['damage', '⚠️ Damage'], ['other', '📝 Other']];
@@ -32,6 +34,30 @@ export const mayWrite = T => !!T && T.can('gear') && T.can('edit') && mayWriteKi
 // Are costs shown and asked for? With Money only, and only once every device of the team reads an item's money part.
 export const mayCost = T => !!T && T.can('money') && T.gearReady === true;
 const who = (T, mid) => { const m = mid && T && T.member ? T.member(mid) : null; return m ? m.name || (m.email ? m.email.split('@')[0] : '') || 'A teammate' : mid ? 'Someone who left' : ''; };
+// Who wrote an entry, or set the condition, is signed by the writing device (SIGN.gear): those fields, the item and the
+// team, with the device and the log entry the team stood at (`signed`: { dev, hn, sig }). Any member may write the whole
+// record, so another device names the writer only when the signature checks with that device's key as the team's log
+// gives it, and the device is that member's; otherwise "writer not confirmed". An entry changed after it was written
+// (its writer, date, kind, note or booking) no longer checks: entries stay as written, or are removed.
+const ENTRY = ['id', 'date', 'kind', 'note', 'by', 'bookingId'], COND = ['condition', 'conditionNote', 'conditionAt', 'conditionBy'];
+const what = (T, gid, o, fields, dev, hn) => ({ t: T.tid, g: gid, ...Object.fromEntries(fields.filter(f => o[f] !== undefined).map(f => [f, o[f]])), dev, hn });
+async function signOf(T, gid, o, fields) { const x = T._, dev = x.me.did, hn = x.head.n; return { dev, hn, sig: await x.me.sign('gear', what(T, gid, o, fields, dev, hn)) }; }
+const checked = new Map();   // what was looked at → true (confirmed) or false
+const checkKey = (T, gid, o, fields, mid, s) => JSON.stringify([T.tid, gid, fields.map(f => o[f]), mid, s || null]);
+async function confirmed(T, gid, o, fields, mid, s) {
+  if (!s || typeof s !== 'object' || typeof s.dev !== 'string' || typeof s.sig !== 'string' || !Number.isSafeInteger(s.hn)) return false;
+  const by = await signerAt(T, s.dev, s.hn).catch(() => null);
+  return !!by && by.mid === mid && (await verify(by.sign, 'gear', what(T, gid, o, fields, s.dev, s.hn), s.sig).catch(() => false));
+}
+// The writer's name once confirmed ('' while it is being checked: `redraw` is called when it is known).
+function signedBy(T, gid, o, fields, mid, s, redraw) {
+  if (!mid) return '';
+  const k = checkKey(T, gid, o, fields, mid, s);
+  if (checked.has(k)) return checked.get(k) ? who(T, mid) : 'writer not confirmed';
+  if (checked.size > 2000) checked.clear();
+  confirmed(T, gid, o, fields, mid, s).then(ok => { checked.set(k, ok); redraw(); });
+  return '';
+}
 
 // How many times an item went out since its last service: bookings with it (not cancelled or archived) that are over.
 export function uses(g, bookings, today = todayISO()) {
@@ -59,14 +85,16 @@ export const dueOf = (g, bookings, today) => [...serviceState(g).filter(s => s.l
 const cur = id => store.byId('gear', id);
 function put(g, patch) { const now = cur(g.id); if (!now) return false; return store.upsert('gear', { ...now, ...patch(now) }); }
 // A log entry, by this device's member. The cost goes only where it may (space.js takes it out for the money part).
-export function addEntry(T, g, { date = todayISO(), kind = 'service', note = '', cost = '', bookingId = '', photo = null } = {}) {
+export async function addEntry(T, g, { date = todayISO(), kind = 'service', note = '', cost = '', bookingId = '', photo = null } = {}) {
   const e = { id: uid(), date, kind, note: String(note || ''), by: T.me.mid, ...(bookingId ? { bookingId } : {}), ...(photo ? { photo } : {}), ...(mayCost(T) && cost !== '' && cost != null ? { cost } : {}) };
+  e.signed = await signOf(T, g.id, e, ENTRY);
   put(g, now => ({ log: [...(now.log || []), e] }));
   return e;
 }
-export function setCondition(T, g, condition, note = '') {
-  const c = CONDITIONS.some(x => x[0] === condition) ? condition : 'ok';
-  return put(g, () => ({ condition: c, conditionNote: c === 'ok' ? '' : String(note || ''), conditionAt: Date.now(), conditionBy: T.me.mid }));
+export async function setCondition(T, g, condition, note = '') {
+  const c = CONDITIONS.some(x => x[0] === condition) ? condition : 'ok', set = { condition: c, conditionNote: c === 'ok' ? '' : String(note || ''), conditionAt: Date.now(), conditionBy: T.me.mid };
+  set.conditionSigned = await signOf(T, g.id, set, COND);
+  return put(g, () => set);
 }
 // The photo of an entry: made smaller at the team's level, sealed and sent in a message (the booking's chat, or the
 // team's general one), then named in the entry with its thumbnail. → the entry's photo, or throws.
@@ -96,13 +124,13 @@ export function reportDamage(T, g, booking = null) {
     h('p', { class: 'small muted' }, `${g.name} is marked “In repair” until someone sets it back to In use.`),
     h('div', { class: 'form-actions' }, h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'btn ghost', onclick: () => s.close() }, 'Cancel'), h('button', { type: 'submit', class: 'btn primary' }, 'Report damage')));
   const s = sheet('Report damage: ' + g.name, form, { dismissOnBackdrop: false });
-  form.addEventListener('submit', ev => {
+  form.addEventListener('submit', async ev => {
     ev.preventDefault();
     const text = note.value.trim(); if (!text) { note.setCustomValidity('Say what happened'); note.reportValidity(); return; }
     const file = pic.files && pic.files[0];
     s.close();
-    const e = addEntry(T, g, { kind: 'damage', note: text, bookingId: booking ? booking.id : '' });
-    setCondition(T, g, 'repair', text);
+    const e = await addEntry(T, g, { kind: 'damage', note: text, bookingId: booking ? booking.id : '' });
+    await setCondition(T, g, 'repair', text);
     const said = `${g.name}: damage reported, marked in repair.`; toast(said); announce(said);
     if (file) sendPhoto(T, g, e.id, file, booking, text).catch(err => toast('The damage is reported, but the photo could not be sent' + (err && err.code ? ' (' + err.code + ')' : '') + '.'));
   });
@@ -138,7 +166,7 @@ export function logSheet(T, g0) {
     const w = mayWrite(T), entries = [...(g.log || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '')), c = conditionOf(g);
     const all = [...serviceState(g), ...reminders(g, store.db.bookings || [])];
     body.replaceChildren(
-      h('p', { class: 'small' }, h('strong', null, 'Condition: '), CONDITIONS.find(x => x[0] === c)[1], c !== 'ok' && g.conditionBy ? ` (set by ${who(T, g.conditionBy)}${g.conditionAt ? ', ' + new Date(g.conditionAt).toLocaleDateString() : ''})` : ''),
+      h('p', { class: 'small' }, h('strong', null, 'Condition: '), CONDITIONS.find(x => x[0] === c)[1], c !== 'ok' && g.conditionBy ? ` (set by ${signedBy(T, g.id, g, COND, g.conditionBy, g.conditionSigned, draw) || '…'}${g.conditionAt ? ', ' + new Date(g.conditionAt).toLocaleDateString() : ''})` : ''),
       ...all.map(lineOf),
       w ? h('div', { class: 'actions' },
         h('button', { class: 'btn primary', type: 'button', onclick: () => entryForm(T, g, draw) }, '+ Log an entry'),
@@ -148,7 +176,7 @@ export function logSheet(T, g0) {
       T.can('money') && !mayCost(T) ? h('p', { class: 'small muted' }, 'Costs can be kept here once every device in the team runs the latest Vdex.') : null,
       entries.length ? h('div', { class: 'list' }, entries.map(e => { const el = h('div', { class: 'card org-upkeep-entry' },
         h('div', { class: 'card-row' }, h('div', { class: 'grow' }, h('strong', null, kindLabel(e.kind)),
-          h('div', { class: 'muted small' }, [e.date && fmtShort(e.date), e.by && who(T, e.by), e.cost !== '' && e.cost != null && money(e.cost, sym), e.bookingId && (store.byId('bookings', e.bookingId) || {}).title].filter(Boolean).join(' · ')),
+          h('div', { class: 'muted small' }, [e.date && fmtShort(e.date), e.by && signedBy(T, g.id, e, ENTRY, e.by, e.signed, draw), e.cost !== '' && e.cost != null && money(e.cost, sym), e.bookingId && (store.byId('bookings', e.bookingId) || {}).title].filter(Boolean).join(' · ')),
           e.note ? h('div', { class: 'small prewrap' }, e.note) : null),
         e.photo && e.photo.thumb ? h('img', { class: 'org-upkeep-thumb', src: /^data:image\/(jpeg|png|webp);base64,/.test(e.photo.thumb) ? e.photo.thumb : '', alt: 'Photo of the damage', style: 'max-width:96px;max-height:96px;border-radius:6px' }) : null,
           w ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove entry', onclick: () => { if (confirm('Remove this entry?')) { drop(e); draw(); } } }, '✕') : null),
@@ -163,11 +191,11 @@ function entryForm(T, g, done) {
   openForm({ title: 'Log entry: ' + g.name, values: { date: todayISO(), kind: 'service', note: '', cost: '' },
     fields: [{ key: 'date', label: 'Date', type: 'date', required: true }, { key: 'kind', label: 'What', type: 'select', options: KINDS }, { key: 'note', label: 'Notes', type: 'textarea', rows: 2 },
       ...(mayCost(T) ? [{ key: 'cost', label: 'Cost', type: 'number', min: 0, step: 'any', hint: 'Seen only by those with Money.' }] : [])],
-    onSave: v => { addEntry(T, g, v); toast('Logged'); done && done(); } });
+    onSave: async v => { await addEntry(T, g, v); toast('Logged'); done && done(); } });
 }
 function conditionForm(T, g, done) {
   openForm({ title: 'Condition: ' + g.name, values: { condition: conditionOf(g), note: g.conditionNote || '' }, fields: [{ key: 'condition', label: 'Condition', type: 'select', options: CONDITIONS }, { key: 'note', label: 'Why', type: 'textarea', rows: 2 }],
-    onSave: v => { setCondition(T, g, v.condition, v.note); done && done(); } });
+    onSave: async v => { await setCondition(T, g, v.condition, v.note); done && done(); } });
 }
 function remindForm(g, done) {
   openForm({ title: 'Service reminders: ' + g.name, values: { serviceEvery: g.serviceEvery || '', serviceDue: g.serviceDue || '', serviceDays: g.serviceDays || '', serviceUses: g.serviceUses || '' },

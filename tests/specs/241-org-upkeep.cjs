@@ -30,7 +30,7 @@ const photoInto = sel => new Promise(res => { const c = document.createElement('
     const a = await B.device(browser), b = await B.device(browser), c = await B.device(browser);
     await B.startTeam(org, a, 'ada.upkeep@example.com');
     const bMid = await B.joinTeam(org, a, b, 'bea.upkeep@example.com', ['bookings', 'gear']);
-    await B.joinTeam(org, a, c, 'cy.upkeep@example.com', ['bookings', 'gear', 'money']);
+    const cMid = await B.joinTeam(org, a, c, 'cy.upkeep@example.com', ['bookings', 'gear', 'money']);
     for (const d of [a, b, c]) await d.page.evaluate(async () => { O.U = await import('./js/org/upkeep.js'); await O.settle(); });
     const D = { past1: day(-20), past2: day(-10), past3: day(-5), soon: day(5), ahead: day(10) };
     await a.page.evaluate(async D => {
@@ -53,7 +53,7 @@ const photoInto = sel => new Promise(res => { const c = document.createElement('
     ok('every device says it reads an item\'s money part (reads 4, GEAR_READS): the team is ready for costs', Array.isArray(ready) && ready.length === 3 && ready.every(r => r === 4), ready);
 
     /* ---- a cost is money ---- */
-    const e1 = await c.page.evaluate(async () => { const e = O.U.addEntry(O.team, O.store.byId('gear', 'g1'), { kind: 'repair', note: 'TEAM-SECRET new mount', cost: 120 }); await O.settle(); return { id: e.id, cost: e.cost, money: O.U.mayCost(O.team), by: e.by === O.team.me.mid }; });
+    const e1 = await c.page.evaluate(async () => { const e = await O.U.addEntry(O.team, O.store.byId('gear', 'g1'), { kind: 'repair', note: 'TEAM-SECRET new mount', cost: 120 }); await O.settle(); return { id: e.id, cost: e.cost, money: O.U.mayCost(O.team), by: e.by === O.team.me.mid }; });
     ok('a member with Money logs a repair with its cost, as theirs', e1.cost === 120 && e1.money && e1.by, e1);
     const onA = await a.page.evaluate(async id => { await O.wait(async () => { await O.sync.pull(O.team); const g = O.store.byId('gear', 'g1'); return g && (g.log || []).some(e => e.id === id); });
       const x = O.team._, row = k => { const r = x.rows.get(x.ridKey.get(k)); return r && r.body; };
@@ -99,7 +99,7 @@ const photoInto = sel => new Promise(res => { const c = document.createElement('
     ok('…its photo made smaller and sent in the team\'s general chat; the entry keeps a thumbnail and where the message is', dmg.e.photo.room === 'g' && /^data:image\/(jpeg|webp|png);base64,/.test(dmg.e.photo.thumb) && dmg.e.photo.size < 16000 && dmg.e.photo.msg.length >= 10, dmg.e.photo);
     const chat = await a.page.evaluate(async id => { await O.wait(async () => { await O.sync.pull(O.team); return (await O.sync.room(O.team, 'g')).some(m => m.id === id); }, 15000); const m = (await O.sync.room(O.team, 'g')).find(x => x.id === id); return m && { text: m.text, files: m.files.length, fid: !!(m.files[0] && m.files[0].fid), key: !!(m.files[0] && m.files[0].key) }; }, dmg.e.photo.msg);
     ok('…the admin reads that message, with the photo as a sealed file of the team', chat && /Damage reported: TEAM-SECRET Lens\. TEAM-SECRET front element cracked/.test(chat.text) && chat.files === 1 && chat.fid && chat.key, chat);
-    const sheetB = await b.page.evaluate(async () => { document.querySelector('.gear-card[data-id="g1"] [aria-label^="Service log"]').click(); await O.wait(() => document.querySelector('.org-upkeep .org-upkeep-entry')); const t = document.querySelector('.org-upkeep').textContent, img = !!document.querySelector('.org-upkeep .org-upkeep-thumb[src^="data:image/"]'); document.querySelector('.org-upkeep').closest('.sheet-back').remove(); return { t, img }; });
+    const sheetB = await b.page.evaluate(async () => { document.querySelector('.gear-card[data-id="g1"] [aria-label^="Service log"]').click(); await O.wait(() => /cy\.upkeep/.test((document.querySelector('.org-upkeep') || {}).textContent || '')); const t = document.querySelector('.org-upkeep').textContent, img = !!document.querySelector('.org-upkeep .org-upkeep-thumb[src^="data:image/"]'); document.querySelector('.org-upkeep').closest('.sheet-back').remove(); return { t, img }; });
     ok('the item\'s log in a team (🔧) lists damage and repair, who wrote each, the photo; no cost for a member without Money', /Damage/.test(sheetB.t) && /Repair/.test(sheetB.t) && /TEAM-SECRET cy\.upkeep/.test(sheetB.t) && sheetB.img && !/120/.test(sheetB.t), sheetB);
     const sheetC = await c.page.evaluate(async () => { await O.wait(async () => { await O.sync.pull(O.team); return O.store.byId('gear', 'g1').condition === 'repair'; }); const sh = await import('./js/org/shell.js'); await sh.open(O.team, { front: true }); await window.logiGo('gear'); await O.wait(() => document.querySelector('.gear-card[data-id="g1"]')); document.querySelector('.gear-card[data-id="g1"] [aria-label^="Service log"]').click(); await O.wait(() => document.querySelector('.org-upkeep .org-upkeep-entry')); return document.querySelector('.org-upkeep').textContent; });
     ok('…a member with Money sees the cost', /120/.test(sheetC), sheetC.slice(0, 400));
@@ -117,6 +117,32 @@ const photoInto = sel => new Promise(res => { const c = document.createElement('
       return O.store.byId('gear', 'g1').log.find(e => e.note === 'Dropped on set');
     });
     ok('Report damage from a booking\'s gear list names the booking in the entry', fromBk && fromBk.kind === 'damage' && fromBk.bookingId === 'b4', fromBk);
+
+    /* ---- who wrote an entry, or set the condition, is the signing device's member ---- */
+    const forged = await b.page.evaluate(async cMid => {
+      await O.wait(async () => { await O.sync.pull(O.team); return O.store.byId('gear', 'g1').log.some(e => e.kind === 'repair'); });
+      const g = O.store.byId('gear', 'g1'), theirs = g.log.find(e => e.kind === 'repair');
+      O.store.upsert('gear', { ...g, conditionBy: cMid, log: [...g.log.map(e => (e.id === theirs.id ? { ...e, note: e.note + ' (mine)' } : e)), { id: 'fx1', date: '2026-01-03', kind: 'damage', note: 'FORGED dropped it', by: cMid }] });
+      await O.settle();
+      // a device that signs, as itself, an entry that names another member (a changed Vdex)
+      const as = Object.create(O.team); Object.defineProperty(as, 'me', { value: { ...O.team.me, mid: cMid } });
+      await O.U.addEntry(as, O.store.byId('gear', 'g1'), { kind: 'damage', note: 'SIGNED-AS-CY' }); await O.settle();
+      return theirs.id;
+    }, cMid);
+    const seenA = await a.page.evaluate(async () => {
+      await O.wait(async () => { await O.sync.pull(O.team); const l = O.store.byId('gear', 'g1').log; return l.some(e => e.id === 'fx1') && l.some(e => e.note === 'SIGNED-AS-CY'); });
+      O.U.logSheet(O.team, O.store.byId('gear', 'g1'));
+      const box = () => document.querySelector('.org-upkeep'), line = re => [...box().querySelectorAll('.org-upkeep-entry')].map(x => x.textContent).find(t => re.test(t)) || '';
+      await O.wait(() => box() && /bea\.upkeep/.test(line(/cracked/)), 8000).catch(() => {});
+      await new Promise(r => setTimeout(r, 500));
+      const out = { signedAs: line(/SIGNED-AS-CY/), forged: line(/FORGED/), changed: line(/\(mine\)/), real: line(/cracked/), cond: box().querySelector('p').textContent };
+      box().closest('.sheet-back').remove(); return out;
+    });
+    ok('an entry whose writer is another member than the device that signed it does not name them: "writer not confirmed"', /writer not confirmed/i.test(seenA.forged) && !/cy\.upkeep/.test(seenA.forged), seenA);
+    ok('…nor one that a device signed as itself but that names another member', /writer not confirmed/i.test(seenA.signedAs) && !/cy\.upkeep|bea\.upkeep/.test(seenA.signedAs), seenA);
+    ok('…nor does an entry whose note another device changed afterwards (entries are as written, or removed)', /writer not confirmed/i.test(seenA.changed) && !/bea\.upkeep|cy\.upkeep/.test(seenA.changed), seenA);
+    ok('…nor the condition set by someone else than the device that signed it', /not confirmed/i.test(seenA.cond) && !/cy\.upkeep/.test(seenA.cond), seenA);
+    ok('…an entry as its writer\'s device signed it names them', /bea\.upkeep/.test(seenA.real) && !/not confirmed/i.test(seenA.real), seenA);
 
     /* ---- until every device reads it, no cost is written ---- */
     const gate = await c.page.evaluate(async () => {

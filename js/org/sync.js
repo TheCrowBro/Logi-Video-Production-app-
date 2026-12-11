@@ -580,6 +580,14 @@ const dueDay = (months = BILLING.archiveMonths) => { const d = new Date(); retur
 // wait. The database object itself stays (the store's `db` and every page hold it): its contents are replaced. No
 // gate, no stamping, no outbox: what came from another device keeps its times (§8.10).
 export function assemble(team) { return doAssemble(wire(team)); }
+// The member a device was and its signing key, as the verified log has them now or, for a device no longer in the
+// team, at log entry n: for a signature made inside a record (who wrote an equipment log entry, js/org/upkeep.js).
+// → { mid, sign } or null.
+export async function signerAt(team, did, n) {
+  const x = wire(team);
+  for (const st of [x.state, Number.isSafeInteger(n) && n !== x.head.n ? await stateAt(x, n) : null]) { const mid = st && memberOf(st, did); if (mid) return { mid, sign: st.members[mid].devices[did].sign }; }
+  return null;
+}
 function doAssemble(x) {
   const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [];
   if (scopes.length) x.lastScopes = scopes;
