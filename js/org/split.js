@@ -96,5 +96,21 @@ export function foreign(kind, record, before, scopes) {
   return out;
 }
 
+// The money fields of each row (MONEY_SPLIT rows) that `from` holds and `record` does not, put back by the row's id.
+// For the costs an older Vdex kept in an item's own record before its money part (B3: gear.log[].cost): they stay
+// there, as they were, until a device with Money moves them. Pure; a row of `from` that is gone from `record` is not
+// brought back.
+export function keepRows(kind, record, from) {
+  const rule = ruleOf(kind); if (!rule || !isObj(record) || !isObj(from)) return record;
+  let out = record;
+  for (const list of Object.keys(rule.rows)) {
+    if (!Array.isArray(record[list]) || !Array.isArray(from[list])) continue;
+    const was = new Map(from[list].map(r => [rowId(r), r]).filter(([id]) => id !== null)), fields = rule.rows[list];
+    const rows = record[list].map(r => { const o = rowId(r) !== null ? was.get(rowId(r)) : null; if (!isObj(o)) return r; const add = fields.filter(f => has(o, f) && !has(r, f)); return add.length ? { ...r, ...Object.fromEntries(add.map(f => [f, o[f]])) } : r; });
+    if (rows.some((r, i) => r !== record[list][i])) out = { ...out, [list]: rows };
+  }
+  return out;
+}
+
 export const kindOfList = list => (typeof list === 'string' && has(LIST_KIND, list) ? LIST_KIND[list] : null);
 export const listOfKind = kind => Object.keys(LIST_KIND).find(list => LIST_KIND[list] === kind) || null;

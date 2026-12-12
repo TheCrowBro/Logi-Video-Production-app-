@@ -348,7 +348,7 @@ async function zipGroup() {
 /* ============================== a: Archive now (the admin's Google Drive) ============================== */
 async function driveGroup(browser, org) {
   const t = await team(browser, org, 'a'), { a, b, tid, room } = t, g = await fakeGoogle(a);
-  ok('archive.js exports exactly bannerText, card, everythingButton, offers, start and waiting (§25.14)', a.shell === 'bannerText,card,everythingButton,offers,start,waiting', a.shell);
+  ok('archive.js exports exactly bannerText, card, everythingButton, offers, silentPick, start and waiting (§25.14; silentPick: the automatic run\'s pure token choice, spec 195)', a.shell === 'bannerText,card,everythingButton,offers,silentPick,start,waiting', a.shell);
   let r = await until(async () => { const c = await card(a); return c && /frees/.test(c.frees) && c; });
   ok('the admin\'s Team page has the Archive card: "2 bookings are ready to archive", each named (the longest-finished first), with Archive now and Save to this device', r && r.count === '2 bookings are ready to archive.' && r.list.join('|') === 'TEAM-SECRET wedding film|TEAM-SECRET harbour shoot' && r.buttons.join('|') === 'Archive now|Save to this device' && r.clean, r);
   ok('…it says where Archive now saves, that Google asks which account (none was used here before), and that nothing happens before a tap', r && /saves to your Google Drive, in a folder called “Vdex archive”: Google asks which account/.test(r.where) && /Nothing is archived until you tap, and nothing is deleted before its copy is confirmed\./.test(r.text), r && r.where);
