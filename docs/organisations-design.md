@@ -3733,6 +3733,10 @@ The admin chooses which parts are ticked to begin with when anyone in the team s
   own record and no project is written, made or changed, until every admin's and member's device says so
   (`t.plansReady`; `changed()` puts the list back as the team holds it). A guest's device cannot write its `dev:` record:
   a guest given Bookings on an older Vdex refuses the records on its own device (its Problems list), and nothing else.
+  Counting guests in `plansReady` was weighed and left out: a guest's device says nothing of what it reads, so a team
+  with a guest given Bookings would never have projects or templates. Instead, once that guest updates, the newer Vdex
+  takes up again, at its next pull, each version an older build refused as a kind it did not know (sync.js `retryHeld`:
+  a `kind` refusal carries the `reads` of the build that made it, and one from a build that read less is tried once more).
 - **Two devices offline** (`merge3`): the status is one set (`status`, `statusAt`, `statusBy`) as a gear item's
   condition is (§15.11): set on both sides to the same status the earlier set stands, to different ones the later
   (`statusAt`; the same time: mine), whole, with no notice. Other fields merge key by key: different fields both kept,

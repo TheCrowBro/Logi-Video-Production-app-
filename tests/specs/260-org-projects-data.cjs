@@ -94,6 +94,26 @@ const projects = d => d.page.evaluate(() => (O.store.db.projects || []).map(p =>
     ok('while one device of the team is on an older Vdex, the team is not ready for projects', held.ready === false, held);
     ok('…and nothing of a project is written then (a new one or a change): the list is put back as the team holds it', held.left === 0 && held.rows.join() === 'project:p1,project:p2' && held.shown.join() === 'p1,p2' && held.notes === '', held);
 
+    // A guest's device writes no dev: record, so says nothing of what it reads: a guest does not hold the team back (or
+    // a team with a guest given Bookings would never have projects). A guest given Bookings still on an older Vdex
+    // refuses them as a kind it does not know; once that guest updates, the newer Vdex takes them up again (below).
+    const guests = await a.page.evaluate(() => {
+      const x = O.team._, st = x.state, me = x.me.did, other = Object.entries(st.members).filter(([, m]) => m.state !== 'gone' && !Object.keys(m.devices).includes(me));
+      const withB = other.find(([, m]) => (m.pages || []).includes('bookings'));
+      // (the log's state is frozen: it is put back as a copy with the one member a guest, then the state as it was)
+      const as = ([mid, m], fn) => { const devs = Object.keys(m.devices).map(d => x.devs.get(d)), was = devs.map(d => d.reads); x.state = { ...st, members: { ...st.members, [mid]: { ...m, role: 'guest' } } }; devs.forEach(d => { d.reads = 0; }); try { return fn(); } finally { x.state = st; devs.forEach((d, i) => { d.reads = was[i]; }); } };
+      return { withB: as(withB, () => O.team.plansReady), after: O.team.plansReady };
+    });
+    ok('a guest given Bookings (whose device says nothing of what it reads) does not hold the team back from projects', guests.withB === true && guests.after === true, guests);
+    // What an older Vdex refused as a kind it did not know is taken up again by the newer one, at its next pull.
+    const later = await b.page.evaluate(async () => {
+      const x = O.team._, k = x.ridKey.get('project:p1'), r = x.rows.get(k);
+      x.rows.set(k, { s: r.s, k, rid: '', ver: 0, ct: '', ok: false, bad: { ver: r.ver, e: r.e, f: r.f, ct: r.ct, why: 'kind', at: Date.now() } }); x.ridKey.delete('project:p1');
+      await O.sync.pull(O.team); await O.settle();
+      const n = x.rows.get(k); return { ok: !!(n && n.ok && n.rid === 'project:p1' && !n.bad), shown: (O.store.db.projects || []).some(p => p.id === 'p1') };
+    });
+    ok('…and a project an older Vdex refused (a kind it did not know) is opened by the updated Vdex at its next pull, and shown', later.ok && later.shown, later);
+
     /* ---- two devices offline ---- */
     await pull(b);
     for (const d of [a, b]) await d.ctx.setOffline(true);
