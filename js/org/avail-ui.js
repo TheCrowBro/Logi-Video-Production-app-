@@ -18,7 +18,7 @@ const nameOf = m => (m && (m.name || m.email)) || 'Someone';
 const people = T => T.members().filter(m => m.state !== 'gone' && m.role !== 'guest');
 const admin = T => !!T && T.me.role === 'admin';
 // May this device mark days at all: its own (a member, an admin, a freelancer with the team's key) or, an admin, anyone's.
-export const mayMark = (T, mid = T.me.mid) => !!T && T.can('edit') !== false && T.plansReady !== false && !!T._.ring.team && (mid === T.me.mid ? T.me.role !== 'guest' : admin(T));
+export const mayMark = (T, mid = T.me.mid) => !!T && T.can('edit') !== false && T.apprReady !== false && !!T._.ring.team && (mid === T.me.mid ? T.me.role !== 'guest' : admin(T));
 const approvedOf = T => { const ap = T._.apprState; return id => (ap ? ap(id) : ''); };   // (time off approved: js/org/approvals.js sets it)
 
 /* ------------------------------------------------- days and bookings ------------------------------------------------- */
@@ -68,7 +68,7 @@ export function card(el, T) {
     el.replaceChildren(h('section', { class: 'card org-card org-avail', 'aria-labelledby': 'org-avail-h' },
       h('h2', { id: 'org-avail-h' }, 'Availability'),
       h('p', { class: 'muted small' }, admin(T) ? 'Who is free when, and who is already booked. You see each day’s kind and note; others see only busy or free.' : 'Who is free when, and who is already booked. Only admins see why someone is busy.'),
-      T.plansReady === false ? h('p', { class: 'muted small', role: 'note' }, 'Not every device in the team has the newest Vdex yet: days can be marked once they have.') : null,
+      T.apprReady === false ? h('p', { class: 'muted small', role: 'note' }, 'Not every device in the team has the newest Vdex yet: days can be marked once they have.') : null,
       h('div', { class: 'org-av-tools' },
         h('div', { class: 'org-av-seg', role: 'group', 'aria-label': 'Show' }, [['week', 'Week'], ['month', 'Month']].map(([v, w]) => h('button', { type: 'button', class: 'btn ghost small', 'aria-pressed': String(span === v), onclick: () => { span = v; draw(); } }, w))),
         h('button', { type: 'button', class: 'btn ghost small', 'aria-label': span === 'week' ? 'Previous week' : 'Previous month', onclick: () => move(-1) }, '‹'),

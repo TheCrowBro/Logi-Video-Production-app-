@@ -3820,7 +3820,10 @@ stay, written from then on by an admin or member only.
   next newer device that may write it, spec 275); a booking past Confirmed that names no request, one this device does not
   have, one for another booking, or one not approved, shows "Set to … without approval" on its page and in the admin's card (Keep it: a
   request asked and approved in one, by the admin; Put it back: to Quoted). The rule cannot be set while a device of an
-  admin or member is older (PLAN_READS), so this happens only when an older device joins later.
+  admin or member is older (PLAN_READS), so this happens only when an older device joins later. Once the rule is set, a device on an older Vdex
+  joining later no longer stops days and requests being written (`t.apprReady`: `plansReady`, or a rule set): it lists
+  them as refused, as it does any kind it does not know, and the team's approvals go on (spec 275); before, every request
+  and decision stalled, and gate() still put back every move to Confirmed, so nobody could confirm a booking.
 
 ## 16. Quotas and the cost model (decisions 13 and 15)
 

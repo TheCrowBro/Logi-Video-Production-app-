@@ -114,6 +114,21 @@ const st = (d, id) => d.page.evaluate(async id => { await O.P.refresh(O.team); r
     const k5b = await b.page.evaluate(() => (O.P.line(O.team, O.store.db.bookings.find(x => x.id === 'k5')) || {}).textContent || '');
     ok('…and a device without Money says nothing about its costs', !/costs|without approval/.test(k5b), k5b);
 
+
+    /* ---- 5. a device on an older Vdex joining after the rule is set does not stall approvals ---- */
+    const late = await a.page.evaluate(async () => {
+      const x = O.team._, d = [...x.devs.values()].find(v => v !== x.devs.get(x.me.did)), was = d.reads; d.reads = 4;
+      const out = { ready: O.team.apprReady };
+      try {
+        await O.P.refresh(O.team);
+        const r = await O.P.ask(O.team, { what: 'timeoff', ref: 'span-late' }); await O.settle();
+        await O.team.admin.approve({ who: 'admin', what: ['confirm', 'timeoff', 'costs'] }); await O.settle();
+        out.held = !!O.team._.ridKey.get('appr:' + r.id) && O.team.pending().n === 0 && !!O.P.byId(r.id);
+      } catch (e) { out.said = e.message; }
+      d.reads = was; return out;
+    });
+    ok('once the rule is set, requests and decisions are still written while a device on an older Vdex is in the team', late.ready === true && late.held === true, late);
+
     for (const d of [a, b, c]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));

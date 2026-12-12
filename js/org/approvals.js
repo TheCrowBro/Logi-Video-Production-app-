@@ -80,7 +80,7 @@ export async function stateOf(T, a) {
 const write = (rec) => store.update(d => { const l = Array.isArray(d.approvals) ? d.approvals : (d.approvals = []); const i = l.findIndex(x => x && x.id === rec.id); if (i >= 0) l[i] = rec; else l.push(rec); });
 // A new request, its first step signed: → the request.
 export async function ask(T, { what, ref, want = '', from = '', about = '' }) {
-  if (!T.plansReady) throw new Error('Not every device in the team has the newest Vdex yet.');
+  if (!T.apprReady) throw new Error('Not every device in the team has the newest Vdex yet.');
   const me = T.member(T.me.mid) || {}, id = newId(), dept = Array.isArray(me.depts) && me.depts.length ? me.depts[0] : null;
   const step = await T.apprSign(id, { id: newId(), op: 'ask', at: Date.now(), note: '' }, subOf({ what, ref, want, dept, mid: T.me.mid }));
   const rec = { id, what, ref, mid: T.me.mid, dept, want, from, about, steps: [step], updatedAt: Date.now() };

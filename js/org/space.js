@@ -50,6 +50,10 @@ const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) 
 const gearReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= GEAR_READS));
 // …and the planning kinds (PLAN_READS; B4b: a person's days and approvals)? Until then none is written: an older Vdex would refuse the kind.
 const PLAN_KINDS = ['avail', 'appr'];
+// Once the team's approval rule is set (team:main `approve`), a person's days and approvals stay writable when a device on
+// an older Vdex joins later (B4b review): it lists them as refused, as it would any kind it does not know, and the
+// team's approvals go on instead of stalling for everyone until that device updates. (t.apprReady; avail and appr only.)
+const plansKept = x => { const ap = (effOf(x, 'team:main') || {}).approve; return !!ap && Array.isArray(ap.what) && ap.what.length > 0; };
 const plansReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= PLAN_READS));
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 // The mark that keeps the team's files offline (sw.js): an empty cache whose presence says "this device is in a team".
@@ -174,7 +178,8 @@ function makeTeam(x) {
     // Only once every admin's and member's device of the team says it reads them (B2, December; shares.js).
     // May an item's maintenance costs be written (gmoney, B3 idea 15)? Only once every admin's and member's device says it reads them.
     get gearReady() { return gearReady(x); },
-    get plansReady() { return plansReady(x); },   // (a person's days and approvals may be written: B4b)
+    get plansReady() { return plansReady(x); },
+    get apprReady() { return plansReady(x) || plansKept(x); },   // (a person's days and approvals once the rule is set: B4b review)   // (a person's days and approvals may be written: B4b)
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
     // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].
     sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who } })),
@@ -329,7 +334,7 @@ function makeTeam(x) {
       // beside their name and address, so each member is a write of its own).
       // What needs approval and who approves (B4b, idea 3: js/org/approvals.js): team:main `approve`, set only once every
       // device reads approvals (an older Vdex would not ask for them).
-      async approve({ who, what }) { if (!plansReady(x)) throw new Error('Not every device in the team has the newest Vdex yet. Approvals can be set once they have.'); const was = (effOf(x, 'team:main') || {}).approve; write('team:main', { ...(effOf(x, 'team:main') || {}), approve: { who, what: [...what], since: was && was.since ? was.since : Date.now() }, updatedAt: Date.now() }); return true; },
+      async approve({ who, what }) { if (!plansReady(x) && !plansKept(x)) throw new Error('Not every device in the team has the newest Vdex yet. Approvals can be set once they have.'); const was = (effOf(x, 'team:main') || {}).approve; write('team:main', { ...(effOf(x, 'team:main') || {}), approve: { who, what: [...what], since: was && was.since ? was.since : Date.now() }, updatedAt: Date.now() }); return true; },
       async depts(list) { write('team:main', { ...(effOf(x, 'team:main') || {}), depts: clone(list), updatedAt: Date.now() }); return true; },
       async inDepts(mid, ids) { const d = effOf(x, 'dir:' + mid); if (!d) throw new ApiError('not-found', { status: 404 }); write('dir:' + mid, { ...d, depts: [...new Set(ids)], updatedAt: Date.now() }); return true; },
       // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
@@ -479,7 +484,7 @@ function changed(x, t) {
   for (const [list, kind] of Object.entries(LIST_KIND)) {
     const scope = KINDS[kind], arr = Array.isArray(d[list]) ? d[list] : (d[list] = []), may = mayWriteKind(role, kind), into = MONEY_OF[kind], seen = new Set();
     if (!scopes.includes(scope) || !x.ring[scope]) { if (arr.length) back = true; continue; } // a page this member lacks (or has no key for yet) stays empty
-    if (PLAN_KINDS.includes(kind) && !plansReady(x)) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them, B4b)
+    if (PLAN_KINDS.includes(kind) && !plansReady(x) && !(plansKept(x) && (kind === 'avail' || kind === 'appr'))) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them, B4b)
     for (let i = 0; i < arr.length; i++) {
       let rec = arr[i]; if (!rec || typeof rec !== 'object' || typeof rec.id !== 'string' || !rec.id) continue;
       const rid = kind + ':' + rec.id; seen.add(rid);
