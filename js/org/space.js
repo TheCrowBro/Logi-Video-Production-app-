@@ -28,6 +28,7 @@ import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith, SEND, sendDefaults } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS, GEAR_READS } from './proto.js';   // Make smaller (§9.6.1)
+import { PLAN_READS } from './proto.js';   // projects (B4a, idea 5)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign, keepRows } from './split.js';
 import { merge3, MergeError } from './merge3.js';
@@ -47,6 +48,9 @@ const ringIn = kept => Object.fromEntries(Object.entries(kept || {}).map(([s, r]
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
 // Every admin's and member's device of the team reads an item's money part (GEAR_READS; B3, idea 15)?
 const gearReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= GEAR_READS));
+// …and the team's projects (PLAN_READS; B4a, idea 5)? Until then none is written: an older Vdex would refuse the kind.
+const PLAN_KINDS = ['project'];
+const plansReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= PLAN_READS));
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 // The mark that keeps the team's files offline (sw.js): an empty cache whose presence says "this device is in a team".
 async function mark(on) {
@@ -170,6 +174,7 @@ function makeTeam(x) {
     // Only once every admin's and member's device of the team says it reads them (B2, December; shares.js).
     // May an item's maintenance costs be written (gmoney, B3 idea 15)? Only once every admin's and member's device says it reads them.
     get gearReady() { return gearReady(x); },
+    get plansReady() { return plansReady(x); },   // (projects may be written: B4a, idea 5)
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
     // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].
     sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who } })),
@@ -349,7 +354,7 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: GEAR_READS, updatedAt: Date.now() }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: PLAN_READS, updatedAt: Date.now() }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -458,6 +463,7 @@ function changed(x, t) {
   for (const [list, kind] of Object.entries(LIST_KIND)) {
     const scope = KINDS[kind], arr = Array.isArray(d[list]) ? d[list] : (d[list] = []), may = mayWriteKind(role, kind), into = MONEY_OF[kind], seen = new Set();
     if (!scopes.includes(scope) || !x.ring[scope]) { if (arr.length) back = true; continue; } // a page this member lacks (or has no key for yet) stays empty
+    if (PLAN_KINDS.includes(kind) && !plansReady(x)) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (projects: not before every device reads them, B4a)
     for (let i = 0; i < arr.length; i++) {
       let rec = arr[i]; if (!rec || typeof rec !== 'object' || typeof rec.id !== 'string' || !rec.id) continue;
       const rid = kind + ':' + rec.id; seen.add(rid);
@@ -678,7 +684,7 @@ function reads(t) {
   const x = t._, rid = 'dev:' + x.me.did, body = effOf(x, rid);
   if (x.readsSaid || !x.leader || x.gone || !x.full.team || !x.scopes().includes('team') || !mayWriteKind(x.role(), 'dev')) return;
   x.readsSaid = true;
-  if (body && (Number(body.reads) || 0) >= GEAR_READS) return;
+  if (body && (Number(body.reads) || 0) >= PLAN_READS) return;
   t.my.label(body ? body.label || '' : '').catch(oops);
 }
 // The first things a device writes into a team it has just opened: its own label, and for the one who started it,
@@ -686,7 +692,7 @@ function reads(t) {
 async function settle(t, { name, email } = {}) {
   const x = t._, kind = api.signIn.kind || (window.vdexDesktop ? 'desktop' : 'web');
   const put = (rid, body) => { x.local.set(rid, { body, text: x.sync.text(kindOf(rid), body), base: null, at: Date.now() }); outbox.record(t, rid); };
-  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: GEAR_READS, updatedAt: Date.now() });   // (what this Vdex reads from its first record: a new device never counts as an older one, B2)
+  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: PLAN_READS, updatedAt: Date.now() });   // (what this Vdex reads from its first record: a new device never counts as an older one, B2)
   if (name !== undefined) { put('team:main', { name: String(name).slice(0, 200), updatedAt: Date.now() }); put('dir:' + x.mid(), { name: '', email: String(email || '').trim().toLowerCase(), updatedAt: Date.now() }); }
   sync.assemble(t);
 }

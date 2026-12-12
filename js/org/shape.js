@@ -6,7 +6,7 @@
 // What it does not do: decide who may write a kind (envelope.js, from the log), or keep money out of a core record
 // (split.js's join() drops it). A field no table below names is let through as plain data: a newer Vdex may have added
 // it. A new field type in a form goes into the tables in the same commit.
-import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND } from './proto.js';
+import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND, PROJECT } from './proto.js';
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -135,6 +135,13 @@ const MORE = {
 // policy that covers an item or a kit (an insurance record's id). Kept apart from the tables above for a clean merge.
 Object.assign(KIND.gear.fields, { price: num, policy: or(nil, str(128)) });
 Object.assign(KIND.kit.fields, { policy: or(nil, str(128)) });
+
+// Multi-shoot projects (B4a, idea 5: js/org/projects.js): a project of its own kind, and the project a booking is in. Its
+// status is one set (status, statusAt, statusBy) that merge3() takes whole; its links are rows with ids. Kept apart for a clean merge.
+const colour = v => v === '' || v === null || (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v));
+KIND.project = kind({ id, name: v => str(PROJECT.name)(v) && v.trim() !== '', client: line, status: line, statusAt: stamp, statusBy: line, notes: text, colour,
+  links: rows({ label: line, url: str(2000) }, { max: 200, ided: true }), by: line, at: stamp, updatedAt: stamp }, ['id', 'name']);
+Object.assign(KIND.booking.fields, { projectId: or(nil, str(128)) });
 
 // check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
 // the field that did not pass (for the Problems list; never shown as a reason to trust anything).

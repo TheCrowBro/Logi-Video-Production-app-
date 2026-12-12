@@ -3718,6 +3718,27 @@ The admin chooses which parts are ticked to begin with when anyone in the team s
   holds: its fields are fixed (`SHARE_FIELDS`). Share calendar event and Email send fixed fields with no ticks. The
   call sheet's Save PDF and Share use its include toggles, so they follow it.
 
+### 15.14 Projects and shared templates (B4a, ideas 5 and 13)
+
+**Projects as data** (spec 260). A project groups several bookings (a series, a campaign, a multi-day production):
+
+- **A kind of its own**, `project:<id>` under the Bookings key (`KINDS.project`, listed as the team's `projects`,
+  `LIST_KIND`): `{ id, name, client, status, statusAt, statusBy, notes, colour, links: [{ id, label, url }], by, at,
+  updatedAt }` (`PROJECT.statuses`: Planning, Active, On hold, Wrapped, Archived; `PROJECT.colours`, a colour never the
+  only sign). A booking names its project by `projectId` (absent or empty: none), a field an older Vdex's `shape.js` lets
+  through and its writes keep. Who may write follows Bookings: the admin and members with the page (`mayWriteKind`, not an
+  admin kind); a freelancer or guest never writes one. The server sees a sealed record of the Bookings scope and nothing
+  more: no route, no table.
+- **Older devices.** An older Vdex refuses a kind it does not know, so a device now says `reads: 5` (`PLAN_READS`) in its
+  own record and no project is written, made or changed, until every admin's and member's device says so
+  (`t.plansReady`; `changed()` puts the list back as the team holds it). A guest's device cannot write its `dev:` record:
+  a guest given Bookings on an older Vdex refuses the records on its own device (its Problems list), and nothing else.
+- **Two devices offline** (`merge3`): the status is one set (`status`, `statusAt`, `statusBy`) as a gear item's
+  condition is (§15.11): set on both sides to the same status the earlier set stands, to different ones the later
+  (`statusAt`; the same time: mine), whole, with no notice. Other fields merge key by key: different fields both kept,
+  one field changed to two values noted to settle (Use theirs / Keep mine) as any record's. A booking joins or leaves a
+  project by its own `projectId`, so moving bookings never conflicts on the project record.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas

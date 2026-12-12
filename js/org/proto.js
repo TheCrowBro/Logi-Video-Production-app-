@@ -106,6 +106,7 @@ export const KINDS = freeze({
   billing: 'money',    // billing:main         db.billing
   pricelist: 'money',  // pricelist:main       db.priceList
   gmoney: 'money',     // gmoney:<gear id>     the costs in an item's maintenance and damage log (B3, idea 15; GEAR_READS)
+  project: 'bookings', // project:<id>  a multi-shoot project: bookings name it by booking.projectId (B4a, idea 5; PLAN_READS)
   policy: 'insurance', // policy:<id>
   log: 'tcnotes',      // log:<id>   a timecode log with its notes and script
 });
@@ -115,7 +116,7 @@ export const scopeOfRid = rid => scopeOfKind(String(rid).split(':')[0]);
 // Kinds only an admin's device may write (the server cannot read a kind: every reader checks this, §8.3).
 export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist']);
 // The store's lists and settings, and the kind each becomes (js/store.js blank()).
-export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role' });
+export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', projects: 'project' }); // (projects: the team's only, B4a)
 export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:main', priceList: 'pricelist:main', profile: 'team:profile' });
 // Money split out of a record (§8.2). `fields` leave the core record; `rows` name the fields that leave each row of a
 // list inside it (matched by the row's id).
@@ -159,6 +160,12 @@ export const ROOM_READS = 3;
 // log, MONEY_SPLIT.gear). An older Vdex refuses a kind it does not know, so a cost is written only once every admin's and
 // member's device of the team says it reads it (space.js gearReady); until then a log entry has no cost.
 export const GEAR_READS = 4;
+// …then this (B4a, ideas 5 and 13): a team's projects (`project:<id>`). An older Vdex refuses a kind it does not know,
+// so none is written until every admin's and member's device of the team says it reads them (space.js plansReady); a
+// booking's `projectId` is a field an older Vdex lets through and keeps.
+export const PLAN_READS = 5;
+// A project's statuses (B4a, idea 5), and the colours it may be given (drawn beside its name; never its only sign).
+export const PROJECT = freeze({ statuses: ['Planning', 'Active', 'On hold', 'Wrapped', 'Archived'], colours: ['#3b6fd8', '#2e9d6a', '#d9822b', '#c0392b', '#8e44ad', '#16a2b8', '#7f8c8d', '#b8860b'], name: 80 });
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
