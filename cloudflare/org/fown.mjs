@@ -11,11 +11,18 @@ export const FOWN_MAX = 200;   // a freelancer's days are one record; a request 
 // May this freelancer (me) write item `it`, where `cur` is the record held now (null: none)? Claims a new one.
 export function freelancerMay(team, me, it, cur) {
   if (it.s !== 'team') return false;
-  if (!team.fownMade) { for (const q of FOWN) team.sql.exec(q); team.fownMade = true; }
+  made(team);
   const row = team.one('SELECT mid FROM fown WHERE k = ?', it.k);
   if (row) return row.mid === me.mid;
   if (cur) return false;
   if ((team.one('SELECT COUNT(*) AS n FROM fown WHERE mid = ?', me.mid) || { n: 0 }).n >= FOWN_MAX) return false;
   team.sql.exec('INSERT INTO fown VALUES (?, ?)', it.k, me.mid);
   return true;
+}
+const made = team => { if (!team.fownMade) { for (const q of FOWN) team.sql.exec(q); team.fownMade = true; } };
+// A freelancer who leaves (or becomes a member): their rows go (their records stay, and only an admin or member may write
+// them then); the team deleted: all of them (mid absent).
+export function fownForget(team, mid) {
+  made(team);
+  if (mid) team.sql.exec('DELETE FROM fown WHERE mid = ?', mid); else team.sql.exec('DELETE FROM fown');
 }

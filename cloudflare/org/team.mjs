@@ -26,7 +26,7 @@ import { usageOps } from './usage.mjs';
 import { shareOps } from './shares.mjs';
 import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
-import { freelancerMay } from './fown.mjs'; // what a freelancer may write (B4b)
+import { freelancerMay, fownForget } from './fown.mjs'; // what a freelancer may write (B4b)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -563,7 +563,7 @@ export class Team {
         } else if (op === 'remove' || op === 'leave') {
           const mid = op === 'remove' ? body.mid : signer, m = st.members[mid], dids = Object.keys(m.devices);
           if (op === 'leave') { const c = perDay(signer); if (c.n >= LIMITS.logPerMemberDay) refuse('busy', { retry: untilTomorrow(t) }); c.n++; }
-          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', mid); this.dropShares(mid); }); // (their read marks and kept counts go with them, and what was shared with them: B2)
+          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', mid); fownForget(this, mid); this.dropShares(mid); }); // (their read marks and kept counts go with them, and what was shared with them: B2)
           after.push(() => this.bye(a => a.mid === mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: op === 'remove' ? 'removed' : 'left' }));
         } else if (op === 'pages') {
@@ -1179,7 +1179,7 @@ export class Team {
     if (!(await removePrefix(this.env, `t/${tid}/`))) { await this.wake(Date.now() + 1e3); return false; }
     this.wrapsMoved();
     if (!this.indexed) this.indexes();
-    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest', 'shares']) this.sql.exec('DELETE FROM ' + table);
+    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest', 'shares']) this.sql.exec('DELETE FROM ' + table); fownForget(this);   // (what freelancers made, B4b: fown.mjs)
     forgetChecks(this); // what the weekly licence check kept
     this.actForget(); // the activity log (activity.mjs)
     if (st && !this.kv('released')) {

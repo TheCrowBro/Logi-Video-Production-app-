@@ -63,6 +63,12 @@ const until = async (fn, ms = 30000) => { const end = Date.now() + ms; for (;;) 
     await a.page.evaluate(async gm => { await O.A.save(O.team, gm, [{ from: '2030-03-09', kind: 'unavailable', note: 'TEAM-SECRET marked by the admin' }]); await O.settle(); }, gm);
     const gOnA = await a.page.evaluate(gm => O.A.dayOf(O.A.recordOf(O.team, gm), '2030-03-09'), gm);
     ok('…and the admin marks them for them', gOnA === 'busy', gOnA);
+    // the server's list of what the freelancer made goes when they leave (org-privacy.html: t-fown)
+    const tid = await a.page.evaluate(() => O.team.tid);
+    const before = ((await org.peek({ team: tid })).count || {}).fown || 0;
+    await a.page.evaluate(async fm => { await O.team.admin.remove(fm); await O.settle(); }, fm);
+    const after = await until(async () => { const n = ((await org.peek({ team: tid })).count || {}).fown; return n === 0 ? 'gone' : false; }, 10000);
+    ok('the server\'s rows of what a freelancer made go when they are removed', before >= 1 && after === 'gone', { before, after });
     for (const d of [a, b, f, g]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));

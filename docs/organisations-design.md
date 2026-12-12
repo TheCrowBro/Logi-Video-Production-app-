@@ -3749,7 +3749,9 @@ read a record's kind, so it keeps a freelancer to the records they made (`cloudf
 key and the freelancer's id, one row each): a record of the team's key that is not there yet may be made (at most 200 for
 one freelancer), and one they made may be written again; any other is refused `forbidden`, so a freelancer never
 overwrites a record anyone else wrote, even by calling the server directly. Every device still checks kind and writer. A
-freelancer without the team's key is told their admin marks their days (an admin may write anyone's).
+freelancer without the team's key is told their admin marks their days (an admin may write anyone's). A freelancer's rows
+go when they leave or are removed, and all of them with the team (`fownForget`; privacy notice `t-fown`); their records
+stay, written from then on by an admin or member only.
 
 **On screen** (spec 272; `js/org/avail-ui.js` and `avail.css`, loaded only when used):
 

@@ -579,6 +579,25 @@ they wait for it to open.
   spreadsheet (CSV). A member sees only what their pages show them. Each item keeps its last 50 check-outs and
   check-ins, so for an item that goes out very often the days checked out may start later than the period: the report
   and the spreadsheet say from which day for each such item.
+- **Availability** (Team page → Availability; everyone but guests). **My days** marks your own days: unavailable, on
+  hold for something, available, or time off, all day or the morning or afternoon, with a note. The note and what kind
+  of day it is are read only by you and the team's admins; everyone else sees busy or free. An admin can mark someone's
+  days for them (**Days of …**), and the record says the admin did. The grid shows people down and days across, a week
+  or a month, filtered by department or role, with **B** on the days someone is already on a team booking. In the
+  booking editor each crew member shows their days for the booking's dates, and adding someone who is not free asks
+  first (**Save anyway**). A freelancer marks their own days only if you put them in the team's chat (which holds the key
+  the days are sealed with); otherwise you mark them for them. Days more than 60 days past are dropped when next saved.
+  Like projects, it appears once every device in the team runs a Vdex that reads it (privacy notice: availability).
+- **Approvals** (Team page → Approvals → **What needs approval…**, admins). Tick what needs approval: a booking moving to
+  Confirmed, time off, a booking whose costs are above an amount you type (only devices with Money know the amount, and
+  only they ask about it). Choose who approves: any admin, or the department's lead (set each department's lead there).
+  Equipment marked "needs approval" is not built yet. When someone asks, approvers see a count on the Approvals card and
+  a notice on their device (no email); **Approve** or **Decline** with a note. Until it is approved the booking stays
+  at its stage before and shows **Waiting for approval**; time off counts as busy only once approved. The person who
+  asked can **Withdraw**. Each step is signed by the device that took it and kept as the request's **History**. Nobody
+  approves their own request, unless they are the only admin (it says so). A Vdex too old to know approvals cannot be
+  stopped from setting a booking to Confirmed: every newer device shows such a booking on the Approvals card (**Keep it**
+  or **Put it back**), so update every device in the team before relying on approvals (privacy notice: approvals).
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.
