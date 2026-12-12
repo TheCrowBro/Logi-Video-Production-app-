@@ -26,6 +26,7 @@ import { usageOps } from './usage.mjs';
 import { shareOps } from './shares.mjs';
 import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
+import { freelancerMay } from './fown.mjs'; // what a freelancer may write (B4b)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -896,7 +897,7 @@ export class Team {
       try {
         if (!isObj(it) || !SCOPES.includes(it.s) || !B22.test(it.k) || !isInt(it.base) || it.base < 0 || !isInt(it.ver) || !isInt(it.e)) refuse('bad-request');
         const cur = this.one('SELECT ver, e, f, size, c, ct FROM recs WHERE s = ? AND k = ?', it.s, it.k);
-        if (!me.scopes.includes(it.s) || (me.role !== 'admin' && me.role !== 'member')) refuse('forbidden'); // (a freelancer or guest writes no record: B2)
+        if (!me.scopes.includes(it.s) || (me.role !== 'admin' && me.role !== 'member' && !(me.role === 'freelancer' && freelancerMay(this, me, it, cur)))) refuse('forbidden'); // (a guest writes no record; a freelancer only their own days and requests, B4b: fown.mjs)
         // The same item sent twice (a lost answer) answers ok again: the stored bytes are the same.
         if (cur && cur.ver === it.ver && typeof it.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), it.ct)) { results.push({ ok: true, c: cur.c }); continue; }
         const ct = this.sealed(me, it, it.s, MAGIC.rec, LIMITS.recordSealed, cur ? cur.size : 0);

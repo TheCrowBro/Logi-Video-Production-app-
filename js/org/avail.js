@@ -101,6 +101,7 @@ export async function spansOf(team, rec) {
 export async function save(team, mid, list) {
   const me = team.me;
   if (mid !== me.mid && me.role !== 'admin') throw new Error('Only an admin marks someone else’s days.');
+  if (!team._.ring.team) throw new Error('Your admin marks your days for you: you are not in the team’s chat, which availability goes through.');
   if (!team.plansReady) throw new Error('Not every device in the team has the newest Vdex yet. Availability can be marked once they have.');
   const rec = await recordFor(team, mid, list);
   const store = await import('../store.js');

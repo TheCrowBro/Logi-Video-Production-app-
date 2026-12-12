@@ -3743,6 +3743,14 @@ afternoon): unavailable, on hold for something, available, or time off asked for
   the later side's (`updatedAt`) whole, with no notice. A span the later box does not hold shows as busy or free until
   the next save.
 
+**A freelancer's own days** (spec 271). A freelancer holds no page's key; one the admin gave the team's chat holds the
+team's key, and with it marks their own days and asks for time off (`FREELANCER_KINDS`: `avail`, `appr`). The server cannot
+read a record's kind, so it keeps a freelancer to the records they made (`cloudflare/org/fown.mjs`, table `fown`: a record's
+key and the freelancer's id, one row each): a record of the team's key that is not there yet may be made (at most 200 for
+one freelancer), and one they made may be written again; any other is refused `forbidden`, so a freelancer never
+overwrites a record anyone else wrote, even by calling the server directly. Every device still checks kind and writer. A
+freelancer without the team's key is told their admin marks their days (an admin may write anyone's).
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
