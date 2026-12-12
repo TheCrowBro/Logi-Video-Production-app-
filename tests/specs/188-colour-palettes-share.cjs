@@ -85,7 +85,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   // js/palette-core.js works the colours out, and only what shows colours may ask for it: every request for it is counted
   const coreAsked = []; A.page.on('request', r => { if (/\/js\/palette-core\.js(\?|$)/.test(r.url())) coreAsked.push(r.url()); });
   let hold = null, unreachable = false; // while set, that file is kept waiting; or cannot be fetched at all
-  await A.page.route('**/js/palette-core.js', async r => { if (unreachable) return r.abort(); if (hold) await hold; r.continue().catch(() => {}); });
+  await A.page.route(/\/js\/palette-core\.js(\?|$)/, async r => { if (unreachable) return r.abort(); if (hold) await hold; r.continue().catch(() => {}); });
   await A.page.goto(BASE); await A.page.waitForSelector('#rolodex .drum-btn');
   const seed = await A.page.evaluate(([list, d1, d2]) => import('./js/store.js').then(s => {
     s.loadSample();

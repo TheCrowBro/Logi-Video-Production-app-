@@ -18,8 +18,9 @@ const INCLUDE = { kit: true, rules: true, sun: true, contacts: true, notes: true
 // (→ whether to draw again). lost: the file did not come, so a sheet names each palette, as its text does.
 export const lookOf = b => { const l = b.look || {}, ps = (Array.isArray(l.palettes) ? l.palettes : []).filter(p => p && p.id && typeof p.id === 'string'), sc = l.scenes && typeof l.scenes === 'object' ? l.scenes : {}; return { ps, of: id => ps.find(p => p.id === sc[id]) }; };
 const colours = inc => inc.colours === true && inc.scenes !== false;
-let core = null, lost = 0;
-const wait = inc => !core && colours(inc) && import('./palette-core.js').then(m => (lost = 0, core = m), () => !lost && (lost = 1));
+// (asked for again under another address after a failure: a browser may remember a module that failed to load)
+let core = null, lost = 0, tries = 0;
+const wait = inc => !core && colours(inc) && import(new URL('./palette-core.js', import.meta.url).href + (tries ? `?try=${tries}` : '')).then(m => (lost = 0, core = m), () => { tries++; return !lost && (lost = 1); });
 // A venue's rules, one per line, on one line: a space after a rule that ends a sentence, "; " after one that doesn't.
 const ruleLine = text => String(text || '').split('\n').map(x => x.trim()).filter(Boolean).reduce((all, x) => (all ? all + (/[.!?;:]$/.test(all) ? ' ' : '; ') + x : x), '');
 const BLANK = { generalCall: '', lunch: '', wrap: '', schedule: [], attendees: '', weather: '', dress: '', emergency: '', notes: '', version: 0, editedAt: 0, sentAt: 0 };

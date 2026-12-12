@@ -350,8 +350,9 @@ function stripTwirl(b, go, plan) {
 const fmtPages = e => (e > 0 ? `${fmtEighths(e)} ${e === 8 ? 'page' : 'pages'}` : '0 pages');
 // Colour palettes (js/palette.js), fetched when their fold, or a shot list that shows a scene's beside its heading, is
 // first open; from then on they are drawn at once, in an open fold only.
-let palMod = null, palP = null;
-const loadPal = () => palP || (palP = import('../palette.js').then(m => (palMod = m), e => { palP = null; throw e; }));
+// One that could not be fetched is asked for again under another address: a browser may remember a module that failed.
+let palMod = null, palP = null, palTries = 0;
+const loadPal = () => palP || (palP = import(new URL('../palette.js', import.meta.url).href + (palTries ? `?try=${palTries}` : '')).then(m => (palMod = m), e => { palP = null; palTries++; throw e; }));
 function palFolds(b, plan, stay, shots) {
   const L = lookOf(b), np = L.ps.length, n = plan.scenes.filter(s => L.of(s.id)).length, host = h('div'), had = palMod;
   const el = twirl('palettes', '🎨', 'Colour palettes', np ? `${np} palette${np === 1 ? '' : 's'}${n ? ` · ${n} scene${n === 1 ? '' : 's'}` : ''}` : 'No palettes yet', host);

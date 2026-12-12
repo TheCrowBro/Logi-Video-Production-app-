@@ -93,7 +93,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   // js/palette.js is the half of the palettes that is fetched on first use: every request for it is counted
   const fetched = []; page.on('request', r => { if (/\/js\/palette\.js(\?|$)/.test(r.url())) fetched.push(r.url()); });
   let net = ''; // how that file answers: 'fail', 'slow', or as it is
-  await page.route('**/js/palette.js', r => (net === 'fail' ? r.abort() : net === 'slow' ? sleep(700).then(() => r.continue()) : r.continue()));
+  await page.route(/\/js\/palette\.js(\?|$)/, r => (net === 'fail' ? r.abort() : net === 'slow' ? sleep(700).then(() => r.continue()) : r.continue()));
   await page.goto(BASE); await page.waitForSelector('#rolodex .drum-btn');
   const shot = async name => { if (SHOTS) { await sleep(300); await page.screenshot({ path: `${SHOTS}/${name}.png` }); } };
 
