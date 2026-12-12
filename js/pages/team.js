@@ -66,6 +66,7 @@ export const team = {
       outside() ? null : deptSlot(T, offs),
       outside() ? null : reportSlot(T, offs),
       projectSlot(T, offs),
+      outside() ? null : templateSlot(T, offs),
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -136,6 +137,14 @@ function reportSlot(T, offs) {
 function projectSlot(T, offs) {
   const el = h('div', { class: 'org-proj-slot', 'data-part': 'projects' });
   import('../org/projects.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// The team's templates (B4a, idea 13: js/org/templates.js), fetched only when the Team page opens; nothing for a
+// device that holds no Bookings.
+function templateSlot(T, offs) {
+  const el = h('div', { class: 'org-tpl-slot', 'data-part': 'templates' });
+  import('../org/templates.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

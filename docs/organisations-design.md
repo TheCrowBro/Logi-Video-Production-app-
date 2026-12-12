@@ -3769,6 +3769,34 @@ links, money or other bookings (an older Vdex's share card ignores the field). T
 bookings by it. A guest given Bookings holds the key and sees the team's projects read-only (no New project, no In
 project; `mayWrite` is false for a freelancer or guest). The privacy notice's `projects` says so (spec 80's map).
 
+**Shared templates** (`js/org/templates.js`, spec 263). The team's own templates, beside each member's project
+templates (`tpl:`, the admin's, Settings → Project templates), which stay as they were:
+
+- **Records.** `ttpl:<id>` under the Bookings key (`LIST_KIND.teamTemplates`): `{ id, name, what, by, at, from, people,
+  days, … }` where `what` is one of `TEMPLATE_KINDS` (booking, callsheet, gear, shots, schedule) and the rest are a
+  booking's own fields, checked as a booking's are (`shape.js` reuses their types). Its money is split as a booking's
+  is (`MONEY_SPLIT.ttpl`): `quote` and `budget`, and the hired people's `rate`, `rateUnit` and `days`, go to
+  `tmoney:<id>` under the Money key, so a device without Money never holds them, and the split, not the page, is what
+  keeps them away. Both kinds are new: written only once every device reads them (`PLAN_READS`, as projects).
+- **Made from a booking** (`make()`; the booking's page **Make a template…**, or the Team page's **Make a template…**
+  then a booking): a name, what it is made of, **Include people's names and contact details** (off: each crew card and
+  each hired person becomes a row with their role only, the client's contacts and the call sheet's emergency line are
+  left out; on: the crew ids, the contacts and the hired people by name) and, on a device with Money, **Include the
+  quote, budget and rates** (off). No dates: the booking's length as `days`, the schedule's lines without their day,
+  no sent time, deliverables by name and length only, shots not done, the quote with no number, status or payments,
+  the budget with no actuals.
+- **Started from.** **New booking from it** (Team page; Bookings → More → **From a team template**, in a team,
+  `bookings-cal.js`, not a start-up module) asks for the start date and opens the booking editor filled in
+  (`bookingFrom()`, then `newBookingFrom()`): the end date from `days`, fresh row ids, the quote as a Draft and the
+  budget only where this device holds Money. **Use a template…** on a booking's page (the shell's `booking` hook) is one
+  edit of that booking (`parts()`): gear and kits added (quantities the larger), shots and crew added, deliverables added
+  once each by name, the call sheet's or schedule's fields taken, a quote or budget only where it has none.
+- **Who.** Made and used by the admin and members with Bookings while the team takes changes; renamed and deleted by
+  its maker or an admin (`mayChange`, by the template's `by`). That last rule is kept by the devices that offer the
+  change, not by a signature: a member with Bookings could, with a changed Vdex, rename another's template as they could
+  change any booking; the activity log (§15.4, B2 idea 9) records who wrote each version. Guests with Bookings see the
+  list read-only; freelancers have none (no Bookings key).
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas

@@ -48,8 +48,8 @@ const ringIn = kept => Object.fromEntries(Object.entries(kept || {}).map(([s, r]
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
 // Every admin's and member's device of the team reads an item's money part (GEAR_READS; B3, idea 15)?
 const gearReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= GEAR_READS));
-// …and the team's projects (PLAN_READS; B4a, idea 5)? Until then none is written: an older Vdex would refuse the kind.
-const PLAN_KINDS = ['project'];
+// …and the team's projects and templates (PLAN_READS; B4a, ideas 5 and 13)? Until then none is written: an older Vdex would refuse the kind.
+const PLAN_KINDS = ['project', 'ttpl'];   // (ttpl: the team's templates, with their money part, B4a idea 13)
 const plansReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= PLAN_READS));
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 // The mark that keeps the team's files offline (sw.js): an empty cache whose presence says "this device is in a team".

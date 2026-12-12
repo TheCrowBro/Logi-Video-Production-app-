@@ -6,7 +6,7 @@
 // What it does not do: decide who may write a kind (envelope.js, from the log), or keep money out of a core record
 // (split.js's join() drops it). A field no table below names is let through as plain data: a newer Vdex may have added
 // it. A new field type in a form goes into the tables in the same commit.
-import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND, PROJECT } from './proto.js';
+import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND, PROJECT, TEMPLATE_KINDS } from './proto.js';
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -142,6 +142,13 @@ const colour = v => v === '' || v === null || (typeof v === 'string' && /^#[0-9a
 KIND.project = kind({ id, name: v => str(PROJECT.name)(v) && v.trim() !== '', client: line, status: line, statusAt: stamp, statusBy: line, notes: text, colour,
   links: rows({ label: line, url: str(2000) }, { max: 200, ided: true }), by: line, at: stamp, updatedAt: stamp }, ['id', 'name']);
 Object.assign(KIND.booking.fields, { projectId: or(nil, str(128)) });
+// The team's templates (B4a, idea 13: js/org/templates.js): what they keep of a booking is checked as a booking's
+// fields are; their money part holds the booking money part's quote and budget, and hired people's rates, and nothing else.
+const asBooking = keys => Object.fromEntries(keys.map(k => [k, KIND.booking.fields[k]]));
+KIND.ttpl = kind({ id, name: v => str(80)(v) && v.trim() !== '', what: v => TEMPLATE_KINDS.includes(v), by: line, at: stamp, from: line, people: flag, days: num, updatedAt: stamp,
+  ...asBooking(['title', 'client', 'type', 'status', 'start', 'end', 'breakMinutes', 'breakNote', 'notes', 'address', 'venueId', 'crew', 'kits', 'gear', 'gearQty', 'stakeholders', 'shots', 'hires', 'callSheet']),
+  deliverables: rows({ name: line, duration: line }) }, ['id', 'name', 'what']);
+KIND.tmoney = kind({ quote: KIND.bmoney.fields.quote, budget: KIND.bmoney.fields.budget, rows: only({ hires: moneyRows(MONEY_SPLIT.ttpl.rows.hires) }), updatedAt: stamp }, [], true);
 
 // check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
 // the field that did not pass (for the Problems list; never shown as a reason to trust anything).

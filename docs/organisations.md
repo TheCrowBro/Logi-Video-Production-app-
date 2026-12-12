@@ -587,6 +587,14 @@ they wait for it to open.
   **Archive the project…** offers to mark its bookings Archived too. Projects appear only once every device in the team
   runs a Vdex that reads them (until then the card says so). A freelancer or guest shared a booking in a project sees
   the project's name and colour with it, nothing more (the privacy notice says so: projects).
+- **Templates** (Team page → Templates; the admin and members with Bookings). Make one from a booking's page (**Make a
+  template…**): the whole booking, or only its call sheet, gear list, shot list or schedule. Dates are left out, and so
+  are people's names and contacts unless you tick them in (the crew become their roles, to fill). The quote, budget and
+  rates go in only if you have Money and tick them, and only people with Money ever see them. Everyone with Bookings
+  starts from one: **New booking from it** (Team page, or Bookings → More → From a team template) or **Use a
+  template…** on a booking's page. The card says who made each and when; only its maker or an admin renames or deletes
+  it. Like projects, templates appear once every device in the team runs a Vdex that reads them (privacy notice:
+  templates).
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.
