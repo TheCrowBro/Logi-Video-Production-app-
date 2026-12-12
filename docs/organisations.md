@@ -579,6 +579,14 @@ they wait for it to open.
   spreadsheet (CSV). A member sees only what their pages show them. Each item keeps its last 50 check-outs and
   check-ins, so for an item that goes out very often the days checked out may start later than the period: the report
   and the spreadsheet say from which day for each such item.
+- **Projects** (Team page → Projects; the admin and members with Bookings). A project groups several bookings (a
+  series, a campaign, a production over several days): its name, client, status, colour, notes and links to its
+  shared files. Put a booking in one from the booking editor (**In project**), from the booking's page (**Add to a
+  project…**) or from the project (**Add bookings…**). A project's sheet shows its bookings in date order, who and what
+  is on which day, and its totals: days, crew days, and what was quoted and invoiced only on a device with Money.
+  **Archive the project…** offers to mark its bookings Archived too. Projects appear only once every device in the team
+  runs a Vdex that reads them (until then the card says so). A freelancer or guest shared a booking in a project sees
+  the project's name and colour with it, nothing more (the privacy notice says so: projects).
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

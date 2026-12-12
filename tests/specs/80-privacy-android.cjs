@@ -260,6 +260,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     // The reports (B3c, ideas 22 and 6): worked out on the device; a link and a price in the item's or kit's own record;
     // figures only with Money.
     'asset-report': { sec: '§15.12', code: [has('js/org/asset-report.js', /money: T\.can\('money'\)/), has('js/org/asset-report.js', /if \(money\) \{ row\.price = amount\(g\.price\)/), has('js/org/asset-report.js', /store\.upsert\(list, next\)/), has('js/org/asset-report.js', /export function setPrice\(T, id, typed\) \{\n  if \(!may\(T\) \|\| !T\.can\('money'\)\) return false;/), has('js/org/proto.js', /\n\s*gear: \{ into: 'gmoney', fields: \[\], rows: \{ log: \['cost'\] \} \}/) /* gear values not in MONEY_SPLIT (only a log entry's cost is, B3b): the notice says Equipment holders read them */, has('js/org/use-report.js', /gear: T\.can\('gear'\), crew/), lacks('js/org', /^\/\/ Vdex for Organisations: (the insurance and asset report|how things are used)[\s\S]*(from '\.\/api\.js'|fetch\()/)] },
+    // Projects (B4a, idea 5): a sealed record of the Bookings key; money only with Money; a share names its project only.
+    projects: { sec: '§15.14', code: [has(P, /project: 'bookings', \/\/ project:<id>/), has('js/org/projects.js', /const mayMoney = T => !!T && T\.can\('money'\);/), has('js/org/shares.js', /out\.project = \{ id: booking\.projectId, name: p\.name\.slice\(0, 80\), colour:/)] },
   };
   // The publisher's own undertakings: done by hand, with no code to hold them to it. Listed, so none is added unseen.
   const HAND = {

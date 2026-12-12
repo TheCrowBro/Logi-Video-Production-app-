@@ -3763,6 +3763,12 @@ request:
   projects, at once from `store.db.projects` (shell.js `projectFields`). The booking's page (the shell's existing
   `booking` hook, no start-up bytes) names its project with a button to open it, or offers **Add to a project…**.
 
+**Freelancers and guests** (spec 262). A freelancer holds no Bookings key: the share of a booking they are crewed on
+(§13.7, `shareOf(…, { project })`) names its project, `{ id, name, colour }`, only where there is one, never its notes,
+links, money or other bookings (an older Vdex's share card ignores the field). Their Projects card groups their shared
+bookings by it. A guest given Bookings holds the key and sees the team's projects read-only (no New project, no In
+project; `mayWrite` is false for a freelancer or guest). The privacy notice's `projects` says so (spec 80's map).
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
