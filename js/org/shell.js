@@ -553,6 +553,7 @@ export async function open(t, { front = false } = {}) {
     fetchParts(t); clashLoad().catch(() => {});
     ratesLoad(); offs.push(t.on('change', () => { if (!ratesMod) ratesLoad(); }));   // (the team's rate cards, once it has any: B4c)
     offs.push(t.on('sync', () => { try { if (localStorage.getItem('vdex-org-numlater:' + t.tid)) import('./numbers.js').then(m => { if (team === t && shown()) m.catchUp(t); }, () => {}); } catch { /* no storage */ } }));   // (drafts saved offline take their numbers: B4c)
+    try { if (localStorage.getItem('vdex-org-feed:' + t.tid)) import('./feed.js').then(m => { if (team === t) offs.push(m.watch(t)); }, () => {}); } catch { /* no storage */ }   // (this person's calendar feed, kept up to date while the team is open: B4c)
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to

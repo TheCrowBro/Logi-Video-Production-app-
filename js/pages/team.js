@@ -67,6 +67,7 @@ export const team = {
       outside() ? null : reportSlot(T, offs),
       outside() ? null : rateSlot(T, offs),   // (B4c: rate cards, only with Money)
       outside() ? null : numberSlot(T, offs),   // (B4c: quote and invoice numbers, the admins')
+      outside() ? null : feedSlot(T, offs),   // (B4c: my calendar feed, everyone's own)
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -145,6 +146,14 @@ function rateSlot(T, offs) {
 function numberSlot(T, offs) {
   const el = h('div', { class: 'org-num-slot', 'data-part': 'numbers' });
   import('../org/numbers.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// My calendar feed (B4c, idea 17: js/org/feed.js), fetched only when the Team page opens; everyone's own, off until they
+// turn it on.
+function feedSlot(T, offs) {
+  const el = h('div', { class: 'org-feed-slot', 'data-part': 'feed' });
+  import('../org/feed.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

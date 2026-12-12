@@ -12,3 +12,12 @@
 .org-num-list li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .org-num-gap strong { color: var(--muted); }
 .org-num-void { color: var(--danger); font-style: normal; font-weight: 600; }
+
+/* My calendar feed (B4c, idea 17: js/org/feed.js) */
+.org-feed-check { display: flex; align-items: center; gap: .6rem; min-height: 44px; }
+.org-feed-check input[type=checkbox] { width: 1.4rem; height: 1.4rem; flex: none; margin: 0; }
+.org-feed-check label { margin: 0; overflow-wrap: anywhere; }
+.org-feed-fields { border: 0; padding: 0; margin: .5rem 0; min-width: 0; }
+.org-feed-warn { border-left: 4px solid var(--warn); padding: 8px 12px; background: var(--bg2); }
+.org-feed [data-feed-addr] { width: 100%; max-width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: .85em; }
+.org-feed .actions .btn { min-height: 44px; }
