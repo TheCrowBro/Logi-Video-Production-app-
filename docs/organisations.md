@@ -590,7 +590,8 @@ they wait for it to open.
   Like projects, it appears once every device in the team runs a Vdex that reads it (privacy notice: availability).
 - **Approvals** (Team page → Approvals → **What needs approval…**, admins). Tick what needs approval: a booking moving to
   Confirmed, time off, a booking whose costs are above an amount you type (only devices with Money know the amount, and
-  only they ask about it). Choose who approves: any admin, or the department's lead (set each department's lead there).
+  only they ask about it; a member without Money who moves such a booking is not stopped, and it then shows on the
+  Approvals card of whoever holds Money as set without approval). Choose who approves: any admin, or the department's lead (set each department's lead there).
   Equipment marked "needs approval" is not built yet. When someone asks, approvers see a count on the Approvals card and
   a notice on their device (no email); **Approve** or **Decline** with a note. Until it is approved the booking stays
   at its stage before and shows **Waiting for approval**; time off counts as busy only once approved. The person who

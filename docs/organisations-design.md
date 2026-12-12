@@ -3777,7 +3777,11 @@ stay, written from then on by an admin or member only.
   off; a booking whose costs are above an amount; equipment marked "needs approval", not built yet) and who approves (any
   admin, or the department's lead, `depts[].lead`, B2's departments; an admin may always). The amount is money:
   billing:main `approveOver`, so only devices holding Money know it, and they ask for it (a device without Money cannot
-  see the costs and is not asked about them).
+  see the costs and is not asked about them). On a device with Money every way of moving such a booking past Confirmed
+  is put back until approved (the editor, a stage tab, a bulk change: `gate`); one moved on a device without Money is
+  shown there as set without approval, "its costs are above your team's amount" (spec 275). No flag of it goes into the
+  booking's team-readable part: a freelancer the booking is shared with would learn something of its money. So costs
+  approval holds only where Money is held, and is shown, not stopped, otherwise.
 - **A request** is a record of its own, `appr:<id>` under the team's key: `{ id, what, ref, mid, dept, want, from, about,
   steps: [{ id, op, mid, did, at, note, hn, sig }] }`. `ref` names the booking or the time-off span; no title is in it,
   and no sign of money: a booking's request is `what: 'confirm'` whether the stage or its costs asked for it (a freelancer

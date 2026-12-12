@@ -98,6 +98,22 @@ const st = (d, id) => d.page.evaluate(async id => { await O.P.refresh(O.team); r
     await older(c, 'k2', { status: 'Confirmed', approval: 'no-such-request000000' });
     ok('a booking past Confirmed naming a request there is not is shown', (await flagged(a, 'k2')).flag);
 
+
+    /* ---- 4. costs above the amount: kept to on every way a device that can tell moves a booking; shown where one cannot ---- */
+    await a.page.evaluate(async () => {
+      O.store.update(d => { for (const id of ['k4', 'k5']) d.bookings.push({ id, title: 'TEAM-SECRET ' + id, date: '2030-05-01', status: 'Quoted', crew: [], gear: [], kits: [], budget: { lines: [{ id: 'l', desc: 'Hire', qty: 1, rate: 2000 }] }, updatedAt: Date.now() }); d.billing = { ...(d.billing || {}), approveOver: 1000, updatedAt: Date.now() }; });
+      await O.team.admin.approve({ who: 'admin', what: ['timeoff', 'costs'] }); await O.settle(); await O.P.refresh(O.team); await O.settle();
+    });
+    const tab = await a.page.evaluate(async () => { O.store.update(d => { const x = d.bookings.find(y => y.id === 'k4'); x.status = 'Confirmed'; x.updatedAt = Date.now(); }); await O.settle(); return O.store.db.bookings.find(x => x.id === 'k4').status; });
+    ok('with costs above the amount, a stage tab or bulk change on a device with Money is put back too (not only the editor)', tab === 'Quoted', tab);
+    const noMoney = await b.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); await O.P.refresh(O.team); O.store.update(d => { const x = d.bookings.find(y => y.id === 'k5'); x.status = 'Confirmed'; x.updatedAt = Date.now(); }); await O.settle(); const x = O.store.db.bookings.find(y => y.id === 'k5'); return { status: x.status, can: O.team.can('money') }; });
+    const k5 = await flagged(a, 'k5');
+    ok('…moved on a device without Money (which cannot tell), it is shown as set without approval where Money is held', noMoney.can === false && noMoney.status === 'Confirmed' && k5.flag, [noMoney, k5]);
+    const k5line = await a.page.evaluate(() => (O.P.line(O.team, O.store.db.bookings.find(x => x.id === 'k5')) || {}).textContent || '');
+    ok('…saying why (its costs), not that an older Vdex set it', /costs/.test(k5line) && !/older|does not know/.test(k5line), k5line);
+    const k5b = await b.page.evaluate(() => (O.P.line(O.team, O.store.db.bookings.find(x => x.id === 'k5')) || {}).textContent || '');
+    ok('…and a device without Money says nothing about its costs', !/costs|without approval/.test(k5b), k5b);
+
     for (const d of [a, b, c]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));

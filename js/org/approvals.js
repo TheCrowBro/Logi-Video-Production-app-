@@ -163,8 +163,12 @@ export function beforeSave(T, v, was, go, back) {
 // `approval: 'kept'` by the admin's device that set it, and one moved there since names its approved request. → true.
 // (B4b review) One that names a request this device does not have, or one approved for another booking, is shown too;
 // a booking an older Vdex put back before Confirmed loses its 'kept' on the next newer device that may write it (refresh).
+// Costs above the amount (B4b review): kept to on a device holding Money however the booking moves (gate), and shown
+// there when a device without Money (which cannot tell) moved it.
+const overOf = (T, b) => needs(T, 'costs') && amount(T) !== null && costsOf(b) > amount(T);
+const gated = (T, b) => needs(T, 'confirm') || overOf(T, b);
 export function unapproved(T, b) {
-  if (!needs(T, 'confirm') || !b || !AFTER.includes(b.status)) return false;
+  if (!b || !AFTER.includes(b.status) || !gated(T, b)) return false;
   if (b.approval === 'kept') return false;
   const a = b.approval ? byId(b.approval) : null;
   return !a || a.ref !== b.id || stateNow(a.id) !== 'approved';
@@ -176,7 +180,7 @@ export function unapproved(T, b) {
 // Confirmed loses a 'kept' an older Vdex left on it. → the booking as it must be written, or null when it is right.
 function gate(T, rec, old) {
   if (rec && rec.approval === 'kept' && !AFTER.includes(rec.status)) { const { approval: _k, ...rest } = rec; return rest; }
-  if (!needs(T, 'confirm') || !rec || !AFTER.includes(rec.status)) return null;
+  if (!rec || !AFTER.includes(rec.status) || !gated(T, rec)) return null;
   const was = old ? old.status || '' : '';
   if (AFTER.includes(was)) return rec.approval || !(old && old.approval) ? null : { ...rec, approval: old.approval };
   const a = rec.approval && rec.approval !== 'kept' ? byId(rec.approval) : null;
@@ -201,13 +205,15 @@ export async function offAsks(T, mid, spans) {
 /* ---------------------------------------------------- on screen ---------------------------------------------------- */
 // The line on a booking's page: waiting for approval, declined, or set by an older Vdex without one.
 export function line(T, b) {
-  if (unapproved(T, b)) return h('p', { class: 'warn small org-appr-line', role: 'note' }, `Set to ${b.status} without approval (by a Vdex that does not know approvals). An approver can keep it or put it back on the Team page.`);
+  if (unapproved(T, b)) return h('p', { class: 'warn small org-appr-line', role: 'note' }, `Set to ${b.status} without approval (${whyWords(T)}). An approver can keep it or put it back on the Team page.`);
   const a = b && b.approval ? byId(b.approval) : null; if (!a) return null;
   const st = stateNow(a.id);
   if (st === 'waiting') return h('p', { class: 'pill org-appr-line', role: 'status' }, `Waiting for approval: ${a.want || 'Confirmed'}`);
   if (st === 'declined') return h('p', { class: 'muted small org-appr-line', role: 'status' }, `Not approved: it stays at ${b.status || 'its stage'}.`);
   return null;
 }
+// Why a booking was set without approval: an older Vdex, or (costs only) a device that cannot see costs.
+const whyWords = T => (needs(T, 'confirm') ? 'by a Vdex that does not know approvals' : 'its costs are above your team’s amount, and it was moved where costs cannot be seen');
 // What waits for this device's member to decide → [request].
 export const forMe = T => list().filter(a => stateNow(a.id) === 'waiting' && mayDecide(T, a, T.me.mid, T.me.role).ok);
 const flagged = T => (T.can('admin') ? (store.db.bookings || []).filter(b => unapproved(T, b)) : []);
@@ -229,7 +235,7 @@ export function card(el, T) {
           h('button', { class: 'btn primary small', type: 'button', 'data-appr-yes': a.id, onclick: () => decideSheet(T, a, 'yes') }, 'Approve'),
           h('button', { class: 'btn ghost small', type: 'button', 'data-appr-no': a.id, onclick: () => decideSheet(T, a, 'no') }, 'Decline'))))) : h('p', { class: 'muted' }, 'Nothing waits for you.'),
       older.length ? h('div', null, h('h3', null, 'Set without approval'), h('ul', { class: 'org-appr-list' }, older.map(b => h('li', null,
-        h('span', null, '“' + (b.title || 'A booking') + '” was set to ' + b.status + ' by a Vdex that does not know approvals.'),
+        h('span', null, '“' + (b.title || 'A booking') + '” was set to ' + b.status + ' without approval (' + whyWords(T) + ').'),
         h('span', { class: 'actions' },
           h('button', { class: 'btn ghost small', type: 'button', 'data-appr-keep': b.id, onclick: () => keepOlder(T, b) }, 'Keep it'),
           h('button', { class: 'btn ghost small', type: 'button', 'data-appr-back': b.id, onclick: () => { store.update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { x.status = 'Quoted'; x.updatedAt = Date.now(); } }); toast('Put back to Quoted.'); } }, 'Put it back')))))) : null,
@@ -277,7 +283,7 @@ function settings(T) {
       const what = [...form.querySelectorAll('[data-appr-what]')].filter(x => x.checked).map(x => x.dataset.apprWhat), who = form.querySelector('#org-appr-who').value;
       const was = rule(T);
       await T.admin.approve({ who, what });
-      if (what.includes('confirm') && !was.what.includes('confirm')) keepAll();
+      if ((what.includes('confirm') && !was.what.includes('confirm')) || (what.includes('costs') && !was.what.includes('costs'))) keepAll();
       await refresh(T);
       if (amt) { const n = Number(form.querySelector('#org-appr-amount').value); store.update(d => { d.billing = { ...(d.billing || {}), approveOver: Number.isFinite(n) && n > 0 ? n : '', updatedAt: Date.now() }; }); }
       if (ds.length) { const leads = Object.fromEntries([...form.querySelectorAll('[data-appr-lead]')].map(x => [x.dataset.apprLead, x.value])); await T.admin.depts(ds.map(d => ({ ...d, lead: leads[d.id] || null }))); }
