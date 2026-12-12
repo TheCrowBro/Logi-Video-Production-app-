@@ -3777,7 +3777,9 @@ freelancer without the team's key is told their admin marks their days (an admin
   billing:main `approveOver`, so only devices holding Money know it, and they ask for it (a device without Money cannot
   see the costs and is not asked about them).
 - **A request** is a record of its own, `appr:<id>` under the team's key: `{ id, what, ref, mid, dept, want, from, about,
-  steps: [{ id, op, mid, did, at, note, hn, sig }] }`. `ref` names the booking or the time-off span; no title is in it.
+  steps: [{ id, op, mid, did, at, note, hn, sig }] }`. `ref` names the booking or the time-off span; no title is in it,
+  and no sign of money: a booking's request is `what: 'confirm'` whether the stage or its costs asked for it (a freelancer
+  in the team's chat holds the team's key), and a device with Money adds "its costs above the amount" on screen.
   Each step (ask, yes, no, withdraw) is signed by its writer's device (`SIGN.appr`, over the team, the request and the
   step: `t.apprSign`, `t.apprCheck` against the log at the head it names), so whoever writes the record next can add
   steps but not change who decided what: a changed step no longer checks ("not confirmed" in its history) and counts

@@ -103,6 +103,24 @@ const bk = (d, id) => d.page.evaluate(id => { const b = O.store.db.bookings.find
     const busyOnC = await until(async () => { await pull(c); return c.page.evaluate(([bm, id]) => (O.P.stateNow(id) === 'approved' ? O.A.dayOf(O.A.recordOf(O.team, bm), '2030-07-01', O.P.stateNow) : null), [bm, off2]); });
     ok('time off approved: busy for everyone', busyOnC === 'busy', busyOnC);
 
+    /* ---- costs above the amount (money scope): the request itself holds no sign of money ---- */
+    const costs = await a.page.evaluate(async () => {
+      O.store.update(d => { d.bookings.push({ id: 'k4', title: 'TEAM-SECRET k4', date: '2030-04-20', status: 'Quoted', crew: [], gear: [], kits: [], budget: { lines: [{ id: 'l', desc: 'Hire', qty: 1, rate: 2000 }] }, updatedAt: Date.now() }); d.billing = { ...(d.billing || {}), approveOver: 1000, updatedAt: Date.now() }; });
+      await O.team.admin.approve({ who: 'admin', what: ['timeoff', 'costs'] }); await O.settle();
+      const was = O.store.db.bookings.find(x => x.id === 'k4'), v = { ...was, status: 'Confirmed' };
+      let saved = null; const asked = O.P.beforeSave(O.team, v, was, () => { saved = { ...v }; }, () => {});
+      document.querySelector('.org-appr-ask [data-appr="ask"]').click();
+      await O.wait(() => saved); await O.settle();
+      const r = O.P.byId(saved.approval);
+      return { asked, status: saved.status, rec: { what: r.what, about: r.about }, words: O.P.aboutWords(O.team, r), id: r.id };
+    });
+    ok('costs above the admin\'s amount ask for approval on a device with Money, and the booking stays at its stage', costs.asked === true && costs.status === 'Quoted', costs);
+    ok('…the request names no money (no costs in its record, which everyone with the team\'s key reads); a device with Money says why', costs.rec.what === 'confirm' && !costs.rec.about && /costs above the amount/.test(costs.words), costs);
+    await pull(b);
+    const costsB = await b.page.evaluate(id => O.P.aboutWords(O.team, O.P.byId(id)), costs.id);
+    ok('…and a device without Money does not', !/costs/.test(costsB), costsB);
+    await a.page.evaluate(async () => { await O.team.admin.approve({ who: 'admin', what: ['confirm', 'timeoff'] }); await O.settle(); });
+
     /* ---- one's own request ---- */
     const own = await a.page.evaluate(async () => {
       const r = await O.P.ask(O.team, { what: 'confirm', ref: 'k3', want: 'Confirmed', from: 'Quoted' }); await O.settle(); await O.P.refresh(O.team);

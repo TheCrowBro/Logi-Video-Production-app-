@@ -107,7 +107,7 @@ export async function refresh(T) {
 export function aboutWords(T, a) {
   if (a.what === 'timeoff') { const rec = (store.db.availability || []).find(r => r && r.id === a.mid), s = rec && Array.isArray(rec.days) ? rec.days.find(x => x && x.id === a.ref) : null; return 'time off' + (s ? ' ' + fmtShort(s.from) + (s.to && s.to !== s.from ? ' – ' + fmtShort(s.to) : '') : ''); }
   const b = (store.db.bookings || []).find(x => x && x.id === a.ref);
-  return (b ? '“' + (b.title || 'A booking') + '” (' + fmtShort(b.date) + ')' : 'a booking') + ' to ' + (a.want || 'Confirmed') + (a.about === 'costs' ? ', its costs above the amount' : '') + (a.about === 'older' ? ' (set by an older Vdex)' : '');
+  return (b ? '“' + (b.title || 'A booking') + '” (' + fmtShort(b.date) + ')' : 'a booking') + ' to ' + (a.want || 'Confirmed') + (b && amount(T) !== null && needs(T, 'costs') && costsOf(b) > amount(T) ? ', its costs above the amount' : '') + (a.about === 'older' ? ' (set by an older Vdex)' : '');
 }
 
 /* --------------------------------------------- the booking editor's Save --------------------------------------------- */
@@ -129,7 +129,7 @@ export function beforeSave(T, v, was, go, back) {
       h('button', { class: 'btn primary', type: 'button', 'data-appr': 'ask', onclick: step(async () => {
         try {
           const id = v.id || (v.id = uid());
-          const a = await ask(T, { what: over && !needs(T, 'confirm') ? 'costs' : 'confirm', ref: id, want: to, from: from || 'Enquiry', about: over ? 'costs' : '' });
+          const a = await ask(T, { what: 'confirm', ref: id, want: to, from: from || 'Enquiry' });   // (no sign of costs: everyone with the team's key reads it; a device with Money says why, aboutWords)
           v.status = from || 'Enquiry'; v.approval = a.id; go(); toast('Asked for approval.');
         } catch (e) { toast(e.message || 'Could not ask for approval.'); }
       }) }, 'Ask for approval'),
