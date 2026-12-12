@@ -106,6 +106,7 @@ export const KINDS = freeze({
   billing: 'money',    // billing:main         db.billing
   pricelist: 'money',  // pricelist:main       db.priceList
   gmoney: 'money',     // gmoney:<gear id>     the costs in an item's maintenance and damage log (B3, idea 15; GEAR_READS)
+  rcard: 'money',      // rcard:<id>    a rate card: day, half day, hour, overtime and kit fee per role, item or category (B4c, idea 7; PLAN_READS)
   policy: 'insurance', // policy:<id>
   log: 'tcnotes',      // log:<id>   a timecode log with its notes and script
 });
@@ -113,9 +114,9 @@ export const PAGE_KINDS = freeze(Object.fromEntries(PAGES.map(p => [p, Object.ke
 export const scopeOfKind = kind => KINDS[kind] || null;
 export const scopeOfRid = rid => scopeOfKind(String(rid).split(':')[0]);
 // Kinds only an admin's device may write (the server cannot read a kind: every reader checks this, §8.3).
-export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist']);
+export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist', 'rcard']); // (rcard: the team's rate cards, B4c)
 // The store's lists and settings, and the kind each becomes (js/store.js blank()).
-export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role' });
+export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', rateCards: 'rcard' }); // (rateCards: the team's only, B4c)
 export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:main', priceList: 'pricelist:main', profile: 'team:profile' });
 // Money split out of a record (§8.2). `fields` leave the core record; `rows` name the fields that leave each row of a
 // list inside it (matched by the row's id).
@@ -159,6 +160,14 @@ export const ROOM_READS = 3;
 // log, MONEY_SPLIT.gear). An older Vdex refuses a kind it does not know, so a cost is written only once every admin's and
 // member's device of the team says it reads it (space.js gearReady); until then a log entry has no cost.
 export const GEAR_READS = 4;
+// …then this (B4c, idea 7): the team's rate cards (`rcard:<id>`, under the Money key). An older Vdex refuses a kind it
+// does not know, so none is written until every admin's and member's device of the team says it reads them (space.js
+// plansReady). B4a's projects and templates and B4b's availability and approvals wait for the same number.
+export const PLAN_READS = 5;
+// A rate card (B4c, idea 7: js/org/rates.js): what each row prices (a crew role by its name, an equipment item by its id,
+// or a category of equipment by its name), the rates a row may carry (day, half day, hour, overtime hour, kit fee), and
+// how much a card holds. One card is the team's default; others name the clients they are for.
+export const RATES = freeze({ what: ['role', 'gear', 'cat'], units: ['day', 'half', 'hour', 'ot', 'kit'], rows: 500, clients: 200, name: 80 });
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)

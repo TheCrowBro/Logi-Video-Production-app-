@@ -610,6 +610,7 @@ async function cases(arg) {
       billing: { taxRate: 20, prefix: 'INV-', updatedAt: T0 }, pricelist: { list: [{ id: 'p', desc: 'Shoot day', cat: 'Crew', unit: 'day', price: 900 }], region: 'UK', updatedAt: T0 },
       bmoney: { quote: { number: 'Q-1', date: '2026-12-02', lines: [{ id: 'l', desc: 'Shoot day', qty: '1', price: '900' }], taxRate: 20, status: 'Draft', deposit: '' }, invoiceGoneAt: T0, budget: { lines: [{ id: 'x', desc: 'Van', rate: 80 }], updatedAt: T0 }, rows: { hires: { h1: { rate: 450, rateUnit: 'day', days: 2 } }, rentals: { r1: { cost: 60 } }, licences: {} } },
       cmoney: { rate: 450, rateUnit: 'day' }, gmoney: { rows: { log: { x: { cost: 120 } } } } }; // (gmoney: B3, idea 15)
+    okBody.rcard = { id: 'rc1', name: 'Standard', currency: 'GBP', tax: 20, isDefault: true, defAt: T0, clients: ['Harbour Co'], rows: [{ id: 'r', what: 'role', ref: 'Camera operator', day: 650, half: 375 }] }; // (B4c, idea 7)
     const missing = Object.keys(proto.KINDS).filter(k => !okBody[k]), refusedGood = Object.keys(okBody).filter(k => !shape.check(k, okBody[k]).ok).map(k => k + ' (' + shape.check(k, okBody[k]).why + ')');
     t('shape: every kind of the protocol has a shape, and a good body of each kind passes and comes back as an equal copy', missing.length === 0 && refusedGood.length === 0 && Object.keys(okBody).every(k => same(shape.check(k, okBody[k]).body, okBody[k]) && shape.check(k, okBody[k]).body !== okBody[k]), missing.concat(refusedGood).join(', '));
     const b = okBody.booking, bad = {
