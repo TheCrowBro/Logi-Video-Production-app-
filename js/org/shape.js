@@ -7,6 +7,7 @@
 // (split.js's join() drops it). A field no table below names is let through as plain data: a newer Vdex may have added
 // it. A new field type in a form goes into the tables in the same commit.
 import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND } from './proto.js';
+import { AVAIL, APPROVE } from './proto.js';   // (B4b: availability and approvals)
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -135,6 +136,18 @@ const MORE = {
 // policy that covers an item or a kit (an insurance record's id). Kept apart from the tables above for a clean merge.
 Object.assign(KIND.gear.fields, { price: num, policy: or(nil, str(128)) });
 Object.assign(KIND.kit.fields, { policy: or(nil, str(128)) });
+
+// Availability and approvals (B4b, ideas 2 and 3: js/org/avail.js, js/org/approvals.js). A person's days: each a span of
+// dates, part of a day or all of it, busy or free, and the time off it asks for (`ask`: an approval's id); what only admins
+// and the person read (each day's kind and note) is a box for each device that may read it (`box`, by device id). An
+// approval: what it is about, who asked, and its steps, each signed by its writer's device. Kept apart for a clean merge.
+const box = map(str(64 * 1024), AVAIL.boxes);
+KIND.avail = kind({ id, days: rows({ from: day, to: day, part: v => AVAIL.parts.includes(v), busy: flag, ask: or(nil, str(128)) }, { max: AVAIL.entries, ided: true }), box, by: line, updatedAt: stamp }, ['id']);
+const step = { op: v => APPROVE.ops.includes(v), mid: str(128), did: str(128), at: stamp, note: str(APPROVE.note), hn: num, sig: str(128) };
+KIND.appr = kind({ id, what: v => APPROVE.what.includes(v), ref: str(128), mid: str(128), dept: or(nil, str(128)), want: line, from: line, about: line,
+  steps: rows(step, { max: APPROVE.steps, ided: true }), updatedAt: stamp }, ['id', 'what', 'ref', 'mid']);
+Object.assign(KIND.team.fields, { approve: obj({ who: v => APPROVE.who.includes(v), what: v => Array.isArray(v) && v.length <= APPROVE.what.length && v.every(w => typeof w === 'string' && w.length <= 40) }) });
+Object.assign(KIND.billing.fields, { approveOver: num });
 
 // check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
 // the field that did not pass (for the Problems list; never shown as a reason to trust anything).

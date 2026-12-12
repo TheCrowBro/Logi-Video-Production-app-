@@ -3718,6 +3718,31 @@ The admin chooses which parts are ticked to begin with when anyone in the team s
   holds: its fields are fixed (`SHARE_FIELDS`). Share calendar event and Email send fixed fields with no ticks. The
   call sheet's Save PDF and Share use its include toggles, so they follow it.
 
+### 15.15 Crew availability and approvals (B4b, ideas 2 and 3)
+
+**A person's days as data** (spec 270). Each member and freelancer marks their own days, or part of a day (morning,
+afternoon): unavailable, on hold for something, available, or time off asked for (§ approvals below).
+
+- **A kind of its own**, `avail:<mid>` under the team's key (`KINDS.avail`, listed as the team's `availability`):
+  `{ id: <mid>, days: [{ id, from, to, part: '' | 'am' | 'pm', busy, ask }], box: { <did>: sealed }, by, updatedAt }`.
+  What everyone with the team's key reads is each span's dates, part of the day and busy or free (`busy`; `ask`: the
+  approval a time-off span waits for, busy only once approved). What kind of day it is and the note (`AVAIL.note`, 200
+  characters) are sealed again inside the record: one box (`keys.js sealFor`, ECDH to the device's `dh` key, bound to
+  the team, the person and the device) for each of the person's own devices and each admin device, as the log has
+  them when the record is written (at most `AVAIL.boxes`). So others see only busy or free; a device added later reads
+  the kinds and notes once the person (or an admin) saves again. Spans that ended more than 60 days ago are dropped on
+  the next save; at most 500 spans.
+- **Who writes it.** Only the person's own devices or an admin's (`envelope.js`: an `avail` record whose id is not the
+  writer's member, written by anyone but an admin, is refused as `writer`; `space.js changed()` puts such an edit back
+  before it is sent). The record's signed writer says when an admin marked the days for someone (`writerOf`). A
+  freelancer writes their own days when they hold the team's key (team chat on): `FREELANCER_KINDS` (§ server below).
+- **Older devices.** An older Vdex refuses a kind it does not know, so a device says `reads: 5` (`PLAN_READS`, shared
+  with B4a) and no availability or approval is written until every admin's and member's device says so
+  (`t.plansReady`); Save says why.
+- **Two devices offline** (`merge3`): spans are rows with ids, so both sides' spans are kept; the boxes are one set,
+  the later side's (`updatedAt`) whole, with no notice. A span the later box does not hold shows as busy or free until
+  the next save.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
