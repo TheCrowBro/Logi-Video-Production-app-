@@ -122,6 +122,8 @@ export async function refresh(T) {
       if (b && b.approval === a.id && b.status !== a.want && BEFORE.includes(b.status || '') && T.can('bookings') && T.can('edit') && (T.me.role === 'admin' || T.me.role === 'member')) store.update(d => { const x = d.bookings.find(y => y.id === a.ref); if (x) { x.status = a.want; x.updatedAt = Date.now(); } });
     }
   }
+  // A 'kept' an older Vdex left on a booking it put back before Confirmed goes (B4b review), by a device that may write it.
+  if (T.can('bookings') && T.can('edit') && (T.me.role === 'admin' || T.me.role === 'member') && (store.db.bookings || []).some(b => b && b.approval === 'kept' && !AFTER.includes(b.status))) store.update(d => { for (const b of d.bookings || []) if (b && b.approval === 'kept' && !AFTER.includes(b.status)) { delete b.approval; b.updatedAt = Date.now(); } });
   return states;
 }
 export function aboutWords(T, a) {
@@ -159,18 +161,24 @@ export function beforeSave(T, v, was, go, back) {
 // A booking at Confirmed (or past it) that names no request while the rule asks for one: an older Vdex set it (it does
 // not know approvals). Every newer device keeps the rule: bookings already past Confirmed when it was set are marked
 // `approval: 'kept'` by the admin's device that set it, and one moved there since names its approved request. → true.
+// (B4b review) One that names a request this device does not have, or one approved for another booking, is shown too;
+// a booking an older Vdex put back before Confirmed loses its 'kept' on the next newer device that may write it (refresh).
 export function unapproved(T, b) {
   if (!needs(T, 'confirm') || !b || !AFTER.includes(b.status)) return false;
-  return !b.approval || (b.approval !== 'kept' && byId(b.approval) && stateNow(b.approval) !== 'approved');
+  if (b.approval === 'kept') return false;
+  const a = b.approval ? byId(b.approval) : null;
+  return !a || a.ref !== b.id || stateNow(a.id) !== 'approved';
 }
 // What every newer device does to a booking it is about to write while the rule asks for approval (space.js changed(),
 // through T._.apprGate): moved from before Confirmed to Confirmed or past it without an approved request for that stage,
-// it is put back at its stage before; one that was past Confirmed already and names no request is marked 'kept'.
-// → the booking as it must be written, or null when it is right as it is.
+// it is put back at its stage before; one that was past Confirmed already keeps what it named (and one that named nothing
+// stays so: only keepAll, when the rule is first set, and an approver's Keep it mark one, B4b review). One before
+// Confirmed loses a 'kept' an older Vdex left on it. → the booking as it must be written, or null when it is right.
 function gate(T, rec, old) {
+  if (rec && rec.approval === 'kept' && !AFTER.includes(rec.status)) { const { approval: _k, ...rest } = rec; return rest; }
   if (!needs(T, 'confirm') || !rec || !AFTER.includes(rec.status)) return null;
   const was = old ? old.status || '' : '';
-  if (AFTER.includes(was)) return rec.approval ? null : { ...rec, approval: old && old.approval ? old.approval : 'kept' };
+  if (AFTER.includes(was)) return rec.approval || !(old && old.approval) ? null : { ...rec, approval: old.approval };
   const a = rec.approval && rec.approval !== 'kept' ? byId(rec.approval) : null;
   if (a && stateNow(a.id) === 'approved' && a.ref === rec.id && a.want === rec.status) return null;
   if (!told) { told = true; setTimeout(() => { told = false; }, 4000); toast(`Moving a booking to ${rec.status} needs approval: Edit the booking to ask for it.`); }

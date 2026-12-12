@@ -80,6 +80,24 @@ const st = (d, id) => d.page.evaluate(async id => { await O.P.refresh(O.team); r
     await pull(a); await pull(b);
     ok('…and it stays approved when the lead changes and the rule says any admin since', (await st(a, L2)) === 'approved' && (await st(b, L2)) === 'approved', [await st(a, L2), await st(b, L2)]);
 
+
+    /* ---- 3. a booking an older Vdex moved past Confirmed stays shown until an approver keeps it ---- */
+    const older = (d, id, patch, drop = []) => d.page.evaluate(async ([id, patch, drop]) => { await O.sync.pull(O.team); await O.settle(); const x = O.team._, rid = 'booking:' + id, row = x.rows.get(x.ridKey.get(rid)); const body = { ...row.body, ...patch, updatedAt: Date.now() }; for (const k of drop) delete body[k]; x.local.set(rid, { body, text: x.sync.text('booking', body), base: { ver: row.ver, body: row.body }, at: Date.now() }); await O.outbox.record(O.team, rid); await O.settle(); }, [id, patch, drop]);
+    const flagged = (d, id) => d.page.evaluate(async id => { await O.sync.pull(O.team); await O.settle(); await O.P.refresh(O.team); await O.settle(); const b = O.store.db.bookings.find(x => x.id === id); return { status: b.status, approval: b.approval || '', flag: O.P.unapproved(O.team, b) }; }, id);
+    await older(c, 'k3', { status: 'Confirmed' }, ['approval']);
+    ok('a booking an older Vdex moved to Confirmed is shown', (await flagged(a, 'k3')).flag);
+    await b.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); O.store.update(d => { const x = d.bookings.find(y => y.id === 'k3'); x.title = 'TEAM-SECRET k3 renamed'; x.updatedAt = Date.now(); }); await O.settle(); });
+    const k3 = await flagged(a, 'k3');
+    ok('…and stays shown when a newer device edits it after (it is not quietly marked kept)', k3.flag && k3.approval === '', k3);
+    await older(c, 'k9', { status: 'Quoted' });
+    const k9q = await flagged(b, 'k9');
+    ok('a kept booking an older Vdex puts back before Confirmed loses its mark on the next newer device that sees it', k9q.status === 'Quoted' && k9q.approval === '', k9q);
+    await O_settle(b);
+    await older(c, 'k9', { status: 'Confirmed' });
+    ok('…so moved to Confirmed again by the older Vdex, it is shown', (await flagged(a, 'k9')).flag);
+    await older(c, 'k2', { status: 'Confirmed', approval: 'no-such-request000000' });
+    ok('a booking past Confirmed naming a request there is not is shown', (await flagged(a, 'k2')).flag);
+
     for (const d of [a, b, c]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));

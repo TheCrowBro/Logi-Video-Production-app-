@@ -3811,8 +3811,10 @@ stay, written from then on by an admin or member only.
   department's lead).
 - **Older devices.** A Vdex before approvals knows neither the rule nor requests, and could move a booking to Confirmed
   directly. That cannot be stopped on the server, which reads nothing. It is not silent: when the rule is first set, the
-  admin's device marks the bookings already past Confirmed `approval: 'kept'`; a booking past Confirmed that names no
-  request, or one not approved, shows "Set to … without approval" on its page and in the admin's card (Keep it: a
+  admin's device marks the bookings already past Confirmed `approval: 'kept'` (only then: a newer device editing such a
+  booking later leaves it unmarked, and a 'kept' on a booking an older Vdex put back before Confirmed is taken off by the
+  next newer device that may write it, spec 275); a booking past Confirmed that names no request, one this device does not
+  have, one for another booking, or one not approved, shows "Set to … without approval" on its page and in the admin's card (Keep it: a
   request asked and approved in one, by the admin; Put it back: to Quoted). The rule cannot be set while a device of an
   admin or member is older (PLAN_READS), so this happens only when an older device joins later.
 
