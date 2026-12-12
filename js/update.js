@@ -1,7 +1,8 @@
 // Keeps the app current. The service worker is registered here; when a new build has been deployed (every push
 // to the site stamps one), the new worker installs in the background and a bar offers to reload. Checks happen on
 // start, when the app comes back to the front, when the network returns, and every hour. The desktop app has no
-// service worker; its own updater (desktop/updater.js) is reached through window.vdexDesktop.
+// service worker; its own updater (desktop/updater.js) is reached through window.vdexDesktop. Settings → General →
+// About & Licence draws the Updates block (js/pages/settings.js updatePanel).
 import { h, announce, underCover } from './util.js';
 import { VERSION, BUILD, BUILT } from './version.js';
 
@@ -88,43 +89,4 @@ export function initUpdates() {
   setInterval(check, 60 * 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
   window.addEventListener('online', check);
-}
-
-/* ------------------------ Settings → General → About & Licence ------------------------ */
-export function updatePanel() {
-  const el = h('div', { class: 'stack' });
-  let busy = false;
-  const draw = () => {
-    const st = updateState(), d = desktop(), ds = st.desktop;
-    const when = st.lastCheck ? new Date(st.lastCheck).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-    let line, actions = [];
-    if (d) {
-      const s = ds ? ds.status : 'idle';
-      line = s === 'dev' ? 'Development run: updates are only checked in the installed app.'
-        : s === 'checking' ? 'Checking for updates…'
-        : s === 'downloading' ? `Downloading Vdex ${ds.available}… ${ds.progress || 0}%`
-        : s === 'ready' ? `Vdex ${ds.available} is ready to install.`
-        : s === 'available' ? `Vdex ${ds.available} is available to download.`
-        : s === 'current' ? `Up to date${when ? ' · checked ' + when : ''}.`
-        : s === 'error' ? `Could not check for updates (${ds.error || 'no connection'}).`
-        : s === 'store' ? 'Updates come from the store this copy was installed from.'
-        : 'Vdex checks for new versions when it starts and every few hours.';
-      if (s === 'ready') actions.push(h('button', { class: 'btn primary', onclick: () => d.installUpdate() }, '↻ Restart to update'));
-      if (s === 'available') actions.push(h('button', { class: 'btn ghost', onclick: () => d.openDownload() }, '⤓ Download the new version'));
-      if (s === 'error') actions.push(h('button', { class: 'btn ghost', onclick: () => d.openDownload() }, 'Open the download page')); // no new version is known: the page lists what there is
-    } else {
-      line = st.ready ? 'A new version has been downloaded. Reload to use it.'
-        : !st.supported ? 'Updates arrive when the site is reloaded (this browser keeps no offline copy).'
-        : st.coming ? 'A new version is downloading…'
-        : st.failed ? `Could not check for updates (no connection).${when ? ' Last checked ' + when + '.' : ''}`
-        : `Up to date${when ? ' · checked ' + when : ''}. New versions are fetched in the background whenever you open Vdex.`;
-      if (st.ready) actions.push(h('button', { class: 'btn primary', onclick: reloadNow }, '↻ Reload now'));
-    }
-    const showCheck = d ? (ds ? !['dev', 'store'].includes(ds.status) : true) : st.supported && !st.ready;
-    if (showCheck) actions.push(h('button', { class: 'btn ghost', disabled: busy, onclick: async () => { busy = true; draw(); try { await checkForUpdates(); } finally { busy = false; draw(); } } }, busy ? 'Checking…' : 'Check for updates'));
-    el.replaceChildren(h('p', { class: 'small muted' }, line), actions.length ? h('div', { class: 'actions' }, ...actions) : '');
-  };
-  draw();
-  const off = onChange(draw);
-  return { el, destroy: off };
 }

@@ -2,7 +2,8 @@
 // exterior day, blue interior night, green exterior night) showing the scene number, set, time of day, cast numbers
 // and page count, arranged into shooting days. Scenes come from the script (.docx, .txt, .fountain or pasted) or are
 // added by hand. Strips are dragged by their handle (or moved with the arrow keys) between days; a day break strip
-// ends each day and shows its total pages, as on a paper board. Loaded on first use.
+// ends each day and shows its total pages, as on a paper board. A scene that has a colour palette (js/palette.js)
+// carries its colours along the lower edge of its strip. Loaded on first use.
 import { h, sheet, toast, uid, fmtLong, fmtShort, announce, backBtn } from './util.js';
 import * as U from './util.js';
 import { byId, update } from './store.js';
@@ -11,6 +12,7 @@ import { docxToLines, textToLines, buildScript, SAMPLE_SCRIPT } from './docx.js'
 import { printElement } from './callsheet.js';
 import { shotsBlock } from './workflow.js';
 import { boardOf, boardPlan, ieOf, dnOf, stripClass, fmtEighths, parseEighths, castNumbers, shootDayCount } from './board.js';
+import { lookup, palettesBlock, linkScene, sceneNumbers, relinkByNumber } from './palette.js';
 
 /* ------------------------------ script → scenes ------------------------------ */
 // "12 INT. TAPROOM - NIGHT 12", "A12 EXT. LOADING BAY — CONTINUOUS", "INT./EXT. VAN - DAY #4#", "SCENE 13 - EXT. FIELD",
@@ -158,7 +160,10 @@ function dayOptions(b) { const plan = boardPlan(current(b)); return [...plan.day
 function editScene(b, scene) {
   b = current(b);
   const plan = boardPlan(b), isNew = !scene, nextNum = String((Math.max(0, ...plan.scenes.map(s => parseInt(s.scene, 10)).filter(Number.isFinite)) || 0) + 1);
-  const values = scene ? { ...scene, cast: scene.cast.join(', '), pages: fmtEighths(scene.eighths), day: String(dayOfItem(plan, scene.id)) } : { scene: nextNum, ie: 'INT', set: '', tod: 'DAY', dn: '', desc: '', cast: '', pages: '1/8', day: '0', notes: '' };
+  // Which palette the scene has is not a field of its strip: it is kept beside the board (booking.look, js/palette.js),
+  // so the form reads it from there and saves it there. A link to a palette that is gone reads as none.
+  const L = lookup(b), pal = scene ? L.idOf(scene.id) : '';
+  const values = scene ? { ...scene, cast: scene.cast.join(', '), pages: fmtEighths(scene.eighths), day: String(dayOfItem(plan, scene.id)), pal } : { scene: nextNum, ie: 'INT', set: '', tod: 'DAY', dn: '', desc: '', cast: '', pages: '1/8', day: '0', notes: '', pal };
   const sets = [...new Set(plan.scenes.map(s => s.set).filter(Boolean))];
   openForm({
     title: isNew ? 'Add a scene' : `Scene ${scene.scene || ''}`.trim(),
@@ -170,6 +175,7 @@ function editScene(b, scene) {
       { key: 'tod', label: 'Time of day', placeholder: 'DAY, NIGHT, DAWN…', list: TODS },
       { key: 'dn', label: 'Strip colour', type: 'select', options: [['', 'From the time of day'], ['D', 'Day'], ['N', 'Night']], hint: 'White interior day, yellow exterior day, blue interior night, green exterior night.' },
       { key: 'desc', label: 'What happens', type: 'textarea', rows: 2, placeholder: 'One line, as on the strip' },
+      ...(L.options ? [{ key: 'pal', label: 'Colour palette', type: 'select', options: L.options, hint: 'The scene’s look, from Colour palettes under the board.' }] : []),
       { key: 'cast', label: 'Cast in the scene', placeholder: 'Names, separated by commas', hint: plan.cast.length ? 'Cast numbers on the strip: ' + plan.cast.slice(0, 12).map((n, i) => `${i + 1} ${n}`).join(', ') + (plan.cast.length > 12 ? '…' : '') : 'Each name gets a number on the strips, in the order of the cast list.' },
       { key: 'pages', label: 'Pages', placeholder: '1 3/8', hint: 'In eighths of a page: 3/8, 1, 1 4/8…' },
       { key: 'day', label: 'Shooting day', type: 'select', options: dayOptions(b) },
@@ -180,12 +186,18 @@ function editScene(b, scene) {
       const e = parseEighths(v.pages); if (e == null) toast('Pages not understood, so they were left as they were: use eighths, like 1 3/8');
       const cast = [...new Set(String(v.cast || '').split(',').map(s => s.trim().toUpperCase()).filter(Boolean))];
       const next = { ...(scene || { id: uid(), type: 'scene' }), scene: v.scene.trim(), ie: v.ie, set: v.set.trim().toUpperCase(), tod: v.tod.trim().toUpperCase(), dn: v.dn, desc: v.desc.trim(), cast, eighths: e == null ? (scene ? scene.eighths : 1) : e, notes: v.notes.trim() };
-      saveBoard(b, bd => {
+      // Only the palette was changed, which is kept beside the board: the board is not written, so its time stays, and
+      // with it a call sheet that was sent stays Sent (and a strip moved on another device meanwhile stays moved).
+      const palNew = !!L.options && v.pal !== pal;
+      const done = (palNew && !isNew && v.day === values.day && JSON.stringify(next) === JSON.stringify(scene)) || saveBoard(b, bd => {
         bd.cast = [...bd.cast, ...cast.filter(n => !bd.cast.includes(n))];
         const i = bd.list.findIndex(x => x.id === next.id);
         if (i >= 0) bd.list[i] = next; else bd.list.push(next);
         const want = Number(v.day) || 0; if (isNew || want !== dayOfItem(boardPlan({ ...b, board: { list: bd.list } }), next.id)) bd.list = moveToDay(bd.list, next.id, want);
       });
+      // The palette is written only when it was changed here, so saving the form for something else never puts back
+      // what another device has changed meanwhile; and only once the scene is on the board (a new one has a new id).
+      if (done !== false && palNew) linkScene(b, next.id, v.pal);
       toast(isNew ? 'Scene added' : 'Scene saved'); UI.focus = 'b' + next.id;
     },
     onDelete: scene ? () => { focusNeighbour(b, scene.id); saveBoard(b, bd => { bd.list = bd.list.filter(x => x.id !== scene.id); }); toast('Scene removed'); } : null,
@@ -237,7 +249,10 @@ function openImport(b) {
     const scenes = parseScenes(src);
     if (!scenes.length) { status.textContent = `No scene headings found in ${name}. Scenes start with INT. or EXT. (for example "INT. KITCHEN - NIGHT").`; return; }
     const had = boardPlan(current(b)).scenes.length, apply = mode => {
-      saveBoard(b, bd => {
+      // A new draft of the script replaces every scene, and the new strips have new ids: each scene's colour palette
+      // is carried over by its scene number.
+      const pals = mode === 'replace' ? sceneNumbers(b) : null;
+      const done = saveBoard(b, bd => {
         if (mode === 'replace') bd.list = bd.list.filter(x => x.type === 'break');
         // Scenes without a number continue after every number already in use, the board's and the script's own.
         const nums = [...bd.list.filter(x => x.type === 'scene'), ...scenes].map(x => parseInt(String(x.scene).replace(/^[A-Z]/i, ''), 10)).filter(Number.isFinite);
@@ -247,6 +262,7 @@ function openImport(b) {
         bd.cast = [...(mode === 'replace' ? [] : bd.cast), ...castOrder(scenes)].filter((x, i, a) => a.indexOf(x) === i);
         if (mode === 'replace') { const used = new Set(scenes.flatMap(s => s.cast)); bd.cast = bd.cast.filter(x => used.has(x)); }
       });
+      if (pals && pals.size && done !== false) relinkByNumber(b, pals);
       close(); toast(`${scenes.length} scene${scenes.length === 1 ? '' : 's'} added from ${name}, waiting under Not scheduled yet`);
     };
     if (!had) return apply('add');
@@ -397,9 +413,10 @@ const addMissingDays = (b, n) => { saveBoard(b, bd => { for (let i = 0; i < n; i
 
 /* ---------------------------------- print ---------------------------------- */
 function boardDoc(b) {
-  const plan = boardPlan(b), cast = plan.cast, used = new Set(plan.scenes.flatMap(x => x.cast));
+  const plan = boardPlan(b), cast = plan.cast, used = new Set(plan.scenes.flatMap(x => x.cast)), L = lookup(b);
+  // A scene with a colour palette has it under its set and description, and the palettes are set out before the footer.
   const row = x => (x.type === 'scene'
-    ? h('tr', { class: 'sb-row ' + stripClass(x) }, h('td', null, x.scene), h('td', null, ieOf(x)), h('td', null, h('b', null, x.set), x.desc && h('div', null, x.desc)), h('td', null, x.tod || dnOf(x).toUpperCase()), h('td', null, castNumbers(x.cast, cast).join(', ')), h('td', null, fmtEighths(x.eighths)))
+    ? h('tr', { class: 'sb-row ' + stripClass(x) }, h('td', null, x.scene), h('td', null, ieOf(x)), h('td', null, h('b', null, x.set), x.desc && h('div', null, x.desc), L.printRow(x)), h('td', null, x.tod || dnOf(x).toUpperCase()), h('td', null, castNumbers(x.cast, cast).join(', ')), h('td', null, fmtEighths(x.eighths)))
     : h('tr', { class: 'sb-row sb-banner' }, h('td', { colspan: 6 }, x.text)));
   const table = items => h('table', null, h('thead', null, h('tr', null, ...['Sc', 'I/E', 'Set', 'Time', 'Cast', 'Pages'].map(t => h('th', null, t)))), h('tbody', null, items.map(row)));
   return h('article', { class: 'cs-doc sb-doc' },
@@ -407,6 +424,7 @@ function boardDoc(b) {
     ...plan.days.map(d => h('section', { class: 'cs-sec' }, h('h4', null, `Day ${d.n} of ${d.of}${d.date ? ' · ' + fmtLong(d.date) : ''} · ${fmtEighths(d.eighths)} pages`), d.items.length ? table(d.items) : h('p', null, 'Nothing scheduled.'))),
     plan.pool.length > 0 && h('section', { class: 'cs-sec' }, h('h4', null, `Not scheduled yet · ${plan.unscheduled} scene${plan.unscheduled === 1 ? '' : 's'}`), table(plan.pool)),
     used.size > 0 && h('section', { class: 'cs-sec' }, h('h4', null, 'Cast'), h('p', null, cast.map((n, i) => (used.has(n) ? `${i + 1} ${n}` : '')).filter(Boolean).join(' · '))),
+    L.printSection(),
     h('footer', { class: 'cs-foot' }, `Made with Vdex on ${new Date().toLocaleDateString()}`));
 }
 
@@ -417,6 +435,8 @@ const tod = x => x.tod || (dnOf(x) === 'night' ? 'NIGHT' : 'DAY');
 export function stripboardPage(b, go) {
   b = current(b);
   const plan = boardPlan(b), cast = plan.cast, list = h('ol', { class: 'sb-board', 'aria-label': 'Stripboard, in shooting order' });
+  // The scenes' colour palettes, looked up once for the whole draw: the board is drawn again after every move of a strip.
+  const L = lookup(b);
   const dayN = x => { const i = plan.list.filter(y => y.type === 'break').findIndex(y => y.id === x.id); return i + 1; };
   const label = x => (x.type === 'scene' ? `scene ${x.scene || 'without a number'}${x.set ? ', ' + x.set : ''}` : x.type === 'banner' ? `banner ${x.text}` : `end of day ${dayN(x)}`);
   const save = ids => { const before = plan.list.map(x => x.id).join(); if (ids.join() === before) return false; saveBoard(b, bd => { const map = new Map(bd.list.map(x => [x.id, x])), next = ids.map(id => map.get(id)).filter(Boolean); bd.list = [...next, ...bd.list.filter(x => !ids.includes(x.id))]; }); return true; };
@@ -502,13 +522,14 @@ export function stripboardPage(b, go) {
         const nums = castNumbers(x.cast, cast);
         out.push(h('li', { class: 'sb-strip ' + stripClass(x), 'data-id': x.id },
           handle(x),
-          holdDel(h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editScene(b, x), 'aria-label': `Scene ${x.scene || 'without a number'}, ${ieOf(x) || 'no INT or EXT'} ${tod(x)}, ${x.set || 'no set'}${x.desc ? ', ' + x.desc : ''}, ${fmtEighths(x.eighths)} page${x.eighths === 8 ? '' : 's'}${nums.length ? ', cast ' + nums.join(', ') : ''}. Edit` },
+          holdDel(h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editScene(b, x), 'aria-label': `Scene ${x.scene || 'without a number'}, ${ieOf(x) || 'no INT or EXT'} ${tod(x)}, ${x.set || 'no set'}${x.desc ? ', ' + x.desc : ''}, ${fmtEighths(x.eighths)} page${x.eighths === 8 ? '' : 's'}${nums.length ? ', cast ' + nums.join(', ') : ''}${L.label(x)}. Edit` },
             h('span', { class: 'sb-num' }, x.scene || '—'),
             h('span', { class: 'sb-ie' }, [ieOf(x) || '—', tod(x)].join(' · ')),
             h('span', { class: 'sb-set' }, x.set || '—'),
             h('span', { class: 'sb-desc' }, x.desc || ''),
             h('span', { class: 'sb-cast' }, nums.length ? 'Cast ' + nums.join(', ') : ''),
-            h('span', { class: 'sb-pages' }, fmtEighths(x.eighths))), 'scene', `Scene ${x.scene || 'without a number'}${x.set ? ' · ' + x.set : ''}`, () => dropItem(b, x.id))));
+            h('span', { class: 'sb-pages' }, fmtEighths(x.eighths))), 'scene', `Scene ${x.scene || 'without a number'}${x.set ? ' · ' + x.set : ''}`, () => dropItem(b, x.id)),
+          L.band(x))); // the scene's palette, as a band of its colours along the strip's lower edge
       }
     }
     return out;
@@ -538,7 +559,8 @@ export function stripboardPage(b, go) {
     missing > 0 && plan.days.length > 0 && h('p', { class: 'small muted' }, `The booking has ${shootDayCount(b)} days but the board has ${plan.days.length}. `, h('button', { class: 'btn ghost small', onclick: () => addMissingDays(b, missing) }, `Add the missing day${missing === 1 ? '' : 's'}`)),
     !plan.days.length && h('p', { class: 'warn sb-no-days' }, 'There are no shooting days yet. ', h('button', { class: 'btn ghost small', 'data-fk': 'day-warn', onclick: () => { UI.focus = 'add'; addDay(b); } }, '＋ Add a day')),
     list,
-    h('section', { class: 'block', id: 'sb-shots' }, h('h3', null, 'Shot list'), shotsBlock(b)));
+    h('section', { class: 'block', id: 'sb-shots' }, h('h3', null, 'Shot list'), shotsBlock(b, L.dots)), // a start-up shell older than the palettes takes no second argument, and shows the list without them
+    h('section', { class: 'block', id: 'sb-palettes' }, h('h3', null, 'Colour palettes'), palettesBlock(b)));
   // Keep track of the focused control, and give it back after a redraw replaced it.
   root.addEventListener('focusin', e => { const k = e.target.closest && e.target.closest('[data-fk]'); UI.focus = k ? k.dataset.fk : null; });
   // Runs straight after the redraw that put this page on screen, before the next key press arrives.

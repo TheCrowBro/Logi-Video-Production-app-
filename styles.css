@@ -331,6 +331,8 @@ button, .btn, a.btn, .chip, .check, .day, .tab, summary { touch-action: manipula
 .card.tap { min-height: var(--hit); }
 .req { color: var(--danger); }
 .actions .btn, .card-row .btn { flex: none; }
+/* a button whose words are wider than its row wraps them instead of pushing the page sideways (1.7.12) */
+.actions .btn { max-width: 100%; }
 .actions { gap: 10px; }
 .card .actions .btn { flex: 1 1 auto; justify-content: center; }
 @media (min-width: 560px) { .card .actions .btn { flex: 0 0 auto; } }
@@ -734,6 +736,7 @@ body.has-licence-bar.has-update-bar #page { padding-bottom: 180px; }
 /* At phone width the update bar is two rows (up to 120 px tall at the largest text size): the licence bar goes above it, and the page scrolls clear of both. */
 @media (max-width: 480px) { body.has-update-bar .licence-bar { bottom: calc(max(16px, env(safe-area-inset-bottom, 0px)) + 128px); } body.has-licence-bar.has-update-bar #page { padding-bottom: 250px; } }
 .licence-title { font-size: 1rem; margin: 4px 0 0; }
+.updates-box { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; } .updates-box .licence-title { margin: 0; } /* Settings → About & Licence: Updates, a block of its own above the licence */
 .licence-warn { color: var(--danger); }
 .licence-code { width: 100%; font: 0.95rem/1.5 ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
 .lic-computers { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
@@ -923,6 +926,44 @@ body.sb-dragging { -webkit-user-select: none; user-select: none; cursor: grabbin
 .fold-more { margin-top: 6px; }
 .shot-group { margin-top: 6px; } .shot-group h4 { margin: 8px 0 2px; }
 .shot-list .card-row { margin-bottom: 4px; }
+/* Colour palettes (1.7.12): a booking's palettes and its colour script, the editor with its colour wheel, the scenes a palette has, and the band of colours along a scene's strip. A palette is always ONE element whose background (its colours as bands, set inline) is worked out by js/palette-core.js; the colours are the same in every theme, with a hairline round them. */
+.sb-strip { grid-template-rows: 1fr auto; } /* the strip's own row takes any spare height: the band stays on the lower edge */
+.pal-band { grid-column: 1 / -1; display: block; height: 8px; min-width: 0; border-top: 1px solid #0006; border-radius: 0 0 7px 7px; forced-color-adjust: none; } /* its background (the palette's gradient) is set inline */
+.pal-bar { display: block; height: 22px; border: 1px solid #0003; border-radius: 6px; forced-color-adjust: none; } .pal-bar-big { height: 44px; border-radius: 10px; }
+.pal-of { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin-left: 8px; vertical-align: middle; font-weight: 400; } /* in a shot list heading: under the scene where the two do not fit on a line */
+.pal-dots { flex: none; width: 2.6em; height: .7em; border: 1px solid #0003; border-radius: 3px; forced-color-adjust: none; } .pal-name { min-width: 0; overflow-wrap: anywhere; }
+.pal-card .pal-adds { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; } .pal-card .pal-adds .btn { flex: 0 1 auto; min-width: 0; } /* a long button wraps its words at the largest text, where .card-row .btn would hold its width and push the card out */
+.pal-card h4 { margin: 12px 0 0; } .pal-card h4 + p { margin: 0; }
+.pal-script { display: flex; height: 56px; min-width: 0; margin: 6px 0 2px; border: 1px solid #0003; border-radius: 8px; overflow: hidden; forced-color-adjust: none; }
+.pal-col { flex: 1 1 0; min-width: 0; } /* how much each scene grows is its pages, set inline; 300 scenes still fit the card */
+.pal-none { background: repeating-linear-gradient(135deg, var(--bg2) 0 5px, var(--line) 5px 7px); }
+.pal-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+.pal-open, .pal-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; background: var(--bg2); } .pal-open .pal-bar, .pal-pick .pal-bar { margin-bottom: 4px; }
+.pal-card .pal-open { margin-bottom: 0; } .pal-card .actions .btn { flex: 0 0 auto; } .pal-card .pal-item .actions { margin-top: 6px; }
+.pal-note { white-space: pre-wrap; } .pal-from h4 { margin: 12px 0 6px; overflow-wrap: anywhere; } .pal-from h4:first-child { margin-top: 0; }
+.sheet-head h2 { min-width: 0; overflow-wrap: anywhere; } /* every sheet's title, not only these: a name of one long word wraps inside the word instead of pushing the sheet's ✕ off a phone's screen */
+.pal-editor, .pal-scenes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; } .pal-editor p, .pal-editor .actions { margin: 0; } .pal-editor p.small { margin-top: 6px; }
+.pal-label { margin-bottom: 4px; font-size: .8rem; font-weight: 600; color: var(--muted); } .pal-scenes .pal-label { margin-bottom: -8px; }
+.pal-chips, .pal-several { display: flex; flex-wrap: wrap; gap: 6px; } /* they wrap: the app's .chips is one row that scrolls sideways */
+.pal-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.4rem, 1fr)); gap: 6px; } .pal-tools .btn { min-width: 0; padding: 6px 8px; overflow-wrap: anywhere; } /* even columns: seven buttons of seven widths wrap into a ragged heap */
+.pal-chip { min-height: var(--hit); min-width: var(--hit); padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg2); color: var(--text); font: inherit; font-size: .9rem; cursor: pointer; }
+.pal-chip[aria-checked=true], .pal-tools .btn[aria-pressed=true], .pal-several .btn[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.pal-looks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; } .pal-looks .pal-label { margin-bottom: -2px; }
+.pal-look-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.pal-look { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 4px; min-height: var(--hit); padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; font-size: .85rem; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.pal-look[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); font-weight: 700; }
+.pal-wheel { display: block; width: min(100%, 400px); margin: 0 auto; touch-action: manipulation; -webkit-user-select: none; user-select: none; } /* no dragging on it: the sheet still scrolls under a finger that lands on the wheel */
+.pal-cell { stroke: #fff; stroke-width: 1.2; cursor: pointer; } .pal-wheel [role=button] { outline: none; } /* an outline on a path is a rectangle: the ring is .pal-focus, the focused cell's own shape */
+.pal-wheel circle[data-h] { cursor: pointer; } /* a colour's dot takes the taps that land on it, as the cell under its middle would */
+.pal-rim { font-weight: 700; } .pal-n { font-weight: 800; }
+.pal-focus { fill: none; stroke: var(--focus); stroke-width: 5; stroke-linejoin: round; pointer-events: none; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+.pal-rows { display: grid; gap: 6px; margin-bottom: 10px; }
+.pal-row { display: grid; grid-template-columns: 1.3em 44px minmax(0, 1fr); gap: 10px; align-items: center; width: 100%; min-height: var(--hit); padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.pal-row[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card)); box-shadow: inset 5px 0 0 var(--accent), inset 0 0 0 1px var(--accent); } /* the selected colour: a bar and a ring, not a tint alone */
+.pal-num { font-weight: 800; text-align: center; } .pal-sq { width: 44px; height: 44px; border: 1px solid #0003; border-radius: 8px; forced-color-adjust: none; } .pal-what { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.pal-tools .btn[aria-disabled=true] { opacity: .4; cursor: not-allowed; } /* as .btn:disabled looks, but still in reach of the keyboard */
+.pal-checks { display: grid; grid-template-columns: minmax(0, 1fr); } .pal-checks .check { align-items: flex-start; overflow-wrap: anywhere; } .pal-checks .check em { display: block; } .pal-checks .check span { min-width: 0; padding-top: 2px; }
+@media (forced-colors: active) { .pal-chips [aria-checked=true], .pal-row[aria-pressed=true], .pal-look[aria-pressed=true], .pal-tools [aria-pressed=true], .pal-several [aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -4px; } .pal-focus { stroke: Highlight; filter: none; } }
 .review-note { margin: 0; }
 /* The button that goes back up a level: a ringed return mark, a shine as it appears, a pulse under the pointer */
 .back-btn { position: relative; overflow: hidden; border-color: var(--accent); color: var(--accent-text); font-weight: 700; gap: 8px; padding-left: 8px; }
