@@ -84,3 +84,24 @@ export function hireRate(db, b, role) {
   const card = cardFor(db, b && b.client); if (!card) return null;
   const r = personRateOn(card, role); return r ? { rate: r.amount, rateUnit: r.hourly ? 'hour' : 'day' } : null;
 }
+
+/* ----------------------------------------------- rates from a spreadsheet ----------------------------------------------- */
+// Rows pasted or read from a spreadsheet (js/table-read.js: lists of cells, or { cells }) → a card's rows. Each row: what it prices (a crew role, or an
+// equipment item or category of the team's by its name), then the day, half day, hour, overtime hour and kit fee, as
+// many as the row has ("£650", "1,200.50"). A first row of headings, and a row with no rate, are left out. `gear`: the
+// team's equipment, so an item's or category's name is known as one.
+const cell = v => String(v == null ? '' : v).trim();
+const money = v => { const s = cell(v).replace(/[^\d.,-]/g, ''); if (!s) return null; const n = Number(/,\d{1,2}$/.test(s) && !/\.\d/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')); return Number.isFinite(n) && n >= 0 ? n : null; };
+export function rowsFromTable(table, gear = []) {
+  const out = [], items = new Map(gear.filter(g => g && g.id && g.name).map(g => [norm(g.name), g.id])), cats = new Set(gear.map(g => norm(g && g.category)).filter(Boolean));
+  for (const r of Array.isArray(table) ? table : []) {
+    const cells = Array.isArray(r) ? r : r && Array.isArray(r.cells) ? r.cells : [], ref = cell(cells[0]);   // (a row as js/table-read.js gives it: { n, cells })
+    if (!ref || ref.length > 128) continue;
+    const rates = Object.fromEntries(RATES.units.map((u, i) => [u, money(cells[i + 1])]).filter(([, n]) => n != null));
+    if (!Object.keys(rates).length) continue;
+    const key = norm(ref), row = items.has(key) ? { what: 'gear', ref: items.get(key) } : cats.has(key) ? { what: 'cat', ref } : { what: 'role', ref };
+    out.push({ id: newId(), ...row, ...rates });
+    if (out.length >= RATES.rows) break;
+  }
+  return out;
+}

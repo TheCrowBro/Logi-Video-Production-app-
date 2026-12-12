@@ -318,7 +318,22 @@ function hook(what, ...a) {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
     }
+    else if (what === 'rate-lines' || what === 'hire-rate') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
   } catch (e) { console.warn('org:', e); }
+}
+// Rate cards (B4c, idea 7: js/org/rates.js), fetched as the team opens when it has any: a booking's suggested quote and
+// invoice lines priced from its card ('rate-lines' (b, lines, days) → the lines), and a person hired onto a booking with
+// no rate typed offered their role's rate ('hire-rate' (b, values) → the values with the rate, or null). Only with Money;
+// until the module has come, nothing is priced (the lines stay as Vdex suggests them, and stay editable either way).
+let ratesMod = null;
+const ratesLoad = () => (store.db.rateCards && store.db.rateCards.length && !ratesMod ? import('./rates.js').then(m => { ratesMod = m; }, () => {}) : Promise.resolve());
+function rateHook(what, b, x, days) {
+  if (!ratesMod || !team.can('money') || !b) { ratesLoad(); return what === 'rate-lines' ? x : null; }
+  if (what === 'rate-lines') return ratesMod.priceLines(store.db, b, x, days);
+  if (!x || (x.rate !== '' && x.rate != null) || !x.role) return null;
+  const r = ratesMod.hireRate(store.db, b, x.role); if (!r) return null;
+  toast(`${x.role}: ${r.rate} a${r.rateUnit === 'hour' ? 'n hour' : ' day'}, from the team’s rate card. Change it any time.`);
+  return { ...x, ...r };
 }
 // Double-booking warnings (B3, idea 14: js/org/clash.js), fetched as the team opens: on a booking's page, after its
 // summary; and before the booking editor saves. Until the module has come, Save waits for it.
@@ -525,6 +540,7 @@ export async function open(t, { front = false } = {}) {
     const ask = () => api.status({ fresh: true }).then(s => { paused = !(s && (s.mode === 'on' || s.mode === 'beta')); }, () => {});
     const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => { clearInterval(timer); clearTimeout(soon); });
     fetchParts(t); clashLoad().catch(() => {});
+    ratesLoad(); offs.push(t.on('change', () => { if (!ratesMod) ratesLoad(); }));   // (the team's rate cards, once it has any: B4c)
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to

@@ -99,7 +99,7 @@ export function suggestLines(b, kind, source = 'booking') {
   if ((b.gear || []).length || (b.kits || []).length) line('kit', 'Equipment package', days, 'day', bl.kitRate);
   for (const dl of ownDeliverables(b)) line('deliv:' + dl.id, `${dl.name}${dl.duration ? ' (' + dl.duration + ')' : ''}`, 1, 'each', '');
   if (kind === 'invoice') for (const hr of rentalsOf(b)) line('hire:' + hr.id, `Hire: ${hr.item}${hr.from ? ' (' + hr.from + ')' : ''}`, 1, 'each', hr.cost);
-  return lines;
+  return (window.logiHook && window.logiHook('rate-lines', b, lines, days)) || lines; // (a team's rate cards price them: B4c)
 }
 // Suggested lines put onto a document that already has lines. A suggestion and a line are the same thing when they
 // carry the same src; a line from before lines carried one is known by what it says (the shoot days, the editing
