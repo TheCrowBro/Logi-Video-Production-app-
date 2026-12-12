@@ -26,7 +26,7 @@ import { usageOps } from './usage.mjs';
 import { shareOps } from './shares.mjs';
 import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
-import { freelancerMay, fownForget, fownGive } from './fown.mjs'; // what a freelancer may write (B4b)
+import { freelancerMay, fownForget, fownGive, FOWN_MAX } from './fown.mjs'; // what a freelancer may write (B4b)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -572,6 +572,10 @@ export class Team {
           if (m.role === 'guest' && nm.role !== 'guest') { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
           if (m.role !== 'guest' && nm.role === 'guest' && this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' });
           tx.push(() => { for (const s of lost) for (const id of ids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', s, id); if (nm.role !== 'freelancer' && nm.role !== 'guest') this.dropShares(body.mid); });
+          // (B4b review) A member made a freelancer goes on writing their own days and requests (`own`: their server keys, from
+          // the admin's device); a freelancer made anything else no longer needs rows (fown.mjs).
+          if (m.role !== 'freelancer' && nm.role === 'freelancer' && Array.isArray(b.own)) { const ks = b.own.filter(k => typeof k === 'string' && B22.test(k)).slice(0, FOWN_MAX); tx.push(() => { for (const k of ks) if (this.one("SELECT ver FROM recs WHERE s = 'team' AND k = ?", k)) fownGive(this, k, body.mid); }); }
+          if (m.role === 'freelancer' && nm.role !== 'freelancer') tx.push(() => fownForget(this, body.mid));
           after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again with its new grants
         } else if (op === 'rotate') {
           // A key that is not due is the admin's choice: so many a day (each is a wrap for every holder, kept for good).

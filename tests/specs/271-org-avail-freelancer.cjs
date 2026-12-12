@@ -92,6 +92,14 @@ const until = async (fn, ms = 30000) => { const end = Date.now() + ms; for (;;) 
     await a.page.evaluate(async ms => { for (const m of ms) { await O.team.admin.remove(m); await O.settle(); } }, [fm, hm, gm]);   // (g's row: the admin marked g's days, which names g to the server)
     const after = await until(async () => { const n = ((await org.peek({ team: tid })).count || {}).fown; return n === 0 ? 'gone' : false; }, 10000);
     ok('the server\'s rows of what a freelancer made go when they are removed', before >= 1 && after === 'gone', { before, after });
+    // (B4b review) a member made a freelancer keeps writing their own days, and their rows go when made a member again
+    await a.page.evaluate(async bm => { await O.team.admin.role(bm, { role: 'freelancer', chat: true }); await O.settle(); }, bm);
+    const asFree = await until(async () => b.page.evaluate(async () => { await O.sync.pull(O.team).catch(() => {}); await O.settle(); if (O.team.me.role !== 'freelancer' || !O.team._.ring.team) return null; await O.A.save(O.team, O.team.me.mid, [{ from: '2030-03-20', kind: 'unavailable' }]); await O.settle(); await new Promise(r => setTimeout(r, 1200)); const x = O.team._, it = [...x.items.values()].find(i => i.rid === 'avail:' + O.team.me.mid); return { error: it ? it.error : '', left: O.team.pending().n }; }).catch(() => null), 30000);
+    ok('a member made a freelancer can still change their own days (written while a member)', !!asFree && !asFree.error && asFree.left === 0, asFree);
+    const n0 = ((await org.peek({ team: tid })).count || {}).fown || 0;
+    await a.page.evaluate(async bm => { await O.team.admin.role(bm, { role: 'member' }); await O.settle(); }, bm);
+    const n1 = await until(async () => { const n = ((await org.peek({ team: tid })).count || {}).fown || 0; return n < n0 ? { n } : false; }, 10000);
+    ok('…and the server\'s rows of what they made as a freelancer go when they are made a member again', n0 >= 1 && !!n1, { n0, n1 });
     for (const d of [a, b, f, g, h]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));

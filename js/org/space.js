@@ -54,6 +54,9 @@ const PLAN_KINDS = ['avail', 'appr'];
 // an older Vdex joins later (B4b review): it lists them as refused, as it would any kind it does not know, and the
 // team's approvals go on instead of stalling for everyone until that device updates. (t.apprReady; avail and appr only.)
 const plansKept = x => { const ap = (effOf(x, 'team:main') || {}).approve; return !!ap && Array.isArray(ap.what) && ap.what.length > 0; };
+// A member made a freelancer (B4b review): the server keys of their days and of the requests they asked, so the server
+// lets them go on writing those (cloudflare/org/fown.mjs), as records they made.
+const ownKeys = (x, mid) => [...x.ridKey].filter(([rid]) => rid === 'avail:' + mid || (rid.startsWith('appr:') && (effOf(x, rid) || {}).mid === mid)).map(([, k]) => k).slice(0, 200);
 const plansReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= PLAN_READS));
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 // The mark that keeps the team's files offline (sw.js): an empty cache whose presence says "this device is in a team".
@@ -297,7 +300,7 @@ function makeTeam(x) {
       // A member's pages, as they are in their role (a freelancer or guest keeps theirs: B2).
       pages: (mid, pages) => logOp(s => { const m = s.members[mid] || {}; return { op: 'pages', body: { mid, ...roleGrant({ role: m.role, pages, chat: m.chat, until: m.until }) } }; }).then(() => true),
       // A member's role, pages and the rest of it at once (B2): { role, pages, chat, days }, or a guest's `until` as it is.
-      async role(mid, g) { const grant = roleGrant(g); if (grant.role && !t.rolesReady) throw new ApiError('roles', { status: 409 }); await logOp(() => ({ op: 'pages', body: { mid, ...grant } })); return true; },
+      async role(mid, g) { const grant = roleGrant(g); if (grant.role && !t.rolesReady) throw new ApiError('roles', { status: 409 }); await logOp(s => ({ op: 'pages', body: { mid, ...grant }, ...(grant.role === 'freelancer' && s.members[mid] && s.members[mid].role !== 'freelancer' ? { extra: { own: ownKeys(x, mid) } } : {}) })); return true; },   // (own: B4b review)
       // Who a freelancer is on the crew list, and the bookings shared with a freelancer or guest (B2, §13.7): dir:<mid>.
       async link(mid, { crew, shares }) { const d = effOf(x, 'dir:' + mid) || {}; write('dir:' + mid, { ...d, ...(crew !== undefined ? { crew: crew || '' } : {}), ...(shares !== undefined ? { shares: [...new Set(shares)].slice(0, LIMITS.sharesPerMember) } : {}), updatedAt: Date.now() }); return true; },
       remove: mid => logOp(() => ({ op: 'remove', body: { mid } })).then(() => true),

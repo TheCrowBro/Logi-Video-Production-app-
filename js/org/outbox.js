@@ -164,7 +164,7 @@ async function doLog(x, build) {
     const wraps = typeof extra.wraps === 'function' ? await extra.wraps(next) : extra.wraps;
     if (extra.still && !(await extra.still())) return null;      // (asked last thing before it is sent: still wanted?)
     let res;
-    try { res = await x.req('log', { body: { prev: st.head, entries: [entry], ...(wraps && wraps.length ? { wraps } : {}), ...(extra.bundle ? { bundle: extra.bundle } : {}), ...(extra.pack ? { pack: extra.pack } : {}), ...(extra.mail ? { mail: extra.mail } : {}) } }); } catch (e) {
+    try { res = await x.req('log', { body: { prev: st.head, entries: [entry], ...(wraps && wraps.length ? { wraps } : {}), ...(extra.bundle ? { bundle: extra.bundle } : {}), ...(extra.pack ? { pack: extra.pack } : {}), ...(extra.mail ? { mail: extra.mail } : {}), ...(extra.own && extra.own.length ? { own: extra.own } : {}) } }); } catch (e) {
       if (!(e instanceof ApiError) || e.code !== 'head') throw e;
       const was = x.head.n;                                        // another device got there first: its entries, verified, then again
       await x.sync.takeLog(e.body && e.body.log, e.body && e.body.head);

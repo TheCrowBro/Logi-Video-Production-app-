@@ -3757,7 +3757,9 @@ freelancer without the team's key is told their admin marks their days (an admin
 of a freelancer's days names them to the server (`own` on the push item, `outbox.js ownOf`; `fownGive`), which makes the
 record theirs: so a freelancer in the chat who works out another freelancer's record key from the team's blind key and
 writes it first does not lock that person out for good: every device refuses the record as `writer`, and the admin's
-Availability card writes it back, empty, for its person (`avail.js repair`; spec 271). A freelancer's rows
+Availability card writes it back, empty, for its person (`avail.js repair`; spec 271). A member made a freelancer goes on writing
+their days and requests: the admin's device sends their server keys with the change of role (`pages` entry's request,
+`own`; `space.js ownKeys`), which the server makes theirs; a freelancer made a member again loses their rows (spec 271). A freelancer's rows
 go when they leave or are removed, and all of them with the team (`fownForget`; privacy notice `t-fown`); their records
 stay, written from then on by an admin or member only.
 
