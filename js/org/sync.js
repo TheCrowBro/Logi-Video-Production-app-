@@ -298,7 +298,7 @@ async function keysFor(x, state, did) {
 
 /* ---------------------------------------------------- records ---------------------------------------------------- */
 const floorOf = (x, k) => Math.max(x.floors[k] || 0, (x.rows.get(k) || {}).ver || 0);
-const ctxFor = (x, over = {}) => ({ tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: k => floorOf(x, k), held: k => { const r = x.rows.get(k); return r && r.ver > 0 && r.ct ? { ver: r.ver, hn: r.hn, ct: r.ct } : null; }, ...over });
+const ctxFor = (x, over = {}) => ({ tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: k => floorOf(x, k), held: k => { const r = x.rows.get(k); return r && r.ver > 0 && r.ct ? { ver: r.ver, hn: r.hn, ct: r.ct, ...(r.ok && r.body && typeof r.body.by === 'string' ? { maker: r.body.by } : {}) } : null; }, ...over });
 const rowOut = (x, row) => { const l = row.rid ? x.local.get(row.rid) : null; return { s: row.s, rid: row.rid || '', ver: row.ver || 0, e: row.e || 0, f: row.f || 0, hn: row.hn || 0, ct: row.ct || '', ok: !!row.ok, ...(row.bad ? { bad: row.bad } : {}), ...(l ? { local: { body: l.body, over: !!l.over }, base: l.base || null } : {}) }; };
 const saveRow = (x, row, t = null) => (t ? t.put('recs', row.k, rowOut(x, row)) : x.db.put('recs', row.k, rowOut(x, row)));
 // Codes for which a device that holds a good earlier version writes it again on top (§8.3): a bad write does not stand.
@@ -346,7 +346,7 @@ async function refuseRec(x, rec, e) {
   // Its signer names another history than this device holds: a notice, and never the alert for one member alone.
   if (!had && e.by) await differs(x, e.by, why === 'writer');
   // A device that holds a good earlier version and may write the kind pushes its good version on top (§8.3).
-  if (!had && OVER.includes(why) && rec.ver > row.ver && row.rid && row.ver > 0 && row.ok && !x.local.has(row.rid) && mayWriteKind(roleOf(x.state, x.me.did), kindOf(row.rid)) && scopesOf(x.state, x.me.did).includes(row.s)) {
+  if (!had && OVER.includes(why) && rec.ver > row.ver && row.rid && row.ver > 0 && row.ok && !x.local.has(row.rid) && mayWriteKind(roleOf(x.state, x.me.did), kindOf(row.rid)) && scopesOf(x.state, x.me.did).includes(row.s) && (kindOf(row.rid) !== 'ttpl' || roleOf(x.state, x.me.did) === 'admin' || (row.body && row.body.by) === x.mid())) { // (a template: its maker or an admin, B4a)
     x.local.set(row.rid, { body: row.body, text: textOf(kindOf(row.rid), row.body), base: { ver: row.ver, body: row.body }, over: true });
     await x.queue([row.rid]);
   }

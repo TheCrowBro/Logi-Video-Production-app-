@@ -3792,9 +3792,14 @@ templates (`tpl:`, the admin's, Settings → Project templates), which stay as t
   edit of that booking (`parts()`): gear and kits added (quantities the larger), shots and crew added, deliverables added
   once each by name, the call sheet's or schedule's fields taken, a quote or budget only where it has none.
 - **Who.** Made and used by the admin and members with Bookings while the team takes changes; renamed and deleted by
-  its maker or an admin (`mayChange`, by the template's `by`). That last rule is kept by the devices that offer the
-  change, not by a signature: a member with Bookings could, with a changed Vdex, rename another's template as they could
-  change any booking; the activity log (§15.4, B2 idea 9) records who wrote each version. Guests with Bookings see the
+  its maker or an admin (`mayChange`, by the template's `by`). Every reader keeps that rule too, so a changed Vdex cannot
+  get round it (envelope.js `makerOk`, at step 4 of opening a record): a template's first version must be signed by a
+  device of the member its `by` names; a later version must name the same maker as the version the device holds and be
+  signed by that member or an admin; a deletion likewise. A refused version is a `writer` refusal like any other, and a
+  device of the maker or an admin that holds the good version writes it back on top (§8.3; a member's device does not,
+  since its own put-right would be refused). So "Made by" names the member who signed a non-admin's version. What is
+  left: a device that never held the template cannot tell a member's re-made copy of the same id (naming themselves as
+  maker) from the first, until a device that held it puts it right; and an admin's edit is trusted to keep `by`. Guests with Bookings see the
   list read-only; freelancers have none (no Bookings key).
 
 ## 16. Quotas and the cost model (decisions 13 and 15)

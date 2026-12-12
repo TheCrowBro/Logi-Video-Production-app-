@@ -111,6 +111,26 @@ const T1 = () => O.store.db.teamTemplates;
     const adminDel = await until(async () => { await pull(a); return a.page.evaluate(async id => { const M = await import('./js/org/templates.js'); if (!M.byId(O.team, id)) return null; const r = M.drop(O.team, id); await O.settle(); return r && !M.byId(O.team, id) && O.team.pending().n === 0; }, mine.id); });
     ok('…and an admin may delete anyone\'s', adminDel === true);
 
+    /* ---- the maker's rule holds on every reader, not only in the page: a changed Vdex cannot get round it ---- */
+    await a.page.evaluate(() => { window.__ref = []; O.team.on('refused', d => window.__ref.push(d)); });
+    const amid = await a.page.evaluate(() => O.team.me.mid);
+    await b.page.evaluate(async ([id, amid]) => {
+      O.store.update(d => { const t = d.teamTemplates.find(x => x.id === id); t.name = 'FORGED rename'; t.updatedAt = Date.now(); });   // past mayChange, as a changed Vdex would
+      O.store.update(d => { d.teamTemplates.push({ id: 'tForged', name: 'FORGED as the admin\'s', what: 'shots', by: amid, at: Date.now(), shots: [], updatedAt: Date.now() }); });
+      await O.settle();
+    }, [tid, amid]);
+    const forged = await until(async () => { await pull(a); return a.page.evaluate(() => (window.__ref.filter(r => r.why === 'writer').length >= 2 ? window.__ref.map(r => r.rid + ':' + r.why) : null)); }, 10000);
+    const aSees = await a.page.evaluate(() => O.store.db.teamTemplates.map(t => t.name).sort());
+    ok('a member\'s edit of the admin\'s template, and a template that names the admin as its maker, are refused by the admin\'s device (writer)', !!forged && forged.includes('ttpl:' + tid + ':writer') && forged.filter(r => /:writer$/.test(r)).length >= 2, [forged, aSees]);
+    ok('…which keeps the template as its maker left it, and never shows the forged one', aSees.includes('TEAM-SECRET Interview template') && !aSees.some(n => /FORGED/.test(n)) && await a.page.evaluate(() => !O.team._.ridKey.has('ttpl:tForged')), aSees);
+    const putRight = await until(async () => { await pull(b); return b.page.evaluate(id => (O.store.db.teamTemplates.find(t => t.id === id) || {}).name === 'TEAM-SECRET Interview template', tid); }, 10000);
+    ok('…and the admin\'s device writes the good version on top, so the member\'s Vdex has it back', putRight === true);
+    await a.page.evaluate(() => { window.__ref.length = 0; });
+    await b.page.evaluate(async id => { O.store.update(d => { d.teamTemplates = d.teamTemplates.filter(t => t.id !== id && t.id !== 'tForged'); }); await O.settle(); }, tid);
+    const delRef = await until(async () => { await pull(a); return a.page.evaluate(() => (window.__ref.some(r => r.why === 'writer') ? window.__ref.map(r => r.rid + ':' + r.why) : null)); }, 10000);
+    ok('…a member\'s deletion of another\'s template is refused too, and the template stays', !!delRef && delRef.includes('ttpl:' + tid + ':writer') && await a.page.evaluate(id => !!O.store.db.teamTemplates.find(t => t.id === id), tid), delRef);
+    await until(async () => { await pull(b); return b.page.evaluate(id => !!O.store.db.teamTemplates.find(t => t.id === id), tid); }, 10000);
+
     /* ---- names and contacts, when ticked ---- */
     const withPeople = await a.page.evaluate(async () => { const M = await import('./js/org/templates.js'); return M.make(O.team, O.store.byId('bookings', 'src'), 'booking', { name: 'With people', people: true }); });
     ok('ticked in, names and contacts come along (the crew card, the client\'s contacts, the hired person by name)', withPeople.crew.join() === 'c1' && withPeople.stakeholders[0].name === 'Cleo CLIENTNAME' && withPeople.hires[0].name === 'Hal HIRENAME' && withPeople.people === true, withPeople);
