@@ -45,11 +45,11 @@ export const byId = id => list().find(a => a.id === id) || null;
 const admins = T => T.members().filter(m => m.role === 'admin' && m.state !== 'gone').map(m => m.mid);
 const leadOf = (T, dept) => { const d = (T.depts ? T.depts() : []).find(x => x.id === dept); return d && typeof d.lead === 'string' ? d.lead : ''; };
 // May the member `mid` (role `role` when they signed) decide request `a`? An admin; the department's lead when the rule says
-// so. Not their own request, unless they are the only admin (`self`: true then).
-export function mayDecide(T, a, mid, role) {
+// so. Not their own request, unless they are the only admin (`self`: true then; `n`: the number of admins as they signed).
+export function mayDecide(T, a, mid, role, n = admins(T).length) {
   const r = rule(T), isAdmin = role === 'admin', lead = r.who === 'lead' && a.dept && leadOf(T, a.dept) === mid;
   if (!isAdmin && !lead) return { ok: false };
-  if (mid === a.mid) return admins(T).length === 1 && isAdmin ? { ok: true, self: true } : { ok: false, own: true };
+  if (mid === a.mid) return n === 1 && isAdmin ? { ok: true, self: true } : { ok: false, own: true };
   return { ok: true };
 }
 // What a request is about, as every step of it signs it (B4b review): a step made for one booking, stage, kind,
@@ -57,19 +57,22 @@ export function mayDecide(T, a, mid, role) {
 export const subOf = a => ({ what: String(a.what || ''), ref: String(a.ref || ''), want: String(a.want || ''), dept: typeof a.dept === 'string' ? a.dept : null, mid: String(a.mid || '') });
 const subKey = a => JSON.stringify(subOf(a));
 // The state of a request from its steps that check → { state: 'waiting' | 'approved' | 'declined' | 'withdrawn' | 'bad', steps: [{ ...step, who, ok }] }.
-const checked = new Map();
+// Steps count in the order they were added (B4b review: not by the signer's own clock, so a step dated earlier cannot
+// come before the first decision), none naming a head or a time before the ask. A decision counts from one who may
+// decide as they signed (their role and the number of admins at the head they name) and who still may now.
+const checked = new Map(), roleNow = (T, mid) => { const m = T.members().find(p => p.mid === mid); return m && m.state !== 'gone' ? m.role : null; };
 export async function stateOf(T, a) {
-  const steps = (Array.isArray(a.steps) ? a.steps : []).filter(isObj).slice().sort((x, y) => (Number(x.at) || 0) - (Number(y.at) || 0)), out = [], sub = subOf(a);
-  let state = 'bad';
+  const steps = (Array.isArray(a.steps) ? a.steps : []).filter(isObj), out = [], sub = subOf(a);
+  let state = 'bad', ask = null;
   for (const s of steps) {
     const key = a.id + '|' + subKey(a) + '|' + JSON.stringify(s);   // (the whole step and what it is about: one changed after it was signed is checked again)
     let by = checked.get(key); if (by === undefined) { by = await T.apprCheck(a.id, s, sub); checked.set(key, by); }
     const shown = { ...s, who: by ? nameOf(T, by.mid) : 'Not confirmed', ok: !!by };
     out.push(shown); if (!by) continue;
-    if (state === 'bad') { if (s.op === 'ask' && by.mid === a.mid) state = 'waiting'; continue; }
-    if (state !== 'waiting') continue;
+    if (state === 'bad') { if (s.op === 'ask' && by.mid === a.mid) { state = 'waiting'; ask = s; } continue; }
+    if (state !== 'waiting' || !(Number(s.hn) >= Number(ask.hn)) || !(Number(s.at) >= Number(ask.at))) continue;
     if (s.op === 'withdraw' && by.mid === a.mid) state = 'withdrawn';
-    else if ((s.op === 'yes' || s.op === 'no') && mayDecide(T, a, by.mid, by.role).ok) state = s.op === 'yes' ? 'approved' : 'declined';
+    else if ((s.op === 'yes' || s.op === 'no') && mayDecide(T, a, by.mid, by.role, by.admins).ok && mayDecide(T, a, by.mid, roleNow(T, by.mid), by.admins).ok) state = s.op === 'yes' ? 'approved' : 'declined';
   }
   if (checked.size > 5000) checked.clear();
   return { state, steps: out };
@@ -86,7 +89,7 @@ export async function ask(T, { what, ref, want = '', from = '', about = '' }) {
 // Approve ('yes'), decline ('no') or withdraw: one more signed step.
 export async function decide(T, a, op, note = '') {
   const cur = byId(a.id) || a, step = await T.apprSign(a.id, { id: newId(), op, at: Date.now(), note: String(note || '').slice(0, APPROVE.note) }, subOf(cur));
-  const rec = { ...cur, steps: [...(cur.steps || []), step].slice(-APPROVE.steps), updatedAt: Date.now() };
+  const was = Array.isArray(cur.steps) ? cur.steps : [], rec = { ...cur, steps: was.length + 1 > APPROVE.steps ? [was[0], ...was.slice(2 - APPROVE.steps), step] : [...was, step], updatedAt: Date.now() };   // (the ask is always kept)
   write(rec); await refresh(T); return rec;
 }
 
@@ -97,8 +100,19 @@ export async function decide(T, a, op, note = '') {
 let states = new Map();
 // (worked out for the request as it was then: one that names something else since is not known until worked out again)
 export const stateNow = id => { const s = states.get(id), a = s && byId(id); return s && a && s.sub === subKey(a) ? s.state : ''; };
+// A request once decided stays decided on this device (B4b review): a lead changed, the rule's "who approves" changed or
+// a role changed later does not turn an approval back into "waiting". Kept with the device's own team data.
+let done = null;
+const doneOf = async T => { if (done && done.tid === T.id) return done; let v = null; try { v = await T._.db.get('meta', 'apprDone'); } catch { v = null; } done = { tid: T.id, map: new Map(Array.isArray(v) ? v : []) }; return done; };
 export async function refresh(T) {
-  const next = new Map(); for (const a of list()) next.set(a.id, { ...(await stateOf(T, a)), sub: subKey(a) });
+  const next = new Map(), d = await doneOf(T); let grew = false;
+  for (const a of list()) {
+    const s = { ...(await stateOf(T, a)), sub: subKey(a) }, f = d.map.get(a.id);
+    if (f && f.sub === s.sub && s.state === 'waiting') s.state = f.state;
+    else if (!f && ['approved', 'declined', 'withdrawn'].includes(s.state)) { d.map.set(a.id, { state: s.state, sub: s.sub }); grew = true; }
+    next.set(a.id, s);
+  }
+  if (grew) { const keep = new Set(list().map(a => a.id)); for (const id of d.map.keys()) if (!keep.has(id)) d.map.delete(id); try { await T._.db.put('meta', 'apprDone', [...d.map]); } catch { /* kept for this visit */ } }
   states = next; T._.apprState = stateNow; T._.apprRule = what => needs(T, what); T._.apprGate = (rec, old) => gate(T, rec, old);
   for (const a of list()) {
     const st = stateNow(a.id);

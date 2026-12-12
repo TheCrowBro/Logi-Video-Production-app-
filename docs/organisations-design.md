@@ -3788,8 +3788,14 @@ stay, written from then on by an admin or member only.
   approved by nothing (spec 275; a state worked out before is not used once the record names something else), and
   whoever writes the record next can add
   steps but not change who decided what: a changed step no longer checks ("not confirmed" in its history) and counts
-  for nothing. The state is worked out on each device from the steps that check: the first is the asker's ask, then the
-  first withdraw (by the asker) or decision (by an approver) stands; a decision by someone else is kept in the history
+  for nothing. The state is worked out on each device from the steps that check, in the order they were added (not by
+  the signer's clock, so a step dated earlier cannot jump ahead), none naming a head or a time before the ask: the first
+  is the asker's ask, then the first withdraw (by the asker) or decision stands. A decision counts from one who could
+  decide at the head they signed at (their role and the number of admins then, so an only admin's own approval stays
+  when a second admin joins) and still may now (a former approver's step, at an old head, counts for nothing). Once a
+  device has seen a request decided it keeps that (`meta` `apprDone`), so a lead or "who approves" changed later does not
+  turn an approval back into waiting there; a device that first looks after such a change works it out by today's lead
+  and rule; a decision by someone else is kept in the history
   and changes nothing. An approver cannot decide their own request unless they are the team's only admin (the card
   says so). A declined or withdrawn request stays; asking again is a new request.
 - **Until approved it does not take effect.** The booking editor's Save asks first (`org-appr-ask`: Ask for approval,

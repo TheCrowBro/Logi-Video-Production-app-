@@ -220,7 +220,8 @@ function makeTeam(x) {
       } catch { return false; }
     },
     // A step of an approval (B4b, idea 3: js/org/approvals.js), signed by this device for the approval `aid`; and checked:
-    // → { mid, role } of the member whose device signed it at the head it names, or null where it does not check. `sub`:
+    // → { mid, role, admins } of the member whose device signed it: their role and the team's number of admins at the
+    // head it names; or null where it does not check. `sub`:
     // what the request is about ({ what, ref, want, dept, mid }), signed with every step, so a step stops checking once
     // the request names another booking, stage or asker (B4b review).
     async apprSign(aid, s, sub) { const { sig: _s, ...rest } = s, body = { ...rest, mid: x.mid(), did: x.me.did, hn: x.head.n }; return { ...body, sig: await x.me.sign('appr', { t: x.tid, a: aid, sub, ...body }) }; },
@@ -228,7 +229,7 @@ function makeTeam(x) {
       try {
         const { sig, ...body } = s, st = await x.sync.stateAt(body.hn), mid = st && memberOf(st, body.did);
         if (!mid || mid !== body.mid || !(await verifySig(st.members[mid].devices[body.did].sign, 'appr', { t: x.tid, a: aid, sub, ...body }, sig))) return null;
-        return { mid, role: roleOf(st, body.did) };
+        return { mid, role: roleOf(st, body.did), admins: Object.values(st.members).filter(m => m.role === 'admin' && m.state !== 'gone').length };   // (with the number of admins then: B4b review)
       } catch { return null; }
     },
     head: () => ({ n: x.head.n, h: x.head.h }),

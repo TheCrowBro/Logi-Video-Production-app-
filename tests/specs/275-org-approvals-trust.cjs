@@ -12,6 +12,7 @@ const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const B = require(path.join(REPO, 'tests/org-browser.cjs'));
 const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => false); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 150)); } };
 const pull = d => d.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); await O.P.refresh(O.team); await O.settle(); });
+const O_settle = d => d.page.evaluate(() => O.settle());
 const st = (d, id) => d.page.evaluate(async id => { await O.P.refresh(O.team); return O.P.stateNow(id); }, id);
 
 (async () => {
@@ -43,6 +44,41 @@ const st = (d, id) => d.page.evaluate(async id => { await O.P.refresh(O.team); r
     await pull(a);
     const k2 = await a.page.evaluate(id => { const b = O.store.db.bookings.find(x => x.id === 'k2'); return { st: O.P.stateNow(id), status: b.status, flag: O.P.unapproved(O.team, b) }; }, A1);
     ok('…a member who rewrites the request to name another booking gets nothing approved by it, and that booking is not moved by it', k2.st !== 'approved' && (k2.status === 'Quoted' || k2.flag), k2);
+
+
+    /* ---- 2. who decides: as they were when they signed and as they are now; the first decision stands ---- */
+    await a.page.evaluate(async ([bm, cm]) => { const Dm = await import('./js/org/depts.js'); const d = await Dm.save(O.team, { name: 'Camera' }); await Dm.move(O.team, bm, { add: [d.id] }); await O.settle(); await O.team.admin.depts(O.team.depts().map(x => ({ ...x, lead: cm }))); await O.team.admin.approve({ who: 'lead', what: ['confirm', 'timeoff'] }); await O.settle(); }, [bm, cm]);
+    await pull(b);
+    const L1 = await b.page.evaluate(async () => (await O.P.ask(O.team, { what: 'timeoff', ref: 'span-L1' })).id);
+    await O_settle(b); await pull(a);
+    await a.page.evaluate(async id => { await O.P.decide(O.team, O.P.byId(id), 'no', 'first'); await O.settle(); }, L1);
+    await pull(c);
+    // the lead signs a "yes" dated before the admin's "no" (its own clock), sent after it
+    await c.page.evaluate(async id => { const r = O.P.byId(id), x = O.team._, ask = r.steps[0]; const body = { id: 'backdated000000000000a', op: 'yes', at: Number(ask.at) + 1, note: '', mid: O.team.me.mid, did: x.me.did, hn: x.head.n }; const sig = await x.me.sign('appr', { t: x.tid, a: id, sub: O.P.subOf(r), ...body }); O.store.update(d => { const q = d.approvals.find(y => y.id === id); q.steps = [...q.steps, { ...body, sig }]; }); await O.settle(); }, L1);
+    await pull(a);
+    ok('a decision dated before the first one by its signer\'s clock does not overturn it (the first decision made stands)', (await st(a, L1)) === 'declined', await st(a, L1));
+    const roles = await a.page.evaluate(async id => {
+      const r = O.P.byId(id), base = { ...r, steps: r.steps.slice(0, 1).concat([{ ...r.steps[0], id: 'fakeyes000000000000000', op: 'yes', mid: 'm_x' }]) };
+      const fake = (by, now) => Object.create(O.team, { apprCheck: { value: async (aid, s) => (s.op === 'ask' ? { mid: r.mid, role: 'member', admins: 1 } : by) }, members: { value: () => [...O.team.members().map(m => (m.mid === r.mid ? { ...m, role: now } : m)), { mid: 'm_x', role: now, state: 'member' }, { mid: 'm_y', role: 'admin', state: 'member' }] } });
+      return {
+        demoted: (await O.P.stateOf(fake({ mid: 'm_x', role: 'admin', admins: 1 }, 'member'), base)).state,
+        still: (await O.P.stateOf(fake({ mid: 'm_x', role: 'admin', admins: 1 }, 'admin'), base)).state,
+        early: (await O.P.stateOf(fake({ mid: 'm_x', role: 'admin', admins: 1 }, 'admin'), { ...base, steps: [base.steps[0], { ...base.steps[1], hn: Number(base.steps[0].hn) - 1 }] })).state,
+        selfThen: (await O.P.stateOf(fake({ mid: r.mid, role: 'admin', admins: 1 }, 'admin'), { ...base, steps: [base.steps[0], { ...base.steps[1], mid: r.mid }] })).state,
+      };
+    }, L1);
+    ok('…a step signed at a head where its signer was an approver, by one who no longer is, does not count', roles.demoted === 'waiting' && roles.still === 'approved', roles);
+    ok('…nor one that names a head before the request was asked', roles.early === 'waiting', roles);
+    ok('…an only admin\'s approval of their own request stays approved when another admin joins later', roles.selfThen === 'approved', roles);
+    const L2 = await b.page.evaluate(async () => (await O.P.ask(O.team, { what: 'timeoff', ref: 'span-L2' })).id);
+    await O_settle(b); await pull(c);
+    await c.page.evaluate(async id => { await O.P.decide(O.team, O.P.byId(id), 'yes'); await O.settle(); }, L2);
+    await pull(a);
+    await pull(b);
+    ok('the department\'s lead approves', (await st(a, L2)) === 'approved' && (await st(b, L2)) === 'approved');
+    await a.page.evaluate(async () => { await O.team.admin.depts(O.team.depts().map(x => ({ ...x, lead: null }))); await O.team.admin.approve({ who: 'admin', what: ['confirm', 'timeoff'] }); await O.settle(); });
+    await pull(a); await pull(b);
+    ok('…and it stays approved when the lead changes and the rule says any admin since', (await st(a, L2)) === 'approved' && (await st(b, L2)) === 'approved', [await st(a, L2), await st(b, L2)]);
 
     for (const d of [a, b, c]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
