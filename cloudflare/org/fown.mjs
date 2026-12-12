@@ -5,13 +5,13 @@
 // be made (at most FOWN_MAX for one freelancer), and one they made may be written again (a new version, a deletion);
 // every other record is refused (`forbidden`), so a freelancer can never overwrite a record anyone else wrote. Every
 // device checks the kind and the writer as well (envelope.js). One row a record made: its key and the freelancer's id.
-const FOWN = 'CREATE TABLE IF NOT EXISTS fown (k TEXT PRIMARY KEY, mid TEXT)';
+const FOWN = ['CREATE TABLE IF NOT EXISTS fown (k TEXT PRIMARY KEY, mid TEXT)', 'CREATE INDEX IF NOT EXISTS fown_mid ON fown (mid)'];   // (by mid: a count reads only that freelancer's rows)
 export const FOWN_MAX = 200;   // a freelancer's days are one record; a request each, kept while the team keeps them
 
 // May this freelancer (me) write item `it`, where `cur` is the record held now (null: none)? Claims a new one.
 export function freelancerMay(team, me, it, cur) {
   if (it.s !== 'team') return false;
-  if (!team.fownMade) { team.sql.exec(FOWN); team.fownMade = true; }
+  if (!team.fownMade) { for (const q of FOWN) team.sql.exec(q); team.fownMade = true; }
   const row = team.one('SELECT mid FROM fown WHERE k = ?', it.k);
   if (row) return row.mid === me.mid;
   if (cur) return false;

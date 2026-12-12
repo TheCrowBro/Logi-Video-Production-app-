@@ -3983,6 +3983,16 @@ and the utilisation report (ideas 22 and 6, §15.12)** are worked out on the dev
 route, request, row, alarm or email of their own; linking an item or a kit to a policy is an ordinary push of that
 record. Every figure above is unchanged (+0.00).
 
+What B4b's availability and approvals add (recalculated 12 December 2026 with the same prices; one team among a
+thousand): **Crew availability and approvals (ideas 2 and 3, §15.15)** are records of the team like any other (`avail:`,
+`appr:`), sent in ordinary pushes within the write budget (§10.8); the grid, the warnings and an approval's state are
+worked out on the device, and a notice of a request is the device's own (no email). The one piece of server work is
+`fown.mjs`, for a freelancer's pushed items only: a look-up of the record's maker by key (one row read), and for a record
+not there yet a count of that freelancer's rows (an index on them: at most `FOWN_MAX`, 200, rows read) and one row
+written (two with its index), at most 200 a freelancer. Usual +0.00 (about 0.74); paid at its caps with every item of
+the day a freelancer's +0.01 (about 40, against about 83 it pays); paid worst, every item of the day a refused claim,
++1.21 (about 41, against about 83 it pays); heavy worst for writes +1.29 (about 757, against about 1,750 it pays).
+
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
 - **A room's unread count** is kept for each member and room (§9.4): a sync reads the kept counts (one row a room)
