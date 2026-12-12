@@ -220,12 +220,14 @@ function makeTeam(x) {
       } catch { return false; }
     },
     // A step of an approval (B4b, idea 3: js/org/approvals.js), signed by this device for the approval `aid`; and checked:
-    // → { mid, role } of the member whose device signed it at the head it names, or null where it does not check.
-    async apprSign(aid, s) { const { sig: _s, ...rest } = s, body = { ...rest, mid: x.mid(), did: x.me.did, hn: x.head.n }; return { ...body, sig: await x.me.sign('appr', { t: x.tid, a: aid, ...body }) }; },
-    async apprCheck(aid, s) {
+    // → { mid, role } of the member whose device signed it at the head it names, or null where it does not check. `sub`:
+    // what the request is about ({ what, ref, want, dept, mid }), signed with every step, so a step stops checking once
+    // the request names another booking, stage or asker (B4b review).
+    async apprSign(aid, s, sub) { const { sig: _s, ...rest } = s, body = { ...rest, mid: x.mid(), did: x.me.did, hn: x.head.n }; return { ...body, sig: await x.me.sign('appr', { t: x.tid, a: aid, sub, ...body }) }; },
+    async apprCheck(aid, s, sub) {
       try {
         const { sig, ...body } = s, st = await x.sync.stateAt(body.hn), mid = st && memberOf(st, body.did);
-        if (!mid || mid !== body.mid || !(await verifySig(st.members[mid].devices[body.did].sign, 'appr', { t: x.tid, a: aid, ...body }, sig))) return null;
+        if (!mid || mid !== body.mid || !(await verifySig(st.members[mid].devices[body.did].sign, 'appr', { t: x.tid, a: aid, sub, ...body }, sig))) return null;
         return { mid, role: roleOf(st, body.did) };
       } catch { return null; }
     },

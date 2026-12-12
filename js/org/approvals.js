@@ -52,14 +52,18 @@ export function mayDecide(T, a, mid, role) {
   if (mid === a.mid) return admins(T).length === 1 && isAdmin ? { ok: true, self: true } : { ok: false, own: true };
   return { ok: true };
 }
+// What a request is about, as every step of it signs it (B4b review): a step made for one booking, stage, kind,
+// department or asker does not check for another.
+export const subOf = a => ({ what: String(a.what || ''), ref: String(a.ref || ''), want: String(a.want || ''), dept: typeof a.dept === 'string' ? a.dept : null, mid: String(a.mid || '') });
+const subKey = a => JSON.stringify(subOf(a));
 // The state of a request from its steps that check → { state: 'waiting' | 'approved' | 'declined' | 'withdrawn' | 'bad', steps: [{ ...step, who, ok }] }.
 const checked = new Map();
 export async function stateOf(T, a) {
-  const steps = (Array.isArray(a.steps) ? a.steps : []).filter(isObj).slice().sort((x, y) => (Number(x.at) || 0) - (Number(y.at) || 0)), out = [];
+  const steps = (Array.isArray(a.steps) ? a.steps : []).filter(isObj).slice().sort((x, y) => (Number(x.at) || 0) - (Number(y.at) || 0)), out = [], sub = subOf(a);
   let state = 'bad';
   for (const s of steps) {
-    const key = a.id + '|' + JSON.stringify(s);   // (the whole step: one changed after it was signed is checked again)
-    let by = checked.get(key); if (by === undefined) { by = await T.apprCheck(a.id, s); checked.set(key, by); }
+    const key = a.id + '|' + subKey(a) + '|' + JSON.stringify(s);   // (the whole step and what it is about: one changed after it was signed is checked again)
+    let by = checked.get(key); if (by === undefined) { by = await T.apprCheck(a.id, s, sub); checked.set(key, by); }
     const shown = { ...s, who: by ? nameOf(T, by.mid) : 'Not confirmed', ok: !!by };
     out.push(shown); if (!by) continue;
     if (state === 'bad') { if (s.op === 'ask' && by.mid === a.mid) state = 'waiting'; continue; }
@@ -74,14 +78,15 @@ const write = (rec) => store.update(d => { const l = Array.isArray(d.approvals) 
 // A new request, its first step signed: → the request.
 export async function ask(T, { what, ref, want = '', from = '', about = '' }) {
   if (!T.plansReady) throw new Error('Not every device in the team has the newest Vdex yet.');
-  const me = T.member(T.me.mid) || {}, id = newId(), step = await T.apprSign(id, { id: newId(), op: 'ask', at: Date.now(), note: '' });
-  const rec = { id, what, ref, mid: T.me.mid, dept: Array.isArray(me.depts) && me.depts.length ? me.depts[0] : null, want, from, about, steps: [step], updatedAt: Date.now() };
+  const me = T.member(T.me.mid) || {}, id = newId(), dept = Array.isArray(me.depts) && me.depts.length ? me.depts[0] : null;
+  const step = await T.apprSign(id, { id: newId(), op: 'ask', at: Date.now(), note: '' }, subOf({ what, ref, want, dept, mid: T.me.mid }));
+  const rec = { id, what, ref, mid: T.me.mid, dept, want, from, about, steps: [step], updatedAt: Date.now() };
   write(rec); return rec;
 }
 // Approve ('yes'), decline ('no') or withdraw: one more signed step.
 export async function decide(T, a, op, note = '') {
-  const step = await T.apprSign(a.id, { id: newId(), op, at: Date.now(), note: String(note || '').slice(0, APPROVE.note) });
-  const cur = byId(a.id) || a, rec = { ...cur, steps: [...(cur.steps || []), step].slice(-APPROVE.steps), updatedAt: Date.now() };
+  const cur = byId(a.id) || a, step = await T.apprSign(a.id, { id: newId(), op, at: Date.now(), note: String(note || '').slice(0, APPROVE.note) }, subOf(cur));
+  const rec = { ...cur, steps: [...(cur.steps || []), step].slice(-APPROVE.steps), updatedAt: Date.now() };
   write(rec); await refresh(T); return rec;
 }
 
@@ -90,9 +95,10 @@ export async function decide(T, a, op, note = '') {
 // approver's device for each request waiting for them, and once a booking's request is approved puts the booking at the
 // stage asked for (the device of the approver or of the one who asked, whichever may write the booking).
 let states = new Map();
-export const stateNow = id => (states.get(id) || {}).state || '';
+// (worked out for the request as it was then: one that names something else since is not known until worked out again)
+export const stateNow = id => { const s = states.get(id), a = s && byId(id); return s && a && s.sub === subKey(a) ? s.state : ''; };
 export async function refresh(T) {
-  const next = new Map(); for (const a of list()) next.set(a.id, await stateOf(T, a));
+  const next = new Map(); for (const a of list()) next.set(a.id, { ...(await stateOf(T, a)), sub: subKey(a) });
   states = next; T._.apprState = stateNow; T._.apprRule = what => needs(T, what); T._.apprGate = (rec, old) => gate(T, rec, old);
   for (const a of list()) {
     const st = stateNow(a.id);

@@ -3782,8 +3782,11 @@ stay, written from then on by an admin or member only.
   steps: [{ id, op, mid, did, at, note, hn, sig }] }`. `ref` names the booking or the time-off span; no title is in it,
   and no sign of money: a booking's request is `what: 'confirm'` whether the stage or its costs asked for it (a freelancer
   in the team's chat holds the team's key), and a device with Money adds "its costs above the amount" on screen.
-  Each step (ask, yes, no, withdraw) is signed by its writer's device (`SIGN.appr`, over the team, the request and the
-  step: `t.apprSign`, `t.apprCheck` against the log at the head it names), so whoever writes the record next can add
+  Each step (ask, yes, no, withdraw) is signed by its writer's device (`SIGN.appr`, over the team, the request, what the
+  request is about, `sub: { what, ref, want, dept, mid }`, and the step: `t.apprSign`, `t.apprCheck` against the log at
+  the head it names), so a request rewritten to name another booking, stage or asker has no step that checks and is
+  approved by nothing (spec 275; a state worked out before is not used once the record names something else), and
+  whoever writes the record next can add
   steps but not change who decided what: a changed step no longer checks ("not confirmed" in its history) and counts
   for nothing. The state is worked out on each device from the steps that check: the first is the asker's ask, then the
   first withdraw (by the asker) or decision (by an approver) stands; a decision by someone else is kept in the history
