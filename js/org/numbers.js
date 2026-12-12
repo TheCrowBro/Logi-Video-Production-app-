@@ -50,9 +50,10 @@ function later(T, key, on) {
   try { if (l.length) localStorage.setItem(LATER(T.tid), JSON.stringify(l.slice(-200))); else localStorage.removeItem(LATER(T.tid)); } catch { /* private window: the page asks again when the document is opened */ }
 }
 const asked = new Map();
+const shownNow = () => (store.spaceShown ? store.spaceShown() : null);   // (a store from before teams has none)
 // The number for a booking's quote or invoice, once, from the server, written as the team writes numbers.
 export async function take(T, id, kind) {
-  const k = id + ':' + kind, sp = store.spaceShown();
+  const k = id + ':' + kind, sp = shownNow();
   if (Date.now() - (asked.get(k) || 0) < 5e3) return;
   const b0 = store.byId('bookings', id), doc0 = b0 && b0[kind];
   if (!isObj(doc0) || doc0.number || !T.can('money')) { later(T, k, false); return; }
@@ -63,7 +64,7 @@ export async function take(T, id, kind) {
   asked.set(k, Date.now());
   if (n == null) { later(T, k, true); return; }   // offline: a draft, which takes its number on the next sync
   later(T, k, false);
-  if (store.spaceShown() !== sp) return;
+  if (shownNow() !== sp) return;
   store.update(d => { const x = d.bookings.find(z => z.id === id), doc = x && x[kind]; if (isObj(doc) && !doc.number) { doc.number = format(d.billing || bl, kind, n, y); doc.updatedAt = x.updatedAt = Date.now(); } });
 }
 // Back online (a sync): the drafts this device saved without a number take theirs now.
