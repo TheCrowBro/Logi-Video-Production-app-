@@ -581,7 +581,9 @@ they wait for it to open.
   and the spreadsheet say from which day for each such item.
 - **Availability** (Team page → Availability; everyone but guests). **My days** marks your own days: unavailable, on
   hold for something, available, or time off, all day or the morning or afternoon, with a note. The note and what kind
-  of day it is are read only by you and the team's admins; everyone else sees busy or free. An admin can mark someone's
+  of day it is are read only by you and the team's admins; everyone else sees busy or free (except time off that needs
+  approval: everyone in the team's chat can see that those days are time off asked for, and whether it was approved,
+  because the request is kept under the team's key). An admin can mark someone's
   days for them (**Days of …**), and the record says the admin did. The grid shows people down and days across, a week
   or a month, filtered by department or role, with **B** on the days someone is already on a team booking. In the
   booking editor each crew member shows their days for the booking's dates, and adding someone who is not free asks

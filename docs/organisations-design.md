@@ -3729,7 +3729,11 @@ afternoon): unavailable, on hold for something, available, or time off asked for
   approval a time-off span waits for, busy only once approved). What kind of day it is and the note (`AVAIL.note`, 200
   characters) are sealed again inside the record: one box (`keys.js sealFor`, ECDH to the device's `dh` key, bound to
   the team, the person and the device) for each of the person's own devices and each admin device, as the log has
-  them when the record is written (at most `AVAIL.boxes`). So others see only busy or free; a device added later reads
+  them when the record is written (at most `AVAIL.boxes`). So others see only busy or free, except time off that needs
+  approval: a span's `ask` and its request (`what: 'timeoff'`, `ref`: the span) are under the team's key, so everyone
+  who holds it can tell those days are time off asked for, and its state; the privacy notice says so (spec 270; moving
+  `ask` into the box would not hide it, since the request itself names the span, and sealing requests for approvers
+  only would cost a box per approver device on every step); a device added later reads
   the kinds and notes once the person (or an admin) saves again. Spans that ended more than 60 days ago are dropped on
   the next save; at most 500 spans.
 - **Who writes it.** Only the person's own devices or an admin's (`envelope.js`: an `avail` record whose id is not the

@@ -29,6 +29,11 @@ async function pure() {
   const bad = { 'a date that is not one': { id: 'm', days: [{ id: 's', from: '2030-02-30', to: '2030-03-01' }] }, 'a part of a day it does not know': { id: 'm', days: [{ id: 's', from: '2030-01-01', to: '2030-01-01', part: 'night' }] }, 'spans without ids': { id: 'm', days: [{ from: '2030-01-01', to: '2030-01-01' }] }, 'a box that is not text': { id: 'm', box: { d: 5 } }, 'too many spans': { id: 'm', days: Array.from({ length: 501 }, (_, i) => ({ id: 's' + i, from: '2030-01-01', to: '2030-01-01' })) } };
   const let_ = Object.keys(bad).filter(k => shape.check('avail', bad[k]).ok);
   ok('a record that would break a page is refused', !let_.length, let_);
+  // (B4b review) a span of time off asked for names its request in the open, and the request says what it is about: so
+  // everyone with the team's key can tell time off from other busy days. The privacy notice says so.
+  const priv = fs.readFileSync(path.join(ROOT, 'org-privacy.html'), 'utf8'), para = (priv.match(/<p data-p="availability">([\s\S]*?)<\/p>/) || [])[1] || '';
+  const open = /\.\.\.\(e\.ask \? \{ ask: e\.ask \} : \{\}\)/.test(fs.readFileSync(path.join(ROOT, 'js/org/avail.js'), 'utf8'));
+  ok('the privacy notice says that time off asked for, and its dates, can be seen by everyone who holds the team\'s key', !open || /time off[^.]*(and when|its dates)[^.]*everyone who holds the team's key|everyone who holds the team's key[^.]*time off/.test(para.replace(/<[^>]+>/g, '')), para.slice(0, 600));
   const old = await older();
   ok('an older Vdex refuses a record of days (a kind it does not know): so none may be written before every device reads them', old.shape.check('avail', good).ok === false && old.shape.check('avail', good).why === 'kind');
   // two devices offline: spans of both kept; the boxes are the later side's, with no notice
