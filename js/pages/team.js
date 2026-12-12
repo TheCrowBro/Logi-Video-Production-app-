@@ -65,6 +65,7 @@ export const team = {
       part('members', () => (outside() ? null : M.membersCard(T, all))),
       outside() ? null : deptSlot(T, offs),
       outside() ? null : reportSlot(T, offs),
+      projectSlot(T, offs),
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -127,6 +128,14 @@ function deptSlot(T, offs) {
 function reportSlot(T, offs) {
   const el = h('div', { class: 'org-report-slot', 'data-part': 'reports' });
   import('../org/reports.js').then(r => { offs.push(r.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Projects (B4a, idea 5: js/org/projects.js), fetched only when the Team page opens. A freelancer's or guest's card shows
+// only the projects of the bookings shared with them (and nothing when there are none).
+function projectSlot(T, offs) {
+  const el = h('div', { class: 'org-proj-slot', 'data-part': 'projects' });
+  import('../org/projects.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

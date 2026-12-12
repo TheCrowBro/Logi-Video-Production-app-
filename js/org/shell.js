@@ -301,7 +301,9 @@ function hook(what, ...a) {
       const u = room ? unread(room) : { n: 0 };
       // (a department's people onto its crew: B2, idea 8, while the team has departments and this member has Crew)
       const dep = team.depts && team.depts().length && team.can('crew') && team.can('edit') ? h('button', { class: 'btn ghost org-dept-add', type: 'button', onclick: () => import('./depts.js').then(d => d.addSheet(team, b), () => toast('Departments ' + MISSING)) }, 'Add a department') : null;
-      root.append(h('div', { class: 'org-booking' }, line, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
+      const proj = h('div', { class: 'org-proj-slot' }), T0 = team;   // (its project: B4a, idea 5)
+      if (store.db.projects && store.db.projects.length) import('./projects.js').then(P => { if (team === T0) proj.replaceChildren(P.line(T0, b) || ''); }, () => {});
+      root.append(h('div', { class: 'org-booking' }, line, proj, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
       clashOn(root, b);
     } else if (what === 'gear') {
       // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
@@ -313,12 +315,20 @@ function hook(what, ...a) {
       upkeep(m => { if (team === T) (what === 'gear-card' ? m.cardBits(T, a[0], el) : what === 'gear-page' ? m.notice(T, el) : m.lineBits(T, a[0], a[1], el)); });
       return el;
     }
+    else if (what === 'booking-fields') return projectFields(a[0]);   // the booking editor's Project (B4a, idea 5)
     else if (what === 'send-defaults') return team.sendDefaults ? team.sendDefaults()[a[0]] || {} : {};   // what a send starts with in a team ('share': Share with crew)
     else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
     }
   } catch (e) { console.warn('org:', e); }
+}
+// The booking editor's Project select (B4a, idea 5: js/org/projects.js): it must answer at once, so it is drawn here
+// from the team's projects as this device holds them; none while there are none, or this member may not write them.
+function projectFields(b) {
+  if (!store.db.projects || !store.db.projects.length) return [];
+  const P = store.db.projects.filter(p => p && p.id && (p.status !== 'Archived' || p.id === (b && b.projectId)));
+  return P.length && team.plansReady !== false && team.can('bookings') && team.can('edit') && (team.me.role === 'admin' || team.me.role === 'member') ? [{ key: 'projectId', label: 'In project', type: 'select', options: [['', 'No project'], ...P.map(p => [p.id, p.name])], missing: 'A project you cannot see', hint: 'Group this booking with others: a series, a campaign, a production over several days.' }] : [];
 }
 // Double-booking warnings (B3, idea 14: js/org/clash.js), fetched as the team opens: on a booking's page, after its
 // summary; and before the booking editor saves. Until the module has come, Save waits for it.

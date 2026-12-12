@@ -783,8 +783,9 @@ async function barGroup(browser, org, admin) {
 // bookings.js for a fix of B3b's (Change it reopens the editor on the booking as saved, with what was typed); + 72 gear.js
 // for another (serviceState: a team's retired item is due for no service); + 1747 bookings.js, + 2873 callsheet.js and + 95
 // workflow.js for Vdex 1.7.12 (colour palettes); + 216 bookings.js and + 208 callsheet.js for its fix (a palettes file that
-// failed is asked for again under another address).
-const BASE = { 'js/pages/bookings.js': 38963, 'js/pages/gear.js': 20722, 'js/pages/venues.js': 9744, 'js/callsheet.js': 41061, 'js/workflow.js': 47381 };
+// failed is asked for again under another address); + 84 bookings.js for B4a (the booking editor asks a team's shell for its
+// In project field: one call, window.logiHook('booking-fields'), which only a team's shell answers).
+const BASE = { 'js/pages/bookings.js': 39047, 'js/pages/gear.js': 20722, 'js/pages/venues.js': 9744, 'js/callsheet.js': 41061, 'js/workflow.js': 47381 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

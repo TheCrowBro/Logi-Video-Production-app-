@@ -3739,6 +3739,30 @@ The admin chooses which parts are ticked to begin with when anyone in the team s
   one field changed to two values noted to settle (Use theirs / Keep mine) as any record's. A booking joins or leaves a
   project by its own `projectId`, so moving bookings never conflicts on the project record.
 
+**The Projects card and a project's sheet** (`js/org/projects.js` + `projects.css`, spec 261), fetched by `import()`
+when the Team page opens (`team.js` `projectSlot`); worked out on the device from the team's records it holds, no
+request:
+
+- **The card** lists the projects (the archived behind **Show archived (n)**), each a button with its colour, name,
+  status, client, date span (its bookings' days), bookings, and the people and items across them (counted only where the
+  device holds Crew or Equipment). **New project** (admin, members with Bookings, while the team takes changes and
+  `plansReady`; else a line says every device must update first).
+- **A project's sheet**: its bookings in date order (each with Open and Take out), **Add bookings…** (a find box and
+  ticks; a booking in another project says which, and moves), **Day by day** (who and what is on which day; a crew card
+  or item this device cannot open is counted as "other"), its notes, its **Files and links** (labelled web addresses:
+  the team's shared files live in its chats and in each member's cloud, so a project points to them; only `http(s)` is
+  kept or opened), and **Totals**: bookings, days, crew days (each person on each day), and only on a device holding
+  Money what was quoted and invoiced (js/money.js `totals`). A cancelled booking counts for none of them.
+- **Edit** (name, client, status, colour as named radio buttons, notes, links) and **Delete** (its bookings stay, in no
+  project). **Archive the project…** sets its status to Archived and offers to archive its bookings too: each is marked
+  Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each;
+  **Only the project** leaves them as they are. The 12-month archive (§14) stays the Archive card's.
+- **From the booking.** The booking editor asks the shell for its fields (`window.logiHook('booking-fields', b)`, one
+  call in `js/pages/bookings.js`, 84 start-up bytes: spec 50's `START_BYTES` and spec 134's BASE raised with a note);
+  only a team's shell answers, with **In project** (No project, or each project not archived) for one who may write
+  projects, at once from `store.db.projects` (shell.js `projectFields`). The booking's page (the shell's existing
+  `booking` hook, no start-up bytes) names its project with a button to open it, or offers **Add to a project…**.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
