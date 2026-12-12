@@ -19,6 +19,13 @@ export function freelancerMay(team, me, it, cur) {
   team.sql.exec('INSERT INTO fown VALUES (?, ?)', it.k, me.mid);
   return true;
 }
+// An admin's device writes a freelancer's days for them (`own`: their member id, B4b review): the record is theirs from
+// then on, whoever made it first (a freelancer who wrote another's days before them no longer holds them).
+export function fownGive(team, k, mid) {
+  made(team);
+  const row = team.one('SELECT mid FROM fown WHERE k = ?', k);   // (written only when it changes: one row read a push otherwise)
+  if (!row || row.mid !== mid) team.sql.exec('INSERT OR REPLACE INTO fown VALUES (?, ?)', k, mid);
+}
 const made = team => { if (!team.fownMade) { for (const q of FOWN) team.sql.exec(q); team.fownMade = true; } };
 // A freelancer who leaves (or becomes a member): their rows go (their records stay, and only an admin or member may write
 // them then); the team deleted: all of them (mid absent).

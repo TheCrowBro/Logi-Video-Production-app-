@@ -26,7 +26,7 @@ import { usageOps } from './usage.mjs';
 import { shareOps } from './shares.mjs';
 import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
-import { freelancerMay, fownForget } from './fown.mjs'; // what a freelancer may write (B4b)
+import { freelancerMay, fownForget, fownGive } from './fown.mjs'; // what a freelancer may write (B4b)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -907,6 +907,7 @@ export class Team {
         }
         const c = (this.c += 1);
         this.sql.exec('INSERT OR REPLACE INTO recs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', it.s, it.k, it.ver, it.e, it.f, ct.length, c, t, ct);
+        if (me.admin && it.s === 'team' && typeof it.own === 'string' && me.st.members[it.own] && me.st.members[it.own].role === 'freelancer' && me.st.members[it.own].state !== 'gone') fownGive(this, it.k, it.own); // (an admin's write of a freelancer's days: theirs, B4b review)
         delta += ct.length - (cur ? cur.size : 0); scopes.add(it.s);
         results.push({ ok: true, c });
       } catch (e) { if (!(e instanceof Refusal)) throw e; results.push({ error: e.code, ...e.extra }); }

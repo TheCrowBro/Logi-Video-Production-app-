@@ -3753,7 +3753,11 @@ read a record's kind, so it keeps a freelancer to the records they made (`cloudf
 key and the freelancer's id, one row each): a record of the team's key that is not there yet may be made (at most 200 for
 one freelancer), and one they made may be written again; any other is refused `forbidden`, so a freelancer never
 overwrites a record anyone else wrote, even by calling the server directly. Every device still checks kind and writer. A
-freelancer without the team's key is told their admin marks their days (an admin may write anyone's). A freelancer's rows
+freelancer without the team's key is told their admin marks their days (an admin may write anyone's). An admin's write
+of a freelancer's days names them to the server (`own` on the push item, `outbox.js ownOf`; `fownGive`), which makes the
+record theirs: so a freelancer in the chat who works out another freelancer's record key from the team's blind key and
+writes it first does not lock that person out for good: every device refuses the record as `writer`, and the admin's
+Availability card writes it back, empty, for its person (`avail.js repair`; spec 271). A freelancer's rows
 go when they leave or are removed, and all of them with the team (`fownForget`; privacy notice `t-fown`); their records
 stay, written from then on by an admin or member only.
 
@@ -4015,7 +4019,8 @@ thousand): **Crew availability and approvals (ideas 2 and 3, §15.15)** are reco
 worked out on the device, and a notice of a request is the device's own (no email). The one piece of server work is
 `fown.mjs`, for a freelancer's pushed items only: a look-up of the record's maker by key (one row read), and for a record
 not there yet a count of that freelancer's rows (an index on them: at most `FOWN_MAX`, 200, rows read) and one row
-written (two with its index), at most 200 a freelancer. Usual +0.00 (about 0.74); paid at its caps with every item of
+written (two with its index), at most 200 a freelancer; and for an admin's push of a freelancer's days (`fownGive`,
+§15.15) a look-up by key, written only when the record's freelancer changes (the same +0.01 at the caps). Usual +0.00 (about 0.74); paid at its caps with every item of
 the day a freelancer's +0.01 (about 40, against about 83 it pays); paid worst, every item of the day a refused claim,
 +1.21 (about 41, against about 83 it pays); heavy worst for writes +1.29 (about 757, against about 1,750 it pays).
 

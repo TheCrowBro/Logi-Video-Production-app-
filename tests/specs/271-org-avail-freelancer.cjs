@@ -63,13 +63,36 @@ const until = async (fn, ms = 30000) => { const end = Date.now() + ms; for (;;) 
     await a.page.evaluate(async gm => { await O.A.save(O.team, gm, [{ from: '2030-03-09', kind: 'unavailable', note: 'TEAM-SECRET marked by the admin' }]); await O.settle(); }, gm);
     const gOnA = await a.page.evaluate(gm => O.A.dayOf(O.A.recordOf(O.team, gm), '2030-03-09'), gm);
     ok('…and the admin marks them for them', gOnA === 'busy', gOnA);
+    // (B4b review) a freelancer who writes another freelancer's days first (their record's key, worked out from the team's
+    // blind key) does not lock that person out for good: the admin's device writes it back for them, and it is theirs
+    const h = await B.device(browser), hm = await joinAs(org, a, h, 'hal.avf@example.com', { role: 'freelancer', chat: true });
+    await h.page.evaluate(async () => { O.A = await import('./js/org/avail.js'); });
+    await until(async () => { await pull(h); return h.page.evaluate(() => O.team.plansReady && !!O.team._.ring.team); });
+    const squat = await f.page.evaluate(async hm => {
+      await O.sync.pull(O.team); await O.settle();
+      const x = O.team._, rid = 'avail:' + hm, body = { id: hm, days: [], updatedAt: Date.now() };
+      x.local.set(rid, { body, text: x.sync.text('avail', body), base: null, at: Date.now() });
+      await O.outbox.record(O.team, rid); await new Promise(r => setTimeout(r, 1500));
+      const it = [...x.items.values()].find(i => i.rid === rid), k = x.ridKey.get(rid);
+      return { ver: k && x.rows.get(k) ? x.rows.get(k).ver : 0, error: it ? it.error : '' };
+    }, hm);
+    const saveH = () => h.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); try { await O.A.save(O.team, O.team.me.mid, [{ from: '2030-04-01', kind: 'unavailable', note: 'TEAM-SECRET hal away' }]); await O.settle(); await new Promise(r => setTimeout(r, 1200)); const x = O.team._, it = [...x.items.values()].find(i => i.rid === 'avail:' + O.team.me.mid); return { error: it ? it.error : '', left: O.team.pending().n }; } catch (e) { return { err: e.message }; } });
+    const blocked = await saveH();
+    ok('(the squat: the server took another freelancer\'s write of hal\'s days first, and hal\'s own is refused)', squat.ver >= 1 && /forbidden/.test(blocked.error || ''), [squat, blocked]);
+    await a.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); await O.A.repair(O.team); await O.settle(); await new Promise(r => setTimeout(r, 800)); });
+    await h.page.evaluate(async () => { for (const i of O.team.notSaved()) if (i.rid === 'avail:' + O.team.me.mid) await O.team.discard(i.id); await O.settle(); });
+    const freed = await saveH();
+    ok('a freelancer\'s days written first by another freelancer: the admin\'s device writes them back for them, and they can mark their days again', !freed.err && !freed.error && freed.left === 0, freed);
+    const again = await f.page.evaluate(async hm => { await O.sync.pull(O.team); await O.settle(); const x = O.team._, rid = 'avail:' + hm, row = x.rows.get(x.ridKey.get(rid)), on = row.bad && row.bad.ver > row.ver ? row.bad : row; const body = { id: hm, days: [], updatedAt: Date.now() }; x.local.set(rid, { body, text: x.sync.text('avail', body), base: { ver: on.ver, body: null }, at: Date.now() }); await O.outbox.record(O.team, rid); await new Promise(r => setTimeout(r, 1500)); const it = [...x.items.values()].find(i => i.rid === rid); return it ? it.error : ''; }, hm);
+    ok('…and the squatter can no longer write them', /forbidden/.test(again), again);
+
     // the server's list of what the freelancer made goes when they leave (org-privacy.html: t-fown)
     const tid = await a.page.evaluate(() => O.team.tid);
     const before = ((await org.peek({ team: tid })).count || {}).fown || 0;
-    await a.page.evaluate(async fm => { await O.team.admin.remove(fm); await O.settle(); }, fm);
+    await a.page.evaluate(async ms => { for (const m of ms) { await O.team.admin.remove(m); await O.settle(); } }, [fm, hm, gm]);   // (g's row: the admin marked g's days, which names g to the server)
     const after = await until(async () => { const n = ((await org.peek({ team: tid })).count || {}).fown; return n === 0 ? 'gone' : false; }, 10000);
     ok('the server\'s rows of what a freelancer made go when they are removed', before >= 1 && after === 'gone', { before, after });
-    for (const d of [a, b, f, g]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
+    for (const d of [a, b, f, g, h]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));
   } finally {

@@ -111,3 +111,18 @@ export async function save(team, mid, list) {
   store.update(d => { const l = Array.isArray(d.availability) ? d.availability : (d.availability = []); const i = l.findIndex(r => r && r.id === mid); if (i >= 0) l[i] = rec; else l.push(rec); });
   return rec;
 }
+// A freelancer's days written first by someone else (B4b review: another freelancer in the team's chat works out the
+// record's key from the team's blind key and writes it before them; every device refuses it as `writer`, and the server
+// held it as the squatter's, so the person could never mark their days). An admin's device writes such a record back,
+// empty, for its person: an admin's write of a freelancer's days names them to the server (outbox `own`), which makes
+// the record theirs. Asked by the Availability card on an admin's device. → how many it wrote.
+export async function repair(team) {
+  const x = team._; if (team.me.role !== 'admin' || !team.apprReady || !x.ring.team) return 0;
+  const { blindOf } = await import('./keys.js'); let n = 0;
+  for (const m of team.members()) {
+    if (m.role !== 'freelancer' || m.state === 'gone') continue;
+    const rid = 'avail:' + m.mid, k = x.ridKey.get(rid) || await blindOf(x.ring.team.blind, rid), row = x.rows.get(k);
+    if (row && !row.ok && row.bad && row.bad.why === 'writer' && !x.local.has(rid)) { await save(team, m.mid, []); n++; }
+  }
+  return n;
+}

@@ -42,6 +42,7 @@ const monthLen = d => { const [y, m] = d.split('-').map(Number); return new Date
 export function card(el, T) {
   css('avail');
   if (!start) start = monday(A.today());
+  if (T.me.role === 'admin') A.repair(T).catch(() => {});   // (a freelancer's days someone else wrote first: B4b review)
   const draw = async () => {
     const from = span === 'week' ? monday(start) : firstOfMonth(start), n = span === 'week' ? 7 : monthLen(from), ds = days(from, n), to = ds[ds.length - 1];
     let ps = people(T);

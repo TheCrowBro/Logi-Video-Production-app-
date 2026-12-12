@@ -320,6 +320,9 @@ async function doDrain(x) {
   }
 }
 function again(x) { const ms = TIMES.outboxRetryMs[Math.min(x.tries, TIMES.outboxRetryMs.length - 1)]; x.tries++; clearTimeout(x.timer); x.timer = setTimeout(() => { if (cur && cur._ === x) kick(cur); }, ms); }
+// An admin's write of a freelancer's days names the freelancer (B4b review: cloudflare/org/fown.mjs), so the record is
+// theirs to write on the server, even where someone else wrote it first.
+const ownOf = (x, role, kind, body) => { const m = kind === 'avail' && role === 'admin' && body && typeof body.id === 'string' ? x.state.members[body.id] : null; return m && m.role === 'freelancer' && m.state !== 'gone' ? { own: body.id } : {}; };
 async function pushRecords(x) {
   let any = false;
   for (let round = 0; round < 12; round++) {
@@ -336,7 +339,7 @@ async function pushRecords(x) {
       try { sealed = await sealRecord({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, rid, ver: (on ? on.ver : 0) + 1, pv: on ? await pvOf(on.ct) : '', body: loc.body, at }); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; await fail(x, rid, e.code === 'size' ? 'too-large' : e.code); continue; }
       if (batch.length && bytes + sealed.ct.length > LIMITS.pushBytes) break;
       bytes += sealed.ct.length;
-      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0 }, was: !on ? null : on.ok ? on.body : undefined });
+      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0, ...ownOf(x, role, kind, loc.body) }, was: !on ? null : on.ok ? on.body : undefined });
       if (batch.length >= LIMITS.pushItems) break;
     }
     if (!batch.length) break;
