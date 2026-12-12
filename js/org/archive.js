@@ -658,7 +658,7 @@ export function card(el, opts = {}) {
 }
 
 /* -------------------------------------------------- Download everything -------------------------------------------------- */
-const LIST_WORDS = { bookings: 'bookings', crew: 'crew', gear: 'equipment', kits: 'kits', venues: 'venues', insurance: 'insurance policies', logs: 'timecode logs', projectTemplates: 'job types', myRoles: 'crew roles' };
+const LIST_WORDS = { bookings: 'bookings', crew: 'crew', gear: 'equipment', kits: 'kits', venues: 'venues', insurance: 'insurance policies', logs: 'timecode logs', projectTemplates: 'job types', myRoles: 'crew roles', projects: 'projects', teamTemplates: 'team templates' }; // (projects, teamTemplates: B4a)
 const SINGLE_WORDS = { templates: 'checklist templates', billing: 'invoice and quote settings', priceList: 'the price list' };
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
 // team.json: what this member holds, in the shape of a Vdex backup. A list of a page they do not have is left out
