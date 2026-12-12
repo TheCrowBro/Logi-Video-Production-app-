@@ -923,10 +923,16 @@ export class Team {
     if (b.kind !== 'quote' && b.kind !== 'invoice') refuse('bad-request');
     if (!me.scopes.includes('money')) refuse('forbidden');
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
-    const cur = (this.one('SELECT n FROM num WHERE kind = ?', b.kind) || { n: 0 }).n;
+    // (B4c, idea 7: `y`, a year, for a team whose numbers start again at 1 each year: a counter of its own for that year;
+    // `peek`, where the counter stands, taking nothing, for the admins' list of numbers. The server learns a count, never
+    // a document.)
+    if (b.y !== undefined && !(isInt(b.y) && b.y >= 2000 && b.y <= 2200)) refuse('bad-request');
+    const key = b.y === undefined ? b.kind : b.kind + ':' + b.y;
+    const cur = (this.one('SELECT n FROM num WHERE kind = ?', key) || { n: 0 }).n;
+    if (b.peek === true) return { n: cur };
     let n = cur + 1;
     if (b.set !== undefined) { if (!me.admin) refuse('forbidden'); if (!isInt(b.set) || b.set < cur || b.set > 1e12) refuse('bad-request'); n = b.set; } // where the counter stands: never backwards
-    this.sql.exec('INSERT OR REPLACE INTO num VALUES (?, ?)', b.kind, n);
+    this.sql.exec('INSERT OR REPLACE INTO num VALUES (?, ?)', key, n);
     return { n };
   }
 

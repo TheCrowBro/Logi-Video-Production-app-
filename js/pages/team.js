@@ -66,6 +66,7 @@ export const team = {
       outside() ? null : deptSlot(T, offs),
       outside() ? null : reportSlot(T, offs),
       outside() ? null : rateSlot(T, offs),   // (B4c: rate cards, only with Money)
+      outside() ? null : numberSlot(T, offs),   // (B4c: quote and invoice numbers, the admins')
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -136,6 +137,14 @@ function reportSlot(T, offs) {
 function rateSlot(T, offs) {
   const el = h('div', { class: 'org-rate-slot', 'data-part': 'rates' });
   import('../org/rates-ui.js').then(r => { offs.push(r.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Quote and invoice numbers (B4c, idea 7: js/org/numbers.js), fetched only when the Team page opens; shown to admins with
+// Money.
+function numberSlot(T, offs) {
+  const el = h('div', { class: 'org-num-slot', 'data-part': 'numbers' });
+  import('../org/numbers.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

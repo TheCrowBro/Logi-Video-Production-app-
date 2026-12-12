@@ -7,3 +7,8 @@
 .org-rate-rows { list-style: none; padding: 0; margin: 0; }
 .org-rate-rows li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .org-rate p { overflow-wrap: anywhere; }
+/* Quote and invoice numbers (B4c: js/org/numbers.js). */
+.org-num-list { padding: 0; margin: 8px 0; list-style: none; max-height: 22em; overflow: auto; }
+.org-num-list li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.org-num-gap strong { color: var(--muted); }
+.org-num-void { color: var(--danger); font-style: normal; font-weight: 600; }

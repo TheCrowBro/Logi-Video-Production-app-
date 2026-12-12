@@ -319,12 +319,23 @@ function hook(what, ...a) {
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
     }
     else if (what === 'rate-lines' || what === 'hire-rate') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
+    else if (what === 'take-number') { const T = team; return import('./numbers.js').then(m => (team === T ? m.take(T, a[0], a[1]) : null)); }   // a document's number, as the team writes them (B4c)
+    else if (what === 'doc-delete') return voidDoc(...a);   // a numbered invoice is made void, never deleted (B4c)
   } catch (e) { console.warn('org:', e); }
 }
 // Rate cards (B4c, idea 7: js/org/rates.js), fetched as the team opens when it has any: a booking's suggested quote and
 // invoice lines priced from its card ('rate-lines' (b, lines, days) → the lines), and a person hired onto a booking with
 // no rate typed offered their role's rate ('hire-rate' (b, values) → the values with the rate, or null). Only with Money;
 // until the module has come, nothing is priced (the lines stay as Vdex suggests them, and stay editable either way).
+// A team's invoice that has a number is never deleted (B4c, idea 7: js/org/numbers.js): Delete makes it void, and it keeps
+// its number, so no number is ever missing without a reason. → true when that was done (js/money.js then stops).
+function voidDoc(b, kind, cur) {
+  if (kind !== 'invoice' || !b || !cur || !cur.number || cur.status === 'Void') return false;
+  if (!confirm(`Invoice ${cur.number} has a number, so it stays, marked void: its number is never used again. Make it void?`)) return true;
+  store.update(d => { const x = d.bookings.find(y => y.id === b.id), doc = x && x.invoice; if (doc) { doc.status = 'Void'; doc.voidAt = doc.updatedAt = x.updatedAt = Date.now(); } });
+  toast(`Invoice ${cur.number} is void. It keeps its number.`);
+  return true;
+}
 let ratesMod = null;
 const ratesLoad = () => (store.db.rateCards && store.db.rateCards.length && !ratesMod ? import('./rates.js').then(m => { ratesMod = m; }, () => {}) : Promise.resolve());
 function rateHook(what, b, x, days) {
@@ -541,6 +552,7 @@ export async function open(t, { front = false } = {}) {
     const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => { clearInterval(timer); clearTimeout(soon); });
     fetchParts(t); clashLoad().catch(() => {});
     ratesLoad(); offs.push(t.on('change', () => { if (!ratesMod) ratesLoad(); }));   // (the team's rate cards, once it has any: B4c)
+    offs.push(t.on('sync', () => { try { if (localStorage.getItem('vdex-org-numlater:' + t.tid)) import('./numbers.js').then(m => { if (team === t && shown()) m.catchUp(t); }, () => {}); } catch { /* no storage */ } }));   // (drafts saved offline take their numbers: B4c)
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to

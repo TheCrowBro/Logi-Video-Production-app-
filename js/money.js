@@ -45,6 +45,7 @@ export function nextNumber(kind) {
 // and gets its number here once the server answers.
 const asked = new Map();
 async function takeNumber(id, kind) {
+  const own = window.logiHook && window.logiHook('take-number', id, kind); if (own) return own; // (a team's number format, B4c)
   const k = id + kind, sp = spaceShown(), t = window.vdexTeam && window.vdexTeam.team;
   if (!t || Date.now() - (asked.get(k) || 0) < 5e3) return;
   asked.set(k, Infinity);
@@ -189,7 +190,7 @@ export function editMoney(b, kind, onDone, preset) {
       { key: 'notes', label: kind === 'quote' ? 'What is included / notes' : 'Payment terms / notes', type: 'textarea', rows: 3 },
     ],
     onSave: v => { saveDoc(b.id, kind, { ...values, ...v, lines: (v.lines || []).map(l => ({ ...l, id: l.id || uid() })) }); toast(`${K.label} saved`); onDone && onDone(); },
-    onDelete: cur ? () => { update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x[kind]; x[kind + 'GoneAt'] = x.updatedAt = Date.now(); } }); toast(`${K.label} removed`); onDone && onDone(); } : null,
+    onDelete: cur ? () => { if (window.logiHook && window.logiHook('doc-delete', b, kind, cur)) return onDone && onDone(); /* (B4c: void) */ update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x[kind]; x[kind + 'GoneAt'] = x.updatedAt = Date.now(); } }); toast(`${K.label} removed`); onDone && onDone(); } : null,
   });
 }
 
