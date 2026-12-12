@@ -72,6 +72,8 @@ export const ROUTES = freeze({
   keep: '/t/:t/keep',                   // GET   how long the team keeps chat, files and archived notes; POST admin, signed: sets it (B1)
   activity: '/t/:t/activity',           // GET   admin: the activity log, a page of sealed entries; POST admin: the activity key, sealed for admin devices (B2, idea 9)
   end: '/t/:t/end',                     // POST  admin: delete the team
+  feed: '/t/:t/feed',                   // GET   this member's calendar feed: on or off; POST { do: 'on' | 'renew' | 'put' | 'off' } (B4c, idea 17)
+  cal: '/cal/:t/:k',                    // GET   a member's calendar feed, for a calendar app: text the member's own device wrote, by its secret address (B4c)
 });
 export const route = (name, params = {}) => PREFIX + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => encodeURIComponent(String(params[k])));
 // What the service worker and the Worker's asset rule leave to the server (tools/site-files.mjs WORKER_ROUTES).
@@ -168,6 +170,11 @@ export const PLAN_READS = 5;
 // or a category of equipment by its name), the rates a row may carry (day, half day, hour, overtime hour, kit fee), and
 // how much a card holds. One card is the team's default; others name the clients they are for.
 export const RATES = freeze({ what: ['role', 'gear', 'cat'], units: ['day', 'half', 'hour', 'ot', 'kit'], rows: 500, clients: 200, name: 80 });
+// A person's own calendar feed (B4c, idea 17: js/org/feed.js, cloudflare/org/feeds.mjs): an address with a long random
+// secret (`key` b64u characters) that a calendar app subscribes to. The person's own device writes its text, readable,
+// on the team's server: at most `bytes`, `putsDay` writes a day; the server serves it `getsHour` and `getsDay` times
+// per feed, and a requester that asks for addresses that are no feed is stopped after `missesHour` in an hour.
+export const FEED = freeze({ key: 43, bytes: 256 * 1024, putsDay: 48, getsHour: 60, getsDay: 600, missesHour: 20, events: 1000, fields: ['title', 'place', 'call', 'notes', 'holds'] });
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)

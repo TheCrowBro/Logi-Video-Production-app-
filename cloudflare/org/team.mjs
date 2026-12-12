@@ -26,6 +26,7 @@ import { usageOps } from './usage.mjs';
 import { shareOps } from './shares.mjs';
 import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
+import { feedOps, feedForget } from './feeds.mjs'; // a person's own calendar feed (B4c, idea 17)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -565,6 +566,7 @@ export class Team {
           tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', mid); this.dropShares(mid); }); // (their read marks and kept counts go with them, and what was shared with them: B2)
           after.push(() => this.bye(a => a.mid === mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: op === 'remove' ? 'removed' : 'left' }));
+          tx.push(() => feedForget(this, mid)); // (their calendar feed goes with them: B4c, feeds.mjs)
         } else if (op === 'pages') {
           const m = st.members[body.mid], nm = next.members[body.mid], lost = scopesFor(m.role, m.pages, m.chat).filter(sc => !scopesFor(nm.role, nm.pages, nm.chat).includes(sc)), ids = [...Object.keys(m.devices), 'link:' + body.mid];
           // A change of role (B2): a guest made anything else takes a seat; anyone made a guest is one of the few.
@@ -1187,6 +1189,7 @@ export class Team {
     for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest', 'shares']) this.sql.exec('DELETE FROM ' + table);
     forgetChecks(this); // what the weekly licence check kept
     this.actForget(); // the activity log (activity.mjs)
+    feedForget(this); // every calendar feed (B4c: feeds.mjs)
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
@@ -1334,3 +1337,4 @@ Object.assign(Team.prototype, shareOps); // (B2: shares.mjs)
 Object.assign(Team.prototype, digestOps);
 // The admin activity log (B2, idea 9): GET/POST …/activity, the entries that come with writes, and the alarm's part, in activity.mjs.
 Object.assign(Team.prototype, actOps);
+Object.assign(Team.prototype, feedOps); // (B4c: feeds.mjs)

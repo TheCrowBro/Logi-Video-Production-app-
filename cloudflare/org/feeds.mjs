@@ -1,0 +1,92 @@
+// Vdex for Organisations, the server: a person's own calendar feed (B4c, idea 17; docs/organisations-design.md §15.16).
+// A calendar app (Google, Apple, Outlook) subscribes to an address and reads it now and then; it cannot open what a
+// team's devices seal, so a feed is the one thing of a team the server keeps readable. It is the person's choice and
+// theirs alone: off until they turn it on (with a warning that says this), written only by their own device, of their
+// own bookings, shifts, call times and holds, with only the fields they chose (by default a title and the times). The
+// address carries a long random secret (FEED.key characters, 256 bits), which the server keeps only as a hash: it can
+// serve the feed to whoever has the address, and cannot make the address again. Renew gives a new secret (the old
+// address stops at once); Off deletes the feed; leaving or being removed from the team deletes it, and the team's
+// deletion deletes it with everything else. Served with no-store, so no cache keeps a copy, and within limits: a feed
+// is read at most FEED.getsHour times an hour and FEED.getsDay a day, a requester who asks for addresses that are no
+// feed is stopped after FEED.missesHour in an hour, and a member writes their feed at most FEED.putsDay times a day,
+// FEED.bytes at most. These are methods of the Team object (team.mjs adds them to its prototype), and the Worker's
+// handler for the public address, kept here so the team's own file changes little.
+import { now, limit, refuse, team as inTeam, no, dayOf, untilTomorrow } from './secrets.mjs';
+import { FEED } from '../../js/org/proto.js';
+import { b64u, utf8 } from '../../js/org/keys.js';
+
+const MID = /^m_[A-Za-z0-9_-]{16}$/;
+const KH = /^[A-Za-z0-9_-]{43}$/;
+const BAD_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/;
+const hashOf = async k => b64u.enc(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8('vdex-org feed v1\n' + k))));
+const bounded = (map, max = 20000) => { if (map.size > max) map.clear(); return map; };
+// A feed's text as a calendar app reads it: a calendar, of plain text lines, within the size.
+export function feedTextOk(text) {
+  if (typeof text !== 'string' || !text.length) return false;
+  if (utf8(text).length > limit('feedBytes', FEED.bytes)) return false;
+  if (BAD_CHARS.test(text)) return false;
+  return /^BEGIN:VCALENDAR\r?\n/.test(text) && /\r?\nEND:VCALENDAR\r?\n?$/.test(text);
+}
+const state = r => ({ on: !!r, at: r ? r.at : 0, size: r && r.text ? utf8(r.text).length : 0 });
+
+export const feedOps = {
+  feedTable() { this.sql.exec('CREATE TABLE IF NOT EXISTS feeds (mid TEXT PRIMARY KEY, kh TEXT UNIQUE, text TEXT, at INTEGER, day TEXT, n INTEGER)'); },
+  // GET /t/:t/feed → { feed: { on, at, size } } for this device's member. POST { do: 'on' | 'renew' } → the same and `k`,
+  // the new secret (shown once, to this device: the server keeps only its hash); { do: 'put', text } the feed's text;
+  // { do: 'off' } deletes it (never refused).
+  async op_feed(b, x) {
+    const me = this.count(this.device(x)); this.feedTable();
+    const row = () => this.one('SELECT mid, kh, text, at, day, n FROM feeds WHERE mid = ?', me.mid);
+    if (b.do === undefined) return { feed: state(row()) };
+    if (b.do === 'off') { this.sql.exec('DELETE FROM feeds WHERE mid = ?', me.mid); return { feed: state(null) }; }
+    if (!['on', 'renew', 'put'].includes(b.do)) refuse('bad-request');
+    const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
+    const t = now(), day = dayOf(t), cur = row(), n = cur && cur.day === day ? cur.n : 0;
+    if (n >= limit('feedPutsDay', FEED.putsDay)) refuse('busy-day', { why: 'feed', retry: untilTomorrow(t) });   // (a feed written too often today: tomorrow; `why`: the Worker does not hold the route back for it, so Off and a look still answer)
+    if (b.do === 'put') {
+      if (!cur) refuse('not-found');
+      if (!feedTextOk(b.text)) refuse(typeof b.text === 'string' && utf8(b.text).length > limit('feedBytes', FEED.bytes) ? 'too-large' : 'bad-request');
+      this.sql.exec('UPDATE feeds SET text = ?, at = ?, day = ?, n = ? WHERE mid = ?', b.text, t, day, n + 1, me.mid);
+      return { feed: state(row()) };
+    }
+    const k = b64u.enc(crypto.getRandomValues(new Uint8Array(32)));
+    this.sql.exec('INSERT OR REPLACE INTO feeds VALUES (?, ?, ?, ?, ?, ?)', me.mid, await hashOf(k), cur ? cur.text : null, t, day, n + 1);
+    return { feed: state(row()), k };
+  },
+  // From the Worker, for the public address (it has hashed the secret): the text, while its member is still in the team.
+  op_calGet(b) {
+    if (!this.exists() || !KH.test(String(b.kh || ''))) refuse('not-found');
+    const st = this.log(); if (!st) refuse('not-found');
+    this.feedTable();
+    const r = this.one('SELECT mid, text FROM feeds WHERE kh = ?', b.kh);
+    if (!r || !r.text) refuse('not-found');
+    const m = st.members[r.mid]; if (!m || m.state !== 'member') { feedForget(this, r.mid); refuse('not-found'); } // (left or removed: it goes)
+    return { text: r.text };
+  },
+};
+// A member's feed goes when they leave or are removed; without `mid`, every feed (the team's deletion).
+export function feedForget(t, mid) {
+  t.feedTable();
+  if (mid === undefined) t.sql.exec('DELETE FROM feeds');
+  else if (MID.test(String(mid))) t.sql.exec('DELETE FROM feeds WHERE mid = ?', mid);
+}
+
+/* ----------------------------------------------- the public address ----------------------------------------------- */
+// GET /org/cal/:t/:k. Counted in this copy of the Worker's memory (as router.mjs counts): each feed's reads by the hour
+// and the day, and each requester's misses, so guessing addresses costs the guesser and never a team.
+const reads = new Map(), misses = new Map();
+const HEADERS = { 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow', 'Content-Disposition': 'inline; filename="vdex-team.ics"' };
+export async function calFeed(request, env, params, who) {
+  const t = now(), hour = Math.floor(t / 3600e3), day = dayOf(t);
+  let m = bounded(misses).get(who); if (!m || m.hour !== hour) { m = { hour, n: 0 }; misses.set(who, m); }
+  if (m.n >= limit('feedMissesHour', FEED.missesHour)) refuse('busy', { retry: 3600e3 - (t % 3600e3) });
+  const kh = await hashOf(params.k), key = params.t + '|' + kh;
+  let r = bounded(reads).get(key); if (!r || r.day !== day) { r = { day, n: 0, hour, h: 0 }; reads.set(key, r); }
+  if (r.hour !== hour) { r.hour = hour; r.h = 0; }
+  if (r.n >= limit('feedGetsDay', FEED.getsDay)) refuse('busy', { retry: untilTomorrow(t) });
+  if (r.h >= limit('feedGetsHour', FEED.getsHour)) refuse('busy', { retry: 3600e3 - (t % 3600e3) });
+  const got = await inTeam(env, params.t, 'calGet', { x: { tid: params.t }, b: { kh } });
+  if (got.status !== 200 || !got.body || typeof got.body.text !== 'string') { m.n++; reads.delete(key); return no('not-found'); }
+  r.n++; r.h++;
+  return new Response(request.method === 'HEAD' ? null : got.body.text, { status: 200, headers: HEADERS });
+}
