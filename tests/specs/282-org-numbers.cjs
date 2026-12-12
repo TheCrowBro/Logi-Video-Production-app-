@@ -81,12 +81,13 @@ const makeInvoice = async (d, id) => { await d.page.evaluate(async i => { const 
 
     /* ---- a numbered invoice is made void, never deleted ---- */
     await a.page.evaluate(async () => { await O.settle(); });
-    await until(async () => { await pull(a); const v = await inv(a, 'b3'); return v && v.number; });
+    await until(async () => { await pull(a); const v = await inv(a, 'b3'), w = await inv(a, 'b2'); return v && v.number && w && w.number; }, 30000);   // (b's two numbers, sent when it is back online, may come in either order)
     await a.page.evaluate(async () => { const m = await import('./js/money.js'); m.editMoney(O.store.byId('bookings', 'b2'), 'invoice', null); });
     await a.page.waitForSelector('.sheet form');
+    const why = await a.page.evaluate(() => ({ hook: !!window.logiHook, inv: O.store.byId('bookings', 'b2').invoice }));
     await tap(a, 'Delete');
     const voided = await until(async () => { const v = await inv(a, 'b2'); return v && v.status === 'Void' ? v : null; }, 5000);
-    ok('Delete on a numbered invoice makes it void: it stays, with its number', !!voided && voided.number === `INV-${yr}-00008`, voided);
+    ok('Delete on a numbered invoice makes it void: it stays, with its number', !!voided && voided.number === `INV-${yr}-00008`, [voided, why]);
     // a booking deleted with its invoice: a gap, explained on the admins' list
     await a.page.evaluate(async () => { O.store.update(d => { d.bookings = d.bookings.filter(b => b.id !== 'b4'); }); await O.settle(); await window.logiGo('team'); });
     const list = await until(() => a.page.evaluate(() => { const c = document.querySelector('.org-numbers'); if (!c || !c.querySelector('[data-num="9"]')) return null; return { gap: c.querySelector('[data-num="9"]').className, void: c.querySelector('[data-num="8"]').innerText, why: (c.querySelector('.org-num-why') || {}).textContent || '', first: (c.querySelector('[data-num="1"]') || {}).className }; }), 10000);

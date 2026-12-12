@@ -332,7 +332,7 @@ function hook(what, ...a) {
 function voidDoc(b, kind, cur) {
   if (kind !== 'invoice' || !b || !cur || !cur.number || cur.status === 'Void') return false;
   if (!confirm(`Invoice ${cur.number} has a number, so it stays, marked void: its number is never used again. Make it void?`)) return true;
-  store.update(d => { const x = d.bookings.find(y => y.id === b.id), doc = x && x.invoice; if (doc) { doc.status = 'Void'; doc.voidAt = doc.updatedAt = x.updatedAt = Date.now(); } });
+  store.update(d => { const x = d.bookings.find(y => y.id === b.id), doc = x && x.invoice; if (doc) { const t = Date.now(); x.invoice = { ...doc, status: 'Void', voidAt: t, updatedAt: t }; x.updatedAt = t; } });
   toast(`Invoice ${cur.number} is void. It keeps its number.`);
   return true;
 }

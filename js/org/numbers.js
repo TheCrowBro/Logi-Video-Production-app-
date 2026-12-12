@@ -65,7 +65,7 @@ export async function take(T, id, kind) {
   if (n == null) { later(T, k, true); return; }   // offline: a draft, which takes its number on the next sync
   later(T, k, false);
   if (shownNow() !== sp) return;
-  store.update(d => { const x = d.bookings.find(z => z.id === id), doc = x && x[kind]; if (isObj(doc) && !doc.number) { doc.number = format(d.billing || bl, kind, n, y); doc.updatedAt = x.updatedAt = Date.now(); } });
+  store.update(d => { const x = d.bookings.find(z => z.id === id), doc = x && x[kind]; if (isObj(doc) && !doc.number) { x[kind] = { ...doc, number: format(d.billing || bl, kind, n, y), updatedAt: Date.now() }; x.updatedAt = x[kind].updatedAt; } });   // (a new object: the one shown may be the synced copy's own, which must not change under it)
 }
 // Back online (a sync): the drafts this device saved without a number take theirs now.
 export function catchUp(T) {
