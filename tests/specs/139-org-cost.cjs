@@ -54,6 +54,9 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       // B3c's reports (ideas 22 and 6): no server work of their own, so every figure stands.
       const b3c = (s16.split("What B3c's reports add")[1] || '').split('\n\n')[0], reportFiles = ['js/org/asset-report.js', 'js/org/use-report.js'];
       ok('§16.3 says B3c\'s reports add nothing (+0.00), and their code asks nothing of the server (no api.js, no fetch)', /\*\*The insurance and asset report/.test(b3c) && /\+0\.00/.test(b3c) && reportFiles.every(f => !/from '\.\/api\.js'|\bfetch\(|\.req\(/.test(read(f))), b3c.slice(0, 300));
+      // B4a's projects and templates (ideas 5 and 13): records like any other, no server work of their own.
+      const b4a = (s16.split("What B4a's projects and templates add")[1] || '').split('\n\n')[0], b4aFiles = ['js/org/projects.js', 'js/org/templates.js'];
+      ok('§16.3 says B4a\'s projects and templates add nothing (+0.00), and their code asks nothing of the server (no api.js, no fetch)', /\*\*Projects and\s+shared templates/.test(b4a) && /\+0\.00/.test(b4a) && b4aFiles.every(f => !/from '\.\/api\.js'|\bfetch\(|\.req\(/.test(read(f))), b4a.slice(0, 300));
       ok('the owner\'s guide sets the rate-limiting rule on /org/ (600 a minute from one address, blocked a minute) and a budget alert before ORG=beta', /Rate limiting rules\*\*/.test(guide) && /\*\*600 requests\*\* in \*\*1 minute\*\*; action \*\*Block\*\*, for \*\*1 minute\*\*/.test(guide) && /\*\*Create budget alert\*\*/.test(guide) && guide.indexOf('Create budget alert') < guide.indexOf('Then `ORG=beta`'), '');
     }
     const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '50' }, limits: { authStartMs: 0, codesPerTrialTeamDay: 1000, startCodesPerRequesterDay: 50, codesPerRequesterDay: 50, codesPerAddressDay: 100, codesPerAddressHour: 100 } });

@@ -3977,6 +3977,12 @@ and the utilisation report (ideas 22 and 6, §15.12)** are worked out on the dev
 route, request, row, alarm or email of their own; linking an item or a kit to a policy is an ordinary push of that
 record. Every figure above is unchanged (+0.00).
 
+What B4a's projects and templates add (recalculated 12 December 2026 with the same prices): nothing. **Projects and
+shared templates (ideas 5 and 13, §15.14)** are records of the team like any other (`project:`, `ttpl:`, `tmoney:`),
+sent in ordinary pushes within the write budget (§10.8) and kept within the team's text quota; a project's totals and
+day-by-day view are worked out on the device, and a freelancer's share of a booking gains its project's name. No route,
+table, alarm, email or request of their own. Every figure above is unchanged (+0.00).
+
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
 - **A room's unread count** is kept for each member and room (§9.4): a sync reads the kept counts (one row a room)
