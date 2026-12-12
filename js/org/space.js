@@ -324,6 +324,9 @@ function makeTeam(x) {
       // Departments (B2, idea 8): the list (in team:main, beside the team's name: a team record of another id would be
       // refused by an older Vdex), and the departments one member is in (in their dir record,
       // beside their name and address, so each member is a write of its own).
+      // What needs approval and who approves (B4b, idea 3: js/org/approvals.js): team:main `approve`, set only once every
+      // device reads approvals (an older Vdex would not ask for them).
+      async approve({ who, what }) { if (!plansReady(x)) throw new Error('Not every device in the team has the newest Vdex yet. Approvals can be set once they have.'); const was = (effOf(x, 'team:main') || {}).approve; write('team:main', { ...(effOf(x, 'team:main') || {}), approve: { who, what: [...what], since: was && was.since ? was.since : Date.now() }, updatedAt: Date.now() }); return true; },
       async depts(list) { write('team:main', { ...(effOf(x, 'team:main') || {}), depts: clone(list), updatedAt: Date.now() }); return true; },
       async inDepts(mid, ids) { const d = effOf(x, 'dir:' + mid); if (!d) throw new ApiError('not-found', { status: 404 }); write('dir:' + mid, { ...d, depts: [...new Set(ids)], updatedAt: Date.now() }); return true; },
       // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
@@ -481,6 +484,7 @@ function changed(x, t) {
       if (x.raw.get(rid) === raw) continue;                                           // untouched since it was last looked at
       if (!may) { back = refused = true; continue; }
       if (kind === 'avail' && rec.id !== x.mid() && role !== 'admin') { back = refused = true; continue; }   // (a person's days are theirs, or an admin's to mark for them: B4b)
+      if (kind === 'booking' && x.apprGate) { const fixed = x.apprGate(rec, x.raw.has(rid) ? JSON.parse(x.raw.get(rid)) : null); if (fixed) { arr[i] = rec = fixed; raw = JSON.stringify(rec); back = true; } }   // (a stage that needs approval: B4b, js/org/approvals.js)
       if (has(FOREIGN, kind) && x.raw.has(rid)) { const fixed = foreign(kind, rec, JSON.parse(x.raw.get(rid)), scopes); if (JSON.stringify(fixed) !== raw) { arr[i] = rec = fixed; raw = JSON.stringify(rec); } }
       const parts = into ? split(kind, rec) : { core: rec, money: null };
       if (into === 'gmoney' && (!money || !gearReady(x)) && !x.ridKey.has(into + ':' + rec.id) && !x.local.has(into + ':' + rec.id)) parts.core = keepRows(kind, parts.core, effOf(x, rid)); // (costs an older Vdex kept in the item's record stay there until they can be moved: sync.js assemble, B3)

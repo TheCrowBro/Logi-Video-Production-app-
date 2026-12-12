@@ -24,19 +24,22 @@ export const PART_WORDS = { '': 'All day', am: 'Morning', pm: 'Afternoon' };
 const listOf = team => { const l = team && team.db ? team.db.availability : null; return Array.isArray(l) ? l.filter(r => isObj(r) && typeof r.id === 'string') : []; };
 export const recordOf = (team, mid) => listOf(team).find(r => r.id === mid) || null;
 const spans = rec => (rec && Array.isArray(rec.days) ? rec.days.filter(e => isObj(e) && typeof e.id === 'string' && DAY.test(e.from) && DAY.test(e.to || e.from)) : []);
-// A span asks for time off (`ask`: its approval's id): it is busy only once that is approved. `approved(id)` → true | false.
-export const busyOf = (e, approved = () => false) => (e.ask ? !!approved(e.ask) : e.busy === true || e.busy === 1);
+// A span asks for time off (`ask`: its approval's id): it is busy only once that is approved. `approved(id)` → true, or
+// the request's state ('approved', 'waiting', 'declined', 'withdrawn'; '' or false: not known here).
+const okOf = (approved, id) => { const v = approved(id); return v === true || v === 'approved'; };
+const waitOf = (approved, id) => { const v = approved(id); return !v || v === 'waiting'; };
+export const busyOf = (e, approved = () => false) => (e.ask ? okOf(approved, e.ask) : e.busy === true || e.busy === 1);
 // The spans of a person's record that meet the days from…to (inclusive).
 export const within = (rec, from, to = from) => spans(rec).filter(e => e.from <= to && (e.to || e.from) >= from);
 // What a person's day is, as everyone sees it: 'busy' (all day), 'part' (busy part of it), 'free' (said to be free),
 // 'asked' (time off waiting for approval) or '' (nothing said). Busy wins over free; all day over part of it.
-export function dayOf(rec, d, approved) {
+export function dayOf(rec, d, approved = () => '') {
   let out = '';
   for (const e of within(rec, d)) {
     const busy = busyOf(e, approved);
     if (busy && !e.part) return 'busy';
     if (busy) out = 'part';
-    else if (e.ask && out !== 'part') out = 'asked';
+    else if (e.ask) { if (out !== 'part' && waitOf(approved, e.ask)) out = 'asked'; }
     else if (!out) out = 'free';
   }
   return out;

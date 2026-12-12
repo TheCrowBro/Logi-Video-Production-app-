@@ -10,6 +10,7 @@ import * as store from '../store.js';
 import { AVAIL } from './proto.js';
 import * as A from './avail.js';
 import { css } from './where.js';
+import { bodyOf } from './act.js';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -18,7 +19,7 @@ const people = T => T.members().filter(m => m.state !== 'gone' && m.role !== 'gu
 const admin = T => !!T && T.me.role === 'admin';
 // May this device mark days at all: its own (a member, an admin, a freelancer with the team's key) or, an admin, anyone's.
 export const mayMark = (T, mid = T.me.mid) => !!T && T.can('edit') !== false && T.plansReady !== false && !!T._.ring.team && (mid === T.me.mid ? T.me.role !== 'guest' : admin(T));
-const approvedOf = T => { const ap = T._.apprState; return id => !!(ap && ap(id) === 'approved'); };   // (time off approved: js/org/approvals.js sets it)
+const approvedOf = T => { const ap = T._.apprState; return id => (ap ? ap(id) : ''); };   // (time off approved: js/org/approvals.js sets it)
 
 /* ------------------------------------------------- days and bookings ------------------------------------------------- */
 export function days(from, n) { const out = []; for (let i = 0; i < n; i++) out.push(A.addDays(from, i)); return out; }
@@ -141,7 +142,7 @@ export async function markSheet(T, mid, day = '') {
   draw();
 }
 const when = x => fmtShort(x.from) + (x.to && x.to !== x.from ? ' – ' + fmtShort(x.to) : '');
-const needsOff = T => { const a = T._.apprRule; return !!(a && a('timeoff')); };
+const needsOff = T => { const a = (bodyOf(T._, 'team:main') || {}).approve; return !!(a && Array.isArray(a.what) && a.what.includes('timeoff')); };   // (time off needs approval: js/org/approvals.js)
 const askWord = (T, id) => { const st = T._.apprState ? T._.apprState(id) : ''; return st === 'approved' ? 'approved' : st === 'declined' ? 'declined' : st === 'withdrawn' ? 'withdrawn' : 'waiting for approval'; };
 
 /* ------------------------------------------------- the booking editor ------------------------------------------------- */

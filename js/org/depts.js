@@ -52,7 +52,7 @@ export async function save(team, { id = '', name, crew = [] }) {
   const all = team.depts(), had = all.find(d => d.id === id);
   if (all.some(d => d.id !== id && d.name.toLowerCase() === n.toLowerCase())) throw said(`There is a department called ${n} already.`);
   if (!had && all.length >= DEPTS.max) throw said(`A team can have ${DEPTS.max} departments.`);
-  const dept = { id: had ? had.id : newId(), name: n, crew: [...new Set(crew)] };
+  const dept = { ...(had && had.lead ? { lead: had.lead } : {}), id: had ? had.id : newId(), name: n, crew: [...new Set(crew)] };   // (its lead, who approves for it: B4b)
   await team.admin.depts(had ? all.map(d => (d.id === id ? dept : d)) : [...all, dept]);
   return dept;
 }

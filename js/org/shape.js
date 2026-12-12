@@ -148,6 +148,7 @@ KIND.appr = kind({ id, what: v => APPROVE.what.includes(v), ref: str(128), mid: 
   steps: rows(step, { max: APPROVE.steps, ided: true }), updatedAt: stamp }, ['id', 'what', 'ref', 'mid']);
 Object.assign(KIND.team.fields, { approve: obj({ who: v => APPROVE.who.includes(v), what: v => Array.isArray(v) && v.length <= APPROVE.what.length && v.every(w => typeof w === 'string' && w.length <= 40) }) });
 Object.assign(KIND.billing.fields, { approveOver: num });
+Object.assign(KIND.booking.fields, { approval: or(nil, str(128)) });
 
 // check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
 // the field that did not pass (for the Problems list; never shown as a reason to trust anything).

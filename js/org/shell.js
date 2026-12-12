@@ -303,6 +303,7 @@ function hook(what, ...a) {
       const dep = team.depts && team.depts().length && team.can('crew') && team.can('edit') ? h('button', { class: 'btn ghost org-dept-add', type: 'button', onclick: () => import('./depts.js').then(d => d.addSheet(team, b), () => toast('Departments ' + MISSING)) }, 'Add a department') : null;
       root.append(h('div', { class: 'org-booking' }, line, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
       clashOn(root, b);
+      if (apprOn()) { const T = team, slot = h('div', { class: 'org-appr-slot' }); root.querySelector('.org-booking').append(slot); apprMod().then(m => m.refresh(T).then(() => { if (team === T) slot.replaceChildren(m.line(T, b) || ''); })).catch(() => {}); }   // (waiting for approval: B4b)
     } else if (what === 'gear') {
       // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
       const [root] = a; if (root) import('./gear-ops.js').then(m => m.decorate(root), e => console.warn('org:', e));
@@ -341,11 +342,21 @@ function clashSave(v, b, save, back) {
 // warns first when someone unavailable is added (then the double-booking warnings). Loaded only while the team has days.
 const hasDays = () => !!(team && store.db.availability && store.db.availability.length);
 const availUi = () => import('./avail-ui.js');
+// Approvals (B4b, idea 3: js/org/approvals.js): loaded while the team has a rule or a request; its state is worked out
+// again after each change (a notice for each request that waits for this member), and Save asks first where a stage
+// needs approval.
+const mainOf = () => { const x = team && team._; if (!x) return null; const l = x.local.get('team:main'); if (l && l.body) return l.body; const k = x.ridKey.get('team:main'), r = k ? x.rows.get(k) : null; return r && r.ok ? r.body : null; };
+const apprOn = () => !!(team && ((store.db.approvals && store.db.approvals.length) || ((mainOf() || {}).approve && ((mainOf().approve.what || []).length))));
+const apprMod = () => import('./approvals.js');
+let apprSoon = 0;
+function apprRefresh() { clearTimeout(apprSoon); if (!apprOn()) return; const T = team; apprSoon = setTimeout(() => apprMod().then(m => { if (team === T) return m.refresh(T); }).catch(e => console.warn('org:', e)), 300); }
 function planSave(v, b, save, back) {
   if (!v || typeof save !== 'function') return false;
-  if (!hasDays()) return clashSave(v, b, save, back);
-  const T = team, go = () => { if (!clashSave(v, b, save, back)) save(); };
-  availUi().then(m => { if (team === T && m.beforeSave(T, v, saved(v), go, back)) return; go(); }, () => go());
+  if (!hasDays() && !apprOn()) return clashSave(v, b, save, back);
+  const T = team, was = saved(v), go = () => { if (!clashSave(v, b, save, back)) save(); };
+  const appr = () => (apprOn() ? apprMod().then(m => { if (team === T && m.beforeSave(T, v, was, go, back)) return; go(); }, () => go()) : go());
+  if (!hasDays()) { appr(); return true; }
+  availUi().then(m => { if (team === T && m.beforeSave(T, v, was, appr, back)) return; appr(); }, () => appr());
   return true;
 }
 function availForm(muts) {
@@ -552,6 +563,7 @@ export async function open(t, { front = false } = {}) {
     offs.push(t.on('change', heard), t.on('sync', heard));
     const forms = new MutationObserver(formLine); forms.observe(document.body, { childList: true }); offs.push(() => forms.disconnect());
     const avail = new MutationObserver(availForm); avail.observe(document.body, { childList: true }); offs.push(() => avail.disconnect());   // (B4b)
+    offs.push(t.on('change', apprRefresh), t.on('sync', apprRefresh)); apprRefresh();   // (approvals: B4b)
     // A guest's access near its end (B2: js/org/guest-ends.js): the admin who is asked about it is shown a sheet as the
     // team opens, once its first pull is in, while nothing else is open over the app.
     const ends = () => {

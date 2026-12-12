@@ -3768,6 +3768,41 @@ freelancer without the team's key is told their admin marks their days (an admin
   puts someone busy on the booking's dates who was not so before, then B3's double-booking warnings follow as before
   (`shell.js planSave`). Nothing of it loads while nobody in the team has marked a day.
 
+**Approvals** (spec 273; `js/org/approvals.js`, loaded only while the team has a rule or a request).
+
+- **The rule**, team:main `approve: { who, what, since }` (only an admin's device writes it, and only once every device
+  reads approvals: `admin.approve`): what needs approval (`APPROVE.what`: a booking moving to Confirmed or past it; time
+  off; a booking whose costs are above an amount; equipment marked "needs approval", not built yet) and who approves (any
+  admin, or the department's lead, `depts[].lead`, B2's departments; an admin may always). The amount is money:
+  billing:main `approveOver`, so only devices holding Money know it, and they ask for it (a device without Money cannot
+  see the costs and is not asked about them).
+- **A request** is a record of its own, `appr:<id>` under the team's key: `{ id, what, ref, mid, dept, want, from, about,
+  steps: [{ id, op, mid, did, at, note, hn, sig }] }`. `ref` names the booking or the time-off span; no title is in it.
+  Each step (ask, yes, no, withdraw) is signed by its writer's device (`SIGN.appr`, over the team, the request and the
+  step: `t.apprSign`, `t.apprCheck` against the log at the head it names), so whoever writes the record next can add
+  steps but not change who decided what: a changed step no longer checks ("not confirmed" in its history) and counts
+  for nothing. The state is worked out on each device from the steps that check: the first is the asker's ask, then the
+  first withdraw (by the asker) or decision (by an approver) stands; a decision by someone else is kept in the history
+  and changes nothing. An approver cannot decide their own request unless they are the team's only admin (the card
+  says so). A declined or withdrawn request stays; asking again is a new request.
+- **Until approved it does not take effect.** The booking editor's Save asks first (`org-appr-ask`: Ask for approval,
+  Change it); asked, the booking is saved with the other changes at its stage before, naming the request
+  (`booking.approval`), and once approved the approver's device (or the asker's, whichever may write bookings) moves it
+  to the stage asked for. Any other way of moving a booking from Enquiry or Quoted to Confirmed or past it on a newer
+  device (a stage button, a bulk action) is put back by `space.js changed()` (`x.apprGate`), with a line that says why.
+  Time off asked for (`avail` span `ask`) is not busy until approved; withdrawn or declined it says nothing.
+- **Approvers are told** on their own device: the Team page's Approvals card lists what waits for them, with its count
+  on the card's heading, and a notice (the device's own notices, as §7.6's: the switch's dot and the Team page) is
+  raised once for each request; no email (team email summaries are off). The card also lists one's own requests
+  (History, Withdraw), and for the admin What needs approval… (the rule, the amount where they hold Money, and each
+  department's lead).
+- **Older devices.** A Vdex before approvals knows neither the rule nor requests, and could move a booking to Confirmed
+  directly. That cannot be stopped on the server, which reads nothing. It is not silent: when the rule is first set, the
+  admin's device marks the bookings already past Confirmed `approval: 'kept'`; a booking past Confirmed that names no
+  request, or one not approved, shows "Set to … without approval" on its page and in the admin's card (Keep it: a
+  request asked and approved in one, by the admin; Put it back: to Quoted). The rule cannot be set while a device of an
+  admin or member is older (PLAN_READS), so this happens only when an older device joins later.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
