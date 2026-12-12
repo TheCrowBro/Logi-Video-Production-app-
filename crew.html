@@ -38,6 +38,13 @@
   .sb-int-day td { background: #fbfaf6; box-shadow: inset 0 1px 0 #e3ded3, inset 0 -1px 0 #e3ded3; } .sb-ext-day td { background: #f6dc5c; } .sb-int-night td { background: #35609f; color: #fff; } .sb-ext-night td { background: #226b43; color: #fff; } .scenes .banner td { background: #6b5640; color: #fff; text-align: center; font-weight: 600; }
   .scenes .cast { font-size: .85rem; opacity: .85; }
   @media print { .sb-int-day td, .sb-ext-day td, .sb-int-night td, .sb-ext-night td, .scenes .banner td { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+  /* A scene's colour palette: one small strip of its colours with its name, under the scene; then each palette with its colours, their names and codes. The colours are set by js/crew-page.js, which gets them from js/palette-core.js. The strip keeps a dark hairline and a light one round it, so it shows on a pale strip and on a dark one. */
+  .pal-strip { display: inline-block; flex: none; width: 3.6em; height: .8em; margin-right: .5em; vertical-align: middle; border: 1px solid rgba(0,0,0,.4); border-radius: 2px; box-shadow: 0 0 0 1px rgba(255,255,255,.6); }
+  .pal-line { font-size: .85rem; margin-top: 3px; } .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* .sr: said by a screen reader, not shown */
+  .pal { margin: 10px 0 16px; break-inside: avoid; } .pal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; } .pal-head > * { min-width: 0; margin: 0; } .pal-about { color: #555; font-size: .9rem; } /* the summary goes under a name it does not fit beside */
+  .pal-cols { list-style: none; padding: 0; margin: 8px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: 8px 14px; } .pal-cols li { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .pal-chip { flex: none; width: 2.4em; height: 2.4em; border: 1px solid rgba(0,0,0,.3); border-radius: 4px; } .pal-code { display: block; color: #555; font-size: .85rem; font-variant-numeric: tabular-nums; }
+  .pal-strip, .pal-chip { -webkit-print-color-adjust: exact; print-color-adjust: exact; forced-color-adjust: none; } /* the colours are the content: they are printed, and kept in a high-contrast mode */
   a { color: #0b57d0; }
   .foot { text-align: center; color: #666; font-size: 12px; margin: 18px 0 32px; }
   .foot a { color: #444; }

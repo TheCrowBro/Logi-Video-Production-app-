@@ -51,9 +51,14 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.evaluate(() => document.querySelector('.bk-month .cal .day.has')?.click()); await sleep(400); await expect('A day', 2);
   // open the Harbour booking whatever today's date is: back to the month, then its card in Next up (or its day)
   await page.evaluate(() => { const back = [...document.querySelectorAll('#page .page-head button')].find(b => /Calendar/.test(b.textContent)); if (back) back.click(); }); await sleep(300);
-  await page.evaluate(() => { const c = [...document.querySelectorAll('#page .card.tap')].find(x => /Harbour/.test(x.textContent)); if (c) c.click(); }); await page.waitForSelector('.bk-detail'); await expect('A booking', 8);
+  await page.evaluate(() => { const c = [...document.querySelectorAll('#page .card.tap')].find(x => /Harbour/.test(x.textContent)); if (c) c.click(); }); await page.waitForSelector('.bk-detail'); await expect('A booking', 8, undefined, ['Colour palettes']);
   await openCallSheet(page); await page.waitForSelector('.cs-page'); await expect('Call sheet', 3);
   await page.getByRole('button', { name: '‹ Booking' }).click(); await sleep(300);
+  // The stripboard's page, with a scene on a shooting day (the sample booking has no board yet), so every step of its
+  // walkthrough has its box; the palettes are under the shot list there.
+  await page.evaluate(() => import('./js/store.js').then(s => s.update(d => { const b = d.bookings.find(x => /Harbour/.test(x.title)); b.board = { list: [{ id: 's1', type: 'scene', scene: '1', ie: 'INT', set: 'TAPROOM', tod: 'DAY', dn: '', desc: 'Last orders', cast: [], eighths: 8, notes: '' }, { id: 'day-1', type: 'break' }], cast: [], updatedAt: Date.now() }; b.updatedAt = Date.now(); })));
+  await openBoard(page); await page.waitForSelector('.sb-page .sb-board'); await expect('Stripboard & shot list', 8, undefined, ['The stripboard', 'The shot list', 'Colour palettes']);
+  await page.getByRole('button', { name: '‹ Booking' }).click(); await page.waitForSelector('.bk-detail'); await sleep(300);
   await page.locator('#bk-work').evaluate(d => { d.open = true; }); await sleep(150);
   await page.locator('#bk-money button').first().click(); await page.waitForSelector('.money-page'); await expect('Money', 2);
   ok('the Money page offers newcomers the guide, and its tutorial card offers it too', (await page.locator('.money-page .walk-btn').count()) === 1);

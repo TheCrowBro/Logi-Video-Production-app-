@@ -110,6 +110,7 @@ async function previewBooking(snap, redrawn = false) {
   }
   const when = (snap.endDate ? `${fmtLong(snap.date)} → ${fmtLong(snap.endDate)}` : fmtLong(snap.date)) + (snap.start ? `, ${snap.start}${snap.end ? '–' + snap.end : ''}` : '');
   const strips = snap.scenes.flatMap(d => d.items), scenes = strips.filter(x => x.banner == null).length, banners = strips.filter(x => x.banner).length;
+  const pals = p.palettes || []; // the names of the colour palettes the link brings (none from a link without them)
   // Who a quote or an invoice made on this booking would go to (billTo in js/money.js): the person who shared it.
   const sender = p.booking.shared.producer, head = billTo(p.booking).head, toSender = !!sender && head === (sender.business || sender.name);
   const had = was && was.shared.by, other = had && had !== p.from; // the booking was added from someone, and this link is not from them
@@ -139,7 +140,12 @@ async function previewBooking(snap, redrawn = false) {
         : 'this booking was added before Vdex kept track of what a link supplied, so this once every detail the link holds comes in (title, client, dates, times, address, the call sheet’s times and notes, the break, the venue the link made), with the crew, contacts, schedule lines, shots and deliverables that came from the link, and every scene and banner on its stripboard.'),
       h('p', null, h('b', null, 'Stays: '), `${was.shared.sent ? 'any of those details you changed yourself, and everything you added by hand: your own people, contacts, schedule lines, scenes, banners, shots and deliverables. Your' : 'your'} notes on scenes, the rate, days and notes you gave a person, shot ticks and delivery links. Your own notes, stage, checklists, crew, equipment, budget, quote, invoice and hours. A part this link does not carry is left as it is.`),
       p.kept.length > 0 && h('p', { class: 'add-kept' }, h('b', null, 'You changed: '), `${names(p.kept, 12)}. ${p.kept.length === 1 ? 'It stays as you have it' : 'They stay as you have them'}.`),
-      p.ownStrips > 0 && h('p', { class: 'add-own-strips' }, h('b', null, 'Your strips: '), `${plural(p.ownStrips, 'strip')} of your own ${p.ownStrips === 1 ? 'stays' : 'stay'} on the stripboard.`)),
+      p.ownStrips > 0 && h('p', { class: 'add-own-strips' }, h('b', null, 'Your strips: '), `${plural(p.ownStrips, 'strip')} of your own ${p.ownStrips === 1 ? 'stays' : 'stay'} on the stripboard.`),
+      // Said only when the link carries palettes: a link without them leaves every palette on the booking alone. (On a
+      // booking from before Vdex kept what a link supplied, every scene is the link’s this once: none is one’s own.)
+      pals.length > 0 && h('p', { class: 'add-pals' }, h('b', null, 'Colour palettes: '), was.shared.sent
+        ? 'the link’s palettes come in, and each scene from the link takes the one the link gives it. A palette that came from the link before takes the link’s name and colours and keeps the note you wrote on it; one the link no longer has is removed, unless one of your own scenes has it. Palettes you made yourself stay, and so do the ones you gave to your own scenes.'
+        : 'the link’s palettes come in, and each scene takes the one the link gives it. Palettes you made yourself stay, but no scene has them afterwards: this once every scene on the stripboard is the link’s.')),
     rows([
       ['When', when], ['Type', snap.type], ['Client', snap.client], ['Place', [L.venue, L.address].filter(Boolean).join(', ')],
       p.venue && ['Venue', p.venue.isNew ? `“${p.venue.record.name}” goes into your Venues, with what the link says about access, parking, power, the nearest hospital and the rules` : `Your venue “${p.venue.record.name}” is used${p.venue.filled ? ', and its details are filled in from the link' : ''}`],
@@ -147,6 +153,7 @@ async function previewBooking(snap, redrawn = false) {
       ['Crew', snap.crew.length && `${plural(snap.crew.length, 'person').replace('persons', 'people')} (${names(snap.crew.map(c => c.name || c.role))}), kept on this booking with their call times, not added to your Crew list`],
       ['Contacts', p.people.length && `${plural(p.people.length, 'contact')} on the booking (${names(p.people.map(s => s.name))})`],
       ['Scenes', scenes + banners > 0 && `${[scenes && plural(scenes, 'scene'), banners && plural(banners, 'banner')].filter(Boolean).join(' and ')} on its stripboard, over ${plural(snap.scenes.filter(d => d.items.length).length, 'shooting day')}${snap.cut ? `. The link holds more than one shoot may bring: ${plural(snap.cut, 'more strip')} ${snap.cut === 1 ? 'is' : 'are'} left out` : ''}`],
+      ['Colour palettes', pals.length && `${plural(pals.length, 'colour palette')} for its scenes (${names(pals)})`],
       ['Shot list', snap.shots.length && plural(snap.shots.length, 'shot')], ['Deliverables', snap.deliverables.length && names(snap.deliverables.map(x => x.name))],
       ['In the notes', snap.kit.length && `the equipment on the shoot (${plural(snap.kit.length, 'item')}), to read: it is not yours, so it is not ticked on the booking`],
     ]),
@@ -246,8 +253,9 @@ export function openAddFromLink() {
   let scan = null, sh = null, gone = false, turn = 0; // gone: the sheet has closed. turn: counts the taps on Scan, so only the latest one opens the camera
   const stop = () => { if (scan) { scan.stop(); scan = null; } };
   // The part that draws the preview (a file fetched on first use) is asked for before the sheet closes: when it cannot
-  // be had (no connection), the sheet stays open with the link still in its box, and says so.
-  const parts = snap => (snap.kind === 'gear' ? ['./gear-import.js'] : snap.kind === 'crew' ? ['./share-import.js', './money.js'] : ['./share-import.js']);
+  // be had (no connection), the sheet stays open with the link still in its box, and says so. (share-import.js does not
+  // load without palette-core.js, which it reads a booking's colour palettes with: a new file, so asked for by name.)
+  const parts = snap => (snap.kind === 'gear' ? ['./gear-import.js'] : snap.kind === 'crew' ? ['./share-import.js', './palette-core.js', './money.js'] : ['./share-import.js', './palette-core.js']);
   const reachable = snap => Promise.all(parts(snap).map(async p => { if (!(await fetch(new URL(p, import.meta.url))).ok) throw new Error(p); })).then(() => true, () => false);
   const NOT_OPENED = 'The shared link could not be opened. Check the connection and try again.';
   const area = h('textarea', { class: 'share-link', rows: 4, 'aria-label': 'The shared Vdex link', placeholder: 'https://vdex.crowmade.app/…', spellcheck: false, autocapitalize: 'off' });

@@ -4,6 +4,7 @@
 // can add the shoot to their own Bookings: "Add to my Vdex" hands the same packed link to the app (js/share-add.js).
 import { h, fmtLong, fmtShort, mapsUrl, telUrl, icsText, icsFold as fold } from './util.js';
 import { readShared, addHref, elsewhere, isDate } from './share-data.js';
+import { fromLink, coloursOf, gradient, summary, defaultName } from './palette-core.js';
 
 const bar = document.getElementById('bar'), box = document.getElementById('doc');
 addEventListener('hashchange', () => location.reload()); // another crew link opened in this same tab
@@ -68,6 +69,12 @@ const save = (text, name, type) => { const a = h('a', { href: URL.createObjectUR
       // p.email is an address and nothing more (js/share-data.js), so it can be a link; anything else written there is only
       // shown, and breaks where it must like an address does (.etext in crew.html), so a long one cannot widen the page
       h('td', null, [p.phone && link(telUrl(p.phone), p.phone), p.phone && (p.email || p.emailText) && h('br'), p.email ? link('mailto:' + p.email, p.email) : p.emailText && h('span', { class: 'etext' }, p.emailText)]))))) : null;
+  // The scenes' colour palettes. A link says where each sits on the colour wheel; the colours are worked out here by
+  // js/palette-core.js, so the only thing of a palette that reaches a style is a colour that file made. One this version
+  // cannot draw (a scheme of a newer Vdex) is left out, and its place stays empty, because scenes name palettes by place.
+  const pals = (snap.palettes || []).map(x => { const p = fromLink(x); return p && { name: p.name || defaultName(p), about: summary(p), bar: `background:${gradient(p)}`, cols: coloursOf(p) }; });
+  const strip = p => h('span', { class: 'pal-strip', style: p.bar, 'aria-hidden': 'true' });
+  const palOf = x => { const p = pals[x.pal]; return p && h('div', { class: 'pal-line' }, strip(p), h('span', { class: 'sr' }, 'Colour palette: '), p.name); };
   // By category, in a Map: a category is text from the link, and one called "constructor" must not find anything on an object.
   const kitGroups = new Map(); (snap.kit || []).forEach(k => { const c = k.cat || 'Other'; kitGroups.set(c, [...(kitGroups.get(c) || []), k]); });
 
@@ -81,8 +88,10 @@ const save = (text, name, type) => { const a = h('a', { href: URL.createObjectUR
     ...section('Crew', people(snap.crew || [], true)),
     ...section('Client and on set', people(snap.contacts || [], false), snap.onSet && h('p', { class: 'pre' }, snap.onSet)),
     ...section('Scenes', (snap.scenes || []).length ? snap.scenes.map(d => [h('div', { class: 'day' }, `Day ${d.n}${d.date ? ' · ' + fmtLong(d.date) : ''}${d.pages ? ' · ' + d.pages + ' pages' : ''}`),
-      h('table', { class: 'scenes' }, h('tbody', null, d.items.map(x => (x.banner != null ? h('tr', { class: 'banner' }, h('td', { colspan: 4 }, x.banner)) : h('tr', { class: x.kind }, h('td', { class: 'nw' }, x.scene || '—'), h('td', { class: 'free' }, h('b', null, [x.ie, x.set].filter(Boolean).join(' ')), x.tod && ` — ${x.tod}`, x.desc && h('div', null, x.desc), x.cast.length > 0 && h('div', { class: 'cast' }, x.cast.join(', '))), h('td', { class: 'nw' }, x.pages ? x.pages + ' pg' : ''))))))]) : null,
+      h('table', { class: 'scenes' }, h('tbody', null, d.items.map(x => (x.banner != null ? h('tr', { class: 'banner' }, h('td', { colspan: 4 }, x.banner)) : h('tr', { class: x.kind }, h('td', { class: 'nw' }, x.scene || '—'), h('td', { class: 'free' }, h('b', null, [x.ie, x.set].filter(Boolean).join(' ')), x.tod && ` — ${x.tod}`, x.desc && h('div', null, x.desc), x.cast.length > 0 && h('div', { class: 'cast' }, x.cast.join(', ')), palOf(x)), h('td', { class: 'nw' }, x.pages ? x.pages + ' pg' : ''))))))]) : null,
       snap.cut > 0 && h('p', { class: 'note' }, `This link holds more scenes than one shoot may bring: ${snap.cut.toLocaleString()} more ${snap.cut === 1 ? 'is' : 'are'} not shown.`)),
+    ...section('Colour palettes', pals.filter(Boolean).map(p => h('div', { class: 'pal' }, h('div', { class: 'pal-head' }, strip(p), h('b', null, p.name), h('span', { class: 'pal-about' }, p.about)),
+      h('ul', { class: 'pal-cols' }, p.cols.map(c => h('li', null, h('span', { class: 'pal-chip', style: `background:${c.hex}`, 'aria-hidden': 'true' }), h('span', null, c.name, h('span', { class: 'pal-code' }, c.hex.toUpperCase())))))))),
     ...section('Shot list', (snap.shots || []).length ? h('ul', { class: 'plain' }, snap.shots.map(s => h('li', { class: s.done ? 'done' : '' }, (s.done ? '✓ ' : '○ ') + s.text))) : null),
     ...section('Equipment', kitGroups.size ? [...kitGroups].map(([cat, items]) => [h('div', { class: 'day' }, cat), h('ul', { class: 'plain' }, items.map(k => h('li', null, k.name + (k.qty > 1 ? ` × ${k.qty}` : ''))))]) : null),
     ...section('Deliverables', (snap.deliverables || []).length ? h('table', null, h('tbody', null, snap.deliverables.map(x => h('tr', null, h('td', { class: 'free' }, x.name), h('td', { class: 'nw' }, x.duration || ''), h('td', null, isDate(x.due) ? 'due ' + fmtShort(x.due) : ''), h('td', null, x.status || ''))))) : null),
