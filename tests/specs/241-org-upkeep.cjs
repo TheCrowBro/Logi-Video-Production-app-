@@ -50,7 +50,7 @@ const photoInto = sel => new Promise(res => { const c = document.createElement('
 
     /* ---- every device reads an item's money part: costs may be kept ---- */
     const ready = await a.page.evaluate(async () => O.wait(async () => { await O.sync.pull(O.team); return O.team.gearReady && [...O.team._.devs.values()].map(d => d.reads); }, 15000));
-    ok('every device says it reads an item\'s money part (reads 4, GEAR_READS; or more: 5 since B4a's projects): the team is ready for costs', Array.isArray(ready) && ready.length === 3 && ready.every(r => r >= 4), ready);
+    ok('every device says it reads an item\'s money part (reads 4, GEAR_READS; or more: 5 since B4a\'s projects): the team is ready for costs', Array.isArray(ready) && ready.length === 3 && ready.every(r => r >= 4), ready);
 
     /* ---- a cost is money ---- */
     const e1 = await c.page.evaluate(async () => { const e = await O.U.addEntry(O.team, O.store.byId('gear', 'g1'), { kind: 'repair', note: 'TEAM-SECRET new mount', cost: 120 }); await O.settle(); return { id: e.id, cost: e.cost, money: O.U.mayCost(O.team), by: e.by === O.team.me.mid }; });
