@@ -65,6 +65,7 @@ export const team = {
       part('members', () => (outside() ? null : M.membersCard(T, all))),
       outside() ? null : deptSlot(T, offs),
       outside() ? null : reportSlot(T, offs),
+      availSlot(T, offs),
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -127,6 +128,13 @@ function deptSlot(T, offs) {
 function reportSlot(T, offs) {
   const el = h('div', { class: 'org-report-slot', 'data-part': 'reports' });
   import('../org/reports.js').then(r => { offs.push(r.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Availability (B4b, idea 2: js/org/avail-ui.js), fetched only when the Team page opens; not for a guest.
+function availSlot(T, offs) {
+  const el = h('div', { class: 'org-av-slot', 'data-part': 'availability' });
+  if (T.me.role !== 'guest') import('../org/avail-ui.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

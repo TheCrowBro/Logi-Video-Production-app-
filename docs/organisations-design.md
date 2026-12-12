@@ -3751,6 +3751,23 @@ one freelancer), and one they made may be written again; any other is refused `f
 overwrites a record anyone else wrote, even by calling the server directly. Every device still checks kind and writer. A
 freelancer without the team's key is told their admin marks their days (an admin may write anyone's).
 
+**On screen** (spec 272; `js/org/avail-ui.js` and `avail.css`, loaded only when used):
+
+- **The Team page's Availability card** (not for a guest): people down and days across, a week or a month (‹ › to move),
+  filtered by department (B2's departments) and role. Each cell says busy (✕), busy part of the day (◐), free (✓), time
+  off asked for (?) or nothing, and B where the person is already on a team booking (a booking, not cancelled or
+  archived, with a crew card carrying their address). An admin's cells name the kind of day and its note; everyone
+  else's only busy or free. The grid scrolls inside its own box; every cell is a 44px button (or a labelled image) whose
+  label says it all in words.
+- **My days**: a sheet that lists the person's spans (Change, Remove) and adds one (From, To, Part of the day, What it is,
+  a note for the admins). An admin taps anyone's day to mark it for them ("Days of …", recorded as theirs; the sheet then
+  says who last marked them).
+- **The booking editor.** Its crew list gets each person's days for the dates in the form (Unavailable, Busy part of the
+  day, Time off asked for, Free), kept up to date as the dates change (the shell watches the form; `js/form.js` gives a
+  checkbox its value, 90 bytes of start-up). Save warns first (`org-av-warn`: Change it, Save anyway) when the change
+  puts someone busy on the booking's dates who was not so before, then B3's double-booking warnings follow as before
+  (`shell.js planSave`). Nothing of it loads while nobody in the team has marked a day.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
