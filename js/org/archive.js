@@ -658,7 +658,7 @@ export function card(el, opts = {}) {
 }
 
 /* -------------------------------------------------- Download everything -------------------------------------------------- */
-const LIST_WORDS = { bookings: 'bookings', crew: 'crew', gear: 'equipment', kits: 'kits', venues: 'venues', insurance: 'insurance policies', logs: 'timecode logs', projectTemplates: 'job types', myRoles: 'crew roles' };
+const LIST_WORDS = { bookings: 'bookings', crew: 'crew', gear: 'equipment', kits: 'kits', venues: 'venues', insurance: 'insurance policies', logs: 'timecode logs', projectTemplates: 'job types', myRoles: 'crew roles', rateCards: 'rate cards' };   // (rate cards: the team's only, B4c)
 const SINGLE_WORDS = { templates: 'checklist templates', billing: 'invoice and quote settings', priceList: 'the price list' };
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
 // team.json: what this member holds, in the shape of a Vdex backup. A list of a page they do not have is left out
@@ -676,7 +676,7 @@ function teamJson(team, recs) {
     }
   }
   for (const [field, rid] of Object.entries(SINGLE_KIND)) { if (field === 'profile') continue; const body = recs.get(rid); if (body && typeof body === 'object' && scopes.includes(scopeOfKind(rid.split(':')[0]))) { data[field] = body; settings.push(field); } }
-  return { data, carried, settings, lacking: Object.keys(LIST_KIND).filter(l => !carried.includes(l)) };
+  return { data, carried, settings, lacking: Object.keys(LIST_KIND).filter(l => !carried.includes(l) && l !== 'rateCards') };   // (a personal Vdex has no rate cards to leave alone: B4c)
 }
 const EVERYTHING_README = (team, made, n, of, names) => {
   const j = made.json, can = j.carried.includes('bookings') || j.carried.includes('gear');
