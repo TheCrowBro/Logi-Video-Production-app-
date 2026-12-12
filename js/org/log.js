@@ -6,7 +6,7 @@
 // The state, beyond what §7.3 lists: `at`, the time of the last entry (rule 1 and append() need it), and
 // `recovery.did`, the recovered device, while `recovery.used` is true (rule 9 needs it). `since` is the `at` of the
 // entry that made the thing.
-import { LOG_V, LOG_OPS, ADMIT_VIA, ADMISSION, SCOPES, SCOPE_ID, PAGES, LIMITS, TIMES, CHARS, MAGIC, MONEY, cleanPages, pagesOk, scopesFor } from './proto.js';
+import { LOG_V, LOG_OPS, ADMIT_VIA, ADMISSION, SCOPES, SCOPE_ID, PAGES, LIMITS, TIMES, CHARS, MAGIC, cleanPages, pagesOk, scopesFor } from './proto.js';
 import { b64u, canon, utf8, sha256, hashOf, verify as verifySig, didOf } from './keys.js';
 
 export class OrgLogError extends Error {
@@ -40,7 +40,7 @@ const BODY = {
   genesis: b => keysAre(b, ['admin', 'device', 'recovery', 'scopes', 'admit', 'terms']) && keysAre(b.admin, ['mid', 'ah']) && str(b.admin.mid, MID) && str(b.admin.ah, ID22)
     && isDevice(b.device) && isPair(b.recovery, ['kc']) && str(b.recovery.kc, ID22)
     && keysAre(b.scopes, SCOPES) && SCOPES.every(s => keysAre(b.scopes[s], ['kc']) && str(b.scopes[s].kc, ID22)) && b.admit === 'auto' && isTerms(b.terms),
-  invite: b => keysAre(b, ['mid', 'ah', 'pages', 'exp'], ['link', ...ROLE_KEYS]) && str(b.mid, MID) && str(b.ah, ID22) && Array.isArray(b.pages) && b.pages.every(p => typeof p === 'string') && time(b.exp) && (b.link === undefined || isPair(b.link)) && roleShape(b),
+  invite: b => keysAre(b, ['mid', 'ah', 'pages', 'exp'], ['link']) && str(b.mid, MID) && str(b.ah, ID22) && Array.isArray(b.pages) && b.pages.every(p => typeof p === 'string') && time(b.exp) && (b.link === undefined || isPair(b.link)),
   uninvite: b => keysAre(b, ['mid']) && str(b.mid, MID),
   lapse: b => keysAre(b, ['mid']) && str(b.mid, MID),
   admit: b => keysAre(b, ['mid', 'device', 'via'], ['req', 'proof']) && str(b.mid, MID) && isDevice(b.device) && ADMIT_VIA.includes(b.via)
@@ -48,7 +48,7 @@ const BODY = {
   drop: b => keysAre(b, ['did']) && str(b.did, DID),
   remove: b => keysAre(b, ['mid']) && str(b.mid, MID),
   leave: b => keysAre(b, []),
-  pages: b => keysAre(b, ['mid', 'pages'], ROLE_KEYS) && str(b.mid, MID) && Array.isArray(b.pages) && b.pages.every(p => typeof p === 'string') && roleShape(b),
+  pages: b => keysAre(b, ['mid', 'pages']) && str(b.mid, MID) && Array.isArray(b.pages) && b.pages.every(p => typeof p === 'string'),
   rotate: b => keysAre(b, ['s', 'e', 'kc']) && SCOPES.includes(b.s) && Number.isSafeInteger(b.e) && b.e >= 1 && b.e <= 0xffffffff && str(b.kc, ID22),
   settings: b => keysAre(b, ['admit']) && ADMISSION.includes(b.admit),
   recovery: b => isPair(b, ['kc']) && str(b.kc, ID22),
@@ -56,27 +56,11 @@ const BODY = {
   end: b => keysAre(b, []),
 };
 const isTerms = v => typeof v === 'string' && v.length >= 1 && v.length <= 64;
-// Roles (B2, idea 4): an invitation and a change of pages may name the role (absent: a member), whether a freelancer
-// has the team's chat, and until when a guest is in. Each only where it means something.
-const ROLE_KEYS = ['role', 'chat', 'until'], ROLE_GIVEN = ['member', 'freelancer', 'guest'];
-const roleShape = b => (b.role === undefined || ROLE_GIVEN.includes(b.role)) && (b.chat === undefined || (b.chat === true && b.role === 'freelancer')) && (b.until === undefined ? b.role !== 'guest' : b.role === 'guest' && time(b.until));
-// What a role may be given, judged at the entry's time: a freelancer no page, a guest no Money and at most guestDays
-// from the entry (guestDaysWas for an entry signed before guestDaysCut, which stands). `kept`: a guest's end as it is
-// now, which a change of their pages may keep as it is however far away it is (an end given before the change).
-export const guestDaysAt = at => (at < LIMITS.guestDaysCut ? LIMITS.guestDaysWas : LIMITS.guestDays);
-function roleOk(b, at, kept = 0) {
-  const role = b.role || 'member';
-  if (!pagesOk(b.pages)) bad('pages');
-  if (role === 'freelancer' && b.pages.length) bad('pages', 'a freelancer is given no page');
-  if (role === 'guest' && b.pages.includes(MONEY)) bad('pages', 'a guest is never given Money');
-  if (role === 'guest' && !(b.until > at && (b.until === kept || b.until <= at + guestDaysAt(at) * TIMES.day))) bad('expired', 'a guest is in for at most ' + guestDaysAt(at) + ' days');
-  return { role, pages: cleanPages(b.pages), ...(b.chat ? { chat: true } : {}), ...(b.until ? { until: b.until } : {}) };
-}
 const JOIN_KEYS = ['t', 'mid', 'did', 'sign', 'dh', 'at', 'terms', 'sig'];
 
 /* --------------------------------------------------- questions --------------------------------------------------- */
 const owner = (state, did) => { if (!state || typeof did !== 'string') return null; for (const mid of Object.keys(state.members)) if (Object.prototype.hasOwnProperty.call(state.members[mid].devices, did)) return mid; return null; };
-const grants = m => scopesFor(m.role, m.pages, m.chat);
+const grants = m => scopesFor(m.role, m.pages);
 const openLink = m => m.state === 'invited' && !!m.link && !m.link.used;
 const recovering = state => state.recovery.used;
 export const memberOf = (state, did) => owner(state, did);
@@ -106,17 +90,9 @@ export function holders(state, scope) {
 export function dueFor(state, did, now) {
   if (!state || state.ended || recovering(state) || !owner(state, did)) return [];
   const mine = scopesOf(state, did), out = [];
-  for (const mid of Object.keys(state.members).sort()) { const m = state.members[mid]; if ((m.state === 'invited' && now > m.exp) || (m.state === 'member' && m.until && now > m.until)) out.push({ do: 'lapse', mid }); }
+  for (const mid of Object.keys(state.members).sort()) { const m = state.members[mid]; if (m.state === 'invited' && now > m.exp) out.push({ do: 'lapse', mid }); }
   for (const s of SCOPES) if (state.scopes[s].due && mine.includes(s)) out.push({ do: 'rotate', s });
   return out;
-}
-// The guests in the team whose end comes within LIMITS.guestRemindDays of `now` (the device's own clock) and has not
-// come yet, soonest first: their admin is asked to extend it or remove them (B2: js/org/guest-ends.js). → [{ mid, until }]
-export function guestsEnding(state, now) {
-  if (!state || state.ended) return [];
-  return Object.keys(state.members).map(mid => ({ mid, m: state.members[mid] }))
-    .filter(({ m }) => m.role === 'guest' && m.state === 'member' && m.until > now && m.until - now <= LIMITS.guestRemindDays * TIMES.day)
-    .map(({ mid, m }) => ({ mid, until: m.until })).sort((a, b) => a.until - b.until || (a.mid < b.mid ? -1 : 1));
 }
 // The wraps that are missing: every epoch of every scope, for everything that holds it. `have`: the wraps (and keys)
 // that exist already, as { s, e, to }.
@@ -229,21 +205,17 @@ export async function reduce(state, entry) {
   if (op === 'invite') {
     // 4. A new member id, pages that go together, at most 14 days.
     if (member(s, b.mid)) bad('member', 'the member id is not new');
-    const r = roleOk(b, at);
+    if (!pagesOk(b.pages)) bad('pages');
     if (b.exp > at + LIMITS.invitationDays * TIMES.day) bad('expired', 'an invitation lasts at most 14 days');
     if (b.link) await points(b.link);
-    s.members[b.mid] = { ah: b.ah, ...r, state: 'invited', since: at, exp: b.exp, ...(b.link ? { link: { sign: b.link.sign, dh: b.link.dh, used: false } } : {}), devices: {} };
+    s.members[b.mid] = { ah: b.ah, role: 'member', pages: cleanPages(b.pages), state: 'invited', since: at, exp: b.exp, ...(b.link ? { link: { sign: b.link.sign, dh: b.link.dh, used: false } } : {}), devices: {} };
   } else if (op === 'uninvite' || op === 'lapse') {
     // 7. An invitation cancelled or run out; a link's scopes fall due.
     const m = member(s, b.mid);
-    // …or a guest's time ran out (B2): they go as a removed member does.
-    if (op === 'lapse' && m && m.state === 'member' && m.until) { if (!(at > m.until)) bad('time', 'the guest\'s time has not run out'); if (Object.keys(m.devices).length) due(s, grants(m)); m.devices = {}; m.state = 'gone'; }
-    else {
     if (!m || m.state !== 'invited') bad('member', 'no such invitation');
     if (op === 'lapse' && !(at > m.exp)) bad('time', 'the invitation has not run out');
     if (openLink(m)) due(s, grants(m));
     m.state = 'gone';
-    }
   } else if (op === 'admit') {
     // 5. Letting a device in.
     const m = member(s, b.mid), d = b.device;
@@ -285,10 +257,10 @@ export async function reduce(state, entry) {
     const m = member(s, b.mid);
     if (b.mid === s.admin) bad('admin', 'the admin has every page');
     if (!m || (m.state !== 'invited' && m.state !== 'member')) bad('member', 'no such member');
-    const r = roleOk(b, at, m.role === 'guest' ? m.until : 0), had = grants(m), lost = had.filter(x => !grants(r).includes(x));
-    if (lost.length && (Object.keys(m.devices).length || openLink(m))) due(s, lost); // 6. a page taken away (or a role's keys)
-    delete m.chat; delete m.until;
-    Object.assign(m, r);
+    if (!pagesOk(b.pages)) bad('pages');
+    const next = cleanPages(b.pages), lost = m.pages.filter(p => !next.includes(p));
+    if (lost.length && (Object.keys(m.devices).length || openLink(m))) due(s, lost); // 6. a page taken away
+    m.pages = next;
   } else if (op === 'rotate') {
     // 8. A new key for a scope.
     const sc = s.scopes[b.s];

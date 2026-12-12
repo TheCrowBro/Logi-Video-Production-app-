@@ -127,7 +127,7 @@ async function pageGroup(browser, org) {
   await settle(ad.page); await pull(ad.page);
   await openTeam(ad.page);
   let order = await ad.page.evaluate(() => [...document.querySelectorAll('#page .page-card > *')].map(el => el.dataset.part || el.className.split(' ')[0] + (el.querySelector('h2') ? ':' + el.querySelector('h2').textContent : '')));
-  ok('the admin’s Team page is drawn in the design’s order: the name, (out of team, banner), the General chat, notices, members, departments (B2), reports (B3), devices, the archive, Download everything, Team settings, usage, then B1\'s cards', JSON.stringify(order) === JSON.stringify(['head', 'out', 'banner', 'org-chat-slot:General', 'notices', 'members', 'depts', 'reports', 'devices', 'org-arch-slot:Archive', 'card:Download everything', 'settings', 'leave', 'usage', 'more']), order); // (more: B1's storage, keeping and email summary cards)
+  ok('the admin’s Team page is drawn in the design’s order: the name, (out of team, banner), the General chat, notices, members, devices, the archive, Download everything, Team settings, usage', JSON.stringify(order) === JSON.stringify(['head', 'out', 'banner', 'org-chat-slot:General', 'notices', 'members', 'devices', 'org-arch-slot:Archive', 'card:Download everything', 'settings', 'leave', 'usage']), order);
   let t = await text(ad.page);
   ok('…its heading is the team’s name, and says who the admin is', /Blue Hour Films/.test(await partText(ad.page, 'head')) && /You are its admin\./.test(t), t.slice(0, 200));
   ok('…Members lists Ben, a member with his pages and one device; Invite is there for the admin', /Ben/.test(await partText(ad.page, 'members')) && /Member · 1 device · Bookings, Crew, Equipment, Venues/.test(await partText(ad.page, 'members')) && (await pageButtons(ad.page, '[data-part="members"]')).includes('Invite'), await partText(ad.page, 'members'));
@@ -425,11 +425,6 @@ async function wordsGroup(browser, org) {
     [{ kind: 'wrap-refusals', by: amid, to: jmid, n: 3 }, 'Jo’s Vdex refused keys sent by ida@example.com’s 3 times.'],
     [{ kind: 'mail-failed', what: 'invite', mid: jmid, at: 1 }, 'The invitation email to Jo could not be sent.'],
     [{ kind: 'mail-failed', what: 'device', mid: '', at: 2 }, 'The new-device email could not be sent. Vdex tried three times.'],
-    // the weekly licence check (§10.13): a warning and a ban, each with how to contest it
-    [{ kind: 'check', kinds: ['shared'], week: 2, mids: [jmid], banned: [] }, 'Vdex’s weekly licence check found one member’s sign-in used from two countries in the same hours (Jo). This is week 2 in a row for the member it is about: if it keeps happening, Vdex will review it and may suspend their sign-in to every team. If this is your team’s normal use, or you think it is wrong, reply to support@crowmade.app.'],
-    [{ kind: 'check', kinds: ['paid'], week: 0, mids: [], banned: [] }, 'Vdex’s weekly licence check found more used than is paid for. A finding about what the team pays for never stops anyone’s sign-in. If'],
-    [{ kind: 'check', kinds: ['shared', 'devices'], week: 4, mids: [jmid], banned: [jmid] }, 'Vdex’s weekly licence check found one member’s sign-in used from two countries in the same hours; many new devices on one member’s sign-in (Jo). Jo can no longer sign in to any team. If this is your team’s normal use, or you think it is wrong, reply to support@crowmade.app.'],
-    [{ kind: 'check-closed', text: 'Vdex’s weekly licence check has closed what it found in your team over the last weeks: there is nothing to act on, and the count of weeks starts again.' }, 'Vdex’s weekly licence check has closed what it found in your team over the last weeks: there is nothing to act on, and the count of weeks starts again.'],
     [{ kind: 'something-new', text: 'A notice of a kind this build does not know, with words of its own.' }, 'A notice of a kind this build does not know, with words of its own.'],
     [{ kind: 'something-newer' }, 'Your team has a notice for you (something-newer).'],
   ];

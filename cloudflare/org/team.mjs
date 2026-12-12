@@ -13,34 +13,17 @@
 // §7.5 step 7) and devs.out (the entry that took the device out, so a removed device is shown its own removal and
 // nothing after it); joins.kind and joins.mail (the asking device's kind; its address, sealed, for the one notice);
 // mailq.data. Nothing is created, not even a table, for an id that is not a team.
-import { LIMITS, EMAILS, SCOPES, SCOPE_ID, MAGIC, ORG_TERMS_ACCEPTED, WRAP_REFUSALS, FRAMES, padSizes, scopeOfRoom, scopesFor, mayPost, mayRoom } from '../../js/org/proto.js';
+import { LIMITS, EMAILS, SCOPES, SCOPE_ID, MAGIC, ORG_TERMS_ACCEPTED, WRAP_REFUSALS, FRAMES, padSizes, scopeOfRoom, scopesFor } from '../../js/org/proto.js';
 import { b64u, verify as verifySig, hashOf } from '../../js/org/keys.js';
 import { reduce, checkWrap, checkJoin, needs, holders, memberOf, roleOf, OrgLogError } from '../../js/org/log.js';
-import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, modeOf, ready, planOf, placeOf, mailbox, trialbox, meter, ahOf, sealText, openText, signTicket, randomId, same } from './secrets.mjs';
+import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, modeOf, planOf, placeOf, mailbox, trialbox, meter, ahOf, sealText, openText, signTicket, randomId, same } from './secrets.mjs';
 import { send, inviteMail, deviceMail, SITE } from './mail.mjs';
-import { removePrefix, removeFile, sweepFiles, chunkSize, chunksOf } from './files.mjs';
+import { removePrefix, removeFile, chunkSize, chunksOf } from './files.mjs';
 import { hooks } from './index.mjs';
-import { seen, weekly, forget as forgetChecks, teamCall, checkMail, CHECK_MAILS } from './check.mjs'; // the weekly licence check (§10.13)
-import { keepOps, noteKeysOk, keepNotes } from './keeping.mjs';
-import { usageOps } from './usage.mjs';
-import { shareOps } from './shares.mjs';
-import { digestOps, digestMail, digestOffLink } from './digest.mjs';
-import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
 const KEPT_AFTER_END = 7 * DAY; // how long an ended team's log stays, so its devices can verify the `end` entry (§7.6)
-const ENDING_MS = 15 * MIN, ENDING_RETRY = 10e3; // the longest an `end` may wait for Stripe, and when a refused write tries again (ending())
-// Each member's kept unread count of each room (roomsFor()), and how many new messages a sync counts before it keeps
-// the count again.
-const SHARES_TABLE = 'CREATE TABLE IF NOT EXISTS shares (mid TEXT, id TEXT, by TEXT, at INTEGER, size INTEGER, c INTEGER, gone INTEGER, tag TEXT, ct TEXT, sig TEXT, room TEXT, PRIMARY KEY (mid, id))'; // bookings sealed to a freelancer's or guest's devices (B2: shares.mjs); `room`: the booking's chat it lets them into
-const SHARES_ROOM = 'CREATE INDEX IF NOT EXISTS shares_room ON shares (room, mid)';
-const UNREAD_TABLE = 'CREATE TABLE IF NOT EXISTS unread (mid TEXT, room TEXT, mark INTEGER, lo INTEGER, upto INTEGER, n INTEGER, PRIMARY KEY (mid, room))', UNREAD_SAVE = 4;
-// A deletion (op_msg) and an archived room (archived()) find a room's counts by this index, never by reading them all.
-const UNREAD_ROOM = 'CREATE INDEX IF NOT EXISTS unread_room ON unread (room, lo)';
-// The messages not sealed with a room's own key (B2): what the admin's device seals again for a booking's chat shared
-// with a freelancer or guest is found through it, reading only those rows (op_room `unkeyed`).
-const MSGS_UNKEYED = 'CREATE INDEX IF NOT EXISTS msgs_unkeyed ON msgs (room, seq) WHERE (f & 2) = 0';
 // While a team is read-only, only these operations are taken (§7.5 step 3).
 const READONLY_OPS = ['drop', 'remove', 'leave', 'uninvite', 'lapse', 'rotate', 'recovery', 'end'];
 // The membership changes an admin's device is never refused for the team's day of requests (count()); and the admin's
@@ -83,33 +66,14 @@ export class Team {
     s.exec('CREATE TABLE IF NOT EXISTS mailq (id TEXT PRIMARY KEY, kind TEXT, to_sealed TEXT, due INTEGER, tries INTEGER, data TEXT)');
     s.exec('CREATE TABLE IF NOT EXISTS tickets (id TEXT PRIMARY KEY, kind TEXT, exp INTEGER, used INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, at INTEGER)');
-    s.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); // S2's cancellations still to be made at Stripe (billing.mjs stop())
     s.exec('CREATE TABLE IF NOT EXISTS arch (k TEXT PRIMARY KEY, how TEXT, size INTEGER, at INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS num (kind TEXT PRIMARY KEY, n INTEGER)');
     s.exec('CREATE TABLE IF NOT EXISTS roomv (room TEXT PRIMARY KEY, v INTEGER)'); // each room's change counter (rulings-7, 9)
-    s.exec('CREATE TABLE IF NOT EXISTS digest (mid TEXT PRIMARY KEY, how TEXT, to_sealed TEXT, since INTEGER, due INTEGER)'); // the members who asked for the digest, each address sealed (digest.mjs)
-    s.exec('CREATE TABLE IF NOT EXISTS keepnote (k TEXT PRIMARY KEY, keys TEXT, at INTEGER)'); // an archived booking's other keys, for the keeping rule (keeping.mjs)
-    s.exec(SHARES_TABLE);
-    this.indexes();
     this.has = true;
   }
-  // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
-  // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
-  // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.sql.exec(MSGS_UNKEYED); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
-  // While the admin's `end` waits for Stripe to cancel the team's subscriptions, outside the queue (op_end), the team is
-  // `ending`: every write is refused at once, `busy` with a time to try again (devices already wait and retry on it),
-  // so nothing is held in the queue and nothing the end would then lose is taken. A mark older than ENDING_MS is one
-  // that a restart of the object left behind: it stands for nothing.
-  ending() { const e = this.kv('ending'); return !!e && now() - e.at < ENDING_MS; }
-  notEnding() { if (this.ending() || this.down()) refuse('busy', { why: 'ending', retry: ENDING_RETRY }); }
-  // The owner's wind-down (admin.mjs `wind-down`) marked this team to end: it takes no writes from then on, and its
-  // alarm ends it (windingDown()), whatever ORG says.
-  down() { return this.exists() ? this.kv('x:down') : null; }
-  mayWrite(mid) { this.notEnding(); return hooks.mayWrite(this.face(), mid); }
 
   async fetch(request) {
     const op = new URL(request.url).pathname.slice(1);
@@ -139,7 +103,6 @@ export class Team {
     // changed, so a team found under another place means the setting was touched. Logged, and refused.
     if (this.placed === undefined) { const made = this.kv('made'); this.placed = !made || made.place === placeOf(this.env); if (!this.placed) console.error('org team place ' + (this.tid || '')); }
     if (!this.placed) refuse('not-ready');
-    if (!this.indexed) this.indexes();
     return st;
   }
   entries(from, to = Infinity, max = LIMITS.syncItems) {
@@ -153,24 +116,17 @@ export class Team {
   // A removed device is shown the log up to the entry that took it out, and nothing after it.
   proof(st, x) {
     const out = this.one('SELECT out FROM devs WHERE did = ?', String(x.did)), from = isInt(x.head) ? x.head + 1 : 0;
-    const last = out && out.out !== null ? out.out : st.n, page = this.entries(from, last);
+    const last = out && out.out !== null && !st.ended ? out.out : st.n, page = this.entries(from, last);
     return { head: last === st.n ? this.head(st) : { n: last, h: this.one('SELECT h FROM log WHERE n = ?', last).h }, log: page.log, more: page.more };
   }
   // The token's device, as the log has it now. Not in the team: `removed` for a device that once was (with the proof),
-  // `forbidden` for anyone else; an ended team answers `ended` to its devices and `forbidden` to anyone else. A device
-  // removed before the end is still answered `removed`, with the log up to its removal: it is not told of what came after.
+  // `forbidden` for anyone else; an ended team answers `ended` to its devices and `forbidden` to anyone else.
   device(x, soft = false) {
     const st = this.alive(), mid = memberOf(st, x.did), known = Object.prototype.hasOwnProperty.call(st.seen, String(x.did));
-    if (st.ended) refuse(!known ? 'forbidden' : mid ? 'ended' : 'removed', known ? this.proof(st, x) : {});
+    if (st.ended) refuse(known ? 'ended' : 'forbidden', known ? this.proof(st, x) : {});
     if (!mid) { if (soft) return null; refuse(known ? 'removed' : 'forbidden', known ? this.proof(st, x) : {}); }
     const m = st.members[mid];
-    // A sign-in acts only for its own address: someone who signs in on a member's device with an address of their own
-    // (a shared or unlocked computer) is not that member, and signs in again with the member's address to be one.
-    // (A socket's ticket was given to a request that passed this check: its device is all the ticket names.)
-    if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
-    if (m.until && m.until <= now()) refuse('expired', { why: 'guest' }); // a guest whose time ran out, before any device has written it (B2)
-    seen(this, x, mid); // a banned member is refused; the hour, country and region are noted for the weekly check
-    return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages, m.chat), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
+    return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
   // The device's kind ('web', 'play', 'ios', 'desktop'): its latest sign-in's, from its token (a socket's ticket carries
   // it on, so `hello` and the `bill` frames follow the same sign-in as a pull, §12.9), else the one it came in with.
@@ -180,14 +136,9 @@ export class Team {
   // of a member's devices together, so more devices are not more of the day). `needed`: what an admin's device needs
   // to take a device or a member out or to change a key (its `sync`, its reading of the log, and those entries
   // themselves): counted, and never refused for the day, so a team that has used its day can still be put right.
-  // `needed` 'read' (its sync and its reading of the log): past the day these have an allowance of their own
-  // (adminReadsDay), then are refused like any request; the entries themselves, and paying, never are.
   count(me, needed = false) {
     const d = this.daily(), max = limit('requestsDay', hooks.quota(this.face()).requestsDay);
-    if (d.n >= max || (d.by[me.mid] || 0) >= Math.max(1, Math.floor(max * LIMITS.deviceShareOfDay)) || this.braked('requests')) {
-      if (!(needed && me.admin) || (needed === 'read' && (d.adm || 0) >= limit('adminReadsDay'))) refuse('busy-day', { retry: untilTomorrow() });
-      if (needed === 'read') d.adm = (d.adm || 0) + 1;
-    }
+    if (!(needed && me.admin) && (d.n >= max || (d.by[me.mid] || 0) >= Math.max(1, Math.floor(max * LIMITS.deviceShareOfDay)) || this.braked('requests'))) refuse('busy-day', { retry: untilTomorrow() });
     d.n++; d.by[me.mid] = (d.by[me.mid] || 0) + 1;
     if (d.n % 50 === 1) this.state.waitUntil(this.wake(Date.now() + HOUR).catch(() => {})); // the hourly report, only while there is something to report
     if (d.n % 50 === 0) { this.put('daily', d); this.state.waitUntil(this.report().catch(() => {})); } // written, and told to the Meter, every 50
@@ -235,9 +186,9 @@ export class Team {
   }
   // Members and open invitations, counted apart (PPL-11). The admin needs no seat.
   counts(st = this.pending || this.log()) {
-    let members = 0, invitations = 0, guests = 0;
-    for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (mid === st.admin || m.state === 'gone') continue; if (m.role === 'guest') guests++; else if (m.state === 'member') members++; else if (m.state === 'invited') invitations++; }
-    return { members, invitations, guests }; // a guest takes no seat; there are at most LIMITS.guestsFree of them (B2)
+    let members = 0, invitations = 0;
+    for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (mid === st.admin) continue; if (m.state === 'member') members++; else if (m.state === 'invited') invitations++; }
+    return { members, invitations };
   }
   // What S2's hooks are handed as `team` (§25.16): the object's own state and a few things to do with it.
   face() {
@@ -261,12 +212,7 @@ export class Team {
   /* --------------------------------------------------- sockets --------------------------------------------------- */
   frame(ws, frame) { try { ws.send(JSON.stringify(frame)); } catch { /* gone */ } }
   each(fn) { for (const ws of this.state.getWebSockets()) { let a; try { a = ws.deserializeAttachment(); } catch { a = null; } if (a) fn(ws, a); } }
-  // A guest whose end has passed is sent no frame, whatever it is, before any device has written `lapse` (B2): their
-  // socket is closed instead (`removed`: only a reason to pull, which the server then refuses). Looked at as a frame
-  // goes, so a guest's socket costs nothing at their end.
-  broadcast(frame, pred = () => true) { const late = []; this.each((ws, a) => { if (this.pastEnd(a)) late.push(ws); else if (pred(a)) this.frame(ws, frame); }); for (const ws of late) this.closeLate(ws); }
-  pastEnd(a) { const st = this.log(), m = st && Object.prototype.hasOwnProperty.call(st.members, a.mid) ? st.members[a.mid] : null; return !!m && !!m.until && m.until <= now(); }
-  closeLate(ws) { this.frame(ws, { t: FRAMES.bye, code: 'removed' }); try { ws.close(1000, 'removed'); } catch { /* gone */ } }
+  broadcast(frame, pred = () => true) { this.each((ws, a) => { if (pred(a)) this.frame(ws, frame); }); }
   bye(pred, code) { this.each((ws, a) => { if (pred(a)) { this.frame(ws, { t: FRAMES.bye, code }); try { ws.close(1000, code); } catch { /* gone */ } } }); }
   changed() { const c = (this.c = (this.c || this.kv('counter') || 0) + 1); this.put('counter', c); return c; }
   counter() { return this.c || (this.c = this.kv('counter') || 0); }
@@ -276,7 +222,7 @@ export class Team {
     let x; try { x = JSON.parse(request.headers.get('x-org') || '{}'); } catch { x = {}; }
     this.tid = x.tid || this.tid;
     try {
-      const me = this.device({ did: x.did, kind: x.kind, geo: x.geo, ticketed: true }), t = now();
+      const me = this.device({ did: x.did, kind: x.kind }), t = now();
       if (this.one('SELECT id FROM tickets WHERE id = ?', String(x.id))) refuse('unauthorised');
       this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?, 1)', String(x.id), 'live', t + 2 * LIMITS.ticketSeconds * 1e3);
       if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
@@ -292,30 +238,14 @@ export class Team {
       console.error('org team live server ' + (this.tid || '')); return no('server');
     }
   }
-  // From a device: `mark` only (§9.8): `{ t: 'mark', room, seq }`, a room's name and a whole number. Every frame but
-  // `ping` (answered by the runtime) wakes this object and is billed, so anything else closes the socket at once (1008
-  // `bad-frame`: no device sends it, and it would count for nothing), as does a frame too large to be a mark; a socket
-  // has a budget of frames (a bucket that refills), and is closed (1008) past it; and a mark counts against the team's
-  // day and the member's quarter, as POST read does: once they are used, the mark is refused by closing the socket (the
-  // device then polls, and its ticket waits too).
+  // From a device: `mark` only (§9.8). Anything else is ignored; a frame too large to be one closes the socket.
   webSocketMessage(ws, text) {
     if (modeOf(this.env) !== 'on' && modeOf(this.env) !== 'beta') { this.frame(ws, { t: FRAMES.bye, code: 'closed' }); try { ws.close(1000, 'closed'); } catch { /* gone */ } return; }
-    if (!this.frameOk(ws)) { try { ws.close(1008, 'busy'); } catch { /* gone */ } return; }
     if (typeof text !== 'string' || text.length > 200) { try { ws.close(1009, 'too large'); } catch { /* gone */ } return; }
-    let f, a; try { f = JSON.parse(text); a = ws.deserializeAttachment(); } catch { f = null; }
-    if (!isObj(f) || f.t !== FRAMES.mark || typeof f.room !== 'string' || !scopeOfRoom(f.room) || !isInt(f.seq) || f.seq < 0 || !a) { try { ws.close(1008, 'bad-frame'); } catch { /* gone */ } return; }
+    let f, a; try { f = JSON.parse(text); a = ws.deserializeAttachment(); } catch { return; }
+    if (!f || f.t !== FRAMES.mark || !a) return;
     const st = this.log(); if (!st || st.ended || memberOf(st, a.did) !== a.mid) return;
-    if (this.pastEnd(a)) { this.closeLate(ws); return; } // a guest whose end has passed (B2)
-    if (!this.indexed) this.indexes();
-    try { this.count({ mid: a.mid, admin: false }); } catch (e) { if (!(e instanceof Refusal)) throw e; try { ws.close(1008, 'busy-day'); } catch { /* gone */ } return; }
     this.marks(a, { [f.room]: f.seq });
-  }
-  // A socket's bucket of frames, in memory (an object kept awake by frames keeps it; one that slept starts afresh).
-  frameOk(ws) {
-    const t = now(), max = limit('socketFramesBurst'), all = this.frames || (this.frames = new WeakMap()), b = all.get(ws) || { n: max, at: t };
-    b.n = Math.min(max, b.n + Math.max(0, t - b.at) / 1e3 * limit('socketFramesPerSecond')); b.at = t;
-    if (b.n < 1) { all.set(ws, b); return false; }
-    b.n -= 1; all.set(ws, b); return true;
   }
   webSocketClose(ws) { try { ws.close(); } catch { /* closed */ } }
   webSocketError() {}
@@ -370,7 +300,7 @@ export class Team {
       this.put('tid', x.tid); this.put('made', { at: t, place: placeOf(this.env), trial, why }); this.put('bundle', b.bundle); this.put('state', st);
       this.put('counter', 1); this.put('usage', { text: text.length, files: 0 }); if (admin) this.put('admin', admin);
     });
-    this.st = st; this.c = 1; this.use = undefined; this.wrapsMoved();
+    this.st = st; this.c = 1; this.use = undefined;
     await hooks.onStart(this.face(), { trial });
     this.state.waitUntil(this.report().catch(() => {}));
     return reply({ tid: x.tid, billing: this.billingFor({ admin: true, kind: String(x.kind || 'web') }) }, 201);
@@ -411,7 +341,6 @@ export class Team {
   }
   op_wraps(b, x) {
     return this.serial(async () => {
-      this.notEnding();
       const me = this.count(this.device(x)), wraps = await this.wrapsOk(me.st, b.wraps, x, limit('wrapsBatch'));
       if (!wraps.length && wraps.skipped) refuse('wrap-refused');
       const t = now();
@@ -432,23 +361,19 @@ export class Team {
       if (!this.one('SELECT 1 AS x FROM wraps WHERE s = ? AND e = ? AND did = ? AND by = ?', b.s, b.e, me.did, b.by)) refuse('not-found');
       const bymid = memberOf(me.st, b.by) || '';
       this.state.storage.transactionSync(() => {
-        this.sql.exec('DELETE FROM wraps WHERE s = ? AND e = ? AND did = ? AND by = ?', b.s, b.e, me.did, b.by); this.wrapsMoved();
+        this.sql.exec('DELETE FROM wraps WHERE s = ? AND e = ? AND did = ? AND by = ?', b.s, b.e, me.did, b.by);
         this.sql.exec('INSERT INTO refused VALUES (?, ?, ?, ?, ?, ?, ?, ?)', b.s, b.e, me.did, b.by, bymid, me.mid, b.why, t);
       });
       const c = this.changed(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did && a.scopes.includes(b.s));
       return { ok: true, left: Math.max(0, LIMITS.wrapRefusals - this.one('SELECT COUNT(*) AS n FROM refused WHERE bymid = ? AND tomid = ?', bymid, me.mid).n) };
     });
   }
-  putWraps(wraps, t) { if (!wraps.length) return; this.wrapsMoved(); const c = this.changed(); for (const w of wraps) this.sql.exec('INSERT OR REPLACE INTO wraps VALUES (?, ?, ?, ?, ?, ?, ?, ?)', w.s, w.e, w.to, w.by, w.ct, w.sig, t, c); }
+  putWraps(wraps, t) { if (!wraps.length) return; const c = this.changed(); for (const w of wraps) this.sql.exec('INSERT OR REPLACE INTO wraps VALUES (?, ?, ?, ?, ?, ?, ?, ?)', w.s, w.e, w.to, w.by, w.ct, w.sig, t, c); }
   // The keys this device could supply: missing wraps of scopes it holds, at epochs it has a wrap for itself, to
   // recipients that have not refused it.
-  // Which wraps there are is read once for every change of them, and kept in memory for every sync until the next:
-  // never the whole table at each sync (wrapsMoved() wherever a wrap is stored or deleted).
-  haveWraps() { return this.wrapsHave || (this.wrapsHave = this.all('SELECT DISTINCT s, e, did FROM wraps').map(r => ({ s: r.s, e: r.e, to: r.did }))); }
-  wrapsMoved() { this.wrapsHave = null; }
   needsFor(me) {
-    const have = this.haveWraps();
-    const mine = new Set(have.filter(w => w.to === me.did).map(r => r.s + '|' + r.e));
+    const have = this.all('SELECT DISTINCT s, e, did FROM wraps').map(r => ({ s: r.s, e: r.e, to: r.did }));
+    const mine = new Set(this.all('SELECT s, e FROM wraps WHERE did = ?', me.did).map(r => r.s + '|' + r.e));
     const no1 = new Set(this.all('SELECT s, e, did FROM refused WHERE by = ?', me.did).map(r => r.s + '|' + r.e + '|' + r.did));
     const quiet = me.admin ? new Set() : new Set(this.all('SELECT tomid, COUNT(*) AS n FROM refused WHERE bymid = ? GROUP BY tomid', me.mid).filter(r => r.n >= LIMITS.wrapRefusals).map(r => r.tomid));
     return needs(me.st, have).filter(n => n.to !== me.did && mine.has(n.s + '|' + n.e) && (me.admin || (!no1.has(n.s + '|' + n.e + '|' + n.to) && !quiet.has(n.to.startsWith('link:') ? n.to.slice(5) : memberOf(me.st, n.to) || '')))).slice(0, LIMITS.syncItems);
@@ -459,7 +384,7 @@ export class Team {
     const st = this.alive(), mid = memberOf(st, x.did), from = Math.max(0, Number(p.from) || 0);
     // Devices of the team; and a device that was one, up to the entry that took it out (so it can verify its removal).
     if (!mid || st.ended) { if (!Object.prototype.hasOwnProperty.call(st.seen, String(x.did))) refuse('forbidden'); const pr = this.proof(st, { did: x.did, head: from - 1 }); return { head: pr.head, entries: pr.log, more: pr.more }; }
-    this.count(this.device(x), 'read');
+    this.count(this.device(x), true);
     const page = this.entries(from);
     return { head: this.head(st), entries: page.log, more: page.more };
   }
@@ -494,7 +419,7 @@ export class Team {
     const byAdmin0 = !!me && me.admin;
     if (st0.n + entries.length > LIMITS.logEntries + (byAdmin0 ? LIMITS.logAdminExtra : 0)) refuse('busy');
     const d = this.daily(), tx = [], after = [], claims = [], invites = [], expect = [];
-    let st = st0, added = 0, bundle = null, ok = false, rots = 0;
+    let st = st0, added = 0, bundle = null, ok = false;
     try {
       for (const entry of entries) {
         // 3. The time rule of §7.1: not more than 10 minutes ahead of this clock, unless exactly one past the entry before.
@@ -506,12 +431,10 @@ export class Team {
         const perDay = mid => (d.m[mid] = d.m[mid] || { n: 0, admits: 0 });
         if (op === 'end' && !opts.end) refuse('forbidden'); // deleting a team asks for a fresh code: POST /t/:t/end
         // 3. Read-only: only the operations that take away are taken.
-        if (!opts.end) this.notEnding(); // (the `end` itself is taken while its team is ending)
         const may = hooks.mayWrite(this.face(), signer);
         if (may !== true && !READONLY_OPS.includes(op)) refuse(may);
         if (op === 'invite') {
-          if (body.role === 'guest') { if (this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' }); }
-          else { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
+          const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat);
           if (this.counts(st).invitations >= LIMITS.invitationsOpen) refuse('seats');
           // The reducer does not know addresses: a second invitation for one, or for a member, is refused here (§22.5).
           for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.ah !== body.ah || m.state === 'gone') continue; refuse(mid === st.admin ? 'self' : m.state === 'member' ? 'member' : 'invited'); }
@@ -519,13 +442,6 @@ export class Team {
           let email = '';
           if (isObj(b.mail) && b.mail.mid === body.mid) { email = EMAIL(b.mail.email); if (!email || (await ahOf(this.env, email)) !== body.ah) refuse('bad-request'); }
           invites.push({ mid: body.mid, ah: body.ah, exp: body.exp, email });
-        } else if (op === 'lapse' && st.members[body.mid].state === 'member') {
-          // A guest's time ran out (B2): by this server's clock too; they go as a removed member does.
-          const m = st.members[body.mid], dids = Object.keys(m.devices);
-          if (!(t > m.until)) refuse('bad-entry', { why: 'time' });
-          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', body.mid); this.dropShares(body.mid); });
-          after.push(() => this.bye(a => a.mid === body.mid, 'removed'));
-          after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: 'removed' }));
         } else if (op === 'uninvite' || op === 'lapse') {
           const m = st.members[body.mid];
           if (op === 'lapse' && !(t > m.exp)) refuse('bad-entry', { why: 'time' }); // the server's own clock is past it too
@@ -562,19 +478,14 @@ export class Team {
         } else if (op === 'remove' || op === 'leave') {
           const mid = op === 'remove' ? body.mid : signer, m = st.members[mid], dids = Object.keys(m.devices);
           if (op === 'leave') { const c = perDay(signer); if (c.n >= LIMITS.logPerMemberDay) refuse('busy', { retry: untilTomorrow(t) }); c.n++; }
-          tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', mid); this.dropShares(mid); }); // (their read marks and kept counts go with them, and what was shared with them: B2)
+          tx.push(() => { for (const did of dids) this.dropDevice(did, n); this.sql.exec('DELETE FROM joins WHERE mid = ?', mid); });
           after.push(() => this.bye(a => a.mid === mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: op === 'remove' ? 'removed' : 'left' }));
         } else if (op === 'pages') {
-          const m = st.members[body.mid], nm = next.members[body.mid], lost = scopesFor(m.role, m.pages, m.chat).filter(sc => !scopesFor(nm.role, nm.pages, nm.chat).includes(sc)), ids = [...Object.keys(m.devices), 'link:' + body.mid];
-          // A change of role (B2): a guest made anything else takes a seat; anyone made a guest is one of the few.
-          if (m.role === 'guest' && nm.role !== 'guest') { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
-          if (m.role !== 'guest' && nm.role === 'guest' && this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' });
-          tx.push(() => { for (const s of lost) for (const id of ids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', s, id); if (nm.role !== 'freelancer' && nm.role !== 'guest') this.dropShares(body.mid); });
+          const m = st.members[body.mid], lost = m.pages.filter(pg => !next.members[body.mid].pages.includes(pg)), ids = [...Object.keys(m.devices), 'link:' + body.mid];
+          tx.push(() => { for (const s of lost) for (const id of ids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', s, id); });
           after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again with its new grants
         } else if (op === 'rotate') {
-          // A key that is not due is the admin's choice: so many a day (each is a wrap for every holder, kept for good).
-          if (!st.scopes[body.s].due) { if ((d.rot || 0) + rots >= limit('rotatesPerDay')) refuse('busy', { retry: untilTomorrow(t) }); rots++; } // (counted once taken: commit())
           // The new key comes wrapped for every holder of the scope after the entry (§6.4): each of their devices, the
           // recovery key and every open join link. A key that was given to nobody is not taken.
           for (const to of holders(next, body.s)) expect.push({ s: body.s, e: body.e, to, key: true });
@@ -596,10 +507,10 @@ export class Team {
       const given = w => [...wraps, ...wraps.silenced].some(g => g.s === w.s && g.e === w.e && g.to === w.to);
       for (const w of expect) if (!given(w)) refuse('bad-wrap', { why: 'missing', s: w.s, e: w.e, to: w.to });
       ok = true;
-      return { x, t, st0, st, entries, tx, after, claims, invites, wraps, bundle, d, added, rots };
+      return { x, t, st0, st, entries, tx, after, claims, invites, wraps, bundle, d, added };
     } finally { if (!ok) this.pending = null; }
   }
-  async commit({ x, t, st0, st, entries, tx, after, claims, invites, wraps, bundle, d, added, rots = 0 }) {
+  async commit({ x, t, st0, st, entries, tx, after, claims, invites, wraps, bundle, d, added }) {
     let mailed;
     try {
       // 5. One team a person, claimed in the address's own Mailbox before anything is stored.
@@ -624,10 +535,8 @@ export class Team {
         for (const f of tx) f();
         this.putWraps(wraps, t);
         if (bundle) this.put('bundle', bundle);
-        if (rots) d.rot = (d.rot || 0) + rots;
         this.put('state', st); this.put('daily', d);
       });
-      this.wrapsMoved(); // (a page taken away, or a new recovery key, deleted wraps in it)
       this.st = st; this.pending = null;
       this.addUsage(added, 0);
       const c = this.changed();
@@ -640,21 +549,20 @@ export class Team {
   // An invitation is over (used, cancelled, run out): its link's package and wraps go, and its join requests.
   closeInvitation(mid, joined = false) {
     this.put('pack:' + mid, null); this.put('inv:' + mid, null);
-    this.sql.exec('DELETE FROM wraps WHERE did = ?', 'link:' + mid); this.wrapsMoved();
-    if (!joined) { this.sql.exec('DELETE FROM joins WHERE mid = ?', mid); this.dropShares(mid); }
+    this.sql.exec('DELETE FROM wraps WHERE did = ?', 'link:' + mid);
+    if (!joined) this.sql.exec('DELETE FROM joins WHERE mid = ?', mid);
   }
-  dropDevice(did, n) { this.sql.exec('DELETE FROM wraps WHERE did = ?', did); this.wrapsMoved(); this.sql.exec('UPDATE devs SET out = ? WHERE did = ?', n, did); }
+  dropDevice(did, n) { this.sql.exec('DELETE FROM wraps WHERE did = ?', did); this.sql.exec('UPDATE devs SET out = ? WHERE did = ?', n, did); }
 
   /* ----------------------------------------------- invitations ----------------------------------------------- */
   // POST /t/:t/invite/prepare: an address → its hash, or why it cannot be invited, each with a code of its own (PPL-10).
   async op_invitePrepare(b, x) {
     const me = this.count(this.admin(x)), st = me.st, email = EMAIL(b.email);
     if (!email) refuse('bad-request');
-    const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
+    const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may);
     const ah = await ahOf(this.env, email);
     for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.ah !== ah || m.state === 'gone') continue; refuse(mid === st.admin ? 'self' : m.state === 'member' ? 'member' : 'invited', m.state === 'invited' ? { mid } : {}); }
-    if (b.role === 'guest') { if (this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' }); } // a guest takes no seat (B2), as the invite itself is checked
-    else { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
+    const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat);
     if (this.counts(st).invitations >= LIMITS.invitationsOpen) refuse('seats');
     const room = this.daily().inv < this.inviteMailsDay() ? await meter(this.env, 'mail-peek', { cls: 'invite' }) : null;
     return { ah, mail: !!room && room.status === 200 && !!room.body.room };
@@ -692,7 +600,7 @@ export class Team {
   // Each email is claimed in a transaction before it is sent, so two drains at once cannot send it twice. One that
   // fails is tried 3 times over an hour, then dropped and noted for the admin.
   async drain() {
-    if (!this.exists() || (modeOf(this.env) !== 'on' && modeOf(this.env) !== 'beta' && !this.down())) return; // (a team being wound down sends its last email while closed)
+    if (!this.exists() || (modeOf(this.env) !== 'on' && modeOf(this.env) !== 'beta')) return;
     const t = now(); let rows = [];
     this.state.storage.transactionSync(() => {
       rows = this.all('SELECT id, kind, to_sealed, tries, data FROM mailq WHERE due <= ? ORDER BY due LIMIT 10', t);
@@ -702,12 +610,10 @@ export class Team {
       const to = await openText(this.env, r.to_sealed), data = JSON.parse(r.data || '{}'); let mail = null;
       if (r.kind === 'invite') { const admin = await this.adminAddress(); mail = inviteMail({ admin: admin || 'Someone', exp: data.exp, stop: SITE + '/org/no-invites?k=' + (await signTicket(this.env, 'no-invites', { ah: data.ah })) }); }
       else if (r.kind === 'device') mail = deviceMail(data);
-      else if (CHECK_MAILS.includes(r.kind)) mail = checkMail(r.kind, data);
-      else if (r.kind === 'digest') mail = this.digestOn(data.mid) ? digestMail(data, await digestOffLink(this.env, this.tid, data.mid)) : null; // (its place in the day's digests was taken when it was queued: digest.mjs; one turned off since is dropped)
       else if (hooks.mail) mail = await hooks.mail(this.face(), r.kind, data);
       // An invitation's place in the day's emails was taken when it was queued. A notice takes its own now, from the
       // notices' share: with none left today, the new-device notice is dropped and any other waits for tomorrow.
-      if (r.kind !== 'invite' && r.kind !== 'digest' && to && mail && r.tries === 0) {
+      if (r.kind !== 'invite' && to && mail && r.tries === 0) {
         const share = await meter(this.env, 'mail-take', { cls: 'notice', kind: r.kind });
         if (share.status !== 200 || !share.body.ok) { if (r.kind === 'device') this.sql.exec('DELETE FROM mailq WHERE id = ?', r.id); else this.sql.exec('UPDATE mailq SET due = ?, tries = 0 WHERE id = ?', t + untilTomorrow(t) + MIN, r.id); continue; }
       }
@@ -726,7 +632,6 @@ export class Team {
   op_join(b, x) {
     return this.serial(async () => {
       if (!this.exists()) refuse('not-invited');
-      this.notEnding();
       const st = this.log(), t = now(), req = b.req, mid = b.mid;
       if (!st || st.ended) refuse('not-invited');
       const m = MID.test(mid) ? st.members[mid] : null;
@@ -800,19 +705,18 @@ export class Team {
   /* ---------------------------------------------------- records ---------------------------------------------------- */
   // GET /t/:t/sync (§8.4): for the scopes this device's member holds at the current head.
   op_sync(b, x, p) {
-    const me = this.count(this.device(x), 'read'), cur = cursorIn(p.since), st = me.st;
+    const me = this.count(this.device(x), true), cur = cursorIn(p.since), st = me.st;
     this.seenToday(me);
     const page = this.entries((isInt(x.head) ? x.head : isInt(cur.n) ? cur.n : -1) + 1);
     const wraps = this.wrapsFor(me.did, isInt(cur.w) ? cur.w : 0);
     // Records, in the order of the change counter. A scope the member newly holds is pulled from the start.
-    const since = isObj(cur.s) ? cur.s : {}, from = me.scopes.length ? Math.min(...me.scopes.map(s => (isInt(since[s]) ? since[s] : 0))) : this.counter(); // (a freelancer may hold no scope: B2)
-    // Their sizes first, and the sealed bytes only of the ones the page takes: a page never loads more than it holds.
-    const rows = this.all('SELECT s, k, ver, e, f, c, size FROM recs WHERE c > ? ORDER BY c LIMIT ?', from, LIMITS.syncItems * 4), recs = [];
+    const since = isObj(cur.s) ? cur.s : {}, from = Math.min(...me.scopes.map(s => (isInt(since[s]) ? since[s] : 0)));
+    const rows = this.all('SELECT s, k, ver, e, f, c, ct FROM recs WHERE c > ? ORDER BY c LIMIT ?', from, LIMITS.syncItems * 4), recs = [];
     let size = 0, upTo = rows.length < LIMITS.syncItems * 4 ? this.counter() : from, more = page.more;
     for (const r of rows) {
       if (me.scopes.includes(r.s) && r.c > (isInt(since[r.s]) ? since[r.s] : 0)) {
-        if (recs.length >= LIMITS.syncItems || (recs.length && size + r.size > limit('syncBytes'))) { more = true; upTo = recs[recs.length - 1].c; break; }
-        size += r.size; recs.push({ s: r.s, k: r.k, ver: r.ver, e: r.e, f: r.f, c: r.c, ct: b64u.enc(new Uint8Array(this.one('SELECT ct FROM recs WHERE s = ? AND k = ?', r.s, r.k).ct)) });
+        if (recs.length >= LIMITS.syncItems || (recs.length && size + r.ct.byteLength > LIMITS.syncBytes)) { more = true; upTo = recs[recs.length - 1].c; break; }
+        size += r.ct.byteLength; recs.push({ s: r.s, k: r.k, ver: r.ver, e: r.e, f: r.f, c: r.c, ct: b64u.enc(new Uint8Array(r.ct)) });
       }
       upTo = Math.max(upTo, r.c);
     }
@@ -831,48 +735,25 @@ export class Team {
   archived(room) { return typeof room === 'string' && room.startsWith('b.') && !!this.one('SELECT 1 AS x FROM arch WHERE k = ?', room.slice(2)); }
   // `quiet`: also the rooms that have had no message yet but whose change counter an upload moved, at number 0 (the
   // export lists them, so a device can confirm a booking's copy at that counter: rulings-7, 9).
-  // A room's unread count (§9.4): its messages by others, not deleted, past the member's mark, at first only among the
-  // room's newest unreadCounted. It is kept for each member and room (`unread`: the count `n` of what lies in (lo, upto],
-  // for the mark it was counted at), so a sync counts only the messages that came since it was kept: what a member has
-  // not read is never counted again, however many rooms and messages that is. A mark takes away what it passes
-  // (marks()), a deletion takes away the message (op_msg). Kept again once UNREAD_SAVE or more came since (a row
-  // written costs as much as a thousand read). A count kept at another mark (a team made before them) is counted again.
   roomsFor(me, { quiet = false } = {}) {
+    const unread = Object.fromEntries(this.all('SELECT m.room AS room, COUNT(*) AS n FROM msgs m LEFT JOIN reads r ON r.room = m.room AND r.mid = ? WHERE m.seq > COALESCE(r.seq, 0) AND m.mid != ? AND (m.f & 1) = 0 GROUP BY m.room', me.mid, me.mid).map(r => [r.room, r.n]));
     const read = Object.fromEntries(this.all('SELECT room, seq FROM reads WHERE mid = ?', me.mid).map(r => [r.room, r.seq]));
-    const kept = Object.fromEntries(this.all('SELECT room, mark, lo, upto, n FROM unread WHERE mid = ?', me.mid).map(r => [r.room, r]));
-    const count = (room, from, to) => this.one('SELECT COUNT(*) AS n FROM msgs WHERE room = ? AND seq > ? AND seq <= ? AND mid != ? AND (f & 1) = 0', room, from, to, me.mid).n;
-    const unread = (room, seq, mark) => {
-      if (seq <= mark) return 0;
-      const k = kept[room];
-      if (k && k.mark === mark && seq - k.upto <= limit('unreadCounted')) {
-        if (seq <= k.upto) return k.n;
-        const n = k.n + count(room, k.upto, seq);
-        if (seq - k.upto >= UNREAD_SAVE) this.sql.exec('UPDATE unread SET upto = ?, n = ? WHERE mid = ? AND room = ?', seq, n, me.mid, room);
-        return n;
-      }
-      const lo = Math.max(mark, seq - limit('unreadCounted')), n = count(room, lo, seq);
-      this.sql.exec('INSERT OR REPLACE INTO unread VALUES (?, ?, ?, ?, ?, ?)', me.mid, room, mark, lo, seq, n);
-      return n;
-    };
     const live = "NOT (room LIKE 'b.%' AND substr(room, 3) IN (SELECT k FROM arch))";
-    // (`v`, each room's change counter: an edit moves no number, and an admin's device seals again what an edit brought
-    // sealed with the Bookings key into a booking's room shared with a freelancer or guest, B2)
-    const list = [...this.all('SELECT rooms.room AS room, s, seq, COALESCE(roomv.v, 0) AS v FROM rooms LEFT JOIN roomv ON roomv.room = rooms.room WHERE ' + live.replace(/\broom\b/g, 'rooms.room')), ...(quiet ? this.all('SELECT room, 0 AS seq, v FROM roomv WHERE room NOT IN (SELECT room FROM rooms) AND ' + live).map(r => ({ ...r, s: scopeOfRoom(r.room) })) : [])];
-    return list.filter(r => this.inRoom(me, r.room)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread(r.room, r.seq, read[r.room] || 0), v: r.v }));
+    const list = [...this.all('SELECT room, s, seq FROM rooms WHERE ' + live), ...(quiet ? this.all('SELECT room, 0 AS seq FROM roomv WHERE room NOT IN (SELECT room FROM rooms) AND ' + live).map(r => ({ ...r, s: scopeOfRoom(r.room) })) : [])];
+    return list.filter(r => me.scopes.includes(r.s)).map(r => ({ room: r.room, seq: r.seq, read: read[r.room] || 0, n: unread[r.room] || 0 }));
   }
   // What a write must pass before it is looked at (§8.5, §9.3), once its writer is known to hold the scope: the team may be written;
   // the scope is not due and the epoch is its current one; the sealed size is a size class within the limit; the bytes
   // are laid out as what they claim to be; the text quota. Returns the sealed bytes, or throws the item's refusal.
   sealed(me, it, scope, magic, max, replaced = 0) {
-    const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
+    const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may);
     const sc = me.st.scopes[scope];
     if (sc.due) refuse('epoch', { due: true, e: sc.e });
     if (it.e !== sc.e) refuse('epoch', { e: sc.e });
     const ct = typeof it.ct === 'string' && it.ct.length <= max * 1.4 ? bytesOf(it.ct) : null;
     if (!ct) refuse(typeof it.ct === 'string' && it.ct.length > max * 1.4 ? 'too-large' : 'bad-request');
     if (ct.length > max || !padSizes(max).includes(ct.length)) refuse(ct.length > max ? 'too-large' : 'bad-request');
-    // (bit 1: a booking's message sealed with its room's own key, B2: proto.js FLAGS.room)
-    if (!(it.f === 0 || it.f === 1 || (magic === MAGIC.msg && scope === 'bookings' && (it.f === 2 || it.f === 3))) || magicOf(ct) !== magic || ct[4] !== it.f || ct[5] !== SCOPE_ID[scope] || new DataView(ct.buffer, ct.byteOffset).getUint32(6) !== it.e) refuse('bad-request');
+    if ((it.f !== 0 && it.f !== 1) || magicOf(ct) !== magic || ct[4] !== it.f || ct[5] !== SCOPE_ID[scope] || new DataView(ct.buffer, ct.byteOffset).getUint32(6) !== it.e) refuse('bad-request');
     if (ct.length > replaced) { // only a write that adds bytes can be over a quota
       if (this.usage().text + ct.length - replaced > limit('quotaText', hooks.quota(this.face()).text)) refuse('quota-text');
       if (this.braked('text')) refuse('quota-free');
@@ -883,11 +764,6 @@ export class Team {
   op_push(b, x) {
     const me = this.count(this.device(x)), items = b.items, t = now();
     if (!Array.isArray(items) || !items.length || items.length > LIMITS.pushItems) refuse('bad-request');
-    // A push counts its work against the team's day: its items, and its bytes, each with a budget of its own (one push
-    // of 50 records writes some 150 rows; the day's requests alone would not bound that).
-    const d = this.daily(), q = hooks.quota(this.face()).requestsDay, wire = Math.ceil(items.reduce((n, it) => n + (isObj(it) && typeof it.ct === 'string' ? it.ct.length : 0), 0) * 3 / 4);
-    if ((d.w || 0) + items.length > limit('writesDay', q * LIMITS.writesPerRequest) || (d.wb || 0) + wire > limit('writeBytesDay', q * LIMITS.writeBytesPerRequest)) refuse('busy-day', { why: 'writes', retry: untilTomorrow() }); // (`why`: the Worker does not hold the device back for it: a smaller push may fit)
-    d.w = (d.w || 0) + items.length; d.wb = (d.wb || 0) + wire;
     const results = [], scopes = new Set(), c0 = this.counter(); let delta = 0, bytes = 0;
     // Every item taken has a number of its own, as before; the counter's row (and what the team holds) is written once
     // for the request, with the records, in one transaction: all of it is kept or none of it.
@@ -896,7 +772,7 @@ export class Team {
       try {
         if (!isObj(it) || !SCOPES.includes(it.s) || !B22.test(it.k) || !isInt(it.base) || it.base < 0 || !isInt(it.ver) || !isInt(it.e)) refuse('bad-request');
         const cur = this.one('SELECT ver, e, f, size, c, ct FROM recs WHERE s = ? AND k = ?', it.s, it.k);
-        if (!me.scopes.includes(it.s) || (me.role !== 'admin' && me.role !== 'member')) refuse('forbidden'); // (a freelancer or guest writes no record: B2)
+        if (!me.scopes.includes(it.s)) refuse('forbidden');
         // The same item sent twice (a lost answer) answers ok again: the stored bytes are the same.
         if (cur && cur.ver === it.ver && typeof it.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), it.ct)) { results.push({ ok: true, c: cur.c }); continue; }
         const ct = this.sealed(me, it, it.s, MAGIC.rec, LIMITS.recordSealed, cur ? cur.size : 0);
@@ -914,7 +790,6 @@ export class Team {
     if (delta) this.addUsage(delta, 0);
     }); } catch (e) { this.c = c0; this.use = undefined; throw e; }   // nothing was kept: the numbers are as they were
     if (scopes.size) { const c = this.counter(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did && a.scopes.some(s => scopes.has(s))); }
-    this.actTake(b.act, results, me.did, items); // its activity entry, if it brought one, and what it took (activity.mjs)
     return { results };
   }
   // POST /t/:t/number (§8.7): two members never take the same quote or invoice number.
@@ -922,7 +797,7 @@ export class Team {
     const me = this.count(this.device(x));
     if (b.kind !== 'quote' && b.kind !== 'invoice') refuse('bad-request');
     if (!me.scopes.includes('money')) refuse('forbidden');
-    const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
+    const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
     const cur = (this.one('SELECT n FROM num WHERE kind = ?', b.kind) || { n: 0 }).n;
     let n = cur + 1;
     if (b.set !== undefined) { if (!me.admin) refuse('forbidden'); if (!isInt(b.set) || b.set < cur || b.set > 1e12) refuse('bad-request'); n = b.set; } // where the counter stands: never backwards
@@ -935,9 +810,8 @@ export class Team {
   op_msg(b, x) {
     const me = this.count(this.device(x)), t = now(), scope = typeof b.room === 'string' ? scopeOfRoom(b.room) : null;
     if (!scope || !B22.test(b.id) || !isInt(b.ver) || b.ver < 1 || !isInt(b.e) || (b.files !== undefined && (!Array.isArray(b.files) || b.files.length > LIMITS.messageFiles || !b.files.every(f => FID.test(f))))) refuse('bad-request');
-    const cur = this.one('SELECT seq, ver, mid, f, size, at, ct FROM msgs WHERE room = ? AND id = ?', b.room, b.id);
-    if (!this.inRoom(me, b.room) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing; a department's room is its admins' and members'; a freelancer posts in a booking's room shared with them: B2)
-    if (!me.scopes.includes(scope) && !(isInt(b.f) && (b.f & 2))) refuse('forbidden'); // (one without the Bookings key writes only with the room's own: B2)
+    const cur = this.one('SELECT seq, ver, mid, size, at, ct FROM msgs WHERE room = ? AND id = ?', b.room, b.id);
+    if (!me.scopes.includes(scope)) refuse('forbidden');
     if (this.archived(b.room)) refuse('not-found');
     // The same id and version twice answers the same seq, so the outbox can retry freely.
     if (cur && cur.ver === b.ver && typeof b.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), b.ct)) return { seq: cur.seq, at: cur.at };
@@ -945,7 +819,6 @@ export class Team {
     if (b.ver === 1 ? !!cur : !cur || b.ver !== cur.ver + 1) refuse(cur || b.ver === 1 ? 'replay' : 'not-found');
     // Who may edit or delete: the message's author, or the admin.
     if (cur && cur.mid !== me.mid && !me.admin) refuse('forbidden');
-    if (cur && (cur.f & 1) && !(b.f & 1)) refuse('bad-request'); // a deleted message stays deleted (so it leaves the kept unread counts once)
     // The files it names are finished uploads by this member, for this room, in no other message.
     const fids = b.f & 1 ? [] : [...new Set(b.files || [])], had = cur ? this.all('SELECT fid FROM files WHERE room = ? AND msg = ?', b.room, b.id).map(r => r.fid) : [];
     // One the server no longer has (an upload no message named, deleted after 7 days) is `not-found` with why `file`
@@ -959,17 +832,14 @@ export class Team {
         this.sql.exec('INSERT OR REPLACE INTO rooms VALUES (?, ?, ?)', b.room, scope, seq);
         this.sql.exec('INSERT INTO msgs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.room, seq, b.id, 1, me.mid, b.e, b.f, ct.length, t, ct);
       } else this.sql.exec('UPDATE msgs SET ver = ?, e = ?, f = ?, size = ?, at = ?, ct = ? WHERE room = ? AND id = ?', b.ver, b.e, b.f, ct.length, t, ct, b.room, b.id);
-      if (cur && !(cur.f & 1) && (b.f & 1)) this.sql.exec('UPDATE unread SET n = n - 1 WHERE room = ? AND lo < ? AND upto >= ? AND mid != ? AND n > 0', b.room, cur.seq, cur.seq, cur.mid); // deleted: one fewer for those who counted it
       for (const fid of fids) this.sql.exec('UPDATE files SET msg = ? WHERE fid = ?', b.id, fid);
       for (const fid of gone) freed += this.forgetFile(fid);
       this.bump(b.room);
     });
     this.addUsage(ct.length - (cur ? cur.size : 0), -freed);
-    if (gone.length) this.state.waitUntil(Promise.all(gone.map(fid => removeFile(this.env, this.tid, fid))).catch(() => this.sweepSoon())); // a deleted message's files are freed (or, failing that, swept)
+    if (gone.length) this.state.waitUntil(Promise.all(gone.map(fid => removeFile(this.env, this.tid, fid))).catch(() => {})); // a deleted message's files are freed
     this.changed();
-    const sharedTo = b.room.startsWith('b.') ? this.sharedWith(b.room) : null; // (a freelancer or guest the booking is shared with hears it too: B2)
-    this.broadcast({ t: FRAMES.msg, room: b.room, seq, id: b.id, ver: b.ver, mid: cur ? cur.mid : me.mid, e: b.e, f: b.f, at: t, ct: b.ct }, a => a.did !== me.did && mayRoom((me.st.members[a.mid] || {}).role, a.scopes, b.room, sharedTo && sharedTo.has(a.mid) ? [b.room] : null));
-    this.actTake(b.act, null, me.did); // its activity entry, if it brought one (activity.mjs)
+    this.broadcast({ t: FRAMES.msg, room: b.room, seq, id: b.id, ver: b.ver, mid: cur ? cur.mid : me.mid, e: b.e, f: b.f, at: t, ct: b.ct }, a => a.scopes.includes(scope) && a.did !== me.did);
     return { seq, at: t };
   }
   forgetFile(fid) { const f = this.one('SELECT room, size, n FROM files WHERE fid = ?', fid); if (!f) return 0; this.sql.exec('DELETE FROM files WHERE fid = ?', fid); this.bump(f.room); return f.size + 16 * f.n; }
@@ -983,34 +853,20 @@ export class Team {
   // confirmed at it (rulings-7, 9).
   op_room(b, x, p) {
     const me = this.count(this.device(x)), scope = scopeOfRoom(String(p.room));
-    if (!scope || !this.inRoom(me, String(p.room)) || (!this.one('SELECT 1 AS x FROM rooms WHERE room = ?', p.room) && !this.roomV(p.room)) || this.archived(String(p.room))) refuse('not-found');
+    if (!scope || !me.scopes.includes(scope) || (!this.one('SELECT 1 AS x FROM rooms WHERE room = ?', p.room) && !this.roomV(p.room)) || this.archived(String(p.room))) refuse('not-found');
     const limitN = Math.min(LIMITS.roomPage, Math.max(1, Number(p.limit) || LIMITS.roomPage)), before = Number(p.before) > 0 ? Number(p.before) : Number.MAX_SAFE_INTEGER;
-    // `unkeyed=1` (B2, an admin's device, a booking's room): only its messages not yet sealed with the room's own key,
-    // whatever their number (an edit keeps its own), for it to seal again (shares.js roomWork); with `after`, also who
-    // wrote there after that number and the room's last number, so it names them without reading the rest.
-    const unkeyed = p.unkeyed === '1';
-    if (unkeyed && (!me.admin || scope !== 'bookings')) refuse('forbidden');
-    const v = this.roomV(p.room), rows = this.all('SELECT seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room = ? AND seq < ?' + (unkeyed ? ' AND (f & 2) = 0' : '') + ' ORDER BY seq DESC LIMIT ?', p.room, before, limitN + 1);
-    const out = { msgs: rows.slice(0, limitN).map(r => ({ seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct: b64u.enc(new Uint8Array(r.ct)) })), more: rows.length > limitN, v };
-    if (unkeyed && p.after !== undefined) { out.seq = (this.one('SELECT seq FROM rooms WHERE room = ?', p.room) || { seq: 0 }).seq; out.who = this.all('SELECT DISTINCT mid FROM msgs WHERE room = ? AND seq > ? AND seq <= ?', p.room, Math.max(0, Number(p.after) || 0), out.seq).map(r => r.mid); }
-    return out;
+    const rows = this.all('SELECT seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room = ? AND seq < ? ORDER BY seq DESC LIMIT ?', p.room, before, limitN + 1);
+    return { msgs: rows.slice(0, limitN).map(r => ({ seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct: b64u.enc(new Uint8Array(r.ct)) })), more: rows.length > limitN, v: this.roomV(p.room) };
   }
   // Read marks (§9.4): a number for a member and room, which only goes up; the member's other devices are told.
   marks(a, marks) {
-    const st = this.log(), m = st.members[a.mid], who = { mid: a.mid, role: m.role, scopes: scopesFor(m.role, m.pages, m.chat) };
+    const st = this.log(), m = st.members[a.mid], scopes = scopesFor(m.role, m.pages);
     for (const room of Object.keys(marks).slice(0, 200)) {
-      const seq = marks[room], r = this.inRoom(who, room) && !this.archived(room) ? this.one('SELECT seq FROM rooms WHERE room = ?', room) : null;
+      const seq = marks[room], scope = scopeOfRoom(room), r = scope && scopes.includes(scope) && !this.archived(room) ? this.one('SELECT seq FROM rooms WHERE room = ?', room) : null;
       if (!r || !isInt(seq) || seq < 1) continue;
       const to = Math.min(seq, r.seq), was = this.one('SELECT seq FROM reads WHERE mid = ? AND room = ?', a.mid, room);
       if (was && was.seq >= to) continue;
       this.sql.exec('INSERT OR REPLACE INTO reads VALUES (?, ?, ?)', a.mid, room, to);
-      // The kept unread count loses what the mark passed: nothing to count when it reaches what was counted (the usual
-      // case), else only the part passed, which no later mark passes again.
-      const k = this.one('SELECT mark, lo, upto, n FROM unread WHERE mid = ? AND room = ?', a.mid, room);
-      if (k && k.mark === (was ? was.seq : 0)) {
-        if (to >= k.upto) this.sql.exec('UPDATE unread SET mark = ?, lo = ?, upto = ?, n = 0 WHERE mid = ? AND room = ?', to, to, to, a.mid, room);
-        else { const gone = to > k.lo ? this.one('SELECT COUNT(*) AS n FROM msgs WHERE room = ? AND seq > ? AND seq <= ? AND mid != ? AND (f & 1) = 0', room, k.lo, to, a.mid).n : 0; this.sql.exec('UPDATE unread SET mark = ?, lo = ?, n = ? WHERE mid = ? AND room = ?', to, Math.max(k.lo, to), Math.max(0, k.n - gone), a.mid, room); }
-      }
       this.broadcast({ t: FRAMES.read, room, seq: to }, o => o.mid === a.mid && o.did !== a.did);
     }
   }
@@ -1021,9 +877,9 @@ export class Team {
   op_files(b, x) {
     const me = this.count(this.device(x)), scope = typeof b.room === 'string' ? scopeOfRoom(b.room) : null, t = now();
     if (!scope || !isInt(b.size) || b.size < 1 || !isInt(b.n)) refuse('bad-request');
-    if (!this.inRoom(me, b.room) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing; a department's room is its admins' and members'; a freelancer's booking rooms are those shared with them: B2)
+    if (!me.scopes.includes(scope)) refuse('forbidden');
     if (this.archived(b.room)) refuse('not-found');
-    const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
+    const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may);
     if (b.size > limit('fileBytes')) refuse('file-size');
     if (b.n !== chunksOf(b.size) || b.n > LIMITS.fileChunks) refuse('bad-request');
     const sealedBytes = b.size + 16 * b.n;
@@ -1038,20 +894,18 @@ export class Team {
   }
   file(me, fid) {
     const f = FID.test(String(fid)) ? this.one('SELECT fid, room, msg, mid, size, n, done FROM files WHERE fid = ?', fid) : null;
-    if (!f || !this.inRoom(me, f.room)) refuse('not-found');
+    if (!f || !me.scopes.includes(scopeOfRoom(f.room))) refuse('not-found');
     return f;
   }
   op_fileState(b, x, p) { const me = this.count(this.device(x)), f = this.file(me, p.fid); if (p.mine && f.mid !== me.mid) refuse('forbidden'); return { size: f.size, n: f.n, done: !!f.done }; }
   op_chunkPut(b, x, p) {
     const me = this.count(this.device(x)), f = this.file(me, p.fid);
     if (f.mid !== me.mid || f.done) refuse('forbidden');
-    const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
+    const may = hooks.mayWrite(this.face(), me.mid); if (may !== true) refuse(may);
     if (!isInt(p.i) || p.i < 0 || p.i >= f.n) refuse('not-found');
     if (p.len !== chunkSize(f.size, f.n, p.i)) refuse(p.len > chunkSize(f.size, f.n, p.i) ? 'too-large' : 'bad-request');
     return { ok: true };
   }
-  // After a chunk is in the bucket (files.mjs putChunk): is its file still there? Counted with the put.
-  op_chunkKept(b, x, p) { this.device(x); return { kept: FID.test(String(p.fid)) && !!this.one('SELECT 1 AS y FROM files WHERE fid = ?', String(p.fid)) }; }
   // A chunk can be read by a member who holds its room, once the upload is finished (or by its uploader before).
   op_chunkGet(b, x, p) { const me = this.count(this.device(x)), f = this.file(me, p.fid); if ((!f.done && f.mid !== me.mid) || !isInt(p.i) || p.i < 0 || p.i >= f.n) refuse('not-found'); return { ok: true }; }
   op_fileDone(b, x, p) { const me = this.device(x), f = this.file(me, p.fid); if (f.mid !== me.mid) refuse('forbidden'); this.sql.exec('UPDATE files SET done = 1, at = ? WHERE fid = ?', now(), f.fid); if (!f.done) this.bump(f.room); return { ok: true }; }
@@ -1060,34 +914,23 @@ export class Team {
     const me = this.count(this.device(x)), f = this.file(me, p.fid);
     if (f.mid !== me.mid || f.done) refuse('not-found');
     this.addUsage(0, -this.forgetFile(f.fid));
-    await removeFile(this.env, this.tid, f.fid).catch(() => this.sweepSoon()); // the row is gone: what is left in the bucket goes at the sweep
+    await removeFile(this.env, this.tid, f.fid);
     return { ok: true };
   }
-
-  // The bucket under the team's files, against the files table (sweepFiles): once a day when the alarm runs, a few
-  // pages at a time, and again after a deletion failed. Where it stands is the day's (`sw` in the day's counts: the
-  // bucket's own cursor while half done, true once done). → when to go on (only while half done), or null.
-  async sweep(t) {
-    const d = this.daily(); if (d.sw === true) return null;
-    const r = await sweepFiles(this.env, this.tid, typeof d.sw === 'string' ? d.sw : null, fid => FID.test(fid) && !!this.one('SELECT 1 AS y FROM files WHERE fid = ?', fid));
-    d.sw = r.cursor || true; this.put('daily', d);
-    return r.cursor ? t + MIN : null;
-  }
-  sweepSoon() { const d = this.daily(); delete d.sw; this.put('daily', d); this.state.waitUntil(this.wake(Date.now() + HOUR).catch(() => {})); }
 
   /* ------------------------------------------ export, archive, the end ------------------------------------------ */
   // GET /t/:t/export?cursor=: everything this member holds, page by page (§14.3). Allowed while read-only.
   op_exportAll(b, x, p) {
     const me = this.count(this.device(x)), cur = cursorIn(p.cursor), phase = cur.p === 1 ? 1 : 0, after = isInt(cur.a) ? cur.a : 0, room0 = typeof cur.r === 'string' ? cur.r : '';
     const out = { recs: [], msgs: [], rooms: [], files: [], more: true }; let size = 0, last = after, lastRoom = room0;
-    // (sizes first, as in a sync: the sealed bytes are read only for what the page takes)
-    const rows = phase === 0 ? this.all('SELECT s, k, ver, e, f, c, size FROM recs WHERE c > ? ORDER BY c LIMIT ?', after, LIMITS.exportPage * 4)
-      : this.all('SELECT seq AS c, room, seq, id, ver, mid, e, f, at, size FROM msgs WHERE room > ? OR (room = ? AND seq > ?) ORDER BY room, seq LIMIT ?', room0, room0, after, LIMITS.exportPage * 4);
+    const rows = phase === 0 ? this.all('SELECT s, k, ver, e, f, c, ct FROM recs WHERE c > ? ORDER BY c LIMIT ?', after, LIMITS.exportPage * 4)
+      : this.all('SELECT seq AS c, room, seq, id, ver, mid, e, f, at, ct FROM msgs WHERE room > ? OR (room = ? AND seq > ?) ORDER BY room, seq LIMIT ?', room0, room0, after, LIMITS.exportPage * 4);
     let full = false;
     for (const r of rows) {
-      if (phase === 0 ? me.scopes.includes(r.s) : this.inRoom(me, r.room)) {
-        if (out.recs.length + out.msgs.length >= LIMITS.exportPage || (size && size + r.size > limit('syncBytes'))) { full = true; break; }
-        size += r.size; const ct = b64u.enc(new Uint8Array(phase === 0 ? this.one('SELECT ct FROM recs WHERE s = ? AND k = ?', r.s, r.k).ct : this.one('SELECT ct FROM msgs WHERE room = ? AND seq = ?', r.room, r.seq).ct));
+      const scope = phase === 0 ? r.s : scopeOfRoom(r.room);
+      if (me.scopes.includes(scope)) {
+        if (out.recs.length + out.msgs.length >= LIMITS.exportPage || (size && size + r.ct.byteLength > LIMITS.syncBytes)) { full = true; break; }
+        size += r.ct.byteLength; const ct = b64u.enc(new Uint8Array(r.ct));
         if (phase === 0) out.recs.push({ s: r.s, k: r.k, ver: r.ver, e: r.e, f: r.f, c: r.c, ct }); else out.msgs.push({ room: r.room, seq: r.seq, id: r.id, ver: r.ver, mid: r.mid, e: r.e, f: r.f, at: r.at, ct });
       }
       last = r.c; if (phase === 1) lastRoom = r.room;
@@ -1100,7 +943,7 @@ export class Team {
       // Each room with its change counter; and every finished file, also an upload no message names yet (`msg` null),
       // which goes with its room when a booking's copy is confirmed: so a device sees it first (rulings-7, 9).
       out.rooms = this.roomsFor(me, { quiet: true }).map(r => ({ ...r, v: this.roomV(r.room) }));
-      out.files = this.all('SELECT fid, room, msg, size, n FROM files WHERE done = 1').filter(f => this.inRoom(me, f.room));
+      out.files = this.all('SELECT fid, room, msg, size, n FROM files WHERE done = 1').filter(f => me.scopes.includes(scopeOfRoom(f.room)));
     }
     return out;
   }
@@ -1110,63 +953,40 @@ export class Team {
   // it is, and nothing is deleted (409 `conflict`, why `moved`; rulings-7, 9).
   async op_archive(b, x) {
     const me = this.count(this.admin(x)), t = now();
-    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0 || !noteKeysOk(b.keys)) refuse('bad-request');
-    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v, ...(b.keys ? { keys: b.keys } : {}) }, b.sig))) refuse('forbidden'); // (keys: the note's and the money part's, for the team's keeping rule: keeping.mjs)
+    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0) refuse('bad-request');
+    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v }, b.sig))) refuse('forbidden');
     if (!this.one("SELECT 1 AS x FROM recs WHERE s = 'bookings' AND k = ?", b.k)) refuse('not-found');
     if (this.roomV('b.' + b.k) !== b.v) refuse('conflict', { why: 'moved' });
     const room = 'b.' + b.k, fids = this.all('SELECT fid FROM files WHERE room = ?', room).map(r => r.fid); let text = 0, files = 0;
     this.state.storage.transactionSync(() => {
       text = (this.one('SELECT COALESCE(SUM(size), 0) AS n FROM msgs WHERE room = ?', room) || { n: 0 }).n;
       for (const fid of fids) files += this.forgetFile(fid);
-      this.sql.exec('DELETE FROM msgs WHERE room = ?', room); this.sql.exec('DELETE FROM reads WHERE room = ?', room); this.sql.exec('DELETE FROM unread WHERE room = ?', room);   // (the room's row stays, with its number: see archived())
+      this.sql.exec('DELETE FROM msgs WHERE room = ?', room); this.sql.exec('DELETE FROM reads WHERE room = ?', room);   // (the room's row stays, with its number: see archived())
       this.sql.exec('INSERT OR REPLACE INTO arch VALUES (?, ?, ?, ?)', b.k, b.how, b.size, t);
-      keepNotes(this, b.k, b.keys, t);
     });
     this.addUsage(-text, -files);
     for (const fid of fids) await removeFile(this.env, this.tid, fid);
     const c = this.changed(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did);
-    this.actTake(b.act, null, me.did); // its activity entry (activity.mjs)
     return { ok: true, freed: text + files };
   }
-  // POST /t/:t/end: the admin deletes the team, with a fresh code and the `end` entry (§11.7). In three steps, so that
-  // Stripe never holds the team's queue (review 24): in the queue the code and the entry are checked, as any entry is,
-  // and the team marked `ending` (no write is taken from then on); out of it S2 (§12) cancels the team's subscriptions
-  // at Stripe, before its data goes; back in it the entry is checked again and taken, and the team deleted. If Stripe
-  // does not answer, the team stays, `ending` is cleared, and the refusal (`server`) names the subscriptions that were
-  // cancelled all the same (`cancelled`), for the admin to know (rulings-7, 10).
-  async op_end(b, x) {
-    const t = now();
-    await this.serial(async () => {
-      this.notEnding();
+  // POST /t/:t/end: the admin deletes the team, with a fresh code and the `end` entry (§11.7).
+  op_end(b, x) {
+    return this.serial(async () => {
       const me = this.admin(x), st = me.st;
       if (!isObj(b.entry) || b.entry.op !== 'end') refuse('bad-request');
-      const ah = st.members[me.mid].ah; // the code is the admin's own, from the admin's own mailbox (device() holds x.ah to it)
-      const code = await mailbox(this.env, ah, 'code', { ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });
+      const code = await mailbox(this.env, x.ah, 'code', { ah: x.ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });
       if (code.status !== 200) refuse(code.body.error === 'tries' ? 'tries' : 'code');
-      await this.verify({ prev: b.entry.prev, entries: [b.entry] }, x, { end: true });
-      this.pending = null; // nothing is taken yet
-      this.put('ending', { at: t });
+      // The entry is checked first, as any is; then S2 (§12) cancels the team's subscriptions at Stripe, before its data
+      // goes (a refusal there keeps the team); then the log takes it (rulings-7, 10).
+      const checked = await this.verify({ prev: b.entry.prev, entries: [b.entry] }, x, { end: true }), held = this.pending;
+      this.pending = null; // S2 sees the team as its log holds it
+      await hooks.onEnd?.(this.face(), b);
+      this.pending = held;
+      await this.commit(checked);
+      this.bye(() => true, 'ended'); // each pulls, and believes the entry it then verifies
+      await this.destroy({ keepLog: true, members: st });
+      return { ok: true };
     });
-    let out = null, taken = false;
-    try {
-      out = hooks.onEnd ? await hooks.onEnd(this.face(), b) : { all: true, done: [], left: [], none: true };
-      if (out.left.length) refuse('server');
-      return await this.serial(async () => {
-        const st = this.log(), checked = await this.verify({ prev: b.entry.prev, entries: [b.entry] }, x, { end: true });
-        await this.commit(checked); taken = true;
-        this.put('ending', null);
-        await hooks.onEnded?.(this.face(), out);
-        this.bye(() => true, 'ended'); // each pulls, and believes the entry it then verifies
-        await this.destroy({ keepLog: true, members: st });
-        return { ok: true };
-      });
-    } catch (e) {
-      if (taken) throw e;
-      this.put('ending', null);
-      try { await hooks.onEndFailed?.(this.face()); } catch { /* the queue looks again before each try (billing.mjs) */ } // what the end decided to cancel, and has not, is not to be cancelled now
-      const cancelled = (out && out.done) || [];
-      throw e instanceof Refusal ? new Refusal(e.code, { ...(e.extra || {}), cancelled }) : new Refusal('server', { cancelled });
-    }
   }
   // Deleting a team (§10.11): R2 by prefix, then every table, then the members' Mailboxes are released, then the
   // storage is emptied. In steps the alarm resumes. After the admin's `end` the log alone stays a week longer, so a
@@ -1176,11 +996,7 @@ export class Team {
     const st = members || this.log(), t = now(), tid = this.tid;
     if (!this.kv('going')) this.put('going', { at: t, wipe: keepLog ? t + KEPT_AFTER_END : t });
     if (!(await removePrefix(this.env, `t/${tid}/`))) { await this.wake(Date.now() + 1e3); return false; }
-    this.wrapsMoved();
-    if (!this.indexed) this.indexes();
-    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest', 'shares']) this.sql.exec('DELETE FROM ' + table);
-    forgetChecks(this); // what the weekly licence check kept
-    this.actForget(); // the activity log (activity.mjs)
+    for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv']) this.sql.exec('DELETE FROM ' + table);
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
@@ -1197,45 +1013,13 @@ export class Team {
     return true;
   }
 
-  // The owner's wind-down, a step each time the alarm comes (the mark: S2's `down`, put by admin.mjs): every
-  // subscription cancelled at Stripe (S2's onWindDown; one Stripe does not answer brings the alarm back), then the admin
-  // told by email through the team's own queue, within the day's notices (one that waits for tomorrow's holds the
-  // team, at most a week; then it goes all the same, and the log says the email did not), then the team deleted.
-  async windDownMarked() { this.sql.exec('DELETE FROM mailq'); await this.wake(Date.now() + 1e3); } // what waited in the queue is no longer true
-  async windingDown(t) {
-    const face = this.face(), w = this.down();
-    if (!w.subs) {
-      const r = hooks.onWindDown ? await hooks.onWindDown(face) : { all: true, left: [] };
-      if (r.wait) { await this.state.storage.setAlarm(Date.now() + Math.max(1e3, r.wait - now())); return; } // a Buy page may still be open at Stripe
-      if (r.left.length) return; // (the cancellation queue has set the alarm for its next try)
-      face.kv.put('down', { ...w, subs: t, all: r.all });
-      await this.wake(Date.now() + 1e3); return;
-    }
-    if (!w.told) {
-      const queued = await this.mailAdmin('wound-down', { charged: !w.all });
-      face.kv.put('down', { ...w, told: t, queued });
-      await this.wake(Date.now() + 1e3); return;
-    }
-    await this.drain();
-    const left = (this.one("SELECT MIN(due) AS d FROM mailq WHERE kind = 'wound-down'") || {}).d;
-    if (left && t < w.told + 7 * DAY) { await this.state.storage.setAlarm(Math.max(Date.now() + 1e3, left)); return; }
-    if (left || !w.queued) console.error('org alarm deleted-untold ' + this.tid);
-    if (!w.all) console.error('org subscription-outlives-team ' + this.tid);
-    await meter(this.env, 'last-week', { tid: this.tid, until: 0 }).catch(() => null);
-    await this.destroy({ keepLog: false });
-    hooks.onGone?.(face);
-  }
-
   /* --------------------------------------------------- S2's door --------------------------------------------------- */
   // A call S2's routes make into this team's object (§25.16): `auth` decides who may ('device', 'admin', or nothing
   // for the webhook and the owner's tools, which the Worker has checked).
   // An admin's billing look and Buy are counted like `needed` (count()): paying is how a team is put right, so they
   // are never refused for the day, nor for the admin's share of it that the device's own syncs have used.
-  // The owner's tools for the weekly licence check (admin.mjs → check.mjs): never a route of a device's.
-  op_check(b) { return this.serial(() => teamCall(this, b)); }
   async op_hook(b, x, p) {
-    const owner = p.name === 'admin' && p.auth === '' && (b.op === 'wind-down' || (b.op === 'notice-all' && !this.ending())); // (the owner's tools tell a team winding down apart)
-    this.alive(); if (!owner) this.notEnding(); // (an event of Stripe's refused meanwhile is sent again)
+    this.alive();
     const name = String(p.name), pay = BILL_FREE_HOOKS.includes(name);
     const me = p.auth === 'admin' ? this.count(this.admin(x), pay) : p.auth === 'device' ? this.count(this.device(x), pay) : null;
     return hooks.call(this.face(), name, b, me);
@@ -1244,48 +1028,21 @@ export class Team {
   /* ---------------------------------------------------- alarms ---------------------------------------------------- */
   // One alarm, set to the next thing due. wake() only ever brings it nearer.
   async wake(at) { const cur = await this.state.storage.getAlarm(); if (cur === null || at < cur) await this.state.storage.setAlarm(Math.max(at, Date.now() + 1e3)); }
-  // One run that fails (storage, R2, the Meter, Stripe) never ends a team's clock: it is logged and the alarm is set
-  // again for an hour on, so the team is still deleted on time and its storage does not outlive the promise.
   async alarm() {
     if (!this.exists()) return;
     this.tid = this.tid || this.kv('tid');
-    try { await this.tick(); } catch (e) {
-      console.error('org alarm server ' + (this.tid || ''));
-      try { const at = await this.state.storage.getAlarm(); if (at === null || at > Date.now() + HOUR) await this.state.storage.setAlarm(Date.now() + HOUR); } catch { /* the runtime tries again */ }
-    }
-  }
-  async tick() {
     const mode = modeOf(this.env), t = now();
-    if (!this.indexed && this.log()) this.indexes(); // a team made before them, that no device has opened since, is woken by its alarm alone
     // The emergency stop (§10.11): while closed or unset, alarms delete nothing and send nothing. The time is noted
-    // once and added to every deadline when the alarm first fires open again (DOC-6). A server that is not ready (a
-    // secret, a binding or the place missing) is closed too: it refuses everyone, so nobody could act on a warning.
-    if ((mode !== 'on' && mode !== 'beta') || !(await ready(this.env))) {
+    // once and added to every deadline when the alarm first fires open again (DOC-6).
+    if (mode !== 'on' && mode !== 'beta') {
       this.bye(() => true, 'closed');
-      // …except what a person asked for, or the owner's wind-down (review 36): while closed (and ready), a deletion
-      // under way goes on to the end of its first step (the content, the files, the members' sign-ins let go), and a
-      // team marked to wind down ends. Only the week the log is kept after an admin's end waits for the server to
-      // open, so that devices that were away can still check the end.
-      if (mode === 'closed' && (await ready(this.env))) {
-        const g = this.kv('going');
-        if (g && (!this.kv('released') || g.wipe <= g.at)) { await this.destroy({ keepLog: true }); if (!this.log()) return; }
-        else if (!g && this.down()) { await this.windingDown(t); return; }
-      }
       if (this.log() && !this.kv('pausedAt')) this.put('pausedAt', t);
       await this.state.storage.setAlarm(Date.now() + HOUR);
       return;
     }
-    // Open again after a stop: its time is given to the uploads and to a deletion under way at once.
-    const pausedAt = this.kv('pausedAt'), stopped = pausedAt ? Math.max(0, t - pausedAt) : 0;
-    if (pausedAt) { this.sql.exec('UPDATE files SET at = at + ? WHERE done = 0 OR msg IS NULL', stopped); const g = this.kv('going'); if (g) this.put('going', { ...g, wipe: g.wipe + stopped }); }
+    const pausedAt = this.kv('pausedAt'), paused = pausedAt ? Math.max(0, t - pausedAt) : 0;
+    if (pausedAt) { this.sql.exec('UPDATE files SET at = at + ? WHERE done = 0 OR msg IS NULL', paused); const g = this.kv('going'); if (g) this.put('going', { ...g, wipe: g.wipe + paused }); }
     if (this.kv('going')) { if (pausedAt) this.put('pausedAt', null); await this.destroy({ keepLog: true }); return; }
-    if (this.down()) { if (pausedAt) this.put('pausedAt', null); await this.windingDown(t); return; }
-    // Nothing on sale (a Stripe setting unset, §12): no team can pay, so no billing deadline runs (no trial ends, no
-    // team is deleted, nobody is warned); everything else the alarm does goes on, and it looks again each hour. The
-    // billing clock has stood still since the stop or the sale ended, whichever came first (`unsoldAt`, which billing's
-    // clock() reads as it reads `pausedAt`), and that time is added to its deadlines once something is on sale again.
-    const frozen = !!hooks.onSale && !hooks.onSale(this.env), unsoldAt = this.kv('unsoldAt');
-    const since = Math.min(pausedAt || Infinity, unsoldAt || Infinity), paused = !frozen && since < t ? t - since : 0;
     const st = this.log(); if (!st) return;
     await this.drain();
     // Uploads not finished in 24 hours, and finished ones no message has named in 7 days, are deleted and their bytes
@@ -1298,33 +1055,15 @@ export class Team {
     for (const f of old) await removeFile(this.env, this.tid, f.fid);
     // A join link's package and wraps go at its expiry, by this clock, whether or not a device has signed `lapse` yet.
     for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'invited' && t > m.exp) this.closeInvitation(mid); }
-    const swept = await this.sweep(t).catch(() => t + HOUR);
     this.sql.exec('DELETE FROM tickets WHERE exp < ?', t - LIMITS.ticketKeptHours * HOUR);
     const told = this.kv('reported') || {}, u = this.usage(), d = this.daily();
     if (told.text !== u.text || told.files !== u.files || told.reqs !== this.reqs() || told.day !== d.day) await this.report().catch(() => {});
-    const checkAt = await weekly(this, t); // the weekly licence check, at the team's own day and hour (check.mjs): before the queue is looked at, as it may queue a warning
     let next = Infinity; const due = at => { if (at && at < next) next = at; };
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d);
     const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
     const unnamed = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 1 AND msg IS NULL') || {}).a; if (unnamed) due(unnamed + UNNAMED_KEPT + MIN);
-    due(swept);
-    due(checkAt);
-    due(await this.keepTick(t).catch(() => t + HOUR)); // how long the team keeps things (keeping.mjs, idea 25)
-    due(await this.digestTick(t).catch(() => t + HOUR)); // the members' digests (digest.mjs, idea 19)
-    due(await Promise.resolve().then(() => this.actTick(t)).catch(() => t + HOUR)); // the activity log's keeping (activity.mjs, B2 idea 9)
-    due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d); // (again: the digests just queued go out in seconds, not at the next alarm)
-    if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); due(await hooks.onUnsold(this.face(), t)); }
-    else { due(await hooks.onAlarm(this.face(), t, { paused })); if (unsoldAt) this.put('unsoldAt', null); }
+    due(await hooks.onAlarm(this.face(), t, { paused }));
     if (pausedAt) this.put('pausedAt', null);
     if (next !== Infinity) await this.state.storage.setAlarm(Date.now() + Math.max(1e3, next - t));
   }
 }
-// How long a team keeps things (idea 25): GET/POST …/keep and the alarm's part, in keeping.mjs.
-Object.assign(Team.prototype, keepOps);
-// What each kind of thing takes (idea 24): GET …/space, in usage.mjs.
-Object.assign(Team.prototype, usageOps);
-Object.assign(Team.prototype, shareOps); // (B2: shares.mjs)
-// The digest (idea 19): GET/POST …/digest and the alarm's part, in digest.mjs.
-Object.assign(Team.prototype, digestOps);
-// The admin activity log (B2, idea 9): GET/POST …/activity, the entries that come with writes, and the alarm's part, in activity.mjs.
-Object.assign(Team.prototype, actOps);

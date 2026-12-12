@@ -38,9 +38,10 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   await openBooking(seed.title);
 
   // ---- the layout ----
-  // (re-laid out in 1.7.4: the tools under More, the weather a line over the summary, every section a fold; in 1.7.5 the folds in five groups; spec 178)
+  // (re-laid out in 1.7.4: the tools under More, the weather a line over the summary, every section a fold; in 1.7.5 the folds in five groups; spec 178.
+  // The colour palettes came after the shot list in 1.7.12; specs 187 and 188)
   const order = await page.evaluate(() => [...document.querySelector('.bk-detail').children].flatMap(e => (e.classList.contains('bk-group') ? [e.classList[1], ...[...e.children].filter(d => d.tagName === 'DETAILS').map(d => d.id)] : [e.id || e.className.split(' ').slice(0, 2).join('.')])).filter(x => x !== 'bk-notes'));
-  ok('order: header, the weather line, summary, then the groups: the call sheet, stripboard and shot list; people and venue; equipment and media; deliverables and licences; Hours and the folded workflow box', order.slice(0, 20).join(' > ') === 'page-head > wx-bar > card.hero > bk-group-production > bk-callsheet > bk-strip > bk-shots > bk-group-people > bk-people > bk-venue > bk-group-gear > bk-kit > bk-media > bk-group-delivery > bk-deliverables > bk-licences > bk-group-business > bk-hours > bk-work', order.join(' > '));
+  ok('order: header, the weather line, summary, then the groups: the call sheet, stripboard, shot list and colour palettes; people and venue; equipment and media; deliverables and licences; Hours and the folded workflow box', order.slice(0, 20).join(' > ') === 'page-head > wx-bar > card.hero > bk-group-production > bk-callsheet > bk-strip > bk-shots > bk-palettes > bk-group-people > bk-people > bk-venue > bk-group-gear > bk-kit > bk-media > bk-group-delivery > bk-deliverables > bk-licences > bk-group-business > bk-hours > bk-work', order.join(' > '));
   await page.locator('.bk-detail .more-btn').click(); await page.waitForSelector('.more-menu');
   const tools = await page.locator('.more-menu .more-name').allInnerTexts(), shareSub = await page.getByRole('menuitem', { name: 'Share calendar event' }).locator('.more-sub').innerText();
   await page.keyboard.press('Escape');

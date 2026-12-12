@@ -71,9 +71,7 @@ async function team(T) {
   const role = T.me.role === 'admin' ? 'You are its admin.' : 'You are a member.', on = !!window.logiShell && window.logiShell.tabs().some(t => t.id === 'team');
   const gone = (T.team && T.team._ && T.team._.gone) || '';   // out of the team on this device (shell.js goneWhy())
   const out = h('div', { class: 'org-account-out' });
-  // Signed out (shell.js signedOut()): its note offers Sign in again and Remove from this device; a Leave could not be sent.
-  let off = false;
-  await import('./shell.js').then(m => { off = m.signedOut(); const note = m.outNote(); if (note) out.replaceChildren(note); }).catch(() => {});
+  import('./shell.js').then(m => { const note = m.outNote(); if (note) out.replaceChildren(note); }).catch(() => {});
   // A leave can wait here (this page, or one held when Vdex was last closed, which goes on by itself at the start).
   let held = false; try { held = await (await import('./space.js')).leave.pending(); } catch { /* none known */ }
   const waits = !!leaving || held;
@@ -88,32 +86,24 @@ async function team(T) {
     h('div', { class: 'actions' },
       T.everythingButton(),
       act('My devices', async () => { if (await T.show('team')) window.logiGo('team'); }),
-      waits ? act('Stay in the team', () => stay(T.name)) : T.me.role === 'admin' || gone || off ? null : act('Leave team', () => leave(T), 'btn danger')),
+      waits ? act('Stay in the team', () => stay(T.name)) : T.me.role === 'admin' || gone ? null : act('Leave team', () => leave(T), 'btn danger')),
     T.me.role === 'admin' ? h('p', { class: 'muted small' }, 'An admin cannot leave. To delete the team: Team → Team settings → Delete this team.') : null,
     forget(),
   ];
 }
 
 // Leave team (§11.7): what goes is named, a copy is offered first, and offline the leaving waits for the connection,
-// where "Stay in the team" (here, or in Account while it waits) takes it back. T: window.vdexTeam. Exported for the
-// Team page's "Leave team…" (js/pages/team.js), so there is one way to leave.
-export function leave(T = window.vdexTeam) {
-  if (!T) return;
+// where "Stay in the team" (here, or in Account while it waits) takes it back.
+function leave(T) {
   const name = T.name;
   const said = h('p', { class: 'org-say', role: 'status' });
   const go = act('Leave team', async () => {
     const t = T.team;
     // The history alert came up while this was open: there is no leaving to send, only the copy to remove.
     if (t && t._ && t._.gone) { s.close(); (await import('./shell.js')).removeAsk(); return; }
-    // Signed out: nothing can be sent until the device signs in again (known now, or met on the way: nothing was sent).
-    if ((await import('./shell.js')).signedOut()) { s.close(); signInFirst(name); return; }
     const space = await import('./space.js'), w = leaving = { held: space.leave(), name };
     const slow = setTimeout(() => { if (leaving === w) said.textContent = 'Could not reach Vdex. You will leave the team when the connection is back. Until then, Stay in the team takes it back.'; }, 8000);
-    try { await w.held.done; } catch (e) {
-      if (e && e.code === 'cancelled') return;
-      if (e && e.code === 'unauthorised') { await space.leave.cancel().catch(() => {}); s.close(); signInFirst(name); return; }
-      throw e;
-    } finally { clearTimeout(slow); if (leaving === w) leaving = null; }
+    try { await w.held.done; } catch (e) { if (e && e.code === 'cancelled') return; throw e; } finally { clearTimeout(slow); if (leaving === w) leaving = null; }
     s.close();
     // Only a `leave` the server took is a leaving: one that met the alert on its way removed the copy and sent nothing.
     toast(t && t._ && t._.gone === 'alert' ? `${name} was removed from this device. You are still in it on Vdex’s server: ask your admin to remove you.` : `You have left ${name}.`);
@@ -127,43 +117,17 @@ export function leave(T = window.vdexTeam) {
     h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { s.close(); if (leaving) await stay(name); } }, 'Stay in the team'))), { onClose: () => { if (leaving) changed(); } });
 }
 
-// A Leave while this device is signed out of its team: it cannot be sent, so the person is told what to do instead
-// (never "start again"); the team's copy stays until they choose.
-async function signInFirst(name) {
-  const shell = await import('./shell.js');
-  const s = sheet('Sign in again first', h('div', { class: 'stack' },
-    h('p', null, `This device is signed out of ${name}, so it cannot leave the team yet. Sign in again, then leave.`),
-    h('p', { class: 'muted small' }, shell.noCodeText(name)),
-    h('div', { class: 'actions' },
-      h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); shell.signInAgain(); } }, 'Sign in again'),
-      h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); shell.removeAsk(); } }, `Remove ${name} from this device`),
-      h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now'))));
-}
-
 // Delete my organisation sign-in: what Vdex's server keeps for the address (that it signed in, and its invitations).
 // The server wants a fresh code for it, and refuses while the address is in a team.
 function forget() {
   return h('div', { class: 'org-forget' }, h('button', { class: 'btn ghost small', type: 'button', onclick: askForget }, 'Delete my organisation sign-in'));
 }
-// While teams are stopped for maintenance (the server's mode `closed`) leaving a team is a change, so it waits until
-// they are back: what someone in a team can do then is the terms' maintenance clause (org-terms.html).
-async function stoppedNow() {
-  const T = window.vdexTeam; if (T && T.paused) return true;
-  try { const s = await (await import('./api.js')).status({ fresh: true }); return !!s && s.mode === 'closed'; } catch { return false; }
-}
-const STOPPED = role => 'Teams are stopped for maintenance, and leaving a team is a change, so it waits until they are back. ' + (role === 'admin'
-  ? 'As its admin you can still delete the team now (Team → Team settings → Delete this team); then you can delete your sign-in.'
-  : role ? 'Ask your admin to delete the team, or wait until teams are back, leave the team, and then delete your sign-in.'
-    : 'Ask the team’s admin to delete the team (an admin can delete it now), or wait until teams are back, leave the team, and then delete your sign-in.');
-async function askForget() {
+function askForget() {
   const T = window.vdexTeam;
-  if (T || inTeam()) {
-    const stopped = await stoppedNow(), role = T ? T.me.role : 'member';
-    sheet('Delete my organisation sign-in', h('p', null, stopped ? `You are in ${T ? T.name : 'a team'}. ${STOPPED(role)}` : `You are in ${T ? T.name : 'a team'}, and a team’s member needs their sign-in. Leave the team first; then you can delete it.`)); return;
-  }
+  if (T || inTeam()) { sheet('Delete my organisation sign-in', h('p', null, `You are in ${T ? T.name : 'a team'}, and a team’s member needs their sign-in. Leave the team first; then you can delete it.`)); return; }
   const body = h('div', { class: 'org-flow stack' }), said = h('p', { class: 'org-say', role: 'alert' });
   const s = sheet('Delete my organisation sign-in', body, { dismissOnBackdrop: false });
-  const run = (btn, fn) => async () => { if (btn.disabled) return; btn.disabled = true; said.textContent = ''; try { await fn(); } catch (e) { console.warn('org:', e); said.textContent = e && e.said ? e.message : e && e.code === 'in-team' && await stoppedNow() ? 'This address is in a team. ' + STOPPED(null) : why(e); } finally { btn.disabled = false; } };
+  const run = (btn, fn) => async () => { if (btn.disabled) return; btn.disabled = true; said.textContent = ''; try { await fn(); } catch (e) { console.warn('org:', e); said.textContent = e && e.said ? e.message : why(e); } finally { btn.disabled = false; } };
   const no = text => Object.assign(new Error(text), { said: true });
   let api = null, address = '';
   const email = h('input', { id: 'org-forget-email', type: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: false, maxlength: 254 });

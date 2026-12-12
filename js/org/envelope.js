@@ -12,7 +12,7 @@
 // What an item says about history (the log's hash at the head it names, the version it replaces, the message it
 // follows) is its writer's word, not the server's. So the writer's signature is checked before any of it is looked at,
 // and where it does not fit what this device holds the error carries `by`: the id of the device that signed it.
-import { MAGIC, INFO, FLAGS, SCOPES, SCOPE_ID, LIMITS, ENVELOPE_V, LIST_KIND, SINGLE_KIND, REFUSED, padSizes, padTo, scopeOfKind, scopeOfRoom, mayWriteKind, mayPost } from './proto.js';
+import { MAGIC, INFO, FLAGS, SCOPES, SCOPE_ID, LIMITS, ENVELOPE_V, LIST_KIND, SINGLE_KIND, REFUSED, padSizes, padTo, scopeOfKind, scopeOfRoom, mayWriteKind } from './proto.js';
 import { b64u, utf8, canon, sha256, blindOf, verify } from './keys.js';
 import { memberOf, roleOf, scopesOf } from './log.js';
 import { check } from './shape.js';
@@ -52,7 +52,6 @@ const sealKey = async (root, info, usage) => {
 const ringKey = (ring, scope, epoch) => { const r = isObj(ring) && has(ring, scope) ? ring[scope] : null, k = r && isObj(r.keys) && has(r.keys, epoch) ? r.keys[epoch] : null; return isBytes(k) && k.length === 32 && isBytes(r.blind) && r.blind.length === 32 ? { key: k, blind: r.blind } : null; };
 // The newest key this device holds for a scope: what it seals with.
 const newest = (ring, scope) => { const r = isObj(ring) && has(ring, scope) && isObj(ring[scope].keys) ? ring[scope] : null, e = r ? Math.max(0, ...Object.keys(r.keys).map(Number).filter(n => whole(n, 1))) : 0; return e && ringKey(ring, scope, e) ? e : no('epoch', 'no key for ' + scope); };
-const newestOr0 = (ring, scope) => { try { return newest(ring, scope); } catch { return 0; } };
 // The canonical text of what is about to be signed or sealed; what has no canonical text is refused as a shape.
 const plainText = inner => { try { return utf8(canon(inner)); } catch { return no('shape', 'not plain, well-formed data'); } };
 // Text as it can be written: half a character pair (a cut emoji) becomes U+FFFD, as an encoder would write it.
@@ -68,42 +67,24 @@ async function seal(magic, info, max, root, scope, epoch, flags, aad, inner) {
   out.set(new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv: nonce, additionalData: utf8(canon(aad)) }, await sealKey(root, info, 'encrypt'), padded)), HEADER);
   return b64u.enc(out);
 }
-// Step 1: the header parses, the size is one a sealed thing may have, the server's row says what the header says. Only
-// a message may carry the room flag (B2), and only a booking's (step 3).
+// Step 1: the header parses, the size is one a sealed thing may have, the server's row says what the header says.
 function header(magic, max, item) {
   const ct = bytesOf(item.ct);
   if (ct.length < HEADER + TAG + 1 || !sameBytes(ct.subarray(0, 4), ascii(magic))) no('format', 'magic');
   if (!padSizes(max).includes(ct.length)) no('size', 'not a size a sealed thing may have');
   const flags = ct[4], scope = SCOPES[ct[5]], epoch = new DataView(ct.buffer, ct.byteOffset).getUint32(6);
-  if (scope === undefined || (flags & ~(FLAGS.gone | (magic === MAGIC.msg ? FLAGS.room : 0))) || epoch < 1) no('format', 'header');
+  if (scope === undefined || (flags & ~FLAGS.gone) || epoch < 1) no('format', 'header');
   if (item.e !== epoch || item.f !== flags) no('format', 'the row and the header disagree');
-  return { ct, flags, scope, epoch, gone: !!(flags & FLAGS.gone), keyed: !!(flags & FLAGS.room) };
-}
-// A booking room's own key (B2, December; §9.1): HKDF of the Bookings key of an epoch, named by the room. A freelancer or
-// guest the booking is shared with is given it (shares.js) for every epoch, and so reads that room and no other: the
-// key of one room opens nothing else, and the Bookings key cannot be worked back from it.
-export async function roomKeyOf(bookingsKey, room) {
-  if (!isBytes(bookingsKey) || bookingsKey.length !== 32 || scopeOfRoom(room) !== 'bookings') no('format', 'roomKeyOf: bad arguments');
-  return new Uint8Array(await subtle().deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: utf8(INFO.room + '\n' + room) }, await subtle().importKey('raw', bookingsKey, 'HKDF', false, ['deriveBits']), 256));
-}
-// The key a message is sealed with: the scope's, or (the room flag) the room's own, worked out from the Bookings key
-// where this device holds it, else one it was given (`roomKey(room, epoch)` → 32 bytes, from its shares).
-async function keyFor(ring, scope, epoch, keyed, room, roomKey) {
-  const k = ringKey(ring, scope, epoch);
-  if (!keyed) return k ? k.key : null;
-  if (k) return roomKeyOf(k.key, room);
-  const given = typeof roomKey === 'function' ? await roomKey(room, epoch) : null;
-  return isBytes(given) && given.length === 32 ? given : null;
+  return { ct, flags, scope, epoch, gone: !!(flags & FLAGS.gone) };
 }
 // Step 1, the rest: the scope's key for that epoch is in the ring, the tag checks, the text is one canonical inner.
-async function open(h, info, ring, aad, roomKey = null) {
-  const key = await keyFor(ring, h.scope, h.epoch, h.keyed, aad.room, roomKey), k = h.keyed ? null : ringKey(ring, h.scope, h.epoch);
-  if (!key) no('epoch', 'no key for that scope and epoch');
-  let padded; try { padded = new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: h.ct.subarray(10, HEADER), additionalData: utf8(canon(aad)) }, await sealKey(key, info, 'decrypt'), h.ct.subarray(HEADER))); } catch { no('format', 'the tag does not check'); }
+async function open(h, info, ring, aad) {
+  const k = ringKey(ring, h.scope, h.epoch); if (!k) no('epoch', 'no key for that scope and epoch');
+  let padded; try { padded = new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: h.ct.subarray(10, HEADER), additionalData: utf8(canon(aad)) }, await sealKey(k.key, info, 'decrypt'), h.ct.subarray(HEADER))); } catch { no('format', 'the tag does not check'); }
   let end = padded.length - 1; while (end >= 0 && padded[end] === 0) end--;
   if (end < 0 || padded[end] !== 0x80) no('format', 'padding');
   let inner, text; try { text = decoder.decode(padded.subarray(0, end)); inner = JSON.parse(text); if (!isObj(inner) || canon(inner) !== text) throw 0; } catch { no('format', 'not one canonical inner'); }
-  return { inner, blind: k ? k.blind : null };
+  return { inner, blind: k.blind };
 }
 // Steps 4 and 5, shared: the writer was a device at the number it names, by this device's own log, and signed the item
 // (`purpose`: 'rec' or 'msg'); it held the scope there and sealed with that head's epoch. `fits`: the hash it names for
@@ -115,9 +96,7 @@ async function writer(inner, h, ctx, purpose) {
   if (!mid) no('writer', 'not a device at that head');
   const sign = state.members[mid].devices[inner.by].sign;
   if (!(await verify(sign, purpose, inner, inner.sig))) no('sig');                                      // 5: before anything it says about history
-  // (a booking's message sealed with its room's key may come from a freelancer it is shared with: they hold the room's
-  // key, never the scope's; the server lets them post only in a room shared with them, B2)
-  if (!scopesOf(state, inner.by).includes(h.scope) && !(h.keyed && roleOf(state, inner.by) === 'freelancer')) no('writer', 'the writer did not hold the scope');
+  if (!scopesOf(state, inner.by).includes(h.scope)) no('writer', 'the writer did not hold the scope');
   if (state.scopes[h.scope].e !== h.epoch) no('writer', 'not the epoch of the head it names');
   const head = ctx.headAt ? await ctx.headAt(inner.hn) : state.head;
   return { state, mid, role: roleOf(state, inner.by), sign, fits: state.n === inner.hn && typeof head === 'string' && head === state.head && head.slice(0, 22) === inner.hh };
@@ -177,7 +156,7 @@ export async function openRecord(item, ctx) {
 
 /* ---------------------------------------------------- messages ---------------------------------------------------- */
 const MSG_KEYS = ['v', 't', 'room', 'id', 'ver', 'after', 'by', 'mid', 'at', 'hn', 'hh', 'sig'], MSG_MAY = ['text', 'mentions', 'files', 'reply', 'edited', 'sys'];
-const FILE_KEYS = ['fid', 'name', 'type', 'size', 'n', 'key', 'nonce'], FILE_MAY = ['thumb', 'w', 'h', 'secs', 'z', 'raw', 'hash'];
+const FILE_KEYS = ['fid', 'name', 'type', 'size', 'n', 'key', 'nonce'], FILE_MAY = ['thumb', 'w', 'h', 'secs'];
 const afterOk = a => Array.isArray(a) && a.length === 3 && whole(a[0]) && (a[0] === 0 ? a[1] === '' && a[2] === '' : str(a[1], ID22) && str(a[2], MID));
 const chars = text => (text.length <= LIMITS.messageText ? text.length : [...text].length); // characters, not UTF-16 units
 // A message's own shape: text, mentions, files and the rest within the limits of §9.2 (the tombstone has none of them).
@@ -194,8 +173,6 @@ function messageShape(inner, gone) {
     if (has(f, 'thumb')) { if (typeof f.thumb !== 'string') bad('thumb'); thumbs += f.thumb.length; }
     for (const k of ['w', 'h']) if (has(f, k) && !(whole(f[k], 1) && f[k] <= 100000)) bad('file');
     if (has(f, 'secs') && !(typeof f.secs === 'number' && Number.isFinite(f.secs) && f.secs >= 0)) bad('file');
-    // Make smaller (§9.6.1): packed without loss, with the size unpacked (never above a file's most); the hash of what the person gets back
-    if (has(f, 'z') !== has(f, 'raw') || (has(f, 'z') && !(f.z === 'deflate' && whole(f.raw) && f.raw <= LIMITS.fileBytes)) || (has(f, 'hash') && !str(f.hash, /^[A-Za-z0-9_-]{43}$/))) bad('file');
   }
   if (thumbs > Math.ceil(LIMITS.thumbsBytes * 4 / 3) + 100 * LIMITS.messageFiles) bad('thumbs'); // 30,000 bytes as text, with room for each one's prefix
   if (has(inner, 'reply') && !str(inner.reply, ID22)) bad('reply');
@@ -204,17 +181,12 @@ function messageShape(inner, gone) {
 }
 // sealMessage(…) → { room, id, ver, e, f, ct }. gone: a deletion. `mid` is the message's author (in an edit or a
 // deletion, the author of the version before; never the editor). EnvelopeError: 'size', 'epoch', 'kind', 'shape', 'format'.
-// `keyed` (B2): a booking's message sealed with its room's own key (FLAGS.room), once every device of the team reads it
-// (ROOM_READS). One who holds no Bookings key (a freelancer) names the epoch (`epoch`: the scope's at `head`) and gives
-// the room's key for it (`roomKey(room, epoch)`).
-export async function sealMessage({ tid, me, head, ring, room, id, ver, after, mid, text: msgText, mentions, files, reply, edited, gone, sys, at, keyed = false, epoch = 0, roomKey = null }) {
+export async function sealMessage({ tid, me, head, ring, room, id, ver, after, mid, text: msgText, mentions, files, reply, edited, gone, sys, at }) {
   const scope = scopeOfRoom(room);
   if (!scope) no('kind', 'no such room');
-  if (keyed && scope !== 'bookings') no('kind', 'only a booking\'s room has a key of its own');
   if (!str(tid, TID) || !me || !str(me.did, DID) || typeof me.sign !== 'function' || !str(id, ID22) || !whole(ver, 1) || !whole(at) || !str(mid, MID) || !afterOk(after)) no('format', 'sealMessage: bad arguments');
   headOk(head);
-  const e = keyed && !ringKey(ring, scope, newestOr0(ring, scope)) ? (whole(epoch, 1) ? epoch : no('epoch', 'no key for ' + scope)) : newest(ring, scope), flags = (gone ? FLAGS.gone : 0) | (keyed ? FLAGS.room : 0);
-  const key = await keyFor(ring, scope, e, keyed, room, roomKey); if (!key) no('epoch', 'no key for ' + scope);
+  const e = newest(ring, scope), k = ringKey(ring, scope, e), flags = gone ? FLAGS.gone : 0;
   const inner = { v: ENVELOPE_V, t: tid, room, id, ver, after: [...after], by: me.did, mid, at, hn: head.n, hh: head.h.slice(0, 22),
     ...(gone ? {} : { text: msgText === undefined ? '' : wellFormed(msgText), mentions: mentions === undefined ? [] : mentions,
       files: files === undefined ? [] : Array.isArray(files) ? files.map(f => (isObj(f) ? { ...f, name: wellFormed(f.name), type: wellFormed(f.type) } : f)) : files,
@@ -222,7 +194,7 @@ export async function sealMessage({ tid, me, head, ring, room, id, ver, after, m
   messageShape(inner, !!gone);
   plainText(inner);
   inner.sig = await me.sign('msg', inner);
-  return { room, id, ver, e, f: flags, ct: await seal(MAGIC.msg, INFO.msg, LIMITS.messageSealed, key, scope, e, flags, { t: tid, room, id, v: ver, f: flags }, inner) };
+  return { room, id, ver, e, f: flags, ct: await seal(MAGIC.msg, INFO.msg, LIMITS.messageSealed, k.key, scope, e, flags, { t: tid, room, id, v: ver, f: flags }, inner) };
 }
 // openMessage(row, ctx) → inner. The row is the server's { room, seq, id, ver, mid, e, f, ct }; ctx adds to a
 // record's: heldAt(room, seq) → { id, mid } | null (that part is fetched and nothing is there) | undefined (not
@@ -230,7 +202,7 @@ export async function sealMessage({ tid, me, head, ring, room, id, ver, after, m
 export async function openMessage(item, ctx) {
   if (!isObj(item) || !isObj(ctx) || !str(ctx.tid, TID) || typeof item.room !== 'string' || !str(item.id, ID22) || !whole(item.ver, 1)) no('format', 'openMessage: bad arguments');
   const h = header(MAGIC.msg, LIMITS.messageSealed, item);                                            // 1
-  const { inner } = await open(h, INFO.msg, ctx.ring, { t: ctx.tid, room: item.room, id: item.id, v: item.ver, f: h.flags }, ctx.roomKey); // 1
+  const { inner } = await open(h, INFO.msg, ctx.ring, { t: ctx.tid, room: item.room, id: item.id, v: item.ver, f: h.flags }); // 1
   if (!keysAre(inner, MSG_KEYS, MSG_MAY) || inner.v !== ENVELOPE_V || !str(inner.id, ID22) || !whole(inner.ver, 1) || !whole(inner.at) || !whole(inner.hn) || !str(inner.hh, ID22) || !str(inner.by, DID)
     || !str(inner.mid, MID) || !str(inner.sig, SIG) || !afterOk(inner.after) || typeof inner.room !== 'string' || !whole(item.seq, 1)) no('format', 'inner'); // 2
   if (inner.t !== ctx.tid) no('format', 'another team');                                              // 2
@@ -239,10 +211,8 @@ export async function openMessage(item, ctx) {
   if (inner.ver !== item.ver) no('format', 'not the version it is filed as');                         // 2
   if (h.gone !== !(has(inner, 'text') || has(inner, 'files'))) no('format', 'the tombstone flag and the text are out of step'); // 2
   if (scopeOfRoom(inner.room) !== h.scope) no('kind', 'the room is not sealed with that scope');      // 3
-  if (h.keyed && h.scope !== 'bookings') no('kind', 'only a booking\'s room has a key of its own');   // 3 (B2)
   const w = await writer(inner, h, ctx, 'msg');                                                       // 4, 5
   // …the author is the signer's member, or, in an edit or a deletion, the signer's member is the author or the admin;
-  if (!mayPost(w.role)) no('writer', 'a guest sends no message');                                    // 4 (B2)
   if (inner.ver === 1 ? inner.mid !== w.mid : inner.mid !== w.mid && w.role !== 'admin') no('writer', 'not the author, and not the admin'); // 4 (§9.5)
   if (inner.mid !== item.mid) no('writer', 'not the author it is filed under');                       // 4
   if (has(inner, 'edited') && isObj(inner.edited) && inner.edited.by !== w.mid) no('writer', 'edited by another than its signer'); // 4
@@ -261,18 +231,6 @@ export async function openMessage(item, ctx) {
   }
   messageShape(inner, h.gone);                                                                        // 9
   return inner;
-}
-
-// resealMessage(row, ctx) → { room, id, ver, e, f, ct }: a booking's message sealed with the Bookings key, opened and
-// verified as any (openMessage), and sealed again unchanged (the same inner, its writer's own signature) under its
-// room's key, at the same epoch and size (B2): so a freelancer or guest it is shared with reads what was written before
-// the switch. Only a device that holds the Bookings key can; nobody can change a word of it (the signature is the
-// writer's, and every device checks it).
-export async function resealMessage(item, ctx) {
-  const inner = await openMessage(item, ctx), h = header(MAGIC.msg, LIMITS.messageSealed, item);
-  if (h.keyed || h.scope !== 'bookings') no('format', 'not a booking\'s message sealed with the Bookings key');
-  const f = h.flags | FLAGS.room, key = await keyFor(ctx.ring, 'bookings', h.epoch, true, item.room, null); if (!key) no('epoch', 'no key for bookings');
-  return { room: item.room, id: item.id, ver: item.ver, e: h.epoch, f, ct: await seal(MAGIC.msg, INFO.msg, LIMITS.messageSealed, key, 'bookings', h.epoch, f, { t: ctx.tid, room: item.room, id: item.id, v: item.ver, f }, inner) };
 }
 
 /* ------------------------------------------------- versions and files ------------------------------------------------- */

@@ -24,12 +24,10 @@
 //   end                 the code is one asked for with purpose `forget`
 import { PROTO_V, ORG_TERMS_VERSION, PREFIX, QUOTA, LIMITS, seatsOf } from '../../js/org/proto.js';
 import { modeOf, appsOf, ready, reply, no, Refusal, refuse, team, readTicket, stubOf } from './secrets.mjs';
-import { TABLE, match, requester, crossSite, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal, busyKnown, busyNoted } from './router.mjs';
-import { digestOff } from './digest.mjs';
-import { bearer, checkSite, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
+import { TABLE, match, requester, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal } from './router.mjs';
+import { bearer, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
 import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
 export { Team } from './team.mjs';
-import { geoOf } from './check.mjs';
 export { Mailbox } from './mailbox.mjs';
 export { Meter } from './meter.mjs';
 
@@ -48,10 +46,8 @@ export { Meter } from './meter.mjs';
 //   mayWrite(team, mid) → true | 'read-only' | 'over-seats'      maySeat(team) → true | 'seats' | 'over-seats' | 'read-only'
 //   quota(team) → { text, files, requestsDay }
 //   onStart(team, { trial })       a team was made: `trial` says whether it took a free trial's place
-//   onSale(env) → whether anything can be bought: while not, the alarm runs no billing deadline (it notes a pause)
 //   onAlarm(team, now, { paused }) → the next time S2 wants the alarm, or null. `paused`: milliseconds the server was
 //                                   closed since the alarm last ran open (add them to every deadline, §10.11)
-//   onUnsold(team, now) → the same, in place of onAlarm while nothing is on sale: what is not a deadline goes on
 //   call(team, name, body, me)     runs inside the team's object for a route of S2's: info.hook(name, body, auth)
 //   mail(team, kind, data) → { subject, text, html } for a queued notice of S2's kinds
 //   routes[name](request, env, ctx, info) → Response, for buy, buyTicket, billing, webhook, admin and price.
@@ -64,7 +60,7 @@ export const hooks = {
   mayWrite: () => true,
   maySeat: team => { const c = team.counts(); return c.members + c.invitations < seatsOf(0) ? true : 'seats'; },
   quota: () => ({ text: QUOTA.trial.text, files: QUOTA.trial.files, requestsDay: LIMITS.requestsDay.trial }),
-  onStart: () => {}, onAlarm: () => null, onUnsold: () => null, onSale: () => true, call: notReady, mail: null,
+  onStart: () => {}, onAlarm: () => null, call: notReady, mail: null,
   routes: { buy: notReady, buyTicket: notReady, billing: notReady, webhook: notReady, admin: notReady, price: notReady },
 };
 
@@ -72,20 +68,14 @@ export const hooks = {
 // Billing and time (§12, §10.11, §10.12): the Payment Links, tickets and the webhook (billing.mjs), the notices' words
 // and days (notices.mjs), what the alarm does for a team's deadlines (alarms.mjs) and the owner's tools (admin.mjs).
 // `call` runs inside a team's own object, and only for the names below: no route hands it a name of a device's choosing.
-import { billing, deviceBilling, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook, onEnd, onEnded, dropEnded, onWindDown, forget, shop } from './billing.mjs';
-import { onStart, onAlarm, onUnsold } from './alarms.mjs';
+import { billing, deviceBilling, mayWrite, maySeat, quota, calls, price, buy, buyTicket, billingRoute, webhook, onEnd } from './billing.mjs';
+import { onStart, onAlarm } from './alarms.mjs';
 import { mail } from './notices.mjs';
 import { admin, adminCall } from './admin.mjs';
 const CALLS = { __proto__: null, ...calls, admin: adminCall }; // the names are this track's own: only billing.mjs and admin.mjs call in
 Object.assign(hooks, {
   billing, deviceBilling, mayWrite, maySeat, quota, onStart, onAlarm, mail,
-  onUnsold, // (team, now) → when it is next wanted, or null: while nothing is on sale, the cancellations already decided are still made
-  onSale: env => shop(env).sells('base'), // (env): something can be bought; while nothing can, no billing deadline runs (team.mjs tick())
-  onEnd, // (team, body of POST /t/:t/end) → { all, done, left, none }: the admin is deleting the team; S1's op_end asks once the `end` entry has passed every test and the team is `ending`, outside its queue, before it takes the entry. A refusal, or `left` not empty, keeps the team
-  onEndFailed: dropEnded, // (team): the end failed and the team stays: the cancellations it decided, and has not made, are taken back
-  onEnded, // (team, what onEnd answered): in the queue, once the log has taken the `end` entry, before the team's data goes
-  onWindDown, // (team) → { all, left }: the owner's wind-down (admin.mjs): every subscription of the team cancelled at Stripe; `left`: those Stripe did not answer about (the alarm comes back for them)
-  onGone: forget, // (team): a team the wind-down deleted is forgotten by billing's own memory
+  onEnd, // (team, body of POST /t/:t/end): the admin is deleting the team; S1's op_end asks once the `end` entry has passed every test, before it takes it. A refusal keeps the team
   call: (team, name, body, me) => CALLS[name](team, body, me),
   routes: { buy, buyTicket, billing: billingRoute, webhook, admin, price },
 });
@@ -98,7 +88,6 @@ export async function orgMode(env) { const m = modeOf(env); return m === 'off' |
 // for byte what it was.
 export async function orgStatus(env) { return modeOf(env) === 'on' && (await ready(env)) ? { mode: 'on', apps: appsOf(env) } : null; }
 const STATUS_HEADERS = { 'Cache-Control': 'public, max-age=300' };
-const WHILE_CLOSED = ['authStart', 'authVerify', 'authForget', 'end', 'admin'];
 
 /* ------------------------------------------------- team routes ------------------------------------------------- */
 // The route's name → the operation in the team's object, and what the address carries for it.
@@ -106,19 +95,12 @@ const query = (url, names) => Object.fromEntries(names.map(n => [n, url.searchPa
 const TEAM_OPS = {
   sync: { op: 'sync', q: ['since'] }, push: { op: 'push' }, wraps: { op: 'wraps' }, wrapRefuse: { op: 'wrapRefuse' },
   recovery: { op: 'recovery', q: ['from'] }, pack: { op: 'pack', q: ['from'] }, joins: { op: 'joins' }, joinRefuse: { op: 'joinRefuse' },
-  invitePrepare: { op: 'invitePrepare' }, inviteResend: { op: 'inviteResend' }, msg: { op: 'msg' }, room: { op: 'room', q: ['before', 'limit', 'unkeyed', 'after'] }, read: { op: 'read' },
+  invitePrepare: { op: 'invitePrepare' }, inviteResend: { op: 'inviteResend' }, msg: { op: 'msg' }, room: { op: 'room', q: ['before', 'limit'] }, read: { op: 'read' },
   files: { op: 'files' }, number: { op: 'number' }, ticket: { op: 'ticket' }, exportAll: { op: 'exportAll', q: ['cursor'] }, archive: { op: 'archive' }, end: { op: 'end' },
-  keep: { op: 'keep' }, // (B1: keeping.mjs)
-  space: { op: 'space' }, // (B1: usage.mjs)
-  digest: { op: 'digest' }, // (B1: digest.mjs)
-  shares: { op: 'shares', q: ['since', 'all'] }, // (B2: shares.mjs)
-  reseal: { op: 'reseal' }, // (B2: shares.mjs)
-  activity: { op: 'activity', q: ['before', 'limit'] }, // (B2: activity.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');
   if (head !== null && /^\d{1,9}$/.test(head)) x.head = Number(head); // the device's own log head: the answer carries the entries since
-  x.geo = geoOf(request); // the request's country and region, for the weekly licence check (check.mjs)
   if (name === 'chunk') return request.method === 'PUT' ? putChunk(request, env, x, params) : getChunk(env, x, params);
   if (name === 'file' && request.method === 'GET') return fileState(env, x, params);
   if (name === 'fileDone') return fileDone(env, x, params);
@@ -140,7 +122,7 @@ async function live(request, env, params, url, who) {
   const v = await readTicket(env, 'live', url.searchParams.get('k') || '');
   if (!v || v.t !== params.t || typeof v.did !== 'string' || typeof v.id !== 'string') { openLimit(who); refuse('unauthorised'); }
   if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
-  const headers = new Headers(request.headers); headers.set('x-org', JSON.stringify({ tid: params.t, did: v.did, id: v.id, kind: typeof v.kind === 'string' ? v.kind : '', geo: geoOf(request) })); // the kind of the sign-in it was asked under
+  const headers = new Headers(request.headers); headers.set('x-org', JSON.stringify({ tid: params.t, did: v.did, id: v.id, kind: typeof v.kind === 'string' ? v.kind : '' })); // the kind of the sign-in it was asked under
   return stubOf(env, 'TEAM', params.t).fetch(new Request('https://object/live', { headers }));
 }
 
@@ -153,23 +135,18 @@ export async function handleOrg(request, env, ctx) {
   try {
     if (name === 'status' && request.method === 'GET') {
       const m = await orgMode(env);
-      return m === 'off' ? reply({ mode: 'off' }, 200, STATUS_HEADERS) : reply({ mode: m, apps: appsOf(env), v: PROTO_V, min: PROTO_V, terms: ORG_TERMS_VERSION, ...(checkSite(env) ? { check: checkSite(env) } : {}) }, 200, STATUS_HEADERS);
+      return m === 'off' ? reply({ mode: 'off' }, 200, STATUS_HEADERS) : reply({ mode: m, apps: appsOf(env), v: PROTO_V, min: PROTO_V, terms: ORG_TERMS_VERSION }, 200, STATUS_HEADERS);
     }
     // Stripe's events are taken in whatever ORG says, so no payment, refund or cancellation is lost while closed
     // (§10.11). S2's handler checks the signature before it calls any object; the stand-in answers not-ready.
     const info = { url, params, auth: null, who, mode, hook: (hookName, body, kind = '') => team(env, params.t || (body && body.tid), 'hook', { x: { ...(info.auth || {}), tid: params.t || (body && body.tid) }, b: body || {}, p: { name: hookName, auth: kind } }) };
     if (name === 'webhook' && request.method === 'POST') return await hooks.routes.webhook(request, env, ctx, info);
     if (mode === 'off') return no('not-ready'); // dark: not logged, nothing looked at
-    // While closed, what lets people leave stays open, as the terms promise they always can (review 36): a code to
-    // delete (auth/start and auth/verify answer `closed` for any other purpose: auth.mjs), Delete my organisation
-    // sign-in, and an admin's delete of their team; and the owner's signed tools, which the wind-down needs.
-    if (mode === 'closed' && !WHILE_CLOSED.includes(name)) return refusal('closed');
+    if (mode === 'closed') return refusal('closed');
     if (!(await ready(env))) return refusal('not-ready');
     if (!found) return refusal('not-found');
     const route = TABLE[name];
     if (!route.methods.includes(request.method)) return refusal('method');
-    // Nothing that changes anything from another site's page (router.mjs). The owner's tool is a local file, signed.
-    if (name !== 'admin' && request.method !== 'GET' && request.method !== 'HEAD' && crossSite(request, url)) return refusal('forbidden');
     let res;
     if (name === 'admin') res = await hooks.routes.admin(request, env, ctx, info); // signed with the owner's key, as /licence/admin: S2 checks it
     else if (name === 'live') res = await live(request, env, params, url, who);
@@ -179,13 +156,11 @@ export async function handleOrg(request, env, ctx) {
       else if (name === 'authVerify') res = await authVerify(request, env, ctx);
       else if (name === 'authRefresh') res = await authRefresh(request, env);
       else if (name === 'noInvites') res = await noInvites(request, env);
-      else if (name === 'digestOff') res = await digestOff(request, env); // (B1: digest.mjs)
       else res = await hooks.routes[name](request, env, ctx, info); // buy, price
     } else {
       auth = await bearer(request, env);
       if (!auth) { openLimit(who); return refusal('unauthorised'); }
       info.auth = auth;
-      if (auth.only === 'forget' && name !== 'authForget') return refusal('banned', { contact: 'support@crowmade.app' }); // a banned person's sign-in to delete it (auth.mjs)
       deviceLimit(auth.did, !!route.bulk);
       if (route.needs === 'team' || name === 'join') refusedLimit(auth);
       if (name === 'me') res = await me(request, env, ctx, auth);
@@ -194,11 +169,10 @@ export async function handleOrg(request, env, ctx) {
       else if (name === 'teams') res = await teamsStart(request, env, ctx, auth, who);
       else if (name === 'join') res = await join(request, env, ctx, auth, who);
       else if (name === 'billing' || name === 'buyTicket') res = await hooks.routes[name](request, env, ctx, info);
-      else { busyKnown(auth, params.t, name, request.method); res = await teamRoute(request, env, ctx, name, params, auth, url); }
+      else res = await teamRoute(request, env, ctx, name, params, auth, url);
     }
     if (res.status >= 400 && res.status !== 101) {
-      let code = '', retry = 0; try { const body = await res.clone().json(); code = body.error || ''; retry = body.why ? 0 : body.retry; } catch { /* a page, or a stream */ }
-      if (code === 'busy-day' && auth && params.t && name !== 'billing' && name !== 'buyTicket') busyNoted(auth, params.t, name, request.method, retry);
+      let code = ''; try { code = (await res.clone().json()).error || ''; } catch { /* a page, or a stream */ }
       if (code) { logRefusal(name, code, params.t, who); if (auth && (code === 'removed' || code === 'forbidden' || code === 'unauthorised' || code === 'not-invited')) countRefused(auth); }
     }
     return res;

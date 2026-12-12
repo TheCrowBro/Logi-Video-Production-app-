@@ -43,14 +43,6 @@ function undoLast() {
   toast(text);
   return true;
 }
-// The bar is about the Vdex the import went into: another shown, it goes (the import can still be undone from Import…
-// back there). spaceShown() and can() are newer than 1.6.0, so each is asked behind a test of its own.
-const shownSp = () => (store.spaceShown ? store.spaceShown() : null) || null;
-store.subscribe(reason => { if (reason === 'space') closeBar(); });
-const here = () => !!last && (last.done.sp || null) === shownSp();
-// A team keeps its records on its server, within its storage there (js/gear-import.js roomFor): when that is full,
-// these words say so, not the words about the space on this device.
-const teamFull = () => (shownSp() && store.can && !store.can('room') ? `Your team’s storage is full, so nothing can be imported until room is made${store.can('admin') ? '' : ': ask your admin'}.` : '');
 function timeUp() {
   if (!bar) return;
   if (bar.contains(document.activeElement)) { barTimer = setTimeout(timeUp, BAR_LOOKS_AGAIN); return; } // someone is on Undo: it is not taken from under them
@@ -77,7 +69,6 @@ export function offerUndo(done, name) {
 // file: a list that is already in hand (one another app handed to Vdex, js/share-in.js); it is read straight away.
 export async function openGearImport({ file = null } = {}) {
   await store.licenceKnown(); // whether changes are allowed is known before Add is offered
-  const full0 = teamFull(); if (full0) { toast(full0); return; } // (a list handed over by another app, js/share-in.js, comes here too)
   const body = h('div', { class: 'stack gi' });
   let open = true, reading = 0; // reading: which read is the one being waited for (a later choice overtakes an earlier one)
   // A tap beside the sheet does not close it, as with every form: the columns set and the list pasted are work to lose.
@@ -119,7 +110,7 @@ export async function openGearImport({ file = null } = {}) {
       area,
       h('p', { class: 'small muted' }, 'Rows copied out of a spreadsheet, or one item on each line.'),
       h('button', { class: 'btn ghost gi-use', type: 'button', onclick: () => load(opt => T.readTableText(area.value, opt)) }, 'Use the pasted list'),
-      here() && h('div', { class: 'note small gi-last' }, `The last import (${said(last.done)}, from ${last.name}) can still be undone. `, h('button', { class: 'btn ghost small', type: 'button', onclick: () => { if (undoLast()) choose(); } }, 'Undo that import')),
+      last && h('div', { class: 'note small gi-last' }, `The last import (${said(last.done)}, from ${last.name}) can still be undone. `, h('button', { class: 'btn ghost small', type: 'button', onclick: () => { if (undoLast()) choose(); } }, 'Undo that import')),
       h('p', { class: 'small muted' }, 'Nothing is sent anywhere: the list is read on this device.'));
     if (focus) setTimeout(() => { const b = body.querySelector('.gi-choose'); if (b && open) b.focus({ preventScroll: true }); }, 60);
     if (given) load(opt => T.readTableFile(given, opt));
@@ -222,7 +213,7 @@ export async function openGearImport({ file = null } = {}) {
       if (!store.canChange()) return;
       // Room for the database as it would be saved (js/gear-import.js roomFor): a list that would not fit is turned
       // down here, before anything is added, rather than added and then not saved.
-      if (!M.roomForGear(plan)) { full.textContent = shownSp() ? `Your team’s storage is full, so nothing was added.${store.can && store.can('admin') ? ' Make room in it first, then import the list again.' : ' Ask your admin to make room.'}` : 'This list is bigger than the space Vdex has on this device, so nothing was added. Import it in parts, or leave out a column such as Notes.'; full.hidden = false; full.scrollIntoView({ block: 'nearest' }); return; }
+      if (!M.roomForGear(plan)) { full.textContent = `This list is bigger than the space Vdex has on this device, so nothing was added. Import it in parts, or leave out a column such as Notes.`; full.hidden = false; full.scrollIntoView({ block: 'nearest' }); return; }
       go.disabled = true;
       const page = await import('./pages/gear.js'); // loaded already: Import is on that page
       const done = M.applyGearImport(plan);

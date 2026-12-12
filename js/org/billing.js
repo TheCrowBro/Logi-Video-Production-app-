@@ -280,10 +280,7 @@ export function deleteSheet(team) {
       if (!/^\d{6}$/.test(box.value.trim())) { box.focus(); throw said('Type the 6-digit code from the email.'); }
       if (refusedOut(team) || !(await pinOk(`delete ${n}`))) return;
       try { await team.admin.end(box.value.trim()); } catch (e) {
-        const done = e && e.body && Array.isArray(e.body.cancelled) ? e.body.cancelled.length : 0;
-        if (e && e.code === 'server' && done) throw said(`Vdex cancelled ${done === 1 ? '1 of the team’s subscriptions' : `${done} of the team’s subscriptions`} at Stripe, then could not reach Stripe for the rest, so ${n} has not been deleted. Try again in a few minutes.`);
         if (e && e.code === 'server') throw said('Vdex could not reach Stripe to cancel the subscriptions, so nothing has ended. Try again in a few minutes.');
-        if (e && e.code === 'busy' && e.body && e.body.why === 'ending') throw said(`${n} is being deleted just now. Wait a minute, then look again.`);
         throw e;
       }
       F.close(); toast(`${n} was deleted.`); announce(`${n} was deleted.`);
@@ -327,4 +324,3 @@ function fullLine(kind, used, of) {
   const what = kind === 'files' ? 'files' : 'text';
   return h('p', { class: 'warn', role: 'status' }, share >= 1 ? `The team’s room for ${what} is full: new ${kind === 'files' ? 'files are' : 'changes are'} refused until there is room. ${fix}` : `The team has used ${Math.floor(share * 100)}% of its room for ${what}. ${fix}`);
 }
-export { priceOf, money }; // (for js/org/storage.js: idea 24)

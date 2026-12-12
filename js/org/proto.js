@@ -64,13 +64,6 @@ export const ROUTES = freeze({
   buyTicket: '/t/:t/buy',               // POST  admin: a purchase ticket for /org/buy
   exportAll: '/t/:t/export',            // GET   Download everything, page by page
   archive: '/t/:t/archive',             // POST  a booking's copy is confirmed: delete its chat and files
-  digest: '/t/:t/digest',               // GET   this member's digest (B1, idea 19); POST { how: 'daily' | 'weekly' | 'off', email }
-  digestOff: '/digest-off',             // GET   ?k=<signed>: a page with one button; POST: the button (and mail apps' one-click), the digest off
-  space: '/t/:t/space',                 // GET   admin: what each kind of thing takes on the server, in bytes (B1, idea 24)
-  reseal: '/t/:t/reseal',             // POST  admin: a booking's messages from before its room had a key of its own, sealed again under it (B2)
-  shares: '/t/:t/shares',             // GET   a freelancer's or guest's shared bookings, sealed to their devices; the admin: ?all=1 each share's tag. POST admin: put and delete (B2)
-  keep: '/t/:t/keep',                   // GET   how long the team keeps chat, files and archived notes; POST admin, signed: sets it (B1)
-  activity: '/t/:t/activity',           // GET   admin: the activity log, a page of sealed entries; POST admin: the activity key, sealed for admin devices (B2, idea 9)
   end: '/t/:t/end',                     // POST  admin: delete the team
 });
 export const route = (name, params = {}) => PREFIX + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => encodeURIComponent(String(params[k])));
@@ -94,7 +87,7 @@ export const KINDS = freeze({
   dir: 'team',         // dir:<mid>  a member's name and address, written by the admin
   dev: 'team',         // dev:<did>  a device's own label ("Sam's phone") and kind, written by that device
   role: 'team',        // role:<id>  a crew role someone typed (db.myRoles)
-  arch: 'bookings',    // arch:<id>  the note an archived booking leaves (title, client, dates, where the copy went): the booking's, so its page's
+  arch: 'team',        // arch:<id>  the note an archived booking leaves (title, dates, where the copy went)
   booking: 'bookings', // booking:<id>  a booking without its money
   tpl: 'bookings',     // tpl:<id>   a project template (db.projectTemplates)
   chk: 'bookings',     // chk:main   the checklist templates (db.templates)
@@ -105,7 +98,6 @@ export const KINDS = freeze({
   cmoney: 'money',     // cmoney:<crew id>     a person's rate
   billing: 'money',    // billing:main         db.billing
   pricelist: 'money',  // pricelist:main       db.priceList
-  gmoney: 'money',     // gmoney:<gear id>     the costs in an item's maintenance and damage log (B3, idea 15; GEAR_READS)
   policy: 'insurance', // policy:<id>
   log: 'tcnotes',      // log:<id>   a timecode log with its notes and script
 });
@@ -122,7 +114,6 @@ export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:mai
 export const MONEY_SPLIT = freeze({
   booking: { into: 'bmoney', fields: ['quote', 'invoice', 'quoteGoneAt', 'invoiceGoneAt', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'], rentals: ['cost'], licences: ['cost'] } },
   crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
-  gear: { into: 'gmoney', fields: [], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost)
 });
 // Fields that never leave the device for a team (§8.2 does the same for money, to a key of its own): a person's
 // emergency contact is for whoever keeps their card on their own phone. split() leaves them out of what is sealed and
@@ -137,43 +128,15 @@ export const FOREIGN = freeze({
   log: { bookings: ['bookingId'] },
 });
 // Grants: the scopes a member's devices hold, from their role and pages.
-// Roles (B2, idea 4): a `freelancer` holds no page's key: they see only the bookings they are crewed on, as the admin's
-// device shares them to their own devices (js/org/shares.js), never money, never the team's people; with `chat` (the
-// admin's choice) they also hold the team's key, for the team's chat (which opens the team's member list too). A `guest`
-// sees only what the admin shares, read-only: the pages they are given (never Money), and shared bookings, until a time
-// (`until`) after which any device of the team takes them out (`lapse`). Neither writes a record (mayWriteKind); a guest
-// sends no message (mayPost). Only once every device of the team reads them (ROLE_READS) are they given (§13.6).
-export const ROLES = freeze(['admin', 'member', 'freelancer', 'guest']);
+export const ROLES = freeze(['admin', 'member']);
 export const cleanPages = pages => PAGES.filter(p => Array.isArray(pages) && pages.includes(p));
 export const pagesOk = pages => { const set = cleanPages(pages); return Array.isArray(pages) && set.length === pages.length && new Set(pages).size === pages.length && set.every(p => (PAGE_NEEDS[p] || []).every(n => set.includes(n))); };
-export const scopesFor = (role, pages, chat = false) => (role === 'admin' ? [...SCOPES] : role === 'freelancer' ? (chat === true ? ['team'] : []) : role === 'guest' ? cleanPages(pages).filter(p => p !== MONEY) : ['team', ...cleanPages(pages)]);
-export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' || (role === 'member' && !ADMIN_KINDS.includes(kind)));
-export const mayPost = role => role === 'admin' || role === 'member' || role === 'freelancer';
-// A device says in its own record (`dev:` `reads`) what it reads: FILE_READS, then this (roles and shares, B2).
-export const ROLE_READS = 2;
-// …then this (B2, the owner's decision of 10 December): a booking's messages sealed with the room's own key (FLAGS.room),
-// which a freelancer or guest the booking is shared with is given (js/org/shares.js). Sent only once every admin's and
-// member's device of the team says so; until then a booking's room is sealed with the Bookings key as before (§9.1).
-export const ROOM_READS = 3;
-// …then this (B3, idea 15): an equipment item's money part (`gmoney:<gear id>`: the costs in its maintenance and damage
-// log, MONEY_SPLIT.gear). An older Vdex refuses a kind it does not know, so a cost is written only once every admin's and
-// member's device of the team says it reads it (space.js gearReady); until then a log entry has no cost.
-export const GEAR_READS = 4;
+export const scopesFor = (role, pages) => (role === 'admin' ? [...SCOPES] : ['team', ...cleanPages(pages)]);
+export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' || !ADMIN_KINDS.includes(kind));
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
-export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-z0-9_-]{22}$/.test(room) ? 'bookings' : /^d\.[A-Za-z0-9_-]{22}$/.test(room) ? 'team' : null);
-// A department's room (B2, idea 8): named by the department's random id (team:main `depts`), sealed with the team key like
-// General. An older Vdex knows no such room and leaves it out of every list (it never refuses one).
-export const roomOfDept = id => 'd.' + id;
-// Who may be in a room (B2): one who holds its scope; a department's room only the team's admins and members (a
-// freelancer given the team's chat has General, never a department's). The server asks it on every road to a room.
-// `shared` (B2, December): the booking rooms shared with a freelancer or guest (the server's `shares` rows, a device's
-// opened shares): they may be in those, and no other booking's (a guest only reads: mayPost).
-const inShared = (shared, room) => !!shared && (shared instanceof Set ? shared.has(room) : Array.isArray(shared) && shared.includes(room));
-export const mayRoom = (role, scopes, room, shared = null) => { const s = scopeOfRoom(room); return !!s && ((Array.isArray(scopes) && scopes.includes(s) && (!String(room).startsWith('d.') || role === 'admin' || role === 'member')) || (s === 'bookings' && (role === 'freelancer' || role === 'guest') && inShared(shared, room))); };
-// How many departments a team has at most, and how long a name may be.
-export const DEPTS = freeze({ max: 50, name: 40 });
+export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-z0-9_-]{22}$/.test(room) ? 'bookings' : null);
 // The team space's sections, in the drum's order. A page of PAGES shows when it is granted; the rest always show.
 export const TEAM_TABS = freeze(['bookings', 'crew', 'gear', 'venues', 'insurance', 'team', 'field', 'tcnotes', 'settings']);
 export const TAB_PAGE = freeze({ bookings: 'bookings', crew: 'crew', gear: 'gear', venues: 'venues', insurance: 'insurance', tcnotes: 'tcnotes' });
@@ -197,35 +160,16 @@ export const LOG_OPS = freeze({
 });
 export const ADMIT_VIA = freeze(['auto', 'admin', 'link', 'recovery']);
 export const ADMISSION = freeze(['auto', 'strict']);
-// Make smaller (§9.6.1): the team's level (team:main `smaller`), and one message's. The first is the default.
-export const SMALLER_LEVELS = freeze(['standard', 'high', 'original']);
-// Sending defaults (team:main `send`, only an admin's device writes it): what is ticked to begin with when someone in the
-// team sends a booking. `share`: the parts of Share with crew (js/crew-link.js PARTS); `sheet`: what a new call sheet
-// includes (js/callsheet.js INCLUDE). Each is { part: true | false }; a part the admin has not chosen keeps Vdex's own
-// default. Only these parts: nothing the personal Vdex leaves out of a send (prices, rates, notes it never sends) can be
-// ticked on. sendDefaults(main) → { share, sheet }, each holding only the parts the admin chose.
-export const SEND = freeze({
-  share: ['client', 'crew', 'contacts', 'scenes', 'shots', 'kit', 'deliverables', 'rules', 'notes'],
-  sheet: ['scenes', 'sun', 'rules', 'contacts', 'kit', 'notes'],
-});
-export const sendDefaults = main => {
-  const s = main && typeof main === 'object' && main.send && typeof main.send === 'object' ? main.send : {};
-  const pick = part => { const o = s[part] && typeof s[part] === 'object' && !Array.isArray(s[part]) ? s[part] : {}; return Object.fromEntries(SEND[part].filter(k => typeof o[k] === 'boolean').map(k => [k, o[k]])); };
-  return { share: pick('share'), sheet: pick('sheet') };
-};
-// What a file in a message may carry that an older Vdex refuses (`z`, `raw`, `hash`): a device says it reads them in its
-// own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
-export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
-export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n' }); // (gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n' });
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
 // head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
 // of the writer's log head, in a record or message. pv: the mark of the version before.
 export const CHARS = freeze({ hash: 43, id: 22, hh: 22, kc: 22, blind: 22, pv: 16 });
 // HKDF info strings and other labels (§6.2).
-export const INFO = freeze({ wrap: 'vdex-org wrap v1', rec: 'vdex-org rec key v1', msg: 'vdex-org msg key v1', blind: 'vdex-org blind v1', kc: 'vdex-org kc v1', recovery: 'vdex-org recovery v1', link: 'vdex-org link v1', cache: 'vdex-org cache v1', safety: 'vdex-org safety v1', file: 'vdex-org file v1', share: 'vdex-org share v1', room: 'vdex-org room v1' });
+export const INFO = freeze({ wrap: 'vdex-org wrap v1', rec: 'vdex-org rec key v1', msg: 'vdex-org msg key v1', blind: 'vdex-org blind v1', kc: 'vdex-org kc v1', recovery: 'vdex-org recovery v1', link: 'vdex-org link v1', cache: 'vdex-org cache v1', safety: 'vdex-org safety v1', file: 'vdex-org file v1' });
 export const MAGIC = freeze({ rec: 'VXR1', msg: 'VXM1', wrap: 'VXW1', bundle: 'VXB1', pack: 'VXP1' }); // the first 4 bytes of each sealed thing
-export const FLAGS = freeze({ gone: 1, room: 2 }); // envelope flags byte: bit 0, a tombstone; bit 1, a booking's message sealed with its room's own key (ROOM_READS)
+export const FLAGS = freeze({ gone: 1 }); // envelope flags byte: bit 0, a tombstone
 
 /* ------------------------------------------- socket frames (§9.8) ------------------------------------------- */
 export const FRAMES = freeze({
@@ -260,19 +204,11 @@ export const LIMITS = freeze({
   blobsCache: 50 * MiB, drivePiece: 8 * MiB,
   photoEdge: 2560, photoQuality: 0.85, thumbEdge: 320,
   // people
-  guestsFree: 10, guestDays: 45,    // B2: guests take no seat, at most this many at once; a guest's access lasts at most this many days
-  // …from the entry that gives or moves the end (the owner's decision of 10 December 2026). An entry signed before
-  // guestDaysCut could name guestDaysWas: it stands, as a log is never rewritten (log.js roleOk; never lowered or moved).
-  guestDaysWas: 90, guestDaysCut: Date.UTC(2026, 11, 10),
-  guestRemindDays: 7,               // B2: from this many days before a guest's end their admin is asked to extend it or remove them (js/org/guest-ends.js)
-  sharesAllEvery: 60e3, // B2: the admin's list of every share, at most once a minute a team (it reads every row; §16.3)
-  sharesPerMember: 200, shareSealed: 768 * KiB, // B2: bookings shared with one freelancer or guest; one share's sealed text, in characters (a POST carries at most pushBytes of them)
   devicesPerMember: 5, extraSeatsMax: 200, invitationsOpen: 50, invitationDays: 14, invitationsPerAddress: 5,
   joinWaitingPerMember: 3, joinWaitingPerTeam: 30, joinsPerRequesterHour: 3, joinsPerRequesterDay: 6, nameChars: 80, labelChars: 40,
   recoveryTriesDay: 5,
   // the log
   logEntries: 20000, logAdminExtra: 2000, logBatch: 20,
-  rotatesPerDay: 60,                // keys an admin changes in a day that are not due (a due key is always changed): each is a wrap for every holder, kept
   logPerMemberDay: 30,              // drop and leave by a member's devices, and admits of that member's devices; never rotate or lapse; never an admin device (§7.1)
   admitsPerMemberDay: 5,            // of those, admissions of one member's devices
   dropOlderHours: 24,               // a device admitted less than this ago cannot drop its member's older devices (the server's check, `too-new`)
@@ -280,38 +216,15 @@ export const LIMITS = freeze({
   wrapRefusals: 3,                  // refusals, per sending member and refusing member, after which that sender's wraps are not taken for that receiver (§6.4)
   // sync
   pushItems: 50, pushBytes: 8 * MiB, syncItems: 200, syncBytes: 4 * MiB, roomPage: 50, exportPage: 200, jsonBody: 64 * KiB,
-  unreadCounted: 1000,              // a room's unread count is first made among its newest this many messages (then kept: §9.4)
   // sign-in
   codeMinutes: 15, codeTries: 5, codesPerAddressHour: 5, codesPerAddressDay: 4, codesPerRequesterDay: 5, startCodesPerRequesterDay: 3,
   tokenDays: 30, ticketSeconds: 30, buyTicketMinutes: 10, ticketKeptHours: 48, verifyAgainMinutes: 10,
-  buyTicketsDay: 20,                // Buy tickets a team is given in a day (one unused of a kind at a time)
-  seatSubsMax: 20,                  // seat subscriptions a team may hold (each Add seats is one; deleting the team cancels each)
-  storageAddGiB: 2000, storageSubsMax: 10, // extra storage a team counts at most, and its storage subscriptions (idea 24: ADDON below)
   // requests
   requestsDay: { trial: 5000, paid: 100000, readonly: 1000 },
   deviceBurst: 240, devicePerSecond: 4, bulkPerMinute: 60, openPerMinute: 30, openPerDay: 300, // open: requests with no sign-in, per requester
   deviceShareOfDay: 0.25,           // one device may use this part of its team's requests for the day
-  writesPerRequest: 2, writeBytesPerRequest: 64 * KiB, // a team's day of pushed records: twice its requests in items, and 64 KiB a request in bytes (a push counts its work, not one request)
-  adminReadsDay: 2000,              // an admin's syncs and log reads past the team's day (or its quarter): an allowance of their own, then `busy-day`
   refusedPerSignInDay: 20,          // refusals after which the Worker answers a sign-in without calling the object
   socketsPerDevice: 1,
-  socketFramesBurst: 60, socketFramesPerSecond: 1, // frames a socket may send (every one wakes the team's object and is billed): 60 at once, then one a second
-  // the weekly licence check (§10.13): what a person's normal use stays below (a phone, a laptop and the desktop app;
-  // a computer replaced; travel, where every device moves together)
-  checkClashDays: 3,                // days of a week on which two devices of one member were used in the same hour from two countries
-  checkClashDaysWeak: 6,            // …when one of the two is a phone or tablet (roaming data shows home, a laptop's VPN another country)
-  checkNewDevices: 4,               // new devices for one member in a week, past the member's first week
-  checkSwapMin: 3, checkSwapShare: 0.3, // members out and new members in, in a week: at least this many, and this share of the seats
-  checkReturns: 2,                  // people taken out and let in again, in a week
-  checkCodeNew: 3,                  // computers that came onto one desktop code in a week, past its first week, in place of others
-  checkCodeShare: 0.3,              // …and at least this share of the code's seats (a 20-seat studio replaces more)
-  checkCodeCopies: 2,               // copies of one installation found on one desktop code in a week
-  checkQuotaOver: 1.05,             // stored past the quota by more than this share (the quota refuses writes: more is a mistake)
-  checkWeeks: 4,                    // weekly checks in a row that find something before a ban: the warning, then three more
-  checkKeptWeeks: 5,                // weeks the findings are kept (longer only while a ban stands)
-  // the admin activity log (B2, idea 9): one sealed entry is at most this; a team keeps at most this many entries and
-  // bytes of them (the oldest go first), whatever its keeping setting says
-  activitySealed: 16 * KiB, activityRows: 20000, activityBytes: 32 * MiB, activityPage: 200,
 });
 export const QUOTA = freeze({
   trial: { files: 500 * MiB, text: 50 * MiB },
@@ -343,10 +256,9 @@ export const EMAILS = freeze({
   classes: { start: 4, code: 10, invite: 8, notice: 8 }, // each has its own share: codes to start a team; codes to join, recover or forget
   lastWeekReserved: 7,                          // of the notices' share
   codesPerTrialTeamDay: 3,                      // codes to addresses in, or invited to, one trial team
-  codesUnpaidShare: 6,                          // of the codes' share, at most this many for addresses in no paid team, together: the rest is kept for paid teams' members
   invitePerTeamDay: { trial: 5, paid: 10 }, sendsPerInvitation: 3, resendMinutes: 10,
   tries: 3, devicePerMemberDay: 1,
-  kinds: ['code', 'invite', 'device', 'trial-ending', 'trial-ended', 'unpaid-ending', 'card-failing', 'readonly', 'last-week', 'over-seats', 'deleted', 'wound-down', 'service-notice', 'breach'],
+  kinds: ['code', 'invite', 'device', 'trial-ending', 'trial-ended', 'unpaid-ending', 'card-failing', 'readonly', 'last-week', 'over-seats', 'deleted'],
 });
 export const TIMES = freeze({
   pollMs: 60e3, pollChatMs: 15e3,                 // the polling fallback (§9.8): never reset by a failed reconnect
@@ -371,8 +283,6 @@ export const ERR = freeze({
   'read-only': 402, 'over-seats': 402, seats: 402, 'quota-text': 402, 'quota-files': 402, 'quota-free': 402, 'file-size': 413,
   devices: 409, 'too-new': 409, 'other-team': 409, 'not-invited': 403, invited: 409, member: 409, self: 409, expired: 410,
   'in-team': 409, removed: 403, ended: 410,
-  banned: 403, // the weekly licence check (§10.13): this sign-in may not sign in to any team until the owner lifts it
-  'digest-off': 409, // the email summary is switched off for now (ORG_DIGESTS_PER_DAY 0): it cannot be turned on (B1, idea 19)
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
 // `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.
@@ -406,51 +316,3 @@ export const HASH = freeze({ link: '#team=', start: 'start', join: 'join' }); //
 // Organisations must cost a personal start nothing. The baseline (the start-up modules' bytes) is a constant in spec
 // 50, which the lead raises when a fix to Vdex itself is merged; these are what this build may add to it.
 export const BUDGET = freeze({ startupModules: 35, growth: { D1: 6000, U1: 4000, U3: 6000 }, growthAll: 16000, markerBlockBytes: 1500, bootBytes: 6000 });
-
-/* --------------------------- keeping: the archive rule, retention, storage, the digest (B1) --------------------------- */
-// Idea 23: a team's archive rule, sealed in team:main as `archive: { auto, months }` (only an admin's device writes it;
-// the server cannot read it). `months`: after a booking's last day it leaves the lists and waits for the archive; `auto`:
-// an admin's device that has Google Drive signed in archives it by itself (js/org/archive.js), at most once a day.
-// Idea 25: how long the server keeps a team's chat messages, its files and its archived bookings' notes, by the admin's
-// choice (`kv` keep, set by POST …/keep, signed): days, 0 meaning while the team exists (the privacy notice's longest).
-// Deleted by the team's alarm, by the times the server holds (metadata only: it opens nothing), once a day.
-export const KEEP = freeze({
-  archiveMonths: [6, 12, 18, 24, 36],
-  chatDays: [0, 30, 90, 180, 365, 730, 1095],     // a chat message, from when it was last written (its edit or deletion)
-  filesDays: [0, 30, 90, 180, 365, 730, 1095],    // a photo or file sent in a chat, from when its upload finished
-  archDays: [0, 365, 730, 1095, 1825, 2555],      // an archived booking's note (and the booking's tombstone), from its archiving
-  actDays: [90, 180, 365, 730, 1095],             // an entry of the admin activity log, from when it was written (B2, idea 9); never longer than 3 years
-  actDefault: 365,
-  perRun: 500,                                    // rows of each kind one alarm deletes; it comes back a minute later for more
-});
-export const archiveRule = main => { const a = main && typeof main === 'object' && main.archive && typeof main.archive === 'object' ? main.archive : {}; return { auto: a.auto === true, months: KEEP.archiveMonths.includes(a.months) ? a.months : BILLING.archiveMonths }; };
-// Idea 24: extra storage, bought by the admin like seats (a yearly subscription of its own for each purchase, through a
-// Payment Link of its own for each size: ORG_PAYMENT_LINKS store50=plink_…, ORG_STORAGE_URLS store50=https://…). Each
-// adds its size in GiB (times its quantity) to the team's room for files, up to LIMITS.storageAddGiB. Prices in USD a year.
-export const ADDON = freeze({
-  sizes: freeze({ store50: 50, store200: 200, store1000: 1000 }),
-  prices: freeze({ store50: 50, store200: 200, store1000: 2000 }),
-});
-export const isAddon = kind => Object.prototype.hasOwnProperty.call(ADDON.sizes, kind);
-// The room for files with the extra storage a team counts (`storage`, GiB, as the server's billing answer gives it).
-export const filesQuotaWith = (state, extraSeats, storage) => filesQuota(state, extraSeats) + (state === 'trial' || state === 'unpaid' ? 0 : Math.max(0, Math.floor(Number(storage)) || 0) * GiB);
-
-/* ------------------------------------------- the admin activity log (B2, idea 9) ------------------------------------------- */
-// Who did what and when, for the team's admins only. Each entry is sealed on the device that did the thing, to the
-// team's activity key: a P-256 key pair whose public half is in team:main (`act: { n, pub, kc, to }`, written by an
-// admin's device, so every member's device can seal to it and none can swap it), and whose private half only admin
-// devices hold, sealed for each of them (POST …/activity `keys`, a box per device and sender). The server keeps an
-// entry's sealed bytes, the time it came and the push's answers (`ok`), and opens nothing: it never learns names or
-// titles. Membership changes are read from the signed log itself; payments and seats from the server's own billing.
-// An older Vdex writes no entries and never asks for them: nothing it reads changes.
-export const ACT = freeze({
-  magic: 'VXA1', box: 'VXK1',                   // an entry: magic | n (u32) | ephemeral pub (65) | nonce (12) | AES-GCM; a box of the key ring alike
-  info: 'vdex-org act v1', boxInfo: 'vdex-org actkey v1',
-  v: 1,
-  ops: ['new', 'edit', 'gone', 'archive', 'files+', 'files-', 'keep'], // what a device writes (membership and billing are read, never written)
-  title: 80, fields: 12, field: 32, acts: 50,   // an action's title in characters, its fields named at most
-  boxes: 60,                                    // boxes of the key a team keeps (admin devices x senders)
-  ring: 24,                                     // activity keys an admin device holds at most (each rotation adds one)
-  upkeepMs: 6 * HOUR,                           // how often an admin's device looks after the key (new admin devices, rotation)
-});
-export const actKeyOk = a => !!a && typeof a === 'object' && Number.isSafeInteger(a.n) && a.n >= 1 && typeof a.pub === 'string' && /^[A-Za-z0-9_-]{87}$/.test(a.pub) && typeof a.kc === 'string' && /^[A-Za-z0-9_-]{22}$/.test(a.kc);

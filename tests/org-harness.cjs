@@ -91,7 +91,7 @@ async function startOrg(options = {}) {
     if (u.hostname === 'api.resend.com') {
       const b = await request.json().catch(() => ({}));
       if (org.mailStatus !== 200) return new Response('{}', { status: org.mailStatus });
-      mail.push({ to: (b.to || [])[0], from: b.from, subject: b.subject, text: b.text, html: b.html, headers: b.headers, key: request.headers.get('idempotency-key'), auth: request.headers.get('authorization'), at: Date.now() });
+      mail.push({ to: (b.to || [])[0], from: b.from, subject: b.subject, text: b.text, html: b.html, key: request.headers.get('idempotency-key'), auth: request.headers.get('authorization'), at: Date.now() });
       return new Response(JSON.stringify({ id: 'email_' + mail.length }), { status: 200 });
     }
     return new Response('unexpected', { status: 599 });

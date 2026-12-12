@@ -16,10 +16,7 @@ const { acceptTerms } = require('../helpers.cjs');
 const URL0 = process.env.VDEX_URL || 'http://localhost:8123/';
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
-// A failing check prints what it was given; what came back from the page can hold a cycle (a member points to its
-// team), which is shown as [cycle] rather than crashing the spec.
-const show = v => { const seen = new WeakSet(); return JSON.stringify(v, (k, x) => { if (x && typeof x === 'object') { if (seen.has(x)) return '[cycle]'; seen.add(x); } return x; }); };
-const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : show(extra)) : ''));
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)) : ''));
 const want = g => !process.env.ORG133S || process.env.ORG133S.includes(g);
 const PIN = '246813';
 const ORGP = u => u.pathname.startsWith('/org/'); // the organisation's routes (never the app's own files under js/org/)
@@ -308,32 +305,16 @@ async function oneGroup(browser, org) {
   ok('start.draft() makes the recovery key (8 groups of 4) and keeps nothing: no draft in the cache, nothing sent', r.shape && r.pend1 === false && !r.leak1 && !d.requests.some(q => q.includes('/org/teams')), [r, d.requests]);
   ok('start.confirm() with a wrong group says which one (5), and with something else the first; still nothing is kept', r.bad.ok === false && r.bad.group === 5 && r.junk.ok === false && r.junk.group === 1 && r.pend2 === false, r);
   ok('…and typed back in any case and spacing, with o for 0, it is taken: the start is sealed into the cache, without the recovery key', r.good.ok === true && r.pend3 === true && !r.leak3 && r.space === null && r.keptSecret === false && r.keptName === true, r);
-  // a reload before the send: the draft is still there, and is sent; the same start twice is one team.
-  // (The app's own start carries a sealed start on by itself, js/org/first-use.js carryOn(), and may get there before
-  // this spec has looked: the start's request is held at the server's door until the spec has, then let through.)
-  let letIn; const door = new Promise(res => { letIn = res; });
-  const teams = u => u.pathname === '/org/teams', held = async route => { await door; await route.continue().catch(() => {}); };
-  await d.ctx.route(teams, held);
+  // a reload before the send: the draft is still there, and is sent; the same start twice is one team
   await d.page.close(); await openPage(d);
   r = await d.page.evaluate(async () => {
     const pend = await O.space.start.pending(), resumed = await O.space.resume();
-    O.h = O.space.start.send();
-    return { pend, resumed };
-  });
-  letIn(); await d.ctx.unroute(teams, held);
-  const looked = r;
-  r = await d.page.evaluate(async () => {
-    // resume() asked over and over while the answer is taken in gives no Team but the start's (never a second one built
-    // from the cache being written, nor the cache deleted as an orphan between its head and its mark)
-    const seen = new Set(); let over = false; O.h.done.finally(() => { over = true; });
-    while (!over) { try { const x = await O.space.resume(); if (x) seen.add(x); } catch (e) { seen.add(String(e)); } await new Promise(res => setTimeout(res, 0)); }   // (each round lets the page's other work run)
-    O.team = await O.h.done; O.listen();
+    const h = O.space.start.send(); O.team = await h.done; O.listen();
     await O.settle();
     const t = O.team, m = t.members();
-    return { tid: t.tid, id: t.id, name: t.name, me: t.me, head: t.head(), members: m, space: JSON.parse(localStorage.getItem('logi-space')), pendAfter: await O.space.start.pending(), cur: O.space.current() === t, billing: t.billing && t.billing.state, usage: t.usage(), held: await O.api.held.names(), mark: await caches.has('logi-org'), others: [...seen].filter(x => x !== t).map(String) };
+    return { pend, resumed, tid: t.tid, id: t.id, name: t.name, me: t.me, head: t.head(), members: m, space: JSON.parse(localStorage.getItem('logi-space')), pendAfter: await O.space.start.pending(), cur: O.space.current() === t, billing: t.billing && t.billing.state, usage: t.usage(), held: await O.api.held.names(), mark: await caches.has('logi-org') };
   });
-  Object.assign(r, looked);
-  ok('after a reload the confirmed start is still pending, and start.send() opens the team (resume() asked meanwhile answers that team or none)', r.pend === true && r.resumed === null && /^t_[A-Za-z0-9_-]{22}$/.test(r.tid) && r.id === r.tid && r.cur && r.pendAfter === false && r.held.length === 0 && r.others.length === 0, r);
+  ok('after a reload the confirmed start is still pending, and start.send() opens the team', r.pend === true && r.resumed === null && /^t_[A-Za-z0-9_-]{22}$/.test(r.tid) && r.id === r.tid && r.cur && r.pendAfter === false && r.held.length === 0, r);
   const kept = await d.page.evaluate(async () => ({ gone: await O.space.start.discard(), cur: !!O.space.current(), head: !!(await (await O.idb.open()).get('meta', 'head')) }));
   ok('start.discard() once the team is open throws nothing away: it answers false, and the team and its cache stay', kept.gone === false && kept.cur === true && kept.head === true, kept);
   ok('logi-space names the team and nothing else; the offline mark is made', r.space && r.space.v === 1 && r.space.tid === r.tid && r.space.show === 'team' && Object.keys(r.space).sort().join() === 'show,tid,v' && r.mark === true, r.space);
@@ -1065,7 +1046,7 @@ async function chatGroup(browser, org) {
     const not = await O.image.prepare(new File(['not a picture'], 'notes.txt', { type: 'text/plain' }));
     return { in: file.size, small: { type: small.blob.type, w: small.w, h: small.h, size: small.blob.size, gps: await has(small.blob), thumb: size(small.thumb), tdims: await dims(small.thumb), data: small.thumb.slice(0, 23) }, orig: { same: orig.blob === file, w: orig.w, h: orig.h, gps: await has(orig.blob), thumb: !!orig.thumb }, tight: size(tight.thumb), tiny: size(tiny.thumb), not: { same: not.blob.size === 13, thumb: not.thumb, w: not.w } };
   });
-  ok('a photo is made smaller before it is sealed: 2,560 pixels on its long side, a JPEG or a WebP (spec 190), and where it was taken is not in it', /^image\/(jpeg|webp)$/.test(r.small.type) && r.small.w === 2560 && r.small.h === 1920 && r.small.size < r.in && r.small.gps === false, r.small);
+  ok('a photo is made smaller before it is sealed: 2,560 pixels on its long side, a JPEG, and where it was taken is not in it', r.small.type === 'image/jpeg' && r.small.w === 2560 && r.small.h === 1920 && r.small.size < r.in && r.small.gps === false, r.small);
   ok('…its thumbnail is a small JPEG as text, 320 pixels on the long side, within a message\'s 30,000 bytes', r.small.data === 'data:image/jpeg;base64,' && r.small.tdims.join() === '320,240' && r.small.thumb <= 30000 && r.small.thumb > 500, r.small);
   ok('…a thumbnail shrinks to the share it is given (ten photos in one message), and never under 2,000 bytes\' worth', r.tight <= 3000 && r.tiny <= 2000 && r.tiny > 200, [r.tight, r.tiny]);
   ok('Original sends the file as it is, position data and all, with a thumbnail made beside it; what is not a picture goes as it is with none', r.orig.same && r.orig.w === 4000 && r.orig.h === 3000 && r.orig.gps === true && r.orig.thumb && r.not.same && r.not.thumb === null && r.not.w === 0, [r.orig, r.not]);
@@ -2219,9 +2200,6 @@ async function laterGroup(browser, org) {
   const p = await newDevice(browser), q = await newDevice(browser);
   await startTeam(org, p, 'ada.l2@example.com');
   for (const d of [p, q]) { await d.page.evaluate(recTools); await d.page.evaluate(chatTools); await d.page.evaluate(badTools); }
-  // (50 changes of key that are not due, in one day: the limit is set to just that here, LIMITS.rotatesPerDay, so the
-  // spec does not lean on the real one, and the next change below is past it at once)
-  await org.set({ limits: { rotatesPerDay: 50 } });
   const made = await p.page.evaluate(async () => {
     O.space.show(true); const x = O.team._;
     const turn = async () => { const e = O.team.state.scopes.team.e; await x.run(() => x.out.rekey('team', e)); await O.settle(); };
@@ -2258,17 +2236,6 @@ async function laterGroup(browser, org) {
   await q.ctx.unroute(isRoom, countRoom);
   await q.page.evaluate(e => { O.team._.ring.team.keys[e] = O.held51; }, e51);
   ok('…and a message that waits for its key at the top of the room counts as held in its place: the room is not fetched again at every pull for it', roomAsks === 0 && r.hi === 5 && r.seq === 5 && r.sealed.join() === '5', [roomAsks, r]);
-  // A change of key that is not due is the admin's own choice, and a team makes so many a day: the 50 above used the
-  // day's limit, so the next is refused `busy` until tomorrow. The admin's device is told how long to wait, keeps the key it
-  // had (no key of its own that no holder was given), and nothing is shown as wrong.
-  r = await p.page.evaluate(async () => {
-    const x = O.team._, e0 = O.team.state.scopes.team.e, keys0 = Object.keys(x.ring.team.keys).join(); let err = null;
-    try { await x.run(() => x.out.rekey('team', e0)); } catch (e) { err = { code: e.code, retry: e.retry }; }
-    await O.settle(); await O.pullNow();
-    return { err, e0, e: O.team.state.scopes.team.e, same: Object.keys(x.ring.team.keys).join() === keys0, alerts: O.alerts(), gone: x.gone };
-  });
-  await org.set({ limits: { rotatesPerDay: null } });
-  ok('past the day\'s changes of key that are not due (LIMITS.rotatesPerDay; here 50, all used above) the next is refused `busy` until tomorrow: the admin\'s device is told how long to wait, keeps the key it had, and shows nothing wrong', !!r.err && r.err.code === 'busy' && r.err.retry > 60e3 && r.e === r.e0 && r.same && r.alerts.length === 0 && r.gone === '', r);
   return { p, q };
 }
 

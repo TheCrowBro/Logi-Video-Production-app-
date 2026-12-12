@@ -17,6 +17,22 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.12', date: '2026-12-11', big: true,
+    new: [
+      'Colour palettes: settle the look of a film scene by scene. Open a booking’s 🎨 Colour palettes (in Production, under the Shot list, and under the shot list on the Stripboard & shot list page), tap ＋ New palette… and build it on a colour wheel.',
+      'Seven colour schemes: monochromatic, analogous, complementary, split-complementary, triadic, tetradic and square. Tap a dot on the wheel, then tap where it should go: a new hue turns the whole scheme, a lighter or darker ring moves only that colour. Choose the painter’s wheel (for sets, wardrobe and props) or the screen wheel (for light and the grade), and how strong the colours are: vivid, natural, muted or faded.',
+      'Or start from a look: thirty of them in five sets (Classic, Genre, Time of day, Mood and Era), such as Orange and teal, Golden hour, Thriller, Blue hour and Bleach bypass. A look is only a start: everything can still be changed.',
+      '★ Keep vivid holds one colour at full strength while the rest are muted, like one red coat in a faded street. ⧉ Save as a copy makes a variation of a palette, and ⧉ Copy from another booking… brings one over from another shoot.',
+      'Give a palette to scenes with 🎬 Scenes…, all at once or set by set, or choose it in a scene’s own form. The scene’s strip on the stripboard then carries its colours along its lower edge, the shot list shows them beside the scene, and the printed board lists them. The colour script shows every scene’s palette in story order, so you can see how the colour moves through the film.',
+      '⧉ Copy colours copies a palette’s colour codes as text and 🖼 Save picture saves it as a picture, to send to wardrobe, the art department or the colourist. Both include the palette’s note.',
+      'A crew link can carry the scenes’ palettes: Share with crew has a new tick, “Colour palettes of the scenes: names and colours (no notes)”. Crew see each scene’s colours on their page, and Add to my Vdex brings the palettes into their own copy of the shoot. A crew link never carries a palette’s note.',
+      'The call sheet can show them too: in Edit sheet, tick Colours beside Scenes. It is off until you switch it on.',
+    ],
+    changed: [
+      'Palettes sync between your devices with a time of their own, like the stripboard, so a palette made on your phone is not lost when you change the same booking on your laptop before they have synced.',
+    ],
+  },
+  {
     version: '1.7.11', date: '2026-12-11', big: false,
     changed: [
       'Check for updates has a button of its own: Settings → General → About & Licence → Updates, right under the version and above the licence, shows whether Vdex is up to date, with a big “🔄 Check for updates” button.',

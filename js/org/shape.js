@@ -6,7 +6,7 @@
 // What it does not do: decide who may write a kind (envelope.js, from the log), or keep money out of a core record
 // (split.js's join() drops it). A field no table below names is let through as plain data: a newer Vdex may have added
 // it. A new field type in a form goes into the tables in the same commit.
-import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND } from './proto.js';
+import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS } from './proto.js';
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -68,13 +68,9 @@ const rows = (fields = {}, { max = 5000, ided = false } = {}) => v => Array.isAr
 
 /* ---------------------------------------------------- kinds ---------------------------------------------------- */
 const shared = or(nil, obj({ rows: map(ids(20000)), by: line, at: stamp }));
-const signed = or(nil, obj({ dev: str(128), hn: num, sig: str(128) }));   // (who wrote an equipment log entry, B3: js/org/upkeep.js)
 const doc = or(nil, obj({ number: line, date, until: date, due: date, lines: rows({ desc: text, qty: num, price: num, unit: line }), taxRate: num, taxLabel: line, notes: text, status: line, deposit: num, payments: rows({ date, amount: num, method: line, note: text }), calc: num, updatedAt: stamp }));
 const note = { frames: num, text, at: line, kind: line, take: num, upd: stamp, rate: scalar, quote: text, start: num, end: num, dur: num };
 const profile = { name: line, business: line, title: line, phone: line, email: line, website: line, location: line, currency: str(20), bio: text, updatedAt: stamp };
-// Departments (B2, idea 8): team:main's depts [{ id, name, crew }], and in a member's dir record the ids of theirs.
-const sendParts = part => Object.fromEntries(SEND[part].map(k => [k, v => typeof v === 'boolean']));
-const depts = rows({ name: v => str(DEPTS.name)(v) && v.trim() !== '', crew: ids() }, { max: DEPTS.max, ided: true });
 const moneyRows = fields => map(only(Object.fromEntries(fields.map(f => [f, f === 'rateUnit' ? str(20) : num]))), 5000);
 // For each kind: `fields` checked where they are there, `need` that must be there, and `only` where no other field may be.
 const kind = (fields, need = [], only = false) => ({ fields, need, only });
@@ -86,12 +82,12 @@ const KIND = {
     crew: ids(), kits: ids(), gear: ids(), gearQty: map(num), crewStatus: map(scalar), crewCall: map(scalar),
     breakMinutes: num, breakNote: line, notes: text, checks: map(scalar, 20000),
     shots: rows({ text, done: flag }), media: rows({ label: line }), deliverables: rows({ name: line, duration: line, due: date, status: line, link: line, delivered: date }),
+    look: or(nil, obj({ palettes: rows({ name: line, wheel: line, scheme: line, hue: num, sat: line, cols: rows({ k: num, r: num, v: flag }, { max: 60 }), note: text, linked: flag, key: line, updatedAt: stamp }, { max: 500 }), scenes: map(scalar, 20000), updatedAt: stamp })), // the colour palettes (js/palette-core.js reads them with care: no closed list of schemes, no range of hues)
     licences: rows({ kind: line, title: line, licence: line, source: line }), rentals: rows({ item: line, from: line, pickup: date, return: date, booked: scalar }),
     hires: rows({ name: line, role: line, phone: line, email: line, notes: text }),
     callSheet: or(nil, obj({ schedule: rows({ time: scalar, date, text }), generalCall: clock, lunch: clock, wrap: clock, dress: text, emergency: text, notes: text, weather: text, editedAt: stamp, sentAt: stamp })),
     board: or(nil, obj({ list: or(nil, v => Array.isArray(v)), cast: or(nil, v => Array.isArray(v)), updatedAt: stamp, editedAt: stamp })),
     shared, practice: flag, ticksOwn: flag, updatedAt: stamp,
-    gearTicks: or(nil, obj({ out: map(stamp), in: map(stamp) })), // its gear list's Out and In, tapped or scanned (B3a: js/gear-ticks.js)
   }, ['id', 'date']),
   tpl: kind({ id, name: line, base: line, icon: str(40), start: clock, end: clock, breakMinutes: num, breakNote: line, crew: ids(), kits: ids(), gear: ids(), gearQty: map(num),
     deliverables: rows({ name: line, duration: line, dueDays: num }), schedule: rows({ time: scalar, text }), shots: or(text, rows({ text })), notes: text, updatedAt: stamp }, ['id']),
@@ -99,11 +95,7 @@ const KIND = {
   // A person's emergency contact (emergencyName, emergencyPhone) is PRIVATE (proto.js): split.js never sends it.
   crew: kind({ id, name: line, role: line, phone: line, email: line, link: line, notes: text, shared, updatedAt: stamp }, ['id']),
   gear: kind({ id, name: line, category: line, value: num, serial: line, qty: num, notes: text, location: line, purchased: date, warranty: date, firmware: line, serviceEvery: num, description: text,
-    log: rows({ date, kind: line, cost: num, note: text, by: line, bookingId: line, photo: or(nil, obj({ thumb: str(16000), room: line, msg: line })), signed }), shared, updatedAt: stamp,
-    // Check-out (B3a, idea 1: js/org/checkout.js): the label's code, who has it now, and each check-out and check-in signed.
-    label: str(40), out: or(nil, obj({ id, to: id, at: stamp, due: date, bk: line, by: line })), outLog: rows({ a: v => v === 'out' || v === 'in', to: line, due: date, bk: line, at: stamp, by: line, d: line, hn: num, sig: line }, { max: 200, ided: true }),
-    // (B3, idea 15: its condition, who set it and why, and its service reminders; js/org/upkeep.js)
-    condition: line, conditionNote: text, conditionAt: stamp, conditionBy: line, conditionSigned: signed, serviceDue: date, serviceDays: num, serviceUses: num }, ['id']),
+    log: rows({ date, kind: line, cost: num, note: text }), shared, updatedAt: stamp }, ['id']),
   kit: kind({ id, name: line, description: text, gear: ids(), gearQty: map(num), notes: text, shared, updatedAt: stamp }, ['id']),
   venue: kind({ id, name: line, type: line, address: text, geo: or(nil, obj({ lat: num, lon: num })), contact: line, phone: line, email: line, perms: map(scalar, 200), rules: text, permit: line, permitNotes: text,
     access: text, parking: text, power: text, hospital: text, mapLink: line, checked: date, notes: text, shared, updatedAt: stamp }, ['id']),
@@ -111,11 +103,9 @@ const KIND = {
   log: kind({ id, title: line, created: line, rate: scalar, mode: line, camera: line, bookingId: or(nil, str(128)), notes: rows(note, { max: LIST, ided: true }), sync: or(nil, obj({ frames: num, ms: num, how: line, at: line })),
     take: num, autoTakes: flag, script: or(nil, isObj), scriptAt: stamp, dead: map(stamp, LIST), practice: flag, updatedAt: stamp }, ['id']),
   role: kind({ id, name: v => line(v) && v.trim() !== '', updatedAt: stamp }, ['id', 'name']),
-  // (send: the team's sending defaults, { share, sheet }: each part it names is on or off, proto.js SEND. A part this build
-  // does not know is let through, as a field is, so a newer Vdex's part is never a reason to refuse the team's settings.)
-  team: kind({ ...profile, notes: text, smaller: v => SMALLER_LEVELS.includes(v), depts, send: obj({ share: obj(sendParts('share')), sheet: obj(sendParts('sheet')) }) }),
-  dir: kind({ name: str(LIMITS.nameChars), email: str(254), depts: ids(DEPTS.max), updatedAt: stamp }),
-  dev: kind({ label: str(LIMITS.labelChars), kind: v => DEVICE_KINDS.includes(v), reads: num, updatedAt: stamp }),
+  team: kind({ ...profile, notes: text }),
+  dir: kind({ name: str(LIMITS.nameChars), email: str(254), updatedAt: stamp }),
+  dev: kind({ label: str(LIMITS.labelChars), kind: v => DEVICE_KINDS.includes(v), updatedAt: stamp }),
   arch: kind({ id, title: line, client: line, date, endDate: date, where: line, at: stamp, size: num, updatedAt: stamp }),
   billing: kind({ updatedAt: stamp }),
   pricelist: kind({ list: or(nil, rows({ desc: text, cat: line, unit: line, price: num }, { max: LIST })), region: line, checked: line, updatedAt: stamp }),
@@ -123,17 +113,11 @@ const KIND = {
   bmoney: kind({ quote: doc, invoice: doc, quoteGoneAt: stamp, invoiceGoneAt: stamp, budget: or(nil, obj({ lines: rows({ desc: text, cat: line, unit: line, qty: num, rate: num, actual: num, supplier: line, note: text }), updatedAt: stamp })),
     rows: only(Object.fromEntries(Object.entries(MONEY_SPLIT.booking.rows).map(([list, fields]) => [list, moneyRows(fields)]))), updatedAt: stamp }, [], true),
   cmoney: kind({ rate: num, rateUnit: str(20), updatedAt: stamp }, [], true),
-  gmoney: kind({ rows: only({ log: moneyRows(['cost']) }), updatedAt: stamp }, [], true), // (B3, idea 15)
 };
 // Rules a table cannot say.
 const MORE = {
   booking: b => (b.endDate && dayOf(b.endDate) - dayOf(b.date) > 5 * 366 * 864e5 ? 'endDate' : null), // not more than 5 years after the start
 };
-
-// The insurance and asset report's fields (B3, idea 22: js/org/asset-report.js): what one item was bought for, and the
-// policy that covers an item or a kit (an insurance record's id). Kept apart from the tables above for a clean merge.
-Object.assign(KIND.gear.fields, { price: num, policy: or(nil, str(128)) });
-Object.assign(KIND.kit.fields, { policy: or(nil, str(128)) });
 
 // check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
 // the field that did not pass (for the Problems list; never shown as a reason to trust anything).

@@ -9,10 +9,8 @@ import * as U from '../util.js';
 import * as store from '../store.js';
 import * as M from '../org/members.js';
 import * as B from '../org/billing.js';
-import { outNote, goneWhy, signedOut } from '../org/shell.js';
+import { outNote, goneWhy } from '../org/shell.js';
 import { css, storeApp } from '../org/where.js';
-import { levelRow } from '../org/smaller-ui.js';
-import { guestsEnding } from '../org/log.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
@@ -41,30 +39,16 @@ export const team = {
     const again = (...keys) => { for (const k of keys) if (parts[k]) parts[k](); };
     const all = () => again('head', 'out', 'banner', 'notices', 'members', 'devices', 'settings', 'leave', 'usage');
     const admin = () => T.can('admin');
-    const outside = () => T.me.role === 'freelancer' || T.me.role === 'guest'; // (B2: they see what is shared with them, not the team's people)
-    // A guest's access near its end (B2: js/org/guest-ends.js), fetched only then, for the admin who is asked about it:
-    // its rows in Notices, and its sheet as the page opens.
-    let ends = null;
-    const endsRows = () => (ends ? ends.rows(T, () => again('notices', 'members')) : []);
-    const lookEnds = (ask = false) => {
-      if (!admin() || !guestsEnding(T.state, Date.now()).length) { if (ends) again('notices'); return; }
-      const go = g => { const had = ends; ends = g; if (!had) again('notices'); if (ask && root.isConnected) g.remind(T, () => again('notices', 'members')); };
-      if (ends) go(ends); else import('../org/guest-ends.js').then(go, e => console.warn('org:', e));
-    };
-    const youAre = () => (admin() ? 'You are its admin.' : T.me.role === 'guest' && (T.state.members[T.me.mid] || {}).until ? `You are a guest here until ${M.dateOf(T.state.members[T.me.mid].until)}.` : outside() ? `You are a ${T.me.role} here.` : 'You are a member.');
 
     const chat = h('div', { class: 'org-chat-slot' }), arch = h('div', { class: 'org-arch-slot' });
     offs.push(V.chatCard(chat), V.archiveCard(arch));
     root.append(
-      part('head', () => h('div', { class: 'page-head org-head' }, h('div', null, h('h1', null, T.name || 'Your team'), h('p', { class: 'muted small' }, youAre())))),
+      part('head', () => h('div', { class: 'page-head org-head' }, h('div', null, h('h1', null, T.name || 'Your team'), h('p', { class: 'muted small' }, admin() ? 'You are its admin.' : 'You are a member.')))),
       part('out', () => outPart(T)),
       part('banner', () => B.banner(T)),
       chat,
-      sharedSlot(T, offs, outside()),
-      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), endsRows())),
-      part('members', () => (outside() ? null : M.membersCard(T, all))),
-      outside() ? null : deptSlot(T, offs),
-      outside() ? null : reportSlot(T, offs),
+      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'))),
+      part('members', () => M.membersCard(T, all)),
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -73,12 +57,10 @@ export const team = {
       // (out of the team, under the history alert or after it: the device cannot sign for the team, so the admin's
       // settings, every one of which signs, give way to a line that says why: §7.6, §11.7)
       part('settings', () => (!admin() ? null : goneWhy() ? h('section', { class: 'card org-card', 'aria-labelledby': 'org-settings-h' }, h('h2', { id: 'org-settings-h' }, 'Team settings'), h('p', { class: 'org-out-line' }, M.outWords(T))) : settingsCard(T, all))),
-      // (signed out, a Leave could not be sent: Account's note and the line offer Sign in again and Remove from this device)
-      part('leave', () => (admin() || goneWhy() || signedOut() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
+      part('leave', () => (admin() || goneWhy() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
         h('p', { class: 'muted small' }, 'Leaving takes the team’s bookings and chats off this device. Your own Vdex is not touched.'),
-        h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => import('../org/account.js').then(a => a.leave(window.vdexTeam)).catch(() => toast('Leaving could not be opened. Check the connection and try again.')) }, 'Leave team…'))))),
-      part('usage', () => B.usageCard(T)),
-      keepSlot(T, offs));
+        h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => openSettings('Account') }, 'Leave team…'))))),
+      part('usage', () => B.usageCard(T)));
 
     offs.push(
       T.on('notice', () => again('notices', 'devices', 'banner')),
@@ -89,46 +71,11 @@ export const team = {
       T.on('sync', () => again('usage', 'banner', 'devices')),
       T.on('change', e => { if (e && e.log) all(); else if (e && e.rids && e.rids.length) again('head', 'members', 'devices', 'notices'); }),
       B.follow(T, () => again('banner', 'settings', 'usage')));
-    // signed out, or signed in again (js/org/shell.js says so with this event): the Leave follows
-    const signed = () => again('leave');
-    addEventListener('org-change', signed); offs.push(() => removeEventListener('org-change', signed));
     // The last week (§12.7): a sheet as the page opens, once a visit.
     setTimeout(() => { if (root.isConnected) B.lastWeekSheet(T); }, 0);
-    offs.push(T.on('sync', () => lookEnds()), T.on('change', e => { if (e && e.log) lookEnds(); }));
-    setTimeout(() => lookEnds(true), 0);
     return () => { for (const off of offs) { try { if (typeof off === 'function') off(); } catch { /* gone */ } } };
   },
 };
-
-// A freelancer's or guest's bookings (B2: js/org/roles-ui.js), fetched only for them.
-function sharedSlot(T, offs, on) {
-  if (!on) return document.createDocumentFragment(); // (nothing, for everyone else)
-  const el = h('div', { class: 'org-shared-slot' });
-  import('../org/roles-ui.js').then(R => { offs.push(R.sharedCard(el, T)); }).catch(e => console.warn('org:', e));
-  return el;
-}
-
-// Storage, keeping, the email summary and the activity log (B1: js/org/storage.js, keeping.js, digest.js; B2: activity.js), each fetched only when the
-// Team page opens, each into a place of its own so they are always drawn in this order.
-function keepSlot(T, offs) {
-  const el = h('div', { class: 'org-keep-slot', 'data-part': 'more' });
-  for (const load of [() => import('../org/storage.js'), () => import('../org/keeping.js'), () => import('../org/digest.js'), () => import('../org/activity.js')]) { const at = h('div'); el.append(at); load().then(k => { offs.push(k.card(at, T)); }).catch(e => console.warn('org:', e)); }
-  return el;
-}
-
-// Departments (B2, idea 8: js/org/depts.js), fetched only when the Team page opens.
-function deptSlot(T, offs) {
-  const el = h('div', { class: 'org-dept-slot', 'data-part': 'depts' });
-  import('../org/depts.js').then(d => { offs.push(d.card(el, T)); }).catch(e => console.warn('org:', e));
-  return el;
-}
-
-// Reports (B3, ideas 22 and 6: js/org/reports.js), fetched only when the Team page opens; each report only when opened.
-function reportSlot(T, offs) {
-  const el = h('div', { class: 'org-report-slot', 'data-part': 'reports' });
-  import('../org/reports.js').then(r => { offs.push(r.card(el, T)); }).catch(e => console.warn('org:', e));
-  return el;
-}
 
 // Why this device is out of its team, if it is: the history alert's own reason first, then the shell's note (with
 // Check again and Remove from this device). Nothing else of the team's state is drawn twice.
@@ -141,15 +88,6 @@ function outPart(T) {
 }
 
 function openSettings(title) { return import('./settings.js').then(m => m.openSettingsSection(title)).catch(() => toast('Settings could not be opened. Check the connection and try again.')); }
-
-// The sending defaults (js/org/send-defaults.js), fetched the first time Team settings draws; drawn at once after that.
-let sendMod = null;
-function sendSlot(T, redraw) {
-  const el = h('div', { class: 'org-send-slot' });
-  if (sendMod) el.append(sendMod.row(T, redraw));
-  else import('../org/send-defaults.js').then(m => { sendMod = m; el.replaceChildren(m.row(T, redraw)); }).catch(e => console.warn('org:', e));
-  return el;
-}
 
 // Team settings, the admin's (§15.4 point 8).
 function settingsCard(T, redraw) {
@@ -168,10 +106,6 @@ function settingsCard(T, redraw) {
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => profileSheet(T) }, 'Business details'), link('Quotes, invoices and the price list', 'Quotes & invoices'), link('Project templates', 'Project templates'), link('Checklists', 'Workflow templates')),
     h('h3', null, 'New devices'),
     M.strictRow(T, redraw),
-    h('h3', null, 'Photos and files'),
-    levelRow(T, redraw),
-    h('h3', null, 'Sending defaults'),
-    sendSlot(T, redraw),
     h('h3', null, 'Recovery key'),
     h('p', { class: 'muted small' }, 'The recovery key brings back the admin’s rights if every device you use the team on is lost. Make a new one if the old one may have been seen, or is lost.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => M.recoverySheet(T) }, 'Make a new recovery key')),

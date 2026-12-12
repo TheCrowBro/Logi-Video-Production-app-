@@ -12,7 +12,6 @@
 //           cancel: the owner's list (S2's tools show it; the owner refunds or cancels in Stripe, by hand)
 import { EMAILS, BILLING, QUOTA } from '../../js/org/proto.js';
 import { now, dayOf, DAY, untilTomorrow, reply, no, planOf, numberOf, limit } from './secrets.mjs';
-import { meterTables, meterAlarm, METER_OPS } from './check.mjs'; // the weekly licence check's lists (§10.13)
 
 const CLASSES = Object.keys(EMAILS.classes);
 // The day's emails for a class: its share of ORG_EMAILS_PER_DAY, which scales every share alike.
@@ -29,7 +28,6 @@ export class Meter {
     sql.exec('CREATE TABLE IF NOT EXISTS subs (id TEXT PRIMARY KEY, tid TEXT, kind TEXT)');
     sql.exec('CREATE TABLE IF NOT EXISTS lastweek (tid TEXT PRIMARY KEY, since INTEGER, until INTEGER)');
     sql.exec('CREATE TABLE IF NOT EXISTS owed (sub TEXT PRIMARY KEY, tid TEXT, why TEXT, amount INTEGER, currency TEXT, paid INTEGER, at INTEGER)');
-    meterTables(sql);
   }
   get sql() { return this.state.storage.sql; }
   one(q, ...a) { return [...this.sql.exec(q, ...a)][0] || null; }
@@ -42,14 +40,6 @@ export class Meter {
       if ((await this.state.storage.getAlarm()) === null) await this.state.storage.setAlarm(Date.now() + DAY);
       return out;
     } catch (e) { console.error('org meter ' + op + ' server'); return no('server'); }
-  }
-  // A digest (idea 19) has a share of its own, ORG_DIGESTS_PER_DAY (0 unless set: none is sent), apart from the 30 a
-  // day of the other classes, so no summary ever takes a sign-in code's or a notice's place.
-  digestTake(t) {
-    const day = dayOf(t), share = Math.max(0, Math.floor(numberOf(this.env, 'ORG_DIGESTS_PER_DAY', 0)) || 0);
-    if (this.mailUsed(day, 'digest') >= share) return reply({ ok: false, why: 'share' });
-    this.sql.exec("INSERT INTO mail VALUES (?, 'digest', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
-    return reply({ ok: true });
   }
   mailUsed(day, cls) { const r = this.one('SELECT n FROM mail WHERE day = ? AND cls = ?', day, cls); return r ? r.n : 0; }
 
@@ -69,7 +59,6 @@ export class Meter {
   // names the teams the address is in or invited to: codes for the addresses of one team that has not paid are at most
   // 3 a day (§10.9), so one trial's admin cannot use up everyone's sign-in codes with addresses of their own.
   op_mail_take(b, t) {
-    if (b.cls === 'digest') return this.digestTake(t); // (B1, idea 19)
     const day = dayOf(t), cls = CLASSES.includes(b.cls) ? b.cls : 'notice';
     if (this.mailUsed(day, cls) >= shareOf(this.env, cls)) return reply({ ok: false, why: 'share' });
     // Within the notices' share the last week's warnings go first, and the email that says a team has been deleted
@@ -78,22 +67,15 @@ export class Meter {
     // email goes before the other notices: it is a security notice, so the last free place is always kept for one.
     const lastWeek = cls === 'notice' && (b.kind === 'last-week' || b.kind === 'deleted'), other = cls === 'notice' && !lastWeek;
     if (other && shareOf(this.env, 'notice') - this.mailUsed(day, 'notice') - this.lastWeekDue(day, t) < (b.kind === 'device' ? 1 : 2)) return reply({ ok: false, why: 'reserved' });
-    // Of the codes' share, those for addresses in no paid team (in or invited to teams that have not paid, or in no
-    // team) take at most a part, together (`code:free`): the rest is kept for the members of paid teams, so teams
-    // made to be thrown away, however many, never leave a paying member without a code to sign in, recover or delete.
-    let unpaid = false;
-    if (cls === 'code') {
-      const teams = Array.isArray(b.teams) ? b.teams : [], rows = teams.slice(0, 8).map(tid => this.one('SELECT tid, kind, day, codes FROM teams WHERE tid = ?', tid) || { tid, kind: 'trial', day, codes: 0 });
-      unpaid = !rows.some(r => r.kind === 'paid' || r.kind === 'late');
-      if (unpaid && this.mailUsed(day, 'code:free') >= Math.floor(limit('codesUnpaidShare', EMAILS.codesUnpaidShare) * shareOf(this.env, 'code') / EMAILS.classes.code)) return reply({ ok: false, why: 'share' });
-      if (unpaid && rows.length) {
+    if (cls === 'code' && Array.isArray(b.teams) && b.teams.length) {
+      const rows = b.teams.slice(0, 8).map(tid => this.one('SELECT tid, kind, day, codes FROM teams WHERE tid = ?', tid) || { tid, kind: 'trial', day, codes: 0 });
+      if (!rows.some(r => r.kind === 'paid' || r.kind === 'late')) {
         const free = rows.find(r => (r.day === day ? r.codes : 0) < limit('codesPerTrialTeamDay', EMAILS.codesPerTrialTeamDay));
         if (!free) return reply({ ok: false, why: 'team' });
         this.sql.exec('INSERT INTO teams (tid, kind, txt, files, day, reqs, codes) VALUES (?, ?, 0, 0, ?, 0, 1) ON CONFLICT (tid) DO UPDATE SET codes = CASE WHEN day = excluded.day THEN codes + 1 ELSE 1 END, reqs = CASE WHEN day = excluded.day THEN reqs ELSE 0 END, day = excluded.day', free.tid, free.kind, day);
       }
     }
     this.sql.exec('INSERT INTO mail VALUES (?, ?, 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1', day, cls);
-    if (unpaid) this.sql.exec("INSERT INTO mail VALUES (?, 'code:free', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
     if (lastWeek) this.sql.exec("INSERT INTO mail VALUES (?, 'notice:lw', 1) ON CONFLICT (day, cls) DO UPDATE SET n = n + 1", day);
     return reply({ ok: true });
   }
@@ -128,9 +110,6 @@ export class Meter {
     else if (was) this.sql.exec('DELETE FROM owed WHERE sub = ?', sub);
     return reply({ ok: true });
   }
-  // …and one put on the list for a cancellation that is no longer to be made (the team paid after all, or its admin's
-  // end failed): that line goes, if it still says that reason.
-  op_owed_withdraw(b) { if (typeof b.sub !== 'string') return no('bad-request'); this.sql.exec('DELETE FROM owed WHERE sub = ? AND why = ?', b.sub.slice(0, 200), String(b.why || '').slice(0, 20)); return reply({ ok: true }); }
   op_owed_drop(b) { this.sql.exec('DELETE FROM owed WHERE sub = ?', String(b.sub)); return reply({ ok: true }); }
   op_mail_peek(b, t) { return reply({ room: this.mailUsed(dayOf(t), b.cls) < shareOf(this.env, b.cls) }); }
 
@@ -172,15 +151,7 @@ export class Meter {
     const s = this.one("SELECT COALESCE(SUM(txt), 0) AS txt, COALESCE(SUM(files), 0) AS files, COALESCE(SUM(CASE WHEN day = ? THEN reqs ELSE 0 END), 0) AS reqs FROM teams WHERE kind NOT IN ('paid', 'late')", day);
     return { text: s.txt >= limit('freeAllText', QUOTA.freeAll.text), files: s.files >= limit('freeAllFiles', QUOTA.freeAll.files), requests: s.reqs >= limit('freeAllRequests', QUOTA.freeAll.requestsDay) };
   }
-  // The owner's wind-down (admin.mjs) walks every team the Meter knows of, in batches by id: those that report here,
-  // those with a trial's place (kept 31 days after it ends) and those with a subscription. A team made reports at once
-  // (team.mjs start()); one that is gone answers so when it is asked.
-  op_team_ids(b) {
-    const after = typeof b.after === 'string' ? b.after.slice(0, 40) : '', n = Math.max(1, Math.min(100, Math.floor(b.n) || 25));
-    const tids = [...this.sql.exec('SELECT tid FROM (SELECT tid FROM teams UNION SELECT tid FROM trials UNION SELECT tid FROM subs) WHERE tid > ? ORDER BY tid LIMIT ?', after, n + 1)].map(r => r.tid);
-    return reply({ tids: tids.slice(0, n), more: tids.length > n });
-  }
-  op_team_gone(b, t) { this.sql.exec('DELETE FROM teams WHERE tid = ?', b.tid); this.sql.exec('DELETE FROM chk_teams WHERE tid = ?', b.tid); this.sql.exec('DELETE FROM chk_cases WHERE tid = ?', b.tid); this.sql.exec('UPDATE trials SET ends = ? WHERE tid = ? AND ends > ?', t, b.tid, t); return reply({ ok: true }); }
+  op_team_gone(b, t) { this.sql.exec('DELETE FROM teams WHERE tid = ?', b.tid); this.sql.exec('UPDATE trials SET ends = ? WHERE tid = ? AND ends > ?', t, b.tid, t); return reply({ ok: true }); }
   // The owner's tool (S2): the totals, never anything about one person.
   op_totals(b, t) {
     const day = dayOf(t);
@@ -203,9 +174,6 @@ export class Meter {
     this.sql.exec('DELETE FROM req WHERE day < ?', keep);
     this.sql.exec('DELETE FROM trials WHERE at < ? AND ends < ?', t - 31 * DAY, t);
     this.sql.exec('DELETE FROM lastweek WHERE until < ?', t - DAY);
-    const checks = await meterAlarm(this, t).catch(() => null); // the weekly licence check's own (check.mjs)
-    await this.state.storage.setAlarm(Date.now() + Math.max(1e3, Math.min(DAY, checks ? checks - t : DAY)));
+    await this.state.storage.setAlarm(Date.now() + DAY);
   }
 }
-// The weekly licence check's operations (check.mjs): the ban list, the owner's list of findings, desktop codes.
-Object.assign(Meter.prototype, METER_OPS);

@@ -11,13 +11,6 @@
 //  - A timecode log merges as js/store.js's mergeLog() does: its notes are the union by id, each by its own time; its
 //    script goes by its time; note deletions travel in the log's own marks. A booking's list of strips that a shared
 //    link made is the union, as mergeBooking() has it.
-//  - A gear item's holder (`out`, B3a: js/org/checkout.js) is never merged field by field: it is the newest entry of
-//    its merged history (`outLog`, by its time, then its id), whole, or none when that entry is a check-in. Two devices
-//    that checked it out or in while offline so agree on one holder, the later one, whichever synced last.
-//  - Its condition (B3b: js/org/upkeep.js setCondition) is one signed set too: condition, conditionNote, conditionAt,
-//    conditionBy and conditionSigned. Set on both sides to the same condition, the earlier set stands (whoever reported
-//    it first); to different conditions, the later one (by conditionAt; the same time: mine). Either stands whole and
-//    nothing about it is left to settle, so the writer named is always the one whose signature it carries.
 //  - Deleted by them and edited by me: merged is mine, gone is 'theirs' (the caller asks: restore it?). Edited by
 //    them and deleted by me: merged is null, gone is 'mine' (the deletion wins, and the caller says so). Deleted on
 //    one side and untouched on the other, or on both: merged is null, gone is null.
@@ -100,29 +93,6 @@ function log(b, m, t, notes, ctx) {
   return { ...merged, notes: [...all.values()].filter(n => !(dead[n.id] > noteTime(n))), script: script === undefined ? null : script, scriptAt: Math.max(sa, sb), dead };
 }
 
-// A gear item checked out or in on both sides: its holder is the newest entry of the merged history, and nothing about
-// it is left to settle. Where both sides agree on the holder and the history, the record is left as it merged.
-function holder(merged, m, t, conflicts) {
-  if (same(m.out, t.out) && same(m.outLog, t.outLog)) return conflicts;
-  const log = Array.isArray(merged.outLog) ? merged.outLog.filter(e => isObj(e) && (e.a === 'out' || e.a === 'in')) : [];
-  if (!log.length) return conflicts;
-  const e = log.reduce((x, y) => { const tx = Number(x.at) || 0, ty = Number(y.at) || 0; return ty > tx || (ty === tx && String(y.id) > String(x.id)) ? y : x; });
-  merged.out = e.a === 'out' ? { id: e.id, to: e.to, at: e.at, due: e.due || '', bk: e.bk || '', by: e.by } : null;
-  return conflicts.filter(c => c.path[0] !== 'out');
-}
-
-// A gear item's condition set on both sides: the same condition keeps the earlier set (the first to report it), a
-// different one takes the later set; either whole (each side's damage entries are in the log).
-const COND = ['condition', 'conditionNote', 'conditionAt', 'conditionBy', 'conditionSigned'];
-function condition(merged, b, m, t, conflicts) {
-  const pick = o => Object.fromEntries(COND.filter(k => has(o, k)).map(k => [k, o[k]])), B = pick(b || {}), M = pick(m), T = pick(t);
-  if (same(M, T) || same(B, M) || same(B, T)) return conflicts;
-  const tAt = Number(T.conditionAt) || 0, mAt = Number(M.conditionAt) || 0;
-  const win = (T.condition === M.condition ? tAt < mAt : tAt > mAt) ? T : M;
-  for (const k of COND) { if (has(win, k)) merged[k] = win[k]; else delete merged[k]; }
-  return conflicts.filter(c => !COND.includes(c.path[0]));
-}
-
 export function merge3(kind, base, mine, theirs) {
   const take = v => { if (v === null || v === undefined) return null; if (!isObj(v)) throw new MergeError('shape', 'a body is an object, or null for deleted'); return plain(v, 0); };
   let b, m, t;
@@ -133,7 +103,6 @@ export function merge3(kind, base, mine, theirs) {
   const conflicts = [], ctx = { kind };
   try {
     const merged = kind === 'log' ? log(b || {}, m, t, conflicts, ctx) : object(b || {}, m, t, [], conflicts, ctx);
-    if (kind === 'gear') return { merged, conflicts: condition(merged, b, m, t, holder(merged, m, t, conflicts)), gone: null };
     return { merged, conflicts, gone: null };
   } catch (e) { if (e instanceof MergeError) throw e; throw new MergeError(e instanceof RangeError ? 'depth' : 'shape', String(e && e.message)); }
 }

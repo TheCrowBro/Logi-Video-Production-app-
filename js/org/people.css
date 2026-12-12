@@ -40,10 +40,6 @@
 /* Settings, the subscription, usage. */
 .org-setting { display: grid; gap: 4px; }
 .org-subscription { gap: 6px; }
-/* The sending defaults (js/org/send-defaults.js): two groups of ticks. */
-.org-send-group { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 2px; }
-.org-send-group legend { font-weight: 600; padding: 0; margin-bottom: 2px; }
-.org-send-group .check span { min-width: 0; overflow-wrap: anywhere; }
 .org-state { font-weight: 600; }
 .org-meter { display: grid; gap: 4px; }
 .org-meter meter { width: 100%; height: 14px; }

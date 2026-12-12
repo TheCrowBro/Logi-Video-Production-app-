@@ -365,14 +365,10 @@ async function threadsGroup(browser, org) {
   const back = await a.page.evaluate(s => ({ menu: !!document.querySelector(s + ' .org-menu'), on: document.activeElement.classList.contains('org-msg-more'), sheet: !!document.querySelector(s) }), S);
   ok('the menu of a message is reached and worked with the keyboard: Tab to its button, Enter opens it on its first item, arrows move, Escape closes it and gives the button the focus back (the thread stays open)', onMore === 'Actions for this message' && inMenu.role === 'menuitem' && inMenu.text === 'Copy text' && inMenu.expanded && second === 'Edit' && !back.menu && back.on && back.sheet, [onMore, inMenu, second, back]);
   const box = await a.page.evaluate(s => { const m = [...document.querySelectorAll(s + ' .org-msg')].pop().querySelector('.org-msg-text').getBoundingClientRect(); return { x: m.x + 10, y: m.y + m.height / 2 }; }, S);
-  // (held until the menu is there, not for a fixed time: a page busy past the hold's 0.55 s runs its timer after a read
-  // made at a set moment, and the release that follows the read would then cancel the hold before it ran)
-  await a.page.mouse.move(box.x, box.y); await a.page.mouse.down(); await sleep(300);
-  const early = await a.page.evaluate(s => !!document.querySelector(s + ' .org-menu'), S);
-  await a.page.waitForSelector(S + ' .org-menu [role=menuitem]', { timeout: 5000 }).catch(() => {});
+  await a.page.mouse.move(box.x, box.y); await a.page.mouse.down(); await sleep(750);
   r = await a.page.evaluate(s => [...document.querySelectorAll(s + ' .org-menu [role=menuitem]')].map(x => x.textContent).join(), S);
   await a.page.mouse.up();
-  ok('a long press on a message opens the same menu as its button (not at once: after the hold)', !early && r === 'Copy text,Edit,Delete', [early, r]);
+  ok('a long press on a message opens the same menu as its button', r === 'Copy text,Edit,Delete', r);
   await pickMenu(a, 'Copy text');
   r = await until(() => a.page.evaluate(() => navigator.clipboard.readText().then(t => t === 'TEAM-SECRET look @TEAM-SECRET bea at this' && t, () => 'no clipboard here')));
   ok('Copy text copies the words of the message', r === 'TEAM-SECRET look @TEAM-SECRET bea at this' || r === 'no clipboard here', r);
@@ -540,23 +536,22 @@ async function filesGroup(browser, org) {
   // --- one photo ---
   const p1 = await photo(b, 3000, 2000, 1);
   await attach(b, [{ name: 'TEAM-SECRET harbour.jpg', mimeType: 'image/jpeg', buffer: p1 }]);
-  let r = await b.page.evaluate(s => ({ chips: [...document.querySelectorAll(s + ' .org-chip-name')].map(x => x.textContent), tick: document.querySelector(s + ' .org-level').textContent, ticked: document.querySelector(s + ' .org-level select').value === 'original', remove: document.querySelector(s + ' .org-chip-x').getAttribute('aria-label') }), S);
-  ok('a chosen photo waits in the composer under its name, with a way to remove it, and a choice of level (spec 192) that says Original keeps where it was taken', r.chips.join() === 'TEAM-SECRET harbour.jpg' && r.ticked === false && /Original/.test(r.tick) && /where it was taken/.test(r.tick) && r.remove === 'Remove TEAM-SECRET harbour.jpg', r);
+  let r = await b.page.evaluate(s => ({ chips: [...document.querySelectorAll(s + ' .org-chip-name')].map(x => x.textContent), tick: document.querySelector(s + ' .org-original').textContent, ticked: document.querySelector(s + ' .org-original input').checked, remove: document.querySelector(s + ' .org-chip-x').getAttribute('aria-label') }), S);
+  ok('a chosen photo waits in the composer under its name, with a way to remove it, and a tick box for full size that says a full-size photo keeps where it was taken', r.chips.join() === 'TEAM-SECRET harbour.jpg' && r.ticked === false && /full size/.test(r.tick) && /where it was taken/.test(r.tick) && r.remove === 'Remove TEAM-SECRET harbour.jpg', r);
   await b.page.fill(S + ' .org-input', 'TEAM-SECRET the harbour'); await b.page.click(S + ' .org-send');
   r = await until(async () => { const m = (await msgs(a)).pop(); return m && m.files.length === 1 && m; }, 30000);
   const sent1 = (await b.page.evaluate(async () => (await O.room('g')).pop().files))[0];
-  ok('the photo arrives as a picture in the message: a small JPEG thumbnail inside the sealed message, shown at once, the words beside it', r && r.text === 'TEAM-SECRET the harbour' && r.files[0].pic && r.files[0].button && /^data:image\/jpeg;base64,/.test(r.files[0].thumb) && /^TEAM-SECRET harbour\.(jpg|webp)$/.test(r.files[0].name), r);
-  const sentName = 'TEAM-SECRET harbour.' + (sent1.type === 'image/webp' ? 'webp' : 'jpg'); // (made smaller as a JPEG or a WebP, whichever is smaller: spec 190)
-  ok('…the photo (3,000 by 2,000) was made smaller before it was sealed (its longest edge 2,560), and its thumbnail fits the room a single photo has (30,000 bytes)', sent1.size !== p1.length && /^image\/(jpeg|webp)$/.test(sent1.type) && sent1.w === 2560 && sent1.h === 1707 && jpegBytes(sent1.thumb) <= 30000 && jpegBytes(sent1.thumb) > 3000, { size: sent1.size, was: p1.length, w: sent1.w, h: sent1.h, thumb: jpegBytes(sent1.thumb) });
+  ok('the photo arrives as a picture in the message: a small JPEG thumbnail inside the sealed message, shown at once, the words beside it', r && r.text === 'TEAM-SECRET the harbour' && r.files[0].pic && r.files[0].button && /^data:image\/jpeg;base64,/.test(r.files[0].thumb) && r.files[0].name === 'TEAM-SECRET harbour.jpg', r);
+  ok('…the photo (3,000 by 2,000) was made smaller before it was sealed (its longest edge 2,560), and its thumbnail fits the room a single photo has (30,000 bytes)', sent1.size !== p1.length && sent1.type === 'image/jpeg' && sent1.w === 2560 && sent1.h === 1707 && jpegBytes(sent1.thumb) <= 30000 && jpegBytes(sent1.thumb) > 3000, { size: sent1.size, was: p1.length, w: sent1.w, h: sent1.h, thumb: jpegBytes(sent1.thumb) });
   const g0 = gets(a).length;
   ok('…and nothing of the full photo is fetched until it is asked for', g0 === 0, gets(a));
   await a.page.click(S + ' .org-msg:last-of-type .org-file, ' + S + ' .org-file.pic');
   await a.page.waitForSelector('.sheet .org-view');
   r = await a.page.evaluate(async () => { const i = document.querySelector('.sheet .org-view'); await i.decode().catch(() => {}); return { tag: i.tagName, src: i.src.slice(0, 5), w: i.naturalWidth, h: i.naturalHeight, title: document.querySelector('.sheet:has(.org-view) h2').textContent, frames: document.querySelectorAll('iframe, object, embed').length }; });
-  ok('a tap fetches the full photo, opens it and shows it in an <img> in a sheet (never as a page)', r.tag === 'IMG' && r.src === 'blob:' && r.w === sent1.w && r.h === sent1.h && r.title === sentName && r.frames === 0 && gets(a).length === g0 + sent1.n && a.ctx.pages().length === 1, [r, gets(a).length, sent1.n]);
+  ok('a tap fetches the full photo, opens it and shows it in an <img> in a sheet (never as a page)', r.tag === 'IMG' && r.src === 'blob:' && r.w === sent1.w && r.h === sent1.h && r.title === 'TEAM-SECRET harbour.jpg' && r.frames === 0 && gets(a).length === g0 + sent1.n && a.ctx.pages().length === 1, [r, gets(a).length, sent1.n]);
   let [dl] = await Promise.all([a.page.waitForEvent('download'), a.page.click('.sheet .org-viewer .btn')]);
   let saved = fs.readFileSync(await dl.path());
-  ok('…and Save a copy saves the photo that was sent, under its name', dl.suggestedFilename() === sentName && saved.length === sent1.size && (sent1.type === 'image/webp' ? saved.subarray(8, 12).toString() === 'WEBP' : saved[0] === 0xFF && saved[1] === 0xD8), [dl.suggestedFilename(), saved.length, sent1.size]);
+  ok('…and Save a copy saves the photo that was sent, under its name', dl.suggestedFilename() === 'TEAM-SECRET harbour.jpg' && saved.length === sent1.size && saved[0] === 0xFF && saved[1] === 0xD8, [dl.suggestedFilename(), saved.length, sent1.size]);
   await a.page.evaluate(() => { document.querySelector('.sheet:has(.org-view) .sheet-head [aria-label=Close]').click(); });
   const g1 = gets(a).length;
   await a.page.click(S + ' .org-file.pic'); await a.page.waitForSelector('.sheet .org-view');
@@ -565,9 +560,9 @@ async function filesGroup(browser, org) {
 
   // --- full size, when asked ---
   await attach(b, [{ name: 'TEAM-SECRET full.jpg', mimeType: 'image/jpeg', buffer: p1 }]);
-  await b.page.selectOption(S + ' .org-level select', 'original'); await b.page.click(S + ' .org-send');
+  await b.page.check(S + ' .org-original input'); await b.page.click(S + ' .org-send');
   r = await until(async () => { const m = (await b.page.evaluate(async () => (await O.room('g')).pop())); return m.files.length === 1 && m.files[0].name === 'TEAM-SECRET full.jpg' && !m.pending && m.files[0]; }, 30000);
-  ok('with Original chosen the photo goes as it is (its bytes untouched), still with a thumbnail; a message can be photos alone', r && r.size === p1.length && /^data:image\/jpeg;base64,/.test(r.thumb), r && { size: r.size, was: p1.length });
+  ok('with "full size" ticked the photo goes as it is (its bytes untouched), still with a thumbnail; a message can be photos alone', r && r.size === p1.length && /^data:image\/jpeg;base64,/.test(r.thumb), r && { size: r.size, was: p1.length });
 
   // --- ten photos in one message: the thumbnails share the room ---
   const ten = []; for (let i = 0; i < 11; i++) ten.push({ name: `TEAM-SECRET shot ${i + 1}.jpg`, mimeType: 'image/jpeg', buffer: await photo(b, 1200, 800, i + 2) });
@@ -579,7 +574,7 @@ async function filesGroup(browser, org) {
   const sizes = r ? r.map(f => jpegBytes(f.thumb)) : [];
   ok('ten photos go in one message, each with a thumbnail made smaller to share the room (3,000 bytes each, 30,000 together), and the message still fits', r && sizes.every(n => n > 200 && n <= 3000) && sizes.reduce((x, y) => x + y, 0) <= 30000 && Math.max(...sizes) < jpegBytes(sent1.thumb), sizes);
   r = await until(async () => { const m = (await msgs(a)).pop(); return m.files.length === 10 && m; }, 20000);
-  ok('…and the other device shows all ten, in the order they were chosen', r && r.files.every(f => f.pic) && r.files.map(f => f.name.replace(/\.webp$/, '.jpg')).join() === ten.slice(0, 10).map(f => f.name).join(), r && r.files.map(f => f.name)); // (each a JPEG or a WebP, whichever is smaller: spec 190)
+  ok('…and the other device shows all ten, in the order they were chosen', r && r.files.every(f => f.pic) && r.files.map(f => f.name).join() === ten.slice(0, 10).map(f => f.name).join(), r && r.files.map(f => f.name));
 
   // --- a file of several chunks; the connection drops; it goes on with the same sealed bytes ---
   const big = Buffer.from(await b.page.evaluate(() => { const b = O.bytes(5 * 1024 * 1024 + 1234); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); }), 'base64');
@@ -613,7 +608,7 @@ async function filesGroup(browser, org) {
   const putsAt = [];
   const slowPut = async route => { const q = route.request(); if (q.method() === 'PUT') { putsAt.push(Number(new URL(q.url()).pathname.split('/').pop())); await sleep(3000); } return route.continue(); };
   await b.ctx.route(isChunk, slowPut);
-  const big13 = crypto.randomBytes(13 * MiB); big13.write('TEAM-SECRET', 50); // (noise: packing it saves nothing, so it goes in its four chunks: spec 191)
+  const big13 = Buffer.alloc(13 * MiB); for (let i = 0; i < big13.length; i += 4096) big13[i] = (i >> 12) & 255; big13.write('TEAM-SECRET', 50);
   await attach(b, [{ name: 'TEAM-SECRET two tabs.bin', mimeType: 'application/octet-stream', buffer: big13 }]);
   await b.page.fill(S + ' .org-input', 'TEAM-SECRET sent while a second tab opened'); await b.page.click(S + ' .org-send');
   await until(() => putsAt.length >= 1, 20000);
@@ -675,17 +670,6 @@ async function filesGroup(browser, org) {
   r = await until(async () => !(await msgs(b)).some(m => m.problem) && (await b.page.evaluate(async () => ({ jobs: (await O.leaks()).msgs.filter(k => k.includes('"j"')).length, pending: (await O.files.pending(O.team)).length }))), 10000);
   ok('…Discard drops the message, and nothing of it is left waiting on the device', r && r.jobs === 0 && r.pending === 0 && (await msgs(a)).length === had, r);
   await b.ctx.unroute(isUpload);
-
-  // --- a message whose file the server no longer keeps (`file-gone`): named in the members' words, with no Try again ---
-  const isMsgPost = u => /^\/org\/t\/[^/]+\/msg$/.test(u.pathname);
-  await b.ctx.route(isMsgPost, route => { let fids = []; try { fids = JSON.parse(route.request().postData() || '{}').files || []; } catch (e) { /* none */ } return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'not-found', why: 'file', fids }) }); });
-  await attach(b, [{ name: 'TEAM-SECRET four.bin', mimeType: 'application/octet-stream', buffer: big.subarray(0, 120000) }]);
-  await b.page.fill(S + ' .org-input', 'TEAM-SECRET a file kept too long'); await b.page.click(S + ' .org-send');
-  r = await until(async () => { const m = (await msgs(b)).pop(); return m.problem && m; }, 30000);
-  ok('a message whose file the server no longer keeps says which file, in the Team page’s words, and offers only Discard (Try again would never bring it back)', r && r.problem === 'Not sent. The file “TEAM-SECRET four.bin” was not kept on the server: send it again.' && r.buttons.join() === 'Discard', r);
-  await b.page.evaluate(s => { [...document.querySelectorAll(s + ' .org-msg.failed .org-actions button')].find(x => x.textContent === 'Discard').click(); }, S);
-  await until(async () => !(await msgs(b)).some(m => m.problem), 10000);
-  await b.ctx.unroute(isMsgPost);
 
   // --- what is refused before anything is sent ---
   const before = reserves(b).length;
@@ -950,7 +934,7 @@ async function layoutGroup(browser, org) {
   await b.page.focus(S + ' .org-input'); await b.page.keyboard.type('@');
   await b.page.waitForSelector(S + ' .org-mentions:not([hidden])');
   bad = await fits(b, S); await shot(b, '135-phone-compose.png');
-  ok('…the composer with a chosen photo, the choice of level and the mention list open fits', bad.length === 0, bad);
+  ok('…the composer with a chosen photo, the full-size tick box and the mention list open fits', bad.length === 0, bad);
   await b.page.keyboard.press('Escape'); await b.page.keyboard.press('Backspace');
   await b.page.tap(S + ' .org-send');
   await until(async () => (await msgs(b)).filter(m => !m.pending).length === 4, 30000);

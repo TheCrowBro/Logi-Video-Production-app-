@@ -16,21 +16,14 @@
 // Every function here takes the Team that js/org/space.js made. What the modules of this track share lives on its
 // engine, `team._` (described at the top of space.js); this file hangs its own part there as `team._.sync`.
 import * as store from '../store.js';
-import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, archiveRule, scopeOfKind, scopeOfRoom, mayWriteKind, roomOfBooking, WRAP_REFUSALS } from './proto.js';
-import { SMALLER_LEVELS, sendDefaults } from './proto.js';   // Make smaller (§9.6.1); the sending defaults
+import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, scopeOfKind, scopeOfRoom, mayWriteKind, roomOfBooking, WRAP_REFUSALS } from './proto.js';
 import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, blindAt, ringWith, canon, safetyCode, KeyError } from './keys.js';
 import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError } from './log.js';
 import { openRecord, openMessage, EnvelopeError } from './envelope.js';
 import { merge3, MergeError } from './merge3.js';
-import { join, keepRows } from './split.js';
+import { join } from './split.js';
 import { check } from './shape.js';
 import { ApiError } from './api.js';
-import { ACT } from './proto.js'; // the admin activity log's upkeep (B2, idea 9)
-// A member's dir record as space.js members() reads it: name and address, their departments (B2, idea 8), and for a
-// freelancer or guest the crew card that is theirs and the bookings shared with them (B2, §13.7; admin.link()).
-const isId = v => typeof v === 'string' && v.length > 0 && v.length <= 128;
-const dirOf = b => ({ name: b.name || '', email: b.email || '', ...(Array.isArray(b.depts) ? { depts: [...b.depts] } : {}),
-  ...(isId(b.crew) ? { crew: b.crew } : {}), ...(Array.isArray(b.shares) ? { shares: b.shares.filter(isId).slice(0, LIMITS.sharesPerMember) } : {}) });
 
 const STEP = 32;            // every 32nd log entry is kept with the state after it, so an old head is never far to replay
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -46,7 +39,7 @@ const textOf = (kind, body) => { if (body === null || body === undefined) return
 
 function wire(team) {
   const x = team._;
-  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), keepConflict: (rid, fields) => keepConflict(x, rid, fields), archived: () => dropArchived(x), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), billing: (b, o) => keepBilling(x, b, o), retry: rooms => retryShared(x, rooms), drop: room => dropRoom(x, room), Stop };
+  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), keepConflict: (rid, fields) => keepConflict(x, rid, fields), archived: () => dropArchived(x), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), billing: (b, o) => keepBilling(x, b, o), Stop };
   return x;
 }
 
@@ -508,9 +501,6 @@ async function doPull(x, why) {
     for (const rid of await retryHeld(x)) if (!out.recs.includes(rid)) out.recs.push(rid);
     if (!x.gone) for (const room of await retrySealed(x)) if (!out.rooms.includes(room)) out.rooms.push(room);
     if (whole && x.out && !x.gone) await lostKeys(x);
-    // An admin's device looks after the activity key (js/org/activity.js, loaded only here and only then): when the log
-    // moved, and every few hours.
-    if (whole && x.out && !x.gone && x.role() === 'admin' && (x.actHead !== x.head.n || Date.now() - (x.actAt || 0) > ACT.upkeepMs)) { x.actHead = x.head.n; x.actAt = Date.now(); import('./activity.js').then(a => a.upkeep(x.team)).catch(e => console.warn('org: activity key', e)); }
   } catch (e) { if (!(e instanceof Stop)) { if (out.recs.length) { doAssemble(x); x.emit('change', { rids: out.recs }); } throw e; } }
   out.log = x.head.n;
   if (out.recs.length) { doAssemble(x); await tidyMoney(x); if (!x.gone) await dropArchived(x); x.emit('change', { rids: out.recs }); x.tell({ t: 'in', recs: out.recs }); }
@@ -575,19 +565,17 @@ const BLANK = () => (store.blankDb ? store.blankDb() : { version: 1, updatedAt: 
 const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 // A booking's last day, edit days included; and the day from which it is due for the archive (§14.1).
 const lastDay = b => [b.date, b.endDate, ...(Array.isArray(b.editDays) ? b.editDays.map(d => d && d.date) : [])].filter(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() || '';
-const dueDay = (months = BILLING.archiveMonths) => { const d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth() - months, d.getDate())); }; // (months: the team's archive rule, idea 23)
+const dueDay = () => { const d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth() - BILLING.archiveMonths, d.getDate())); };
 // assemble(team): rebuilds the team's database from the records that verified and the edits of this device that
 // wait. The database object itself stays (the store's `db` and every page hold it): its contents are replaced. No
 // gate, no stamping, no outbox: what came from another device keeps its times (§8.10).
 export function assemble(team) { return doAssemble(wire(team)); }
 function doAssemble(x) {
-  const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [], legacy = [];
+  const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [], limit = dueDay();
   if (scopes.length) x.lastScopes = scopes;
   const eff = rid => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok && r.body ? r.body : null; };
-  x.rule = archiveRule(eff('team:main')); const limit = dueDay(x.rule.months); // the team's archive rule (idea 23): when a booking leaves the lists
-  x.send = sendDefaults(eff('team:main'));   // the team's sending defaults (team:main `send`): what a new call sheet includes, below
   const raw = new Map(), drawn = new Map(); let newest = 0;
-  x.dir = new Map(); x.devs = new Map(); x.arch = new Map(); x.name = ''; x.depts = [];
+  x.dir = new Map(); x.devs = new Map(); x.arch = new Map(); x.name = '';
   for (const rid of new Set([...x.ridKey.keys(), ...x.local.keys()])) {
     const kind = kindOf(rid), id = idOf(rid), scope = scopeOfKind(kind);
     if (!scope || !scopes.includes(scope) || Object.values(MONEY_OF).includes(kind)) continue;
@@ -596,15 +584,15 @@ function doAssemble(x) {
     if (!body) { if (list) { const l = x.local.get(rid), k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; if (l || (r && r.ok && r.body === null)) dead[id] = l ? l.at || Date.now() : r.at; } continue; }
     if (list) {
       let rec = clone(body);
-      if (MONEY_OF[kind]) { const j = join(kind, rec, money ? eff(MONEY_OF[kind] + ':' + id) : null); rec = j.record; if (kind === 'gear' && j.dropped.includes('log.cost') && !x.ridKey.has('gmoney:' + id) && !x.local.has('gmoney:' + id)) { j.dropped = j.dropped.filter(f => f !== 'log.cost'); if (money) rec = keepRows(kind, rec, body); legacy.push(rid); } if (j.dropped.length && !x.planted.has(rid)) { x.planted.add(rid); x.emit('refused', { rid, why: 'shape', detail: j.dropped.join(', ') }); } } // money found in a core record: dropped, and said
+      if (MONEY_OF[kind]) { const j = join(kind, rec, money ? eff(MONEY_OF[kind] + ':' + id) : null); rec = j.record; if (j.dropped.length && !x.planted.has(rid)) { x.planted.add(rid); x.emit('refused', { rid, why: 'shape', detail: j.dropped.join(', ') }); } } // money found in a core record: dropped, and said
       if (kind === 'booking' && lastDay(rec) && lastDay(rec) <= limit) { due.push(rec); continue; }    // 12 months back: on no list (§14.1)
       fresh[list].push(rec); raw.set(rid, JSON.stringify(rec));
       if (Number(rec.updatedAt) > newest) newest = Number(rec.updatedAt);
     } else if (SINGLES[rid]) {
       const field = SINGLES[rid]; fresh[field] = field === 'profile' ? { ...fresh.profile, ...clone(body) } : clone(body);
-    } else if (rid === 'team:main') { x.name = typeof body.name === 'string' ? body.name : ''; x.smaller = SMALLER_LEVELS.includes(body.smaller) ? body.smaller : ''; x.depts = Array.isArray(body.depts) ? clone(body.depts) : []; } // (departments: B2, idea 8)
-    else if (kind === 'dir') x.dir.set(id, dirOf(body));
-    else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '', reads: Number(body.reads) || 0 });
+    } else if (rid === 'team:main') x.name = typeof body.name === 'string' ? body.name : '';
+    else if (kind === 'dir') x.dir.set(id, { name: body.name || '', email: body.email || '' });
+    else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '' });
     else if (kind === 'arch') x.arch.set(id, clone(body));
   }
   // What mergeDb() does for a personal copy: a person, an item, a kit or a venue that was deleted is taken off the
@@ -616,18 +604,8 @@ function doAssemble(x) {
     for (const b of fresh.bookings) { less(b, 'gear', noGear); less(b, 'crew', noCrew); less(b, 'kits', noKit); lessQty(b); if (b.venueId != null && noVenue(b.venueId)) delete b.venueId; }
     for (const k of fresh.kits) { less(k, 'gear', noGear); lessQty(k); }
     for (const l of fresh.logs) if (l.bookingId != null && noBooking(l.bookingId)) delete l.bookingId; }
-  // A call sheet whose parts were never chosen (no `include`) and that has not been sent starts from the team's sending
-  // defaults: they are put in its booking as it is drawn, so the sheet, its print and its PDF show them; a save of the
-  // call sheet itself keeps them as its own (any other edit leaves them out: space.js unsent()). A sheet with choices of its own, or one already sent, is left as
-  // it is, whatever the defaults say later. (Before the raw texts below: drawing them in is no edit to send.)
-  if (Object.keys(x.send.sheet).length) for (const b of fresh.bookings) { const cs = b.callSheet && typeof b.callSheet === 'object' ? b.callSheet : null; if (!cs || (cs.include === undefined && !cs.sentAt)) b.callSheet = { ...(cs || {}), include: { ...x.send.sheet } }; }
   for (const list of Object.keys(LIST_KIND)) for (const rec of fresh[list]) raw.set(LIST_KIND[list] + ':' + rec.id, JSON.stringify(rec));
   for (const [field, rid] of Object.entries(SINGLE_KIND)) raw.set(rid, JSON.stringify(fresh[field]));
-  // Costs an older Vdex kept in an item's own record (gear.log[].cost, before its money part: B3) are not planted while
-  // the item has no money part: shown with Money only (above), kept there by every edit (space.js changed()), and moved
-  // into the money part by the first device with Money that may write Equipment once every device reads it: changed()
-  // looks at the record again and splits them out.
-  if (legacy.length && money && !x.gone && x.team.gearReady && x.team.can('gear') && x.team.can('edit') && mayWriteKind(x.role(), 'gear')) { for (const rid of legacy) raw.set(rid, ''); setTimeout(() => x.team.changed(), 0); }
   fresh.deleted = dead;
   const db = x.team.db;
   fresh.updatedAt = Math.max(Number(db.updatedAt) || 0, newest);
@@ -643,9 +621,7 @@ const chatOf = (x, room) => { let c = x.chats.get(room); if (!c) { c = { read: 0
 const chatOut = c => ({ read: c.read, n: c.n, seq: c.seq, lo: c.lo, hi: c.hi, floors: c.floors, mention: c.mention, ...(c.anchor ? { anchor: c.anchor } : {}) });
 const saveChat = (x, room, t = null) => (t ? t.put('meta', 'chat:' + room, chatOut(chatOf(x, room))) : x.db.put('meta', 'chat:' + room, chatOut(chatOf(x, room))));
 const shown = (x, room, row, inner) => ({ room, seq: row.seq, id: row.id, ver: row.ver, mid: row.mid, at: inner.at, text: inner.text === undefined ? '' : inner.text, mentions: inner.mentions || [], files: inner.files || [], reply: inner.reply || null, edited: inner.edited || null, gone: !has(inner, 'text') && !has(inner, 'files'), sys: inner.sys || null, mine: row.mid === x.mid(), pending: false, failed: false, after: inner.after, by: inner.by });
-// (roomKey: a booking room's own key, given to a freelancer or guest it is shared with: shares.js, B2)
-const roomKeyOf = (x, room, e) => { const r = x.roomKeys && x.roomKeys.get(room); return r && r.keys[e] ? r.keys[e] : null; };
-const msgCtx = (x, room, over = {}) => { const c = chatOf(x, room); return { tid: x.tid, ring: x.ring, roomKey: (r, e) => roomKeyOf(x, r, e), stateAt: n => stateAt(x, n), floor: () => 0, held: () => null,
+const msgCtx = (x, room, over = {}) => { const c = chatOf(x, room); return { tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: () => 0, held: () => null,
   // null: this device has that part of the room and nothing is there. undefined: it has not fetched that part, or what
   // it holds there waits sealed for a key it does not hold yet (nothing can be judged against a place it cannot open).
   heldAt: (r, seq) => { const m = c.msgs.get(seq) || c.bad.get(seq) || (c.anchor && c.anchor.seq === seq ? c.anchor : null); return m ? { id: m.id, mid: m.mid } : c.sealed && c.sealed.has(seq) ? undefined : (c.lo > 0 && seq >= c.lo && seq <= c.hi) || (c.span && seq >= c.span[0] && seq <= c.span[1]) ? null : undefined; },
@@ -713,8 +689,8 @@ async function retrySealed(x) {
   const fresh = x.newKeys, moved = []; x.newKeys = null;
   if (!fresh) return moved;
   for (const room of [...x.chats.keys()]) {
-    const scope = scopeOfRoom(room); if (!fresh.has(scope) && !fresh.has(room)) continue;
-    const c = await loadRoom(x, room), ring = x.ring[scope] || (x.roomKeys && x.roomKeys.has(room) ? { keys: x.roomKeys.get(room).keys } : null);
+    const scope = scopeOfRoom(room); if (!fresh.has(scope)) continue;
+    const c = await loadRoom(x, room), ring = x.ring[scope];
     const waiting = [...new Set([...c.sealed.keys(), ...[...c.bad.entries()].filter(([, b]) => b.why === 'hole').map(([seq]) => seq)])].sort((p, q) => p - q);
     let shownNow = false;
     for (const seq of waiting) {
@@ -728,31 +704,6 @@ async function retrySealed(x) {
     }
     if (shownNow) { tellUnread(x, room); x.emit('change', { rids: [], rooms: [room] }); x.tell({ t: 'in', rooms: [room] }); moved.push(room); }
   }
-  return moved;
-}
-// A freelancer's or guest's device (B2): the shares brought keys for these rooms. What it kept of them is opened again
-// from its cache (it could not be before), what waited sealed for the keys is opened, and what was sealed with the
-// Bookings key, which this device never holds, is fetched again: the admin's device seals such messages again under
-// the room's key (shares.js roomWork). → the rooms that moved.
-async function retryShared(x, rooms) {
-  for (const room of rooms) {
-    const c = x.chats.get(room);
-    if (c) { c.loaded = false; c.msgs.clear(); c.ids.clear(); c.bad.clear(); if (c.sealed) c.sealed.clear(); }
-  }
-  let moved = [];
-  if (rooms.length) { x.newKeys = new Set([...(x.newKeys || []), ...rooms]); moved = await retrySealed(x); }
-  // (every room shared, at most every 5 minutes each: the admin's device seals such messages again after a while)
-  for (const room of x.roomKeys ? x.roomKeys.keys() : []) {
-    if (x.ring.bookings || !x.chats.has(room)) continue;
-    const at = (x.refetchAt || (x.refetchAt = new Map())).get(room) || 0; if (!rooms.includes(room) && Date.now() - at < 300e3) continue;
-    x.refetchAt.set(room, Date.now());
-    const c = await loadRoom(x, room), old = [];
-    for (const seq of c.sealed.keys()) { const row = await x.db.get('msgs', [room, seq]); if (row && !(row.f & 2)) old.push(seq); }
-    let below = Infinity;
-    for (const seq of old.sort((p, q) => q - p)) { if (seq >= below) continue; c.sealed.delete(seq); await x.db.del('msgs', [room, seq]); const got = await fetchPage(x, room, seq + 1, true); below = got.length ? Math.min(...got.map(m => m.seq)) : seq; }
-    if (old.length) { tellUnread(x, room); x.emit('change', { rids: [], rooms: [room] }); if (!moved.includes(room)) moved.push(room); }
-  }
-  if (moved.length) x.tell({ t: 'in', rooms: moved });
   return moved;
 }
 // The part of the room this device holds, [lo, hi], with one more place in it.
@@ -822,11 +773,10 @@ async function dropRoom(x, room) {
 async function takeRooms(x, rooms) {
   const moved = [], arch = await dropArchived(x);                    // (records come first in a pull: a note of archive that came with them counts at once)
   for (const r of rooms) {
-    if (!r || typeof r.room !== 'string' || !scopeOfRoom(r.room) || !(scopesOf(x.state, x.me.did).includes(scopeOfRoom(r.room)) || (r.room.startsWith('b.') && ['freelancer', 'guest'].includes(roleOf(x.state, x.me.did))))) continue;   // (a booking's room shared with this freelancer or guest: the server lists only those, B2)
+    if (!r || typeof r.room !== 'string' || !scopeOfRoom(r.room) || !scopesOf(x.state, x.me.did).includes(scopeOfRoom(r.room))) continue;
     if (arch.has(r.room)) continue;                                  // an archived booking's room: nothing is asked of it again
     const c = chatOf(x, r.room), was = JSON.stringify(chatOut(c));
     c.read = Math.max(c.read, Number(r.read) || 0); c.n = Number(r.n) || 0;
-    if (Number.isSafeInteger(r.v)) c.v = r.v;                       // (the room's change counter, kept in memory: an edit moves no number; shares.js roomWork, B2)
     if ((Number(r.seq) || 0) > c.hi) { c.seq = Math.max(c.seq, Number(r.seq) || 0); try { await fetchPage(x, r.room, 0); await prune(x, r.room); } catch (e) { if (e instanceof Stop) throw e; if (!(e instanceof ApiError)) throw e; } moved.push(r.room); }
     if (c.read >= Math.max(c.seq, c.hi)) c.mention = false;
     if (JSON.stringify(chatOut(c)) !== was) { await saveChat(x, r.room); tellUnread(x, r.room); if (!moved.includes(r.room)) moved.push(r.room); }
@@ -890,7 +840,7 @@ export async function exportPages(team, onPage) {
   const x = wire(team); let cursor = '';
   for (let i = 0; i < 100000; i++) {
     const a = await x.req('exportAll', { query: { cursor } }), page = { recs: [], msgs: [], rooms: a.rooms || [], files: a.files || [], refused: 0 };
-    const ctx = { tid: x.tid, ring: x.ring, roomKey: (r, e) => roomKeyOf(x, r, e), stateAt: n => stateAt(x, n), floor: () => 0, held: () => null, heldAt: () => undefined, heldMsg: () => null, floorMsg: () => 0 };
+    const ctx = { tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: () => 0, held: () => null, heldAt: () => undefined, heldMsg: () => null, floorMsg: () => 0 };
     for (const rec of a.recs || []) { try { const inner = await openRecord(rec, ctx); page.recs.push({ rid: inner.rid, ver: inner.ver, at: inner.at, by: inner.by, body: has(inner, 'body') ? inner.body : null }); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; page.refused++; } }
     for (const m of a.msgs || []) { try { const inner = await openMessage(m, ctx); page.msgs.push(shown(x, m.room, m, inner)); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; page.refused++; } }
     await onPage(page);

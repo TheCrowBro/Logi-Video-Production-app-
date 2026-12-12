@@ -455,23 +455,6 @@ async function cases(arg) {
     t('checkWrap(): a wrap of one scope\'s key relabelled as another scope the recipient holds, and signed so by its sender, is refused by its header alone', (await cw(await resign({ ...crew1, s: 'venues' }, w.admin))) === 'bad-wrap/writer' && (await cw(venues1)) === 'ok' && (await cw(await resign(crew1, w.admin))) === 'ok');
     t('a link\'s proof checks with the link\'s key, for its team, member, device and place, and nothing else', await keys.verify(kim.link.pub.sign, 'link', { t: w.tid, mid: kim.mid, did: sam.d.did, prev: w.state.head }, await log.linkProof(kim.link.device, { tid: w.tid, mid: kim.mid, did: sam.d.did, prev: w.state.head })));
   }
-
-  /* ------------------- how long a guest is in (B2: the owner's decision of 10 December 2026) ------------------- */
-  // At most 45 days from the entry that gives or moves the end; an entry signed before the change could name 90, and
-  // stands (a log is never rewritten), and a later change that keeps such an end as it is is taken too.
-  {
-    const w = await team(), cut = LIMITS.guestDaysCut || Date.UTC(2026, 11, 10); // (the fallback: so a build before the change fails these as FAIL lines)
-    const body = (at, days, mid = newMid()) => ({ mid, ah: newAh(), pages: ['gear'], exp: at + 7 * DAY, role: 'guest', until: at + days * DAY });
-    t('a guest is in for at most 45 days now, 90 for an entry signed before the change, and a team has up to 10 guests at once', LIMITS.guestDays === 45 && LIMITS.guestDaysWas === 90 && LIMITS.guestsFree === 10 && Number.isSafeInteger(LIMITS.guestDaysCut) && w.state.at < cut);
-    const at0 = w.state.at + 1000;
-    await twin('a guest\'s invitation signed before the change may name up to 90 days, as it could then', 'expired', w.says(w.admin, 'invite', body(at0, 91), { at: at0 }), w.says(w.admin, 'invite', body(at0, 60), { at: at0 }));
-    const old = body(at0, 60); await w.add(w.admin, 'invite', old, { at: at0 });
-    const atC = cut + 1000;
-    await twin('after the change a guest\'s invitation names at most 45 days (expired)', 'expired', w.says(w.admin, 'invite', body(atC, 46), { at: atC }), w.says(w.admin, 'invite', body(atC, 45), { at: atC }));
-    const keep = until => ({ mid: old.mid, pages: ['gear', 'crew'], role: 'guest', until });
-    await twin('…a change that keeps an older guest\'s end as it was is taken though it is more than 45 days away; moving that end is held to 45 days', 'expired', w.says(w.admin, 'pages', keep(old.until + 1), { at: atC }), w.says(w.admin, 'pages', keep(old.until), { at: atC }));
-    await twin('…and an extension is at most 45 days from the entry that gives it', 'expired', w.says(w.admin, 'pages', keep(atC + 45 * DAY + 1), { at: atC }), w.says(w.admin, 'pages', keep(atC + 45 * DAY), { at: atC }));
-  }
   return { results: R, life, state: theirs };
 }
 module.exports = { cases, MODULES };

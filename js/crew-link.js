@@ -9,22 +9,27 @@ import { pack } from './link-pack.js';
 import { SITE } from './version.js';
 import { boardPlan, hasScheduled, ieOf, dnOf, stripClass, fmtEighths } from './board.js';
 import { QR_MAX, QR_LARGE, qrCaution } from './share-data.js';
+import { palsOf, linksOf, toLink, linkKey, keyOf } from './palette-core.js';
 
 // What the producer can leave out. Client contacts are off unless chosen: they are the client's details, not the crew's.
 export const PARTS = [
   ['client', 'Client name', true], ['crew', 'Crew: names, roles, call times, phone numbers and email addresses', true], ['contacts', 'Client contacts and who is on set', false],
-  ['scenes', 'Scenes from the stripboard, by day (no notes)', true], ['shots', 'Shot list', true], ['kit', 'Equipment list (no values)', true], ['deliverables', 'Deliverables and due dates', true],
+  ['scenes', 'Scenes from the stripboard, by day (no notes)', true], ['colours', 'Colour palettes of the scenes: names and colours (no notes)', true], ['shots', 'Shot list', true], ['kit', 'Equipment list (no values)', true], ['deliverables', 'Deliverables and due dates', true],
   ['rules', 'Venue rules', true], ['notes', 'Call sheet instructions', true],
 ];
 const KEY = 'logi-crew-share';
-// In a team (Vdex for Organisations: a team's shell answers window.logiHook), the sheet starts each time from the team's
-// sending defaults, which its admin chooses, and a tick changed is for that send only. This device's memory of the ticks
-// is the person's own Vdex's, used and changed only there.
-const team = () => window.logiHook?.('send-defaults', 'share');
-const choices = () => { let saved = team(); if (!saved) { saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* defaults */ } } return Object.fromEntries(PARTS.map(([k, , on]) => [k, typeof saved[k] === 'boolean' ? saved[k] : on])); };
-const remember = inc => { if (!team()) try { localStorage.setItem(KEY, JSON.stringify(inc)); } catch { /* fine */ } };
+const choices = () => { let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* defaults */ } return Object.fromEntries(PARTS.map(([k, , on]) => [k, typeof saved[k] === 'boolean' ? saved[k] : on])); };
+const remember = inc => { try { localStorage.setItem(KEY, JSON.stringify(inc)); } catch { /* fine */ } };
 const str = v => (v == null ? '' : String(v));
 const person = p => ({ name: str(p.name), role: str(p.role), phone: str(p.phone), email: str(p.email) });
+// The colour palettes that go with the scenes: the ones a scheduled scene has, in the booking's own order, so a palette
+// made for a scene that is not on a day yet stays at home. → { list, of: strip → its palette's place in the list }.
+// The links are put in a Map: a strip's id is looked up as it is, and one called "constructor" finds nothing.
+function scenePalettes(b, plan = boardPlan(b)) {
+  const links = new Map(Object.entries(linksOf(b))), has = new Set(plan.days.flatMap(d => d.items).filter(x => x.type === 'scene').map(x => links.get(x.id)));
+  const list = palsOf(b).filter(p => has.has(p.id)), place = new Map(list.map((p, i) => [p.id, i]));
+  return { list, of: x => place.get(links.get(x.id)) };
+}
 
 export function crewSnapshot(b, inc = choices()) {
   b = byId('bookings', b.id) || b;
@@ -44,7 +49,17 @@ export function crewSnapshot(b, inc = choices()) {
   if (inc.client) snap.client = str(b.client);
   if (inc.crew) snap.crew = d.crew.map(c => ({ ...person(c), call: str(c.call) }));
   if (inc.contacts) { snap.contacts = (b.stakeholders || []).map(person); snap.onSet = str(cs.attendees); }
-  if (inc.scenes) { const plan = boardPlan(b); snap.scenes = plan.days.filter(d => d.items.some(x => x.type === 'scene')).map(d => ({ n: d.n, date: str(d.date), pages: fmtEighths(d.eighths), items: d.items.map(x => (x.type === 'scene' ? { scene: str(x.scene), ie: ieOf(x), set: str(x.set), tod: str(x.tod) || dnOf(x).toUpperCase(), desc: str(x.desc), cast: x.cast.map(str), pages: fmtEighths(x.eighths), kind: stripClass(x) } : { banner: str(x.text) })) })); }
+  if (inc.scenes) {
+    // Palettes go only with the scenes, and only when ticked: each as its name and where it sits on the colour wheel
+    // (toLink: never its note), with a key (linkKey, made from its id: never the id; one that came here from someone
+    // else's link goes on with the key it came with, so a third person still finds it after this booking's record of it
+    // was remade), by which whoever added an earlier
+    // link finds the palette again whatever was changed on it. A scene names its palette by its place in that list.
+    // A booking without palettes makes the very snapshot it made before there were any.
+    const plan = boardPlan(b), pals = inc.colours ? scenePalettes(b, plan) : null, palOf = x => { const i = pals ? pals.of(x) : undefined; return i === undefined ? {} : { pal: i }; };
+    snap.scenes = plan.days.filter(d => d.items.some(x => x.type === 'scene')).map(d => ({ n: d.n, date: str(d.date), pages: fmtEighths(d.eighths), items: d.items.map(x => (x.type === 'scene' ? { scene: str(x.scene), ie: ieOf(x), set: str(x.set), tod: str(x.tod) || dnOf(x).toUpperCase(), desc: str(x.desc), cast: x.cast.map(str), pages: fmtEighths(x.eighths), kind: stripClass(x), ...palOf(x) } : { banner: str(x.text) })) }));
+    if (pals && pals.list.length) snap.palettes = pals.list.map(p => { const key = (p.linked === true && keyOf(p)) || linkKey(p.id); return { ...toLink(p), ...(key && { key }) }; });
+  }
   if (inc.shots) snap.shots = (b.shots || []).map(s => ({ text: str(s.text), done: !!s.done }));
   if (inc.kit) snap.kit = (b.gear || []).map(id => byId('gear', id)).filter(Boolean).map(g => ({ name: str(g.name), cat: str(g.category), qty: usedQty(b, g.id) }));
   if (inc.deliverables) snap.deliverables = (b.deliverables || []).map(x => ({ name: str(x.name), duration: str(x.duration), due: str(x.due), status: str(x.status) }));
@@ -91,8 +106,15 @@ export function openCrewShare(b) {
   mail.addEventListener('click', e => { if (!url || !mail.getAttribute('href')) { e.preventDefault(); return; } if (mail.dataset.long) { navigator.clipboard?.writeText(url).then(() => toast('The link is long, so it was copied: paste it into the email'), () => toast('Copy the link above and paste it into the email')); } });
   const share = async () => { if (!url) return; if (navigator.share) { try { await navigator.share({ title: `Shoot info: ${b.title}`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } } copy(); };
   const acts = [h('button', { class: 'btn primary', onclick: copy }, '📋 Copy link'), h('button', { class: 'btn ghost', onclick: share }, '📤 Share…')];
-  const toggles = h('div', { class: 'crew-parts' }, PARTS.filter(([k]) => k !== 'scenes' || hasScheduled(byId('bookings', b.id) || b)).map(([k, label]) => h('label', { class: 'check' },
-    h('input', { type: 'checkbox', checked: inc[k], onchange: e => { inc[k] = e.target.checked; remember(inc); make(); } }), h('span', null, label))));
+  // The palettes' tick is there only when a scheduled scene has a palette, and only beside a ticked Scenes: without the
+  // scenes there is nothing for the palettes to go with, and none is sent.
+  const cur = byId('bookings', b.id) || b, scheduled = hasScheduled(cur), coloured = scheduled && scenePalettes(cur).list.length > 0;
+  let colours = null;
+  const toggles = h('div', { class: 'crew-parts' }, PARTS.filter(([k]) => (k !== 'scenes' || scheduled) && (k !== 'colours' || coloured)).map(([k, label]) => {
+    const row = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: inc[k], onchange: e => { inc[k] = e.target.checked; remember(inc); if (k === 'scenes' && colours) colours.hidden = !inc.scenes; make(); } }), h('span', null, label));
+    if (k === 'colours') { colours = row; row.hidden = !inc.scenes; }
+    return row;
+  }));
   sheet(`Share with crew · ${b.title}`, h('div', { class: 'stack' },
     h('p', { class: 'small' }, 'A read-only page for your cast and crew: the dates, call times, schedule and location, and whatever you tick below. Crew who use Vdex can add the shoot to their own Bookings from it.'),
     h('p', { class: 'small muted' }, 'Prices, rates, budgets, quotes, invoices, kit values and your booking notes are never included. Everything is inside the link itself, so there is no server and nothing is stored online. Anyone who has the link can read it, so send it to your cast and crew only. If plans change, send a new link: an old one keeps showing what it had.'),

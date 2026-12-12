@@ -17,12 +17,6 @@
 //                   ended, its payment was undone, or never came
 //   last-week       each of the last 7 days before deletion (decision 3)       one a day, at most 7 in all
 //   over-seats      day 0 and day 11 of the 14 days' notice (§12.8)            twice
-//   wound-down      the service has closed (the owner's wind-down): the team    once (just before the team goes)
-//                   has been deleted, and its subscriptions cancelled
-//   service-notice  the owner's notice that the service will close after   once for a last day (admin.mjs notice-all)
-//                   a last day, at least 60 days ahead (the terms' promise)
-//   breach          the owner's notice that the server's security may have   once for a day found (admin.mjs notice-all)
-//                   been breached: what the server could and could not read
 //   deleted         when the team is deleted for not being paid for; and       once (sent by alarms.mjs itself)
 //                   when its admin deletes it and Stripe will not let the
 //                   server cancel its subscription, to say what still runs
@@ -36,11 +30,10 @@ import { DAY } from './secrets.mjs';
 import { SITE } from './mail.mjs';
 import { load, save, view, clock, untrue, dayAfter, PAYING } from './billing.mjs';
 
-const APP = SITE + '/index.html', PRIVACY = SITE + '/org-privacy.html';
+const APP = SITE + '/index.html';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const dateOf = t => { const d = new Date(t); return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); };
-const lastDayOf = t => dateOf(t - DAY);
-const dayOf = s => (typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s + 'T00:00:00Z')) ? Date.parse(s + 'T00:00:00Z') : null); // a notice-all's date // the date an email names for a deadline: the day before the moment it takes effect
+const lastDayOf = t => dateOf(t - DAY); // the date an email names for a deadline: the day before the moment it takes effect
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const PAY = `To carry on, open Vdex on a computer (${APP}), go to Team and choose Pay to carry on.`;
@@ -97,25 +90,13 @@ const WORDS = {
       'Copies on your devices stay there, read-only, until you remove them: open Vdex and choose Remove from this device.',
       `You can start a new team with this address at any time (${APP}), without another free trial.`,
       ...(d.charged ? [CHARGED] : [])]),
-  'service-notice': d => [`Vdex for Organisations will close after ${dateOf(d.last)}`,
-    `We are closing Vdex for Organisations, the team space of Vdex. Your team works as it does now until the end of ${dateOf(d.last)}. After that day your team, and everything in it, will be deleted from Vdex's server, and its subscriptions cancelled. The unused part of any year paid for will be refunded to the card it was paid with.`,
-    `${KEEP} Do it before that day.`,
-    `Vdex itself, for your own work, carries on as before (${APP}).`],
-  breach: d => ['A security incident on Vdex\'s team server may affect your team',
-    `On ${dateOf(d.found)} we found that the security of Vdex's team server may have been breached, and that what it holds of your team may have been reached by someone who should not have.`,
-    'What your team writes is sealed on your team\'s devices, with keys only those devices hold, so what the server holds of it cannot be read there: records, messages, files and the pages\' keys. What the server can read of a team (its members\' scrambled addresses, the admin\'s address, kept sealed, counts, dates and billing) is listed in section 3 of the organisation privacy notice: ' + PRIVACY,
-    'To be safe, open Vdex, go to Team and check the members and devices listed there; remove any you do not know. Questions go to the address in section 1 of that notice.'],
-  'wound-down': d => ['Vdex for Organisations has closed: your team has been deleted',
-    'Vdex for Organisations has now closed, as we wrote to you before, so your team has been deleted from Vdex\'s server with everything in it.',
-    d.charged ? CHARGED : 'Its subscriptions have been cancelled, so nothing more will be charged for it. The unused part of any year paid for will be refunded to the card it was paid with.',
-    'Copies on your devices stay there, read-only, until you remove them: open Vdex and choose Remove from this device. Vdex itself, for your own work, carries on as before.'],
 };
 export const NOTICES = Object.keys(WORDS);
 // A notice's email, or null for a kind that is not one of these (so the queue drops it).
 export function noticeMail(kind, data = {}) {
   if (!Object.prototype.hasOwnProperty.call(WORDS, kind)) return null;
   const [subject, ...lines] = WORDS[kind](data || {});
-  const link = text => [APP, PRIVACY].reduce((h, u) => h.split(u).join(`<a href="${u}">${u}</a>`), esc(text));
+  const link = text => esc(text).split(APP).join(`<a href="${APP}">${APP}</a>`);
   return { subject, text: lines.join('\n\n') + '\n', html: lines.map(l => `<p>${link(l)}</p>`).join('') };
 }
 // What a warning says of the team as it is now. `queued`: what was worked out when it was queued (only which of the
@@ -128,9 +109,6 @@ function words(team, kind, queued, bill, v, t) {
   if (kind === 'trial-ended' || kind === 'unpaid-ending') return { deleteOn: v.deleteOn };
   if (kind === 'readonly') return { deleteOn: v.deleteOn, why: bill.stop, charged };
   if (kind === 'last-week') { const slot = Math.floor((t - (v.deleteOn - BILLING.lastWeekDays * DAY)) / DAY); return slot < 0 || slot >= BILLING.lastWeekDays ? null : { slot, deleteOn: v.deleteOn, days: BILLING.lastWeekDays - 1 - slot, why: bill.stop, charged }; }
-  if (kind === 'wound-down') return { charged: !!(queued && queued.charged) };
-  if (kind === 'service-notice') { const day = dayOf(queued && queued.date); return day === null || t >= day + DAY ? null : { last: day }; } // (past the last day it is no longer news)
-  if (kind === 'breach') { const day = dayOf(queued && queued.date); return day === null ? null : { found: day }; }
   if (kind === 'over-seats') {
     if (t >= v.over.readonlyOn) return null;
     const last = !!(queued && queued.last);

@@ -318,7 +318,7 @@ export function rentalsBlock(b) {
 
 // The shot list card: shots grouped under their scene once an import has placed them, with the rest under Unsorted.
 // Lives in the "Stripboard & shot list" section of the booking and under the board on the stripboard page.
-export function shotsBlock(b) {
+export function shotsBlock(b, dots) { // dots(n): scene n's colour palette, for its heading (js/palette.js)
   const shots = b.shots || [];
   const input = h('input', { type: 'text', placeholder: 'Add a shot…', 'aria-label': 'New shot' });
   const add = () => { const t = input.value.trim(); if (!t) return; patch(b, x => { x.shots = [...(x.shots || []), ...t.split('\n').map(s => s.trim()).filter(Boolean).map(text => ({ id: uid(), text, done: false }))]; }); input.value = ''; };
@@ -333,7 +333,7 @@ export function shotsBlock(b) {
   return h('div', { class: 'card shot-list' },
     h('div', { class: 'card-row wraps' }, h('strong', null, `Shot list · ${done}/${shots.length}`), h('button', { class: 'btn ghost small', 'data-fk': 'shot-import', onclick: () => import('./stripboard.js').then(m => m.openShotImport(b)).catch(e => toast('Could not open the import: ' + (e.message || e))) }, '⬆ Import shot list…')),
     shots.length
-      ? (grouped ? groups.map(([n, list]) => h('div', { class: 'shot-group' }, h('h4', null, n ? label(n) : 'Unsorted'), h('div', { class: 'checklist' }, list.map(row)))) : h('div', { class: 'checklist' }, shots.map(row)))
+      ? (grouped ? groups.map(([n, list]) => h('div', { class: 'shot-group' }, h('h4', null, n ? [label(n), dots && dots(n)] : 'Unsorted'), h('div', { class: 'checklist' }, list.map(row)))) : h('div', { class: 'checklist' }, shots.map(row)))
       : h('p', { class: 'muted small' }, 'List the shots you need and tick them off on the day. Import a shot list to fill the stripboard from it at the same time.'),
     h('div', { class: 'row-edit' }, input, h('button', { class: 'btn ghost small', onclick: add }, 'Add')));
 }

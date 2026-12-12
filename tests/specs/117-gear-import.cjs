@@ -210,8 +210,8 @@ const ODD_XLSX = zip({
   await seed(C.page, []);
   r = await run(C.page, path.join(FIX, 'gear-spreadsheet-template.xlsx'));
   const fx3 = byName(r.gear, 'Sony FX3 Main camera');
-  ok('spreadsheet template (.xlsx): what it is worth now is the value, and what was paid is the price paid (Paid (each)); where it was bought is skipped; the room is where it is',
-    same(r.cols, { 'Item description': 'name', 'Make/Model': 'model', 'Serial number/ID': 'serial', 'Date purchased': 'purchased', 'Where purchased': '', 'Purchase price': 'price', 'Estimated current value': 'value', Room: 'location', Notes: 'notes' }) && r.sum === 'Adds 7.' && r.gear.length === 7 && fx3.value === 3200 && fx3.purchased === '2023-09-12' && fx3.location === 'Office' && fx3.serial === 'FX3-5567120' && fx3.notes === 'Cage, top handle and XLR unit' && byName(r.gear, 'Sigma 24-70mm f/2.8 DG DN Art Standard zoom').serial === '56120044', JSON.stringify(r.cols) + r.sum + JSON.stringify(fx3));
+  ok('spreadsheet template (.xlsx): what it is worth now is the value, not what was paid; where it was bought is skipped; the room is where it is',
+    same(r.cols, { 'Item description': 'name', 'Make/Model': 'model', 'Serial number/ID': 'serial', 'Date purchased': 'purchased', 'Where purchased': '', 'Purchase price': '', 'Estimated current value': 'value', Room: 'location', Notes: 'notes' }) && r.sum === 'Adds 7.' && r.gear.length === 7 && fx3.value === 3200 && fx3.purchased === '2023-09-12' && fx3.location === 'Office' && fx3.serial === 'FX3-5567120' && fx3.notes === 'Cage, top handle and XLR unit' && byName(r.gear, 'Sigma 24-70mm f/2.8 DG DN Art Standard zoom').serial === '56120044', JSON.stringify(r.cols) + r.sum + JSON.stringify(fx3));
 
   /* ============================== a workbook built here, for the corners of the format ============================== */
   const odd2 = await C.page.evaluate(async b64 => {
