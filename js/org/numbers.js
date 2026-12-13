@@ -131,6 +131,7 @@ export function formatSheet(T, after = () => {}) {
   year.onchange = () => { restart.disabled = !year.checked; if (!year.checked) restart.checked = false; show(); };
   const digits = h('select', { id: 'org-num-pad', onchange: () => show() }, Array.from({ length: PAD.max - PAD.min + 1 }, (_, i) => PAD.min + i).map(n => h('option', { value: n, selected: n === pad(bl) }, String(n))));
   const next = h('input', { id: 'org-num-next', type: 'number', min: 1, step: 1, inputMode: 'numeric', placeholder: 'As it is', 'aria-describedby': 'org-num-next-hint' });
+  const qnext = h('input', { id: 'org-num-qnext', type: 'number', min: 1, step: 1, inputMode: 'numeric', placeholder: 'As it is', 'aria-describedby': 'org-num-next-hint' });
   const sample = h('p', { class: 'small', 'aria-live': 'polite' });
   const now = () => ({ ...bl, quotePrefix: qp.value, invoicePrefix: ip.value, numYear: year.checked, numYearly: year.checked && restart.checked, numPad: Number(digits.value) });
   const show = () => { sample.textContent = 'Your next invoice will look like ' + format(now(), 'invoice', Number(next.value) || 1, y) + '.'; };
@@ -140,14 +141,15 @@ export function formatSheet(T, after = () => {}) {
     h('label', { class: 'check', for: 'org-num-year' }, year, h('span', null, 'Put the year in each number')),
     h('label', { class: 'check', for: 'org-num-yearly' }, restart, h('span', null, 'Start again at 1 each year')),
     box('org-num-pad', 'Digits', digits),
-    box('org-num-next', 'Next invoice number', next), h('p', { class: 'muted small', id: 'org-num-next-hint' }, 'Only to move it on (for example to follow your old invoices). It can never go back to a number already handed out.'),
+    h('div', { class: 'grid2' }, box('org-num-qnext', 'Next quote number', qnext), box('org-num-next', 'Next invoice number', next)), h('p', { class: 'muted small', id: 'org-num-next-hint' }, 'Only to move it on (for example to follow your old invoices). It can never go back to a number already handed out.'),
     sample,
     h('div', { class: 'actions' }, act(F, 'Save', async () => {
       const v = now();
-      if (next.value !== '') {
-        const n = Number(next.value); if (!Number.isInteger(n) || n < 1) { next.focus(); throw said('The next number is a whole number from 1.'); }
-        try { await ask(T, { kind: 'invoice', set: n - 1, ...yearKey(v, y) }); }
-        catch (e) { if (e && e.code === 'bad-request') { next.focus(); throw said('That number has been handed out already: numbers never go back.'); } throw e; }
+      for (const [kind, inp] of [['quote', qnext], ['invoice', next]]) {   // (the next quote number too: B4c, after review)
+        if (inp.value === '') continue;
+        const n = Number(inp.value); if (!Number.isInteger(n) || n < 1) { inp.focus(); throw said('The next number is a whole number from 1.'); }
+        try { await ask(T, { kind, set: n - 1, ...yearKey(v, y) }); }
+        catch (e) { if (e && e.code === 'bad-request') { inp.focus(); throw said(`That ${kind} number has been handed out already: numbers never go back.`); } throw e; }
       }
       store.update(d => { d.billing = { ...(d.billing || {}), quotePrefix: v.quotePrefix, invoicePrefix: v.invoicePrefix, numYear: v.numYear, numYearly: v.numYearly, numPad: v.numPad, updatedAt: Date.now() }; });
       toast('The number format is saved.'); F.close(); after();
