@@ -4021,8 +4021,12 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   **Off for the whole team (owner's decision, spec 292).** An admin may turn calendar links off for the team (the
   feed card's **For the whole team**, drawn for admins only). The choice is sent as `{ do: 'team', off, at, sig }`,
   signed by the admin's device with the purpose `SIGN.feeds` over `{ t, off, at }` (as the keeping choices are,
-  `keeping.mjs`); an `at` not newer than the kept one is refused `replay`. The server keeps it in the kv as `feedset`
-  `{ off, at }` (cleared with the feeds when the team is deleted). Turned off, it deletes every row of `feeds` at once,
+  `keeping.mjs`). The last choice the server takes stands, whatever each device's clock says (two admins' devices, or
+  one a few minutes fast, never block each other): `at` is checked only to be within five minutes of the server's clock
+  (`TEAM_SKEW`; `clock`, 409, otherwise, which the device words as its clock being wrong, so one far off cannot block
+  every later change), and a choice sent again within that time is refused `replay` by its signature. The server keeps
+  it in the kv as `feedset` `{ off, at, seen }` (`at` the server's time; `seen` the signatures and dates taken within
+  the five minutes; cleared with the feeds when the team is deleted). Turned off, it deletes every row of `feeds` at once,
   refuses `on`, `renew` and `put` with `feeds-off` (409; `off` and a look still answer), and serves no feed (`calGet`
   not-found); every look says `teamOff: true`, and the card says the team's admin has turned calendar links off, shows
   no Turn on, and the device forgets the address (its watcher too, on `feeds-off`). Allowed again, nothing comes back

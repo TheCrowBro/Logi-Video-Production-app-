@@ -416,6 +416,7 @@ export const ERR = freeze({
   devices: 409, 'too-new': 409, 'other-team': 409, 'not-invited': 403, invited: 409, member: 409, self: 409, expired: 410,
   'in-team': 409, removed: 403, ended: 410,
   banned: 403, // the weekly licence check (§10.13): this sign-in may not sign in to any team until the owner lifts it
+  clock: 409, // a signed choice dated too far from the server's clock (the team's calendar-links switch): the device's clock is wrong
   'feeds-off': 409, // the team's admin turned calendar links off for the whole team: no feed is turned on or written (B4c, owner's decision)
   'digest-off': 409, // the email summary is switched off for now (ORG_DIGESTS_PER_DAY 0): it cannot be turned on (B1, idea 19)
 });

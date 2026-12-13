@@ -12,7 +12,7 @@
 // FEED.bytes at most. These are methods of the Team object (team.mjs adds them to its prototype), and the Worker's
 // handler for the public address, kept here so the team's own file changes little.
 // The team's admin may turn calendar links off for the whole team (an owner's decision, after B4c): the choice is sent
-// signed by an admin's device (as the keeping choices are: keeping.mjs), kept in the kv as `feedset` { off, at }, and
+// signed by an admin's device (as the keeping choices are: keeping.mjs), kept in the kv as `feedset` { off, at, seen }, and
 // while it is off every feed of the team is deleted, none can be turned on or written, and none is served. Turned on
 // again, people may opt in again; nothing comes back by itself.
 import { now, limit, refuse, team as inTeam, no, dayOf, untilTomorrow } from './secrets.mjs';
@@ -20,6 +20,7 @@ import { FEED } from '../../js/org/proto.js';
 import { b64u, utf8, verify as verifySig } from '../../js/org/keys.js';
 
 const MID = /^m_[A-Za-z0-9_-]{16}$/;
+const TEAM_SKEW = 5 * 60e3;   // how far from the server's clock an admin's calendar-links choice may be dated
 const KH = /^[A-Za-z0-9_-]{43}$/;
 const BAD_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/;
 const hashOf = async k => b64u.enc(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8('vdex-org feed v1\n' + k))));
@@ -53,7 +54,9 @@ export const feedOps = {
   // makes them the feed's choice, and without it a put with another choice is refused `conflict` with the feed's own.
   // `teamOff` (every answer): the team's admin has turned calendar links off. { do: 'team', off, at, sig }, an admin's
   // device, signed over { t, off, at } with the purpose `feeds`: turns them off (every feed of the team deleted) or on
-  // again; an older choice than the one kept (its `at`) is refused `replay`.
+  // again. The last one the server takes stands, whatever each device's clock says: `at` is only checked to be within
+  // TEAM_SKEW of the server's clock (`clock` otherwise, so a device far off cannot block the next change), and a choice
+  // sent again in that time is refused `replay` (`seen`: the signatures taken within it). `at` kept: the server's time.
   feedsOff() { const s = this.kv('feedset'); return !!(s && s.off); },
   async op_feed(b, x) {
     const me = this.count(this.device(x)); this.feedTable();
@@ -65,8 +68,10 @@ export const feedOps = {
       if (!me.admin) refuse('forbidden');
       if (typeof b.off !== 'boolean' || !isInt(b.at) || typeof b.sig !== 'string' || Object.keys(b).some(k => !['do', 'off', 'at', 'sig'].includes(k))) refuse('bad-request');
       if (!(await verifySig(me.sign, 'feeds', { t: this.tid, off: b.off, at: b.at }, b.sig))) refuse('forbidden');
-      const was = this.kv('feedset'); if (was && b.at <= was.at) refuse('replay');
-      this.put('feedset', { off: b.off, at: b.at });
+      const t = now(); if (Math.abs(b.at - t) > TEAM_SKEW) refuse('clock');
+      const was = this.kv('feedset'), seen = (was && Array.isArray(was.seen) ? was.seen : []).filter(x => Math.abs(x.at - t) <= TEAM_SKEW);
+      if (seen.some(x => x.sig === b.sig)) refuse('replay');
+      this.put('feedset', { off: b.off, at: t, seen: [...seen, { at: b.at, sig: b.sig }].slice(-50) });
       if (b.off) this.sql.exec('DELETE FROM feeds');   // (every feed of the team, at once: none comes back when they are allowed again)
       return answer(row());
     }

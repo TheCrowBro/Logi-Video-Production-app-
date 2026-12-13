@@ -63,6 +63,18 @@ const CAL = (s = 'Booked') => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Vdex/
     ok('allowed again: nothing comes back by itself (each feed is still off)', allow.status === 200 && allow.body.feed.teamOff === undefined && look2.body.feed.on === false && look2.body.feed.teamOff === undefined && !(await org.peek({ team: ada.tid })).count.feeds, J([allow.status, allow.body, look2.body]));
     const again = await bea.api('POST', T + '/feed', { do: 'on' }), put = await bea.api('POST', T + '/feed', { do: 'put', text: CAL('bea again') });
     ok('…and each person may turn theirs on again', again.status === 200 && put.status === 200 && (await get(again.body.k, '10.66.0.6')).status === 200, J([again.status, put.status]));
+
+    // The order is the server's, not each device's clock: an admin's device a few minutes fast does not block a change from
+    // a device with the right time; one far off the server's clock is refused (clock), so it cannot block every later one.
+    const fastB = await signed(ada, true, org.now() + 4 * 60e3), fast = await ada.api('POST', T + '/feed', fastB);
+    const right = await ada.api('POST', T + '/feed', await signed(ada, false, org.now()));
+    ok('a choice from a device a few minutes fast is taken, and one from a device with the right time right after it is too (not refused as replay)', fast.status === 200 && fast.body.feed.teamOff === true && right.status === 200 && right.body.feed.teamOff === undefined, J([fast.status, fast.body, right.status, right.body]));
+    const ahead = await ada.api('POST', T + '/feed', await signed(ada, true, org.now() + 365 * 864e5)), behind = await ada.api('POST', T + '/feed', await signed(ada, true, org.now() - 20 * 60e3));
+    const after = await ada.api('POST', T + '/feed', await signed(ada, true, org.now()));
+    ok('a choice dated far from the server\'s clock (a year ahead, or twenty minutes old) is refused (clock), and does not block the next', ahead.status === 409 && ahead.body.error === 'clock' && behind.status === 409 && behind.body.error === 'clock' && after.status === 200 && after.body.feed.teamOff === true, J([ahead.status, ahead.body, behind.status, behind.body, after.status, after.body]));
+    await ada.api('POST', T + '/feed', await signed(ada, false, org.now() + 1));
+    const twice = await ada.api('POST', T + '/feed', fastB);
+    ok('…and a signed choice sent again while still near the server\'s clock is still refused (replay)', twice.status === 409 && twice.body.error === 'replay' && (await bea.api('GET', T + '/feed')).body.feed.teamOff === undefined, J([twice.status, twice.body]));
   } catch (err) {
     ok('the server part ran without crashing — ' + ((err && err.stack) || err), false);
   } finally {

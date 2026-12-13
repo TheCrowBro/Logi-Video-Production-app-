@@ -76,6 +76,7 @@ const SERVER_WORDS = {
   'mail-cap': () => 'Vdex has sent all the emails it can for this just now. Try again tomorrow, or make a join link instead.',
   'digest-off': () => 'Vdex is not sending email summaries just now.',
   'feeds-off': () => 'The team’s admin has turned calendar links off for the whole team.',
+  clock: () => 'This device’s clock is too far from the right time. Set the date and time to automatic, then try again.',
   code: () => 'That code is not right. Check the email and type it again.',
   tries: () => 'That was too many wrong codes. Ask for a new code.',
   head: () => 'Someone else changed the team at the same moment. Try again.',
