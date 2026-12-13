@@ -49,6 +49,12 @@ privacy policy and terms (`NAV` and the footer in `tools/build-crowmade.mjs`). T
 and Easy Game Server (once Valheim Easy Server, page /game-server/). When a session starts a new app, the site gets its card
 as soon as the app has an address people can open. Keep each page to what is true and live now: say "coming soon" for what isn't.
 
+**Visitor stats: sites yes, apps no.** The owner (13 December 2026): "We should have visitor stats for site use not for any data
+in apps." Cloudflare Web Analytics is injected automatically across the crowmade.app zone (and laurenceofcinema.com): keep it on the
+website pages, and keep it off every app (vdex., tourbook., budgie.crowmade.app and any new one). An app's Worker keeps it off by
+sending `Cache-Control: no-cache, no-transform` on its HTML (Cloudflare never injects into no-transform responses); the API token
+cannot change the zone's analytics rules.
+
 Who publishes what on crowmade.app:
 
 - The home page, `/vdex/` and `/valheim/`: this repository, `crowmade/`, published only by `tools/deploy-crowmade.sh` (point 4
