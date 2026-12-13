@@ -62,7 +62,7 @@ const names = d => d.page.evaluate(() => (O.store.db.rateCards || []).map(c => c
     await B.joinTeam(org, a, b, 'bea.rates@example.com', ['bookings', 'money']);
     await B.joinTeam(org, a, c, 'cy.rates@example.com', ['bookings', 'crew']);
     const ready = await a.page.evaluate(() => O.wait(async () => { await O.sync.pull(O.team); return O.team.plansReady && [...O.team._.devs.values()].map(d => d.reads); }, 15000));
-    ok('every device says it reads rate cards (reads 5, PLAN_READS): the team is ready for them', Array.isArray(ready) && ready.length === 3 && ready.every(r => r === 5), ready);
+    ok('every device says it reads rate cards (reads 5, PLAN_READS): the team is ready for them', Array.isArray(ready) && ready.length === 3 && ready.every(r => r >= 5), ready);   // (PLAN_READS; this build says VALUE_READS, 6, which is above it)
 
     await a.page.evaluate(async () => { O.store.update(d => { d.rateCards.push({ id: 'rc1', name: 'TEAM-SECRET Standard', currency: 'GBP', tax: 20, isDefault: true, defAt: Date.now(), clients: [], rows: [{ id: 'r1', what: 'role', ref: 'Camera operator', day: 650 }], updatedAt: Date.now() }); }); await O.settle(); });
     const onA = await a.page.evaluate(() => { const x = O.team._, r = x.rows.get(x.ridKey.get('rcard:rc1')); return { left: O.team.pending().n, row: r && r.ok ? r.body.name : null, scope: r && r.s }; });
