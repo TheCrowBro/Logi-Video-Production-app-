@@ -41,7 +41,10 @@ export const webcalOf = address => address.replace(/^https?:/, 'webcal:');
 /* ------------------------------------------------ what it says ------------------------------------------------ */
 const pad2 = n => String(n).padStart(2, '0');
 const utc = d => d.getUTCFullYear() + pad2(d.getUTCMonth() + 1) + pad2(d.getUTCDate()) + 'T' + pad2(d.getUTCHours()) + pad2(d.getUTCMinutes()) + '00Z';
-const local = (day, clock) => { const [y, m, d] = day.split('-').map(Number), [hh, mm] = clock.split(':').map(Number); return new Date(y, m - 1, d, hh, mm); };
+// A booking's day and clock time as a wall-clock time, kept in a Date's UTC fields so no device's zone moves it, and
+// written floating (no Z): a calendar shows it at the time the booking says, as the app does (B4c, after review).
+const local = (day, clock) => { const [y, m, d] = day.split('-').map(Number), [hh, mm] = clock.split(':').map(Number); return new Date(Date.UTC(y, m - 1, d, hh, mm)); };
+const floating = d => utc(d).slice(0, -1);
 const nextDay = day => { const [y, m, d] = day.split('-').map(Number), t = new Date(Date.UTC(y, m - 1, d + 1)); return t.getUTCFullYear() + '-' + pad2(t.getUTCMonth() + 1) + '-' + pad2(t.getUTCDate()); };
 const dateOnly = day => day.replace(/-/g, '');
 const lowOf = v => String(v || '').trim().toLowerCase();
@@ -89,7 +92,7 @@ export function icsOf({ items = [], holds = [] }, fields = blankFields(), { name
   for (const e of items) {
     if (e.end < t0) continue;
     const lines = ['BEGIN:VEVENT', 'UID:' + e.uid, 'DTSTAMP:' + stamp];
-    if (e.start) { const a = local(e.day, e.start); let b = local(e.end, e.finish || e.start); if (b <= a) b = new Date(a.getTime() + (e.finish ? 86400e3 : 3600e3)); if (e.finish && b - a > 86400e3 * 62) b = new Date(a.getTime() + 3600e3); lines.push('DTSTART:' + utc(a), 'DTEND:' + utc(b)); }
+    if (e.start) { const a = local(e.day, e.start); let b = local(e.end, e.finish || e.start); if (b <= a) b = new Date(a.getTime() + (e.finish ? 86400e3 : 3600e3)); if (e.finish && b - a > 86400e3 * 62) b = new Date(a.getTime() + 3600e3); lines.push('DTSTART:' + floating(a), 'DTEND:' + floating(b)); }
     else lines.push('DTSTART;VALUE=DATE:' + dateOnly(e.day), 'DTEND;VALUE=DATE:' + dateOnly(nextDay(e.end)));
     lines.push('SUMMARY:' + icsText(fields.title && e.title ? e.title : 'Booked'));
     if (fields.place && e.place) lines.push('LOCATION:' + icsText(e.place));
