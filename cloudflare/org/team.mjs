@@ -527,6 +527,7 @@ export class Team {
           tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', body.mid); this.dropShares(body.mid); });
           after.push(() => this.bye(a => a.mid === body.mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: 'removed' }));
+          tx.push(() => feedForget(this, body.mid)); // (their calendar feed goes with them, as a removed member's: B4c, after review)
         } else if (op === 'uninvite' || op === 'lapse') {
           const m = st.members[body.mid];
           if (op === 'lapse' && !(t > m.exp)) refuse('bad-entry', { why: 'time' }); // the server's own clock is past it too

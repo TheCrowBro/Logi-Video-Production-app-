@@ -78,6 +78,15 @@ const CAL = (s = 'Booked') => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Vdex/
     const rm = await ada.post('remove', { mid: cy.mid }); await ada.sync();
     const after = await get(cyOn.body.k, '10.81.0.2'), left = await org.peek({ team: ada.tid });
     ok('a member removed from the team: their feed is deleted with them', rm.status === 200 && after.status === 404 && left.count.feeds === 0, J([rm.status, after.status, left.count.feeds]));
+    // a guest whose time runs out (B2's lapse): their feed goes at once, as a removed member's does, not only when it is next read
+    const gprep = await ada.api('POST', T + '/invite/prepare', { email: 'gus.feed@example.com', role: 'guest' }), gmid = 'm_' + require('crypto').randomBytes(12).toString('base64url').slice(0, 16);
+    const ginv = await ada.post('invite', { mid: gmid, ah: gprep.body.ah, pages: ['bookings'], exp: org.now() + 14 * 86400e3, role: 'guest', until: org.now() + 2 * 86400e3 });
+    const gus = await org.person('gus.feed@example.com'); await gus.signIn('join'); await gus.join(ada.tid, gmid); await ada.sync(); await ada.admit(gus.req, 'admin'); await gus.joined(); await gus.sync();
+    const gOn = await gus.api('POST', T + '/feed', { do: 'on' }), gPut = await gus.api('POST', T + '/feed', { do: 'put', text: CAL('gus') });
+    const gBefore = (await org.peek({ team: ada.tid })).count.feeds;
+    await org.skew(3 * 86400e3 + 120e3); await ada.signIn('join'); await ada.sync();   // (the clock is set, not moved by: a day already)
+    const lapse = await ada.post('lapse', { mid: gmid }), gAfter = (await org.peek({ team: ada.tid })).count.feeds;
+    ok('a guest whose time ran out: their feed is deleted as they go, before anything reads it', ginv.status === 200 && gOn.status === 200 && gPut.status === 200 && gBefore === 1 && lapse.status === 200 && gAfter === 0, J([ginv.status, gOn.status, gPut.status, gBefore, lapse.status, gAfter]));
     const off2 = await startOrg({ root: ROOT, vars: {} }), dark = await off2.fetch('/org/cal/' + ada.tid + '/' + k, { raw: true }); await off2.stop();
     ok('with ORG unset, the address answers 503 not-ready like every /org address', dark.status === 503);
   } catch (err) {
