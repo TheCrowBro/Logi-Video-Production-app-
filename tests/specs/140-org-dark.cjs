@@ -141,7 +141,7 @@ async function everywhere(d) {
     const until = async (fn, ms = 4000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(100)) if (fn()) return true; return false; };
     st.upsert('bookings', { id: 'own1', title: 'A wedding of my own', date: day, status: 'Enquiry', crew: [], gear: [], kits: [] });
     st.upsert('gear', { id: 'own-g1', name: 'A camera of my own', category: 'Camera', brand: 'Sony' });
-    for (let i = 0; i < 9; i++) { window.logiGo(i); await wait(250); for (const x of document.querySelectorAll('#app details')) x.open = true; await wait(80); }
+    for (let i = 0, n = window.logiShell.tabs().length; i < n; i++) { window.logiGo(i); await wait(250); for (const x of document.querySelectorAll('#app details')) x.open = true; await wait(80); }
     window.logiGo('bookings'); await wait(200); (await import('./js/pages/bookings.js')).openBooking('own1'); await wait(250);
     (await import('./js/pages/bookings.js')).openBooking('own1', { view: 'callsheet' }); await wait(250);
     await closeAll();

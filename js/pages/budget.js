@@ -8,7 +8,7 @@
 // Fetched and parsed only when the section is first opened (js/app.js), with its own stylesheet. Nothing here goes
 // online. Receipt photos are shrunk and kept on this device only (IndexedDB, with the rest of Vdex's own storage,
 // erased with it): never synced, backed up or sent; the cost itself says that it has one.
-import { h, sheet, toast, empty, fmtShort, moreButton, announce } from '../util.js';
+import { h, sheet, toast, fmtShort, announce } from '../util.js';
 import * as U from '../util.js';
 import * as store from '../store.js';
 import { db, update, upsert, remove, subscribe } from '../store.js';
@@ -25,6 +25,10 @@ await new Promise(res => {
 });
 
 const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
+// Names newer than the start-up files of a page still running an older build (tools/compat-any.mjs): each behind a
+// test of its own. Without More, its tools are plain buttons; without budgetAllowed, the rule it follows (links').
+const moreButton = (items, o) => (U.moreButton ? U.moreButton(items, o) : h('div', { class: 'actions' }, items.map(i => h('button', { class: 'btn ghost small', type: 'button', onclick: i.onclick }, i.label))));
+const allowed = () => (store.budgetAllowed ? store.budgetAllowed() : store.linksAllowed());
 const S = { period: 'month', year: null, open: new Set(['left']), root: null, allowed: null };
 const f = () => C.settingsOf(db);
 const m = n => fmtMoney(n);
@@ -250,7 +254,7 @@ function locked(root) {
       missing ? h('p', { class: 'small muted' }, 'Check the internet connection.') : h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => store.requireLicence('budget') }, 'Get a licence')),
       h('p', { class: 'small muted' }, 'Your quotes, invoices and the Money overview (Bookings → More → Money) keep working without it.'))));
 }
-const allowedNow = () => (store.budgetAllowed() ? 'yes' : store.licenceMissing() ? 'missing' : 'no');
+const allowedNow = () => (allowed() ? 'yes' : store.licenceMissing() ? 'missing' : 'no');
 // The licence decides what the page shows: drawn again when that changes (a sign-in, the trial's end, the check
 // arriving a moment after the start).
 subscribe(reason => { if (reason !== 'licence' || !S.root) return; if (!S.root.isConnected) { S.root = null; return; } if (allowedNow() !== S.allowed) redraw(); });
