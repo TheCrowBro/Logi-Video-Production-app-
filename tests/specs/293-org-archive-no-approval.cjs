@@ -1,7 +1,8 @@
 // Vdex for Organisations, approvals (B4b, idea 3; docs/organisations-design.md §15.15), an owner's decision: moving a
 // booking to Archived never needs approval, as Cancelled never does, from the editor, the stage tabs (a write the gate
 // sees), a bulk change or a project's archive sheet. Every other stage asks as before, and a booking archived without
-// approval cannot be brought back past Confirmed without it (the way round the rule stays shut).
+// approval cannot be brought back past Confirmed without it (the way round the rule stays shut). Only once every device
+// runs this build: one on the build before would let an archived booking out past Confirmed, so until then it asks.
 const path = require('path');
 const { chromium } = require('playwright');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1500) : ''));
@@ -64,6 +65,26 @@ const B = require(path.join(REPO, 'tests/org-browser.cjs'));
     ok('a booking kept past Confirmed, archived, goes back to Delivered freely', r.now.c0 === 'Delivered', r.now);
     ok('one archived from Quoted cannot be brought back to Confirmed or past it without approval (put back to Archived; bulk holds it; the editor asks)', r.now.q1 === 'Archived' && r.back.held === true && r.back.ed === true, [r.now, r.back]);
     ok('asked from Archived and approved, it moves to Confirmed; archived again, it stays Archived (the approval is not carried out twice)', r.back.approvedTo === 'Confirmed' && r.back.rearchived === 'Archived', r.back);
+
+    /* ---- only once every device runs this build: one still on the build before lets a booking out of Archived freely ---- */
+    const b = await B.device(browser);
+    await B.joinTeam(org, a, b, 'bea.archappr@example.com', ['bookings']);
+    await b.page.evaluate(async () => { const x = O.team._, rid = 'dev:' + x.me.did, row = x.rows.get(x.ridKey.get(rid)), body = { ...row.body, reads: 5, updatedAt: Date.now() };
+      x.local.set(rid, { body, text: x.sync.text('dev', body), base: { ver: row.ver, body: row.body }, at: Date.now() }); (await import('./js/org/outbox.js')).record(O.team, rid); await O.settle(); });
+    const old = await a.page.evaluate(async () => {
+      const P = await import('./js/org/approvals.js'), Bk = await import('./js/org/bulk.js'), T = O.team, s = id => O.store.byId('bookings', id).status;
+      await O.wait(async () => { await O.sync.pull(T); return [...T._.devs.values()].some(d => d.reads === 5) && !T.valuesReady; }, 15000);
+      O.store.update(d => { d.bookings.push({ id: 'o1', title: 'Booking o1', date: '2031-05-01', status: 'Quoted', updatedAt: Date.now() }, { id: 'o2', title: 'Booking o2', date: '2031-05-02', status: 'Quoted', updatedAt: Date.now() }); });
+      await O.settle(); await P.refresh(T); await O.settle();
+      const was = O.store.byId('bookings', 'o1'), ed = P.beforeSave(T, { ...was, status: 'Archived' }, was, () => {}, () => {});
+      document.querySelectorAll('.sheet').forEach(x => x.remove());
+      O.store.update(d => { const x = d.bookings.find(y => y.id === 'o1'); x.status = 'Archived'; x.updatedAt = Date.now(); }); await O.settle();
+      const arch = await Bk.run(T, [O.store.byId('bookings', 'o2')], Bk.BOOKINGS.archive.step(T, {}), { settleMs: 5000 });
+      await O.settle();
+      return { ready: T.valuesReady, ed, arch: arch.map(x => [x.state, x.why || '']), o1: s('o1'), o2: s('o2') };
+    });
+    ok('while a device of the team is on the build before, moving a booking to Archived asks for approval (that build would let it out of Archived past Confirmed): the editor asks, a write is put back, a bulk Archive leaves it alone',
+      old.ready === false && old.ed === true && old.o1 === 'Quoted' && old.arch[0][0] === 'skipped' && /approval/i.test(old.arch[0][1]) && old.o2 === 'Quoted', old);
   } catch (e) { ok('ran without crashing: ' + (e && e.stack || e), false); }
   finally { await browser.close().catch(() => {}); if (org) await org.stop(); }
 })();

@@ -3897,12 +3897,17 @@ stay, written from then on by an admin or member only.
   booking's team-readable part: a freelancer the booking is shared with would learn something of its money. So costs
   approval holds only where Money is held, and is shown, not stopped, otherwise.
 - **Archived never needs approval** (an owner's decision, spec 293), as Cancelled never does: from the editor, a stage
-  tab, a bulk change or a project's archive sheet a booking moves to Archived at once (`FREE` in approvals.js; bulk's
-  Archive asks `held` nothing). So the rule cannot be got round, a booking archived without passing approval (no
+  tab, a bulk change or a project's archive sheet a booking moves to Archived at once (`FREE` in approvals.js; `held`
+  says no to bulk's Archive). So the rule cannot be got round, a booking archived without passing approval (no
   approved request of its own, not `kept`: `passed`) counts as before Confirmed: bringing it back to Confirmed or past
   it asks (the editor offers Ask for approval, `from: 'Archived'`), and `gate` puts it back to Archived until approved.
   One archived from past Confirmed is marked `approval: 'kept'` as it is written, so it may come back freely and an
   approval it named is not carried out on it again. An archived booking is never listed as set without approval.
+  The rule depends on every device being on this build: the build before lets a booking out of Archived to any later
+  stage without asking, and a record that arrives is never gated, so a booking archived freely could be brought past
+  Confirmed there. So Archived is free only once every admin's and member's device says it reads `VALUE_READS`
+  (`free()`, `T.valuesReady`); until then moving a booking to Archived asks as every stage past Confirmed does, and a
+  bulk Archive leaves such a booking alone (spec 293).
 - **A request** is a record of its own, `appr:<id>` under the team's key: `{ id, what, ref, mid, dept, want, from, about,
   steps: [{ id, op, mid, did, at, note, hn, sig }] }`. `ref` names the booking or the time-off span; no title is in it,
   and no sign of money: a booking's request is `what: 'confirm'` whether the stage or its costs asked for it (a freelancer

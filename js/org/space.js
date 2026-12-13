@@ -184,7 +184,7 @@ function makeTeam(x) {
     // Only once every admin's and member's device of the team says it reads them (B2, December; shares.js).
     // May an item's maintenance costs be written (gmoney, B3 idea 15)? Only once every admin's and member's device says it reads them.
     get gearReady() { return gearReady(x); },
-    get valuesReady() { return valuesReady(x); },   // (an item's value and price may go to its money part)
+    get valuesReady() { return valuesReady(x); },   // (an item's value and price may go to its money part; Archived needs no approval: approvals.js free)
     get plansReady() { return plansReady(x); },   // (projects, templates, a person's days, approvals and rate cards may be written: B4)
     get apprReady() { return plansReady(x) || plansKept(x); },   // (a person's days and approvals once the rule is set: B4b review)
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
