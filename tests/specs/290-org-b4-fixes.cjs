@@ -1,6 +1,6 @@
 // Vdex for Organisations, batch B4 after its joint review (docs/organisations-design.md §15.14 to §15.16): a calendar
 // feed counts time off once it is approved (and a span marked busy either way); freelancers and guests have their own
-// feed card; a bulk change reports bookings the approval rule holds back as left alone (archiving needs no approval); a template
+// feed card; a bulk change or a project's archive reports bookings the approval rule holds back as left alone; a template
 // made without names carries none in its money lines; a project's invoiced total leaves void invoices out. Each part a
 // check that failed before its fix.
 const path = require('path');
@@ -77,7 +77,7 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
       return { arch: arch.map(r => [r.item.id, r.state, r.why || '']), stat: stat.map(r => [r.item.id, r.state, r.why || '']), now: { q1: s('q1'), q2: s('q2'), c1: s('c1') } };
     });
     const st = (l, id) => (l.find(r => r[0] === id) || [])[1], why = (l, id) => (l.find(r => r[0] === id) || [])[2];
-    ok('archiving a Quoted booking where moving past Confirmed needs approval: archived, and reported done (Archived never needs approval: an owner\'s decision, spec 293)', st(bulk.arch, 'q1') === 'done' && bulk.now.q1 === 'Archived', bulk);
+    ok('archiving a Quoted booking where moving past Confirmed needs approval: reported left alone, "needs approval", and it stays Quoted', st(bulk.arch, 'q1') === 'skipped' && /approval/i.test(why(bulk.arch, 'q1')) && bulk.now.q1 === 'Quoted', bulk);
     ok('…one already past Confirmed is archived, and reported done', st(bulk.arch, 'c1') === 'done' && bulk.now.c1 === 'Archived', bulk);
     ok('a bulk Change status to Confirmed is reported left alone too, never done', st(bulk.stat, 'q2') === 'skipped' && /approval/i.test(why(bulk.stat, 'q2')) && bulk.now.q2 === 'Quoted', bulk);
 

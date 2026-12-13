@@ -11,13 +11,9 @@
 // feed is stopped after FEED.missesHour in an hour, and a member writes their feed at most FEED.putsDay times a day,
 // FEED.bytes at most. These are methods of the Team object (team.mjs adds them to its prototype), and the Worker's
 // handler for the public address, kept here so the team's own file changes little.
-// The team's admin may turn calendar links off for the whole team (an owner's decision, after B4c): the choice is sent
-// signed by an admin's device (as the keeping choices are: keeping.mjs), kept in the kv as `feedset` { off, at }, and
-// while it is off every feed of the team is deleted, none can be turned on or written, and none is served. Turned on
-// again, people may opt in again; nothing comes back by itself.
 import { now, limit, refuse, team as inTeam, no, dayOf, untilTomorrow } from './secrets.mjs';
 import { FEED } from '../../js/org/proto.js';
-import { b64u, utf8, verify as verifySig } from '../../js/org/keys.js';
+import { b64u, utf8 } from '../../js/org/keys.js';
 
 const MID = /^m_[A-Za-z0-9_-]{16}$/;
 const KH = /^[A-Za-z0-9_-]{43}$/;
@@ -38,7 +34,6 @@ const state = r => ({ on: !!r, at: r ? r.at : 0, size: r && r.text ? utf8(r.text
 const fieldsOk = v => Array.isArray(v) && v.length <= FEED.fields.length && v.every(f => FEED.fields.includes(f)) && new Set(v).size === v.length;
 const fieldsText = v => JSON.stringify(FEED.fields.filter(f => v.includes(f)));
 function fieldsOf(text) { try { const v = JSON.parse(text); return fieldsOk(v) ? v : []; } catch { return []; } }
-const isInt = v => Number.isSafeInteger(v);
 
 export const feedOps = {
   feedTable() {
@@ -51,26 +46,11 @@ export const feedOps = {
   // the new secret (shown once, to this device: the server keeps only its hash); { do: 'put', text } the feed's text;
   // { do: 'off' } deletes it (never refused). `fields` (on, put): the names of what it shows; with a put, `set: true`
   // makes them the feed's choice, and without it a put with another choice is refused `conflict` with the feed's own.
-  // `teamOff` (every answer): the team's admin has turned calendar links off. { do: 'team', off, at, sig }, an admin's
-  // device, signed over { t, off, at } with the purpose `feeds`: turns them off (every feed of the team deleted) or on
-  // again; an older choice than the one kept (its `at`) is refused `replay`.
-  feedsOff() { const s = this.kv('feedset'); return !!(s && s.off); },
   async op_feed(b, x) {
     const me = this.count(this.device(x)); this.feedTable();
     const row = () => this.one('SELECT mid, kh, text, at, day, n, fields FROM feeds WHERE mid = ?', me.mid);
-    const answer = r => ({ feed: { ...state(r), ...(this.feedsOff() ? { teamOff: true } : {}) } });
-    if (b.do === undefined) return answer(row());
-    if (b.do === 'off') { this.sql.exec('DELETE FROM feeds WHERE mid = ?', me.mid); return answer(null); }
-    if (b.do === 'team') {
-      if (!me.admin) refuse('forbidden');
-      if (typeof b.off !== 'boolean' || !isInt(b.at) || typeof b.sig !== 'string' || Object.keys(b).some(k => !['do', 'off', 'at', 'sig'].includes(k))) refuse('bad-request');
-      if (!(await verifySig(me.sign, 'feeds', { t: this.tid, off: b.off, at: b.at }, b.sig))) refuse('forbidden');
-      const was = this.kv('feedset'); if (was && b.at <= was.at) refuse('replay');
-      this.put('feedset', { off: b.off, at: b.at });
-      if (b.off) this.sql.exec('DELETE FROM feeds');   // (every feed of the team, at once: none comes back when they are allowed again)
-      return answer(row());
-    }
-    if (this.feedsOff()) refuse('feeds-off');   // (the team's admin turned calendar links off: none is turned on, renewed or written)
+    if (b.do === undefined) return { feed: state(row()) };
+    if (b.do === 'off') { this.sql.exec('DELETE FROM feeds WHERE mid = ?', me.mid); return { feed: state(null) }; }
     if (!['on', 'renew', 'put'].includes(b.do) || (b.fields !== undefined && !fieldsOk(b.fields)) || (b.set !== undefined && (b.set !== true || b.do !== 'put' || b.fields === undefined))) refuse('bad-request');
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
     const t = now(), day = dayOf(t), cur = row(), n = cur && cur.day === day ? cur.n : 0;
@@ -93,7 +73,6 @@ export const feedOps = {
     if (!this.exists() || !KH.test(String(b.kh || ''))) refuse('not-found');
     const st = this.log(); if (!st) refuse('not-found');
     this.feedTable();
-    if (this.feedsOff()) refuse('not-found');   // (calendar links turned off for the team: none is served)
     const r = this.one('SELECT mid, text FROM feeds WHERE kh = ?', b.kh);
     if (!r || !r.text) refuse('not-found');
     const m = st.members[r.mid]; if (!m || m.state !== 'member') { feedForget(this, r.mid); refuse('not-found'); } // (left or removed: it goes)
@@ -104,7 +83,7 @@ export const feedOps = {
 // A member's feed goes when they leave or are removed; without `mid`, every feed (the team's deletion).
 export function feedForget(t, mid) {
   t.feedTable();
-  if (mid === undefined) { t.sql.exec('DELETE FROM feeds'); t.put('feedset', null); }
+  if (mid === undefined) t.sql.exec('DELETE FROM feeds');
   else if (MID.test(String(mid))) t.sql.exec('DELETE FROM feeds WHERE mid = ?', mid);
 }
 

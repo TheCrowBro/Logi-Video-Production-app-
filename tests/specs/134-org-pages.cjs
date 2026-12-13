@@ -785,10 +785,8 @@ async function barGroup(browser, org, admin) {
 // workflow.js for Vdex 1.7.12 (colour palettes); + 216 bookings.js and + 208 callsheet.js for its fix (a palettes file that
 // failed is asked for again under another address); + 84 bookings.js for B4a (the booking editor asks a team's shell for its
 // In project field: one call, window.logiHook('booking-fields'), which only a team's shell answers); + 100 workflow.js for B4c (a person hired onto a team booking with no
-// rate typed asks a team's shell for their role's rate on the team's rate card: one call, window.logiHook('hire-rate')); + 167 gear.js
-// for an owner's decision (equipment values are Money's: the Equipment page hides the value field and totals in a team
-// for a member without Money, one call, window.logiHook('gear-money'), which only a team's shell answers).
-const BASE = { 'js/pages/bookings.js': 39047, 'js/pages/gear.js': 20889, 'js/pages/venues.js': 9744, 'js/callsheet.js': 41061, 'js/workflow.js': 47481 };
+// rate typed asks a team's shell for their role's rate on the team's rate card: one call, window.logiHook('hire-rate')).
+const BASE = { 'js/pages/bookings.js': 39047, 'js/pages/gear.js': 20722, 'js/pages/venues.js': 9744, 'js/callsheet.js': 41061, 'js/workflow.js': 47481 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

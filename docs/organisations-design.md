@@ -1339,17 +1339,6 @@ Money has its own key, so a member without it must hold records with no money in
   `invoiceGoneAt`, `budget`, and from each row of `hires` its `rate`, `rateUnit`, `days`, of `rentals` its `cost`, of
   `licences` its `cost`, as `{ rows: { hires: { <row id>: { rate, rateUnit, days } }, … } }`. `core` is the rest.
 - `split('crew', c)`: `cmoney:<id>` takes `rate` and `rateUnit`.
-- `split('gear', g)`: `gmoney:<id>` takes each log entry's `cost` (B3, `GEAR_READS`) and, by an owner's decision after
-  B4, the item's replacement value (`value`) and what it was bought for (`price`): admins and the Money page only, so a
-  member with Equipment but not Money holds the gear without them, by the keys. An older Vdex refuses a money part
-  with fields it does not know, so until every admin's and member's device says it reads them (`VALUE_READS`,
-  `space.js valuesReady`) they stay in the item's own record: a device with Money writes them there as typed, one
-  without writes back what the record had (it never saw them), and `assemble` shows them with Money only and takes
-  them for no planted money. Once every device reads them, a device with Money and Equipment moves each item's into its
-  money part (as B3 moved costs), and when none is left in a record an admin's device marks the team (`team:main
-  gearVals`, which only an admin's device writes); from then on a value or price in an item's record is planted:
-  dropped and reported. Download everything keeps an unmoved one for a Money holder only. The Equipment page hides
-  the value field and totals without Money (`logiHook('gear-money')`). (Spec 294.)
 - `join(kind, core, money) → record`. **`join()` takes money only from the money part.** A money field found in a core
   record is dropped and reported (`refused: 'shape'`), so a member without the Money key cannot plant a budget or a
   rate in a booking for others to take as real.
@@ -1358,8 +1347,7 @@ Money has its own key, so a member without it must hold records with no money in
 - A booking deleted: both parts get a tombstone, the money part's from a device that holds Money (the admin's always
   does; it tidies money parts whose booking is gone).
 - `MONEY_SPLIT` in `proto.js` is the list. A new money field in a form goes into that list in the same commit.
-- Insurance premiums and a policy's sum insured are not Money: they belong to the Insurance page. Equipment values
-  are (above).
+- Equipment values and insurance premiums are not Money: they belong to their own pages.
 
 ### 8.3 The envelope (`js/org/envelope.js`)
 
@@ -3685,9 +3673,9 @@ the team's records it holds: no route, no request and nothing stored on the serv
   check-ins never add to, that two devices checking in offline would both add to (a conflict in the record's notice),
   and that any member could change; the history it would stand for is signed entry by entry.
 - **Money.** What was paid and what an item is worth are drawn and saved only where the device holds Money (an admin's
-  always does): without it the report has no figure, the CSV no money column. `price` and `value` are kept in the
-  item's money part (`gmoney:`, under the Money key: §8.2, an owner's decision after B4, superseding B3c's keeping them
-  on the gear record), so only Money holders can read them; the privacy notice says so (asset-report, pages-keys).
+  always does): without it the report has no figure, the CSV no money column. `price` is kept on the gear record, under
+  the Equipment key, as `value` is (§8.2: equipment values are not Money), so anyone holding Equipment can read both;
+  the privacy notice says so (asset-report). The Money gate is the report's and its Paid column's, not the record's.
 
 ### 15.13 Sending defaults (the owner's request, December 2026)
 
@@ -3772,8 +3760,9 @@ request:
   Money what was quoted and invoiced (js/money.js `totals`; a void invoice is not invoiced). A cancelled booking counts for none of them.
 - **Edit** (name, client, status, colour as named radio buttons, notes, links) and **Delete** (its bookings stay, in no
   project). **Archive the project…** sets its status to Archived and offers to archive its bookings too: each is marked
-  Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each
-  (archiving never needs approval: §15.15, an owner's decision);
+  Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each,
+  except a booking still before Confirmed where moving past it needs approval (§15.15), which the summary lists as left
+  alone, "needs approval";
   **Only the project** leaves them as they are. The 12-month archive (§14) stays the Archive card's.
 - **From the booking.** The booking editor asks the shell for its fields (`window.logiHook('booking-fields', b)`, one
   call in `js/pages/bookings.js`, 84 start-up bytes: spec 50's `START_BYTES` and spec 134's BASE raised with a note);
@@ -3891,18 +3880,11 @@ stay, written from then on by an admin or member only.
   admin, or the department's lead, `depts[].lead`, B2's departments; an admin may always). The amount is money:
   billing:main `approveOver`, so only devices holding Money know it, and they ask for it (a device without Money cannot
   see the costs and is not asked about them). On a device with Money every way of moving such a booking past Confirmed
-  is put back until approved (the editor, a stage tab, a bulk change: `gate`; a bulk change asks
+  is put back until approved (the editor, a stage tab, a bulk change: `gate`; a bulk change or a project's archive asks
   first, `held` through `T._.apprHeld`, and lists such a booking as left alone, "needs approval", never as done); one moved on a device without Money is
   shown there as set without approval, "its costs are above your team's amount" (spec 275). No flag of it goes into the
   booking's team-readable part: a freelancer the booking is shared with would learn something of its money. So costs
   approval holds only where Money is held, and is shown, not stopped, otherwise.
-- **Archived never needs approval** (an owner's decision, spec 293), as Cancelled never does: from the editor, a stage
-  tab, a bulk change or a project's archive sheet a booking moves to Archived at once (`FREE` in approvals.js; bulk's
-  Archive asks `held` nothing). So the rule cannot be got round, a booking archived without passing approval (no
-  approved request of its own, not `kept`: `passed`) counts as before Confirmed: bringing it back to Confirmed or past
-  it asks (the editor offers Ask for approval, `from: 'Archived'`), and `gate` puts it back to Archived until approved.
-  One archived from past Confirmed is marked `approval: 'kept'` as it is written, so it may come back freely and an
-  approval it named is not carried out on it again. An archived booking is never listed as set without approval.
 - **A request** is a record of its own, `appr:<id>` under the team's key: `{ id, what, ref, mid, dept, want, from, about,
   steps: [{ id, op, mid, did, at, note, hn, sig }] }`. `ref` names the booking or the time-off span; no title is in it,
   and no sign of money: a booking's request is `what: 'confirm'` whether the stage or its costs asked for it (a freelancer
@@ -3934,8 +3916,37 @@ stay, written from then on by an admin or member only.
   raised once for each request; no email (team email summaries are off). The card also lists one's own requests
   (History, Withdraw), and for the admin What needs approval… (the rule, the amount where they hold Money, and each
   department's lead).
-- **Older devices.** A Vdex before approvals knows neither the rule nor requests, and could move a booking to Confirmed
-  directly. That cannot be stopped on the server, which reads nothing. It is not silent: when the rule is first set, the
+- **Older devices are kept out of writing** (the owner's decision of 13 December; spec 132's floor checks, spec 276).
+  The server reads no record, so it cannot tell a move to Confirmed from any other write; it is told two numbers
+  instead. Every push says what its build reads (`reads`, the push's body: `PLAN_READS` in this build; the body, not a
+  header, so the desktop app's local server, which passes on only the headers it knows, carries it unchanged). An
+  admin's push of team:main names, on that item, the level its rule needs of every writer (`floor`: `PLAN_READS` while
+  `approve.what` is not empty, else 0; `outbox.js floorOf`), sent with every team:main an admin's device writes, so the
+  server's floor follows the rule as merged, whichever admin wrote it last; a member's `floor` is ignored, one that is
+  not a whole number 0 to 99 is `bad-request`. The server keeps it (`kv` `floor`, kept in memory too, written with the
+  push's own transaction) and, while it is above 0, refuses each item of a push that declares less, or nothing (every
+  build before this one), as `proto` (`{ why: 'floor', min }`), after the same-item check (a lost answer still answers
+  ok) and before anything is stored. `proto` is the refusal every Vdex with teams already words: such a device moves the
+  change to Not saved, "This Vdex is out of date for teams. Close it, open it again so it updates, and try once more",
+  keeps it there with what was typed, and does not send it again by itself (the outbox sends a Not saved item only on
+  Try again: no loop); a refusal of the whole request would instead have been kept quietly in its outbox. Only record
+  pushes are held: the device still pulls and reads, chats (no message can move a booking or decide a request), sends
+  read marks, takes numbers, uploads, leaves, and signs log entries (a removal, a key change: closing those could stall
+  the team's keys). Everyone who pushes is held, the admin's own older devices included: a freelancer's days and
+  requests too (a guest writes nothing). An updated device declares its level with its next push and is let in at
+  once; its waiting change goes with Try again, through the approval gate as it is sent (`outbox.js pushRecords` runs
+  `x.apprGate` on a booking against the version the team has, as `space.js changed()` does on the page: a move past
+  Confirmed made on the older Vdex is sent at its stage before, with the toast that says why; spec 276). Turning approvals off (nothing ticked) writes team:main with `floor` 0,
+  which lifts it. Each pull says the floor (`floor`, when above 0; `t.floor`), to everyone but a guest (it would tell a guest that the
+  team needs approvals, which is none of theirs), and the admin's What needs approval says
+  that older devices can read and chat but not change anything until updated. The declared level is a promise of an
+  honest build, not a proof: a device that lies about it is a device that could also skip the gate, which is what the
+  flag below is for. Cost: one kv row read per object wake (then memory), one row written when the floor changes
+  (§16.3: +0.00). The privacy notice says the server keeps that number (approvals).
+- **The flag stays as a backstop.** A Vdex before approvals knows neither the rule nor requests, and could move a
+  booking to Confirmed directly while there is no floor: a rule set by an admin's device from before the floor names
+  none (until an admin's newer device writes team:main again), and a change made before the floor was set may still be
+  waiting. It is not silent: when the rule is first set, the
   admin's device marks the bookings already past Confirmed `approval: 'kept'` (only then: a newer device editing such a
   booking later leaves it unmarked, and a 'kept' on a booking an older Vdex put back before Confirmed is taken off by the
   next newer device that may write it, spec 275); a booking past Confirmed that names no request, one this device does not
@@ -4013,15 +4024,6 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   deletes every feed at once; a feed whose member is not in the team, or is a guest past their end (the log's `until`, before any device writes
   the lapse), is deleted when read. With `ORG` unset the
   address answers 503 like every `/org` address. Disclosed in org-privacy.html (`cal-feed`, `t-feeds`; spec 80).
-  **Off for the whole team (owner's decision, spec 292).** An admin may turn calendar links off for the team (the
-  feed card's **For the whole team**, drawn for admins only). The choice is sent as `{ do: 'team', off, at, sig }`,
-  signed by the admin's device with the purpose `SIGN.feeds` over `{ t, off, at }` (as the keeping choices are,
-  `keeping.mjs`); an `at` not newer than the kept one is refused `replay`. The server keeps it in the kv as `feedset`
-  `{ off, at }` (cleared with the feeds when the team is deleted). Turned off, it deletes every row of `feeds` at once,
-  refuses `on`, `renew` and `put` with `feeds-off` (409; `off` and a look still answer), and serves no feed (`calGet`
-  not-found); every look says `teamOff: true`, and the card says the team's admin has turned calendar links off, shows
-  no Turn on, and the device forgets the address (its watcher too, on `feeds-off`). Allowed again, nothing comes back
-  by itself: each person turns theirs on again if they want to.
 
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
@@ -4218,6 +4220,8 @@ written (two with its index), at most 200 a freelancer; and for an admin's push 
 §15.15) a look-up by key, written only when the record's freelancer changes (the same +0.01 at the caps). Usual +0.00 (about 0.74); paid at its caps with every item of
 the day a freelancer's +0.01 (about 40, against about 83 it pays); paid worst, every item of the day a refused claim,
 +1.21 (about 41, against about 83 it pays); heavy worst for writes +1.29 (about 757, against about 1,750 it pays).
+The approvals floor (§15.15, 13 December 2026) adds to a push one kv row read when the team's object wakes (then held
+in memory) and one row written when an admin changes the rule; no route, table, alarm or email (+0.00).
 What B4c adds (recalculated 12 December 2026 with the same prices; one team among a thousand):
 
 - **Rate cards (idea 7, §15.16)**: records of the team like any other (`rcard:`, under Money), in ordinary pushes

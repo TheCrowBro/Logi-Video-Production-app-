@@ -107,7 +107,7 @@ export const KINDS = freeze({
   cmoney: 'money',     // cmoney:<crew id>     a person's rate
   billing: 'money',    // billing:main         db.billing
   pricelist: 'money',  // pricelist:main       db.priceList
-  gmoney: 'money',     // gmoney:<gear id>     the costs in an item's maintenance and damage log (B3, idea 15; GEAR_READS), its value and price (VALUE_READS)
+  gmoney: 'money',     // gmoney:<gear id>     the costs in an item's maintenance and damage log (B3, idea 15; GEAR_READS)
   project: 'bookings', // project:<id>  a multi-shoot project: bookings name it by booking.projectId (B4a, idea 5; PLAN_READS)
   ttpl: 'bookings',    // ttpl:<id>     a template of the team's, made from a booking (B4a, idea 13; PLAN_READS)
   tmoney: 'money',     // tmoney:<ttpl id> a template's quote, budget and hired people's rates (B4a, idea 13; PLAN_READS)
@@ -130,7 +130,7 @@ export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:mai
 export const MONEY_SPLIT = freeze({
   booking: { into: 'bmoney', fields: ['quote', 'invoice', 'quoteGoneAt', 'invoiceGoneAt', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'], rentals: ['cost'], licences: ['cost'] } },
   crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
-  gear: { into: 'gmoney', fields: ['value', 'price'], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost; an owner's decision: the item's replacement value and what it was bought for, VALUE_READS)
+  gear: { into: 'gmoney', fields: [], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost)
   ttpl: { into: 'tmoney', fields: ['quote', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'] } }, // (B4a, idea 13: what a template carries of a booking's money)
 });
 // Fields that never leave the device for a team (§8.2 does the same for money, to a key of its own): a person's
@@ -177,12 +177,6 @@ export const GEAR_READS = 4;
 // device of the team says it reads them (space.js plansReady); a booking's `projectId` is a field an older Vdex lets
 // through and keeps.
 export const PLAN_READS = 5;
-// …then this (an owner's decision, after B4): an item's replacement value (`value`) and what it was bought for (`price`) in
-// its money part (gmoney:, MONEY_SPLIT.gear.fields), read only by admins and the Money page. An older Vdex refuses a
-// money part with fields it does not know, so they stay in the item's own record (shown with Money only) until every
-// admin's and member's device says it reads this (space.js valuesReady); then an admin's device moves them and marks the
-// team (team:main `gearVals`), after which a value in an item's record is one planted (sync.js assemble).
-export const VALUE_READS = 6;
 // A project's statuses (B4a, idea 5), and the colours it may be given (drawn beside its name; never its only sign).
 // What a team template is made of (B4a, idea 13): a whole booking, or only its call sheet, gear list, shot list or schedule.
 export const TEMPLATE_KINDS = freeze(['booking', 'callsheet', 'gear', 'shots', 'schedule']);
@@ -261,7 +255,7 @@ export const sendDefaults = main => {
 // own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
 export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
-export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n', feeds: 'vdex-org feeds v1\n' }); // (appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n' }); // (appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
 // head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
 // of the writer's log head, in a record or message. pv: the mark of the version before.
@@ -416,7 +410,6 @@ export const ERR = freeze({
   devices: 409, 'too-new': 409, 'other-team': 409, 'not-invited': 403, invited: 409, member: 409, self: 409, expired: 410,
   'in-team': 409, removed: 403, ended: 410,
   banned: 403, // the weekly licence check (§10.13): this sign-in may not sign in to any team until the owner lifts it
-  'feeds-off': 409, // the team's admin turned calendar links off for the whole team: no feed is turned on or written (B4c, owner's decision)
   'digest-off': 409, // the email summary is switched off for now (ORG_DIGESTS_PER_DAY 0): it cannot be turned on (B1, idea 19)
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).

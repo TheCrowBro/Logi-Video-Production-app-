@@ -495,10 +495,7 @@ they wait for it to open.
   Renew makes a new address (the old one stops);
   Turn off deletes it; it is deleted when they leave or are removed, when a guest's time ends, or the team is deleted. Each feed is read at most
   60 times an hour and 600 a day, written at most 48 times a day, 256 KiB at most. No one else, admins included, can
-  turn it on or see its address. An admin can turn calendar links off for the whole team (the card's **For the whole
-  team**): every feed is then deleted from the team's server at once, no one can turn one on, and each person's card
-  says the team's admin has turned calendar links off. Allow them again and each person may turn theirs on again;
-  none comes back by itself.
+  turn it on or see its address.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
   booking goes to the member you choose, then they are removed with every device, and the keys they
   held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.
@@ -596,10 +593,8 @@ they wait for it to open.
   only as many of an item as it holds: 2 of your 4 lights leave 2 uncovered). Items no policy
   in force covers are marked, with totals by category and by policy. Filter by the day bought and by condition, save it
   as a spreadsheet (CSV) or print it. It is worked out on your device: nothing about it is sent anywhere. What was paid
-  and the replacement value are money: only admins and people whose pages include Money can read them (they are kept
-  under the Money key); everyone else with Equipment sees the gear without them, on the Equipment page too. A team
-  from before keeps them in each item's record until every device in the team has the newest Vdex; then an admin's
-  device moves them, by itself. The privacy notice says so (asset-report, pages-keys).
+  and the replacement value are kept with each item, so everyone whose pages include Equipment can read them, Money
+  or not; the report shows its figures only with Money. The privacy notice says so (asset-report).
   **How things are used** (the admin and members with Bookings; never freelancers or guests): for a period you choose,
   how many days each item was booked and checked out, by item and category, the most and least used and the idle ones;
   the days each person was crewed, by person and department; and bookings by month and status, with small charts and a
@@ -612,7 +607,8 @@ they wait for it to open.
   project…**) or from the project (**Add bookings…**). A project's sheet shows its bookings in date order, who and what
   is on which day, and its totals: days, crew days, and what was quoted and invoiced (void invoices left out) only on a
   device with Money.
-  **Archive the project…** offers to mark its bookings Archived too (archiving never needs approval). Projects appear only once every device in the team
+  **Archive the project…** offers to mark its bookings Archived too (where moving a booking past Confirmed needs
+  approval, one still before Confirmed is left as it is and listed as needing approval: edit it to ask). Projects appear only once every device in the team
   runs a Vdex that reads them (until then the card says so). A freelancer or guest shared a booking in a project sees
   the project's name and colour with it, nothing more (the privacy notice says so: projects).
 - **Templates** (Team page → Templates; the admin and members with Bookings). Make one from a booking's page (**Make a
@@ -641,13 +637,15 @@ they wait for it to open.
   Approvals card of whoever holds Money as set without approval). Choose who approves: any admin, or the department's lead (set each department's lead there).
   Equipment marked "needs approval" is not built yet. When someone asks, approvers see a count on the Approvals card and
   a notice on their device (no email); **Approve** or **Decline** with a note. Until it is approved the booking stays
-  at its stage before and shows **Waiting for approval**. Moving a booking to Archived (or Cancelled) never needs
-  approval, from anywhere; but a booking archived before it was approved needs approval to come back to Confirmed or
-  later; time off counts as busy only once approved. The person who
+  at its stage before and shows **Waiting for approval**; time off counts as busy only once approved. The person who
   asked can **Withdraw**. Each step is signed by the device that took it and kept as the request's **History**. Nobody
-  approves their own request, unless they are the only admin (it says so). A Vdex too old to know approvals cannot be
-  stopped from setting a booking to Confirmed: every newer device shows such a booking on the Approvals card (**Keep it**
-  or **Put it back**), so update every device in the team before relying on approvals (privacy notice: approvals).
+  approves their own request, unless they are the only admin (it says so). While anything needs approval, a device on
+  an older Vdex changes nothing in the team: the team's server turns its changes away, and that device lists each under
+  **Not saved** ("This Vdex is out of date for teams…"), kept there, until it is updated and **Try again** is tapped (a booking it moved to Confirmed is then sent at its
+  stage before, to be asked for). It
+  can still read the team and chat, and leave it. Turning everything off again (untick all and Save) lets older devices
+  write again. A Vdex from before this rule is not stopped by it, so a booking such a device set to Confirmed still
+  shows on every newer device's Approvals card (**Keep it** or **Put it back**) (privacy notice: approvals).
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

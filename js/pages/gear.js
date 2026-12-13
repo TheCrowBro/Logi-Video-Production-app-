@@ -11,7 +11,6 @@ subscribe(r => { if (r === 'space') Object.assign(S, { q: '', cat: '', loc: '' }
 const fold = c => String(c || '').trim().toLowerCase();
 export const tidyCategory = c => { const t = String(c || '').trim(), f = fold(t); return CATEGORIES.find(x => [fold(x), fold(x) + 's', fold(x) + 'es'].includes(f)) || t; };
 const catOf = g => tidyCategory(g.category) || 'Other'; // where the page files an item, however an older list spelt it
-const noVals = () => window.logiHook?.('gear-money') === false; // (a team: values are Money's, js/org/shell.js)
 // How many of an item a kit holds: never more than are owned now.
 const kitQty = (k, g) => Math.min(usedQty(k, g.id), qtyOf(g));
 // Every place an item has been put: offered as you type, and as filter chips.
@@ -28,7 +27,7 @@ function edit(g = {}) {
       { key: 'serial', label: 'Serial number' },
       { key: 'location', label: 'Where it is', list: locations(), placeholder: PLACE_HINT, hint: 'Shelf, case, vehicle, person or shop. Your earlier answers are offered as you type.' },
       { key: 'qty', label: 'Quantity owned', type: 'number', min: 1, hint: 'Bought 4 of the same light? Enter 4 here.' },
-      ...(noVals() ? [] : [{ key: 'value', label: 'Replacement value (each)', type: 'number' }]),
+      { key: 'value', label: 'Replacement value (each)', type: 'number' },
       { key: 'purchased', label: 'Purchased', type: 'date' },
       { key: 'warranty', label: 'Warranty until', type: 'date' },
       { key: 'serviceEvery', label: 'Service every (months)', type: 'number', min: 0, hint: 'Vdex reminds you when a service, clean or calibration is due.' },
@@ -70,7 +69,7 @@ function kitsView(sym) {
         const groups = groupBy(items, catOf);
         return holdDelete(h('div', { class: 'card kit-card', 'data-id': k.id },
           h('div', { class: 'card-row' },
-            h('div', { class: 'grow' }, h('strong', null, k.name), h('div', { class: 'muted small' }, [k.description, `${units} item${units === 1 ? '' : 's'}`, !noVals() && money(value, sym)].filter(Boolean).join(' · '))),
+            h('div', { class: 'grow' }, h('strong', null, k.name), h('div', { class: 'muted small' }, [k.description, `${units} item${units === 1 ? '' : 's'}`, money(value, sym)].filter(Boolean).join(' · '))),
             h('button', { class: 'icon-btn', 'aria-label': 'Print or export a gear list of ' + k.name, title: 'Print / export', 'data-fk': 'kit-list-' + k.id, onclick: () => gearList('openKitList', k.id) }, '🖨'),
             h('button', { class: 'icon-btn', 'aria-label': 'Duplicate ' + k.name, onclick: () => dupe(k) }, '⧉'),
             h('button', { class: 'icon-btn', 'aria-label': 'Edit ' + k.name, onclick: () => editKit(k) }, '✎')),
@@ -136,7 +135,7 @@ export const gear = {
         window.logiHook?.('gear-page'), // (a team's notice: B3, idea 15)
         serviceAlerts().length > 0 && h('div', { class: 'warn small' }, h('strong', null, '🔧 Due: '), serviceAlerts().map(x => `${x.g.name} (${x.states.map(st => st.text.toLowerCase()).join(', ')})`).join(' · ')),
         db.gear.length > 0 && h('div', { class: 'stats' },
-          stat(units, 'items'), noVals() ? null : stat(money(total, sym), 'total value'), stat(out, 'booked ahead')),
+          stat(units, 'items'), stat(money(total, sym), 'total value'), stat(out, 'booked ahead')),
         db.gear.length > 5 && h('input', { class: 'search', type: 'search', placeholder: 'Search kit, serial or place…', value: S.q, 'aria-label': 'Search equipment', oninput: e => { S.q = e.target.value; draw(); const i = root.querySelector('.search'); i.focus(); i.setSelectionRange(S.q.length, S.q.length); } }),
         cats.length > 1 && h('div', { class: 'chips' },
           h('button', { class: 'chip' + (!S.cat ? ' on' : ''), 'aria-pressed': !S.cat, onclick: () => { S.cat = ''; draw(); } }, 'All'),

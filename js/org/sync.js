@@ -40,7 +40,6 @@ const kindOf = rid => rid.slice(0, rid.indexOf(':')), idOf = rid => rid.slice(ri
 const LISTS = Object.fromEntries(Object.entries(LIST_KIND).map(([list, kind]) => [kind, list]));
 const SINGLES = Object.fromEntries(Object.entries(SINGLE_KIND).map(([field, rid]) => [rid, field]));
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
-const VALS = MONEY_SPLIT.gear.fields;   // an item's value and price (an owner's decision: VALUE_READS)
 // A stop that is not a failure: the history alert went up, or this device learned it is out of the team.
 class Stop extends Error { constructor(why) { super(why); this.name = 'Stop'; } }
 // The canonical text of a body as it will be sealed: what two copies are compared by (§8.3, §8.8). null: deleted.
@@ -543,6 +542,7 @@ async function lostKeys(x) {
 }
 async function takeBilling(x, a) {
   if (a.usage && typeof a.usage === 'object') x.usage = { text: Number(a.usage.text) || 0, files: Number(a.usage.files) || 0 };
+  x.floor = Number(a.floor) || 0;   // the level the server holds writers to while the team needs approvals (§15.15)
   await keepBilling(x, a.billing);
 }
 // Billing as the server made it for this device (§12.5, §12.9): from a pull, `hello`, a `bill` frame or GET billing,
@@ -584,13 +584,12 @@ const dueDay = (months = BILLING.archiveMonths) => { const d = new Date(); retur
 // gate, no stamping, no outbox: what came from another device keeps its times (§8.10).
 export function assemble(team) { return doAssemble(wire(team)); }
 function doAssemble(x) {
-  const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [], legacy = [], legacyV = [];
+  const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [], legacy = [];
   for (const list of Object.keys(LIST_KIND)) if (!Array.isArray(fresh[list])) fresh[list] = [];   // (lists only a team has: projects and templates, B4a; availability and approvals, B4b; rate cards, B4c)
   if (scopes.length) x.lastScopes = scopes;
   const eff = rid => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok && r.body ? r.body : null; };
   x.rule = archiveRule(eff('team:main')); const limit = dueDay(x.rule.months); // the team's archive rule (idea 23): when a booking leaves the lists
-  x.send = sendDefaults(eff('team:main'));
-  x.vals = !!(eff('team:main') || {}).gearVals;   // every item's value and price is in its money part (an owner's decision: VALUE_READS)   // the team's sending defaults (team:main `send`): what a new call sheet includes, below
+  x.send = sendDefaults(eff('team:main'));   // the team's sending defaults (team:main `send`): what a new call sheet includes, below
   const raw = new Map(), drawn = new Map(); let newest = 0;
   x.dir = new Map(); x.devs = new Map(); x.arch = new Map(); x.name = ''; x.depts = [];
   for (const rid of new Set([...x.ridKey.keys(), ...x.local.keys()])) {
@@ -601,8 +600,7 @@ function doAssemble(x) {
     if (!body) { if (list) { const l = x.local.get(rid), k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; if (l || (r && r.ok && r.body === null)) dead[id] = l ? l.at || Date.now() : r.at; } continue; }
     if (list) {
       let rec = clone(body);
-      if (MONEY_OF[kind]) { const mp = money ? eff(MONEY_OF[kind] + ':' + id) : null, j = join(kind, rec, mp); rec = j.record;
-        if (kind === 'gear' && !x.vals) { const vs = VALS.filter(f => has(body, f)); if (vs.length) { j.dropped = j.dropped.filter(f => !VALS.includes(f)); if (money) for (const f of vs) if (!(mp && has(mp, f))) rec[f] = body[f]; legacyV.push(rid); } } /* (a value or price an older Vdex kept in the item's record: shown with Money only, until moved) */ if (kind === 'gear' && j.dropped.includes('log.cost') && !x.ridKey.has('gmoney:' + id) && !x.local.has('gmoney:' + id)) { j.dropped = j.dropped.filter(f => f !== 'log.cost'); if (money) rec = keepRows(kind, rec, body); legacy.push(rid); } if (j.dropped.length && !x.planted.has(rid)) { x.planted.add(rid); x.emit('refused', { rid, why: 'shape', detail: j.dropped.join(', ') }); } } // money found in a core record: dropped, and said
+      if (MONEY_OF[kind]) { const j = join(kind, rec, money ? eff(MONEY_OF[kind] + ':' + id) : null); rec = j.record; if (kind === 'gear' && j.dropped.includes('log.cost') && !x.ridKey.has('gmoney:' + id) && !x.local.has('gmoney:' + id)) { j.dropped = j.dropped.filter(f => f !== 'log.cost'); if (money) rec = keepRows(kind, rec, body); legacy.push(rid); } if (j.dropped.length && !x.planted.has(rid)) { x.planted.add(rid); x.emit('refused', { rid, why: 'shape', detail: j.dropped.join(', ') }); } } // money found in a core record: dropped, and said
       if (kind === 'booking' && lastDay(rec) && lastDay(rec) <= limit) { due.push(rec); continue; }    // 12 months back: on no list (§14.1)
       fresh[list].push(rec); raw.set(rid, JSON.stringify(rec));
       if (Number(rec.updatedAt) > newest) newest = Number(rec.updatedAt);
@@ -634,13 +632,6 @@ function doAssemble(x) {
   // into the money part by the first device with Money that may write Equipment once every device reads it: changed()
   // looks at the record again and splits them out.
   if (legacy.length && money && !x.gone && x.team.gearReady && x.team.can('gear') && x.team.can('edit') && mayWriteKind(x.role(), 'gear')) { for (const rid of legacy) raw.set(rid, ''); setTimeout(() => x.team.changed(), 0); }
-  // …and so are an item's value and price (an owner's decision: VALUE_READS), once every device reads them in the money
-  // part; when none is left in an item's record, an admin's device marks the team (team:main gearVals), after which one
-  // found there is planted.
-  if (!x.vals && money && !x.gone && x.team.valuesReady && x.team.can('gear') && x.team.can('edit') && mayWriteKind(x.role(), 'gear')) {
-    if (legacyV.length) { for (const rid of legacyV) raw.set(rid, ''); setTimeout(() => x.team.changed(), 0); }
-    else if (x.role() === 'admin' && !x.valsSaid) { x.valsSaid = true; setTimeout(() => x.team.admin.gearVals().catch(e => { x.valsSaid = false; console.warn('org:', e); }), 0); }
-  }
   fresh.deleted = dead;
   const db = x.team.db;
   fresh.updatedAt = Math.max(Number(db.updatedAt) || 0, newest);
