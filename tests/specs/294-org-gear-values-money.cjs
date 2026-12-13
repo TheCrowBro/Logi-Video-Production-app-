@@ -2,14 +2,23 @@
 // docs/organisations-design.md §8.2): an item's replacement value and what it was bought for are money. They live in the
 // item's money part (gmoney:, under the Money key), so a member with Equipment but not Money holds the gear without
 // them: enforced by the keys, not only hidden. Values an older Vdex kept in the item's own record stay there (shown with
-// Money only) until every device of the team reads them in the money part; then an admin's device moves them, and marks
-// the team (team:main gearVals) so a value put into an item's record after that is one planted. Real devices.
+// Money only) until every device of the team reads them in the money part; then a device with Money and Equipment moves
+// them, and an admin's device marks the team (team:main gearVals) so a value put into an item's record after that is one planted. Real devices.
 const path = require('path');
 const { chromium } = require('playwright');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1500) : ''));
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const B = require(path.join(REPO, 'tests/org-browser.cjs'));
+
+// What the privacy notice and the owner's guide say about who moves them matches the code: any device with Money and
+// Equipment (and the right to edit) moves them, not only an admin's; an admin's device alone marks the team.
+{ const fs = require('fs'), rd = f => fs.readFileSync(path.join(REPO, f), 'utf8');
+  const sync = rd('js/org/sync.js'), move = (sync.match(/if \(!x\.vals && money[^\n]*/) || [''])[0];
+  const pk = (rd('org-privacy.html').match(/<p data-p="pages-keys">[\s\S]*?<\/p>/) || [''])[0], guide = rd('docs/organisations.md');
+  ok('(the code: the move needs Money and Equipment, not an admin; the mark needs an admin)', move && !/admin/.test(move) && /else if \(x\.role\(\) === 'admin' && !x\.valsSaid\)/.test(sync), move);
+  ok('the privacy notice says a device with Money and Equipment moves them, and an admin\'s device marks the team', !/an admin's\) moves them/.test(pk) && /someone with Money and Equipment moves them/.test(pk) && /an admin's device then marks the team/.test(pk), pk);
+  ok('the owner\'s guide says so too', !/then an admin's\s+device moves them/.test(guide) && /a device with\s+Money and Equipment\s+moves them, by itself, and an admin's device then marks the team/.test(guide)); }
 
 (async () => {
   let org = null; const browser = await chromium.launch();

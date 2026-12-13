@@ -598,8 +598,9 @@ they wait for it to open.
   as a spreadsheet (CSV) or print it. It is worked out on your device: nothing about it is sent anywhere. What was paid
   and the replacement value are money: only admins and people whose pages include Money can read them (they are kept
   under the Money key); everyone else with Equipment sees the gear without them, on the Equipment page too. A team
-  from before keeps them in each item's record until every device in the team has the newest Vdex; then an admin's
-  device moves them, by itself. The privacy notice says so (asset-report, pages-keys).
+  from before keeps them in each item's record until every device in the team has the newest Vdex; then a device with
+  Money and Equipment moves them, by itself, and an admin's device then marks the team. The privacy notice says so
+  (asset-report, pages-keys).
   **How things are used** (the admin and members with Bookings; never freelancers or guests): for a period you choose,
   how many days each item was booked and checked out, by item and category, the most and least used and the idle ones;
   the days each person was crewed, by person and department; and bookings by month and status, with small charts and a
