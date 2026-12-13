@@ -307,10 +307,11 @@ function hook(what, ...a) {
       if (team.can('bookings') && team.can('edit')) import('./templates.js').then(M => { if (team === T0) tpl.replaceChildren(M.bookingButtons(T0, b) || ''); }, () => {});
       root.append(h('div', { class: 'org-booking' }, line, proj, tpl, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
       clashOn(root, b);
+      if (apprOn()) { const T = team, slot = h('div', { class: 'org-appr-slot' }); root.querySelector('.org-booking').append(slot); apprMod().then(m => m.refresh(T).then(() => { if (team === T) slot.replaceChildren(m.line(T, b) || ''); })).catch(() => {}); }   // (waiting for approval: B4b)
     } else if (what === 'gear') {
       // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
       const [root] = a; if (root) import('./gear-ops.js').then(m => m.decorate(root), e => console.warn('org:', e));
-    } else if (what === 'booking-save') return clashSave(...a);   // the booking editor's Save (B3, idea 14): → true while a sheet asks first
+    } else if (what === 'booking-save') return planSave(...a);   // the booking editor's Save (B3, idea 14; B4b: availability first): → true while a sheet asks first
     else if (what === 'gear-log') { upkeep(m => m.logSheet(team, a[0])); return true; }   // the equipment's log (B3, idea 15: js/org/upkeep.js)
     else if (what === 'gear-card' || what === 'gear-page' || what === 'gear-line') {      // …its card, the page's notice, a booking's gear list
       const el = h(what === 'gear-line' ? 'span' : 'div', { class: 'org-upkeep-slot' }), T = team;
@@ -348,6 +349,34 @@ function clashSave(v, b, save, back) {
   if (clash) return clash.beforeSave(v, store.db, save, back, saved(v));
   clashLoad().then(m => { if (!m.beforeSave(v, store.db, save, back, saved(v))) save(); }, () => save());
   return true;
+}
+// Availability (B4b, idea 2: js/org/avail-ui.js): the booking editor's crew list says each person's days, and its Save
+// warns first when someone unavailable is added (then the double-booking warnings). Loaded only while the team has days.
+const hasDays = () => !!(team && store.db.availability && store.db.availability.length);
+const availUi = () => import('./avail-ui.js');
+// Approvals (B4b, idea 3: js/org/approvals.js): loaded while the team has a rule or a request; its state is worked out
+// again after each change (a notice for each request that waits for this member), and Save asks first where a stage
+// needs approval.
+const mainOf = () => { const x = team && team._; if (!x) return null; const l = x.local.get('team:main'); if (l && l.body) return l.body; const k = x.ridKey.get('team:main'), r = k ? x.rows.get(k) : null; return r && r.ok ? r.body : null; };
+const apprOn = () => !!(team && ((store.db.approvals && store.db.approvals.length) || ((mainOf() || {}).approve && ((mainOf().approve.what || []).length))));
+const apprMod = () => import('./approvals.js');
+let apprSoon = 0;
+function apprRefresh() { clearTimeout(apprSoon); if (!apprOn()) return; const T = team; apprSoon = setTimeout(() => apprMod().then(m => { if (team === T) return m.refresh(T); }).catch(e => console.warn('org:', e)), 300); }
+function planSave(v, b, save, back) {
+  if (!v || typeof save !== 'function') return false;
+  if (!hasDays() && !apprOn()) return clashSave(v, b, save, back);
+  const T = team, was = saved(v), go = () => { if (!clashSave(v, b, save, back)) save(); };
+  const appr = () => (apprOn() ? apprMod().then(m => { if (team === T && m.beforeSave(T, v, was, go, back)) return; go(); }, () => go()) : go());
+  if (!hasDays()) { appr(); return true; }
+  availUi().then(m => { if (team === T && m.beforeSave(T, v, was, appr, back)) return; appr(); }, () => appr());
+  return true;
+}
+function availForm(muts) {
+  if (!shown() || !hasDays()) return;
+  for (const m of muts) for (const n of m.addedNodes) {
+    const f = n instanceof Element && n.classList.contains('sheet-back') ? n.querySelector('form.form') : null;
+    if (f && f.querySelector('[data-key="date"]') && f.querySelector('input[type=checkbox][value]')) { const T = team; availUi().then(u => { if (team === T && f.isConnected) u.decorate(T, f); }, () => {}); }
+  }
 }
 // window.vdexTeam (§5.6, §25.14): null until a team is open on this device. Beyond the design's members it has
 // `roomOf(booking)` (the id of a booking's chat room, '' until the booking has been sent once) and `paused` (the
@@ -545,6 +574,8 @@ export async function open(t, { front = false } = {}) {
     const heard = () => { if (unsigned && team === t) api.session().then(s => { if (s && unsigned && team === t && s.tid === t.tid && s.mid === t.me.mid) signedIn(t); }, () => {}); };
     offs.push(t.on('change', heard), t.on('sync', heard));
     const forms = new MutationObserver(formLine); forms.observe(document.body, { childList: true }); offs.push(() => forms.disconnect());
+    const avail = new MutationObserver(availForm); avail.observe(document.body, { childList: true }); offs.push(() => avail.disconnect());   // (B4b)
+    offs.push(t.on('change', apprRefresh), t.on('sync', apprRefresh)); apprRefresh();   // (approvals: B4b)
     // A guest's access near its end (B2: js/org/guest-ends.js): the admin who is asked about it is shown a sheet as the
     // team opens, once its first pull is in, while nothing else is open over the app.
     const ends = () => {

@@ -177,6 +177,8 @@ export async function openRecord(item, ctx) {
   if (!mayWriteKind(w.role, parts.kind)) no('writer', 'the writer may not write that kind');          // 4
   if (parts.kind === 'dev' && parts.id !== inner.by) no('writer', 'a device record is written by its device'); // 4
   if (parts.kind === 'ttpl') await makerOk(inner, w, h.gone, await ctx.held(item.k));                // 4 (B4a: a template's maker)
+  if (parts.kind === 'avail' && parts.id !== w.mid && w.role !== 'admin') no('writer', 'a person\'s days are written by them, or by an admin'); // 4 (B4b)
+  if (parts.kind === 'appr' && w.role === 'freelancer' && (h.gone || !isObj(inner.body) || inner.body.mid !== w.mid)) no('writer', 'a freelancer writes only their own requests'); // 4 (B4b)
   if (!w.fits) differs('writer', 'head', inner.by);                                                   // 4
   if (!(inner.ver > (Number(await ctx.floor(item.k)) || 0))) no('replay', 'not newer than what this device has seen'); // 6
   const held = await ctx.held(item.k);

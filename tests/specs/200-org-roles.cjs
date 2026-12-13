@@ -102,8 +102,8 @@ async function joinAs(org, admin, email, pages, more) {
     const item = g.item, cx2 = ada.ctx(); let refused = null;
     try { await envelope.openRecord({ ...item, k: item.k }, { ...cx2, floor: () => 0, held: () => null }); } catch (e) { refused = e.code; }
     ok('…and every device refuses a record a guest signed (writer)', refused === 'writer', refused);
-    g = await cat.push('team:main', { name: 'renamed' });
-    ok('the server takes no record from a freelancer', g.result && g.result.error === 'forbidden', J(g.result));
+    g = await cat.push('dir:' + bea.mid, { name: 'renamed', email: 'x@example.com' }, { base: 1 });
+    ok('the server takes no record from a freelancer over one someone else wrote (since B4b a freelancer in the team\'s chat makes their own days and requests only: fown.mjs)', g.result && g.result.error === 'forbidden', J(g.result));
     let m = await cat.say('g', 'hello from the freelancer');
     ok('a freelancer with the team\'s chat writes in it', m.status === 200, J(m));
     // ---- a department's chat is the admin's and members': never a freelancer's, even one with the team's chat (key)

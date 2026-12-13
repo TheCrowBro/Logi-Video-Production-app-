@@ -137,6 +137,16 @@ function projectStatus(merged, b, m, t, conflicts) {
   return conflicts.filter(c => !STATUS.includes(c.path[0]));
 }
 
+// A person's days (B4b, idea 2: js/org/avail.js): their spans merge as rows; the sealed boxes of kinds and notes are
+// one set, sealed together: the later side's (by updatedAt; the same time: mine) stands whole, with no notice. A span
+// whose kind that box does not hold shows as busy or free until the person saves again.
+function availBox(merged, m, t, conflicts) {
+  const win = (Number(t.updatedAt) || 0) > (Number(m.updatedAt) || 0) ? t : m;
+  if (has(win, 'box')) merged.box = win.box; else delete merged.box;
+  if (has(win, 'by')) merged.by = win.by;
+  return conflicts.filter(c => c.path[0] !== 'box' && c.path[0] !== 'updatedAt' && c.path[0] !== 'by');
+}
+
 export function merge3(kind, base, mine, theirs) {
   const take = v => { if (v === null || v === undefined) return null; if (!isObj(v)) throw new MergeError('shape', 'a body is an object, or null for deleted'); return plain(v, 0); };
   let b, m, t;
@@ -149,6 +159,7 @@ export function merge3(kind, base, mine, theirs) {
     const merged = kind === 'log' ? log(b || {}, m, t, conflicts, ctx) : object(b || {}, m, t, [], conflicts, ctx);
     if (kind === 'gear') return { merged, conflicts: condition(merged, b, m, t, holder(merged, m, t, conflicts)), gone: null };
     if (kind === 'project') return { merged, conflicts: projectStatus(merged, b, m, t, conflicts), gone: null };   // (B4a)
+    if (kind === 'avail') return { merged, conflicts: availBox(merged, m, t, conflicts), gone: null };   // (B4b)
     return { merged, conflicts, gone: null };
   } catch (e) { if (e instanceof MergeError) throw e; throw new MergeError(e instanceof RangeError ? 'depth' : 'shape', String(e && e.message)); }
 }

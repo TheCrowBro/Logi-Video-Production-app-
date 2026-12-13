@@ -67,6 +67,8 @@ export const team = {
       outside() ? null : reportSlot(T, offs),
       projectSlot(T, offs),
       outside() ? null : templateSlot(T, offs),
+      availSlot(T, offs),
+      apprSlot(T, offs),
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -145,6 +147,21 @@ function projectSlot(T, offs) {
 function templateSlot(T, offs) {
   const el = h('div', { class: 'org-tpl-slot', 'data-part': 'templates' });
   import('../org/templates.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Availability (B4b, idea 2: js/org/avail-ui.js), fetched only when the Team page opens; not for a guest.
+function availSlot(T, offs) {
+  const el = h('div', { class: 'org-av-slot', 'data-part': 'availability' });
+  if (T.me.role !== 'guest') import('../org/avail-ui.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Approvals (B4b, idea 3: js/org/approvals.js): the requests waiting for this member, theirs, and (an admin) what needs
+// approval. Fetched only when the Team page opens; not for a guest.
+function apprSlot(T, offs) {
+  const el = h('div', { class: 'org-appr-slot', 'data-part': 'approvals' });
+  if (T.me.role !== 'guest') import('../org/approvals.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

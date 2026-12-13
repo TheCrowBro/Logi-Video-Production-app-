@@ -3805,6 +3805,122 @@ templates (`tpl:`, the admin's, Settings → Project templates), which stay as t
   left: a device that never held the template cannot tell a member's re-made copy of the same id (naming themselves as
   maker) from the first, until a device that held it puts it right; and an admin's edit is trusted to keep `by`. Guests with Bookings see the
   list read-only; freelancers have none (no Bookings key).
+### 15.15 Crew availability and approvals (B4b, ideas 2 and 3)
+
+**A person's days as data** (spec 270). Each member and freelancer marks their own days, or part of a day (morning,
+afternoon): unavailable, on hold for something, available, or time off asked for (§ approvals below).
+
+- **A kind of its own**, `avail:<mid>` under the team's key (`KINDS.avail`, listed as the team's `availability`):
+  `{ id: <mid>, days: [{ id, from, to, part: '' | 'am' | 'pm', busy, ask }], box: { <did>: sealed }, by, updatedAt }`.
+  What everyone with the team's key reads is each span's dates, part of the day and busy or free (`busy`; `ask`: the
+  approval a time-off span waits for, busy only once approved). What kind of day it is and the note (`AVAIL.note`, 200
+  characters) are sealed again inside the record: one box (`keys.js sealFor`, ECDH to the device's `dh` key, bound to
+  the team, the person and the device) for each of the person's own devices and each admin device, as the log has
+  them when the record is written (at most `AVAIL.boxes`). So others see only busy or free, except time off that needs
+  approval: a span's `ask` and its request (`what: 'timeoff'`, `ref`: the span) are under the team's key, so everyone
+  who holds it can tell those days are time off asked for, and its state; the privacy notice says so (spec 270; moving
+  `ask` into the box would not hide it, since the request itself names the span, and sealing requests for approvers
+  only would cost a box per approver device on every step); a device added later reads
+  the kinds and notes once the person (or an admin) saves again. Spans that ended more than 60 days ago are dropped on
+  the next save; at most 500 spans.
+- **Who writes it.** Only the person's own devices or an admin's (`envelope.js`: an `avail` record whose id is not the
+  writer's member, written by anyone but an admin, is refused as `writer`; `space.js changed()` puts such an edit back
+  before it is sent). The record's signed writer says when an admin marked the days for someone (`writerOf`). A
+  freelancer writes their own days when they hold the team's key (team chat on): `FREELANCER_KINDS` (§ server below).
+- **Older devices.** An older Vdex refuses a kind it does not know, so a device says `reads: 5` (`PLAN_READS`, shared
+  with B4a) and no availability or approval is written until every admin's and member's device says so
+  (`t.plansReady`); Save says why.
+- **Two devices offline** (`merge3`): spans are rows with ids, so both sides' spans are kept; the boxes are one set,
+  the later side's (`updatedAt`) whole, with no notice. A span the later box does not hold shows as busy or free until
+  the next save.
+
+**A freelancer's own days** (spec 271). A freelancer holds no page's key; one the admin gave the team's chat holds the
+team's key, and with it marks their own days and asks for time off (`FREELANCER_KINDS`: `avail`, `appr`). The server cannot
+read a record's kind, so it keeps a freelancer to the records they made (`cloudflare/org/fown.mjs`, table `fown`: a record's
+key and the freelancer's id, one row each): a record of the team's key that is not there yet may be made (at most 200 for
+one freelancer), and one they made may be written again; any other is refused `forbidden`, so a freelancer never
+overwrites a record anyone else wrote, even by calling the server directly. Every device still checks kind and writer. A
+freelancer without the team's key is told their admin marks their days (an admin may write anyone's). An admin's write
+of a freelancer's days names them to the server (`own` on the push item, `outbox.js ownOf`; `fownGive`), which makes the
+record theirs: so a freelancer in the chat who works out another freelancer's record key from the team's blind key and
+writes it first does not lock that person out for good: every device refuses the record as `writer`, and the admin's
+Availability card writes it back, empty, for its person (`avail.js repair`; spec 271). A member made a freelancer goes on writing
+their days and requests: the admin's device sends their server keys with the change of role (`pages` entry's request,
+`own`; `space.js ownKeys`), which the server makes theirs; a freelancer made a member again loses their rows (spec 271). A freelancer's rows
+go when they leave or are removed, and all of them with the team (`fownForget`; privacy notice `t-fown`); their records
+stay, written from then on by an admin or member only.
+
+**On screen** (spec 272; `js/org/avail-ui.js` and `avail.css`, loaded only when used):
+
+- **The Team page's Availability card** (not for a guest): people down and days across, a week or a month (‹ › to move),
+  filtered by department (B2's departments) and role. Each cell says busy (✕), busy part of the day (◐), free (✓), time
+  off asked for (?) or nothing, and B where the person is already on a team booking (a booking, not cancelled or
+  archived, with a crew card carrying their address). An admin's cells name the kind of day and its note; everyone
+  else's only busy or free. The grid scrolls inside its own box; every cell is a 44px button (or a labelled image) whose
+  label says it all in words.
+- **My days**: a sheet that lists the person's spans (Change, Remove) and adds one (From, To, Part of the day, What it is,
+  a note for the admins). An admin taps anyone's day to mark it for them ("Days of …", recorded as theirs; the sheet then
+  says who last marked them).
+- **The booking editor.** Its crew list gets each person's days for the dates in the form (Unavailable, Busy part of the
+  day, Time off asked for, Free), kept up to date as the dates change (the shell watches the form; `js/form.js` gives a
+  checkbox its value, 90 bytes of start-up). Save warns first (`org-av-warn`: Change it, Save anyway) when the change
+  puts someone busy on the booking's dates who was not so before, then B3's double-booking warnings follow as before
+  (`shell.js planSave`). Nothing of it loads while nobody in the team has marked a day.
+
+**Approvals** (spec 273; `js/org/approvals.js`, loaded only while the team has a rule or a request).
+
+- **The rule**, team:main `approve: { who, what, since }` (only an admin's device writes it, and only once every device
+  reads approvals: `admin.approve`): what needs approval (`APPROVE.what`: a booking moving to Confirmed or past it; time
+  off; a booking whose costs are above an amount; equipment marked "needs approval", not built yet) and who approves (any
+  admin, or the department's lead, `depts[].lead`, B2's departments; an admin may always). The amount is money:
+  billing:main `approveOver`, so only devices holding Money know it, and they ask for it (a device without Money cannot
+  see the costs and is not asked about them). On a device with Money every way of moving such a booking past Confirmed
+  is put back until approved (the editor, a stage tab, a bulk change: `gate`); one moved on a device without Money is
+  shown there as set without approval, "its costs are above your team's amount" (spec 275). No flag of it goes into the
+  booking's team-readable part: a freelancer the booking is shared with would learn something of its money. So costs
+  approval holds only where Money is held, and is shown, not stopped, otherwise.
+- **A request** is a record of its own, `appr:<id>` under the team's key: `{ id, what, ref, mid, dept, want, from, about,
+  steps: [{ id, op, mid, did, at, note, hn, sig }] }`. `ref` names the booking or the time-off span; no title is in it,
+  and no sign of money: a booking's request is `what: 'confirm'` whether the stage or its costs asked for it (a freelancer
+  in the team's chat holds the team's key), and a device with Money adds "its costs above the amount" on screen.
+  Each step (ask, yes, no, withdraw) is signed by its writer's device (`SIGN.appr`, over the team, the request, what the
+  request is about, `sub: { what, ref, want, dept, mid }`, and the step: `t.apprSign`, `t.apprCheck` against the log at
+  the head it names), so a request rewritten to name another booking, stage or asker has no step that checks and is
+  approved by nothing (spec 275; a state worked out before is not used once the record names something else), and
+  whoever writes the record next can add
+  steps but not change who decided what: a changed step no longer checks ("not confirmed" in its history) and counts
+  for nothing. The state is worked out on each device from the steps that check, in the order they were added (not by
+  the signer's clock, so a step dated earlier cannot jump ahead), none naming a head or a time before the ask: the first
+  is the asker's ask, then the first withdraw (by the asker) or decision stands. A decision counts from one who could
+  decide at the head they signed at (their role and the number of admins then, so an only admin's own approval stays
+  when a second admin joins) and still may now (a former approver's step, at an old head, counts for nothing). Once a
+  device has seen a request decided it keeps that (`meta` `apprDone`), so a lead or "who approves" changed later does not
+  turn an approval back into waiting there; a device that first looks after such a change works it out by today's lead
+  and rule; a decision by someone else is kept in the history
+  and changes nothing. An approver cannot decide their own request unless they are the team's only admin (the card
+  says so). A declined or withdrawn request stays; asking again is a new request.
+- **Until approved it does not take effect.** The booking editor's Save asks first (`org-appr-ask`: Ask for approval,
+  Change it); asked, the booking is saved with the other changes at its stage before, naming the request
+  (`booking.approval`), and once approved the approver's device (or the asker's, whichever may write bookings) moves it
+  to the stage asked for. Any other way of moving a booking from Enquiry or Quoted to Confirmed or past it on a newer
+  device (a stage button, a bulk action) is put back by `space.js changed()` (`x.apprGate`), with a line that says why.
+  Time off asked for (`avail` span `ask`) is not busy until approved; withdrawn or declined it says nothing.
+- **Approvers are told** on their own device: the Team page's Approvals card lists what waits for them, with its count
+  on the card's heading, and a notice (the device's own notices, as §7.6's: the switch's dot and the Team page) is
+  raised once for each request; no email (team email summaries are off). The card also lists one's own requests
+  (History, Withdraw), and for the admin What needs approval… (the rule, the amount where they hold Money, and each
+  department's lead).
+- **Older devices.** A Vdex before approvals knows neither the rule nor requests, and could move a booking to Confirmed
+  directly. That cannot be stopped on the server, which reads nothing. It is not silent: when the rule is first set, the
+  admin's device marks the bookings already past Confirmed `approval: 'kept'` (only then: a newer device editing such a
+  booking later leaves it unmarked, and a 'kept' on a booking an older Vdex put back before Confirmed is taken off by the
+  next newer device that may write it, spec 275); a booking past Confirmed that names no request, one this device does not
+  have, one for another booking, or one not approved, shows "Set to … without approval" on its page and in the admin's card (Keep it: a
+  request asked and approved in one, by the admin; Put it back: to Quoted). The rule cannot be set while a device of an
+  admin or member is older (PLAN_READS), so this happens only when an older device joins later. Once the rule is set, a device on an older Vdex
+  joining later no longer stops days and requests being written (`t.apprReady`: `plansReady`, or a rule set): it lists
+  them as refused, as it does any kind it does not know, and the team's approvals go on (spec 275); before, every request
+  and decision stalled, and gate() still put back every move to Confirmed, so nobody could confirm a booking.
 
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
@@ -3991,6 +4107,16 @@ shared templates (ideas 5 and 13, §15.14)** are records of the team like any ot
 sent in ordinary pushes within the write budget (§10.8) and kept within the team's text quota; a project's totals and
 day-by-day view are worked out on the device, and a freelancer's share of a booking gains its project's name. No route,
 table, alarm, email or request of their own. Every figure above is unchanged (+0.00).
+What B4b's availability and approvals add (recalculated 12 December 2026 with the same prices; one team among a
+thousand): **Crew availability and approvals (ideas 2 and 3, §15.15)** are records of the team like any other (`avail:`,
+`appr:`), sent in ordinary pushes within the write budget (§10.8); the grid, the warnings and an approval's state are
+worked out on the device, and a notice of a request is the device's own (no email). The one piece of server work is
+`fown.mjs`, for a freelancer's pushed items only: a look-up of the record's maker by key (one row read), and for a record
+not there yet a count of that freelancer's rows (an index on them: at most `FOWN_MAX`, 200, rows read) and one row
+written (two with its index), at most 200 a freelancer; and for an admin's push of a freelancer's days (`fownGive`,
+§15.15) a look-up by key, written only when the record's freelancer changes (the same +0.01 at the caps). Usual +0.00 (about 0.74); paid at its caps with every item of
+the day a freelancer's +0.01 (about 40, against about 83 it pays); paid worst, every item of the day a refused claim,
++1.21 (about 41, against about 83 it pays); heavy worst for writes +1.29 (about 757, against about 1,750 it pays).
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
