@@ -65,8 +65,8 @@ export function itemsOf(db, me, { shared = null } = {}) {
       start: CLOCK.test(String(b.start || '')) ? b.start : '', finish: CLOCK.test(String(b.end || '')) ? b.end : '', title: String(b.title || ''), place,
       call: CLOCK.test(String(call || '')) ? call : '', notes: String(b.notes || ''), cancelled: b.status === 'Cancelled', tentative: b.status === 'Enquiry' });
   };
-  if (Array.isArray(shared)) {   // (a freelancer or guest: what is shared with them is theirs)
-    for (const b of shared) { const c = (Array.isArray(b.crew) ? b.crew : []).find(x => x && lowOf(x.name) === name); add(b, c && c.call, b.id); }
+  if (Array.isArray(shared)) {   // (a freelancer or guest: the shared bookings they are on the crew of, by name; not those shared for information: B4c, after review)
+    for (const b of shared) { const c = name ? (Array.isArray(b.crew) ? b.crew : []).find(x => x && lowOf(x.name) === name) : null; if (c) add(b, c.call, b.id); }
   } else {
     for (const b of Array.isArray(db.bookings) ? db.bookings : []) {
       if (!isObj(b)) continue;
