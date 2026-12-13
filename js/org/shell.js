@@ -330,7 +330,8 @@ function hook(what, ...a) {
 // A team's invoice that has a number is never deleted (B4c, idea 7: js/org/numbers.js): Delete makes it void, and it keeps
 // its number, so no number is ever missing without a reason. → true when that was done (js/money.js then stops).
 function voidDoc(b, kind, cur) {
-  if (kind !== 'invoice' || !b || !cur || !cur.number || cur.status === 'Void') return false;
+  if (kind !== 'invoice' || !b || !cur || !cur.number) return false;
+  if (cur.status === 'Void') { toast(`Invoice ${cur.number} is void already. It stays, and keeps its number.`); return true; }   // (never deleted, void or not)
   if (!confirm(`Invoice ${cur.number} has a number, so it stays, marked void: its number is never used again. Make it void?`)) return true;
   store.update(d => { const x = d.bookings.find(y => y.id === b.id), doc = x && x.invoice; if (doc) { const t = Date.now(); x.invoice = { ...doc, status: 'Void', voidAt: t, updatedAt: t }; x.updatedAt = t; } });
   toast(`Invoice ${cur.number} is void. It keeps its number.`);
