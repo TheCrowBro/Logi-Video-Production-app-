@@ -200,6 +200,7 @@ ${feature('Home', 'Income against spending for the month, money left over and yo
 ${feature('Bills', 'Repeating charges are found for you and matched to purchases. See them on a calendar and for the next 30 days, with reminders while the app is open and a calendar file to add to your own calendar.')}
 ${feature('Spending and stores', 'Every purchase, filtered by month, category and person. Split a purchase, tag it, and link refunds to what they refund. <i>Find duplicates</i> catches purchases charged or imported twice, leaving bills and subscriptions alone. Change a store\'s category once and it\'s remembered.')}
 ${feature('Where you could save', 'Estimated yearly savings from eating out, subscriptions, small purchases, online orders, fees and double charges, and a finder for unnecessary purchases that flags each one with the reason.')}
+${feature('Paychecks and taxes', 'Upload a pay stub (a PDF or pasted text) to see where every paycheck goes: gross pay, each tax and deduction, and take-home, for every income in the household. Once a year it asks whether anything has changed. Add your state, local tax, filing status and kids for an estimate of your federal bracket, state and local tax, and whether you\'re heading for a refund or a bill. An estimate, not tax advice.')}
 ${feature('Plans', 'Save up for something by a date or a monthly amount, and set money aside for yearly and irregular costs like car insurance or the holidays. It checks each plan against what you usually have left over.')}
 ${feature('Accounts, net worth and debt', 'Your accounts and your net worth over time, and a plan to pay off debts, highest interest first or smallest balance first.')}
 ${feature('Freelance business', 'Client income, business purchases (mark a store as always business), business miles, profit and a tax set-aside, with the four US quarterly estimated-tax dates and amounts, and a CSV for your accountant. Not tax advice.')}
@@ -217,7 +218,7 @@ ${feature('Import, save and share', 'Bring in PDF statements and CSV downloads f
 <h2 id="privacy">Privacy</h2>
 <div class="card"><ul style="margin:0;padding-left:1.2em">
 <li>No server, no account, and no analytics or trackers. The developer never receives any of your data.</li>
-<li>Your budget, including any receipt photos, stays in the browser or app on each device, and in the file you choose: on your computer or in your own Google Drive. Add a password and the file and its backups are encrypted.</li>
+<li>Your budget, including any receipt photos and pay stubs, stays in the browser or app on each device, and in the file you choose: on your computer or in your own Google Drive. Add a password and the file and its backups are encrypted.</li>
 <li>The web page blocks all outside connections, and the desktop app blocks all network requests. The one exception: the Windows app checks for updates and downloads only update files, sending no budget data. The Mac app doesn't update itself.</li>
 </ul></div>
 <p class="note"><a href="${BUDGET}privacy.html">Privacy policy</a> · <a href="${BUDGET}terms.html">Terms of use</a> · Questions: <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p>`,
