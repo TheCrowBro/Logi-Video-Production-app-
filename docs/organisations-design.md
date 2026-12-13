@@ -3756,19 +3756,25 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   the server keeps readable, because a calendar app cannot open what is sealed. Each person's own, off until they turn
   it on after a warning they tick (Team page → **My calendar feed**). Their device writes the text (an iCalendar of at
   most `FEED.events` events and `FEED.bytes`): only their own work (bookings with their crew card, `offboard.js`
-  `cardOf`; hire rows with their address; a freelancer's or guest's shared bookings; their unavailable days from B4b's
+  `cardOf`; hire rows with their address; the bookings shared with a freelancer or guest whose crew names them; their unavailable days from B4b's
   `availability`, if present), each event "Booked" with its times by default and the calendar named "Vdex: my team
   work"; the booking's title (and then the team's name), its place, their call time and its notes are each a choice,
-  as are the unavailable days. The device writes it again only when what it says changes, at most every 30 minutes
-  while the team is open (`watch()`, started by the shell on a device that keeps a feed). Routes: `GET/POST
+  as are the unavailable days. Timed events are written floating (the booking's own wall-clock times, no zone), so a
+  device in another time zone writes the same instants. The device writes it again only when what it says changes, at
+  most every 30 minutes while the team is open (`watch()`, one per open team, started by the shell on a device that
+  keeps a feed and, through `logiHook('feed-watch')`, as soon as the feed is turned on or renewed there). What it shows
+  is the feed's, kept on its row (`fields`, the ticked names): a write with another choice is refused `conflict` with
+  the feed's own, which the device takes and writes again, so a device with an older choice never writes fields the
+  person turned off; "What it shows…" sets it (`set: true`) and is offered only on a device that has the address
+  (elsewhere only Renew, never a silent renew). Routes: `GET/POST
   /org/t/:t/feed` (`{ do: 'on' | 'renew' | 'put' | 'off' }`; a member's own only; writes counted against the day and
   at most `FEED.putsDay` a day, refused `busy-day` with `why`, so the Worker does not hold back the route and Off still
   answers) and the public `GET /org/cal/:t/:k`, where `k` is 43 characters of a 256-bit random secret shown once to
-  the device and kept by the server only as a SHA-256 hash (`feeds` table: `mid`, `kh`, `text`, `at`, `day`, `n`).
+  the device and kept by the server only as a SHA-256 hash (`feeds` table: `mid`, `kh`, `text`, `at`, `day`, `n`, `fields`).
   Served `no-store, private`, `nosniff`, `no-referrer`, `noindex`; at most `FEED.getsHour` and `FEED.getsDay` reads a
   feed, and a requester asking for addresses that are no feed is stopped after `FEED.missesHour` in an hour (both
   counted in the Worker's memory, as router.mjs counts). Renew replaces the hash (the old address stops at once); Off
-  deletes the row; leaving or removal deletes it in the same transaction (`feedForget`), and the team's deletion
+  deletes the row; leaving, removal or a guest's lapse deletes it in the same transaction (`feedForget`), and the team's deletion
   deletes every feed at once; a feed whose member is not in the team is deleted when read. With `ORG` unset the
   address answers 503 like every `/org` address. Disclosed in org-privacy.html (`cal-feed`, `t-feeds`; spec 80).
 

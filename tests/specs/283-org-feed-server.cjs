@@ -69,6 +69,10 @@ const CAL = (s = 'Booked') => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Vdex/
     const oldK = await get(k, '10.80.0.1'), newK = await get(ren.body.k, '10.80.0.2');
     ok('Renew: a new address, and the old one stops at once; the text stays', ren.status === 200 && ren.body.k !== k && oldK.status === 404 && newK.status === 200, J([ren.status, oldK.status, newK.status]));
     const cyOn = await cy.api('POST', T + '/feed', { do: 'on' }); await cy.api('POST', T + '/feed', { do: 'put', text: CAL('cy') });
+    // what it shows is the feed's, kept on its row: a write with another choice is refused, with the feed's own (B4c, after review)
+    const cySet = await cy.api('POST', T + '/feed', { do: 'put', text: CAL('cy'), fields: ['title'], set: true });
+    const cyOld = await cy.api('POST', T + '/feed', { do: 'put', text: CAL('cy'), fields: [] }), cyBad = await cy.api('POST', T + '/feed', { do: 'put', text: CAL('cy'), fields: ['secret'] });
+    ok('a write with a choice of fields other than the feed\'s is refused (conflict), naming the feed\'s; a field that is none is bad-request', cySet.status === 200 && J(cySet.body.feed.fields) === '["title"]' && cyOld.status === 409 && cyOld.body.error === 'conflict' && J(cyOld.body.fields) === '["title"]' && cyBad.status === 400, J([cySet, cyOld, cyBad.status]));
     const off = await bea.api('POST', T + '/feed', { do: 'off' }), gone = await get(ren.body.k, '10.80.0.3');
     ok('Off deletes it: the address answers not-found', off.status === 200 && off.body.feed.on === false && gone.status === 404, J([off.body, gone.status]));
 

@@ -321,6 +321,7 @@ function hook(what, ...a) {
     else if (what === 'rate-lines' || what === 'hire-rate') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
     else if (what === 'take-number') { const T = team; return import('./numbers.js').then(m => (team === T ? m.take(T, a[0], a[1]) : null)); }   // a document's number, as the team writes them (B4c)
     else if (what === 'doc-delete') return voidDoc(...a);   // a numbered invoice is made void, never deleted (B4c)
+    else if (what === 'feed-watch') return feedOn(team);   // a calendar feed just turned on or renewed here: kept up to date from now (B4c)
   } catch (e) { console.warn('org:', e); }
 }
 // Rate cards (B4c, idea 7: js/org/rates.js), fetched as the team opens when it has any: a booking's suggested quote and
@@ -336,6 +337,13 @@ function voidDoc(b, kind, cur) {
   store.update(d => { const x = d.bookings.find(y => y.id === b.id), doc = x && x.invoice; if (doc) { const t = Date.now(); x.invoice = { ...doc, status: 'Void', voidAt: t, updatedAt: t }; x.updatedAt = t; } });
   toast(`Invoice ${cur.number} is void. It keeps its number.`);
   return true;
+}
+// One watcher of this person's calendar feed while a team is open (js/org/feed.js watch()), started as it opens on a
+// device that keeps a feed, or when the feed is turned on here (B4c).
+let feedT = null;
+function feedOn(t) {
+  if (!t || feedT === t) return; feedT = t;
+  import('./feed.js').then(m => { if (team === t && feedT === t) offs.push(m.watch(t), () => { if (feedT === t) feedT = null; }); else if (feedT === t) feedT = null; }, () => { if (feedT === t) feedT = null; });
 }
 let ratesMod = null;
 const ratesLoad = () => (store.db.rateCards && store.db.rateCards.length && !ratesMod ? import('./rates.js').then(m => { ratesMod = m; }, () => {}) : Promise.resolve());
@@ -554,7 +562,7 @@ export async function open(t, { front = false } = {}) {
     fetchParts(t); clashLoad().catch(() => {});
     ratesLoad(); offs.push(t.on('change', () => { if (!ratesMod) ratesLoad(); }));   // (the team's rate cards, once it has any: B4c)
     offs.push(t.on('sync', () => { try { if (localStorage.getItem('vdex-org-numlater:' + t.tid)) import('./numbers.js').then(m => { if (team === t && shown()) m.catchUp(t); }, () => {}); } catch { /* no storage */ } }));   // (drafts saved offline take their numbers: B4c)
-    try { if (localStorage.getItem('vdex-org-feed:' + t.tid)) import('./feed.js').then(m => { if (team === t) offs.push(m.watch(t)); }, () => {}); } catch { /* no storage */ }   // (this person's calendar feed, kept up to date while the team is open: B4c)
+    try { if (localStorage.getItem('vdex-org-feed:' + t.tid)) feedOn(t); } catch { /* no storage */ }   // (this person's calendar feed, kept up to date while the team is open: B4c)
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to

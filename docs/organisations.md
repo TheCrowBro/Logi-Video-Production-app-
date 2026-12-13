@@ -489,7 +489,9 @@ they wait for it to open.
 - **My calendar feed** (Team page, everyone's own): a private address Google, Apple or Outlook calendar can subscribe
   to, with the person's own team work. It is the one thing of a team the server keeps readable, so it is off until
   the person turns it on after a warning; by default each event says just "Booked" with its times, and the title,
-  place, call time, notes and unavailable days are each their choice. Renew makes a new address (the old one stops);
+  place, call time, notes and unavailable days are each their choice, the same on all their devices. Times are the
+  bookings' own, wherever the phone is. A freelancer's or guest's feed has only the shared bookings they are crewed on.
+  Renew makes a new address (the old one stops);
   Turn off deletes it; it is deleted when they leave or are removed, or the team is deleted. Each feed is read at most
   60 times an hour and 600 a day, written at most 48 times a day, 256 KiB at most. No one else, admins included, can
   turn it on or see its address.

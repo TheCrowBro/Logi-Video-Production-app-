@@ -132,20 +132,38 @@ const sameAs = text => hashOf(text.replace(/\r\nDTSTAMP:[0-9TZ]+/g, ''));
 /* ------------------------------------------------ the server ------------------------------------------------ */
 const req = (T, body) => T._.req('feed', body ? { body } : {});
 export async function look(T) { return (await req(T)).feed; }
-// Write the feed's text now (when it differs from the last written, or `force`): true when written.
-export async function put(T, { force = false } = {}) {
-  const v = kept(T.tid); if (!v || !v.k) return false;
-  const text = textFor(T, v.fields), hash = sameAs(text);
-  if (!force && hash === v.hash) return false;
-  await req(T, { do: 'put', text });
-  keep(T.tid, { ...v, hash, at: Date.now() });
-  return true;
+// The ticked fields as names, and back (the server keeps the names: every device of the person writes the same).
+const namesOf = fields => FEED.fields.filter(f => fields && fields[f]);
+const fieldsFrom = names => Object.fromEntries(FEED.fields.map(f => [f, Array.isArray(names) && names.includes(f)]));
+// This device's copy of what the feed shows, brought in line with the server's (the card's look, a refused write).
+export function adopt(T, names) {
+  const v = kept(T.tid); if (!v || !Array.isArray(names)) return false;
+  const fields = fieldsFrom(names); if (namesOf(v.fields).join() === namesOf(fields).join()) return false;
+  keep(T.tid, { ...v, fields, hash: '' }); return true;
+}
+// Write the feed's text now (when it differs from the last written, or `force`): true when written. `set`: these fields
+// are the feed's choice from now on; without it, a write with another device's newer choice is refused (`conflict`, with
+// that choice), and this device takes it and writes again with it.
+export async function put(T, { force = false, set = false } = {}) {
+  for (let i = 0; i < 2; i++) {
+    const v = kept(T.tid); if (!v || !v.k) return false;
+    const text = textFor(T, v.fields), hash = sameAs(text);
+    if (!force && hash === v.hash) return false;
+    try { await req(T, { do: 'put', text, fields: namesOf(v.fields), ...(set ? { set: true } : {}) }); }
+    catch (e) { if (i || !(e instanceof ApiError) || e.code !== 'conflict' || !e.body || !adopt(T, e.body.fields)) throw e; continue; }
+    const now = kept(T.tid); if (!now || now.k !== v.k) return true;   // (turned off or renewed while it was written: left as it is now)
+    keep(T.tid, { ...now, hash, at: Date.now() });
+    return true;
+  }
+  return false;
 }
 
 // While a team is open on a device that keeps a feed: write it again when it would say something new, a little after
 // the change, at most every FEED_GAP. → stop()
+const live = new WeakSet();
+export const watching = T => live.has(T);
 export function watch(T) {
-  let timer = null, dead = false;
+  let timer = null, dead = false; live.add(T);
   const soon = () => {
     if (dead || timer) return;
     const v = kept(T.tid); if (!v || !v.k) return;
@@ -160,7 +178,7 @@ export function watch(T) {
   };
   const offs = [T.on('change', soon), T.on('sync', soon)];
   soon();
-  return () => { dead = true; clearTimeout(timer); offs.forEach(f => f()); };
+  return () => { dead = true; live.delete(T); clearTimeout(timer); offs.forEach(f => f()); };
 }
 
 /* ------------------------------------------------ the card ------------------------------------------------ */
@@ -181,14 +199,14 @@ export function card(el, T) {
       h('div', { class: 'actions' },
         on ? [here ? h('a', { class: 'btn ghost', href: webcalOf(address), 'data-feed-sub': '' }, 'Subscribe') : null,
           here ? h('button', { class: 'btn ghost', type: 'button', 'data-feed-copy': '', onclick: () => copy(address) }, 'Copy address') : null,
-          h('button', { class: 'btn ghost', type: 'button', 'data-feed-change': '', disabled: !!out(T), onclick: () => setup(T, 'change', after) }, 'What it shows…'),
+          here ? h('button', { class: 'btn ghost', type: 'button', 'data-feed-change': '', disabled: !!out(T), onclick: () => setup(T, 'change', after) }, 'What it shows…') : null,   // (with no address here, only Renew: B4c, after review)
           h('button', { class: 'btn ghost', type: 'button', 'data-feed-renew': '', disabled: !!out(T), onclick: () => setup(T, 'renew', after) }, 'Renew address'),
           h('button', { class: 'btn ghost', type: 'button', 'data-feed-off': '', onclick: () => off(T, after) }, 'Turn off')]
           : h('button', { class: 'btn ghost', type: 'button', 'data-feed-on': '', disabled: !!out(T) || !state, onclick: () => setup(T, 'on', after) }, 'Turn on…'))));
   };
   const said2 = v => (v.at ? 'Last written ' + new Date(v.at).toLocaleString() + '.' : '');
   const after = () => refresh();
-  const refresh = async () => { try { state = await look(T); if (!state.on) keep(T.tid, null); } catch { state = state || null; } draw(); };
+  const refresh = async () => { try { state = await look(T); if (!state.on) keep(T.tid, null); else if (state.fields) adopt(T, state.fields); } catch { state = state || null; } draw(); };
   draw(); refresh();
   const offs = [T.on('change', () => { if (el.isConnected) draw(); })];
   return () => { dead = true; offs.forEach(f => f()); };
@@ -200,8 +218,9 @@ const WARNING = 'Your team’s work is end-to-end encrypted: no one but your tea
 // Turn on (with the warning), change what it shows, or renew its address.
 export function setup(T, how, after = () => {}) {
   if (refusedOut(T)) return null;
-  css('people'); css('rates');
   const v = kept(T.tid), fields = { ...(v ? v.fields : blankFields()) };
+  if (how === 'change' && !(v && v.k)) { toast('This device does not have the feed’s address: renew it here first.'); return null; }   // (never a silent renew: B4c, after review)
+  css('people'); css('rates');
   const F = flow(how === 'on' ? 'Turn on my calendar feed' : how === 'renew' ? 'Renew the address' : 'What my feed shows', { keeps: true });
   const boxes = FEED.fields.map(f => { const i = h('input', { type: 'checkbox', id: 'org-feed-f-' + f, checked: !!fields[f], onchange: () => { fields[f] = i.checked; } }); return h('div', { class: 'field org-feed-check' }, i, h('label', { for: 'org-feed-f-' + f }, FIELD_WORDS[f])); });
   const sure = how === 'on' ? h('input', { type: 'checkbox', id: 'org-feed-sure' }) : null;
@@ -211,13 +230,14 @@ export function setup(T, how, after = () => {}) {
     sure ? h('div', { class: 'field org-feed-check' }, sure, h('label', { for: 'org-feed-sure' }, 'I understand that the feed is readable on the server and by my calendar app')) : null,
     act(F, how === 'on' ? 'Turn on' : how === 'renew' ? 'Renew' : 'Save', async () => {
       if (sure && !sure.checked) throw said('Tick that you understand first.');
-      let k = v && v.k;
-      if (how !== 'change' || !k) {
-        const r = await req(T, { do: how === 'on' ? 'on' : 'renew' });
-        k = r.k;
+      let k = v && v.k, chosen = fields;
+      if (how !== 'change') {
+        const r = await req(T, how === 'on' ? { do: 'on', fields: namesOf(fields) } : { do: 'renew' });
+        k = r.k; if (how === 'renew' && r.feed && Array.isArray(r.feed.fields)) chosen = fieldsFrom(r.feed.fields);   // (renewed: what it shows stays the feed's own)
       }
-      keep(T.tid, { k, fields, hash: '', at: 0 });
-      try { await put(T, { force: true }); } catch (e) { if (!(e instanceof ApiError) || e.code !== 'busy-day') throw e; toast('Saved. The feed is written again tomorrow: it was written often today.'); }
+      keep(T.tid, { k, fields: chosen, hash: '', at: 0 });
+      try { await put(T, { force: true, set: how !== 'renew' }); } catch (e) { if (!(e instanceof ApiError) || e.code !== 'busy-day') throw e; toast('Saved. The feed is written again tomorrow: it was written often today.'); }
+      if (window.logiHook) window.logiHook('feed-watch');   // (kept up to date from now on, while the team is open: the shell's watcher, once)
       F.close(); after();
       toast(how === 'on' ? 'Your calendar feed is on' : how === 'renew' ? 'A new address is ready' : 'Saved');
     }));

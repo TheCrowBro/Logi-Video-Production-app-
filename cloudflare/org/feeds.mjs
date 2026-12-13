@@ -27,30 +27,44 @@ export function feedTextOk(text) {
   if (BAD_CHARS.test(text)) return false;
   return /^BEGIN:VCALENDAR\r?\n/.test(text) && /\r?\nEND:VCALENDAR\r?\n?$/.test(text);
 }
-const state = r => ({ on: !!r, at: r ? r.at : 0, size: r && r.text ? utf8(r.text).length : 0 });
+const state = r => ({ on: !!r, at: r ? r.at : 0, size: r && r.text ? utf8(r.text).length : 0, ...(r && r.fields != null ? { fields: fieldsOf(r.fields) } : {}) });
+// What the feed shows (B4c, after review): the names of the fields the person ticked, kept on the row so every one of
+// their devices writes the same (a device that writes with another choice is refused `conflict`, with this one, and
+// writes again with it). A list of FEED.fields' names, as text; a field's name says nothing a feed's text does not.
+const fieldsOk = v => Array.isArray(v) && v.length <= FEED.fields.length && v.every(f => FEED.fields.includes(f)) && new Set(v).size === v.length;
+const fieldsText = v => JSON.stringify(FEED.fields.filter(f => v.includes(f)));
+function fieldsOf(text) { try { const v = JSON.parse(text); return fieldsOk(v) ? v : []; } catch { return []; } }
 
 export const feedOps = {
-  feedTable() { this.sql.exec('CREATE TABLE IF NOT EXISTS feeds (mid TEXT PRIMARY KEY, kh TEXT UNIQUE, text TEXT, at INTEGER, day TEXT, n INTEGER)'); },
+  feedTable() {
+    if (this.feedsMade) return;
+    this.sql.exec('CREATE TABLE IF NOT EXISTS feeds (mid TEXT PRIMARY KEY, kh TEXT UNIQUE, text TEXT, at INTEGER, day TEXT, n INTEGER, fields TEXT)');
+    try { this.sql.exec('ALTER TABLE feeds ADD COLUMN fields TEXT'); } catch { /* there already */ }
+    this.feedsMade = true;
+  },
   // GET /t/:t/feed → { feed: { on, at, size } } for this device's member. POST { do: 'on' | 'renew' } → the same and `k`,
   // the new secret (shown once, to this device: the server keeps only its hash); { do: 'put', text } the feed's text;
-  // { do: 'off' } deletes it (never refused).
+  // { do: 'off' } deletes it (never refused). `fields` (on, put): the names of what it shows; with a put, `set: true`
+  // makes them the feed's choice, and without it a put with another choice is refused `conflict` with the feed's own.
   async op_feed(b, x) {
     const me = this.count(this.device(x)); this.feedTable();
-    const row = () => this.one('SELECT mid, kh, text, at, day, n FROM feeds WHERE mid = ?', me.mid);
+    const row = () => this.one('SELECT mid, kh, text, at, day, n, fields FROM feeds WHERE mid = ?', me.mid);
     if (b.do === undefined) return { feed: state(row()) };
     if (b.do === 'off') { this.sql.exec('DELETE FROM feeds WHERE mid = ?', me.mid); return { feed: state(null) }; }
-    if (!['on', 'renew', 'put'].includes(b.do)) refuse('bad-request');
+    if (!['on', 'renew', 'put'].includes(b.do) || (b.fields !== undefined && !fieldsOk(b.fields)) || (b.set !== undefined && (b.set !== true || b.do !== 'put' || b.fields === undefined))) refuse('bad-request');
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
     const t = now(), day = dayOf(t), cur = row(), n = cur && cur.day === day ? cur.n : 0;
     if (n >= limit('feedPutsDay', FEED.putsDay)) refuse('busy-day', { why: 'feed', retry: untilTomorrow(t) });   // (a feed written too often today: tomorrow; `why`: the Worker does not hold the route back for it, so Off and a look still answer)
     if (b.do === 'put') {
       if (!cur) refuse('not-found');
       if (!feedTextOk(b.text)) refuse(typeof b.text === 'string' && utf8(b.text).length > limit('feedBytes', FEED.bytes) ? 'too-large' : 'bad-request');
-      this.sql.exec('UPDATE feeds SET text = ?, at = ?, day = ?, n = ? WHERE mid = ?', b.text, t, day, n + 1, me.mid);
+      const want = b.fields === undefined ? null : fieldsText(b.fields);
+      if (cur.fields != null && b.set !== true && want !== cur.fields) refuse('conflict', { fields: fieldsOf(cur.fields) });   // (another device of theirs chose otherwise since)
+      this.sql.exec('UPDATE feeds SET text = ?, at = ?, day = ?, n = ?, fields = ? WHERE mid = ?', b.text, t, day, n + 1, want == null ? cur.fields : want, me.mid);
       return { feed: state(row()) };
     }
     const k = b64u.enc(crypto.getRandomValues(new Uint8Array(32)));
-    this.sql.exec('INSERT OR REPLACE INTO feeds VALUES (?, ?, ?, ?, ?, ?)', me.mid, await hashOf(k), cur ? cur.text : null, t, day, n + 1);
+    this.sql.exec('INSERT OR REPLACE INTO feeds VALUES (?, ?, ?, ?, ?, ?, ?)', me.mid, await hashOf(k), cur ? cur.text : null, t, day, n + 1, b.fields !== undefined ? fieldsText(b.fields) : cur ? cur.fields : null);
     return { feed: state(row()), k };
   },
   // From the Worker, for the public address (it has hashed the secret): the text, while its member is still in the team.
