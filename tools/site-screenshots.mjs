@@ -102,7 +102,7 @@ const SHOTS = [
   ['02-crew-equipment-venues-insurance.jpg', 'Vdex’s Equipment page on a phone, under the section dial that also turns to Crew, Venues and Insurance: the kit’s count and value, search by kit, serial or place, and each item with where it is kept.', async page => {
     await go(page, 'gear');
   }],
-  ['03-search.jpg', 'Vdex’s search on a phone: “harbour” found in a booking, a venue, a stripboard and a quote, each group with its count.', async page => {
+  ['03-search.jpg', 'Vdex’s search on a phone: “harbour” found in two bookings, a venue, a stripboard and a quote, each group with its count.', async page => {
     await page.evaluate(() => import('./js/search.js').then(m => m.openSearch({ show: true, query: 'harbour' }))); await sleep(900);
   }],
   ['04-pass-it-on.jpg', 'Vdex’s Me page on a phone: a sample contact card with a QR code to scan, and buttons to share it as a contact file or a link.', async page => {
@@ -141,9 +141,23 @@ const SHOTS = [
     await page.evaluate(async () => { const t = await import('./js/pages/tcnotes.js'), s = await import('./js/store.js'); await t.openPracticeLog(); s.update(d => { const l = d.logs.find(x => x.practice); if (l) { l.title = 'Harbour Brewing · A cam'; l.camera = 'FX6 · A cam'; } }); });
     await sleep(900); await top(page);
   }],
-  ['11-safe-and-in-sync.jpg', 'Vdex’s storage, sync and backups settings on a phone: connect your own Google Drive so your phone and computer share the same information, with a backup made every day.', async page => {
+  ['11-safe-and-in-sync.jpg', 'Vdex’s storage, sync and backups settings on a phone: connected to a Nextcloud storage and up to date, the last off-device copy made today, and buttons to export a backup, plain or encrypted.', async page => {
+    // A licence held, set the way js/licence.js sets one (store.setPaid), and a stand-in Nextcloud at a fictional address
+    // that keeps what Vdex writes to it, so the panel shows a connected, synced storage and not the offer of one.
+    const files = new Map(), CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    await page.context().route('https://cloud.example.com/**', r => { const q = r.request(), m = q.method(), f = decodeURIComponent(new globalThis.URL(q.url()).pathname);
+      if (m === 'OPTIONS') return r.fulfill({ status: 204, headers: CORS });
+      if (m === 'MKCOL') return r.fulfill({ status: 201, headers: CORS });
+      if (m === 'PUT') { files.set(f, q.postData() || ''); return r.fulfill({ status: 201, headers: CORS }); }
+      if (m === 'GET' && files.has(f)) return r.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: files.get(f) });
+      return r.fulfill({ status: 404, headers: CORS }); });
+    await page.evaluate(async () => { const s = await import('./js/store.js'), p = await import('./js/providers.js'); await s.licenceKnown(); s.setPaid(true);
+      p.settings.setWebdav({ kind: 'nextcloud', url: 'cloud.example.com', user: 'alex', pass: 'app-password' }); await s.connectWebdav(); });
+    await page.waitForFunction(() => document.getElementById('cloudBtn')?.dataset.state === 'synced', null, { timeout: 15000 }).catch(() => console.log('11: the stand-in Nextcloud did not report synced'));
     await go(page, 'settings');
+    await page.evaluate(() => import('./js/store.js').then(s => s.setPaid(true))); // should the licence check have answered since
     await page.evaluate(() => import('./js/pages/settings.js').then(m => m.openSettingsSection('Storage, sync & backups'))); await sleep(900);
+    await page.evaluate(() => { const d = [...document.querySelectorAll('details.settings-section')].find(x => /Storage, sync/.test(x.querySelector(':scope > summary')?.textContent || '')); if (d) window.scrollBy(0, d.getBoundingClientRect().top - 12); });
   }],
 ];
 
