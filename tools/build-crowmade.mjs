@@ -80,7 +80,7 @@ footer.site b{display:block;color:var(--ink);font-weight:600;margin-bottom:6px}f
 const CROW = '<svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor"><path d="M4 21c3.5-.4 6.3-1.6 8.6-3.9 1.9-1.9 3.1-4.4 5.4-6.1 2-1.5 4.6-2 6.7-1.1l3.3-1.4-1.6 2.9c.6 1.4.6 3.1-.1 4.6-1.3 2.9-4.2 4.6-7.2 5.6l1.5 4.4h-1.7l-1.6-4c-1 .2-2 .3-3 .3l.6 3.7h-1.6l-.9-3.8C9.7 22.3 6.6 21.9 4 21z"/><circle cx="23.4" cy="11.6" r="1" fill="var(--bg)"/></svg>';
 
 // Every app the owner makes gets a card on the home page, a page of its own here, a place in this menu and a footer column (CLAUDE.md).
-const NAV = [['/journee/', 'Little Journee'], ['/vdex/', 'Vdex'], ['/tourbook/', 'Tourbook'], ['/budget/', 'Family Budget'], ['/game-server/', 'Easy Game Server']];
+const NAV = [['/journee/', 'Little Journee'], ['/vdex/', 'Vdex'], ['/tourbook/', 'Tourbook'], ['/budget/', 'Budgie Budget'], ['/game-server/', 'Easy Game Server']];
 const page = (title, body, { desc = '', icon = '/journee/icon.png', here = '/', image = '' } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${desc ? `<meta name="description" content="${esc(desc)}">` : ''}<link rel="icon" href="${icon}">
@@ -96,7 +96,7 @@ const page = (title, body, { desc = '', icon = '/journee/icon.png', here = '/', 
 <div><b>Little Journee</b><a href="/journee/">About</a><a href="/journee/privacy/">Privacy policy</a><a href="/journee/terms/">Terms of use</a></div>
 <div><b>Vdex</b><a href="/vdex/">About</a><a href="${VDEX}">Open Vdex</a><a href="${VDEX}privacy.html">Privacy policy</a><a href="${VDEX}terms.html">Terms of service</a></div>
 <div><b>Tourbook</b><a href="/tourbook/">About</a><a href="${TOURBOOK}">Open Tourbook</a><a href="${TOURBOOK}privacy.html">Privacy policy</a><a href="${TOURBOOK}terms.html">Terms of service</a></div>
-<div><b>Family Budget</b><a href="/budget/">About</a><a href="${BUDGET}">Open Family Budget</a><a href="${BUDGET}privacy.html">Privacy policy</a><a href="${BUDGET}terms.html">Terms of use</a></div>
+<div><b>Budgie Budget</b><a href="/budget/">About</a><a href="${BUDGET}">Open Budgie Budget</a><a href="${BUDGET}privacy.html">Privacy policy</a><a href="${BUDGET}terms.html">Terms of use</a></div>
 <div><b>Easy Game Server</b><a href="/game-server/">About</a></div>
 </div></footer></body></html>
 `;
@@ -112,7 +112,7 @@ const home = page('Crowmade', `
 ${appCard('/journee/', '/journee/icon.png', 'Little Journee', "Your child's days, logged by the whole family. Encrypted, in your own cloud.", [['Coming soon', 'wait'], 'Android', 'iPhone'], 'See Little Journee')}
 ${appCard('/vdex/', '/vdex/icon.png', 'Vdex', 'For people who film things for a living: shoots, crew, kit, call sheets, stripboards, quotes and invoices, in one place.', [['Available now', 'ok'], 'iPhone', 'Android', 'Windows', 'Mac', 'Linux'], 'See Vdex')}
 ${appCard('/tourbook/', '/tourbook/icon.png', 'Tourbook', 'For music producers and bands: shows, studio sessions and rehearsals, songs and setlists, backline, day sheets, settlements and invoices, in one place.', [['Early access', 'wait'], 'iPhone', 'Android', 'Computer'], 'See Tourbook')}
-${appCard('/budget/', '/budget/icon.png', 'Family Budget', 'A private household budget for two people: income, spending, statement import, plans for future purchases and a finder for unnecessary spending.', [['Available now', 'ok'], 'Free', 'Browser', 'Android', 'Windows', 'Mac'], 'See Family Budget')}
+${appCard('/budget/', '/budget/icon.png', 'Budgie Budget', 'A private household budget for two people: income, spending, statement import, plans for future purchases and a finder for unnecessary spending.', [['Available now', 'ok'], 'Free', 'Browser', 'Android', 'Windows', 'Mac'], 'See Budgie Budget')}
 ${appCard('/game-server/', '/game-server/icon.png', 'Easy Game Server', 'Run game servers for your friends (Valheim, Minecraft, Terraria and more) on a spare Windows PC or Mac, and look after them with one simple app. No command line.', [['Available now', 'ok'], 'Windows', 'Mac'], 'See Easy Game Server')}
 </div>
 <div class="values">
@@ -120,7 +120,7 @@ ${appCard('/game-server/', '/game-server/icon.png', 'Easy Game Server', 'Run gam
 <div><b>Made to be used</b><p>Plain words, clear buttons and help built in, for people who'd rather get on with the job.</p></div>
 <div><b>A real person</b><p>Questions, problems, or something that reads wrong in your language: <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p></div>
 </div>`,
-{ desc: 'Crowmade: small, careful apps. Little Journee, Vdex for videographers, Tourbook for music producers and bands, Family Budget, and Easy Game Server.', image: '/vdex/icon.png' });
+{ desc: 'Crowmade: small, careful apps. Little Journee, Vdex for videographers, Tourbook for music producers and bands, Budgie Budget, and Easy Game Server.', image: '/vdex/icon.png' });
 
 const vdex = page('Vdex', `
 <div class="hero"><img src="icon.png" alt=""><div><h1>Vdex</h1><p>The production deck for people who film things for a living.</p>${chips([['Available now', 'ok'], 'iPhone', 'Android', 'Windows', 'Mac', 'Linux'])}</div></div>
@@ -187,10 +187,10 @@ ${feature('Yours, and in sync', 'No account: your information stays on your own 
 { desc: 'Tourbook: shows, studio sessions and rehearsals; acts, people, backline and venues; songs, setlists and split sheets; day sheets, settlements and invoices. For music producers and bands.', icon: '/tourbook/icon.svg', here: '/tourbook/', image: '/tourbook/icon.png' });
 
 
-const budget = page('Family Budget', `
-<div class="hero"><img src="icon.png" alt=""><div><h1>Family Budget</h1><p>A private household budget for two people.</p>${chips([['Available now', 'ok'], 'Free', 'Browser', 'Android', 'Windows', 'Mac'])}</div></div>
-<p>Family Budget shows where a household's money goes: income and spending for the month, what's left over, and where you could save. Bring in your bank statements, plan for the things you want to buy, and save it to a file of your own, on your computer or in Google Drive so both of you share the same numbers.</p>
-<div class="btns"><a class="btn" href="${BUDGET}">Open Family Budget</a><a class="btn alt" href="${BUDGET_DL}Family-Budget-Setup.exe">Download for Windows</a><a class="btn alt" href="${BUDGET_DL}Family-Budget.dmg">Download for Mac</a></div>
+const budget = page('Budgie Budget', `
+<div class="hero"><img src="icon.png" alt=""><div><h1>Budgie Budget</h1><p>A private household budget for two people.</p>${chips([['Available now', 'ok'], 'Free', 'Browser', 'Android', 'Windows', 'Mac'])}</div></div>
+<p>Budgie Budget (once Family Budget, and just <i>Budgie</i> on a phone) shows where a household's money goes: income and spending for the month, what's left over, and where you could save. Bring in your bank statements, plan for the things you want to buy, and save it to a file of your own, on your computer or in Google Drive so both of you share the same numbers.</p>
+<div class="btns"><a class="btn" href="${BUDGET}">Open Budgie Budget</a><a class="btn alt" href="${BUDGET_DL}Family-Budget-Setup.exe">Download for Windows</a><a class="btn alt" href="${BUDGET_DL}Family-Budget.dmg">Download for Mac</a></div>
 <p class="note">Free. To look around first, open it and tap <i>Try it with sample data first</i>: every screen fills with realistic sample data.</p>
 <div class="shots"><img src="shot-home.jpg" alt="Home: safe to spend for the rest of the month, income, spending and the last 12 months"><img src="shot-bills.jpg" alt="Bills: repeating charges found automatically, and the next 30 days"><img src="shot-plans.jpg" alt="Plans: saving up for a future purchase and for yearly costs"><img src="shot-spending.jpg" alt="Spending: every purchase, by month, category and person"></div>
 <h2>What it does</h2>
@@ -210,8 +210,8 @@ ${feature('Import, save and share', 'Bring in PDF statements and CSV downloads f
 </div>
 <h2>Get started</h2>
 <ol class="steps">
-<li><b>Open Family Budget</b> at <a href="${BUDGET}">thecrowbro.github.io/BudgetApp</a> in any browser. On Android, install it as an app from Chrome.</li>
-<li><b>Or download the desktop app</b> for <a href="${BUDGET_DL}Family-Budget-Setup.exe">Windows</a> or <a href="${BUDGET_DL}Family-Budget.dmg">Mac</a>. The installers aren't code-signed yet: on Windows, at "Windows protected your PC", click <b>More info → Run anyway</b>; on a Mac, the first time, open <b>System Settings → Privacy &amp; Security</b> and click <b>Open Anyway</b>. The desktop app keeps its own data, separate from the browser; link the same Drive file to share.</li>
+<li><b>Open Budgie Budget</b> at <a href="${BUDGET}">thecrowbro.github.io/BudgetApp</a> in any browser. On Android, install it as an app from Chrome.</li>
+<li><b>Or download the desktop app</b> for <a href="${BUDGET_DL}Family-Budget-Setup.exe">Windows</a> or <a href="${BUDGET_DL}Family-Budget.dmg">Mac</a>. The installers aren't code-signed yet: on Windows, at "Windows protected your PC", click <b>More info → Run anyway</b>; on a Mac, the first time, open <b>System Settings → Privacy &amp; Security</b> and click <b>Open Anyway</b>. The desktop app keeps its own data, separate from the browser; link the same Drive file to share. Budgie Budget was called Family Budget until version 1.7.0: on a Mac, once the new app is installed you can delete the old <i>Family Budget</i> app, and your budget carries over.</li>
 <li><b>Import a statement</b>, or tap <i>Try it with sample data first</i> to look around.</li>
 </ol>
 <h2 id="privacy">Privacy</h2>
@@ -221,7 +221,7 @@ ${feature('Import, save and share', 'Bring in PDF statements and CSV downloads f
 <li>The web page blocks all outside connections, and the desktop app blocks all network requests. The one exception: the Windows app checks for updates and downloads only update files, sending no budget data. The Mac app doesn't update itself.</li>
 </ul></div>
 <p class="note"><a href="${BUDGET}privacy.html">Privacy policy</a> · <a href="${BUDGET}terms.html">Terms of use</a> · Questions: <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p>`,
-{ desc: 'Family Budget: a private household budget for two people, with income, spending, statement import, savings plans and a finder for unnecessary spending. Free, in the browser, on Android, Windows and Mac.', icon: '/budget/icon.svg', here: '/budget/', image: '/budget/icon.png' });
+{ desc: 'Budgie Budget: a private household budget for two people, with income, spending, statement import, savings plans and a finder for unnecessary spending. Free, in the browser, on Android, Windows and Mac.', icon: '/budget/icon.svg', here: '/budget/', image: '/budget/icon.png' });
 
 const gameServer = page('Easy Game Server', `
 <div class="hero"><img src="icon.png" alt=""><div><h1>Easy Game Server</h1><p>Game servers for your friends on a spare PC or Mac. One button to start each game, nobody touches a command line.</p>${chips([['Available now', 'ok'], 'Free', 'Windows', 'macOS 12 or newer'])}</div></div>
@@ -259,6 +259,8 @@ ${feature('Looks after itself', 'Updates each game\'s server before it starts, r
 
 // The old copy of Vdex's privacy policy lived at /vdex/privacy/; Vdex's own site has the current one.
 const redirects = `/valheim/ /game-server/ 301
+/budgie/ /budget/ 301
+/budgie /budget/ 301
 /valheim /game-server/ 301
 /vdex/privacy/ ${VDEX}privacy.html 301
 /vdex/privacy ${VDEX}privacy.html 301
