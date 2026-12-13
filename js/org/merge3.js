@@ -18,6 +18,7 @@
 //    conditionBy and conditionSigned. Set on both sides to the same condition, the earlier set stands (whoever reported
 //    it first); to different conditions, the later one (by conditionAt; the same time: mine). Either stands whole and
 //    nothing about it is left to settle, so the writer named is always the one whose signature it carries.
+//  - A project's status (B4a: js/org/projects.js) is one set the same way: status, statusAt and statusBy.
 //  - Deleted by them and edited by me: merged is mine, gone is 'theirs' (the caller asks: restore it?). Edited by
 //    them and deleted by me: merged is null, gone is 'mine' (the deletion wins, and the caller says so). Deleted on
 //    one side and untouched on the other, or on both: merged is null, gone is null.
@@ -123,6 +124,29 @@ function condition(merged, b, m, t, conflicts) {
   return conflicts.filter(c => !COND.includes(c.path[0]));
 }
 
+// A project's status (B4a, idea 5: js/org/projects.js) is one set as a gear item's condition is: status, statusAt and
+// statusBy. Set on both sides to the same status, the earlier set stands; to different ones, the later (by statusAt; the
+// same time: mine). Whole, and nothing about it left to settle.
+const STATUS = ['status', 'statusAt', 'statusBy'];
+function projectStatus(merged, b, m, t, conflicts) {
+  const pick = o => Object.fromEntries(STATUS.filter(k => has(o, k)).map(k => [k, o[k]])), B = pick(b || {}), M = pick(m), T = pick(t);
+  if (same(M, T) || same(B, M) || same(B, T)) return conflicts;
+  const tAt = Number(T.statusAt) || 0, mAt = Number(M.statusAt) || 0;
+  const win = (T.status === M.status ? tAt < mAt : tAt > mAt) ? T : M;
+  for (const k of STATUS) { if (has(win, k)) merged[k] = win[k]; else delete merged[k]; }
+  return conflicts.filter(c => !STATUS.includes(c.path[0]));
+}
+
+// A person's days (B4b, idea 2: js/org/avail.js): their spans merge as rows; the sealed boxes of kinds and notes are
+// one set, sealed together: the later side's (by updatedAt; the same time: mine) stands whole, with no notice. A span
+// whose kind that box does not hold shows as busy or free until the person saves again.
+function availBox(merged, m, t, conflicts) {
+  const win = (Number(t.updatedAt) || 0) > (Number(m.updatedAt) || 0) ? t : m;
+  if (has(win, 'box')) merged.box = win.box; else delete merged.box;
+  if (has(win, 'by')) merged.by = win.by;
+  return conflicts.filter(c => c.path[0] !== 'box' && c.path[0] !== 'updatedAt' && c.path[0] !== 'by');
+}
+
 export function merge3(kind, base, mine, theirs) {
   const take = v => { if (v === null || v === undefined) return null; if (!isObj(v)) throw new MergeError('shape', 'a body is an object, or null for deleted'); return plain(v, 0); };
   let b, m, t;
@@ -134,6 +158,8 @@ export function merge3(kind, base, mine, theirs) {
   try {
     const merged = kind === 'log' ? log(b || {}, m, t, conflicts, ctx) : object(b || {}, m, t, [], conflicts, ctx);
     if (kind === 'gear') return { merged, conflicts: condition(merged, b, m, t, holder(merged, m, t, conflicts)), gone: null };
+    if (kind === 'project') return { merged, conflicts: projectStatus(merged, b, m, t, conflicts), gone: null };   // (B4a)
+    if (kind === 'avail') return { merged, conflicts: availBox(merged, m, t, conflicts), gone: null };   // (B4b)
     return { merged, conflicts, gone: null };
   } catch (e) { if (e instanceof MergeError) throw e; throw new MergeError(e instanceof RangeError ? 'depth' : 'shape', String(e && e.message)); }
 }

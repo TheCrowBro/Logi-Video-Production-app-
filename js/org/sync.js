@@ -26,6 +26,7 @@ import { join, keepRows } from './split.js';
 import { check } from './shape.js';
 import { ApiError } from './api.js';
 import { ACT } from './proto.js'; // the admin activity log's upkeep (B2, idea 9)
+import { PLAN_READS } from './proto.js'; // what this build reads (space.js label): a kind refused by an older build is taken again (B4a)
 // A member's dir record as space.js members() reads it: name and address, their departments (B2, idea 8), and for a
 // freelancer or guest the crew card that is theirs and the bookings shared with them (B2, §13.7; admin.link()).
 const isId = v => typeof v === 'string' && v.length > 0 && v.length <= 128;
@@ -298,7 +299,7 @@ async function keysFor(x, state, did) {
 
 /* ---------------------------------------------------- records ---------------------------------------------------- */
 const floorOf = (x, k) => Math.max(x.floors[k] || 0, (x.rows.get(k) || {}).ver || 0);
-const ctxFor = (x, over = {}) => ({ tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: k => floorOf(x, k), held: k => { const r = x.rows.get(k); return r && r.ver > 0 && r.ct ? { ver: r.ver, hn: r.hn, ct: r.ct } : null; }, ...over });
+const ctxFor = (x, over = {}) => ({ tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: k => floorOf(x, k), held: k => { const r = x.rows.get(k); return r && r.ver > 0 && r.ct ? { ver: r.ver, hn: r.hn, ct: r.ct, ...(r.ok && r.body && typeof r.body.by === 'string' ? { maker: r.body.by } : {}) } : null; }, ...over });
 const rowOut = (x, row) => { const l = row.rid ? x.local.get(row.rid) : null; return { s: row.s, rid: row.rid || '', ver: row.ver || 0, e: row.e || 0, f: row.f || 0, hn: row.hn || 0, ct: row.ct || '', ok: !!row.ok, ...(row.bad ? { bad: row.bad } : {}), ...(l ? { local: { body: l.body, over: !!l.over }, base: l.base || null } : {}) }; };
 const saveRow = (x, row, t = null) => (t ? t.put('recs', row.k, rowOut(x, row)) : x.db.put('recs', row.k, rowOut(x, row)));
 // Codes for which a device that holds a good earlier version writes it again on top (§8.3): a bad write does not stand.
@@ -337,7 +338,7 @@ async function refuseRec(x, rec, e) {
   if (why === 'replay') { x.emit('refused', { k: rec.k, why }); return null; }   // an older version served again: not taken, and nothing else
   const row = x.rows.get(rec.k) || { s: rec.s, k: rec.k, rid: '', ver: 0, ct: '', ok: false };
   const had = row.bad && row.bad.ver === rec.ver && row.bad.ct === rec.ct;
-  row.bad = { ver: rec.ver, e: rec.e, f: rec.f, ct: rec.ct, why, at: Date.now() };
+  row.bad = { ver: rec.ver, e: rec.e, f: rec.f, ct: rec.ct, why, at: Date.now(), ...(why === 'kind' ? { reads: PLAN_READS } : {}) };
   x.rows.set(rec.k, row);
   await saveRow(x, row);
   if (why === 'epoch') return null;                                                // no key for it yet: opened when the key comes
@@ -346,7 +347,7 @@ async function refuseRec(x, rec, e) {
   // Its signer names another history than this device holds: a notice, and never the alert for one member alone.
   if (!had && e.by) await differs(x, e.by, why === 'writer');
   // A device that holds a good earlier version and may write the kind pushes its good version on top (§8.3).
-  if (!had && OVER.includes(why) && rec.ver > row.ver && row.rid && row.ver > 0 && row.ok && !x.local.has(row.rid) && mayWriteKind(roleOf(x.state, x.me.did), kindOf(row.rid)) && scopesOf(x.state, x.me.did).includes(row.s)) {
+  if (!had && OVER.includes(why) && rec.ver > row.ver && row.rid && row.ver > 0 && row.ok && !x.local.has(row.rid) && mayWriteKind(roleOf(x.state, x.me.did), kindOf(row.rid)) && scopesOf(x.state, x.me.did).includes(row.s) && (kindOf(row.rid) !== 'ttpl' || roleOf(x.state, x.me.did) === 'admin' || (row.body && row.body.by) === x.mid())) { // (a template: its maker or an admin, B4a)
     x.local.set(row.rid, { body: row.body, text: textOf(kindOf(row.rid), row.body), base: { ver: row.ver, body: row.body }, over: true });
     await x.queue([row.rid]);
   }
@@ -447,8 +448,9 @@ async function retryHeld(x) {
   if (again) { x.reblind = false; x.loading = true; }
   try {
     if (again) { x.ridKey.clear(); x.texts = {}; await reopen(x); }
+    // (A version refused as a kind an older build of this device did not know is taken again, once, by a build that reads more: B4a.)
     for (const row of [...x.rows.values()]) {
-      if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format'))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }, { served: true }); if (rid) out.push(rid); }
+      if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format') || (row.bad.why === 'kind' && !((Number(row.bad.reads) || 0) >= PLAN_READS)))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }, { served: true }); if (rid) out.push(rid); }
       else if (!row.ok && row.ver > 0 && row.ct) { if (await reopenRow(x, row)) out.push(row.rid); }
     }
     // A field to settle was kept under the place the record was filed at then: it goes with the record.
@@ -582,6 +584,7 @@ const dueDay = (months = BILLING.archiveMonths) => { const d = new Date(); retur
 export function assemble(team) { return doAssemble(wire(team)); }
 function doAssemble(x) {
   const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [], legacy = [];
+  for (const list of Object.keys(LIST_KIND)) if (!Array.isArray(fresh[list])) fresh[list] = [];   // (lists only a team has: projects and templates, B4a; availability and approvals, B4b; rate cards, B4c)
   if (scopes.length) x.lastScopes = scopes;
   const eff = rid => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok && r.body ? r.body : null; };
   x.rule = archiveRule(eff('team:main')); const limit = dueDay(x.rule.months); // the team's archive rule (idea 23): when a booking leaves the lists

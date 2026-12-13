@@ -72,6 +72,8 @@ export const ROUTES = freeze({
   keep: '/t/:t/keep',                   // GET   how long the team keeps chat, files and archived notes; POST admin, signed: sets it (B1)
   activity: '/t/:t/activity',           // GET   admin: the activity log, a page of sealed entries; POST admin: the activity key, sealed for admin devices (B2, idea 9)
   end: '/t/:t/end',                     // POST  admin: delete the team
+  feed: '/t/:t/feed',                   // GET   this member's calendar feed: on or off; POST { do: 'on' | 'renew' | 'put' | 'off' } (B4c, idea 17)
+  cal: '/cal/:t/:k',                    // GET   a member's calendar feed, for a calendar app: text the member's own device wrote, by its secret address (B4c)
 });
 export const route = (name, params = {}) => PREFIX + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => encodeURIComponent(String(params[k])));
 // What the service worker and the Worker's asset rule leave to the server (tools/site-files.mjs WORKER_ROUTES).
@@ -106,6 +108,12 @@ export const KINDS = freeze({
   billing: 'money',    // billing:main         db.billing
   pricelist: 'money',  // pricelist:main       db.priceList
   gmoney: 'money',     // gmoney:<gear id>     the costs in an item's maintenance and damage log (B3, idea 15; GEAR_READS)
+  project: 'bookings', // project:<id>  a multi-shoot project: bookings name it by booking.projectId (B4a, idea 5; PLAN_READS)
+  ttpl: 'bookings',    // ttpl:<id>     a template of the team's, made from a booking (B4a, idea 13; PLAN_READS)
+  tmoney: 'money',     // tmoney:<ttpl id> a template's quote, budget and hired people's rates (B4a, idea 13; PLAN_READS)
+  avail: 'team',       // avail:<mid>  a person's own days: busy or free, and what only admins read sealed in it (B4b, idea 2; PLAN_READS)
+  appr: 'team',        // appr:<id>    an approval asked for, and each step of it signed (B4b, idea 3; PLAN_READS)
+  rcard: 'money',      // rcard:<id>    a rate card: day, half day, hour, overtime and kit fee per role, item or category (B4c, idea 7; PLAN_READS)
   policy: 'insurance', // policy:<id>
   log: 'tcnotes',      // log:<id>   a timecode log with its notes and script
 });
@@ -113,9 +121,9 @@ export const PAGE_KINDS = freeze(Object.fromEntries(PAGES.map(p => [p, Object.ke
 export const scopeOfKind = kind => KINDS[kind] || null;
 export const scopeOfRid = rid => scopeOfKind(String(rid).split(':')[0]);
 // Kinds only an admin's device may write (the server cannot read a kind: every reader checks this, §8.3).
-export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist']);
+export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist', 'rcard']); // (rcard: the team's rate cards, B4c)
 // The store's lists and settings, and the kind each becomes (js/store.js blank()).
-export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role' });
+export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', projects: 'project', teamTemplates: 'ttpl', availability: 'avail', approvals: 'appr', rateCards: 'rcard' }); // (projects, teamTemplates: the team's only, B4a; availability, approvals: B4b; rateCards: B4c)
 export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:main', priceList: 'pricelist:main', profile: 'team:profile' });
 // Money split out of a record (§8.2). `fields` leave the core record; `rows` name the fields that leave each row of a
 // list inside it (matched by the row's id).
@@ -123,6 +131,7 @@ export const MONEY_SPLIT = freeze({
   booking: { into: 'bmoney', fields: ['quote', 'invoice', 'quoteGoneAt', 'invoiceGoneAt', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'], rentals: ['cost'], licences: ['cost'] } },
   crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
   gear: { into: 'gmoney', fields: [], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost)
+  ttpl: { into: 'tmoney', fields: ['quote', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'] } }, // (B4a, idea 13: what a template carries of a booking's money)
 });
 // Fields that never leave the device for a team (§8.2 does the same for money, to a key of its own): a person's
 // emergency contact is for whoever keeps their card on their own phone. split() leaves them out of what is sealed and
@@ -147,7 +156,11 @@ export const ROLES = freeze(['admin', 'member', 'freelancer', 'guest']);
 export const cleanPages = pages => PAGES.filter(p => Array.isArray(pages) && pages.includes(p));
 export const pagesOk = pages => { const set = cleanPages(pages); return Array.isArray(pages) && set.length === pages.length && new Set(pages).size === pages.length && set.every(p => (PAGE_NEEDS[p] || []).every(n => set.includes(n))); };
 export const scopesFor = (role, pages, chat = false) => (role === 'admin' ? [...SCOPES] : role === 'freelancer' ? (chat === true ? ['team'] : []) : role === 'guest' ? cleanPages(pages).filter(p => p !== MONEY) : ['team', ...cleanPages(pages)]);
-export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' || (role === 'member' && !ADMIN_KINDS.includes(kind)));
+export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' || (role === 'member' && !ADMIN_KINDS.includes(kind)) || (role === 'freelancer' && FREELANCER_KINDS.includes(kind)));
+// …but a freelancer who holds the team's key (its chat) writes their own days and asks for time off (B4b, ideas 2 and 3):
+// only these kinds, only their own (an avail record is its person's: envelope.js; the server keeps a freelancer to the
+// records it made: team.mjs `fown`).
+export const FREELANCER_KINDS = freeze(['avail', 'appr']);
 export const mayPost = role => role === 'admin' || role === 'member' || role === 'freelancer';
 // A device says in its own record (`dev:` `reads`) what it reads: FILE_READS, then this (roles and shares, B2).
 export const ROLE_READS = 2;
@@ -159,6 +172,31 @@ export const ROOM_READS = 3;
 // log, MONEY_SPLIT.gear). An older Vdex refuses a kind it does not know, so a cost is written only once every admin's and
 // member's device of the team says it reads it (space.js gearReady); until then a log entry has no cost.
 export const GEAR_READS = 4;
+// …then this (B4, ideas 2, 3, 5, 7 and 13): B4a's projects (`project:<id>`) and templates (`ttpl:<id>`, with their money part
+// `tmoney:<id>`), and B4b's people's days (`avail:<mid>`) and approvals (`appr:<id>`), and B4c's rate cards (`rcard:<id>`, under the Money key). An older Vdex refuses a kind it does not know, so none is written until every admin's and member's
+// device of the team says it reads them (space.js plansReady); a booking's `projectId` is a field an older Vdex lets
+// through and keeps.
+export const PLAN_READS = 5;
+// A project's statuses (B4a, idea 5), and the colours it may be given (drawn beside its name; never its only sign).
+// What a team template is made of (B4a, idea 13): a whole booking, or only its call sheet, gear list, shot list or schedule.
+export const TEMPLATE_KINDS = freeze(['booking', 'callsheet', 'gear', 'shots', 'schedule']);
+export const PROJECT = freeze({ statuses: ['Planning', 'Active', 'On hold', 'Wrapped', 'Archived'], colours: ['#3b6fd8', '#2e9d6a', '#d9822b', '#c0392b', '#8e44ad', '#16a2b8', '#7f8c8d', '#b8860b'], name: 80 });
+// A person's days (B4b, idea 2: js/org/avail.js). What each day is, as the person says it (sealed for admins: `kinds`), and
+// what everyone else sees of it (busy or free); part of a day; how much a record holds.
+export const AVAIL = freeze({ kinds: ['unavailable', 'hold', 'available', 'off'], busy: ['unavailable', 'hold', 'off'], parts: ['', 'am', 'pm'], entries: 500, note: 200, keepDays: 60, boxes: 40, magicNote: 'vdex-org avail v1' });
+// Approvals (B4b, idea 3: js/org/approvals.js). What may need one (team:main `approve`, only an admin's device writes it;
+// the amount of `costs` is money: billing:main `approveOver`), who approves (`who`: any admin, or the department's lead,
+// team:main depts[].lead), and the steps of one, each signed by its writer's device (SIGN.appr).
+export const APPROVE = freeze({ what: ['confirm', 'timeoff', 'costs', 'gear'], who: ['admin', 'lead'], ops: ['ask', 'yes', 'no', 'withdraw'], note: 500, steps: 50 });
+// A rate card (B4c, idea 7: js/org/rates.js): what each row prices (a crew role by its name, an equipment item by its id,
+// or a category of equipment by its name), the rates a row may carry (day, half day, hour, overtime hour, kit fee), and
+// how much a card holds. One card is the team's default; others name the clients they are for.
+export const RATES = freeze({ what: ['role', 'gear', 'cat'], units: ['day', 'half', 'hour', 'ot', 'kit'], rows: 500, clients: 200, name: 80 });
+// A person's own calendar feed (B4c, idea 17: js/org/feed.js, cloudflare/org/feeds.mjs): an address with a long random
+// secret (`key` b64u characters) that a calendar app subscribes to. The person's own device writes its text, readable,
+// on the team's server: at most `bytes`, `putsDay` writes a day; the server serves it `getsHour` and `getsDay` times
+// per feed, and a requester that asks for addresses that are no feed is stopped after `missesHour` in an hour.
+export const FEED = freeze({ key: 43, bytes: 256 * 1024, putsDay: 48, getsHour: 60, getsDay: 600, missesHour: 20, events: 1000, fields: ['title', 'place', 'call', 'notes', 'holds'] });
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
@@ -217,7 +255,7 @@ export const sendDefaults = main => {
 // own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
 export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
-export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n' }); // (gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n' }); // (appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
 // head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
 // of the writer's log head, in a record or message. pv: the mark of the version before.

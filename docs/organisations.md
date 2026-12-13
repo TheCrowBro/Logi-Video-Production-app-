@@ -474,6 +474,28 @@ they wait for it to open.
   it is. Only the parts Vdex's own sheets offer can be ticked: prices,
   rates, budgets, quotes, invoices and kit values are never sent. The setting is sealed in the team's main record like
   its name, read by every member; members cannot change it. Outside a team nothing changes.
+- **Rate cards** (Team page → **Rate cards**, the admins'; seen only by those with Money): the team's prices for
+  each crew role and each item or category of equipment (day, half day, hour, overtime, kit fee), with currency and
+  tax rate; one card is the default, others are for clients by name. A team booking's suggested quote and invoice
+  lines, and a person hired onto a booking, start from the client's card (or the default), and a new quote or
+  invoice takes the card's tax rate and name; a card in another currency than your documents is pointed out (its
+  prices are not converted). Every figure stays editable. Rates can be pasted from a spreadsheet. The personal price list is not changed. Rate cards can be made
+  once every device in the team has the newest Vdex.
+- **Quote and invoice numbers** (Team page → **Quote and invoice numbers**, the admins' with Money): each number is
+  handed out by the team's server, so no two devices use the same one; a document made offline is a draft that takes
+  its number when that device is back online. **Number format** sets the prefix, the year, whether numbers start
+  again each year, the digits and where the next number starts (never lower). In a team a numbered invoice is never
+  deleted: Delete makes it void and it keeps its number; the list marks each gap, with why. The server learns only a
+  count.
+- **My calendar feed** (Team page, everyone's own): a private address Google, Apple or Outlook calendar can subscribe
+  to, with the person's own team work. It is the one thing of a team the server keeps readable, so it is off until
+  the person turns it on after a warning; by default each event says just "Booked" with its times, and the title,
+  place, call time, notes and unavailable days are each their choice, the same on all their devices. Times are the
+  bookings' own, wherever the phone is. A freelancer's or guest's feed has only the shared bookings they are crewed on.
+  Renew makes a new address (the old one stops);
+  Turn off deletes it; it is deleted when they leave or are removed, or the team is deleted. Each feed is read at most
+  60 times an hour and 600 a day, written at most 48 times a day, 256 KiB at most. No one else, admins included, can
+  turn it on or see its address.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
   booking goes to the member you choose, then they are removed with every device, and the keys they
   held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.
@@ -579,6 +601,44 @@ they wait for it to open.
   spreadsheet (CSV). A member sees only what their pages show them. Each item keeps its last 50 check-outs and
   check-ins, so for an item that goes out very often the days checked out may start later than the period: the report
   and the spreadsheet say from which day for each such item.
+- **Projects** (Team page → Projects; the admin and members with Bookings). A project groups several bookings (a
+  series, a campaign, a production over several days): its name, client, status, colour, notes and links to its
+  shared files. Put a booking in one from the booking editor (**In project**), from the booking's page (**Add to a
+  project…**) or from the project (**Add bookings…**). A project's sheet shows its bookings in date order, who and what
+  is on which day, and its totals: days, crew days, and what was quoted and invoiced only on a device with Money.
+  **Archive the project…** offers to mark its bookings Archived too. Projects appear only once every device in the team
+  runs a Vdex that reads them (until then the card says so). A freelancer or guest shared a booking in a project sees
+  the project's name and colour with it, nothing more (the privacy notice says so: projects).
+- **Templates** (Team page → Templates; the admin and members with Bookings). Make one from a booking's page (**Make a
+  template…**): the whole booking, or only its call sheet, gear list, shot list or schedule. Dates are left out, and so
+  are people's names and contacts unless you tick them in (the crew become their roles, to fill). The quote, budget and
+  rates go in only if you have Money and tick them, and only people with Money ever see them. Everyone with Bookings
+  starts from one: **New booking from it** (Team page, or Bookings → More → From a team template) or **Use a
+  template…** on a booking's page. The card says who made each and when; only its maker or an admin renames or deletes
+  it. Like projects, templates appear once every device in the team runs a Vdex that reads them (privacy notice:
+  templates).
+- **Availability** (Team page → Availability; everyone but guests). **My days** marks your own days: unavailable, on
+  hold for something, available, or time off, all day or the morning or afternoon, with a note. The note and what kind
+  of day it is are read only by you and the team's admins; everyone else sees busy or free (except time off that needs
+  approval: everyone in the team's chat can see that those days are time off asked for, and whether it was approved,
+  because the request is kept under the team's key). An admin can mark someone's
+  days for them (**Days of …**), and the record says the admin did. The grid shows people down and days across, a week
+  or a month, filtered by department or role, with **B** on the days someone is already on a team booking. In the
+  booking editor each crew member shows their days for the booking's dates, and adding someone who is not free asks
+  first (**Save anyway**). A freelancer marks their own days only if you put them in the team's chat (which holds the key
+  the days are sealed with); otherwise you mark them for them. Days more than 60 days past are dropped when next saved.
+  Like projects, it appears once every device in the team runs a Vdex that reads it (privacy notice: availability).
+- **Approvals** (Team page → Approvals → **What needs approval…**, admins). Tick what needs approval: a booking moving to
+  Confirmed, time off, a booking whose costs are above an amount you type (only devices with Money know the amount, and
+  only they ask about it; a member without Money who moves such a booking is not stopped, and it then shows on the
+  Approvals card of whoever holds Money as set without approval). Choose who approves: any admin, or the department's lead (set each department's lead there).
+  Equipment marked "needs approval" is not built yet. When someone asks, approvers see a count on the Approvals card and
+  a notice on their device (no email); **Approve** or **Decline** with a note. Until it is approved the booking stays
+  at its stage before and shows **Waiting for approval**; time off counts as busy only once approved. The person who
+  asked can **Withdraw**. Each step is signed by the device that took it and kept as the request's **History**. Nobody
+  approves their own request, unless they are the only admin (it says so). A Vdex too old to know approvals cannot be
+  stopped from setting a booking to Confirmed: every newer device shows such a booking on the Approvals card (**Keep it**
+  or **Put it back**), so update every device in the team before relying on approvals (privacy notice: approvals).
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

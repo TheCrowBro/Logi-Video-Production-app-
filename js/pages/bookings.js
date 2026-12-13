@@ -77,6 +77,7 @@ function editBooking(b, go, vals = b) {
       { key: 'endDate', label: 'End date (multi-day)', type: 'date', hint: 'Leave blank for a single day.' },
       { key: 'editDays', label: 'Edit days', type: 'rows', columns: [{ key: 'date', label: 'Date', type: 'date' }, { key: 'start', label: 'Start', type: 'time' }, { key: 'end', label: 'Finish', type: 'time' }], hint: 'Post-production days for this project. They show on the calendar in their own colour, go to your calendar feed, and hours clocked on them count as editing. Times are optional.' },
       { key: 'status', label: 'Stage', type: 'select', options: STATUSES },
+      ...(window.logiHook?.('booking-fields', b) || []), // (B4a: a team's project)
       { key: 'start', label: 'Start', type: 'time' },
       { key: 'end', label: 'Finish', type: 'time' },
       // A page this member lacks in a team leaves its box out: the booking keeps what it had there (§13.2).

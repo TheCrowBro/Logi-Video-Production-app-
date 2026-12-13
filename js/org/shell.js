@@ -301,24 +301,77 @@ function hook(what, ...a) {
       const u = room ? unread(room) : { n: 0 };
       // (a department's people onto its crew: B2, idea 8, while the team has departments and this member has Crew)
       const dep = team.depts && team.depts().length && team.can('crew') && team.can('edit') ? h('button', { class: 'btn ghost org-dept-add', type: 'button', onclick: () => import('./depts.js').then(d => d.addSheet(team, b), () => toast('Departments ' + MISSING)) }, 'Add a department') : null;
-      root.append(h('div', { class: 'org-booking' }, line, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
+      const proj = h('div', { class: 'org-proj-slot' }), T0 = team;   // (its project: B4a, idea 5)
+      if (store.db.projects && store.db.projects.length) import('./projects.js').then(P => { if (team === T0) proj.replaceChildren(P.line(T0, b) || ''); }, () => {});
+      const tpl = h('div', { class: 'org-tpl-slot' });   // (Use a template…, Make a template…: B4a, idea 13)
+      if (team.can('bookings') && team.can('edit')) import('./templates.js').then(M => { if (team === T0) tpl.replaceChildren(M.bookingButtons(T0, b) || ''); }, () => {});
+      root.append(h('div', { class: 'org-booking' }, line, proj, tpl, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
       clashOn(root, b);
+      if (apprOn()) { const T = team, slot = h('div', { class: 'org-appr-slot' }); root.querySelector('.org-booking').append(slot); apprMod().then(m => m.refresh(T).then(() => { if (team === T) slot.replaceChildren(m.line(T, b) || ''); })).catch(() => {}); }   // (waiting for approval: B4b)
     } else if (what === 'gear') {
       // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
       const [root] = a; if (root) import('./gear-ops.js').then(m => m.decorate(root), e => console.warn('org:', e));
-    } else if (what === 'booking-save') return clashSave(...a);   // the booking editor's Save (B3, idea 14): → true while a sheet asks first
+    } else if (what === 'booking-save') return planSave(...a);   // the booking editor's Save (B3, idea 14; B4b: availability first): → true while a sheet asks first
     else if (what === 'gear-log') { upkeep(m => m.logSheet(team, a[0])); return true; }   // the equipment's log (B3, idea 15: js/org/upkeep.js)
     else if (what === 'gear-card' || what === 'gear-page' || what === 'gear-line') {      // …its card, the page's notice, a booking's gear list
       const el = h(what === 'gear-line' ? 'span' : 'div', { class: 'org-upkeep-slot' }), T = team;
       upkeep(m => { if (team === T) (what === 'gear-card' ? m.cardBits(T, a[0], el) : what === 'gear-page' ? m.notice(T, el) : m.lineBits(T, a[0], a[1], el)); });
       return el;
     }
+    else if (what === 'booking-fields') return projectFields(a[0]);   // the booking editor's Project (B4a, idea 5)
     else if (what === 'send-defaults') return team.sendDefaults ? team.sendDefaults()[a[0]] || {} : {};   // what a send starts with in a team ('share': Share with crew)
     else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
     }
+    else if (what === 'rate-lines' || what === 'hire-rate' || what === 'rate-doc') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
+    else if (what === 'take-number') { const T = team; return import('./numbers.js').then(m => (team === T ? m.take(T, a[0], a[1]) : null)); }   // a document's number, as the team writes them (B4c)
+    else if (what === 'doc-delete') return voidDoc(...a);   // a numbered invoice is made void, never deleted (B4c)
+    else if (what === 'feed-watch') return feedOn(team);   // a calendar feed just turned on or renewed here: kept up to date from now (B4c)
   } catch (e) { console.warn('org:', e); }
+}
+// The booking editor's Project select (B4a, idea 5: js/org/projects.js): it must answer at once, so it is drawn here
+// from the team's projects as this device holds them; none while there are none, or this member may not write them.
+function projectFields(b) {
+  if (!store.db.projects || !store.db.projects.length) return [];
+  const P = store.db.projects.filter(p => p && p.id && (p.status !== 'Archived' || p.id === (b && b.projectId)));
+  return P.length && team.plansReady !== false && team.can('bookings') && team.can('edit') && (team.me.role === 'admin' || team.me.role === 'member') ? [{ key: 'projectId', label: 'In project', type: 'select', options: [['', 'No project'], ...P.map(p => [p.id, p.name])], missing: 'A project you cannot see', hint: 'Group this booking with others: a series, a campaign, a production over several days.' }] : [];
+}
+// Rate cards (B4c, idea 7: js/org/rates.js), fetched as the team opens when it has any: a booking's suggested quote and
+// invoice lines priced from its card ('rate-lines' (b, lines, days) → the lines), and a person hired onto a booking with
+// no rate typed offered their role's rate ('hire-rate' (b, values) → the values with the rate, or null). Only with Money;
+// until the module has come, nothing is priced (the lines stay as Vdex suggests them, and stay editable either way).
+// A team's invoice that has a number is never deleted (B4c, idea 7: js/org/numbers.js): Delete makes it void, and it keeps
+// its number, so no number is ever missing without a reason. → true when that was done (js/money.js then stops).
+function voidDoc(b, kind, cur) {
+  if (kind !== 'invoice' || !b || !cur || !cur.number) return false;
+  if (cur.status === 'Void') { toast(`Invoice ${cur.number} is void already. It stays, and keeps its number.`); return true; }   // (never deleted, void or not)
+  if (!confirm(`Invoice ${cur.number} has a number, so it stays, marked void: its number is never used again. Make it void?`)) return true;
+  store.update(d => { const x = d.bookings.find(y => y.id === b.id), doc = x && x.invoice; if (doc) { const t = Date.now(); x.invoice = { ...doc, status: 'Void', voidAt: t, updatedAt: t }; x.updatedAt = t; } });
+  toast(`Invoice ${cur.number} is void. It keeps its number.`);
+  return true;
+}
+// One watcher of this person's calendar feed while a team is open (js/org/feed.js watch()), started as it opens on a
+// device that keeps a feed, or when the feed is turned on here (B4c).
+let feedT = null;
+function feedOn(t) {
+  if (!t || feedT === t) return; feedT = t;
+  import('./feed.js').then(m => { if (team === t && feedT === t) offs.push(m.watch(t), () => { if (feedT === t) feedT = null; }); else if (feedT === t) feedT = null; }, () => { if (feedT === t) feedT = null; });
+}
+let ratesMod = null;
+const ratesLoad = () => (store.db.rateCards && store.db.rateCards.length && !ratesMod ? import('./rates.js').then(m => { ratesMod = m; }, () => {}) : Promise.resolve());
+function rateHook(what, b, x, days) {
+  if (!ratesMod || !team.can('money') || !b) { ratesLoad(); return what === 'rate-lines' ? x : null; }
+  if (what === 'rate-lines') return ratesMod.priceLines(store.db, b, x, days);
+  if (what === 'rate-doc') {   // a new quote or invoice: the card's tax, and a word when its currency is not the documents' (after review)
+    const t = ratesMod.docTerms(store.db, b, (store.db.profile || {}).currency || '$'); if (!t) return null;
+    if (t.other) toast(`The “${t.card.name}” rate card is in ${t.card.currency}, and this ${x === 'quote' ? 'quote' : 'invoice'} is written in ${(store.db.profile || {}).currency || '$'}: its prices are not converted, so check them.`);
+    return t.values;
+  }
+  if (!x || (x.rate !== '' && x.rate != null) || !x.role) return null;
+  const r = ratesMod.hireRate(store.db, b, x.role); if (!r) return null;
+  toast(`${x.role}: ${r.rate} a${r.rateUnit === 'hour' ? 'n hour' : ' day'}, from the team’s rate card. Change it any time.`);
+  return { ...x, ...r };
 }
 // Double-booking warnings (B3, idea 14: js/org/clash.js), fetched as the team opens: on a booking's page, after its
 // summary; and before the booking editor saves. Until the module has come, Save waits for it.
@@ -336,6 +389,34 @@ function clashSave(v, b, save, back) {
   if (clash) return clash.beforeSave(v, store.db, save, back, saved(v));
   clashLoad().then(m => { if (!m.beforeSave(v, store.db, save, back, saved(v))) save(); }, () => save());
   return true;
+}
+// Availability (B4b, idea 2: js/org/avail-ui.js): the booking editor's crew list says each person's days, and its Save
+// warns first when someone unavailable is added (then the double-booking warnings). Loaded only while the team has days.
+const hasDays = () => !!(team && store.db.availability && store.db.availability.length);
+const availUi = () => import('./avail-ui.js');
+// Approvals (B4b, idea 3: js/org/approvals.js): loaded while the team has a rule or a request; its state is worked out
+// again after each change (a notice for each request that waits for this member), and Save asks first where a stage
+// needs approval.
+const mainOf = () => { const x = team && team._; if (!x) return null; const l = x.local.get('team:main'); if (l && l.body) return l.body; const k = x.ridKey.get('team:main'), r = k ? x.rows.get(k) : null; return r && r.ok ? r.body : null; };
+const apprOn = () => !!(team && ((store.db.approvals && store.db.approvals.length) || ((mainOf() || {}).approve && ((mainOf().approve.what || []).length))));
+const apprMod = () => import('./approvals.js');
+let apprSoon = 0;
+function apprRefresh() { clearTimeout(apprSoon); if (!apprOn()) return; const T = team; apprSoon = setTimeout(() => apprMod().then(m => { if (team === T) return m.refresh(T); }).catch(e => console.warn('org:', e)), 300); }
+function planSave(v, b, save, back) {
+  if (!v || typeof save !== 'function') return false;
+  if (!hasDays() && !apprOn()) return clashSave(v, b, save, back);
+  const T = team, was = saved(v), go = () => { if (!clashSave(v, b, save, back)) save(); };
+  const appr = () => (apprOn() ? apprMod().then(m => { if (team === T && m.beforeSave(T, v, was, go, back)) return; go(); }, () => go()) : go());
+  if (!hasDays()) { appr(); return true; }
+  availUi().then(m => { if (team === T && m.beforeSave(T, v, was, appr, back)) return; appr(); }, () => appr());
+  return true;
+}
+function availForm(muts) {
+  if (!shown() || !hasDays()) return;
+  for (const m of muts) for (const n of m.addedNodes) {
+    const f = n instanceof Element && n.classList.contains('sheet-back') ? n.querySelector('form.form') : null;
+    if (f && f.querySelector('[data-key="date"]') && f.querySelector('input[type=checkbox][value]')) { const T = team; availUi().then(u => { if (team === T && f.isConnected) u.decorate(T, f); }, () => {}); }
+  }
 }
 // window.vdexTeam (§5.6, §25.14): null until a team is open on this device. Beyond the design's members it has
 // `roomOf(booking)` (the id of a booking's chat room, '' until the booking has been sent once) and `paused` (the
@@ -525,6 +606,9 @@ export async function open(t, { front = false } = {}) {
     const ask = () => api.status({ fresh: true }).then(s => { paused = !(s && (s.mode === 'on' || s.mode === 'beta')); }, () => {});
     const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => { clearInterval(timer); clearTimeout(soon); });
     fetchParts(t); clashLoad().catch(() => {});
+    ratesLoad(); offs.push(t.on('change', () => { if (!ratesMod) ratesLoad(); }));   // (the team's rate cards, once it has any: B4c)
+    offs.push(t.on('sync', () => { try { if (localStorage.getItem('vdex-org-numlater:' + t.tid)) import('./numbers.js').then(m => { if (team === t && shown()) m.catchUp(t); }, () => {}); } catch { /* no storage */ } }));   // (drafts saved offline take their numbers: B4c)
+    try { if (localStorage.getItem('vdex-org-feed:' + t.tid)) feedOn(t); } catch { /* no storage */ }   // (this person's calendar feed, kept up to date while the team is open: B4c)
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to
@@ -533,6 +617,8 @@ export async function open(t, { front = false } = {}) {
     const heard = () => { if (unsigned && team === t) api.session().then(s => { if (s && unsigned && team === t && s.tid === t.tid && s.mid === t.me.mid) signedIn(t); }, () => {}); };
     offs.push(t.on('change', heard), t.on('sync', heard));
     const forms = new MutationObserver(formLine); forms.observe(document.body, { childList: true }); offs.push(() => forms.disconnect());
+    const avail = new MutationObserver(availForm); avail.observe(document.body, { childList: true }); offs.push(() => avail.disconnect());   // (B4b)
+    offs.push(t.on('change', apprRefresh), t.on('sync', apprRefresh)); apprRefresh();   // (approvals: B4b)
     // A guest's access near its end (B2: js/org/guest-ends.js): the admin who is asked about it is shown a sheet as the
     // team opens, once its first pull is in, while nothing else is open over the app.
     const ends = () => {

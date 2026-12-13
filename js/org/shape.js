@@ -6,7 +6,9 @@
 // What it does not do: decide who may write a kind (envelope.js, from the log), or keep money out of a core record
 // (split.js's join() drops it). A field no table below names is let through as plain data: a newer Vdex may have added
 // it. A new field type in a form goes into the tables in the same commit.
-import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND } from './proto.js';
+import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND, PROJECT, TEMPLATE_KINDS } from './proto.js';
+import { AVAIL, APPROVE } from './proto.js';   // (B4b: availability and approvals)
+import { RATES } from './proto.js';   // (B4c: rate cards)
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -135,6 +137,41 @@ const MORE = {
 // policy that covers an item or a kit (an insurance record's id). Kept apart from the tables above for a clean merge.
 Object.assign(KIND.gear.fields, { price: num, policy: or(nil, str(128)) });
 Object.assign(KIND.kit.fields, { policy: or(nil, str(128)) });
+
+// Multi-shoot projects (B4a, idea 5: js/org/projects.js): a project of its own kind, and the project a booking is in. Its
+// status is one set (status, statusAt, statusBy) that merge3() takes whole; its links are rows with ids. Kept apart for a clean merge.
+const colour = v => v === '' || v === null || (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v));
+KIND.project = kind({ id, name: v => str(PROJECT.name)(v) && v.trim() !== '', client: line, status: line, statusAt: stamp, statusBy: line, notes: text, colour,
+  links: rows({ label: line, url: str(2000) }, { max: 200, ided: true }), by: line, at: stamp, updatedAt: stamp }, ['id', 'name']);
+Object.assign(KIND.booking.fields, { projectId: or(nil, str(128)) });
+// The team's templates (B4a, idea 13: js/org/templates.js): what they keep of a booking is checked as a booking's
+// fields are; their money part holds the booking money part's quote and budget, and hired people's rates, and nothing else.
+const asBooking = keys => Object.fromEntries(keys.map(k => [k, KIND.booking.fields[k]]));
+KIND.ttpl = kind({ id, name: v => str(80)(v) && v.trim() !== '', what: v => TEMPLATE_KINDS.includes(v), by: line, at: stamp, from: line, people: flag, days: num, updatedAt: stamp,
+  ...asBooking(['title', 'client', 'type', 'status', 'start', 'end', 'breakMinutes', 'breakNote', 'notes', 'address', 'venueId', 'crew', 'kits', 'gear', 'gearQty', 'stakeholders', 'shots', 'hires', 'callSheet']),
+  deliverables: rows({ name: line, duration: line }) }, ['id', 'name', 'what']);
+KIND.tmoney = kind({ quote: KIND.bmoney.fields.quote, budget: KIND.bmoney.fields.budget, rows: only({ hires: moneyRows(MONEY_SPLIT.ttpl.rows.hires) }), updatedAt: stamp }, [], true);
+// Availability and approvals (B4b, ideas 2 and 3: js/org/avail.js, js/org/approvals.js). A person's days: each a span of
+// dates, part of a day or all of it, busy or free, and the time off it asks for (`ask`: an approval's id); what only admins
+// and the person read (each day's kind and note) is a box for each device that may read it (`box`, by device id). An
+// approval: what it is about, who asked, and its steps, each signed by its writer's device. Kept apart for a clean merge.
+const box = map(str(64 * 1024), AVAIL.boxes);
+KIND.avail = kind({ id, days: rows({ from: day, to: day, part: v => AVAIL.parts.includes(v), busy: flag, ask: or(nil, str(128)) }, { max: AVAIL.entries, ided: true }), box, by: line, updatedAt: stamp }, ['id']);
+const step = { op: v => APPROVE.ops.includes(v), mid: str(128), did: str(128), at: stamp, note: str(APPROVE.note), hn: num, sig: str(128) };
+KIND.appr = kind({ id, what: v => APPROVE.what.includes(v), ref: str(128), mid: str(128), dept: or(nil, str(128)), want: line, from: line, about: line,
+  steps: rows(step, { max: APPROVE.steps, ided: true }), updatedAt: stamp }, ['id', 'what', 'ref', 'mid']);
+Object.assign(KIND.team.fields, { approve: obj({ who: v => APPROVE.who.includes(v), what: v => Array.isArray(v) && v.length <= APPROVE.what.length && v.every(w => typeof w === 'string' && w.length <= 40) }) });
+Object.assign(KIND.billing.fields, { approveOver: num });
+Object.assign(KIND.booking.fields, { approval: or(nil, str(128)) });
+
+// Rate cards (B4c, idea 7: js/org/rates.js), under the Money key. A card: its name, currency and tax, whether it is the
+// team's default (the newest `defAt` wins where two were marked offline), the clients it is for, and its rows, each
+// pricing a crew role (by name), an equipment item (by id) or a category (by name) by the day, half day, hour, overtime
+// hour and kit fee. Kept apart for a clean merge.
+const rateRow = { what: v => RATES.what.includes(v), ref: str(128), label: line, ...Object.fromEntries(RATES.units.map(u => [u, num])) };
+KIND.rcard = kind({ id, name: v => str(RATES.name)(v) && v.trim() !== '', currency: str(20), tax: num, taxLabel: str(40), isDefault: flag, defAt: stamp,
+  clients: v => Array.isArray(v) && v.length <= RATES.clients && v.every(c => typeof c === 'string' && c.length <= 200),
+  rows: rows(rateRow, { max: RATES.rows, ided: true }), notes: text, by: str(128), updatedAt: stamp }, ['id', 'name']);
 
 // check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
 // the field that did not pass (for the Problems list; never shown as a reason to trust anything).

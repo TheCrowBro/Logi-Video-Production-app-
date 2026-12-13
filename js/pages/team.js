@@ -65,6 +65,13 @@ export const team = {
       part('members', () => (outside() ? null : M.membersCard(T, all))),
       outside() ? null : deptSlot(T, offs),
       outside() ? null : reportSlot(T, offs),
+      projectSlot(T, offs),
+      outside() ? null : templateSlot(T, offs),
+      availSlot(T, offs),
+      apprSlot(T, offs),
+      outside() ? null : rateSlot(T, offs),   // (B4c: rate cards, only with Money)
+      outside() ? null : numberSlot(T, offs),   // (B4c: quote and invoice numbers, the admins')
+      outside() ? null : feedSlot(T, offs),   // (B4c: my calendar feed, everyone's own)
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -127,6 +134,61 @@ function deptSlot(T, offs) {
 function reportSlot(T, offs) {
   const el = h('div', { class: 'org-report-slot', 'data-part': 'reports' });
   import('../org/reports.js').then(r => { offs.push(r.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Projects (B4a, idea 5: js/org/projects.js), fetched only when the Team page opens. A freelancer's or guest's card shows
+// only the projects of the bookings shared with them (and nothing when there are none).
+function projectSlot(T, offs) {
+  const el = h('div', { class: 'org-proj-slot', 'data-part': 'projects' });
+  import('../org/projects.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// The team's templates (B4a, idea 13: js/org/templates.js), fetched only when the Team page opens; nothing for a
+// device that holds no Bookings.
+function templateSlot(T, offs) {
+  const el = h('div', { class: 'org-tpl-slot', 'data-part': 'templates' });
+  import('../org/templates.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Availability (B4b, idea 2: js/org/avail-ui.js), fetched only when the Team page opens; not for a guest.
+function availSlot(T, offs) {
+  const el = h('div', { class: 'org-av-slot', 'data-part': 'availability' });
+  if (T.me.role !== 'guest') import('../org/avail-ui.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Approvals (B4b, idea 3: js/org/approvals.js): the requests waiting for this member, theirs, and (an admin) what needs
+// approval. Fetched only when the Team page opens; not for a guest.
+function apprSlot(T, offs) {
+  const el = h('div', { class: 'org-appr-slot', 'data-part': 'approvals' });
+  if (T.me.role !== 'guest') import('../org/approvals.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Rate cards (B4c, idea 7: js/org/rates-ui.js), fetched only when the Team page opens; the card shows nothing on a device
+// that holds no Money.
+function rateSlot(T, offs) {
+  const el = h('div', { class: 'org-rate-slot', 'data-part': 'rates' });
+  import('../org/rates-ui.js').then(r => { offs.push(r.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Quote and invoice numbers (B4c, idea 7: js/org/numbers.js), fetched only when the Team page opens; shown to admins with
+// Money.
+function numberSlot(T, offs) {
+  const el = h('div', { class: 'org-num-slot', 'data-part': 'numbers' });
+  import('../org/numbers.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// My calendar feed (B4c, idea 17: js/org/feed.js), fetched only when the Team page opens; everyone's own, off until they
+// turn it on.
+function feedSlot(T, offs) {
+  const el = h('div', { class: 'org-feed-slot', 'data-part': 'feed' });
+  import('../org/feed.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

@@ -95,6 +95,8 @@ async function doUpkeep(team) {
 /* ------------------------------------------------- reading the log ------------------------------------------------- */
 const KIND = { booking: 'booking', bmoney: 'money of booking', arch: 'archive note', tpl: 'project template', chk: 'checklists', crew: 'crew member', cmoney: 'rate of', gmoney: 'maintenance costs of', gear: 'equipment', kit: 'kit', venue: 'venue', policy: 'insurance policy', log: 'TC log', role: 'crew role', dir: 'directory entry', team: '', billing: '', pricelist: '' };
 const GROUP = { booking: 'bookings', bmoney: 'bookings', arch: 'bookings', tpl: 'bookings', chk: 'bookings', dir: 'people', team: 'settings', billing: 'settings', pricelist: 'settings' };
+Object.assign(KIND, { project: 'project', ttpl: 'team template', tmoney: 'money of template' }); Object.assign(GROUP, { project: 'bookings', ttpl: 'bookings', tmoney: 'bookings' }); // (B4a, ideas 5 and 13)
+Object.assign(KIND, { rcard: 'rate card' }); Object.assign(GROUP, { rcard: 'settings' }); // (B4c, idea 7)
 export const GROUPS = [['', 'Everything'], ['people', 'People'], ['bookings', 'Bookings'], ['records', 'Crew, equipment and other pages'], ['files', 'Files'], ['settings', 'Settings'], ['keeping', 'Archive and keeping'], ['billing', 'Payments and seats']];
 const VERB = { new: 'created', edit: 'edited', gone: 'deleted', archive: 'archived' };
 const span = d => (d % 365 === 0 ? (d / 365 === 1 ? '1 year' : d / 365 + ' years') : d + ' days');

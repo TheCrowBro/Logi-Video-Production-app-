@@ -147,6 +147,16 @@ export async function sealRecord({ tid, me, head, ring, rid, ver, pv, body, at }
   const blind = await blindOf(k.blind, rid);
   return { s: scope, k: blind, ver, e, f: flags, ct: await seal(MAGIC.rec, INFO.rec, LIMITS.recordSealed, k.key, scope, e, flags, { t: tid, k: blind, v: ver, f: flags }, inner) };
 }
+// A team template (B4a, idea 13) is changed or deleted only by its maker or an admin, on every reader, not only in the
+// page: its first version is written by the member it names as its maker (`by`); a later one names the same maker as
+// the version this device holds, and is written by that member or an admin; a deletion likewise. (`held.maker`: the
+// maker of the version this device holds, when it holds one.)
+async function makerOk(inner, w, gone, held) {
+  const maker = held && typeof held.maker === 'string' ? held.maker : '', admin = w.role === 'admin';
+  if (gone) { if (maker && !admin && w.mid !== maker) no('writer', 'only its maker or an admin deletes a template'); return; }
+  const by = isObj(inner.body) ? inner.body.by : undefined;
+  if (typeof by !== 'string' || (inner.ver === 1 && by !== w.mid) || (maker && by !== maker) || (!admin && by !== w.mid)) no('writer', 'only its maker or an admin changes a template');
+}
 // openRecord(row, ctx) → inner, with its body cleaned. ctx = { tid, ring, stateAt(n), headAt(n), floor(k), held(k) }
 // (each may answer at once or with a Promise).
 export async function openRecord(item, ctx) {
@@ -166,6 +176,9 @@ export async function openRecord(item, ctx) {
   const w = await writer(inner, h, ctx, 'rec');                                                       // 4, 5
   if (!mayWriteKind(w.role, parts.kind)) no('writer', 'the writer may not write that kind');          // 4
   if (parts.kind === 'dev' && parts.id !== inner.by) no('writer', 'a device record is written by its device'); // 4
+  if (parts.kind === 'ttpl') await makerOk(inner, w, h.gone, await ctx.held(item.k));                // 4 (B4a: a template's maker)
+  if (parts.kind === 'avail' && parts.id !== w.mid && w.role !== 'admin') no('writer', 'a person\'s days are written by them, or by an admin'); // 4 (B4b)
+  if (parts.kind === 'appr' && w.role === 'freelancer' && (h.gone || !isObj(inner.body) || inner.body.mid !== w.mid)) no('writer', 'a freelancer writes only their own requests'); // 4 (B4b)
   if (!w.fits) differs('writer', 'head', inner.by);                                                   // 4
   if (!(inner.ver > (Number(await ctx.floor(item.k)) || 0))) no('replay', 'not newer than what this device has seen'); // 6
   const held = await ctx.held(item.k);

@@ -1476,7 +1476,8 @@ server adds one to a counter and answers it (members with Money only). The prefi
 settings, on the device. Offline, a new document is saved with no number and says "Gets its number when you are
 online"; it cannot be sent or printed until then. The admin sets where the counters start
 (`{ kind, set: n }`, admin only, never backwards). `nextNumber()` in `js/money.js` asks `store.can` and the space
-for this; in the personal space it is as today.
+for this; in the personal space it is as today. B4c (§15.16) adds a year (`y`) for teams whose numbers start again
+each year, `peek`, the admins' format and list, drafts that take their numbers once back online, and void, not delete.
 
 ### 8.8 The outbox, offline edits and refusals
 
@@ -3718,6 +3719,276 @@ The admin chooses which parts are ticked to begin with when anyone in the team s
   holds: its fields are fixed (`SHARE_FIELDS`). Share calendar event and Email send fixed fields with no ticks. The
   call sheet's Save PDF and Share use its include toggles, so they follow it.
 
+### 15.14 Projects and shared templates (B4a, ideas 5 and 13)
+
+**Projects as data** (spec 260). A project groups several bookings (a series, a campaign, a multi-day production):
+
+- **A kind of its own**, `project:<id>` under the Bookings key (`KINDS.project`, listed as the team's `projects`,
+  `LIST_KIND`): `{ id, name, client, status, statusAt, statusBy, notes, colour, links: [{ id, label, url }], by, at,
+  updatedAt }` (`PROJECT.statuses`: Planning, Active, On hold, Wrapped, Archived; `PROJECT.colours`, a colour never the
+  only sign). A booking names its project by `projectId` (absent or empty: none), a field an older Vdex's `shape.js` lets
+  through and its writes keep. Who may write follows Bookings: the admin and members with the page (`mayWriteKind`, not an
+  admin kind); a freelancer or guest never writes one. The server sees a sealed record of the Bookings scope and nothing
+  more: no route, no table.
+- **Older devices.** An older Vdex refuses a kind it does not know, so a device now says `reads: 5` (`PLAN_READS`) in its
+  own record and no project is written, made or changed, until every admin's and member's device says so
+  (`t.plansReady`; `changed()` puts the list back as the team holds it). A guest's device cannot write its `dev:` record:
+  a guest given Bookings on an older Vdex refuses the records on its own device (its Problems list), and nothing else.
+  Counting guests in `plansReady` was weighed and left out: a guest's device says nothing of what it reads, so a team
+  with a guest given Bookings would never have projects or templates. Instead, once that guest updates, the newer Vdex
+  takes up again, at its next pull, each version an older build refused as a kind it did not know (sync.js `retryHeld`:
+  a `kind` refusal carries the `reads` of the build that made it, and one from a build that read less is tried once more).
+- **Two devices offline** (`merge3`): the status is one set (`status`, `statusAt`, `statusBy`) as a gear item's
+  condition is (§15.11): set on both sides to the same status the earlier set stands, to different ones the later
+  (`statusAt`; the same time: mine), whole, with no notice. Other fields merge key by key: different fields both kept,
+  one field changed to two values noted to settle (Use theirs / Keep mine) as any record's. A booking joins or leaves a
+  project by its own `projectId`, so moving bookings never conflicts on the project record.
+
+**The Projects card and a project's sheet** (`js/org/projects.js` + `projects.css`, spec 261), fetched by `import()`
+when the Team page opens (`team.js` `projectSlot`); worked out on the device from the team's records it holds, no
+request:
+
+- **The card** lists the projects (the archived behind **Show archived (n)**), each a button with its colour, name,
+  status, client, date span (its bookings' days), bookings, and the people and items across them (counted only where the
+  device holds Crew or Equipment). **New project** (admin, members with Bookings, while the team takes changes and
+  `plansReady`; else a line says every device must update first).
+- **A project's sheet**: its bookings in date order (each with Open and Take out), **Add bookings…** (a find box and
+  ticks; a booking in another project says which, and moves), **Day by day** (who and what is on which day; a crew card
+  or item this device cannot open is counted as "other"), its notes, its **Files and links** (labelled web addresses:
+  the team's shared files live in its chats and in each member's cloud, so a project points to them; only `http(s)` is
+  kept or opened), and **Totals**: bookings, days, crew days (each person on each day), and only on a device holding
+  Money what was quoted and invoiced (js/money.js `totals`). A cancelled booking counts for none of them.
+- **Edit** (name, client, status, colour as named radio buttons, notes, links) and **Delete** (its bookings stay, in no
+  project). **Archive the project…** sets its status to Archived and offers to archive its bookings too: each is marked
+  Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each;
+  **Only the project** leaves them as they are. The 12-month archive (§14) stays the Archive card's.
+- **From the booking.** The booking editor asks the shell for its fields (`window.logiHook('booking-fields', b)`, one
+  call in `js/pages/bookings.js`, 84 start-up bytes: spec 50's `START_BYTES` and spec 134's BASE raised with a note);
+  only a team's shell answers, with **In project** (No project, or each project not archived) for one who may write
+  projects, at once from `store.db.projects` (shell.js `projectFields`). The booking's page (the shell's existing
+  `booking` hook, no start-up bytes) names its project with a button to open it, or offers **Add to a project…**.
+
+**Freelancers and guests** (spec 262). A freelancer holds no Bookings key: the share of a booking they are crewed on
+(§13.7, `shareOf(…, { project })`) names its project, `{ id, name, colour }`, only where there is one, never its notes,
+links, money or other bookings (an older Vdex's share card ignores the field). Their Projects card groups their shared
+bookings by it. A guest given Bookings holds the key and sees the team's projects read-only (no New project, no In
+project; `mayWrite` is false for a freelancer or guest). The privacy notice's `projects` says so (spec 80's map).
+
+**Shared templates** (`js/org/templates.js`, spec 263). The team's own templates, beside each member's project
+templates (`tpl:`, the admin's, Settings → Project templates), which stay as they were:
+
+- **Records.** `ttpl:<id>` under the Bookings key (`LIST_KIND.teamTemplates`): `{ id, name, what, by, at, from, people,
+  days, … }` where `what` is one of `TEMPLATE_KINDS` (booking, callsheet, gear, shots, schedule) and the rest are a
+  booking's own fields, checked as a booking's are (`shape.js` reuses their types). Its money is split as a booking's
+  is (`MONEY_SPLIT.ttpl`): `quote` and `budget`, and the hired people's `rate`, `rateUnit` and `days`, go to
+  `tmoney:<id>` under the Money key, so a device without Money never holds them, and the split, not the page, is what
+  keeps them away. Both kinds are new: written only once every device reads them (`PLAN_READS`, as projects).
+- **Made from a booking** (`make()`; the booking's page **Make a template…**, or the Team page's **Make a template…**
+  then a booking): a name, what it is made of, **Include people's names and contact details** (off: each crew card and
+  each hired person becomes a row with their role only, the client's contacts and the call sheet's emergency line are
+  left out; on: the crew ids, the contacts and the hired people by name) and, on a device with Money, **Include the
+  quote, budget and rates** (off). No dates: the booking's length as `days`, the schedule's lines without their day,
+  no sent time, deliverables by name and length only, shots not done, the quote with no number, status or payments,
+  the budget with no actuals.
+- **Started from.** **New booking from it** (Team page; Bookings → More → **From a team template**, in a team,
+  `bookings-cal.js`, not a start-up module) asks for the start date and opens the booking editor filled in
+  (`bookingFrom()`, then `newBookingFrom()`): the end date from `days`, fresh row ids, the quote as a Draft and the
+  budget only where this device holds Money. **Use a template…** on a booking's page (the shell's `booking` hook) is one
+  edit of that booking (`parts()`): gear and kits added (quantities the larger), shots and crew added, deliverables added
+  once each by name, the call sheet's or schedule's fields taken, a quote or budget only where it has none.
+- **Who.** Made and used by the admin and members with Bookings while the team takes changes; renamed and deleted by
+  its maker or an admin (`mayChange`, by the template's `by`). Every reader keeps that rule too, so a changed Vdex cannot
+  get round it (envelope.js `makerOk`, at step 4 of opening a record): a template's first version must be signed by a
+  device of the member its `by` names; a later version must name the same maker as the version the device holds and be
+  signed by that member or an admin; a deletion likewise. A refused version is a `writer` refusal like any other, and a
+  device of the maker or an admin that holds the good version writes it back on top (§8.3; a member's device does not,
+  since its own put-right would be refused). So "Made by" names the member who signed a non-admin's version. What is
+  left: a device that never held the template cannot tell a member's re-made copy of the same id (naming themselves as
+  maker) from the first, until a device that held it puts it right; and an admin's edit is trusted to keep `by`. Guests with Bookings see the
+  list read-only; freelancers have none (no Bookings key).
+### 15.15 Crew availability and approvals (B4b, ideas 2 and 3)
+
+**A person's days as data** (spec 270). Each member and freelancer marks their own days, or part of a day (morning,
+afternoon): unavailable, on hold for something, available, or time off asked for (§ approvals below).
+
+- **A kind of its own**, `avail:<mid>` under the team's key (`KINDS.avail`, listed as the team's `availability`):
+  `{ id: <mid>, days: [{ id, from, to, part: '' | 'am' | 'pm', busy, ask }], box: { <did>: sealed }, by, updatedAt }`.
+  What everyone with the team's key reads is each span's dates, part of the day and busy or free (`busy`; `ask`: the
+  approval a time-off span waits for, busy only once approved). What kind of day it is and the note (`AVAIL.note`, 200
+  characters) are sealed again inside the record: one box (`keys.js sealFor`, ECDH to the device's `dh` key, bound to
+  the team, the person and the device) for each of the person's own devices and each admin device, as the log has
+  them when the record is written (at most `AVAIL.boxes`). So others see only busy or free, except time off that needs
+  approval: a span's `ask` and its request (`what: 'timeoff'`, `ref`: the span) are under the team's key, so everyone
+  who holds it can tell those days are time off asked for, and its state; the privacy notice says so (spec 270; moving
+  `ask` into the box would not hide it, since the request itself names the span, and sealing requests for approvers
+  only would cost a box per approver device on every step); a device added later reads
+  the kinds and notes once the person (or an admin) saves again. Spans that ended more than 60 days ago are dropped on
+  the next save; at most 500 spans.
+- **Who writes it.** Only the person's own devices or an admin's (`envelope.js`: an `avail` record whose id is not the
+  writer's member, written by anyone but an admin, is refused as `writer`; `space.js changed()` puts such an edit back
+  before it is sent). The record's signed writer says when an admin marked the days for someone (`writerOf`). A
+  freelancer writes their own days when they hold the team's key (team chat on): `FREELANCER_KINDS` (§ server below).
+- **Older devices.** An older Vdex refuses a kind it does not know, so a device says `reads: 5` (`PLAN_READS`, shared
+  with B4a) and no availability or approval is written until every admin's and member's device says so
+  (`t.plansReady`); Save says why.
+- **Two devices offline** (`merge3`): spans are rows with ids, so both sides' spans are kept; the boxes are one set,
+  the later side's (`updatedAt`) whole, with no notice. A span the later box does not hold shows as busy or free until
+  the next save.
+
+**A freelancer's own days** (spec 271). A freelancer holds no page's key; one the admin gave the team's chat holds the
+team's key, and with it marks their own days and asks for time off (`FREELANCER_KINDS`: `avail`, `appr`). The server cannot
+read a record's kind, so it keeps a freelancer to the records they made (`cloudflare/org/fown.mjs`, table `fown`: a record's
+key and the freelancer's id, one row each): a record of the team's key that is not there yet may be made (at most 200 for
+one freelancer), and one they made may be written again; any other is refused `forbidden`, so a freelancer never
+overwrites a record anyone else wrote, even by calling the server directly. Every device still checks kind and writer. A
+freelancer without the team's key is told their admin marks their days (an admin may write anyone's). An admin's write
+of a freelancer's days names them to the server (`own` on the push item, `outbox.js ownOf`; `fownGive`), which makes the
+record theirs: so a freelancer in the chat who works out another freelancer's record key from the team's blind key and
+writes it first does not lock that person out for good: every device refuses the record as `writer`, and the admin's
+Availability card writes it back, empty, for its person (`avail.js repair`; spec 271). A member made a freelancer goes on writing
+their days and requests: the admin's device sends their server keys with the change of role (`pages` entry's request,
+`own`; `space.js ownKeys`), which the server makes theirs; a freelancer made a member again loses their rows (spec 271). A freelancer's rows
+go when they leave or are removed, and all of them with the team (`fownForget`; privacy notice `t-fown`); their records
+stay, written from then on by an admin or member only.
+
+**On screen** (spec 272; `js/org/avail-ui.js` and `avail.css`, loaded only when used):
+
+- **The Team page's Availability card** (not for a guest): people down and days across, a week or a month (‹ › to move),
+  filtered by department (B2's departments) and role. Each cell says busy (✕), busy part of the day (◐), free (✓), time
+  off asked for (?) or nothing, and B where the person is already on a team booking (a booking, not cancelled or
+  archived, with a crew card carrying their address). An admin's cells name the kind of day and its note; everyone
+  else's only busy or free. The grid scrolls inside its own box; every cell is a 44px button (or a labelled image) whose
+  label says it all in words.
+- **My days**: a sheet that lists the person's spans (Change, Remove) and adds one (From, To, Part of the day, What it is,
+  a note for the admins). An admin taps anyone's day to mark it for them ("Days of …", recorded as theirs; the sheet then
+  says who last marked them).
+- **The booking editor.** Its crew list gets each person's days for the dates in the form (Unavailable, Busy part of the
+  day, Time off asked for, Free), kept up to date as the dates change (the shell watches the form; `js/form.js` gives a
+  checkbox its value, 90 bytes of start-up). Save warns first (`org-av-warn`: Change it, Save anyway) when the change
+  puts someone busy on the booking's dates who was not so before, then B3's double-booking warnings follow as before
+  (`shell.js planSave`). Nothing of it loads while nobody in the team has marked a day.
+
+**Approvals** (spec 273; `js/org/approvals.js`, loaded only while the team has a rule or a request).
+
+- **The rule**, team:main `approve: { who, what, since }` (only an admin's device writes it, and only once every device
+  reads approvals: `admin.approve`): what needs approval (`APPROVE.what`: a booking moving to Confirmed or past it; time
+  off; a booking whose costs are above an amount; equipment marked "needs approval", not built yet) and who approves (any
+  admin, or the department's lead, `depts[].lead`, B2's departments; an admin may always). The amount is money:
+  billing:main `approveOver`, so only devices holding Money know it, and they ask for it (a device without Money cannot
+  see the costs and is not asked about them). On a device with Money every way of moving such a booking past Confirmed
+  is put back until approved (the editor, a stage tab, a bulk change: `gate`); one moved on a device without Money is
+  shown there as set without approval, "its costs are above your team's amount" (spec 275). No flag of it goes into the
+  booking's team-readable part: a freelancer the booking is shared with would learn something of its money. So costs
+  approval holds only where Money is held, and is shown, not stopped, otherwise.
+- **A request** is a record of its own, `appr:<id>` under the team's key: `{ id, what, ref, mid, dept, want, from, about,
+  steps: [{ id, op, mid, did, at, note, hn, sig }] }`. `ref` names the booking or the time-off span; no title is in it,
+  and no sign of money: a booking's request is `what: 'confirm'` whether the stage or its costs asked for it (a freelancer
+  in the team's chat holds the team's key), and a device with Money adds "its costs above the amount" on screen.
+  Each step (ask, yes, no, withdraw) is signed by its writer's device (`SIGN.appr`, over the team, the request, what the
+  request is about, `sub: { what, ref, want, dept, mid }`, and the step: `t.apprSign`, `t.apprCheck` against the log at
+  the head it names), so a request rewritten to name another booking, stage or asker has no step that checks and is
+  approved by nothing (spec 275; a state worked out before is not used once the record names something else), and
+  whoever writes the record next can add
+  steps but not change who decided what: a changed step no longer checks ("not confirmed" in its history) and counts
+  for nothing. The state is worked out on each device from the steps that check, in the order they were added (not by
+  the signer's clock, so a step dated earlier cannot jump ahead), none naming a head or a time before the ask: the first
+  is the asker's ask, then the first withdraw (by the asker) or decision stands. A decision counts from one who could
+  decide at the head they signed at (their role and the number of admins then, so an only admin's own approval stays
+  when a second admin joins) and still may now (a former approver's step, at an old head, counts for nothing). Once a
+  device has seen a request decided it keeps that (`meta` `apprDone`), so a lead or "who approves" changed later does not
+  turn an approval back into waiting there; a device that first looks after such a change works it out by today's lead
+  and rule; a decision by someone else is kept in the history
+  and changes nothing. An approver cannot decide their own request unless they are the team's only admin (the card
+  says so). A declined or withdrawn request stays; asking again is a new request.
+- **Until approved it does not take effect.** The booking editor's Save asks first (`org-appr-ask`: Ask for approval,
+  Change it); asked, the booking is saved with the other changes at its stage before, naming the request
+  (`booking.approval`), and once approved the approver's device (or the asker's, whichever may write bookings) moves it
+  to the stage asked for. Any other way of moving a booking from Enquiry or Quoted to Confirmed or past it on a newer
+  device (a stage button, a bulk action) is put back by `space.js changed()` (`x.apprGate`), with a line that says why.
+  Time off asked for (`avail` span `ask`) is not busy until approved; withdrawn or declined it says nothing.
+- **Approvers are told** on their own device: the Team page's Approvals card lists what waits for them, with its count
+  on the card's heading, and a notice (the device's own notices, as §7.6's: the switch's dot and the Team page) is
+  raised once for each request; no email (team email summaries are off). The card also lists one's own requests
+  (History, Withdraw), and for the admin What needs approval… (the rule, the amount where they hold Money, and each
+  department's lead).
+- **Older devices.** A Vdex before approvals knows neither the rule nor requests, and could move a booking to Confirmed
+  directly. That cannot be stopped on the server, which reads nothing. It is not silent: when the rule is first set, the
+  admin's device marks the bookings already past Confirmed `approval: 'kept'` (only then: a newer device editing such a
+  booking later leaves it unmarked, and a 'kept' on a booking an older Vdex put back before Confirmed is taken off by the
+  next newer device that may write it, spec 275); a booking past Confirmed that names no request, one this device does not
+  have, one for another booking, or one not approved, shows "Set to … without approval" on its page and in the admin's card (Keep it: a
+  request asked and approved in one, by the admin; Put it back: to Quoted). The rule cannot be set while a device of an
+  admin or member is older (PLAN_READS), so this happens only when an older device joins later. Once the rule is set, a device on an older Vdex
+  joining later no longer stops days and requests being written (`t.apprReady`: `plansReady`, or a rule set): it lists
+  them as refused, as it does any kind it does not know, and the team's approvals go on (spec 275); before, every request
+  and decision stalled, and gate() still put back every move to Confirmed, so nobody could confirm a booking.
+### 15.16 Rate cards, invoice numbering and calendar feeds (B4c, ideas 7 and 17)
+
+Built in three parts, each lazily loaded (spec 50's start-up budget grew by 453 bytes, for the four `logiHook` calls
+in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
+
+- **Rate cards (idea 7; `js/org/rates.js`, `js/org/rates-ui.js`, specs 280, 281).** A kind of its own, `rcard:<id>`,
+  under the Money key (`KINDS.rcard = 'money'`), written only by admins (`ADMIN_KINDS`), listed as `db.rateCards`. A
+  card: name, currency, tax rate and its label, `isDefault` (with `defAt`: of two cards marked default offline, the
+  later mark wins), `clients` (the bookings of a client by that name use it), and up to `RATES.rows` (500) rows, each
+  a crew role (by name), an equipment item (by id) or a category, with day, half day, hour, overtime and kit fee.
+  `shape.js` checks it. An older Vdex refuses a kind it does not know, so rate cards can be made only once every
+  device of the team reads `PLAN_READS` (5, the number B4a and B4b use too: `team.plansReady`); until then the card
+  says so and `space.js` puts back a pushed card. The Team page's **Rate cards** card shows only with Money; members
+  with Money read the cards. A team booking's suggested quote and invoice lines ask `window.logiHook('rate-lines', …)`
+  (js/money.js) and a person hired onto a booking `logiHook('hire-rate', …)` (js/workflow.js): only a team's shell
+  answers, with the client's card (or the default): crew by role, an item by its id or else its category, the kit
+  fee as a line of its own; every figure stays editable. A new quote or invoice asks `logiHook('rate-doc', b, kind)`
+  (js/money.js `editMoney`): the card's tax rate and its label become the document's (still editable; a card with no
+  tax leaves the team's), and when the card's currency is not the one the documents are written in (`£` and `GBP`
+  are the same) a toast says its prices are not converted (`rates.js` `docTerms`). No exchange rates: converting
+  would need a source online and a rate to trust. The personal price list (js/price-list.js) is untouched.
+  Rates can be pasted from a spreadsheet into a card (js/table-read.js, as B2's import reads tables: a row whose name
+  is an item becomes that item's rate, a category a category's, anything else a role's); B2's booking import is not
+  changed, because a booking sheet holds no rates.
+- **Invoice numbering (idea 7; `js/org/numbers.js`, spec 282; §8.7).** The server hands out every number from a
+  counter of the team's; only a device online takes one. Why not ranges or per-device prefixes: they jump between
+  devices, leave every unused range as a gap, and break the plain run clients and accountants expect, while a number
+  is only needed to send a document, which needs a connection anyway. A document made offline is a draft "Gets its
+  number when you are online"; the device remembers it (`vdex-org-numlater:<tid>` in this device's storage) and takes
+  its number at the next sync without being opened. The format is the team's `billing:main` (admins): the prefixes,
+  `numYear` (the year in the number), `numYearly` (start again at 1 each year: the server keeps a counter per kind
+  and year, `y`), `numPad` (3 to 6 digits). A number that shows the year but comes from the one counter names its
+  year too (`{ y, plain: true }`): that year's counter keeps the highest number written with the year either way and
+  the one counter jumps past it, so turning the yearly restart on or off never writes a number twice (a build from
+  before sends `y` only for yearly numbers). The admin's **Number format** sheet moves the next quote and the next
+  invoice number on, never back
+  (the server refuses it). In a team a numbered invoice is never deleted: Delete makes it void (`status: 'Void'`,
+  `voidAt`) and it keeps its number (`logiHook('doc-delete', …)`); Delete on a void one leaves it as it is. The admins' **Quote and invoice numbers** card lists
+  each number with its booking and marks every gap, with why there can be one (a booking deleted or archived, a
+  document deleted before it was sent, or two devices numbering one document at once). `peek` shows the next number
+  without taking it. The server learns only a count (and the year).
+- **Calendar feeds (idea 17; `cloudflare/org/feeds.mjs`, `js/org/feed.js`, specs 283, 284).** The one thing of a team
+  the server keeps readable, because a calendar app cannot open what is sealed. Each person's own, off until they turn
+  it on after a warning they tick (Team page → **My calendar feed**). Their device writes the text (an iCalendar of at
+  most `FEED.events` events and `FEED.bytes`): only their own work (bookings with their crew card, `offboard.js`
+  `cardOf`; hire rows with their address; the bookings shared with a freelancer or guest whose crew names them; their unavailable days from B4b's
+  `availability`, if present), each event "Booked" with its times by default and the calendar named "Vdex: my team
+  work"; the booking's title (and then the team's name), its place, their call time and its notes are each a choice,
+  as are the unavailable days. Timed events are written floating (the booking's own wall-clock times, no zone), so a
+  device in another time zone writes the same instants. The device writes it again only when what it says changes, at
+  most every 30 minutes while the team is open (`watch()`, one per open team, started by the shell on a device that
+  keeps a feed and, through `logiHook('feed-watch')`, as soon as the feed is turned on or renewed there). What it shows
+  is the feed's, kept on its row (`fields`, the ticked names): a write with another choice is refused `conflict` with
+  the feed's own, which the device takes and writes again, so a device with an older choice never writes fields the
+  person turned off; "What it shows…" sets it (`set: true`) and is offered only on a device that has the address
+  (elsewhere only Renew, never a silent renew). Routes: `GET/POST
+  /org/t/:t/feed` (`{ do: 'on' | 'renew' | 'put' | 'off' }`; a member's own only; writes counted against the day and
+  at most `FEED.putsDay` a day, refused `busy-day` with `why`, so the Worker does not hold back the route and Off still
+  answers) and the public `GET /org/cal/:t/:k`, where `k` is 43 characters of a 256-bit random secret shown once to
+  the device and kept by the server only as a SHA-256 hash (`feeds` table: `mid`, `kh`, `text`, `at`, `day`, `n`, `fields`).
+  Served `no-store, private`, `nosniff`, `no-referrer`, `noindex`; at most `FEED.getsHour` and `FEED.getsDay` reads a
+  feed, and a requester asking for addresses that are no feed is stopped after `FEED.missesHour` in an hour (both
+  counted in the Worker's memory, as router.mjs counts). Renew replaces the hash (the old address stops at once); Off
+  deletes the row; leaving, removal or a guest's lapse deletes it in the same transaction (`feedForget`), and the team's deletion
+  deletes every feed at once; a feed whose member is not in the team is deleted when read. With `ORG` unset the
+  address answers 503 like every `/org` address. Disclosed in org-privacy.html (`cal-feed`, `t-feeds`; spec 80).
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -3897,6 +4168,39 @@ What B3c's reports add (recalculated 11 December 2026 with the same prices): not
 and the utilisation report (ideas 22 and 6, §15.12)** are worked out on the device from records it already holds: no
 route, request, row, alarm or email of their own; linking an item or a kit to a policy is an ordinary push of that
 record. Every figure above is unchanged (+0.00).
+
+What B4a's projects and templates add (recalculated 12 December 2026 with the same prices): nothing. **Projects and
+shared templates (ideas 5 and 13, §15.14)** are records of the team like any other (`project:`, `ttpl:`, `tmoney:`),
+sent in ordinary pushes within the write budget (§10.8) and kept within the team's text quota; a project's totals and
+day-by-day view are worked out on the device, and a freelancer's share of a booking gains its project's name. No route,
+table, alarm, email or request of their own. Every figure above is unchanged (+0.00).
+What B4b's availability and approvals add (recalculated 12 December 2026 with the same prices; one team among a
+thousand): **Crew availability and approvals (ideas 2 and 3, §15.15)** are records of the team like any other (`avail:`,
+`appr:`), sent in ordinary pushes within the write budget (§10.8); the grid, the warnings and an approval's state are
+worked out on the device, and a notice of a request is the device's own (no email). The one piece of server work is
+`fown.mjs`, for a freelancer's pushed items only: a look-up of the record's maker by key (one row read), and for a record
+not there yet a count of that freelancer's rows (an index on them: at most `FOWN_MAX`, 200, rows read) and one row
+written (two with its index), at most 200 a freelancer; and for an admin's push of a freelancer's days (`fownGive`,
+§15.15) a look-up by key, written only when the record's freelancer changes (the same +0.01 at the caps). Usual +0.00 (about 0.74); paid at its caps with every item of
+the day a freelancer's +0.01 (about 40, against about 83 it pays); paid worst, every item of the day a refused claim,
++1.21 (about 41, against about 83 it pays); heavy worst for writes +1.29 (about 757, against about 1,750 it pays).
+What B4c adds (recalculated 12 December 2026 with the same prices; one team among a thousand):
+
+- **Rate cards (idea 7, §15.16)**: records of the team like any other (`rcard:`, under Money), in ordinary pushes
+  within the day's write budget; offering a rate is worked out on the device. +0.00.
+- **Quote and invoice numbers (idea 7, §15.16)**: one counted request of the team's day for each number (POST
+  `…/number`: one row read, one written; a team whose numbers start again each year keeps one more row a kind and
+  year). Bounded by the day's requests; at 2,000 numbers a day it is a few cents of rows.
+- **Calendar feeds (idea 17, §15.16)**: a person's device writes their feed at most `FEED.putsDay` (48) times a day,
+  each a counted request of the day and at most `FEED.bytes` (256 KiB) kept; the public address is not counted
+  against the day, so it is bounded per feed instead: at most `FEED.getsHour` (60) reads an hour and `FEED.getsDay`
+  (600) a day, each one Worker request, one object request (3 rows read) and two log events. Usual +0.00 (4 feeds
+  read hourly, about 0.74); paid at its caps with 10 feeds at their limits about 40.30 (from about 39.84), against
+  about 83 it pays; heavy worst with 210 feeds at their limits, for reads about 115 (from about 105) and for writes
+  about 766 (from about 756), against about 1,750; an unpaid team's 14-day life with 10 feeds at their limits about
+  2.69 (from about 2.50). A team's feeds hold at most 2.5 MB with 10 people and 52.5 MB with 210. A requester asking
+  for addresses that are no feed is stopped after `FEED.missesHour` (20) in an hour in each running copy of the
+  Worker; across copies the Cloudflare rate-limiting rule on `/org/*` bounds them.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
