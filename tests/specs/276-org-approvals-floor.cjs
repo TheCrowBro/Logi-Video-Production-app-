@@ -1,7 +1,8 @@
 // Vdex for Organisations, the approvals floor (the owner's decision of 13 December; docs/organisations-design.md §15.15):
 // once the admin turns approvals on, the admin's device tells the server the level a writer needs, and a device on an
 // older Vdex (one whose pushes declare less, or nothing) changes nothing in the team until it updates. Its change stays
-// on it, in Not saved, saying to update; it is not sent again by itself; it still reads; updated, it is let in at once;
+// on it, in Not saved, saying to update; it is not sent again by itself; it still reads; updated, it is let in at once
+// (a move past Confirmed it made goes through the approval gate as it is sent);
 // turning approvals off lifts the floor. Real devices against the Worker.
 const path = require('path');
 const { chromium } = require('playwright');
@@ -53,6 +54,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await until(() => b.page.evaluate(() => (O.team.notSaved().find(n => n.rid === 'booking:k1') || {}).error === 'proto'));
     await b.page.evaluate(async () => { O.team._.req = O.older.req; const i = O.team.notSaved().find(n => n.rid === 'booking:k1'); await O.team.retry(i.id); await O.settle(); });   // updated
     ok('a device that updates is let in at once: Try again sends what waited', (await until(async () => (await onA('k1')).title === 'TEAM-SECRET k1, older again')) === true);
+    // …but what its older Vdex set to Confirmed without approval goes through the gate as it is sent: put back, not let in
+    await b.page.evaluate(async () => { await O.P.refresh(O.team); const i = O.team.notSaved().find(n => n.rid === 'booking:k2'); await O.team.retry(i.id); await O.settle(); });
+    const k2sent = await until(async () => { const k = await onA('k2'); return k.title === 'TEAM-SECRET k2, older' && k; });
+    const k2b = await b.page.evaluate(() => ({ status: O.store.db.bookings.find(x => x.id === 'k2').status, left: O.team.notSaved().length }));
+    const k2flag = await a.page.evaluate(() => O.P.unapproved(O.team, O.store.db.bookings.find(x => x.id === 'k2')));
+    ok('…and a booking its older Vdex moved to Confirmed is sent at its stage before, as the editor would have put it back, never past approval', !!k2sent && k2sent.status === 'Quoted' && k2b.status === 'Quoted' && k2b.left === 0 && !k2flag, { k2sent, k2b, k2flag });
 
     await a.page.evaluate(async () => { await O.team.admin.approve({ who: 'admin', what: [] }); await O.settle(); });
     await b.page.evaluate(() => { const x = O.team._, req = O.older.req; x.req = (name, o) => { if (name === 'push') { const { reads: _r, ...body } = o.body; return req(name, { ...o, body }); } return req(name, o); }; });

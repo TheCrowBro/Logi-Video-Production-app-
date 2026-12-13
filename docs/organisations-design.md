@@ -3934,7 +3934,9 @@ stay, written from then on by an admin or member only.
   read marks, takes numbers, uploads, leaves, and signs log entries (a removal, a key change: closing those could stall
   the team's keys). Everyone who pushes is held, the admin's own older devices included: a freelancer's days and
   requests too (a guest writes nothing). An updated device declares its level with its next push and is let in at
-  once; its waiting change goes with Try again. Turning approvals off (nothing ticked) writes team:main with `floor` 0,
+  once; its waiting change goes with Try again, through the approval gate as it is sent (`outbox.js pushRecords` runs
+  `x.apprGate` on a booking against the version the team has, as `space.js changed()` does on the page: a move past
+  Confirmed made on the older Vdex is sent at its stage before, with the toast that says why; spec 276). Turning approvals off (nothing ticked) writes team:main with `floor` 0,
   which lifts it. Each pull says the floor (`floor`, when above 0; `t.floor`), and the admin's What needs approval says
   that older devices can read and chat but not change anything until updated. The declared level is a promise of an
   honest build, not a proof: a device that lies about it is a device that could also skip the gate, which is what the

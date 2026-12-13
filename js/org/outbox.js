@@ -334,12 +334,15 @@ async function pushRecords(x) {
     const batch = [], role = roleOf(x.state, x.me.did), scopes = scopesOf(x.state, x.me.did); let bytes = 0, behind = false;
     for (const [key, it] of [...x.items]) {
       if (it.kind !== 'rec' || it.error) continue;
-      const rid = it.rid, kind = kindOf(rid), scope = scopeOfKind(kind), loc = x.local.get(rid);
+      const rid = it.rid, kind = kindOf(rid), scope = scopeOfKind(kind); let loc = x.local.get(rid);
       if (!loc) { await dropItem(x, key); continue; }
       if (!scopes.includes(scope) || !mayWriteKind(role, kind)) { await fail(x, rid, 'forbidden'); continue; }
       const sc = x.state.scopes[scope];
       if (sc.due || !x.ring[scope] || !x.ring[scope].keys[sc.e]) continue;            // held back until the scope's new key is in (§7.4)
       const row = x.rows.get(it.k), on = row && row.bad && row.bad.ver > (row.ver || 0) && row.bad.why !== 'epoch' && row.bad.why !== 'ahead' ? row.bad : row && row.ver > 0 ? row : null, at = Date.now();
+      // A booking's stage goes through the approval gate as it is sent, as on the page (space.js changed()): a change that
+      // waited (one an older Vdex made before it was updated, Not saved's Try again) never moves it past Confirmed unapproved.
+      if (kind === 'booking' && x.apprGate && loc.body) { const fixed = x.apprGate(loc.body, on && on.ok ? on.body : null); if (fixed) x.local.set(rid, (loc = { ...loc, body: fixed, text: x.sync.text(kind, fixed) })); }
       let sealed;
       try { sealed = await sealRecord({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, rid, ver: (on ? on.ver : 0) + 1, pv: on ? await pvOf(on.ct) : '', body: loc.body, at }); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; await fail(x, rid, e.code === 'size' ? 'too-large' : e.code); continue; }
       if (batch.length && bytes + sealed.ct.length > LIMITS.pushBytes) break;

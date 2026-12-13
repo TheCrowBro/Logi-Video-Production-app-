@@ -641,7 +641,8 @@ they wait for it to open.
   asked can **Withdraw**. Each step is signed by the device that took it and kept as the request's **History**. Nobody
   approves their own request, unless they are the only admin (it says so). While anything needs approval, a device on
   an older Vdex changes nothing in the team: the team's server turns its changes away, and that device lists each under
-  **Not saved** ("This Vdex is out of date for teams…"), kept there, until it is updated and **Try again** is tapped. It
+  **Not saved** ("This Vdex is out of date for teams…"), kept there, until it is updated and **Try again** is tapped (a booking it moved to Confirmed is then sent at its
+  stage before, to be asked for). It
   can still read the team and chat, and leave it. Turning everything off again (untick all and Save) lets older devices
   write again. A Vdex from before this rule is not stopped by it, so a booking such a device set to Confirmed still
   shows on every newer device's Approvals card (**Keep it** or **Put it back**) (privacy notice: approvals).

@@ -143,7 +143,8 @@ const bk = (d, id) => d.page.evaluate(id => { const b = O.store.db.bookings.find
     ok('…and the lead\'s approval counts on the admin\'s device', (await st(a, L.id)) === 'approved');
 
     /* ---- an older Vdex sets a booking to Confirmed ---- */
-    await c.page.evaluate(async () => { const x = O.team._, rid = 'booking:k3', row = x.rows.get(x.ridKey.get(rid)); const body = { ...row.body, status: 'Confirmed', updatedAt: Date.now() }; delete body.approval; x.local.set(rid, { body, text: x.sync.text('booking', body), base: { ver: row.ver, body: row.body }, at: Date.now() }); await O.outbox.record(O.team, rid); await O.settle(); });
+    // (an older Vdex has no approval gate, neither on the page nor as it sends: the outbox's is taken away for the edit)
+    await c.page.evaluate(async () => { const x = O.team._, rid = 'booking:k3', row = x.rows.get(x.ridKey.get(rid)); const body = { ...row.body, status: 'Confirmed', updatedAt: Date.now() }; delete body.approval; Object.defineProperty(x, 'apprGate', { configurable: true, get: () => null, set: () => {} }); x.local.set(rid, { body, text: x.sync.text('booking', body), base: { ver: row.ver, body: row.body }, at: Date.now() }); await O.outbox.record(O.team, rid); await O.settle(); delete x.apprGate; await O.P.refresh(O.team); });
     const older = await until(async () => { await pull(a); return a.page.evaluate(() => { const b = O.store.db.bookings.find(x => x.id === 'k3'); return b.status === 'Confirmed' ? { flagged: O.P.unapproved(O.team, b), line: (O.P.line(O.team, b) || {}).textContent || '' } : null; }); });
     ok('a booking set to Confirmed by a Vdex that does not know approvals is shown on every newer device, never silent', !!older && older.flagged && /without approval/.test(older.line), older);
     for (const d of [a, b, c]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
