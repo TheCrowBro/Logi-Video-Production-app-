@@ -62,6 +62,25 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
       ok(`…turned on, the ${who}'s feed is served at its private address`, !!r && r.status === 200 && /BEGIN:VCALENDAR/.test(String(r.body || '')), [addr, r && r.status]);
     }
 
+    /* ---- a bulk change or a project's archive: a booking the approval rule holds back is reported left alone, not done ---- */
+    const bulk = await a.page.evaluate(async () => {
+      O.P = await import('./js/org/approvals.js'); const Bk = await import('./js/org/bulk.js');
+      const T0 = Date.now();   // (made before the rule: the one at Confirmed is kept, as keepAll marks it)
+      O.store.update(d => { d.bookings.push({ id: 'q1', title: 'Quoted one', date: '2031-04-01', status: 'Quoted', updatedAt: T0 }, { id: 'q2', title: 'Quoted two', date: '2031-04-02', status: 'Quoted', updatedAt: T0 }, { id: 'c1', title: 'Confirmed one', date: '2031-04-03', status: 'Confirmed', updatedAt: T0 }); });
+      await O.settle();
+      await O.team.admin.approve({ who: 'admin', what: ['confirm'] }); O.P.keepAll(); await O.settle(); await O.P.refresh(O.team); await O.settle();
+      const items = ['q1', 'c1'].map(id => O.store.byId('bookings', id));
+      const arch = await Bk.run(O.team, items, Bk.BOOKINGS.archive.step(O.team, {}), { settleMs: 5000 });
+      const stat = await Bk.run(O.team, [O.store.byId('bookings', 'q2')], Bk.BOOKINGS.status.step(O.team, { status: 'Confirmed' }), { settleMs: 5000 });
+      await O.settle();
+      const s = id => O.store.byId('bookings', id).status;
+      return { arch: arch.map(r => [r.item.id, r.state, r.why || '']), stat: stat.map(r => [r.item.id, r.state, r.why || '']), now: { q1: s('q1'), q2: s('q2'), c1: s('c1') } };
+    });
+    const st = (l, id) => (l.find(r => r[0] === id) || [])[1], why = (l, id) => (l.find(r => r[0] === id) || [])[2];
+    ok('archiving a Quoted booking where moving past Confirmed needs approval: reported left alone, "needs approval", and it stays Quoted', st(bulk.arch, 'q1') === 'skipped' && /approval/i.test(why(bulk.arch, 'q1')) && bulk.now.q1 === 'Quoted', bulk);
+    ok('…one already past Confirmed is archived, and reported done', st(bulk.arch, 'c1') === 'done' && bulk.now.c1 === 'Archived', bulk);
+    ok('a bulk Change status to Confirmed is reported left alone too, never done', st(bulk.stat, 'q2') === 'skipped' && /approval/i.test(why(bulk.stat, 'q2')) && bulk.now.q2 === 'Quoted', bulk);
+
     for (const d of devs) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));

@@ -3760,7 +3760,9 @@ request:
   Money what was quoted and invoiced (js/money.js `totals`). A cancelled booking counts for none of them.
 - **Edit** (name, client, status, colour as named radio buttons, notes, links) and **Delete** (its bookings stay, in no
   project). **Archive the project…** sets its status to Archived and offers to archive its bookings too: each is marked
-  Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each;
+  Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each,
+  except a booking still before Confirmed where moving past it needs approval (§15.15), which the summary lists as left
+  alone, "needs approval";
   **Only the project** leaves them as they are. The 12-month archive (§14) stays the Archive card's.
 - **From the booking.** The booking editor asks the shell for its fields (`window.logiHook('booking-fields', b)`, one
   call in `js/pages/bookings.js`, 84 start-up bytes: spec 50's `START_BYTES` and spec 134's BASE raised with a note);
@@ -3876,7 +3878,8 @@ stay, written from then on by an admin or member only.
   admin, or the department's lead, `depts[].lead`, B2's departments; an admin may always). The amount is money:
   billing:main `approveOver`, so only devices holding Money know it, and they ask for it (a device without Money cannot
   see the costs and is not asked about them). On a device with Money every way of moving such a booking past Confirmed
-  is put back until approved (the editor, a stage tab, a bulk change: `gate`); one moved on a device without Money is
+  is put back until approved (the editor, a stage tab, a bulk change: `gate`; a bulk change or a project's archive asks
+  first, `held` through `T._.apprHeld`, and lists such a booking as left alone, "needs approval", never as done); one moved on a device without Money is
   shown there as set without approval, "its costs are above your team's amount" (spec 275). No flag of it goes into the
   booking's team-readable part: a freelancer the booking is shared with would learn something of its money. So costs
   approval holds only where Money is held, and is shown, not stopped, otherwise.

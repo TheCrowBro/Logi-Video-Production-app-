@@ -606,7 +606,8 @@ they wait for it to open.
   shared files. Put a booking in one from the booking editor (**In project**), from the booking's page (**Add to a
   project…**) or from the project (**Add bookings…**). A project's sheet shows its bookings in date order, who and what
   is on which day, and its totals: days, crew days, and what was quoted and invoiced only on a device with Money.
-  **Archive the project…** offers to mark its bookings Archived too. Projects appear only once every device in the team
+  **Archive the project…** offers to mark its bookings Archived too (where moving a booking past Confirmed needs
+  approval, one still before Confirmed is left as it is and listed as needing approval: edit it to ask). Projects appear only once every device in the team
   runs a Vdex that reads them (until then the card says so). A freelancer or guest shared a booking in a project sees
   the project's name and colour with it, nothing more (the privacy notice says so: projects).
 - **Templates** (Team page → Templates; the admin and members with Bookings). Make one from a booking's page (**Make a

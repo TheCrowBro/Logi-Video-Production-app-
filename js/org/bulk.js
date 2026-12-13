@@ -103,12 +103,16 @@ const editBooking = (team, id, fn) => {
   if (!found) throw said('This booking is not there any more.');
   return changed;
 };
+// A booking the team's approval rule would put back at its stage before (js/org/approvals.js held(), set once the team's
+// approvals are worked out): moving it is left to its editor, where approval is asked for.
+const heldBack = (team, b, status) => { const f = team && team._ && team._.apprHeld, x = store.byId('bookings', b.id) || b; return typeof f === 'function' && f({ ...x, status }, x); };
+const NEEDS = status => `Moving it to ${status} needs approval: edit the booking to ask for it.`;
 const addCrew = (team, b, ids) => { const have = new Set(b.crew || []), add = ids.filter(id => !have.has(id)); if (!add.length) return false; b.crew = [...(b.crew || []), ...add]; return true; };
 export const BOOKINGS = {
   archive: { label: 'Archive', words: (o, n) => `Mark ${plural(n, 'booking')} Archived (the last stage of the pipeline).`,
-    step: team => async b => (editBooking(team, b.id, x => (x.status === 'Archived' ? false : (x.status = 'Archived', true))) ? ['booking:' + b.id] : { skip: 'It is Archived already.' }) },
+    step: team => async b => (heldBack(team, b, 'Archived') ? { skip: NEEDS('Archived') } : editBooking(team, b.id, x => (x.status === 'Archived' ? false : (x.status = 'Archived', true))) ? ['booking:' + b.id] : { skip: 'It is Archived already.' }) },
   status: { label: 'Change status', words: (o, n) => `Set ${plural(n, 'booking')} to ${o.status}.`,
-    step: (team, o) => async b => (editBooking(team, b.id, x => (x.status === o.status ? false : (x.status = o.status, true))) ? ['booking:' + b.id] : { skip: `It is ${o.status} already.` }) },
+    step: (team, o) => async b => (heldBack(team, b, o.status) ? { skip: NEEDS(o.status) } : editBooking(team, b.id, x => (x.status === o.status ? false : (x.status = o.status, true))) ? ['booking:' + b.id] : { skip: `It is ${o.status} already.` }) },
   crew: { label: 'Add a crew member', when: team => team.can('crew'), words: (o, n) => `Add ${o.crew.name || 'this crew member'} to ${plural(n, 'booking')}.`,
     step: (team, o) => async b => (editBooking(team, b.id, x => addCrew(team, x, [o.crew.id])) ? ['booking:' + b.id] : { skip: `${o.crew.name || 'They'} is on it already.` }) },
   dept: { label: 'Add a department', when: team => team.can('crew') && D.list(team).length > 0, words: (o, n) => `Add the people of ${o.dept.name} to ${plural(n, 'booking')}.`,
