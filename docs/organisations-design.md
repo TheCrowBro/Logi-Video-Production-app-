@@ -3937,7 +3937,8 @@ stay, written from then on by an admin or member only.
   once; its waiting change goes with Try again, through the approval gate as it is sent (`outbox.js pushRecords` runs
   `x.apprGate` on a booking against the version the team has, as `space.js changed()` does on the page: a move past
   Confirmed made on the older Vdex is sent at its stage before, with the toast that says why; spec 276). Turning approvals off (nothing ticked) writes team:main with `floor` 0,
-  which lifts it. Each pull says the floor (`floor`, when above 0; `t.floor`), and the admin's What needs approval says
+  which lifts it. Each pull says the floor (`floor`, when above 0; `t.floor`), to everyone but a guest (it would tell a guest that the
+  team needs approvals, which is none of theirs), and the admin's What needs approval says
   that older devices can read and chat but not change anything until updated. The declared level is a promise of an
   honest build, not a proof: a device that lies about it is a device that could also skip the gate, which is what the
   flag below is for. Cost: one kv row read per object wake (then memory), one row written when the floor changes

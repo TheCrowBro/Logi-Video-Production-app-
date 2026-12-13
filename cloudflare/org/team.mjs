@@ -829,7 +829,7 @@ export class Team {
     const u = this.usage(), notes = me.admin ? this.kv('notes') || [] : [];
     return {
       head: this.head(st), log: page.log, wraps: wraps.wraps, needs: this.needsFor(me), recs, rooms: this.roomsFor(me), joins: this.joinsFor(me),
-      billing: this.billingFor(me), usage: { text: u.text, files: u.files }, c: this.counter(), ...(this.floor() ? { floor: this.floor() } : {}), // (the approvals floor, §15.15)
+      billing: this.billingFor(me), usage: { text: u.text, files: u.files }, c: this.counter(), ...(this.floor() && me.role !== 'guest' ? { floor: this.floor() } : {}), // (the approvals floor, §15.15: not a guest's business)
       ...(me.admin ? { notes, refusals: this.all('SELECT bymid, tomid, COUNT(*) AS n FROM refused GROUP BY bymid, tomid') } : {}),
       cursor: cursorOut({ n: page.log.length ? page.log[page.log.length - 1].n : isInt(x.head) ? x.head : isInt(cur.n) ? cur.n : -1, w: wraps.w, s: next }), more,
     };
