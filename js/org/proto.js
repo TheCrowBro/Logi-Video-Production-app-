@@ -107,7 +107,7 @@ export const KINDS = freeze({
   cmoney: 'money',     // cmoney:<crew id>     a person's rate
   billing: 'money',    // billing:main         db.billing
   pricelist: 'money',  // pricelist:main       db.priceList
-  gmoney: 'money',     // gmoney:<gear id>     the costs in an item's maintenance and damage log (B3, idea 15; GEAR_READS)
+  gmoney: 'money',     // gmoney:<gear id>     the costs in an item's maintenance and damage log (B3, idea 15; GEAR_READS), its value and price (VALUE_READS)
   project: 'bookings', // project:<id>  a multi-shoot project: bookings name it by booking.projectId (B4a, idea 5; PLAN_READS)
   ttpl: 'bookings',    // ttpl:<id>     a template of the team's, made from a booking (B4a, idea 13; PLAN_READS)
   tmoney: 'money',     // tmoney:<ttpl id> a template's quote, budget and hired people's rates (B4a, idea 13; PLAN_READS)
@@ -130,7 +130,7 @@ export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:mai
 export const MONEY_SPLIT = freeze({
   booking: { into: 'bmoney', fields: ['quote', 'invoice', 'quoteGoneAt', 'invoiceGoneAt', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'], rentals: ['cost'], licences: ['cost'] } },
   crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
-  gear: { into: 'gmoney', fields: [], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost)
+  gear: { into: 'gmoney', fields: ['value', 'price'], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost; an owner's decision: the item's replacement value and what it was bought for, VALUE_READS)
   ttpl: { into: 'tmoney', fields: ['quote', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'] } }, // (B4a, idea 13: what a template carries of a booking's money)
 });
 // Fields that never leave the device for a team (§8.2 does the same for money, to a key of its own): a person's
@@ -177,6 +177,12 @@ export const GEAR_READS = 4;
 // device of the team says it reads them (space.js plansReady); a booking's `projectId` is a field an older Vdex lets
 // through and keeps.
 export const PLAN_READS = 5;
+// …then this (an owner's decision, after B4): an item's replacement value (`value`) and what it was bought for (`price`) in
+// its money part (gmoney:, MONEY_SPLIT.gear.fields), read only by admins and the Money page. An older Vdex refuses a
+// money part with fields it does not know, so they stay in the item's own record (shown with Money only) until every
+// admin's and member's device says it reads this (space.js valuesReady); then an admin's device moves them and marks the
+// team (team:main `gearVals`), after which a value in an item's record is one planted (sync.js assemble).
+export const VALUE_READS = 6;
 // A project's statuses (B4a, idea 5), and the colours it may be given (drawn beside its name; never its only sign).
 // What a team template is made of (B4a, idea 13): a whole booking, or only its call sheet, gear list, shot list or schedule.
 export const TEMPLATE_KINDS = freeze(['booking', 'callsheet', 'gear', 'shots', 'schedule']);

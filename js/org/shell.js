@@ -318,6 +318,7 @@ function hook(what, ...a) {
       upkeep(m => { if (team === T) (what === 'gear-card' ? m.cardBits(T, a[0], el) : what === 'gear-page' ? m.notice(T, el) : m.lineBits(T, a[0], a[1], el)); });
       return el;
     }
+    else if (what === 'gear-money') return team.can('money');   // the Equipment page's values: only with Money (an owner's decision)
     else if (what === 'booking-fields') return projectFields(a[0]);   // the booking editor's Project (B4a, idea 5)
     else if (what === 'send-defaults') return team.sendDefaults ? team.sendDefaults()[a[0]] || {} : {};   // what a send starts with in a team ('share': Share with crew)
     else if (what === 'booking-row') {

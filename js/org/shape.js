@@ -126,7 +126,7 @@ const KIND = {
   bmoney: kind({ quote: doc, invoice: doc, quoteGoneAt: stamp, invoiceGoneAt: stamp, budget: or(nil, obj({ lines: rows({ desc: text, cat: line, unit: line, qty: num, rate: num, actual: num, supplier: line, note: text }), updatedAt: stamp })),
     rows: only(Object.fromEntries(Object.entries(MONEY_SPLIT.booking.rows).map(([list, fields]) => [list, moneyRows(fields)]))), updatedAt: stamp }, [], true),
   cmoney: kind({ rate: num, rateUnit: str(20), updatedAt: stamp }, [], true),
-  gmoney: kind({ rows: only({ log: moneyRows(['cost']) }), updatedAt: stamp }, [], true), // (B3, idea 15)
+  gmoney: kind({ value: num, price: num, rows: only({ log: moneyRows(['cost']) }), updatedAt: stamp }, [], true), // (B3, idea 15; value and price: VALUE_READS)
 };
 // Rules a table cannot say.
 const MORE = {

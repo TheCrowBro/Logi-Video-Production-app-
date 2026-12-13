@@ -1339,6 +1339,17 @@ Money has its own key, so a member without it must hold records with no money in
   `invoiceGoneAt`, `budget`, and from each row of `hires` its `rate`, `rateUnit`, `days`, of `rentals` its `cost`, of
   `licences` its `cost`, as `{ rows: { hires: { <row id>: { rate, rateUnit, days } }, … } }`. `core` is the rest.
 - `split('crew', c)`: `cmoney:<id>` takes `rate` and `rateUnit`.
+- `split('gear', g)`: `gmoney:<id>` takes each log entry's `cost` (B3, `GEAR_READS`) and, by an owner's decision after
+  B4, the item's replacement value (`value`) and what it was bought for (`price`): admins and the Money page only, so a
+  member with Equipment but not Money holds the gear without them, by the keys. An older Vdex refuses a money part
+  with fields it does not know, so until every admin's and member's device says it reads them (`VALUE_READS`,
+  `space.js valuesReady`) they stay in the item's own record: a device with Money writes them there as typed, one
+  without writes back what the record had (it never saw them), and `assemble` shows them with Money only and takes
+  them for no planted money. Once every device reads them, a device with Money and Equipment moves each item's into its
+  money part (as B3 moved costs), and when none is left in a record an admin's device marks the team (`team:main
+  gearVals`, which only an admin's device writes); from then on a value or price in an item's record is planted:
+  dropped and reported. Download everything keeps an unmoved one for a Money holder only. The Equipment page hides
+  the value field and totals without Money (`logiHook('gear-money')`). (Spec 294.)
 - `join(kind, core, money) → record`. **`join()` takes money only from the money part.** A money field found in a core
   record is dropped and reported (`refused: 'shape'`), so a member without the Money key cannot plant a budget or a
   rate in a booking for others to take as real.
@@ -1347,7 +1358,8 @@ Money has its own key, so a member without it must hold records with no money in
 - A booking deleted: both parts get a tombstone, the money part's from a device that holds Money (the admin's always
   does; it tidies money parts whose booking is gone).
 - `MONEY_SPLIT` in `proto.js` is the list. A new money field in a form goes into that list in the same commit.
-- Equipment values and insurance premiums are not Money: they belong to their own pages.
+- Insurance premiums and a policy's sum insured are not Money: they belong to the Insurance page. Equipment values
+  are (above).
 
 ### 8.3 The envelope (`js/org/envelope.js`)
 
@@ -3673,9 +3685,9 @@ the team's records it holds: no route, no request and nothing stored on the serv
   check-ins never add to, that two devices checking in offline would both add to (a conflict in the record's notice),
   and that any member could change; the history it would stand for is signed entry by entry.
 - **Money.** What was paid and what an item is worth are drawn and saved only where the device holds Money (an admin's
-  always does): without it the report has no figure, the CSV no money column. `price` is kept on the gear record, under
-  the Equipment key, as `value` is (§8.2: equipment values are not Money), so anyone holding Equipment can read both;
-  the privacy notice says so (asset-report). The Money gate is the report's and its Paid column's, not the record's.
+  always does): without it the report has no figure, the CSV no money column. `price` and `value` are kept in the
+  item's money part (`gmoney:`, under the Money key: §8.2, an owner's decision after B4, superseding B3c's keeping them
+  on the gear record), so only Money holders can read them; the privacy notice says so (asset-report, pages-keys).
 
 ### 15.13 Sending defaults (the owner's request, December 2026)
 
