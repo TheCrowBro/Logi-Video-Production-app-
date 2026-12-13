@@ -2249,15 +2249,19 @@ async function laterGroup(browser, org) {
   r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); const x = O.team._; return { has1: !!x.ring.team.keys[1], room: (await O.room('g')).map(m => m.text.slice(12)), hist: O.hist(), alerts: O.alerts() }; });
   ok('…and once the missing key comes, the messages that waited for it open in their places, with no new message in the room', r.has1 && r.room.join('|') === 'm1|m2|m3|m4' && r.hist.length === 0 && r.alerts.length === 0, r);
   // A message that waits sealed at the top of the room counts as held in its place: the room is not fetched at every pull for it.
+  // (The Team page's General card is a thread: a count above the newest message it can show is checked once against the
+  // room's newest page, chat.js fresh(). It hears of m5 by the socket's frame or by the pull, whichever comes first, and
+  // asks then, on its own time: that one check is not a pull's, so it is waited for, through the device's x.tail, before
+  // the pulls are counted.)
   let roomAsks = 0; const countRoom = route => { roomAsks++; return route.continue(); }, isRoom = u => u.pathname.endsWith('/room/g');
-  const e51 = await q.page.evaluate(() => { const x = O.team._, e = O.team.state.scopes.team.e; O.held51 = x.ring.team.keys[e]; delete x.ring.team.keys[e]; return e; });
+  const e51 = await q.page.evaluate(() => { const x = O.team._, e = O.team.state.scopes.team.e; O.held51 = x.ring.team.keys[e]; delete x.ring.team.keys[e]; const t0 = x.tail; O.tails = { t0, asked: [], busy: 0 }; x.tail = async room => { O.tails.asked.push(room); O.tails.busy++; try { return await t0(room); } finally { O.tails.busy--; } }; return e; });
   await p.page.evaluate(() => O.say('g', 'TEAM-SECRET m5'));
-  await q.page.evaluate(() => O.pullNow());
+  const checked = await q.page.evaluate(async () => { await O.pullNow(); const c = O.team._.chats.get('g'); return O.wait(() => c.hi === 5 && c.sealed.has(5) && O.tails.asked.includes('g') && !O.tails.busy, 8000); });
   await q.ctx.route(isRoom, countRoom);
-  r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); const c = O.team._.chats.get('g'); return { hi: c.hi, seq: c.seq, sealed: [...c.sealed.keys()] }; });
+  r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); await O.pullNow(); const c = O.team._.chats.get('g'); return { hi: c.hi, seq: c.seq, sealed: [...c.sealed.keys()], thread: O.tails.asked.filter(z => z === 'g').length }; });
   await q.ctx.unroute(isRoom, countRoom);
-  await q.page.evaluate(e => { O.team._.ring.team.keys[e] = O.held51; }, e51);
-  ok('…and a message that waits for its key at the top of the room counts as held in its place: the room is not fetched again at every pull for it', roomAsks === 0 && r.hi === 5 && r.seq === 5 && r.sealed.join() === '5', [roomAsks, r]);
+  await q.page.evaluate(e => { O.team._.tail = O.tails.t0; O.team._.ring.team.keys[e] = O.held51; }, e51);
+  ok('…and a message that waits for its key at the top of the room counts as held in its place: the room is not fetched again at every pull for it', checked && roomAsks === 0 && r.hi === 5 && r.seq === 5 && r.sealed.join() === '5' && r.thread === 1, [roomAsks, checked, r]);
   // A change of key that is not due is the admin's own choice, and a team makes so many a day: the 50 above used the
   // day's limit, so the next is refused `busy` until tomorrow. The admin's device is told how long to wait, keeps the key it
   // had (no key of its own that no holder was given), and nothing is shown as wrong.
