@@ -8,7 +8,9 @@
 // place, their call time, its notes and their holds are each a choice. The address's secret is shown to this device
 // once and kept on it (the server keeps only a hash); Renew makes a new one and the old address stops; Off deletes the
 // feed. While it is on, this device writes it again when what it would say changes, at most every FEED_GAP and
-// FEED.putsDay times a day. Loaded with import() only: by js/pages/team.js for the card, and by js/org/shell.js when a
+// FEED.putsDay times a day. The team's admin may turn calendar links off for the whole team (teamSet: sent signed, and
+// the server then deletes every feed of the team and refuses to make, write or serve one until they are allowed again;
+// the card then says so). Loaded with import() only: by js/pages/team.js for the card, and by js/org/shell.js when a
 // team opens on a device that keeps a feed.
 import { h, toast, icsText, icsFold } from '../util.js';
 import { FEED } from './proto.js';
@@ -175,7 +177,7 @@ export function watch(T) {
     timer = setTimeout(async () => {
       timer = null; if (dead) return;
       try { await put(T); } catch (e) {
-        if (e instanceof ApiError && e.code === 'not-found') { keep(T.tid, null); return; }   // (turned off on another device, or they left)
+        if (e instanceof ApiError && (e.code === 'not-found' || e.code === 'feeds-off')) { keep(T.tid, null); return; }   // (turned off on another device, or they left, or the team's admin turned calendar links off)
         if (!(e instanceof ApiError)) console.warn('org:', e);
       }
     }, wait);
@@ -192,10 +194,10 @@ export function card(el, T) {
   let state = null, dead = false;
   const draw = () => {
     if (dead) return;
-    const v = kept(T.tid), here = !!(v && v.k), on = !!(state && state.on), address = here ? addressOf(T.tid, v.k) : '';
+    const v = kept(T.tid), here = !!(v && v.k), on = !!(state && state.on), address = here ? addressOf(T.tid, v.k) : '', barred = !!(state && state.teamOff);
     el.replaceChildren(h('section', { class: 'card org-card org-feed', 'aria-labelledby': 'org-feed-h' },
       h('h2', { id: 'org-feed-h' }, 'My calendar feed'),
-      h('p', { class: 'muted small' }, on ? 'On. Your calendar app reads your own team work from a private address.' : state ? 'Off. Your team work can show in Google, Apple or Outlook calendar, by a private address you subscribe to.' : 'Your team work can show in Google, Apple or Outlook calendar, by a private address you subscribe to.'),
+      h('p', { class: 'muted small', ...(barred ? { 'data-feed-barred': '' } : {}) }, barred ? 'Off. The team’s admin has turned calendar links off for the whole team.' : on ? 'On. Your calendar app reads your own team work from a private address.' : state ? 'Off. Your team work can show in Google, Apple or Outlook calendar, by a private address you subscribe to.' : 'Your team work can show in Google, Apple or Outlook calendar, by a private address you subscribe to.'),
       on && here ? [h('div', { class: 'field' }, h('label', { for: 'org-feed-addr' }, 'The address to subscribe to'),
         h('input', { id: 'org-feed-addr', type: 'text', readOnly: true, value: address, 'data-feed-addr': '', onfocus: e => e.target.select() })),
         h('p', { class: 'muted small' }, 'Anyone with this address can read what the feed says: keep it to yourself. ' + said2(v))] : null,
@@ -206,11 +208,15 @@ export function card(el, T) {
           here ? h('button', { class: 'btn ghost', type: 'button', 'data-feed-change': '', disabled: !!out(T), onclick: () => setup(T, 'change', after) }, 'What it shows…') : null,   // (with no address here, only Renew: B4c, after review)
           h('button', { class: 'btn ghost', type: 'button', 'data-feed-renew': '', disabled: !!out(T), onclick: () => setup(T, 'renew', after) }, 'Renew address'),
           h('button', { class: 'btn ghost', type: 'button', 'data-feed-off': '', onclick: () => off(T, after) }, 'Turn off')]
-          : h('button', { class: 'btn ghost', type: 'button', 'data-feed-on': '', disabled: !!out(T) || !state, onclick: () => setup(T, 'on', after) }, 'Turn on…'))));
+          : barred ? null : h('button', { class: 'btn ghost', type: 'button', 'data-feed-on': '', disabled: !!out(T) || !state, onclick: () => setup(T, 'on', after) }, 'Turn on…')),
+      T.can && T.can('admin') && state ? h('div', { class: 'org-feed-team' },   // (an admin: calendar links for the whole team)
+        h('h3', null, 'For the whole team'),
+        h('p', { class: 'muted small' }, barred ? 'Calendar links are off for everyone in the team.' : 'Each person in the team may turn on their own calendar feed.'),
+        h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', 'data-feed-team': barred ? 'on' : 'off', disabled: !!out(T), onclick: () => teamAsk(T, !barred, after) }, barred ? 'Allow calendar links again…' : 'Turn calendar links off for the team…'))) : null));
   };
   const said2 = v => (v.at ? 'Last written ' + new Date(v.at).toLocaleString() + '.' : '');
   const after = () => refresh();
-  const refresh = async () => { try { state = await look(T); if (!state.on) keep(T.tid, null); else if (state.fields) adopt(T, state.fields); } catch { state = state || null; } draw(); };
+  const refresh = async () => { try { state = await look(T); if (!state.on || state.teamOff) keep(T.tid, null); else if (state.fields) adopt(T, state.fields); } catch { state = state || null; } draw(); };
   draw(); refresh();
   const offs = [T.on('change', () => { if (el.isConnected) draw(); })];
   return () => { dead = true; offs.forEach(f => f()); };
@@ -244,6 +250,27 @@ export function setup(T, how, after = () => {}) {
       if (window.logiHook) window.logiHook('feed-watch');   // (kept up to date from now on, while the team is open: the shell's watcher, once)
       F.close(); after();
       toast(how === 'on' ? 'Your calendar feed is on' : how === 'renew' ? 'A new address is ready' : 'Saved');
+    }));
+  return F;
+}
+// The team's admin: calendar links off for the whole team (every feed deleted on the server, none made, written or
+// served), or allowed again (each person may turn theirs on again; nothing comes back by itself). Sent signed by this
+// device, as the keeping choices are.
+export async function teamSet(T, off) {
+  const at = Date.now(), r = await req(T, { do: 'team', off, at, sig: await T._.me.sign('feeds', { t: T.tid, off, at }) });
+  if (off) keep(T.tid, null);
+  return r.feed;
+}
+export function teamAsk(T, off, after = () => {}) {
+  if (refusedOut(T)) return null;
+  css('people'); css('rates');
+  const F = flow(off ? 'Turn calendar links off' : 'Allow calendar links again', { keeps: true });
+  F.step(off ? 'For the whole team' : 'Allow calendar links again',
+    h('p', null, off ? 'No one in the team will be able to turn on a calendar feed. Every feed people have turned on is deleted from the team’s server at once, and their calendar apps stop updating. You can allow them again later: each person then turns theirs on again if they want to.' : 'Each person in the team may then turn on their own calendar feed again, if they want to. None comes back by itself.'),
+    act(F, off ? 'Turn off for everyone' : 'Allow', async () => {
+      await teamSet(T, off);
+      F.close(); after();
+      toast(off ? 'Calendar links are off for the team, and every feed is deleted' : 'Calendar links are allowed again');
     }));
   return F;
 }

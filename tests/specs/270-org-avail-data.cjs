@@ -61,7 +61,7 @@ const load = d => d.page.evaluate(async () => { O.A = await import('./js/org/ava
     const cm = await B.joinTeam(org, a, c, 'cy.av@example.com', ['crew']);
     for (const d of [a, b, c]) await load(d);
     const ready = await a.page.evaluate(() => O.wait(async () => { await O.sync.pull(O.team); return O.team.plansReady && [...O.team._.devs.values()].map(d => d.reads); }, 15000));
-    ok('every device says it reads the planning kinds (reads 5, PLAN_READS): the team is ready for them', Array.isArray(ready) && ready.length === 3 && ready.every(r => r === 5), ready);
+    ok('every device says it reads the planning kinds (reads 5, PLAN_READS): the team is ready for them', Array.isArray(ready) && ready.length === 3 && ready.every(r => r >= 5), ready);   // (PLAN_READS; this build says VALUE_READS, 6, which is above it)
 
     // a member marks their own days, with a note
     await b.page.evaluate(async () => { await O.A.save(O.team, O.team.me.mid, [{ from: '2030-05-04', to: '2030-05-06', kind: 'unavailable', note: 'TEAM-SECRET dentist' }, { from: '2030-05-10', part: 'pm', kind: 'hold', note: 'TEAM-SECRET maybe a wedding' }, { from: '2030-05-12', kind: 'available' }]); await O.settle(); });

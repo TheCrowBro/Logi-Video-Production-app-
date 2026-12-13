@@ -672,7 +672,10 @@ function teamJson(team, recs) {
     for (const [rid, body] of recs) {
       if (!rid.startsWith(kind + ':') || !body || typeof body !== 'object') continue;
       const money = MONEY_OF[kind] ? recs.get(MONEY_OF[kind] + ':' + rid.slice(kind.length + 1)) : null;
-      data[list].push(MONEY_OF[kind] ? joinMoney(kind, body, scopes.includes('money') ? money : null).record : body);
+      const rec = MONEY_OF[kind] ? joinMoney(kind, body, scopes.includes('money') ? money : null).record : body;
+      // (an item's value and price an older Vdex kept in its own record, before the team was marked: with Money only, as the page shows them)
+      if (kind === 'gear' && rec !== body && scopes.includes('money') && !(recs.get('team:main') || {}).gearVals) for (const f of MONEY_SPLIT.gear.fields) if (Object.prototype.hasOwnProperty.call(body, f) && !(money && Object.prototype.hasOwnProperty.call(money, f))) rec[f] = body[f];
+      data[list].push(rec);
     }
   }
   for (const [field, rid] of Object.entries(SINGLE_KIND)) { if (field === 'profile') continue; const body = recs.get(rid); if (body && typeof body === 'object' && scopes.includes(scopeOfKind(rid.split(':')[0]))) { data[field] = body; settings.push(field); } }

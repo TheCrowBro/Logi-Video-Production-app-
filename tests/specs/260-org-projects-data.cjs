@@ -64,7 +64,7 @@ const projects = d => d.page.evaluate(() => (O.store.db.projects || []).map(p =>
     await B.joinTeam(org, a, b, 'bea.proj@example.com', ['bookings', 'crew']);
     await B.joinTeam(org, a, c, 'cy.proj@example.com', ['crew']);
     const ready = await a.page.evaluate(() => O.wait(async () => { await O.sync.pull(O.team); return O.team.plansReady && [...O.team._.devs.values()].map(d => d.reads); }, 15000));
-    ok('every device says it reads projects (reads 5, PLAN_READS): the team is ready for them', Array.isArray(ready) && ready.length === 3 && ready.every(r => r === 5), ready);
+    ok('every device says it reads projects (reads 5, PLAN_READS): the team is ready for them', Array.isArray(ready) && ready.length === 3 && ready.every(r => r >= 5), ready);   // (PLAN_READS; this build says VALUE_READS, 6, which is above it)
 
     await a.page.evaluate(async () => { const T0 = Date.now(); O.store.update(d => { d.projects.push({ id: 'p1', name: 'TEAM-SECRET Harbour series', client: 'Harbour Co', status: 'Planning', statusAt: T0, statusBy: O.team.me.mid, colour: '#2e9d6a', notes: '', by: O.team.me.mid, at: T0, updatedAt: T0 }); d.bookings.push({ id: 'b1', title: 'Harbour day 1', date: '2030-03-02', status: 'Confirmed', projectId: 'p1', updatedAt: T0 }); }); await O.settle(); });
     const onA = await a.page.evaluate(() => { const x = O.team._, r = x.rows.get(x.ridKey.get('project:p1')); return { left: O.team.pending().n, row: r && r.ok ? r.body.name : null, scope: r && r.s }; });

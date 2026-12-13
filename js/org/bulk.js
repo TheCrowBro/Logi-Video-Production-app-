@@ -105,6 +105,7 @@ const editBooking = (team, id, fn) => {
 };
 // A booking the team's approval rule would put back at its stage before (js/org/approvals.js held(), set once the team's
 // approvals are worked out): moving it is left to its editor, where approval is asked for.
+// (Archived needs no approval once every device runs this build: held() then says no.)
 const heldBack = (team, b, status) => { const f = team && team._ && team._.apprHeld, x = store.byId('bookings', b.id) || b; return typeof f === 'function' && f({ ...x, status }, x); };
 const NEEDS = status => `Moving it to ${status} needs approval: edit the booking to ask for it.`;
 const addCrew = (team, b, ids) => { const have = new Set(b.crew || []), add = ids.filter(id => !have.has(id)); if (!add.length) return false; b.crew = [...(b.crew || []), ...add]; return true; };
