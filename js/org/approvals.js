@@ -19,6 +19,15 @@ const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const newId = () => { const b = crypto.getRandomValues(new Uint8Array(16)); return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '').slice(0, 22); };
 const BEFORE = ['', 'Enquiry', 'Quoted'];                 // stages before Confirmed: moving from one of these to a later one (not Cancelled) asks
 const AFTER = ['Confirmed', 'Prepped', 'Shot', 'In post', 'Delivered', 'Archived'];
+// Moving a booking to Archived never needs approval (an owner's decision, as Cancelled never does): from the editor, the
+// stage tabs, a bulk change or a project's archive. A booking archived that never passed approval (no approved request
+// of its own, and not kept as past Confirmed: `passed`) is still before Confirmed for the rule, so bringing it back to
+// Confirmed or past it asks, and it is put back to Archived until approved.
+const FREE = 'Archived';
+const passed = b => !!b && (b.approval === 'kept' || (!!b.approval && !!byId(b.approval) && byId(b.approval).ref === b.id && stateNow(b.approval) === 'approved'));
+// The stage a booking moves from, as the rule sees it: Archived without approval counts as before Confirmed.
+const fromBefore = old => { const was = old ? old.status || '' : ''; return BEFORE.includes(was) || (was === FREE && !passed(old)); };
+const fromAfter = old => { const was = old ? old.status || '' : ''; return AFTER.includes(was) && !(was === FREE && !passed(old)); };
 const nameOf = (T, mid) => { const m = T.member(mid); return (m && (m.name || m.email)) || 'Someone'; };
 export const WHAT_WORDS = { confirm: 'A booking moving to Confirmed', timeoff: 'Time off', costs: 'A booking whose costs are above an amount', gear: 'Checking out equipment marked “needs approval”' };
 
@@ -119,7 +128,7 @@ export async function refresh(T) {
     if (st === 'waiting' && mayDecide(T, a, T.me.mid, T.me.role).ok && T._.sync && T._.sync.notice) T._.sync.notice({ id: 'appr:' + a.id, kind: 'approval', text: `${nameOf(T, a.mid)} asks for approval: ${aboutWords(T, a)}. Open the Team page to approve or decline.` });
     if (st === 'approved' && (a.what === 'confirm' || a.what === 'costs')) {
       const b = (store.db.bookings || []).find(x => x && x.id === a.ref);
-      if (b && b.approval === a.id && b.status !== a.want && BEFORE.includes(b.status || '') && T.can('bookings') && T.can('edit') && (T.me.role === 'admin' || T.me.role === 'member')) store.update(d => { const x = d.bookings.find(y => y.id === a.ref); if (x) { x.status = a.want; x.updatedAt = Date.now(); } });
+      if (b && b.approval === a.id && b.status !== a.want && (BEFORE.includes(b.status || '') || (b.status === FREE && a.from === FREE)) && T.can('bookings') && T.can('edit') && (T.me.role === 'admin' || T.me.role === 'member')) store.update(d => { const x = d.bookings.find(y => y.id === a.ref); if (x) { x.status = a.want; x.updatedAt = Date.now(); } });
     }
   }
   // A 'kept' an older Vdex left on a booking it put back before Confirmed goes (B4b review), by a device that may write it.
@@ -138,7 +147,7 @@ export function aboutWords(T, a) {
 // before, naming the request (booking.approval), and the request goes to the approvers.
 export function beforeSave(T, v, was, go, back) {
   const from = was ? was.status || '' : '', to = v.status || '';
-  if (!AFTER.includes(to) || !BEFORE.includes(from)) return false;
+  if (to === FREE || !AFTER.includes(to) || !fromBefore(was)) return false;   // (Archived never asks)
   const over = needs(T, 'costs') && amount(T) !== null && costsOf({ ...(was || {}), ...v }) > amount(T);
   if (!needs(T, 'confirm') && !over) return false;
   if (was && was.approval && stateNow(was.approval) === 'approved' && byId(was.approval) && byId(was.approval).want === to) return false;   // (approved already)
@@ -168,7 +177,7 @@ export function beforeSave(T, v, was, go, back) {
 const overOf = (T, b) => needs(T, 'costs') && amount(T) !== null && costsOf(b) > amount(T);
 const gated = (T, b) => needs(T, 'confirm') || overOf(T, b);
 export function unapproved(T, b) {
-  if (!b || !AFTER.includes(b.status) || !gated(T, b)) return false;
+  if (!b || b.status === FREE || !AFTER.includes(b.status) || !gated(T, b)) return false;   // (archived: needs no approval)
   if (b.approval === 'kept') return false;
   const a = b.approval ? byId(b.approval) : null;
   return !a || a.ref !== b.id || stateNow(a.id) !== 'approved';
@@ -182,18 +191,21 @@ function gate(T, rec, old) {
   if (rec && rec.approval === 'kept' && !AFTER.includes(rec.status)) { const { approval: _k, ...rest } = rec; return rest; }
   if (!rec || !AFTER.includes(rec.status) || !gated(T, rec)) return null;
   const was = old ? old.status || '' : '';
-  if (AFTER.includes(was)) return rec.approval || !(old && old.approval) ? null : { ...rec, approval: old.approval };
+  // Archived never asks. One archived from past Confirmed is marked kept, so an approval it named is not carried out
+  // again on it (refresh) and it may come back freely.
+  if (rec.status === FREE && fromAfter(old) && rec.approval !== 'kept') return { ...rec, approval: 'kept' };
+  if (rec.status === FREE || fromAfter(old)) return rec.approval || !(old && old.approval) ? null : { ...rec, approval: old.approval };
   if (!held(T, rec, old)) return null;
   if (!told) { told = true; setTimeout(() => { told = false; }, 4000); toast(`Moving a booking to ${rec.status} needs approval: Edit the booking to ask for it.`); }
-  return { ...rec, status: BEFORE.includes(was) && was ? was : 'Enquiry' };
+  return { ...rec, status: (BEFORE.includes(was) || was === FREE) && was ? was : 'Enquiry' };
 }
 let told = false;
 // Would gate() put this booking back (moved from before Confirmed to Confirmed or past it, with no approved request for
 // that stage)? Asked by a bulk change and a project's archive (js/org/bulk.js, through T._.apprHeld) before they write,
 // so such a booking is reported left alone ("needs approval") rather than done and then silently put back.
 function held(T, rec, old) {
-  if (!rec || !AFTER.includes(rec.status) || !gated(T, rec)) return false;
-  if (AFTER.includes(old ? old.status || '' : '')) return false;
+  if (!rec || rec.status === FREE || !AFTER.includes(rec.status) || !gated(T, rec)) return false;   // (Archived never needs approval)
+  if (fromAfter(old)) return false;
   const a = rec.approval && rec.approval !== 'kept' ? byId(rec.approval) : null;
   return !(a && stateNow(a.id) === 'approved' && a.ref === rec.id && a.want === rec.status);
 }

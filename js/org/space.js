@@ -28,7 +28,7 @@ import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith, SEND, sendDefaults } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS, GEAR_READS } from './proto.js';   // Make smaller (§9.6.1)
-import { PLAN_READS } from './proto.js';   // projects and templates (B4a, ideas 5 and 13), availability and approvals (B4b, ideas 2 and 3), rate cards (B4c, idea 7)
+import { PLAN_READS, VALUE_READS } from './proto.js';   // projects and templates (B4a, ideas 5 and 13), availability and approvals (B4b, ideas 2 and 3), rate cards (B4c, idea 7)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign, keepRows } from './split.js';
 import { merge3, MergeError } from './merge3.js';
@@ -48,6 +48,9 @@ const ringIn = kept => Object.fromEntries(Object.entries(kept || {}).map(([s, r]
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
 // Every admin's and member's device of the team reads an item's money part (GEAR_READS; B3, idea 15)?
 const gearReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= GEAR_READS));
+// …and an item's value and price in its money part (VALUE_READS; an owner's decision: equipment values for admins and Money only)?
+const valuesReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= VALUE_READS));
+const VALS = MONEY_SPLIT.gear.fields;
 // …and the team's projects and templates (PLAN_READS; B4a, ideas 5 and 13; B4b: a person's days and approvals; B4c: rate cards)? Until then none is written: an older Vdex would refuse the kind.
 const PLAN_KINDS = ['project', 'ttpl', 'avail', 'appr', 'rcard'];   // (ttpl: the team's templates, with their money part, B4a idea 13)
 // Once the team's approval rule is set (team:main `approve`), a person's days and approvals stay writable when a device on
@@ -181,6 +184,7 @@ function makeTeam(x) {
     // Only once every admin's and member's device of the team says it reads them (B2, December; shares.js).
     // May an item's maintenance costs be written (gmoney, B3 idea 15)? Only once every admin's and member's device says it reads them.
     get gearReady() { return gearReady(x); },
+    get valuesReady() { return valuesReady(x); },   // (an item's value and price may go to its money part)
     get plansReady() { return plansReady(x); },   // (projects, templates, a person's days, approvals and rate cards may be written: B4)
     get apprReady() { return plansReady(x) || plansKept(x); },   // (a person's days and approvals once the rule is set: B4b review)
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
@@ -338,6 +342,9 @@ function makeTeam(x) {
       // What needs approval and who approves (B4b, idea 3: js/org/approvals.js): team:main `approve`, set only once every
       // device reads approvals (an older Vdex would not ask for them).
       async approve({ who, what }) { if (!plansReady(x) && !plansKept(x)) throw new Error('Not every device in the team has the newest Vdex yet. Approvals can be set once they have.'); const was = (effOf(x, 'team:main') || {}).approve; write('team:main', { ...(effOf(x, 'team:main') || {}), approve: { who, what: [...what], since: was && was.since ? was.since : Date.now() }, updatedAt: Date.now() }); return true; },
+      // Every item's value and price is in its money part now (an owner's decision; sync.js assemble moves them first): from
+      // here on a value in an item's own record is one planted. Only an admin's device marks it, in the team's own record.
+      async gearVals() { write('team:main', { ...(effOf(x, 'team:main') || {}), gearVals: Date.now(), updatedAt: Date.now() }); return true; },
       async depts(list) { write('team:main', { ...(effOf(x, 'team:main') || {}), depts: clone(list), updatedAt: Date.now() }); return true; },
       async inDepts(mid, ids) { const d = effOf(x, 'dir:' + mid); if (!d) throw new ApiError('not-found', { status: 404 }); write('dir:' + mid, { ...d, depts: [...new Set(ids)], updatedAt: Date.now() }); return true; },
       // The archive rule (idea 23): months after a booking's last day, and whether an admin's device archives by itself.
@@ -378,7 +385,7 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: PLAN_READS, updatedAt: Date.now() }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: VALUE_READS, updatedAt: Date.now() }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -499,6 +506,14 @@ function changed(x, t) {
       if (has(FOREIGN, kind) && x.raw.has(rid)) { const fixed = foreign(kind, rec, JSON.parse(x.raw.get(rid)), scopes); if (JSON.stringify(fixed) !== raw) { arr[i] = rec = fixed; raw = JSON.stringify(rec); } }
       const parts = into ? split(kind, rec) : { core: rec, money: null };
       if (into === 'gmoney' && (!money || !gearReady(x)) && !x.ridKey.has(into + ':' + rec.id) && !x.local.has(into + ':' + rec.id)) parts.core = keepRows(kind, parts.core, effOf(x, rid)); // (costs an older Vdex kept in the item's record stay there until they can be moved: sync.js assemble, B3)
+      // An item's value and price stay in its own record until the team is marked (team:main gearVals) or this device,
+      // with Money, may move them (every device reads them there): as typed with Money, as they were without it.
+      if (into === 'gmoney' && !x.vals && !(money && valuesReady(x))) {
+        const from = money ? rec : effOf(x, rid) || {}, core = { ...parts.core };
+        for (const f of VALS) { if (has(from, f)) core[f] = from[f]; else delete core[f]; }
+        parts.core = core;
+        if (parts.money) { const m = { ...parts.money }; for (const f of VALS) delete m[f]; parts.money = Object.keys(m).length ? m : null; }
+      }
       note(rid, kind, parts.core);
       if (into) { const mrid = into + ':' + rec.id; if (!money || (into === 'gmoney' && !gearReady(x) && !x.ridKey.has(mrid))) { if (parts.money) back = true; } else if (parts.money || x.ridKey.has(mrid) || x.local.has(mrid)) note(mrid, into, parts.money || {}); }   // (an item's costs: only once every device reads them, B3)
       x.raw.set(rid, raw);
@@ -710,7 +725,7 @@ function reads(t) {
   const x = t._, rid = 'dev:' + x.me.did, body = effOf(x, rid);
   if (x.readsSaid || !x.leader || x.gone || !x.full.team || !x.scopes().includes('team') || !mayWriteKind(x.role(), 'dev')) return;
   x.readsSaid = true;
-  if (body && (Number(body.reads) || 0) >= PLAN_READS) return;
+  if (body && (Number(body.reads) || 0) >= VALUE_READS) return;
   t.my.label(body ? body.label || '' : '').catch(oops);
 }
 // The first things a device writes into a team it has just opened: its own label, and for the one who started it,
@@ -718,7 +733,7 @@ function reads(t) {
 async function settle(t, { name, email } = {}) {
   const x = t._, kind = api.signIn.kind || (window.vdexDesktop ? 'desktop' : 'web');
   const put = (rid, body) => { x.local.set(rid, { body, text: x.sync.text(kindOf(rid), body), base: null, at: Date.now() }); outbox.record(t, rid); };
-  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: PLAN_READS, updatedAt: Date.now() });   // (what this Vdex reads from its first record: a new device never counts as an older one, B2)
+  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: VALUE_READS, updatedAt: Date.now() });   // (what this Vdex reads from its first record: a new device never counts as an older one, B2)
   if (name !== undefined) { put('team:main', { name: String(name).slice(0, 200), updatedAt: Date.now() }); put('dir:' + x.mid(), { name: '', email: String(email || '').trim().toLowerCase(), updatedAt: Date.now() }); }
   sync.assemble(t);
 }
