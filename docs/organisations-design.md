@@ -3920,8 +3920,11 @@ stay, written from then on by an admin or member only.
   The server reads no record, so it cannot tell a move to Confirmed from any other write; it is told two numbers
   instead. Every push says what its build reads (`reads`, the push's body: `PLAN_READS` in this build; the body, not a
   header, so the desktop app's local server, which passes on only the headers it knows, carries it unchanged). An
-  admin's push of team:main names, on that item, the level its rule needs of every writer (`floor`: `PLAN_READS` while
-  `approve.what` is not empty, else 0; `outbox.js floorOf`), sent with every team:main an admin's device writes, so the
+  admin's push of team:main names, on that item, the level its rule needs of every writer (`floor`: `APPR_READS`, 5,
+  while `approve.what` is not empty, else 0; `proto.js floorFor`, `outbox.js floorOf`). That level is fixed where the
+  push's and the outbox's approval gates came in, not `PLAN_READS`, which rises with later features: an admin on a
+  later build names the same floor, so a device of this build, which enforces approvals fully, is never shut out by it
+  (raise it only for an approval kind that needs a newer build). It is sent with every team:main an admin's device writes, so the
   server's floor follows the rule as merged, whichever admin wrote it last; a member's `floor` is ignored, one that is
   not a whole number 0 to 99 is `bad-request`. The server keeps it (`kv` `floor`, kept in memory too, written with the
   push's own transaction) and, while it is above 0, refuses each item of a push that declares less, or nothing (every
