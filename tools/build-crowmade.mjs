@@ -163,27 +163,28 @@ const tourbook = page('Tourbook', `
 <div class="btns"><a class="btn" href="${TOURBOOK}">Open Tourbook</a></div>
 <div class="price"><p class="big">Free to use while it's new.</p>
 <p class="note">Tourbook is in early access: every part of it is free for now, with nothing to sign up for. Later, the Audiophile role (for going to shows and keeping track of the bands you like) stays free for good, for your own personal use. The working roles get 30 days free on each device, then a licence of 20 US dollars once, for up to 3 of your devices. No subscription. A desktop app for Windows, Mac and Linux is on the way; until then, Tourbook installs from the browser on a phone or a computer.</p></div>
-<div class="shots"><img src="shot-bookings.jpg" alt="Bookings: shows, sessions and rehearsals on one calendar, with the record player that moves between sections"><img src="shot-money.jpg" alt="Money: earned, booked ahead, unpaid and overdue, with deposits due"><img src="shot-tools.jpg" alt="Tools: a tuner, metronome, tap tempo, sound meter and set timer"><img src="shot-backline.jpg" alt="Backline: instruments with serial numbers and values, and stage packs"></div>
 <h2>Made for the way you work</h2>
 <p>The first time it opens, Tourbook asks who's using it: <b>Jack of Trades</b> for a bit of all of it, or <b>producer, manager, band, solo artist, scout or audiophile</b>. Each gets its own menu and pages, and you can change any time.</p>
 <h2>What it does</h2>
 <div class="features">
-${feature('Bookings', 'Shows, studio sessions and rehearsals on one calendar, by month, week or day. Open one for everything about it.')}
-${feature('Acts and people', 'The bands and artists you work with, grouped by genre, with press kits and riders; band members, session players, crew, promoters and agents.')}
-${feature('Songs and setlists', 'Keys, tempos and lengths; split sheets for the writers; setlists that add up to your slot.')}
-${feature('Studio log', 'A take log for recording: add a take, mark the keepers, note what to fix.')}
-${feature('Backline', 'Instruments, amps, mics and cables with serial numbers and values; stage packs for the gigs you do often.')}
-${feature('Venues', 'Capacity, stage, PA, curfew, load-in and the house rules, on every show there, with a map.')}
-${feature('Day sheets', 'Everything the band needs on the day, shared as a link, with no money on it.')}
-${feature('Money', 'What you\'ve earned and what\'s unpaid, deposits due, settlements, each person\'s share, and quotes and invoices in your own currency.')}
-${feature('Tools', 'A tuner, a metronome, tap tempo with delay times, a sound level meter and a set timer.')}
-${feature('Yours, and in sync', 'No account: your information stays on your own phone or computer. Connect your own Google Drive (free, for everyone) and Tourbook keeps your phone and computer the same, with a dated copy each day.')}
+${feature('Bookings', 'Shows, studio sessions and rehearsals on one calendar, by month, week or day. Open one for everything about it.', 'f/01-bookings.jpg', 'Tourbook\'s Bookings page: a month calendar with shows, sessions and rehearsals marked, under the record-player deck with 🔍 search and the ☰ menu.')}
+${feature('Acts and people', 'The bands and artists you work with, grouped by genre, with press kits and riders; band members, session players, crew, promoters and agents.', 'f/02-acts-and-people.jpg', 'An act\'s page for Sable, with its next studio session, its members, and its songs and setlists.')}
+${feature('Songs and setlists', 'Keys, tempos and lengths; split sheets for the writers; setlists that add up to your slot.', 'f/03-songs-and-setlists.jpg', 'The Songs page, with each act\'s songs in its own folder and a tab for setlists.')}
+${feature('Studio log', 'A take log for recording: add a take, mark the keepers, note what to fix.', 'f/04-studio-log.jpg', 'The Studio log, with a vocal session at Echo Chamber Studios and its takes and keepers.')}
+${feature('Backline', 'Instruments, amps, mics and cables with serial numbers and values; stage packs for the gigs you do often.', 'f/05-backline.jpg', 'The Backline page, listing guitars, basses and amps with their owners, serial numbers, values and bookings.')}
+${feature('Venues', 'Capacity, stage, PA, curfew, load-in and the house rules, on every show there, with a map.', 'f/06-venues.jpg', 'The Venues page, with rehearsal rooms, a studio, a festival and a hall, each with its rate or capacity and next booking.')}
+${feature('Day sheets', 'Everything the band needs on the day, shared as a link, with no money on it.', 'f/07-day-sheets.jpg', 'A day sheet for a rehearsal, ready to share as a link, email to the band, print or save.')}
+${feature('Money', 'What you\'ve earned and what\'s unpaid, deposits due, settlements, each person\'s share, and quotes and invoices in your own currency.', 'f/08-money.jpg', 'The Money page, with what was earned and booked ahead in 2026, deposits due and invoices.')}
+${feature('Merch', 'Keep your merch stock and sell at shows: each sale comes off the stock, clothing is counted by size from S to XXL, and the night\'s sales go into the show\'s settlement. Producers and managers keep separate merch for each act.')}
+${feature('Tickets', 'Going to a show as an audiophile? Add your ticket to the gig as a photo or a PDF, so it\'s there at the door. Tickets go into your backups and Google Drive.')}
+${feature('Tools', 'A tuner, a metronome, tap tempo with delay times, a sound level meter and a set timer.', 'f/09-tools.jpg', 'The Tools page, with a tuner, metronome, tempo finder, sound meter and set timer.')}
+${feature('Yours, and in sync', 'No account: your information stays on your own phone or computer. Connect your own Google Drive (free, for everyone) and Tourbook keeps your phone and computer the same, with a dated copy each day.', 'f/10-yours-and-in-sync.jpg', 'The Backups sheet, from the ☰ menu, to connect Google Drive, save a backup, or keep a copy in a file.')}
 </div>
 <h2>Get started</h2>
 <ol class="steps">
 <li><b>Open Tourbook</b> at <a href="${TOURBOOK}">tourbook.crowmade.app</a> on your phone or computer.</li>
 <li><b>Put it on your home screen</b> so it opens like a normal app, even with no signal. iPhone: Safari's Share button, then <i>Add to Home Screen</i>. Android and computers: tap <i>Install</i> at the top of the page.</li>
-<li><b>Pick your role</b>, then tap <b>?</b> at the top of any page for a walkthrough of it, box by box.</li>
+<li><b>Pick your role</b>, then open the <b>☰</b> menu and tap <b>Tutorial for this page</b> for a walkthrough of it, box by box.</li>
 </ol>
 <p class="note">Tourbook is a sibling of <a href="/vdex/">Vdex</a>, the app for videographers. <a href="${TOURBOOK}privacy.html">Privacy policy</a> · <a href="${TOURBOOK}terms.html">Terms of service</a></p>`,
 { desc: 'Tourbook: shows, studio sessions and rehearsals; acts, people, backline and venues; songs, setlists and split sheets; day sheets, settlements and invoices. For music producers and bands.', icon: '/tourbook/icon.svg', here: '/tourbook/', image: '/tourbook/icon.png' });
