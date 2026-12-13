@@ -183,6 +183,7 @@ function makeTeam(x) {
     get gearReady() { return gearReady(x); },
     get plansReady() { return plansReady(x); },   // (projects, templates, a person's days, approvals and rate cards may be written: B4)
     get apprReady() { return plansReady(x) || plansKept(x); },   // (a person's days and approvals once the rule is set: B4b review)
+    get floor() { return x.floor || 0; },   // (the level the server holds writers to while anything needs approval, §15.15)
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
     // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].
     sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who } })),

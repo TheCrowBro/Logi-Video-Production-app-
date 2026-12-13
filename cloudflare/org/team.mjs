@@ -829,7 +829,7 @@ export class Team {
     const u = this.usage(), notes = me.admin ? this.kv('notes') || [] : [];
     return {
       head: this.head(st), log: page.log, wraps: wraps.wraps, needs: this.needsFor(me), recs, rooms: this.roomsFor(me), joins: this.joinsFor(me),
-      billing: this.billingFor(me), usage: { text: u.text, files: u.files }, c: this.counter(),
+      billing: this.billingFor(me), usage: { text: u.text, files: u.files }, c: this.counter(), ...(this.floor() ? { floor: this.floor() } : {}), // (the approvals floor, §15.15)
       ...(me.admin ? { notes, refusals: this.all('SELECT bymid, tomid, COUNT(*) AS n FROM refused GROUP BY bymid, tomid') } : {}),
       cursor: cursorOut({ n: page.log.length ? page.log[page.log.length - 1].n : isInt(x.head) ? x.head : isInt(cur.n) ? cur.n : -1, w: wraps.w, s: next }), more,
     };
@@ -887,6 +887,8 @@ export class Team {
     }
     return ct;
   }
+  // The approvals floor (§15.15): the level a push must declare while the team needs approvals; 0, no row, without.
+  floor() { return this.fl === undefined ? (this.fl = this.kv('floor') || 0) : this.fl; }
   // POST /t/:t/push (§8.5): compare-and-swap, each item answered by itself. The server stores the newest version only.
   op_push(b, x) {
     const me = this.count(this.device(x)), items = b.items, t = now();
@@ -896,7 +898,7 @@ export class Team {
     const d = this.daily(), q = hooks.quota(this.face()).requestsDay, wire = Math.ceil(items.reduce((n, it) => n + (isObj(it) && typeof it.ct === 'string' ? it.ct.length : 0), 0) * 3 / 4);
     if ((d.w || 0) + items.length > limit('writesDay', q * LIMITS.writesPerRequest) || (d.wb || 0) + wire > limit('writeBytesDay', q * LIMITS.writeBytesPerRequest)) refuse('busy-day', { why: 'writes', retry: untilTomorrow() }); // (`why`: the Worker does not hold the device back for it: a smaller push may fit)
     d.w = (d.w || 0) + items.length; d.wb = (d.wb || 0) + wire;
-    const results = [], scopes = new Set(), c0 = this.counter(); let delta = 0, bytes = 0;
+    const results = [], scopes = new Set(), c0 = this.counter(); let delta = 0, bytes = 0, floor = this.floor();
     // Every item taken has a number of its own, as before; the counter's row (and what the team holds) is written once
     // for the request, with the records, in one transaction: all of it is kept or none of it.
     try { this.state.storage.transactionSync(() => {
@@ -905,8 +907,13 @@ export class Team {
         if (!isObj(it) || !SCOPES.includes(it.s) || !B22.test(it.k) || !isInt(it.base) || it.base < 0 || !isInt(it.ver) || !isInt(it.e)) refuse('bad-request');
         const cur = this.one('SELECT ver, e, f, size, c, ct FROM recs WHERE s = ? AND k = ?', it.s, it.k);
         if (!me.scopes.includes(it.s) || (me.role !== 'admin' && me.role !== 'member' && !(me.role === 'freelancer' && freelancerMay(this, me, it, cur)))) refuse('forbidden'); // (a guest writes no record; a freelancer only their own days and requests, B4b: fown.mjs)
+        if (it.floor !== undefined && !(isInt(it.floor) && it.floor >= 0 && it.floor <= 99)) refuse('bad-request');
         // The same item sent twice (a lost answer) answers ok again: the stored bytes are the same.
         if (cur && cur.ver === it.ver && typeof it.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), it.ct)) { results.push({ ok: true, c: cur.c }); continue; }
+        // The approvals floor (§15.15): while the team needs approvals, a push that declares less than the level its admin's
+        // device named (`reads`; a build from before declares nothing) writes no record. `proto` is the refusal every
+        // Vdex with teams already words as "out of date: update", and its change stays on that device, in Not saved.
+        if (floor && !(isInt(b.reads) && b.reads >= floor)) refuse('proto', { why: 'floor', min: floor });
         const ct = this.sealed(me, it, it.s, MAGIC.rec, LIMITS.recordSealed, cur ? cur.size : 0);
         if ((bytes += ct.length) > LIMITS.pushBytes) refuse('too-large');
         if ((cur ? cur.ver : 0) !== it.base || it.ver !== it.base + 1) {
@@ -914,6 +921,7 @@ export class Team {
         }
         const c = (this.c += 1);
         this.sql.exec('INSERT OR REPLACE INTO recs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', it.s, it.k, it.ver, it.e, it.f, ct.length, c, t, ct);
+        if (me.admin && it.s === 'team' && it.floor !== undefined && it.floor !== floor) { floor = this.fl = it.floor; this.put('floor', floor || null); } // (an admin's team:main names the level its rule needs: §15.15)
         if (me.admin && it.s === 'team' && typeof it.own === 'string' && me.st.members[it.own] && me.st.members[it.own].role === 'freelancer' && me.st.members[it.own].state !== 'gone') fownGive(this, it.k, it.own); // (an admin's write of a freelancer's days: theirs, B4b review)
         delta += ct.length - (cur ? cur.size : 0); scopes.add(it.s);
         results.push({ ok: true, c });
@@ -921,7 +929,7 @@ export class Team {
     }
     if (this.c !== c0) this.put('counter', this.c);
     if (delta) this.addUsage(delta, 0);
-    }); } catch (e) { this.c = c0; this.use = undefined; throw e; }   // nothing was kept: the numbers are as they were
+    }); } catch (e) { this.c = c0; this.use = undefined; this.fl = undefined; throw e; }   // nothing was kept: the numbers are as they were (the floor's row with them)
     if (scopes.size) { const c = this.counter(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did && a.scopes.some(s => scopes.has(s))); }
     this.actTake(b.act, results, me.did, items); // its activity entry, if it brought one, and what it took (activity.mjs)
     return { results };

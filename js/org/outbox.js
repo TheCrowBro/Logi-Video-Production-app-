@@ -14,7 +14,7 @@
 //    what was queued waits.
 //  - Log entries are never queued signed: log() builds, signs and sends one now, on this device's own head, and builds
 //    it again if another device got there first.
-import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind } from './proto.js';
+import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind, PLAN_READS } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
 import { sealRecord, sealMessage, pvOf, EnvelopeError } from './envelope.js';
@@ -323,6 +323,11 @@ function again(x) { const ms = TIMES.outboxRetryMs[Math.min(x.tries, TIMES.outbo
 // An admin's write of a freelancer's days names the freelancer (B4b review: cloudflare/org/fown.mjs), so the record is
 // theirs to write on the server, even where someone else wrote it first.
 const ownOf = (x, role, kind, body) => { const m = kind === 'avail' && role === 'admin' && body && typeof body.id === 'string' ? x.state.members[body.id] : null; return m && m.role === 'freelancer' && m.state !== 'gone' ? { own: body.id } : {}; };
+// The approvals floor (§15.15): every push says what this build reads (`reads`), and an admin's write of team:main names
+// the level its rule needs of every writer (`floor`: PLAN_READS while anything needs approval, else 0), which the server
+// then holds older devices to (cloudflare/org/team.mjs op_push). Sent with each team:main, so the server's floor follows
+// the rule as merged, whichever admin wrote it last.
+const floorOf = (role, rid, body) => (role === 'admin' && rid === 'team:main' && body ? { floor: body.approve && Array.isArray(body.approve.what) && body.approve.what.length ? PLAN_READS : 0 } : {});
 async function pushRecords(x) {
   let any = false;
   for (let round = 0; round < 12; round++) {
@@ -339,12 +344,12 @@ async function pushRecords(x) {
       try { sealed = await sealRecord({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, rid, ver: (on ? on.ver : 0) + 1, pv: on ? await pvOf(on.ct) : '', body: loc.body, at }); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; await fail(x, rid, e.code === 'size' ? 'too-large' : e.code); continue; }
       if (batch.length && bytes + sealed.ct.length > LIMITS.pushBytes) break;
       bytes += sealed.ct.length;
-      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0, ...ownOf(x, role, kind, loc.body) }, was: !on ? null : on.ok ? on.body : undefined });
+      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0, ...ownOf(x, role, kind, loc.body), ...floorOf(role, rid, loc.body) }, was: !on ? null : on.ok ? on.body : undefined });
       if (batch.length >= LIMITS.pushItems) break;
     }
     if (!batch.length) break;
     const entry = await act.seal(x, batch.map((b, i) => act.describe(x, b.rid, b.sent.body, b.was, i)), true); // (B2, idea 9)
-    const r = await x.req('push', { body: { items: batch.map(b => b.item), ...(entry ? { act: entry } : {}) } }), changed = [];
+    const r = await x.req('push', { body: { items: batch.map(b => b.item), reads: PLAN_READS, ...(entry ? { act: entry } : {}) } }), changed = [];
     for (let i = 0; i < batch.length; i++) {
       const b = batch[i], res = (r.results || [])[i] || { error: 'server' };
       if (res.ok) { if (await x.sync.confirm(b.rid, b.sent)) await done(x, b.rid); any = true; changed.push(b.rid); }
