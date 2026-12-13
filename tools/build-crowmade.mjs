@@ -115,7 +115,7 @@ const home = page('Crowmade', `
 ${appCard('/journee/', '/journee/icon.png', 'Little Journee', "Your child's days, logged by the whole family. Encrypted, in your own cloud.", [['Coming soon', 'wait'], 'Android', 'iPhone'], 'See Little Journee')}
 ${appCard('/vdex/', '/vdex/icon.png', 'Vdex', 'For people who film things for a living: shoots, crew, kit, call sheets, stripboards, quotes and invoices, in one place.', [['Available now', 'ok'], 'iPhone', 'Android', 'Windows', 'Mac', 'Linux'], 'See Vdex')}
 ${appCard('/tourbook/', '/tourbook/icon.png', 'Tourbook', 'For music producers and bands: shows, studio sessions and rehearsals, songs and setlists, backline, day sheets, settlements and invoices, in one place.', [['Early access', 'wait'], 'iPhone', 'Android', 'Computer'], 'See Tourbook')}
-${appCard('/budget/', '/budget/icon.png', 'Budgie Budget', 'A private household budget for two people: income, spending, statement import, plans for future purchases and a finder for unnecessary spending.', [['Available now', 'ok'], 'Free', 'Browser', 'Android', 'Windows', 'Mac'], 'See Budgie Budget')}
+${appCard('/budget/', '/budget/icon.png', 'Budgie Budget', 'A private household budget for the family: paychecks, bills, taxes, statement import, plans and the kids\' allowance. Your data stays on your device.', [['Available now', 'ok'], 'Free', 'Browser', 'iPhone', 'Android', 'Windows', 'Mac'], 'See Budgie Budget')}
 ${appCard('/game-server/', '/game-server/icon.png', 'Easy Game Server', 'Run game servers for your friends (Valheim, Minecraft, Terraria and more) on a spare Windows PC or Mac, and look after them with one simple app. No command line.', [['Available now', 'ok'], 'Windows', 'Mac'], 'See Easy Game Server')}
 </div>
 <div class="values">
@@ -191,7 +191,7 @@ ${feature('Yours, and in sync', 'No account: your information stays on your own 
 
 
 const budget = page('Budgie Budget', `
-<div class="hero"><img src="icon.png" alt=""><div><h1>Budgie Budget</h1><p>A private household budget for two people.</p>${chips([['Available now', 'ok'], 'Free', 'Browser', 'Android', 'Windows', 'Mac'])}</div></div>
+<div class="hero"><img src="icon.png" alt=""><div><h1>Budgie Budget</h1><p>A private household budget for the family.</p>${chips([['Available now', 'ok'], 'Free', 'Browser', 'iPhone', 'Android', 'Windows', 'Mac'])}</div></div>
 <p>Budgie Budget (just <i>Budgie</i> on a phone) shows where a household's money goes: income and spending for the month, what's left over, and where you could save. Bring in your bank statements, plan for the things you want to buy, and save it to a file of your own, on your computer or in Google Drive so both of you share the same numbers.</p>
 <div class="btns"><a class="btn" href="${BUDGET}">Open Budgie Budget</a><a class="btn alt" href="${BUDGET_DL}windows">Download for Windows</a><a class="btn alt" href="${BUDGET_DL}mac">Download for Mac</a></div>
 <p class="note">Free. To look around first, open it and tap <i>Try it with sample data first</i>: every screen fills with realistic sample data.</p>
@@ -217,7 +217,7 @@ ${feature('Import, save and share', 'Bring in PDF statements and CSV downloads f
 </div>
 <h2>Get started</h2>
 <ol class="steps">
-<li><b>Open Budgie Budget</b> at <a href="${BUDGET}">budgie.crowmade.app</a> in any browser. On Android, install it as an app from Chrome.</li>
+<li><b>Open Budgie Budget</b> at <a href="${BUDGET}">budgie.crowmade.app</a> in any browser. On iPhone, add it to your Home Screen from Safari's Share menu; on Android, install it as an app from Chrome.</li>
 <li><b>Or download the desktop app</b> for <a href="${BUDGET_DL}windows">Windows</a> or <a href="${BUDGET_DL}mac">Mac</a>. The installers aren't code-signed yet: on Windows, at "Windows protected your PC", click <b>More info → Run anyway</b>; on a Mac, the first time, open <b>System Settings → Privacy &amp; Security</b> and click <b>Open Anyway</b>. The desktop app keeps its own data, separate from the browser; link the same Drive file to share.</li>
 <li><b>Import a statement</b>, or tap <i>Try it with sample data first</i> to look around.</li>
 </ol>
@@ -229,7 +229,7 @@ ${feature('Import, save and share', 'Bring in PDF statements and CSV downloads f
 <li>The web page blocks all outside connections, and the desktop app blocks all network requests. The one exception: the Windows app checks for updates and downloads only update files, sending no budget data. The Mac app doesn't update itself.</li>
 </ul></div>
 <p class="note"><a href="${BUDGET}privacy.html">Privacy policy</a> · <a href="${BUDGET}terms.html">Terms of use</a> · Questions: <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p>`,
-{ desc: 'Budgie Budget: a private household budget for two people, with income, spending, statement import, savings plans and a finder for unnecessary spending. Free, in the browser, on Android, Windows and Mac.', icon: '/budget/icon.svg', here: '/budget/', image: '/budget/icon.png' });
+{ desc: 'Budgie Budget: a private household budget for the family, with paychecks, bills, taxes, statement import, plans and the kids\' allowance. Free, in the browser, on iPhone, Android, Windows and Mac.', icon: '/budget/icon.svg', here: '/budget/', image: '/budget/icon.png' });
 
 const gameServer = page('Easy Game Server', `
 <div class="hero"><img src="icon.png" alt=""><div><h1>Easy Game Server</h1><p>Game servers for your friends on a spare PC or Mac. One button to start each game, nobody touches a command line.</p>${chips([['Available now', 'ok'], 'Free', 'Windows', 'macOS 12 or newer'])}</div></div>
