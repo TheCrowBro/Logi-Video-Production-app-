@@ -1,6 +1,6 @@
 {
-  "commit": "7cae484d702b515f20013d14f50cf43c1f6456fb",
-  "at": "2026-12-13T07:37:06.019Z",
+  "commit": "4c4abc6623697f2f1ae13bcde2443eeb37944221",
+  "at": "2026-12-13T07:38:49.750Z",
   "files": {
     "_redirects": "4901426eab1699939661c36735d9e72977ca4aed94661427d7a4736dd3fc1abe",
     "budget/f/01-safe-to-spend.jpg": "886402974ee7ece6bad2617feafe784d0b33eb105ee55d7fdbd7c5def9d7120f",
@@ -34,7 +34,7 @@
     "game-server/f/04-stops-itself.jpg": "0f90c6bd534ff7862973ea8df4550911d501a00ea4d88e60e8d60032dda9bce3",
     "game-server/f/05-discord.jpg": "0fa381e489f132b842e635120f65ac5583024a4c78030c59476d68ea16879a99",
     "game-server/f/06-players-stats-backups.jpg": "c76133b318b558c9ef4ae7bf4e8048832a7988843c61236402f22a031ac3c34b",
-    "game-server/f/07-sleep-and-wake.jpg": "d3ebfb1e98f693be20b00f91ac64109030568e407fb91afa461d1e0002af2917",
+    "game-server/f/07-sleep-and-wake.jpg": "b3c403105ef3d73b61153fd85f908dead611cf7579d89e03ad82604c87381408",
     "game-server/f/08-valheim-extras.jpg": "64743034f17739195dc94a446638571e62eae542177d8e563c14ebeb393a7045",
     "game-server/f/09-looks-after-itself.jpg": "c1c4c5c3876589ee16f34d7593d2e888b42be697e1db988f9f1e5813f9cd76f0",
     "game-server/icon.png": "38a8b27c930244307e76d54ee652f6bbd7aca15e1a26beec64f535a846c40bf0",
