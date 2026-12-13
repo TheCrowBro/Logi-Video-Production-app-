@@ -71,7 +71,7 @@ export const team = {
       apprSlot(T, offs),
       outside() ? null : rateSlot(T, offs),   // (B4c: rate cards, only with Money)
       outside() ? null : numberSlot(T, offs),   // (B4c: quote and invoice numbers, the admins')
-      outside() ? null : feedSlot(T, offs),   // (B4c: my calendar feed, everyone's own)
+      feedSlot(T, offs),   // (B4c: my calendar feed, everyone's own: a freelancer's and a guest's too)
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),

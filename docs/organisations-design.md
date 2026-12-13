@@ -3965,7 +3965,7 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   without taking it. The server learns only a count (and the year).
 - **Calendar feeds (idea 17; `cloudflare/org/feeds.mjs`, `js/org/feed.js`, specs 283, 284).** The one thing of a team
   the server keeps readable, because a calendar app cannot open what is sealed. Each person's own, off until they turn
-  it on after a warning they tick (Team page → **My calendar feed**). Their device writes the text (an iCalendar of at
+  it on after a warning they tick (Team page → **My calendar feed**, drawn for every role: members, freelancers and guests). Their device writes the text (an iCalendar of at
   most `FEED.events` events and `FEED.bytes`): only their own work (bookings with their crew card, `offboard.js`
   `cardOf`; hire rows with their address; the bookings shared with a freelancer or guest whose crew names them; their unavailable days from B4b's
   `availability`, if present, busy as B4b counts it: `avail.js` `busyOf`, so time off counts once its request is approved

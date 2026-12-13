@@ -487,7 +487,7 @@ they wait for it to open.
   again each year, the digits and where the next number starts (never lower). In a team a numbered invoice is never
   deleted: Delete makes it void and it keeps its number; the list marks each gap, with why. The server learns only a
   count.
-- **My calendar feed** (Team page, everyone's own): a private address Google, Apple or Outlook calendar can subscribe
+- **My calendar feed** (Team page, everyone's own, freelancers and guests included): a private address Google, Apple or Outlook calendar can subscribe
   to, with the person's own team work. It is the one thing of a team the server keeps readable, so it is off until
   the person turns it on after a warning; by default each event says just "Booked" with its times, and the title,
   place, call time, notes and unavailable days are each their choice, the same on all their devices. Times are the
