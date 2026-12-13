@@ -16,6 +16,7 @@ import { flow, act, said, refusedOut, out } from './members.js';
 import { ApiError } from './api.js';
 import { css } from './where.js';
 import { cardOf } from './offboard.js';
+import { busyOf } from './avail.js';
 
 export const FEED_GAP = 30 * 60e3;   // (48 writes a day at most: FEED.putsDay)
 export const BASE = 'https://vdex.crowmade.app';
@@ -77,10 +78,12 @@ export function itemsOf(db, me, { shared = null } = {}) {
   }
   return out;
 }
-// Their unavailable days and holds (B4b's records, `availability`, where the team keeps them: none, none here).
-export function holdsOf(db, mid) {
+// Their unavailable days and holds (B4b's records, `availability`, where the team keeps them: none, none here), busy as
+// B4b counts it (js/org/avail.js busyOf): time off asked for only once its request is approved (`approved(id)`: the
+// request's state, js/org/approvals.js stateNow), so an approval or a withdrawal changes the text and the watcher writes it.
+export function holdsOf(db, mid, approved = () => '') {
   const r = (Array.isArray(db.availability) ? db.availability : []).find(x => isObj(x) && x.id === mid), out = [];
-  for (const d of r && Array.isArray(r.days) ? r.days : []) if (isObj(d) && d.busy === true && DAY.test(String(d.from || ''))) out.push({ uid: 'vdex-feed-hold-' + tag(d.id || d.from) + '@vdex.app', day: d.from, end: DAY.test(String(d.to || '')) && d.to >= d.from ? d.to : d.from, part: d.part === 'am' || d.part === 'pm' ? d.part : '' });
+  for (const d of r && Array.isArray(r.days) ? r.days : []) if (isObj(d) && busyOf(d, approved) && DAY.test(String(d.from || ''))) out.push({ uid: 'vdex-feed-hold-' + tag(d.id || d.from) + '@vdex.app', day: d.from, end: DAY.test(String(d.to || '')) && d.to >= d.from ? d.to : d.from, part: d.part === 'am' || d.part === 'pm' ? d.part : '' });
   return out;
 }
 
@@ -123,7 +126,8 @@ export function icsOf({ items = [], holds = [] }, fields = blankFields(), { name
 export function textFor(T, fields) {
   const db = T.db || {}, mid = (T.me && T.me.mid) || '', me = mid && T.member ? T.member(mid) : null, role = (T.me && T.me.role) || '';
   const shared = (role === 'freelancer' || role === 'guest') && T.shared ? T.shared() : null;
-  return icsOf({ items: itemsOf(db, me, { shared }), holds: holdsOf(db, mid) }, fields, { name: fields.title && T.name ? 'Vdex: ' + T.name : 'Vdex: my team work' });
+  const ap = T._ && typeof T._.apprState === 'function' ? T._.apprState : () => '';
+  return icsOf({ items: itemsOf(db, me, { shared }), holds: holdsOf(db, mid, ap) }, fields, { name: fields.title && T.name ? 'Vdex: ' + T.name : 'Vdex: my team work' });
 }
 const hashOf = s => { let a = 5381; for (let i = 0; i < s.length; i++) a = ((a * 33) ^ s.charCodeAt(i)) >>> 0; return a.toString(36) + ':' + s.length; };
 // Without its DTSTAMP lines, so a write is only for a change.

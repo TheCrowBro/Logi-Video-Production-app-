@@ -3968,7 +3968,8 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   it on after a warning they tick (Team page → **My calendar feed**). Their device writes the text (an iCalendar of at
   most `FEED.events` events and `FEED.bytes`): only their own work (bookings with their crew card, `offboard.js`
   `cardOf`; hire rows with their address; the bookings shared with a freelancer or guest whose crew names them; their unavailable days from B4b's
-  `availability`, if present), each event "Booked" with its times by default and the calendar named "Vdex: my team
+  `availability`, if present, busy as B4b counts it: `avail.js` `busyOf`, so time off counts once its request is approved
+  (`T._.apprState`) and an approval or withdrawal changes the text, which the watcher then writes), each event "Booked" with its times by default and the calendar named "Vdex: my team
   work"; the booking's title (and then the team's name), its place, their call time and its notes are each a choice,
   as are the unavailable days. Timed events are written floating (the booking's own wall-clock times, no zone), so a
   device in another time zone writes the same instants. The device writes it again only when what it says changes, at
