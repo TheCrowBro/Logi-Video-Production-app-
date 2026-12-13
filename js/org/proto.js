@@ -255,7 +255,7 @@ export const sendDefaults = main => {
 // own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
 export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
-export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n' }); // (appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n', feeds: 'vdex-org feeds v1\n' }); // (appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
 // head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
 // of the writer's log head, in a record or message. pv: the mark of the version before.
@@ -410,6 +410,7 @@ export const ERR = freeze({
   devices: 409, 'too-new': 409, 'other-team': 409, 'not-invited': 403, invited: 409, member: 409, self: 409, expired: 410,
   'in-team': 409, removed: 403, ended: 410,
   banned: 403, // the weekly licence check (§10.13): this sign-in may not sign in to any team until the owner lifts it
+  'feeds-off': 409, // the team's admin turned calendar links off for the whole team: no feed is turned on or written (B4c, owner's decision)
   'digest-off': 409, // the email summary is switched off for now (ORG_DIGESTS_PER_DAY 0): it cannot be turned on (B1, idea 19)
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).

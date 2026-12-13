@@ -3995,6 +3995,15 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   deletes every feed at once; a feed whose member is not in the team, or is a guest past their end (the log's `until`, before any device writes
   the lapse), is deleted when read. With `ORG` unset the
   address answers 503 like every `/org` address. Disclosed in org-privacy.html (`cal-feed`, `t-feeds`; spec 80).
+  **Off for the whole team (owner's decision, spec 292).** An admin may turn calendar links off for the team (the
+  feed card's **For the whole team**, drawn for admins only). The choice is sent as `{ do: 'team', off, at, sig }`,
+  signed by the admin's device with the purpose `SIGN.feeds` over `{ t, off, at }` (as the keeping choices are,
+  `keeping.mjs`); an `at` not newer than the kept one is refused `replay`. The server keeps it in the kv as `feedset`
+  `{ off, at }` (cleared with the feeds when the team is deleted). Turned off, it deletes every row of `feeds` at once,
+  refuses `on`, `renew` and `put` with `feeds-off` (409; `off` and a look still answer), and serves no feed (`calGet`
+  not-found); every look says `teamOff: true`, and the card says the team's admin has turned calendar links off, shows
+  no Turn on, and the device forgets the address (its watcher too, on `feeds-off`). Allowed again, nothing comes back
+  by itself: each person turns theirs on again if they want to.
 
 ## 16. Quotas and the cost model (decisions 13 and 15)
 

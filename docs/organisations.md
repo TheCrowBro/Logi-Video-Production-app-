@@ -495,7 +495,10 @@ they wait for it to open.
   Renew makes a new address (the old one stops);
   Turn off deletes it; it is deleted when they leave or are removed, when a guest's time ends, or the team is deleted. Each feed is read at most
   60 times an hour and 600 a day, written at most 48 times a day, 256 KiB at most. No one else, admins included, can
-  turn it on or see its address.
+  turn it on or see its address. An admin can turn calendar links off for the whole team (the card's **For the whole
+  team**): every feed is then deleted from the team's server at once, no one can turn one on, and each person's card
+  says the team's admin has turned calendar links off. Allow them again and each person may turn theirs on again;
+  none comes back by itself.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
   booking goes to the member you choose, then they are removed with every device, and the keys they
   held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.
