@@ -57,7 +57,7 @@ header.top nav a:hover{color:var(--ink);background:var(--soft)}header.top nav a[
 .price{display:grid;grid-template-columns:1fr auto;gap:6px 24px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px 24px;margin:22px 0}
 .price .big{font-family:Georgia,serif;font-size:1.5em;line-height:1.25;margin:0}.price .note{grid-column:1/-1;margin:6px 0 0}
 .features{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin:12px 0 8px}.features .card{margin:0;padding:16px 18px}.features .card:last-child:nth-child(odd){grid-column:1/-1}.features p{margin:0;color:var(--mute);font-size:.96em}
-.features .card.pic{display:grid;grid-template-columns:minmax(120px,38%) 1fr;gap:16px;align-items:start}.features .card.pic img{width:100%;height:auto;border-radius:14px;box-shadow:0 6px 18px rgba(0,0,0,.12);display:block}.features .card.pic h3{margin-top:2px}
+.features .card.pic{display:grid;grid-template-columns:minmax(120px,38%) 1fr;gap:16px;align-items:start}.features .card.pic img{width:100%;height:auto;border-radius:14px;box-shadow:0 6px 18px rgba(0,0,0,.12);display:block}.features .card.pic h3{margin-top:2px}.features .card.pic.wide{display:block}.features .card.pic.wide img{margin-bottom:14px;border-radius:10px}
 .steps{counter-reset:s;list-style:none;padding:0;display:grid;gap:10px;margin:12px 0}
 .steps li{counter-increment:s;position:relative;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 18px 14px 58px;margin:0}
 .steps li::before{content:counter(s);position:absolute;left:16px;top:13px;width:28px;height:28px;border-radius:50%;background:var(--brand);color:var(--brand-ink);font-weight:700;font-size:.9em;display:flex;align-items:center;justify-content:center}
@@ -72,7 +72,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em;background
 footer.site{border-top:1px solid var(--line);margin-top:40px;color:var(--mute);font-size:.92em}
 footer.site .in{max-width:880px;margin:0 auto;padding:24px 16px 36px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:18px}
 footer.site b{display:block;color:var(--ink);font-weight:600;margin-bottom:6px}footer.site a{color:var(--mute);display:block;margin:3px 0;text-decoration:none}footer.site a:hover{color:var(--brand);text-decoration:underline}
-@media (max-width:700px){.features,.values{grid-template-columns:1fr}.features .card.pic{grid-template-columns:112px 1fr;gap:14px}.shots{grid-template-columns:repeat(2,1fr)}footer.site .in{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:700px){.features,.values{grid-template-columns:1fr}.features .card.pic{grid-template-columns:112px 1fr;gap:14px}.features .card.pic.wide{display:block}.shots{grid-template-columns:repeat(2,1fr)}footer.site .in{grid-template-columns:repeat(2,1fr)}}
 @media (max-width:560px){h1{font-size:2em}.hero{flex-direction:column;align-items:flex-start}.hero>img{width:96px;height:96px;border-radius:22px}
 .app{grid-template-columns:64px 1fr;gap:14px}.app img{width:64px;height:64px;border-radius:16px}.grid3{grid-template-columns:1fr}.price{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.app{transition:none}.app:hover{transform:none}}`;
@@ -104,8 +104,8 @@ const page = (title, body, { desc = '', icon = '/journee/icon.png', here = '/', 
 
 const chips = list => `<div class="chips">${list.map(c => Array.isArray(c) ? `<span class="chip ${c[1]}">${c[0]}</span>` : `<span class="chip">${c}</span>`).join('')}</div>`;
 const appCard = (href, icon, name, line, tags, more) => `<a class="card app" href="${href}"><img src="${icon}" alt=""><div><h2>${name}</h2>${chips(tags)}<p>${line}</p><span class="more">${more} →</span></div></a>`;
-const feature = (title, text, img = '', alt = '') => img
-  ? `<div class="card pic"><img src="${img}" alt="${alt}" loading="lazy" width="540" height="1157"><div><h3>${title}</h3><p>${text}</p></div></div>`
+const feature = (title, text, img = '', alt = '', wide = false) => img
+  ? `<div class="card pic${wide ? ' wide' : ''}"><img src="${img}" alt="${alt}" loading="lazy" width="${wide ? 1280 : 540}" height="${wide ? 860 : 1157}"><div><h3>${title}</h3><p>${text}</p></div></div>`
   : `<div class="card"><h3>${title}</h3><p>${text}</p></div>`;
 
 const home = page('Crowmade', `
@@ -241,20 +241,15 @@ const gameServer = page('Easy Game Server', `
 <div class="card" style="padding:6px 18px"><table class="games"><thead><tr><th>Game</th><th>Runs on</th><th>Status</th></tr></thead><tbody><tr><td>Valheim</td><td>Windows and Mac</td><td>Long-running</td></tr><tr><td>Minecraft: Java Edition</td><td>Windows and Mac</td><td>Preview</td></tr><tr><td>Terraria</td><td>Windows and Mac</td><td>Preview</td></tr><tr><td>Necesse</td><td>Windows and Mac</td><td>Preview</td></tr><tr><td>Vintage Story</td><td>Windows</td><td>Preview</td></tr><tr><td>Project Zomboid</td><td>Windows</td><td>Preview</td></tr><tr><td>Enshrouded</td><td>Windows</td><td>Preview</td></tr><tr><td>Core Keeper</td><td>Windows</td><td>Preview</td></tr><tr><td>Palworld</td><td>Windows</td><td>Preview</td></tr><tr><td>Satisfactory</td><td>Windows</td><td>Preview</td></tr><tr><td>Windrose</td><td>Windows</td><td>Preview</td></tr></tbody></table></div>
 <h2>What it does</h2>
 <div class="features">
-${feature('Start and stop each game with one button', 'Stopping always saves the world first, the way each game\'s own server wants to be stopped.')}
-${feature('Several games at once', 'Each game picks its own ports, and the app checks there\'s enough memory before a game starts. The Overview shows every game, who\'s on and how much memory each uses.')}
-${feature('Friends outside your home', 'The app opens the ports a game needs on your router by itself where the router allows it, and checks friends can reach it. If it can\'t, it shows the steps with your address filled in.')}
-${feature('Stops itself when nobody\'s on', 'A game nobody has played for an hour stops by itself; each game can change that time or turn it off.')}
-${feature('Discord', 'Each game can post when it\'s online, when it stops and who died the most each day (with a silly line about a player at the end, which a switch keeps family-friendly), and friends can start a game from Discord with that game\'s own command. <code>/cmnd wake</code> wakes the computer and starts the game played last; <code>/cmnd sleep</code> puts it to sleep, but not while anyone is playing.')}
-${feature('Players, stats and backups', 'Each game has its own players list, stats, worlds, backups and log.')}
-${feature('Sleep and wake', 'The computer only sleeps when nobody is playing and nothing is downloading or backing up. Wake-on-LAN, Discord or the power button brings it back.')}
-${feature('Valheim extras', 'Crossplay join codes with no router setup, worlds you can drop in, mods per world with a single mods code for friends, a tutorial and player records.')}
-${feature('Looks after itself', 'Updates each game\'s server before it starts, restarts a game after a crash, and keeps the app itself up to date without disconnecting anyone.')}
-</div>
-<div class="grid3">
-<figure><img src="shot-worlds.jpg" alt="Valheim's worlds"><figcaption>Worlds (Valheim)</figcaption></figure>
-<figure><img src="shot-stats.jpg" alt="Valheim's stats"><figcaption>Stats (Valheim)</figcaption></figure>
-<figure><img src="shot-players.jpg" alt="Valheim's players"><figcaption>Players (Valheim)</figcaption></figure>
+${feature('Start and stop each game with one button', 'Stopping always saves the world first, the way each game\'s own server wants to be stopped.', 'f/01-one-button.jpg', 'A game\'s Home page showing it online, with one Restart button, one Stop server button and the join code for friends.', true)}
+${feature('Several games at once', 'Each game picks its own ports, and the app checks there\'s enough memory before a game starts. The Overview shows every game, who\'s on and how much memory each uses.', 'f/02-several-games.jpg', 'The Overview page with four games\' cards, each showing whether it is online, who is playing and a Start or Stop button.', true)}
+${feature('Friends outside your home', 'The app opens the ports a game needs on your router by itself where the router allows it, and checks friends can reach it. If it can\'t, it shows the steps with your address filled in.', 'f/03-friends-outside-home.jpg', 'The Router ports card, where the app has opened each running game\'s ports on the router so friends outside the home can join.', true)}
+${feature('Stops itself when nobody\'s on', 'A game nobody has played for an hour stops by itself; each game can change that time or turn it off.', 'f/04-stops-itself.jpg', 'A game\'s Settings page with &quot;Stop the server when nobody is playing&quot; switched on, saving the world first, and &quot;Restart the server if it crashes&quot; on.', true)}
+${feature('Discord', 'Each game can post when it\'s online, when it stops and who died the most each day (with a silly line about a player at the end, which a switch keeps family-friendly), and friends can start a game from Discord with that game\'s own command. <code>/cmnd wake</code> wakes the computer and starts the game played last; <code>/cmnd sleep</code> puts it to sleep, but not while anyone is playing.', 'f/05-discord.jpg', 'The Discord page, where each game posts in its own channel or the main one, with a link for a test message.', true)}
+${feature('Players, stats and backups', 'Each game has its own players list, stats, worlds, backups and log.', 'f/06-players-stats-backups.jpg', 'A game\'s Players page showing who is playing now, records such as who arrives first, and everyone who has played.', true)}
+${feature('Sleep and wake', 'The computer only sleeps when nobody is playing and nothing is downloading or backing up. Wake-on-LAN, Discord or the power button brings it back.', 'f/07-sleep-and-wake.jpg', 'The Sleep and waking page: sleep when nobody plays, start the games again after waking, and the Wake-on-LAN address.', true)}
+${feature('Valheim extras', 'Crossplay join codes with no router setup, worlds you can drop in, mods per world with a single mods code for friends, a tutorial and player records.', 'f/08-valheim-extras.jpg', 'Valheim\'s Mods page, where each world is played with its own mods and players get instructions for installing them.', true)}
+${feature('Looks after itself', 'Updates each game\'s server before it starts, restarts a game after a crash, and keeps the app itself up to date without disconnecting anyone.', 'f/09-looks-after-itself.jpg', 'App settings with the app updating itself, starting when the computer starts, and opening router ports by itself.', true)}
 </div>
 <h2>Get started</h2>
 <ol class="steps">
