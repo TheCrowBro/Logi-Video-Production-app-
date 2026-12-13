@@ -1,0 +1,176 @@
+#!/usr/bin/env node
+// Remakes the pictures beside the feature points on crowmade.app/vdex/ (store/site/vdex), one phone screenshot for each
+// point, from the app itself filled with its sample data (and the fictional fill of tools/store-screenshots.mjs): a phone
+// held upright (420 × 900 CSS px at 2×), the light theme, as the installed app shows it (no Install button, no prices or
+// Buy). It also writes alt.txt there: each file's name, then one sentence of alt text for the site's <img>.
+//   node tools/site-screenshots.mjs            (all eleven)
+//   ONLY=03,07 node tools/site-screenshots.mjs (some of them)
+import { chromium } from 'playwright';
+import { createRequire } from 'node:module';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serve } from '../tests/lib.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const out = path.join(root, 'store', 'site', 'vdex');
+mkdirSync(out, { recursive: true });
+const { TERMS_RECORD, VERSION } = createRequire(import.meta.url)('../tests/helpers.cjs');
+const server = await serve(root);
+const LOCAL = `http://localhost:${server.address().port}`;
+// Served under the app's own address, so a QR code or link in a picture leads to Vdex and not to this machine; every
+// request to it is answered from this checkout. ?src=play: as the installed app opens it (no Install, no Buy).
+const URL = 'https://vdex.crowmade.app/index.html?src=play';
+const UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const ONLY = (process.env.ONLY || '').split(',').map(s => s.trim()).filter(Boolean);
+
+const browser = await chromium.launch();
+async function open() {
+  const ctx = await browser.newContext({ viewport: { width: 420, height: 900 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light', locale: 'en-US', userAgent: UA, serviceWorkers: 'block' });
+  await ctx.route('https://vdex.crowmade.app/**', async r => { const u = new globalThis.URL(r.request().url());
+    r.fulfill({ response: await r.fetch({ url: LOCAL + u.pathname + u.search }) }); });
+  // A fixed forecast, so the pictures never say it could not be fetched: partly cloudy, 9 to 14 degrees, light wind.
+  await ctx.route('https://api.open-meteo.com/**', r => { const day = new globalThis.URL(r.request().url()).searchParams.get('start_date');
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ daily: { time: [day], weather_code: [2], temperature_2m_max: [14.2], temperature_2m_min: [8.6], precipitation_probability_max: [10], wind_speed_10m_max: [12.4], wind_gusts_10m_max: [24.1] } }) }); });
+  await ctx.addInitScript(([rec, ver]) => {
+    localStorage.setItem('logi-terms', rec); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('logi-lock-setup', 'skip');
+    if (!localStorage.getItem('vdex-seen-version')) localStorage.setItem('vdex-seen-version', ver);
+    if (!localStorage.getItem('logi-loc')) localStorage.setItem('logi-loc', JSON.stringify({ lat: 51.5033, lon: -0.1195 })); // the sample venue, for the sun times
+    Object.defineProperty(navigator, 'standalone', { get: () => true }); // installed: no Install button
+  }, [TERMS_RECORD, VERSION]);
+  const page = await ctx.newPage();
+  page.on('pageerror', e => console.log('page error:', e.message));
+  await page.goto(URL); await page.waitForSelector('#rolodex .drum-btn');
+  await page.evaluate(() => import('./js/store.js').then(s => s.loadSample()));
+  await fill(page);
+  await page.reload(); await page.waitForSelector('#rolodex .drum-btn'); await sleep(800);
+  return { ctx, page };
+}
+
+// The stripboard of the Harbour Brewing film, in shooting order: [scene, INT or EXT, set, time of day, what happens,
+// eighths of a page, cast]; 0 ends a shooting day. Two colour palettes, given to some of its scenes.
+const BOARD = [['1', 'INT', 'TAPROOM', 'MORNING', 'Early light through the dock windows.', 8, ['ANA']], ['2', 'EXT', 'LOADING BAY', 'DAY', 'Tom rolls a keg to the van.', 4, ['TOM']], ['3', 'INT', "TOM'S VAN", 'DAY', 'Tom drives along the coast road.', 6, ['TOM']], ['10', 'EXT', 'FISH MARKET', 'DAWN', 'Crates of ice by the quay.', 2, []], 0,
+  ['4', 'EXT', 'HARBOUR WALL', 'NIGHT', 'The lighthouse sweeps the water.', 11, ['ANA', 'TOM']], ['5', 'INT', 'TAPROOM OFFICE', 'NIGHT', 'Ana alone with the order book.', 3, ['ANA']], ['7', 'INT', 'TAPROOM', 'NIGHT', 'The taproom is full.', 16, ['ANA', 'TOM']], 0,
+  ['8', 'EXT', 'HARBOUR WALL', 'DAY', 'Morning after. Gulls.', 1, []], ['9', 'EXT', 'HARBOUR WALL', 'NIGHT', 'The lamp goes out.', 5, ['TOM']]];
+const PALETTES = [
+  { id: 'pA', name: 'Harbour at night', scheme: 'analogous', hue: 4, sat: 'muted', cols: [{ k: 0, r: 1 }, { k: 1, r: 0 }, { k: 2, r: 3 }, { k: 0, r: 4 }], note: 'Cold blue water under the harbour lamps.', updatedAt: 1 },
+  { id: 'pB', name: 'Golden hour', scheme: 'analogous', hue: 11, sat: 'natural', cols: [{ k: 0, r: 2 }, { k: 2, r: 2 }, { k: 1, r: 3 }, { k: 2, r: 0 }], note: 'Warm, low sun through the windows.', updatedAt: 1 },
+];
+const LINKS = { s1: 'pB', s2: 'pB', s3: 'pB', s4: 'pA', s5: 'pA', s7: 'pA', s9: 'pA', s10: 'pB' };
+
+// What the sample data leaves empty but the pictures should show: who the call sheet and invoices are from, quotes and
+// invoices at each stage (paid, overdue, accepted, awaiting an answer), priced the way the quote button suggests them,
+// and (beyond tools/store-screenshots.mjs) a budget, a stripboard with colour palettes and a call sheet's schedule.
+const fill = page => page.evaluate(async ([rows, pals, links]) => {
+  const store = await import('./js/store.js'), m = await import('./js/money.js');
+  const day = off => { const x = new Date(); x.setDate(x.getDate() + off); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const id = () => Math.random().toString(36).slice(2, 10), bl = m.billing();
+  const lines = b => m.suggestLines(b, 'quote', 'booking').map(l => ({ ...l, id: id(), price: l.price === '' || l.price == null ? (/day/i.test(l.desc) ? 650 : 180) : l.price }));
+  const doc = (b, kind, n, status, at) => ({ number: n, date: day(at), ...(kind === 'quote' ? { until: day(at + 30) } : { due: day(at + 14) }), lines: lines(b), taxRate: Number(bl.taxRate) || 0, taxLabel: bl.taxLabel || 'Tax', notes: '', status, deposit: '', ...(kind === 'invoice' ? { payments: [] } : {}) });
+  store.update(d => {
+    d.profile = { ...d.profile, name: 'Alex Morgan', business: 'Morgan Films', phone: '+1 555 0100', email: 'alex@example.com', website: 'https://example.com' };
+    const by = t => d.bookings.find(b => b.title.includes(t));
+    const paid = by('Corporate headshots'), late = by('Festival highlights'), harbour = by('Harbour Brewing'), wedding = by('Wedding weekend');
+    if (paid) { paid.quote = doc(paid, 'quote', 'Q-0101', 'Accepted', -30); const inv = doc(paid, 'invoice', 'INV-0101', 'Sent', -11); inv.payments = [{ id: id(), date: day(-4), amount: m.totals(inv).total, method: 'Bank transfer', note: '' }]; inv.status = 'Paid'; inv.paidAt = Date.now() - 4 * 864e5; paid.invoice = inv; }
+    if (late) { late.quote = doc(late, 'quote', 'Q-0102', 'Accepted', -40); late.invoice = doc(late, 'invoice', 'INV-0102', 'Sent', -19); late.invoice.due = day(-5); }
+    if (harbour) {
+      harbour.quote = doc(harbour, 'quote', 'Q-0103', 'Accepted', -6);
+      harbour.endDate = day(3); let n = 0;
+      harbour.board = { list: rows.map(r => (r ? { id: 's' + r[0], type: 'scene', scene: r[0], ie: r[1], set: r[2], tod: r[3], dn: '', desc: r[4], cast: r[6], eighths: r[5], notes: '' } : { id: 'day-' + ++n, type: 'break' })), cast: ['ANA', 'TOM'], updatedAt: Date.now() };
+      harbour.look = { palettes: pals, scenes: links, updatedAt: Date.now() };
+    }
+    if (wedding) wedding.quote = doc(wedding, 'quote', 'Q-0104', 'Sent', -2);
+  });
+  await new Promise(r => setTimeout(r, 400)); // the store saves in a moment
+}, [BOARD, PALETTES, LINKS]);
+
+const tidy = page => page.addStyleTag({ content: '.toast { display: none !important; }' }); // a nudge that pops up (an overdue invoice…) is not the point of any picture
+const top = page => page.evaluate(() => { window.scrollTo(0, 0); document.querySelectorAll('.sheet-body').forEach(s => { s.scrollTop = 0; }); });
+// Scrolls the first element matching the selector (or containing the text) to the top, leaving the given room above it.
+const scrollTo = (page, sel, room = 12) => page.evaluate(([q, r]) => { const el = document.querySelector(q) || [...document.querySelectorAll('body *')].find(e => e.children.length === 0 && e.textContent.trim() === q); if (el) window.scrollBy(0, el.getBoundingClientRect().top - r); }, [sel, room]);
+const shot = async (page, name) => { await tidy(page); await page.evaluate(() => document.activeElement && document.activeElement.blur()); await sleep(700); await page.screenshot({ path: path.join(out, name), type: 'jpeg', quality: 82 }); console.log('wrote', name); };
+const go = async (page, id) => { await page.evaluate(i => window.logiGo(i), id); await sleep(900); await top(page); };
+const harbour = page => page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.find(b => /Harbour Brewing/.test(b.title)).id));
+const openBooking = async page => { const id = await harbour(page); await go(page, 'bookings'); await page.evaluate(i => import('./js/pages/bookings.js').then(m => m.openBooking(i)), id); await sleep(900); };
+
+// [file, alt text, how to show it]
+const SHOTS = [
+  ['01-bookings.jpg', 'Vdex’s Bookings page on a phone: a month calendar with the shoots marked on their days, and the next shoot coming up below it.', async page => {
+    await go(page, 'bookings'); await scrollTo(page, '.bk-home .page-head', 8);
+  }],
+  ['02-crew-equipment-venues-insurance.jpg', 'Vdex’s Equipment page on a phone, under the section dial that also turns to Crew, Venues and Insurance: the kit’s count and value, search by kit, serial or place, and each item with where it is kept.', async page => {
+    await go(page, 'gear');
+  }],
+  ['03-search.jpg', 'Vdex’s search on a phone: “harbour” found in two bookings, a venue, a stripboard and a quote, each group with its count.', async page => {
+    await page.evaluate(() => import('./js/search.js').then(m => m.openSearch({ show: true, query: 'harbour' }))); await sleep(900);
+  }],
+  ['04-pass-it-on.jpg', 'Vdex’s Me page on a phone: a sample contact card with a QR code to scan, and buttons to share it as a contact file or a link.', async page => {
+    await go(page, 'me');
+  }],
+  ['05-shoot-day-clock.jpg', 'The Hours box of a booking in Vdex on a phone: the clock running on a shoot day, with Stop work and Break, and the day’s breaks against the approved 30 minutes.', async page => {
+    await page.evaluate(() => import('./js/store.js').then(s => s.update(d => { const b = d.bookings.find(x => /recce/.test(x.title)), now = Date.now(), st = now - (2 * 60 + 47) * 6e4;
+      const x = new Date(); const ymd = `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+      if (!d.shifts.some(z => !z.end)) d.shifts.push({ id: 'clockshot', bookingId: b.id, kind: 'shoot', date: ymd, start: st, end: null, breaks: [{ start: st + 95 * 6e4, end: st + 115 * 6e4, planned: 30 }], updatedAt: now }); })));
+    const id = await page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.find(x => /recce/.test(x.title)).id));
+    await go(page, 'bookings'); await page.evaluate(i => import('./js/pages/bookings.js').then(m => m.openBooking(i)), id); await sleep(900);
+    await page.evaluate(() => { const d = document.getElementById('bk-hours'); for (let x = d; x; x = x.parentElement && x.parentElement.closest('details')) x.open = true; }); await sleep(400);
+    await scrollTo(page, '#bk-hours', 150);
+  }],
+  ['06-call-sheets-crew-link.jpg', 'A call sheet in Vdex on a phone, filled in from the booking: call and wrap times, sunrise and sunset, the location’s access, parking and rules, and the day’s scenes.', async page => {
+    await openBooking(page); await top(page);
+    await page.locator('[data-fk="bk-tw-callsheet"]').click(); await sleep(400); await page.getByRole('button', { name: /Open the call sheet/ }).click(); await sleep(1500);
+    await page.waitForFunction(() => !/Checking the forecast/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+    await scrollTo(page, 'CALL SHEET', 40);
+  }],
+  ['07-stripboard-colour-palettes.jpg', 'A stripboard in Vdex on a phone: scenes as colour-coded strips with their page counts and cast, split into shooting days, each with its colour palette as a band along the bottom.', async page => {
+    await openBooking(page); await top(page);
+    await page.evaluate(() => { const d = document.getElementById('bk-strip'); for (let x = d; x; x = x.parentElement && x.parentElement.closest('details')) x.open = true; });
+    await page.locator('#bk-strip .sb-open2').click(); await sleep(1200); await scrollTo(page, 'Stripboard & shot list', 12);
+  }],
+  ['08-budget-quotes-invoices.jpg', 'Vdex’s Money sheet on a phone: totals invoiced, overdue, quoted and paid, and each booking’s quote and invoice with its status.', async page => {
+    await go(page, 'bookings'); await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.showMonth())); await sleep(600);
+    await page.locator('[data-fk="bk-more"]').first().click(); await page.getByRole('menuitem', { name: 'Money' }).click(); await sleep(1200);
+  }],
+  ['09-field-tools.jpg', 'Vdex’s Field tools on a phone: the sun’s path through the day with golden hour and blue hour marked, and the sun’s position now.', async page => {
+    await page.evaluate(() => localStorage.setItem('logi-sun-marks', JSON.stringify(['sunrise', 'golden', 'sunset', 'blue'])));
+    await go(page, 'field'); await sleep(800); await page.evaluate(() => document.querySelector('.sun-now')?.scrollIntoView({ block: 'start' })); await sleep(400);
+  }],
+  ['10-timecode-teleprompter.jpg', 'Timecode notes in Vdex on a phone: the camera’s running timecode, a box for the next note, and notes stamped with their timecode, beside the Script and Prompter tabs.', async page => {
+    await go(page, 'tcnotes');
+    await page.evaluate(async () => { const t = await import('./js/pages/tcnotes.js'), s = await import('./js/store.js'); await t.openPracticeLog(); s.update(d => { const l = d.logs.find(x => x.practice); if (l) { l.title = 'Harbour Brewing · A cam'; l.camera = 'FX6 · A cam'; } }); });
+    await sleep(900); await top(page);
+  }],
+  ['11-safe-and-in-sync.jpg', 'Vdex’s storage, sync and backups settings on a phone: connected to a Nextcloud storage and up to date, the last off-device copy made today, and buttons to export a backup, plain or encrypted.', async page => {
+    // A licence held, set the way js/licence.js sets one (store.setPaid), and a stand-in Nextcloud at a fictional address
+    // that keeps what Vdex writes to it, so the panel shows a connected, synced storage and not the offer of one.
+    const files = new Map(), CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    await page.context().route('https://cloud.example.com/**', r => { const q = r.request(), m = q.method(), f = decodeURIComponent(new globalThis.URL(q.url()).pathname);
+      if (m === 'OPTIONS') return r.fulfill({ status: 204, headers: CORS });
+      if (m === 'MKCOL') return r.fulfill({ status: 201, headers: CORS });
+      if (m === 'PUT') { files.set(f, q.postData() || ''); return r.fulfill({ status: 201, headers: CORS }); }
+      if (m === 'GET' && files.has(f)) return r.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: files.get(f) });
+      return r.fulfill({ status: 404, headers: CORS }); });
+    await page.evaluate(async () => { const s = await import('./js/store.js'), p = await import('./js/providers.js'); await s.licenceKnown(); s.setPaid(true);
+      p.settings.setWebdav({ kind: 'nextcloud', url: 'cloud.example.com', user: 'alex', pass: 'app-password' }); await s.connectWebdav(); });
+    await page.waitForFunction(() => document.getElementById('cloudBtn')?.dataset.state === 'synced', null, { timeout: 15000 }).catch(() => console.log('11: the stand-in Nextcloud did not report synced'));
+    await go(page, 'settings');
+    await page.evaluate(() => import('./js/store.js').then(s => s.setPaid(true))); // should the licence check have answered since
+    await page.evaluate(() => import('./js/pages/settings.js').then(m => m.openSettingsSection('Storage, sync & backups'))); await sleep(900);
+    await page.evaluate(() => { const d = [...document.querySelectorAll('details.settings-section')].find(x => /Storage, sync/.test(x.querySelector(':scope > summary')?.textContent || '')); if (d) window.scrollBy(0, d.getBoundingClientRect().top - 12); });
+  }],
+];
+
+try {
+  const alt = [];
+  for (const [file, text, show] of SHOTS) {
+    alt.push(`${file} ${text}`);
+    if (ONLY.length && !ONLY.some(o => file.startsWith(o))) continue;
+    const { ctx, page } = await open(); // each picture from a fresh start: no clock, search or sheet left from the one before
+    await show(page); await shot(page, file);
+    await ctx.close();
+  }
+  if (!ONLY.length) writeFileSync(path.join(out, 'alt.txt'), alt.join('\n') + '\n');
+} finally {
+  await browser.close(); server.close();
+}
