@@ -3992,7 +3992,8 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   feed, and a requester asking for addresses that are no feed is stopped after `FEED.missesHour` in an hour (both
   counted in the Worker's memory, as router.mjs counts). Renew replaces the hash (the old address stops at once); Off
   deletes the row; leaving, removal or a guest's lapse deletes it in the same transaction (`feedForget`), and the team's deletion
-  deletes every feed at once; a feed whose member is not in the team is deleted when read. With `ORG` unset the
+  deletes every feed at once; a feed whose member is not in the team, or is a guest past their end (the log's `until`, before any device writes
+  the lapse), is deleted when read. With `ORG` unset the
   address answers 503 like every `/org` address. Disclosed in org-privacy.html (`cal-feed`, `t-feeds`; spec 80).
 
 ## 16. Quotas and the cost model (decisions 13 and 15)

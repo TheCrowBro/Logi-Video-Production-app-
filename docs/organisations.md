@@ -493,7 +493,7 @@ they wait for it to open.
   place, call time, notes and unavailable days are each their choice, the same on all their devices. Times are the
   bookings' own, wherever the phone is. A freelancer's or guest's feed has only the shared bookings they are crewed on.
   Renew makes a new address (the old one stops);
-  Turn off deletes it; it is deleted when they leave or are removed, or the team is deleted. Each feed is read at most
+  Turn off deletes it; it is deleted when they leave or are removed, when a guest's time ends, or the team is deleted. Each feed is read at most
   60 times an hour and 600 a day, written at most 48 times a day, 256 KiB at most. No one else, admins included, can
   turn it on or see its address.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open

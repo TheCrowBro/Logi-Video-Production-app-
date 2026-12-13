@@ -67,7 +67,8 @@ export const feedOps = {
     this.sql.exec('INSERT OR REPLACE INTO feeds VALUES (?, ?, ?, ?, ?, ?, ?)', me.mid, await hashOf(k), cur ? cur.text : null, t, day, n + 1, b.fields !== undefined ? fieldsText(b.fields) : cur ? cur.fields : null);
     return { feed: state(row()), k };
   },
-  // From the Worker, for the public address (it has hashed the secret): the text, while its member is still in the team.
+  // From the Worker, for the public address (it has hashed the secret): the text, while its member is still in the team
+// (and, a guest, within their time: the log's `until`).
   op_calGet(b) {
     if (!this.exists() || !KH.test(String(b.kh || ''))) refuse('not-found');
     const st = this.log(); if (!st) refuse('not-found');
@@ -75,6 +76,7 @@ export const feedOps = {
     const r = this.one('SELECT mid, text FROM feeds WHERE kh = ?', b.kh);
     if (!r || !r.text) refuse('not-found');
     const m = st.members[r.mid]; if (!m || m.state !== 'member') { feedForget(this, r.mid); refuse('not-found'); } // (left or removed: it goes)
+    if (m.until && m.until <= now()) { feedForget(this, r.mid); refuse('not-found'); } // (a guest past their end, before any device has written their lapse: it goes too)
     return { text: r.text };
   },
 };
