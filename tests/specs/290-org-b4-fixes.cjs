@@ -99,6 +99,16 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     ok('…and no mark of the client\'s rate card on any line (a template is used for other clients)', !lines.some(l => 'rc' in l) && ![...tpl.withNames.quote.lines].some(l => 'rc' in l), [lines, tpl.withNames.quote.lines]);
     ok('…prices, quantities and other sources stay; made with names, the names stay', tpl.without.quote.lines[2].src === 'rg:g1' && tpl.without.quote.lines[0].price === 500 && tpl.without.quote.lines[0].qty === 2 && /Bea Secretname/.test(JSON.stringify(tpl.withNames)), [tpl.without.quote.lines, tpl.withNames]);
 
+    /* ---- a project's totals: a void invoice is not invoiced ---- */
+    const tot = await a.page.evaluate(async () => {
+      const P = await import('./js/org/projects.js');
+      const inv = (n, status) => ({ number: n, status, taxRate: 0, lines: [{ id: 'i' + n, desc: 'Day', qty: 1, unit: 'day', price: 1000 }] });
+      const bs = [{ id: 'p1', date: '2031-05-01', status: 'Delivered', invoice: inv('INV-1', 'Sent') }, { id: 'p2', date: '2031-05-02', status: 'Delivered', invoice: inv('INV-2', 'Void') }];
+      const t = await P.totals(null, bs, { money: true });
+      return { invoice: t.invoice, bookings: t.bookings };
+    });
+    ok('a project\'s Invoiced total leaves a void invoice out (it keeps its number, not its money)', tot.invoice === 1000 && tot.bookings === 2, tot);
+
     for (const d of devs) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));

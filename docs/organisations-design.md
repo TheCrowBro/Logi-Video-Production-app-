@@ -3757,7 +3757,7 @@ request:
   or item this device cannot open is counted as "other"), its notes, its **Files and links** (labelled web addresses:
   the team's shared files live in its chats and in each member's cloud, so a project points to them; only `http(s)` is
   kept or opened), and **Totals**: bookings, days, crew days (each person on each day), and only on a device holding
-  Money what was quoted and invoiced (js/money.js `totals`). A cancelled booking counts for none of them.
+  Money what was quoted and invoiced (js/money.js `totals`; a void invoice is not invoiced). A cancelled booking counts for none of them.
 - **Edit** (name, client, status, colour as named radio buttons, notes, links) and **Delete** (its bookings stay, in no
   project). **Archive the project…** sets its status to Archived and offers to archive its bookings too: each is marked
   Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each,
