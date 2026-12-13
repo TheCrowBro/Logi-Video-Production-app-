@@ -589,6 +589,12 @@ async function second(org, c) {
       const reads = await bob.api('GET', T + '/sync'), chat = await bob.say('b.' + before.item.k, 'Can\'t save: my Vdex says update');
       const updated = await bob.push('booking:f1', { id: 'f1', title: 'Updated', date: '2026-12-12' }, { reads: R });
       const newer = await bob.push('booking:f3', { id: 'f3', title: 'A later Vdex', date: '2026-12-12' }, { reads: R + 1 });
+      // …and shares (B2), the other way a booking's fields leave an admin's device: an older admin device (no `reads`)
+      // could seal its refused edit into a freelancer's or guest's share. Its puts are refused as pushes are, before
+      // anything in them is looked at; a removal stays open, so taking someone's access away always works.
+      const bogus = { mid: 'm_' + 'Q'.repeat(16), id: 'Q'.repeat(22), tag: 'Q'.repeat(22), at: org.now(), ct: 'AAAA', sig: 'x' };
+      const shOld = await ada.api('POST', T + '/shares', { put: [bogus] }), shLow = await ada.api('POST', T + '/shares', { put: [bogus], reads: R - 1 });
+      const shNew = await ada.api('POST', T + '/shares', { put: [bogus], reads: R }), shDel = await ada.api('POST', T + '/shares', { del: [{ mid: bogus.mid, id: bogus.id, at: bogus.at, sig: 'x' }] });
       const badFloor = await ada.push('team:main', { id: 'main', name: 'Floor team' }, { reads: R, floor: -1 }), bigFloor = await ada.push('team:main', { id: 'main', name: 'Floor team' }, { reads: R, floor: 1000 });
       const keep = await ada.push('team:main', { id: 'main', name: 'Floor team, renamed' }, { reads: R }), still = await cur(bob);
       const off = await ada.push('team:main', { id: 'main', name: 'Floor team' }, { reads: R, floor: 0 }), lifted = await cur(bob);
@@ -599,6 +605,7 @@ async function second(org, c) {
       ok('…the admin\'s own older device too', adminOld.result.error === 'proto', J(adminOld.result));
       ok('…while reading and the team\'s chat stay open to it', reads.status === 200 && Array.isArray(reads.body.recs) && chat.status === 200, J([reads.status, chat.status]));
       ok('…and the same device, updated, is let in at once (its level, or a later one)', updated.result.ok === true && newer.result.ok === true, J([updated.result, newer.result]));
+      ok('…and an admin\'s share put that declares nothing or less is refused too (`proto`, why `floor`), before anything is checked; one that declares the level goes on to the usual checks, and a removal is never held', shOld.status === 426 && shOld.body.error === 'proto' && shOld.body.why === 'floor' && shOld.body.min === R && shLow.body.error === 'proto' && shNew.body.error !== 'proto' && shNew.status === 404 && shDel.body.error !== 'proto' && shDel.status === 403, J([shOld.status, shOld.body, shLow.body, shNew.status, shNew.body, shDel.status, shDel.body]));
       ok('a floor that is not a whole number from 0 to 99 is refused (400 bad-request), and a team:main write that names none leaves it as it was', badFloor.result.error === 'bad-request' && bigFloor.result.error === 'bad-request' && keep.result.ok === true && still === R, J([badFloor.result, bigFloor.result, keep.result, still]));
       ok('turning approvals off (floor 0) lifts it: an older Vdex writes again', off.result.ok === true && lifted === 0 && after.result.ok === true, J([off.result, lifted, after.result]));
     }

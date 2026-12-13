@@ -3929,8 +3929,12 @@ stay, written from then on by an admin or member only.
   ok) and before anything is stored. `proto` is the refusal every Vdex with teams already words: such a device moves the
   change to Not saved, "This Vdex is out of date for teams. Close it, open it again so it updates, and try once more",
   keeps it there with what was typed, and does not send it again by itself (the outbox sends a Not saved item only on
-  Try again: no loop); a refusal of the whole request would instead have been kept quietly in its outbox. Only record
-  pushes are held: the device still pulls and reads, chats (no message can move a booking or decide a request), sends
+  Try again: no loop); a refusal of the whole request would instead have been kept quietly in its outbox. Record
+  pushes are held, and so are the puts of shares (§13.7, `POST /shares`: each request says `reads` too, `shares.js
+  reconcile`; one that declares less is refused whole, `proto` with `{ why: 'floor', min }`, before anything in it is
+  looked at), since an admin's older device would otherwise seal an edit the server refused it into a freelancer's or
+  guest's share; a share's removal is never held, so taking someone's access away always works (spec 132). Nothing
+  else is: the device still pulls and reads, chats (no message can move a booking or decide a request), sends
   read marks, takes numbers, uploads, leaves, and signs log entries (a removal, a key change: closing those could stall
   the team's keys). Everyone who pushes is held, the admin's own older devices included: a freelancer's days and
   requests too (a guest writes nothing). An updated device declares its level with its next push and is let in at

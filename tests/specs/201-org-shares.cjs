@@ -122,6 +122,7 @@ async function second(org, admin, p) {
     // ---- reconcile, as the admin's device runs it (a stand-in for the team's engine)
     // A freelancer crewed on more bookings than one member may be shared holds up no one else's (review, 10 Dec): the guest
     // comes after the freelancer in the order of member ids.
+    const sentShares = [];   // (what reconcile sent: each request says what this build reads, as a push does: §15.15)
     const recX = (p, bodies, held = new Map()) => {
       const local = new Map(), ridKey = new Map();
       for (const [rid, body] of Object.entries(bodies)) { local.set(rid, { body }); ridKey.set(rid, rid); }
@@ -129,6 +130,7 @@ async function second(org, admin, p) {
       return { tid: p.tid, me: p.dev, state: p.state, ring: p.ring, local, ridKey, rows: new Map(), arch: new Map(), gone: false, shareHave: held,
         db: { get: async (st, k) => meta.get(k), put: async (st, k, v) => { meta.set(k, v); }, del: async (st, k) => { meta.delete(k); } },
         async req(name, { query, body } = {}) {
+          if (body) sentShares.push(body);
           const r = body ? await p.api('POST', T + '/shares', body) : await p.api('GET', T + '/shares?' + new URLSearchParams(query));
           if (r.status !== 200) { const e = new Error(r.body.error); e.code = r.body.error; e.status = r.status; e.body = r.body; throw e; }
           return r.body;
@@ -145,6 +147,7 @@ async function second(org, admin, p) {
     await later(); try { rec = await S.reconcile(recX(ada, many, null)); } catch (e) { recErr = e.code || e.message; }
     let zg = (await zed.api('GET', T + '/shares?since=0')).body.shares || [];
     ok('reconcile shares the cap with the freelancer, and the guest after them is shared theirs', !recErr && zg.length === 1 && (await S.open({ tid: zed.tid, me: zed.dev, state: zed.state, item: zg[0] })).title === 'For Zed', J({ recErr, rec, n: zg.length }));
+    ok('…each request reconcile sends says what this build reads (`reads`), so the approvals floor holds an older admin device\'s shares as it holds its pushes', sentShares.length > 0 && sentShares.every(b => b.reads === org.K.proto.PLAN_READS), J(sentShares.map(b => b.reads)));
     const fn = ((await fia.api('GET', T + '/shares?since=0')).body.shares || []).filter(x => !x.gone).length;
     ok('…the freelancer is given ' + cap + ' (the server\'s cap) and none of the past ones', fn === cap, fn);
     // …and should the server refuse one member's shares all the same (busy), the others' still go
