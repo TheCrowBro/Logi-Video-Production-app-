@@ -612,7 +612,8 @@ they wait for it to open.
   the project's name and colour with it, nothing more (the privacy notice says so: projects).
 - **Templates** (Team page → Templates; the admin and members with Bookings). Make one from a booking's page (**Make a
   template…**): the whole booking, or only its call sheet, gear list, shot list or schedule. Dates are left out, and so
-  are people's names and contacts unless you tick them in (the crew become their roles, to fill). The quote, budget and
+  are people's names and contacts unless you tick them in (the crew become their roles, to fill, in the quote and
+  budget lines too). The quote, budget and
   rates go in only if you have Money and tick them, and only people with Money ever see them. Everyone with Bookings
   starts from one: **New booking from it** (Team page, or Bookings → More → From a team template) or **Use a
   template…** on a booking's page. The card says who made each and when; only its maker or an admin renames or deletes

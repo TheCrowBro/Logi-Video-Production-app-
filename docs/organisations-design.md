@@ -3791,7 +3791,9 @@ templates (`tpl:`, the admin's, Settings → Project templates), which stay as t
   left out; on: the crew ids, the contacts and the hired people by name) and, on a device with Money, **Include the
   quote, budget and rates** (off). No dates: the booking's length as `days`, the schedule's lines without their day,
   no sent time, deliverables by name and length only, shots not done, the quote with no number, status or payments,
-  the budget with no actuals.
+  the budget with no actuals. Its quote and budget lines lose their rate-card mark (`rc`, the client's card); made
+  without names, a crew member's or hired person's line names their role instead ("Crew: Camera"), without the `crew:` or
+  `person:` source and suggested quantity that tied it to them.
 - **Started from.** **New booking from it** (Team page; Bookings → More → **From a team template**, in a team,
   `bookings-cal.js`, not a start-up module) asks for the start date and opens the booking editor filled in
   (`bookingFrom()`, then `newBookingFrom()`): the end date from `days`, fresh row ids, the quote as a Draft and the

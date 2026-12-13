@@ -81,6 +81,24 @@ const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) 
     ok('…one already past Confirmed is archived, and reported done', st(bulk.arch, 'c1') === 'done' && bulk.now.c1 === 'Archived', bulk);
     ok('a bulk Change status to Confirmed is reported left alone too, never done', st(bulk.stat, 'q2') === 'skipped' && /approval/i.test(why(bulk.stat, 'q2')) && bulk.now.q2 === 'Quoted', bulk);
 
+    /* ---- a template made without names: its quote and budget lines name roles, not people, and carry no marks of them ---- */
+    const tpl = await a.page.evaluate(async () => {
+      const m = await import('./js/org/templates.js');
+      const T = { can: () => true, me: { mid: 'm_a' }, db: { crew: [{ id: 'c1', name: 'Bea Secretname', role: 'Camera' }] } };
+      const b = { id: 'b1', title: 'Shoot', client: 'Acme', date: '2031-05-01', crew: ['c1'], hires: [{ id: 'h1', name: 'Hal Hiddenname', role: 'Sound', rate: 300, rateUnit: 'day' }],
+        quote: { taxRate: 20, lines: [{ id: 'l1', desc: 'Crew: Bea Secretname (Camera)', qty: 2, unit: 'day', price: 500, src: 'crew:c1', sq: 2, rc: 'card-acme' },
+          { id: 'l2', desc: 'Crew: Hal Hiddenname (Sound)', qty: 2, unit: 'day', price: 300, src: 'person:h1', sq: 2 },
+          { id: 'l3', desc: 'Equipment: Camera body', qty: 2, unit: 'day', price: 80, src: 'rg:g1', sq: 2, rc: 'card-acme' }] },
+        budget: { lines: [{ id: 'k1', cat: 'Crew', desc: 'Bea Secretname (Camera)', qty: 2, unit: 'day', rate: 400, src: 'crew:c1' }, { id: 'k2', cat: 'Crew', desc: 'Hal Hiddenname (Sound) — hired', qty: 2, unit: 'day', rate: 250, src: 'person:h1', actual: 500 }] } };
+      const without = m.make(T, b, 'booking', { name: 'Day shoot', people: false, money: true }), withNames = m.make(T, b, 'booking', { name: 'Day shoot', people: true, money: true });
+      return { without: { quote: without.quote, budget: without.budget }, withNames: { quote: withNames.quote, budget: withNames.budget } };
+    });
+    const tj = JSON.stringify(tpl.without), lines = [...tpl.without.quote.lines, ...tpl.without.budget.lines];
+    ok('a template made without names: no crew member\'s or hired person\'s name in its quote or budget lines', !/Secretname|Hiddenname/.test(tj), tj);
+    ok('…their lines name the role instead, with no crew:/person: source or suggested quantity left to match them by', tpl.without.quote.lines[0].desc === 'Crew: Camera' && tpl.without.quote.lines[1].desc === 'Crew: Sound' && tpl.without.budget.lines[0].desc === 'Camera' && tpl.without.budget.lines[1].desc === 'Sound' && !lines.some(l => /^(crew|person):/.test(String(l.src || '')) || (/^(crew|person):/.test(String(l.src || '')) && l.sq != null)) && lines.filter(l => l.sq != null).length === 1, lines);
+    ok('…and no mark of the client\'s rate card on any line (a template is used for other clients)', !lines.some(l => 'rc' in l) && ![...tpl.withNames.quote.lines].some(l => 'rc' in l), [lines, tpl.withNames.quote.lines]);
+    ok('…prices, quantities and other sources stay; made with names, the names stay', tpl.without.quote.lines[2].src === 'rg:g1' && tpl.without.quote.lines[0].price === 500 && tpl.without.quote.lines[0].qty === 2 && /Bea Secretname/.test(JSON.stringify(tpl.withNames)), [tpl.without.quote.lines, tpl.withNames]);
+
     for (const d of devs) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));
