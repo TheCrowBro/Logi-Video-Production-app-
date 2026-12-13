@@ -183,6 +183,12 @@ export const PLAN_READS = 5;
 // admin's and member's device says it reads this (space.js valuesReady); then an admin's device moves them and marks the
 // team (team:main `gearVals`), after which a value in an item's record is one planted (sync.js assemble).
 export const VALUE_READS = 6;
+// The approvals floor (§15.15): the level the server holds every writer to while anything needs approval. Fixed at the
+// level where the push's and the outbox's approval gates came in, not PLAN_READS, which rises with later features: a later
+// build names the same floor, so a device of this build is never shut out by it. Raise it only for an approval kind that
+// needs a newer build to be enforced.
+export const APPR_READS = 5;
+export const floorFor = approve => (approve && Array.isArray(approve.what) && approve.what.length ? APPR_READS : 0);
 // A project's statuses (B4a, idea 5), and the colours it may be given (drawn beside its name; never its only sign).
 // What a team template is made of (B4a, idea 13): a whole booking, or only its call sheet, gear list, shot list or schedule.
 export const TEMPLATE_KINDS = freeze(['booking', 'callsheet', 'gear', 'shots', 'schedule']);

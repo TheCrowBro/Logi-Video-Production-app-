@@ -315,6 +315,7 @@ function settings(T) {
     } catch (err) { toast(err.message || 'Could not save.'); }
   } },
     h('fieldset', null, h('legend', null, 'What needs approval'), APPROVE.what.map(box)),
+    h('p', { class: 'muted small' }, 'While anything needs approval, a device on an older Vdex can still read and chat, but cannot change anything in the team until it is updated.'), // (the server's floor, §15.15)
     amt,
     h('div', { class: 'field' }, h('label', { for: 'org-appr-who' }, 'Who approves'), h('select', { id: 'org-appr-who' }, [['admin', 'Any admin'], ['lead', 'The department’s lead (or an admin)']].map(([v, w]) => h('option', { value: v, selected: v === r.who }, w)))),
     ds.length ? h('fieldset', null, h('legend', null, 'Department leads'), ds.map(d => h('div', { class: 'field' }, h('label', { for: 'org-appr-lead-' + d.id }, d.name), h('select', { id: 'org-appr-lead-' + d.id, 'data-appr-lead': d.id }, h('option', { value: '' }, 'No lead'), people.map(m => h('option', { value: m.mid, selected: d.lead === m.mid }, m.name || m.email)))))) : null,

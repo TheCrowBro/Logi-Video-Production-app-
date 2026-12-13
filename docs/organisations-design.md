@@ -3939,8 +3939,45 @@ stay, written from then on by an admin or member only.
   raised once for each request; no email (team email summaries are off). The card also lists one's own requests
   (History, Withdraw), and for the admin What needs approval… (the rule, the amount where they hold Money, and each
   department's lead).
-- **Older devices.** A Vdex before approvals knows neither the rule nor requests, and could move a booking to Confirmed
-  directly. That cannot be stopped on the server, which reads nothing. It is not silent: when the rule is first set, the
+- **Older devices are kept out of writing** (the owner's decision of 13 December; spec 132's floor checks, spec 276).
+  The server reads no record, so it cannot tell a move to Confirmed from any other write; it is told two numbers
+  instead. Every push says what its build reads (`reads`, the push's body: `PLAN_READS` in this build; the body, not a
+  header, so the desktop app's local server, which passes on only the headers it knows, carries it unchanged). An
+  admin's push of team:main names, on that item, the level its rule needs of every writer (`floor`: `APPR_READS`, 5,
+  while `approve.what` is not empty, else 0; `proto.js floorFor`, `outbox.js floorOf`). That level is fixed where the
+  push's and the outbox's approval gates came in, not `PLAN_READS`, which rises with later features: an admin on a
+  later build names the same floor, so a device of this build, which enforces approvals fully, is never shut out by it
+  (raise it only for an approval kind that needs a newer build). It is sent with every team:main an admin's device writes, so the
+  server's floor follows the rule as merged, whichever admin wrote it last; a member's `floor` is ignored, one that is
+  not a whole number 0 to 99 is `bad-request`. The server keeps it (`kv` `floor`, kept in memory too, written with the
+  push's own transaction) and, while it is above 0, refuses each item of a push that declares less, or nothing (every
+  build before this one), as `proto` (`{ why: 'floor', min }`), after the same-item check (a lost answer still answers
+  ok) and before anything is stored. `proto` is the refusal every Vdex with teams already words: such a device moves the
+  change to Not saved, "This Vdex is out of date for teams. Close it, open it again so it updates, and try once more",
+  keeps it there with what was typed, and does not send it again by itself (the outbox sends a Not saved item only on
+  Try again: no loop); a refusal of the whole request would instead have been kept quietly in its outbox. Record
+  pushes are held, and so are the puts of shares (§13.7, `POST /shares`: each request says `reads` too, `shares.js
+  reconcile`; one that declares less is refused whole, `proto` with `{ why: 'floor', min }`, before anything in it is
+  looked at), since an admin's older device would otherwise seal an edit the server refused it into a freelancer's or
+  guest's share; a share's removal is never held, so taking someone's access away always works (spec 132). Nothing
+  else is: the device still pulls and reads, chats (no message can move a booking or decide a request), sends
+  read marks, takes numbers, uploads, leaves, and signs log entries (a removal, a key change: closing those could stall
+  the team's keys). Everyone who pushes is held, the admin's own older devices included: a freelancer's days and
+  requests too (a guest writes nothing). An updated device declares its level with its next push and is let in at
+  once; its waiting change goes with Try again, through the approval gate as it is sent (`outbox.js pushRecords` runs
+  `x.apprGate` on a booking against the version the team has, as `space.js changed()` does on the page: a move past
+  Confirmed made on the older Vdex is sent at its stage before, with the toast that says why; spec 276). Turning approvals off (nothing ticked) writes team:main with `floor` 0,
+  which lifts it. Each pull says the floor (`floor`, when above 0; `t.floor`) only to those who hold the team's key: admins, members
+  and a freelancer in the team's chat (spec 200). A guest, or a freelancer outside the team's chat, is not told it: it
+  would tell them the team needs approvals, which only the team's key holders may read, and the admin's What needs approval says
+  that older devices can read and chat but not change anything until updated. The declared level is a promise of an
+  honest build, not a proof: a device that lies about it is a device that could also skip the gate, which is what the
+  flag below is for. Cost: one kv row read per object wake (then memory), one row written when the floor changes
+  (§16.3: +0.00). The privacy notice says the server keeps that number (approvals).
+- **The flag stays as a backstop.** A Vdex before approvals knows neither the rule nor requests, and could move a
+  booking to Confirmed directly while there is no floor: a rule set by an admin's device from before the floor names
+  none (until an admin's newer device writes team:main again), and a change made before the floor was set may still be
+  waiting. It is not silent: when the rule is first set, the
   admin's device marks the bookings already past Confirmed `approval: 'kept'` (only then: a newer device editing such a
   booking later leaves it unmarked, and a 'kept' on a booking an older Vdex put back before Confirmed is taken off by the
   next newer device that may write it, spec 275); a booking past Confirmed that names no request, one this device does not
@@ -4227,6 +4264,8 @@ written (two with its index), at most 200 a freelancer; and for an admin's push 
 §15.15) a look-up by key, written only when the record's freelancer changes (the same +0.01 at the caps). Usual +0.00 (about 0.74); paid at its caps with every item of
 the day a freelancer's +0.01 (about 40, against about 83 it pays); paid worst, every item of the day a refused claim,
 +1.21 (about 41, against about 83 it pays); heavy worst for writes +1.29 (about 757, against about 1,750 it pays).
+The approvals floor (§15.15, 13 December 2026) adds to a push one kv row read when the team's object wakes (then held
+in memory) and one row written when an admin changes the rule; no route, table, alarm or email (+0.00).
 What B4c adds (recalculated 12 December 2026 with the same prices; one team among a thousand):
 
 - **Rate cards (idea 7, §15.16)**: records of the team like any other (`rcard:`, under Money), in ordinary pushes

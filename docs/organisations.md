@@ -647,9 +647,13 @@ they wait for it to open.
   Vdex would let an archived booking out past Confirmed); but a booking archived before it was approved needs approval
   to come back to Confirmed or later; time off counts as busy only once approved. The person who
   asked can **Withdraw**. Each step is signed by the device that took it and kept as the request's **History**. Nobody
-  approves their own request, unless they are the only admin (it says so). A Vdex too old to know approvals cannot be
-  stopped from setting a booking to Confirmed: every newer device shows such a booking on the Approvals card (**Keep it**
-  or **Put it back**), so update every device in the team before relying on approvals (privacy notice: approvals).
+  approves their own request, unless they are the only admin (it says so). While anything needs approval, a device on
+  an older Vdex changes nothing in the team: the team's server turns its changes away, and that device lists each under
+  **Not saved** ("This Vdex is out of date for teams…"), kept there, until it is updated and **Try again** is tapped (a booking it moved to Confirmed is then sent at its
+  stage before, to be asked for). It
+  can still read the team and chat, and leave it. Turning everything off again (untick all and Save) lets older devices
+  write again. A Vdex from before this rule is not stopped by it, so a booking such a device set to Confirmed still
+  shows on every newer device's Approvals card (**Keep it** or **Put it back**) (privacy notice: approvals).
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

@@ -104,6 +104,12 @@ async function joinAs(org, admin, email, pages, more) {
     ok('…and every device refuses a record a guest signed (writer)', refused === 'writer', refused);
     g = await cat.push('dir:' + bea.mid, { name: 'renamed', email: 'x@example.com' }, { base: 1 });
     ok('the server takes no record from a freelancer over one someone else wrote (since B4b a freelancer in the team\'s chat makes their own days and requests only: fown.mjs)', g.result && g.result.error === 'forbidden', J(g.result));
+    // ---- the approvals floor (§15.15): a freelancer is held to it like anyone who writes; a guest is not told it
+    { const R = proto.PLAN_READS, on = await ada.push('team:main', { id: 'main', name: 'Roles' }, { reads: R, floor: R });
+      const fOld = await cat.push('avail:' + cat.mid, { id: cat.mid, days: [] }), fNew = await cat.push('avail:' + cat.mid, { id: cat.mid, days: [] }, { reads: R });
+      const says = async p => ((await p.api('GET', T + '/sync')).body || {}).floor, seen = [await says(bea), await says(cat), await says(gus), await says(fred)];
+      const off = await ada.push('team:main', { id: 'main', name: 'Roles' }, { reads: R, floor: 0 });
+      ok('with the approvals floor set, a freelancer\'s older Vdex is refused (proto, floor) and an updated one writes; a member and a freelancer in the team\'s chat are told the floor; a guest is not, nor a freelancer without the team\'s key (it would tell them the team needs approvals)', on.result.ok === true && fOld.result.error === 'proto' && fOld.result.why === 'floor' && fNew.result.ok === true && J(seen) === J([R, R, null, null]) && off.result.ok === true, J([on.result, fOld.result, fNew.result, seen, off.result])); }
     let m = await cat.say('g', 'hello from the freelancer');
     ok('a freelancer with the team\'s chat writes in it', m.status === 200, J(m));
     // ---- a department's chat is the admin's and members': never a freelancer's, even one with the team's chat (key)

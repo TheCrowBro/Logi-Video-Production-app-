@@ -571,6 +571,52 @@ async function second(org, c) {
     const noMoney = await bob.api('POST', T + '/number', { kind: 'quote' }), n1 = await cy.api('POST', T + '/number', { kind: 'quote' }), n2 = await cy.api('POST', T + '/number', { kind: 'quote' }), inv1 = await cy.api('POST', T + '/number', { kind: 'invoice' });
     const memberSet = await cy.api('POST', T + '/number', { kind: 'quote', set: 500 }), set = await ada.api('POST', T + '/number', { kind: 'quote', set: 100 }), n3 = await cy.api('POST', T + '/number', { kind: 'quote' }), backwards = await ada.api('POST', T + '/number', { kind: 'quote', set: 50 }), what = await cy.api('POST', T + '/number', { kind: 'receipt' });
     ok('quote and invoice numbers come from the server, one after another, for members with Money only; the admin sets where they stand, never backwards', noMoney.status === 403 && n1.body.n === 1 && n2.body.n === 2 && inv1.body.n === 1 && memberSet.status === 403 && set.body.n === 100 && n3.body.n === 101 && backwards.status === 400 && what.status === 400, J([noMoney.status, n1.body, n2.body, set.body, n3.body, backwards.status]));
+    // The approvals floor (§15.15, the owner's decision of 13 December): once an admin's device turns approvals on, its
+    // team:main item names the level a writer needs (`floor`), and the server takes no record from a push that declares
+    // less (`reads`; a build from before declares nothing), each item refused `proto` (why `floor`), which an older Vdex
+    // already shows as "out of date: update". Reading and chat stay open; a device that updates is let in at once.
+    {
+      const R = proto.PLAN_READS, cur = async p => ((await p.api('GET', T + '/sync')).body || {}).floor || 0;
+      const before = await bob.push('booking:f0', { id: 'f0', title: 'Before the floor', date: '2026-12-12' });
+      const byMember = await bob.push('avail:' + bob.mid, { id: bob.mid, days: [] }, { reads: R, floor: R }), memberSays = await cy.push('avail:' + cy.mid, { id: cy.mid, days: [] }, { reads: R, floor: R });
+      const onAfterMember = await cur(bob);
+      const set = await ada.push('team:main', { id: 'main', name: 'Floor team', approve: { who: 'admin', what: ['confirm'] } }, { reads: R, floor: R }), on = await cur(bob), onCy = await cur(lee);
+      const old = await bob.push('booking:f1', { id: 'f1', title: 'Older Vdex', status: 'Confirmed', date: '2026-12-12' });
+      const low = await bob.push('booking:f1', { id: 'f1', title: 'A level below', status: 'Confirmed', date: '2026-12-12' }, { reads: R - 1 });
+      const odd = await bob.push('booking:f1', { id: 'f1', title: 'Not a number', date: '2026-12-12' }, { reads: '9' });
+      const adminOld = await ada.push('booking:f2', { id: 'f2', title: 'The admin\'s older device', date: '2026-12-12' });
+      await all(cy); const seen = cy.last.recs.filter(r => r.k === old.item.k).length;
+      const reads = await bob.api('GET', T + '/sync'), chat = await bob.say('b.' + before.item.k, 'Can\'t save: my Vdex says update');
+      const updated = await bob.push('booking:f1', { id: 'f1', title: 'Updated', date: '2026-12-12' }, { reads: R });
+      const newer = await bob.push('booking:f3', { id: 'f3', title: 'A later Vdex', date: '2026-12-12' }, { reads: R + 1 });
+      // …and shares (B2), the other way a booking's fields leave an admin's device: an older admin device (no `reads`)
+      // could seal its refused edit into a freelancer's or guest's share. Its puts are refused as pushes are, before
+      // anything in them is looked at; a removal stays open, so taking someone's access away always works.
+      const bogus = { mid: 'm_' + 'Q'.repeat(16), id: 'Q'.repeat(22), tag: 'Q'.repeat(22), at: org.now(), ct: 'AAAA', sig: 'x' };
+      const shOld = await ada.api('POST', T + '/shares', { put: [bogus] }), shLow = await ada.api('POST', T + '/shares', { put: [bogus], reads: R - 1 });
+      const shNew = await ada.api('POST', T + '/shares', { put: [bogus], reads: R }), shDel = await ada.api('POST', T + '/shares', { del: [{ mid: bogus.mid, id: bogus.id, at: bogus.at, sig: 'x' }] });
+      // The floor is a fixed level, the one at which the push gate and the outbox's approval gate exist (APPR_READS), not
+      // whatever a build reads (PLAN_READS rises with each feature): an admin's later build names the same floor, and a
+      // device of this build, which enforces approvals fully, is never shut out by it.
+      const A = proto.APPR_READS, src = fs.readFileSync(path.join(ROOT, 'js/org/outbox.js'), 'utf8'), floorOfSrc = (src.match(/const floorOf = [^\n]*/) || [''])[0];
+      const later = await ada.push('team:main', { id: 'main', name: 'Floor team', approve: { who: 'admin', what: ['confirm'] } }, { reads: R + 1, floor: A }), laterFloor = await cur(bob);
+      const atA = await bob.push('booking:f5', { id: 'f5', title: 'This build, under a later admin build', date: '2026-12-12' }, { reads: A });
+      const badFloor = await ada.push('team:main', { id: 'main', name: 'Floor team' }, { reads: R, floor: -1 }), bigFloor = await ada.push('team:main', { id: 'main', name: 'Floor team' }, { reads: R, floor: 1000 });
+      const keep = await ada.push('team:main', { id: 'main', name: 'Floor team, renamed' }, { reads: R }), still = await cur(bob);
+      const off = await ada.push('team:main', { id: 'main', name: 'Floor team' }, { reads: R, floor: 0 }), lifted = await cur(bob);
+      const after = await bob.push('booking:f4', { id: 'f4', title: 'Older Vdex, approvals off', date: '2026-12-12' });
+      ok('before approvals the server takes a push that declares nothing; a member\'s item naming a floor sets none', before.result.ok === true && byMember.result.ok === true && memberSays.result.ok === true && onAfterMember === 0, J([before.result, byMember.result, memberSays.result, onAfterMember]));
+      ok('an admin\'s team:main item with `floor` sets it: every device\'s sync says so', set.result.ok === true && on === R && onCy === R, J([set.result, on, onCy]));
+      ok('…then a push that declares nothing (an older Vdex), a lower level or not a number is refused item by item, `proto` (why `floor`, the level needed), and nothing is stored', old.status === 200 && old.result.error === 'proto' && old.result.why === 'floor' && old.result.min === R && low.result.error === 'proto' && odd.result.error === 'proto' && seen === 0, J([old.status, old.result, low.result, odd.result, seen]));
+      ok('…the admin\'s own older device too', adminOld.result.error === 'proto', J(adminOld.result));
+      ok('…while reading and the team\'s chat stay open to it', reads.status === 200 && Array.isArray(reads.body.recs) && chat.status === 200, J([reads.status, chat.status]));
+      ok('…and the same device, updated, is let in at once (its level, or a later one)', updated.result.ok === true && newer.result.ok === true, J([updated.result, newer.result]));
+      ok('…and an admin\'s share put that declares nothing or less is refused too (`proto`, why `floor`), before anything is checked; one that declares the level goes on to the usual checks, and a removal is never held', shOld.status === 426 && shOld.body.error === 'proto' && shOld.body.why === 'floor' && shOld.body.min === R && shLow.body.error === 'proto' && shNew.body.error !== 'proto' && shNew.status === 404 && shDel.body.error !== 'proto' && shDel.status === 403, J([shOld.status, shOld.body, shLow.body, shNew.status, shNew.body, shDel.status, shDel.body]));
+      ok('the floor a rule needs is a fixed level (APPR_READS), at or below what this build reads, never PLAN_READS: floorFor names it while anything needs approval, else 0, and the outbox sends that', Number.isSafeInteger(A) && A === 5 && A <= R && typeof proto.floorFor === 'function' && proto.floorFor({ who: 'admin', what: ['confirm'] }) === A && proto.floorFor({ who: 'admin', what: [] }) === 0 && proto.floorFor(undefined) === 0 && !/PLAN_READS/.test(String(proto.floorFor)) && /floorFor\(/.test(floorOfSrc) && !/PLAN_READS/.test(floorOfSrc), J([A, R, floorOfSrc]));
+      ok('…an admin on a later build (declaring more) keeps the floor at that level, and a device declaring that level still writes', later.result.ok === true && laterFloor === A && atA.result.ok === true, J([later.result, laterFloor, atA.result]));
+      ok('a floor that is not a whole number from 0 to 99 is refused (400 bad-request), and a team:main write that names none leaves it as it was', badFloor.result.error === 'bad-request' && bigFloor.result.error === 'bad-request' && keep.result.ok === true && still === R, J([badFloor.result, bigFloor.result, keep.result, still]));
+      ok('turning approvals off (floor 0) lifts it: an older Vdex writes again', off.result.ok === true && lifted === 0 && after.result.ok === true, J([off.result, lifted, after.result]));
+    }
   }
 
   /* ---------------------------------------------------- chat (§9) ---------------------------------------------------- */

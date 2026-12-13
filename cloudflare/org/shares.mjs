@@ -63,7 +63,8 @@ export const shareOps = {
   // asks with all=1 for every share's member, id, tag and signing device (never its bytes), to see what it must put or take away.
   // POST, the admin's device: { put: [{ mid, id, tag, at, ct, sig, room? }], del: [{ mid, id, at, sig }] }, each signed
   // with the purpose `share` over { t, mid, id, tag, at, h } (h: the SHA-256 of ct, '' for a deletion). `room` (B2): the
-  // booking's chat the share lets them into, sent only once the team seals booking rooms with their own keys.
+  // booking's chat the share lets them into, sent only once the team seals booking rooms with their own keys. `reads`:
+  // what the device's build reads, which the approvals floor holds a put to (§15.15).
   async op_shares(b, x, p) {
     if (b.put === undefined && b.del === undefined) {
       const me = this.count(this.device(x), 'read');
@@ -81,6 +82,9 @@ export const shareOps = {
     const me = this.count(this.admin(x)), st = me.st, put = b.put || [], del = b.del || [];
     if (!Array.isArray(put) || !Array.isArray(del) || put.length + del.length < 1 || put.length + del.length > LIMITS.pushItems) refuse('bad-request');
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
+    // The approvals floor (§15.15) holds a share's put as it holds a push: an admin's device on an older Vdex (no `reads`)
+    // could seal into a freelancer's or guest's share an edit the server refused it. A removal is never held.
+    const floor = this.floor(); if (floor && put.length && !(isInt(b.reads) && b.reads >= floor)) refuse('proto', { why: 'floor', min: floor });
     const items = [];
     for (const it of [...put.map(i => ({ ...i, gone: false })), ...del.map(i => ({ ...i, gone: true }))]) {
       if (!isObj(it) || !B22.test(String(it.id)) || !isInt(it.at) || typeof it.sig !== 'string') refuse('bad-request');
