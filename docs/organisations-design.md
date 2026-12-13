@@ -3750,9 +3750,13 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   number when you are online"; the device remembers it (`vdex-org-numlater:<tid>` in this device's storage) and takes
   its number at the next sync without being opened. The format is the team's `billing:main` (admins): the prefixes,
   `numYear` (the year in the number), `numYearly` (start again at 1 each year: the server keeps a counter per kind
-  and year, `y`), `numPad` (3 to 6 digits). The admin's **Number format** sheet moves the next number on, never back
+  and year, `y`), `numPad` (3 to 6 digits). A number that shows the year but comes from the one counter names its
+  year too (`{ y, plain: true }`): that year's counter keeps the highest number written with the year either way and
+  the one counter jumps past it, so turning the yearly restart on or off never writes a number twice (a build from
+  before sends `y` only for yearly numbers). The admin's **Number format** sheet moves the next quote and the next
+  invoice number on, never back
   (the server refuses it). In a team a numbered invoice is never deleted: Delete makes it void (`status: 'Void'`,
-  `voidAt`) and it keeps its number (`logiHook('doc-delete', …)`). The admins' **Quote and invoice numbers** card lists
+  `voidAt`) and it keeps its number (`logiHook('doc-delete', …)`); Delete on a void one leaves it as it is. The admins' **Quote and invoice numbers** card lists
   each number with its booking and marks every gap, with why there can be one (a booking deleted or archived, a
   document deleted before it was sent, or two devices numbering one document at once). `peek` shows the next number
   without taking it. The server learns only a count (and the year).
