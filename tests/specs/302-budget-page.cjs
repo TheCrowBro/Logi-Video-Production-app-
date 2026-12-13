@@ -66,6 +66,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok('🧾 shows the photo, described in words', /^Receipt: editco, \$20\.00/.test(r || ''), r);
   await page.keyboard.press('Escape'); await sleep(200);
 
+  r = await page.evaluate(async () => {
+    const s = await import('./js/store.js'), b = await import('./js/pages/budget.js'), c = s.db.costs.find(x => x.receipt);
+    const idb = () => new Promise(res => { const q = indexedDB.open('logi', 1); q.onsuccess = () => res(q.result); });
+    const d = await idb(); await new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(new Blob(['x']), 'receipt:gone1'); t.oncomplete = res; }); d.close();
+    s.update(x => { x.deleted.gone1 = Date.now(); });
+    await b.sweepReceipts(true);
+    return { gone: !(await b.getReceipt('gone1')), kept: !!(await b.getReceipt(c.id)) };
+  });
+  ok('the photo of a cost deleted on another device is removed here too; the others stay', r.gone && r.kept, r);
+
   // A journey.
   await page.locator('#page .more-btn').click(); await page.getByRole('menuitem', { name: /Log a journey/ }).click();
   await form(page, 'from').fill('Home'); await form(page, 'to').fill('Venue'); await form(page, 'distance').fill('10'); await form(page, 'rate').fill('0.5');

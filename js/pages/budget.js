@@ -43,6 +43,13 @@ export const receiptKey = id => 'receipt:' + id;
 export const getReceipt = id => kv('readonly', s => s.get(receiptKey(id))).catch(() => null);
 const putReceipt = (id, blob) => kv('readwrite', s => s.put(blob, receiptKey(id)));
 const dropReceipt = id => kv('readwrite', s => s.delete(receiptKey(id))).catch(() => {});
+// A cost deleted on another device arrives as a deletion mark: its photo here goes too, once per start of the section.
+let swept = false;
+export async function sweepReceipts(again = false) {
+  if (swept && !again) return; swept = true;
+  const keys = await kv('readonly', st => st.getAllKeys()).catch(() => []);
+  for (const k of keys || []) if (typeof k === 'string' && k.startsWith('receipt:') && db.deleted[k.slice(8)]) await dropReceipt(k.slice(8));
+}
 export const MAX_SIDE = 1600;
 export async function shrink(file) {
   if (!file || !/^image\//.test(file.type || '')) throw new Error('That is not a photo');
@@ -257,6 +264,7 @@ export const budget = {
   render(root) {
     S.root = root; S.allowed = allowedNow();
     if (S.allowed !== 'yes') { locked(root); store.licenceKnown().then(() => { if (allowedNow() !== S.allowed) redraw(); }); return; }
+    sweepReceipts();
     const F = f(), now = C.today(), years = C.yearsWithData(db, F, now);
     if (S.year == null || !years.includes(S.year)) S.year = C.taxYearOf(now, F);
     const span = S.period === 'month' ? C.monthSpan(now) : S.period === 'year' ? C.yearSpan(S.year, F) : null;

@@ -78,6 +78,7 @@ The spinning drum at the top is how you move between sections: **swipe it** up o
 | **Equipment** | Everything you own, with serial numbers, values, quantities and where each item is, and which shoots each item is booked on. The **Kits** tab saves sets of gear for the jobs you do most (an interview set, a car-shoot set…). Under **⋯ More**, **Import…** brings in the kit list you already keep in a spreadsheet or another app. **Gear list…** makes a list to pack from: whole kits, single items and how many, or the whole inventory, with an Out box and an In box on every line (each kit's **🖨** button makes its own). **Share…** hands the list, a kit or chosen items to a workmate. |
 | **Venues** | Places you shoot: map pin and directions, access and parking notes, nearest hospital, contact, and the rules (tripods, lighting, haze, drones… allowed, needs approval, or not allowed). |
 | **Insurance** | Your policies, claims lines and renewal dates, with a warning if your kit is worth more than it's insured for. |
+| **Budget** | What you earn, spend and keep: payments received, every job's costs and your business costs, the tax to set aside at your own rate, gear to save for, regular costs, mileage and receipts, and a year in review for your accountant. Comes with a licence and works during the free trial. |
 | **Me** | Your details and a QR code that hands your contact card, or your website, to anyone who scans it: they can save you to their phone, or add you to their own Vdex. |
 | **Field** | Sun and golden hour, Polaris finder, white-balance reader, noise meter, range finder. |
 | **TC Notes** | Shoot notes stamped with the camera's timecode, with your script alongside. Links your iPhone and a laptop so both can take notes. |
@@ -89,11 +90,11 @@ On your phone, press and hold anything you keep in Vdex for three seconds to del
 
 ### Find anything: the search
 
-The magnifier **🔍** at the top of every page, beside the menu, searches everything you keep in Vdex at once: bookings (the project, client, contacts, address, notes, shot list, deliverables, licences, people hired, kit rented and edit days), crew, equipment and kits (serial numbers and where things are, too), venues and their rules, insurance policies, quotes and invoices (by number, client or what is on a line), call sheets, stripboards, and timecode logs with their notes and scripts.
+The magnifier **🔍** at the top of every page, beside the menu, searches everything you keep in Vdex at once: bookings (the project, client, contacts, address, notes, shot list, deliverables, licences, people hired, kit rented and edit days), crew, equipment and kits (serial numbers and where things are, too), venues and their rules, insurance policies, budget costs and journeys, gear to save for and regular costs, quotes and invoices (by number, client or what is on a line), call sheets, stripboards, and timecode logs with their notes and scripts.
 
 - **Type** a name, a place, a serial number, an invoice number or a word from your notes. Capitals and accents don't matter (“zoe” finds Zoë), a phone number can be typed without its spaces, and several words narrow it down: every one of them has to be there, in any order.
 - **Results are grouped by page**, the best match first, with the words you typed marked and a line that shows where they were found. A match in a name or a title comes before a match in notes.
-- **The chips** under the search box (All, Bookings, Crew, Equipment, Venues, Insurance, Money, Call sheets, TC Notes…) keep the results to one page, and each shows how many it has. Only pages that have something in them get a chip.
+- **The chips** under the search box (All, Bookings, Crew, Equipment, Venues, Insurance, Budget, Money, Call sheets, TC Notes…) keep the results to one page, and each shows how many it has. Only pages that have something in them get a chip.
 - **Tap a result** and Vdex opens that booking, person, item, venue, policy, log, quote, invoice or call sheet where it lives. A person, an item or a policy is shown on its own card in its list, outlined for a moment.
 - It all happens on your iPhone: nothing you type is sent anywhere, and nothing about your searches is saved. What you last typed stays in the search box only until Vdex is closed or locked. Searching changes nothing, so it also works when Vdex is read-only, and while Vdex is locked there is nothing to search.
 
@@ -245,6 +246,20 @@ When a new draft of the script replaces the scenes (**📄 Scenes from a script*
 **Copy colours and Save picture.** **⧉ Copy colours** under a palette copies it as text to paste into a message: its name, scheme and strength, each colour's part, name and code (*Main: Blue-green #21A097*), your note, and its scenes. **🖼 Save picture** makes a picture of it (a PNG file) for the designer, the stylist or the colourist, or to keep with your references: the booking's title, the palette's name, the bar, each colour as a block with its name and code on it, and your note. Both include your note, so read them before you send them on.
 
 **On your other devices.** Palettes are part of the booking, so they are in your backups and on every device you sync. They keep a time of their own, as the stripboard does: a palette made on the phone is not lost because the laptop, not yet in step, changed something else on the booking.
+
+### Budget: what you earn, spend and keep
+
+The **Budget** section (with a licence, and during the free trial) adds up your business for this month, a tax year or all time:
+
+- **Earned** is what clients actually paid you: the payments recorded on your invoices, on the day they arrived. The VAT or sales tax you charged them is left out, because it is not yours. Beside it: what is invoiced and unpaid, overdue, and quoted and awaiting an answer (the Money overview under Bookings → More → Money is still there).
+- **Costs** are each job's actual costs (the actual cost you put on the lines of a booking's Budget) plus business costs not tied to a job: tap **+ Cost**. Pick a category (gear, software and subscriptions, travel and mileage, insurance, crew, media and storage, marketing, fees, other); Vdex remembers it for that shop or service next time. **📷 Receipt photo** keeps a smaller copy of the photo on this device only: it is never synced or put in a backup.
+- **Set aside for tax** is the rate you type in **More → Budget settings** (and a second one, such as National Insurance or self-employment tax), taken from your profit. Vdex never works out what your rate should be: ask your accountant or tax office. It is a planning estimate, not tax advice, and has nothing to do with the tax you charge on quotes and invoices. The settings also hold when your tax year starts (April in the UK, July in Australia), your mileage rate, monthly limits for each category and the warnings.
+- **Left over this month**: earned, less costs, the tax set aside and what goes to your gear plans.
+- **Gear to save for**: a wish list with a price, a priority and a buy-by date (or a monthly amount). Vdex says what to put aside each month and whether that fits what you usually have left over (the average of the last three months). **Add savings** as you put money by; **Bought it** puts the item in Equipment with its price and date.
+- **Regular and yearly costs**: subscriptions, servicing and your insurance premiums, with what to put aside each month. **Paid it** adds the payment to your costs and starts the next round; if the price went up, Vdex says so.
+- **Mileage**: More → **Log a journey**, at your own rate per mile or kilometre.
+- **Profit by month**, **Most and least profitable jobs** (the quote against what the job cost you), and the **Year in review** against the year before, with **Spreadsheet for the accountant (CSV)**.
+- Gentle warnings when a category reaches 80% of its monthly limit and when a regular cost goes up. Either can be switched off in Budget settings.
 
 ### Quotes and invoices
 
@@ -511,6 +526,7 @@ The spinning drum at the top is how you move between sections: **swipe it** up o
 | **Equipment** | Everything you own, with serial numbers, values, quantities and where each item is, and which shoots each item is booked on. The **Kits** tab saves sets of gear for the jobs you do most (an interview set, a car-shoot set…). Under **⋯ More**, **Import…** brings in the kit list you already keep in a spreadsheet or another app. **Gear list…** makes a list to pack from: whole kits, single items and how many, or the whole inventory, with an Out box and an In box on every line (each kit's **🖨** button makes its own). **Share…** hands the list, a kit or chosen items to a workmate. |
 | **Venues** | Places you shoot: map pin and directions, access and parking notes, nearest hospital, contact, and the rules (tripods, lighting, haze, drones… allowed, needs approval, or not allowed). |
 | **Insurance** | Your policies, claims lines and renewal dates, with a warning if your kit is worth more than it's insured for. |
+| **Budget** | What you earn, spend and keep: payments received, every job's costs and your business costs, the tax to set aside at your own rate, gear to save for, regular costs, mileage and receipts, and a year in review for your accountant. Comes with a licence and works during the free trial. |
 | **Me** | Your details and a QR code that hands your contact card, or your website, to anyone who scans it: they can save you to their phone, or add you to their own Vdex. |
 | **Field** | Sun and golden hour, Polaris finder, white-balance reader, noise meter, range finder. |
 | **TC Notes** | Shoot notes stamped with the camera's timecode, with your script alongside. Links your phone and a laptop so both can take notes. |
@@ -522,11 +538,11 @@ On your phone, press and hold anything you keep in Vdex for three seconds to del
 
 ### Find anything: the search
 
-The magnifier **🔍** at the top of every page, beside the menu, searches everything you keep in Vdex at once: bookings (the project, client, contacts, address, notes, shot list, deliverables, licences, people hired, kit rented and edit days), crew, equipment and kits (serial numbers and where things are, too), venues and their rules, insurance policies, quotes and invoices (by number, client or what is on a line), call sheets, stripboards, and timecode logs with their notes and scripts.
+The magnifier **🔍** at the top of every page, beside the menu, searches everything you keep in Vdex at once: bookings (the project, client, contacts, address, notes, shot list, deliverables, licences, people hired, kit rented and edit days), crew, equipment and kits (serial numbers and where things are, too), venues and their rules, insurance policies, budget costs and journeys, gear to save for and regular costs, quotes and invoices (by number, client or what is on a line), call sheets, stripboards, and timecode logs with their notes and scripts.
 
 - **Type** a name, a place, a serial number, an invoice number or a word from your notes. Capitals and accents don't matter (“zoe” finds Zoë), a phone number can be typed without its spaces, and several words narrow it down: every one of them has to be there, in any order.
 - **Results are grouped by page**, the best match first, with the words you typed marked and a line that shows where they were found. A match in a name or a title comes before a match in notes.
-- **The chips** under the search box (All, Bookings, Crew, Equipment, Venues, Insurance, Money, Call sheets, TC Notes…) keep the results to one page, and each shows how many it has. Only pages that have something in them get a chip.
+- **The chips** under the search box (All, Bookings, Crew, Equipment, Venues, Insurance, Budget, Money, Call sheets, TC Notes…) keep the results to one page, and each shows how many it has. Only pages that have something in them get a chip.
 - **Tap a result** and Vdex opens that booking, person, item, venue, policy, log, quote, invoice or call sheet where it lives. A person, an item or a policy is shown on its own card in its list, outlined for a moment.
 - It all happens on your phone: nothing you type is sent anywhere, and nothing about your searches is saved. What you last typed stays in the search box only until Vdex is closed or locked. Searching changes nothing, so it also works when Vdex is read-only, and while Vdex is locked there is nothing to search.
 
@@ -678,6 +694,20 @@ When a new draft of the script replaces the scenes (**📄 Scenes from a script*
 **Copy colours and Save picture.** **⧉ Copy colours** under a palette copies it as text to paste into a message: its name, scheme and strength, each colour's part, name and code (*Main: Blue-green #21A097*), your note, and its scenes. **🖼 Save picture** makes a picture of it (a PNG file) for the designer, the stylist or the colourist, or to keep with your references: the booking's title, the palette's name, the bar, each colour as a block with its name and code on it, and your note. Both include your note, so read them before you send them on.
 
 **On your other devices.** Palettes are part of the booking, so they are in your backups and on every device you sync. They keep a time of their own, as the stripboard does: a palette made on the phone is not lost because the laptop, not yet in step, changed something else on the booking.
+
+### Budget: what you earn, spend and keep
+
+The **Budget** section (with a licence, and during the free trial) adds up your business for this month, a tax year or all time:
+
+- **Earned** is what clients actually paid you: the payments recorded on your invoices, on the day they arrived. The VAT or sales tax you charged them is left out, because it is not yours. Beside it: what is invoiced and unpaid, overdue, and quoted and awaiting an answer (the Money overview under Bookings → More → Money is still there).
+- **Costs** are each job's actual costs (the actual cost you put on the lines of a booking's Budget) plus business costs not tied to a job: tap **+ Cost**. Pick a category (gear, software and subscriptions, travel and mileage, insurance, crew, media and storage, marketing, fees, other); Vdex remembers it for that shop or service next time. **📷 Receipt photo** keeps a smaller copy of the photo on this device only: it is never synced or put in a backup.
+- **Set aside for tax** is the rate you type in **More → Budget settings** (and a second one, such as National Insurance or self-employment tax), taken from your profit. Vdex never works out what your rate should be: ask your accountant or tax office. It is a planning estimate, not tax advice, and has nothing to do with the tax you charge on quotes and invoices. The settings also hold when your tax year starts (April in the UK, July in Australia), your mileage rate, monthly limits for each category and the warnings.
+- **Left over this month**: earned, less costs, the tax set aside and what goes to your gear plans.
+- **Gear to save for**: a wish list with a price, a priority and a buy-by date (or a monthly amount). Vdex says what to put aside each month and whether that fits what you usually have left over (the average of the last three months). **Add savings** as you put money by; **Bought it** puts the item in Equipment with its price and date.
+- **Regular and yearly costs**: subscriptions, servicing and your insurance premiums, with what to put aside each month. **Paid it** adds the payment to your costs and starts the next round; if the price went up, Vdex says so.
+- **Mileage**: More → **Log a journey**, at your own rate per mile or kilometre.
+- **Profit by month**, **Most and least profitable jobs** (the quote against what the job cost you), and the **Year in review** against the year before, with **Spreadsheet for the accountant (CSV)**.
+- Gentle warnings when a category reaches 80% of its monthly limit and when a regular cost goes up. Either can be switched off in Budget settings.
 
 ### Quotes and invoices
 
