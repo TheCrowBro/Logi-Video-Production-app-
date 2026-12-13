@@ -929,12 +929,19 @@ export class Team {
     // `peek`, where the counter stands, taking nothing, for the admins' list of numbers. The server learns a count, never
     // a document.)
     if (b.y !== undefined && !(isInt(b.y) && b.y >= 2000 && b.y <= 2200)) refuse('bad-request');
-    const key = b.y === undefined ? b.kind : b.kind + ':' + b.y;
-    const cur = (this.one('SELECT n FROM num WHERE kind = ?', key) || { n: 0 }).n;
-    if (b.peek === true) return { n: cur };
-    let n = cur + 1;
-    if (b.set !== undefined) { if (!me.admin) refuse('forbidden'); if (!isInt(b.set) || b.set < cur || b.set > 1e12) refuse('bad-request'); n = b.set; } // where the counter stands: never backwards
+    // (`plain`: with `y`, a number from the team's one counter that is written with year y in it, for a team that shows
+    // the year but does not start again each year. Each year's counter then keeps the highest number written with that
+    // year in either way, and the one counter jumps past it, so turning "Start again at 1 each year" on or off never
+    // writes a number already written. A build from before `plain` sends `y` only for yearly numbers.)
+    if (b.plain !== undefined && (b.plain !== true || b.y === undefined)) refuse('bad-request');
+    const yk = b.y === undefined ? null : b.kind + ':' + b.y, key = b.plain ? b.kind : yk || b.kind;
+    const at = k => (this.one('SELECT n FROM num WHERE kind = ?', k) || { n: 0 }).n;
+    const cur = at(key), floor = b.plain ? at(yk) : 0;
+    if (b.peek === true) return { n: Math.max(cur, floor) };
+    let n = Math.max(cur, floor) + 1;
+    if (b.set !== undefined) { if (!me.admin) refuse('forbidden'); if (!isInt(b.set) || b.set < cur || b.set > 1e12) refuse('bad-request'); n = Math.max(b.set, floor); } // where the counter stands: never backwards
     this.sql.exec('INSERT OR REPLACE INTO num VALUES (?, ?)', key, n);
+    if (b.plain && n > floor) this.sql.exec('INSERT OR REPLACE INTO num VALUES (?, ?)', yk, n);   // (B4c, after review)
     return { n };
   }
 

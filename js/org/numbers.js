@@ -38,6 +38,9 @@ export function parse(bl, kind, text) {
   return m ? { y: m[1] ? Number(m[1]) : null, n: Number(m[2]) } : null;
 }
 
+// What a request names of the year: its counter (yearly numbers), or, for numbers that show the year from the one
+// counter, the year they are written with, so they never meet a number written when the team started again each year.
+const yearKey = (bl, y) => (yearly(bl) ? { y } : bl && bl.numYear ? { y, plain: true } : {});
 const ask = (T, body) => T._.req('number', { body }).then(r => r.n);
 const soft = e => e instanceof ApiError && ['offline', 'timeout', 'busy', 'server', 'not-ready', 'closed', 'read-only'].includes(e.code);
 
@@ -60,7 +63,7 @@ export async function take(T, id, kind) {
   asked.set(k, Infinity);
   const bl = store.db.billing || {}, y = yearOf(doc0.date);
   let n = null;
-  try { n = await ask(T, { kind, ...(yearly(bl) ? { y } : {}) }); } catch (e) { if (!soft(e)) console.warn('org:', e); }
+  try { n = await ask(T, { kind, ...yearKey(bl, y) }); } catch (e) { if (!soft(e)) console.warn('org:', e); }
   asked.set(k, Date.now());
   if (n == null) { later(T, k, true); return; }   // offline: a draft, which takes its number on the next sync
   later(T, k, false);
@@ -111,7 +114,7 @@ export function card(el, T) {
   const look = async () => {
     if (!T.can('money') || !T.can('admin')) return;
     const bl = store.db.billing || {}, y = new Date().getFullYear();
-    for (const k of ['quote', 'invoice']) { try { peeked[k] = await ask(T, { kind: k, peek: true, ...(yearly(bl) ? { y } : {}) }); } catch { /* offline: shown as … */ } }
+    for (const k of ['quote', 'invoice']) { try { peeked[k] = await ask(T, { kind: k, peek: true, ...yearKey(bl, y) }); } catch { /* offline: shown as … */ } }
     draw();
   };
   draw(); look();
@@ -143,7 +146,7 @@ export function formatSheet(T, after = () => {}) {
       const v = now();
       if (next.value !== '') {
         const n = Number(next.value); if (!Number.isInteger(n) || n < 1) { next.focus(); throw said('The next number is a whole number from 1.'); }
-        try { await ask(T, { kind: 'invoice', set: n - 1, ...(yearly(v) ? { y } : {}) }); }
+        try { await ask(T, { kind: 'invoice', set: n - 1, ...yearKey(v, y) }); }
         catch (e) { if (e && e.code === 'bad-request') { next.focus(); throw said('That number has been handed out already: numbers never go back.'); } throw e; }
       }
       store.update(d => { d.billing = { ...(d.billing || {}), quotePrefix: v.quotePrefix, invoicePrefix: v.invoicePrefix, numYear: v.numYear, numYearly: v.numYearly, numPad: v.numPad, updatedAt: Date.now() }; });
