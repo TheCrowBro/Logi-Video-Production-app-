@@ -1476,7 +1476,8 @@ server adds one to a counter and answers it (members with Money only). The prefi
 settings, on the device. Offline, a new document is saved with no number and says "Gets its number when you are
 online"; it cannot be sent or printed until then. The admin sets where the counters start
 (`{ kind, set: n }`, admin only, never backwards). `nextNumber()` in `js/money.js` asks `store.can` and the space
-for this; in the personal space it is as today.
+for this; in the personal space it is as today. B4c (§15.16) adds a year (`y`) for teams whose numbers start again
+each year, `peek`, the admins' format and list, drafts that take their numbers once back online, and void, not delete.
 
 ### 8.8 The outbox, offline edits and refusals
 
@@ -3921,6 +3922,72 @@ stay, written from then on by an admin or member only.
   joining later no longer stops days and requests being written (`t.apprReady`: `plansReady`, or a rule set): it lists
   them as refused, as it does any kind it does not know, and the team's approvals go on (spec 275); before, every request
   and decision stalled, and gate() still put back every move to Confirmed, so nobody could confirm a booking.
+### 15.16 Rate cards, invoice numbering and calendar feeds (B4c, ideas 7 and 17)
+
+Built in three parts, each lazily loaded (spec 50's start-up budget grew by 453 bytes, for the four `logiHook` calls
+in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
+
+- **Rate cards (idea 7; `js/org/rates.js`, `js/org/rates-ui.js`, specs 280, 281).** A kind of its own, `rcard:<id>`,
+  under the Money key (`KINDS.rcard = 'money'`), written only by admins (`ADMIN_KINDS`), listed as `db.rateCards`. A
+  card: name, currency, tax rate and its label, `isDefault` (with `defAt`: of two cards marked default offline, the
+  later mark wins), `clients` (the bookings of a client by that name use it), and up to `RATES.rows` (500) rows, each
+  a crew role (by name), an equipment item (by id) or a category, with day, half day, hour, overtime and kit fee.
+  `shape.js` checks it. An older Vdex refuses a kind it does not know, so rate cards can be made only once every
+  device of the team reads `PLAN_READS` (5, the number B4a and B4b use too: `team.plansReady`); until then the card
+  says so and `space.js` puts back a pushed card. The Team page's **Rate cards** card shows only with Money; members
+  with Money read the cards. A team booking's suggested quote and invoice lines ask `window.logiHook('rate-lines', …)`
+  (js/money.js) and a person hired onto a booking `logiHook('hire-rate', …)` (js/workflow.js): only a team's shell
+  answers, with the client's card (or the default): crew by role, an item by its id or else its category, the kit
+  fee as a line of its own; every figure stays editable. A new quote or invoice asks `logiHook('rate-doc', b, kind)`
+  (js/money.js `editMoney`): the card's tax rate and its label become the document's (still editable; a card with no
+  tax leaves the team's), and when the card's currency is not the one the documents are written in (`£` and `GBP`
+  are the same) a toast says its prices are not converted (`rates.js` `docTerms`). No exchange rates: converting
+  would need a source online and a rate to trust. The personal price list (js/price-list.js) is untouched.
+  Rates can be pasted from a spreadsheet into a card (js/table-read.js, as B2's import reads tables: a row whose name
+  is an item becomes that item's rate, a category a category's, anything else a role's); B2's booking import is not
+  changed, because a booking sheet holds no rates.
+- **Invoice numbering (idea 7; `js/org/numbers.js`, spec 282; §8.7).** The server hands out every number from a
+  counter of the team's; only a device online takes one. Why not ranges or per-device prefixes: they jump between
+  devices, leave every unused range as a gap, and break the plain run clients and accountants expect, while a number
+  is only needed to send a document, which needs a connection anyway. A document made offline is a draft "Gets its
+  number when you are online"; the device remembers it (`vdex-org-numlater:<tid>` in this device's storage) and takes
+  its number at the next sync without being opened. The format is the team's `billing:main` (admins): the prefixes,
+  `numYear` (the year in the number), `numYearly` (start again at 1 each year: the server keeps a counter per kind
+  and year, `y`), `numPad` (3 to 6 digits). A number that shows the year but comes from the one counter names its
+  year too (`{ y, plain: true }`): that year's counter keeps the highest number written with the year either way and
+  the one counter jumps past it, so turning the yearly restart on or off never writes a number twice (a build from
+  before sends `y` only for yearly numbers). The admin's **Number format** sheet moves the next quote and the next
+  invoice number on, never back
+  (the server refuses it). In a team a numbered invoice is never deleted: Delete makes it void (`status: 'Void'`,
+  `voidAt`) and it keeps its number (`logiHook('doc-delete', …)`); Delete on a void one leaves it as it is. The admins' **Quote and invoice numbers** card lists
+  each number with its booking and marks every gap, with why there can be one (a booking deleted or archived, a
+  document deleted before it was sent, or two devices numbering one document at once). `peek` shows the next number
+  without taking it. The server learns only a count (and the year).
+- **Calendar feeds (idea 17; `cloudflare/org/feeds.mjs`, `js/org/feed.js`, specs 283, 284).** The one thing of a team
+  the server keeps readable, because a calendar app cannot open what is sealed. Each person's own, off until they turn
+  it on after a warning they tick (Team page → **My calendar feed**). Their device writes the text (an iCalendar of at
+  most `FEED.events` events and `FEED.bytes`): only their own work (bookings with their crew card, `offboard.js`
+  `cardOf`; hire rows with their address; the bookings shared with a freelancer or guest whose crew names them; their unavailable days from B4b's
+  `availability`, if present), each event "Booked" with its times by default and the calendar named "Vdex: my team
+  work"; the booking's title (and then the team's name), its place, their call time and its notes are each a choice,
+  as are the unavailable days. Timed events are written floating (the booking's own wall-clock times, no zone), so a
+  device in another time zone writes the same instants. The device writes it again only when what it says changes, at
+  most every 30 minutes while the team is open (`watch()`, one per open team, started by the shell on a device that
+  keeps a feed and, through `logiHook('feed-watch')`, as soon as the feed is turned on or renewed there). What it shows
+  is the feed's, kept on its row (`fields`, the ticked names): a write with another choice is refused `conflict` with
+  the feed's own, which the device takes and writes again, so a device with an older choice never writes fields the
+  person turned off; "What it shows…" sets it (`set: true`) and is offered only on a device that has the address
+  (elsewhere only Renew, never a silent renew). Routes: `GET/POST
+  /org/t/:t/feed` (`{ do: 'on' | 'renew' | 'put' | 'off' }`; a member's own only; writes counted against the day and
+  at most `FEED.putsDay` a day, refused `busy-day` with `why`, so the Worker does not hold back the route and Off still
+  answers) and the public `GET /org/cal/:t/:k`, where `k` is 43 characters of a 256-bit random secret shown once to
+  the device and kept by the server only as a SHA-256 hash (`feeds` table: `mid`, `kh`, `text`, `at`, `day`, `n`, `fields`).
+  Served `no-store, private`, `nosniff`, `no-referrer`, `noindex`; at most `FEED.getsHour` and `FEED.getsDay` reads a
+  feed, and a requester asking for addresses that are no feed is stopped after `FEED.missesHour` in an hour (both
+  counted in the Worker's memory, as router.mjs counts). Renew replaces the hash (the old address stops at once); Off
+  deletes the row; leaving, removal or a guest's lapse deletes it in the same transaction (`feedForget`), and the team's deletion
+  deletes every feed at once; a feed whose member is not in the team is deleted when read. With `ORG` unset the
+  address answers 503 like every `/org` address. Disclosed in org-privacy.html (`cal-feed`, `t-feeds`; spec 80).
 
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
@@ -4117,6 +4184,23 @@ written (two with its index), at most 200 a freelancer; and for an admin's push 
 §15.15) a look-up by key, written only when the record's freelancer changes (the same +0.01 at the caps). Usual +0.00 (about 0.74); paid at its caps with every item of
 the day a freelancer's +0.01 (about 40, against about 83 it pays); paid worst, every item of the day a refused claim,
 +1.21 (about 41, against about 83 it pays); heavy worst for writes +1.29 (about 757, against about 1,750 it pays).
+What B4c adds (recalculated 12 December 2026 with the same prices; one team among a thousand):
+
+- **Rate cards (idea 7, §15.16)**: records of the team like any other (`rcard:`, under Money), in ordinary pushes
+  within the day's write budget; offering a rate is worked out on the device. +0.00.
+- **Quote and invoice numbers (idea 7, §15.16)**: one counted request of the team's day for each number (POST
+  `…/number`: one row read, one written; a team whose numbers start again each year keeps one more row a kind and
+  year). Bounded by the day's requests; at 2,000 numbers a day it is a few cents of rows.
+- **Calendar feeds (idea 17, §15.16)**: a person's device writes their feed at most `FEED.putsDay` (48) times a day,
+  each a counted request of the day and at most `FEED.bytes` (256 KiB) kept; the public address is not counted
+  against the day, so it is bounded per feed instead: at most `FEED.getsHour` (60) reads an hour and `FEED.getsDay`
+  (600) a day, each one Worker request, one object request (3 rows read) and two log events. Usual +0.00 (4 feeds
+  read hourly, about 0.74); paid at its caps with 10 feeds at their limits about 40.30 (from about 39.84), against
+  about 83 it pays; heavy worst with 210 feeds at their limits, for reads about 115 (from about 105) and for writes
+  about 766 (from about 756), against about 1,750; an unpaid team's 14-day life with 10 feeds at their limits about
+  2.69 (from about 2.50). A team's feeds hold at most 2.5 MB with 10 people and 52.5 MB with 210. A requester asking
+  for addresses that are no feed is stopped after `FEED.missesHour` (20) in an hour in each running copy of the
+  Worker; across copies the Cloudflare rate-limiting rule on `/org/*` bounds them.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

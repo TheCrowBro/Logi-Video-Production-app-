@@ -26,6 +26,7 @@ import { PROTO_V, ORG_TERMS_VERSION, PREFIX, QUOTA, LIMITS, seatsOf } from '../.
 import { modeOf, appsOf, ready, reply, no, Refusal, refuse, team, readTicket, stubOf } from './secrets.mjs';
 import { TABLE, match, requester, crossSite, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal, busyKnown, busyNoted } from './router.mjs';
 import { digestOff } from './digest.mjs';
+import { calFeed } from './feeds.mjs'; // (B4c: a calendar feed's public address)
 import { bearer, checkSite, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
 import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
 export { Team } from './team.mjs';
@@ -114,6 +115,7 @@ const TEAM_OPS = {
   shares: { op: 'shares', q: ['since', 'all'] }, // (B2: shares.mjs)
   reseal: { op: 'reseal' }, // (B2: shares.mjs)
   activity: { op: 'activity', q: ['before', 'limit'] }, // (B2: activity.mjs)
+  feed: { op: 'feed' }, // (B4c: feeds.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');
@@ -173,6 +175,7 @@ export async function handleOrg(request, env, ctx) {
     let res;
     if (name === 'admin') res = await hooks.routes.admin(request, env, ctx, info); // signed with the owner's key, as /licence/admin: S2 checks it
     else if (name === 'live') res = await live(request, env, params, url, who);
+    else if (name === 'cal') res = await calFeed(request, env, params, who); // (B4c: counted per feed, and per requester for addresses that are none)
     else if (route.needs === 'open') {
       openLimit(who);
       if (name === 'authStart') res = await authStart(request, env, ctx, who);

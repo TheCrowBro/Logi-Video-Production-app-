@@ -69,6 +69,9 @@ export const team = {
       outside() ? null : templateSlot(T, offs),
       availSlot(T, offs),
       apprSlot(T, offs),
+      outside() ? null : rateSlot(T, offs),   // (B4c: rate cards, only with Money)
+      outside() ? null : numberSlot(T, offs),   // (B4c: quote and invoice numbers, the admins')
+      outside() ? null : feedSlot(T, offs),   // (B4c: my calendar feed, everyone's own)
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -162,6 +165,30 @@ function availSlot(T, offs) {
 function apprSlot(T, offs) {
   const el = h('div', { class: 'org-appr-slot', 'data-part': 'approvals' });
   if (T.me.role !== 'guest') import('../org/approvals.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Rate cards (B4c, idea 7: js/org/rates-ui.js), fetched only when the Team page opens; the card shows nothing on a device
+// that holds no Money.
+function rateSlot(T, offs) {
+  const el = h('div', { class: 'org-rate-slot', 'data-part': 'rates' });
+  import('../org/rates-ui.js').then(r => { offs.push(r.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Quote and invoice numbers (B4c, idea 7: js/org/numbers.js), fetched only when the Team page opens; shown to admins with
+// Money.
+function numberSlot(T, offs) {
+  const el = h('div', { class: 'org-num-slot', 'data-part': 'numbers' });
+  import('../org/numbers.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// My calendar feed (B4c, idea 17: js/org/feed.js), fetched only when the Team page opens; everyone's own, off until they
+// turn it on.
+function feedSlot(T, offs) {
+  const el = h('div', { class: 'org-feed-slot', 'data-part': 'feed' });
+  import('../org/feed.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

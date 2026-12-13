@@ -28,7 +28,7 @@ import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith, SEND, sendDefaults } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS, GEAR_READS } from './proto.js';   // Make smaller (§9.6.1)
-import { PLAN_READS } from './proto.js';   // projects and templates (B4a, ideas 5 and 13), availability and approvals (B4b, ideas 2 and 3)
+import { PLAN_READS } from './proto.js';   // projects and templates (B4a, ideas 5 and 13), availability and approvals (B4b, ideas 2 and 3), rate cards (B4c, idea 7)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign, keepRows } from './split.js';
 import { merge3, MergeError } from './merge3.js';
@@ -48,8 +48,8 @@ const ringIn = kept => Object.fromEntries(Object.entries(kept || {}).map(([s, r]
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
 // Every admin's and member's device of the team reads an item's money part (GEAR_READS; B3, idea 15)?
 const gearReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= GEAR_READS));
-// …and the team's projects and templates (PLAN_READS; B4a, ideas 5 and 13; B4b: a person's days and approvals)? Until then none is written: an older Vdex would refuse the kind.
-const PLAN_KINDS = ['project', 'ttpl', 'avail', 'appr'];   // (ttpl: the team's templates, with their money part, B4a idea 13)
+// …and the team's projects and templates (PLAN_READS; B4a, ideas 5 and 13; B4b: a person's days and approvals; B4c: rate cards)? Until then none is written: an older Vdex would refuse the kind.
+const PLAN_KINDS = ['project', 'ttpl', 'avail', 'appr', 'rcard'];   // (ttpl: the team's templates, with their money part, B4a idea 13)
 // Once the team's approval rule is set (team:main `approve`), a person's days and approvals stay writable when a device on
 // an older Vdex joins later (B4b review): it lists them as refused, as it would any kind it does not know, and the
 // team's approvals go on instead of stalling for everyone until that device updates. (t.apprReady; avail and appr only.)
@@ -181,7 +181,7 @@ function makeTeam(x) {
     // Only once every admin's and member's device of the team says it reads them (B2, December; shares.js).
     // May an item's maintenance costs be written (gmoney, B3 idea 15)? Only once every admin's and member's device says it reads them.
     get gearReady() { return gearReady(x); },
-    get plansReady() { return plansReady(x); },   // (projects, templates, a person's days and approvals may be written: B4)
+    get plansReady() { return plansReady(x); },   // (projects, templates, a person's days, approvals and rate cards may be written: B4)
     get apprReady() { return plansReady(x) || plansKept(x); },   // (a person's days and approvals once the rule is set: B4b review)
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
     // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].

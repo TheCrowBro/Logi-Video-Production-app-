@@ -27,6 +27,7 @@ import { shareOps } from './shares.mjs';
 import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
 import { freelancerMay, fownForget, fownGive, FOWN_MAX } from './fown.mjs'; // what a freelancer may write (B4b)
+import { feedOps, feedForget } from './feeds.mjs'; // a person's own calendar feed (B4c, idea 17)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -527,6 +528,7 @@ export class Team {
           tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', body.mid); this.dropShares(body.mid); });
           after.push(() => this.bye(a => a.mid === body.mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: 'removed' }));
+          tx.push(() => feedForget(this, body.mid)); // (their calendar feed goes with them, as a removed member's: B4c, after review)
         } else if (op === 'uninvite' || op === 'lapse') {
           const m = st.members[body.mid];
           if (op === 'lapse' && !(t > m.exp)) refuse('bad-entry', { why: 'time' }); // the server's own clock is past it too
@@ -566,6 +568,7 @@ export class Team {
           tx.push(() => { for (const did of dids) this.dropDevice(did, n); for (const tb of ['joins', 'reads', 'unread']) this.sql.exec('DELETE FROM ' + tb + ' WHERE mid = ?', mid); fownForget(this, mid); this.dropShares(mid); }); // (their read marks and kept counts go with them, and what was shared with them: B2)
           after.push(() => this.bye(a => a.mid === mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: op === 'remove' ? 'removed' : 'left' }));
+          tx.push(() => feedForget(this, mid)); // (their calendar feed goes with them: B4c, feeds.mjs)
         } else if (op === 'pages') {
           const m = st.members[body.mid], nm = next.members[body.mid], lost = scopesFor(m.role, m.pages, m.chat).filter(sc => !scopesFor(nm.role, nm.pages, nm.chat).includes(sc)), ids = [...Object.keys(m.devices), 'link:' + body.mid];
           // A change of role (B2): a guest made anything else takes a seat; anyone made a guest is one of the few.
@@ -929,10 +932,23 @@ export class Team {
     if (b.kind !== 'quote' && b.kind !== 'invoice') refuse('bad-request');
     if (!me.scopes.includes('money')) refuse('forbidden');
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
-    const cur = (this.one('SELECT n FROM num WHERE kind = ?', b.kind) || { n: 0 }).n;
-    let n = cur + 1;
-    if (b.set !== undefined) { if (!me.admin) refuse('forbidden'); if (!isInt(b.set) || b.set < cur || b.set > 1e12) refuse('bad-request'); n = b.set; } // where the counter stands: never backwards
-    this.sql.exec('INSERT OR REPLACE INTO num VALUES (?, ?)', b.kind, n);
+    // (B4c, idea 7: `y`, a year, for a team whose numbers start again at 1 each year: a counter of its own for that year;
+    // `peek`, where the counter stands, taking nothing, for the admins' list of numbers. The server learns a count, never
+    // a document.)
+    if (b.y !== undefined && !(isInt(b.y) && b.y >= 2000 && b.y <= 2200)) refuse('bad-request');
+    // (`plain`: with `y`, a number from the team's one counter that is written with year y in it, for a team that shows
+    // the year but does not start again each year. Each year's counter then keeps the highest number written with that
+    // year in either way, and the one counter jumps past it, so turning "Start again at 1 each year" on or off never
+    // writes a number already written. A build from before `plain` sends `y` only for yearly numbers.)
+    if (b.plain !== undefined && (b.plain !== true || b.y === undefined)) refuse('bad-request');
+    const yk = b.y === undefined ? null : b.kind + ':' + b.y, key = b.plain ? b.kind : yk || b.kind;
+    const at = k => (this.one('SELECT n FROM num WHERE kind = ?', k) || { n: 0 }).n;
+    const cur = at(key), floor = b.plain ? at(yk) : 0;
+    if (b.peek === true) return { n: Math.max(cur, floor) };
+    let n = Math.max(cur, floor) + 1;
+    if (b.set !== undefined) { if (!me.admin) refuse('forbidden'); if (!isInt(b.set) || b.set < cur || b.set > 1e12) refuse('bad-request'); n = Math.max(b.set, floor); } // where the counter stands: never backwards
+    this.sql.exec('INSERT OR REPLACE INTO num VALUES (?, ?)', key, n);
+    if (b.plain && n > floor) this.sql.exec('INSERT OR REPLACE INTO num VALUES (?, ?)', yk, n);   // (B4c, after review)
     return { n };
   }
 
@@ -1187,6 +1203,7 @@ export class Team {
     for (const table of ['wraps', 'refused', 'recs', 'rooms', 'msgs', 'reads', 'unread', 'files', 'joins', 'mailq', 'tickets', 'events', 'arch', 'num', 'roomv', 'keepnote', 'digest', 'shares']) this.sql.exec('DELETE FROM ' + table); fownForget(this);   // (what freelancers made, B4b: fown.mjs)
     forgetChecks(this); // what the weekly licence check kept
     this.actForget(); // the activity log (activity.mjs)
+    feedForget(this); // every calendar feed (B4c: feeds.mjs)
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
@@ -1334,3 +1351,4 @@ Object.assign(Team.prototype, shareOps); // (B2: shares.mjs)
 Object.assign(Team.prototype, digestOps);
 // The admin activity log (B2, idea 9): GET/POST …/activity, the entries that come with writes, and the alarm's part, in activity.mjs.
 Object.assign(Team.prototype, actOps);
+Object.assign(Team.prototype, feedOps); // (B4c: feeds.mjs)

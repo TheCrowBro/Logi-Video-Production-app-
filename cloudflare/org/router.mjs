@@ -2,7 +2,7 @@
 // counted in the Worker's own memory (docs/organisations-design.md §10.2, §10.8, §10.10). The Meter is one object, so
 // ordinary requests never ask it: these counts live here, in each copy of the Worker, and a count lost when a copy is
 // put away errs toward allowing.
-import { PREFIX, ROUTES, LIMITS } from '../../js/org/proto.js';
+import { PREFIX, ROUTES, LIMITS, FEED } from '../../js/org/proto.js';
 import { now, dayOf, untilTomorrow, limit, Refusal, refuse } from './secrets.mjs';
 
 /* ----------------------------------------------------- paths ----------------------------------------------------- */
@@ -31,8 +31,10 @@ export const TABLE = {
   shares: R(['GET', 'POST'], 'team', { max: LIMITS.pushBytes * 1.4 + 64 * 1024 }), // (B2: shares.mjs)
   reseal: R(['POST'], 'team', { max: LIMITS.pushItems * LIMITS.messageSealed * 1.4 + 64 * 1024 }), // (B2: shares.mjs, a booking's messages under its room's key)
   activity: R(['GET', 'POST'], 'team', { max: 2 * MiB }), // (B2: activity.mjs; POST: an admin device's boxes of the key)
+  feed: R(['GET', 'POST'], 'team', { max: FEED.bytes * 1.2 + 4096 }), cal: R(['GET', 'HEAD'], 'feed'), // (B4c: feeds.mjs; cal: a calendar app, by the feed's secret address)
 };
 const PARAM = { t: 't_[A-Za-z0-9_-]{22}', mid: 'm_[A-Za-z0-9_-]{16}', fid: '[A-Za-z0-9_-]{1,64}', i: '\\d{1,3}', room: 'g|[bd]\\.[A-Za-z0-9_-]{22}' }; // General, a booking's room, a department's (B2)
+PARAM.k = '[A-Za-z0-9_-]{' + FEED.key + '}'; // (a calendar feed's secret: B4c)
 const COMPILED = Object.keys(ROUTES).map(name => {
   const keys = [], re = new RegExp('^' + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => { keys.push(k); return '(' + PARAM[k] + ')'; }) + '$');
   return { name, re, keys };

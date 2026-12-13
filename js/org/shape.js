@@ -8,6 +8,7 @@
 // it. A new field type in a form goes into the tables in the same commit.
 import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND, PROJECT, TEMPLATE_KINDS } from './proto.js';
 import { AVAIL, APPROVE } from './proto.js';   // (B4b: availability and approvals)
+import { RATES } from './proto.js';   // (B4c: rate cards)
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -162,6 +163,15 @@ KIND.appr = kind({ id, what: v => APPROVE.what.includes(v), ref: str(128), mid: 
 Object.assign(KIND.team.fields, { approve: obj({ who: v => APPROVE.who.includes(v), what: v => Array.isArray(v) && v.length <= APPROVE.what.length && v.every(w => typeof w === 'string' && w.length <= 40) }) });
 Object.assign(KIND.billing.fields, { approveOver: num });
 Object.assign(KIND.booking.fields, { approval: or(nil, str(128)) });
+
+// Rate cards (B4c, idea 7: js/org/rates.js), under the Money key. A card: its name, currency and tax, whether it is the
+// team's default (the newest `defAt` wins where two were marked offline), the clients it is for, and its rows, each
+// pricing a crew role (by name), an equipment item (by id) or a category (by name) by the day, half day, hour, overtime
+// hour and kit fee. Kept apart for a clean merge.
+const rateRow = { what: v => RATES.what.includes(v), ref: str(128), label: line, ...Object.fromEntries(RATES.units.map(u => [u, num])) };
+KIND.rcard = kind({ id, name: v => str(RATES.name)(v) && v.trim() !== '', currency: str(20), tax: num, taxLabel: str(40), isDefault: flag, defAt: stamp,
+  clients: v => Array.isArray(v) && v.length <= RATES.clients && v.every(c => typeof c === 'string' && c.length <= 200),
+  rows: rows(rateRow, { max: RATES.rows, ided: true }), notes: text, by: str(128), updatedAt: stamp }, ['id', 'name']);
 
 // check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
 // the field that did not pass (for the Problems list; never shown as a reason to trust anything).

@@ -474,6 +474,28 @@ they wait for it to open.
   it is. Only the parts Vdex's own sheets offer can be ticked: prices,
   rates, budgets, quotes, invoices and kit values are never sent. The setting is sealed in the team's main record like
   its name, read by every member; members cannot change it. Outside a team nothing changes.
+- **Rate cards** (Team page → **Rate cards**, the admins'; seen only by those with Money): the team's prices for
+  each crew role and each item or category of equipment (day, half day, hour, overtime, kit fee), with currency and
+  tax rate; one card is the default, others are for clients by name. A team booking's suggested quote and invoice
+  lines, and a person hired onto a booking, start from the client's card (or the default), and a new quote or
+  invoice takes the card's tax rate and name; a card in another currency than your documents is pointed out (its
+  prices are not converted). Every figure stays editable. Rates can be pasted from a spreadsheet. The personal price list is not changed. Rate cards can be made
+  once every device in the team has the newest Vdex.
+- **Quote and invoice numbers** (Team page → **Quote and invoice numbers**, the admins' with Money): each number is
+  handed out by the team's server, so no two devices use the same one; a document made offline is a draft that takes
+  its number when that device is back online. **Number format** sets the prefix, the year, whether numbers start
+  again each year, the digits and where the next number starts (never lower). In a team a numbered invoice is never
+  deleted: Delete makes it void and it keeps its number; the list marks each gap, with why. The server learns only a
+  count.
+- **My calendar feed** (Team page, everyone's own): a private address Google, Apple or Outlook calendar can subscribe
+  to, with the person's own team work. It is the one thing of a team the server keeps readable, so it is off until
+  the person turns it on after a warning; by default each event says just "Booked" with its times, and the title,
+  place, call time, notes and unavailable days are each their choice, the same on all their devices. Times are the
+  bookings' own, wherever the phone is. A freelancer's or guest's feed has only the shared bookings they are crewed on.
+  Renew makes a new address (the old one stops);
+  Turn off deletes it; it is deleted when they leave or are removed, or the team is deleted. Each feed is read at most
+  60 times an hour and 600 a day, written at most 48 times a day, 256 KiB at most. No one else, admins included, can
+  turn it on or see its address.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
   booking goes to the member you choose, then they are removed with every device, and the keys they
   held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.

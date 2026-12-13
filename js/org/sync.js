@@ -584,7 +584,7 @@ const dueDay = (months = BILLING.archiveMonths) => { const d = new Date(); retur
 export function assemble(team) { return doAssemble(wire(team)); }
 function doAssemble(x) {
   const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [], legacy = [];
-  for (const list of Object.keys(LIST_KIND)) if (!Array.isArray(fresh[list])) fresh[list] = [];   // (lists only a team has: projects and templates, B4a; availability and approvals, B4b)
+  for (const list of Object.keys(LIST_KIND)) if (!Array.isArray(fresh[list])) fresh[list] = [];   // (lists only a team has: projects and templates, B4a; availability and approvals, B4b; rate cards, B4c)
   if (scopes.length) x.lastScopes = scopes;
   const eff = rid => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok && r.body ? r.body : null; };
   x.rule = archiveRule(eff('team:main')); const limit = dueDay(x.rule.months); // the team's archive rule (idea 23): when a booking leaves the lists

@@ -72,6 +72,8 @@ export const ROUTES = freeze({
   keep: '/t/:t/keep',                   // GET   how long the team keeps chat, files and archived notes; POST admin, signed: sets it (B1)
   activity: '/t/:t/activity',           // GET   admin: the activity log, a page of sealed entries; POST admin: the activity key, sealed for admin devices (B2, idea 9)
   end: '/t/:t/end',                     // POST  admin: delete the team
+  feed: '/t/:t/feed',                   // GET   this member's calendar feed: on or off; POST { do: 'on' | 'renew' | 'put' | 'off' } (B4c, idea 17)
+  cal: '/cal/:t/:k',                    // GET   a member's calendar feed, for a calendar app: text the member's own device wrote, by its secret address (B4c)
 });
 export const route = (name, params = {}) => PREFIX + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => encodeURIComponent(String(params[k])));
 // What the service worker and the Worker's asset rule leave to the server (tools/site-files.mjs WORKER_ROUTES).
@@ -111,6 +113,7 @@ export const KINDS = freeze({
   tmoney: 'money',     // tmoney:<ttpl id> a template's quote, budget and hired people's rates (B4a, idea 13; PLAN_READS)
   avail: 'team',       // avail:<mid>  a person's own days: busy or free, and what only admins read sealed in it (B4b, idea 2; PLAN_READS)
   appr: 'team',        // appr:<id>    an approval asked for, and each step of it signed (B4b, idea 3; PLAN_READS)
+  rcard: 'money',      // rcard:<id>    a rate card: day, half day, hour, overtime and kit fee per role, item or category (B4c, idea 7; PLAN_READS)
   policy: 'insurance', // policy:<id>
   log: 'tcnotes',      // log:<id>   a timecode log with its notes and script
 });
@@ -118,9 +121,9 @@ export const PAGE_KINDS = freeze(Object.fromEntries(PAGES.map(p => [p, Object.ke
 export const scopeOfKind = kind => KINDS[kind] || null;
 export const scopeOfRid = rid => scopeOfKind(String(rid).split(':')[0]);
 // Kinds only an admin's device may write (the server cannot read a kind: every reader checks this, §8.3).
-export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist']);
+export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist', 'rcard']); // (rcard: the team's rate cards, B4c)
 // The store's lists and settings, and the kind each becomes (js/store.js blank()).
-export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', projects: 'project', teamTemplates: 'ttpl', availability: 'avail', approvals: 'appr' }); // (projects, teamTemplates: the team's only, B4a; availability, approvals: B4b)
+export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', projects: 'project', teamTemplates: 'ttpl', availability: 'avail', approvals: 'appr', rateCards: 'rcard' }); // (projects, teamTemplates: the team's only, B4a; availability, approvals: B4b; rateCards: B4c)
 export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:main', priceList: 'pricelist:main', profile: 'team:profile' });
 // Money split out of a record (§8.2). `fields` leave the core record; `rows` name the fields that leave each row of a
 // list inside it (matched by the row's id).
@@ -169,8 +172,8 @@ export const ROOM_READS = 3;
 // log, MONEY_SPLIT.gear). An older Vdex refuses a kind it does not know, so a cost is written only once every admin's and
 // member's device of the team says it reads it (space.js gearReady); until then a log entry has no cost.
 export const GEAR_READS = 4;
-// …then this (B4, ideas 2, 3, 5 and 13): B4a's projects (`project:<id>`) and templates (`ttpl:<id>`, with their money part
-// `tmoney:<id>`), and B4b's people's days (`avail:<mid>`) and approvals (`appr:<id>`). An older Vdex refuses a kind it does not know, so none is written until every admin's and member's
+// …then this (B4, ideas 2, 3, 5, 7 and 13): B4a's projects (`project:<id>`) and templates (`ttpl:<id>`, with their money part
+// `tmoney:<id>`), and B4b's people's days (`avail:<mid>`) and approvals (`appr:<id>`), and B4c's rate cards (`rcard:<id>`, under the Money key). An older Vdex refuses a kind it does not know, so none is written until every admin's and member's
 // device of the team says it reads them (space.js plansReady); a booking's `projectId` is a field an older Vdex lets
 // through and keeps.
 export const PLAN_READS = 5;
@@ -185,6 +188,15 @@ export const AVAIL = freeze({ kinds: ['unavailable', 'hold', 'available', 'off']
 // the amount of `costs` is money: billing:main `approveOver`), who approves (`who`: any admin, or the department's lead,
 // team:main depts[].lead), and the steps of one, each signed by its writer's device (SIGN.appr).
 export const APPROVE = freeze({ what: ['confirm', 'timeoff', 'costs', 'gear'], who: ['admin', 'lead'], ops: ['ask', 'yes', 'no', 'withdraw'], note: 500, steps: 50 });
+// A rate card (B4c, idea 7: js/org/rates.js): what each row prices (a crew role by its name, an equipment item by its id,
+// or a category of equipment by its name), the rates a row may carry (day, half day, hour, overtime hour, kit fee), and
+// how much a card holds. One card is the team's default; others name the clients they are for.
+export const RATES = freeze({ what: ['role', 'gear', 'cat'], units: ['day', 'half', 'hour', 'ot', 'kit'], rows: 500, clients: 200, name: 80 });
+// A person's own calendar feed (B4c, idea 17: js/org/feed.js, cloudflare/org/feeds.mjs): an address with a long random
+// secret (`key` b64u characters) that a calendar app subscribes to. The person's own device writes its text, readable,
+// on the team's server: at most `bytes`, `putsDay` writes a day; the server serves it `getsHour` and `getsDay` times
+// per feed, and a requester that asks for addresses that are no feed is stopped after `missesHour` in an hour.
+export const FEED = freeze({ key: 43, bytes: 256 * 1024, putsDay: 48, getsHour: 60, getsDay: 600, missesHour: 20, events: 1000, fields: ['title', 'place', 'call', 'notes', 'holds'] });
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
