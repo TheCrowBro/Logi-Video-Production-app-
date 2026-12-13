@@ -3760,9 +3760,8 @@ request:
   Money what was quoted and invoiced (js/money.js `totals`; a void invoice is not invoiced). A cancelled booking counts for none of them.
 - **Edit** (name, client, status, colour as named radio buttons, notes, links) and **Delete** (its bookings stay, in no
   project). **Archive the project…** sets its status to Archived and offers to archive its bookings too: each is marked
-  Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each,
-  except a booking still before Confirmed where moving past it needs approval (§15.15), which the summary lists as left
-  alone, "needs approval";
+  Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each
+  (archiving never needs approval: §15.15, an owner's decision);
   **Only the project** leaves them as they are. The 12-month archive (§14) stays the Archive card's.
 - **From the booking.** The booking editor asks the shell for its fields (`window.logiHook('booking-fields', b)`, one
   call in `js/pages/bookings.js`, 84 start-up bytes: spec 50's `START_BYTES` and spec 134's BASE raised with a note);
@@ -3880,11 +3879,18 @@ stay, written from then on by an admin or member only.
   admin, or the department's lead, `depts[].lead`, B2's departments; an admin may always). The amount is money:
   billing:main `approveOver`, so only devices holding Money know it, and they ask for it (a device without Money cannot
   see the costs and is not asked about them). On a device with Money every way of moving such a booking past Confirmed
-  is put back until approved (the editor, a stage tab, a bulk change: `gate`; a bulk change or a project's archive asks
+  is put back until approved (the editor, a stage tab, a bulk change: `gate`; a bulk change asks
   first, `held` through `T._.apprHeld`, and lists such a booking as left alone, "needs approval", never as done); one moved on a device without Money is
   shown there as set without approval, "its costs are above your team's amount" (spec 275). No flag of it goes into the
   booking's team-readable part: a freelancer the booking is shared with would learn something of its money. So costs
   approval holds only where Money is held, and is shown, not stopped, otherwise.
+- **Archived never needs approval** (an owner's decision, spec 293), as Cancelled never does: from the editor, a stage
+  tab, a bulk change or a project's archive sheet a booking moves to Archived at once (`FREE` in approvals.js; bulk's
+  Archive asks `held` nothing). So the rule cannot be got round, a booking archived without passing approval (no
+  approved request of its own, not `kept`: `passed`) counts as before Confirmed: bringing it back to Confirmed or past
+  it asks (the editor offers Ask for approval, `from: 'Archived'`), and `gate` puts it back to Archived until approved.
+  One archived from past Confirmed is marked `approval: 'kept'` as it is written, so it may come back freely and an
+  approval it named is not carried out on it again. An archived booking is never listed as set without approval.
 - **A request** is a record of its own, `appr:<id>` under the team's key: `{ id, what, ref, mid, dept, want, from, about,
   steps: [{ id, op, mid, did, at, note, hn, sig }] }`. `ref` names the booking or the time-off span; no title is in it,
   and no sign of money: a booking's request is `what: 'confirm'` whether the stage or its costs asked for it (a freelancer

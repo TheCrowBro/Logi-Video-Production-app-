@@ -610,8 +610,7 @@ they wait for it to open.
   project…**) or from the project (**Add bookings…**). A project's sheet shows its bookings in date order, who and what
   is on which day, and its totals: days, crew days, and what was quoted and invoiced (void invoices left out) only on a
   device with Money.
-  **Archive the project…** offers to mark its bookings Archived too (where moving a booking past Confirmed needs
-  approval, one still before Confirmed is left as it is and listed as needing approval: edit it to ask). Projects appear only once every device in the team
+  **Archive the project…** offers to mark its bookings Archived too (archiving never needs approval). Projects appear only once every device in the team
   runs a Vdex that reads them (until then the card says so). A freelancer or guest shared a booking in a project sees
   the project's name and colour with it, nothing more (the privacy notice says so: projects).
 - **Templates** (Team page → Templates; the admin and members with Bookings). Make one from a booking's page (**Make a
@@ -640,7 +639,9 @@ they wait for it to open.
   Approvals card of whoever holds Money as set without approval). Choose who approves: any admin, or the department's lead (set each department's lead there).
   Equipment marked "needs approval" is not built yet. When someone asks, approvers see a count on the Approvals card and
   a notice on their device (no email); **Approve** or **Decline** with a note. Until it is approved the booking stays
-  at its stage before and shows **Waiting for approval**; time off counts as busy only once approved. The person who
+  at its stage before and shows **Waiting for approval**. Moving a booking to Archived (or Cancelled) never needs
+  approval, from anywhere; but a booking archived before it was approved needs approval to come back to Confirmed or
+  later; time off counts as busy only once approved. The person who
   asked can **Withdraw**. Each step is signed by the device that took it and kept as the request's **History**. Nobody
   approves their own request, unless they are the only admin (it says so). A Vdex too old to know approvals cannot be
   stopped from setting a booking to Confirmed: every newer device shows such a booking on the Approvals card (**Keep it**
