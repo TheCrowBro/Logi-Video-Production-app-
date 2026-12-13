@@ -190,7 +190,7 @@ ${feature('Yours, and in sync', 'No account: your information stays on your own 
 const budget = page('Budgie Budget', `
 <div class="hero"><img src="icon.png" alt=""><div><h1>Budgie Budget</h1><p>A private household budget for two people.</p>${chips([['Available now', 'ok'], 'Free', 'Browser', 'Android', 'Windows', 'Mac'])}</div></div>
 <p>Budgie Budget (once Family Budget, and just <i>Budgie</i> on a phone) shows where a household's money goes: income and spending for the month, what's left over, and where you could save. Bring in your bank statements, plan for the things you want to buy, and save it to a file of your own, on your computer or in Google Drive so both of you share the same numbers.</p>
-<div class="btns"><a class="btn" href="${BUDGET}">Open Budgie Budget</a><a class="btn alt" href="${BUDGET_DL}Family-Budget-Setup.exe">Download for Windows</a><a class="btn alt" href="${BUDGET_DL}Family-Budget.dmg">Download for Mac</a></div>
+<div class="btns"><a class="btn" href="${BUDGET}">Open Budgie Budget</a><a class="btn alt" href="${BUDGET_DL}Budgie-Budget-Setup.exe">Download for Windows</a><a class="btn alt" href="${BUDGET_DL}Budgie-Budget.dmg">Download for Mac</a></div>
 <p class="note">Free. To look around first, open it and tap <i>Try it with sample data first</i>: every screen fills with realistic sample data.</p>
 <div class="shots"><img src="shot-home.jpg" alt="Home: safe to spend for the rest of the month, income, spending and the last 12 months"><img src="shot-bills.jpg" alt="Bills: repeating charges found automatically, and the next 30 days"><img src="shot-plans.jpg" alt="Plans: saving up for a future purchase and for yearly costs"><img src="shot-spending.jpg" alt="Spending: every purchase, by month, category and person"></div>
 <h2>What it does</h2>
@@ -211,7 +211,7 @@ ${feature('Import, save and share', 'Bring in PDF statements and CSV downloads f
 <h2>Get started</h2>
 <ol class="steps">
 <li><b>Open Budgie Budget</b> at <a href="${BUDGET}">thecrowbro.github.io/BudgetApp</a> in any browser. On Android, install it as an app from Chrome.</li>
-<li><b>Or download the desktop app</b> for <a href="${BUDGET_DL}Family-Budget-Setup.exe">Windows</a> or <a href="${BUDGET_DL}Family-Budget.dmg">Mac</a>. The installers aren't code-signed yet: on Windows, at "Windows protected your PC", click <b>More info → Run anyway</b>; on a Mac, the first time, open <b>System Settings → Privacy &amp; Security</b> and click <b>Open Anyway</b>. The desktop app keeps its own data, separate from the browser; link the same Drive file to share. Budgie Budget was called Family Budget until version 1.7.0: on a Mac, once the new app is installed you can delete the old <i>Family Budget</i> app, and your budget carries over.</li>
+<li><b>Or download the desktop app</b> for <a href="${BUDGET_DL}Budgie-Budget-Setup.exe">Windows</a> or <a href="${BUDGET_DL}Budgie-Budget.dmg">Mac</a>. The installers aren't code-signed yet: on Windows, at "Windows protected your PC", click <b>More info → Run anyway</b>; on a Mac, the first time, open <b>System Settings → Privacy &amp; Security</b> and click <b>Open Anyway</b>. The desktop app keeps its own data, separate from the browser; link the same Drive file to share. Budgie Budget was called Family Budget until version 1.7.0: on a Mac, once the new app is installed you can delete the old <i>Family Budget</i> app, and your budget carries over.</li>
 <li><b>Import a statement</b>, or tap <i>Try it with sample data first</i> to look around.</li>
 </ol>
 <h2 id="privacy">Privacy</h2>
