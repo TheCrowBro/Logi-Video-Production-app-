@@ -477,8 +477,9 @@ they wait for it to open.
 - **Rate cards** (Team page → **Rate cards**, the admins'; seen only by those with Money): the team's prices for
   each crew role and each item or category of equipment (day, half day, hour, overtime, kit fee), with currency and
   tax rate; one card is the default, others are for clients by name. A team booking's suggested quote and invoice
-  lines, and a person hired onto a booking, start from the client's card (or the default); every figure stays
-  editable. Rates can be pasted from a spreadsheet. The personal price list is not changed. Rate cards can be made
+  lines, and a person hired onto a booking, start from the client's card (or the default), and a new quote or
+  invoice takes the card's tax rate and name; a card in another currency than your documents is pointed out (its
+  prices are not converted). Every figure stays editable. Rates can be pasted from a spreadsheet. The personal price list is not changed. Rate cards can be made
   once every device in the team has the newest Vdex.
 - **Quote and invoice numbers** (Team page → **Quote and invoice numbers**, the admins' with Money): each number is
   handed out by the team's server, so no two devices use the same one; a document made offline is a draft that takes

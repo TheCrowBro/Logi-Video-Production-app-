@@ -3735,7 +3735,11 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   with Money read the cards. A team booking's suggested quote and invoice lines ask `window.logiHook('rate-lines', …)`
   (js/money.js) and a person hired onto a booking `logiHook('hire-rate', …)` (js/workflow.js): only a team's shell
   answers, with the client's card (or the default): crew by role, an item by its id or else its category, the kit
-  fee as a line of its own; every figure stays editable. The personal price list (js/price-list.js) is untouched.
+  fee as a line of its own; every figure stays editable. A new quote or invoice asks `logiHook('rate-doc', b, kind)`
+  (js/money.js `editMoney`): the card's tax rate and its label become the document's (still editable; a card with no
+  tax leaves the team's), and when the card's currency is not the one the documents are written in (`£` and `GBP`
+  are the same) a toast says its prices are not converted (`rates.js` `docTerms`). No exchange rates: converting
+  would need a source online and a rate to trust. The personal price list (js/price-list.js) is untouched.
   Rates can be pasted from a spreadsheet into a card (js/table-read.js, as B2's import reads tables: a row whose name
   is an item becomes that item's rate, a category a category's, anything else a role's); B2's booking import is not
   changed, because a booking sheet holds no rates.

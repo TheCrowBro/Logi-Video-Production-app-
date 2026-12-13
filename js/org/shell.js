@@ -318,7 +318,7 @@ function hook(what, ...a) {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
     }
-    else if (what === 'rate-lines' || what === 'hire-rate') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
+    else if (what === 'rate-lines' || what === 'hire-rate' || what === 'rate-doc') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
     else if (what === 'take-number') { const T = team; return import('./numbers.js').then(m => (team === T ? m.take(T, a[0], a[1]) : null)); }   // a document's number, as the team writes them (B4c)
     else if (what === 'doc-delete') return voidDoc(...a);   // a numbered invoice is made void, never deleted (B4c)
     else if (what === 'feed-watch') return feedOn(team);   // a calendar feed just turned on or renewed here: kept up to date from now (B4c)
@@ -350,6 +350,11 @@ const ratesLoad = () => (store.db.rateCards && store.db.rateCards.length && !rat
 function rateHook(what, b, x, days) {
   if (!ratesMod || !team.can('money') || !b) { ratesLoad(); return what === 'rate-lines' ? x : null; }
   if (what === 'rate-lines') return ratesMod.priceLines(store.db, b, x, days);
+  if (what === 'rate-doc') {   // a new quote or invoice: the card's tax, and a word when its currency is not the documents' (after review)
+    const t = ratesMod.docTerms(store.db, b, (store.db.profile || {}).currency || '$'); if (!t) return null;
+    if (t.other) toast(`The “${t.card.name}” rate card is in ${t.card.currency}, and this ${x === 'quote' ? 'quote' : 'invoice'} is written in ${(store.db.profile || {}).currency || '$'}: its prices are not converted, so check them.`);
+    return t.values;
+  }
   if (!x || (x.rate !== '' && x.rate != null) || !x.role) return null;
   const r = ratesMod.hireRate(store.db, b, x.role); if (!r) return null;
   toast(`${x.role}: ${r.rate} a${r.rateUnit === 'hour' ? 'n hour' : ' day'}, from the team’s rate card. Change it any time.`);

@@ -57,6 +57,19 @@ const setBilling = (d, v) => d.page.evaluate(async x => { O.store.update(db => {
       const q = await makeDoc(a, 'b5', 'quote');
       ok('…and the next quote takes it', !!q && q.number === 'Q-0040', q);
     }
+
+    /* ---- a rate card's tax rate and currency on the document it prices ---- */
+    await a.page.evaluate(async () => { const R = await import('./js/org/rates-ui.js'); O.store.update(d => { d.profile = { ...(d.profile || {}), currency: '£' }; d.billing = { ...(d.billing || {}), taxRate: 20, taxLabel: 'VAT' }; }); R.save(O.team, { id: 'rcEU', name: 'Euro clients', currency: 'EUR', tax: 7, taxLabel: 'MwSt', clients: ['Bergfilm'], rows: [{ id: 'r1', what: 'role', ref: 'Camera', day: 800 }] }, false); O.store.update(d => { const x = d.bookings.find(z => z.id === 'b6'); x.client = 'Bergfilm'; x.updatedAt = Date.now(); }); await O.settle(); await window.logiGo('team'); await window.logiGo('bookings'); });
+    await until(() => a.page.evaluate(() => !!(window.logiHook && window.logiHook('hire-rate', O.store.byId('bookings', 'b6'), { rate: '', role: 'Camera' }))), 8000);   // (the rate cards' module has come)
+    await a.page.evaluate(() => { document.querySelectorAll('.toast').forEach(t => t.remove()); });
+    await a.page.evaluate(async () => { const m = await import('./js/money.js'); m.editMoney(O.store.byId('bookings', 'b6'), 'invoice', null, { lines: m.suggestLines(O.store.byId('bookings', 'b6'), 'invoice') }); });
+    await a.page.waitForSelector('.sheet form');
+    const form = await a.page.evaluate(() => { const f = [...document.querySelectorAll('.sheet form')].pop(), v = n => { const i = f.querySelector(`[data-key="${n}"]`); return i ? i.value : null; }; return { taxRate: v('taxRate'), taxLabel: v('taxLabel'), toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }; });
+    ok('a document priced from a client\'s rate card takes that card\'s tax rate and name', form.taxRate === '7' && form.taxLabel === 'MwSt', form);
+    ok('…and, the card being in another currency than the team\'s documents, says so', /EUR/.test(form.toasts) && /£/.test(form.toasts), form);
+    const same = await a.page.evaluate(async () => { const R = await import('./js/org/rates.js'), db = { rateCards: [{ id: 'k', name: 'UK', currency: 'GBP', clients: ['Kent'], rows: [] }, { id: 'n', name: 'No tax', currency: '', clients: ['Nil'], rows: [] }] }; const a = R.docTerms(db, { client: 'Kent' }, '£'), n = R.docTerms(db, { client: 'Nil' }, '£'); return [a.other, n.other, JSON.stringify(n.values), R.docTerms(db, { client: 'Other' }, '£')]; });
+    ok('…but not when the card is in the documents\' currency (GBP and £), or names none; a card with no tax leaves the team\'s', same[0] === false && same[1] === false && same[2] === '{}' && same[3] === null, same);
+    await a.page.keyboard.press('Escape');
     ok('no page error', a.errors.length === 0, a.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));

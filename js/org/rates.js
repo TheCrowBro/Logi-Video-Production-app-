@@ -79,6 +79,17 @@ export function priceLines(db, b, lines, days = 1) {
 const personRateOn = (card, role) => { const row = rowFor(card, { role }); if (!row) return null; const d = amount(row.day); if (d != null) return { amount: d, hourly: false }; const h = amount(row.hour); return h != null ? { amount: h, hourly: true } : null; };
 export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), b => 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_'[b & 63]).join('');
 
+// A new quote or invoice for a booking with a rate card (B4c, after review): the card's tax rate and its name, where the
+// card has one, as the document's own (still editable); and the card's currency, when it is not the one the team's
+// documents are written in (`other`: the card's prices are offered as they are, never converted, so the device says so).
+// → { values: { taxRate, taxLabel }, card, other } or null.
+export function docTerms(db, b, sym = '') {
+  const card = cardFor(db, b && b.client); if (!card) return null;
+  const tax = amount(card.tax), values = tax == null ? {} : { taxRate: tax, ...(String(card.taxLabel || '').trim() ? { taxLabel: String(card.taxLabel).trim() } : {}) };
+  const cur = String(card.currency || '').trim(), mine = String(sym || '').trim(), same = (x, y) => x.toUpperCase() === y.toUpperCase() || (CODES[x] || x.toUpperCase()) === (CODES[y] || y.toUpperCase());
+  return { values, card, other: !!cur && !!mine && !same(cur, mine) };
+}
+const CODES = { '$': 'USD', '£': 'GBP', '€': 'EUR', '¥': 'JPY', '₹': 'INR', 'A$': 'AUD', 'C$': 'CAD', 'NZ$': 'NZD', 'CHF': 'CHF', 'kr': 'SEK' };
 // What a hired person's row on a booking is offered at, from the booking's card: { rate, rateUnit } or null.
 export function hireRate(db, b, role) {
   const card = cardFor(db, b && b.client); if (!card) return null;

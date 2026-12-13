@@ -174,7 +174,7 @@ export function editMoney(b, kind, onDone, preset) {
   const set = kind === 'quote' ? bl.validDays : bl.dueDays, given = set !== '' && set != null && Number.isFinite(Number(set));
   const days = kind === 'quote' ? (given && Number(set) > 0 ? Number(set) : 30) : (given && Number(set) >= 0 ? Number(set) : 14);
   const base = cur || { number: nextNumber(kind), date: todayISO(), [K.dateKey]: addDays(todayISO(), days), lines: [], taxRate: bl.taxRate, taxLabel: bl.taxLabel, notes: kind === 'invoice' ? bl.terms : '', status: 'Draft', deposit: '' };
-  const values = { ...base, ...(preset || {}) };
+  const values = { ...base, ...(!cur && window.logiHook && window.logiHook('rate-doc', b, kind) || {}), ...(preset || {}) }; // (a new one: its team rate card's tax, B4c)
   openForm({
     title: cur ? `Edit ${K.label.toLowerCase()}` : `New ${K.label.toLowerCase()}`,
     values,
