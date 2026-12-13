@@ -1,6 +1,6 @@
 {
-  "commit": "be6cc39e725f4272f517a63602ae0d8babad2d25",
-  "at": "2026-12-13T13:17:28.941Z",
+  "commit": "7793a1cb0a17838bb8c96c14008ced852cbb60bd",
+  "at": "2026-12-13T13:18:13.479Z",
   "files": {
     "_redirects": "4901426eab1699939661c36735d9e72977ca4aed94661427d7a4736dd3fc1abe",
     "budget/f/01-safe-to-spend.jpg": "886402974ee7ece6bad2617feafe784d0b33eb105ee55d7fdbd7c5def9d7120f",
@@ -54,7 +54,6 @@
     "tourbook/f/08-money.jpg": "18c3060dd073bcf1bcbc316d80a83ab57e89e9db243b0a992909e70ac9829794",
     "tourbook/f/09-tools.jpg": "f948317916fb5f7b207d3e6a5609546658d6a1d1f04681c12679bdcffcd1e22d",
     "tourbook/f/10-yours-and-in-sync.jpg": "97620be12579624e212d091e2eb6b63e902bb3db733258bb73f550c1da9da962",
-    "tourbook/f/sheet.jpg": "6cba95ffebb8e604cea7d76e4afb82602518069c93ee58bf296a1e0b6eee0671",
     "tourbook/icon.png": "a543c407d5300de7fcc023cab5ddfad2fa911a5ba23b4c68e04ca23b38cb3ac9",
     "tourbook/icon.svg": "7aa9b18a79ca7d4ffa10a8a66650334d9f97c8c1a72f6a1e3378d6fd0e50c4d2",
     "tourbook/index.html": "bf2a7608bac20a11635969f4157a1bacf93f892aebcf596efbd86e223c59aef2",
