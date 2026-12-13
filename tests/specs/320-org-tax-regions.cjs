@@ -83,6 +83,7 @@ const COMPILED = /(^|\.)taxfoundation\.org$/;
   ok('UK: 20% basic rate (higher 40%, additional 45%), VAT 20%', inc('GB') === 20 && T.bandRate('GB', 60000) === 40 && T.region('GB').income.top === 45 && sal('GB') === 20 && T.region('GB').sales.kind === 'VAT');
   ok('Scotland: its own bands (19, 20, 21, 42, 45, 48%), and UK VAT', JSON.stringify(T.region('GB-SCT').income.bands.map(b => b[1])) === '[0,19,20,21,42,45,48]' && sal('GB-SCT') === 20);
   ok('EU VAT: Germany 19%, France 20%, Hungary 27%, Luxembourg 17%, Finland 25.5%, Estonia 24%, Romania 21%', sal('DE') === 19 && sal('FR') === 20 && sal('HU') === 27 && sal('LU') === 17 && sal('FI') === 25.5 && sal('EE') === 24 && sal('RO') === 21);
+  ok('Ireland: a self-employed person\'s top rate is 51% (40% + USC 8% + the 3% USC surcharge on self-employed income above EUR 100,000)', inc('IE') === 51 && T.region('IE').income.top === 51 && /3% /.test(T.region('IE').note) && /self-employed/.test(T.region('IE').note) && /100,000/.test(T.region('IE').note), [inc('IE'), T.region('IE').note]);
   ok('Canada: federal 20.5% at C$100,000, Ontario HST 13%, Nova Scotia 14%, Quebec GST + QST 14.975%, Alberta GST 5%', inc('CA') === 20.5 && sal('CA-ON') === 13 && sal('CA-NS') === 14 && sal('CA-QC') === 14.975 && sal('CA-AB') === 5 && T.region('CA-QC').sales.kind === 'GST+QST');
   ok('Australia: federal 30% at A$100,000 (2026-27), GST 10% everywhere, no state income tax', inc('AU') === 30 && AU.every(c => sal(c) === 10 && inc(c) === 0 && T.region(c).parent === 'AU'));
 
@@ -93,6 +94,9 @@ const COMPILED = /(^|\.)taxfoundation\.org$/;
   ok('…but never for sales tax: a province\'s rate is already what a client is charged there', T.rate('CA-ON', 'sales', { withParent: true }) === 13 && T.rate('AU-NSW', 'sales', { withParent: true }) === 10);
   ok('isStale: a figure is old once it is more than 12 months past the date it is right for', T.isStale('US-CA', 'income', '2026-12-13') === false && T.isStale('US-CA', 'income', '2027-01-02') === true && T.isStale('GB', 'income', '2027-04-06') === false && T.isStale('GB', 'income', '2027-04-07') === true && T.isStale('US-CA', 'income', '2026-06-01', 3) === true);
   ok('…the same from a date, a Date or a time; an unknown region is not stale', T.isStale('US-CA', 'income', new Date('2027-01-02T12:00:00Z')) === true && T.isStale('US-CA', 'income', Date.parse('2026-12-31T00:00:00Z')) === false && T.isStale('XX', 'income', '2030-01-01') === false);
+  const staleOnShip = all.flatMap(r => ['income', 'sales'].filter(k => T.isStale(r.code, k, T.CHECKED)).map(k => r.code + ' ' + k));
+  ok('…and no figure is stale on the day the table was checked (every region, both kinds)', staleOnShip.length === 0, staleOnShip.join(' | '));
+  ok('…an unchanged VAT, GST or HST is dated the day it was checked, as everywhere else: Canada\'s GST and every province\'s sales figure', [T.region('CA'), ...CA.map(c => T.region(c))].every(r => r.sales.effective === T.CHECKED), [T.region('CA'), ...CA.map(c => T.region(c))].filter(r => r.sales.effective !== T.CHECKED).map(r => r.code + ' ' + r.sales.effective));
   const b = T.withBuffer(5.3);
   ok('the buffer: 2 percentage points by default, on its own line (5.3% + 2% = 7.3%)', b.rate === 5.3 && b.buffer === 2 && b.total === 7.3 && T.BUFFER_DEFAULT === 2);
   ok('…an admin\'s own buffer (0 to 20 points); anything else falls back to 2', T.withBuffer(5.3, 3.5).total === 8.8 && T.withBuffer(5.3, 0).total === 5.3 && T.withBuffer(5.3, -1).buffer === 2 && T.withBuffer(5.3, 'x').buffer === 2 && T.withBuffer(5.3, 50).buffer === 2);

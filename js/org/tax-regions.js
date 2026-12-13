@@ -21,7 +21,8 @@
 //   sales: what a client is charged there: VAT, GST, HST, GST + PST/QST, or the US state's base sales tax (local sales
 //     taxes are left out). A province's or state's rate is already the whole rate charged there.
 // Each kind has `effective` (the date the figure is right for: the start of the tax year it is for, or the date an
-// official table showed it in force), `source` (where it was read), `sourceKind` ('official': a government's own page;
+// official table showed it in force; a VAT, GST, HST or provincial sales rate that has not changed is dated the day this
+// table was checked against its official page, CHECKED), `source` (where it was read), `sourceKind` ('official': a government's own page;
 // 'compiled': a named compilation of the governments' figures, used where no single official table was readable) and
 // `retrieved` (the date it was read). isStale() flags a figure more than 12 months past its `effective` date.
 //
@@ -155,7 +156,7 @@ const EU_LIST = [
   ['DK', 'Denmark', 'DKK', 25, 60.5, 'The 60.5% top rate applies only above DKK 2.8 million (new bracket in 2026).'], ['EE', 'Estonia', 'EUR', 24, 22, 'Flat income tax; the planned rise to 24% for 2026 was cancelled.'],
   ['FI', 'Finland', 'EUR', 25.5, 45, 'Combined state and municipal top rate as compiled; the government describes the highest marginal rate on earned income, with other charges, as about 52% from 2026.'],
   ['FR', 'France', 'EUR', 20, 55.4], ['DE', 'Germany', 'EUR', 19, 47.5, 'Top rate 45% plus the solidarity surcharge.'], ['GR', 'Greece', 'EUR', 24, 44],
-  ['HU', 'Hungary', 'HUF', 27, 15, 'Flat income tax.'], ['IE', 'Ireland', 'EUR', 23, 48, 'Top rate 40% plus USC 8%.'], ['IT', 'Italy', 'EUR', 22, 47.2, 'Includes typical regional and municipal surcharges.'],
+  ['HU', 'Hungary', 'HUF', 27, 15, 'Flat income tax.'], ['IE', 'Ireland', 'EUR', 23, 51, 'Top rate 40% plus USC 8%, plus the 3% USC surcharge on self-employed income above EUR 100,000 (an employee\'s top rate is 48%).'], ['IT', 'Italy', 'EUR', 22, 47.2, 'Includes typical regional and municipal surcharges.'],
   ['LV', 'Latvia', 'EUR', 21, 36], ['LT', 'Lithuania', 'EUR', 21, 32], ['LU', 'Luxembourg', 'EUR', 17, 45.8],
   ['MT', 'Malta', 'EUR', 18, 35], ['NL', 'Netherlands', 'EUR', 21, 49.5], ['PL', 'Poland', 'PLN', 23, 36, 'Top rate 32% plus the 4% solidarity levy.'],
   ['PT', 'Portugal', 'EUR', 23, 53, 'Top rate 48% plus the solidarity surcharge.'], ['RO', 'Romania', 'RON', 21, 10, 'Flat income tax.'], ['SK', 'Slovakia', 'EUR', 23, 35],
@@ -191,13 +192,13 @@ const CA_FED = [[0, 14], [58523, 20.5], [117045, 26], [181440, 29], [258482, 33]
 const ca = [{
   code: 'CA', name: 'Canada (federal)', country: 'CA', currency: 'CAD',
   income: fig(bandAt(CA_FED, 100000), '2026-01-01', S.caIncome, { basis: 'ref', at: cad100, top: 33, bands: CA_FED, means: 'Federal income tax for 2026: the rate on the last dollar of C$100,000 of taxable income (14% to 33%). CPP contributions are not included.' }),
-  sales: fig(5, '2026-01-01', S.caSales, { kind: 'GST', parts: { GST: 5 }, note: 'GST only; in a province with HST or PST, see the province.' }),
+  sales: fig(5, CHECKED, S.caSales, { kind: 'GST', parts: { GST: 5 }, note: 'GST only; in a province with HST or PST, see the province.' }),
 }].concat(CA_LIST.map(([p, name, bands, kind, parts, note]) => {
   const sales = Math.round(Object.values(parts).reduce((a, b) => a + b, 0) * 1e4) / 1e4, rate = bandAt(bands, 100000);
   return {
     code: 'CA-' + p, name, country: 'CA', parent: 'CA', currency: 'CAD', ...(p === 'QC' ? { parentShare: 0.835 } : {}),
     income: fig(rate, '2026-01-01', p === 'QC' ? S.qc : S.caIncome, { basis: 'ref', at: cad100, top: bands[bands.length - 1][1], bands, means: `${name} income tax for 2026: the rate on the last dollar of C$100,000 of taxable income (${bands[0][1]}% to ${bands[bands.length - 1][1]}%), on top of federal tax.` }),
-    sales: fig(sales, '2025-04-01', S.caSales, { kind, parts, note: kind === 'HST' ? 'HST: one tax that includes the 5% GST.' : 'The whole rate charged here.' }),
+    sales: fig(sales, CHECKED, S.caSales, { kind, parts, note: kind === 'HST' ? 'HST: one tax that includes the 5% GST.' : 'The whole rate charged here.' }),
     ...(note ? { note } : {}),
   };
 }));
