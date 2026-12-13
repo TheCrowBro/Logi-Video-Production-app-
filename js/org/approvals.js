@@ -113,7 +113,7 @@ export async function refresh(T) {
     next.set(a.id, s);
   }
   if (grew) { const keep = new Set(list().map(a => a.id)); for (const id of d.map.keys()) if (!keep.has(id)) d.map.delete(id); try { await T._.db.put('meta', 'apprDone', [...d.map]); } catch { /* kept for this visit */ } }
-  states = next; T._.apprState = stateNow; T._.apprRule = what => needs(T, what); T._.apprGate = (rec, old) => gate(T, rec, old);
+  states = next; T._.apprState = stateNow; T._.apprRule = what => needs(T, what); T._.apprGate = (rec, old) => gate(T, rec, old); T._.apprHeld = (rec, old) => held(T, rec, old);
   for (const a of list()) {
     const st = stateNow(a.id);
     if (st === 'waiting' && mayDecide(T, a, T.me.mid, T.me.role).ok && T._.sync && T._.sync.notice) T._.sync.notice({ id: 'appr:' + a.id, kind: 'approval', text: `${nameOf(T, a.mid)} asks for approval: ${aboutWords(T, a)}. Open the Team page to approve or decline.` });
@@ -183,12 +183,20 @@ function gate(T, rec, old) {
   if (!rec || !AFTER.includes(rec.status) || !gated(T, rec)) return null;
   const was = old ? old.status || '' : '';
   if (AFTER.includes(was)) return rec.approval || !(old && old.approval) ? null : { ...rec, approval: old.approval };
-  const a = rec.approval && rec.approval !== 'kept' ? byId(rec.approval) : null;
-  if (a && stateNow(a.id) === 'approved' && a.ref === rec.id && a.want === rec.status) return null;
+  if (!held(T, rec, old)) return null;
   if (!told) { told = true; setTimeout(() => { told = false; }, 4000); toast(`Moving a booking to ${rec.status} needs approval: Edit the booking to ask for it.`); }
   return { ...rec, status: BEFORE.includes(was) && was ? was : 'Enquiry' };
 }
 let told = false;
+// Would gate() put this booking back (moved from before Confirmed to Confirmed or past it, with no approved request for
+// that stage)? Asked by a bulk change and a project's archive (js/org/bulk.js, through T._.apprHeld) before they write,
+// so such a booking is reported left alone ("needs approval") rather than done and then silently put back.
+function held(T, rec, old) {
+  if (!rec || !AFTER.includes(rec.status) || !gated(T, rec)) return false;
+  if (AFTER.includes(old ? old.status || '' : '')) return false;
+  const a = rec.approval && rec.approval !== 'kept' ? byId(rec.approval) : null;
+  return !(a && stateNow(a.id) === 'approved' && a.ref === rec.id && a.want === rec.status);
+}
 // Bookings already past Confirmed when the rule is first set: marked 'kept', so only what an older Vdex does later shows.
 export function keepAll() {
   store.update(d => { for (const b of d.bookings || []) if (b && AFTER.includes(b.status) && !b.approval) { b.approval = 'kept'; b.updatedAt = Date.now(); } });

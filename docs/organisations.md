@@ -487,13 +487,13 @@ they wait for it to open.
   again each year, the digits and where the next number starts (never lower). In a team a numbered invoice is never
   deleted: Delete makes it void and it keeps its number; the list marks each gap, with why. The server learns only a
   count.
-- **My calendar feed** (Team page, everyone's own): a private address Google, Apple or Outlook calendar can subscribe
+- **My calendar feed** (Team page, everyone's own, freelancers and guests included): a private address Google, Apple or Outlook calendar can subscribe
   to, with the person's own team work. It is the one thing of a team the server keeps readable, so it is off until
   the person turns it on after a warning; by default each event says just "Booked" with its times, and the title,
   place, call time, notes and unavailable days are each their choice, the same on all their devices. Times are the
   bookings' own, wherever the phone is. A freelancer's or guest's feed has only the shared bookings they are crewed on.
   Renew makes a new address (the old one stops);
-  Turn off deletes it; it is deleted when they leave or are removed, or the team is deleted. Each feed is read at most
+  Turn off deletes it; it is deleted when they leave or are removed, when a guest's time ends, or the team is deleted. Each feed is read at most
   60 times an hour and 600 a day, written at most 48 times a day, 256 KiB at most. No one else, admins included, can
   turn it on or see its address.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
@@ -605,13 +605,16 @@ they wait for it to open.
   series, a campaign, a production over several days): its name, client, status, colour, notes and links to its
   shared files. Put a booking in one from the booking editor (**In project**), from the booking's page (**Add to a
   project…**) or from the project (**Add bookings…**). A project's sheet shows its bookings in date order, who and what
-  is on which day, and its totals: days, crew days, and what was quoted and invoiced only on a device with Money.
-  **Archive the project…** offers to mark its bookings Archived too. Projects appear only once every device in the team
+  is on which day, and its totals: days, crew days, and what was quoted and invoiced (void invoices left out) only on a
+  device with Money.
+  **Archive the project…** offers to mark its bookings Archived too (where moving a booking past Confirmed needs
+  approval, one still before Confirmed is left as it is and listed as needing approval: edit it to ask). Projects appear only once every device in the team
   runs a Vdex that reads them (until then the card says so). A freelancer or guest shared a booking in a project sees
   the project's name and colour with it, nothing more (the privacy notice says so: projects).
 - **Templates** (Team page → Templates; the admin and members with Bookings). Make one from a booking's page (**Make a
   template…**): the whole booking, or only its call sheet, gear list, shot list or schedule. Dates are left out, and so
-  are people's names and contacts unless you tick them in (the crew become their roles, to fill). The quote, budget and
+  are people's names and contacts unless you tick them in (the crew become their roles, to fill, in the quote and
+  budget lines too). The quote, budget and
   rates go in only if you have Money and tick them, and only people with Money ever see them. Everyone with Bookings
   starts from one: **New booking from it** (Team page, or Bookings → More → From a team template) or **Use a
   template…** on a booking's page. The card says who made each and when; only its maker or an admin renames or deletes

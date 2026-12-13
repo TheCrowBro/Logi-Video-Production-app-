@@ -57,7 +57,7 @@ export function byDay(T, bs) {
 }
 // totals(T, bookings, { money }) → { bookings, days, crewDays, crew, gear, quote?, invoice? }. Days: the days with a
 // booking (two bookings on one day count it once). Crew days: each person on each day of each booking. Money: the quotes'
-// and invoices' totals, only where the device holds Money (else not there at all).
+// and invoices' totals (a void invoice not counted), only where the device holds Money (else not there at all).
 export async function totals(T, bs, { money = mayMoney(T) } = {}) {
   const live = bs.filter(counted), days = new Set(live.flatMap(daysOf)), crew = new Set(), gear = new Set();
   let crewDays = 0;
@@ -65,7 +65,7 @@ export async function totals(T, bs, { money = mayMoney(T) } = {}) {
   const t = { bookings: live.length, days: days.size, crewDays, crew: crew.size, gear: gear.size };
   if (!money) return t;
   const M = await import('../money.js');
-  const sum = kind => live.reduce((s, b) => { const d = M.docOf(b, kind); return s + (d ? Number(M.totals(d, kind).total) || 0 : 0); }, 0);
+  const sum = kind => live.reduce((s, b) => { const d = M.docOf(b, kind); return s + (d && d.status !== 'Void' ? Number(M.totals(d, kind).total) || 0 : 0); }, 0);   // (a void invoice keeps its number, not its money: B4c)
   return { ...t, quote: sum('quote'), invoice: sum('invoice'), fmt: n => M.fmtMoney(n) };
 }
 const spanWords = ({ from, to }) => (!from ? 'No dates yet' : from === to ? fmtShort(from) : `${fmtShort(from)} → ${fmtShort(to)}`);

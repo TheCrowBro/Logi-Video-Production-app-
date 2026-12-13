@@ -3757,10 +3757,12 @@ request:
   or item this device cannot open is counted as "other"), its notes, its **Files and links** (labelled web addresses:
   the team's shared files live in its chats and in each member's cloud, so a project points to them; only `http(s)` is
   kept or opened), and **Totals**: bookings, days, crew days (each person on each day), and only on a device holding
-  Money what was quoted and invoiced (js/money.js `totals`). A cancelled booking counts for none of them.
+  Money what was quoted and invoiced (js/money.js `totals`; a void invoice is not invoiced). A cancelled booking counts for none of them.
 - **Edit** (name, client, status, colour as named radio buttons, notes, links) and **Delete** (its bookings stay, in no
   project). **Archive the project…** sets its status to Archived and offers to archive its bookings too: each is marked
-  Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each;
+  Archived (the pipeline's last stage) through bulk's confirmation, progress and summary (§15.7), one signed write each,
+  except a booking still before Confirmed where moving past it needs approval (§15.15), which the summary lists as left
+  alone, "needs approval";
   **Only the project** leaves them as they are. The 12-month archive (§14) stays the Archive card's.
 - **From the booking.** The booking editor asks the shell for its fields (`window.logiHook('booking-fields', b)`, one
   call in `js/pages/bookings.js`, 84 start-up bytes: spec 50's `START_BYTES` and spec 134's BASE raised with a note);
@@ -3789,7 +3791,9 @@ templates (`tpl:`, the admin's, Settings → Project templates), which stay as t
   left out; on: the crew ids, the contacts and the hired people by name) and, on a device with Money, **Include the
   quote, budget and rates** (off). No dates: the booking's length as `days`, the schedule's lines without their day,
   no sent time, deliverables by name and length only, shots not done, the quote with no number, status or payments,
-  the budget with no actuals.
+  the budget with no actuals. Its quote and budget lines lose their rate-card mark (`rc`, the client's card); made
+  without names, a crew member's or hired person's line names their role instead ("Crew: Camera"), without the `crew:` or
+  `person:` source and suggested quantity that tied it to them.
 - **Started from.** **New booking from it** (Team page; Bookings → More → **From a team template**, in a team,
   `bookings-cal.js`, not a start-up module) asks for the start date and opens the booking editor filled in
   (`bookingFrom()`, then `newBookingFrom()`): the end date from `days`, fresh row ids, the quote as a Draft and the
@@ -3876,7 +3880,8 @@ stay, written from then on by an admin or member only.
   admin, or the department's lead, `depts[].lead`, B2's departments; an admin may always). The amount is money:
   billing:main `approveOver`, so only devices holding Money know it, and they ask for it (a device without Money cannot
   see the costs and is not asked about them). On a device with Money every way of moving such a booking past Confirmed
-  is put back until approved (the editor, a stage tab, a bulk change: `gate`); one moved on a device without Money is
+  is put back until approved (the editor, a stage tab, a bulk change: `gate`; a bulk change or a project's archive asks
+  first, `held` through `T._.apprHeld`, and lists such a booking as left alone, "needs approval", never as done); one moved on a device without Money is
   shown there as set without approval, "its costs are above your team's amount" (spec 275). No flag of it goes into the
   booking's team-readable part: a freelancer the booking is shared with would learn something of its money. So costs
   approval holds only where Money is held, and is shown, not stopped, otherwise.
@@ -3965,10 +3970,11 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   without taking it. The server learns only a count (and the year).
 - **Calendar feeds (idea 17; `cloudflare/org/feeds.mjs`, `js/org/feed.js`, specs 283, 284).** The one thing of a team
   the server keeps readable, because a calendar app cannot open what is sealed. Each person's own, off until they turn
-  it on after a warning they tick (Team page → **My calendar feed**). Their device writes the text (an iCalendar of at
+  it on after a warning they tick (Team page → **My calendar feed**, drawn for every role: members, freelancers and guests). Their device writes the text (an iCalendar of at
   most `FEED.events` events and `FEED.bytes`): only their own work (bookings with their crew card, `offboard.js`
   `cardOf`; hire rows with their address; the bookings shared with a freelancer or guest whose crew names them; their unavailable days from B4b's
-  `availability`, if present), each event "Booked" with its times by default and the calendar named "Vdex: my team
+  `availability`, if present, busy as B4b counts it: `avail.js` `busyOf`, so time off counts once its request is approved
+  (`T._.apprState`) and an approval or withdrawal changes the text, which the watcher then writes), each event "Booked" with its times by default and the calendar named "Vdex: my team
   work"; the booking's title (and then the team's name), its place, their call time and its notes are each a choice,
   as are the unavailable days. Timed events are written floating (the booking's own wall-clock times, no zone), so a
   device in another time zone writes the same instants. The device writes it again only when what it says changes, at
@@ -3986,7 +3992,8 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   feed, and a requester asking for addresses that are no feed is stopped after `FEED.missesHour` in an hour (both
   counted in the Worker's memory, as router.mjs counts). Renew replaces the hash (the old address stops at once); Off
   deletes the row; leaving, removal or a guest's lapse deletes it in the same transaction (`feedForget`), and the team's deletion
-  deletes every feed at once; a feed whose member is not in the team is deleted when read. With `ORG` unset the
+  deletes every feed at once; a feed whose member is not in the team, or is a guest past their end (the log's `until`, before any device writes
+  the lapse), is deleted when read. With `ORG` unset the
   address answers 503 like every `/org` address. Disclosed in org-privacy.html (`cal-feed`, `t-feeds`; spec 80).
 
 ## 16. Quotas and the cost model (decisions 13 and 15)

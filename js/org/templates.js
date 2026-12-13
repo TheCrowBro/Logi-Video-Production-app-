@@ -59,8 +59,17 @@ export function make(T, b, what, { name = '', people = false, money = false } = 
     else for (const id of Array.isArray(b.crew) ? b.crew : []) { const c = nameOfCrew(T, id); hires.push({ id: uid(), role: (c && c.role) || 'Crew', name: '' }); }
     if (hires.length) t.hires = hires;
     if (withMoney) {
-      if (b.quote && Array.isArray(b.quote.lines)) t.quote = { lines: clone(b.quote.lines), ...Object.fromEntries(['taxRate', 'taxLabel', 'notes', 'calc'].filter(k => b.quote[k] !== undefined).map(k => [k, b.quote[k]])) };
-      if (b.budget && Array.isArray(b.budget.lines)) t.budget = { lines: b.budget.lines.map(l => { const { actual, ...rest } = l; return clone(rest); }) };
+      // Each line without its rate-card mark (the client's card: a template is used for others). Made without names, a
+      // crew member's or hired person's line names their role instead, without the source (`crew:`, `person:`) and the
+      // suggested quantity that tied it to them (js/money.js).
+      const roleOf = src => (src.startsWith('crew:') ? (nameOfCrew(T, src.slice(5)) || {}).role : ((Array.isArray(b.hires) ? b.hires : []).find(r => r && r.id === src.slice(7)) || {}).role) || 'Crew';
+      const line = (l, quote) => {
+        const { rc, ...rest } = clone(l), src = String(l.src || '');
+        if (people || !/^(crew|person):/.test(src)) return rest;
+        const { src: _s, sq: _q, ...bare } = rest; return { ...bare, desc: (quote ? 'Crew: ' : '') + roleOf(src) };
+      };
+      if (b.quote && Array.isArray(b.quote.lines)) t.quote = { lines: b.quote.lines.map(l => line(l, true)), ...Object.fromEntries(['taxRate', 'taxLabel', 'notes', 'calc'].filter(k => b.quote[k] !== undefined).map(k => [k, b.quote[k]])) };
+      if (b.budget && Array.isArray(b.budget.lines)) t.budget = { lines: b.budget.lines.map(l => { const { actual, ...rest } = l; return line(rest, false); }) };
     }
   }
   if (what === 'booking' || what === 'gear') { if (Array.isArray(b.gear)) t.gear = [...b.gear]; if (b.gearQty && typeof b.gearQty === 'object') t.gearQty = clone(b.gearQty); if (Array.isArray(b.kits)) t.kits = [...b.kits]; }
