@@ -76,9 +76,9 @@ export function hireSpend(db, name, since = new Date(Date.now() - 365 * 864e5).t
   let spent = 0, shoots = 0, days = 0;
   for (const b of Array.isArray(db.bookings) ? db.bookings : []) {
     if (!b || b.status === 'Cancelled' || !(String(b.date || '') >= since)) continue;
-    let here = 0;
-    for (const r of [...(b.rentals || []), ...((b.hires || []).filter(x => x && x.item))]) if (r && matches(name, r.item)) here += num(r.cost);
-    for (const l of b.budget && Array.isArray(b.budget.lines) ? b.budget.lines : []) if (l && /hire|rent/i.test(String(l.cat || '')) && matches(name, l.desc)) here += has(l.actual) ? num(l.actual) : num(l.qty || 1) * num(l.rate);
+    let here = 0; const seen = new Set();
+    for (const r of [...(b.rentals || []), ...((b.hires || []).filter(x => x && x.item))]) if (r && matches(name, r.item)) { here += num(r.cost); if (r.id) seen.add('hire:' + r.id); }
+    for (const l of b.budget && Array.isArray(b.budget.lines) ? b.budget.lines : []) if (l && !seen.has(l.src) && /hire|rent/i.test(String(l.cat || '')) && matches(name, l.desc)) here += has(l.actual) ? num(l.actual) : num(l.qty || 1) * num(l.rate);   // (a line Fill from booking made of a rental counted above is that rental)
     if (here > 0) { spent += here; shoots++; days += Math.max(1, Math.round((Date.parse(b.endDate || b.date) - Date.parse(b.date)) / 864e5) + 1); }
   }
   return { spent: Math.round(spent * 100) / 100, shoots, days };

@@ -53,6 +53,8 @@ const pull = d => d.page.evaluate(async () => { await O.sync.pull(O.team); await
     });
     const rob = await a.page.evaluate(id => O.W.rentOrBuy(O.store.db, O.W.list().find(x => x.id === id)), w1.id);
     ok('rent or buy: hire of such an item over its shoots in the last 12 months (not cancelled ones, nor older), set against its price', rob.spent === 620 && rob.shoots === 3 && rob.price === 1400 && rob.buy === false && rob.payback === 16 && /620/.test(rob.text) && /44%/.test(rob.text) && /16 hire days/.test(rob.text), rob);
+    const filled = await a.page.evaluate(() => { const db = JSON.parse(JSON.stringify(O.store.db)), b = db.bookings.find(x => x.id === 'h1'); b.budget = { lines: [{ id: 'f1', cat: 'Equipment hire', desc: 'Aputure 600d — Hire shop', qty: 1, unit: 'item', rate: 120, src: 'hire:r1' }] }; return O.W.hireSpend(db, 'Aputure 600d'); });
+    ok('…a budget filled from the booking (its hire already a line) counts that hire once', filled.spent === 620 && filled.shoots === 3, filled);
     const rob2 = await a.page.evaluate(() => O.W.rentOrBuy(O.store.db, { name: 'Aputure 600d', price: 500 }));
     ok('…when hiring has cost more than buying, it says so', rob2.buy === true && /already cost more than buying/.test(rob2.text), rob2.text);
     const rep = await a.page.evaluate(() => { const one = O.W.toReplace(O.store.db).map(r => r.g.id).sort().join(); O.store.db.billing = { ...(O.store.db.billing || {}), replaceYears: 10 }; const two = O.W.toReplace(O.store.db).map(r => r.g.id).join(); O.store.db.billing.replaceYears = ''; return { one, two }; });
