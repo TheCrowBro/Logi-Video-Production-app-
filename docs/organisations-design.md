@@ -4139,7 +4139,7 @@ contrast in both schemes), 134 (the drum), 80 (`team-budget`).
 Built beside track tb1's part of §15.17 (the section on the drum, its settings, shoot budget lines, people's costs and
 `js/org/tbudget.js`). tb2 calls tb1's `shootBudget(db, b)`, `teamCost(db, span)`, `totals(db, span, by)` and
 `taxFor(team, region, kind)` by those names when the module is there, with plain stand-ins until then
-(`tb-cards.js calcs()`, `useCalcs()`), and puts its managers' cards into the section through the shell's `tb-cards`
+(`tb-cards.js calcs()`, `useCalcs()`; `useCalcs(null)` loads tb1's module again), and puts its managers' cards into the section through the shell's `tb-cards`
 hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money key, or sealed for Money holders.
 
 - **Older devices** (`proto.js TB_READS`, 7). Claims (`claim:`), wish-list items (`gwish:` with `gwmoney:`) and the new

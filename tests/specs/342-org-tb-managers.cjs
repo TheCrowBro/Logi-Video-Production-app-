@@ -43,6 +43,8 @@ const TODAY = new Date().toISOString().slice(0, 10);
     ok('…a budget filled from the booking (its hired people already budget lines) bills each of them once', filled.filter(t => /Sam/.test(t)).length === 1 && filled.some(t => /Kit/.test(t)) && filled.length === 4, filled);
     const buf = await a.page.evaluate(async () => { O.K.useCalcs({ taxFor: (T, region, kind) => (kind === 'sales' ? { rate: 8.875, buffer: 2, label: 'Sales tax' } : { rate: 22, buffer: 2 }) }); const r = await O.K.quoteFrom(O.store.db, O.store.db.bookings.find(x => x.id === 'q2'), { markup: 0, T: O.team }); O.K.useCalcs(null); return r; });
     ok('…without a rate card, the region\'s real sales tax: the team\'s buffer is never on the client\'s bill', buf.taxRate === 8.875 && buf.taxLabel === 'Sales tax' && buf._sum.total === 1088.75 && !/buffer/i.test(JSON.stringify(buf)), buf);
+    const back = await a.page.evaluate(async () => { const M = await O.K.calcs(); return { shootBudget: typeof M.shootBudget, docTax: typeof M.docTax, totals: typeof M.totals }; });
+    ok('…and with the stand-ins taken away (useCalcs(null)), Team Budget\'s own calculations are loaded again', back.shootBudget === 'function' && back.docTax === 'function' && back.totals === 'function', back);
     const qB = await until(async () => { await pull(b); return b.page.evaluate(() => { const x = O.store.db.bookings.find(y => y.id === 'q1'); return x ? { quote: 'quote' in x } : null; }); });
     ok('…a member without Money sees the booking, never its quote', !!qB && qB.quote === false, qB);
     const qBmake = await b.page.evaluate(async () => { try { await O.K.makeQuote(O.team, 'q1', {}); return 'made'; } catch (e) { return e.message; } });

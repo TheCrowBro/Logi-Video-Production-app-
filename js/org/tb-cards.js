@@ -36,8 +36,8 @@ export async function calcs() {
   try { tbm = await import('./tbudget.js'); } catch { tbm = {}; }
   return tbm;
 }
-// (for a test, and for the merge with tb1: the calculations to use, in place of the module)
-export const useCalcs = m => { tbm = m || {}; };
+// (for a test: the calculations to use in place of the module; useCalcs(null) loads the module again on the next calcs())
+export const useCalcs = m => { tbm = m || null; };
 const lineOf = l => ({ planned: has(l.planned) ? num(l.planned) : num(l.qty === '' || l.qty == null ? 1 : l.qty) * num(l.rate), actual: has(l.actual) ? num(l.actual) : 0 });
 export function shootBudget(db, b) {
   if (tbm && typeof tbm.shootBudget === 'function') { try { const s = tbm.shootBudget(db, b); if (s && has(s.budgeted)) return { planned: num(s.planned), budgeted: num(s.budgeted), actual: num(s.actual), forecast: num(s.forecast) }; } catch { /* the stand-in */ } }
