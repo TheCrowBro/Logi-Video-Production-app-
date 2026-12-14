@@ -155,7 +155,7 @@ async function pageSet(admin, m, pages, round) {
   const held = await givePages(admin, m, pages);
   ok(`[${label}] the member's device holds the pages given, and only their records`, !!held);
   // (the team's Budget section, §15.17, comes with the Money page)
-  const want = ['bookings', 'crew', 'gear', 'venues', 'insurance', 'budget', 'team', 'field', 'tcnotes', 'settings'].filter(t => t === 'budget' ? has('money') : !TAB[t] || has(t)).map(t => TAB[t] || { budget: 'Budget', team: 'Team', field: 'Field', settings: 'Settings' }[t]).join();
+  const want = ['bookings', 'budget', 'crew', 'gear', 'field', 'insurance', 'settings', 'tcnotes', 'team', 'venues'].filter(t => t === 'budget' ? has('money') : !TAB[t] || has(t)).map(t => TAB[t] || { budget: 'Budget', team: 'Team', field: 'Field', settings: 'Settings' }[t]).join();
   ok(`[${label}] the drum shows those pages and no other`, await tryFor(async () => (await tabs(m)) === want, 8000), [await tabs(m), want]);
   // every page shown: the team's records, none of the person's own
   const seen = {};
@@ -788,8 +788,9 @@ async function barGroup(browser, org, admin) {
 // In project field: one call, window.logiHook('booking-fields'), which only a team's shell answers); + 100 workflow.js for B4c (a person hired onto a team booking with no
 // rate typed asks a team's shell for their role's rate on the team's rate card: one call, window.logiHook('hire-rate')); + 167 gear.js
 // for an owner's decision (equipment values are Money's: the Equipment page hides the value field and totals in a team
-// for a member without Money, one call, window.logiHook('gear-money'), which only a team's shell answers).
-const BASE = { 'js/pages/bookings.js': 39047, 'js/pages/gear.js': 20889, 'js/pages/venues.js': 9744, 'js/callsheet.js': 41061, 'js/workflow.js': 47481 };
+// for a member without Money, one call, window.logiHook('gear-money'), which only a team's shell answers); + 5 bookings.js and + 7 venues.js for Vdex 1.7.14 (the Equipment page and a venue
+// reached by name, now that the drum is in alphabetical order).
+const BASE = { 'js/pages/bookings.js': 39052, 'js/pages/gear.js': 20889, 'js/pages/venues.js': 9751, 'js/callsheet.js': 41061, 'js/workflow.js': 47481 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

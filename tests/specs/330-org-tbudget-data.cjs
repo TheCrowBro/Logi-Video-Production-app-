@@ -25,7 +25,9 @@ async function pure() {
   const proto = await import(path.join(ROOT, 'js/org/proto.js')), shape = await import(path.join(ROOT, 'js/org/shape.js'));
   ok('people costs are a kind of their own under the Money key, listed as the team\'s pay, written by admins only', proto.KINDS.tpay === 'money' && proto.LIST_KIND.teamPay === 'tpay' && proto.ADMIN_KINDS.includes('tpay') && proto.mayWriteKind('admin', 'tpay') && !proto.mayWriteKind('member', 'tpay') && !proto.mayWriteKind('freelancer', 'tpay') && !proto.mayWriteKind('guest', 'tpay'));
   ok('…written only once every device reads them: BUDGET_READS comes after VALUE_READS; the approvals floor stays where it was', proto.BUDGET_READS === proto.VALUE_READS + 1 && proto.APPR_READS === 5);
-  ok('the team\'s drum has a Budget section, after Insurance as on the personal drum', proto.TEAM_TABS.indexOf('budget') === proto.TEAM_TABS.indexOf('insurance') + 1 && !proto.TAB_PAGE.budget);
+  ok('the team\'s drum has a Budget section, after Bookings as on the personal drum (both alphabetical since 1.7.14)', proto.TEAM_TABS.indexOf('budget') === proto.TEAM_TABS.indexOf('bookings') + 1 && !proto.TAB_PAGE.budget);
+  const LAB = { bookings: 'Bookings', budget: 'Budget', crew: 'Crew', gear: 'Equipment', field: 'Field', insurance: 'Insurance', settings: 'Settings', tcnotes: 'TC Notes', team: 'Team', venues: 'Venues' }, shown = proto.TEAM_TABS.map(id => LAB[id]);
+  ok('every one of the team\'s sections is on its drum in alphabetical order of the name shown', shown.every(Boolean) && shown.join() === [...shown].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })).join(), shown);
   ok('the buffer is 2 percentage points by default, at most 20; a rate is old after exactly 12 months', proto.TBUDGET.buffer === 2 && proto.TBUDGET.bufferMax === 20 && proto.TBUDGET.staleMonths === 12);
   ok('what a pay record can be: a salary, a retainer, a payroll extra or a running cost; by the week, month, year or once', proto.TBUDGET.pay.join() === 'salary,retainer,extra,overhead' && proto.TBUDGET.every.join() === 'week,month,year,once');
   const good = pay(), r = shape.check('tpay', good);

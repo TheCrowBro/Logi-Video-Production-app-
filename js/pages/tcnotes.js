@@ -415,7 +415,7 @@ function logView(log, setTimer) {
       follow, clock, status, clockNote, rollCut),
     !WIDE.matches && h('div', { class: 'seg wide tc-views', role: 'tablist' },
       tabBtn('notes', `Notes (${log.notes.length})`),
-      tabBtn('script', log.script ? `Script (${log.notes.filter(n => n.para).length} marks)` : 'Script'),
+      tabBtn('script', log.script ? (k => `Script (${k} mark${k === 1 ? '' : 's'})`)(log.notes.filter(n => n.para).length) : 'Script'),
       tabBtn('prompter', 'Prompter')),
     WIDE.matches && h('div', { class: 'seg wide tc-modes', role: 'tablist' },
       h('button', { role: 'tab', class: view !== 'prompter' ? 'on' : '', 'aria-selected': view !== 'prompter', onclick: () => showView('notes') }, 'Notes & script'),

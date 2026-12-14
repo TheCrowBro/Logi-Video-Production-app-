@@ -46,8 +46,8 @@ const shown = () => !!team && !!(store.spaceShown ? store.spaceShown() : null) &
 export const goneWhy = () => (team && team._ && team._.gone) || '';
 
 /* ------------------------------------------------ the sections ------------------------------------------------ */
-// The team's sections are the personal pages' own modules, drawn on the team's database, with Team where Me stands
-// (TEAM_TABS). A page the member was not given is left out; Team, Field and Settings always show.
+// The team's sections are the personal pages' own modules, drawn on the team's database, with Team in place of Me
+// (TEAM_TABS, in alphabetical order). A page the member was not given is left out; Team, Field and Settings always show.
 const MINE = Object.fromEntries(drumOf.tabs().map(t => [t.id, t]));   // (this module loads while the personal sections are on the drum)
 const LABEL = id => (id === 'team' ? 'Team' : (MINE[id] || {}).label || id);
 let teamPage = null, tries = 0;
@@ -96,7 +96,9 @@ function follow() {
   const on = shown(), want = on ? 'team' : 'personal';
   if (want !== drumFor) {
     drumFor = want;
-    if (on) drumOf.retab(sections(), ls.get(STORAGE.tab) || 'bookings'); else drumOf.personal();
+    // On the section it was left on, else Bookings, else Team (which always shows): never on whatever happens to stand
+    // first on the drum, which is alphabetical (a member without Bookings would open on Budget, Crew or Field).
+    if (on) { const list = sections(); drumOf.retab(list, [ls.get(STORAGE.tab), 'bookings'].find(id => id && list.some(t => t.id === id)) || 'team'); } else drumOf.personal();
     if (on) lastWeek();
     dispatchEvent(new Event('org-change'));               // Settings → Account says which is showing
   } else if (on) unpressed(retab);

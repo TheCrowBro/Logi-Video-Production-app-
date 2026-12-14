@@ -615,7 +615,7 @@ const PHONE = { width: 360, height: 740 };
     await page.keyboard.type(OLD); await lockGone(page); await sleep(300);
     ok('…so after the PIN the section that was open is still the one open', (await section()) === 'bookings' && (await page.locator('#rolodex .tab[aria-selected="true"]').getAttribute('aria-label')).startsWith('Bookings'), await section());
     await page.keyboard.press('ArrowRight'); await sleep(700);
-    ok('…and the arrow keys turn it again once the page is back', (await section()) === 'crew', await section());
+    ok('…and the arrow keys turn it again once the page is back (to Budget, next after Bookings)', (await section()) === 'budget', await section());
     // under a walkthrough: left and right move its cards, and up and down belong to nothing underneath
     await page.evaluate(() => import('./js/tutorials.js').then(m => m.openTutorial('around'))); await page.waitForSelector('.tour-card h2'); await sleep(400);
     const at = await section();

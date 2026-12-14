@@ -30,13 +30,21 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   let { ctx, page, reqs } = await open();
   let r = await page.evaluate(() => [...document.querySelectorAll('#rolodex .tab')].map(t => t.getAttribute('aria-label')).join('|'));
-  ok('Budget is on the drum, after Insurance, as section 6 of 10', /Insurance, section 5 of 10\|Budget, section 6 of 10\|Me, section 7 of 10/.test(r), r);
+  ok('Budget is on the drum, after Bookings, as section 2 of 10', /^Bookings, section 1 of 10\|Budget, section 2 of 10\|Crew, section 3 of 10/.test(r), r);
+  r = await page.evaluate(() => [...document.querySelectorAll('#rolodex .tab')].map(t => t.getAttribute('aria-label').replace(/, section \d+ of \d+$/, '')));
+  ok('the drum holds its ten sections in alphabetical order of their names', r.join() === 'Bookings,Budget,Crew,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues' && r.join() === [...r].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })).join(), r);
   ok('its code and its stylesheet are not loaded at the start', !reqs.some(u => /budget(-calc)?\.(js|css)/.test(u)), reqs.filter(u => /budget/.test(u)));
   await page.evaluate(() => window.logiGo('budget'));
   await page.waitForSelector('.bu-page');
   ok('…and load when it is opened, drawn with its figures and the planning-estimate words', reqs.some(u => /pages\/budget\.js/.test(u)) && reqs.some(u => /budget-calc\.js/.test(u)) && reqs.some(u => /budget\.css/.test(u)) && /A planning estimate, not tax advice\./.test(await page.locator('#page').innerText()));
   r = await page.evaluate(() => localStorage.getItem('logi-tab'));
   ok('the section is remembered by its name', r === 'budget', r);
+  // A section remembered by 1.7.12 or earlier is a number: where it stood on the drum then, before Budget and before the
+  // sections were put in alphabetical order. It still opens that section.
+  const startsOn = async v => { await page.evaluate(x => localStorage.setItem('logi-tab', x), v); await page.reload(); await page.waitForSelector('#rolodex .drum-btn'); await sleep(400); return page.evaluate(() => window.logiShell.current()); };
+  r = [await startsOn('0'), await startsOn('3'), await startsOn('4'), await startsOn('5'), await startsOn('8'), await startsOn('venues'), await startsOn('budget')];
+  ok('…and a number saved by 1.7.12 or earlier still opens the section that stood there then (Bookings, Venues, Insurance, Me, Settings)', r.join() === 'bookings,venues,insurance,me,settings,venues,budget', r);
+  await page.waitForSelector('.bu-page');
 
   // A cost, its supplier's category remembered.
   await page.locator('#page .page-head .btn.primary').click();

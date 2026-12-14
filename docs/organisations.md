@@ -499,7 +499,7 @@ they wait for it to open.
   team**): every feed is then deleted from the team's server at once, no one can turn one on, and each person's card
   says the team's admin has turned calendar links off. Allow them again and each person may turn theirs on again;
   none comes back by itself.
-- **Budget** (on the team's drum after Insurance, for those with Money): the team's money in one place, worked out on
+- **Budget** (on the team's drum after Bookings, for those with Money; the team's sections are in alphabetical order, as your own are): the team's money in one place, worked out on
   each device (the server never sees an amount). An admin sets the team's tax region in **Finance settings** (US states
   and DC, the UK with Scotland apart, the EU's 27, Canada, Australia) and the **buffer**, 2 percentage points unless
   changed: an extra set-aside on its own line, never added to a client's bill. An admin can type the team's own rate

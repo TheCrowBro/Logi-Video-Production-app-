@@ -87,7 +87,7 @@ const setupSteps = () => [
   C('Welcome to Vdex', 'Your whole production in one deck: bookings, crew, kit, venues, insurance, field tools and timecode notes. This set-up takes about three minutes: a look at the deck, your details, your calendar, and two sample people to try things on. Next moves on, and Skip leaves at any point; Settings → General → About & Licence → Take the tour runs it again.'),
   C('Your PIN', (lock.enabled() ? (tourSeen() ? 'Vdex is locked with your PIN' : 'Vdex is locked with the PIN you just set') : 'Vdex locks with a PIN') + ', and your work and your sign-ins on this device are encrypted whenever it is locked, in the background or closed. A forgotten PIN cannot be recovered: the way back is to erase the device and restore from your cloud storage or a backup, so keep one of those current (a cloud copy and backup files need a licence). Settings → Security changes the PIN (' + lock.PIN_MIN + ' to ' + lock.PIN_MAX + ' digits), sets when it locks, adds fingerprint or face unlock, and has a switch to erase this device after 10 wrong PINs, which stays off unless you turn it on.'),
   T('The Rolodex', 'Spin it to move between sections: drag it, tap ▲ ▼, use the arrow keys, or scroll on it. It slides away as a page scrolls down and comes back as you scroll up.', '.binder', '#rolodex', { go: 'bookings' }),
-  C('What is in the deck', 'Bookings holds the calendar and, for each shoot, the call sheet, the stripboard, the crew link, the hours, the quote and the invoice. Crew, Equipment, Venues and Insurance are your lists. Me is your contact card. Field has the sun, Polaris, white balance, noise and range tools. TC Notes stamps notes with the camera’s timecode. Settings has the rest. On any page, the magnifier at the top searches everything you keep here, and the menu ☰ at the top right has Tutorial for this page: that page’s own walkthrough.'),
+  C('What is in the deck', 'The sections are in alphabetical order. Bookings holds the calendar and, for each shoot, the call sheet, the stripboard, the crew link, the hours, the quote and the invoice. Budget adds up what you earn, spend and keep. Crew, Equipment and Insurance are your lists, and Venues the places you shoot. Field has the sun, Polaris, white balance, noise and range tools. Me is your contact card. Settings has the rest, and TC Notes stamps notes with the camera’s timecode. On any page, the magnifier at the top searches everything you keep here, and the menu ☰ at the top right has Tutorial for this page: that page’s own walkthrough.'),
   profileStep('You', 'Your name and business go on call sheets, quotes and invoices, and on your contact card. Type them here and tap Next.', [['Full name', 'name'], ['Business name', 'business']]),
   profileStep('How clients reach you', 'Phone and email go on your documents and your contact card, and the crew link shows them to the people on your shoots.', [['Phone', 'phone', 'tel'], ['Email', 'email', 'email']]),
   profileStep('Your website', 'Your site, showreel or portfolio goes on the contact card with a QR code anyone can scan, and on your documents. A job title, where you are based and a short bio can be added later under Settings → General → Profile.', [['Website', 'website', 'text', { inputMode: 'url', placeholder: 'https://…' }]]),
@@ -238,6 +238,14 @@ export const TUTORIALS = {
     T('The Money overview', 'Bookings → More → Money: what is invoiced and unpaid, overdue, quoted and awaiting, and paid this year, with every booking that has a quote or an invoice, and a spreadsheet of the invoices for the accountant.', '.sheet .stats', { before: async () => { await closeSheets(); const m = await import('./money.js'); m.openMoney(() => {}); await wait(300); } }),
     { title: 'Tidy up', text: 'That is the whole loop: rates once, the quote from the booking, send and accept, the invoice from the quote, payments and reminders. The practice job can go now, with the button here, or later from its page: Edit, then Delete. Your own numbering was not touched.', target: null, before: closeSheets, body: practiceRemover },
   ] },
+  budget: { name: 'Budget', page: 'budget', steps: [
+    T('What you earn and keep', 'Earned is what clients paid you (before the VAT or sales tax you charged them), then your costs, the profit, what to set aside for tax at your own rate, and your take-home. Choose this month, a tax year or all time. A planning estimate, not tax advice.', '.bu-stats', '.bu-when'),
+    T('Add a cost', '+ Cost adds a business cost not tied to a job: software, insurance, gear, travel. Vdex remembers the category you choose for each shop or service, and a receipt photo stays on this device. More has mileage, regular costs, gear to save for, the Money overview and the settings.', '#page .page-head'),
+    T('Left over this month', 'Earned, less costs, the tax set aside and what goes to your gear plans.', '#bu-left'),
+    T('Gear to save for', 'A wish list with a plan: what to put aside each month, whether it fits what you usually have left over, Add savings, and Bought it, which puts the item in Equipment.', '#bu-gear'),
+    T('Regular and yearly costs', 'Subscriptions, servicing and your insurance premiums, with what to put aside each month. Paid it adds the payment to your costs and starts the next round.', '#bu-regular'),
+    T('Your year', 'Profit by month, the most and least profitable jobs, and the year in review with a spreadsheet for your accountant.', '#bu-review', '#bu-months'),
+  ] },
   crew: { name: 'Crew', page: 'crew', steps: [
     T('Your crew', 'The freelancers you work with. + Add creates a person with their role, phone, email, a day or hourly rate, and a link to their work.', '#crew .page-head', '.page-head'),
     T('More: Add from a link', 'Under More, Add from a link takes a contact card someone shared from their Vdex (the QR code on their Me page): paste the link or scan the code, and they join this list with their role, phone, email and website.', '#crew .more-btn', '.more-btn'),
@@ -256,34 +264,6 @@ export const TUTORIALS = {
     T('Service log', 'Services, cleans, calibrations, repairs and firmware updates, with dates and costs. Set a service interval and Vdex reminds you.', 'button[aria-label^="Service log for"]'),
     T('Kits', 'Each kit lists its gear and notes. New kit makes one; a booking can also be saved as a kit. 🖨 prints or exports the kit as a gear list, with Out and In boxes.', '#page .list .card'),
   ] },
-  venues: { name: 'Venues', page: 'venues', steps: [
-    T('Places you shoot', '+ Add saves a venue: address, map pin, contact, equipment rules, permit needs, access, parking, power and the nearest hospital.', '#venues .page-head', '.page-head'),
-    T('Find a venue', 'Search by name or address.', '#venues .search', '.search'),
-    T('A venue', 'Tap one for its map, rules and details. Bookings at a venue warn when your kit breaks a rule, and the call sheet carries its access notes.', '#venues .list', '.list'),
-    T('Map', 'Opens directions in your maps app.', '.minimap'),
-    T('Equipment rules', 'What is allowed, needs approval or is not allowed here: tripods, lighting, haze, drones…', '.perm-chips'),
-    T('Details', 'Permits and insurance, access and logistics, contact. Edit to change them, and note when the rules were last confirmed.', '.kv.card'),
-  ] },
-  insurance: { name: 'Insurance', page: 'insurance', steps: [
-    T('Your policies', '+ Add stores a policy: type, provider, number, cover, premium, renewal date, claims line and a link to the document.', '#insurance .page-head', '.page-head'),
-    T('Cover at a glance', 'Policies, premiums per year, and the value of the kit you logged.', '.stats'),
-    T('Under-insured?', 'A warning when your equipment cover is below the value of the kit you own.', '#page .warn'),
-    T('A policy', 'Renewal date, cover, the claims line to call, and the document.', '#page .list .card'),
-  ] },
-  budget: { name: 'Budget', page: 'budget', steps: [
-    T('What you earn and keep', 'Earned is what clients paid you (before the VAT or sales tax you charged them), then your costs, the profit, what to set aside for tax at your own rate, and your take-home. Choose this month, a tax year or all time. A planning estimate, not tax advice.', '.bu-stats', '.bu-when'),
-    T('Add a cost', '+ Cost adds a business cost not tied to a job: software, insurance, gear, travel. Vdex remembers the category you choose for each shop or service, and a receipt photo stays on this device. More has mileage, regular costs, gear to save for, the Money overview and the settings.', '#page .page-head'),
-    T('Left over this month', 'Earned, less costs, the tax set aside and what goes to your gear plans.', '#bu-left'),
-    T('Gear to save for', 'A wish list with a plan: what to put aside each month, whether it fits what you usually have left over, Add savings, and Bought it, which puts the item in Equipment.', '#bu-gear'),
-    T('Regular and yearly costs', 'Subscriptions, servicing and your insurance premiums, with what to put aside each month. Paid it adds the payment to your costs and starts the next round.', '#bu-regular'),
-    T('Your year', 'Profit by month, the most and least profitable jobs, and the year in review with a spreadsheet for your accountant.', '#bu-review', '#bu-months'),
-  ] },
-  me: { name: 'Me', page: 'me', steps: [
-    T('Your card', 'Name, business, title and where you are based, as entered under Settings → General → Profile; your details also go on call sheets, quotes and invoices.', '.id-card'),
-    T('QR code', 'Contact card opens a small page with your details: whoever scans it can save you to their phone, or add you to the Crew list in their own Vdex. Phone contacts is the plain card a phone’s camera saves by itself. Website opens your site.', '#me .seg', '.seg'),
-    T('The code', 'Anyone can scan it with their camera. Share contact (.vcf) hands over the contact file instead, and My card’s link… gives the link the code holds, to copy, share or email.', '.qr'),
-    T('Contact lines', 'Phone and email, tappable.', '#me .card.kv', '.card.kv'),
-  ] },
   field: { name: 'Field tools', page: 'field', steps: [
     T('Five tools', 'Sun and golden hour, Polaris, white balance, noise meter and range finder.', '.seg.tools'),
     T('Location', 'Use GPS, or type a place, for the sun and Polaris tools. Saved under Settings → Field tool defaults.', '.loc-actions', '#field .card'),
@@ -291,6 +271,31 @@ export const TUTORIALS = {
     T('Live readings', 'Numbers update as you move the phone.', '.readouts'),
     T('Accuracy', 'Phones estimate; the warning says how far to trust each tool.', '#page .warn'),
   ] },
+  insurance: { name: 'Insurance', page: 'insurance', steps: [
+    T('Your policies', '+ Add stores a policy: type, provider, number, cover, premium, renewal date, claims line and a link to the document.', '#insurance .page-head', '.page-head'),
+    T('Cover at a glance', 'Policies, premiums per year, and the value of the kit you logged.', '.stats'),
+    T('Under-insured?', 'A warning when your equipment cover is below the value of the kit you own.', '#page .warn'),
+    T('A policy', 'Renewal date, cover, the claims line to call, and the document.', '#page .list .card'),
+  ] },
+  me: { name: 'Me', page: 'me', steps: [
+    T('Your card', 'Name, business, title and where you are based, as entered under Settings → General → Profile; your details also go on call sheets, quotes and invoices.', '.id-card'),
+    T('QR code', 'Contact card opens a small page with your details: whoever scans it can save you to their phone, or add you to the Crew list in their own Vdex. Phone contacts is the plain card a phone’s camera saves by itself. Website opens your site.', '#me .seg', '.seg'),
+    T('The code', 'Anyone can scan it with their camera. Share contact (.vcf) hands over the contact file instead, and My card’s link… gives the link the code holds, to copy, share or email.', '.qr'),
+    T('Contact lines', 'Phone and email, tappable.', '#me .card.kv', '.card.kv'),
+  ] },
+  settings: { name: 'Settings', page: 'settings', dynamic: () => {
+    const blurbs = { 'Account': 'Whether this Vdex is your own or in a team: start or join a team here, and in a team switch between the two, download everything, see your devices or leave.', 'General': 'Display & accessibility, your profile, and About & Licence: open it to see the three.', 'Work & billing': 'Project and workflow templates, quotes and invoices, hours and breaks.', 'Storage, sync & backups': 'Link one cloud storage and every device shares one database; below it, export and import backups, restore an automatic cloud backup, load sample data, erase everything.', 'Security': 'A PIN, fingerprint or face unlock, and encrypted data whenever Vdex is locked or in the background.', 'Calendar & email': 'Send bookings to your calendar once, subscribe to a live feed, or keep a two-way sync.', 'Display & accessibility': 'Text size, bigger buttons, contrast, animation and the colour theme, including camera-brand themes.', 'Field tool defaults': 'Your location, units, range-finder camera height and noise-meter calibration.', 'Hours & breaks': 'Standard day, break notifications, default approved break.', 'Quotes & invoices': 'Your rates, price list, tax, numbering, payment terms and bank details.', 'Project templates': 'Your own job types: what a new booking of that kind starts with.', 'Workflow templates': 'The checklists for each job type and each stage.', 'Profile': 'Your name, business and contact details for call sheets, quotes, invoices and the Me page: the one place to change them.', 'Install': 'Add Vdex to your home screen or desktop.', 'About & Licence': 'Version, updates, your licence, the tour and the legal pages.' };
+    // Groups first, then the sections inside each (the group is opened so they can be pointed at), then the rest.
+    // Looked up when the step runs, not when the steps were made: a redraw in between replaces every section.
+    const openUp = sel => () => { const live = document.querySelector(sel); for (let p = live && live.parentElement && live.parentElement.closest('details'); p; p = p.parentElement && p.parentElement.closest('details')) p.open = true; };
+    return [...document.querySelectorAll('#page details.settings-group, #page details.settings-section')].map(el => {
+      const title = el.dataset.s || el.querySelector(':scope > summary .ss-title')?.textContent || 'Section';
+      const inGroup = !!(el.parentElement && el.parentElement.closest('details.settings-group'));
+      const sel = `#page details[data-s="${title.replace(/"/g, '')}"]`;
+      return { title, text: blurbs[title] || 'Open the section to see its settings.', target: [sel + ' > summary'], before: inGroup ? openUp(sel) : undefined };
+    });
+  } },
+
   tccourse: { name: 'Timecode, start to finish', page: 'tcnotes', course: true, steps: [
     C('Timecode, start to finish', 'About five minutes, on a practice log that Vdex creates for you, so you can try every part without a camera. Delete the practice log afterwards from its ⚙ settings. Next moves on, Back re-reads, Skip leaves at any point.'),
     C('What timecode is', 'A camera stamps every frame with a running clock: hours, minutes, seconds and frames, like 01:04:22:15, and the editor sees the same stamp on the footage. If your notes carry the camera’s timecode, “the good take” or “plane overhead” is one search away in the edit, however many cards and cameras there were.'),
@@ -396,18 +401,14 @@ export const TUTORIALS = {
     T('Text or spreadsheet', 'Share as text for anyone, or as a spreadsheet (CSV) with the timecode, the note, the script line and the time it was captured, for the edit suite.', '.sheet-body'),
     T('Markers for the edit', 'A file for Avid Media Composer, DaVinci Resolve, Premiere Pro or Final Cut Pro, with every note that has the camera’s timecode as a marker there: takes with their rating, ⚑ marks, notes, and the script line each is pinned to. Under each, where to import it.', '.tc-markers'),
   ] },
-  settings: { name: 'Settings', page: 'settings', dynamic: () => {
-    const blurbs = { 'Account': 'Whether this Vdex is your own or in a team: start or join a team here, and in a team switch between the two, download everything, see your devices or leave.', 'General': 'Display & accessibility, your profile, and About & Licence: open it to see the three.', 'Work & billing': 'Project and workflow templates, quotes and invoices, hours and breaks.', 'Storage, sync & backups': 'Link one cloud storage and every device shares one database; below it, export and import backups, restore an automatic cloud backup, load sample data, erase everything.', 'Security': 'A PIN, fingerprint or face unlock, and encrypted data whenever Vdex is locked or in the background.', 'Calendar & email': 'Send bookings to your calendar once, subscribe to a live feed, or keep a two-way sync.', 'Display & accessibility': 'Text size, bigger buttons, contrast, animation and the colour theme, including camera-brand themes.', 'Field tool defaults': 'Your location, units, range-finder camera height and noise-meter calibration.', 'Hours & breaks': 'Standard day, break notifications, default approved break.', 'Quotes & invoices': 'Your rates, price list, tax, numbering, payment terms and bank details.', 'Project templates': 'Your own job types: what a new booking of that kind starts with.', 'Workflow templates': 'The checklists for each job type and each stage.', 'Profile': 'Your name, business and contact details for call sheets, quotes, invoices and the Me page: the one place to change them.', 'Install': 'Add Vdex to your home screen or desktop.', 'About & Licence': 'Version, updates, your licence, the tour and the legal pages.' };
-    // Groups first, then the sections inside each (the group is opened so they can be pointed at), then the rest.
-    // Looked up when the step runs, not when the steps were made: a redraw in between replaces every section.
-    const openUp = sel => () => { const live = document.querySelector(sel); for (let p = live && live.parentElement && live.parentElement.closest('details'); p; p = p.parentElement && p.parentElement.closest('details')) p.open = true; };
-    return [...document.querySelectorAll('#page details.settings-group, #page details.settings-section')].map(el => {
-      const title = el.dataset.s || el.querySelector(':scope > summary .ss-title')?.textContent || 'Section';
-      const inGroup = !!(el.parentElement && el.parentElement.closest('details.settings-group'));
-      const sel = `#page details[data-s="${title.replace(/"/g, '')}"]`;
-      return { title, text: blurbs[title] || 'Open the section to see its settings.', target: [sel + ' > summary'], before: inGroup ? openUp(sel) : undefined };
-    });
-  } },
+  venues: { name: 'Venues', page: 'venues', steps: [
+    T('Places you shoot', '+ Add saves a venue: address, map pin, contact, equipment rules, permit needs, access, parking, power and the nearest hospital.', '#venues .page-head', '.page-head'),
+    T('Find a venue', 'Search by name or address.', '#venues .search', '.search'),
+    T('A venue', 'Tap one for its map, rules and details. Bookings at a venue warn when your kit breaks a rule, and the call sheet carries its access notes.', '#venues .list', '.list'),
+    T('Map', 'Opens directions in your maps app.', '.minimap'),
+    T('Equipment rules', 'What is allowed, needs approval or is not allowed here: tripods, lighting, haze, drones…', '.perm-chips'),
+    T('Details', 'Permits and insurance, access and logistics, contact. Edit to change them, and note when the rules were last confirmed.', '.kv.card'),
+  ] },
 };
 
 // Which tutorial fits what is on screen.

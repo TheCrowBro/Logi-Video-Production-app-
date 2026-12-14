@@ -176,6 +176,10 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   await page.keyboard.press('Escape'); await sleep(200);
 
   // The script's bar: Prompt from here opens the prompter on that line.
+  { const tab = await page.locator('.tc-views button', { hasText: 'Script' }).innerText(), n = await page.evaluate(() => import('./js/store.js').then(s => s.db.logs.find(l => l.practice).notes.filter(x => x.para).length));
+    ok('the Script tab counts its marks in good English (1 mark, 2 marks, 0 marks)', !/\(1 marks\)/.test(tab) && (!/\(\d+ marks?\)/.test(tab) || tab.includes(`(${n} mark${n === 1 ? '' : 's'})`)), tab + ' / ' + n);
+    const one = await page.evaluate(() => import('./js/pages/tcnotes.js').then(() => fetch('./js/pages/tcnotes.js')).then(r => r.text()));
+    ok('…the word follows the number in the code too', /mark\$\{k === 1 \? '' : 's'\}/.test(one)); }
   await page.locator('.tc-views button', { hasText: 'Script' }).click(); await sleep(300);
   await page.locator('.sc-para', { hasText: 'Interview' }).click(); await sleep(150);
   await page.locator('.sc-prompt').click(); await page.waitForSelector('.prompter'); await sleep(200);

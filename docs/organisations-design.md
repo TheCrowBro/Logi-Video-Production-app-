@@ -467,7 +467,7 @@ lead first.
 
 | Start-up file | Track | What changes |
 |---|---|---|
-| `js/app.js` | U1 | The guarded `import('./org/boot.js')` and the first start's wait (§5.8). `window.logiShell` (§25.15). `show()` keeps `logi-tab` as a number for the personal space only. `logiGo()` of an unknown id stays put. A `#team=` fragment on an open page is handed on by the `hashchange` listener. `openStorage()` is always about the personal Vdex. `initCloud()` and the Google preload read the personal copy |
+| `js/app.js` | U1 | The guarded `import('./org/boot.js')` and the first start's wait (§5.8). `window.logiShell` (§25.15). `show()` keeps `logi-tab` by section id for the personal space only. `logiGo()` of an unknown id stays put. A `#team=` fragment on an open page is handed on by the `hashchange` listener. `openStorage()` is always about the personal Vdex. `initCloud()` and the Google preload read the personal copy |
 | `js/rolodex.js` | U1 | `destroy()` and `badge(id, text)` on what `createRolodex` returns |
 | `js/store.js` | D1 | The two spaces (§5.2) |
 | `js/lock.js` | D1 | `orgKey()`, `onLock()`, and the guard points (§5.4) |
@@ -718,12 +718,13 @@ of them land or none does.
   and the device link, which it also ends), and the Crew and Equipment filters (the search, and the role and "only"
   filter, or the category and place). These are U3's. The call sheet's draft and the prompter need no listener of
   their own: step 4 of the switch commits the draft and closes the prompter.
-- **The team's sections**, in order (`TEAM_TABS`): Bookings, Crew, Equipment, Venues, Insurance, **Team**, Field,
-  TC Notes, Settings. Team stands where Me stands. A page of `PAGES` is left out when the member lacks it. Team, Field
+- **The team's sections**, in order (`TEAM_TABS`), alphabetical by the names shown as on the personal drum since Vdex
+  1.7.14: Bookings, Budget (with Money, §15.17), Crew, Equipment, Field, Insurance, Settings, TC Notes, **Team**,
+  Venues. Team stands in place of Me. A page of `PAGES` is left out when the member lacks it. Team, Field
   and Settings always show, so the drum never has fewer than three. Each section is the personal page's own module,
   drawn on the team's database.
-- **Tab memory**: the personal space keeps `logi-tab` as the number it is today, so a page of the build before still
-  reads it. The team space keeps `logi-team-tab` by section id.
+- **Tab memory**: the personal space keeps `logi-tab` by section id (since 1.7.13; a number saved by 1.7.12 or earlier
+  is read through the old order in `startAt()`). The team space keeps `logi-team-tab` by section id.
 - **`window.logiGo(id)`** goes to a section of the shown space. For a section not on the team's drum `js/app.js` stays
   put, and the shell's wrapper (`logiGo.org`) toasts "<Page> isn't part of <team> for you."
 - **Badges**: `rolodex.badge('team', n)` shows unread messages in the general chat plus booking chats on the Team tab;
@@ -4074,7 +4075,7 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
 ### 15.17 Team Budget (the owner's request, December 2026)
 
 The personal Budget section (`js/pages/budget.js`, `js/budget-calc.js`, specs 300 to 303) gets a team version on the
-team's drum, after Insurance: **Budget** (`TEAM_TABS`), drawn by `js/org/tbudget-ui.js` from the sums in
+team's drum, after Bookings since 1.7.14 (after Insurance before): **Budget** (`TEAM_TABS`), drawn by `js/org/tbudget-ui.js` from the sums in
 `js/org/tbudget.js` (spec 331, a made-up company in `tests/fixtures/tbudget-db.cjs`) and the dated tax table in
 `js/org/tax-regions.js` (spec 320). All of it is loaded with `import()`, so nothing is added at start-up (spec 50 and
 spec 134's BASE are unchanged). It shows only to those with the Money page (`shell.js` `budgetFor`); a link there
