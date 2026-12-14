@@ -108,6 +108,19 @@ const TODAY = new Date().toISOString().slice(0, 10);
     ok('…nor does an approval of another shoot\'s overspend count for this one', raised.other === 'unasked', raised);
     const more = await m.page.evaluate(async () => { O.store.update(d => { const x = d.bookings.find(y => y.id === 'q1'); x.budget = { ...x.budget, lines: x.budget.lines.map((l, i) => (i ? { ...l, actual: 400 } : l)) }; }); await O.settle(); const r1 = (await O.K.shoots(O.team)).find(s => s.b.id === 'q1').state; const n = await O.K.autoAsk(O.team); await O.settle(); return { r1, n, aps: O.store.db.approvals.filter(x => x.what === 'overbudget').length }; });
     ok('…costs that grow past what was approved ask again', more.r1 === 'unasked' && more.n === 1 && more.aps === 2, more);
+    const race = await m.page.evaluate(async () => {
+      const aps = () => O.store.db.approvals.filter(x => x.what === 'overbudget').length, was = aps();
+      O.store.update(d => { const x = d.bookings.find(y => y.id === 'q1'); x.budget = { ...x.budget, lines: x.budget.lines.map((l, i) => (i ? { ...l, actual: 520 } : l)) }; });
+      // (the cards' draws and the shell's own run, all at once)
+      const ns = await Promise.all([O.K.autoAsk(O.team), O.K.autoAsk(O.team), O.K.autoAsk(O.team)]); await O.settle();
+      const seen = O.store.db.bookings.find(y => y.id === 'q1').budget.overOk.appr;
+      O.store.update(d => { const x = d.bookings.find(y => y.id === 'q1'); x.budget = { ...x.budget, lines: x.budget.lines.map((l, i) => (i ? { ...l, actual: 600 } : l)) }; });
+      const stale = await O.K.askOver(O.team, 'q1', { seen: 'an-older-request' });
+      const n = await O.K.autoAsk(O.team); await O.settle();
+      return { ns, asked: aps() - was, stale, fresh: O.store.db.bookings.find(y => y.id === 'q1').budget.overOk.appr !== seen, n };
+    });
+    ok('…runs that overlap (the cards drawn again, the shell\'s own run) ask once between them', race.ns.reduce((a, b) => a + b, 0) === 1 && race.asked === 2 && race.n === 1 && race.fresh, race);
+    ok('…and a request made from what was seen before another was filed asks nothing more', race.stale === null, race);
 
     /* ---- department budgets, approved by the lead ---- */
     await a.page.evaluate(async ([mm, bm]) => { await O.team.admin.depts([{ id: 'dcam', name: 'Camera', crew: [], lead: mm }]); await O.team.admin.inDepts(bm, ['dcam']); await O.team.admin.inDepts(mm, ['dcam']); await O.settle(); }, [mm, bm]);

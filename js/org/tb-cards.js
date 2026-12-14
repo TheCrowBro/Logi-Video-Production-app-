@@ -134,17 +134,21 @@ export async function shoots(T, db = store.db) {
       const fits = !!a && a.what === 'overbudget' && a.ref === b.id && num(ok.upTo) >= s.cover && a.want === await capOf(b.id, ok), st = fits ? A.stateNow(a.id) : '';
       state = !ok || (a && !fits) ? 'unasked' : !a ? (num(ok.upTo) >= s.cover ? 'waiting' : 'unasked') : st === 'approved' ? 'approved' : st === 'declined' ? 'declined' : st === 'withdrawn' ? 'unasked' : 'waiting';
     }
-    out.push({ b, ...s, share, level, state });
+    out.push({ b, ...s, share, level, state, asked: (b.budget && isObj(b.budget.overOk) && b.budget.overOk.appr) || '' });
   }
   return out;
 }
 // What a request for an overspend names in place of its amount: a hash of the shoot, the amount and a random salt kept
 // with the amount in the booking's money part (so it says nothing of the amount to those without Money).
 const capOf = async (id, ok) => 'cap:' + (await (await import('./keys.js')).hashOf({ ref: String(id), upTo: num(ok.upTo), salt: String(ok.salt || '') }));
-export async function askOver(T, id) {
+// o.seen: the request the asker saw on the shoot (its `asked`, '' for none). One filed since (by another run, or another
+// tap) means this one was decided on old news: nothing is asked, and it returns null.
+export async function askOver(T, id, o = {}) {
   const b = (store.db.bookings || []).find(x => x && x.id === id); if (!b) throw new Error('That booking is not here.');
   const K = await import('./keys.js'), s = shootBudget(store.db, b), ok = { upTo: s.cover, salt: K.b64u.enc(crypto.getRandomValues(new Uint8Array(16))) };
-  const A = await import('./approvals.js'), a = await A.ask(T, { what: 'overbudget', ref: id, want: await capOf(id, ok) });   // (no amount: the request is read by everyone with the team's key)
+  const A = await import('./approvals.js'), want = await capOf(id, ok);
+  if ('seen' in o) { const x = (store.db.bookings || []).find(y => y && y.id === id), now = (x && x.budget && isObj(x.budget.overOk) && x.budget.overOk.appr) || ''; if (now !== (o.seen || '')) return null; }
+  const a = await A.ask(T, { what: 'overbudget', ref: id, want });   // (no amount: the request is read by everyone with the team's key)
   store.update(d => { const x = d.bookings.find(y => y.id === id); if (x) { x.budget = { ...(x.budget || { lines: [] }), overOk: { appr: a.id, ...ok }, updatedAt: Date.now() }; x.updatedAt = Date.now(); } });
   return a;
 }
@@ -152,10 +156,18 @@ export async function askOver(T, id) {
 // over (its money part waits to be sent from there, or was last written by it): one request, not one from every device that sees it.
 // (this device's own change: waiting to be sent, or the version the server holds was written by this device)
 const mine = (T, rid) => { const x = T._; if (x.local.has(rid)) return true; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return !!row && row.by === x.me.did; };
-export async function autoAsk(T) {
+// One run at a time for each team (the shell's own run and each draw of the cards call it): a run that starts while
+// another is going waits for it, and so sees the request it filed.
+const asking = new WeakMap();
+export function autoAsk(T) {
+  const prev = asking.get(T) || Promise.resolve(0), p = prev.catch(() => 0).then(() => askRun(T));
+  asking.set(T, p); p.finally(() => { if (asking.get(T) === p) asking.delete(T); }).catch(() => 0);
+  return p;
+}
+async function askRun(T) {
   if (!T.budgetReady || !more(T).includes('overbudget') || !holdsMoney(T) || !T.can('bookings') || !T.can('edit')) return 0;
   let n = 0;
-  for (const r of await shoots(T)) if (r.level === 'over' && r.state === 'unasked' && mine(T, 'bmoney:' + r.b.id)) { await askOver(T, r.b.id); n++; }
+  for (const r of await shoots(T)) if (r.level === 'over' && r.state === 'unasked' && mine(T, 'bmoney:' + r.b.id) && await askOver(T, r.b.id, { seen: r.asked })) n++;
   return n;
 }
 
@@ -271,7 +283,7 @@ export function cards(el, T) {
           h('span', { class: 'org-tb-amt' }, `${fmtIn(r.forecast, r.currency)} forecast of ${fmtIn(r.budgeted, r.currency)}`),
           h('span', { class: 'org-tb-state org-tb-' + (r.level === 'over' ? 'over' : 'warn') }, r.level === 'over' && r.state ? STATE[r.state] : LEVEL[r.level]),
           bar(r.share, r.level),
-          r.level === 'over' && rule.includes('overbudget') && (r.state === 'unasked' || r.state === 'declined') && T.can('bookings') && T.can('edit') ? h('button', { class: 'btn ghost small', type: 'button', 'data-over-ask': r.b.id, onclick: async () => { try { await askOver(T, r.b.id); toast('Asked for approval.'); draw(); } catch (e) { toast(e.message); } } }, 'Ask for approval') : null))) : h('p', { class: 'muted small' }, 'Every shoot with a budget is under 80% of it.')),
+          r.level === 'over' && rule.includes('overbudget') && (r.state === 'unasked' || r.state === 'declined') && T.can('bookings') && T.can('edit') ? h('button', { class: 'btn ghost small', type: 'button', 'data-over-ask': r.b.id, onclick: async () => { try { toast((await askOver(T, r.b.id, { seen: r.asked })) ? 'Asked for approval.' : 'Approval was asked for already.'); draw(); } catch (e) { toast(e.message); } } }, 'Ask for approval') : null))) : h('p', { class: 'muted small' }, 'Every shoot with a budget is under 80% of it.')),
       h('section', { class: 'card org-card org-tb-card org-tb-depts', 'aria-labelledby': 'org-tbd-h' }, h('div', { class: 'card-row wraps' }, h('h2', { id: 'org-tbd-h' }, 'Department budgets'), admin && (T.depts ? T.depts() : []).length ? h('button', { class: 'btn ghost', type: 'button', 'data-dept-set': '', onclick: () => deptSheet(T, draw) }, 'Set a budget') : null),
         dp.length ? h('ul', { class: 'org-tb-list' }, dp.map(r => h('li', { class: 'org-tb-row', 'data-dept': r.d.id },
           h('span', null, h('strong', null, r.d.name), ' ', h('span', { class: 'muted small' }, `${fmt(r.set.amount)} ${PER[r.set.per]}`)),
