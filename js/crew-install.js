@@ -27,6 +27,10 @@ export const appWindow = () => MODES.some(m => matchMedia(`(display-mode: ${m})`
 const cap = window.Capacitor;
 export const inApp = () => appWindow() || /\bElectron\//.test(navigator.userAgent) || !!(cap && cap.isNativePlatform && cap.isNativePlatform())
   || /[?&]src=play(&|$)/.test(location.search) || /^android-app:\/\/app\.crowmade\.vdex/.test(document.referrer);
+// What was kept is let go: a link kept more than three days ago, which no app opens any more, and, in an app's window,
+// the link now on screen (opened here, by the browser's Open in app say, so the app's next start must not open it again).
+{ let w; try { w = JSON.parse(get(WAITING)); } catch { w = {}; }
+  if (w && (!(Date.now() - w.at < 2592e5) || (inApp() && w.p === location.hash.slice(1)))) set(WAITING, null); }
 const usesVdexHere = () => !!get('logi-terms');
 export const choseBrowser = () => get(VIEW) === 'browser';
 export const askFirst = () => !inApp() && !usesVdexHere() && !choseBrowser();
@@ -39,10 +43,11 @@ let prompt = null, onPrompt = () => {};
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; set(MARK, null); onPrompt(); });
 
 // The installed app is known by the browser where it can say (getInstalledRelatedApps, from the manifest's
-// related_applications) and otherwise by the mark it leaves; the mark is wrong only once the app has been removed, and
-// then the install prompt comes and clears it.
+// related_applications: Chrome on Android and Windows), and its answer stands, removed apps included; only where it
+// cannot say does the mark the app leaves count, and should that app have been removed, the install prompt that then
+// comes clears the mark.
 async function installed() {
-  try { if (navigator.getInstalledRelatedApps && (await navigator.getInstalledRelatedApps()).length) return true; } catch { /* not said */ }
+  if (navigator.getInstalledRelatedApps) try { return (await navigator.getInstalledRelatedApps()).length > 0; } catch { /* not said: the mark */ }
   return !!get(MARK);
 }
 
@@ -92,16 +97,19 @@ export function installScreen(box, snap, packed, show) {
     // No button installs on an iPhone or iPad, and the Home Screen app does not share Safari's storage.
     return card(h('p', null, 'On an iPhone or iPad, Vdex goes on your Home Screen from Safari’s Share menu. The Home Screen app keeps its own storage, apart from Safari, so this page cannot hand the shoot to it: copy the link first, and paste it in the app.'),
       steps([['Copy this link', h('span', null, ...copyButton('Copy link'))],
-        ['Tap the Share button, then “Add to Home Screen”, then Add', 'In Safari the Share button is the square with an arrow, at the bottom of the screen (at the top on an iPad).'],
+        ['In Safari, tap ⋯ (or the Share button), then Share → “Add to Home Screen”, then Add', 'The ⋯ button is at the bottom right of the screen; on an older iPhone, or an iPad, the Share button (a square with an arrow) is at the bottom or the top.'],
         ['Open Vdex from your Home Screen', 'Go to Bookings, open More and choose Add from a link, then paste. Vdex shows the shoot before anything is added.']]));
   }
 
   const go = h('button', { class: 'btn primary', type: 'button', id: 'if-install' }, 'Install Vdex');
   const howto = h('div', { class: 'if-howto', hidden: true }, steps(isPhone()
     ? [['Chrome, Edge or Samsung Internet', 'Menu ⋮ → “Install app” or “Add to Home screen”.'], ['Firefox', 'Menu ⋮ → “Install” or “Add app to Home screen”.'], ['Then open Vdex', 'From your home screen: this shoot opens there first. If it does not, come back to this link, copy it, and use Add from a link on Vdex’s Bookings page.']]
-    : [['Chrome or Edge', 'The install icon at the right of the address bar, or the menu → “Install Vdex” (in Edge: Apps → “Install this site as an app”). The shoot then opens in Vdex’s own window.'], ['Other browsers', 'Firefox and Safari cannot install this kind of app from here: use the desktop app below, or open this link in Chrome or Edge.']]));
+    : [['Chrome or Edge', 'The install icon at the right of the address bar, or the menu → “Install Vdex” (in Edge: Apps → “Install this site as an app”). The shoot then opens in Vdex’s own window.'], ['Other browsers', 'Firefox cannot install apps; Safari’s Add to Dock makes an app that cannot receive this shoot: use the desktop app, Chrome or Edge, or copy the link and use Add from a link.']]));
   const ask = async () => {
-    keep(); // the installed app opens this link at its first start
+    // The installed app opens this link at its first start: kept only where an app can read it (a phone's browser,
+    // which shares its storage with the app it installs, or a browser with an install prompt); a computer's Firefox or
+    // Safari installs nothing that could, so nothing is kept there.
+    if (prompt || isPhone()) keep();
     if (!prompt) { howto.hidden = false; status.textContent = 'This browser installs from its own menu: the steps are below.'; return; }
     const p = prompt; prompt = null; p.prompt();
     const { outcome } = await p.userChoice.catch(() => ({ outcome: 'dismissed' }));

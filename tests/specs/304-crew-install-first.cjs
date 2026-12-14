@@ -13,6 +13,10 @@
 //     links, with a way back that asks again.
 //  7. Someone who uses Vdex in this browser (agreed to its terms here) gets the page as before.
 //  8. iPhone or iPad: the Add to Home Screen steps and Copy link, no Install button that cannot work.
+// 10. What is kept is let go: a computer browser that cannot install keeps nothing; a link kept more than three days
+//     ago is deleted when a crew page or Vdex next opens in that browser; a crew page in the app's window deletes the
+//     link it shows. Where the browser can say whether Vdex is installed (getInstalledRelatedApps), its answer wins
+//     over the mark.
 //  9. A computer also gets the desktop app download; nothing is fetched from anywhere else, the packed link never
 //     leaves the address's fragment, targets are 44px, and there are no page errors or CSP violations.
 const { chromium } = require('playwright');
@@ -121,8 +125,8 @@ const fakePrompt = answer => `(() => { const e = new Event('beforeinstallprompt'
   await D.page.goto(LINK); await D.page.waitForSelector('.paper h1');
   ok('…nor does the desktop app', (await D.page.locator('.install-first').count()) === 0);
 
-  /* 5. installed already */
-  const I = await open({ init: `localStorage.setItem('vdex-installed', '1');` });
+  /* 5. installed already: the mark, in a browser that cannot say (no getInstalledRelatedApps) */
+  const I = await open({ init: `delete Navigator.prototype.getInstalledRelatedApps; localStorage.setItem('vdex-installed', '1');` });
   await I.page.goto(LINK); await I.page.waitForSelector('#if-open');
   await I.page.locator('#if-open').click(); await sleep(100);
   st = await read(I.page);
@@ -152,9 +156,43 @@ const fakePrompt = answer => `(() => { const e = new Event('beforeinstallprompt'
   ok('on an iPhone: the Add to Home Screen steps, and no Install button that cannot work', /Add to Home Screen/.test(iText) && (await Ph.page.locator('#if-install').count()) === 0);
   ok('…honest that the Home Screen app keeps its own storage, with Copy link and where to paste it', /keeps its own storage/.test(iText) && /Add from a link/.test(iText) && (await Ph.page.locator('.install-first button', { hasText: 'Copy link' }).count()) === 1);
   await Ph.page.locator('.install-first button', { hasText: 'Copy link' }).click(); await sleep(200);
-  ok('…Copy link copies this crew link', /Link copied|Could not copy/.test(await Ph.page.locator('.install-first .copied').innerText()));
+  ok('…Copy link copies this crew link', (await Ph.page.locator('.install-first .copied').innerText()) === 'Link copied.' && (await Ph.page.evaluate(() => navigator.clipboard.readText())) === LINK);
+  ok('…its steps cover iOS 26 Safari’s ⋯ menu as well as the Share button', /tap ⋯ \(or the Share button\), then Share → “Add to Home Screen”/.test(iText), iText.replace(/\s+/g, ' ').slice(0, 400));
   ok('…and nothing is kept for an app that cannot read it', !(await read(Ph.page)).wait);
   ok('…with “Just view it in the browser” there too', await Ph.page.locator('button.just-browser').isVisible());
+
+  /* 10. what is kept is let go */
+  const FF = 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0';
+  const F = await open({ width: 1200, height: 900, ua: FF, mobile: false });
+  await F.page.goto(LINK); await F.page.waitForSelector('#if-install');
+  await F.page.locator('#if-install').click(); await sleep(200);
+  const fHow = await F.page.locator('.if-howto').innerText();
+  ok('on a computer whose browser cannot install (Firefox, Safari), Install Vdex keeps nothing, since no app there can read it', !(await read(F.page)).wait);
+  ok('…and its steps are right about Safari’s Add to Dock', /Firefox cannot install apps; Safari’s Add to Dock makes an app that cannot receive this shoot: use the desktop app, Chrome or Edge, or copy the link and use Add from a link\./.test(fHow), fHow.replace(/\s+/g, ' '));
+  await F.ctx.close();
+  const stale = p => `localStorage.setItem('logi-crew-pending', JSON.stringify({ p: ${JSON.stringify(packed)}, at: Date.now() - 4 * 864e5 }));`;
+  const O = await open({ init: `if (!sessionStorage.getItem('__seeded')) { sessionStorage.setItem('__seeded', '1'); ${stale()} }` });
+  await O.page.goto(LINK); await O.page.waitForSelector('#if-install');
+  ok('a link kept more than three days ago is deleted when a crew page next opens in that browser', !(await read(O.page)).wait);
+  await O.page.evaluate(s => eval(s), stale());
+  await O.page.goto(BASE + 'index.html'); await sleep(1500);
+  ok('…and when Vdex next opens in a browser tab there', !(await read(O.page)).wait);
+  await O.ctx.close();
+  const W = await open({ mode: 'standalone', init: `if (!sessionStorage.getItem('__seeded')) { sessionStorage.setItem('__seeded', '1'); localStorage.setItem('logi-crew-pending', JSON.stringify({ p: ${JSON.stringify(packed)}, at: Date.now() })); }` });
+  await W.page.goto(LINK); await W.page.waitForSelector('.paper h1');
+  ok('a crew page opened in the app’s window (the browser’s Open in app) deletes the kept link it shows, so the next start does not open it again', !(await read(W.page)).wait);
+  await W.ctx.close();
+  const apps = list => `Object.defineProperty(navigator, 'getInstalledRelatedApps', { configurable: true, value: async () => ${list} }); localStorage.setItem('vdex-installed', '1');`;
+  const G = await open({ init: apps('[]') });
+  await G.page.goto(LINK); await G.page.waitForSelector('.install-first h1'); await sleep(400);
+  ok('where the browser says Vdex is not installed, an old mark does not make it offer Open in the Vdex app', (await G.page.locator('#if-install').isVisible()) && (await G.page.locator('#if-open').count()) === 0);
+  await G.ctx.close();
+  const Gy = await open({ init: apps(`[{ platform: 'webapp', url: location.origin + '/manifest.webmanifest' }]`) });
+  await Gy.page.goto(LINK); await Gy.page.waitForSelector('#if-open', { timeout: 5000 }).catch(() => {});
+  ok('…and where it says Vdex is installed, Open in the Vdex app', (await Gy.page.locator('#if-open').count()) === 1);
+  await Gy.ctx.close();
+  const notes = await U.page.evaluate(() => import('./js/whats-new.js').then(m => m.NOTES.find(n => n.version === '1.7.15')).then(n => JSON.stringify(n)));
+  ok('What’s new says the iPhone page offers a Copy link button, not that it copies the link', /and a Copy link button, to paste under Add from a link/.test(notes) && !/copies the link/.test(notes));
 
   /* 9. privacy and errors */
   const elsewhereReq = requests.filter(u => !u.startsWith(BASE) && !/^(data|blob):/.test(u));
