@@ -118,5 +118,11 @@ const COMPILED = /(^|\.)taxfoundation\.org$/;
   const statics = [];
   const walk = d => { for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) { const f = d + '/' + e.name; if (e.isDirectory()) walk(f); else if (/\.m?js$/.test(e.name) && f !== 'js/org/tax-regions.js' && /(^|[\s;])(import|export)\s[^;()]*?['"][^'"]*tax-regions\.js['"]/.test(read(f))) statics.push(f); } };
   walk('js');
-  ok('it is loaded lazily: no module imports it statically, index.html never names it, and it is not in the start-up cache', statics.length === 0 && !/tax-regions/.test(read('index.html')) && !/SHELL = \[[^\]]*tax-regions/.test(read('sw.js')), statics);
+  // Team Budget's sums and section (js/org/tbudget.js, tbudget-ui.js, §15.17) import it statically: they are themselves
+  // reached only by import(), which is checked here too (only the section imports the sums statically).
+  const TB = ['js/org/tbudget.js', 'js/org/tbudget-ui.js'], tbStatics = [];
+  const walkTb = d => { for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) { const f = d + '/' + e.name; if (e.isDirectory()) walkTb(f); else if (/\.m?js$/.test(e.name) && f !== 'js/org/tbudget-ui.js' && /(^|[\s;])(import|export)\s[^;()]*?['"][^'"]*tbudget(-ui)?\.js['"]/.test(read(f))) tbStatics.push(f); } };
+  walkTb('js');
+  const lazy = statics.filter(f => !TB.includes(f)).concat(tbStatics);
+  ok('it is loaded lazily: no module imports it statically but Team Budget\'s, which no module imports statically, index.html never names it, and it is not in the start-up cache', lazy.length === 0 && !/tax-regions/.test(read('index.html')) && !/SHELL = \[[^\]]*(tax-regions|tbudget)/.test(read('sw.js')), lazy);
 })().catch(e => { ok('the spec ran', false, String(e && e.stack || e)); });

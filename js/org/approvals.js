@@ -326,7 +326,9 @@ function settings(T) {
     e.preventDefault();
     try {
       const what = [...form.querySelectorAll('[data-appr-what]')].filter(x => x.checked).map(x => x.dataset.apprWhat), who = form.querySelector('#org-appr-who').value;
-      const more = [...form.querySelectorAll('[data-appr-more]')].filter(x => x.checked).map(x => x.dataset.apprMore);
+      // (Team Budget's boxes are shown only once every device reads them: a form built without them leaves that rule as it is,
+      // even if every device became ready while it was open)
+      const mb = form.querySelectorAll('[data-appr-more]'), more = mb.length ? [...mb].filter(x => x.checked).map(x => x.dataset.apprMore) : undefined;
       const was = rule(T);
       await T.admin.approve({ who, what, more });
       if ((what.includes('confirm') && !was.what.includes('confirm')) || (what.includes('costs') && !was.what.includes('costs'))) keepAll();

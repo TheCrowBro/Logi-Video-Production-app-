@@ -154,7 +154,8 @@ async function pageSet(admin, m, pages, round) {
   const has = p => pages.includes(p), label = pages.length === ALL.length ? 'every page' : pages.length === 1 ? 'Bookings alone' : 'every page but ' + ALL.filter(p => !has(p)).join(', ');
   const held = await givePages(admin, m, pages);
   ok(`[${label}] the member's device holds the pages given, and only their records`, !!held);
-  const want = ['bookings', 'crew', 'gear', 'venues', 'insurance', 'team', 'field', 'tcnotes', 'settings'].filter(t => !TAB[t] || has(t)).map(t => TAB[t] || { team: 'Team', field: 'Field', settings: 'Settings' }[t]).join();
+  // (the team's Budget section, §15.17, comes with the Money page)
+  const want = ['bookings', 'crew', 'gear', 'venues', 'insurance', 'budget', 'team', 'field', 'tcnotes', 'settings'].filter(t => t === 'budget' ? has('money') : !TAB[t] || has(t)).map(t => TAB[t] || { budget: 'Budget', team: 'Team', field: 'Field', settings: 'Settings' }[t]).join();
   ok(`[${label}] the drum shows those pages and no other`, await tryFor(async () => (await tabs(m)) === want, 8000), [await tabs(m), want]);
   // every page shown: the team's records, none of the person's own
   const seen = {};
@@ -329,9 +330,9 @@ async function pagesGroup(browser, org) {
   const wide = {};
   if (want('w')) for (const text of ['large', 'xlarge']) for (const width of [320, 360]) {
     await m.page.setViewportSize({ width, height: 700 }); await m.page.evaluate(t => { document.documentElement.dataset.text = t; }, text);
-    for (const p of ['bookings', 'crew', 'gear', 'venues', 'insurance', 'team', 'field', 'tcnotes', 'settings']) {
+    for (const p of ['bookings', 'crew', 'gear', 'venues', 'insurance', 'budget', 'team', 'field', 'tcnotes', 'settings']) {
       await m.page.evaluate(p => window.logiGo(p), p); await sleep(400);
-      if (p === 'settings') { await m.page.evaluate(() => document.querySelectorAll('#page details').forEach(d => { d.open = true; })); await sleep(500); }
+      if (p === 'settings' || p === 'budget') { await m.page.evaluate(() => document.querySelectorAll('#page details').forEach(d => { d.open = true; })); await sleep(500); }
       const o = await m.page.evaluate(() => document.documentElement.scrollWidth - innerWidth); if (o > 0) wide[`${text} ${width} ${p}`] = o;
     }
     await openBooking(m); const o = await m.page.evaluate(() => document.documentElement.scrollWidth - innerWidth); if (o > 0) wide[`${text} ${width} booking`] = o;

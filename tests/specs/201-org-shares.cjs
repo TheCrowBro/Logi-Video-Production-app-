@@ -147,7 +147,7 @@ async function second(org, admin, p) {
     await later(); try { rec = await S.reconcile(recX(ada, many, null)); } catch (e) { recErr = e.code || e.message; }
     let zg = (await zed.api('GET', T + '/shares?since=0')).body.shares || [];
     ok('reconcile shares the cap with the freelancer, and the guest after them is shared theirs', !recErr && zg.length === 1 && (await S.open({ tid: zed.tid, me: zed.dev, state: zed.state, item: zg[0] })).title === 'For Zed', J({ recErr, rec, n: zg.length }));
-    ok('…each request reconcile sends says what this build reads (`reads`), so the approvals floor holds an older admin device\'s shares as it holds its pushes', sentShares.length > 0 && sentShares.every(b => b.reads === org.K.proto.PLAN_READS), J(sentShares.map(b => b.reads)));
+    ok('…each request reconcile sends says what this build reads (`reads`), so the approvals floor holds an older admin device\'s shares as it holds its pushes', sentShares.length > 0 && sentShares.every(b => b.reads === org.K.proto.BUDGET_READS), J(sentShares.map(b => b.reads)));
     const fn = ((await fia.api('GET', T + '/shares?since=0')).body.shares || []).filter(x => !x.gone).length;
     ok('…the freelancer is given ' + cap + ' (the server\'s cap) and none of the past ones', fn === cap, fn);
     // …and should the server refuse one member's shares all the same (busy), the others' still go

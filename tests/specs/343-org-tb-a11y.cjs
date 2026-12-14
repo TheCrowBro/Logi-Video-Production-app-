@@ -37,8 +37,8 @@ const LONG = 'TEAM-SECRET-a-very-long-unbroken-name-for-a-narrow-screen-' + 'x'.
       O.C = await import('./js/org/claims.js'); O.W = await import('./js/org/wishes.js');
       await O.team.admin.approve({ who: 'admin', what: [], more: ['overbudget', 'claim', 'gear-buy'] }); await O.settle();
       O.store.update(d => {
-        d.bookings.push({ id: 'o1', title: 'Over ' + LONG, client: 'Harbour Co', date: today, status: 'Confirmed', crew: [], gear: [], kits: [], budget: { lines: [{ id: 'l1', cat: 'Travel', desc: LONG, planned: 100, actual: 140 }] }, updatedAt: Date.now() });
-        d.bookings.push({ id: 'o2', title: 'Near ' + LONG, client: 'Harbour Co', date: today, status: 'Confirmed', crew: [], gear: [], kits: [], budget: { lines: [{ id: 'l1', cat: 'Venue', desc: 'Studio', planned: 100, actual: 85 }] }, updatedAt: Date.now() });
+        d.bookings.push({ id: 'o1', title: 'Over ' + LONG, client: 'Harbour Co', date: today, status: 'Confirmed', crew: [], gear: [], kits: [], budget: { lines: [{ id: 'l1', cat: 'Travel', desc: LONG, qty: 1, rate: 100, actual: 140 }] }, updatedAt: Date.now() });
+        d.bookings.push({ id: 'o2', title: 'Near ' + LONG, client: 'Harbour Co', date: today, status: 'Confirmed', crew: [], gear: [], kits: [], budget: { lines: [{ id: 'l1', cat: 'Venue', desc: 'Studio', qty: 1, rate: 100, actual: 85 }] }, updatedAt: Date.now() });
         d.gear.push({ id: 'g1', name: 'Old ' + LONG, category: 'Camera', qty: 1, purchased: '2015-01-01', value: 900, updatedAt: Date.now() });
       });
       await O.settle();

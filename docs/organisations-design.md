@@ -3941,10 +3941,12 @@ stay, written from then on by an admin or member only.
   department's lead).
 - **Older devices are kept out of writing** (the owner's decision of 13 December; spec 132's floor checks, spec 276).
   The server reads no record, so it cannot tell a move to Confirmed from any other write; it is told two numbers
-  instead. Every push says what its build reads (`reads`, the push's body: `PLAN_READS` in this build; the body, not a
+  instead. Every push says what its build reads (`reads`, the push's body: the newest level the build reads,
+  `BUDGET_READS` since Team Budget (the builds before said `PLAN_READS`, 5); the body, not a
   header, so the desktop app's local server, which passes on only the headers it knows, carries it unchanged). An
   admin's push of team:main names, on that item, the level its rule needs of every writer (`floor`: `APPR_READS`, 5,
-  while `approve.what` is not empty, else 0; `proto.js floorFor`, `outbox.js floorOf`). That level is fixed where the
+  while `approve.what` is not empty, else 0; `TB_READS`, 7, while `approve.more` is not empty, §15.17; `proto.js
+  floorFor`, `outbox.js floorOf`). That level is fixed where the
   push's and the outbox's approval gates came in, not `PLAN_READS`, which rises with later features: an admin on a
   later build names the same floor, so a device of this build, which enforces approvals fully, is never shut out by it
   (raise it only for an approval kind that needs a newer build). It is sent with every team:main an admin's device writes, so the
@@ -4069,19 +4071,98 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   no Turn on, and the device forgets the address (its watcher too, on `feeds-off`). Allowed again, nothing comes back
   by itself: each person turns theirs on again if they want to.
 
-### 15.17 Team Budget: claims, the gear wish list, approvals and the managers' cards (track tb2)
+### 15.17 Team Budget (the owner's request, December 2026)
+
+The personal Budget section (`js/pages/budget.js`, `js/budget-calc.js`, specs 300 to 303) gets a team version on the
+team's drum, after Insurance: **Budget** (`TEAM_TABS`), drawn by `js/org/tbudget-ui.js` from the sums in
+`js/org/tbudget.js` (spec 331, a made-up company in `tests/fixtures/tbudget-db.cjs`) and the dated tax table in
+`js/org/tax-regions.js` (spec 320). All of it is loaded with `import()`, so nothing is added at start-up (spec 50 and
+spec 134's BASE are unchanged). It shows only to those with the Money page (`shell.js` `budgetFor`); a link there
+without it says Budget isn't part of their pages. Everything is worked out on the device; the server sees no amount
+and no new table or route was added (§16.3 is unchanged).
+
+- **Where the figures live.** Pay and running costs an admin types in are a kind of their own, `tpay:<id>` (`KINDS.tpay =
+  'money'`, `ADMIN_KINDS`, `db.teamPay`): a salary, retainer, payroll extra or overhead (`TBUDGET.pay`), its amount,
+  how often (`TBUDGET.every`: week, month, year, once), from and to dates, currency, and optionally the crew card,
+  tax region, department and project it is for. The team's finance settings are `tfin` in the billing settings
+  (`billing:main`, Money): the team's region, its buffer (`TBUDGET.buffer`, 2 percentage points by default, at most
+  `bufferMax`), `fed` (a US state adds the federal rate), the admins' own rates for any region (`over`: an income
+  rate and a sales rate, each dated) and typed exchange rates (`fx`, at most `TBUDGET.currencies`). A shoot's lines
+  (category, planned, actual) and its own region, contingency, department and currency are in the booking's budget
+  (`bmoney`, Money). `shape.js` checks all three.
+- **Older devices.** An older Vdex refuses a kind it does not know, so `tpay` is written only once every device of the
+  team reads `BUDGET_READS` (7; `team.budgetReady`), and `space.js` puts back a pushed one until then; the section
+  says so to the admin. The new fields in `billing:main` and `bmoney` are let through by an older build, which keeps
+  them. `APPR_READS` stays where it was. A device that refused a `tpay`, `claim`, `gwish` or `gwmoney` record as a kind
+  it did not know takes it up again once it updates: a `kind` refusal is marked with the newest level the build reads
+  (`BUDGET_READS`), not `PLAN_READS`, and `retryHeld` compares with that, so the one marked 5 by the build before (which
+  read 6) is tried once more (spec 330). Both rise with every new level.
+- **Region tax (`taxFor(team, region, kind)`).** Income: the region's rate for setting aside, with the buffer on a line
+  of its own (`total = rate + buffer`). Sales: the VAT, GST or sales tax a client is charged, never with the buffer.
+  A shoot's region wins over a crew member's (`tpay.region`), which wins over the team's. An admin's own rate for a
+  region (`over`) replaces the table's and is dated the day it is typed; saving the finance settings keeps the date
+  (and note) of each rate that was not changed, so an old rate stays warned of until someone changes it. A rate whose date is more than exactly 12
+  months old (`TBUDGET.staleMonths`) is warned of, wherever it shows. A state's or province's line names its own rate
+  and the federal part counted (`parent.part`: Quebec counts 0.835 of the federal rate after its abatement). A new quote or invoice of a team booking asks
+  `logiHook('rate-doc', …)`: a rate card's tax still comes first (§15.16), else the shoot's or the team's region gives
+  its real sales rate and label (`docTax`), still editable. Always "a planning estimate, not tax advice".
+- **A shoot (`shootBudget(db, b)`).** Planned against actual by line, plus the booking's crew at their rate cards' day
+  rates (`rates.js` `personRate`) times its days, for crew with no line of their own; salaried people (a `tpay`
+  salary or retainer on their crew card) are not costed by the day as well. Contingency on top of the plan. Money in
+  is the paid or invoiced amount before the client's tax, else the accepted quote. Margin, tax set aside, buffer and
+  what is left after both. Shown on the booking (`bookingCard`, after its own Budget, through the 'booking' hook) and
+  in the section, over-budget shoots marked.
+- **The cost of the team (`teamCost(db, span)`).** Crew day rates times booked days, plus each `tpay` record spread
+  over the days of the period it covers, plus the running costs alongside: the team's plan at list prices in USD
+  (`BILLING`, seats) and storage add-ons (`ADDON`: 50 GB $50, 200 GB $200, 1000 GB $2000 a year), only while paid; by
+  person, shoot and month. For all time each record runs from its own start date (one with none from the team's
+  first booking or payment received, or this January if that is later) to today (`allTime`).
+- **Totals (`totals(db, span, by)`).** By month, project, client, department or shoot: money in, costs, profit, tax,
+  buffer, after; what is invoiced and unpaid, overdue, quoted. The company overview is the same for the whole period
+  (this month, a calendar year or all time), with bars by month.
+- **Currencies.** Amounts are summed per currency and kept apart; a currency counts into the team's own only with an
+  exchange rate an admin typed in (`fx`), and what has none is listed apart. Nothing is fetched.
+- **Forecast (`forecast(db, { months })`).** Confirmed to Delivered bookings still to come, with their quotes and
+  crew costs, and pay from today, month by month.
+- **What if (`whatIf(db, span, w)`).** The period again with prices, crew rates or pay changed by a percentage, more
+  shoots at a given income and cost, more running costs or another buffer. Nothing is saved.
+- **Reports for the accountant (`report(db, kind, span)`, `reportCsv`).** Profit and loss by month, project, client and
+  department, the tax reserve, the cost of the team and the gear's value (B3c's values, §15.12): on screen, printed
+  (`printElement`) and as CSV, each with its period and currency. Money only.
+- **For other parts.** tb2's cards (claims, the gear wish list, department budgets) are added through `addCards(fn)` or
+  the window event `tb-cards` (`detail: { team, el, ctx }`), drawn for every member who can open the section. The
+  managers' cards go in a place of their own in the section, for those with Money only, through the shell's `tb-cards`
+  hook: one set for each draw of the section, the last draw's set let go (its listeners with it), and a set whose place
+  has left the page lets its listeners go at the next change.
+
+Specs: 330 (the kind, the settings, the gate, on real devices), 331 (the sums), 332 (the section and the booking's
+card on real devices, with 320 and 360px in Large and Extra large text, 44px targets, labels, the keyboard and
+contrast in both schemes), 134 (the drum), 80 (`team-budget`).
+
+#### Claims, the gear wish list, approvals and the managers' cards (track tb2)
 
 Built beside track tb1's part of §15.17 (the section on the drum, its settings, shoot budget lines, people's costs and
 `js/org/tbudget.js`). tb2 calls tb1's `shootBudget(db, b)`, `teamCost(db, span)`, `totals(db, span, by)` and
-`taxFor(team, region, kind)` by those names when the module is there, with plain stand-ins until then
-(`tb-cards.js calcs()`, `useCalcs()`), and puts its managers' cards into the section through the shell's `tb-cards`
+`taxFor(team, region, kind)` and `docTax(db, b)` by those names when the module is there, with plain stand-ins until then
+(`tb-cards.js calcs()`, `useCalcs()`; `useCalcs(null)` loads tb1's module again), and puts its managers' cards into the section through the shell's `tb-cards`
 hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money key, or sealed for Money holders.
 
 - **Older devices** (`proto.js TB_READS`, 7). Claims (`claim:`), wish-list items (`gwish:` with `gwmoney:`) and the new
   approvals are written only once every admin's and member's device says it reads 7 (`space.js budgetReady`,
   `t.budgetReady`; `TB_KINDS` are put back otherwise). The new approval kinds live in team:main `approve.more`
   (`TB.approve`: 'overbudget', 'claim', 'gear-buy', 'dept'), which an older Vdex lets through unread, so the B4b rule it
-  reads is unchanged and the floor stays `APPR_READS` (`floorFor` reads `approve.what` only).
+  reads is unchanged. But the build before, saving the rule, writes `approve` again without `more` and `moreAt`, which
+  would turn every Team Budget approval off for the team; so while `approve.more` is not empty `floorFor` names
+  `TB_READS` (7) as the floor (§15.15), and a device on the build before (which declares 5) changes nothing in the
+  team until it updates, as with approvals before; with only `approve.what` it stays `APPR_READS`. Every push and share
+  request of this build declares `BUDGET_READS` (spec 276, 132). An older device that still
+  receives an approval of a Team Budget `what` (a freelancer's, or one added later) refuses it as its `shape`; a `shape`
+  refusal is marked with the level the build reads (`BUDGET_READS`) as a `kind` refusal is, and `retryHeld` tries one
+  with no level or a lower one once more, so the device shows the approval once it updates (spec 340).
+  Until the team is ready the approvals form shows no Team Budget boxes, and saving it sends no `more`
+  (`approvals.js`; `space.js approve` also reads an empty `more` then as none), so `approve.more` and `moreAt` are kept
+  (spec 342). The form decides from the boxes it was built with, so this holds too when the team becomes ready while it
+  is open.
 - **Expense claims** (`js/org/claims.js`, spec 340). `claim:<mid>.<id>` under the team's key: `{ id, mid, at, ct, box,
   by, updatedAt }`. `ct` is AES-GCM under a key of its own (aad: `TB.magic`, the team, the claim) holding `{ mid, c: {
   what, cat, date, amount, currency, note, dept, photos }, sig, paid }`; `box` seals that key (`keys.js sealFor`) for
@@ -4109,20 +4190,32 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   hire category that are not one of those rentals, `src` 'hire:<id>') across shoots that are not cancelled, against the price, with the days of hire that pay for it.
   Replacement: items older than billing:main `replaceYears` (5 by default) or retired.
 - **The managers' cards** (`js/org/tb-cards.js`, spec 342), only on a device with Money: a quote from a shoot's budget
-  (each planned line, and each hired person not already a line of it (`src` 'person:<id>', from Fill from booking), with the markup; a missing rate from the client's rate card; the tax is the
-  client's real rate from the card, else the region's sales tax from tb1's `taxFor(…, 'sales')`, else the team's own;
+  (in the team's currency: a shoot budgeted in another one is priced through tb1's `inBase` and its exchange rate, and
+  refused while there is none) (each planned line, and each hired person not already a line of it (`src` 'person:<id>', from Fill from booking), with the markup; a missing rate from the client's rate card; the tax is the
+  client's real rate from the card, else the shoot's own region's sales tax (`budget.region`), else the team's region's,
+  both from tb1's `docTax(db, b)`, else the team's own;
   the buffer is never added; the deposit asked for is words and `depositAsk` on the quote); shoots at 80% of their budget
-  or over, an overspend asking for approval once, from the device that wrote the change (its money part is waiting to be
-  sent from there, or that device wrote the version held), and again once costs pass what was approved
-  (`budget.overOk: { appr, upTo, salt }` in the booking's money part; the request names no amount, only `want`: a hash of
+  or over, judged as tb1 judges them (its `forecast`, actuals where known with the plan for the rest and the crew booked
+  without a line, against its `budgeted`, the plan with its contingency), an overspend asking for approval once, from the device that wrote the change (its money part is waiting to be
+  sent from there, or that device wrote the version held; its runs, from the shell and from each draw of the cards, go one at
+  a time, and none asks once another request has been filed since it looked), and again once costs pass what was approved
+  (`budget.overOk: { appr, upTo, salt }` in the booking's money part, `upTo` the forecast of its budget lines asked for (`cover`: without the crew booked
+  with no line, whose cost each device works out from the Crew page and rate cards it sees, so every device with Money
+  judges an approval alike); the request names no amount, only `want`: a hash of
   the shoot, `upTo` and `salt`, which every step signs, so only a request for this shoot's overspend counts and an amount
   raised after the decision asks again); department budgets in
   billing:main `deptBudgets` (amount, per month, quarter or year), spend = the department's people's approved or paid
-  claims + gear bought from the wish list that they asked for + their share of tb1's `teamCost` by person; alerts at
+  claims + gear bought from the wish list that they asked for + their share of tb1's `teamCost` by person (each member linked to a
+  crew card, `people` keyed 'crew:<id>': their days and pay) + the pay and running costs typed in with the department's
+  `dept` for someone not counted already (an amount with no exchange rate kept apart); alerts at
   `TB.warn` (80%) and over as the device's own notices (`tb:shoot:…`, `tb:dept:…`) for admins (every shoot and
   department) and a department's lead with Money (their department), never email (worked out by the shell after each
   change and sync on a device with Money, Team Budget open or not, as is a shoot's own request for its overspend); the week's card (new costs: shoots
-  dated in the week and claims made in it; shoots over budget; the tax to set aside from tb1's `totals`).
+  dated in the week and claims made in it; shoots over budget; the tax to set aside: tb1's `totals` tax and buffer, with the team's plan, seats and storage counted as the section
+  counts them).
+- **Currencies in the managers' cards.** A shoot's figures are shown in its own budget currency; the week's costs and a
+  department's spend add a shoot's or a claim's amount in another currency through its exchange rate (tb1 `inBase`), and
+  keep it apart by currency, never added in, while there is none, as the section does.
 - Disclosed in org-privacy.html (`claims`, `gear-wishes`, `tb-managers`; spec 80). No server change: nothing new is
   stored there beyond records, and a freelancer's claims count in the `fown` rows they already have (at most 200), so
   §16.3 does not change.
@@ -5893,3 +5986,24 @@ unpressed(draw)                                       // draws now, or once the 
 
 `unpressed` is new in a personal module, so `tools/compat-any.mjs` lists it as newer than the last release
 (`NEWER: { 'js/util.js': ['unpressed'] }`); that entry needs the lead's yes (§22.5).
+
+### 25.27 `js/org/tbudget.js` and `js/org/tbudget-ui.js` (Team Budget, §15.17)
+
+The sums, for the section and for the other parts of Team Budget (claims, the gear wish list, department budgets).
+`db` is the team's store (`O.store.db` in a team); every amount is in the team's own currency unless it says
+otherwise; `opts` (optional) is `{ now, buffer, region, ... }` and is how a caller passes today's date in a test.
+
+```js
+taxFor(db, region, kind, opts)  // (db, or a team: its db) kind 'income' → { code, name, rate, buffer, total, effective, source, overridden, stale } | null
+                                // kind 'sales'  → { code, name, label, rate, buffer: 0, total, effective, stale } | null
+                                // region '' is the team's own (tfin.region); the buffer is never on 'sales'
+docTax(db, b)                   // → { values: { taxRate, taxLabel }, region, stale } | null  (a new quote or invoice)
+shootBudget(db, b, opts)        // → { lines, crew, crewCost, planned, contingency, budgeted, actual, forecast, quoted, invoiced,
+                                //     income, margin, tax, buffer, after, over, region, sales, dept, currency }
+teamCost(db, span, opts)        // span { from, to } (ISO days) → { crew, pay, running, total, days, people, shoots, months }
+totals(db, span, by, opts)      // by '' | 'month' | 'project' | 'client' | 'dept' | 'shoot' → { income, costs, profit, tax, buffer,
+                                //     after, owed, apart, region, groups? }
+forecast(db, { months, now })   // whatIf(db, span, w, opts)   report(db, kind, span, opts)   reportCsv(rep, { cell, text }, f)
+TBUDGET, BUDGET_READS           // js/org/proto.js: the limits and the reads level (7) a new kind of Team Budget uses
+addCards(fn)                    // tbudget-ui.js: fn(team, el, ctx) draws a card into the section; also window 'tb-cards'
+```

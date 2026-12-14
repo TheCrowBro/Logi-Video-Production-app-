@@ -9,7 +9,7 @@
 import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND, PROJECT, TEMPLATE_KINDS } from './proto.js';
 import { AVAIL, APPROVE } from './proto.js';   // (B4b: availability and approvals)
 import { RATES } from './proto.js';   // (B4c: rate cards)
-import { TB } from './proto.js';   // (Team Budget: claims, the gear wish list, more approvals)
+import { TBUDGET, TB } from './proto.js';   // (Team Budget, §15.17: people costs; claims, the gear wish list, more approvals)
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -174,6 +174,19 @@ KIND.rcard = kind({ id, name: v => str(RATES.name)(v) && v.trim() !== '', curren
   clients: v => Array.isArray(v) && v.length <= RATES.clients && v.every(c => typeof c === 'string' && c.length <= 200),
   rows: rows(rateRow, { max: RATES.rows, ided: true }), notes: text, by: str(128), updatedAt: stamp }, ['id', 'name']);
 
+// Team Budget (§15.17: js/org/tbudget.js). The people costs an admin types in, under the Money key: a salary, retainer,
+// payroll extra or running cost, its amount and how often, the dates it runs between, its currency, and the person
+// (a crew card), tax region and department it is for. The team's finance settings in the billing settings (`tfin`): its
+// region, the buffer, the federal rate counted with a state's, the admins' own rates for a region and the exchange rates
+// typed in. A shoot's budget: its region, contingency (percent), department and currency. Kept apart for a clean merge.
+const rateNum = v => v === '' || v === null || (typeof v === 'number' && v >= 0 && v <= 1e9) || (typeof v === 'string' && /^\d{1,9}([.,]\d{1,9})?$/.test(v));   // (an exchange rate: a number, or one as typed)
+KIND.tpay = kind({ id, type: v => TBUDGET.pay.includes(v), name: v => str(TBUDGET.name)(v) && v.trim() !== '', crewId: or(nil, str(128)), cat: line, amount: num, every: v => TBUDGET.every.includes(v),
+  from: date, to: date, currency: str(20), region: str(20), dept: or(nil, str(128)), projectId: or(nil, str(128)), note: text, by: str(128), updatedAt: stamp }, ['id', 'type', 'name']);
+const ovRate = or(nil, obj({ rate: num, effective: date, note: str(500) }));
+Object.assign(KIND.billing.fields, { tfin: obj({ region: str(20), buffer: num, fed: flag, over: map(obj({ income: ovRate, sales: ovRate }), TBUDGET.overrides), fx: map(rateNum, TBUDGET.currencies), updatedAt: stamp }) });
+const bud = KIND.bmoney.fields.budget;
+KIND.bmoney.fields.budget = or(nil, v => bud(v) && obj({ contingency: num, region: str(20), dept: or(nil, str(128)), currency: str(20) })(v));
+KIND.tmoney.fields.budget = KIND.bmoney.fields.budget;
 // Team Budget (track tb2: js/org/claims.js, js/org/wishes.js). An expense claim: whose it is (`mid`) and when it was made,
 // for everyone with the team's key; what, how much and its receipts are one sealed text (`ct`, under a key of its own),
 // and that key in a box for each device that may read it (`box`, by device id: the claimant's and the Money holders').

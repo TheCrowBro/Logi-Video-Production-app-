@@ -499,6 +499,21 @@ they wait for it to open.
   team**): every feed is then deleted from the team's server at once, no one can turn one on, and each person's card
   says the team's admin has turned calendar links off. Allow them again and each person may turn theirs on again;
   none comes back by itself.
+- **Budget** (on the team's drum after Insurance, for those with Money): the team's money in one place, worked out on
+  each device (the server never sees an amount). An admin sets the team's tax region in **Finance settings** (US states
+  and DC, the UK with Scotland apart, the EU's 27, Canada, Australia) and the **buffer**, 2 percentage points unless
+  changed: an extra set-aside on its own line, never added to a client's bill. An admin can type the team's own rate
+  for any region; it keeps the date it was typed until it is changed, and a rate more than 12 months old is pointed out. A shoot can have a region of its own (the booking's
+  **Shoot budget** card), and a new quote or invoice is offered that region's real VAT, GST or sales tax (a rate
+  card's tax still comes first). The section shows the company overview, each shoot against its budget with its
+  margin after tax and buffer, the cost of the team (crew day rates from the rate cards times the days booked, plus
+  the salaries, retainers, payroll extras and running costs an admin types in under **+ Pay or running cost**, plus the
+  team's plan, seats and storage), totals by project, client and department, a forecast from confirmed bookings, a
+  **What if…** that saves nothing, and **Reports for the accountant** (profit and loss by month, project, client and
+  department; the tax reserve; the cost of the team; the equipment's value), printed or saved as a spreadsheet.
+  Amounts in another currency are kept apart unless an admin types an exchange rate in. Members with Money read it
+  all; only admins change it. Pay can be typed in once every device in the team has the newest Vdex. Every figure is
+  a planning estimate, not tax advice.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
   booking goes to the member you choose, then they are removed with every device, and the keys they
   held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.
@@ -655,7 +670,11 @@ they wait for it to open.
   write again. A Vdex from before this rule is not stopped by it, so a booking such a device set to Confirmed still
   shows on every newer device's Approvals card (**Keep it** or **Put it back**) (privacy notice: approvals).
 - **Team Budget: claims, the wish list and the managers' cards** (track tb2; design §15.17). These are written only once
-  every admin's and member's device runs this Vdex (reads 7); until then each card says why.
+  every admin's and member's device runs this Vdex (reads 7); until then each card says why, and What needs approval…
+  shows no Team Budget boxes: saving it then leaves the Team Budget approvals as they were (also if the last device
+  updates while it is open). Once any Team Budget
+  approval is ticked, a device on a Vdex from before Team Budget changes nothing in the team until it is updated
+  (Not saved, as above), since it would otherwise drop those approvals when it saved the rule.
   - **Expense claims** (Team page → Expense claims → **Claim an expense**): a member, or a freelancer in the team's chat,
     claims back what they paid, with up to 3 receipt photos made smaller on their phone. Only they and those with Money
     read what and how much. Approval is optional (What needs approval… → Expense claims) and is decided only by someone
@@ -667,11 +686,15 @@ they wait for it to open.
     against the price) and **Due to be replaced** (items older than 5 years, or marked retired). Buying may need
     approval (Buying gear from the wish list). **Bought it** puts the item into Equipment with its cost (under Money).
   - **The managers' cards** (Team Budget section, devices with Money): This week (new costs, shoots over budget, tax to
-    set aside: a planning estimate, not tax advice), Shoots near or over budget (with approval of an overspend where it
-    is ticked: it asks once, by itself, from the device whose change took the shoot over), Department budgets (an admin
+    set aside with the team's buffer: a planning estimate, not tax advice), Shoots near or over budget (the forecast cost against the budget with
+    its contingency, as the Budget section shows them; with approval of an overspend where it
+    is ticked: it asks once, by itself, from the device whose change took the shoot over; an approval covers the forecast
+    of the shoot's budget lines, so crew booked without a line of their own does not undo it), Department budgets (an admin
     sets them; the department's lead with Money approves where it is ticked), Owed back, and **Make a quote…** from a
     shoot's budget with a markup and a deposit asked for. A quote uses the client's real tax rate: the team's buffer is
-    never added to a client's bill. Alerts at 80% and over appear only on admins' and leads' own devices, whether or not Team Budget is open: no email.
+    never added to a client's bill, and is in the team's currency: a shoot budgeted in another currency needs its exchange
+    rate in Finance settings first. A shoot's figures show in its own currency, and amounts with no exchange rate are kept
+    apart rather than added in. Alerts at 80% and over appear only on admins' and leads' own devices, whether or not Team Budget is open: no email.
   (Privacy notice: claims, gear-wishes, tb-managers.)
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
