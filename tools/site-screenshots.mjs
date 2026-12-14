@@ -144,8 +144,13 @@ const SHOTS = [
   }],
   ['10-timecode-teleprompter.jpg', 'Timecode notes in Vdex on a phone: the camera’s running timecode, a box for the next note, and notes stamped with their timecode, beside the Script and Prompter tabs.', async page => {
     await go(page, 'tcnotes');
-    await page.evaluate(async () => { const t = await import('./js/pages/tcnotes.js'), s = await import('./js/store.js'); await t.openPracticeLog(); s.update(d => { const l = d.logs.find(x => x.practice); if (l) { l.title = 'Harbour Brewing · A cam'; l.camera = 'FX6 · A cam'; } }); });
+    // A second line marked from the script (so its tab counts more than one mark), and a note being typed, so "Next note
+    // at" shows the timecode the note took when typing began.
+    await page.evaluate(async () => { const t = await import('./js/pages/tcnotes.js'), s = await import('./js/store.js'); await t.openPracticeLog(); s.update(d => { const l = d.logs.find(x => x.practice); if (!l) return; l.title = 'Harbour Brewing · A cam'; l.camera = 'FX6 · A cam';
+      const p = l.script && l.script.paras && l.script.paras[Math.min(4, l.script.paras.length - 1)], fps = 24000 / 1001;
+      if (p && !l.notes.some(n => n.id === 'mark2')) l.notes.push({ id: 'mark2', frames: l.sync.frames + Math.round(510 * fps), text: 'Ana stumbles on the last line', at: new Date(Date.now() - 90e3).toISOString(), para: p.id, quote: t.quoteOf(p) }); }); });
     await sleep(900); await top(page);
+    await page.locator('.tc-compose').pressSequentially('Gulls over the dock', { delay: 20 }); await sleep(300);
   }],
   ['11-safe-and-in-sync.jpg', 'Vdex’s storage, sync and backups settings on a phone: connected to a Nextcloud storage and up to date, the last off-device copy made today, and buttons to export a backup, plain or encrypted.', async page => {
     // A licence held, set the way js/licence.js sets one (store.setPaid), and a stand-in Nextcloud at a fictional address
@@ -201,7 +206,7 @@ const ics = (name, evs) => { const d = off => { const x = new Date(); x.setDate(
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Example//Calendar//EN', `X-WR-CALNAME:${name}`, ...evs.flatMap(([off, s, e, title], i) => ['BEGIN:VEVENT', `UID:${name}-${i}@example.com`, `DTSTART:${d(off)}T${s}00`, `DTEND:${d(off)}T${e}00`, `SUMMARY:${title}`, 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n'); };
 const OUTSIDE = {
   'https://calendar.example.com/work.ics': ics('Studio', [[0, '0830', '0930', 'Edit review call'], [1, '1000', '1200', 'Colour grade: Northline'], [1, '1500', '1600', 'Pitch meeting'], [2, '1830', '1930', 'Client dinner']]),
-  'https://calendar.example.com/family.ics': ics('Family', [[0, '1600', '1700', 'School pick-up'], [1, '0800', '0830', 'Dentist'], [2, '0700', '0730', 'Gym']]),
+  'https://calendar.example.com/family.ics': ics('Family', [[0, '0700', '0800', 'School run'], [0, '1600', '1700', 'School pick-up'], [1, '0800', '0830', 'Dentist'], [2, '0700', '0730', 'Gym']]),
 };
 
 const LOC = [
@@ -209,8 +214,13 @@ const LOC = [
   ['vdex-booking.jpg', 'A booking open in Vdex on a phone: the Harbour Brewing brand film with its day’s weather, client, address and the Production list below.', async page => {
     await openBooking(page); await top(page);
   }],
-  ['vdex-call-sheet.jpg', 'A call sheet in Vdex on a phone, filled in from the booking: call and wrap times, sunrise and sunset, the location’s access, parking and rules.', as('06')],
-  ['vdex-equipment.jpg', 'Vdex’s Equipment page on a phone: the kit’s count and value, search by kit, serial or place, and each item with where it is kept and when it is booked.', as('02')],
+  ['vdex-call-sheet.jpg', 'A call sheet in Vdex on a phone, filled in from the booking with the day’s forecast, and the paper page it prints and emails to the crew: call and wrap times, sunrise and sunset.', async page => {
+    // The sheet's own dark frame and buttons above the page, so the picture reads as the dark app showing a paper call sheet.
+    await as('06')(page); await page.evaluate(() => window.scrollTo(0, 0)); await scrollTo(page, 'Call sheet', 12); await sleep(400);
+  }],
+  ['vdex-equipment.jpg', 'Vdex’s Equipment page on a phone: the kit’s count and value, search by kit, serial or place, filters by kind and by where it is kept, and the first item with where it is kept and when it is booked.', async page => {
+    await go(page, 'gear'); await scrollTo(page, '#page .page-head', 8); // the small phone: past the dial, so the items show
+  }],
   ['vdex-crew.jpg', 'Vdex’s Crew page on a phone: the people you work with, each with their role, day rate and buttons to call, text or email them.', async page => {
     await go(page, 'crew');
   }],
@@ -227,19 +237,25 @@ const LOC = [
     const th = n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th';
     await page.locator('.pd-text').fill(`Hi Alex! Are you free Saturday the ${n}${th}, 2pm till 10pm? It’s for the taproom’s launch party.`); await sleep(500);
   }],
-  ['vdex-outside-calendars.jpg', 'Vdex’s calendar on a phone showing three days: the shoots, and beside them the events of two outside calendars, each in its own color.', async page => {
+  ['vdex-outside-calendars.jpg', 'Vdex’s calendar on a phone showing one day: a shoot, and around it the events of two outside calendars, each in its own color.', async page => {
     await page.context().route('https://vdex.crowmade.app/ical', r => { const url = JSON.parse(r.request().postData() || '{}').url;
       r.fulfill(OUTSIDE[url] ? { status: 200, contentType: 'text/calendar', body: OUTSIDE[url] } : { status: 404, contentType: 'application/json', body: '{"error":"not-found"}' }); });
     await page.evaluate(async urls => { const x = await import('./js/outside-cal.js'); for (const u of urls) await x.addLink(u); }, Object.keys(OUTSIDE));
     await go(page, 'bookings'); await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.showMonth())); await sleep(600);
-    await page.getByRole('button', { name: '3 days', exact: true }).click(); await sleep(900);
+    // Each outside calendar in a colour no shoot has, and the Day view, where every event's name has room.
+    await page.evaluate(async () => { const x = await import('./js/outside-cal.js'); x.calendars().forEach(c => x.setCalendar(c.id, { colour: c.name === 'Studio' ? '#d9822b' : '#c2549d' })); });
+    await page.getByRole('button', { name: 'Day', exact: true }).click(); await sleep(900);
     await scrollTo(page, '.bk-home .page-head', 8);
   }],
   ['vdex-stripboard.jpg', 'A stripboard in Vdex on a phone: scenes as color-coded strips with their page counts and cast, split into shooting days.', as('07')],
   ['vdex-color-palettes.jpg', 'A color palette open in Vdex on a phone: the color wheel with the palette’s colors picked on it.', async page => {
     await openBooking(page); await top(page); await twirl(page, 'palettes'); await sleep(900);
     await page.locator('[data-fk="pal-pA"]').click(); await sleep(1200);
-    await page.evaluate(() => { const w = document.querySelector('.sheet .pal-wheel'), b = w && w.closest('.sheet-body'); if (b) b.scrollTop += w.getBoundingClientRect().top - b.getBoundingClientRect().top - 60; }); await sleep(400);
+    // The wheel near the top, and the sheet's edge below any row of buttons rather than through one.
+    await page.evaluate(() => { const w = document.querySelector('.sheet .pal-wheel'), b = w && w.closest('.sheet-body'); if (!b) return;
+      b.scrollTop += w.getBoundingClientRect().top - b.getBoundingClientRect().top - 60;
+      const edge = b.getBoundingClientRect().top, cut = [...b.querySelectorAll('button, input, select, .seg')].map(e => e.getBoundingClientRect()).filter(r => r.height && r.top < edge && r.bottom > edge);
+      if (cut.length) b.scrollTop += Math.max(...cut.map(r => r.bottom)) - edge + 6; }); await sleep(400);
   }],
   ['vdex-shoot-day-clock.jpg', 'The Hours box of a booking in Vdex on a phone: the clock running on a shoot day, with Stop work and Break.', as('05')],
   ['vdex-shoot-budgets.jpg', 'A booking’s own budget in Vdex on a phone: its estimate, what is spent so far and still to pay, what is left from the quote after costs, and the crew lines with their planned and actual cost.', async page => {
@@ -288,7 +304,7 @@ const LOC = [
     await page.evaluate(() => { const d = [...document.querySelectorAll('details.settings-section')].find(x => /Storage, sync/.test(x.querySelector(':scope > summary')?.textContent || '')); if (d) window.scrollBy(0, d.getBoundingClientRect().top - 12); });
   }],
   ['vdex-search.jpg', 'Vdex’s search on a phone: “harbour” found in bookings, a venue, a stripboard and a quote, each group with its count.', as('03')],
-  ['vdex-walkthroughs.jpg', 'A page tutorial in Vdex on a phone, opened from the menu: a step of the Bookings walkthrough pointing at the part of the page it explains.', async page => {
+  ['vdex-walkthroughs.jpg', 'A page tutorial in Vdex on a phone: a step of the Bookings walkthrough over the calendar it explains.', async page => {
     await go(page, 'bookings'); await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.showMonth())); await sleep(600);
     await page.locator('#menuBtn').click(); await sleep(500); await page.locator('#helpBtn').click(); await sleep(1500);
   }],
