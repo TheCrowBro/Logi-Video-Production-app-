@@ -124,6 +124,14 @@ const TODAY = new Date().toISOString().slice(0, 10);
     ok('…each bar says its share in words, and every button is 44px tall', shown.bars.length >= 2 && shown.bars.every(t => /% used$/.test(t)) && shown.small === 0, shown);
     const none = await b.page.evaluate(async () => { const el = document.createElement('div'); document.body.append(el); O.K.cards(el, O.team); await new Promise(r => setTimeout(r, 800)); return el.textContent; });
     ok('…and nothing of them on a device without Money', none === '', none);
+
+    /* ---- without Team Budget open ---- */
+    await a.page.evaluate(() => { for (const el of document.querySelectorAll('.org-tb-card')) { const box = el.parentElement; if (box && box !== document.body) box.remove(); } });
+    await m.page.evaluate(async today => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); O.store.update(d => { d.bookings.push({ id: 'q3', title: 'TEAM-SECRET unwatched', client: 'Nobody', date: today, status: 'Confirmed', crew: [], gear: [], kits: [], budget: { lines: [{ id: 'l1', desc: 'Lights', qty: 1, rate: 100, actual: 150 }] }, updatedAt: Date.now() }); }); await O.settle(); }, TODAY);
+    const selfAsked = await until(() => m.page.evaluate(() => O.store.db.approvals.some(x => x.what === 'overbudget' && x.ref === 'q3')), 20000);
+    ok('a shoot that goes over budget asks for approval by itself with Team Budget not open (the device that took it over)', selfAsked === true, selfAsked);
+    const told = await until(async () => { await pull(a); return a.page.evaluate(() => O.team.notices().some(n => n.id === 'tb:shoot:q3:over')); }, 20000);
+    ok('…and an admin is told it went over without opening Team Budget', told === true, told);
     for (const d of [a, m, b]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (e) { ok('ran without throwing', false, e.stack || String(e)); }
   finally { await browser.close(); if (org) await org.stop(); }

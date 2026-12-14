@@ -405,6 +405,22 @@ const apprOn = () => !!(team && ((store.db.approvals && store.db.approvals.lengt
 const apprMod = () => import('./approvals.js');
 let apprSoon = 0;
 function apprRefresh() { clearTimeout(apprSoon); if (!apprOn()) return; const T = team; apprSoon = setTimeout(() => apprMod().then(m => { if (team === T) return m.refresh(T); }).catch(e => console.warn('org:', e)), 300); }
+// Team Budget (track tb2: js/org/tb-cards.js): on a device that holds Money, whether or not Team Budget is open, a shoot
+// this device took over its budget asks for approval, and its managers are told when a budget reaches 80% or goes over:
+// after each change and sync, a moment later (one run at a time, then once more if more came in meanwhile). Loaded only
+// once the team has a shoot with budget lines or a department's budget.
+let tbSoon = 0, tbBusy = false, tbAgain = false;
+const tbOn = T => !!T && T.budgetReady && T.can('money') && (T.me.role === 'admin' || T.me.role === 'member')
+  && ((store.db.bookings || []).some(b => b && b.budget && Array.isArray(b.budget.lines) && b.budget.lines.length) || Object.keys(((store.db.billing || {}).deptBudgets) || {}).length > 0);
+function tbRefresh() {
+  clearTimeout(tbSoon); const T = team; if (!tbOn(T)) return;
+  tbSoon = setTimeout(() => {
+    if (team !== T) return; if (tbBusy) { tbAgain = true; return; }
+    tbBusy = true;
+    import('./tb-cards.js').then(async m => { if (team !== T) return; await m.calcs(); await m.autoAsk(T); await m.alerts(T); }).catch(e => console.warn('org:', e))
+      .finally(() => { tbBusy = false; if (tbAgain) { tbAgain = false; tbRefresh(); } });
+  }, 1500);
+}
 function planSave(v, b, save, back) {
   if (!v || typeof save !== 'function') return false;
   if (!hasDays() && !apprOn()) return clashSave(v, b, save, back);
@@ -622,6 +638,7 @@ export async function open(t, { front = false } = {}) {
     const forms = new MutationObserver(formLine); forms.observe(document.body, { childList: true }); offs.push(() => forms.disconnect());
     const avail = new MutationObserver(availForm); avail.observe(document.body, { childList: true }); offs.push(() => avail.disconnect());   // (B4b)
     offs.push(t.on('change', apprRefresh), t.on('sync', apprRefresh)); apprRefresh();   // (approvals: B4b)
+    offs.push(t.on('change', tbRefresh), t.on('sync', tbRefresh), () => clearTimeout(tbSoon)); tbRefresh();   // (Team Budget's requests and alerts: track tb2)
     // A guest's access near its end (B2: js/org/guest-ends.js): the admin who is asked about it is shown a sheet as the
     // team opens, once its first pull is in, while nothing else is open over the app.
     const ends = () => {

@@ -4118,7 +4118,8 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   billing:main `deptBudgets` (amount, per month, quarter or year), spend = the department's people's approved or paid
   claims + gear bought from the wish list that they asked for + their share of tb1's `teamCost` by person; alerts at
   `TB.warn` (80%) and over as the device's own notices (`tb:shoot:…`, `tb:dept:…`) for admins (every shoot and
-  department) and a department's lead with Money (their department), never email; the week's card (new costs: shoots
+  department) and a department's lead with Money (their department), never email (worked out by the shell after each
+  change and sync on a device with Money, Team Budget open or not, as is a shoot's own request for its overspend); the week's card (new costs: shoots
   dated in the week and claims made in it; shoots over budget; the tax to set aside from tb1's `totals`).
 - Disclosed in org-privacy.html (`claims`, `gear-wishes`, `tb-managers`; spec 80). No server change: nothing new is
   stored there beyond records, and a freelancer's claims count in the `fown` rows they already have (at most 200), so
