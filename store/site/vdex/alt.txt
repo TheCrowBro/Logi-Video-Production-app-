@@ -1,5 +1,5 @@
 01-bookings.jpg Vdex’s Bookings page on a phone: a month calendar with the shoots marked on their days, and the next shoot coming up below it.
-02-crew-equipment-venues-insurance.jpg Vdex’s Equipment page on a phone, under the section dial that also turns to Crew, Venues and Insurance: the kit’s count and value, search by kit, serial or place, and each item with where it is kept.
+02-crew-equipment-venues-insurance.jpg Vdex’s Equipment page on a phone, under the section dial that also turns to Crew and Field: the kit’s count and value, search by kit, serial or place, and each item with where it is kept.
 03-search.jpg Vdex’s search on a phone: “harbour” found in two bookings, a venue, a stripboard and a quote, each group with its count.
 04-pass-it-on.jpg Vdex’s Me page on a phone: a sample contact card with a QR code to scan, and buttons to share it as a contact file or a link.
 05-shoot-day-clock.jpg The Hours box of a booking in Vdex on a phone: the clock running on a shoot day, with Stop work and Break, and the day’s breaks against the approved 30 minutes.
