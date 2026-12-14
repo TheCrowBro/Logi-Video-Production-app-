@@ -10,7 +10,7 @@
 // where that module is not there, the plain sums below stand in (stubs, named as such). Loaded with import() only.
 import { h, toast, announce, sheet, fmtShort, todayISO } from '../util.js';
 import * as store from '../store.js';
-import { TB } from './proto.js';
+import { TB, TBUDGET } from './proto.js';
 import { css } from './where.js';
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -25,7 +25,7 @@ const more = T => { const a = (mainOf(T) || {}).approve; return isObj(a) && Arra
 const LIVE = b => !!b && b.status !== 'Cancelled' && b.status !== 'Archived';
 
 /* ---------------------------------------- Team Budget's calculations (tb1) ---------------------------------------- */
-// shootBudget(db, b) → { planned, budgeted, actual, forecast }, teamCost(db, span) → { total, byPerson }, totals(db, span, by), docTax(db,
+// shootBudget(db, b) → { planned, budgeted, actual, forecast }, teamCost(db, span) → { total, people: [{ key, total }] }, totals(db, span, by), docTax(db,
 // b) → { values: { taxRate, taxLabel } }: track tb1's js/org/tbudget.js. Until it is there (it is built alongside), these
 // stand in: a shoot's planned and actual costs from its budget lines, no team cost, no tax.
 // A shoot is judged as Team Budget judges it: its forecast (actuals where known, the plan for the rest, and the crew
@@ -46,8 +46,8 @@ export function shootBudget(db, b) {
   return { ...s, budgeted: s.planned };
 }
 export function teamCost(db, span) {
-  if (tbm && typeof tbm.teamCost === 'function') { try { const t = tbm.teamCost(db, span); if (t) return t; } catch { /* the stand-in */ } }
-  return { total: 0, byPerson: {} };
+  if (tbm && typeof tbm.teamCost === 'function') { try { const t = tbm.teamCost(db, span); if (t && Array.isArray(t.people)) return t; } catch { /* the stand-in */ } }
+  return { total: { v: 0, apart: {} }, people: [] };
 }
 // The tax a quote for this shoot suggests: its own region's, else the team's (tb1 docTax) → { taxRate, taxLabel } or null.
 export function docTax(db, b) {
@@ -161,14 +161,28 @@ export async function setDept(T, deptId, { amount, per = 'month' }) {
   return appr;
 }
 // What a department has spent in its budget's span: its people's expense claims (approved or paid), the gear bought
-// from the wish list that its people asked for, and its people's share of the team's cost (tb1 teamCost by person).
+// from the wish list that its people asked for, its people's share of the team's cost (tb1 teamCost by person: each
+// member linked to a crew card, 'crew:<id>', their days and pay), and the pay and running costs typed in for the
+// department itself (a pay record's `dept`, for someone not counted already). An amount in a currency with no exchange
+// rate is kept apart (`apart`, by currency), as the section keeps it.
 export async function deptSpend(T, deptId, span) {
   const people = new Set(T.members().filter(m => Array.isArray(m.depts) && m.depts.includes(deptId)).map(m => m.mid));
   let claims = 0, gear = 0;
   try { const C = await import('./claims.js'); for (const r of await C.readable(T)) if (people.has(r.rec.mid) && r.ok && (r.state === 'owed' || r.state === 'paid') && r.c.date >= span.from && r.c.date <= span.to) claims += num(r.c.amount); } catch { /* none */ }
   for (const w of Array.isArray(store.db.gearWishes) ? store.db.gearWishes : []) if (w && w.state === 'bought' && people.has(w.mid) && String(w.boughtAt || '') >= span.from && String(w.boughtAt || '') <= span.to) { const g = (store.db.gear || []).find(x => x && x.id === w.gear); gear += num(g && has(g.price) ? g.price : w.price); }
-  const tc = teamCost(store.db, span), crew = [...people].reduce((s, mid) => s + num(tc.byPerson && tc.byPerson[mid]), 0);
-  return { claims: r2(claims), gear: r2(gear), crew: r2(crew), total: r2(claims + gear + crew) };
+  const tc = teamCost(store.db, span), cards = new Set(T.members().filter(m => people.has(m.mid) && m.crew).map(m => 'crew:' + m.crew)), apart = {};
+  const keep = (n, c) => { apart[c] = r2((apart[c] || 0) + num(n)); };
+  let crew = 0;
+  for (const p of tc.people) if (cards.has(p.key) && p.total) { crew += num(p.total.v); for (const [c, n] of Object.entries(p.total.apart || {})) keep(n, c); }
+  if (tbm && typeof tbm.payIn === 'function' && typeof tbm.inBase === 'function' && typeof tbm.settingsOf === 'function') {
+    const f = tbm.settingsOf(store.db);
+    for (const p of Array.isArray(store.db.teamPay) ? store.db.teamPay : []) {
+      if (!isObj(p) || !p.id || !TBUDGET.pay.includes(p.type) || p.dept !== deptId || (p.crewId && cards.has('crew:' + p.crewId))) continue;
+      const a = tbm.payIn(p, span); if (!a) continue; const v = tbm.inBase(f, a, p.currency);
+      if (v == null) keep(a, tbm.curCode ? tbm.curCode(p.currency) : String(p.currency)); else crew += v;
+    }
+  }
+  return { claims: r2(claims), gear: r2(gear), crew: r2(crew), total: r2(claims + gear + crew), apart };
 }
 export async function depts(T, today = todayISO()) {
   const A = await import('./approvals.js'); await A.refresh(T);

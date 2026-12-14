@@ -151,6 +151,18 @@ const TODAY = new Date().toISOString().slice(0, 10);
     const none = await b.page.evaluate(async () => { const el = document.createElement('div'); document.body.append(el); O.K.cards(el, O.team); await new Promise(r => setTimeout(r, 800)); return el.textContent; });
     ok('…and nothing of them on a device without Money', none === '', none);
 
+    /* ---- a department's share of the team's cost ---- */
+    const dsp = await a.page.evaluate(async ([mm, today]) => {
+      await O.team.admin.link(mm, { crew: 'cc1' }); await O.settle();
+      const from = today.slice(0, 8) + '01', pay = [{ id: 'tp1', type: 'salary', crewId: 'cc1', name: 'Cat', amount: 3000, every: 'month', from, updatedAt: Date.now() }, { id: 'tp2', type: 'overhead', name: 'Camera insurance', dept: 'dcam', amount: 300, every: 'month', from, updatedAt: Date.now() }];
+      O.store.update(d => { d.teamPay = [...(d.teamPay || []), ...pay]; }); await O.settle();
+      const r = (await O.K.depts(O.team)).find(x => x.d.id === 'dcam'), T1 = await import('./js/org/tbudget.js');
+      const person = T1.teamCost(O.store.db, r.span).people.find(p => p.key === 'crew:cc1'), want = Math.round(((person ? person.total.v : 0) + T1.payIn(pay[1], r.span)) * 100) / 100;
+      O.store.update(d => { d.teamPay = d.teamPay.filter(p => p.id !== 'tp1' && p.id !== 'tp2'); }); await O.team.admin.link(mm, { crew: '' }); await O.settle();
+      return { crew: r.spent.crew, want, person: !!person };
+    }, [mm, TODAY]);
+    ok('a department\'s spend counts its people\'s share of the team\'s cost (a member\'s crew card\'s pay) and the pay and running costs typed in for it', dsp.person && dsp.want > 3000 && dsp.crew === dsp.want, dsp);
+
     /* ---- without Team Budget open ---- */
     await a.page.evaluate(() => { for (const el of document.querySelectorAll('.org-tb-card')) { const box = el.parentElement; if (box && box !== document.body) box.remove(); } });
     await m.page.evaluate(async today => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); O.store.update(d => { d.bookings.push({ id: 'q3', title: 'TEAM-SECRET unwatched', client: 'Nobody', date: today, status: 'Confirmed', crew: [], gear: [], kits: [], budget: { lines: [{ id: 'l1', desc: 'Lights', qty: 1, rate: 100, actual: 150 }] }, updatedAt: Date.now() }); }); await O.settle(); }, TODAY);

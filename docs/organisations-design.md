@@ -4185,7 +4185,9 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   the shoot, `upTo` and `salt`, which every step signs, so only a request for this shoot's overspend counts and an amount
   raised after the decision asks again); department budgets in
   billing:main `deptBudgets` (amount, per month, quarter or year), spend = the department's people's approved or paid
-  claims + gear bought from the wish list that they asked for + their share of tb1's `teamCost` by person; alerts at
+  claims + gear bought from the wish list that they asked for + their share of tb1's `teamCost` by person (each member linked to a
+  crew card, `people` keyed 'crew:<id>': their days and pay) + the pay and running costs typed in with the department's
+  `dept` for someone not counted already (an amount with no exchange rate kept apart); alerts at
   `TB.warn` (80%) and over as the device's own notices (`tb:shoot:…`, `tb:dept:…`) for admins (every shoot and
   department) and a department's lead with Money (their department), never email (worked out by the shell after each
   change and sync on a device with Money, Team Budget open or not, as is a shoot's own request for its overspend); the week's card (new costs: shoots
