@@ -9,3 +9,4 @@
 09-field-tools.jpg Vdex’s Field tools on a phone: the sun’s path through the day with golden hour and blue hour marked, and the sun’s position now.
 10-timecode-teleprompter.jpg Timecode notes in Vdex on a phone: the camera’s running timecode, a box for the next note, and notes stamped with their timecode, beside the Script and Prompter tabs.
 11-safe-and-in-sync.jpg Vdex’s storage, sync and backups settings on a phone: connected to a Nextcloud storage and up to date, the last off-device copy made today, and buttons to export a backup, plain or encrypted.
+12-budget.jpg Vdex’s Budget page on a phone: what clients paid this month, its costs, profit and the tax set aside at the user’s own rate, what is invoiced, overdue and quoted, and what is left over after saving for gear.
