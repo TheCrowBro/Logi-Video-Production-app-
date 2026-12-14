@@ -99,7 +99,7 @@ const SHOTS = [
   ['01-bookings.jpg', 'Vdex’s Bookings page on a phone: a month calendar with the shoots marked on their days, and the next shoot coming up below it.', async page => {
     await go(page, 'bookings'); await scrollTo(page, '.bk-home .page-head', 8);
   }],
-  ['02-crew-equipment-venues-insurance.jpg', 'Vdex’s Equipment page on a phone, under the section dial that also turns to Crew, Venues and Insurance: the kit’s count and value, search by kit, serial or place, and each item with where it is kept.', async page => {
+  ['02-crew-equipment-venues-insurance.jpg', 'Vdex’s Equipment page on a phone, under the section dial that also turns to Crew and Field: the kit’s count and value, search by kit, serial or place, and each item with where it is kept.', async page => {
     await go(page, 'gear');
   }],
   ['03-search.jpg', 'Vdex’s search on a phone: “harbour” found in two bookings, a venue, a stripboard and a quote, each group with its count.', async page => {
