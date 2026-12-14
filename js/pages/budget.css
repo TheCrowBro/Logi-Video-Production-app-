@@ -1,0 +1,42 @@
+/* The Budget section (js/pages/budget.js), loaded with it. Colours come from the theme's own tokens (styles.css), so
+   light and dark, and the high-contrast choices, follow by themselves. */
+.bu-when { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.bu-when .seg { margin-bottom: 0; }
+.bu-year { display: inline-flex; gap: 6px; align-items: center; }
+.bu-year select { min-height: var(--hit); }
+.bu-stats .stat b, .bu-owed .stat b { font-size: clamp(.95rem, 3.8vw, 1.15rem); white-space: nowrap; }
+.bu-note { margin-top: 0; }
+.bu-warn { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.bu-sum { display: grid; gap: 4px; }
+.bu-row { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.bu-row b { white-space: nowrap; }
+.bu-total { border-top: 1px solid var(--line); padding-top: 6px; font-size: 1.05rem; }
+.bu-total.bad b, .bu-cat.bad b, .bu-bad, .bu-page .stat.bad b { color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
+/* The quieter words, a step nearer the text colour than the theme's muted grey: 4.5:1 or more on the folds' own
+   background in every palette, light and dark. */
+.bu-page .muted, .bu-page .twirl-sub, .bu-page .stat span, .bu-locked .muted { color: color-mix(in srgb, var(--muted) 60%, var(--text)); }
+.bu-good { color: var(--text); }
+.bu-chart, .bu-cats, .bu-jobs, .bu-review { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.bu-month { display: grid; gap: 2px; }
+.bu-mname { font-weight: 700; }
+.bu-bars { display: grid; gap: 2px; }
+.bu-bar { display: block; height: 8px; border-radius: 4px; min-width: 2px; }
+.bu-bar.in, .bu-key.in { background: var(--accent); }
+.bu-bar.out, .bu-key.out { background: var(--muted); }
+.bu-key { display: inline-block; width: 14px; height: 10px; border-radius: 3px; vertical-align: middle; }
+.bu-mfig { color: var(--text); overflow-wrap: anywhere; }
+.bu-cat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
+.bu-meter { grid-column: 1 / -1; display: block; height: 8px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+.bu-meter > span { display: block; height: 100%; background: var(--accent); }
+.bu-cat.bad .bu-meter > span { background: var(--danger); }
+.bu-tap { display: grid; gap: 2px; text-align: left; background: transparent; border: 0; color: inherit; font: inherit; padding: 4px 0; min-height: var(--hit); cursor: pointer; width: 100%; overflow-wrap: anywhere; }
+.bu-tap:focus-visible { outline: 3px solid var(--focus); border-radius: 8px; }
+.bu-amt { white-space: nowrap; }
+.bu-cost .card-row, .bu-plan .card-row, .bu-regular .card-row { flex-wrap: wrap; }
+.bu-photo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.bu-photo label.btn { position: relative; overflow: hidden; }
+.bu-photo .bu-file { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.bu-photo label.btn:focus-within { outline: 3px solid var(--focus); }
+.bu-photo-note { flex-basis: 100%; margin: 0; }
+.bu-receipt { max-width: 100%; height: auto; border-radius: 8px; }
+.bu-page h4 { margin: 6px 0 0; }

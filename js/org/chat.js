@@ -18,8 +18,6 @@ import * as outbox from './outbox.js';
 import * as live from './live.js';
 import * as files from './files.js';
 import * as image from './image.js';
-import { pack, treeHash } from './smaller.js';
-import { levelPick } from './smaller-ui.js';
 import * as idb from './idb.js';
 import * as api from './api.js';
 import { blindOf } from './keys.js';
@@ -67,31 +65,25 @@ function dayLabel(at) {
   return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) });
 }
 // A teammate as the thread names them: the name the admin gave, else the part of their address before the @.
-// (A freelancer or guest is given the names of those who wrote in a booking's chat shared with them: B2.)
-const sharedName = mid => { for (const c of (T && T.sharedChats ? T.sharedChats() : [])) if (c.who[mid]) return c.who[mid]; return ''; };
-const person = mid => { const m = T && T.member(mid), n = m ? m.name || (m.email ? m.email.split('@')[0] : '') : ''; return n || sharedName(mid) || (m ? 'A teammate' : 'Someone who left'); };
+const person = mid => { const m = T && T.member(mid); return m ? m.name || (m.email ? m.email.split('@')[0] : '') || 'A teammate' : 'Someone who left'; };
 // The member a device belongs to, by the team's log as this device has verified it.
 const memberOfDevice = did => { const ms = (T && T.state && T.state.members) || {}; return Object.keys(ms).find(mid => ms[mid].devices && Object.prototype.hasOwnProperty.call(ms[mid].devices, did)) || ''; };
 const online = () => api.online();
 const inFront = () => document.visibilityState !== 'hidden' && !covered();
 // Why the team takes no new message just now (read-only, removed, deleted…), in the team's own words; '' when it does.
-const shutWhy = () => { if (!T) return 'Your team is not open on this device.'; if (T.me && T.me.role === 'guest') return 'As a guest you can read this chat, not write in it.'; const a = T.allows('chat'); return a === true ? '' : String(a); };
+const shutWhy = () => { if (!T) return 'Your team is not open on this device.'; const a = T.allows('chat'); return a === true ? '' : String(a); };
 
 /* --------------------------------------------------------- rooms --------------------------------------------------------- */
 const bookingsNow = () => (T && T.db && Array.isArray(T.db.bookings) ? T.db.bookings : []);
 // A booking's room is named by the booking's scrambled id, which the team's engine keeps (the id itself is never sent).
-// A freelancer's or guest's device holds no booking: the rooms of those shared with it come with the shares (B2).
-const sharedChats = () => (T && T.sharedChats ? T.sharedChats() : []);
-const roomOfId = id => { const k = T && T._ && T._.ridKey ? T._.ridKey.get('booking:' + id) : ''; return k ? roomOfBooking(k) : ((sharedChats().find(c => c.id === id) || {}).room || ''); };
+const roomOfId = id => { const k = T && T._ && T._.ridKey ? T._.ridKey.get('booking:' + id) : ''; return k ? roomOfBooking(k) : ''; };
 async function roomOfIdSlow(id) {
   const had = roomOfId(id); if (had) return had;
   const ring = T && T._ && T._.ring && T._.ring.bookings;
   return ring ? roomOfBooking(await blindOf(ring.blind, 'booking:' + id)) : '';
 }
-const bookingOfRoom = room => bookingsNow().find(b => roomOfId(b.id) === room) || (() => { const c = sharedChats().find(x => x.room === room); return c && T.shared ? T.shared().find(b => b.id === c.id) || null : null; })();
-// (A department's room is its admins' and members' only, as the server keeps it: proto.js mayRoom, B2.)
-const deptOk = (room, role) => !String(room).startsWith('d.') || role === 'admin' || role === 'member';
-const mayRead = room => { const s = scopeOfRoom(room); return !!T && !!s && (((s === 'team' || T.can(s)) && deptOk(room, T.me.role)) || (s === 'bookings' && sharedChats().some(c => c.room === room))); };
+const bookingOfRoom = room => bookingsNow().find(b => roomOfId(b.id) === room) || null;
+const mayRead = room => { const s = scopeOfRoom(room); return !!T && !!s && (s === 'team' || T.can(s)); };
 const titleOf = (room, b) => (room === ROOM_GENERAL ? 'General' : (b && (b.title || b.client)) || 'Booking chat');
 // What a slot was asked for → { room, title }. room '' while a booking's room cannot be named yet.
 function resolve(opts) {
@@ -104,29 +96,28 @@ function resolve(opts) {
   return { room, title: o.title || titleOf(room, bookingOfRoom(room)) };
 }
 // The members who can read a room: everyone for General; the admin and those with Bookings for a booking's chat.
-const readers = room => { if (!T) return []; const out = T.members().filter(m => m.state === 'member' && deptOk(room, m.role) && (scopeOfRoom(room) === 'team' || m.role === 'admin' || m.pages.includes(scopeOfRoom(room)))), c = sharedChats().find(x => x.room === room); if (c) for (const mid of Object.keys(c.who)) if (!out.some(m => m.mid === mid)) out.push({ mid, name: c.who[mid], email: '' }); return out; };
+const readers = room => (T ? T.members().filter(m => m.state === 'member' && (scopeOfRoom(room) === 'team' || m.role === 'admin' || m.pages.includes(scopeOfRoom(room)))) : []);
 
 // The rooms of the bookings in the lists, for a member who may read them.
-const liveRooms = () => new Set([...(mayRead('b.' + 'A'.repeat(22)) ? bookingsNow().map(b => roomOfId(b.id)).filter(Boolean) : []), ...sharedChats().map(c => c.room)]);
-// unread(room) → { n, mention } for one room; with no room, the totals: { n, mention, general, bookings, departments }
-// (departments: the chats of the departments this member is in, B2). A room of
+const liveRooms = () => new Set(mayRead('b.' + 'A'.repeat(22)) ? bookingsNow().map(b => roomOfId(b.id)).filter(Boolean) : []);
+// unread(room) → { n, mention } for one room; with no room, the totals: { n, mention, general, bookings }. A room of
 // a page this member lacks counts for nothing, and neither does the chat of a booking that has left the lists (asked
 // for by its room too, so a booking's Chat button and the tabs never disagree).
 export function unread(room) {
-  const none = room === undefined ? { n: 0, mention: false, general: 0, bookings: 0, departments: 0 } : { n: 0, mention: false };
+  const none = room === undefined ? { n: 0, mention: false, general: 0, bookings: 0 } : { n: 0, mention: false };
   if (!T) return none;
   const all = T.rooms();
   if (room !== undefined) {
-    const r = resolve(room).room, c = r && mayRead(r) && (r === ROOM_GENERAL || r.startsWith('d.') || liveRooms().has(r)) ? all.find(x => x.room === r) : null;
+    const r = resolve(room).room, c = r && mayRead(r) && (r === ROOM_GENERAL || liveRooms().has(r)) ? all.find(x => x.room === r) : null;
     return c ? { n: c.n, mention: !!c.mention } : none;
   }
-  const live = liveRooms(), me = T.members().find(m => m.mid === T.me.mid), mine = new Set(((me && me.depts) || []).map(id => 'd.' + id));
+  const live = liveRooms();
   const out = { ...none };
   for (const c of all) {
-    if (c.room === ROOM_GENERAL) out.general += c.n; else if (live.has(c.room)) out.bookings += c.n; else if (mine.has(c.room) && mayRead(c.room)) out.departments += c.n; else continue;
+    if (c.room === ROOM_GENERAL) out.general += c.n; else if (live.has(c.room)) out.bookings += c.n; else continue;
     out.mention = out.mention || !!c.mention;
   }
-  out.n = out.general + out.bookings + out.departments;
+  out.n = out.general + out.bookings;
   return out;
 }
 
@@ -137,7 +128,7 @@ export function unread(room) {
 // a file that was being sent wait in the cache and the same sealed bytes go again. A file that had not begun cannot be
 // kept (it is the person's own file, and only they can pick it again).
 const jobKey = j => [j.room, 'j', j.id];
-const jobOut = j => ({ id: j.id, room: j.room, text: j.text, mentions: j.mentions, original: j.original, level: j.level, at: j.at, items: j.items.map(i => ({ name: i.name, type: i.type, size: i.size, fid: i.fid || '', desc: i.desc || null, thumb: i.thumb || '', w: i.w || 0, h: i.h || 0, secs: i.secs || 0, state: i.state === 'done' ? 'done' : i.fid ? 'up' : 'wait' })) });
+const jobOut = j => ({ id: j.id, room: j.room, text: j.text, mentions: j.mentions, original: j.original, at: j.at, items: j.items.map(i => ({ name: i.name, type: i.type, size: i.size, fid: i.fid || '', desc: i.desc || null, thumb: i.thumb || '', w: i.w || 0, h: i.h || 0, secs: i.secs || 0, state: i.state === 'done' ? 'done' : i.fid ? 'up' : 'wait' })) });
 const keepJob = async j => { try { await (await idb.open()).put('msgs', jobKey(j), jobOut(j)); } catch { /* the cache is closed: the job goes on in memory */ } };
 // (the job's lock is let go only once the job has left the cache: a tab that waits for it then finds it gone)
 const dropJob = async j => { jobs.delete(j.id); if (j.waitCtl) j.waitCtl.abort(); try { await (await idb.open()).del('msgs', jobKey(j)); } catch { /* closed */ } touch(j.room); if (j.free) j.free(); };
@@ -188,25 +179,18 @@ const WHY = {
   'quota-files': 'Your team’s storage for files is full. Ask your admin to archive old bookings or add seats.',
   'quota-free': 'Vdex’s storage for teams that have not paid yet is full for now. Try again later, or ask your admin to buy the team’s licence.',
   'quota-text': 'Your team’s storage for messages is full. Ask your admin.',
-  'file-size': 'A file in chat can be at most 200 MB.', 'file-gone': 'A file it named was not kept on the server: send it again.',
+  'file-size': 'A file in chat can be at most 200 MB.',
   'read-only': 'Your team is read-only, so nothing new can be sent.', 'over-seats': 'Your team has more members than seats, so nothing new can be sent until your admin sorts it out.',
   forbidden: 'You can’t write in this chat any more.', 'too-large': 'It is too long to send as one message.',
   removed: 'You are no longer in this team.', ended: 'This team has been deleted.',
 };
-// members.js and billing.js word what they share with the Team page (a file the server no longer has; the team's
-// closed line, team.line()): fetched when the chat starts, with words of this file's own until they have arrived.
-let M = null, B = null;
-const helpers = () => { if (!M) import('./members.js').then(m => { M = m; }, () => {}); if (!B) import('./billing.js').then(m => { B = m; }, () => {}); };
-const whyText = (code, files) => (code === 'file-gone' && M && M.fileGone && files && files.length ? M.fileGone(files) : WHY[code]) || 'The server did not take it (' + code + ').';
-// What a member is told where they would type, while changes cannot go to the team: team.line()'s words.
-const closedLine = () => { try { return (T && B && B.closedLine(T)) || ''; } catch { return ''; } };
+const whyText = code => WHY[code] || 'The server did not take it (' + code + ').';
 
 function runJob(j) {
   if (j.running || !T) return;
   if (!j.owned) { take(j); return; }
   j.running = true; j.state = 'run'; j.error = ''; j.ctl = new AbortController();
   const team = T, signal = j.ctl.signal;
-  const level = j.level || (j.original ? 'original' : 'standard');   // Make smaller (§9.6.1); a job kept by an older Vdex has `original` only
   (async () => {
     const pics = j.items.filter(i => isPhoto(i) || isVideo(i)).length;
     for (const it of j.items) {
@@ -217,14 +201,11 @@ function runJob(j) {
       } else if (!it.file) { it.state = 'lost'; continue; } else {
         it.state = 'prep'; touch(j.room, true);
         let blob = it.file;
-        if (isPhoto(it)) { const p = await image.prepare(it.file, { level, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } const ext = { 'image/jpeg': /\.jpe?g$/i, 'image/webp': /\.webp$/i, 'image/png': /\.png$/i }[blob.type]; if (blob !== it.file && ext && !ext.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + (blob.type === 'image/jpeg' ? '.jpg' : '.' + blob.type.slice(6)); }
+        if (isPhoto(it)) { const p = await image.prepare(it.file, { original: j.original, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } if (blob !== it.file && blob.type === 'image/jpeg' && !/\.jpe?g$/i.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + '.jpg'; }
         else if (isVideo(it)) { const p = await image.poster(it.file, { budget: thumbBudget(pics) }); if (p) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; it.secs = p.secs; } }
-        // Make smaller (§9.6.1): any other file is packed without loss where that saves room, unless it is to go untouched
-        // (packed, and with its hash, only once every device of the team reads them: an older Vdex refuses the message)
-        const packs = team.packs !== false, packed = packs && !isPhoto(it) && !isVideo(it) && level !== 'original' ? await pack(blob) : null, hash = packs ? await treeHash(blob) : '';
         if (signal.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
         it.state = 'up'; touch(j.room, true);
-        it.desc = await files.upload(team, { room: j.room, blob: packed ? packed.blob : blob, name: it.name, type: blob.type || it.type, ...(packed ? { z: packed.z, raw: blob.size } : {}), hash, onProgress, signal });
+        it.desc = await files.upload(team, { room: j.room, blob, name: it.name, type: blob.type || it.type, onProgress, signal });
       }
       it.state = 'done'; it.file = null; await keepJob(j); touch(j.room, true);
     }
@@ -232,14 +213,12 @@ function runJob(j) {
     if (lost.length && !j.goWithout) { j.state = 'lost'; j.error = (lost.length === 1 ? lost[0].name + ' was' : plural(lost.length, 'file', 'files') + ' were') + ' not kept while Vdex was closed. Add ' + (lost.length === 1 ? 'it' : 'them') + ' again in a new message, or send this one without.'; return; }
     const list = j.items.filter(i => i.state === 'done' && i.desc).map(i => ({ ...i.desc, ...(i.thumb ? { thumb: i.thumb } : {}), ...(i.w && i.h ? { w: i.w, h: i.h } : {}), ...(i.secs ? { secs: i.secs } : {}) }));
     if ((list.length || j.text.trim()) && !(j.loaded && await handedOver(team, j, list))) await outbox.message(team, { room: j.room, text: j.text, mentions: j.mentions, files: list });
-    const saved = j.items.reduce((n, i) => n + (i.state === 'done' && i.desc ? Math.max(0, (Number(i.size) || 0) - (Number(i.desc.size) || 0)) : 0), 0);
-    if (saved >= 1024) toast('Saved ' + bytesText(saved));   // what Make smaller kept off the team's storage (§9.6.1)
     await dropJob(j);
   })().catch(e => {
     if (signal.aborted) return;                                       // stopped by the person: said where it was stopped
     const code = e && e.name === 'ApiError' ? e.code : '';
     if (NET.includes(code)) { j.state = 'wait'; j.error = ''; }      // no connection: it goes on by itself when there is one
-    else { j.state = 'err'; j.error = code ? whyText(code) : e && e.name === 'SmallerError' ? e.message : 'This file could not be read on this device.'; if (!code) console.warn('org:', e); toast('Your message was not sent. ' + j.error); }
+    else { j.state = 'err'; j.error = code ? whyText(code) : 'This file could not be read on this device.'; if (!code) console.warn('org:', e); toast('Your message was not sent. ' + j.error); }
   }).finally(() => { j.running = false; touch(j.room); });
 }
 async function discardJob(j) {
@@ -260,7 +239,6 @@ async function loadJobs() {
 }
 
 /* -------------------------------------------------------- files -------------------------------------------------------- */
-const sizeOf = f => (f.z ? f.raw : f.size);   // what the person gets back (a packed file is unpacked as it comes: §9.6.1)
 const safeThumb = t => (typeof t === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t) ? t : '');
 // How a downloaded file is shown: only what the page can show without running anything in it. Everything else is saved.
 // What may be shown in the page: a picture or a video of the kinds below, in an <img> or a <video> and nowhere else.
@@ -272,7 +250,7 @@ const showAs = f => SHOWN[String(f.type || '').toLowerCase()] || '';
 async function fullFile(f, onProgress) {
   let db = null; try { db = await idb.open(); } catch { /* closed */ }
   const kept = db ? await db.get('blobs', [f.fid, 'full']).catch(() => undefined) : undefined;
-  if (kept && kept.length === sizeOf(f)) return new Blob([kept], { type: f.type || 'application/octet-stream' });
+  if (kept && kept.length === f.size) return new Blob([kept], { type: f.type || 'application/octet-stream' });
   const blob = await files.download(T, f, { onProgress });
   if (db && blob.size <= KEEP_FULL) db.put('blobs', [f.fid, 'full'], new Uint8Array(await blob.arrayBuffer())).catch(() => {});
   return blob;
@@ -297,7 +275,7 @@ async function openFile(f, btn) {
     if (!kind) { if (await saveBlob(blob, f.name)) toast('Saved ' + f.name); return; }
     const url = URL.createObjectURL(new Blob([blob], { type: String(f.type).toLowerCase() }));
     const view = kind === 'img' ? h('img', { class: 'org-view', src: url, alt: f.name }) : h('video', { class: 'org-view', src: url, controls: true, playsInline: true });
-    sheet(f.name || 'File', h('div', { class: 'org-viewer' }, view, h('div', { class: 'org-actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { if (await saveBlob(blob, f.name)) toast('Saved ' + f.name); } }, 'Save a copy'), h('span', { class: 'muted small' }, bytesText(sizeOf(f))))), { onClose: () => URL.revokeObjectURL(url) });
+    sheet(f.name || 'File', h('div', { class: 'org-viewer' }, view, h('div', { class: 'org-actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { if (await saveBlob(blob, f.name)) toast('Saved ' + f.name); } }, 'Save a copy'), h('span', { class: 'muted small' }, bytesText(f.size)))), { onClose: () => URL.revokeObjectURL(url) });
   } catch (e) {
     const code = e && e.name === 'ApiError' ? e.code : '';
     toast(NET.includes(code) ? 'This file is not on this device yet, and there is no connection to get it.' : code === 'not-found' ? 'This file is no longer on the team’s server.' : 'This file could not be opened: it is not what its message says.');
@@ -308,11 +286,11 @@ async function openFile(f, btn) {
 const picBox = f => { const w = Number(f.w) || 0, hh = Number(f.h) || 0; if (!(w > 0 && hh > 0)) return null; const k = 14 / Math.max(w, hh); return `aspect-ratio:${w}/${hh};width:${(w * k).toFixed(2)}rem`; };
 function fileEl(f) {
   const thumb = safeThumb(f.thumb), video = showAs(f) === 'video', pic = !!thumb && !!showAs(f);
-  const label = (pic ? (video ? 'Open video ' : 'Open photo ') : 'Open file ') + f.name + ', ' + bytesText(sizeOf(f));
+  const label = (pic ? (video ? 'Open video ' : 'Open photo ') : 'Open file ') + f.name + ', ' + bytesText(f.size);
   const b = h('button', { class: 'org-file' + (pic ? ' pic' : ''), type: 'button', 'aria-label': label, title: f.name, 'data-fk': 'org-file-' + f.fid },
     pic ? h('img', { src: thumb, alt: '', style: picBox(f) }) : h('span', { class: 'org-file-ico', 'aria-hidden': 'true', html: video ? ICON.play : ICON.file }),
     pic && video ? h('span', { class: 'org-file-play', 'aria-hidden': 'true' }, '▶' + (f.secs ? ' ' + Math.floor(f.secs / 60) + ':' + String(Math.round(f.secs % 60)).padStart(2, '0') : '')) : null,
-    h('span', { class: 'org-file-words' }, pic ? null : h('span', { class: 'org-file-name' }, f.name || 'File'), h('span', { class: 'org-file-note muted small' }, bytesText(sizeOf(f)))));
+    h('span', { class: 'org-file-words' }, pic ? null : h('span', { class: 'org-file-name' }, f.name || 'File'), h('span', { class: 'org-file-note muted small' }, bytesText(f.size))));
   b.addEventListener('click', () => openFile(f, b));
   return b;
 }
@@ -344,7 +322,7 @@ function mount(el, opts = {}) {
   const compact = !!opts.compact, id = ++uid;
   let { room, title } = resolve(opts);
   const held = new Map();                                             // seq → a message that has its place
-  let waiting = [], dead = false, turn = 0, noMore = false, mark0 = null, lastSeen = 0, editing = null, tray = [], picks = [], level = '', atEnd = true, endSeen = false, menu = null, drawn = false, loadingOlder = false, keepTop = null;
+  let waiting = [], dead = false, turn = 0, noMore = false, mark0 = null, lastSeen = 0, editing = null, tray = [], picks = [], original = false, atEnd = true, endSeen = false, menu = null, drawn = false, loadingOlder = false, keepTop = null;
   const list = h('div', { class: 'org-chat-list', role: 'list', 'aria-label': 'Messages in ' + title, tabindex: '0' });
   const end = h('div', { class: 'org-chat-end', 'aria-hidden': 'true' });
   const foot = h('div', { class: 'org-chat-foot' });
@@ -533,8 +511,7 @@ function mount(el, opts = {}) {
     // item is whose, else by the order they were written in, which is the order both lists keep).
     const refused = refusedItems(), failed = waiting.filter(p => p.failed), byMsg = T._ && T._.byMsg;
     const itemOf = p => (byMsg && refused.find(i => i.id === byMsg.get(p.id))) || refused[failed.indexOf(p)] || null;
-    // (a message whose file the server no longer has is never sent again: Try again is not offered, js/org/outbox.js retry)
-    const problemOf = p => { const it = itemOf(p), why = it ? it.error : ''; return { problem: (p.gone ? 'Not deleted. ' : p.ver > 1 ? 'Your edit was not saved. ' : 'Not sent. ') + (why ? whyText(why, it.files || p.lost) : 'The server did not take it.'), buttons: it ? [why === 'file-gone' ? null : h('button', { class: 'btn ghost small', type: 'button', onclick: () => T.retry(it.id) }, 'Try again'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => T.discard(it.id) }, 'Discard')].filter(Boolean) : null }; };
+    const problemOf = p => { const it = itemOf(p), why = it ? it.error : ''; return { problem: (p.gone ? 'Not deleted. ' : p.ver > 1 ? 'Your edit was not saved. ' : 'Not sent. ') + (why ? whyText(why) : 'The server did not take it.'), buttons: it ? [h('button', { class: 'btn ghost small', type: 'button', onclick: () => T.retry(it.id) }, 'Try again'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => T.discard(it.id) }, 'Discard')] : null }; };
     let rows = sent.map(m => { const p = over.get(m.id); return p ? { m, o: p.failed ? { ...problemOf(p), failed: true } : { wait: p.gone ? 'Deleting…' : 'Saving your edit…', text: p.gone ? m.text : p.text, going: true } } : { m, o: {} }; });
     const fresh = waiting.filter(p => !ids.has(p.id)).map(p => ({ m: p, o: p.failed ? { ...problemOf(p), failed: true } : { wait: waitWords() } }));
     const mine = [...jobs.values()].filter(j => j.room === room).sort((a, b) => a.at - b.at);
@@ -592,7 +569,7 @@ function mount(el, opts = {}) {
     if (!tray.length) return;
     for (const a of tray) trayEl.append(h('span', { class: 'org-chip' }, a.url ? h('img', { src: a.url, alt: '' }) : h('span', { class: 'org-ico', 'aria-hidden': 'true', html: isVideo(a.file) ? ICON.play : ICON.file }), h('span', { class: 'org-chip-name' }, a.file.name), h('span', { class: 'muted small' }, bytesText(a.file.size)),
       h('button', { class: 'icon-btn org-chip-x', type: 'button', 'aria-label': 'Remove ' + a.file.name, onclick: () => { if (a.url) URL.revokeObjectURL(a.url); tray = tray.filter(x => x !== a); drawTray(); input.focus(); } }, '✕')));
-    trayEl.append(levelPick(level || T.smaller || 'standard', v => { level = v; }));   // this message's level: the team's unless changed (§9.6.1)
+    if (tray.some(a => isPhoto(a.file))) trayEl.append(h('label', { class: 'org-original small' }, h('input', { type: 'checkbox', checked: original, onchange: e => { original = e.target.checked; } }), h('span', null, 'Send photos at full size. A full-size photo keeps what the camera wrote into it, such as where it was taken; otherwise photos are made smaller and that is left out.')));
   }
   function addFiles(fl) {
     const got = [...(fl || [])].filter(f => f && f.size !== undefined); if (!got.length) return;
@@ -674,9 +651,9 @@ function mount(el, opts = {}) {
     }
     if (!text.trim() && !tray.length) return;
     if (tray.length) {
-      const j = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), room, text, mentions, level: level || T.smaller || 'standard', at: Date.now(), items: tray.map(a => ({ file: a.file, name: String(a.file.name || 'file').slice(0, LIMITS.fileName), type: a.file.type || '', size: a.file.size, state: 'wait' })), state: 'wait', error: '', running: false };
+      const j = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), room, text, mentions, original, at: Date.now(), items: tray.map(a => ({ file: a.file, name: String(a.file.name || 'file').slice(0, LIMITS.fileName), type: a.file.type || '', size: a.file.size, state: 'wait' })), state: 'wait', error: '', running: false };
       for (const a of tray) if (a.url) URL.revokeObjectURL(a.url);
-      tray = []; level = ''; drawTray(); jobs.set(j.id, j); keepJob(j); runJob(j);
+      tray = []; drawTray(); jobs.set(j.id, j); keepJob(j); runJob(j);
     } else outbox.message(T, { room, text, mentions }).catch(failedToQueue);
     input.value = ''; picks = []; drafts.delete(room); note.dataset.kind = ''; say(''); grow(); atEnd = true; closeMentions();
     if (tray.length === 0) render();
@@ -686,7 +663,7 @@ function mount(el, opts = {}) {
   // In a read-only team the composer is replaced by one line that says why; reading and downloading still work (§9.9).
   let footState = null;
   function drawFoot(shut) {
-    const full = !shut && T && !T.can('room') ? WHY['quota-text'] : '', why = (shut && closedLine()) || shut || full;
+    const full = !shut && T && !T.can('room') ? WHY['quota-text'] : '', why = shut || full;
     if (footState === why) return; footState = why;
     if (why) foot.replaceChildren(h('p', { class: 'org-chat-shut', role: 'status' }, why + (shut ? ' You can still read messages and open files.' : '')));
     else { foot.replaceChildren(form); if (!input.value && drafts.get(room)) input.value = drafts.get(room); grow(); }
@@ -749,7 +726,6 @@ function mount(el, opts = {}) {
 // start(): once the team is open. Loads the styles, takes up what a reload interrupted, and from then on says a
 // mention ("Sam mentioned you in Harbour Brewing") and, politely and once, how many new messages a room has.
 export async function start() {
-  helpers();
   const team = space.current();
   if (team === T && T) return css();
   for (const off of offs.splice(0)) { try { off(); } catch { /* gone */ } }
