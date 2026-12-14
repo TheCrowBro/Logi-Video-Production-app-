@@ -93,6 +93,17 @@ const names = d => d.page.evaluate(() => (O.store.db.teamPay || []).map(p => p.n
       d.reads = was; return out;
     });
     ok('while one device of the team is on an older Vdex, the team is not ready for people costs, and nothing of one is written', held.ready === false && held.left === 0 && held.rows === 'tpay:p1' && held.shown === 'p1' && held.note === '', held);
+    // A pay record the build before refused as a kind it did not know (it marked the refusal with what it read then,
+    // 5, though it read 6) is opened by this build at its next pull, and every refusal says what this build reads.
+    const later = await b.page.evaluate(async () => {
+      const x = O.team._, k = x.ridKey.get('tpay:p1'), r = x.rows.get(k);
+      x.rows.set(k, { s: r.s, k, rid: '', ver: 0, ct: '', ok: false, bad: { ver: r.ver, e: r.e, f: r.f, ct: r.ct, why: 'kind', at: Date.now(), reads: 5 } }); x.ridKey.delete('tpay:p1');
+      await O.sync.pull(O.team); await O.settle();
+      const n = x.rows.get(k); return { ok: !!(n && n.ok && n.rid === 'tpay:p1' && !n.bad), shown: (O.store.db.teamPay || []).some(p => p.id === 'p1') };
+    });
+    ok('…and a pay record the build before refused (a kind it did not know) is opened by the updated Vdex at its next pull, and shown', later.ok && later.shown, later);
+    const syncJs = fs.readFileSync(path.join(ROOT, 'js/org/sync.js'), 'utf8');
+    ok('…a refusal is marked with the level this build reads (the newest), and taken again by a build that reads more', /reads: BUDGET_READS \}/.test(syncJs) && /\(Number\(row\.bad\.reads\) \|\| 0\) >= BUDGET_READS/.test(syncJs) && !/>= PLAN_READS/.test(syncJs));
     for (const d of [a, b, c]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (err) {
     console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));

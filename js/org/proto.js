@@ -206,10 +206,13 @@ export const TBUDGET = freeze({ buffer: 2, bufferMax: 20, staleMonths: 12, pay: 
 // …then this (Team Budget): a person's expense claims (`claim:<id>`), the team's gear wish list (`gwish:<id>`, with its money
 // part `gwmoney:<id>`), and the approvals of over-budget shoots, claims, gear to buy and department budgets (appr `what`
 // TB.approve). An older Vdex refuses a kind it does not know, and an approval of a kind it does not know, so none is
-// written until every admin's and member's device of the team says it reads them (space.js budgetReady). Raises no floor:
-// APPR_READS stays as it is.
+// written until every admin's and member's device of the team says it reads them (space.js budgetReady). APPR_READS stays
+// as it is, but the build before rewrites team:main's rule without `approve.more`, so while any of Team Budget's
+// approvals is on, the floor is TB_READS: a device that would drop them changes nothing in the team until it updates.
 export const TB_READS = BUDGET_READS;   // (the same level as Team Budget's people costs: one step for the whole section)
-export const floorFor = approve => (approve && Array.isArray(approve.what) && approve.what.length ? APPR_READS : 0);
+// The floor a rule needs (§15.15): TB_READS while a Team Budget approval is on, APPR_READS while anything else needs
+// approval, else 0. Every push declares what this build reads (BUDGET_READS: outbox.js, shares.js), never less.
+export const floorFor = approve => (approve && Array.isArray(approve.more) && approve.more.length ? TB_READS : approve && Array.isArray(approve.what) && approve.what.length ? APPR_READS : 0);
 // A project's statuses (B4a, idea 5), and the colours it may be given (drawn beside its name; never its only sign).
 // What a team template is made of (B4a, idea 13): a whole booking, or only its call sheet, gear list, shot list or schedule.
 export const TEMPLATE_KINDS = freeze(['booking', 'callsheet', 'gear', 'shots', 'schedule']);

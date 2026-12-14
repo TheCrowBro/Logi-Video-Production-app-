@@ -14,7 +14,7 @@
 //    what was queued waits.
 //  - Log entries are never queued signed: log() builds, signs and sends one now, on this device's own head, and builds
 //    it again if another device got there first.
-import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind, PLAN_READS, floorFor } from './proto.js';
+import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind, BUDGET_READS, floorFor } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
 import { sealRecord, sealMessage, pvOf, EnvelopeError } from './envelope.js';
@@ -324,7 +324,7 @@ function again(x) { const ms = TIMES.outboxRetryMs[Math.min(x.tries, TIMES.outbo
 // theirs to write on the server, even where someone else wrote it first.
 const ownOf = (x, role, kind, body) => { const m = kind === 'avail' && role === 'admin' && body && typeof body.id === 'string' ? x.state.members[body.id] : null; return m && m.role === 'freelancer' && m.state !== 'gone' ? { own: body.id } : {}; };
 // The approvals floor (§15.15): every push says what this build reads (`reads`), and an admin's write of team:main names
-// the level its rule needs of every writer (`floor`: proto.js floorFor, APPR_READS while anything needs approval, else 0), which the server
+// the level its rule needs of every writer (`floor`: proto.js floorFor, TB_READS while a Team Budget approval is on, APPR_READS while anything else needs approval, else 0), which the server
 // then holds older devices to (cloudflare/org/team.mjs op_push). Sent with each team:main, so the server's floor follows
 // the rule as merged, whichever admin wrote it last.
 const floorOf = (role, rid, body) => (role === 'admin' && rid === 'team:main' && body ? { floor: floorFor(body.approve) } : {});
@@ -352,7 +352,7 @@ async function pushRecords(x) {
     }
     if (!batch.length) break;
     const entry = await act.seal(x, batch.map((b, i) => act.describe(x, b.rid, b.sent.body, b.was, i)), true); // (B2, idea 9)
-    const r = await x.req('push', { body: { items: batch.map(b => b.item), reads: PLAN_READS, ...(entry ? { act: entry } : {}) } }), changed = [];
+    const r = await x.req('push', { body: { items: batch.map(b => b.item), reads: BUDGET_READS, ...(entry ? { act: entry } : {}) } }), changed = [];
     for (let i = 0; i < batch.length; i++) {
       const b = batch[i], res = (r.results || [])[i] || { error: 'server' };
       if (res.ok) { if (await x.sync.confirm(b.rid, b.sent)) await done(x, b.rid); any = true; changed.push(b.rid); }

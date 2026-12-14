@@ -670,7 +670,11 @@ they wait for it to open.
   write again. A Vdex from before this rule is not stopped by it, so a booking such a device set to Confirmed still
   shows on every newer device's Approvals card (**Keep it** or **Put it back**) (privacy notice: approvals).
 - **Team Budget: claims, the wish list and the managers' cards** (track tb2; design §15.17). These are written only once
-  every admin's and member's device runs this Vdex (reads 7); until then each card says why.
+  every admin's and member's device runs this Vdex (reads 7); until then each card says why, and What needs approval…
+  shows no Team Budget boxes: saving it then leaves the Team Budget approvals as they were (also if the last device
+  updates while it is open). Once any Team Budget
+  approval is ticked, a device on a Vdex from before Team Budget changes nothing in the team until it is updated
+  (Not saved, as above), since it would otherwise drop those approvals when it saved the rule.
   - **Expense claims** (Team page → Expense claims → **Claim an expense**): a member, or a freelancer in the team's chat,
     claims back what they paid, with up to 3 receipt photos made smaller on their phone. Only they and those with Money
     read what and how much. Approval is optional (What needs approval… → Expense claims) and is decided only by someone

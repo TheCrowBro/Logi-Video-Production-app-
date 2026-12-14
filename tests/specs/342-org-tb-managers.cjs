@@ -71,6 +71,37 @@ const TODAY = new Date().toISOString().slice(0, 10);
     /* ---- over budget asks for approval ---- */
     await a.page.evaluate(async () => { await O.team.admin.approve({ who: 'admin', what: [], more: ['overbudget', 'dept'] }); await O.settle(); });
     for (const d of [m, b]) await pull(d);
+    // While a device of the team is on an older Vdex the form shows no Team Budget boxes: saving it (who approves, or
+    // what of the older kinds) keeps the Team Budget rule and when each part of it began.
+    const kept = await a.page.evaluate(async () => {
+      const x = O.team._, T = O.team, rule = () => JSON.stringify(((x.local.get('team:main') || {}).body || x.rows.get(x.ridKey.get('team:main')).body).approve || {});
+      const before = JSON.parse(rule()), d = [...x.devs.values()].find(v => v !== x.devs.get(x.me.did)), was = d.reads; d.reads = 6;
+      const el = document.createElement('div'); document.body.append(el); await O.P.refresh(T); O.P.card(el, T); await new Promise(r => setTimeout(r, 300));
+      const btn = el.querySelector('[data-appr-settings]'); if (btn) btn.click(); await new Promise(r => setTimeout(r, 300));
+      const form = document.querySelector('form.org-appr-settings'), boxes = form ? form.querySelectorAll('[data-appr-more]').length : -1;
+      if (form) { form.querySelector('#org-appr-who').value = 'lead'; form.requestSubmit(); }
+      await new Promise(r => setTimeout(r, 600)); await O.settle();
+      const after = JSON.parse(rule()); d.reads = was; el.remove(); document.querySelectorAll('.sheet, dialog').forEach(s => { try { s.close ? s.close() : s.remove(); } catch {} });
+      await T.admin.approve({ who: 'admin', what: [], more: ['overbudget', 'dept'] }); await O.settle();
+      return { ready: false, form: !!form, boxes, before, after };
+    });
+    ok('saving the approvals form while a device is on an older Vdex (no Team Budget boxes shown) keeps the Team Budget rule and when it began', kept.form && kept.boxes === 0 && kept.after.who === 'lead' && JSON.stringify(kept.after.more) === JSON.stringify(kept.before.more) && JSON.stringify(kept.after.moreAt) === JSON.stringify(kept.before.moreAt) && (kept.before.more || []).length === 2, kept);
+    // The same when that device updates while the form is open: the form decides from the boxes it showed.
+    const late = await a.page.evaluate(async () => {
+      const x = O.team._, T = O.team, rule = () => JSON.stringify(((x.local.get('team:main') || {}).body || x.rows.get(x.ridKey.get('team:main')).body).approve || {});
+      const before = JSON.parse(rule()), d = [...x.devs.values()].find(v => v !== x.devs.get(x.me.did)), was = d.reads; d.reads = 6;
+      const el = document.createElement('div'); document.body.append(el); await O.P.refresh(T); O.P.card(el, T); await new Promise(r => setTimeout(r, 300));
+      const btn = el.querySelector('[data-appr-settings]'); if (btn) btn.click(); await new Promise(r => setTimeout(r, 300));
+      const form = document.querySelector('form.org-appr-settings'), boxes = form ? form.querySelectorAll('[data-appr-more]').length : -1;
+      d.reads = was; const ready = T.budgetReady;
+      if (form) { form.querySelector('#org-appr-who').value = 'lead'; form.requestSubmit(); }
+      await new Promise(r => setTimeout(r, 600)); await O.settle();
+      const after = JSON.parse(rule()); el.remove(); document.querySelectorAll('.sheet, dialog').forEach(s => { try { s.close ? s.close() : s.remove(); } catch {} });
+      await T.admin.approve({ who: 'admin', what: [], more: ['overbudget', 'dept'] }); await O.settle();
+      return { ready, form: !!form, boxes, before, after };
+    });
+    ok('a device updating while the approvals form (shown without Team Budget boxes) is open: saving still keeps the Team Budget rule and when it began', late.ready && late.form && late.boxes === 0 && late.after.who === 'lead' && JSON.stringify(late.after.more) === JSON.stringify(late.before.more) && JSON.stringify(late.after.moreAt) === JSON.stringify(late.before.moreAt) && (late.before.more || []).length === 2, late);
+    for (const d of [m, b]) await pull(d);
     await m.page.evaluate(async () => {
       O.store.update(d => { const x = d.bookings.find(y => y.id === 'q1'); x.budget = { ...x.budget, lines: x.budget.lines.map((l, i) => ({ ...l, actual: i ? 290 : 260 })) }; });   // 550 of 500 planned
       await O.settle(); return true; });

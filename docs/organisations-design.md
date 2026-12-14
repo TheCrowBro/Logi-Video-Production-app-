@@ -3941,10 +3941,12 @@ stay, written from then on by an admin or member only.
   department's lead).
 - **Older devices are kept out of writing** (the owner's decision of 13 December; spec 132's floor checks, spec 276).
   The server reads no record, so it cannot tell a move to Confirmed from any other write; it is told two numbers
-  instead. Every push says what its build reads (`reads`, the push's body: `PLAN_READS` in this build; the body, not a
+  instead. Every push says what its build reads (`reads`, the push's body: the newest level the build reads,
+  `BUDGET_READS` since Team Budget (the builds before said `PLAN_READS`, 5); the body, not a
   header, so the desktop app's local server, which passes on only the headers it knows, carries it unchanged). An
   admin's push of team:main names, on that item, the level its rule needs of every writer (`floor`: `APPR_READS`, 5,
-  while `approve.what` is not empty, else 0; `proto.js floorFor`, `outbox.js floorOf`). That level is fixed where the
+  while `approve.what` is not empty, else 0; `TB_READS`, 7, while `approve.more` is not empty, §15.17; `proto.js
+  floorFor`, `outbox.js floorOf`). That level is fixed where the
   push's and the outbox's approval gates came in, not `PLAN_READS`, which rises with later features: an admin on a
   later build names the same floor, so a device of this build, which enforces approvals fully, is never shut out by it
   (raise it only for an approval kind that needs a newer build). It is sent with every team:main an admin's device writes, so the
@@ -4091,7 +4093,10 @@ and no new table or route was added (§16.3 is unchanged).
 - **Older devices.** An older Vdex refuses a kind it does not know, so `tpay` is written only once every device of the
   team reads `BUDGET_READS` (7; `team.budgetReady`), and `space.js` puts back a pushed one until then; the section
   says so to the admin. The new fields in `billing:main` and `bmoney` are let through by an older build, which keeps
-  them. `APPR_READS` stays where it was.
+  them. `APPR_READS` stays where it was. A device that refused a `tpay`, `claim`, `gwish` or `gwmoney` record as a kind
+  it did not know takes it up again once it updates: a `kind` refusal is marked with the newest level the build reads
+  (`BUDGET_READS`), not `PLAN_READS`, and `retryHeld` compares with that, so the one marked 5 by the build before (which
+  read 6) is tried once more (spec 330). Both rise with every new level.
 - **Region tax (`taxFor(team, region, kind)`).** Income: the region's rate for setting aside, with the buffer on a line
   of its own (`total = rate + buffer`). Sales: the VAT, GST or sales tax a client is charged, never with the buffer.
   A shoot's region wins over a crew member's (`tpay.region`), which wins over the team's. An admin's own rate for a
@@ -4146,7 +4151,18 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   approvals are written only once every admin's and member's device says it reads 7 (`space.js budgetReady`,
   `t.budgetReady`; `TB_KINDS` are put back otherwise). The new approval kinds live in team:main `approve.more`
   (`TB.approve`: 'overbudget', 'claim', 'gear-buy', 'dept'), which an older Vdex lets through unread, so the B4b rule it
-  reads is unchanged and the floor stays `APPR_READS` (`floorFor` reads `approve.what` only).
+  reads is unchanged. But the build before, saving the rule, writes `approve` again without `more` and `moreAt`, which
+  would turn every Team Budget approval off for the team; so while `approve.more` is not empty `floorFor` names
+  `TB_READS` (7) as the floor (§15.15), and a device on the build before (which declares 5) changes nothing in the
+  team until it updates, as with approvals before; with only `approve.what` it stays `APPR_READS`. Every push and share
+  request of this build declares `BUDGET_READS` (spec 276, 132). An older device that still
+  receives an approval of a Team Budget `what` (a freelancer's, or one added later) refuses it as its `shape`; a `shape`
+  refusal is marked with the level the build reads (`BUDGET_READS`) as a `kind` refusal is, and `retryHeld` tries one
+  with no level or a lower one once more, so the device shows the approval once it updates (spec 340).
+  Until the team is ready the approvals form shows no Team Budget boxes, and saving it sends no `more`
+  (`approvals.js`; `space.js approve` also reads an empty `more` then as none), so `approve.more` and `moreAt` are kept
+  (spec 342). The form decides from the boxes it was built with, so this holds too when the team becomes ready while it
+  is open.
 - **Expense claims** (`js/org/claims.js`, spec 340). `claim:<mid>.<id>` under the team's key: `{ id, mid, at, ct, box,
   by, updatedAt }`. `ct` is AES-GCM under a key of its own (aad: `TB.magic`, the team, the claim) holding `{ mid, c: {
   what, cat, date, amount, currency, note, dept, photos }, sig, paid }`; `box` seals that key (`keys.js sealFor`) for

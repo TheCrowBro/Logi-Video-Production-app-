@@ -18,7 +18,7 @@
 // freelancer or guest, the bookings the admin picked (dir:<mid> `shares`). The admin's device puts what is missing or
 // changed and takes away what is no longer wanted after each pull (reconcile); it compares opaque tags the server keeps,
 // so an interrupted run is simply run again. Loaded only by a team that has such a member.
-import { LIMITS, ROOM_READS, PLAN_READS, roomOfBooking } from './proto.js';
+import { LIMITS, ROOM_READS, BUDGET_READS, roomOfBooking } from './proto.js';
 import { b64u, utf8, canon, sha256, sealFor, openFor, verify, blindOf } from './keys.js';
 import { roleOf, memberOf } from './log.js';
 import { roomKeyOf, resealMessage, EnvelopeError } from './envelope.js';
@@ -170,7 +170,7 @@ export async function reconcile(x) {
   for (const mid of Object.keys(want)) { const g = put.filter(p => p.mid === mid).map(p => ['put', p]); if (g.length) groups.push(g); }
   for (const all of groups) {
     for (let i = 0; i < all.length;) {
-      const body = { put: [], del: [], reads: PLAN_READS }; let bytes = 0; // (`reads`: what this build reads, which the approvals floor holds puts to, as pushes: §15.15)
+      const body = { put: [], del: [], reads: BUDGET_READS }; let bytes = 0; // (`reads`: what this build reads, which the approvals floor holds puts to, as pushes: §15.15)
       while (i < all.length && body.put.length + body.del.length < LIMITS.pushItems && (bytes === 0 || bytes + (all[i][1].ct || '').length <= LIMITS.pushBytes)) { bytes += (all[i][1].ct || '').length; body[all[i][0]].push(all[i][1]); i++; }
       try { await x.req('shares', { body, quiet: true }); } catch (e) {
         if (e && e.code === 'busy' && e.body && e.body.why === 'shares' && body.put.length && !body.del.length) { held.push(body.put[0].mid); break; } // (this member's rest waits for the next run)

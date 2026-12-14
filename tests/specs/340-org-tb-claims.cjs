@@ -118,6 +118,19 @@ const PHOTO = () => { const c = document.createElement('canvas'); c.width = 64; 
     await a.page.evaluate(async id => { const ap = O.store.db.approvals.find(x => x.ref === id); await O.P.decide(O.team, ap, 'yes'); await O.settle(); }, A2);
     const owed = await a.page.evaluate(async () => { const rows = await O.C.readable(O.team); return O.C.owed(rows).map(g => g.mid + ':' + g.cur + g.total + ':' + g.items.length); });
     ok('approved: owed back to the claimant with the first claim (which needed none), by currency', owed.length === 1 && owed[0] === bm + ':£60.5:2', owed);
+    // An older build refuses an approval of a claim as `shape` (a `what` it does not know), marking no level; once that
+    // device updates, it opens the approval at its next pull, and a shape refusal is marked with what this build reads.
+    await pull(b);
+    const reshape = await b.page.evaluate(async id => {
+      const x = O.team._, ap = O.store.db.approvals.find(v => v.ref === id), rid = 'appr:' + ap.id, k = x.ridKey.get(rid), r = x.rows.get(k);
+      x.rows.set(k, { s: r.s, k, rid: '', ver: 0, ct: '', ok: false, bad: { ver: r.ver, e: r.e, f: r.f, ct: r.ct, why: 'shape', at: Date.now() } }); x.ridKey.delete(rid);
+      await O.sync.pull(O.team); await O.settle();
+      const n = x.rows.get(k), shown = O.store.db.approvals.some(v => v.id === ap.id);
+      return { ok: !!(n && n.ok && n.rid === rid && !n.bad), shown };
+    }, A2);
+    ok('…an approval of a claim an older build refused (a `what` it did not know, refused as its shape) is opened by the updated Vdex at its next pull', reshape.ok && reshape.shown, reshape);
+    const syncJs = require('fs').readFileSync(path.join(ROOT, 'js/org/sync.js'), 'utf8');
+    ok('…a shape refusal is marked with the level this build reads, and one from a build that read less is tried once more', /why === 'kind' \|\| why === 'shape' \? \{ reads: BUDGET_READS \}/.test(syncJs) && /\(row\.bad\.why === 'kind' \|\| row\.bad\.why === 'shape'\) && !\(\(Number\(row\.bad\.reads\) \|\| 0\) >= BUDGET_READS\)/.test(syncJs));
 
     /* ---- a department's lead approves, only with Money ---- */
     await a.page.evaluate(async ([bm, cm]) => { await O.team.admin.depts([{ id: 'dsound', name: 'Sound', crew: [], lead: cm }]); await O.team.admin.inDepts(bm, ['dsound']); await O.team.admin.approve({ who: 'lead', what: [], more: ['claim'] }); await O.settle(); }, [bm, cm]);

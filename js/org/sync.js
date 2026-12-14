@@ -26,7 +26,7 @@ import { join, keepRows } from './split.js';
 import { check } from './shape.js';
 import { ApiError } from './api.js';
 import { ACT } from './proto.js'; // the admin activity log's upkeep (B2, idea 9)
-import { PLAN_READS } from './proto.js'; // what this build reads (space.js label): a kind refused by an older build is taken again (B4a)
+import { BUDGET_READS } from './proto.js'; // what this build reads (space.js label, the newest level): a kind refused by an older build is taken again (B4a)
 // A member's dir record as space.js members() reads it: name and address, their departments (B2, idea 8), and for a
 // freelancer or guest the crew card that is theirs and the bookings shared with them (B2, §13.7; admin.link()).
 const isId = v => typeof v === 'string' && v.length > 0 && v.length <= 128;
@@ -339,7 +339,7 @@ async function refuseRec(x, rec, e) {
   if (why === 'replay') { x.emit('refused', { k: rec.k, why }); return null; }   // an older version served again: not taken, and nothing else
   const row = x.rows.get(rec.k) || { s: rec.s, k: rec.k, rid: '', ver: 0, ct: '', ok: false };
   const had = row.bad && row.bad.ver === rec.ver && row.bad.ct === rec.ct;
-  row.bad = { ver: rec.ver, e: rec.e, f: rec.f, ct: rec.ct, why, at: Date.now(), ...(why === 'kind' ? { reads: PLAN_READS } : {}) };
+  row.bad = { ver: rec.ver, e: rec.e, f: rec.f, ct: rec.ct, why, at: Date.now(), ...(why === 'kind' || why === 'shape' ? { reads: BUDGET_READS } : {}) };
   x.rows.set(rec.k, row);
   await saveRow(x, row);
   if (why === 'epoch') return null;                                                // no key for it yet: opened when the key comes
@@ -449,9 +449,12 @@ async function retryHeld(x) {
   if (again) { x.reblind = false; x.loading = true; }
   try {
     if (again) { x.ridKey.clear(); x.texts = {}; await reopen(x); }
-    // (A version refused as a kind an older build of this device did not know is taken again, once, by a build that reads more: B4a.)
+    // (A version refused as a kind an older build of this device did not know is taken again, once, by a build that reads more: B4a.
+    // So is one refused for its shape, which a later build may know (an approval of a Team Budget `what`): one marked with
+    // no level, or a lower one, is tried once more. The refusal is marked with the newest level this build reads, and
+    // compared with it: raise both whenever a level rises.)
     for (const row of [...x.rows.values()]) {
-      if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format') || (row.bad.why === 'kind' && !((Number(row.bad.reads) || 0) >= PLAN_READS)))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }, { served: true }); if (rid) out.push(rid); }
+      if (row.bad && (row.bad.why === 'epoch' || row.bad.why === 'ahead' || (again && row.bad.why === 'format') || ((row.bad.why === 'kind' || row.bad.why === 'shape') && !((Number(row.bad.reads) || 0) >= BUDGET_READS)))) { const bad = row.bad; row.bad = undefined; const rid = await takeRec(x, { s: row.s, k: row.k, ver: bad.ver, e: bad.e, f: bad.f, ct: bad.ct }, { served: true }); if (rid) out.push(rid); }
       else if (!row.ok && row.ver > 0 && row.ct) { if (await reopenRow(x, row)) out.push(row.rid); }
     }
     // A field to settle was kept under the place the record was filed at then: it goes with the record.
