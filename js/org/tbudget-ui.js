@@ -261,7 +261,7 @@ export function settingsSheet(t) {
       { key: 'region', label: 'The team’s tax region', type: 'select', options: regionOptions('Not chosen'), hint: 'For the tax to set aside, and the VAT, GST or sales tax suggested on quotes and invoices. A shoot can have a region of its own.' },
       { key: 'buffer', label: 'Buffer (percentage points)', type: 'number', hint: `Added to the income rate on a line of its own, as the team’s own extra set-aside. Never added to a client’s bill. ${TBUDGET.buffer} unless you change it; 0 to ${TBUDGET.bufferMax}.` },
       { key: 'fed', label: 'For a US state or a Canadian province', type: 'select', options: [['yes', 'Add the federal rate to the state’s or province’s'], ['no', 'The state’s or province’s rate alone']] },
-      { key: 'over', label: 'Our own rates (any region)', type: 'rows', columns: [{ key: 'code', label: 'Region code, e.g. GB, US-CA, DE' }, { key: 'income', label: 'Income %', type: 'number' }, { key: 'sales', label: 'VAT or sales tax %', type: 'number' }, { key: 'note', label: 'Why (e.g. our accountant’s rate)' }] },
+      { key: 'over', label: 'Our own rates (any region)', type: 'rows', columns: [{ key: 'code', label: 'Region code, e.g. GB, US-CA, DE' }, { key: 'income', label: 'Income %', type: 'number' }, { key: 'sales', label: 'VAT or sales tax %', type: 'number' }, { key: 'note', label: 'Why (e.g. our accountant’s rate)' }], hint: `A rate keeps the date it was set until it is changed: ${over.map(x => { const o = f.over[x.code] || {}; return [o.income && `${x.code} income ${o.income.effective || 'undated'}`, o.sales && `${x.code} sales ${o.sales.effective || 'undated'}`].filter(Boolean).join(', '); }).filter(Boolean).join('; ') || 'none set yet'}.` },
       { key: 'fx', label: 'Exchange rates', type: 'rows', columns: [{ key: 'cur', label: 'Currency, e.g. EUR' }, { key: 'rate', label: `Worth in ${f.base}`, type: 'number' }] },
     ],
     validate: v => {
@@ -277,7 +277,13 @@ export function settingsSheet(t) {
     },
     onSave: v => {
       const now = Date.now(), overOut = {}, fxOut = {};
-      for (const r of v.over || []) { const code = TR.region(String(r.code).trim()).code, one = x => (x === '' || x == null ? null : { rate: Number(x), effective: todayISO(), note: String(r.note || '').slice(0, 500) }); overOut[code] = { income: one(r.income), sales: one(r.sales) }; }
+      // A rate that is not changed keeps its date (and its own note, unless the note is changed), so saving the buffer or an
+      // exchange rate never makes an old rate look checked; a new or changed rate is dated today.
+      for (const r of v.over || []) {
+        const code = TR.region(String(r.code).trim()).code, was = f.over[code] || {}, shown = (over.find(x => x.code === code) || {}).note || '', note = String(r.note || '').slice(0, 500);
+        const one = (x, k) => { if (x === '' || x == null) return null; const p = was[k]; if (p && p.rate === Number(x)) return { rate: p.rate, effective: p.effective || todayISO(), note: note === shown ? p.note || '' : note }; return { rate: Number(x), effective: todayISO(), note }; };
+        overOut[code] = { income: one(r.income, 'income'), sales: one(r.sales, 'sales') };
+      }
       for (const r of v.fx || []) fxOut[T.curCode(r.cur)] = Number(r.rate);
       store.update(d => { d.billing = { ...(d.billing || {}), tfin: { ...tf, region: v.region || '', buffer: v.buffer === '' ? TBUDGET.buffer : Number(v.buffer), fed: v.fed !== 'no', over: overOut, fx: fxOut, updatedAt: now }, updatedAt: now }; });
       toast('Finance settings saved');

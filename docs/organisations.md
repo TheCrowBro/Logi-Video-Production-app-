@@ -503,7 +503,7 @@ they wait for it to open.
   each device (the server never sees an amount). An admin sets the team's tax region in **Finance settings** (US states
   and DC, the UK with Scotland apart, the EU's 27, Canada, Australia) and the **buffer**, 2 percentage points unless
   changed: an extra set-aside on its own line, never added to a client's bill. An admin can type the team's own rate
-  for any region; a rate more than 12 months old is pointed out. A shoot can have a region of its own (the booking's
+  for any region; it keeps the date it was typed until it is changed, and a rate more than 12 months old is pointed out. A shoot can have a region of its own (the booking's
   **Shoot budget** card), and a new quote or invoice is offered that region's real VAT, GST or sales tax (a rate
   card's tax still comes first). The section shows the company overview, each shoot against its budget with its
   margin after tax and buffer, the cost of the team (crew day rates from the rate cards times the days booked, plus

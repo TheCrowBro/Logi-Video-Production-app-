@@ -4095,7 +4095,8 @@ and no new table or route was added (§16.3 is unchanged).
 - **Region tax (`taxFor(team, region, kind)`).** Income: the region's rate for setting aside, with the buffer on a line
   of its own (`total = rate + buffer`). Sales: the VAT, GST or sales tax a client is charged, never with the buffer.
   A shoot's region wins over a crew member's (`tpay.region`), which wins over the team's. An admin's own rate for a
-  region (`over`) replaces the table's and is dated the day it is typed. A rate whose date is more than exactly 12
+  region (`over`) replaces the table's and is dated the day it is typed; saving the finance settings keeps the date
+  (and note) of each rate that was not changed, so an old rate stays warned of until someone changes it. A rate whose date is more than exactly 12
   months old (`TBUDGET.staleMonths`) is warned of, wherever it shows. A state's or province's line names its own rate
   and the federal part counted (`parent.part`: Quebec counts 0.835 of the federal rate after its abatement). A new quote or invoice of a team booking asks
   `logiHook('rate-doc', …)`: a rate card's tax still comes first (§15.16), else the shoot's or the team's region gives

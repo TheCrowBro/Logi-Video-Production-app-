@@ -134,6 +134,17 @@ const fill = (d, values) => d.page.evaluate(async ({ values, sheetEl }) => {
     await a.page.evaluate(async () => { O.store.update(db => { db.billing = { ...db.billing, tfin: { ...db.billing.tfin, over: { 'GB-SCT': { income: { rate: 22, effective: '2020-01-01', note: 'An old figure' } } } }, updatedAt: Date.now() }; }); await O.settle(); });
     await goBudget(a); t = await text(a);
     ok('a rate more than 12 months old is warned of, with what to do', /dated 2020-01-01, more than 12 months ago\. Check it/.test(t) && /the team’s own rate/.test(t), t.slice(0, 900));
+    await a.page.click('#page [data-tb="settings"]'); await a.page.waitForSelector('.sheet [data-key="buffer"]');
+    await fill(a, { buffer: '4' });
+    await until(async () => /4% buffer/.test(await text(a)), 8000); t = await text(a);
+    let ov = await a.page.evaluate(() => O.store.db.billing.tfin.over['GB-SCT']);
+    ok('saving the finance settings with only the buffer changed keeps the old rate’s date and note: still warned of', /4% buffer/.test(t) && /dated 2020-01-01, more than 12 months ago/.test(t) && ov && ov.income.effective === '2020-01-01' && ov.income.note === 'An old figure', { ov, t: t.slice(0, 900) });
+    await a.page.click('#page [data-tb="settings"]'); await a.page.waitForSelector('.sheet [data-key="buffer"]');
+    await a.page.evaluate(() => { const i = [...document.querySelectorAll('.sheet input')].find(x => x.value === '22'); i.value = '23'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); });
+    await fill(a, { buffer: '3' });
+    await until(async () => /3% buffer/.test(await text(a)), 8000); t = await text(a);
+    ov = await a.page.evaluate(() => O.store.db.billing.tfin.over['GB-SCT']);
+    ok('…a rate an admin changes is dated today, and the warning goes', ov && ov.income.rate === 23 && ov.income.effective !== '2020-01-01' && /^\d{4}-\d{2}-\d{2}$/.test(ov.income.effective) && !/more than 12 months ago/.test(t), { ov, t: t.slice(0, 900) });
     const qc = await a.page.evaluate(async () => { const T = await import('./js/org/tbudget.js'), U = await import('./js/org/tbudget-ui.js'); return U.rateWords(T.taxFor({ billing: { tfin: { region: 'CA-QC', fed: true, buffer: 2 } } }, '', 'income', { now: '2026-12-14' })); });
     ok('Quebec’s rate line gives its own 19% and the federal part after the abatement (17.12%)', /income 36\.12% \(19% here \+ Canada \(federal\) 17\.12%\)/.test(qc), qc);
     await a.page.evaluate(async () => { O.store.update(db => { db.billing = { ...db.billing, tfin: { ...db.billing.tfin, over: {} }, updatedAt: Date.now() }; }); await O.settle(); });
