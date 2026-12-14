@@ -159,6 +159,30 @@ const SHOTS = [
     await page.evaluate(() => import('./js/pages/settings.js').then(m => m.openSettingsSection('Storage, sync & backups'))); await sleep(900);
     await page.evaluate(() => { const d = [...document.querySelectorAll('details.settings-section')].find(x => /Storage, sync/.test(x.querySelector(':scope > summary')?.textContent || '')); if (d) window.scrollBy(0, d.getBoundingClientRect().top - 12); });
   }],
+  ['12-budget.jpg', 'Vdex’s Budget page on a phone: what clients paid this month, its costs, profit and the tax set aside at the user’s own rate, what is invoiced, overdue and quoted, and what is left over after saving for gear.', async page => {
+    // A month of the business the sample data leaves out: a tax rate, costs with their categories, a regular cost and two
+    // pieces of gear to save for (the paid invoice above is this month's earnings).
+    await page.evaluate(async () => {
+      const s = await import('./js/store.js'); const day = off => { const x = new Date(); x.setDate(Math.max(1, x.getDate() + off)); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+      const ahead = m => { const x = new Date(); x.setMonth(x.getMonth() + m, 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-01`; };
+      const n = Date.now();
+      s.update(d => {
+        d.finance = { ...(d.finance || {}), taxRate: 25, updatedAt: n };
+        d.costs = [
+          { id: 'sc1', kind: 'cost', date: day(-3), amount: 54.99, cat: 'Software & subscriptions', supplier: 'Editing software', note: 'Monthly plan', updatedAt: n },
+          { id: 'sc2', kind: 'cost', date: day(-2), amount: 129, cat: 'Media & storage', supplier: 'Camera store', note: 'Two 256 GB cards', updatedAt: n },
+          { id: 'sc3', kind: 'mile', date: day(-1), distance: 42, rate: 0.7, unit: 'mile', from: 'Studio', to: 'Harbour Brewing', cat: 'Travel & mileage', updatedAt: n },
+        ];
+        d.regulars = [{ id: 'sr1', name: 'Kit insurance', amount: 480, every: 'year', cat: 'Insurance', next: ahead(5), updatedAt: n }];
+        d.gearPlans = [
+          { id: 'sg1', name: 'A second camera body', price: 2400, saved: 600, priority: 'High', by: ahead(9), updatedAt: n },
+          { id: 'sg2', name: 'Wireless video transmitter', price: 900, saved: 150, priority: 'Medium', by: ahead(12), updatedAt: n },
+        ];
+      });
+      await new Promise(r => setTimeout(r, 400));
+    });
+    await go(page, 'budget'); await sleep(600); await top(page);
+  }],
 ];
 
 try {
