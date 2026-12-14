@@ -91,7 +91,7 @@ const PHOTO = () => { const c = document.createElement('canvas'); c.width = 64; 
     for (const d of [b, c, m]) await pull(d);
     const asked = await b.page.evaluate(async () => { const r = await O.C.make(O.team, { what: 'TEAM-SECRET gaffer tape', cat: 'Gear', amount: 18, currency: '£' }); await O.settle(); const ap = O.store.db.approvals.find(x => x.ref === r.id); await O.P.refresh(O.team); return { id: r.id, ap: ap && { what: ap.what, ref: ap.ref, keys: Object.keys(ap).sort().join() }, st: ap && O.P.stateNow(ap.id), words: JSON.stringify(ap) }; });
     ok('with claims needing approval, a claim asks for it: a request naming the claim, waiting', !!asked.ap && asked.ap.what === 'claim' && asked.ap.ref === asked.id && asked.st === 'waiting', asked);
-    ok('…the request names no amount and nothing of what it was for', !/gaffer|18|TEAM-SECRET g/.test(asked.words), asked.words);
+    ok('…the request names no amount and nothing of what it was for', !/gaffer|[:\[,]"?18(\.0+)?"?[,}\]]|TEAM-SECRET g/.test(asked.words), asked.words);
     const A2 = asked.id;
     const noAsk = await b.page.evaluate(async () => {
       const was = Object.getOwnPropertyDescriptor(O.team, 'apprReady'); Object.defineProperty(O.team, 'apprReady', { value: false, configurable: true });   // (its ask fails after the claim is written: a sync error, a closed tab, a changed page)
