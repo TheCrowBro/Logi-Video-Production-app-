@@ -4138,7 +4138,7 @@ contrast in both schemes), 134 (the drum), 80 (`team-budget`).
 
 Built beside track tb1's part of §15.17 (the section on the drum, its settings, shoot budget lines, people's costs and
 `js/org/tbudget.js`). tb2 calls tb1's `shootBudget(db, b)`, `teamCost(db, span)`, `totals(db, span, by)` and
-`taxFor(team, region, kind)` by those names when the module is there, with plain stand-ins until then
+`taxFor(team, region, kind)` and `docTax(db, b)` by those names when the module is there, with plain stand-ins until then
 (`tb-cards.js calcs()`, `useCalcs()`; `useCalcs(null)` loads tb1's module again), and puts its managers' cards into the section through the shell's `tb-cards`
 hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money key, or sealed for Money holders.
 
@@ -4175,7 +4175,8 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   Replacement: items older than billing:main `replaceYears` (5 by default) or retired.
 - **The managers' cards** (`js/org/tb-cards.js`, spec 342), only on a device with Money: a quote from a shoot's budget
   (each planned line, and each hired person not already a line of it (`src` 'person:<id>', from Fill from booking), with the markup; a missing rate from the client's rate card; the tax is the
-  client's real rate from the card, else the region's sales tax from tb1's `taxFor(…, 'sales')`, else the team's own;
+  client's real rate from the card, else the shoot's own region's sales tax (`budget.region`), else the team's region's,
+  both from tb1's `docTax(db, b)`, else the team's own;
   the buffer is never added; the deposit asked for is words and `depositAsk` on the quote); shoots at 80% of their budget
   or over, judged as tb1 judges them (its `forecast`, actuals where known with the plan for the rest and the crew booked
   without a line, against its `budgeted`, the plan with its contingency), an overspend asking for approval once, from the device that wrote the change (its money part is waiting to be

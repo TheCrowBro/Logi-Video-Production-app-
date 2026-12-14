@@ -25,8 +25,8 @@ const more = T => { const a = (mainOf(T) || {}).approve; return isObj(a) && Arra
 const LIVE = b => !!b && b.status !== 'Cancelled' && b.status !== 'Archived';
 
 /* ---------------------------------------- Team Budget's calculations (tb1) ---------------------------------------- */
-// shootBudget(db, b) → { planned, budgeted, actual, forecast }, teamCost(db, span) → { total, byPerson }, totals(db, span, by), taxFor(team,
-// region, kind) → { rate, buffer, label }: track tb1's js/org/tbudget.js. Until it is there (it is built alongside), these
+// shootBudget(db, b) → { planned, budgeted, actual, forecast }, teamCost(db, span) → { total, byPerson }, totals(db, span, by), docTax(db,
+// b) → { values: { taxRate, taxLabel } }: track tb1's js/org/tbudget.js. Until it is there (it is built alongside), these
 // stand in: a shoot's planned and actual costs from its budget lines, no team cost, no tax.
 // A shoot is judged as Team Budget judges it: its forecast (actuals where known, the plan for the rest, and the crew
 // booked without a line of their own) against what it was budgeted (the plan with its contingency).
@@ -49,17 +49,19 @@ export function teamCost(db, span) {
   if (tbm && typeof tbm.teamCost === 'function') { try { const t = tbm.teamCost(db, span); if (t) return t; } catch { /* the stand-in */ } }
   return { total: 0, byPerson: {} };
 }
-export function taxFor(T, kind) {
-  if (tbm && typeof tbm.taxFor === 'function') { try { const t = tbm.taxFor(T, null, kind); if (t && has(t.rate)) return t; } catch { /* the stand-in */ } }
+// The tax a quote for this shoot suggests: its own region's, else the team's (tb1 docTax) → { taxRate, taxLabel } or null.
+export function docTax(db, b) {
+  if (tbm && typeof tbm.docTax === 'function') { try { const t = tbm.docTax(db, b); if (t && t.values && has(t.values.taxRate)) return t.values; } catch { /* the stand-in */ } }
   return null;
 }
 
 /* ---------------------------------------------------- quotes ---------------------------------------------------- */
 // A quote from a shoot's budget (item 7): each planned line at its cost plus the markup, each hired person not already a
 // line of it at their rate (or the client's rate card's for their role) plus the markup; the deposit asked for as words and a figure on it. The
-// tax on it is the client's real sales tax, VAT or GST: the rate card's, else the team's region's (tb1 taxFor 'sales'),
-// else the team's own setting. The team's buffer is never added: it is the team's own set-aside, not the client's.
+// tax on it is the client's real sales tax, VAT or GST: the rate card's, else the shoot's own region's, else the team's
+// region's (tb1 docTax), else the team's own setting. The team's buffer is never added: it is the team's own set-aside, not the client's.
 export async function quoteFrom(db, b, { markup = 0, deposit = 0, T = null } = {}) {
+  await calcs();
   const k = 1 + Math.max(0, num(markup)) / 100, lines = [];
   for (const l of b.budget && Array.isArray(b.budget.lines) ? b.budget.lines : []) {
     if (!l) continue; const x = lineOf(l); if (!(x.planned > 0)) continue;
@@ -76,9 +78,9 @@ export async function quoteFrom(db, b, { markup = 0, deposit = 0, T = null } = {
     const qty = unit === 'day' || !unit ? Math.max(1, num(p.days) || 1) : 1;
     lines.push({ id: 'q' + lines.length, desc: [p.role, p.name].filter(Boolean).join(': ') || 'Crew', qty, unit: unit === 'hour' ? 'hour' : unit === 'day' || !unit ? 'day' : unit, price: r2(rate * k) });
   }
-  const terms = R ? R.docTerms(db, b, cur()) : null, region = T ? taxFor(T, 'sales') : null, bl = db.billing || {};
-  const taxRate = terms && has(terms.values.taxRate) ? num(terms.values.taxRate) : region ? num(region.rate) : num(bl.taxRate);
-  const taxLabel = (terms && terms.values.taxLabel) || (region && region.label) || bl.taxLabel || 'Tax';
+  const terms = R ? R.docTerms(db, b, cur()) : null, region = docTax(db, b), bl = db.billing || {};
+  const taxRate = terms && has(terms.values.taxRate) ? num(terms.values.taxRate) : region ? num(region.taxRate) : num(bl.taxRate);
+  const taxLabel = (terms && terms.values.taxLabel) || (region && (region.taxLabel || (region.taxRate ? '' : 'No sales tax'))) || bl.taxLabel || 'Tax';
   const subtotal = r2(lines.reduce((s, l) => s + l.qty * l.price, 0)), total = r2(subtotal * (1 + taxRate / 100)), dep = Math.min(100, Math.max(0, num(deposit)));
   return { date: todayISO(), until: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), lines, taxRate, taxLabel, status: 'Draft', deposit: '', calc: 2,
     depositAsk: dep ? r2(total * dep / 100) : '', notes: dep ? `A deposit of ${dep}% (${fmt(total * dep / 100)}) secures the date.` : '', from: 'budget', updatedAt: Date.now(), _sum: { subtotal, total } };
