@@ -178,6 +178,18 @@ const fill = (d, values) => d.page.evaluate(async ({ values, sheetEl }) => {
     await goBudget(a);
     const cards = await a.page.evaluate(() => ({ card: (document.querySelector('.tb2-test') || {}).textContent, ev: (document.querySelector('[data-tb-cards]') || {}).dataset }));
     ok('another part of Team Budget adds its cards to the section (addCards, and the tb-cards event)', cards.card === 'A card from another part, money true' && cards.ev && cards.ev.seen === '1', cards);
+    const week = await until(() => a.page.evaluate(() => !!document.querySelector('#page [data-tb-cards] .org-tb-week')), 15000);
+    ok('the managers\' cards (the week, shoots over budget, departments, quotes) are drawn in the real Budget section for an admin with Money', week === true, week);
+    const redrawn = await a.page.evaluate(async () => {
+      const n = () => O.team._.listeners.change.size + O.team._.listeners.sync.size, settle = () => new Promise(r => setTimeout(r, 700));
+      await settle(); const before = n();
+      for (let i = 0; i < 4; i++) { await window.logiGo('budget'); await settle(); }
+      O.store.update(d => { d.billing = { ...(d.billing || {}), updatedAt: Date.now() }; }); await settle();
+      return { before, after: n(), weeks: document.querySelectorAll('.org-tb-week').length };
+    });
+    ok('…drawn once for each redraw of the section, each redraw letting the last one\'s listeners go', redrawn.weeks === 1 && redrawn.after <= redrawn.before, redrawn);
+    const noMoney = await c.page.evaluate(async () => { const M = await import('./js/org/tbudget-ui.js'), el = document.createElement('div'); document.body.append(el); M.page.render(el); await new Promise(r => setTimeout(r, 1200)); const n = el.querySelectorAll('.org-tb-card').length; el.remove(); return n; });
+    ok('…and none of them for a member without Money', noMoney === 0, noMoney);
 
     /* ---- narrow screens, larger text, 44px ---- */
     const wide = {}, tiny = {};

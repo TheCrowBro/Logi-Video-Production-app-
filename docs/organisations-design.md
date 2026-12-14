@@ -4125,7 +4125,10 @@ and no new table or route was added (§16.3 is unchanged).
   department, the tax reserve, the cost of the team and the gear's value (B3c's values, §15.12): on screen, printed
   (`printElement`) and as CSV, each with its period and currency. Money only.
 - **For other parts.** tb2's cards (claims, the gear wish list, department budgets) are added through `addCards(fn)` or
-  the window event `tb-cards` (`detail: { team, el, ctx }`), drawn for every member who can open the section.
+  the window event `tb-cards` (`detail: { team, el, ctx }`), drawn for every member who can open the section. The
+  managers' cards go in a place of their own in the section, for those with Money only, through the shell's `tb-cards`
+  hook: one set for each draw of the section, the last draw's set let go (its listeners with it), and a set whose place
+  has left the page lets its listeners go at the next change.
 
 Specs: 330 (the kind, the settings, the gate, on real devices), 331 (the sums), 332 (the section and the booking's
 card on real devices, with 320 and 360px in Large and Extra large text, 44px targets, labels, the keyboard and

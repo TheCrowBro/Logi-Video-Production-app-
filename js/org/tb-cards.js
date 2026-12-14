@@ -243,9 +243,11 @@ export function cards(el, T) {
         T.can('bookings') && T.can('edit') ? h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', 'data-quote-new': '', onclick: () => quoteSheet(T) }, 'Make a quote…')) : null));
   };
   draw();
-  let soon = 0; const again = () => { clearTimeout(soon); soon = setTimeout(() => { if (el.isConnected) draw(); }, 200); };
+  // (an element taken off the page lets its listeners go at the next change)
+  let soon = 0; const again = () => { clearTimeout(soon); soon = setTimeout(() => { if (el.isConnected) draw(); else stop(); }, 200); };
   const offs = [T.on('change', again), T.on('sync', again)];
-  return () => { gone = true; clearTimeout(soon); offs.forEach(o => { try { o(); } catch { /* gone */ } }); };
+  const stop = () => { gone = true; clearTimeout(soon); offs.splice(0).forEach(o => { try { o(); } catch { /* gone */ } }); };
+  return stop;
 }
 const field = (id, label, input) => h('div', { class: 'field' }, h('label', { for: id }, label), input);
 function deptSheet(T, done) {

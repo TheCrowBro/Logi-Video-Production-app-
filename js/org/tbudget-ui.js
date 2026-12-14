@@ -10,7 +10,8 @@
 //
 // Other parts of Team Budget add their cards to the section: a module calls addCards(fn), and fn(team, el, ctx) fills
 // its own element (ctx: { span, period, money }); the section also sends the window a 'tb-cards' event with the same
-// { team, el, ctx } as detail. They are drawn for whoever the section is drawn for (js/org/shell.js budgetFor).
+// { team, el, ctx } as detail. They are drawn for whoever the section is drawn for (js/org/shell.js budgetFor). The
+// managers' cards (js/org/tb-cards.js) come through the shell's 'tb-cards' hook, for those with Money only.
 // Loaded with import() only, while a team shows; never at start-up.
 import { h, sheet, toast, fmtShort, uid } from '../util.js';
 import * as store from '../store.js';
@@ -118,6 +119,9 @@ export const page = {
 function cardsInto(t, el, ctx) {
   for (const fn of CARDS) { const box = h('div'); el.append(box); try { fn(t, box, ctx); } catch (e) { console.warn('org:', e); } }
   try { window.dispatchEvent(new CustomEvent('tb-cards', { detail: { team: t, el, ctx } })); } catch { /* no events here */ }
+  // The managers' cards (js/org/tb-cards.js), for those with Money, in a place of their own: the shell's 'tb-cards' hook
+  // draws them once for each draw of the section and lets the last draw's go.
+  if (ctx.money && typeof window.logiHook === 'function') { const box = h('div', { class: 'tb-mgr stack' }); el.append(box); try { window.logiHook('tb-cards', box); } catch (e) { console.warn('org:', e); } }
 }
 // The personal Budget's stylesheet, for the folds, figures and bars the two sections share.
 function budgetCss() {
