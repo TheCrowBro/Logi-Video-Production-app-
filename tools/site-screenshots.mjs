@@ -34,6 +34,8 @@ const ONLY = (process.env.ONLY || '').split(',').map(s => s.trim()).filter(Boole
 const browser = await chromium.launch();
 async function open() {
   const ctx = await browser.newContext({ ...LOOK, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'en-US', userAgent: UA, serviceWorkers: 'block' });
+  // AT=<ISO time> starts the page's clock then (it runs on from there): the field pictures in daylight, whenever they are taken.
+  if (process.env.AT) await ctx.clock.install({ time: new Date(process.env.AT) });
   await ctx.route('https://vdex.crowmade.app/**', async r => { const u = new globalThis.URL(r.request().url());
     r.fulfill({ response: await r.fetch({ url: LOCAL + u.pathname + u.search }) }); });
   // A fixed forecast, so the pictures never say it could not be fetched: partly cloudy, 9 to 14 degrees, light wind.
