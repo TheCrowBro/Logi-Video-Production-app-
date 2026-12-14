@@ -617,6 +617,7 @@ async function cases(arg) {
     okBody.avail = { id: 'm1', days: [{ id: 's1', from: '2026-12-02', to: '2026-12-03', part: '', busy: true }], box: { d1: 'x' }, by: 'm1', updatedAt: T0 }; // (B4b, idea 2)
     okBody.appr = { id: 'a1', what: 'confirm', ref: 'b1', mid: 'm1', want: 'Confirmed', from: 'Hold', steps: [{ id: 's1', op: 'ask', mid: 'm1', did: 'd1', at: T0, note: '', hn: 3, sig: 'x' }], updatedAt: T0 }; // (B4b, idea 3)
     okBody.rcard = { id: 'rc1', name: 'Standard', currency: 'GBP', tax: 20, isDefault: true, defAt: T0, clients: ['Harbour Co'], rows: [{ id: 'r', what: 'role', ref: 'Camera operator', day: 650, half: 375 }] }; // (B4c, idea 7)
+    okBody.tpay = { id: 'p1', type: 'salary', name: 'Kim Producer', crewId: 'c3', cat: 'Production', amount: 3000, every: 'month', from: '2026-01-01', to: '', currency: 'GBP', region: 'GB-SCT', dept: 'd1', projectId: null, note: '', by: 'm1', updatedAt: T0 }; // (Team Budget, §15.17)
     const missing = Object.keys(proto.KINDS).filter(k => !okBody[k]), refusedGood = Object.keys(okBody).filter(k => !shape.check(k, okBody[k]).ok).map(k => k + ' (' + shape.check(k, okBody[k]).why + ')');
     t('shape: every kind of the protocol has a shape, and a good body of each kind passes and comes back as an equal copy', missing.length === 0 && refusedGood.length === 0 && Object.keys(okBody).every(k => same(shape.check(k, okBody[k]).body, okBody[k]) && shape.check(k, okBody[k]).body !== okBody[k]), missing.concat(refusedGood).join(', '));
     const b = okBody.booking, bad = {
