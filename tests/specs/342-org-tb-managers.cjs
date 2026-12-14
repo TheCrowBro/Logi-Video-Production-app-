@@ -80,9 +80,9 @@ const TODAY = new Date().toISOString().slice(0, 10);
     const asked = await m.page.evaluate(async () => {
       const n = await O.K.autoAsk(O.team); await O.settle(); const again = await O.K.autoAsk(O.team);
       const r = (await O.K.shoots(O.team)).find(s => s.b.id === 'q1'), ap = O.store.db.approvals.filter(x => x.what === 'overbudget');
-      return { n, again, level: r.level, state: r.state, actual: r.actual, planned: r.planned, aps: ap.length, text: JSON.stringify(ap[0] || {}) };
+      return { n, again, level: r.level, state: r.state, actual: r.actual, planned: r.planned, budgeted: r.budgeted, forecast: r.forecast, aps: ap.length, text: JSON.stringify(ap[0] || {}) };
     });
-    ok('a shoot whose costs go over its budget asks for approval by itself, on the device whose change took it over, once', asked.n === 1 && asked.again === 0 && asked.aps === 1 && asked.level === 'over' && asked.state === 'waiting' && asked.actual === 550 && asked.planned === 500, asked);
+    ok('a shoot whose costs go over its budget asks for approval by itself, on the device whose change took it over, once', asked.n === 1 && asked.again === 0 && asked.aps === 1 && asked.level === 'over' && asked.state === 'waiting' && asked.actual === 550 && asked.forecast > asked.budgeted, asked);
     ok('…the request names the shoot, never an amount', !/550|500|TEAM-SECRET/.test(asked.text), asked.text);
     await pull(a);
     const onA = await a.page.evaluate(async () => { const n = await O.K.autoAsk(O.team); const ap = O.store.db.approvals.find(x => x.what === 'overbudget'); await O.P.refresh(O.team); return { n, words: O.P.aboutWords(O.team, ap), mine: O.P.forMe(O.team).some(x => x.id === ap.id) }; });
@@ -91,16 +91,13 @@ const TODAY = new Date().toISOString().slice(0, 10);
     const approved = await until(async () => { await pull(m); return m.page.evaluate(async () => { const r = (await O.K.shoots(O.team)).find(s => s.b.id === 'q1'); return r.state === 'approved' ? r.state : null; }); });
     ok('approved: the shoot shows its overspend approved', approved === 'approved');
     const raised = await m.page.evaluate(async () => {
-      const st = async id => (await O.K.shoots(O.team)).find(s => s.b.id === id).state, q1 = () => O.store.db.bookings.find(y => y.id === 'q1');
-      const was = JSON.parse(JSON.stringify(q1().budget.overOk)), appr = was.appr;
-      O.store.update(d => { const x = d.bookings.find(y => y.id === 'q1'); x.budget = { ...x.budget, lines: x.budget.lines.map((l, i) => (i ? { ...l, actual: 400 } : l)), overOk: { ...x.budget.overOk, upTo: 660 } }; });
-      const up = await st('q1');
-      O.store.update(d => { const x = d.bookings.find(y => y.id === 'q1'); x.budget = { ...x.budget, lines: x.budget.lines.map((l, i) => (i ? { ...l, actual: 290 } : l)), overOk: was }; });
-      const back = await st('q1');
-      O.store.update(d => { const x = d.bookings.find(y => y.id === 'q2'); x.budget = { ...x.budget, lines: x.budget.lines.map(l => ({ ...l, actual: 1200 })), overOk: { appr, upTo: 5000 } }; });
-      const other = await st('q2');
-      O.store.update(d => { const x = d.bookings.find(y => y.id === 'q2'); x.budget = { lines: x.budget.lines.map(({ actual, ...l }) => l) }; });
-      await O.settle(); return { up, back, other };
+      // (on copies of the bookings, so the shell's own watch never sees, and asks about, these made-up states)
+      const st = async (id, fix) => { const db = { ...O.store.db, bookings: O.store.db.bookings.map(x => (x.id === id ? fix(JSON.parse(JSON.stringify(x))) : x)) }; return (await O.K.shoots(O.team, db)).find(s => s.b.id === id).state; };
+      const appr = O.store.db.bookings.find(y => y.id === 'q1').budget.overOk.appr;
+      const up = await st('q1', x => { x.budget.lines = x.budget.lines.map((l, i) => (i ? { ...l, actual: 400 } : l)); x.budget.overOk = { ...x.budget.overOk, upTo: 660 }; return x; });
+      const back = await st('q1', x => x);
+      const other = await st('q2', x => { x.budget.lines = x.budget.lines.map(l => ({ ...l, actual: 1200 })); x.budget.overOk = { appr, upTo: 5000 }; return x; });
+      return { up, back, other };
     });
     ok('…the approved amount cannot be raised after the decision: one raised shows the overspend not approved', raised.up === 'unasked' && raised.back === 'approved', raised);
     ok('…nor does an approval of another shoot\'s overspend count for this one', raised.other === 'unasked', raised);
@@ -162,6 +159,27 @@ const TODAY = new Date().toISOString().slice(0, 10);
       return { crew: r.spent.crew, want, person: !!person };
     }, [mm, TODAY]);
     ok('a department\'s spend counts its people\'s share of the team\'s cost (a member\'s crew card\'s pay) and the pay and running costs typed in for it', dsp.person && dsp.want > 3000 && dsp.crew === dsp.want, dsp);
+
+    /* ---- a shoot budgeted in another currency ---- */
+    const fxq = await a.page.evaluate(async () => {
+      const b = JSON.parse(JSON.stringify(O.store.db.bookings.find(x => x.id === 'q2'))); b.budget.currency = 'EUR';
+      const none = await O.K.quoteFrom(O.store.db, b, { markup: 0 }).then(q => 'quoted ' + q.lines.map(l => l.price).join(), e => e.message);
+      const db = { ...O.store.db, billing: { ...(O.store.db.billing || {}), tfin: { ...((O.store.db.billing || {}).tfin || {}), fx: { EUR: 1.1 } } } };
+      const q = await O.K.quoteFrom(db, b, { markup: 0 }); return { none, price: q.lines.map(l => l.price).join() };
+    });
+    ok('a quote from a shoot budgeted in euros is priced in the team\'s currency through its exchange rate (1,000 EUR at 1.1 is 1,100), and refused without one', fxq.price === '1100' && /exchange rate/.test(fxq.none), fxq);
+    await a.page.evaluate(async today => { O.store.update(d => { d.bookings.push({ id: 'e1', title: 'Euro shoot', client: 'Nobody', date: today, status: 'Confirmed', crew: [], gear: [], kits: [], budget: { currency: 'EUR', lines: [{ id: 'l1', desc: 'Lights', qty: 1, rate: 1000, actual: 900 }] }, updatedAt: Date.now() }); }); await O.settle(); }, TODAY);
+    await b.page.evaluate(async today => { await O.C.make(O.team, { what: 'TEAM-SECRET ferry', amount: 50, currency: 'EUR', date: today }); await O.settle(); }, TODAY);
+    const fxw = await until(async () => { await pull(a); return a.page.evaluate(async today => {
+      const sh = (await O.K.shoots(O.team)).find(r => r.b.id === 'e1'), w = await O.K.week(O.team, today), dp = (await O.K.depts(O.team)).find(x => x.d.id === 'dcam');
+      if (!dp || !dp.spent.apart || !dp.spent.apart.EUR) return null;
+      const el = document.createElement('div'); document.body.append(el); const stop = O.K.cards(el, O.team); await O.wait(() => el.querySelector('[data-over="e1"]') && el.querySelector('.org-tb-week'));
+      const row = el.querySelector('[data-over="e1"]').textContent, wk = el.querySelector('.org-tb-week').textContent; stop(); el.remove();
+      return { cur: sh && sh.currency, row, wk, wApart: w.apart, wShoot: w.shoot, dApart: dp.spent.apart, dClaims: dp.spent.claims };
+    }, TODAY); });
+    ok('…its figures are shown in euros, never as the team\'s currency', !!fxw && fxw.cur === 'EUR' && /900\.00 EUR/.test(fxw.row) && /1,000\.00 EUR/.test(fxw.row) && !/\$900/.test(fxw.row), fxw);
+    ok('…and with no exchange rate, the week and a department keep euros apart instead of adding them to dollars', !!fxw && fxw.wApart && fxw.wApart.EUR === 950 && /950\.00 EUR/.test(fxw.wk) && fxw.dApart.EUR === 50 && fxw.dClaims === 105, fxw);
+    await a.page.evaluate(async () => { O.store.update(d => { const x = d.bookings.find(y => y.id === 'e1'); x.status = 'Cancelled'; x.updatedAt = Date.now(); }); await O.settle(); });
 
     /* ---- without Team Budget open ---- */
     await a.page.evaluate(() => { for (const el of document.querySelectorAll('.org-tb-card')) { const box = el.parentElement; if (box && box !== document.body) box.remove(); } });

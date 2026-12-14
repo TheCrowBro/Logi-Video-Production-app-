@@ -687,7 +687,9 @@ they wait for it to open.
     is ticked: it asks once, by itself, from the device whose change took the shoot over), Department budgets (an admin
     sets them; the department's lead with Money approves where it is ticked), Owed back, and **Make a quote…** from a
     shoot's budget with a markup and a deposit asked for. A quote uses the client's real tax rate: the team's buffer is
-    never added to a client's bill. Alerts at 80% and over appear only on admins' and leads' own devices, whether or not Team Budget is open: no email.
+    never added to a client's bill, and is in the team's currency: a shoot budgeted in another currency needs its exchange
+    rate in Finance settings first. A shoot's figures show in its own currency, and amounts with no exchange rate are kept
+    apart rather than added in. Alerts at 80% and over appear only on admins' and leads' own devices, whether or not Team Budget is open: no email.
   (Privacy notice: claims, gear-wishes, tb-managers.)
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3

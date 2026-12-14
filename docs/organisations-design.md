@@ -4174,7 +4174,8 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   hire category that are not one of those rentals, `src` 'hire:<id>') across shoots that are not cancelled, against the price, with the days of hire that pay for it.
   Replacement: items older than billing:main `replaceYears` (5 by default) or retired.
 - **The managers' cards** (`js/org/tb-cards.js`, spec 342), only on a device with Money: a quote from a shoot's budget
-  (each planned line, and each hired person not already a line of it (`src` 'person:<id>', from Fill from booking), with the markup; a missing rate from the client's rate card; the tax is the
+  (in the team's currency: a shoot budgeted in another one is priced through tb1's `inBase` and its exchange rate, and
+  refused while there is none) (each planned line, and each hired person not already a line of it (`src` 'person:<id>', from Fill from booking), with the markup; a missing rate from the client's rate card; the tax is the
   client's real rate from the card, else the shoot's own region's sales tax (`budget.region`), else the team's region's,
   both from tb1's `docTax(db, b)`, else the team's own;
   the buffer is never added; the deposit asked for is words and `depositAsk` on the quote); shoots at 80% of their budget
@@ -4193,6 +4194,9 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   change and sync on a device with Money, Team Budget open or not, as is a shoot's own request for its overspend); the week's card (new costs: shoots
   dated in the week and claims made in it; shoots over budget; the tax to set aside: tb1's `totals` tax and buffer, with the team's plan, seats and storage counted as the section
   counts them).
+- **Currencies in the managers' cards.** A shoot's figures are shown in its own budget currency; the week's costs and a
+  department's spend add a shoot's or a claim's amount in another currency through its exchange rate (tb1 `inBase`), and
+  keep it apart by currency, never added in, while there is none, as the section does.
 - Disclosed in org-privacy.html (`claims`, `gear-wishes`, `tb-managers`; spec 80). No server change: nothing new is
   stored there beyond records, and a freelancer's claims count in the `fown` rows they already have (at most 200), so
   §16.3 does not change.

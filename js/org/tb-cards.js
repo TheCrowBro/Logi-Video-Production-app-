@@ -38,12 +38,22 @@ export async function calcs() {
 }
 // (for a test: the calculations to use in place of the module; useCalcs(null) loads the module again on the next calcs())
 export const useCalcs = m => { tbm = m || null; };
+// Currencies as Team Budget keeps them: an amount in a shoot's own budget currency (or a claim's) is worth its exchange
+// rate in the team's currency (tb1 inBase), or, with none typed in, is kept apart by its currency and never added in.
+const fxOf = db => (tbm && typeof tbm.settingsOf === 'function' && typeof tbm.inBase === 'function' ? tbm.settingsOf(db) : null);
+const codeOf = c => (tbm && typeof tbm.curCode === 'function' ? tbm.curCode(c) : String(c || '').trim().toUpperCase());
+// → the amount in the team's currency, or null with no exchange rate for it
+const toBase = (db, n, c) => { const f = fxOf(db); return !f || !String(c || '').trim() ? num(n) : tbm.inBase(f, n, c); };
+const isBase = (db, c) => { const f = fxOf(db); return !f || !String(c || '').trim() || codeOf(c) === f.base; };
+const fmtIn = (n, c) => (isBase(store.db, c) ? fmt(n) : `${r2(num(n)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${codeOf(c)}`);
+const apartText = apart => Object.entries(apart || {}).filter(([, n]) => n).map(([c, n]) => ` + ${fmtIn(n, c)}`).join('');
+const addTo = (sum, apart, db, n, c) => { const v = toBase(db, n, c); if (v == null) { const k = codeOf(c); apart[k] = r2((apart[k] || 0) + num(n)); return sum; } return sum + v; };
 const lineOf = l => ({ planned: has(l.planned) ? num(l.planned) : num(l.qty === '' || l.qty == null ? 1 : l.qty) * num(l.rate), actual: has(l.actual) ? num(l.actual) : 0 });
 export function shootBudget(db, b) {
-  if (tbm && typeof tbm.shootBudget === 'function') { try { const s = tbm.shootBudget(db, b); if (s && has(s.budgeted)) return { planned: num(s.planned), budgeted: num(s.budgeted), actual: num(s.actual), forecast: num(s.forecast) }; } catch { /* the stand-in */ } }
+  if (tbm && typeof tbm.shootBudget === 'function') { try { const s = tbm.shootBudget(db, b); if (s && has(s.budgeted)) return { planned: num(s.planned), budgeted: num(s.budgeted), actual: num(s.actual), forecast: num(s.forecast), currency: String(s.currency || '') }; } catch { /* the stand-in */ } }
   const lines = b && b.budget && Array.isArray(b.budget.lines) ? b.budget.lines : [];
   const s = lines.reduce((s, l) => { const x = lineOf(l || {}); return { planned: r2(s.planned + x.planned), actual: r2(s.actual + x.actual), forecast: r2(s.forecast + (has((l || {}).actual) ? x.actual : x.planned)) }; }, { planned: 0, actual: 0, forecast: 0 });
-  return { ...s, budgeted: s.planned };
+  return { ...s, budgeted: s.planned, currency: String((b && b.budget && b.budget.currency) || '') };
 }
 export function teamCost(db, span) {
   if (tbm && typeof tbm.teamCost === 'function') { try { const t = tbm.teamCost(db, span); if (t && Array.isArray(t.people)) return t; } catch { /* the stand-in */ } }
@@ -62,17 +72,22 @@ export function docTax(db, b) {
 // region's (tb1 docTax), else the team's own setting. The team's buffer is never added: it is the team's own set-aside, not the client's.
 export async function quoteFrom(db, b, { markup = 0, deposit = 0, T = null } = {}) {
   await calcs();
+  // (a quote is in the team's currency: a shoot budgeted in another one is priced through its exchange rate, and
+  // refused while there is none, rather than quoting its euros as dollars)
+  const bc = (b.budget && b.budget.currency) || '';
+  if (toBase(db, 1, bc) == null) throw new Error(`Type an exchange rate for ${codeOf(bc)} in Finance settings to quote this shoot in ${(fxOf(db) || {}).base || 'the team’s currency'}.`);
+  const own = n => toBase(db, n, bc);
   const k = 1 + Math.max(0, num(markup)) / 100, lines = [];
   for (const l of b.budget && Array.isArray(b.budget.lines) ? b.budget.lines : []) {
     if (!l) continue; const x = lineOf(l); if (!(x.planned > 0)) continue;
     const qty = has(l.qty) && num(l.qty) > 0 && !has(l.planned) ? num(l.qty) : 1;
-    lines.push({ id: 'q' + lines.length, desc: String(l.desc || l.cat || l.category || 'Cost'), qty, unit: qty === 1 ? (l.unit || 'item') : l.unit || 'each', price: r2(x.planned / qty * k) });
+    lines.push({ id: 'q' + lines.length, desc: String(l.desc || l.cat || l.category || 'Cost'), qty, unit: qty === 1 ? (l.unit || 'item') : l.unit || 'each', price: r2(own(x.planned) / qty * k) });
   }
   let R = null; try { R = await import('./rates.js'); } catch { R = null; }
   const inBudget = new Set((b.budget && Array.isArray(b.budget.lines) ? b.budget.lines : []).map(l => l && l.src).filter(Boolean));   // ("Fill from booking" puts each hired person in as a line: billed once, as that line)
   for (const p of Array.isArray(b.hires) ? b.hires : []) {
     if (!p || p.item || inBudget.has('person:' + p.id)) continue;
-    let rate = has(p.rate) ? num(p.rate) : null, unit = p.rateUnit || 'day';
+    let rate = has(p.rate) ? own(num(p.rate)) : null, unit = p.rateUnit || 'day';   // (a hired person's own rate is in the shoot's currency, as Team Budget counts it; a rate card's in the team's)
     if (rate == null && R && p.role) { const r = R.hireRate(db, b, p.role); if (r) { rate = r.rate; unit = r.rateUnit; } }
     if (rate == null) continue;
     const qty = unit === 'day' || !unit ? Math.max(1, num(p.days) || 1) : 1;
@@ -96,13 +111,13 @@ export async function makeQuote(T, id, o) {
 }
 
 /* ------------------------------------------------ over budget (item 8) ------------------------------------------------ */
-// Each live shoot with a budget, and where it stands → [{ b, planned, budgeted, actual, forecast, share, level: 'ok' |
+// Each live shoot with a budget, and where it stands (in its own currency) → [{ b, planned, budgeted, actual, forecast, currency, share, level: 'ok' |
 // 'near' | 'over', state }] (share: forecast / budgeted, as Team Budget's own 'used').
 // `state` (only for one over): 'approved' (an approved request for at least its forecast cost), 'waiting', 'declined',
 // 'unasked'. The amount approved is kept in the booking's money part (budget.overOk: { appr, upTo, salt }), never in the
 // request, which names it only by a salted hash (its `want`).
 export async function shoots(T, db = store.db) {
-  const A = await import('./approvals.js'); await A.refresh(T);
+  await calcs(); const A = await import('./approvals.js'); await A.refresh(T);
   const out = [];
   for (const b of Array.isArray(db.bookings) ? db.bookings : []) {
     if (!LIVE(b)) continue;
@@ -166,11 +181,12 @@ export async function setDept(T, deptId, { amount, per = 'month' }) {
 // department itself (a pay record's `dept`, for someone not counted already). An amount in a currency with no exchange
 // rate is kept apart (`apart`, by currency), as the section keeps it.
 export async function deptSpend(T, deptId, span) {
+  await calcs();
   const people = new Set(T.members().filter(m => Array.isArray(m.depts) && m.depts.includes(deptId)).map(m => m.mid));
-  let claims = 0, gear = 0;
-  try { const C = await import('./claims.js'); for (const r of await C.readable(T)) if (people.has(r.rec.mid) && r.ok && (r.state === 'owed' || r.state === 'paid') && r.c.date >= span.from && r.c.date <= span.to) claims += num(r.c.amount); } catch { /* none */ }
+  let claims = 0, gear = 0; const apart = {};
+  try { const C = await import('./claims.js'); for (const r of await C.readable(T)) if (people.has(r.rec.mid) && r.ok && (r.state === 'owed' || r.state === 'paid') && r.c.date >= span.from && r.c.date <= span.to) claims = addTo(claims, apart, store.db, r.c.amount, r.c.currency); } catch { /* none */ }
   for (const w of Array.isArray(store.db.gearWishes) ? store.db.gearWishes : []) if (w && w.state === 'bought' && people.has(w.mid) && String(w.boughtAt || '') >= span.from && String(w.boughtAt || '') <= span.to) { const g = (store.db.gear || []).find(x => x && x.id === w.gear); gear += num(g && has(g.price) ? g.price : w.price); }
-  const tc = teamCost(store.db, span), cards = new Set(T.members().filter(m => people.has(m.mid) && m.crew).map(m => 'crew:' + m.crew)), apart = {};
+  const tc = teamCost(store.db, span), cards = new Set(T.members().filter(m => people.has(m.mid) && m.crew).map(m => 'crew:' + m.crew));
   const keep = (n, c) => { apart[c] = r2((apart[c] || 0) + num(n)); };
   let crew = 0;
   for (const p of tc.people) if (cards.has(p.key) && p.total) { crew += num(p.total.v); for (const [c, n] of Object.entries(p.total.apart || {})) keep(n, c); }
@@ -201,7 +217,7 @@ export async function depts(T, today = todayISO()) {
 export async function alerts(T) {
   if (!holdsMoney(T)) return [];
   const admin = T.me.role === 'admin', led = new Set((T.depts ? T.depts() : []).filter(d => d.lead === T.me.mid).map(d => d.id)), out = [];
-  if (admin) for (const r of await shoots(T)) if (r.level !== 'ok') out.push({ id: `tb:shoot:${r.b.id}:${r.level}`, text: `“${r.b.title || 'A shoot'}” ${r.level === 'over' ? 'has gone over its budget' : 'is forecast to use ' + Math.round(r.share * 100) + '% of its budget'}: ${fmt(r.forecast)} of ${fmt(r.budgeted)}.` });
+  if (admin) for (const r of await shoots(T)) if (r.level !== 'ok') out.push({ id: `tb:shoot:${r.b.id}:${r.level}`, text: `“${r.b.title || 'A shoot'}” ${r.level === 'over' ? 'has gone over its budget' : 'is forecast to use ' + Math.round(r.share * 100) + '% of its budget'}: ${fmtIn(r.forecast, r.currency)} of ${fmtIn(r.budgeted, r.currency)}.` });
   for (const r of await depts(T)) if (r.level !== 'ok' && (admin || led.has(r.d.id))) out.push({ id: `tb:dept:${r.d.id}:${r.span.from}:${r.level}`, text: `${r.d.name} ${r.level === 'over' ? 'has gone over its budget' : 'has used ' + Math.round(r.share * 100) + '% of its budget'} this ${r.set.per}: ${fmt(r.spent.total)} of ${fmt(r.set.amount)}.` });
   const notice = T._.sync && T._.sync.notice;
   if (notice) for (const a of out) notice({ id: a.id, kind: 'budget', text: a.text + ' Open Team Budget to see it.' });
@@ -212,13 +228,14 @@ export async function alerts(T) {
 // storage among the costs, as the section counts them; a planning estimate, not tax advice).
 export async function week(T, today = todayISO()) {
   const t = new Date(today + 'T00:00:00Z'), back = (t.getUTCDay() + 6) % 7, from = new Date(t.getTime() - back * 864e5).toISOString().slice(0, 10), to = new Date(t.getTime() + (6 - back) * 864e5).toISOString().slice(0, 10);
-  let shoot = 0, claims = 0, n = 0;
-  for (const b of store.db.bookings || []) if (LIVE(b) && b.date >= from && b.date <= to) shoot += shootBudget(store.db, b).actual;
-  try { const C = await import('./claims.js'); for (const r of await C.readable(T)) if (r.ok && r.state !== 'declined' && r.state !== 'withdrawn' && new Date(r.rec.at || 0).toISOString().slice(0, 10) >= from) { claims += num(r.c.amount); n++; } } catch { /* none */ }
+  let shoot = 0, claims = 0, n = 0; const apart = {};
+  await calcs();
+  for (const b of store.db.bookings || []) if (LIVE(b) && b.date >= from && b.date <= to) { const s = shootBudget(store.db, b); shoot = addTo(shoot, apart, store.db, s.actual, s.currency); }
+  try { const C = await import('./claims.js'); for (const r of await C.readable(T)) if (r.ok && r.state !== 'declined' && r.state !== 'withdrawn' && new Date(r.rec.at || 0).toISOString().slice(0, 10) >= from) { claims = addTo(claims, apart, store.db, r.c.amount, r.c.currency); n++; } } catch { /* none */ }
   const over = (await shoots(T)).filter(r => r.level === 'over');
   let tax = null;
   if (tbm && typeof tbm.totals === 'function') { try { const tt = tbm.totals(store.db, { from, to }, '', { billing: T.billing, depts: T.depts ? T.depts() : [] }); if (tt && has(tt.tax)) tax = r2(num(tt.tax) + num(tt.buffer)); } catch { tax = null; } }
-  return { from, to, shoot: r2(shoot), claims: r2(claims), claimsN: n, costs: r2(shoot + claims), over, tax };
+  return { from, to, shoot: r2(shoot), claims: r2(claims), claimsN: n, costs: r2(shoot + claims), apart, over, tax };   // (apart: amounts with no exchange rate, by currency, not in the figures)
 }
 
 /* ---------------------------------------------------- on screen ---------------------------------------------------- */
@@ -242,20 +259,20 @@ export function cards(el, T) {
       h('section', { class: 'card org-card org-tb-card org-tb-week', 'aria-labelledby': 'org-tbw-h' }, h('h2', { id: 'org-tbw-h' }, 'This week'),
         h('p', { class: 'muted small' }, `${fmtShort(wk.from)} – ${fmtShort(wk.to)}. Worked out on this device; nothing is emailed.`),
         h('ul', { class: 'org-tb-list' },
-          h('li', { class: 'org-tb-row' }, h('span', null, 'New costs'), h('span', { class: 'org-tb-amt' }, fmt(wk.costs)), h('span', { class: 'muted small' }, `shoots ${fmt(wk.shoot)}, ${wk.claimsN} expense claim${wk.claimsN === 1 ? '' : 's'} ${fmt(wk.claims)}`)),
+          h('li', { class: 'org-tb-row' }, h('span', null, 'New costs'), h('span', { class: 'org-tb-amt' }, fmt(wk.costs) + apartText(wk.apart)), h('span', { class: 'muted small' }, `shoots ${fmt(wk.shoot)}, ${wk.claimsN} expense claim${wk.claimsN === 1 ? '' : 's'} ${fmt(wk.claims)}${Object.keys(wk.apart).length ? '; kept apart, with no exchange rate typed in:' + apartText(wk.apart).slice(2) : ''}`)),
           h('li', { class: 'org-tb-row' }, h('span', null, 'Shoots over budget'), h('span', { class: 'org-tb-amt' }, String(wk.over.length))),
           h('li', { class: 'org-tb-row' }, h('span', null, 'Tax to set aside'), h('span', { class: 'org-tb-amt' }, wk.tax == null ? 'See the team’s totals' : fmt(wk.tax)), h('span', { class: 'muted small' }, 'The tax and the team’s buffer. A planning estimate, not tax advice.')))),
       h('section', { class: 'card org-card org-tb-card org-tb-shoots', 'aria-labelledby': 'org-tbs-h' }, h('h2', { id: 'org-tbs-h' }, 'Shoots near or over budget'),
         watched.length ? h('ul', { class: 'org-tb-list' }, watched.map(r => h('li', { class: 'org-tb-row', 'data-over': r.b.id },
           h('span', null, h('strong', null, r.b.title || 'A shoot'), ' ', h('span', { class: 'muted small' }, fmtShort(r.b.date))),
-          h('span', { class: 'org-tb-amt' }, `${fmt(r.forecast)} forecast of ${fmt(r.budgeted)}`),
+          h('span', { class: 'org-tb-amt' }, `${fmtIn(r.forecast, r.currency)} forecast of ${fmtIn(r.budgeted, r.currency)}`),
           h('span', { class: 'org-tb-state org-tb-' + (r.level === 'over' ? 'over' : 'warn') }, r.level === 'over' && r.state ? STATE[r.state] : LEVEL[r.level]),
           bar(r.share, r.level),
           r.level === 'over' && rule.includes('overbudget') && (r.state === 'unasked' || r.state === 'declined') && T.can('bookings') && T.can('edit') ? h('button', { class: 'btn ghost small', type: 'button', 'data-over-ask': r.b.id, onclick: async () => { try { await askOver(T, r.b.id); toast('Asked for approval.'); draw(); } catch (e) { toast(e.message); } } }, 'Ask for approval') : null))) : h('p', { class: 'muted small' }, 'Every shoot with a budget is under 80% of it.')),
       h('section', { class: 'card org-card org-tb-card org-tb-depts', 'aria-labelledby': 'org-tbd-h' }, h('div', { class: 'card-row wraps' }, h('h2', { id: 'org-tbd-h' }, 'Department budgets'), admin && (T.depts ? T.depts() : []).length ? h('button', { class: 'btn ghost', type: 'button', 'data-dept-set': '', onclick: () => deptSheet(T, draw) }, 'Set a budget') : null),
         dp.length ? h('ul', { class: 'org-tb-list' }, dp.map(r => h('li', { class: 'org-tb-row', 'data-dept': r.d.id },
           h('span', null, h('strong', null, r.d.name), ' ', h('span', { class: 'muted small' }, `${fmt(r.set.amount)} ${PER[r.set.per]}`)),
-          h('span', { class: 'org-tb-amt' }, `${fmt(r.spent.total)} spent`),
+          h('span', { class: 'org-tb-amt' }, `${fmt(r.spent.total)}${apartText(r.spent.apart)} spent`),
           h('span', { class: 'org-tb-state org-tb-' + (r.level === 'over' ? 'over' : r.level === 'near' ? 'warn' : 'ok') }, r.state === 'approved' ? LEVEL[r.level] : r.state === 'declined' ? 'Not approved by its lead' : 'Waiting for its lead'),
           bar(r.share, r.level)))) : h('p', { class: 'muted small' }, (T.depts ? T.depts() : []).length ? 'No department has a budget yet.' : 'Make departments on the Team page to give them budgets.')),
       h('section', { class: 'card org-card org-tb-card', 'aria-labelledby': 'org-tbo-h' }, h('h2', { id: 'org-tbo-h' }, 'Owed back on expense claims'), owedEl),
