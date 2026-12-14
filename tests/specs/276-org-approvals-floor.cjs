@@ -66,6 +66,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const lifted = await until(async () => { await pull(b); return b.page.evaluate(() => O.team.floor === 0); });
     await edit(b, 'k1', { title: 'TEAM-SECRET k1, approvals off' });
     ok('turning approvals off lifts the floor: an older Vdex writes again', lifted === true && (await until(async () => (await onA('k1')).title === 'TEAM-SECRET k1, approvals off')) === true);
+    // Team Budget's approvals (approve.more) are kept only by a Vdex that reads them: the build before rewrites the rule
+    // without them. So with any of them on, the floor is the level that reads them, and the build before (which reads 6
+    // and declares 5 in its pushes) changes nothing in the team until it updates.
+    await b.page.evaluate(() => { const x = O.team._, req = O.older.req; x.req = (name, o) => (name === 'push' ? req(name, { ...o, body: { ...o.body, reads: 5 } }) : req(name, o)); });
+    await a.page.evaluate(async () => { await O.team.admin.approve({ who: 'admin', what: [], more: ['claim'] }); await O.settle(); });
+    const tbFloors = await until(async () => { await pull(a); await pull(b); const f = [await a.page.evaluate(() => O.team.floor), await b.page.evaluate(() => O.team.floor)]; return f.every(n => n === 7) && f; });
+    ok('with a Team Budget approval on (and nothing else), the admin\'s device names the floor that reads it (BUDGET_READS, 7)', !!tbFloors, tbFloors);
+    await edit(b, 'k1', { title: 'TEAM-SECRET k1, the build before' });
+    const tbRefused = await until(() => b.page.evaluate(() => (O.team.notSaved().find(n => n.rid === 'booking:k1') || {}).error === 'proto'));
+    ok('…then the build before, declaring less, is refused as out of date', tbRefused === true);
+    await b.page.evaluate(async () => { O.team._.req = O.older.req; const i = O.team.notSaved().find(n => n.rid === 'booking:k1'); await O.team.retry(i.id); await O.settle(); });
+    ok('…and this build, which declares what it reads, is let in', (await until(async () => (await onA('k1')).title === 'TEAM-SECRET k1, the build before')) === true);
+    await a.page.evaluate(async () => { await O.team.admin.approve({ who: 'admin', what: [], more: [] }); await O.settle(); });
+    ok('…turning it off lifts the floor', (await until(async () => { await pull(b); return b.page.evaluate(() => O.team.floor === 0); })) === true);
     const settings = await a.page.evaluate(async () => { await O.team.admin.approve({ who: 'admin', what: ['confirm'] }); await O.settle(); await O.P.refresh(O.team); const el = document.createElement('div'); document.body.append(el); O.P.card(el, O.team); await new Promise(r => setTimeout(r, 300)); const btn = el.querySelector('[data-appr-settings]'); if (btn) btn.click(); await new Promise(r => setTimeout(r, 300)); const t = el.textContent; el.remove(); return t; });
     ok('the admin\'s What needs approval says older devices cannot change anything until they update', /older Vdex/.test(settings) && /update/.test(settings), settings.slice(0, 400));
     const leaks = org.logs.map(l => l.message).join('\n');
