@@ -40,7 +40,7 @@ function fieldScore(f, x) {
 
 /* ----------------------------------- the index ----------------------------------- */
 // The pages results are grouped by, in the order their chips are shown.
-export const GROUPS = [['bookings', 'Bookings'], ['callsheets', 'Call sheets'], ['strips', 'Stripboard'], ['money', 'Money'], ['crew', 'Crew'], ['gear', 'Equipment'], ['venues', 'Venues'], ['insurance', 'Insurance'], ['budget', 'Budget'], ['tcnotes', 'TC Notes'], ['me', 'Me'], ['settings', 'Settings']];
+export const GROUPS = [['bookings', 'Bookings'], ['callsheets', 'Call sheets'], ['strips', 'Stripboard'], ['money', 'Money'], ['crew', 'Crew'], ['gear', 'Equipment'], ['venues', 'Venues'], ['insurance', 'Insurance'], ['tcnotes', 'TC Notes'], ['me', 'Me'], ['settings', 'Settings']];
 const txt = v => (v == null ? '' : String(v).trim());
 const join = (...parts) => parts.map(txt).filter(Boolean).join(' · ');
 const isDay = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
@@ -144,13 +144,6 @@ function listEntries(out, db) {
   each(db.insurance, p => entry(out, 'insurance', 'policy', p.id, '🛡️', p.type || 'Policy', join(p.provider, p.policy && '#' + p.policy, isDay(p.renewal) && 'renews ' + shortDay(p.renewal)), [
     ['Type of cover', p.type, 90, { shown: true }], ['Provider', p.provider, 80, { shown: true }], ['Policy number', p.policy, 80, { shown: true }], ['Provider phone', p.phone, 40, { tel: p.phone }], ['Claims line', p.claims, 40, { tel: p.claims }],
     ['Renewal', dayText(p.renewal), 25], ['Link to policy document', p.link, 20], ['Notes', p.notes, 25]]));
-  // The Budget section's own records (in the person's own Vdex: a team has no Budget section).
-  if (!team()) {
-    each(db.costs, c => entry(out, 'budget', c.kind === 'mile' ? 'journey' : 'cost', c.id, c.kind === 'mile' ? '🚗' : '🧾', c.kind === 'mile' ? join(c.from && c.to ? `${c.from} → ${c.to}` : c.from || c.to, 'Journey') : c.supplier || c.note || c.cat || 'Cost', join(c.kind === 'mile' ? 'Mileage' : c.cat, shortDay(c.date)), [
-      ['Paid to', c.supplier, 80, { shown: true }], ['What it was', c.note, 60, { shown: !c.supplier }], ['Category', c.kind === 'mile' ? 'Travel & mileage' : c.cat, 30, { shown: true }], ['From', c.from, 50], ['To', c.to, 50], ['Date', dayText(c.date), 20]], c.date));
-    each(db.gearPlans, p => entry(out, 'budget', 'plan', p.id, '🎯', p.name, join('Gear to save for', p.boughtAt ? 'bought' : p.priority && `${p.priority} priority`), [['Gear to save for', p.name, 100, { shown: true }], ['Notes', p.notes, 20]]));
-    each(db.regulars, r => entry(out, 'budget', 'regular', r.id, '🔁', r.name, join('Regular cost', r.cat, isDay(r.next) && 'next ' + shortDay(r.next)), [['Regular cost', r.name, 100, { shown: true }], ['Paid to', r.supplier, 60], ['Category', r.cat, 30, { shown: true }]]));
-  }
   const titles = new Map(list(db.bookings).map(b => [b.id, b.title]));
   each(db.logs, l => {
     const sc = l.script && Array.isArray(l.script.paras) ? l.script : null;
@@ -263,7 +256,6 @@ const OPEN = {
   kit: async id => { const m = await import('./pages/gear.js'); await land('gear', () => m.showAll('kits')); return spot(card(id)); },
   venue: async id => { if (!store.byId('venues', id)) return false; const m = await import('./pages/venues.js'); await land('venues', () => m.openVenue(id)); window.scrollTo({ top: 0 }); toPage(); return true; },
   policy: async id => { await land('insurance'); return spot(card(id)); },
-  ...Object.fromEntries([['cost', 'costs'], ['journey', 'miles'], ['plan', 'gear'], ['regular', 'regular']].map(([kind, fold]) => [kind, async id => { const m = await import('./pages/budget.js'); await land('budget', () => m.showFold(fold, kind === 'cost')); return spot(card(id)); }])),
   log: async (id, at) => {
     const m = await import('./pages/tcnotes.js');
     if (!(await m.openLog(id, at && at.para ? 'script' : 'notes'))) return false;
@@ -424,7 +416,7 @@ function run() {
   let line = '', say = '';
   if (!ix.entries.length) blank.replaceChildren(h('h3', null, 'Nothing to search yet'), h('p', null, 'Add a booking, a crew member or some equipment, and it can be found here.'));
   else if (!searching) blank.replaceChildren(h('h3', null, 'Search everything in Vdex'),
-    h('p', null, 'Type a name, a place, a serial number, a quote or invoice number, or a word from your notes. Bookings, crew, equipment, venues, insurance, budget costs, quotes and invoices, call sheets and timecode notes are all looked through.'),
+    h('p', null, 'Type a name, a place, a serial number, a quote or invoice number, or a word from your notes. Bookings, crew, equipment, venues, insurance, quotes and invoices, call sheets and timecode notes are all looked through.'),
     h('p', null, 'Several words narrow it down: every one of them must be there, in any order. Capitals and accents do not matter.'),
     h('p', { class: 'muted small' }, 'Searching happens on this device. Nothing you type is sent anywhere, and nothing about it is saved.'),
     h('p', { class: 'muted small search-keys' }, '↑ ↓ move through the results · Enter opens one · Esc closes'));

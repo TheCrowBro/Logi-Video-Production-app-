@@ -59,7 +59,7 @@
 //   p.supply()                                  wraps and posts every key the server lists as needed that this device holds
 //   p.wraps(list)                               wraps of its ring's keys for [{ s, e, to }]
 //   p.rotate(scope)                             a new key for a scope, with wraps for every holder
-//   p.push(rid, body, { base, ver, gone })      seals a record and pushes it → the item's result (keeps versions in p.recs)
+//   p.push(rid, body, { base, ver, gone, reads, floor })  seals a record and pushes it → the item's result (keeps versions in p.recs)
 //   p.say(room, text, { id, ver, files, gone, edited, after })  seals a message and posts it → the answer
 //   p.upload(room, bytes, { stopAfter, done })  reserves, seals, puts every chunk, finishes → { fid, file, n, size, chunks, meta }
 //   p.openRec(rec), p.openMsg(msg)              opens what another device sealed, against this device's own log and ring
@@ -91,7 +91,7 @@ async function startOrg(options = {}) {
     if (u.hostname === 'api.resend.com') {
       const b = await request.json().catch(() => ({}));
       if (org.mailStatus !== 200) return new Response('{}', { status: org.mailStatus });
-      mail.push({ to: (b.to || [])[0], from: b.from, subject: b.subject, text: b.text, html: b.html, key: request.headers.get('idempotency-key'), auth: request.headers.get('authorization'), at: Date.now() });
+      mail.push({ to: (b.to || [])[0], from: b.from, subject: b.subject, text: b.text, html: b.html, headers: b.headers, key: request.headers.get('idempotency-key'), auth: request.headers.get('authorization'), at: Date.now() });
       return new Response(JSON.stringify({ id: 'email_' + mail.length }), { status: 200 });
     }
     return new Response('unexpected', { status: 599 });
@@ -316,8 +316,11 @@ class Person {
     const item = await envelope.sealRecord({ tid: this.tid, me: this.dev, head: this.head, ring: this.ring, rid, ver: ver !== undefined ? ver : b + 1, pv: cur ? await envelope.pvOf(cur.ct) : '', body: gone ? null : body, at: this.org.now() });
     return { ...item, base: b };
   }
+  // `reads`: the level the push declares (a build before the approvals floor declares none, §15.15); `floor`: an
+  // admin's team:main item names the level the team's writers need from then on.
   async push(rid, body, opts = {}) {
-    const item = await this.seal(rid, body, opts), r = await this.api('POST', '/t/' + this.tid + '/push', { items: [item] });
+    const sealed = await this.seal(rid, body, opts), item = opts.floor !== undefined ? { ...sealed, floor: opts.floor } : sealed;
+    const r = await this.api('POST', '/t/' + this.tid + '/push', { items: [item], ...(opts.reads !== undefined ? { reads: opts.reads } : {}) });
     const res = r.status === 200 ? r.body.results[0] : null;
     if (res && res.ok) this.recs[item.s + '|' + item.k] = { s: item.s, k: item.k, ver: item.ver, e: item.e, f: item.f, ct: item.ct };
     if (res && res.error === 'conflict' && res.cur) this.recs[item.s + '|' + item.k] = { s: item.s, k: item.k, ...res.cur };

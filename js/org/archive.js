@@ -3,9 +3,11 @@
 // file (the booking, its chat, its files), and only when that copy is confirmed is the server asked to delete the
 // booking's chat and files.
 //
-// Nothing in this file starts by itself. There is no timer and no start-up run: an archive begins in archiveRun(),
-// which is called from a button's click and from nowhere else, and so does Download everything. A Google sign-in that
-// happens to be there is never a reason to begin.
+// An archive begins in archiveRun(), from a button's click; Download everything only from its button. The one other
+// start is the team's own rule (idea 23, `archive.auto` in team:main, which only an admin's device writes): then the
+// admin's device, once the team is open, archives what waits to that admin's Google Drive by itself, at most once a day,
+// and only with a Google sign-in that is still good (no window ever opens without a tap; otherwise the card says to tap).
+// Every other rule stands: the copy is confirmed by Google before the server deletes anything.
 //
 // What a zip is made from comes from the server, page by page, opened and verified by js/org/sync.js (never from what
 // this device happens to keep of a chat), and before anything is deleted the copy is checked against the server's own
@@ -24,7 +26,7 @@ import * as sync from './sync.js';
 import * as files from './files.js';
 import { join as joinMoney } from './split.js';
 import { blindOf } from './keys.js';
-import { BILLING, LIMITS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, ROOM_GENERAL, roomOfBooking, scopeOfKind, scopeOfRoom } from './proto.js';
+import { BILLING, KEEP, LIMITS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, ROOM_GENERAL, roomOfBooking, scopeOfKind, scopeOfRoom } from './proto.js';
 import { zipWriter, zipSize, planParts, safeName } from '../zip-write.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
@@ -126,7 +128,7 @@ function chatOf(msgs, name, title, leftOut = null) {
     else {
       row.text = m.text || '';
       if (m.edited) row.edited = { by: person(m.edited.by || m.mid), at: iso(m.edited.at) };
-      if (m.files && m.files.length) row.files = m.files.map(f => { const entry = name((++n) + '-' + fileName(f.name || 'file')); out.push({ name: entry, size: Number(f.size) || 0, file: f, streamed: true, from: row.from, at: m.at, chat: title }); return entry; });
+      if (m.files && m.files.length) row.files = m.files.map(f => { const entry = name((++n) + '-' + fileName(f.name || 'file')); out.push({ name: entry, size: Number(f.z ? f.raw : f.size) || 0, file: f, streamed: true, from: row.from, at: m.at, chat: title }); return entry; });
     }
     list.push(row);
   }
@@ -247,6 +249,17 @@ async function googleSignIn(choose) {
     client.requestAccessToken(choose ? { prompt: 'select_account' } : hint ? { prompt: '', login_hint: hint } : { prompt: '' });
   });
 }
+// A sign-in that needs no window (idea 23's automatic run): this visit's own, or the person's own Vdex's that is still
+// good for the files Vdex makes (renewed without a window where Vdex's server can). Else a Trouble: a tap is needed.
+// This visit's token when it is still good and of the account chosen this visit (as googleSignIn), '' when an account
+// was chosen and the token is not good for it (Vdex's own Google sign-in may be another Drive), null: ask Vdex's own.
+export function silentPick(tok, acct, t = Date.now()) { if (tok && tok.exp > t && (!acct || tok.account === acct)) return tok.value; return acct ? '' : null; }
+async function silentToken() {
+  const v = silentPick(gToken, account); if (v) return v;
+  const again = () => new Trouble('Google Drive needs you to sign in again: tap Archive now.', 'sign-in');
+  if (v === '') throw again();
+  try { return await providers.googleToken(DRIVE_FILE, false); } catch { throw again(); }
+}
 async function gfetch(token, url, opts = {}) {
   let r;
   try { r = await fetch(url, { ...opts, headers: { Authorization: 'Bearer ' + token, ...(opts.headers || {}) } }); } catch (e) { if (opts.signal && opts.signal.aborted) throw new Stopped(); throw new Trouble('Google Drive could not be reached. Nothing was deleted.', 'net'); }
@@ -256,8 +269,8 @@ async function gfetch(token, url, opts = {}) {
 }
 // The Drive the archive goes to: signed in to, its account read (and named before a byte is sent), its folder found
 // or made. → { token, account, folder }
-async function openDrive(choose, signal) {
-  const token = await googleSignIn(choose);
+async function openDrive(choose, signal, silent = false) {
+  const token = silent ? await silentToken() : await googleSignIn(choose);
   const about = await gfetch(token, G + '/drive/v3/about?fields=user(displayName,emailAddress)', { signal });
   if (!about.ok) throw new Trouble('Google Drive did not say whose it is. Nothing was sent.', 'drive');
   const who = ((await about.json()).user || {}).emailAddress || '';
@@ -376,7 +389,7 @@ async function archiveRun(how, opts = {}) {
   const due = dueOf(team);
   if (!due.length) return;
   const ctl = new AbortController(), signal = ctl.signal;
-  const run = R = { on: true, how, n: due.length, i: 0, title: '', step: how === 'drive' ? 'Signing in to Google…' : 'Getting ready…', got: 0, of: 0, done: [], saved: [], skipped: [], freed: 0, account: '', error: '', ask: null, parts: 0, stop: () => ctl.abort() };
+  const run = R = { on: true, auto: !!opts.auto, how, n: due.length, i: 0, title: '', step: how === 'drive' ? 'Signing in to Google…' : 'Getting ready…', got: 0, of: 0, done: [], saved: [], skipped: [], freed: 0, account: '', error: '', ask: null, parts: 0, stop: () => ctl.abort() };
   const skip = (b, e) => { run.skipped.push({ id: b.id, title: titleOf(b), words: e.message, without: e.without || null }); tell(); };
   const step = (text, got = 0, of = 0) => { run.step = text; run.got = got; run.of = of; tell(); };
   tell();
@@ -402,7 +415,7 @@ async function archiveRun(how, opts = {}) {
   try {
     // The tap's own work first: the sign-in window, or the folder to save in, opens from the tap.
     let drive = null, folder = null;
-    if (how === 'drive') { drive = await openDrive(!!opts.choose, signal); run.account = drive.account; }
+    if (how === 'drive') { drive = await openDrive(!!opts.choose, signal, !!opts.auto); run.account = drive.account; }
     else if (canPickFolder()) { try { folder = await window.showDirectoryPicker({ id: 'vdex-archive', mode: 'readwrite' }); } catch (e) { if (e && e.name === 'AbortError') throw new Stopped(); throw e; } }
     step('Reading the chats of ' + plural(due.length, 'booking', 'bookings') + ' from the team’s server…');
     const rooms = new Map(); for (const b of due) { const room = await roomOfId(team, b.id); if (!room) throw new Trouble('This device does not hold the key to the chat of “' + titleOf(b) + '”. Nothing was deleted.', 'key'); rooms.set(b.id, room); }
@@ -520,6 +533,40 @@ async function estimate(team, due, draw) {
   if (team === T) draw();
 }
 
+/* ------------------------------------------- the team's archive rule (idea 23) ------------------------------------------- */
+const ruleOf = team => (team && team.archiveRule ? team.archiveRule() : { auto: false, months: BILLING.archiveMonths });
+const today = () => ymd(new Date());
+const autoNote = team => { const x = (team && team._) || {}; return (x.settings && x.settings.archAuto) || {}; };
+async function keepAuto(team, note) { const x = team._; if (!x || !x.db) return; x.settings = { ...(x.settings || {}), archAuto: note }; await x.db.put('meta', 'settings', x.settings).catch(() => {}); }
+let autoWatch = null, autoBusy = false;
+const autoOff = () => { if (autoWatch) { try { autoWatch(); } catch { /* gone */ } } autoWatch = null; };
+const autoSoon = () => { setTimeout(() => autoRun().catch(e => console.warn('org:', e)), 0); };
+// The automatic run: the admin's device, the rule on, something waiting, not yet today on this device, and Google
+// signed in without a window. A run that cannot sign in says so on the card (and tries again tomorrow, or at a tap).
+async function autoRun() {
+  const team = T;
+  if (autoBusy || !team || !team.can('admin') || (R && R.on) || !ruleOf(team).auto || !dueOf(team).length) return false;
+  if (autoNote(team).day === today()) return false;
+  autoBusy = true;
+  try {
+    let ok = true; try { await silentToken(); } catch { ok = false; }
+    await keepAuto(team, { day: today(), signIn: !ok });
+    if (!ok || team !== T) { tell(); return false; }
+    await archiveRun('drive', { auto: true });
+    return true;
+  } finally { autoBusy = false; }
+}
+// The rule on the admin's card: what it is, in words, and the two choices (each written to team:main at once).
+function ruleEls(team, rule, busy, redraw) {
+  const mo = plural(rule.months, 'month', 'months'), note = autoNote(team);
+  const words = rule.auto ? `Bookings are archived automatically ${mo} after they end, to your Google Drive, when this device opens the team.` + (note.signIn && note.day === today() ? ' Google Drive needs you to sign in again: tap Archive now, or sign in to Google in Settings.' : '') : `Bookings are archived ${mo} after they end, when you tap Archive now.`;
+  const save = async (auto, months) => { try { await team.admin.archiveRule({ auto, months }); redraw(); autoSoon(); } catch (e) { toast('The archive rule could not be saved. ' + wordsOf(e)); } };
+  const months = h('select', { 'aria-label': 'Archive bookings this long after they end', disabled: busy, onchange: e => save(rule.auto, Number(e.target.value)) }, KEEP.archiveMonths.map(m => h('option', { value: String(m), selected: m === rule.months }, plural(m, 'month', 'months') + ' after they end')));
+  const auto = h('input', { type: 'checkbox', checked: rule.auto, disabled: busy, onchange: e => save(e.target.checked, rule.months) });
+  return h('div', { class: 'org-arch-rules' }, h('p', { class: 'small org-arch-rule' }, words),
+    h('label', { class: 'small' }, 'Archive ', months), h('label', { class: 'small' }, auto, ' Archive automatically to my Google Drive'));
+}
+
 /* -------------------------------------------------------- the card -------------------------------------------------------- */
 // A booking the run left waiting: why, in words, and the way into its chat (where the admin can delete a message whose
 // file does not open, and see what came while it was being archived).
@@ -551,8 +598,10 @@ export function card(el, opts = {}) {
     box.hidden = !admin && !old.length;
     if (admin) {
       const on = !!(run && run.on), who = namedAccount();
+      const rule = ruleOf(T), mo = plural(rule.months, 'month', 'months');
       box.append(h('p', { class: 'org-arch-count' }, due.length ? `${plural(due.length, 'booking is', 'bookings are')} ready to archive.` : 'No booking is ready to archive.'),
-        h('p', { class: 'muted small' }, due.length ? 'They ended more than 12 months ago and have left the lists. Archiving saves each one as a zip file (the booking, its chat and its files) and, once that copy is confirmed, deletes its chat and files from the team’s server.' : 'A booking is ready 12 months after its last day. It then leaves the lists and waits here until you archive it.'));
+        h('p', { class: 'muted small' }, due.length ? `They ended more than ${mo} ago and have left the lists. Archiving saves each one as a zip file (the booking, its chat and its files) and, once that copy is confirmed, deletes its chat and files from the team’s server.` : `A booking is ready ${mo} after its last day. It then leaves the lists and waits here until it is archived.`),
+        ruleEls(T, rule, on, drawKept));
       if (due.length) {
         const sums = due.map(b => freed.get(roomIds.get(b.id))), all = sums.every(Boolean), total = all ? sums.reduce((n, f) => n + f.n, 0) : 0, more = all && sums.some(f => f.more);
         box.append(h('ul', { class: 'org-arch-list' }, due.slice(0, 5).map(b => h('li', { class: 'org-arch-item' }, h('b', null, titleOf(b)), h('span', { class: 'muted small' }, [b.client && b.title ? b.client : '', lastDay(b) ? 'ended ' + whenText(lastDay(b) + 'T12:00:00') : ''].filter(Boolean).join(' · ')))), due.length > 5 ? h('li', { class: 'muted small' }, `and ${due.length - 5} more`) : null));
@@ -563,7 +612,7 @@ export function card(el, opts = {}) {
               btn('Archive now', 'primary', () => archiveRun('drive', opts), { 'data-fk': 'org-arch-now' }),
               btn('Save to this device', 'ghost', () => archiveRun('device', opts), { 'data-fk': 'org-arch-device' }),
               who ? btn('Use another account', 'ghost small', () => archiveRun('drive', { ...opts, choose: true }), { 'data-fk': 'org-arch-other' }) : null),
-            h('p', { class: 'muted small' }, 'Nothing is archived until you tap, and nothing is deleted before its copy is confirmed.' + (canPickFolder() ? '' : ` On this device a large archive is saved in parts of ${sizeText(partSize(opts))}.`)));
+            h('p', { class: 'muted small' }, (ruleOf(T).auto ? 'Nothing is deleted before its copy is confirmed.' : 'Nothing is archived until you tap, and nothing is deleted before its copy is confirmed.') + (canPickFolder() ? '' : ` On this device a large archive is saved in parts of ${sizeText(partSize(opts))}.`)));
         }
       }
       if (run && (run.on || run.ask || run.error || run.done.length || run.kept || run.skipped.length)) {
@@ -584,7 +633,7 @@ export function card(el, opts = {}) {
             h('div', { class: 'org-actions' }, btn(one ? 'Yes, delete it from the team' : 'Yes, delete them from the team', 'danger', () => run.ask && run.ask.answer(true), { 'data-fk': 'org-arch-yes' }), btn('Not yet', 'ghost', () => run.ask && run.ask.answer(false), { 'data-fk': 'org-arch-no' })));
         }
         if (!run.on && !run.ask) {
-          if (run.done.length) live.append(h('p', { class: 'org-arch-done', role: 'status' }, `${plural(run.done.length, 'booking', 'bookings')} archived` + (run.how === 'drive' && run.account ? ` to ${run.account}’s Google Drive` : '') + (run.freed ? `: ${sizeText(run.freed)} of the team’s storage freed.` : '.')));
+          if (run.done.length) live.append(h('p', { class: 'org-arch-done', role: 'status' }, `${plural(run.done.length, 'booking', 'bookings')} archived` + (run.auto ? ' automatically, by the team’s rule,' : '') + (run.how === 'drive' && run.account ? ` to ${run.account}’s Google Drive` : '') + (run.freed ? `: ${sizeText(run.freed)} of the team’s storage freed.` : '.')));
           if (run.kept) live.append(h('p', { class: 'org-arch-kept', role: 'status' }, 'Nothing was deleted. The bookings wait here until their copy is confirmed.'));
           put(live, ...skippedEls(run, opts));
           if (run.error && !(run.kept && run.error === 'Stopped.')) live.append(h('p', { class: 'org-arch-bad', role: 'alert' }, run.error + (run.done.length || /Nothing was deleted|nothing was deleted/.test(run.error) ? '' : ' Nothing was deleted.')));
@@ -609,7 +658,7 @@ export function card(el, opts = {}) {
 }
 
 /* -------------------------------------------------- Download everything -------------------------------------------------- */
-const LIST_WORDS = { bookings: 'bookings', crew: 'crew', gear: 'equipment', kits: 'kits', venues: 'venues', insurance: 'insurance policies', logs: 'timecode logs', projectTemplates: 'job types', myRoles: 'crew roles' };
+const LIST_WORDS = { bookings: 'bookings', crew: 'crew', gear: 'equipment', kits: 'kits', venues: 'venues', insurance: 'insurance policies', logs: 'timecode logs', projectTemplates: 'job types', myRoles: 'crew roles', projects: 'projects', teamTemplates: 'team templates', availability: 'people\'s days', approvals: 'approvals', rateCards: 'rate cards' }; // (projects, teamTemplates: B4a; availability, approvals: B4b; rate cards: B4c)
 const SINGLE_WORDS = { templates: 'checklist templates', billing: 'invoice and quote settings', priceList: 'the price list' };
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
 // team.json: what this member holds, in the shape of a Vdex backup. A list of a page they do not have is left out
@@ -623,11 +672,14 @@ function teamJson(team, recs) {
     for (const [rid, body] of recs) {
       if (!rid.startsWith(kind + ':') || !body || typeof body !== 'object') continue;
       const money = MONEY_OF[kind] ? recs.get(MONEY_OF[kind] + ':' + rid.slice(kind.length + 1)) : null;
-      data[list].push(MONEY_OF[kind] ? joinMoney(kind, body, scopes.includes('money') ? money : null).record : body);
+      const rec = MONEY_OF[kind] ? joinMoney(kind, body, scopes.includes('money') ? money : null).record : body;
+      // (an item's value and price an older Vdex kept in its own record, before the team was marked: with Money only, as the page shows them)
+      if (kind === 'gear' && rec !== body && scopes.includes('money') && !(recs.get('team:main') || {}).gearVals) for (const f of MONEY_SPLIT.gear.fields) if (Object.prototype.hasOwnProperty.call(body, f) && !(money && Object.prototype.hasOwnProperty.call(money, f))) rec[f] = body[f];
+      data[list].push(rec);
     }
   }
   for (const [field, rid] of Object.entries(SINGLE_KIND)) { if (field === 'profile') continue; const body = recs.get(rid); if (body && typeof body === 'object' && scopes.includes(scopeOfKind(rid.split(':')[0]))) { data[field] = body; settings.push(field); } }
-  return { data, carried, settings, lacking: Object.keys(LIST_KIND).filter(l => !carried.includes(l)) };
+  return { data, carried, settings, lacking: Object.keys(LIST_KIND).filter(l => !carried.includes(l) && l !== 'rateCards') };   // (a personal Vdex has no rate cards to leave alone: B4c)
 }
 const EVERYTHING_README = (team, made, n, of, names) => {
   const j = made.json, can = j.carried.includes('bookings') || j.carried.includes('gear');
@@ -670,15 +722,17 @@ async function planEverything(team, server) {
   const json = teamJson(team, server.recs), inZip = uniquer(), chats = [], fileEntries = [];
   const bookings = new Map();
   for (const [rid, body] of server.recs) if (rid.startsWith('booking:') && body) { const room = await roomOfId(team, rid.slice(8)).catch(() => ''); if (room) bookings.set(room, body); }
+  for (const c of team.sharedChats ? team.sharedChats() : []) if (!bookings.has(c.room)) { const sb = team.shared().find(v => v.id === c.id); if (sb) bookings.set(c.room, sb); } // (a freelancer's or guest's: the bookings shared with them, B2)
   let messages = 0;
   for (const [room, msgs] of [...server.msgs].sort((a, b) => (a[0] === ROOM_GENERAL ? -1 : b[0] === ROOM_GENERAL ? 1 : a[0] < b[0] ? -1 : 1))) {
     if (!scopeOfRoom(room)) continue;
-    const b = bookings.get(room), title = room === ROOM_GENERAL ? 'General' : b ? ((lastDay(b) || '') + ' ' + titleOf(b)).trim() : 'A booking that was deleted (' + room.slice(2, 8) + ')';
+    const dept = room.startsWith('d.') && team.depts ? team.depts().find(d => 'd.' + d.id === room) : null; // a department's room (B2, idea 8)
+    const b = bookings.get(room), title = room === ROOM_GENERAL ? 'General' : room.startsWith('d.') ? 'Department ' + (dept ? dept.name : room.slice(2, 8)) : b ? ((lastDay(b) || '') + ' ' + titleOf(b)).trim() : 'A booking that was deleted (' + room.slice(2, 8) + ')';
     const base = fileName(title, 80), folder = inZip('files/' + base + '/').replace(/\/$/, ''), own = uniquer();
     const chat = chatOf(msgs, n => folder + '/' + own(n), title);
     chats.push(textEntry(inZip('chats/' + base + '.json'), chat.json)); fileEntries.push(...chat.files); messages += msgs.length;
   }
-  const members = team.members().map(m => ({ name: m.name, email: m.email, role: m.role, pages: m.pages, state: m.state })), archived = team.archived();
+  const members = team.members().map(m => ({ name: m.name, email: m.email, role: m.role, pages: m.pages, state: m.state, ...(m.depts && m.depts.length ? { departments: m.depts.map(id => ((team.depts ? team.depts() : []).find(d => d.id === id) || {}).name).filter(Boolean) } : {}) })), archived = team.archived();
   // The team's business details are a record like any other, so they are in the download; they are kept out of
   // team.json, where an import would put them in the place of the person's own.
   const profile = server.recs.get(SINGLE_KIND.profile);
@@ -776,8 +830,9 @@ export function everythingButton(opts = {}) {
 // start(): once the team is open. It loads the styles and nothing else: no run begins here.
 export async function start() {
   const team = space.current();
-  if (team !== T) { T = team; R = null; E = null; account = ''; gToken = null; freed.clear(); roomIds.clear(); }
+  if (team !== T) { T = team; R = null; E = null; account = ''; gToken = null; freed.clear(); roomIds.clear(); autoOff(); if (team) autoWatch = team.on('sync', () => autoSoon()); }
   await css();
+  autoSoon();
 }
 // waiting() → how many bookings wait for the admin to archive them (0 for a member): the Team tab's dot.
 export function waiting() { return T && T.can('admin') ? T.archiveDue().length : 0; }
@@ -785,7 +840,7 @@ export function waiting() { return T && T.can('admin') ? T.archiveDue().length :
 export function bannerText(b) {
   const last = b && typeof b === 'object' ? lastDay(b) : '';
   if (!last) return '';
-  const [y, m, d] = last.split('-').map(Number), due = new Date(y, m - 1 + BILLING.archiveMonths, d), today = new Date(); today.setHours(0, 0, 0, 0);
+  const [y, m, d] = last.split('-').map(Number), due = new Date(y, m - 1 + ruleOf(T).months, d), today = new Date(); today.setHours(0, 0, 0, 0);
   const days = Math.round((due - today) / 864e5);
   return days > 0 && days <= BILLING.archiveNoticeDays ? `This booking will be archived on ${dayText(due)}. It leaves the lists that day.` : '';
 }

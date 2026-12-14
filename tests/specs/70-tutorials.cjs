@@ -107,7 +107,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await menuClick(page, '#helpBtn'); await page.waitForSelector('.tour-card');
   await page.getByRole('button', { name: 'Other pages…' }).click(); await page.waitForSelector('.sheet');
   const names = await page.locator('.sheet .card.tap').allInnerTexts();
-  ok('chooser lists every page tutorial (sheet walkthroughs live behind the sheets’ own ?; the set-up walkthrough has its own button)', names.length === 19 && names.includes('Budget') && names.some(n => /Stripboard/.test(n)) && names.some(n => /a log/.test(n)) && names.some(n => /Timecode, start to finish/.test(n)) && names.some(n => /Quotes & invoices, start to finish/.test(n)) && !names.some(n => /Set up/.test(n)), names.join(', '));
+  ok('chooser lists every page tutorial (sheet walkthroughs live behind the sheets’ own ?; the set-up walkthrough has its own button)', names.length === 18 && names.some(n => /Stripboard/.test(n)) && names.some(n => /a log/.test(n)) && names.some(n => /Timecode, start to finish/.test(n)) && names.some(n => /Quotes & invoices, start to finish/.test(n)) && !names.some(n => /Set up/.test(n)), names.join(', '));
   ok('…with the two guides and the set-up walkthrough as buttons', (await page.locator('.sheet button:has-text("Quotes & invoices guide")').count()) === 1 && (await page.locator('.sheet button:has-text("set-up walkthrough")').count()) === 1);
   await page.locator('.sheet .card.tap', { hasText: 'A booking' }).click();
   await page.waitForSelector('.tour-card', { timeout: 10000 });

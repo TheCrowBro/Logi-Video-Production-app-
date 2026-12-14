@@ -35,6 +35,8 @@
       "invoice.html",
       "crew.html",
       "prompter.html",
+      "org-terms.html",
+      "org-privacy.html",
       "styles.css",
       "sw.js",
       "manifest.webmanifest",
@@ -47,7 +49,8 @@
       "desktop/licence.js",
       "desktop/ical-fetch.js",
       "desktop/licence-codes.js",
-      "desktop/licence-keys.json"
+      "desktop/licence-keys.json",
+      "desktop/org.json"
     ],
     "asar": true,
     "win": {

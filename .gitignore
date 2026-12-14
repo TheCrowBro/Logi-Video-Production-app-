@@ -3,7 +3,6 @@ node_modules/
 dist/
 tests/output/
 site/
-!/store/site/
 cloudflare/site/
 .wrangler/
 
