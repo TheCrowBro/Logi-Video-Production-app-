@@ -28,7 +28,7 @@ import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith, SEND, sendDefaults } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS, GEAR_READS } from './proto.js';   // Make smaller (§9.6.1)
-import { PLAN_READS, VALUE_READS, BUDGET_READS } from './proto.js';   // projects and templates (B4a, ideas 5 and 13), availability and approvals (B4b, ideas 2 and 3), rate cards (B4c, idea 7)
+import { PLAN_READS, VALUE_READS, BUDGET_READS, TB_READS, TB } from './proto.js';   // projects and templates (B4a, ideas 5 and 13), availability and approvals (B4b, ideas 2 and 3), rate cards (B4c, idea 7)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign, keepRows } from './split.js';
 import { merge3, MergeError } from './merge3.js';
@@ -53,13 +53,19 @@ const valuesReady = x => Object.values(x.state.members).every(m => m.state === '
 const VALS = MONEY_SPLIT.gear.fields;
 // …and the team's projects and templates (PLAN_READS; B4a, ideas 5 and 13; B4b: a person's days and approvals; B4c: rate cards)? Until then none is written: an older Vdex would refuse the kind.
 const PLAN_KINDS = ['project', 'ttpl', 'avail', 'appr', 'rcard'];   // (ttpl: the team's templates, with their money part, B4a idea 13)
+// When each of approve.more began to be needed (Team Budget: an expense claim made before claims needed approval is owed
+// back without a request; one made after is not, claims.js readable): kept while it stays, the time now when it is new.
+const moreAt = (was, more) => { const had = was && Array.isArray(was.more) ? was.more : [], at = was && was.moreAt && typeof was.moreAt === 'object' ? was.moreAt : {}; return Object.fromEntries(more.map(w => [w, had.includes(w) && Number(at[w]) > 0 ? Number(at[w]) : Date.now()])); };
 // Once the team's approval rule is set (team:main `approve`), a person's days and approvals stay writable when a device on
 // an older Vdex joins later (B4b review): it lists them as refused, as it would any kind it does not know, and the
 // team's approvals go on instead of stalling for everyone until that device updates. (t.apprReady; avail and appr only.)
 const plansKept = x => { const ap = (effOf(x, 'team:main') || {}).approve; return !!ap && Array.isArray(ap.what) && ap.what.length > 0; };
 // A member made a freelancer (B4b review): the server keys of their days and of the requests they asked, so the server
 // lets them go on writing those (cloudflare/org/fown.mjs), as records they made.
-const ownKeys = (x, mid) => [...x.ridKey].filter(([rid]) => rid === 'avail:' + mid || (rid.startsWith('appr:') && (effOf(x, rid) || {}).mid === mid)).map(([, k]) => k).slice(0, 200);
+const ownKeys = (x, mid) => [...x.ridKey].filter(([rid]) => rid === 'avail:' + mid || (rid.startsWith('appr:') && (effOf(x, rid) || {}).mid === mid) || (rid.startsWith('claim:') && (effOf(x, rid) || {}).mid === mid)).map(([, k]) => k).slice(0, 200);
+// …and Team Budget's kinds (TB_READS: a person's expense claims, the gear wish list and its money part, and the approvals of
+// over-budget shoots, claims, gear to buy and department budgets)? Until then none is written: an older Vdex would refuse them.
+const TB_KINDS = ['claim', 'gwish'];
 const plansReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= PLAN_READS));
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 // …and Team Budget's people costs (BUDGET_READS, §15.17)? Until then none is written: an older Vdex would refuse the kind.
@@ -188,7 +194,7 @@ function makeTeam(x) {
     // May an item's maintenance costs be written (gmoney, B3 idea 15)? Only once every admin's and member's device says it reads them.
     get gearReady() { return gearReady(x); },
     get valuesReady() { return valuesReady(x); },   // (an item's value and price may go to its money part; Archived needs no approval: approvals.js free)
-    get budgetReady() { return budgetReady(x); },   // (Team Budget's people costs may be written: §15.17)
+    get budgetReady() { return budgetReady(x); },   // (Team Budget's people costs, expense claims, the gear wish list and its approvals may be written: §15.17)
     get plansReady() { return plansReady(x); },   // (projects, templates, a person's days, approvals and rate cards may be written: B4)
     get apprReady() { return plansReady(x) || plansKept(x); },   // (a person's days and approvals once the rule is set: B4b review)
     get floor() { return x.floor || 0; },   // (the level the server holds writers to while anything needs approval, §15.15)
@@ -346,7 +352,7 @@ function makeTeam(x) {
       // beside their name and address, so each member is a write of its own).
       // What needs approval and who approves (B4b, idea 3: js/org/approvals.js): team:main `approve`, set only once every
       // device reads approvals (an older Vdex would not ask for them).
-      async approve({ who, what }) { if (!plansReady(x) && !plansKept(x)) throw new Error('Not every device in the team has the newest Vdex yet. Approvals can be set once they have.'); const was = (effOf(x, 'team:main') || {}).approve; write('team:main', { ...(effOf(x, 'team:main') || {}), approve: { who, what: [...what], since: was && was.since ? was.since : Date.now() }, updatedAt: Date.now() }); return true; },
+      async approve({ who, what, more }) { if (Array.isArray(more) && more.length && !budgetReady(x)) throw new Error('Not every device in the team has the newest Vdex yet. These approvals can be set once they have.'); if (!plansReady(x) && !plansKept(x)) throw new Error('Not every device in the team has the newest Vdex yet. Approvals can be set once they have.'); const was = (effOf(x, 'team:main') || {}).approve; write('team:main', { ...(effOf(x, 'team:main') || {}), approve: { who, what: [...what], ...(Array.isArray(more) && more.length ? { more: [...more], moreAt: moreAt(was, more) } : was && Array.isArray(was.more) && more === undefined ? { more: [...was.more], ...(was.moreAt ? { moreAt: { ...was.moreAt } } : {}) } : {}), since: was && was.since ? was.since : Date.now() }, updatedAt: Date.now() }); return true; },
       // Every item's value and price is in its money part now (an owner's decision; sync.js assemble moves them first): from
       // here on a value in an item's own record is one planted. Only an admin's device marks it, in the team's own record.
       async gearVals() { write('team:main', { ...(effOf(x, 'team:main') || {}), gearVals: Date.now(), updatedAt: Date.now() }); return true; },
@@ -499,6 +505,7 @@ function changed(x, t) {
   for (const [list, kind] of Object.entries(LIST_KIND)) {
     const scope = KINDS[kind], arr = Array.isArray(d[list]) ? d[list] : (d[list] = []), may = mayWriteKind(role, kind), into = MONEY_OF[kind], seen = new Set();
     if (!scopes.includes(scope) || !x.ring[scope]) { if (arr.length) back = true; continue; } // a page this member lacks (or has no key for yet) stays empty
+    if (TB_KINDS.includes(kind) && !budgetReady(x)) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them: Team Budget)
     if (PLAN_KINDS.includes(kind) && !plansReady(x) && !(plansKept(x) && (kind === 'avail' || kind === 'appr'))) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them, B4; a person's days and approvals stay writable once the rule is set)
     if (BUDGET_KINDS.includes(kind) && !budgetReady(x)) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them, §15.17)
     for (let i = 0; i < arr.length; i++) {
@@ -508,6 +515,8 @@ function changed(x, t) {
       if (x.raw.get(rid) === raw) continue;                                           // untouched since it was last looked at
       if (!may) { back = refused = true; continue; }
       if (kind === 'avail' && rec.id !== x.mid() && role !== 'admin') { back = refused = true; continue; }   // (a person's days are theirs, or an admin's to mark for them: B4b)
+      if (kind === 'claim' && ((rec.mid !== x.mid() && role !== 'admin') || !rec.id.startsWith(rec.mid + '.'))) { back = refused = true; continue; }   // (a claim is its claimant's, or an admin's to mark paid: Team Budget)
+      if (kind === 'appr' && TB.approve.includes(rec.what) && !budgetReady(x)) { back = true; continue; }   // (an approval an older Vdex would refuse: Team Budget)   // (a claim is its claimant's, or an admin's to mark paid: Team Budget)
       if (kind === 'booking' && x.apprGate) { const fixed = x.apprGate(rec, x.raw.has(rid) ? JSON.parse(x.raw.get(rid)) : null); if (fixed) { arr[i] = rec = fixed; raw = JSON.stringify(rec); back = true; } }   // (a stage that needs approval: B4b, js/org/approvals.js)
       if (has(FOREIGN, kind) && x.raw.has(rid)) { const fixed = foreign(kind, rec, JSON.parse(x.raw.get(rid)), scopes); if (JSON.stringify(fixed) !== raw) { arr[i] = rec = fixed; raw = JSON.stringify(rec); } }
       const parts = into ? split(kind, rec) : { core: rec, money: null };
@@ -526,7 +535,7 @@ function changed(x, t) {
     }
     for (const rid of [...x.raw.keys()]) {                                             // what is on the list no more was deleted
       if (kindOf(rid) !== kind || seen.has(rid)) continue;
-      if (!may || (kind === 'avail' && rid !== 'avail:' + x.mid() && role !== 'admin')) { back = refused = true; continue; }
+      if (!may || (kind === 'avail' && rid !== 'avail:' + x.mid() && role !== 'admin') || (kind === 'claim' && role !== 'admin' && !rid.startsWith('claim:' + x.mid() + '.'))) { back = refused = true; continue; }
       note(rid, kind, null); x.raw.delete(rid);
       if (into && money) { const mrid = into + ':' + rid.slice(kind.length + 1); if (x.ridKey.has(mrid) || x.local.has(mrid)) note(mrid, into, null); }
     }

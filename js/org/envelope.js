@@ -179,6 +179,8 @@ export async function openRecord(item, ctx) {
   if (parts.kind === 'ttpl') await makerOk(inner, w, h.gone, await ctx.held(item.k));                // 4 (B4a: a template's maker)
   if (parts.kind === 'avail' && parts.id !== w.mid && w.role !== 'admin') no('writer', 'a person\'s days are written by them, or by an admin'); // 4 (B4b)
   if (parts.kind === 'appr' && w.role === 'freelancer' && (h.gone || !isObj(inner.body) || inner.body.mid !== w.mid)) no('writer', 'a freelancer writes only their own requests'); // 4 (B4b)
+  // (Team Budget) A claim's id begins with its claimant's member id: only they, or an admin (to mark it paid), write or delete it.
+  if (parts.kind === 'claim' && ((!h.gone && (!isObj(inner.body) || !parts.id.startsWith(inner.body.mid + '.'))) || (w.role !== 'admin' && !parts.id.startsWith(w.mid + '.')))) no('writer', 'a claim is written by its claimant, or by an admin'); // 4
   if (!w.fits) differs('writer', 'head', inner.by);                                                   // 4
   if (!(inner.ver > (Number(await ctx.floor(item.k)) || 0))) no('replay', 'not newer than what this device has seen'); // 6
   const held = await ctx.held(item.k);

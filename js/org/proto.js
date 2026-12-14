@@ -115,6 +115,9 @@ export const KINDS = freeze({
   appr: 'team',        // appr:<id>    an approval asked for, and each step of it signed (B4b, idea 3; PLAN_READS)
   rcard: 'money',      // rcard:<id>    a rate card: day, half day, hour, overtime and kit fee per role, item or category (B4c, idea 7; PLAN_READS)
   tpay: 'money',       // tpay:<id>     Team Budget: a salary, retainer, payroll extra or running cost an admin typed in (§15.17; BUDGET_READS)
+  claim: 'team',       // claim:<id>    a person's expense claim: who and when for everyone with the team's key; what, how much and its receipts sealed for them and the Money holders (Team Budget, TB_READS)
+  gwish: 'gear',       // gwish:<id>    an item on the team's gear wish list, without its money (Team Budget, TB_READS)
+  gwmoney: 'money',    // gwmoney:<gwish id> its price and what was set aside for it (Team Budget, TB_READS)
   policy: 'insurance', // policy:<id>
   log: 'tcnotes',      // log:<id>   a timecode log with its notes and script
 });
@@ -124,7 +127,7 @@ export const scopeOfRid = rid => scopeOfKind(String(rid).split(':')[0]);
 // Kinds only an admin's device may write (the server cannot read a kind: every reader checks this, §8.3).
 export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist', 'rcard', 'tpay']); // (rcard: the team's rate cards, B4c; tpay: Team Budget's people costs, §15.17)
 // The store's lists and settings, and the kind each becomes (js/store.js blank()).
-export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', projects: 'project', teamTemplates: 'ttpl', availability: 'avail', approvals: 'appr', rateCards: 'rcard', teamPay: 'tpay' }); // (projects, teamTemplates: the team's only, B4a; availability, approvals: B4b; rateCards: B4c)
+export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', projects: 'project', teamTemplates: 'ttpl', availability: 'avail', approvals: 'appr', rateCards: 'rcard', teamPay: 'tpay', claims: 'claim', gearWishes: 'gwish' }); // (projects, teamTemplates: the team's only, B4a; availability, approvals: B4b; rateCards: B4c; teamPay, claims, gearWishes: Team Budget)
 export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:main', priceList: 'pricelist:main', profile: 'team:profile' });
 // Money split out of a record (§8.2). `fields` leave the core record; `rows` name the fields that leave each row of a
 // list inside it (matched by the row's id).
@@ -133,6 +136,7 @@ export const MONEY_SPLIT = freeze({
   crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
   gear: { into: 'gmoney', fields: ['value', 'price'], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost; an owner's decision: the item's replacement value and what it was bought for, VALUE_READS)
   ttpl: { into: 'tmoney', fields: ['quote', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'] } }, // (B4a, idea 13: what a template carries of a booking's money)
+  gwish: { into: 'gwmoney', fields: ['price', 'saved', 'hire'], rows: {} }, // (Team Budget: a wished-for item's price, what is set aside for it, and what hiring one costs a day)
 });
 // Fields that never leave the device for a team (§8.2 does the same for money, to a key of its own): a person's
 // emergency contact is for whoever keeps their card on their own phone. split() leaves them out of what is sealed and
@@ -161,7 +165,7 @@ export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' |
 // …but a freelancer who holds the team's key (its chat) writes their own days and asks for time off (B4b, ideas 2 and 3):
 // only these kinds, only their own (an avail record is its person's: envelope.js; the server keeps a freelancer to the
 // records it made: team.mjs `fown`).
-export const FREELANCER_KINDS = freeze(['avail', 'appr']);
+export const FREELANCER_KINDS = freeze(['avail', 'appr', 'claim']); // (claim: their own expense claims, Team Budget)
 export const mayPost = role => role === 'admin' || role === 'member' || role === 'freelancer';
 // A device says in its own record (`dev:` `reads`) what it reads: FILE_READS, then this (roles and shares, B2).
 export const ROLE_READS = 2;
@@ -199,6 +203,12 @@ export const BUDGET_READS = 7;
 // planning rate, on a line of its own, never added to what a client is charged (an admin may set 0 to bufferMax); a
 // region's figure is old (a warning) after staleMonths; what a pay record is (`type`) and how often it is paid (`every`).
 export const TBUDGET = freeze({ buffer: 2, bufferMax: 20, staleMonths: 12, pay: ['salary', 'retainer', 'extra', 'overhead'], every: ['week', 'month', 'year', 'once'], name: 80, overrides: 300, currencies: 30 });
+// …then this (Team Budget): a person's expense claims (`claim:<id>`), the team's gear wish list (`gwish:<id>`, with its money
+// part `gwmoney:<id>`), and the approvals of over-budget shoots, claims, gear to buy and department budgets (appr `what`
+// TB.approve). An older Vdex refuses a kind it does not know, and an approval of a kind it does not know, so none is
+// written until every admin's and member's device of the team says it reads them (space.js budgetReady). Raises no floor:
+// APPR_READS stays as it is.
+export const TB_READS = BUDGET_READS;   // (the same level as Team Budget's people costs: one step for the whole section)
 export const floorFor = approve => (approve && Array.isArray(approve.what) && approve.what.length ? APPR_READS : 0);
 // A project's statuses (B4a, idea 5), and the colours it may be given (drawn beside its name; never its only sign).
 // What a team template is made of (B4a, idea 13): a whole booking, or only its call sheet, gear list, shot list or schedule.
@@ -211,6 +221,12 @@ export const AVAIL = freeze({ kinds: ['unavailable', 'hold', 'available', 'off']
 // the amount of `costs` is money: billing:main `approveOver`), who approves (`who`: any admin, or the department's lead,
 // team:main depts[].lead), and the steps of one, each signed by its writer's device (SIGN.appr).
 export const APPROVE = freeze({ what: ['confirm', 'timeoff', 'costs', 'gear'], who: ['admin', 'lead'], ops: ['ask', 'yes', 'no', 'withdraw'], note: 500, steps: 50 });
+// Team Budget, the parts of track tb2 (js/org/claims.js, js/org/wishes.js, js/org/tb-cards.js): what else may need
+// approval (team:main approve.more: an older Vdex lets a field it does not know through, so the B4b rule it reads stays as
+// it was), how much a claim holds (receipt photos shrunk to `photoEdge` pixels on the long side, at most `photos` of them
+// and `photoBytes` each once shrunk), who reads a claim's sealed part (a box for each device of the claimant and of each
+// Money holder, at most `boxes`), and when a manager is told about a budget (`warn`: the share of it spent).
+export const TB = freeze({ approve: ['overbudget', 'claim', 'gear-buy', 'dept'], cats: ['Travel & mileage', 'Food', 'Gear', 'Hire', 'Software & subscriptions', 'Media & storage', 'Fees', 'Other'], what: 300, note: 1000, photos: 3, photoEdge: 1200, photoBytes: 220 * 1024, boxes: 60, warn: 0.8, keepDays: 730, wishes: 500, magic: 'vdex-org claim v1' });
 // A rate card (B4c, idea 7: js/org/rates.js): what each row prices (a crew role by its name, an equipment item by its id,
 // or a category of equipment by its name), the rates a row may carry (day, half day, hour, overtime hour, kit fee), and
 // how much a card holds. One card is the team's default; others name the clients they are for.

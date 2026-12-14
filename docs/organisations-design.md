@@ -4131,6 +4131,64 @@ Specs: 330 (the kind, the settings, the gate, on real devices), 331 (the sums), 
 card on real devices, with 320 and 360px in Large and Extra large text, 44px targets, labels, the keyboard and
 contrast in both schemes), 134 (the drum), 80 (`team-budget`).
 
+#### Claims, the gear wish list, approvals and the managers' cards (track tb2)
+
+Built beside track tb1's part of §15.17 (the section on the drum, its settings, shoot budget lines, people's costs and
+`js/org/tbudget.js`). tb2 calls tb1's `shootBudget(db, b)`, `teamCost(db, span)`, `totals(db, span, by)` and
+`taxFor(team, region, kind)` by those names when the module is there, with plain stand-ins until then
+(`tb-cards.js calcs()`, `useCalcs()`), and puts its managers' cards into the section through the shell's `tb-cards`
+hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money key, or sealed for Money holders.
+
+- **Older devices** (`proto.js TB_READS`, 7). Claims (`claim:`), wish-list items (`gwish:` with `gwmoney:`) and the new
+  approvals are written only once every admin's and member's device says it reads 7 (`space.js budgetReady`,
+  `t.budgetReady`; `TB_KINDS` are put back otherwise). The new approval kinds live in team:main `approve.more`
+  (`TB.approve`: 'overbudget', 'claim', 'gear-buy', 'dept'), which an older Vdex lets through unread, so the B4b rule it
+  reads is unchanged and the floor stays `APPR_READS` (`floorFor` reads `approve.what` only).
+- **Expense claims** (`js/org/claims.js`, spec 340). `claim:<mid>.<id>` under the team's key: `{ id, mid, at, ct, box,
+  by, updatedAt }`. `ct` is AES-GCM under a key of its own (aad: `TB.magic`, the team, the claim) holding `{ mid, c: {
+  what, cat, date, amount, currency, note, dept, photos }, sig, paid }`; `box` seals that key (`keys.js sealFor`) for
+  each device of the claimant and of every Money holder (admins; members with the Money page), at most `TB.boxes`, the
+  claimant's own devices first.
+  The claimant's device signs the claim (`t.apprSign` with `a: 'claim:<id>'` and `sub.what: 'claim-body'`, over the
+  content's hash), and an admin's "paid" is signed likewise (`'claim-paid'`), so an amount changed afterwards no longer
+  checks. Writers: the id begins with the claimant's member id; `envelope.js` refuses any other writer except an admin
+  (who marks it paid); `space.js changed()` puts such an edit back first. A freelancer in the team's chat claims their own
+  (`FREELANCER_KINDS`; the server's `fown` keeps them to the records they made). Photos: at most `TB.photos`, shrunk to
+  `TB.photoEdge` pixels and `TB.photoBytes`, sealed as their bytes after the claim's JSON (a 0x01, the JSON's length, the
+  JSON, the photos), so `ct` stays within the claim's shape and `LIMITS.recordSealed`. When who holds Money changes (or a device is added or removed), the
+  claimant's device or an admin's seals the claim again under a new key (`reseal`), so one who lost Money reads no later
+  version. Approval (`approve.more` 'claim'): `appr` `what: 'claim'`, `ref`: the claim; it names no amount. Approved
+  (or none needed), it is owed back (none needed: claimed, by its signed time, before `approve.moreAt.claim`, when the rule
+  began to need it; a claim whose ask never went through shows Needs approval, and its claimant asks); an admin marks it paid; To pay back lists it by person and currency.
+- **Who decides a money approval** (`approvals.js mayDecide`): 'overbudget', 'claim', 'gear-buy' and 'dept' only by one
+  who holds Money (an admin, or a member with Money who is the department's lead where leads approve). A department's
+  budget ('dept', `ref`: the department) is decided by its lead when the lead holds Money and did not set it themselves; otherwise by another admin.
+- **The gear wish list** (`js/org/wishes.js`, spec 341). `gwish:<id>` under the Equipment key (name, why, category,
+  priority, wanted by, who asked, their department, its approval, state, the item bought); price, set aside and a day's
+  hire in `gwmoney:<id>` (`MONEY_SPLIT.gwish`). Buying asks where `approve.more` has 'gear-buy'; "Bought it" refuses
+  until approved (a request counts only when it is 'gear-buy' for that wish), then adds the item to Equipment with `purchased` and (with Money) `value` and `price`, which go to its
+  money part as every item's do. Rent or buy: a year's hire of a matching item (rentals by name, and budget lines in a
+  hire category that are not one of those rentals, `src` 'hire:<id>') across shoots that are not cancelled, against the price, with the days of hire that pay for it.
+  Replacement: items older than billing:main `replaceYears` (5 by default) or retired.
+- **The managers' cards** (`js/org/tb-cards.js`, spec 342), only on a device with Money: a quote from a shoot's budget
+  (each planned line, and each hired person not already a line of it (`src` 'person:<id>', from Fill from booking), with the markup; a missing rate from the client's rate card; the tax is the
+  client's real rate from the card, else the region's sales tax from tb1's `taxFor(…, 'sales')`, else the team's own;
+  the buffer is never added; the deposit asked for is words and `depositAsk` on the quote); shoots at 80% of their budget
+  or over, an overspend asking for approval once, from the device that wrote the change (its money part is waiting to be
+  sent from there, or that device wrote the version held), and again once costs pass what was approved
+  (`budget.overOk: { appr, upTo, salt }` in the booking's money part; the request names no amount, only `want`: a hash of
+  the shoot, `upTo` and `salt`, which every step signs, so only a request for this shoot's overspend counts and an amount
+  raised after the decision asks again); department budgets in
+  billing:main `deptBudgets` (amount, per month, quarter or year), spend = the department's people's approved or paid
+  claims + gear bought from the wish list that they asked for + their share of tb1's `teamCost` by person; alerts at
+  `TB.warn` (80%) and over as the device's own notices (`tb:shoot:…`, `tb:dept:…`) for admins (every shoot and
+  department) and a department's lead with Money (their department), never email (worked out by the shell after each
+  change and sync on a device with Money, Team Budget open or not, as is a shoot's own request for its overspend); the week's card (new costs: shoots
+  dated in the week and claims made in it; shoots over budget; the tax to set aside from tb1's `totals`).
+- Disclosed in org-privacy.html (`claims`, `gear-wishes`, `tb-managers`; spec 80). No server change: nothing new is
+  stored there beyond records, and a freelancer's claims count in the `fown` rows they already have (at most 200), so
+  §16.3 does not change.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas

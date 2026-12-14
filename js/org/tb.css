@@ -1,0 +1,22 @@
+/* Team Budget, the cards of track tb2 (js/org/claims.js, js/org/wishes.js, js/org/tb-cards.js): expense claims, the gear
+   wish list, department budgets, shoots over budget, the week's card, rent or buy and quotes. Rows wrap at 320px wide;
+   every button is 44px at least; state is said in words, never by colour alone; both schemes and larger text. */
+.org-tb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.org-tb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; overflow-wrap: anywhere; }
+.org-tb-row > span:first-child { flex: 1 1 12rem; min-width: 0; }
+.org-tb-amt { font-variant-numeric: tabular-nums; font-weight: 600; }
+.org-tb-state { font-size: .9em; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line, rgba(127,127,127,.45)); }
+.org-tb-waiting, .org-tb-warn { border-color: rgba(217, 130, 43, .8); }
+.org-tb-declined, .org-tb-over { border-color: rgba(192, 57, 43, .8); }
+.org-tb-owed, .org-tb-paid, .org-tb-ok { border-color: rgba(46, 157, 106, .8); }
+.org-tb-list .btn, .org-tb-form .btn, .org-tb-claims .btn, .org-tb-card .btn, .org-tb-view .btn { min-height: 44px; min-width: 44px; }
+.org-tb-form input, .org-tb-form select, .org-tb-form textarea { min-height: 44px; max-width: 100%; }
+.org-tb-pair { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.org-tb-pair .field { flex: 1 1 8rem; min-width: 0; }
+.org-tb-photo { display: block; max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line, rgba(127,127,127,.35)); }
+.org-tb-more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.org-tb-bar { display: block; height: 10px; border-radius: 5px; background: var(--line, rgba(127,127,127,.25)); overflow: hidden; margin: 4px 0; flex: 1 1 100%; }
+.org-tb-bar > span { display: block; height: 100%; background: var(--accent, #3b6fd8); }
+.org-tb-bar.org-tb-over > span { background: #c0392b; }
+.org-tb-bar.org-tb-warn > span { background: #b8620f; }
+.org-tb-card h3 { margin-top: 12px; }

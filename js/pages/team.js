@@ -69,6 +69,8 @@ export const team = {
       outside() ? null : templateSlot(T, offs),
       availSlot(T, offs),
       apprSlot(T, offs),
+      claimSlot(T, offs),   // (Team Budget: expense claims, everyone's own; not a guest's)
+      outside() ? null : wishSlot(T, offs),   // (Team Budget: the gear wish list, with Equipment)
       outside() ? null : rateSlot(T, offs),   // (B4c: rate cards, only with Money)
       outside() ? null : numberSlot(T, offs),   // (B4c: quote and invoice numbers, the admins')
       feedSlot(T, offs),   // (B4c: my calendar feed, everyone's own: a freelancer's and a guest's too)
@@ -165,6 +167,20 @@ function availSlot(T, offs) {
 function apprSlot(T, offs) {
   const el = h('div', { class: 'org-appr-slot', 'data-part': 'approvals' });
   if (T.me.role !== 'guest') import('../org/approvals.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Expense claims (Team Budget: js/org/claims.js), fetched only when the Team page opens; not for a guest.
+function claimSlot(T, offs) {
+  const el = h('div', { class: 'org-claim-slot', 'data-part': 'claims' });
+  if (T.me.role !== 'guest') import('../org/claims.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// The team's gear wish list (Team Budget: js/org/wishes.js), fetched only when the Team page opens; with Equipment.
+function wishSlot(T, offs) {
+  const el = h('div', { class: 'org-wish-slot', 'data-part': 'wishes' });
+  if (T.can('gear')) import('../org/wishes.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 
