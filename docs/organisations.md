@@ -499,6 +499,21 @@ they wait for it to open.
   team**): every feed is then deleted from the team's server at once, no one can turn one on, and each person's card
   says the team's admin has turned calendar links off. Allow them again and each person may turn theirs on again;
   none comes back by itself.
+- **Budget** (on the team's drum after Insurance, for those with Money): the team's money in one place, worked out on
+  each device (the server never sees an amount). An admin sets the team's tax region in **Finance settings** (US states
+  and DC, the UK with Scotland apart, the EU's 27, Canada, Australia) and the **buffer**, 2 percentage points unless
+  changed: an extra set-aside on its own line, never added to a client's bill. An admin can type the team's own rate
+  for any region; a rate more than 12 months old is pointed out. A shoot can have a region of its own (the booking's
+  **Shoot budget** card), and a new quote or invoice is offered that region's real VAT, GST or sales tax (a rate
+  card's tax still comes first). The section shows the company overview, each shoot against its budget with its
+  margin after tax and buffer, the cost of the team (crew day rates from the rate cards times the days booked, plus
+  the salaries, retainers, payroll extras and running costs an admin types in under **+ Pay or running cost**, plus the
+  team's plan, seats and storage), totals by project, client and department, a forecast from confirmed bookings, a
+  **What if…** that saves nothing, and **Reports for the accountant** (profit and loss by month, project, client and
+  department; the tax reserve; the cost of the team; the equipment's value), printed or saved as a spreadsheet.
+  Amounts in another currency are kept apart unless an admin types an exchange rate in. Members with Money read it
+  all; only admins change it. Pay can be typed in once every device in the team has the newest Vdex. Every figure is
+  a planning estimate, not tax advice.
 - **Remove and hand over.** On a member's sheet, the admin can take someone out in one step: their place on every open
   booking goes to the member you choose, then they are removed with every device, and the keys they
   held change. A short summary says what was done. If it is interrupted, run it again: it finishes what is left.

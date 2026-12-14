@@ -4069,6 +4069,65 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   no Turn on, and the device forgets the address (its watcher too, on `feeds-off`). Allowed again, nothing comes back
   by itself: each person turns theirs on again if they want to.
 
+### 15.17 Team Budget (the owner's request, December 2026)
+
+The personal Budget section (`js/pages/budget.js`, `js/budget-calc.js`, specs 300 to 303) gets a team version on the
+team's drum, after Insurance: **Budget** (`TEAM_TABS`), drawn by `js/org/tbudget-ui.js` from the sums in
+`js/org/tbudget.js` (spec 331, a made-up company in `tests/fixtures/tbudget-db.cjs`) and the dated tax table in
+`js/org/tax-regions.js` (spec 320). All of it is loaded with `import()`, so nothing is added at start-up (spec 50 and
+spec 134's BASE are unchanged). It shows only to those with the Money page (`shell.js` `budgetFor`); a link there
+without it says Budget isn't part of their pages. Everything is worked out on the device; the server sees no amount
+and no new table or route was added (§16.3 is unchanged).
+
+- **Where the figures live.** Pay and running costs an admin types in are a kind of their own, `tpay:<id>` (`KINDS.tpay =
+  'money'`, `ADMIN_KINDS`, `db.teamPay`): a salary, retainer, payroll extra or overhead (`TBUDGET.pay`), its amount,
+  how often (`TBUDGET.every`: week, month, year, once), from and to dates, currency, and optionally the crew card,
+  tax region, department and project it is for. The team's finance settings are `tfin` in the billing settings
+  (`billing:main`, Money): the team's region, its buffer (`TBUDGET.buffer`, 2 percentage points by default, at most
+  `bufferMax`), `fed` (a US state adds the federal rate), the admins' own rates for any region (`over`: an income
+  rate and a sales rate, each dated) and typed exchange rates (`fx`, at most `TBUDGET.currencies`). A shoot's lines
+  (category, planned, actual) and its own region, contingency, department and currency are in the booking's budget
+  (`bmoney`, Money). `shape.js` checks all three.
+- **Older devices.** An older Vdex refuses a kind it does not know, so `tpay` is written only once every device of the
+  team reads `BUDGET_READS` (7; `team.budgetReady`), and `space.js` puts back a pushed one until then; the section
+  says so to the admin. The new fields in `billing:main` and `bmoney` are let through by an older build, which keeps
+  them. `APPR_READS` stays where it was.
+- **Region tax (`taxFor(team, region, kind)`).** Income: the region's rate for setting aside, with the buffer on a line
+  of its own (`total = rate + buffer`). Sales: the VAT, GST or sales tax a client is charged, never with the buffer.
+  A shoot's region wins over a crew member's (`tpay.region`), which wins over the team's. An admin's own rate for a
+  region (`over`) replaces the table's and is dated the day it is typed. A rate whose date is more than exactly 12
+  months old (`TBUDGET.staleMonths`) is warned of, wherever it shows. A new quote or invoice of a team booking asks
+  `logiHook('rate-doc', …)`: a rate card's tax still comes first (§15.16), else the shoot's or the team's region gives
+  its real sales rate and label (`docTax`), still editable. Always "a planning estimate, not tax advice".
+- **A shoot (`shootBudget(db, b)`).** Planned against actual by line, plus the booking's crew at their rate cards' day
+  rates (`rates.js` `personRate`) times its days, for crew with no line of their own; salaried people (a `tpay`
+  salary or retainer on their crew card) are not costed by the day as well. Contingency on top of the plan. Money in
+  is the paid or invoiced amount before the client's tax, else the accepted quote. Margin, tax set aside, buffer and
+  what is left after both. Shown on the booking (`bookingCard`, after its own Budget, through the 'booking' hook) and
+  in the section, over-budget shoots marked.
+- **The cost of the team (`teamCost(db, span)`).** Crew day rates times booked days, plus each `tpay` record spread
+  over the days of the period it covers, plus the running costs alongside: the team's plan at list prices in USD
+  (`BILLING`, seats) and storage add-ons (`ADDON`: 50 GB $50, 200 GB $200, 1000 GB $2000 a year), only while paid; by
+  person, shoot and month.
+- **Totals (`totals(db, span, by)`).** By month, project, client, department or shoot: money in, costs, profit, tax,
+  buffer, after; what is invoiced and unpaid, overdue, quoted. The company overview is the same for the whole period
+  (this month, a calendar year or all time), with bars by month.
+- **Currencies.** Amounts are summed per currency and kept apart; a currency counts into the team's own only with an
+  exchange rate an admin typed in (`fx`), and what has none is listed apart. Nothing is fetched.
+- **Forecast (`forecast(db, { months })`).** Confirmed to Delivered bookings still to come, with their quotes and
+  crew costs, and pay from today, month by month.
+- **What if (`whatIf(db, span, w)`).** The period again with prices, crew rates or pay changed by a percentage, more
+  shoots at a given income and cost, more running costs or another buffer. Nothing is saved.
+- **Reports for the accountant (`report(db, kind, span)`, `reportCsv`).** Profit and loss by month, project, client and
+  department, the tax reserve, the cost of the team and the gear's value (B3c's values, §15.12): on screen, printed
+  (`printElement`) and as CSV, each with its period and currency. Money only.
+- **For other parts.** tb2's cards (claims, the gear wish list, department budgets) are added through `addCards(fn)` or
+  the window event `tb-cards` (`detail: { team, el, ctx }`), drawn for every member who can open the section.
+
+Specs: 330 (the kind, the settings, the gate, on real devices), 331 (the sums), 332 (the section and the booking's
+card on real devices, with 320 and 360px in Large and Extra large text, 44px targets, labels, the keyboard and
+contrast in both schemes), 134 (the drum), 80 (`team-budget`).
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -5835,3 +5894,24 @@ unpressed(draw)                                       // draws now, or once the 
 
 `unpressed` is new in a personal module, so `tools/compat-any.mjs` lists it as newer than the last release
 (`NEWER: { 'js/util.js': ['unpressed'] }`); that entry needs the lead's yes (§22.5).
+
+### 25.27 `js/org/tbudget.js` and `js/org/tbudget-ui.js` (Team Budget, §15.17)
+
+The sums, for the section and for the other parts of Team Budget (claims, the gear wish list, department budgets).
+`db` is the team's store (`O.store.db` in a team); every amount is in the team's own currency unless it says
+otherwise; `opts` (optional) is `{ now, buffer, region, ... }` and is how a caller passes today's date in a test.
+
+```js
+taxFor(db, region, kind, opts)  // (db, or a team: its db) kind 'income' → { code, name, rate, buffer, total, effective, source, overridden, stale } | null
+                                // kind 'sales'  → { code, name, label, rate, buffer: 0, total, effective, stale } | null
+                                // region '' is the team's own (tfin.region); the buffer is never on 'sales'
+docTax(db, b)                   // → { values: { taxRate, taxLabel }, region, stale } | null  (a new quote or invoice)
+shootBudget(db, b, opts)        // → { lines, crew, crewCost, planned, contingency, budgeted, actual, forecast, quoted, invoiced,
+                                //     income, margin, tax, buffer, after, over, region, sales, dept, currency }
+teamCost(db, span, opts)        // span { from, to } (ISO days) → { crew, pay, running, total, days, people, shoots, months }
+totals(db, span, by, opts)      // by '' | 'month' | 'project' | 'client' | 'dept' | 'shoot' → { income, costs, profit, tax, buffer,
+                                //     after, owed, apart, region, groups? }
+forecast(db, { months, now })   // whatIf(db, span, w, opts)   report(db, kind, span, opts)   reportCsv(rep, { cell, text }, f)
+TBUDGET, BUDGET_READS           // js/org/proto.js: the limits and the reads level (7) a new kind of Team Budget uses
+addCards(fn)                    // tbudget-ui.js: fn(team, el, ctx) draws a card into the section; also window 'tb-cards'
+```
