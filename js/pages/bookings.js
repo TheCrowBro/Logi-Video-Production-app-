@@ -227,7 +227,7 @@ function detail(go) {
     gearOn && gear.length > 0 && { ico: '＋', label: 'Save as kit', sub: 'This equipment as a kit for next time', onclick: () => editKit({ name: b.title, description: '', gear: b.gear, gearQty: b.gearQty || {}, notes: '' }) },
     can('admin') && { ico: '📐', label: 'Save as template', sub: 'Start future jobs from this one', onclick: () => saveBookingAsTemplate(b, t => t && toast(`Saved as the “${t.name}” template`)) },
     templateById(b.type) && { ico: '↻', label: 'Apply template items', sub: 'Add what the job type’s template still has', onclick: () => { const n = applyTemplateExtras(b.id, templateById(b.type)); toast(n ? `${n} item${n === 1 ? '' : 's'} added from the template` : 'Nothing missing from the template'); } },
-    gearOn && { ico: '📦', label: 'Equipment page', sub: 'All your equipment and kits', onclick: () => window.logiGo(2) },
+    gearOn && { ico: '📦', label: 'Equipment page', sub: 'All your equipment and kits', onclick: () => window.logiGo('gear') },
   ], { name: 'More booking tools', fk: 'bk-detail-more' });
 
   const stake = b.stakeholders || [], hires = hiredPeople(b), crewN = can('crew') ? crew.length : count(b, 'crew');

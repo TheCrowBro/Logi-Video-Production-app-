@@ -1031,13 +1031,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     await page.locator('#page [role=radiogroup] [role=radio]').first().focus(); await page.keyboard.press('ArrowDown'); await sleep(450);
     const radio = { page: await page.evaluate(() => window.logiPage()), second: await page.evaluate(() => document.activeElement === document.querySelectorAll('#page [role=radiogroup] [role=radio]')[1]) };
     ok('on the Me page’s tabs, Equipment’s Items / Kits and the colour themes, an arrow key moves the focus to the next one and the section stays open', me.page === 'me' && /^Phone contacts/.test(me.focus) && /^Contact card/.test(meBack) && gear.page === 'gear' && /^Kits/.test(gear.focus) && radio.page === 'settings' && radio.second, JSON.stringify([me, meBack, gear, radio]));
-    // the Rolodex itself: the focus follows the tab in front
+    // the Rolodex itself: the focus follows the tab in front (three down from Bookings: Budget, Crew, Equipment)
     await page.evaluate(() => window.logiGo('bookings')); await sleep(500);
     await page.locator('#rolodex .tab[aria-selected=true]').focus();
     for (let i = 0; i < 3; i++) { await page.keyboard.press('ArrowDown'); await sleep(450); }
     const turned = await page.evaluate(() => ({ page: window.logiPage(), selected: document.activeElement.getAttribute('aria-selected'), label: document.activeElement.getAttribute('aria-label') }));
     await page.keyboard.press('Enter'); await sleep(450);
-    ok('turned with the arrow keys, the Rolodex keeps the focus on the tab in front, so Enter does not jump back to the section it started on', turned.page === 'venues' && turned.selected === 'true' && /^Venues/.test(turned.label) && (await page.evaluate(() => window.logiPage())) === 'venues', JSON.stringify(turned));
+    ok('turned with the arrow keys, the Rolodex keeps the focus on the tab in front, so Enter does not jump back to the section it started on', turned.page === 'gear' && turned.selected === 'true' && /^Equipment/.test(turned.label) && (await page.evaluate(() => window.logiPage())) === 'gear', JSON.stringify(turned));
   }
   { // tabbing backwards up a long page: the focused control is never under the sticky Rolodex bar
     const hidden = {};
