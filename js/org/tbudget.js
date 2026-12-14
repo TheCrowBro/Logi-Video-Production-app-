@@ -129,12 +129,13 @@ export function shootBudget(db, b, opts = {}) {
 /* ------------------------------------------------ pay and running costs ------------------------------------------------ */
 const PER_YEAR = { week: 52, month: 12, year: 1 };
 // What a pay record comes to within a span (pro rata by the day; a one-off on its date). Without a start date it runs
-// from the start of the span (of this year, for all time); without an end, to the span's end (today, for all time).
-export function payIn(p, span, now = today()) {
+// from the start of the span; without an end, to the span's end. For all time (no span) it runs from its own start date
+// to today, or, with none, from `start` (the team's first booking or payment received: allTime) or else this January.
+export function payIn(p, span, now = today(), start = '') {
   const amount = num(p.amount); if (!amount) return 0;
   if (p.every === 'once') return isDay(p.from) && inSpan(p.from, span) ? r2(amount) : 0;
-  const s = span || { from: now.slice(0, 4) + '-01-01', to: now };
-  const from = isDay(p.from) && p.from > s.from ? p.from : s.from, to = isDay(p.to) && p.to < s.to ? p.to : s.to;
+  const s = span || { from: isDay(start) ? start : now.slice(0, 4) + '-01-01', to: now };
+  const from = isDay(p.from) && (p.from > s.from || !span) ? p.from : s.from, to = isDay(p.to) && p.to < s.to ? p.to : s.to;
   if (to < from) return 0;
   return r2(amount * (PER_YEAR[p.every] || 12) / 365 * (dayN(to) - dayN(from) + 1));
 }
@@ -156,8 +157,17 @@ export function overheads(db, billing) {
   return [...planCosts(billing), ...pays(db).filter(p => p.type === 'overhead')].map(p => { const y = p.every === 'once' ? 0 : num(p.amount) * (PER_YEAR[p.every] || 12); return { ...p, yearly: r2(y), monthly: r2(y / 12) }; });
 }
 
+// All time, for pay and running costs: the team's first booking or payment received (this January if there is none
+// earlier), the `start` payIn takes. → the span one pay record runs over for all time (from its own start date, or that
+// one, to today), for its months.
+export function allTime(db, now = today()) {
+  let start = now.slice(0, 4) + '-01-01';
+  for (const d of [...real(db).map(b => b.date), ...receipts(db).map(r => r.date)]) if (isDay(d) && d < start) start = d;
+  return { start, of: p => ({ from: isDay(p.from) && p.from < start ? p.from : start, to: now }) };
+}
+
 /* ------------------------------------------------ the cost of the team ------------------------------------------------ */
-const monthsIn = span => { const out = []; if (!span) return out; let y = Number(span.from.slice(0, 4)), m = Number(span.from.slice(5, 7)); const ey = Number(span.to.slice(0, 4)), em = Number(span.to.slice(5, 7)); while ((y < ey || (y === ey && m <= em)) && out.length < 60) { out.push(`${y}-${pad(m)}`); m++; if (m > 12) { m = 1; y++; } } return out; };
+const monthsIn = span => { const out = []; if (!span) return out; let y = Number(span.from.slice(0, 4)), m = Number(span.from.slice(5, 7)); const ey = Number(span.to.slice(0, 4)), em = Number(span.to.slice(5, 7)); while ((y < ey || (y === ey && m <= em)) && out.length < 600) { out.push(`${y}-${pad(m)}`); m++; if (m > 12) { m = 1; y++; } } return out; };
 const clip = (m, span) => { const s = monthSpan(m + '-01'); return { from: s.from < span.from ? span.from : s.from, to: s.to > span.to ? span.to : s.to }; };
 // The crew's cost on one shoot: a person with a line on its budget costs what the line says (the actual, else the
 // plan); anyone else their day rate times the days booked; a person on a salary or retainer, nothing more.
@@ -183,13 +193,13 @@ export function teamCost(db, span, opts = {}) {
     days += n; addBag(crew, cost); addBag(month(b.date.slice(0, 7)).crew, cost);
     shoots.push({ booking: b, days: n, cost });
   }
-  const spanOr = span || { from: now.slice(0, 4) + '-01-01', to: now };
+  const all = allTime(db, now), st = span ? '' : all.start, sp = p => span || all.of(p);
   for (const p of pays(db)) {
-    const amt = payIn(p, span, now); if (!amt) continue;
+    const amt = payIn(p, span, now, st); if (!amt) continue;
     if (p.type === 'overhead') add(running, f, amt, p.currency); else { add(pay, f, amt, p.currency); const who = person(p.crewId ? 'crew:' + p.crewId : 'name:' + String(p.name).toLowerCase(), p.name); add(who.pay, f, amt, p.currency); add(who.total, f, amt, p.currency); }
-    for (const m of monthsIn(spanOr)) { const a = payIn(p, clip(m, spanOr), now); if (a) add(p.type === 'overhead' ? month(m).running : month(m).pay, f, a, p.currency); }
+    for (const m of monthsIn(sp(p))) { const a = payIn(p, clip(m, sp(p)), now); if (a) add(p.type === 'overhead' ? month(m).running : month(m).pay, f, a, p.currency); }
   }
-  for (const p of planCosts(opts.billing)) { add(running, f, payIn(p, span, now), p.currency); for (const m of monthsIn(spanOr)) add(month(m).running, f, payIn(p, clip(m, spanOr), now), p.currency); }
+  for (const p of planCosts(opts.billing)) { add(running, f, payIn(p, span, now, st), p.currency); for (const m of monthsIn(sp(p))) add(month(m).running, f, payIn(p, clip(m, sp(p)), now), p.currency); }
   const total = addBag(addBag(bag(), crew), pay);
   return { crew, pay, running, total, days, people: [...people.values()].sort((a, b) => b.total.v - a.total.v), shoots: shoots.sort((a, b) => b.cost.v - a.cost.v), months: [...months.values()].sort((a, b) => a.month.localeCompare(b.month)) };
 }
@@ -227,10 +237,10 @@ function groups(db, span, by, f, opts, got) {
     if (by === 'shoot') x.name = b.title || 'A shoot';
   }
   if (by !== 'shoot' && by !== 'client') {
-    const spanOr = span || { from: now.slice(0, 4) + '-01-01', to: now };
+    const all = allTime(db, now), st = span ? '' : all.start, sp = p => span || all.of(p);
     for (const p of [...pays(db), ...planCosts(opts.billing)]) {
-      if (by === 'month') { for (const m of monthsIn(spanOr)) { const a = payIn(p, clip(m, spanOr), now); if (a) { const x = g(m); x.costs = r2(x.costs + conv(x, a, p.currency)); } } continue; }
-      const a = payIn(p, span, now); if (!a) continue;
+      if (by === 'month') { for (const m of monthsIn(sp(p))) { const a = payIn(p, clip(m, sp(p)), now); if (a) { const x = g(m); x.costs = r2(x.costs + conv(x, a, p.currency)); } } continue; }
+      const a = payIn(p, span, now, st); if (!a) continue;
       const x = g(by === 'project' ? p.projectId || '' : p.dept || ''); x.costs = r2(x.costs + conv(x, a, p.currency));
     }
   }

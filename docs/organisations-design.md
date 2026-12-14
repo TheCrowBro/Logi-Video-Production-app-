@@ -4110,7 +4110,8 @@ and no new table or route was added (§16.3 is unchanged).
 - **The cost of the team (`teamCost(db, span)`).** Crew day rates times booked days, plus each `tpay` record spread
   over the days of the period it covers, plus the running costs alongside: the team's plan at list prices in USD
   (`BILLING`, seats) and storage add-ons (`ADDON`: 50 GB $50, 200 GB $200, 1000 GB $2000 a year), only while paid; by
-  person, shoot and month.
+  person, shoot and month. For all time each record runs from its own start date (one with none from the team's
+  first booking or payment received, or this January if that is later) to today (`allTime`).
 - **Totals (`totals(db, span, by)`).** By month, project, client, department or shoot: money in, costs, profit, tax,
   buffer, after; what is invoiced and unpaid, overdue, quoted. The company overview is the same for the whole period
   (this month, a calendar year or all time), with bars by month.
