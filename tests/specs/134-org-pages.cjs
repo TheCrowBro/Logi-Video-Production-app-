@@ -155,7 +155,7 @@ async function pageSet(admin, m, pages, round) {
   const held = await givePages(admin, m, pages);
   ok(`[${label}] the member's device holds the pages given, and only their records`, !!held);
   // (the team's Budget section, §15.17, comes with the Money page)
-  const want = ['bookings', 'crew', 'gear', 'venues', 'insurance', 'budget', 'team', 'field', 'tcnotes', 'settings'].filter(t => t === 'budget' ? has('money') : !TAB[t] || has(t)).map(t => TAB[t] || { budget: 'Budget', team: 'Team', field: 'Field', settings: 'Settings' }[t]).join();
+  const want = ['bookings', 'budget', 'crew', 'gear', 'field', 'insurance', 'settings', 'tcnotes', 'team', 'venues'].filter(t => t === 'budget' ? has('money') : !TAB[t] || has(t)).map(t => TAB[t] || { budget: 'Budget', team: 'Team', field: 'Field', settings: 'Settings' }[t]).join();
   ok(`[${label}] the drum shows those pages and no other`, await tryFor(async () => (await tabs(m)) === want, 8000), [await tabs(m), want]);
   // every page shown: the team's records, none of the person's own
   const seen = {};

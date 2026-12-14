@@ -254,8 +254,10 @@ const inShared = (shared, room) => !!shared && (shared instanceof Set ? shared.h
 export const mayRoom = (role, scopes, room, shared = null) => { const s = scopeOfRoom(room); return !!s && ((Array.isArray(scopes) && scopes.includes(s) && (!String(room).startsWith('d.') || role === 'admin' || role === 'member')) || (s === 'bookings' && (role === 'freelancer' || role === 'guest') && inShared(shared, room))); };
 // How many departments a team has at most, and how long a name may be.
 export const DEPTS = freeze({ max: 50, name: 40 });
-// The team space's sections, in the drum's order. A page of PAGES shows when it is granted; the rest always show.
-export const TEAM_TABS = freeze(['bookings', 'crew', 'gear', 'venues', 'insurance', 'budget', 'team', 'field', 'tcnotes', 'settings']);
+// The team space's sections, in the drum's order: alphabetical by the names shown, as on the personal drum (Vdex 1.7.14;
+// gear is Equipment). A page of PAGES shows when it is granted; the rest always show. The team's last section is kept
+// by its id (STORAGE.tab), never by its place, so this order can change.
+export const TEAM_TABS = freeze(['bookings', 'budget', 'crew', 'gear', 'field', 'insurance', 'settings', 'tcnotes', 'team', 'venues']);
 export const TAB_PAGE = freeze({ bookings: 'bookings', crew: 'crew', gear: 'gear', venues: 'venues', insurance: 'insurance', tcnotes: 'tcnotes' });
 
 /* ------------------------------------------------ the log (§7) ------------------------------------------------ */

@@ -74,7 +74,7 @@ const fill = (d, values) => d.page.evaluate(async ({ values, sheetEl }) => {
 
     /* ---- the drum ---- */
     const tA = await until(async () => { const t = await tabs(a); return t.includes('Budget') ? t : null; }, 10000);
-    ok('the admin\'s team drum has Budget, after Insurance', !!tA && /Insurance,Budget,Team/.test(tA), tA);
+    ok('the admin\'s team drum has Budget, after Bookings', !!tA && /^Bookings,Budget,Crew/.test(tA), tA);
     for (const x of [b, c]) await x.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); await (await import('./js/org/shell.js')).open(O.team, { front: true }); });
     const tB = await until(async () => { const t = await tabs(b); return t.includes('Budget') ? t : null; }, 10000), tC = await tabs(c);
     ok('…so has a member with Money; a member without it has no Budget', !!tB && !/Budget/.test(tC), [tB, tC]);

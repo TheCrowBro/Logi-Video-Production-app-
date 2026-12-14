@@ -718,8 +718,9 @@ of them land or none does.
   and the device link, which it also ends), and the Crew and Equipment filters (the search, and the role and "only"
   filter, or the category and place). These are U3's. The call sheet's draft and the prompter need no listener of
   their own: step 4 of the switch commits the draft and closes the prompter.
-- **The team's sections**, in order (`TEAM_TABS`): Bookings, Crew, Equipment, Venues, Insurance, **Team**, Field,
-  TC Notes, Settings. Team stands where Me stands. A page of `PAGES` is left out when the member lacks it. Team, Field
+- **The team's sections**, in order (`TEAM_TABS`), alphabetical by the names shown as on the personal drum since Vdex
+  1.7.14: Bookings, Budget (with Money, §15.17), Crew, Equipment, Field, Insurance, Settings, TC Notes, **Team**,
+  Venues. Team stands in place of Me. A page of `PAGES` is left out when the member lacks it. Team, Field
   and Settings always show, so the drum never has fewer than three. Each section is the personal page's own module,
   drawn on the team's database.
 - **Tab memory**: the personal space keeps `logi-tab` as the number it is today, so a page of the build before still
@@ -4074,7 +4075,7 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
 ### 15.17 Team Budget (the owner's request, December 2026)
 
 The personal Budget section (`js/pages/budget.js`, `js/budget-calc.js`, specs 300 to 303) gets a team version on the
-team's drum, after Insurance: **Budget** (`TEAM_TABS`), drawn by `js/org/tbudget-ui.js` from the sums in
+team's drum, after Bookings since 1.7.14 (after Insurance before): **Budget** (`TEAM_TABS`), drawn by `js/org/tbudget-ui.js` from the sums in
 `js/org/tbudget.js` (spec 331, a made-up company in `tests/fixtures/tbudget-db.cjs`) and the dated tax table in
 `js/org/tax-regions.js` (spec 320). All of it is loaded with `import()`, so nothing is added at start-up (spec 50 and
 spec 134's BASE are unchanged). It shows only to those with the Money page (`shell.js` `budgetFor`); a link there

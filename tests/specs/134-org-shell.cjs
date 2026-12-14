@@ -307,7 +307,7 @@ async function startGroup(browser, org) {
   await d.page.waitForSelector('#orgSwitch', { timeout: 30000 }); await noSheet(d.page);
   s = await look(d.page);
   ok('when the connection is back the start is sent again by itself and the team opens: the switch is in the top bar with the team’s name', !!s.sw && s.sw.name === 'Harbour Films' && /"show":"team"/.test(s.space || '') && /Harbour Films is ready\./.test(s.toast), s);
-  ok('…the drum holds the team’s sections, with Team where Me stood', s.tabs.join() === 'Bookings,Crew,Equipment,Venues,Insurance,Budget,Team,Field,TC Notes,Settings', s.tabs);
+  ok('…the drum holds the team’s sections, with Team in place of Me, in alphabetical order of their names as on the personal drum', s.tabs.join() === 'Bookings,Budget,Crew,Equipment,Field,Insurance,Settings,TC Notes,Team,Venues' && s.tabs.join() === [...s.tabs].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })).join(), s.tabs);
   r = await d.page.evaluate(() => ({ id: window.vdexTeam.id, name: window.vdexTeam.name, me: window.vdexTeam.me, members: window.vdexTeam.members().map(m => m.email + ' ' + m.role) }));
   ok('…the person is its admin, with every page, under the address they signed in with', r.me.role === 'admin' && r.me.pages.length === 7 && r.members.join() === 'ada.b@example.com admin' && /^t_/.test(r.id), r);
   const teams = d.requests.filter(q => /POST \/org\/teams$/.test(q)).length;
@@ -384,7 +384,7 @@ async function joinGroup(browser, org) {
   await dan.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await noSheet(dan.page);
   s = await look(dan.page);
   ok('Join: the admin’s open Vdex lets the device in, and the team opens on it', !!s.sw && /"show":"team"/.test(s.space || '') && /You are in .* now\./.test(s.toast), s);
-  ok('…its drum holds the pages this member was given, with Team, Field and Settings: no Equipment, Venues, Insurance or TC Notes', s.tabs.join() === 'Bookings,Crew,Team,Field,Settings', s.tabs);
+  ok('…its drum holds the pages this member was given, with Team, Field and Settings: no Equipment, Venues, Insurance or TC Notes', s.tabs.join() === 'Bookings,Crew,Field,Settings,Team', s.tabs);
   ok('…the team’s booking is there', await hasBooking(dan, 'b1') === true);
   await tryFor(async () => (await look(dan.page)).sw.name === 'Tide Pictures', 15000);
   s = await look(dan.page);
@@ -403,7 +403,7 @@ async function joinGroup(browser, org) {
   await signIn(org, dan2, 'dan@example.com');
   await dan2.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await noSheet(dan2.page);
   s = await look(dan2.page);
-  ok('a second device of the same member signs in with the same address, needs no new invitation, and is let in by a device of the team that is open', !!s.sw && s.tabs.join() === 'Bookings,Crew,Team,Field,Settings' && await hasBooking(dan2, 'b1') === true, s);
+  ok('a second device of the same member signs in with the same address, needs no new invitation, and is let in by a device of the team that is open', !!s.sw && s.tabs.join() === 'Bookings,Crew,Field,Settings,Team' && await hasBooking(dan2, 'b1') === true, s);
   r = await admin.page.evaluate(() => window.vdexTeam.member(window.vdexTeam.members().find(m => m.email === 'dan@example.com').mid).devices.length);
   ok('…the team’s directory shows the member with two devices', r === 2, r);
   await dan2.ctx.close();
@@ -438,7 +438,7 @@ async function joinGroup(browser, org) {
   await signIn(org, fay, 'fay@example.com');
   await fay.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await noSheet(fay.page);
   s = await look(fay.page);
-  ok('with the link the device is in at once, with the pages the invitation gave', !!s.sw && s.tabs.join() === 'Bookings,Crew,Equipment,Venues,Team,Field,Settings' && await hasBooking(fay, 'b1') === true, s);
+  ok('with the link the device is in at once, with the pages the invitation gave', !!s.sw && s.tabs.join() === 'Bookings,Crew,Equipment,Field,Settings,Team,Venues' && await hasBooking(fay, 'b1') === true, s);
   // the link works once
   const again = await newDevice(browser, { at: 'index.html' + frag });
   await sheetIs(again.page, 'Join a team');
@@ -583,7 +583,7 @@ async function joinGroup(browser, org) {
 
 /* ============================== d: the switch between "My Vdex" and the team ============================== */
 // (an admin holds Money, so the team's drum has its Budget section, §15.17)
-const MINE = 'Bookings,Budget,Crew,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues', ALL = 'Bookings,Crew,Equipment,Venues,Insurance,Budget,Team,Field,TC Notes,Settings';
+const MINE = 'Bookings,Budget,Crew,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues', ALL = 'Bookings,Budget,Crew,Equipment,Field,Insurance,Settings,TC Notes,Team,Venues';
 const where = d => d.page.evaluate(async () => { const s = await import('./js/store.js'), T = window.vdexTeam; return { ids: s.db.bookings.map(b => b.id).sort().join(), shown: s.spaceShown(), mine: s.personalDb().bookings.map(b => b.id).sort().join(), team: T ? T.team.db.bookings.map(b => b.id).sort().join() : null, focus: document.activeElement && document.activeElement.id, live: document.getElementById('sr-live') ? document.getElementById('sr-live').textContent : '', tab: localStorage.getItem('logi-tab'), teamTab: localStorage.getItem('logi-team-tab'), app: document.getElementById('app').innerText }; });
 const showSpace = (d, to) => d.page.evaluate(t => window.vdexTeam.show(t), to);
 const say = (d, room, text) => d.page.evaluate(async ([r, t]) => { const o = await import('./js/org/outbox.js'), T = window.vdexTeam; await o.message(T.team, { room: r === 'b1' ? T.roomOf({ id: 'b1' }) : r, text: t }); }, [room, text]);
@@ -708,7 +708,7 @@ async function switchGroup(browser, org) {
   await hasBooking(flo, 'b1');
   r = await flo.page.evaluate(async () => { const at = window.logiPage(); window.logiGo('gear'); await new Promise(x => setTimeout(x, 300)); return { at, now: window.logiPage(), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join('|') }; });
   s = await look(flo.page);
-  ok('a member with Bookings only has Bookings, Team, Field and Settings; asking for a section that is not theirs stays put and says why', s.tabs.join() === 'Bookings,Team,Field,Settings' && r.now === r.at && /Equipment isn't part of Reel North for you\./.test(r.toast), [s.tabs, r]);
+  ok('a member with Bookings only has Bookings, Team, Field and Settings; asking for a section that is not theirs stays put and says why', s.tabs.join() === 'Bookings,Field,Settings,Team' && r.now === r.at && /Equipment isn't part of Reel North for you\./.test(r.toast), [s.tabs, r]);
   await flo.page.evaluate(async () => { window.logiGo('bookings'); (await import('./js/pages/bookings.js')).openBooking('b1'); });
   await d.page.evaluate(async () => { const st = await import('./js/store.js'); st.upsert('bookings', { ...st.byId('bookings', 'b1'), title: 'TEAM-ONLY reel, retitled by the admin' }); }); await settle(d.page);
   r = await tryFor(() => flo.page.evaluate(() => /retitled by the admin/.test(document.getElementById('app').innerText)), 15000);
@@ -717,7 +717,7 @@ async function switchGroup(browser, org) {
   await say(flo, 'g', 'TEAM-ONLY hello all'); await say(flo, 'b1', 'TEAM-ONLY about the reel'); await say(flo, 'b1', 'TEAM-ONLY and one more');
   await tryFor(async () => (await d.page.evaluate(() => window.vdexTeam.unread().n)) === 3, 15000);
   r = await badges(d.page);
-  ok('unread messages are counted on the team’s drum: all of them on Team, the bookings’ on Bookings, said in each tab’s name too', /^3\|Team, 3 unread, section 7 of 10$/.test(r.Team || '') && /^2\|Bookings, 2 unread, section 1 of 10$/.test(r.Bookings || '') && Object.keys(r).length === 2, r);
+  ok('unread messages are counted on the team’s drum: all of them on Team, the bookings’ on Bookings, said in each tab’s name too', /^3\|Team, 3 unread, section 9 of 10$/.test(r.Team || '') && /^2\|Bookings, 2 unread, section 1 of 10$/.test(r.Bookings || '') && Object.keys(r).length === 2, r);
   r = await d.page.evaluate(async () => { const st = await import('./js/store.js'), b = st.byId('bookings', 'b1'), root = document.createElement('div'), row = document.createElement('div'), T = window.vdexTeam; window.logiHook('booking', root, b, () => {}); window.logiHook('booking-row', row, b); const btn = root.querySelector('.org-chat-btn'), n = row.querySelector('.org-row-n'); return { btn: btn && btn.getAttribute('aria-label') + '/' + btn.textContent, n: n && n.textContent + '/' + n.getAttribute('aria-label'), room: T.roomOf(b), one: T.unread(T.roomOf(b)), all: T.unread(), g: T.unread('g') }; });
   ok('a booking’s page gets its Chat button with the count, and its row in a list the count', r.btn === 'Chat, 2 unread/Chat2' && r.n === '2/2 unread' && /^b\.[A-Za-z0-9_-]+$/.test(r.room) && r.one.n === 2 && r.g.n === 1 && r.all.n === 3 && r.all.bookings === 2, r);
   await showSpace(d, 'personal');
@@ -734,11 +734,11 @@ async function switchGroup(browser, org) {
   await flo.page.evaluate(async () => { const o = await import('./js/org/outbox.js'), T = window.vdexTeam; await o.message(T.team, { room: T.roomOf({ id: 'b9' }), text: 'TEAM-ONLY about the old reel' }); });
   await tryFor(async () => (await d.page.evaluate(() => window.vdexTeam.unread().n)) === 4, 15000);
   r = await badges(d.page);
-  ok('(a message in a second booking’s chat is counted: 4 on Team, 3 on Bookings)', /^4\|Team, 4 unread, section 7 of 10$/.test(r.Team || '') && /^3\|Bookings, 3 unread, section 1 of 10$/.test(r.Bookings || ''), r);
+  ok('(a message in a second booking’s chat is counted: 4 on Team, 3 on Bookings)', /^4\|Team, 4 unread, section 9 of 10$/.test(r.Team || '') && /^3\|Bookings, 3 unread, section 1 of 10$/.test(r.Bookings || ''), r);
   await d.page.evaluate(async x => { const st = await import('./js/store.js'); st.upsert('bookings', { ...st.byId('bookings', 'b9'), date: x, endDate: x }); }, today(-400)); await settle(d.page);
   r = await tryFor(async () => { const b = await badges(d.page); return /^3\|/.test(b.Team || '') && b; }, 8000) || await badges(d.page);
   const due = await d.page.evaluate(() => ({ all: window.vdexTeam.unread(), lists: window.vdexTeam.team.db.bookings.some(b => b.id === 'b9'), due: window.vdexTeam.team.archiveDue().length }));
-  ok('a booking that has left the lists counts nothing on the drum, and the admin’s Team tab says that it waits to be archived', r.Team === '3|Team, 3 unread, 1 booking is ready to archive, section 7 of 10' && /^2\|Bookings, 2 unread, section 1 of 10$/.test(r.Bookings || '') && due.all.n === 3 && due.all.bookings === 2 && !due.lists && due.due === 1, [r, due]);
+  ok('a booking that has left the lists counts nothing on the drum, and the admin’s Team tab says that it waits to be archived', r.Team === '3|Team, 3 unread, 1 booking is ready to archive, section 9 of 10' && /^2\|Bookings, 2 unread, section 1 of 10$/.test(r.Bookings || '') && due.all.n === 3 && due.all.bookings === 2 && !due.lists && due.due === 1, [r, due]);
   r = await d.page.evaluate(() => { const T = window.vdexTeam, b = { id: 'b9', title: 'TEAM-ONLY the long-ago reel' }, root = document.createElement('div'), row = document.createElement('div'); window.logiHook('booking', root, b, () => {}); window.logiHook('booking-row', row, b); const btn = root.querySelector('.org-chat-btn'); return { one: T.unread(T.roomOf(b)), btn: btn && btn.getAttribute('aria-label') + '/' + btn.textContent, row: !!row.querySelector('.org-row-n') }; });
   ok('…asked for its own room, that booking’s chat counts nothing either: its Chat button and its row carry no count', r.one.n === 0 && r.btn === 'Chat/Chat' && r.row === false, r);
 
@@ -749,11 +749,11 @@ async function switchGroup(browser, org) {
   await d.page.evaluate(m => window.vdexTeam.team.admin.pages(m, ['bookings', 'crew']), mid); await settle(d.page); await pull(d);
   await tryFor(async () => { await pull(flo); return (await look(flo.page)).tabs.includes('Crew'); }, 15000);
   s = await look(flo.page);
-  ok('a page given to a member appears on their drum, and they stay on the section they were on', s.tabs.join() === 'Bookings,Crew,Team,Field,Settings' && s.page === 'bookings', s);
+  ok('a page given to a member appears on their drum, and they stay on the section they were on', s.tabs.join() === 'Bookings,Crew,Field,Settings,Team' && s.page === 'bookings', s);
   await d.page.evaluate(m => window.vdexTeam.team.admin.pages(m, ['crew']), mid);
   await tryFor(async () => { await pull(flo); return !(await look(flo.page)).tabs.includes('Bookings'); }, 15000);
   s = await look(flo.page);
-  ok('a page taken away leaves their drum, and a member who was on it is put on Team', s.tabs.join() === 'Crew,Team,Field,Settings' && s.page === 'team', s);
+  ok('a page taken away leaves their drum, and a member who was on it is put on Team', s.tabs.join() === 'Crew,Field,Settings,Team' && s.page === 'team', s);
   // A page given back while the member presses a button: the drum is made again after the press, not under it, so the
   // pressed button stays and its click comes (here, "+ Add" on Crew opens its sheet).
   await flo.page.evaluate(() => window.logiGo('crew'));
@@ -775,7 +775,7 @@ async function switchGroup(browser, org) {
   await tryFor(async () => (await look(flo.page)).tabs.includes('Bookings'), 5000);
   await sleep(300);
   r = await sheetNow(); s = await look(flo.page);
-  ok('a page given while the member presses a button: the drum is made again once the press ends, not under it, so the click comes (its sheet opens) and the page is given', plain && !early && pullMs < 600 && pressed.kept && r === plain && s.tabs.join() === 'Bookings,Crew,Team,Field,Settings' && s.page === 'crew', { plain, early, pullMs, pressed, r, s: [s.tabs.join(), s.page] });
+  ok('a page given while the member presses a button: the drum is made again once the press ends, not under it, so the click comes (its sheet opens) and the page is given', plain && !early && pullMs < 600 && pressed.kept && r === plain && s.tabs.join() === 'Bookings,Crew,Field,Settings,Team' && s.page === 'crew', { plain, early, pullMs, pressed, r, s: [s.tabs.join(), s.page] });
   await flo.page.keyboard.press('Escape'); await sleep(200);
 
   // --- the store closes the team by itself (the sample data, a restore): the shell follows ---
@@ -999,7 +999,7 @@ async function parts(browser, org) {
   await tryFor(() => page.evaluate(() => !!window.vdexTeam.roomOf({ id: 'b1' })), 10000);
   const fake = (can) => page.evaluate(async c => { const T = window.vdexTeam, x = T.team, b1 = T.roomOf({ id: 'b1' }), gone = 'b.' + 'Z'.repeat(22); window.__had = window.__had || { rooms: x.rooms, can: x.can }; x.rooms = () => [{ room: 'g', n: 1 }, { room: b1, n: 2 }, { room: gone, n: 4, mention: true }]; x.can = w => (w === 'bookings' ? c : window.__had.can(w)); x._.emit('unread', {}); await new Promise(z => setTimeout(z, 200)); return { all: T.unread(), one: T.unread(b1), gone: T.unread(gone), g: T.unread('g') }; }, can);
   r = await fake(true); let b0 = await badges(page);
-  ok('before the chat arrives, the counts leave out the chat of a booking that has left the lists, on the drum and asked for its own room', r.all.n === 3 && r.all.bookings === 2 && r.all.mention === false && r.one.n === 2 && r.gone.n === 0 && r.g.n === 1 && b0.Team === '3|Team, 3 unread, section 7 of 10' && b0.Bookings === '2|Bookings, 2 unread, section 1 of 10', [r, b0]);
+  ok('before the chat arrives, the counts leave out the chat of a booking that has left the lists, on the drum and asked for its own room', r.all.n === 3 && r.all.bookings === 2 && r.all.mention === false && r.one.n === 2 && r.gone.n === 0 && r.g.n === 1 && b0.Team === '3|Team, 3 unread, section 9 of 10' && b0.Bookings === '2|Bookings, 2 unread, section 1 of 10', [r, b0]);
   r = await fake(false);
   ok('…and for a member without Bookings, only General counts', r.all.n === 1 && r.all.bookings === 0 && r.one.n === 0 && r.g.n === 1, r);
   await page.evaluate(() => { const x = window.vdexTeam.team; x.rooms = window.__had.rooms; x.can = window.__had.can; delete window.__had; x._.emit('unread', {}); });
@@ -1022,14 +1022,14 @@ async function parts(browser, org) {
     await page.evaluate(() => window.vdexTeam.team._.sync.pull('test').catch(() => {}));
     r = await tryFor(() => page.evaluate(() => !!(window.__chat && window.__chat.start === 1 && window.__arch && window.__arch.start === 1)), 1500);
     b0 = await badges(page);
-    ok('a chat and an archive that could not be fetched when the team opened are fetched again on their own: each is started, and the drum counts with the chat', r === true && /^5\|Team, 5 unread, section 7 of 10$/.test(b0.Team || '') && /^3\|Bookings, 3 unread/.test(b0.Bookings || ''), [r, b0]);
+    ok('a chat and an archive that could not be fetched when the team opened are fetched again on their own: each is started, and the drum counts with the chat', r === true && /^5\|Team, 5 unread, section 9 of 10$/.test(b0.Team || '') && /^3\|Bookings, 3 unread/.test(b0.Bookings || ''), [r, b0]);
     r = await page.evaluate(async () => { for (const id of ['t-thread', 't-arch', 't-all']) document.querySelector('#' + id + ' button').click(); await new Promise(x => setTimeout(x, 1200)); const T = window.vdexTeam; T.chatCard(document.getElementById('t-card')); T.offers(document.getElementById('t-offers')); await T.openChat({ room: 'g', title: 'General' }); await new Promise(x => setTimeout(x, 300)); return { thread: document.getElementById('t-thread').innerText, card: document.getElementById('t-card').innerText, arch: document.getElementById('t-arch').innerText, offers: document.getElementById('t-offers').innerText, all: document.getElementById('t-all').innerText, chat: window.__chat, archive: window.__arch, un: T.unread('g'), tot: T.unread() }; });
     ok('"Try again" fetches the module and fills the place: the thread with its options, the cards, the offers, the Download everything button', r.thread === 'STUB thread g' && r.card === 'STUB general chat' && r.arch === 'STUB archive' && r.offers === 'STUB offers' && r.all === 'Download everything' && JSON.stringify(r.chat.slot) === '[{"room":"g","compact":true}]' && JSON.stringify(r.chat.open) === '[{"room":"g","title":"General"}]', r);
     ok('…a module that arrives after the team opened is started, once', r.chat.start === 1 && r.archive.start === 1, [r.chat.start, r.archive.start]);
     ok('…a module whose start() fails (a Promise that is refused) is caught: said as a warning, never an error of the page', !d.errors.some(e => /STUB (chat|archive) start refused/.test(e)) && d.said.some(t => /^org: .*STUB chat start refused/.test(t)) && d.said.some(t => /^org: .*STUB archive start refused/.test(t)), [d.errors, d.said.filter(t => /STUB/.test(t))]);
     ok('…a room’s unread count is then the chat’s own, and so are the totals', r.un.n === 7 && r.un.mention === true && r.tot.n === 5 && r.tot.general === 2 && r.tot.bookings === 3, [r.un, r.tot]);
     r = await badges(page);
-    ok('…and the drum’s counts are the chat’s totals the moment it arrives: all of them on Team, the bookings’ on Bookings', /^5\|Team, 5 unread, section 7 of 10$/.test(r.Team || '') && /^3\|Bookings, 3 unread, section 1 of 10$/.test(r.Bookings || '') && Object.keys(r).length === 2, r);
+    ok('…and the drum’s counts are the chat’s totals the moment it arrives: all of them on Team, the bookings’ on Bookings', /^5\|Team, 5 unread, section 9 of 10$/.test(r.Team || '') && /^3\|Bookings, 3 unread, section 1 of 10$/.test(r.Bookings || '') && Object.keys(r).length === 2, r);
     r = await page.evaluate(async () => { const st = await import('./js/store.js'), b = st.byId('bookings', 'b1'), root = document.createElement('div'), row = document.createElement('div'); window.logiHook('booking', root, b, () => {}); window.logiHook('booking-row', row, b); const btn = root.querySelector('.org-chat-btn'), n = row.querySelector('.org-row-n'); return { btn: btn && btn.getAttribute('aria-label'), n: n && n.textContent }; });
     ok('…a booking’s Chat button and its row in a list count with the chat’s own unread(room)', r.btn === 'Chat, 7 unread' && r.n === '7', r);
     // The archive's dot on the Team tab (§14.2): while waiting() > 0, worked out again at each change of the team.
@@ -1037,13 +1037,13 @@ async function parts(browser, org) {
     const change = (n, tot) => page.evaluate(async ([w, t]) => { window.__arch.waiting = w; window.__chat.total = t; window.vdexTeam.team._.emit('change', {}); await new Promise(x => setTimeout(x, 100)); }, [n, tot]);
     await change(2, { n: 0, mention: false, general: 0, bookings: 0 });
     r = await tabs();
-    ok('the Team tab carries a dot while bookings wait to be archived, and its name says how many', r.Team === '•|Team, 2 bookings are ready to archive, section 7 of 10' && r.Bookings === 'undefined|Bookings, section 1 of 10', r);
+    ok('the Team tab carries a dot while bookings wait to be archived, and its name says how many', r.Team === '•|Team, 2 bookings are ready to archive, section 9 of 10' && r.Bookings === 'undefined|Bookings, section 1 of 10', r);
     await change(1, { n: 4, mention: false, general: 4, bookings: 0 });
     r = await tabs();
-    ok('…with unread messages too, the tab shows their count and its name says both', r.Team === '4|Team, 4 unread, 1 booking is ready to archive, section 7 of 10', r);
+    ok('…with unread messages too, the tab shows their count and its name says both', r.Team === '4|Team, 4 unread, 1 booking is ready to archive, section 9 of 10', r);
     await change(0, { n: 0, mention: false, general: 0, bookings: 0 });
     r = await tabs();
-    ok('…and once none waits (as for a member, always) the dot goes at the next change', r.Team === 'undefined|Team, section 7 of 10', r);
+    ok('…and once none waits (as for a member, always) the dot goes at the next change', r.Team === 'undefined|Team, section 9 of 10', r);
     await change(0, { n: 5, mention: false, general: 2, bookings: 3 });
     r = await page.evaluate(() => { window.__off(); return window.__chat.gone; });
     ok('what chatSlot() gives back takes the thread away again', r === 1, r);
