@@ -329,6 +329,7 @@ function hook(what, ...a) {
     else if (what === 'rate-lines' || what === 'hire-rate' || what === 'rate-doc') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
     else if (what === 'take-number') { const T = team; return import('./numbers.js').then(m => (team === T ? m.take(T, a[0], a[1]) : null)); }   // a document's number, as the team writes them (B4c)
     else if (what === 'doc-delete') return voidDoc(...a);   // a numbered invoice is made void, never deleted (B4c)
+    else if (what === 'tb-cards') { const [el] = a, T = team; if (el) import('./tb-cards.js').then(m => { if (team === T && el.isConnected) offs.push(m.cards(el, T)); }, e => console.warn('org:', e)); return !!el; }   // Team Budget's cards for managers, into the section's place for them (track tb2: js/org/tb-cards.js)
     else if (what === 'feed-watch') return feedOn(team);   // a calendar feed just turned on or renewed here: kept up to date from now (B4c)
   } catch (e) { console.warn('org:', e); }
 }
