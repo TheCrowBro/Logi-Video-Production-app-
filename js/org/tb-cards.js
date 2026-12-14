@@ -52,8 +52,8 @@ export function taxFor(T, kind) {
 }
 
 /* ---------------------------------------------------- quotes ---------------------------------------------------- */
-// A quote from a shoot's budget (item 7): each planned line at its cost plus the markup, each hired person at their rate
-// (or the client's rate card's for their role) plus the markup; the deposit asked for as words and a figure on it. The
+// A quote from a shoot's budget (item 7): each planned line at its cost plus the markup, each hired person not already a
+// line of it at their rate (or the client's rate card's for their role) plus the markup; the deposit asked for as words and a figure on it. The
 // tax on it is the client's real sales tax, VAT or GST: the rate card's, else the team's region's (tb1 taxFor 'sales'),
 // else the team's own setting. The team's buffer is never added: it is the team's own set-aside, not the client's.
 export async function quoteFrom(db, b, { markup = 0, deposit = 0, T = null } = {}) {
@@ -64,8 +64,9 @@ export async function quoteFrom(db, b, { markup = 0, deposit = 0, T = null } = {
     lines.push({ id: 'q' + lines.length, desc: String(l.desc || l.cat || l.category || 'Cost'), qty, unit: qty === 1 ? (l.unit || 'item') : l.unit || 'each', price: r2(x.planned / qty * k) });
   }
   let R = null; try { R = await import('./rates.js'); } catch { R = null; }
+  const inBudget = new Set((b.budget && Array.isArray(b.budget.lines) ? b.budget.lines : []).map(l => l && l.src).filter(Boolean));   // ("Fill from booking" puts each hired person in as a line: billed once, as that line)
   for (const p of Array.isArray(b.hires) ? b.hires : []) {
-    if (!p || p.item) continue;
+    if (!p || p.item || inBudget.has('person:' + p.id)) continue;
     let rate = has(p.rate) ? num(p.rate) : null, unit = p.rateUnit || 'day';
     if (rate == null && R && p.role) { const r = R.hireRate(db, b, p.role); if (r) { rate = r.rate; unit = r.rateUnit; } }
     if (rate == null) continue;

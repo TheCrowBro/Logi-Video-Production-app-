@@ -4107,7 +4107,7 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   hire category) across shoots that are not cancelled, against the price, with the days of hire that pay for it.
   Replacement: items older than billing:main `replaceYears` (5 by default) or retired.
 - **The managers' cards** (`js/org/tb-cards.js`, spec 342), only on a device with Money: a quote from a shoot's budget
-  (each planned line and hired person with the markup; a missing rate from the client's rate card; the tax is the
+  (each planned line, and each hired person not already a line of it (`src` 'person:<id>', from Fill from booking), with the markup; a missing rate from the client's rate card; the tax is the
   client's real rate from the card, else the region's sales tax from tb1's `taxFor(…, 'sales')`, else the team's own;
   the buffer is never added; the deposit asked for is words and `depositAsk` on the quote); shoots at 80% of their budget
   or over, an overspend asking for approval once, from the device that wrote the change (its money part is waiting to be
