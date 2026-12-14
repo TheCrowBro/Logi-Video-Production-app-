@@ -4182,7 +4182,9 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   or over, judged as tb1 judges them (its `forecast`, actuals where known with the plan for the rest and the crew booked
   without a line, against its `budgeted`, the plan with its contingency), an overspend asking for approval once, from the device that wrote the change (its money part is waiting to be
   sent from there, or that device wrote the version held), and again once costs pass what was approved
-  (`budget.overOk: { appr, upTo, salt }` in the booking's money part, `upTo` the forecast asked for; the request names no amount, only `want`: a hash of
+  (`budget.overOk: { appr, upTo, salt }` in the booking's money part, `upTo` the forecast of its budget lines asked for (`cover`: without the crew booked
+  with no line, whose cost each device works out from the Crew page and rate cards it sees, so every device with Money
+  judges an approval alike); the request names no amount, only `want`: a hash of
   the shoot, `upTo` and `salt`, which every step signs, so only a request for this shoot's overspend counts and an amount
   raised after the decision asks again); department budgets in
   billing:main `deptBudgets` (amount, per month, quarter or year), spend = the department's people's approved or paid

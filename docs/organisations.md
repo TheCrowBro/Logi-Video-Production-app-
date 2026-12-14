@@ -684,7 +684,8 @@ they wait for it to open.
   - **The managers' cards** (Team Budget section, devices with Money): This week (new costs, shoots over budget, tax to
     set aside with the team's buffer: a planning estimate, not tax advice), Shoots near or over budget (the forecast cost against the budget with
     its contingency, as the Budget section shows them; with approval of an overspend where it
-    is ticked: it asks once, by itself, from the device whose change took the shoot over), Department budgets (an admin
+    is ticked: it asks once, by itself, from the device whose change took the shoot over; an approval covers the forecast
+    of the shoot's budget lines, so crew booked without a line of their own does not undo it), Department budgets (an admin
     sets them; the department's lead with Money approves where it is ticked), Owed back, and **Make a quote…** from a
     shoot's budget with a markup and a deposit asked for. A quote uses the client's real tax rate: the team's buffer is
     never added to a client's bill, and is in the team's currency: a shoot budgeted in another currency needs its exchange

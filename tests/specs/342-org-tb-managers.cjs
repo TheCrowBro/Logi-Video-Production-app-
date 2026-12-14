@@ -80,9 +80,9 @@ const TODAY = new Date().toISOString().slice(0, 10);
     const asked = await m.page.evaluate(async () => {
       const n = await O.K.autoAsk(O.team); await O.settle(); const again = await O.K.autoAsk(O.team);
       const r = (await O.K.shoots(O.team)).find(s => s.b.id === 'q1'), ap = O.store.db.approvals.filter(x => x.what === 'overbudget');
-      return { n, again, level: r.level, state: r.state, actual: r.actual, planned: r.planned, budgeted: r.budgeted, forecast: r.forecast, aps: ap.length, text: JSON.stringify(ap[0] || {}) };
+      return { n, again, level: r.level, state: r.state, actual: r.actual, planned: r.planned, budgeted: r.budgeted, forecast: r.forecast, cover: r.cover, upTo: r.b.budget.overOk && r.b.budget.overOk.upTo, aps: ap.length, text: JSON.stringify(ap[0] || {}) };
     });
-    ok('a shoot whose costs go over its budget asks for approval by itself, on the device whose change took it over, once', asked.n === 1 && asked.again === 0 && asked.aps === 1 && asked.level === 'over' && asked.state === 'waiting' && asked.actual === 550 && asked.forecast > asked.budgeted, asked);
+    ok('a shoot whose costs go over its budget asks for approval by itself, on the device whose change took it over, once', asked.n === 1 && asked.again === 0 && asked.aps === 1 && asked.level === 'over' && asked.state === 'waiting' && asked.actual === 550 && asked.cover === 550 && asked.upTo === 550 && asked.forecast > asked.budgeted, asked);
     ok('…the request names the shoot, never an amount', !/550|500|TEAM-SECRET/.test(asked.text), asked.text);
     await pull(a);
     const onA = await a.page.evaluate(async () => { const n = await O.K.autoAsk(O.team); const ap = O.store.db.approvals.find(x => x.what === 'overbudget'); await O.P.refresh(O.team); return { n, words: O.P.aboutWords(O.team, ap), mine: O.P.forMe(O.team).some(x => x.id === ap.id) }; });
@@ -97,8 +97,13 @@ const TODAY = new Date().toISOString().slice(0, 10);
       const up = await st('q1', x => { x.budget.lines = x.budget.lines.map((l, i) => (i ? { ...l, actual: 400 } : l)); x.budget.overOk = { ...x.budget.overOk, upTo: 660 }; return x; });
       const back = await st('q1', x => x);
       const other = await st('q2', x => { x.budget.lines = x.budget.lines.map(l => ({ ...l, actual: 1200 })); x.budget.overOk = { appr, upTo: 5000 }; return x; });
-      return { up, back, other };
+      // (a device that sees more of the crew, such as one with the Crew page or a rate card synced in later, works out a larger forecast)
+      const more = { ...O.store.db, crew: [...(O.store.db.crew || []), { id: 'ccx', name: 'Xan', role: 'Grip', rate: 700, rateUnit: 'day', updatedAt: Date.now() }], bookings: O.store.db.bookings.map(x => (x.id === 'q1' ? { ...JSON.parse(JSON.stringify(x)), crew: [...(x.crew || []), 'ccx'] } : x)) };
+      const wide = (await O.K.shoots(O.team, more)).find(s => s.b.id === 'q1'), here = (await O.K.shoots(O.team)).find(s => s.b.id === 'q1');
+      const crew = { state: wide.state, level: wide.level, grew: wide.forecast > here.forecast, cover: wide.cover };
+      return { up, back, other, crew };
     });
+    ok('…an approval covers what every device with Money works out alike: a device that sees more crew booked still shows it approved', raised.crew.grew && raised.crew.level === 'over' && raised.crew.state === 'approved' && raised.crew.cover === 550, raised.crew);
     ok('…the approved amount cannot be raised after the decision: one raised shows the overspend not approved', raised.up === 'unasked' && raised.back === 'approved', raised);
     ok('…nor does an approval of another shoot\'s overspend count for this one', raised.other === 'unasked', raised);
     const more = await m.page.evaluate(async () => { O.store.update(d => { const x = d.bookings.find(y => y.id === 'q1'); x.budget = { ...x.budget, lines: x.budget.lines.map((l, i) => (i ? { ...l, actual: 400 } : l)) }; }); await O.settle(); const r1 = (await O.K.shoots(O.team)).find(s => s.b.id === 'q1').state; const n = await O.K.autoAsk(O.team); await O.settle(); return { r1, n, aps: O.store.db.approvals.filter(x => x.what === 'overbudget').length }; });

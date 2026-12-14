@@ -29,7 +29,10 @@ const LIVE = b => !!b && b.status !== 'Cancelled' && b.status !== 'Archived';
 // b) → { values: { taxRate, taxLabel } }: track tb1's js/org/tbudget.js. Until it is there (it is built alongside), these
 // stand in: a shoot's planned and actual costs from its budget lines, no team cost, no tax.
 // A shoot is judged as Team Budget judges it: its forecast (actuals where known, the plan for the rest, and the crew
-// booked without a line of their own) against what it was budgeted (the plan with its contingency).
+// booked without a line of their own) against what it was budgeted (the plan with its contingency). An overspend's
+// approval covers `cover`: the forecast of its budget lines alone, which every device with Money works out alike (the
+// crew booked without a line is priced from the Crew page and the rate cards, which one device may see and another not,
+// or not yet).
 let tbm = null;
 export async function calcs() {
   if (tbm) return tbm;
@@ -50,10 +53,10 @@ const apartText = apart => Object.entries(apart || {}).filter(([, n]) => n).map(
 const addTo = (sum, apart, db, n, c) => { const v = toBase(db, n, c); if (v == null) { const k = codeOf(c); apart[k] = r2((apart[k] || 0) + num(n)); return sum; } return sum + v; };
 const lineOf = l => ({ planned: has(l.planned) ? num(l.planned) : num(l.qty === '' || l.qty == null ? 1 : l.qty) * num(l.rate), actual: has(l.actual) ? num(l.actual) : 0 });
 export function shootBudget(db, b) {
-  if (tbm && typeof tbm.shootBudget === 'function') { try { const s = tbm.shootBudget(db, b); if (s && has(s.budgeted)) return { planned: num(s.planned), budgeted: num(s.budgeted), actual: num(s.actual), forecast: num(s.forecast), currency: String(s.currency || '') }; } catch { /* the stand-in */ } }
+  if (tbm && typeof tbm.shootBudget === 'function') { try { const s = tbm.shootBudget(db, b); if (s && has(s.budgeted)) return { planned: num(s.planned), budgeted: num(s.budgeted), actual: num(s.actual), forecast: num(s.forecast), cover: Array.isArray(s.lines) ? r2(s.lines.reduce((t, l) => t + num(l && (l.actual ?? l.planned)), 0)) : r2(num(s.forecast) - num(s.crewCost)), currency: String(s.currency || '') }; } catch { /* the stand-in */ } }
   const lines = b && b.budget && Array.isArray(b.budget.lines) ? b.budget.lines : [];
   const s = lines.reduce((s, l) => { const x = lineOf(l || {}); return { planned: r2(s.planned + x.planned), actual: r2(s.actual + x.actual), forecast: r2(s.forecast + (has((l || {}).actual) ? x.actual : x.planned)) }; }, { planned: 0, actual: 0, forecast: 0 });
-  return { ...s, budgeted: s.planned, currency: String((b && b.budget && b.budget.currency) || '') };
+  return { ...s, budgeted: s.planned, cover: s.forecast, currency: String((b && b.budget && b.budget.currency) || '') };
 }
 export function teamCost(db, span) {
   if (tbm && typeof tbm.teamCost === 'function') { try { const t = tbm.teamCost(db, span); if (t && Array.isArray(t.people)) return t; } catch { /* the stand-in */ } }
@@ -111,9 +114,9 @@ export async function makeQuote(T, id, o) {
 }
 
 /* ------------------------------------------------ over budget (item 8) ------------------------------------------------ */
-// Each live shoot with a budget, and where it stands (in its own currency) → [{ b, planned, budgeted, actual, forecast, currency, share, level: 'ok' |
+// Each live shoot with a budget, and where it stands (in its own currency) → [{ b, planned, budgeted, actual, forecast, cover, currency, share, level: 'ok' |
 // 'near' | 'over', state }] (share: forecast / budgeted, as Team Budget's own 'used').
-// `state` (only for one over): 'approved' (an approved request for at least its forecast cost), 'waiting', 'declined',
+// `state` (only for one over): 'approved' (an approved request for at least its lines' forecast, `cover`), 'waiting', 'declined',
 // 'unasked'. The amount approved is kept in the booking's money part (budget.overOk: { appr, upTo, salt }), never in the
 // request, which names it only by a salted hash (its `want`).
 export async function shoots(T, db = store.db) {
@@ -128,8 +131,8 @@ export async function shoots(T, db = store.db) {
       // (the request must be this shoot's overspend, and the amount the one it was asked for: its `want`, which every step
       // signs, is a salted hash of it, so an amount raised after the decision, or a request of something else, counts for nothing)
       const ok = b.budget && isObj(b.budget.overOk) ? b.budget.overOk : null, a = ok && ok.appr ? A.byId(ok.appr) : null;
-      const fits = !!a && a.what === 'overbudget' && a.ref === b.id && num(ok.upTo) >= s.forecast && a.want === await capOf(b.id, ok), st = fits ? A.stateNow(a.id) : '';
-      state = !ok || (a && !fits) ? 'unasked' : !a ? (num(ok.upTo) >= s.forecast ? 'waiting' : 'unasked') : st === 'approved' ? 'approved' : st === 'declined' ? 'declined' : st === 'withdrawn' ? 'unasked' : 'waiting';
+      const fits = !!a && a.what === 'overbudget' && a.ref === b.id && num(ok.upTo) >= s.cover && a.want === await capOf(b.id, ok), st = fits ? A.stateNow(a.id) : '';
+      state = !ok || (a && !fits) ? 'unasked' : !a ? (num(ok.upTo) >= s.cover ? 'waiting' : 'unasked') : st === 'approved' ? 'approved' : st === 'declined' ? 'declined' : st === 'withdrawn' ? 'unasked' : 'waiting';
     }
     out.push({ b, ...s, share, level, state });
   }
@@ -140,7 +143,7 @@ export async function shoots(T, db = store.db) {
 const capOf = async (id, ok) => 'cap:' + (await (await import('./keys.js')).hashOf({ ref: String(id), upTo: num(ok.upTo), salt: String(ok.salt || '') }));
 export async function askOver(T, id) {
   const b = (store.db.bookings || []).find(x => x && x.id === id); if (!b) throw new Error('That booking is not here.');
-  const K = await import('./keys.js'), s = shootBudget(store.db, b), ok = { upTo: s.forecast, salt: K.b64u.enc(crypto.getRandomValues(new Uint8Array(16))) };
+  const K = await import('./keys.js'), s = shootBudget(store.db, b), ok = { upTo: s.cover, salt: K.b64u.enc(crypto.getRandomValues(new Uint8Array(16))) };
   const A = await import('./approvals.js'), a = await A.ask(T, { what: 'overbudget', ref: id, want: await capOf(id, ok) });   // (no amount: the request is read by everyone with the team's key)
   store.update(d => { const x = d.bookings.find(y => y.id === id); if (x) { x.budget = { ...(x.budget || { lines: [] }), overOk: { appr: a.id, ...ok }, updatedAt: Date.now() }; x.updatedAt = Date.now(); } });
   return a;
