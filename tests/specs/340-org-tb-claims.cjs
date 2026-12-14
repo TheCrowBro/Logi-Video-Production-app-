@@ -157,6 +157,10 @@ const PHOTO = () => { const c = document.createElement('canvas'); c.width = 64; 
     const rM2 = await until(async () => { await pull(m); const r = await reads(m); return r[CID] === null ? r : null; });
     ok('…and that member\'s device cannot open the new version', !!rM2, rM2);
 
+    /* ---- more readers than boxes ---- */
+    const cut = await b.page.evaluate(() => { const members = {}, dh = 'x'; for (let i = 0; i < 13; i++) members['m' + i] = { role: 'admin', devices: Object.fromEntries([0, 1, 2, 3, 4].map(k => ['d' + i + '.' + k, { dh }])) }; members.late = { role: 'member', pages: [], devices: { 'late.0': { dh }, 'late.1': { dh } } }; const T = { _: { state: { members } } }, got = [...O.C.readers(T, 'late').keys()].slice(0, O.proto.TB.boxes); return { n: got.length, mine: got.filter(d => d.startsWith('late.')).length }; });
+    ok('with more Money holders\' devices than a claim has boxes, the claimant\'s own devices are always among its readers', cut.n === 60 && cut.mine === 2, cut);
+
     /* ---- an older Vdex in the team ---- */
     const older = await b.page.evaluate(async cDid => { const x = O.team._, d = x.devs.get(cDid); x.devs.set(cDid, { ...d, reads: 6 }); const r = { ready: O.team.budgetReady }; try { await O.C.make(O.team, { what: 'x', amount: 1 }); r.made = true; } catch (e) { r.err = e.message; } x.devs.set(cDid, d); return r; }, await c.page.evaluate(() => O.team.me.did));
     ok('with a device on an older Vdex in the team, no claim is written, and it says why', older.ready === false && !older.made && /newest Vdex/.test(older.err), older);

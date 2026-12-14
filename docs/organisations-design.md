@@ -4085,13 +4085,15 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
 - **Expense claims** (`js/org/claims.js`, spec 340). `claim:<mid>.<id>` under the team's key: `{ id, mid, at, ct, box,
   by, updatedAt }`. `ct` is AES-GCM under a key of its own (aad: `TB.magic`, the team, the claim) holding `{ mid, c: {
   what, cat, date, amount, currency, note, dept, photos }, sig, paid }`; `box` seals that key (`keys.js sealFor`) for
-  each device of the claimant and of every Money holder (admins; members with the Money page), at most `TB.boxes`.
+  each device of the claimant and of every Money holder (admins; members with the Money page), at most `TB.boxes`, the
+  claimant's own devices first.
   The claimant's device signs the claim (`t.apprSign` with `a: 'claim:<id>'` and `sub.what: 'claim-body'`, over the
   content's hash), and an admin's "paid" is signed likewise (`'claim-paid'`), so an amount changed afterwards no longer
   checks. Writers: the id begins with the claimant's member id; `envelope.js` refuses any other writer except an admin
   (who marks it paid); `space.js changed()` puts such an edit back first. A freelancer in the team's chat claims their own
   (`FREELANCER_KINDS`; the server's `fown` keeps them to the records they made). Photos: at most `TB.photos`, shrunk to
-  `TB.photoEdge` pixels and `TB.photoBytes`. When who holds Money changes (or a device is added or removed), the
+  `TB.photoEdge` pixels and `TB.photoBytes`, sealed as their bytes after the claim's JSON (a 0x01, the JSON's length, the
+  JSON, the photos), so `ct` stays within the claim's shape and `LIMITS.recordSealed`. When who holds Money changes (or a device is added or removed), the
   claimant's device or an admin's seals the claim again under a new key (`reseal`), so one who lost Money reads no later
   version. Approval (`approve.more` 'claim'): `appr` `what: 'claim'`, `ref`: the claim; it names no amount. Approved
   (or none needed), it is owed back (none needed: claimed, by its signed time, before `approve.moreAt.claim`, when the rule

@@ -29,10 +29,11 @@ const nameOf = (T, mid) => { const m = T.member(mid); return (m && (m.name || m.
 /* ---------------------------------------------------- who reads ---------------------------------------------------- */
 // A Money holder: an admin, or a member given the Money page (never a freelancer or guest).
 export const holdsMoney = m => !!m && m.state !== 'gone' && (m.role === 'admin' || (m.role === 'member' && Array.isArray(m.pages) && m.pages.includes('money')));
-// The devices that may read a claim of `mid`: their own, and every device of each Money holder (the log as it is now).
+// The devices that may read a claim of `mid`: their own (first, so a claim's boxes, at most TB.boxes, always hold them),
+// and every device of each Money holder (the log as it is now).
 export function readers(T, mid) {
-  const st = T._.state, out = new Map();
-  for (const [m, mm] of Object.entries(st.members)) {
+  const st = T._.state, out = new Map(), own = st.members[mid];
+  for (const [m, mm] of [...(own ? [[mid, own]] : []), ...Object.entries(st.members).filter(([m]) => m !== mid)]) {
     if (mm.state === 'gone') continue;
     const money = mm.role === 'admin' || (mm.role === 'member' && Array.isArray(mm.pages) && mm.pages.includes('money'));
     if (m !== mid && !money) continue;
