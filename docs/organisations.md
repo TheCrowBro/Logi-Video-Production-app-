@@ -682,7 +682,7 @@ they wait for it to open.
     against the price) and **Due to be replaced** (items older than 5 years, or marked retired). Buying may need
     approval (Buying gear from the wish list). **Bought it** puts the item into Equipment with its cost (under Money).
   - **The managers' cards** (Team Budget section, devices with Money): This week (new costs, shoots over budget, tax to
-    set aside: a planning estimate, not tax advice), Shoots near or over budget (the forecast cost against the budget with
+    set aside with the team's buffer: a planning estimate, not tax advice), Shoots near or over budget (the forecast cost against the budget with
     its contingency, as the Budget section shows them; with approval of an overspend where it
     is ticked: it asks once, by itself, from the device whose change took the shoot over), Department budgets (an admin
     sets them; the department's lead with Money approves where it is ticked), Owed back, and **Make a quote…** from a

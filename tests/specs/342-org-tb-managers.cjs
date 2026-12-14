@@ -139,6 +139,12 @@ const TODAY = new Date().toISOString().slice(0, 10);
     /* ---- the week ---- */
     const wk = await a.page.evaluate(async today => O.K.week(O.team, today), TODAY);
     ok('the week\'s card: new costs (this week\'s shoots and claims), shoots over budget', wk.claims === 195 && wk.claimsN === 3 && wk.shoot >= 660 && wk.costs === Math.round((wk.shoot + wk.claims) * 100) / 100 && wk.over.length === 1, wk);
+    const setAside = await a.page.evaluate(async today => {
+      const real = await import('./js/org/tbudget.js'), got = [];
+      O.K.useCalcs({ ...real, totals: (db, span, by, opts) => { got.push({ by, billing: !!(opts && 'billing' in opts), depts: !!(opts && Array.isArray(opts.depts)) }); return { tax: 100, buffer: 12.5 }; } });
+      const w = await O.K.week(O.team, today); O.K.useCalcs(null); return { tax: w.tax, got };
+    }, TODAY);
+    ok('…its tax to set aside is Team Budget\'s: the tax and the buffer, with the team\'s plan and departments counted', setAside.tax === 112.5 && setAside.got.length === 1 && setAside.got[0].by === '' && setAside.got[0].billing && setAside.got[0].depts, setAside);
     const shown = await a.page.evaluate(async () => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); const el = document.createElement('div'); document.body.append(el); const r = window.logiHook('tb-cards', el); await O.wait(() => el.querySelector('.org-tb-week') && el.querySelector('[data-dept]')); await new Promise(r => setTimeout(r, 300)); return { r, text: el.textContent, small: [...el.querySelectorAll('button')].filter(x => x.offsetParent && x.getBoundingClientRect().height < 44).length, bars: [...el.querySelectorAll('.org-tb-bar')].map(x => x.getAttribute('aria-label')) }; });
     ok('Team Budget\'s place for these cards fills them in (the tb-cards hook): the week, shoots over budget, departments, owed back, quotes', shown.r === true && /This week/.test(shown.text) && /Over budget|Overspend|Not approved yet|Waiting/.test(shown.text) && /Camera/.test(shown.text) && /Owed back/.test(shown.text) && /A planning estimate, not tax advice/.test(shown.text), shown.text.slice(0, 600));
     ok('…each bar says its share in words, and every button is 44px tall', shown.bars.length >= 2 && shown.bars.every(t => /% used$/.test(t)) && shown.small === 0, shown);

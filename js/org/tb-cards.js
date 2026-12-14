@@ -194,7 +194,8 @@ export async function alerts(T) {
   return out;
 }
 // The week's card: new costs since Monday (shoots' actual costs dated this week and expense claims made this week),
-// shoots over budget, and the tax to set aside (tb1's totals, a planning estimate, not tax advice).
+// shoots over budget, and the tax to set aside (tb1's totals: its tax and its buffer, with the team's plan, seats and
+// storage among the costs, as the section counts them; a planning estimate, not tax advice).
 export async function week(T, today = todayISO()) {
   const t = new Date(today + 'T00:00:00Z'), back = (t.getUTCDay() + 6) % 7, from = new Date(t.getTime() - back * 864e5).toISOString().slice(0, 10), to = new Date(t.getTime() + (6 - back) * 864e5).toISOString().slice(0, 10);
   let shoot = 0, claims = 0, n = 0;
@@ -202,7 +203,7 @@ export async function week(T, today = todayISO()) {
   try { const C = await import('./claims.js'); for (const r of await C.readable(T)) if (r.ok && r.state !== 'declined' && r.state !== 'withdrawn' && new Date(r.rec.at || 0).toISOString().slice(0, 10) >= from) { claims += num(r.c.amount); n++; } } catch { /* none */ }
   const over = (await shoots(T)).filter(r => r.level === 'over');
   let tax = null;
-  if (tbm && typeof tbm.totals === 'function') { try { const tt = tbm.totals(store.db, { from, to }, 'week'); if (tt && has(tt.tax)) tax = num(tt.tax); } catch { tax = null; } }
+  if (tbm && typeof tbm.totals === 'function') { try { const tt = tbm.totals(store.db, { from, to }, '', { billing: T.billing, depts: T.depts ? T.depts() : [] }); if (tt && has(tt.tax)) tax = r2(num(tt.tax) + num(tt.buffer)); } catch { tax = null; } }
   return { from, to, shoot: r2(shoot), claims: r2(claims), claimsN: n, costs: r2(shoot + claims), over, tax };
 }
 
@@ -229,7 +230,7 @@ export function cards(el, T) {
         h('ul', { class: 'org-tb-list' },
           h('li', { class: 'org-tb-row' }, h('span', null, 'New costs'), h('span', { class: 'org-tb-amt' }, fmt(wk.costs)), h('span', { class: 'muted small' }, `shoots ${fmt(wk.shoot)}, ${wk.claimsN} expense claim${wk.claimsN === 1 ? '' : 's'} ${fmt(wk.claims)}`)),
           h('li', { class: 'org-tb-row' }, h('span', null, 'Shoots over budget'), h('span', { class: 'org-tb-amt' }, String(wk.over.length))),
-          h('li', { class: 'org-tb-row' }, h('span', null, 'Tax to set aside'), h('span', { class: 'org-tb-amt' }, wk.tax == null ? 'See the team’s totals' : fmt(wk.tax)), h('span', { class: 'muted small' }, 'A planning estimate, not tax advice.')))),
+          h('li', { class: 'org-tb-row' }, h('span', null, 'Tax to set aside'), h('span', { class: 'org-tb-amt' }, wk.tax == null ? 'See the team’s totals' : fmt(wk.tax)), h('span', { class: 'muted small' }, 'The tax and the team’s buffer. A planning estimate, not tax advice.')))),
       h('section', { class: 'card org-card org-tb-card org-tb-shoots', 'aria-labelledby': 'org-tbs-h' }, h('h2', { id: 'org-tbs-h' }, 'Shoots near or over budget'),
         watched.length ? h('ul', { class: 'org-tb-list' }, watched.map(r => h('li', { class: 'org-tb-row', 'data-over': r.b.id },
           h('span', null, h('strong', null, r.b.title || 'A shoot'), ' ', h('span', { class: 'muted small' }, fmtShort(r.b.date))),
