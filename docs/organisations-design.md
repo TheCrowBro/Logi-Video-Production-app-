@@ -467,7 +467,7 @@ lead first.
 
 | Start-up file | Track | What changes |
 |---|---|---|
-| `js/app.js` | U1 | The guarded `import('./org/boot.js')` and the first start's wait (§5.8). `window.logiShell` (§25.15). `show()` keeps `logi-tab` as a number for the personal space only. `logiGo()` of an unknown id stays put. A `#team=` fragment on an open page is handed on by the `hashchange` listener. `openStorage()` is always about the personal Vdex. `initCloud()` and the Google preload read the personal copy |
+| `js/app.js` | U1 | The guarded `import('./org/boot.js')` and the first start's wait (§5.8). `window.logiShell` (§25.15). `show()` keeps `logi-tab` by section id for the personal space only. `logiGo()` of an unknown id stays put. A `#team=` fragment on an open page is handed on by the `hashchange` listener. `openStorage()` is always about the personal Vdex. `initCloud()` and the Google preload read the personal copy |
 | `js/rolodex.js` | U1 | `destroy()` and `badge(id, text)` on what `createRolodex` returns |
 | `js/store.js` | D1 | The two spaces (§5.2) |
 | `js/lock.js` | D1 | `orgKey()`, `onLock()`, and the guard points (§5.4) |
@@ -723,8 +723,8 @@ of them land or none does.
   Venues. Team stands in place of Me. A page of `PAGES` is left out when the member lacks it. Team, Field
   and Settings always show, so the drum never has fewer than three. Each section is the personal page's own module,
   drawn on the team's database.
-- **Tab memory**: the personal space keeps `logi-tab` as the number it is today, so a page of the build before still
-  reads it. The team space keeps `logi-team-tab` by section id.
+- **Tab memory**: the personal space keeps `logi-tab` by section id (since 1.7.13; a number saved by 1.7.12 or earlier
+  is read through the old order in `startAt()`). The team space keeps `logi-team-tab` by section id.
 - **`window.logiGo(id)`** goes to a section of the shown space. For a section not on the team's drum `js/app.js` stays
   put, and the shell's wrapper (`logiGo.org`) toasts "<Page> isn't part of <team> for you."
 - **Badges**: `rolodex.badge('team', n)` shows unread messages in the general chat plus booking chats on the Team tab;
