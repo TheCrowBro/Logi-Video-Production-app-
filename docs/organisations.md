@@ -659,7 +659,8 @@ they wait for it to open.
   - **Expense claims** (Team page → Expense claims → **Claim an expense**): a member, or a freelancer in the team's chat,
     claims back what they paid, with up to 3 receipt photos made smaller on their phone. Only they and those with Money
     read what and how much. Approval is optional (What needs approval… → Expense claims) and is decided only by someone
-    with Money. Those with Money see **To pay back**, by person; an admin marks a person's claims paid. A freelancer
+    with Money; a claim made once approval is needed is not paid back without it (if its request did not go through, it
+    shows **Needs approval** and its claimant opens it and taps **Ask for approval**). Those with Money see **To pay back**, by person; an admin marks a person's claims paid. A freelancer
     outside the team's chat cannot claim: an admin adds it for them.
   - **Gear wish list** (Team page, with Equipment): anyone with Equipment adds what to buy and why; those with Money add
     its price, what is set aside and a day's hire, and see **Rent or buy** (what hiring one cost over the last year

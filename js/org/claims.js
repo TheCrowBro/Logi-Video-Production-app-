@@ -180,17 +180,29 @@ export async function reseal(T) {
 /* ---------------------------------------------------- the state ---------------------------------------------------- */
 export const needs = T => { const a = (mainOf(T) || {}).approve; return !!(isObj(a) && Array.isArray(a.more) && a.more.includes('claim')); };
 const mainOf = T => { const x = T._, l = x.local.get('team:main'); if (l && l.body) return l.body; const k = x.ridKey.get('team:main'), r = k ? x.rows.get(k) : null; return r && r.ok ? r.body : null; };
+// Did the team's rule need approval for this claim when it was claimed (its signed time, against when 'claim' was added to
+// the rule: approve.moreAt; a rule that does not say when, needs it)? → true, false.
+function neededAt(T, got) {
+  if (!needs(T)) return false;
+  const a = (mainOf(T) || {}).approve, since = isObj(a) && isObj(a.moreAt) ? Number(a.moreAt.claim) : NaN, at = got && isObj(got.sig) ? Number(got.sig.at) : NaN;
+  return !(since > 0 && at > 0 && at < since);
+}
+// The claimant asks for approval of a claim that has none (its ask did not go through when it was made).
+export async function askFor(T, id) {
+  const rec = list().find(r => r.id === id); if (!rec || rec.mid !== T.me.mid) throw new Error('Only its claimant asks for approval of a claim.');
+  const A = await import('./approvals.js'); return A.ask(T, { what: 'claim', ref: id });
+}
 // The request of a claim, if it has one (the latest asked).
 const apprOf = id => (Array.isArray(store.db.approvals) ? store.db.approvals.filter(a => a && a.what === 'claim' && a.ref === id).pop() : null) || null;
 // Every claim this device can read, opened: [{ rec, c, ok, paid, state }], newest first. `state`: 'paid', 'owed'
-// (approved, or none needed), 'waiting', 'declined', 'withdrawn'.
+// (approved, or none needed), 'unasked' (needed, never asked), 'waiting', 'declined', 'withdrawn'.
 export async function readable(T) {
   const A = await import('./approvals.js'); await A.refresh(T);
   const out = [];
   for (const rec of list()) {
     const got = await openClaim(T, rec); if (!got) continue;
     const ok = await signedOk(T, rec, got), paid = await paidOf(T, rec, got), a = apprOf(rec.id), st = a ? A.stateNow(a.id) : '';
-    const state = paid ? 'paid' : !a || st === 'approved' ? 'owed' : st === 'waiting' || st === '' ? 'waiting' : st;   // (no request: none was needed when it was claimed)
+    const state = paid ? 'paid' : !a ? (neededAt(T, got) ? 'unasked' : 'owed') : st === 'approved' ? 'owed' : st === 'waiting' || st === '' ? 'waiting' : st;   // (no request: owed only if none was needed when it was claimed)
     out.push({ rec, c: got.c, ok, paid, state, appr: a });
   }
   T._.claimWords = new Map(out.map(r => [r.rec.id, `an expense claim: ${r.c.what}, ${fmt(r.c.amount, r.c.currency)}`]));   // (the Approvals card's words, on a device that reads them)
@@ -202,7 +214,7 @@ export function owed(rows) {
   for (const r of rows) if (r.state === 'owed' && r.ok) { const k = r.rec.mid + '|' + r.c.currency; const g = by.get(k) || { mid: r.rec.mid, cur: r.c.currency, total: 0, items: [] }; g.total = Math.round((g.total + num(r.c.amount)) * 100) / 100; g.items.push(r); by.set(k, g); }
   return [...by.values()];
 }
-export const STATE_WORDS = { paid: 'Paid back', owed: 'To be paid back', waiting: 'Waiting for approval', declined: 'Not approved', withdrawn: 'Withdrawn', bad: 'Not confirmed' };
+export const STATE_WORDS = { paid: 'Paid back', owed: 'To be paid back', unasked: 'Needs approval', waiting: 'Waiting for approval', declined: 'Not approved', withdrawn: 'Withdrawn', bad: 'Not confirmed' };
 // Words for the Approvals card (approvals.js aboutWords): amount and what it was for only on a device that opens it.
 export async function words(T, id) {
   const rec = list().find(r => r.id === id); if (!rec) return 'an expense claim';
@@ -251,6 +263,7 @@ function view(T, r) {
     h('p', { class: 'muted small' }, 'Claimed by ' + nameOf(T, r.rec.mid) + '. ' + (r.ok ? STATE_WORDS[r.state] + (r.paid ? ` (${fmtShort(r.paid.on)}${r.paid.how ? ', ' + r.paid.how : ''})` : '') + '.' : 'It was changed after it was claimed: check it with the claimant.')),
     r.c.note ? h('p', null, r.c.note) : null,
     (r.c.photos || []).map((p, i) => h('img', { class: 'org-tb-photo', src: p, alt: 'Receipt ' + (i + 1) + ' of ' + r.c.photos.length })),
+    r.state === 'unasked' && r.rec.mid === T.me.mid ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', 'data-claim-ask': r.rec.id, onclick: async () => { try { await askFor(T, r.rec.id); toast('Asked for approval.'); announce('Asked for approval'); } catch (e) { toast(e.message || 'Could not ask.'); } } }, 'Ask for approval')) : null,
     r.state === 'waiting' && r.rec.mid === T.me.mid && r.appr ? h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: async () => { const A = await import('./approvals.js'); await A.decide(T, r.appr, 'withdraw'); toast('Withdrawn.'); } }, 'Withdraw')) : null));
 }
 function newSheet(T, done) {

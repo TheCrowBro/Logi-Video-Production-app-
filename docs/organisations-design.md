@@ -4094,7 +4094,8 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   `TB.photoEdge` pixels and `TB.photoBytes`. When who holds Money changes (or a device is added or removed), the
   claimant's device or an admin's seals the claim again under a new key (`reseal`), so one who lost Money reads no later
   version. Approval (`approve.more` 'claim'): `appr` `what: 'claim'`, `ref`: the claim; it names no amount. Approved
-  (or none needed), it is owed back; an admin marks it paid; To pay back lists it by person and currency.
+  (or none needed), it is owed back (none needed: claimed, by its signed time, before `approve.moreAt.claim`, when the rule
+  began to need it; a claim whose ask never went through shows Needs approval, and its claimant asks); an admin marks it paid; To pay back lists it by person and currency.
 - **Who decides a money approval** (`approvals.js mayDecide`): 'overbudget', 'claim', 'gear-buy' and 'dept' only by one
   who holds Money (an admin, or a member with Money who is the department's lead where leads approve). A department's
   budget ('dept', `ref`: the department) is decided by its lead when the lead holds Money; otherwise by an admin.

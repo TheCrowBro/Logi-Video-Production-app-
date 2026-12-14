@@ -53,6 +53,9 @@ const valuesReady = x => Object.values(x.state.members).every(m => m.state === '
 const VALS = MONEY_SPLIT.gear.fields;
 // …and the team's projects and templates (PLAN_READS; B4a, ideas 5 and 13; B4b: a person's days and approvals; B4c: rate cards)? Until then none is written: an older Vdex would refuse the kind.
 const PLAN_KINDS = ['project', 'ttpl', 'avail', 'appr', 'rcard'];   // (ttpl: the team's templates, with their money part, B4a idea 13)
+// When each of approve.more began to be needed (Team Budget: an expense claim made before claims needed approval is owed
+// back without a request; one made after is not, claims.js readable): kept while it stays, the time now when it is new.
+const moreAt = (was, more) => { const had = was && Array.isArray(was.more) ? was.more : [], at = was && was.moreAt && typeof was.moreAt === 'object' ? was.moreAt : {}; return Object.fromEntries(more.map(w => [w, had.includes(w) && Number(at[w]) > 0 ? Number(at[w]) : Date.now()])); };
 // Once the team's approval rule is set (team:main `approve`), a person's days and approvals stay writable when a device on
 // an older Vdex joins later (B4b review): it lists them as refused, as it would any kind it does not know, and the
 // team's approvals go on instead of stalling for everyone until that device updates. (t.apprReady; avail and appr only.)
@@ -347,7 +350,7 @@ function makeTeam(x) {
       // beside their name and address, so each member is a write of its own).
       // What needs approval and who approves (B4b, idea 3: js/org/approvals.js): team:main `approve`, set only once every
       // device reads approvals (an older Vdex would not ask for them).
-      async approve({ who, what, more }) { if (Array.isArray(more) && more.length && !budgetReady(x)) throw new Error('Not every device in the team has the newest Vdex yet. These approvals can be set once they have.'); if (!plansReady(x) && !plansKept(x)) throw new Error('Not every device in the team has the newest Vdex yet. Approvals can be set once they have.'); const was = (effOf(x, 'team:main') || {}).approve; write('team:main', { ...(effOf(x, 'team:main') || {}), approve: { who, what: [...what], ...(Array.isArray(more) && more.length ? { more: [...more] } : was && Array.isArray(was.more) && more === undefined ? { more: [...was.more] } : {}), since: was && was.since ? was.since : Date.now() }, updatedAt: Date.now() }); return true; },
+      async approve({ who, what, more }) { if (Array.isArray(more) && more.length && !budgetReady(x)) throw new Error('Not every device in the team has the newest Vdex yet. These approvals can be set once they have.'); if (!plansReady(x) && !plansKept(x)) throw new Error('Not every device in the team has the newest Vdex yet. Approvals can be set once they have.'); const was = (effOf(x, 'team:main') || {}).approve; write('team:main', { ...(effOf(x, 'team:main') || {}), approve: { who, what: [...what], ...(Array.isArray(more) && more.length ? { more: [...more], moreAt: moreAt(was, more) } : was && Array.isArray(was.more) && more === undefined ? { more: [...was.more], ...(was.moreAt ? { moreAt: { ...was.moreAt } } : {}) } : {}), since: was && was.since ? was.since : Date.now() }, updatedAt: Date.now() }); return true; },
       // Every item's value and price is in its money part now (an owner's decision; sync.js assemble moves them first): from
       // here on a value in an item's own record is one planted. Only an admin's device marks it, in the team's own record.
       async gearVals() { write('team:main', { ...(effOf(x, 'team:main') || {}), gearVals: Date.now(), updatedAt: Date.now() }); return true; },

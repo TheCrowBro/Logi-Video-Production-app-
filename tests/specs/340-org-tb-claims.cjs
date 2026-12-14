@@ -93,6 +93,19 @@ const PHOTO = () => { const c = document.createElement('canvas'); c.width = 64; 
     ok('with claims needing approval, a claim asks for it: a request naming the claim, waiting', !!asked.ap && asked.ap.what === 'claim' && asked.ap.ref === asked.id && asked.st === 'waiting', asked);
     ok('…the request names no amount and nothing of what it was for', !/gaffer|18|TEAM-SECRET g/.test(asked.words), asked.words);
     const A2 = asked.id;
+    const noAsk = await b.page.evaluate(async () => {
+      const was = Object.getOwnPropertyDescriptor(O.team, 'apprReady'); Object.defineProperty(O.team, 'apprReady', { value: false, configurable: true });   // (its ask fails after the claim is written: a sync error, a closed tab, a changed page)
+      let err = ''; try { await O.C.make(O.team, { what: 'TEAM-SECRET unasked', amount: 3, currency: '£' }); } catch (e) { err = e.message; }
+      Object.defineProperty(O.team, 'apprReady', was); await O.settle();
+      let id = null; for (const x of O.C.list()) { const g = await O.C.openClaim(O.team, x); if (g && g.c.what === 'TEAM-SECRET unasked') id = x.id; }
+      return { id, err, asked: O.store.db.approvals.some(a => a.ref === id) };
+    });
+    const unasked = await until(async () => { await pull(a); return a.page.evaluate(async id => { const rows = await O.C.readable(O.team), r = rows.find(x => x.rec.id === id); return r ? { state: r.state, owed: O.C.owed(rows).some(g => g.items.some(i => i.rec.id === id)), rule: JSON.stringify(((O.team._.local.get('team:main') || {}).body || O.team._.rows.get(O.team._.ridKey.get('team:main')).body).approve) } : null; }, noAsk.id); });
+    ok('a claim whose request was never asked, under a rule that needs one, is not owed back: it needs approval', !!unasked && unasked.state === 'unasked' && unasked.owed === false, { noAsk, unasked });
+    const askedLate = await b.page.evaluate(async id => { const rows = await O.C.readable(O.team), r = rows.find(x => x.rec.id === id); const before = r && r.state; await O.C.askFor(O.team, id); await O.settle(); const after = (await O.C.readable(O.team)).find(x => x.rec.id === id).state; const ap = O.store.db.approvals.find(x => x.ref === id); await O.P.decide(O.team, ap, 'withdraw'); O.store.update(d => { d.claims = d.claims.filter(x => x.id !== id); }); await O.settle(); return { before, after }; }, noAsk.id);
+    ok('…its claimant sees "Needs approval" and asks for it', askedLate.before === 'unasked' && askedLate.after === 'waiting', askedLate);
+    const oldRule = await a.page.evaluate(() => { const T = O.team, at = (T._.local.get('team:main') || {}).body || T._.rows.get(T._.ridKey.get('team:main')).body; return at.approve.moreAt && at.approve.moreAt.claim > 0; });
+    ok('…a claim made before claims needed approval stays owed back (the rule keeps when claims began to need it)', oldRule === true, oldRule);
     await pull(c); await pull(m); await pull(a);
     const mayC = await c.page.evaluate(id => { const ap = O.store.db.approvals.find(x => x.ref === id); return O.P.mayDecide(O.team, ap, O.team.me.mid, O.team.me.role).ok; }, A2);
     const mayM = await m.page.evaluate(id => { const ap = O.store.db.approvals.find(x => x.ref === id); return O.P.mayDecide(O.team, ap, O.team.me.mid, O.team.me.role).ok; }, A2);
