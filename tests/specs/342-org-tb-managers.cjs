@@ -68,6 +68,20 @@ const TODAY = new Date().toISOString().slice(0, 10);
     await a.page.evaluate(async () => { const ap = O.store.db.approvals.find(x => x.what === 'overbudget'); await O.P.decide(O.team, ap, 'yes'); await O.settle(); });
     const approved = await until(async () => { await pull(m); return m.page.evaluate(async () => { const r = (await O.K.shoots(O.team)).find(s => s.b.id === 'q1'); return r.state === 'approved' ? r.state : null; }); });
     ok('approved: the shoot shows its overspend approved', approved === 'approved');
+    const raised = await m.page.evaluate(async () => {
+      const st = async id => (await O.K.shoots(O.team)).find(s => s.b.id === id).state, q1 = () => O.store.db.bookings.find(y => y.id === 'q1');
+      const was = JSON.parse(JSON.stringify(q1().budget.overOk)), appr = was.appr;
+      O.store.update(d => { const x = d.bookings.find(y => y.id === 'q1'); x.budget = { ...x.budget, lines: x.budget.lines.map((l, i) => (i ? { ...l, actual: 400 } : l)), overOk: { ...x.budget.overOk, upTo: 660 } }; });
+      const up = await st('q1');
+      O.store.update(d => { const x = d.bookings.find(y => y.id === 'q1'); x.budget = { ...x.budget, lines: x.budget.lines.map((l, i) => (i ? { ...l, actual: 290 } : l)), overOk: was }; });
+      const back = await st('q1');
+      O.store.update(d => { const x = d.bookings.find(y => y.id === 'q2'); x.budget = { ...x.budget, lines: x.budget.lines.map(l => ({ ...l, actual: 1200 })), overOk: { appr, upTo: 5000 } }; });
+      const other = await st('q2');
+      O.store.update(d => { const x = d.bookings.find(y => y.id === 'q2'); x.budget = { lines: x.budget.lines.map(({ actual, ...l }) => l) }; });
+      await O.settle(); return { up, back, other };
+    });
+    ok('…the approved amount cannot be raised after the decision: one raised shows the overspend not approved', raised.up === 'unasked' && raised.back === 'approved', raised);
+    ok('…nor does an approval of another shoot\'s overspend count for this one', raised.other === 'unasked', raised);
     const more = await m.page.evaluate(async () => { O.store.update(d => { const x = d.bookings.find(y => y.id === 'q1'); x.budget = { ...x.budget, lines: x.budget.lines.map((l, i) => (i ? { ...l, actual: 400 } : l)) }; }); await O.settle(); const r1 = (await O.K.shoots(O.team)).find(s => s.b.id === 'q1').state; const n = await O.K.autoAsk(O.team); await O.settle(); return { r1, n, aps: O.store.db.approvals.filter(x => x.what === 'overbudget').length }; });
     ok('…costs that grow past what was approved ask again', more.r1 === 'unasked' && more.n === 1 && more.aps === 2, more);
 

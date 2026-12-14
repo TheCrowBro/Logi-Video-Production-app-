@@ -92,7 +92,8 @@ export async function makeQuote(T, id, o) {
 /* ------------------------------------------------ over budget (item 8) ------------------------------------------------ */
 // Each live shoot with a budget, and where it stands → [{ b, planned, actual, share, level: 'ok' | 'near' | 'over', state }].
 // `state` (only for one over): 'approved' (an approved request for at least what it has cost), 'waiting', 'declined',
-// 'unasked'. The amount approved is kept in the booking's money part (budget.overOk: { appr, upTo }), never in the request.
+// 'unasked'. The amount approved is kept in the booking's money part (budget.overOk: { appr, upTo, salt }), never in the
+// request, which names it only by a salted hash (its `want`).
 export async function shoots(T, db = store.db) {
   const A = await import('./approvals.js'); await A.refresh(T);
   const out = [];
@@ -101,15 +102,25 @@ export async function shoots(T, db = store.db) {
     const s = shootBudget(db, b); if (!(s.planned > 0)) continue;
     const share = s.actual / s.planned, level = share > 1 ? 'over' : share >= TB.warn ? 'near' : 'ok';
     let state = '';
-    if (level === 'over') { const ok = b.budget && isObj(b.budget.overOk) ? b.budget.overOk : null, st = ok && ok.appr ? A.stateNow(ok.appr) : ''; state = ok && st === 'approved' && num(ok.upTo) >= s.actual ? 'approved' : ok && (st === 'waiting' || st === '') && num(ok.upTo) >= s.actual ? 'waiting' : ok && st === 'declined' && num(ok.upTo) >= s.actual ? 'declined' : 'unasked'; }
+    if (level === 'over') {
+      // (the request must be this shoot's overspend, and the amount the one it was asked for: its `want`, which every step
+      // signs, is a salted hash of it, so an amount raised after the decision, or a request of something else, counts for nothing)
+      const ok = b.budget && isObj(b.budget.overOk) ? b.budget.overOk : null, a = ok && ok.appr ? A.byId(ok.appr) : null;
+      const fits = !!a && a.what === 'overbudget' && a.ref === b.id && num(ok.upTo) >= s.actual && a.want === await capOf(b.id, ok), st = fits ? A.stateNow(a.id) : '';
+      state = !ok || (a && !fits) ? 'unasked' : !a ? (num(ok.upTo) >= s.actual ? 'waiting' : 'unasked') : st === 'approved' ? 'approved' : st === 'declined' ? 'declined' : st === 'withdrawn' ? 'unasked' : 'waiting';
+    }
     out.push({ b, ...s, share, level, state });
   }
   return out;
 }
+// What a request for an overspend names in place of its amount: a hash of the shoot, the amount and a random salt kept
+// with the amount in the booking's money part (so it says nothing of the amount to those without Money).
+const capOf = async (id, ok) => 'cap:' + (await (await import('./keys.js')).hashOf({ ref: String(id), upTo: num(ok.upTo), salt: String(ok.salt || '') }));
 export async function askOver(T, id) {
   const b = (store.db.bookings || []).find(x => x && x.id === id); if (!b) throw new Error('That booking is not here.');
-  const s = shootBudget(store.db, b), A = await import('./approvals.js'), a = await A.ask(T, { what: 'overbudget', ref: id });   // (no amount: the request is read by everyone with the team's key)
-  store.update(d => { const x = d.bookings.find(y => y.id === id); if (x) { x.budget = { ...(x.budget || { lines: [] }), overOk: { appr: a.id, upTo: s.actual }, updatedAt: Date.now() }; x.updatedAt = Date.now(); } });
+  const K = await import('./keys.js'), s = shootBudget(store.db, b), ok = { upTo: s.actual, salt: K.b64u.enc(crypto.getRandomValues(new Uint8Array(16))) };
+  const A = await import('./approvals.js'), a = await A.ask(T, { what: 'overbudget', ref: id, want: await capOf(id, ok) });   // (no amount: the request is read by everyone with the team's key)
+  store.update(d => { const x = d.bookings.find(y => y.id === id); if (x) { x.budget = { ...(x.budget || { lines: [] }), overOk: { appr: a.id, ...ok }, updatedAt: Date.now() }; x.updatedAt = Date.now(); } });
   return a;
 }
 // A shoot that goes over budget asks for approval by itself (where the rule says so), on the device whose change took it
@@ -158,7 +169,7 @@ export async function depts(T, today = todayISO()) {
   for (const d of T.depts ? T.depts() : []) {
     const set = all[d.id]; if (!set || !(num(set.amount) > 0)) continue;
     const span = spanOf(set.per, today), spent = await deptSpend(T, d.id, span), share = spent.total / num(set.amount);
-    out.push({ d, set, span, spent, share, level: share > 1 ? 'over' : share >= TB.warn ? 'near' : 'ok', state: set.appr ? A.stateNow(set.appr) || 'waiting' : 'approved' });
+    out.push({ d, set, span, spent, share, level: share > 1 ? 'over' : share >= TB.warn ? 'near' : 'ok', state: !set.appr ? 'approved' : (a => (a && (a.what !== 'dept' || a.ref !== d.id) ? 'waiting' : (a && A.stateNow(a.id)) || 'waiting'))(A.byId(set.appr)) });   // (only a request for this department's budget counts)
   }
   return out;
 }

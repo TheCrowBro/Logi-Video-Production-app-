@@ -4101,7 +4101,7 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
 - **The gear wish list** (`js/org/wishes.js`, spec 341). `gwish:<id>` under the Equipment key (name, why, category,
   priority, wanted by, who asked, their department, its approval, state, the item bought); price, set aside and a day's
   hire in `gwmoney:<id>` (`MONEY_SPLIT.gwish`). Buying asks where `approve.more` has 'gear-buy'; "Bought it" refuses
-  until approved, then adds the item to Equipment with `purchased` and (with Money) `value` and `price`, which go to its
+  until approved (a request counts only when it is 'gear-buy' for that wish), then adds the item to Equipment with `purchased` and (with Money) `value` and `price`, which go to its
   money part as every item's do. Rent or buy: a year's hire of a matching item (rentals by name, and budget lines in a
   hire category) across shoots that are not cancelled, against the price, with the days of hire that pay for it.
   Replacement: items older than billing:main `replaceYears` (5 by default) or retired.
@@ -4111,7 +4111,9 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   the buffer is never added; the deposit asked for is words and `depositAsk` on the quote); shoots at 80% of their budget
   or over, an overspend asking for approval once, from the device that wrote the change (its money part is waiting to be
   sent from there, or that device wrote the version held), and again once costs pass what was approved
-  (`budget.overOk: { appr, upTo }` in the booking's money part; the request names no amount); department budgets in
+  (`budget.overOk: { appr, upTo, salt }` in the booking's money part; the request names no amount, only `want`: a hash of
+  the shoot, `upTo` and `salt`, which every step signs, so only a request for this shoot's overspend counts and an amount
+  raised after the decision asks again); department budgets in
   billing:main `deptBudgets` (amount, per month, quarter or year), spend = the department's people's approved or paid
   claims + gear bought from the wish list that they asked for + their share of tb1's `teamCost` by person; alerts at
   `TB.warn` (80%) and over as the device's own notices (`tb:shoot:…`, `tb:dept:…`) for admins (every shoot and

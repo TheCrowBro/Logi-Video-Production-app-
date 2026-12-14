@@ -46,7 +46,10 @@ export function setMoney(T, id, w) { if (!holdsMoney(T)) throw new Error('Prices
 // Its approval: 'approved', 'waiting', 'declined', 'withdrawn', or '' (none needed or asked).
 export async function stateOf(T, w) {
   if (!w.appr) return needs(T) ? 'unasked' : '';
-  const A = await import('./approvals.js'); await A.refresh(T); return A.stateNow(w.appr) || 'waiting';
+  const A = await import('./approvals.js'); await A.refresh(T);
+  const a = A.byId(w.appr); if (!a) return 'waiting';   // (not here yet)
+  if (a.what !== 'gear-buy' || a.ref !== w.id) return needs(T) ? 'unasked' : '';   // (a request of something else approves nothing here)
+  return A.stateNow(a.id) || 'waiting';
 }
 // Bought: into Equipment with the day and what it cost (value and price, which only Money holders read), and marked bought.
 export async function bought(T, id, { price, on = todayISO() } = {}) {
