@@ -11,6 +11,13 @@ const playApp = () => { try { return /[?&]src=play(&|$)/.test(location.search) |
 const standalone = () => desktopApp() || isApp || playApp() || ['standalone', 'window-controls-overlay', 'minimal-ui', 'fullscreen'].some(m => matchMedia(`(display-mode: ${m})`).matches) || navigator.standalone === true;
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 let deferred = null, button = null;
+// In an installed app's window (not the desktop app or the iPhone app, which keep storage of their own): a mark that
+// says so to a crew page in the browser, and the crew link that page's Install Vdex kept for this first start
+// (js/crew-install.js), taken once and only while fresh (three days).
+export const crewWaiting = () => {
+  if (!['standalone', 'window-controls-overlay', 'minimal-ui', 'fullscreen'].some(m => matchMedia(`(display-mode: ${m})`).matches) || desktopApp() || isApp) return '';
+  try { localStorage.setItem('vdex-installed', '1'); const w = JSON.parse(localStorage.getItem('logi-crew-pending')); localStorage.removeItem('logi-crew-pending'); return w && Date.now() - w.at < 2592e5 && /^[01]\.[\w-]+$/.test(w.p) ? w.p : ''; } catch { return ''; }
+};
 export const installState = () => ({ standalone: standalone(), canPrompt: !!deferred, ios: isIOS() });
 // The browser offers its install prompt once, a moment after the page has loaded: while the lock screen or the terms
 // are still up, before the app starts (initInstall below runs after them). So it is listened for from the moment this
