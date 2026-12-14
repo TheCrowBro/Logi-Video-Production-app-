@@ -33,7 +33,7 @@ export function venueWarnings(venue, gearItems) {
   return out;
 }
 
-export function openVenue(id) { S.view = 'detail'; S.id = id; window.logiGo(3); }
+export function openVenue(id) { S.view = 'detail'; S.id = id; window.logiGo('venues'); }
 
 export function editVenue(v = {}, afterSave) {
   openForm({

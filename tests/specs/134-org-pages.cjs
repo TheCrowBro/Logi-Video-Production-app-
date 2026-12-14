@@ -652,8 +652,9 @@ async function barGroup(browser, org, admin) {
 // sense (not the organisation's) raises that file's number here, as spec 133's WAS: + 498 bookings.js for Vdex 1.7.10
 // (outside calendars: the clash note, the form's clash line and the redraw when a calendar is read anew); + 1747 bookings.js,
 // + 2873 callsheet.js and + 95 workflow.js for Vdex 1.7.12 (colour palettes); + 216 bookings.js and + 208 callsheet.js for
-// its fix (a palettes file that failed is asked for again under another address).
-const BASE = { 'js/pages/bookings.js': 38732, 'js/pages/gear.js': 20410, 'js/pages/venues.js': 9744, 'js/callsheet.js': 41061, 'js/workflow.js': 47381 };
+// its fix (a palettes file that failed is asked for again under another address); + 5 bookings.js and + 7 venues.js for Vdex
+// 1.7.14 (the Equipment page and a venue reached by name, now that the drum is in alphabetical order).
+const BASE = { 'js/pages/bookings.js': 38737, 'js/pages/gear.js': 20410, 'js/pages/venues.js': 9751, 'js/callsheet.js': 41061, 'js/workflow.js': 47381 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

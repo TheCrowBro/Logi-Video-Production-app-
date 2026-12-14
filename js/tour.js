@@ -2,17 +2,17 @@
 // A step can carry a form (its body) that is saved on Next, so a walkthrough can set things up as well as point.
 import { h, nodes, settleApp, covered } from './util.js';
 
-// The short tour: the fallback when the set-up walkthrough in tutorials.js cannot be fetched.
+// The short tour: the fallback when the set-up walkthrough in tutorials.js cannot be fetched. Its stops follow the drum.
 const STEPS = [
   { title: 'Welcome to Vdex', text: 'Your whole production in one deck: bookings, crew, kit, venues, insurance, your budget, field tools and timecode notes. This tour takes about a minute. Tap Skip any time.' },
   { go: 'bookings', target: ['.binder'], title: 'The Rolodex', text: 'Spin it to move between sections: drag it, tap ▲ ▼, use the arrow keys, or scroll on it.' },
   { go: 'bookings', target: ['.bk-month .page-head', '.page-head'], title: 'Bookings', text: 'Tap a date to see the day, then a booking for its address, contacts, crew and kit. Multi-day shoots span their days.' },
-  { go: 'gear', target: ['.seg[role=tablist]', '.page-head'], title: 'Equipment & kits', text: 'Log everything you own, with quantities. Save kits for the shoots you do most and tick one on a booking to load its gear.' },
-  { go: 'venues', target: ['.page-head'], title: 'Venues', text: 'Rules, permits, contacts and a map pin for every place you shoot. A booking warns if your kit breaks a venue’s rules.' },
   { go: 'budget', target: ['.page-head'], title: 'Budget', text: 'What you earn, spend and keep: payments received, costs, tax to set aside at your own rate, gear to save for. Comes with a licence; works in the free trial.' },
+  { go: 'gear', target: ['.seg[role=tablist]', '.page-head'], title: 'Equipment & kits', text: 'Log everything you own, with quantities. Save kits for the shoots you do most and tick one on a booking to load its gear.' },
   { go: 'field', target: ['.seg.tools'], title: 'Field tools', text: 'Sun and golden hour, Polaris, white balance, a noise meter and a range finder.' },
-  { go: 'tcnotes', target: ['.page-head'], title: 'Timecode notes', text: 'Sync once to your camera’s timecode and every note is stamped for the edit. Link your laptop to write on both at once.' },
   { go: 'settings', target: ['.page-head'], title: 'Settings', text: 'General (display, your profile, About & Licence and this tour again), Work & billing (templates, quotes and invoices, hours), calendar links, field-tool defaults, storage, sync and backups (your data stays on this device until you link Google Drive, iCloud or another storage), the PIN, and installing.' },
+  { go: 'tcnotes', target: ['.page-head'], title: 'Timecode notes', text: 'Sync once to your camera’s timecode and every note is stamped for the edit. Link your laptop to write on both at once.' },
+  { go: 'venues', target: ['.page-head'], title: 'Venues', text: 'Rules, permits, contacts and a map pin for every place you shoot. A booking warns if your kit breaks a venue’s rules.' },
 ];
 const RESUME = 'logi-tour-at'; // the step to resume at when a step leaves the page (a calendar sign-in that redirects)
 const done = () => { try { localStorage.setItem('logi-tour', 'done'); } catch { /* ignore */ } };

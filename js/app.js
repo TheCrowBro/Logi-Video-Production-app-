@@ -79,17 +79,18 @@ import { bookings } from './pages/bookings.js';
 // The Bookings card is the usual start, so it loads with the app. Every other section is fetched and parsed the first
 // time it is opened (the service worker keeps them all offline regardless), which keeps the start-up parse small.
 const section = (id, label, icon, load) => ({ id, label, icon, load });
+// In alphabetical order of the names shown (1.7.14): a new section goes where its name falls.
 const mine = [
   { id: bookings.id, label: bookings.label, icon: bookings.icon, page: bookings },
+  section('budget', 'Budget', '📊', () => import('./pages/budget.js').then(m => m.budget)),
   section('crew', 'Crew', '👥', () => import('./pages/crew.js').then(m => m.crew)),
   section('gear', 'Equipment', '🎥', () => import('./pages/gear.js').then(m => m.gear)),
-  section('venues', 'Venues', '📍', () => import('./pages/venues.js').then(m => m.venues)),
-  section('insurance', 'Insurance', '🛡️', () => import('./pages/insurance.js').then(m => m.insurance)),
-  section('budget', 'Budget', '📊', () => import('./pages/budget.js').then(m => m.budget)),
-  section('me', 'Me', '🪪', () => import('./pages/me.js').then(m => m.me)),
   section('field', 'Field', '☀️', () => import('./pages/field.js').then(m => m.field)),
-  section('tcnotes', 'TC Notes', '⏱️', () => import('./pages/tcnotes.js').then(m => m.tcnotes)),
+  section('insurance', 'Insurance', '🛡️', () => import('./pages/insurance.js').then(m => m.insurance)),
+  section('me', 'Me', '🪪', () => import('./pages/me.js').then(m => m.me)),
   section('settings', 'Settings', '⚙️', () => import('./pages/settings.js').then(m => m.settings)),
+  section('tcnotes', 'TC Notes', '⏱️', () => import('./pages/tcnotes.js').then(m => m.tcnotes)),
+  section('venues', 'Venues', '📍', () => import('./pages/venues.js').then(m => m.venues)),
 ];
 let tabs = mine; // the sections on the drum: these, or a team's (window.logiShell, below)
 const pageOf = t => (t.page ? Promise.resolve(t.page) : (t.loading || (t.loading = t.load().then(p => { t.page = p; return p; }))));
@@ -146,7 +147,8 @@ store.subscribe(reason => {
   if (!redrawQueued) { redrawQueued = true; queueMicrotask(redraw); }
 });
 
-// The section last shown, by its id; a number is where it stood on the drum before Budget came (1.7.12 and earlier).
+// The section last shown, by its id; a number is where it stood on the drum before Budget came (1.7.12 and earlier),
+// in the order the drum had then (not today's alphabetical one).
 const startAt = () => { try { const v = localStorage.getItem('logi-tab') || ''; const id = /^\d+$/.test(v) ? ['bookings', 'crew', 'gear', 'venues', 'insurance', 'me', 'field', 'tcnotes', 'settings'][v] : v; return Math.max(0, mine.findIndex(t => t.id === id)); } catch { return 0; } };
 const nav = document.getElementById('rolodex');
 const navSearch = h('button', { id: 'navSearch', class: 'nav-search', type: 'button', hidden: true, 'aria-label': 'Search everything', title: 'Search everything', 'aria-haspopup': 'dialog', onclick: () => openSearch() }, searchBtn.querySelector('svg').cloneNode(true));
