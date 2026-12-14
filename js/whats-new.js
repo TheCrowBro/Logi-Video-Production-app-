@@ -17,6 +17,18 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.13', date: '2026-12-14', big: true,
+    new: [
+      'Budget: a new section on the drum that adds up your business for this month, a tax year or all time. It comes with a licence, and you can use it during the free trial.',
+      'Earned is what clients actually paid you, on the day the payment arrived, without the VAT or sales tax you charged them. Beside it: what is invoiced and unpaid, what is overdue, and what is quoted and waiting.',
+      'Costs are each job’s actual costs plus business costs not tied to a job: tap + Cost and pick a category. 📷 Receipt photo keeps a smaller copy on this device only; it is never synced or put in a backup.',
+      'Set aside for tax uses the rate you type in More → Budget settings (and a second one, such as National Insurance or self-employment tax). Vdex never works out what your rate should be: ask your accountant or tax office.',
+      'Gear to save for: a wish list with prices, priorities and buy-by dates, and what to put aside each month. Bought it puts the item in Equipment with its price and date.',
+      'Regular and yearly costs (subscriptions, servicing, insurance) with what to put aside each month, mileage with More → Log a journey, profit by month, your most and least profitable jobs, and a Year in review with a spreadsheet for your accountant.',
+      'Gentle warnings when a category reaches 80% of its monthly limit or a regular cost goes up. You can put each one away.',
+    ],
+  },
+  {
     version: '1.7.12', date: '2026-12-11', big: true,
     new: [
       'Colour palettes: settle the look of a film scene by scene. Open a booking’s 🎨 Colour palettes (in Production, under the Shot list, and under the shot list on the Stripboard & shot list page), tap ＋ New palette… and build it on a colour wheel.',

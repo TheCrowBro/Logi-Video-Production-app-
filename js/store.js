@@ -16,6 +16,8 @@ export const blankDb = () => ({
   billing: { updatedAt: 0 }, // rates, numbering, tax and payment terms for quotes and invoices
   priceList: { list: null, region: '', updatedAt: 0 }, // the lines picked into quotes and invoices (null: not set up yet)
   myRoles: [], // crew roles the person typed themselves, kept for the role menu: { id, name, updatedAt } (js/roles.js)
+  costs: [], gearPlans: [], regulars: [], // the Budget section (js/pages/budget.js): business costs and mileage, gear to save for, regular costs
+  finance: { updatedAt: 0 }, // its settings: tax rates, the tax year, the mileage rate, category limits, warnings
 });
 
 function load() {
@@ -67,6 +69,8 @@ function normalise(raw) {
     projectTemplates: recs(raw.projectTemplates),
     billing: raw.billing && typeof raw.billing === 'object' ? raw.billing : { updatedAt: 0 },
     priceList: raw.priceList && typeof raw.priceList === 'object' ? raw.priceList : b.priceList,
+    costs: recs(raw.costs).filter(x => typeof x.date === 'string'), gearPlans: recs(raw.gearPlans), regulars: recs(raw.regulars),
+    finance: raw.finance && typeof raw.finance === 'object' && !Array.isArray(raw.finance) ? raw.finance : b.finance,
     myRoles: (Array.isArray(raw.myRoles) ? raw.myRoles : []).filter(r => r && typeof r === 'object' && typeof r.id === 'string' && typeof r.name === 'string' && r.name.trim()),
   };
 }
@@ -163,7 +167,7 @@ function* stamps(d) {
     if (list === 'logs') { yield [`${x.id}/script`, x, 'scriptAt', `${x.id}/script`]; for (const n of x.notes || []) { if (n && n.id) yield [`${x.id}/note/${n.id}`, n, 'upd', n.id]; } for (const id of Object.keys(x.dead || {})) yield [`${x.id}/dead/${id}`, x.dead, id, id]; }
   }
   for (const id of Object.keys(d.deleted || {})) yield [`deleted/${id}`, d.deleted, id, id];
-  for (const k of ['profile', 'billing', 'priceList', 'templates', 'calSync']) if (d[k] && typeof d[k] === 'object') yield [k, d[k], 'updatedAt', k];
+  for (const k of ['profile', 'billing', 'priceList', 'templates', 'calSync', 'finance']) if (d[k] && typeof d[k] === 'object') yield [k, d[k], 'updatedAt', k];
 }
 // The newest time anywhere in this device's copy.
 const newestIn = d => { let t = Number(d.updatedAt) || 0; for (const [, o, f] of stamps(d)) { const v = Number(o[f]) || 0; if (v > t) t = v; } return t; };
@@ -311,7 +315,7 @@ export const gearClash = (booking, gearId) => {
 // A list or a setting the file does not carry at all (a backup made before it existed, a file with one list in it) is
 // no part of the backup: this device's own stays as it is, unstamped, and nothing of it is marked deleted. Only a
 // list the file does carry, empty or not, replaces the one here.
-export const carries = (data, k) => { const v = data && typeof data === 'object' ? data[k] : null; return LISTS.includes(k) || k === 'logs' ? Array.isArray(v) : ['profile', 'billing', 'priceList', 'templates', 'calSync', 'deleted'].includes(k) ? !!v && typeof v === 'object' : v != null; };
+export const carries = (data, k) => { const v = data && typeof data === 'object' ? data[k] : null; return LISTS.includes(k) || k === 'logs' ? Array.isArray(v) : ['profile', 'billing', 'priceList', 'templates', 'calSync', 'deleted', 'finance'].includes(k) ? !!v && typeof v === 'object' : v != null; };
 export function replaceAll(data) {
   if (space) showSpace(null); // a backup is the person's own
   const was = db, now = Date.now(), top = newestOf(was), has = k => carries(data, k);
@@ -335,7 +339,7 @@ export function replaceAll(data) {
   // checklists) count as changed now too: the save that follows a restore reads the cloud copy first, and its newer
   // settings would otherwise take the place of the restored ones at once (a price list emptied by mistake could not be
   // brought back). The calendar link is not content: it stays as the newer copy has it.
-  for (const k of ['profile', 'billing', 'priceList', 'templates']) if (has(k) && db[k] && typeof db[k] === 'object') db[k] = { ...db[k], updatedAt: now };
+  for (const k of ['profile', 'billing', 'priceList', 'templates', 'finance']) if (has(k) && db[k] && typeof db[k] === 'object') db[k] = { ...db[k], updatedAt: now };
   markGone(was, db, now);
   db.updatedAt = Math.max(now, Number(was.updatedAt) || 0, outrank(db, top, (k, v) => v === now, now));
   persistLocal();
@@ -498,6 +502,7 @@ if (lastPaid === 'ro') {
   gate = ({ quiet = false } = {}) => { if (!quiet && Date.now() - input < 3000 && Date.now() - said > 5e3) { said = Date.now(); toast(CHECKING); announce('Vdex is read-only. Nothing was changed.'); } return false; };
 }
 export const isPaid = () => paid;
+export const budgetAllowed = () => may('budget'); // the Budget section: during the trial and with a licence, as links are
 export const linksAllowed = () => (space ? space.allows('link') === true : paid || links);
 export const backupsAllowed = () => paid || Date.now() < backupUntil;
 export const backupsUntil = () => (paid ? 0 : backupUntil); // when saving backups stops here, while a licence's 30 days run
@@ -511,7 +516,7 @@ export function setPaid(on, prompt, more = {}) {
   if (paid) { if (cloud.adapter) sync(); else emit('licence'); }
   else { clearTimeout(timer); if (cloud.adapter) setStatus('paused'); else emit('licence'); }
 }
-const may = what => paid || ((what === 'link' || what === 'prompter') && links) || (what === 'backup' && Date.now() < backupUntil);
+const may = what => paid || ((what === 'link' || what === 'prompter' || what === 'budget') && links) || (what === 'backup' && Date.now() < backupUntil);
 const NO_CHECK = 'Vdex could not load the part of itself that checks the licence, so it is read-only until it can. Check the internet connection.';
 // True when this device may (licensed, or licences not switched on; for 'link' and 'prompter' also the trial, for 'backup' also the
 // 30 days after a licence ended here); otherwise explains, offering a licence, and false.
@@ -656,7 +661,7 @@ try {
 } catch { /* no page */ }
 
 /* --------------------------------- merging --------------------------------- */
-const LISTS = ['bookings', 'crew', 'gear', 'insurance', 'kits', 'venues', 'shifts', 'projectTemplates', 'myRoles']; // merged record by record (the logs too, with their notes)
+const LISTS = ['bookings', 'crew', 'gear', 'insurance', 'kits', 'venues', 'shifts', 'projectTemplates', 'myRoles', 'costs', 'gearPlans', 'regulars']; // merged record by record (the logs too, with their notes)
 // Two devices may edit at once, so copies are merged record by record rather than one copy replacing the other.
 const ts = r => Number(r && r.updatedAt) || 0;
 const nts = n => Number(n && n.upd) || Date.parse(n && n.at) || 0;
@@ -753,6 +758,7 @@ export function mergeDb(local, remote) {
   out.templates = newer(local.templates, remote.templates);
   out.billing = newer(local.billing, remote.billing);
   out.priceList = newer(local.priceList, remote.priceList); // its own record: a change to the other billing settings never undoes it
+  out.finance = newer(local.finance || { updatedAt: 0 }, remote.finance || { updatedAt: 0 });
   out.updatedAt = Math.max(local.updatedAt || 0, remote.updatedAt || 0);
   return out;
 }
