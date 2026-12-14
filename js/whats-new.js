@@ -22,6 +22,9 @@ export const NOTES = [
       'The sections on the Rolodex, the dial at the top, are now in alphabetical order: Bookings, Budget, Crew, Equipment, Field, Insurance, Me, Settings, TC Notes and Venues. Nothing in them has changed, and Vdex still opens on the section you had open last.',
       'The tour and the list of tutorials follow the same order.',
     ],
+    fixed: [
+      'Timecode notes: the Script tab says “1 mark”, not “1 marks”.',
+    ],
   },
   {
     version: '1.7.13', date: '2026-12-14', big: true,
