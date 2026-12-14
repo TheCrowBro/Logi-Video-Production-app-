@@ -19,7 +19,7 @@ async function older() {
   fs.writeFileSync(at('package.json'), '{"type":"module"}');
   return { proto: await import(at('proto.js')), shape: await import(at('shape.js')) };
 }
-const pay = (o = {}) => ({ id: 'p1', type: 'salary', name: 'Sam Lee', crewId: 'c1', amount: 3000, every: 'month', from: '2026-01-01', to: '', currency: 'GBP', region: 'UK', dept: '', note: '', updatedAt: 9, ...o });
+const pay = (o = {}) => ({ id: 'p1', type: 'salary', name: 'Sam Lee', crewId: 'c1', amount: 3000, every: 'month', from: '2026-01-01', to: '', currency: 'GBP', region: 'GB', dept: '', note: '', updatedAt: 9, ...o });
 
 async function pure() {
   const proto = await import(path.join(ROOT, 'js/org/proto.js')), shape = await import(path.join(ROOT, 'js/org/shape.js'));
@@ -39,7 +39,7 @@ async function pure() {
   const badFin = { 'a buffer that is a list': { ...tfin, buffer: [2] }, 'overrides that are a list': { ...tfin, over: [] }, 'an exchange rate that is text': { ...tfin, fx: { EUR: 'lots' } }, 'a region that is a number': { ...tfin, region: 5 } };
   const letF = Object.keys(badFin).filter(k => shape.check('billing', { tfin: badFin[k], updatedAt: 1 }).ok);
   ok('…and settings that would break the page are refused', !letF.length, letF);
-  const budget = { lines: [{ id: 'l1', cat: 'Crew', desc: 'Gaffer', qty: 2, unit: 'day', rate: 400, actual: 820 }], contingency: 10, region: 'UK', dept: 'd1', currency: 'GBP', updatedAt: 4 };
+  const budget = { lines: [{ id: 'l1', cat: 'Crew', desc: 'Gaffer', qty: 2, unit: 'day', rate: 400, actual: 820 }], contingency: 10, region: 'GB', dept: 'd1', currency: 'GBP', updatedAt: 4 };
   ok('a shoot\'s budget keeps its region, contingency, department and currency in the booking\'s money part', shape.check('bmoney', { budget, updatedAt: 4 }).ok);
   ok('…and refuses a contingency that is no number', !shape.check('bmoney', { budget: { ...budget, contingency: { a: 1 } }, updatedAt: 4 }).ok);
   const old = await older();
@@ -76,9 +76,9 @@ const names = d => d.page.evaluate(() => (O.store.db.teamPay || []).map(p => p.n
     ok('a member with Money cannot change or add pay: the list is put back as the team holds it, and nothing is sent', tried.left === 0 && tried.names === 'TEAM-SECRET Sam:4321' && tried.rows === 'tpay:p1', tried);
 
     /* ---- the finance settings and a shoot's budget ---- */
-    await a.page.evaluate(async () => { O.store.update(d => { d.billing = { ...(d.billing || {}), tfin: { region: 'UK-SCT', buffer: 3, over: {}, fx: { EUR: 0.85 }, updatedAt: Date.now() }, updatedAt: Date.now() }; d.bookings.push({ id: 'bk1', title: 'Shoot', date: '2026-12-20', status: 'Confirmed', budget: { lines: [{ id: 'l1', cat: 'Crew', desc: 'Gaffer', qty: 1, unit: 'day', rate: 400, actual: '' }], contingency: 10, region: 'UK', updatedAt: Date.now() }, updatedAt: Date.now() }); }); await O.settle(); });
+    await a.page.evaluate(async () => { O.store.update(d => { d.billing = { ...(d.billing || {}), tfin: { region: 'GB-SCT', buffer: 3, over: {}, fx: { EUR: 0.85 }, updatedAt: Date.now() }, updatedAt: Date.now() }; d.bookings.push({ id: 'bk1', title: 'Shoot', date: '2026-12-20', status: 'Confirmed', budget: { lines: [{ id: 'l1', cat: 'Crew', desc: 'Gaffer', qty: 1, unit: 'day', rate: 400, actual: '' }], contingency: 10, region: 'GB', updatedAt: Date.now() }, updatedAt: Date.now() }); }); await O.settle(); });
     const fin = await until(async () => { await pull(b); return b.page.evaluate(() => { const t = O.store.db.billing && O.store.db.billing.tfin, bk = O.store.db.bookings.find(x => x.id === 'bk1'); return t && bk && bk.budget ? { region: t.region, buffer: t.buffer, fx: t.fx.EUR, cont: bk.budget.contingency, reg: bk.budget.region } : null; }); });
-    ok('the team\'s region, buffer and exchange rates, and a shoot\'s contingency and region, reach a member with Money', !!fin && fin.region === 'UK-SCT' && fin.buffer === 3 && fin.fx === 0.85 && fin.cont === 10 && fin.reg === 'UK', fin);
+    ok('the team\'s region, buffer and exchange rates, and a shoot\'s contingency and region, reach a member with Money', !!fin && fin.region === 'GB-SCT' && fin.buffer === 3 && fin.fx === 0.85 && fin.cont === 10 && fin.reg === 'GB', fin);
     await pull(c);
     const onC = await c.page.evaluate(() => { const bk = O.store.db.bookings.find(x => x.id === 'bk1'); return { billing: !!(O.store.db.billing && O.store.db.billing.tfin), budget: !!(bk && bk.budget) }; });
     ok('…and none of it to a member without Money', !onC.billing && !onC.budget, onC);
