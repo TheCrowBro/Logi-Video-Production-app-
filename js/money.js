@@ -508,7 +508,8 @@ export function openMoney(onOpen) {
         h('div', { class: 'money-pills' }, b.quote && h('span', { class: 'pill ' + (b.quote.status === 'Accepted' ? 'st-confirmed' : b.quote.status === 'Declined' ? 'st-cancelled' : 'st-enquiry') }, `Q ${b.quote.status} ${fmtMoney(totals(b.quote).total)}`),
           b.invoice && h('span', { class: 'pill ' + (b.invoice.status === 'Paid' ? 'st-confirmed' : isOverdue(b) ? 'st-cancelled' : 'st-enquiry') }, `Inv ${isOverdue(b) ? 'Overdue' : b.invoice.status}${b.invoice.status !== 'Paid' && totals(b.invoice).received > 0 ? ' (part paid)' : ''} ${fmtMoney(totals(b.invoice).total)}`))))))
       : h('p', { class: 'muted' }, 'No quotes or invoices yet. Open a booking and create one under Money.'),
-    h('div', { class: 'actions' }, real.some(b => b.invoice) && h('button', { class: 'btn ghost small', onclick: csv }, '⬇ Invoices (CSV) for the accountant')));
+    h('div', { class: 'actions' }, real.some(b => b.invoice) && h('button', { class: 'btn ghost small', onclick: csv }, '⬇ Invoices (CSV) for the accountant'),
+      !spaceShown() && window.logiPage && window.logiPage() !== 'budget' && h('button', { class: 'btn ghost small', onclick: () => { close(); window.logiGo('budget'); } }, '📊 Budget: earnings, costs and tax')));
   ({ close } = sheet('Money', body));
 }
 

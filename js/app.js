@@ -85,6 +85,7 @@ const mine = [
   section('gear', 'Equipment', '🎥', () => import('./pages/gear.js').then(m => m.gear)),
   section('venues', 'Venues', '📍', () => import('./pages/venues.js').then(m => m.venues)),
   section('insurance', 'Insurance', '🛡️', () => import('./pages/insurance.js').then(m => m.insurance)),
+  section('budget', 'Budget', '📊', () => import('./pages/budget.js').then(m => m.budget)),
   section('me', 'Me', '🪪', () => import('./pages/me.js').then(m => m.me)),
   section('field', 'Field', '☀️', () => import('./pages/field.js').then(m => m.field)),
   section('tcnotes', 'TC Notes', '⏱️', () => import('./pages/tcnotes.js').then(m => m.tcnotes)),
@@ -101,7 +102,7 @@ function show(i, dir = 0) {
   window.logiMore?.close(); // a page's More menu goes with its page
   const token = ++showToken;
   current = i;
-  if (tabs === mine) try { localStorage.setItem('logi-tab', String(i)); } catch { /* private mode */ }
+  if (tabs === mine) try { localStorage.setItem('logi-tab', tabs[i].id); } catch { /* private mode */ }
   shows.forEach(fn => fn(tabs[i].id));
   showing = pageOf(tabs[i]).then(p => {
     if (token !== showToken) return; // the drum moved on while this section was loading
@@ -145,7 +146,8 @@ store.subscribe(reason => {
   if (!redrawQueued) { redrawQueued = true; queueMicrotask(redraw); }
 });
 
-const startAt = () => { try { return Math.min(mine.length - 1, Math.max(0, Number(localStorage.getItem('logi-tab')) || 0)); } catch { return 0; } };
+// The section last shown, by its id; a number is where it stood on the drum before Budget came (1.7.12 and earlier).
+const startAt = () => { try { const v = localStorage.getItem('logi-tab') || ''; const id = /^\d+$/.test(v) ? ['bookings', 'crew', 'gear', 'venues', 'insurance', 'me', 'field', 'tcnotes', 'settings'][v] : v; return Math.max(0, mine.findIndex(t => t.id === id)); } catch { return 0; } };
 const nav = document.getElementById('rolodex');
 const navSearch = h('button', { id: 'navSearch', class: 'nav-search', type: 'button', hidden: true, 'aria-label': 'Search everything', title: 'Search everything', 'aria-haspopup': 'dialog', onclick: () => openSearch() }, searchBtn.querySelector('svg').cloneNode(true));
 // The drum can be made again for another list of sections (a team has its own: js/org/shell.js, through

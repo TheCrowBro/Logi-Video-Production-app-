@@ -270,6 +270,14 @@ export const TUTORIALS = {
     T('Under-insured?', 'A warning when your equipment cover is below the value of the kit you own.', '#page .warn'),
     T('A policy', 'Renewal date, cover, the claims line to call, and the document.', '#page .list .card'),
   ] },
+  budget: { name: 'Budget', page: 'budget', steps: [
+    T('What you earn and keep', 'Earned is what clients paid you (before the VAT or sales tax you charged them), then your costs, the profit, what to set aside for tax at your own rate, and your take-home. Choose this month, a tax year or all time. A planning estimate, not tax advice.', '.bu-stats', '.bu-when'),
+    T('Add a cost', '+ Cost adds a business cost not tied to a job: software, insurance, gear, travel. Vdex remembers the category you choose for each shop or service, and a receipt photo stays on this device. More has mileage, regular costs, gear to save for, the Money overview and the settings.', '#page .page-head'),
+    T('Left over this month', 'Earned, less costs, the tax set aside and what goes to your gear plans.', '#bu-left'),
+    T('Gear to save for', 'A wish list with a plan: what to put aside each month, whether it fits what you usually have left over, Add savings, and Bought it, which puts the item in Equipment.', '#bu-gear'),
+    T('Regular and yearly costs', 'Subscriptions, servicing and your insurance premiums, with what to put aside each month. Paid it adds the payment to your costs and starts the next round.', '#bu-regular'),
+    T('Your year', 'Profit by month, the most and least profitable jobs, and the year in review with a spreadsheet for your accountant.', '#bu-review', '#bu-months'),
+  ] },
   me: { name: 'Me', page: 'me', steps: [
     T('Your card', 'Name, business, title and where you are based, as entered under Settings → General → Profile; your details also go on call sheets, quotes and invoices.', '.id-card'),
     T('QR code', 'Contact card opens a small page with your details: whoever scans it can save you to their phone, or add you to the Crew list in their own Vdex. Phone contacts is the plain card a phone’s camera saves by itself. Website opens your site.', '#me .seg', '.seg'),
