@@ -51,6 +51,7 @@ const fixture = require('../fixtures/tbudget-db.cjs');
       out.cur = ['£', 'GBP', ' gbp', 'A$', '€'].map(T.curCode);
       out.days = [T.daysOf({ date: '2026-11-10', endDate: '2026-11-11' }), T.daysOf({ date: '2026-11-10' }), T.daysOf({ date: '2026-11-10', endDate: '2026-11-09' })];
       out.pay = [T.payIn({ amount: 1200, every: 'year', from: '2026-01-01' }, { from: '2026-01-01', to: '2026-12-31' }), T.payIn({ amount: 500, every: 'once', from: '2026-11-03' }, nov), T.payIn({ amount: 500, every: 'once', from: '2026-10-03' }, nov), T.payIn({ amount: 100, every: 'month', from: '2026-12-01' }, nov), T.payIn({ amount: 100, every: 'month', to: '2026-10-31' }, nov)];
+      out.qc = T.taxFor({ ...db, billing: { ...db.billing, tfin: { ...db.billing.tfin, region: 'CA-QC', fed: true } } }, '', 'income', o);
       return JSON.parse(JSON.stringify(out));
     }, fixture());
     const near = (a, b) => Math.abs(a - b) < 0.011;
@@ -124,6 +125,7 @@ const fixture = require('../fixtures/tbudget-db.cjs');
     ok('currencies by their sign or code alike', R.cur.join() === 'GBP,GBP,GBP,AUD,EUR', R.cur);
     ok('a shoot\'s days: from its date to its end date', R.days.join() === '2,1,1');
     ok('pay in a span: a year\'s salary over the year, a one-off on its date only, none before it starts or after it ends', near(R.pay[0], 1200) && R.pay[1] === 500 && R.pay[2] === 0 && R.pay[3] === 0 && R.pay[4] === 0, R.pay);
+    ok('Quebec: its own 19% with the federal rate after the abatement (20.5% x 0.835 = 17.12%), the federal part given as counted', R.qc.parent && R.qc.parent.share === 0.835 && near(R.qc.parent.part, 17.12) && near(R.qc.rate, 36.12) && near(R.qc.rate - R.qc.parent.part, 19), R.qc);
     ok('nothing went online: the rates are the built-in table\'s', sent.filter(u => !/open-meteo/.test(u)).length === 0, sent);
     ok('no page error', errors.length === 0, errors);
   } catch (err) {

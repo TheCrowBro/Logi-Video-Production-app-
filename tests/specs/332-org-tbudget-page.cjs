@@ -134,6 +134,8 @@ const fill = (d, values) => d.page.evaluate(async ({ values, sheetEl }) => {
     await a.page.evaluate(async () => { O.store.update(db => { db.billing = { ...db.billing, tfin: { ...db.billing.tfin, over: { 'GB-SCT': { income: { rate: 22, effective: '2020-01-01', note: 'An old figure' } } } }, updatedAt: Date.now() }; }); await O.settle(); });
     await goBudget(a); t = await text(a);
     ok('a rate more than 12 months old is warned of, with what to do', /dated 2020-01-01, more than 12 months ago\. Check it/.test(t) && /the team’s own rate/.test(t), t.slice(0, 900));
+    const qc = await a.page.evaluate(async () => { const T = await import('./js/org/tbudget.js'), U = await import('./js/org/tbudget-ui.js'); return U.rateWords(T.taxFor({ billing: { tfin: { region: 'CA-QC', fed: true, buffer: 2 } } }, '', 'income', { now: '2026-12-14' })); });
+    ok('Quebec’s rate line gives its own 19% and the federal part after the abatement (17.12%)', /income 36\.12% \(19% here \+ Canada \(federal\) 17\.12%\)/.test(qc), qc);
     await a.page.evaluate(async () => { O.store.update(db => { db.billing = { ...db.billing, tfin: { ...db.billing.tfin, over: {} }, updatedAt: Date.now() }; }); await O.settle(); });
 
     /* ---- a member with Money ---- */

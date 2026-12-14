@@ -53,7 +53,7 @@ function redraw() { const r = S.root; if (!r || !r.isConnected) return; r.replac
 // with the rate's date, and a warning once it is more than 12 months old.
 export function rateWords(tx, sales) {
   if (!tx) return 'No tax region chosen.';
-  const fed = tx.parent ? ` (${pct(tx.rate - tx.parent.rate)} here + ${tx.parent.name} ${pct(tx.parent.rate)})` : '';
+  const part = tx.parent ? (tx.parent.part ?? tx.parent.rate) : 0, fed = tx.parent ? ` (${pct(Math.round((tx.rate - part) * 10000) / 10000)} here + ${tx.parent.name} ${pct(part)})` : '';
   return `${tx.name}: income ${pct(tx.rate)}${fed} + ${pct(tx.buffer)} buffer = ${pct(tx.total)} to set aside${tx.overridden ? ' (the team’s own rate)' : ''}.` + (sales ? ` ${sales.label === 'No sales tax' ? 'No sales tax' : sales.label + ' ' + pct(sales.rate)} on quotes and invoices${sales.overridden ? ' (the team’s own rate)' : ''}.` : '');
 }
 const staleWords = tx => `⚠ The rate for ${tx.name} is dated ${tx.effective}, more than ${TBUDGET.staleMonths} months ago. Check it, and set the team’s own rate in Finance settings if it has changed.`;

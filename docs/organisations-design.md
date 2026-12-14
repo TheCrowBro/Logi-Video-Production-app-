@@ -4096,7 +4096,8 @@ and no new table or route was added (§16.3 is unchanged).
   of its own (`total = rate + buffer`). Sales: the VAT, GST or sales tax a client is charged, never with the buffer.
   A shoot's region wins over a crew member's (`tpay.region`), which wins over the team's. An admin's own rate for a
   region (`over`) replaces the table's and is dated the day it is typed. A rate whose date is more than exactly 12
-  months old (`TBUDGET.staleMonths`) is warned of, wherever it shows. A new quote or invoice of a team booking asks
+  months old (`TBUDGET.staleMonths`) is warned of, wherever it shows. A state's or province's line names its own rate
+  and the federal part counted (`parent.part`: Quebec counts 0.835 of the federal rate after its abatement). A new quote or invoice of a team booking asks
   `logiHook('rate-doc', …)`: a rate card's tax still comes first (§15.16), else the shoot's or the team's region gives
   its real sales rate and label (`docTax`), still editable. Always "a planning estimate, not tax advice".
 - **A shoot (`shootBudget(db, b)`).** Planned against actual by line, plus the booking's crew at their rate cards' day

@@ -56,7 +56,9 @@ export const inBase = (f, amount, cur) => { const c = curCode(cur) || f.base; re
 // A region's rate for the team: 'income' (the planning rate to set aside, with the team's buffer on its own line and the
 // federal rate added for a state or province unless the admin turned that off) or 'sales' (what a client is charged: the
 // real rate, never with the buffer). `team` is the team (or its database); `region` a code from the table (the team's
-// own region when blank). → null for no region. `stale`: the figure is more than 12 months past the date it is right for.
+// own region when blank). → null for no region. `parent` (a state's or province's federal rate): its full `rate`, the
+// `share` of it counted (Quebec's 0.835 after the abatement) and the `part` that is counted (rate × share).
+// `stale`: the figure is more than 12 months past the date it is right for.
 export function taxFor(team, region, kind = 'income', opts = {}) {
   const db = team && team.db && !team.bookings ? team.db : team, f = settingsOf(db), code = String(region || f.region || '').trim();
   const r = code && TR.region(code); if (!r || (kind !== 'income' && kind !== 'sales')) return null;
@@ -67,7 +69,7 @@ export function taxFor(team, region, kind = 'income', opts = {}) {
   }
   const i = TR.info(r.code, 'income', { overrides: f.over, withParent: f.fed }), wb = TR.withBuffer(i.rate, f.buffer);
   return { code: r.code, name: r.name, kind, rate: wb.rate, buffer: wb.buffer, total: wb.total, basis: i.basis, means: i.means, effective: i.effective, source: i.source, sourceKind: i.sourceKind, overridden: i.overridden,
-    parent: i.parent ? { code: i.parent.code, name: (TR.region(i.parent.code) || {}).name || i.parent.code, rate: i.parent.rate, effective: i.parent.effective } : null, stale: old(i.effective) || !!(i.parent && old(i.parent.effective)) };
+    parent: i.parent ? { code: i.parent.code, name: (TR.region(i.parent.code) || {}).name || i.parent.code, rate: i.parent.rate, share: i.parent.share, part: Math.round(i.parent.rate * i.parent.share * 10000) / 10000, effective: i.parent.effective } : null, stale: old(i.effective) || !!(i.parent && old(i.parent.effective)) };
 }
 const salesLabel = k => (k === 'none' ? 'No sales tax' : !k || k === 'sales' ? 'Sales tax' : String(k).replace(/\+/g, ' + '));
 // What tax to suggest on a quote or invoice for a booking: its shoot's region, else the team's: the real rate, never the
