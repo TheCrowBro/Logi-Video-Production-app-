@@ -4098,7 +4098,7 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   began to need it; a claim whose ask never went through shows Needs approval, and its claimant asks); an admin marks it paid; To pay back lists it by person and currency.
 - **Who decides a money approval** (`approvals.js mayDecide`): 'overbudget', 'claim', 'gear-buy' and 'dept' only by one
   who holds Money (an admin, or a member with Money who is the department's lead where leads approve). A department's
-  budget ('dept', `ref`: the department) is decided by its lead when the lead holds Money; otherwise by an admin.
+  budget ('dept', `ref`: the department) is decided by its lead when the lead holds Money and did not set it themselves; otherwise by another admin.
 - **The gear wish list** (`js/org/wishes.js`, spec 341). `gwish:<id>` under the Equipment key (name, why, category,
   priority, wanted by, who asked, their department, its approval, state, the item bought); price, set aside and a day's
   hire in `gwmoney:<id>` (`MONEY_SPLIT.gwish`). Buying asks where `approve.more` has 'gear-buy'; "Bought it" refuses

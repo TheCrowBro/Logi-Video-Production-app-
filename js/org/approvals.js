@@ -67,9 +67,9 @@ const leadOf = (T, dept) => { const d = (T.depts ? T.depts() : []).find(x => x.i
 export function mayDecide(T, a, mid, role, n = admins(T).length) {
   const r = rule(T), isAdmin = role === 'admin', money = MONEY_WHAT.includes(a.what), m = T.member(mid);
   let lead = r.who === 'lead' && a.dept && leadOf(T, a.dept) === mid;
-  if (money) {   // (Team Budget: only one who holds Money; a department's budget by its lead, or an admin where it has none with Money)
+  if (money) {   // (Team Budget: only one who holds Money; a department's budget by its lead, or an admin where it has none with Money or the lead asked)
     if (!isAdmin && !(role === 'member' && holdsMoney(m))) return { ok: false };
-    if (a.what === 'dept') { const l = leadOf(T, a.ref), lm = l ? T.member(l) : null; lead = !!l && l === mid; if (l && holdsMoney(lm) && !lead) return { ok: false }; if (!lead && !isAdmin) return { ok: false }; }
+    if (a.what === 'dept') { const l = leadOf(T, a.ref), lm = l ? T.member(l) : null, theirs = !!l && holdsMoney(lm) && l !== a.mid; lead = theirs && l === mid; if (theirs && !lead) return { ok: false }; if (!lead && !isAdmin) return { ok: false }; }   // (a lead who set it themselves does not decide it: another admin does)
   }
   if (!isAdmin && !lead) return { ok: false };
   if (mid === a.mid) return n === 1 && isAdmin ? { ok: true, self: true } : { ok: false, own: true };
