@@ -4177,9 +4177,10 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   (each planned line, and each hired person not already a line of it (`src` 'person:<id>', from Fill from booking), with the markup; a missing rate from the client's rate card; the tax is the
   client's real rate from the card, else the region's sales tax from tb1's `taxFor(…, 'sales')`, else the team's own;
   the buffer is never added; the deposit asked for is words and `depositAsk` on the quote); shoots at 80% of their budget
-  or over, an overspend asking for approval once, from the device that wrote the change (its money part is waiting to be
+  or over, judged as tb1 judges them (its `forecast`, actuals where known with the plan for the rest and the crew booked
+  without a line, against its `budgeted`, the plan with its contingency), an overspend asking for approval once, from the device that wrote the change (its money part is waiting to be
   sent from there, or that device wrote the version held), and again once costs pass what was approved
-  (`budget.overOk: { appr, upTo, salt }` in the booking's money part; the request names no amount, only `want`: a hash of
+  (`budget.overOk: { appr, upTo, salt }` in the booking's money part, `upTo` the forecast asked for; the request names no amount, only `want`: a hash of
   the shoot, `upTo` and `salt`, which every step signs, so only a request for this shoot's overspend counts and an amount
   raised after the decision asks again); department budgets in
   billing:main `deptBudgets` (amount, per month, quarter or year), spend = the department's people's approved or paid

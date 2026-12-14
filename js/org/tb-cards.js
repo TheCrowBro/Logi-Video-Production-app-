@@ -25,9 +25,11 @@ const more = T => { const a = (mainOf(T) || {}).approve; return isObj(a) && Arra
 const LIVE = b => !!b && b.status !== 'Cancelled' && b.status !== 'Archived';
 
 /* ---------------------------------------- Team Budget's calculations (tb1) ---------------------------------------- */
-// shootBudget(db, b) → { planned, actual }, teamCost(db, span) → { total, byPerson }, totals(db, span, by), taxFor(team,
+// shootBudget(db, b) → { planned, budgeted, actual, forecast }, teamCost(db, span) → { total, byPerson }, totals(db, span, by), taxFor(team,
 // region, kind) → { rate, buffer, label }: track tb1's js/org/tbudget.js. Until it is there (it is built alongside), these
 // stand in: a shoot's planned and actual costs from its budget lines, no team cost, no tax.
+// A shoot is judged as Team Budget judges it: its forecast (actuals where known, the plan for the rest, and the crew
+// booked without a line of their own) against what it was budgeted (the plan with its contingency).
 let tbm = null;
 export async function calcs() {
   if (tbm) return tbm;
@@ -38,9 +40,10 @@ export async function calcs() {
 export const useCalcs = m => { tbm = m || {}; };
 const lineOf = l => ({ planned: has(l.planned) ? num(l.planned) : num(l.qty === '' || l.qty == null ? 1 : l.qty) * num(l.rate), actual: has(l.actual) ? num(l.actual) : 0 });
 export function shootBudget(db, b) {
-  if (tbm && typeof tbm.shootBudget === 'function') { try { const s = tbm.shootBudget(db, b); if (s && has(s.planned)) return { planned: num(s.planned), actual: num(s.actual) }; } catch { /* the stand-in */ } }
+  if (tbm && typeof tbm.shootBudget === 'function') { try { const s = tbm.shootBudget(db, b); if (s && has(s.budgeted)) return { planned: num(s.planned), budgeted: num(s.budgeted), actual: num(s.actual), forecast: num(s.forecast) }; } catch { /* the stand-in */ } }
   const lines = b && b.budget && Array.isArray(b.budget.lines) ? b.budget.lines : [];
-  return lines.reduce((s, l) => { const x = lineOf(l || {}); return { planned: r2(s.planned + x.planned), actual: r2(s.actual + x.actual) }; }, { planned: 0, actual: 0 });
+  const s = lines.reduce((s, l) => { const x = lineOf(l || {}); return { planned: r2(s.planned + x.planned), actual: r2(s.actual + x.actual), forecast: r2(s.forecast + (has((l || {}).actual) ? x.actual : x.planned)) }; }, { planned: 0, actual: 0, forecast: 0 });
+  return { ...s, budgeted: s.planned };
 }
 export function teamCost(db, span) {
   if (tbm && typeof tbm.teamCost === 'function') { try { const t = tbm.teamCost(db, span); if (t) return t; } catch { /* the stand-in */ } }
@@ -91,8 +94,9 @@ export async function makeQuote(T, id, o) {
 }
 
 /* ------------------------------------------------ over budget (item 8) ------------------------------------------------ */
-// Each live shoot with a budget, and where it stands → [{ b, planned, actual, share, level: 'ok' | 'near' | 'over', state }].
-// `state` (only for one over): 'approved' (an approved request for at least what it has cost), 'waiting', 'declined',
+// Each live shoot with a budget, and where it stands → [{ b, planned, budgeted, actual, forecast, share, level: 'ok' |
+// 'near' | 'over', state }] (share: forecast / budgeted, as Team Budget's own 'used').
+// `state` (only for one over): 'approved' (an approved request for at least its forecast cost), 'waiting', 'declined',
 // 'unasked'. The amount approved is kept in the booking's money part (budget.overOk: { appr, upTo, salt }), never in the
 // request, which names it only by a salted hash (its `want`).
 export async function shoots(T, db = store.db) {
@@ -100,15 +104,15 @@ export async function shoots(T, db = store.db) {
   const out = [];
   for (const b of Array.isArray(db.bookings) ? db.bookings : []) {
     if (!LIVE(b)) continue;
-    const s = shootBudget(db, b); if (!(s.planned > 0)) continue;
-    const share = s.actual / s.planned, level = share > 1 ? 'over' : share >= TB.warn ? 'near' : 'ok';
+    const s = shootBudget(db, b); if (!(s.budgeted > 0)) continue;
+    const share = s.forecast / s.budgeted, level = s.forecast > s.budgeted + 0.005 ? 'over' : share >= TB.warn ? 'near' : 'ok';
     let state = '';
     if (level === 'over') {
       // (the request must be this shoot's overspend, and the amount the one it was asked for: its `want`, which every step
       // signs, is a salted hash of it, so an amount raised after the decision, or a request of something else, counts for nothing)
       const ok = b.budget && isObj(b.budget.overOk) ? b.budget.overOk : null, a = ok && ok.appr ? A.byId(ok.appr) : null;
-      const fits = !!a && a.what === 'overbudget' && a.ref === b.id && num(ok.upTo) >= s.actual && a.want === await capOf(b.id, ok), st = fits ? A.stateNow(a.id) : '';
-      state = !ok || (a && !fits) ? 'unasked' : !a ? (num(ok.upTo) >= s.actual ? 'waiting' : 'unasked') : st === 'approved' ? 'approved' : st === 'declined' ? 'declined' : st === 'withdrawn' ? 'unasked' : 'waiting';
+      const fits = !!a && a.what === 'overbudget' && a.ref === b.id && num(ok.upTo) >= s.forecast && a.want === await capOf(b.id, ok), st = fits ? A.stateNow(a.id) : '';
+      state = !ok || (a && !fits) ? 'unasked' : !a ? (num(ok.upTo) >= s.forecast ? 'waiting' : 'unasked') : st === 'approved' ? 'approved' : st === 'declined' ? 'declined' : st === 'withdrawn' ? 'unasked' : 'waiting';
     }
     out.push({ b, ...s, share, level, state });
   }
@@ -119,7 +123,7 @@ export async function shoots(T, db = store.db) {
 const capOf = async (id, ok) => 'cap:' + (await (await import('./keys.js')).hashOf({ ref: String(id), upTo: num(ok.upTo), salt: String(ok.salt || '') }));
 export async function askOver(T, id) {
   const b = (store.db.bookings || []).find(x => x && x.id === id); if (!b) throw new Error('That booking is not here.');
-  const K = await import('./keys.js'), s = shootBudget(store.db, b), ok = { upTo: s.actual, salt: K.b64u.enc(crypto.getRandomValues(new Uint8Array(16))) };
+  const K = await import('./keys.js'), s = shootBudget(store.db, b), ok = { upTo: s.forecast, salt: K.b64u.enc(crypto.getRandomValues(new Uint8Array(16))) };
   const A = await import('./approvals.js'), a = await A.ask(T, { what: 'overbudget', ref: id, want: await capOf(id, ok) });   // (no amount: the request is read by everyone with the team's key)
   store.update(d => { const x = d.bookings.find(y => y.id === id); if (x) { x.budget = { ...(x.budget || { lines: [] }), overOk: { appr: a.id, ...ok }, updatedAt: Date.now() }; x.updatedAt = Date.now(); } });
   return a;
@@ -181,7 +185,7 @@ export async function depts(T, today = todayISO()) {
 export async function alerts(T) {
   if (!holdsMoney(T)) return [];
   const admin = T.me.role === 'admin', led = new Set((T.depts ? T.depts() : []).filter(d => d.lead === T.me.mid).map(d => d.id)), out = [];
-  if (admin) for (const r of await shoots(T)) if (r.level !== 'ok') out.push({ id: `tb:shoot:${r.b.id}:${r.level}`, text: `“${r.b.title || 'A shoot'}” ${r.level === 'over' ? 'has gone over its budget' : 'has used ' + Math.round(r.share * 100) + '% of its budget'}: ${fmt(r.actual)} of ${fmt(r.planned)}.` });
+  if (admin) for (const r of await shoots(T)) if (r.level !== 'ok') out.push({ id: `tb:shoot:${r.b.id}:${r.level}`, text: `“${r.b.title || 'A shoot'}” ${r.level === 'over' ? 'has gone over its budget' : 'is forecast to use ' + Math.round(r.share * 100) + '% of its budget'}: ${fmt(r.forecast)} of ${fmt(r.budgeted)}.` });
   for (const r of await depts(T)) if (r.level !== 'ok' && (admin || led.has(r.d.id))) out.push({ id: `tb:dept:${r.d.id}:${r.span.from}:${r.level}`, text: `${r.d.name} ${r.level === 'over' ? 'has gone over its budget' : 'has used ' + Math.round(r.share * 100) + '% of its budget'} this ${r.set.per}: ${fmt(r.spent.total)} of ${fmt(r.set.amount)}.` });
   const notice = T._.sync && T._.sync.notice;
   if (notice) for (const a of out) notice({ id: a.id, kind: 'budget', text: a.text + ' Open Team Budget to see it.' });
@@ -227,7 +231,7 @@ export function cards(el, T) {
       h('section', { class: 'card org-card org-tb-card org-tb-shoots', 'aria-labelledby': 'org-tbs-h' }, h('h2', { id: 'org-tbs-h' }, 'Shoots near or over budget'),
         watched.length ? h('ul', { class: 'org-tb-list' }, watched.map(r => h('li', { class: 'org-tb-row', 'data-over': r.b.id },
           h('span', null, h('strong', null, r.b.title || 'A shoot'), ' ', h('span', { class: 'muted small' }, fmtShort(r.b.date))),
-          h('span', { class: 'org-tb-amt' }, `${fmt(r.actual)} of ${fmt(r.planned)}`),
+          h('span', { class: 'org-tb-amt' }, `${fmt(r.forecast)} forecast of ${fmt(r.budgeted)}`),
           h('span', { class: 'org-tb-state org-tb-' + (r.level === 'over' ? 'over' : 'warn') }, r.level === 'over' && r.state ? STATE[r.state] : LEVEL[r.level]),
           bar(r.share, r.level),
           r.level === 'over' && rule.includes('overbudget') && (r.state === 'unasked' || r.state === 'declined') && T.can('bookings') && T.can('edit') ? h('button', { class: 'btn ghost small', type: 'button', 'data-over-ask': r.b.id, onclick: async () => { try { await askOver(T, r.b.id); toast('Asked for approval.'); draw(); } catch (e) { toast(e.message); } } }, 'Ask for approval') : null))) : h('p', { class: 'muted small' }, 'Every shoot with a budget is under 80% of it.')),

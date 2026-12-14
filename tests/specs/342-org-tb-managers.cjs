@@ -48,6 +48,22 @@ const TODAY = new Date().toISOString().slice(0, 10);
     const qBmake = await b.page.evaluate(async () => { try { await O.K.makeQuote(O.team, 'q1', {}); return 'made'; } catch (e) { return e.message; } });
     ok('…nor makes one', /Money/.test(qBmake), qBmake);
 
+    /* ---- where a shoot stands: Team Budget's own figures ---- */
+    const tb1 = await a.page.evaluate(async today => {
+      O.K.useCalcs(await import('./js/org/tbudget.js'));
+      O.store.update(d => {
+        d.crew.push({ id: 'cc1', name: 'Cat', role: 'Camera', rate: 1000, rateUnit: 'day', updatedAt: Date.now() });
+        d.bookings.push({ id: 'c1', title: 'Contingency shoot', client: 'Nobody', date: today, status: 'Confirmed', crew: [], gear: [], kits: [], budget: { contingency: 10, lines: [{ id: 'l1', desc: 'Lights', qty: 1, rate: 1000, actual: 1050 }] }, updatedAt: Date.now() });
+        d.bookings.push({ id: 'c2', title: 'Crew shoot', client: 'Nobody', date: today, status: 'Confirmed', crew: ['cc1'], gear: [], kits: [], budget: { lines: [{ id: 'l1', cat: 'Gear', desc: 'Lens', qty: 1, rate: 500, actual: 900 }] }, updatedAt: Date.now() });
+      });
+      const r = await O.K.shoots(O.team), one = id => { const x = r.find(y => y.b.id === id); return x ? { level: x.level, used: Math.round(x.share * 100), budgeted: x.budgeted, forecast: x.forecast } : null; };
+      const out = { c1: one('c1'), c2: one('c2') };
+      O.store.update(d => { for (const b of d.bookings) if (b.id === 'c1' || b.id === 'c2') { b.status = 'Cancelled'; b.updatedAt = Date.now(); } });
+      await O.settle(); O.K.useCalcs(null); return out;
+    }, TODAY);
+    ok('a shoot is judged as Team Budget judges it: its forecast against its budget with contingency (1,050 of 1,000 + 10% is near, not over)', !!tb1.c1 && tb1.c1.level === 'near' && tb1.c1.budgeted === 1100 && tb1.c1.forecast === 1050, tb1);
+    ok('…and with the cost of its crew booked without a line (1,000 + 900 against 1,500 is over)', !!tb1.c2 && tb1.c2.level === 'over' && tb1.c2.budgeted === 1500 && tb1.c2.forecast === 1900, tb1);
+
     /* ---- over budget asks for approval ---- */
     await a.page.evaluate(async () => { await O.team.admin.approve({ who: 'admin', what: [], more: ['overbudget', 'dept'] }); await O.settle(); });
     for (const d of [m, b]) await pull(d);
