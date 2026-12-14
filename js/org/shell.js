@@ -400,7 +400,7 @@ const availUi = () => import('./avail-ui.js');
 // again after each change (a notice for each request that waits for this member), and Save asks first where a stage
 // needs approval.
 const mainOf = () => { const x = team && team._; if (!x) return null; const l = x.local.get('team:main'); if (l && l.body) return l.body; const k = x.ridKey.get('team:main'), r = k ? x.rows.get(k) : null; return r && r.ok ? r.body : null; };
-const apprOn = () => !!(team && ((store.db.approvals && store.db.approvals.length) || ((mainOf() || {}).approve && ((mainOf().approve.what || []).length))));
+const apprOn = () => !!(team && ((store.db.approvals && store.db.approvals.length) || ((mainOf() || {}).approve && ((mainOf().approve.what || []).length || (mainOf().approve.more || []).length))));
 const apprMod = () => import('./approvals.js');
 let apprSoon = 0;
 function apprRefresh() { clearTimeout(apprSoon); if (!apprOn()) return; const T = team; apprSoon = setTimeout(() => apprMod().then(m => { if (team === T) return m.refresh(T); }).catch(e => console.warn('org:', e)), 300); }
