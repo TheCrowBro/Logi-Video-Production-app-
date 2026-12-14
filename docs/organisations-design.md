@@ -4150,6 +4150,9 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   receives an approval of a Team Budget `what` (a freelancer's, or one added later) refuses it as its `shape`; a `shape`
   refusal is marked with the level the build reads (`BUDGET_READS`) as a `kind` refusal is, and `retryHeld` tries one
   with no level or a lower one once more, so the device shows the approval once it updates (spec 340).
+  Until the team is ready the approvals form shows no Team Budget boxes, and saving it sends no `more`
+  (`approvals.js`; `space.js approve` also reads an empty `more` then as none), so `approve.more` and `moreAt` are kept
+  (spec 342).
 - **Expense claims** (`js/org/claims.js`, spec 340). `claim:<mid>.<id>` under the team's key: `{ id, mid, at, ct, box,
   by, updatedAt }`. `ct` is AES-GCM under a key of its own (aad: `TB.magic`, the team, the claim) holding `{ mid, c: {
   what, cat, date, amount, currency, note, dept, photos }, sig, paid }`; `box` seals that key (`keys.js sealFor`) for
