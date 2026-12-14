@@ -81,6 +81,7 @@ const LOAD = {
   field: () => import('../pages/field.js').then(m => m.field),
   tcnotes: () => import('../pages/tcnotes.js').then(m => m.tcnotes),
   settings: () => import('../pages/settings.js').then(m => m.settings),
+  budget: () => import('./tbudget-ui.js').then(m => m.page),   // (Team Budget, §15.17)
 };
 const sections = () => TEAM_TABS.filter(id => (id === 'budget' ? !!LOAD.budget && budgetFor(team) : !TAB_PAGE[id] || team.can(TAB_PAGE[id]))).map(id => ({ id, label: LABEL(id), icon: id === 'team' ? '🤝' : (MINE[id] || {}).icon || '', load: LOAD[id] }));
 // The team's tab memory is by section id (`logi-team-tab`); the personal space keeps its own in `logi-tab`, also by
@@ -311,6 +312,7 @@ function hook(what, ...a) {
       if (team.can('bookings') && team.can('edit')) import('./templates.js').then(M => { if (team === T0) tpl.replaceChildren(M.bookingButtons(T0, b) || ''); }, () => {});
       root.append(h('div', { class: 'org-booking' }, line, proj, tpl, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
       clashOn(root, b);
+      if (team.can('money')) import('./tbudget-ui.js').then(M => { if (team !== T0 || !root.isConnected) return; const el = M.bookingCard(T0, b); if (el) { const at = root.querySelector('#bk-budget'); if (at) at.after(el); else root.append(el); } }, () => {});   // (the shoot's budget: Team Budget, §15.17)
       if (apprOn()) { const T = team, slot = h('div', { class: 'org-appr-slot' }); root.querySelector('.org-booking').append(slot); apprMod().then(m => m.refresh(T).then(() => { if (team === T) slot.replaceChildren(m.line(T, b) || ''); })).catch(() => {}); }   // (waiting for approval: B4b)
     } else if (what === 'gear') {
       // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
@@ -366,6 +368,20 @@ function feedOn(t) {
 let ratesMod = null;
 const ratesLoad = () => (store.db.rateCards && store.db.rateCards.length && !ratesMod ? import('./rates.js').then(m => { ratesMod = m; }, () => {}) : Promise.resolve());
 function rateHook(what, b, x, days) {
+  if (what === 'rate-doc' && team.can('money') && b) { const card = ratesMod ? rateHook0(what, b, x, days) : (ratesLoad(), null); return card && card.taxRate !== undefined ? card : regionTax(b, card); }
+  return rateHook0(what, b, x, days);
+}
+// A new quote or invoice with no tax from a rate card: the shoot's region's (else the team's) real VAT, GST or sales tax
+// rate, from the built-in table (Team Budget, §15.17; js/org/tbudget.js docTax). Never the team's buffer. Still editable.
+let tbMod = null;
+const tbLoad = () => tbMod || import('./tbudget.js').then(m => { tbMod = m; return m; }, () => null);
+function regionTax(b, card) {
+  if (!tbMod || !tbMod.docTax) { tbLoad(); return card; }
+  const t = tbMod.docTax(store.db, b); if (!t) return card;
+  if (t.stale) toast(`The tax rate for ${t.region} is more than 12 months old: check it.`);
+  return { ...(card || {}), ...t.values };
+}
+function rateHook0(what, b, x, days) {
   if (!ratesMod || !team.can('money') || !b) { ratesLoad(); return what === 'rate-lines' ? x : null; }
   if (what === 'rate-lines') return ratesMod.priceLines(store.db, b, x, days);
   if (what === 'rate-doc') {   // a new quote or invoice: the card's tax, and a word when its currency is not the documents' (after review)
@@ -612,6 +628,7 @@ export async function open(t, { front = false } = {}) {
     const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => { clearInterval(timer); clearTimeout(soon); });
     fetchParts(t); clashLoad().catch(() => {});
     ratesLoad(); offs.push(t.on('change', () => { if (!ratesMod) ratesLoad(); }));   // (the team's rate cards, once it has any: B4c)
+    const tbWant = () => { const tf = store.db.billing && store.db.billing.tfin; if (!tbMod && t.can('money') && tf && tf.region) tbLoad(); }; tbWant(); offs.push(t.on('change', tbWant));   // (a quote's tax from the team's region, once it has one: Team Budget)
     offs.push(t.on('sync', () => { try { if (localStorage.getItem('vdex-org-numlater:' + t.tid)) import('./numbers.js').then(m => { if (team === t && shown()) m.catchUp(t); }, () => {}); } catch { /* no storage */ } }));   // (drafts saved offline take their numbers: B4c)
     try { if (localStorage.getItem('vdex-org-feed:' + t.tid)) feedOn(t); } catch { /* no storage */ }   // (this person's calendar feed, kept up to date while the team is open: B4c)
     billing().then(() => { if (team === t) paint(); }, () => {});
