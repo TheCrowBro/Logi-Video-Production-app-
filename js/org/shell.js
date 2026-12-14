@@ -78,7 +78,8 @@ const LOAD = {
   settings: () => import('../pages/settings.js').then(m => m.settings),
 };
 const sections = () => TEAM_TABS.filter(id => !TAB_PAGE[id] || team.can(TAB_PAGE[id])).map(id => ({ id, label: LABEL(id), icon: id === 'team' ? '🤝' : (MINE[id] || {}).icon || '', load: LOAD[id] }));
-// The team's tab memory is by section id (`logi-team-tab`); the personal space keeps `logi-tab` as the number it was.
+// The team's tab memory is by section id (`logi-team-tab`); the personal space keeps its own in `logi-tab`, also by
+// section id (js/app.js reads an older number as the id it stood for).
 drumOf.onShow(id => { if (drumFor === 'team') ls.set(STORAGE.tab, id); });
 
 // follow(): the drum, the switch and the counts as the store now has it. Called on the store's 'space' event and

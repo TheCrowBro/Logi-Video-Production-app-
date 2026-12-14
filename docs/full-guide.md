@@ -259,7 +259,7 @@ The **Budget** section (with a licence, and during the free trial) adds up your 
 - **Regular and yearly costs**: subscriptions, servicing and your insurance premiums, with what to put aside each month. **Paid it** adds the payment to your costs and starts the next round; if the price went up, Vdex says so.
 - **Mileage**: More → **Log a journey**, at your own rate per mile or kilometre.
 - **Profit by month**, **Most and least profitable jobs** (the quote against what the job cost you), and the **Year in review** against the year before, with **Spreadsheet for the accountant (CSV)**.
-- Gentle warnings when a category reaches 80% of its monthly limit and when a regular cost goes up. Either can be switched off in Budget settings.
+- Gentle warnings when a category reaches 80% of its monthly limit and when a regular cost goes up. **OK** puts a limit warning away for the rest of the month (it comes back if the category goes over its limit) and a price rise away until the price changes again. Either kind can be switched off in Budget settings.
 
 ### Quotes and invoices
 
@@ -707,7 +707,7 @@ The **Budget** section (with a licence, and during the free trial) adds up your 
 - **Regular and yearly costs**: subscriptions, servicing and your insurance premiums, with what to put aside each month. **Paid it** adds the payment to your costs and starts the next round; if the price went up, Vdex says so.
 - **Mileage**: More → **Log a journey**, at your own rate per mile or kilometre.
 - **Profit by month**, **Most and least profitable jobs** (the quote against what the job cost you), and the **Year in review** against the year before, with **Spreadsheet for the accountant (CSV)**.
-- Gentle warnings when a category reaches 80% of its monthly limit and when a regular cost goes up. Either can be switched off in Budget settings.
+- Gentle warnings when a category reaches 80% of its monthly limit and when a regular cost goes up. **OK** puts a limit warning away for the rest of the month (it comes back if the category goes over its limit) and a price rise away until the price changes again. Either kind can be switched off in Budget settings.
 
 ### Quotes and invoices
 

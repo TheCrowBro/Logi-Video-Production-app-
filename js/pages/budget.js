@@ -145,6 +145,7 @@ function editRegular(r = null) {
     onSave: v => update(d => {
       const id = (r && r.id) || U.uid(), i = d.regulars.findIndex(x => x.id === id), old = i >= 0 ? d.regulars[i] : null;
       const rec = { ...(old || {}), ...v, id, amount: Number(v.amount) || 0, updatedAt: Date.now() };
+      if (!old || old.next !== v.next) { if (/^\d{4}-\d{2}-\d{2}$/.test(v.next || '')) rec.day = Number(v.next.slice(8, 10)); else delete rec.day; } // the day of the month it is due
       if (old && Number(old.amount) !== rec.amount) rec.was = Number(old.amount) || 0; // the price before: a rise is a gentle warning
       if (i >= 0) d.regulars[i] = rec; else d.regulars.push(rec);
     }),
@@ -164,7 +165,7 @@ function paidIt(row) {
       if (row.policy) { const p = d.insurance.find(x => x.id === row.policy.id); if (p) { p.renewal = C.addMonths(p.renewal || v.date, 12); p.updatedAt = n; } return; }
       const r = d.regulars.find(x => x.id === row.id); if (!r) return;
       if (amount !== Number(r.amount)) { r.was = Number(r.amount) || 0; r.amount = amount; }
-      r.next = C.addMonths(r.next || v.date, months); r.paidAt = v.date; r.updatedAt = n;
+      Object.assign(r, C.nextRound(r, months, v.date)); r.paidAt = v.date; r.updatedAt = n;
     }),
   });
 }
@@ -287,15 +288,17 @@ export const budget = {
             { ico: '⚙️', label: 'Budget settings', sub: 'Tax rate, tax year, limits', onclick: openSettings },
           ], { name: 'More for the budget' }))),
       h('div', { class: 'bu-when' }, seg, yearPick),
-      h('div', { class: 'stats bu-stats' }, stat(m(t.earned), `earned ${periodName}`), stat(m(t.costs), 'costs'), stat(m(t.profit), 'profit', t.profit < 0 ? 'bad' : ''), stat(m(t.tax), `set aside for tax${pct ? ` (${pct}%)` : ''}`), stat(m(t.takeHome), 'take-home')),
-      h('p', { class: 'small muted bu-note' }, `Earned is what clients paid, before the tax you charged them${t.clientTax > 0 ? ` (${m(t.clientTax)} of VAT or sales tax, which is not yours, is left out)` : ''}. ${pct ? `Tax is ${pct}% of the profit.` : 'Set your tax rate in Budget settings to see what to put aside.'} ${C.NOT_ADVICE}`),
+      h('div', { class: 'stats bu-stats' }, stat(m(t.earned), `earned ${periodName}`), stat(m(t.costs), 'costs'), stat(m(t.profit), 'profit', t.profit < 0 ? 'bad' : ''), stat(m(t.tax), `set aside for tax${pct ? ` (${C.taxWords(F)})` : ''}`), stat(m(t.takeHome), 'take-home')),
+      h('p', { class: 'small muted bu-note' }, `Earned is what clients paid, before the tax you charged them${t.clientTax > 0 ? ` (${m(t.clientTax)} of VAT or sales tax, which is not yours, is left out)` : ''}. ${pct ? `Tax is ${C.taxWords(F)} of the profit.` : 'Set your tax rate in Budget settings to see what to put aside.'} ${C.NOT_ADVICE}`),
       h('div', { class: 'stats bu-owed' }, stat(m(o.unpaid), 'invoiced, unpaid'), stat(m(o.overdue), 'overdue', o.overdue ? 'bad' : ''), stat(m(o.quoted), 'quoted, awaiting')),
       ...warns.map(w => h('div', { class: 'warn bu-warn', role: 'note' },
         w.kind === 'limit' ? `⚠ ${w.cat}: ${m(w.spent)} of your ${m(w.limit)} limit this month (${w.pct}%)${w.over ? ', over the limit' : ''}.` : `⚠ ${w.name} went up from ${m(w.was)} to ${m(w.now)}.`,
-        w.kind === 'rise' && h('button', { class: 'btn ghost small', type: 'button', onclick: () => update(d => { const r = d.regulars.find(x => x.id === w.regular.id); if (r) { r.seenRise = Number(r.amount); r.updatedAt = Date.now(); } }) }, 'OK'))),
+        w.kind === 'rise' && h('button', { class: 'btn ghost small', type: 'button', onclick: () => update(d => { const r = d.regulars.find(x => x.id === w.regular.id); if (r) { r.seenRise = Number(r.amount); r.updatedAt = Date.now(); } }) }, 'OK'),
+      // a limit warning is put away for the rest of the month, and comes back if the category goes over its limit
+      w.kind === 'limit' && h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `OK: ${w.cat}, put away for this month`, onclick: () => update(d => { const fin = C.settingsOf(d); d.finance = { ...(d.finance || {}), seenLimits: { ...(fin.seenLimits || {}), [w.cat]: C.limitMark(now, w.over) }, updatedAt: Date.now() }; }) }, 'OK'))),
       twirl('left', 'Left over this month', m(left.left), leftBlock(left, F)),
       twirl('months', 'Profit by month', `Tax year ${C.yearName(S.year, F)}`, monthsBlock(S.year, F)),
-      twirl('costs', 'Costs', `${t.costsList.length} ${periodName}`, costsBlock(t, F)),
+      twirl('costs', 'Costs', `${t.costsList.filter(c => c.kind === 'cost').length} ${periodName}`, costsBlock(t, F)), // the costs it lists (journeys are under Mileage; job costs are one line)
       twirl('cats', 'Spending categories', 'This month, against your limits', catsBlock(F, now)),
       twirl('regular', 'Regular and yearly costs', `${m(C.regularMonthly(db))} a month to set aside`, regularBlock()),
       twirl('gear', 'Gear to save for', `${m(C.gearSaving(db, now))} a month`, gearBlock(F, now)),
@@ -307,7 +310,7 @@ export const budget = {
 
 function leftBlock(l, F) {
   const row = (label, v, sign = '−') => h('div', { class: 'bu-row' }, h('span', null, label), h('b', null, `${sign} ${m(v)}`));
-  return [h('div', { class: 'bu-sum' }, row('Earned', l.earned, ''), row('Costs', l.costs), row(`Set aside for tax${C.taxPct(F) ? ` (${C.taxPct(F)}%)` : ''}`, l.tax), row('Saving for gear', l.gear),
+  return [h('div', { class: 'bu-sum' }, row('Earned', l.earned, ''), row('Costs', l.costs), row(`Set aside for tax${C.taxPct(F) ? ` (${C.taxWords(F)})` : ''}`, l.tax), row('Saving for gear', l.gear),
     h('div', { class: 'bu-row bu-total' + (l.left < 0 ? ' bad' : '') }, h('span', null, 'Left over'), h('b', null, m(l.left)))),
   h('p', { class: 'small muted' }, `Regular and yearly costs to put aside: ${m(C.regularMonthly(db))} a month. ${C.NOT_ADVICE}`)];
 }
@@ -315,13 +318,16 @@ function leftBlock(l, F) {
 function monthsBlock(y, F) {
   const rows = C.byMonth(db, y, F), top = Math.max(1, ...rows.map(r => Math.max(r.earned, r.costs)));
   if (!rows.some(r => r.earned || r.costs)) return h('p', { class: 'muted small' }, 'Nothing earned or spent in this tax year yet.');
-  const year = rows.reduce((s, r) => ({ earned: s.earned + r.earned, costs: s.costs + r.costs, tax: s.tax + r.tax, takeHome: s.takeHome + r.takeHome }), { earned: 0, costs: 0, tax: 0, takeHome: 0 });
+  // The year's figures are the year's own (its set-aside on the year's profit, as the Year in review, the stats and the
+  // spreadsheet have it), not the months added up: a month's loss lowers the year's tax, never a month's.
+  const year = C.totals(db, C.yearSpan(y, F), F), apart = rows.reduce((s, r) => s + r.tax, 0) !== year.tax;
   return [h('ul', { class: 'bu-chart', 'aria-label': `Profit by month, tax year ${C.yearName(y, F)}` }, rows.map(r => h('li', { class: 'bu-month' },
     h('span', { class: 'bu-mname' }, monthName(r.month)),
     h('span', { class: 'bu-bars', 'aria-hidden': 'true' }, h('span', { class: 'bu-bar in', style: `width:${Math.round(r.earned / top * 100)}%` }), h('span', { class: 'bu-bar out', style: `width:${Math.round(r.costs / top * 100)}%` })),
     h('span', { class: 'bu-mfig small' }, `${m(r.earned)} earned · ${m(r.costs)} costs · ${m(r.tax)} tax · ${m(r.takeHome)} take-home`)))),
   h('p', { class: 'small bu-legend' }, h('span', { class: 'bu-key in', 'aria-hidden': 'true' }), ' earned ', h('span', { class: 'bu-key out', 'aria-hidden': 'true' }), ' costs'),
-  h('p', { class: 'small' }, `The year: ${m(year.earned)} earned, ${m(year.costs)} costs, ${m(year.tax)} set aside for tax, ${m(year.takeHome)} take-home.`)];
+  h('p', { class: 'small' }, `The year: ${m(year.earned)} earned, ${m(year.costs)} costs, ${m(year.tax)} set aside for tax, ${m(year.takeHome)} take-home.`),
+  h('p', { class: 'small muted' }, `Each month’s tax and take-home are worked out month by month, on that month’s profit${apart ? ', so they do not add up to the year’s: the year’s set-aside is on the whole year’s profit' : ''}.`)];
 }
 function costsBlock(t) {
   const own = t.costsList.filter(c => c.kind === 'cost'), jobs = t.costsList.filter(c => c.kind === 'job');
@@ -346,7 +352,7 @@ function catsBlock(F, now) {
 function regularBlock() {
   const rows = C.regularsOf(db);
   const card = r => h('div', { class: 'card bu-regular', 'data-id': r.id },
-    h('div', { class: 'card-row' }, h('div', { class: 'grow' }, h('strong', null, r.name), h('div', { class: 'muted small' }, [`${m(r.amount)} ${C.EVERY.find(e => e[0] === r.every)[1].toLowerCase()}`, r.next && `next ${fmtShort(r.next)}`, `${m(r.monthly)} a month`].filter(Boolean).join(' · ')))),
+    h('div', { class: 'card-row' }, h('div', { class: 'grow' }, h('strong', null, r.name), h('div', { class: 'muted small' }, [`${m(r.amount)} ${C.everyOf(r.every)[1].toLowerCase()}`, r.next && `next ${fmtShort(r.next)}`, `${m(r.monthly)} a month`].filter(Boolean).join(' · ')))),
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: () => paidIt(r) }, 'Paid it'),
         r.policy ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => window.logiGo('insurance') }, 'Policy') : h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Edit ${r.name}`, onclick: () => editRegular(r.record) }, '✎')));
   return [rows.length ? h('div', { class: 'list' }, rows.map(card)) : h('p', { class: 'muted small' }, 'Subscriptions, servicing and other costs that come round again. Insurance policies with a premium are listed here by themselves.'),
@@ -376,14 +382,14 @@ function jobsBlock(span) {
   const jobs = C.jobProfits(db, span);
   if (!jobs.length) return h('p', { class: 'muted small' }, 'Jobs with a quote show here, the quote against what they cost you (the actual costs on the booking’s budget, the estimate where none is known yet).');
   const row = j => h('li', null, h('button', { class: 'bu-tap', type: 'button', onclick: () => openBookingMoney(j.booking) }, h('strong', null, j.booking.title || 'A job'), h('span', { class: 'small' + (j.margin < 0 ? ' bu-bad' : '') }, `${m(j.margin)} left of ${m(j.quoted)} quoted${j.pct != null ? ` (${j.pct}%)` : ''} · costs ${m(j.cost)}`)));
-  const most = jobs.slice(0, 3), least = jobs.length > 3 ? jobs.slice(-3).reverse() : jobs.length > 1 ? [jobs[jobs.length - 1]] : [];
+  const most = jobs.slice(0, 3), least = jobs.slice(Math.max(most.length, jobs.length - 3)).reverse(); // never a job already under Most
   return [h('h4', null, 'Most profitable'), h('ul', { class: 'bu-jobs' }, most.map(row)), least.length > 0 && h('h4', null, 'Least profitable'), least.length > 0 && h('ul', { class: 'bu-jobs' }, least.map(row))];
 }
 function reviewBlock(y, F) {
   const r = C.yearReview(db, y, F), d = (now, was) => (r.last.any ? ` (${now >= was ? '+' : '−'}${m(Math.abs(now - was))} on ${r.last.name})` : '');
   return [h('ul', { class: 'bu-review' },
     h('li', null, `Earned: ${m(r.earned)}${d(r.earned, r.last.earned)}`), h('li', null, `Costs: ${m(r.costs)}${d(r.costs, r.last.costs)}`), h('li', null, `Profit: ${m(r.profit)}${d(r.profit, r.last.profit)}`),
-    h('li', null, `Set aside for tax: ${m(r.tax)}`)),
+    h('li', null, `Set aside for tax: ${m(r.tax)}${C.taxPct(F) ? ` (${C.taxWords(F)})` : ''}`)),
   r.clients.length > 0 && h('p', { class: 'small' }, 'Top clients: ' + r.clients.map(c => `${c.name} ${m(c.amount)}`).join(', ') + '.'),
   r.cats.length > 0 && h('p', { class: 'small' }, 'Top costs: ' + r.cats.map(c => `${c.name} ${m(c.amount)}`).join(', ') + '.'),
   h('p', { class: 'small muted' }, C.NOT_ADVICE),

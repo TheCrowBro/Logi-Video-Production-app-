@@ -28,6 +28,12 @@ export const DEF = { taxRate: '', taxRate2: '', taxName2: '', yearStart: 1, mile
 export const settingsOf = d => { const f = { ...DEF, ...((d && d.finance) || {}) }; f.yearStart = Math.min(12, Math.max(1, Math.floor(num(f.yearStart)) || 1)); f.limits = f.limits && typeof f.limits === 'object' ? f.limits : {}; f.suppliers = f.suppliers && typeof f.suppliers === 'object' ? f.suppliers : {}; return f; };
 export const taxPct = f => Math.max(0, num(f.taxRate)) + Math.max(0, num(f.taxRate2));
 export const setAside = (profit, f) => r2(Math.max(0, profit) * taxPct(f) / 100);
+// The rate in words: "25%", or with a second rate that has a name, each by its name ("Income tax 16% + National
+// Insurance 9%").
+export function taxWords(f) {
+  const a = Math.max(0, num(f.taxRate)), b = Math.max(0, num(f.taxRate2)), name = String(f.taxName2 || '').trim();
+  return b > 0 && name ? [a > 0 && `Income tax ${a}%`, `${name} ${b}%`].filter(Boolean).join(' + ') : `${taxPct(f)}%`;
+}
 
 /* ------------------------------------------------ periods ------------------------------------------------ */
 // A tax year is named by the calendar year it starts in. With January as its start it is the calendar year ("2026");
@@ -39,7 +45,9 @@ export const monthSpan = iso => ({ from: iso.slice(0, 7) + '-01', to: ymdOf(new 
 const inSpan = (iso, s) => isDay(iso) && (!s || (iso >= s.from && iso <= s.to));
 // The months of a tax year, as 'YYYY-MM'.
 export const monthsOf = (y, f) => Array.from({ length: 12 }, (_, i) => { const d = new Date(y, f.yearStart - 1 + i, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; });
-const addMonths = (iso, n) => { const d = new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + n, 1), last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(Math.min(Number(iso.slice(8, 10)) || 1, last))}`; };
+// n months on from a day, on the same day of the month (or `day`, when given), or the month's last day when it has
+// fewer: 31 January + 1 is 28 February, and with day 31, 28 February + 1 is 31 March.
+const addMonths = (iso, n, day = 0) => { const d = new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + n, 1), last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(Math.min(day || Number(iso.slice(8, 10)) || 1, last))}`; };
 export { addMonths };
 
 /* ------------------------------------------------ earnings ------------------------------------------------ */
@@ -152,21 +160,32 @@ export function categories(d, now = today(), f = settingsOf(d)) {
 export const supplierCat = (f, who) => { const k = String(who || '').trim().toLowerCase(); return (k && f.suppliers[k]) || ''; };
 
 /* ------------------------------------------------ regular costs ------------------------------------------------ */
-export const everyMonths = e => (EVERY.find(x => x[0] === e) || EVERY[0])[2];
+export const everyOf = e => EVERY.find(x => x[0] === e) || EVERY[0]; // one this version does not know: monthly
+export const everyMonths = e => everyOf(e)[2];
+// The next round of a regular cost after a payment: its due date moved on, kept on the day of the month it was first
+// due (r.day), so a cost due on the 31st is due on the last day of each shorter month and back on the 31st after.
+export function nextRound(r, months, paidOn) {
+  const from = isDay(r.next) ? r.next : paidOn, day = Number.isInteger(r.day) && r.day >= 1 && r.day <= 31 ? r.day : Number(from.slice(8, 10));
+  return { next: addMonths(from, months, day), day };
+}
 // Regular costs typed in, and each insurance policy with a premium (its renewal is when it is next paid).
 export function regularsOf(d) {
-  const own = (d.regulars || []).map(r => ({ id: r.id, name: r.name || 'Regular cost', cat: CATS.includes(r.cat) ? r.cat : 'Other', amount: num(r.amount), every: r.every || 'month', next: isDay(r.next) ? r.next : '', supplier: r.supplier || '', was: num(r.was), record: r }));
+  const own = (d.regulars || []).map(r => ({ id: r.id, name: r.name || 'Regular cost', cat: CATS.includes(r.cat) ? r.cat : 'Other', amount: num(r.amount), every: everyOf(r.every)[0], next: isDay(r.next) ? r.next : '', supplier: r.supplier || '', was: num(r.was), record: r }));
   const ins = (d.insurance || []).filter(p => num(p.premium) > 0).map(p => ({ id: 'ins:' + p.id, name: [p.type || 'Insurance', p.provider].filter(Boolean).join(' · '), cat: 'Insurance', amount: num(p.premium), every: 'year', next: isDay(p.renewal) ? p.renewal : '', supplier: p.provider || '', was: 0, policy: p }));
   return [...own, ...ins].map(r => ({ ...r, monthly: r2(r.amount / everyMonths(r.every)) })).sort((a, b) => (a.next || '9999').localeCompare(b.next || '9999'));
 }
 export const regularMonthly = d => r2(regularsOf(d).reduce((s, r) => s + r.monthly, 0));
 
 /* ------------------------------------------------ warnings ------------------------------------------------ */
-// Gentle warnings, each switchable off in the settings: a category at 80% of its monthly limit or over it, and a
-// regular cost whose price went up (its amount above the one before; dismissed until it changes again).
+// Gentle warnings, each switchable off in the settings: a category at 80% of its monthly limit or over it (put away
+// for the rest of the month, until it goes over), and a regular cost whose price went up (its amount above the one
+// before; dismissed until it changes again).
+// finance.seenLimits: { category: 'YYYY-MM' (put away near the limit) or 'YYYY-MM+' (put away over it) }.
+export const limitMark = (now, over) => now.slice(0, 7) + (over ? '+' : '');
+const limitSeen = (f, cat, now, over) => { const v = f.seenLimits && typeof f.seenLimits === 'object' ? f.seenLimits[cat] : ''; return v === limitMark(now, true) || v === limitMark(now, over); };
 export function warnings(d, now = today(), f = settingsOf(d)) {
   const out = [];
-  if (f.warnLimits !== false) for (const c of categories(d, now, f)) if (c.limit > 0 && c.spent >= c.limit * 0.8) out.push({ kind: 'limit', id: 'limit:' + c.cat, over: c.spent > c.limit, cat: c.cat, spent: c.spent, limit: c.limit, pct: c.pct });
+  if (f.warnLimits !== false) for (const c of categories(d, now, f)) if (c.limit > 0 && c.spent >= c.limit * 0.8 && !limitSeen(f, c.cat, now, c.spent > c.limit)) out.push({ kind: 'limit', id: 'limit:' + c.cat, over: c.spent > c.limit, cat: c.cat, spent: c.spent, limit: c.limit, pct: c.pct });
   if (f.warnRises !== false) for (const r of d.regulars || []) if (num(r.was) > 0 && num(r.amount) > num(r.was) && num(r.seenRise) !== num(r.amount)) out.push({ kind: 'rise', id: 'rise:' + r.id, name: r.name || 'Regular cost', was: num(r.was), now: num(r.amount), regular: r });
   return out;
 }
@@ -188,7 +207,7 @@ export function yearCsv(d, y, { cell, text }, f = settingsOf(d)) {
   const sum = (label, v, was) => rows.push(row([text(label), cell(''), cell(''), cell(''), cell(''), money(v), was == null ? cell('') : money(was)]));
   rows.push(row(['Totals', '', '', '', '', `Tax year ${r.name}`, `Tax year ${r.last.name}`].map(cell)));
   sum('Income', r.earned, r.last.earned); sum('Costs', r.costs, r.last.costs); sum('Profit', r.profit, r.last.profit);
-  sum(`Set aside for tax at ${taxPct(f)}% (${NOT_ADVICE.toLowerCase().replace(/\.$/, '')})`, r.tax);
+  sum(`Set aside for tax at ${taxPct(f)}% (${taxWords(f) !== `${taxPct(f)}%` ? taxWords(f) + '; ' : ''}${NOT_ADVICE.toLowerCase().replace(/\.$/, '')})`, r.tax);
   rows.push('');
   for (const c of r.clients) rows.push(row([cell('Top client'), cell(''), text(c.name), cell(''), cell(''), money(c.amount), cell('')]));
   for (const c of r.cats) rows.push(row([cell('Top cost category'), cell(''), text(c.name), cell(''), cell(''), money(c.amount), cell('')]));
