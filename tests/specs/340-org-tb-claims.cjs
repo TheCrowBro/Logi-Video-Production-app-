@@ -60,6 +60,20 @@ const PHOTO = () => { const c = document.createElement('canvas'); c.width = 64; 
     const plainC = await c.page.evaluate(id => JSON.stringify(O.store.db.claims.find(r => r.id === id)), CID);
     ok('…what they hold of it says neither what it was for nor how much', !/taxi|42\.5|TEAM-SECRET/.test(plainC), plainC.slice(0, 300));
 
+    /* ---- a claim with its most receipts, each at the largest size a shrunk one may be ---- */
+    const big = await b.page.evaluate(async () => {
+      const T = O.proto.TB, pics = []; for (let k = 0; k < T.photos; k++) { const u = new Uint8Array(T.photoBytes); for (let i = 0; i < u.length; i += 65536) crypto.getRandomValues(u.subarray(i, Math.min(u.length, i + 65536))); u[0] = 0xff; u[1] = 0xd8; let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); pics.push('data:image/jpeg;base64,' + btoa(s)); }
+      const sh = await import('./js/org/shape.js');
+      try { const r = await O.C.make(O.team, { what: 'TEAM-SECRET three big receipts', amount: 7, currency: '£', photos: pics }); await O.settle(); const g = await O.C.openClaim(O.team, r); return { id: r.id, ct: r.ct.length, shape: sh.check('claim', r).ok, left: O.team.pending().n, same: !!g && g.c.photos.length === T.photos && g.c.photos.every((p, i) => p === pics[i]), signed: !!g && await O.C.signedOk(O.team, r, g), hash: pics.map(p => p.length).join() }; } catch (e) { return { err: e.message }; }
+    });
+    ok('a claim with ' + 3 + ' receipts, each at the largest a shrunk receipt may be: fits its record and is sent', !!big.id && big.shape === true && big.left === 0, big);
+    ok('…its receipts come back as they were, and its signature checks', big.same === true && big.signed === true, big);
+    const bigA = await until(async () => { await pull(a); const r = await reads(a); return big.id && r[big.id] ? r[big.id] : null; });
+    ok('…the admin reads it with its receipts', bigA === 'TEAM-SECRET three big receipts|7|3', bigA);
+    const tooBig = await b.page.evaluate(async () => { const s = 'data:image/jpeg;base64,' + 'A'.repeat(Math.ceil((O.proto.TB.photoBytes + 10) / 3) * 4); try { await O.C.make(O.team, { what: 'x', amount: 1, photos: [s] }); return 'made'; } catch (e) { return e.message; } });
+    ok('…a receipt larger than a shrunk one may be is refused, with words', /too large/.test(tooBig), tooBig);
+    await b.page.evaluate(async id => { O.store.update(d => { d.claims = d.claims.filter(r => r.id !== id); }); await O.settle(); }, big.id);
+
     /* ---- nobody else writes it ---- */
     const back = await c.page.evaluate(async ([id, bm]) => { O.store.update(d => { d.claims.push({ id: bm + '.forged', mid: bm, at: Date.now(), ct: 'x', box: {}, by: bm, updatedAt: Date.now() }); const r = d.claims.find(x => x.id === id); if (r) r.at = 1; }); await O.settle(); return { forged: O.store.db.claims.some(r => r.id === bm + '.forged'), at: O.store.db.claims.find(r => r.id === id).at }; }, [CID, bm]);
     ok('a member who writes a claim in someone else\'s name, or changes theirs, on the page: put back', back.forged === false && back.at !== 1, back);

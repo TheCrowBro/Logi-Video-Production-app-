@@ -177,6 +177,8 @@ KIND.rcard = kind({ id, name: v => str(RATES.name)(v) && v.trim() !== '', curren
 // Team Budget (track tb2: js/org/claims.js, js/org/wishes.js). An expense claim: whose it is (`mid`) and when it was made,
 // for everyone with the team's key; what, how much and its receipts are one sealed text (`ct`, under a key of its own),
 // and that key in a box for each device that may read it (`box`, by device id: the claimant's and the Money holders').
+// Its receipts are sealed as their bytes (claims.js pack), so `ct` is the base64 of at most `photos` x `photoBytes` and
+// the claim's words: with its boxes it stays inside LIMITS.recordSealed.
 // An item on the gear wish list: its name, why, how much it matters, when it is wanted, who asked and its approval; its
 // money (price, what is set aside, a day's hire) in its money part. More approvals: team:main approve.more. Kept apart
 // for a clean merge.

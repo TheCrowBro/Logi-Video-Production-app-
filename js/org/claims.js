@@ -45,9 +45,31 @@ export function readers(T, mid) {
 const boxAad = (tid, id, did) => TB.magic + ' box\n' + tid + '\n' + id + '\n' + did;
 const ctAad = (tid, id) => TB.magic + '\n' + tid + '\n' + id;
 const aesKey = (raw, use) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, [use]);
+// The sealed text holds the receipts as their bytes, not as data: URL text (base64 inside the base64 of `ct` would take
+// a third more again, and three full-size receipts would not fit a record): a 0x01, the length of the claim's JSON (4
+// bytes), that JSON with each photo as { t: its data: URL's head, n: its length }, then the photos' bytes one after another.
+// (A sealed text that begins with "{" is a claim sealed before, all JSON.)
+const b64bytes = s => { const t = atob(s), out = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) out[i] = t.charCodeAt(i); return out; };
+const bytesB64 = b => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+export const photoSize = p => { const i = String(p).indexOf(','); return i < 0 ? 0 : Math.floor((p.length - i - 1) * 3 / 4) - (p.endsWith('==') ? 2 : p.endsWith('=') ? 1 : 0); };
+function pack(plain) {
+  const pics = [], parts = [];
+  for (const p of (plain.c && plain.c.photos) || []) { const i = p.indexOf(','), head = p.slice(0, i); if (/;base64$/.test(head)) { const b = b64bytes(p.slice(i + 1)); pics.push({ t: head, n: b.length }); parts.push(b); } else { const b = enc.encode(p.slice(i + 1)); pics.push({ t: head, n: b.length }); parts.push(b); } }
+  const json = enc.encode(JSON.stringify({ ...plain, c: { ...plain.c, photos: pics } })), size = 5 + json.length + parts.reduce((s, b) => s + b.length, 0), out = new Uint8Array(size);
+  out[0] = 1; new DataView(out.buffer).setUint32(1, json.length); out.set(json, 5); let at = 5 + json.length; for (const b of parts) { out.set(b, at); at += b.length; }
+  return out;
+}
+function unpack(bytes) {
+  if (bytes[0] !== 1) return JSON.parse(dec.decode(bytes));
+  const n = new DataView(bytes.buffer, bytes.byteOffset).getUint32(1), got = JSON.parse(dec.decode(bytes.subarray(5, 5 + n)));
+  let at = 5 + n; const photos = [];
+  for (const p of (isObj(got.c) && Array.isArray(got.c.photos) ? got.c.photos : [])) { const b = bytes.subarray(at, at + p.n); at += p.n; if (b.length !== p.n) throw new Error('short'); photos.push(p.t + ',' + (/;base64$/.test(p.t) ? bytesB64(b) : dec.decode(b))); }
+  if (isObj(got.c)) got.c.photos = photos;
+  return got;
+}
 async function sealText(T, id, plain) {
   const key = rnd(32), nonce = rnd(12), x = T._;
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: enc.encode(ctAad(x.tid, id)) }, await aesKey(key, 'encrypt'), enc.encode(JSON.stringify(plain))));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: enc.encode(ctAad(x.tid, id)) }, await aesKey(key, 'encrypt'), pack(plain)));
   const all = new Uint8Array(12 + ct.length); all.set(nonce); all.set(ct, 12);
   return { key, ct: b64u.enc(all) };
 }
@@ -67,7 +89,7 @@ export async function openClaim(T, rec) {
   try {
     const key = await openFor(x.me, b, boxAad(x.tid, rec.id, x.me.did)), all = b64u.dec(rec.ct);
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.subarray(0, 12), additionalData: enc.encode(ctAad(x.tid, rec.id)) }, await aesKey(key, 'decrypt'), all.subarray(12));
-    const got = JSON.parse(dec.decode(plain));
+    const got = unpack(new Uint8Array(plain));
     if (isObj(got) && got.mid === rec.mid && isObj(got.c)) out = got;
   } catch { out = null; }
   if (opened.size > 500) opened.clear();
@@ -121,6 +143,7 @@ export async function make(T, c) {
   if (!what) throw new Error('Say what it was for.');
   if (!(amount > 0)) throw new Error('Type how much it was.');
   const photos = (Array.isArray(c.photos) ? c.photos : []).filter(p => typeof p === 'string' && p.startsWith('data:image/')).slice(0, TB.photos);
+  if (photos.some(p => photoSize(p) > TB.photoBytes)) throw new Error('A receipt photo is too large: add it again so this device makes it smaller.');
   const me = T.member(T.me.mid) || {}, mid = T.me.mid, id = mid + '.' + b64u.enc(rnd(12));
   const body = { what, cat: TB.cats.includes(c.cat) ? c.cat : 'Other', date: DAY.test(c.date) ? c.date : todayISO(), amount, currency: String(c.currency || (store.db.profile || {}).currency || '').slice(0, 20), note: String(c.note || '').slice(0, TB.note), dept: Array.isArray(me.depts) && me.depts.length ? me.depts[0] : null, photos };
   const sig = await T.apprSign('claim:' + id, { id: 'c', op: 'ask', at: Date.now(), note: '' }, await subFor(id, mid, body));
