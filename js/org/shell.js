@@ -68,6 +68,9 @@ const who = mid => { const m = team && mid ? team.member(mid) : null; return (m 
 const history = n => { const w = who(n.mid); return `${w || 'A member'}’s device and this device do not agree about the team’s history. If ${w || 'they'} did not do this on purpose, tell your admin.`; };
 export const noticeText = n => (n && typeof n.text === 'string' && n.text.trim()) || (n && n.kind === 'history' && history(n))
   || `Your team has a notice for you (${String((n && n.kind) || 'notice')}). Open the Team page to read it.`;
+// Team Budget (§15.17) shows for those who hold the Money page. (A track that adds what others see there, an expense
+// claim of their own, widens this one test.)
+const budgetFor = t => !!t && t.can('money');
 const LOAD = {
   bookings: () => import('../pages/bookings.js').then(m => m.bookings),
   crew: () => import('../pages/crew.js').then(m => m.crew),
@@ -79,7 +82,7 @@ const LOAD = {
   tcnotes: () => import('../pages/tcnotes.js').then(m => m.tcnotes),
   settings: () => import('../pages/settings.js').then(m => m.settings),
 };
-const sections = () => TEAM_TABS.filter(id => !TAB_PAGE[id] || team.can(TAB_PAGE[id])).map(id => ({ id, label: LABEL(id), icon: id === 'team' ? '🤝' : (MINE[id] || {}).icon || '', load: LOAD[id] }));
+const sections = () => TEAM_TABS.filter(id => (id === 'budget' ? !!LOAD.budget && budgetFor(team) : !TAB_PAGE[id] || team.can(TAB_PAGE[id]))).map(id => ({ id, label: LABEL(id), icon: id === 'team' ? '🤝' : (MINE[id] || {}).icon || '', load: LOAD[id] }));
 // The team's tab memory is by section id (`logi-team-tab`); the personal space keeps its own in `logi-tab`, also by
 // section id (js/app.js reads an older number as the id it stood for).
 drumOf.onShow(id => { if (drumFor === 'team') ls.set(STORAGE.tab, id); });

@@ -114,6 +114,7 @@ export const KINDS = freeze({
   avail: 'team',       // avail:<mid>  a person's own days: busy or free, and what only admins read sealed in it (B4b, idea 2; PLAN_READS)
   appr: 'team',        // appr:<id>    an approval asked for, and each step of it signed (B4b, idea 3; PLAN_READS)
   rcard: 'money',      // rcard:<id>    a rate card: day, half day, hour, overtime and kit fee per role, item or category (B4c, idea 7; PLAN_READS)
+  tpay: 'money',       // tpay:<id>     Team Budget: a salary, retainer, payroll extra or running cost an admin typed in (§15.17; BUDGET_READS)
   policy: 'insurance', // policy:<id>
   log: 'tcnotes',      // log:<id>   a timecode log with its notes and script
 });
@@ -121,9 +122,9 @@ export const PAGE_KINDS = freeze(Object.fromEntries(PAGES.map(p => [p, Object.ke
 export const scopeOfKind = kind => KINDS[kind] || null;
 export const scopeOfRid = rid => scopeOfKind(String(rid).split(':')[0]);
 // Kinds only an admin's device may write (the server cannot read a kind: every reader checks this, §8.3).
-export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist', 'rcard']); // (rcard: the team's rate cards, B4c)
+export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist', 'rcard', 'tpay']); // (rcard: the team's rate cards, B4c; tpay: Team Budget's people costs, §15.17)
 // The store's lists and settings, and the kind each becomes (js/store.js blank()).
-export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', projects: 'project', teamTemplates: 'ttpl', availability: 'avail', approvals: 'appr', rateCards: 'rcard' }); // (projects, teamTemplates: the team's only, B4a; availability, approvals: B4b; rateCards: B4c)
+export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', projects: 'project', teamTemplates: 'ttpl', availability: 'avail', approvals: 'appr', rateCards: 'rcard', teamPay: 'tpay' }); // (projects, teamTemplates: the team's only, B4a; availability, approvals: B4b; rateCards: B4c)
 export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:main', priceList: 'pricelist:main', profile: 'team:profile' });
 // Money split out of a record (§8.2). `fields` leave the core record; `rows` name the fields that leave each row of a
 // list inside it (matched by the row's id).
@@ -188,6 +189,16 @@ export const VALUE_READS = 6;
 // build names the same floor, so a device of this build is never shut out by it. Raise it only for an approval kind that
 // needs a newer build to be enforced.
 export const APPR_READS = 5;
+// …then this (Team Budget, §15.17): the people costs an admin types in (`tpay:<id>`, under the Money key). An older Vdex
+// refuses a kind it does not know, so none is written until every admin's and member's device of the team says it reads
+// them (space.js budgetReady). The team's finance settings (billing:main `tfin`) and a shoot budget's region, contingency,
+// department and currency (in the booking's money part) are fields an older Vdex lets through and keeps. The approvals
+// floor (APPR_READS) does not move with it.
+export const BUDGET_READS = 7;
+// Team Budget (§15.17: js/org/tbudget.js, js/org/tbudget-ui.js). The buffer: percentage points on top of a region's income
+// planning rate, on a line of its own, never added to what a client is charged (an admin may set 0 to bufferMax); a
+// region's figure is old (a warning) after staleMonths; what a pay record is (`type`) and how often it is paid (`every`).
+export const TBUDGET = freeze({ buffer: 2, bufferMax: 20, staleMonths: 12, pay: ['salary', 'retainer', 'extra', 'overhead'], every: ['week', 'month', 'year', 'once'], name: 80, overrides: 300, currencies: 30 });
 export const floorFor = approve => (approve && Array.isArray(approve.what) && approve.what.length ? APPR_READS : 0);
 // A project's statuses (B4a, idea 5), and the colours it may be given (drawn beside its name; never its only sign).
 // What a team template is made of (B4a, idea 13): a whole booking, or only its call sheet, gear list, shot list or schedule.
@@ -225,7 +236,7 @@ export const mayRoom = (role, scopes, room, shared = null) => { const s = scopeO
 // How many departments a team has at most, and how long a name may be.
 export const DEPTS = freeze({ max: 50, name: 40 });
 // The team space's sections, in the drum's order. A page of PAGES shows when it is granted; the rest always show.
-export const TEAM_TABS = freeze(['bookings', 'crew', 'gear', 'venues', 'insurance', 'team', 'field', 'tcnotes', 'settings']);
+export const TEAM_TABS = freeze(['bookings', 'crew', 'gear', 'venues', 'insurance', 'budget', 'team', 'field', 'tcnotes', 'settings']);
 export const TAB_PAGE = freeze({ bookings: 'bookings', crew: 'crew', gear: 'gear', venues: 'venues', insurance: 'insurance', tcnotes: 'tcnotes' });
 
 /* ------------------------------------------------ the log (§7) ------------------------------------------------ */
