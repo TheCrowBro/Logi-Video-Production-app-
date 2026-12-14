@@ -9,6 +9,7 @@
 import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND, PROJECT, TEMPLATE_KINDS } from './proto.js';
 import { AVAIL, APPROVE } from './proto.js';   // (B4b: availability and approvals)
 import { RATES } from './proto.js';   // (B4c: rate cards)
+import { TB } from './proto.js';   // (Team Budget: claims, the gear wish list, more approvals)
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -158,7 +159,7 @@ KIND.tmoney = kind({ quote: KIND.bmoney.fields.quote, budget: KIND.bmoney.fields
 const box = map(str(64 * 1024), AVAIL.boxes);
 KIND.avail = kind({ id, days: rows({ from: day, to: day, part: v => AVAIL.parts.includes(v), busy: flag, ask: or(nil, str(128)) }, { max: AVAIL.entries, ided: true }), box, by: line, updatedAt: stamp }, ['id']);
 const step = { op: v => APPROVE.ops.includes(v), mid: str(128), did: str(128), at: stamp, note: str(APPROVE.note), hn: num, sig: str(128) };
-KIND.appr = kind({ id, what: v => APPROVE.what.includes(v), ref: str(128), mid: str(128), dept: or(nil, str(128)), want: line, from: line, about: line,
+KIND.appr = kind({ id, what: v => APPROVE.what.includes(v) || TB.approve.includes(v), ref: str(128), mid: str(128), dept: or(nil, str(128)), want: line, from: line, about: line,
   steps: rows(step, { max: APPROVE.steps, ided: true }), updatedAt: stamp }, ['id', 'what', 'ref', 'mid']);
 Object.assign(KIND.team.fields, { approve: obj({ who: v => APPROVE.who.includes(v), what: v => Array.isArray(v) && v.length <= APPROVE.what.length && v.every(w => typeof w === 'string' && w.length <= 40) }) });
 Object.assign(KIND.billing.fields, { approveOver: num });
@@ -172,6 +173,20 @@ const rateRow = { what: v => RATES.what.includes(v), ref: str(128), label: line,
 KIND.rcard = kind({ id, name: v => str(RATES.name)(v) && v.trim() !== '', currency: str(20), tax: num, taxLabel: str(40), isDefault: flag, defAt: stamp,
   clients: v => Array.isArray(v) && v.length <= RATES.clients && v.every(c => typeof c === 'string' && c.length <= 200),
   rows: rows(rateRow, { max: RATES.rows, ided: true }), notes: text, by: str(128), updatedAt: stamp }, ['id', 'name']);
+
+// Team Budget (track tb2: js/org/claims.js, js/org/wishes.js). An expense claim: whose it is (`mid`) and when it was made,
+// for everyone with the team's key; what, how much and its receipts are one sealed text (`ct`, under a key of its own),
+// and that key in a box for each device that may read it (`box`, by device id: the claimant's and the Money holders').
+// Its receipts are sealed as their bytes (claims.js pack), so `ct` is the base64 of at most `photos` x `photoBytes` and
+// the claim's words: with its boxes it stays inside LIMITS.recordSealed.
+// An item on the gear wish list: its name, why, how much it matters, when it is wanted, who asked and its approval; its
+// money (price, what is set aside, a day's hire) in its money part. More approvals: team:main approve.more. Kept apart
+// for a clean merge.
+KIND.claim = kind({ id, mid: str(128), at: stamp, ct: str(Math.ceil(TB.photos * TB.photoBytes * 4 / 3) + 64 * 1024), box: map(str(1024), TB.boxes), by: line, updatedAt: stamp }, ['id', 'mid', 'ct']);
+KIND.gwish = kind({ id, name: v => str(200)(v) && v.trim() !== '', why: str(TB.note), cat: line, prio: v => v === null || v === '' || ['high', 'medium', 'low'].includes(v), by: line, mid: str(128), dept: or(nil, str(128)), want: date, appr: or(nil, str(128)), state: v => v === null || v === '' || ['wish', 'bought', 'dropped'].includes(v), gear: or(nil, str(128)), boughtAt: date, at: stamp, updatedAt: stamp }, ['id', 'name']);
+KIND.gwmoney = kind({ price: num, saved: num, hire: num, updatedAt: stamp }, [], true);
+Object.assign(KIND.team.fields, { approve: obj({ who: v => APPROVE.who.includes(v), what: v => Array.isArray(v) && v.length <= APPROVE.what.length && v.every(w => typeof w === 'string' && w.length <= 40), more: v => Array.isArray(v) && v.length <= TB.approve.length && v.every(w => TB.approve.includes(w)), moreAt: map(stamp, TB.approve.length) }) });
+Object.assign(KIND.billing.fields, { deptBudgets: map(obj({ amount: num, per: v => ['month', 'quarter', 'year'].includes(v), from: date, appr: or(nil, str(128)), by: line, at: stamp }), 50), replaceYears: num });
 
 // check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
 // the field that did not pass (for the Problems list; never shown as a reason to trust anything).

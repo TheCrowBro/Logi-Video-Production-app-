@@ -11,7 +11,7 @@
 // page (with their count) and as a notice on their device; no email. Loaded with import() only.
 import { h, toast, announce, sheet, fmtShort, uid } from '../util.js';
 import * as store from '../store.js';
-import { APPROVE } from './proto.js';
+import { APPROVE, TB } from './proto.js';
 import { bodyOf } from './act.js';
 import { css } from './where.js';
 
@@ -34,14 +34,19 @@ const fromBefore = old => { const was = old ? old.status || '' : ''; return BEFO
 const fromAfter = old => { const was = old ? old.status || '' : ''; return AFTER.includes(was) && !(was === FREE && !passed(old)); };
 const nameOf = (T, mid) => { const m = T.member(mid); return (m && (m.name || m.email)) || 'Someone'; };
 export const WHAT_WORDS = { confirm: 'A booking moving to Confirmed', timeoff: 'Time off', costs: 'A booking whose costs are above an amount', gear: 'Checking out equipment marked “needs approval”' };
+// Team Budget's (track tb2): kept in team:main approve.more, which an older Vdex lets through unread; each is decided only
+// by one who holds Money (what it is about is money), a department's budget by its lead (with Money) or, with none, an admin.
+export const MORE_WORDS = { overbudget: 'A shoot going over its budget', claim: 'Expense claims', 'gear-buy': 'Buying gear from the wish list', dept: 'Department budgets (by the department’s lead)' };
+const MONEY_WHAT = TB.approve;
+const holdsMoney = m => !!m && m.state !== 'gone' && (m.role === 'admin' || (m.role === 'member' && Array.isArray(m.pages) && m.pages.includes('money')));
 
 /* ---------------------------------------------------- the rule ---------------------------------------------------- */
 // The team's rule → { who: 'admin' | 'lead', what: [...], since }; what: [] when nothing needs approval.
 export function rule(T) {
   const a = (bodyOf(T._, 'team:main') || {}).approve;
-  return isObj(a) ? { who: APPROVE.who.includes(a.who) ? a.who : 'admin', what: Array.isArray(a.what) ? a.what.filter(w => APPROVE.what.includes(w)) : [], since: Number(a.since) || 0 } : { who: 'admin', what: [], since: 0 };
+  return isObj(a) ? { who: APPROVE.who.includes(a.who) ? a.who : 'admin', what: Array.isArray(a.what) ? a.what.filter(w => APPROVE.what.includes(w)) : [], more: Array.isArray(a.more) ? a.more.filter(w => TB.approve.includes(w)) : [], since: Number(a.since) || 0 } : { who: 'admin', what: [], more: [], since: 0 };
 }
-export const needs = (T, what) => rule(T).what.includes(what);
+export const needs = (T, what) => rule(T).what.includes(what) || rule(T).more.includes(what);
 // The amount above which a booking's costs need approval: only on a device holding Money (null elsewhere, or none set).
 export const amount = T => { if (!T.can('money')) return null; const n = Number((store.db.billing || {}).approveOver); return Number.isFinite(n) && n > 0 ? n : null; };
 // A booking's costs (its budget lines, hires, rentals and licences), as a device holding Money has them.
@@ -60,7 +65,12 @@ const leadOf = (T, dept) => { const d = (T.depts ? T.depts() : []).find(x => x.i
 // May the member `mid` (role `role` when they signed) decide request `a`? An admin; the department's lead when the rule says
 // so. Not their own request, unless they are the only admin (`self`: true then; `n`: the number of admins as they signed).
 export function mayDecide(T, a, mid, role, n = admins(T).length) {
-  const r = rule(T), isAdmin = role === 'admin', lead = r.who === 'lead' && a.dept && leadOf(T, a.dept) === mid;
+  const r = rule(T), isAdmin = role === 'admin', money = MONEY_WHAT.includes(a.what), m = T.member(mid);
+  let lead = r.who === 'lead' && a.dept && leadOf(T, a.dept) === mid;
+  if (money) {   // (Team Budget: only one who holds Money; a department's budget by its lead, or an admin where it has none with Money or the lead asked)
+    if (!isAdmin && !(role === 'member' && holdsMoney(m))) return { ok: false };
+    if (a.what === 'dept') { const l = leadOf(T, a.ref), lm = l ? T.member(l) : null, theirs = !!l && holdsMoney(lm) && l !== a.mid; lead = theirs && l === mid; if (theirs && !lead) return { ok: false }; if (!lead && !isAdmin) return { ok: false }; }   // (a lead who set it themselves does not decide it: another admin does)
+  }
   if (!isAdmin && !lead) return { ok: false };
   if (mid === a.mid) return n === 1 && isAdmin ? { ok: true, self: true } : { ok: false, own: true };
   return { ok: true };
@@ -94,6 +104,7 @@ const write = (rec) => store.update(d => { const l = Array.isArray(d.approvals) 
 // A new request, its first step signed: → the request.
 export async function ask(T, { what, ref, want = '', from = '', about = '' }) {
   if (!T.apprReady) throw new Error('Not every device in the team has the newest Vdex yet.');
+  if (MONEY_WHAT.includes(what) && !T.budgetReady) throw new Error('Not every device in the team has the newest Vdex yet.');   // (an older Vdex would refuse it)
   const me = T.member(T.me.mid) || {}, id = newId(), dept = Array.isArray(me.depts) && me.depts.length ? me.depts[0] : null;
   const step = await T.apprSign(id, { id: newId(), op: 'ask', at: Date.now(), note: '' }, subOf({ what, ref, want, dept, mid: T.me.mid }));
   const rec = { id, what, ref, mid: T.me.mid, dept, want, from, about, steps: [step], updatedAt: Date.now() };
@@ -140,9 +151,19 @@ export async function refresh(T) {
   return states;
 }
 export function aboutWords(T, a) {
+  if (MONEY_WHAT.includes(a.what)) return moreWords(T, a);
   if (a.what === 'timeoff') { const rec = (store.db.availability || []).find(r => r && r.id === a.mid), s = rec && Array.isArray(rec.days) ? rec.days.find(x => x && x.id === a.ref) : null; return 'time off' + (s ? ' ' + fmtShort(s.from) + (s.to && s.to !== s.from ? ' – ' + fmtShort(s.to) : '') : ''); }
   const b = (store.db.bookings || []).find(x => x && x.id === a.ref);
   return (b ? '“' + (b.title || 'A booking') + '” (' + fmtShort(b.date) + ')' : 'a booking') + ' to ' + (a.want || 'Confirmed') + (b && amount(T) !== null && needs(T, 'costs') && costsOf(b) > amount(T) ? ', its costs above the amount' : '') + (a.about === 'older' ? ' (set by an older Vdex)' : '');
+}
+
+// What a Team Budget request is about, in words (no amount: the claim's own card shows it, to those who read it).
+function moreWords(T, a) {
+  if (a.what === 'claim') { const w = T._.claimWords && T._.claimWords.get(a.ref); return w || 'an expense claim'; }
+  if (a.what === 'gear-buy') { const g = (store.db.gearWishes || []).find(x => x && x.id === a.ref); return 'buying ' + (g ? '“' + g.name + '”' : 'gear from the wish list'); }
+  if (a.what === 'dept') { const d = (T.depts ? T.depts() : []).find(x => x.id === a.ref); return 'the budget of ' + (d ? d.name : 'a department'); }
+  const b = (store.db.bookings || []).find(x => x && x.id === a.ref);
+  return (b ? '“' + (b.title || 'A booking') + '” (' + fmtShort(b.date) + ')' : 'a shoot') + ' going over its budget';
 }
 
 /* --------------------------------------------- the booking editor's Save --------------------------------------------- */
@@ -249,10 +270,10 @@ export function card(el, T) {
     await refresh(T);
     const r = rule(T), mine = list().filter(a => a.mid === T.me.mid).slice(-20).reverse(), wait = forMe(T), older = flagged(T);
     const n = wait.length + older.length;
-    if (!r.what.length && !list().length && !T.can('admin')) { el.replaceChildren(); return; }
+    if (!r.what.length && !r.more.length && !list().length && !T.can('admin')) { el.replaceChildren(); return; }
     el.replaceChildren(h('section', { class: 'card org-card org-appr', 'aria-labelledby': 'org-appr-h' },
       h('h2', { id: 'org-appr-h' }, 'Approvals', n ? h('span', { class: 'chip-n org-appr-n', role: 'img', 'aria-label': `${n} waiting for you` }, String(n)) : null),
-      h('p', { class: 'muted small' }, r.what.length ? 'Needs approval: ' + r.what.map(w => WHAT_WORDS[w].toLowerCase()).join('; ') + '. Approved by ' + (r.who === 'lead' ? 'the department’s lead (or an admin).' : 'any admin.') : 'Nothing needs approval in this team.'),
+      h('p', { class: 'muted small' }, r.what.length || r.more.length ? 'Needs approval: ' + [...r.what.map(w => WHAT_WORDS[w]), ...r.more.map(w => MORE_WORDS[w])].map(w => w.toLowerCase()).join('; ') + '. Approved by ' + (r.who === 'lead' ? 'the department’s lead (or an admin).' : 'any admin.') : 'Nothing needs approval in this team.'),
       wait.length ? h('ul', { class: 'org-appr-list' }, wait.map(a => h('li', null,
         h('span', null, h('strong', null, nameOf(T, a.mid)), ' asks: ', aboutWords(T, a), mayDecide(T, a, T.me.mid, T.me.role).self ? h('span', { class: 'muted small' }, ' (your own request: you are the only admin, so you may approve it)') : null),
         h('span', { class: 'actions' },
@@ -305,8 +326,9 @@ function settings(T) {
     e.preventDefault();
     try {
       const what = [...form.querySelectorAll('[data-appr-what]')].filter(x => x.checked).map(x => x.dataset.apprWhat), who = form.querySelector('#org-appr-who').value;
+      const more = [...form.querySelectorAll('[data-appr-more]')].filter(x => x.checked).map(x => x.dataset.apprMore);
       const was = rule(T);
-      await T.admin.approve({ who, what });
+      await T.admin.approve({ who, what, more });
       if ((what.includes('confirm') && !was.what.includes('confirm')) || (what.includes('costs') && !was.what.includes('costs'))) keepAll();
       await refresh(T);
       if (amt) { const n = Number(form.querySelector('#org-appr-amount').value); store.update(d => { d.billing = { ...(d.billing || {}), approveOver: Number.isFinite(n) && n > 0 ? n : '', updatedAt: Date.now() }; }); }
@@ -314,7 +336,9 @@ function settings(T) {
       toast('Saved.');
     } catch (err) { toast(err.message || 'Could not save.'); }
   } },
-    h('fieldset', null, h('legend', null, 'What needs approval'), APPROVE.what.map(box)),
+    h('fieldset', null, h('legend', null, 'What needs approval'), APPROVE.what.map(box),
+      T.budgetReady ? TB.approve.map(w => h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-appr-more': w, checked: r.more.includes(w) }), h('span', null, MORE_WORDS[w]))) : null),
+    T.budgetReady ? h('p', { class: 'muted small' }, 'Over-budget shoots, expense claims, gear to buy and department budgets are decided only by those with the Money page.') : null,
     h('p', { class: 'muted small' }, 'While anything needs approval, a device on an older Vdex can still read and chat, but cannot change anything in the team until it is updated.'), // (the server's floor, §15.15)
     amt,
     h('div', { class: 'field' }, h('label', { for: 'org-appr-who' }, 'Who approves'), h('select', { id: 'org-appr-who' }, [['admin', 'Any admin'], ['lead', 'The department’s lead (or an admin)']].map(([v, w]) => h('option', { value: v, selected: v === r.who }, w)))),

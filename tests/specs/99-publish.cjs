@@ -75,6 +75,7 @@ try {
   const match = pages.every(f => { const meta = read(f).match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)[1].trim().replace(/;$/, ''); return block('/' + f).includes(`Content-Security-Policy: ${meta}; frame-ancestors 'none'`); });
   ok('each page\'s security header is its own meta policy plus frame-ancestors', match);
   ok('"/" gets the start page\'s policy, and pages, worker and manifest are never cached stale', block('/').includes('Content-Security-Policy') && /Cache-Control: no-cache/.test(block('/sw.js')) && /no-cache/.test(block('/manifest.webmanifest')) && /no-cache/.test(block('/index.html')));
+  ok('every page says no-transform, so Cloudflare adds nothing to it (no Web Analytics beacon: Vdex has no analytics)', ['/', '/index.html'].every(p => /Cache-Control: no-cache, no-transform/.test(block(p))) && /'Cache-Control': 'no-store, no-transform'/.test(fs.readFileSync(path.join(__dirname, '..', '..', 'cloudflare', 'worker.mjs'), 'utf8')));
   ok('the asset links file is served as JSON', /Content-Type: application\/json/.test(block('/.well-known/assetlinks.json')));
   ok('"/" shows index.html instead of redirecting', redirects.trim() === '/ /index.html 200');
   ok('no _headers line is over Cloudflare\'s limit', headers.split('\n').every(l => l.length <= 2000));

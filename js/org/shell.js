@@ -80,7 +80,8 @@ const LOAD = {
   settings: () => import('../pages/settings.js').then(m => m.settings),
 };
 const sections = () => TEAM_TABS.filter(id => !TAB_PAGE[id] || team.can(TAB_PAGE[id])).map(id => ({ id, label: LABEL(id), icon: id === 'team' ? '🤝' : (MINE[id] || {}).icon || '', load: LOAD[id] }));
-// The team's tab memory is by section id (`logi-team-tab`); the personal space keeps `logi-tab` as the number it was.
+// The team's tab memory is by section id (`logi-team-tab`); the personal space keeps its own in `logi-tab`, also by
+// section id (js/app.js reads an older number as the id it stood for).
 drumOf.onShow(id => { if (drumFor === 'team') ls.set(STORAGE.tab, id); });
 
 // follow(): the drum, the switch and the counts as the store now has it. Called on the store's 'space' event and
@@ -328,6 +329,7 @@ function hook(what, ...a) {
     else if (what === 'rate-lines' || what === 'hire-rate' || what === 'rate-doc') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
     else if (what === 'take-number') { const T = team; return import('./numbers.js').then(m => (team === T ? m.take(T, a[0], a[1]) : null)); }   // a document's number, as the team writes them (B4c)
     else if (what === 'doc-delete') return voidDoc(...a);   // a numbered invoice is made void, never deleted (B4c)
+    else if (what === 'tb-cards') { const [el] = a, T = team; if (el) import('./tb-cards.js').then(m => { if (team === T && el.isConnected) offs.push(m.cards(el, T)); }, e => console.warn('org:', e)); return !!el; }   // Team Budget's cards for managers, into the section's place for them (track tb2: js/org/tb-cards.js)
     else if (what === 'feed-watch') return feedOn(team);   // a calendar feed just turned on or renewed here: kept up to date from now (B4c)
   } catch (e) { console.warn('org:', e); }
 }
@@ -399,10 +401,26 @@ const availUi = () => import('./avail-ui.js');
 // again after each change (a notice for each request that waits for this member), and Save asks first where a stage
 // needs approval.
 const mainOf = () => { const x = team && team._; if (!x) return null; const l = x.local.get('team:main'); if (l && l.body) return l.body; const k = x.ridKey.get('team:main'), r = k ? x.rows.get(k) : null; return r && r.ok ? r.body : null; };
-const apprOn = () => !!(team && ((store.db.approvals && store.db.approvals.length) || ((mainOf() || {}).approve && ((mainOf().approve.what || []).length))));
+const apprOn = () => !!(team && ((store.db.approvals && store.db.approvals.length) || ((mainOf() || {}).approve && ((mainOf().approve.what || []).length || (mainOf().approve.more || []).length))));
 const apprMod = () => import('./approvals.js');
 let apprSoon = 0;
 function apprRefresh() { clearTimeout(apprSoon); if (!apprOn()) return; const T = team; apprSoon = setTimeout(() => apprMod().then(m => { if (team === T) return m.refresh(T); }).catch(e => console.warn('org:', e)), 300); }
+// Team Budget (track tb2: js/org/tb-cards.js): on a device that holds Money, whether or not Team Budget is open, a shoot
+// this device took over its budget asks for approval, and its managers are told when a budget reaches 80% or goes over:
+// after each change and sync, a moment later (one run at a time, then once more if more came in meanwhile). Loaded only
+// once the team has a shoot with budget lines or a department's budget.
+let tbSoon = 0, tbBusy = false, tbAgain = false;
+const tbOn = T => !!T && T.budgetReady && T.can('money') && (T.me.role === 'admin' || T.me.role === 'member')
+  && ((store.db.bookings || []).some(b => b && b.budget && Array.isArray(b.budget.lines) && b.budget.lines.length) || Object.keys(((store.db.billing || {}).deptBudgets) || {}).length > 0);
+function tbRefresh() {
+  clearTimeout(tbSoon); const T = team; if (!tbOn(T)) return;
+  tbSoon = setTimeout(() => {
+    if (team !== T) return; if (tbBusy) { tbAgain = true; return; }
+    tbBusy = true;
+    import('./tb-cards.js').then(async m => { if (team !== T) return; await m.calcs(); await m.autoAsk(T); await m.alerts(T); }).catch(e => console.warn('org:', e))
+      .finally(() => { tbBusy = false; if (tbAgain) { tbAgain = false; tbRefresh(); } });
+  }, 1500);
+}
 function planSave(v, b, save, back) {
   if (!v || typeof save !== 'function') return false;
   if (!hasDays() && !apprOn()) return clashSave(v, b, save, back);
@@ -620,6 +638,7 @@ export async function open(t, { front = false } = {}) {
     const forms = new MutationObserver(formLine); forms.observe(document.body, { childList: true }); offs.push(() => forms.disconnect());
     const avail = new MutationObserver(availForm); avail.observe(document.body, { childList: true }); offs.push(() => avail.disconnect());   // (B4b)
     offs.push(t.on('change', apprRefresh), t.on('sync', apprRefresh)); apprRefresh();   // (approvals: B4b)
+    offs.push(t.on('change', tbRefresh), t.on('sync', tbRefresh), () => clearTimeout(tbSoon)); tbRefresh();   // (Team Budget's requests and alerts: track tb2)
     // A guest's access near its end (B2: js/org/guest-ends.js): the admin who is asked about it is shown a sheet as the
     // team opens, once its first pull is in, while nothing else is open over the app.
     const ends = () => {

@@ -143,7 +143,7 @@ async function questionGroup(browser, org) {
   await d.page.waitForSelector('.tour', { timeout: 8000 });
   s = await look(d.page);
   ok('Personal closes the question and the set-up walkthrough starts: Vdex carries on as it always did', !s.sheet && s.tour && s.space === null && !s.sw, s);
-  ok('…with the personal sections, and nothing of a team on the page but Account being on offer', s.tabs.join() === 'Bookings,Crew,Equipment,Venues,Insurance,Me,Field,TC Notes,Settings' && await d.page.evaluate(() => !!window.vdexOrg && !window.vdexTeam && !document.querySelector('#orgSwitch, .org-row')), s.tabs);
+  ok('…with the personal sections, and nothing of a team on the page but Account being on offer', s.tabs.join() === 'Bookings,Crew,Equipment,Venues,Insurance,Budget,Me,Field,TC Notes,Settings' && await d.page.evaluate(() => !!window.vdexOrg && !window.vdexTeam && !document.querySelector('#orgSwitch, .org-row')), s.tabs);
   await openPage(d, { wait: '.tour' });
   await sleep(1200);
   s = await look(d.page);
@@ -582,7 +582,7 @@ async function joinGroup(browser, org) {
 }
 
 /* ============================== d: the switch between "My Vdex" and the team ============================== */
-const MINE = 'Bookings,Crew,Equipment,Venues,Insurance,Me,Field,TC Notes,Settings', ALL = 'Bookings,Crew,Equipment,Venues,Insurance,Team,Field,TC Notes,Settings';
+const MINE = 'Bookings,Crew,Equipment,Venues,Insurance,Budget,Me,Field,TC Notes,Settings', ALL = 'Bookings,Crew,Equipment,Venues,Insurance,Team,Field,TC Notes,Settings';
 const where = d => d.page.evaluate(async () => { const s = await import('./js/store.js'), T = window.vdexTeam; return { ids: s.db.bookings.map(b => b.id).sort().join(), shown: s.spaceShown(), mine: s.personalDb().bookings.map(b => b.id).sort().join(), team: T ? T.team.db.bookings.map(b => b.id).sort().join() : null, focus: document.activeElement && document.activeElement.id, live: document.getElementById('sr-live') ? document.getElementById('sr-live').textContent : '', tab: localStorage.getItem('logi-tab'), teamTab: localStorage.getItem('logi-team-tab'), app: document.getElementById('app').innerText }; });
 const showSpace = (d, to) => d.page.evaluate(t => window.vdexTeam.show(t), to);
 const say = (d, room, text) => d.page.evaluate(async ([r, t]) => { const o = await import('./js/org/outbox.js'), T = window.vdexTeam; await o.message(T.team, { room: r === 'b1' ? T.roomOf({ id: 'b1' }) : r, text: t }); }, [room, text]);
@@ -614,7 +614,7 @@ async function switchGroup(browser, org) {
   await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#orgSwitch .org-switch-name').textContent === 'My Vdex');
   s = await look(page); r = await where(d);
-  ok('by keyboard alone: Enter on "My Vdex" shows the person’s own Vdex, its nine sections, and none of the team’s bookings', s.tabs.join() === MINE && r.shown === null && r.ids === '' && r.team === 'b1' && /"show":"personal"/.test(s.space), [s.tabs, r, s.space]);
+  ok('by keyboard alone: Enter on "My Vdex" shows the person’s own Vdex, its ten sections, and none of the team’s bookings', s.tabs.join() === MINE && r.shown === null && r.ids === '' && r.team === 'b1' && /"show":"personal"/.test(s.space), [s.tabs, r, s.space]);
   ok('…it is said aloud ("Now showing My Vdex"), and the focus is on the switch', await tryFor(async () => (await where(d)).live === 'Now showing My Vdex', 3000) === true && r.focus === 'orgSwitch' && s.sw.label === 'Showing My Vdex. Switch between My Vdex and Reel North' && s.sw.chip === 'M', [r.focus, s.sw, (await where(d)).live]);
 
   // --- each space draws its own data ---
@@ -678,10 +678,10 @@ async function switchGroup(browser, org) {
   // --- each space remembers its own section, across a reload, and a start in a team waits for no network ---
   await showSpace(d, 'team'); await page.evaluate(() => window.logiGo('crew'));
   r = await where(d);
-  ok('the team’s section is remembered by its name, and the person’s own section number is left alone', r.teamTab === 'crew' && (r.tab === '0' || r.tab === null), r);
+  ok('the team’s section is remembered by its name, and the person’s own section is left alone', r.teamTab === 'crew' && (r.tab === 'bookings' || r.tab === '0' || r.tab === null), r);
   await showSpace(d, 'personal'); await page.evaluate(() => window.logiGo(3));
   r = await where(d);
-  ok('…the person’s own by its number, as it always was', r.tab === '3' && r.teamTab === 'crew', r);
+  ok('…the person’s own by its name too (by its number before Budget came)', r.tab === 'venues' && r.teamTab === 'crew', r);
   await openPage(d);
   await d.page.waitForSelector('#orgSwitch', { timeout: 20000 });
   s = await look(d.page);

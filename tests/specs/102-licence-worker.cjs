@@ -83,7 +83,7 @@ const { createLicence } = require(path.join(ROOT, 'desktop/licence.js'));
       await both.dispose();
     }
     const csp = th.headers.get('content-security-policy') || '', nonce = (csp.match(/'nonce-([^']+)'/) || [])[1];
-    ok('the page carries its own strict security headers and is never cached', !!nonce && html.includes(`<script nonce="${nonce}">`) && /default-src 'none'/.test(csp) && /frame-ancestors 'none'/.test(csp) && th.headers.get('cache-control') === 'no-store' && th.headers.get('x-robots-tag') === 'noindex');
+    ok('the page carries its own strict security headers and is never cached', !!nonce && html.includes(`<script nonce="${nonce}">`) && /default-src 'none'/.test(csp) && /frame-ancestors 'none'/.test(csp) && th.headers.get('cache-control') === 'no-store, no-transform' && th.headers.get('x-robots-tag') === 'noindex');
     const xsid = 'cs_test_Z9y8X7w6V5u4T3s2R1q0';
     sessions.set(xsid, session(xsid, { customer_details: { name: '<img src=x onerror=alert(1)>', email: 'x@example.com' } }));
     ok('a buyer\'s name is shown as text, never as page code', !(await (await get('/licence/thanks?session_id=' + xsid)).text()).includes('<img src=x'));

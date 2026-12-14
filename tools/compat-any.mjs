@@ -28,7 +28,7 @@ const FIXTURE = existsSync(fixtureIn(root)) || process.argv[2] === '--write' ? f
 // The names this build adds to start-up modules, which a later-fetched module may use behind a test of its own. A name
 // that is not here is refused even when it is tested for, so that adding one is a decision somebody made.
 const NEWER = {
-  'js/store.js': ['personalDb', 'personalUpdatedAt', 'spaceShown', 'showSpace', 'can', 'updatePersonal', 'vaultRevision', 'blankDb', 'dropTeam'],
+  'js/store.js': ['personalDb', 'personalUpdatedAt', 'spaceShown', 'showSpace', 'can', 'updatePersonal', 'vaultRevision', 'blankDb', 'dropTeam', 'budgetAllowed'],
   'js/lock.js': ['onLock', 'orgKey'],
   'js/util.js': ['unpressed', 'moreButton', 'closeMore', 'holdDelete'],
   'js/calendar.js': ['outlookSyncShown'],
