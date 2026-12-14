@@ -26,20 +26,20 @@ That's it. You're in.
 
 ## What the cards are
 
-The spinning drum at the top is called the Rolodex. Swipe it, or tap the little arrows, to move between the cards:
+The spinning drum at the top is called the Rolodex. Swipe it, or tap the little arrows, to move between the cards. They are in alphabetical order:
 
 | Card | What it's for |
 |---|---|
 | 📅 **Bookings** | Your calendar of shoots. Tap a day, then a shoot, to see everything about it. |
+| 📊 **Budget** | What you earn, spend and keep: payments received, job and business costs, the tax to set aside at your own rate (a planning estimate, not tax advice), gear to save for, regular costs, mileage, receipt photos kept on your device, and a year in review with a spreadsheet for your accountant. Comes with a licence; works during the free trial. |
 | 👥 **Crew** | The people you work with and how to reach them. |
 | 🎥 **Equipment** | Everything you own, with serial numbers and where each item is. Bring in the list you already keep (a spreadsheet, another app's export, pasted text), make kits for the shoots you do often, print or export a gear list to pack from (a kit, a booking's equipment or the whole inventory, with an Out box and an In box on every line), and share the list or a kit with a workmate by link or QR code (made during the free trial or with a licence). |
-| 📍 **Venues** | The places you film: rules, parking, a map. |
-| 🛡 **Insurance** | Your policies and when they run out. |
-| 📊 **Budget** | What you earn, spend and keep: payments received, job and business costs, the tax to set aside at your own rate (a planning estimate, not tax advice), gear to save for, regular costs, mileage, receipt photos kept on your device, and a year in review with a spreadsheet for your accountant. Comes with a licence; works during the free trial. |
-| 🪪 **Me** | Your own details, with a QR code that hands your contact card to anyone who scans it: they can save it to their phone, or add you to their own Vdex. The contact card's code and link are made during the free trial or with a licence; the Phone contacts and Website codes always work. |
 | ☀️ **Field** | Sunrise and sunset, a white balance reader, a noise meter, a range finder. |
-| 🎬 **TC Notes** | Shoot notes that are stamped with the camera's timecode; the script from Word, PDF or Final Draft, to mark lines on; and a teleprompter that reads it to the talent and logs each take. |
+| 🛡 **Insurance** | Your policies and when they run out. |
+| 🪪 **Me** | Your own details, with a QR code that hands your contact card to anyone who scans it: they can save it to their phone, or add you to their own Vdex. The contact card's code and link are made during the free trial or with a licence; the Phone contacts and Website codes always work. |
 | ⚙️ **Settings** | Everything else, including your templates, backups and the lock. |
+| 🎬 **TC Notes** | Shoot notes that are stamped with the camera's timecode; the script from Word, PDF or Final Draft, to mark lines on; and a teleprompter that reads it to the talent and logs each take. |
+| 📍 **Venues** | The places you film: rules, parking, a map. |
 
 **Looking for something?** Tap the magnifier 🔍 at the top of any page and type a name, a place, a serial number or an invoice number. Vdex looks through everything you keep in it, on your own device, and opens the one you pick.
 

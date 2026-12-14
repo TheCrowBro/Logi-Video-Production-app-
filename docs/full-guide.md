@@ -69,20 +69,20 @@ If you tapped **Don't Allow** by mistake: the camera and microphone are asked fo
 
 ### What's on the Rolodex
 
-The spinning drum at the top is how you move between sections: **swipe it** up or down, or tap **▲ ▼**.
+The spinning drum at the top is how you move between sections: **swipe it** up or down, or tap **▲ ▼**. The sections are in alphabetical order.
 
 | Card | What it's for |
 |------|---------------|
 | **Bookings** | Your calendar of shoots. Each booking holds the client, times, address, contacts, crew, kit, venue, notes, hours, its call sheet, and its pre/post-production checklist. |
+| **Budget** | What you earn, spend and keep: payments received, every job's costs and your business costs, the tax to set aside at your own rate, gear to save for, regular costs, mileage and receipts, and a year in review for your accountant. Comes with a licence and works during the free trial. |
 | **Crew** | The freelancers you trust: role, phone, email, an emergency contact, a link to their work, and which of your bookings they're on. A contact card someone shared from their Vdex goes in with **⋯ More** → **Add from a link**. |
 | **Equipment** | Everything you own, with serial numbers, values, quantities and where each item is, and which shoots each item is booked on. The **Kits** tab saves sets of gear for the jobs you do most (an interview set, a car-shoot set…). Under **⋯ More**, **Import…** brings in the kit list you already keep in a spreadsheet or another app. **Gear list…** makes a list to pack from: whole kits, single items and how many, or the whole inventory, with an Out box and an In box on every line (each kit's **🖨** button makes its own). **Share…** hands the list, a kit or chosen items to a workmate. |
-| **Venues** | Places you shoot: map pin and directions, access and parking notes, nearest hospital, contact, and the rules (tripods, lighting, haze, drones… allowed, needs approval, or not allowed). |
-| **Insurance** | Your policies, claims lines and renewal dates, with a warning if your kit is worth more than it's insured for. |
-| **Budget** | What you earn, spend and keep: payments received, every job's costs and your business costs, the tax to set aside at your own rate, gear to save for, regular costs, mileage and receipts, and a year in review for your accountant. Comes with a licence and works during the free trial. |
-| **Me** | Your details and a QR code that hands your contact card, or your website, to anyone who scans it: they can save you to their phone, or add you to their own Vdex. |
 | **Field** | Sun and golden hour, Polaris finder, white-balance reader, noise meter, range finder. |
-| **TC Notes** | Shoot notes stamped with the camera's timecode, with your script alongside. Links your iPhone and a laptop so both can take notes. |
+| **Insurance** | Your policies, claims lines and renewal dates, with a warning if your kit is worth more than it's insured for. |
+| **Me** | Your details and a QR code that hands your contact card, or your website, to anyone who scans it: they can save you to their phone, or add you to their own Vdex. |
 | **Settings** | Storage, security, calendar links, themes, defaults, backups, your project templates, and everything else. |
+| **TC Notes** | Shoot notes stamped with the camera's timecode, with your script alongside. Links your iPhone and a laptop so both can take notes. |
+| **Venues** | Places you shoot: map pin and directions, access and parking notes, nearest hospital, contact, and the rules (tripods, lighting, haze, drones… allowed, needs approval, or not allowed). |
 
 ### Delete something: press and hold
 
@@ -517,20 +517,20 @@ If you tapped **Don't allow** by mistake: long-press the Vdex icon → **App inf
 
 ### What's on the Rolodex
 
-The spinning drum at the top is how you move between sections: **swipe it** up or down, or tap **▲ ▼**.
+The spinning drum at the top is how you move between sections: **swipe it** up or down, or tap **▲ ▼**. The sections are in alphabetical order.
 
 | Card | What it's for |
 |------|---------------|
 | **Bookings** | Your calendar of shoots. Each booking holds the client, times, address, contacts, crew, kit, venue, notes, hours, its call sheet, and its pre/post-production checklist. |
+| **Budget** | What you earn, spend and keep: payments received, every job's costs and your business costs, the tax to set aside at your own rate, gear to save for, regular costs, mileage and receipts, and a year in review for your accountant. Comes with a licence and works during the free trial. |
 | **Crew** | The freelancers you trust: role, phone, email, an emergency contact, a link to their work, and which of your bookings they're on. A contact card someone shared from their Vdex goes in with **⋯ More** → **Add from a link**. |
 | **Equipment** | Everything you own, with serial numbers, values, quantities and where each item is, and which shoots each item is booked on. The **Kits** tab saves sets of gear for the jobs you do most (an interview set, a car-shoot set…). Under **⋯ More**, **Import…** brings in the kit list you already keep in a spreadsheet or another app. **Gear list…** makes a list to pack from: whole kits, single items and how many, or the whole inventory, with an Out box and an In box on every line (each kit's **🖨** button makes its own). **Share…** hands the list, a kit or chosen items to a workmate. |
-| **Venues** | Places you shoot: map pin and directions, access and parking notes, nearest hospital, contact, and the rules (tripods, lighting, haze, drones… allowed, needs approval, or not allowed). |
-| **Insurance** | Your policies, claims lines and renewal dates, with a warning if your kit is worth more than it's insured for. |
-| **Budget** | What you earn, spend and keep: payments received, every job's costs and your business costs, the tax to set aside at your own rate, gear to save for, regular costs, mileage and receipts, and a year in review for your accountant. Comes with a licence and works during the free trial. |
-| **Me** | Your details and a QR code that hands your contact card, or your website, to anyone who scans it: they can save you to their phone, or add you to their own Vdex. |
 | **Field** | Sun and golden hour, Polaris finder, white-balance reader, noise meter, range finder. |
-| **TC Notes** | Shoot notes stamped with the camera's timecode, with your script alongside. Links your phone and a laptop so both can take notes. |
+| **Insurance** | Your policies, claims lines and renewal dates, with a warning if your kit is worth more than it's insured for. |
+| **Me** | Your details and a QR code that hands your contact card, or your website, to anyone who scans it: they can save you to their phone, or add you to their own Vdex. |
 | **Settings** | Storage, security, calendar links, themes, defaults, backups, your project templates, and everything else. |
+| **TC Notes** | Shoot notes stamped with the camera's timecode, with your script alongside. Links your phone and a laptop so both can take notes. |
+| **Venues** | Places you shoot: map pin and directions, access and parking notes, nearest hospital, contact, and the rules (tripods, lighting, haze, drones… allowed, needs approval, or not allowed). |
 
 ### Delete something: press and hold
 

@@ -143,7 +143,7 @@ async function questionGroup(browser, org) {
   await d.page.waitForSelector('.tour', { timeout: 8000 });
   s = await look(d.page);
   ok('Personal closes the question and the set-up walkthrough starts: Vdex carries on as it always did', !s.sheet && s.tour && s.space === null && !s.sw, s);
-  ok('…with the personal sections, and nothing of a team on the page but Account being on offer', s.tabs.join() === 'Bookings,Crew,Equipment,Venues,Insurance,Budget,Me,Field,TC Notes,Settings' && await d.page.evaluate(() => !!window.vdexOrg && !window.vdexTeam && !document.querySelector('#orgSwitch, .org-row')), s.tabs);
+  ok('…with the personal sections, and nothing of a team on the page but Account being on offer', s.tabs.join() === 'Bookings,Budget,Crew,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues' && await d.page.evaluate(() => !!window.vdexOrg && !window.vdexTeam && !document.querySelector('#orgSwitch, .org-row')), s.tabs);
   await openPage(d, { wait: '.tour' });
   await sleep(1200);
   s = await look(d.page);
@@ -583,7 +583,7 @@ async function joinGroup(browser, org) {
 
 /* ============================== d: the switch between "My Vdex" and the team ============================== */
 // (an admin holds Money, so the team's drum has its Budget section, §15.17)
-const MINE = 'Bookings,Crew,Equipment,Venues,Insurance,Budget,Me,Field,TC Notes,Settings', ALL = 'Bookings,Crew,Equipment,Venues,Insurance,Budget,Team,Field,TC Notes,Settings';
+const MINE = 'Bookings,Budget,Crew,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues', ALL = 'Bookings,Crew,Equipment,Venues,Insurance,Budget,Team,Field,TC Notes,Settings';
 const where = d => d.page.evaluate(async () => { const s = await import('./js/store.js'), T = window.vdexTeam; return { ids: s.db.bookings.map(b => b.id).sort().join(), shown: s.spaceShown(), mine: s.personalDb().bookings.map(b => b.id).sort().join(), team: T ? T.team.db.bookings.map(b => b.id).sort().join() : null, focus: document.activeElement && document.activeElement.id, live: document.getElementById('sr-live') ? document.getElementById('sr-live').textContent : '', tab: localStorage.getItem('logi-tab'), teamTab: localStorage.getItem('logi-team-tab'), app: document.getElementById('app').innerText }; });
 const showSpace = (d, to) => d.page.evaluate(t => window.vdexTeam.show(t), to);
 const say = (d, room, text) => d.page.evaluate(async ([r, t]) => { const o = await import('./js/org/outbox.js'), T = window.vdexTeam; await o.message(T.team, { room: r === 'b1' ? T.roomOf({ id: 'b1' }) : r, text: t }); }, [room, text]);
@@ -680,9 +680,9 @@ async function switchGroup(browser, org) {
   await showSpace(d, 'team'); await page.evaluate(() => window.logiGo('crew'));
   r = await where(d);
   ok('the team’s section is remembered by its name, and the person’s own section is left alone', r.teamTab === 'crew' && (r.tab === 'bookings' || r.tab === '0' || r.tab === null), r);
-  await showSpace(d, 'personal'); await page.evaluate(() => window.logiGo(3));
+  await showSpace(d, 'personal'); await page.evaluate(() => window.logiGo('venues'));
   r = await where(d);
-  ok('…the person’s own by its name too (by its number before Budget came)', r.tab === 'venues' && r.teamTab === 'crew', r);
+  ok('…the person’s own by its name too (by its number before Budget came; its place on the drum changed again in 1.7.14)', r.tab === 'venues' && r.teamTab === 'crew', r);
   await openPage(d);
   await d.page.waitForSelector('#orgSwitch', { timeout: 20000 });
   s = await look(d.page);

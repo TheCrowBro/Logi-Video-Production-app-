@@ -17,6 +17,13 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.14', date: '2026-12-14', big: true,
+    changed: [
+      'The sections on the Rolodex, the dial at the top, are now in alphabetical order: Bookings, Budget, Crew, Equipment, Field, Insurance, Me, Settings, TC Notes and Venues. Nothing in them has changed, and Vdex still opens on the section you had open last.',
+      'The tour and the list of tutorials follow the same order.',
+    ],
+  },
+  {
     version: '1.7.13', date: '2026-12-14', big: true,
     new: [
       'Budget: a new section on the drum that adds up your business for this month, a tax year or all time. It comes with a licence, and you can use it during the free trial.',
