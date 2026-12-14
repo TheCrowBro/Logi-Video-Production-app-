@@ -654,6 +654,24 @@ they wait for it to open.
   can still read the team and chat, and leave it. Turning everything off again (untick all and Save) lets older devices
   write again. A Vdex from before this rule is not stopped by it, so a booking such a device set to Confirmed still
   shows on every newer device's Approvals card (**Keep it** or **Put it back**) (privacy notice: approvals).
+- **Team Budget: claims, the wish list and the managers' cards** (track tb2; design §15.17). These are written only once
+  every admin's and member's device runs this Vdex (reads 7); until then each card says why.
+  - **Expense claims** (Team page → Expense claims → **Claim an expense**): a member, or a freelancer in the team's chat,
+    claims back what they paid, with up to 3 receipt photos made smaller on their phone. Only they and those with Money
+    read what and how much. Approval is optional (What needs approval… → Expense claims) and is decided only by someone
+    with Money. Those with Money see **To pay back**, by person; an admin marks a person's claims paid. A freelancer
+    outside the team's chat cannot claim: an admin adds it for them.
+  - **Gear wish list** (Team page, with Equipment): anyone with Equipment adds what to buy and why; those with Money add
+    its price, what is set aside and a day's hire, and see **Rent or buy** (what hiring one cost over the last year
+    against the price) and **Due to be replaced** (items older than 5 years, or marked retired). Buying may need
+    approval (Buying gear from the wish list). **Bought it** puts the item into Equipment with its cost (under Money).
+  - **The managers' cards** (Team Budget section, devices with Money): This week (new costs, shoots over budget, tax to
+    set aside: a planning estimate, not tax advice), Shoots near or over budget (with approval of an overspend where it
+    is ticked: it asks once, by itself, from the device whose change took the shoot over), Department budgets (an admin
+    sets them; the department's lead with Money approves where it is ticked), Owed back, and **Make a quote…** from a
+    shoot's budget with a markup and a deposit asked for. A quote uses the client's real tax rate: the team's buffer is
+    never added to a client's bill. Alerts at 80% and over appear only on admins' and leads' own devices: no email.
+  (Privacy notice: claims, gear-wishes, tb-managers.)
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.
