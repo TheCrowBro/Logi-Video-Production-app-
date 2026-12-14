@@ -4091,7 +4091,10 @@ and no new table or route was added (§16.3 is unchanged).
 - **Older devices.** An older Vdex refuses a kind it does not know, so `tpay` is written only once every device of the
   team reads `BUDGET_READS` (7; `team.budgetReady`), and `space.js` puts back a pushed one until then; the section
   says so to the admin. The new fields in `billing:main` and `bmoney` are let through by an older build, which keeps
-  them. `APPR_READS` stays where it was.
+  them. `APPR_READS` stays where it was. A device that refused a `tpay`, `claim`, `gwish` or `gwmoney` record as a kind
+  it did not know takes it up again once it updates: a `kind` refusal is marked with the newest level the build reads
+  (`BUDGET_READS`), not `PLAN_READS`, and `retryHeld` compares with that, so the one marked 5 by the build before (which
+  read 6) is tried once more (spec 330). Both rise with every new level.
 - **Region tax (`taxFor(team, region, kind)`).** Income: the region's rate for setting aside, with the buffer on a line
   of its own (`total = rate + buffer`). Sales: the VAT, GST or sales tax a client is charged, never with the buffer.
   A shoot's region wins over a crew member's (`tpay.region`), which wins over the team's. An admin's own rate for a
