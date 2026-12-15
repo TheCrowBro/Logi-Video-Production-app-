@@ -79,16 +79,17 @@ const gathered = p => new Promise(res => {
 
 function fresh(role) {
   unlink(true);
-  pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  const p = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
   link.role = role; link.error = '';
-  pc.addEventListener('connectionstatechange', () => { if (['failed', 'disconnected', 'closed'].includes(pc.connectionState) && link.status === 'connected') { unlink(); link.error = 'Connection lost'; emit(); } });
-  return pc;
+  // (only this connection's own news counts: an old one, ended for a new link, can report its end after the new one opened)
+  p.addEventListener('connectionstatechange', () => { if (pc === p && ['failed', 'disconnected', 'closed'].includes(p.connectionState) && link.status === 'connected') { unlink(); link.error = 'Connection lost'; emit(); } });
+  return p;
 }
 function wire(channel) {
   ch = channel; ch.binaryType = 'arraybuffer';
-  ch.addEventListener('open', () => { link.status = 'connected'; emit(); hello(); measureClock(); clockTimer = setInterval(measureClock, 120000); });
-  ch.addEventListener('close', () => { if (link.status === 'connected') { unlink(); link.error = 'Connection closed'; emit(); } });
-  ch.addEventListener('message', e => receive(e.data));
+  channel.addEventListener('open', () => { if (ch !== channel) return; link.status = 'connected'; emit(); hello(); measureClock(); clockTimer = setInterval(measureClock, 120000); });
+  channel.addEventListener('close', () => { if (ch === channel && link.status === 'connected') { unlink(); link.error = 'Connection closed'; emit(); } });
+  channel.addEventListener('message', e => { if (ch === channel) receive(e.data); });
 }
 
 // First device: make a code to show.
