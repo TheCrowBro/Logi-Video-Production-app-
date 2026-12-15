@@ -6,6 +6,8 @@
 //                     on an address that waits in a mail queue, and on the admin's address).
 //   ORG_TOKEN_SECRET  can be changed (every device then signs in again). From it: k_token (sign-in tokens) and
 //                     k_ticket (socket tickets, purchase tickets, the "don't invite this address again" link).
+//   ORG_TOKEN_SECRET_OLD  only while ORG_TOKEN_SECRET is being changed gracefully (docs/organisations.md): the old
+//                     value. What was signed with its two keys is still taken; nothing is ever signed with them.
 //
 // Each is 32 random bytes or more, base64. Their values are written nowhere in the repository; the tests make their
 // own at run time. None of the four keys leaves this module.
@@ -16,7 +18,8 @@ import { b64u, canon, utf8 } from '../../js/org/keys.js';
 // The one seam the tests reach through (tests/org-worker-entry.mjs, and nothing else, writes to it): a clock that can
 // be moved, Worker variables that can be changed while the Worker runs, and limits that can be made small enough to
 // reach. Live, all three stay empty, and every answer below is the real one.
-export const testing = { skew: 0, vars: {}, limits: {} };
+// `anyPlace`: the local runtime cannot place an object in a jurisdiction, so there (and only there) ORG_PLACE may be `auto`.
+export const testing = { skew: 0, vars: {}, limits: {}, anyPlace: false };
 export const now = () => Date.now() + testing.skew;
 export const conf = (env, name) => (Object.prototype.hasOwnProperty.call(testing.vars, name) ? testing.vars[name] : env[name]);
 export const limit = (name, real) => (Object.prototype.hasOwnProperty.call(testing.limits, name) ? testing.limits[name] : real === undefined ? LIMITS[name] : real);
@@ -27,7 +30,10 @@ export const untilTomorrow = (t = now()) => DAY - (t % DAY);
 export function modeOf(env) { const m = String(conf(env, 'ORG') || '').trim(); return m === 'beta' || m === 'on' || m === 'closed' ? m : 'off'; }
 export const appsOf = env => (String(conf(env, 'ORG_APPS') || '').trim() === 'on' ? 'on' : 'join');
 export const planOf = env => (String(conf(env, 'ORG_PLAN') || '').trim() === 'paid' ? 'paid' : 'free');
-export const placeOf = env => (String(conf(env, 'ORG_PLACE') || '').trim() === 'eu' ? PLACES[0] : PLACES[1]);
+export const placeOf = env => (conf(env, 'ORG_PLACE') === 'eu' ? PLACES[0] : PLACES[1]);
+// The place is part of being ready (§10.1): exactly `eu`, as the privacy notice promises. Unset, `EU`, ` eu ` or any
+// other value keeps organisations off, so no team is ever made outside the EU, and none is stranded by a fix later.
+export const placeSet = env => conf(env, 'ORG_PLACE') === 'eu' || (testing.anyPlace === true && conf(env, 'ORG_PLACE') === 'auto');
 export const numberOf = (env, name, fallback) => { const raw = conf(env, name), v = Number(raw); return raw === undefined || raw === null || raw === '' || !Number.isFinite(v) || v < 0 ? fallback : Math.floor(v); };
 
 /* -------------------------------------------------- answers -------------------------------------------------- */
@@ -43,7 +49,9 @@ export const refuse = (code, extra) => { throw new Refusal(code, extra); };
 // Where an object is looked for (§10.1): in the EU jurisdiction when ORG_PLACE is eu, plainly otherwise. The two are
 // different objects, which is why ORG_PLACE is set once and never changed.
 export function stubOf(env, binding, name) {
-  const ns = env[binding], place = placeOf(env) === 'eu' && typeof ns.jurisdiction === 'function' ? ns.jurisdiction('eu') : ns;
+  const ns = env[binding], eu = placeOf(env) === 'eu';
+  if (eu && typeof ns.jurisdiction !== 'function' && !testing.anyPlace) throw new Error('no jurisdiction'); // never quietly elsewhere
+  const place = eu && typeof ns.jurisdiction === 'function' ? ns.jurisdiction('eu') : ns;
   return place.get(place.idFromName(name));
 }
 // One call into an object: an operation's name and plain data in, { status, body } out.
@@ -71,21 +79,46 @@ const derive = async (secret, label, alg, uses) => {
   return subtle().importKey('raw', bits, alg, false, uses);
 };
 const HMAC = { name: 'HMAC', hash: 'SHA-256' };
-const made = new Map(); // by the two secrets' text: one set of keys an isolate
+const made = new Map(); // by the secrets' text: one set of keys an isolate
 function keys(env) {
-  const a = String(conf(env, 'ORG_SECRET') || ''), b = String(conf(env, 'ORG_TOKEN_SECRET') || ''), id = a + '\n' + b;
+  const a = String(conf(env, 'ORG_SECRET') || ''), b = String(conf(env, 'ORG_TOKEN_SECRET') || ''), o = String(conf(env, 'ORG_TOKEN_SECRET_OLD') || ''), id = a + '\n' + b + '\n' + o;
   if (!made.has(id)) {
     if (made.size > 4) made.clear();
     made.set(id, (async () => {
-      const s = secretBytes(a), t = secretBytes(b);
+      const s = secretBytes(a), t = secretBytes(b), old = o.trim() ? secretBytes(o) : null;
       if (!s || !t) return null;
-      return { addr: await derive(s, 'vdex-org k_addr v1', HMAC, ['sign']), mail: await derive(s, 'vdex-org k_mail v1', 'AES-GCM', ['encrypt', 'decrypt']), token: await derive(t, 'vdex-org k_token v1', HMAC, ['sign']), ticket: await derive(t, 'vdex-org k_ticket v1', HMAC, ['sign']) };
+      // An old value that is not a key (too short, not base64) is ignored, and said once a copy of the Worker: the
+      // server stays on with the new key alone (devices still on the old one sign in again).
+      if (o.trim() && !old) console.error('org token secret old unusable');
+      const k = { addr: await derive(s, 'vdex-org k_addr v1', HMAC, ['sign']), mail: await derive(s, 'vdex-org k_mail v1', 'AES-GCM', ['encrypt', 'decrypt']), token: await derive(t, 'vdex-org k_token v1', HMAC, ['sign']), ticket: await derive(t, 'vdex-org k_ticket v1', HMAC, ['sign']) };
+      // What verification takes: the new key first, then the old one while it is set. Signing uses k.token and
+      // k.ticket only.
+      k.tokens = [k.token]; k.tickets = [k.ticket];
+      if (old) { k.tokens.push(await derive(old, 'vdex-org k_token v1', HMAC, ['sign'])); k.tickets.push(await derive(old, 'vdex-org k_ticket v1', HMAC, ['sign'])); }
+      return k;
     })());
   }
   return made.get(id);
 }
-// Both secrets are there and long enough. Without them every route answers not-ready.
-export const ready = async env => !!(await keys(env)) && !!env.TEAM && !!env.MAILBOX && !!env.METER && !!env.ORG_FILES;
+// Both secrets are there and long enough, the place is set, and ORG_SECRET is the one the server started with.
+// Without them every route answers not-ready.
+export const ready = async env => placeSet(env) && !!(await keys(env)) && !!env.TEAM && !!env.MAILBOX && !!env.METER && !!env.ORG_FILES && (await sameSecret(env));
+// ORG_SECRET is never changed: every address's hash, trial name and sealed address is made from it, so another value
+// would quietly lose who is in which team. Its fingerprint (a MAC of a fixed text under k_addr, which says nothing of
+// the secret) is kept by the first server that runs, in one Mailbox of its own; a server whose secret gives another
+// fingerprint is not ready, and says why in the log, until the old value is put back. Asked once a copy of the Worker
+// (again a minute after an answer that is not the same, or none).
+const printed = new Map();
+async function sameSecret(env, t = now()) {
+  const fp = b64u.enc(await mac((await keys(env)).addr, 'fingerprint|v1')).slice(0, 22), was = printed.get(fp);
+  if (was && (was.same || t < was.until)) return was.same;
+  let ok = false, why = 'unchecked'; // (the Mailbox could not be asked: not ready either, and asked again in a minute)
+  try { const r = await call(env, 'MAILBOX', 'fingerprint', 'print', { fp }); if (r.status === 200) { ok = r.body.same === true; why = 'changed'; } } catch { /* unchecked */ }
+  if (!ok) console.error('org secret ' + why);
+  if (printed.size > 4) printed.clear();
+  printed.set(fp, { same: ok, until: t + 60e3 });
+  return ok;
+}
 const mac = async (key, text) => new Uint8Array(await subtle().sign('HMAC', key, utf8(text)));
 // Every character is looked at, so the time taken does not say where two values first differ.
 export const same = (a, b) => { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.min(a.length, b.length); i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
@@ -117,22 +150,25 @@ async function signed(key, purpose, payload) {
   const body = b64u.enc(utf8(canon(payload)));
   return 'v1.' + body + '.' + b64u.enc(await mac(key, purpose + '\n' + body));
 }
-async function opened(key, purpose, text) {
+// `list`: the keys it may have been signed with (the current one, and the old one during a change of ORG_TOKEN_SECRET).
+async function opened(list, purpose, text) {
   if (typeof text !== 'string' || text.length > 2000) return null;
   const m = /^v1\.([A-Za-z0-9_-]{2,1500})\.([A-Za-z0-9_-]{43})$/.exec(text); if (!m) return null;
-  if (!same(b64u.enc(await mac(key, purpose + '\n' + m[1])), m[2])) return null;
+  let good = false;
+  for (const key of list) if (same(b64u.enc(await mac(key, purpose + '\n' + m[1])), m[2])) good = true;
+  if (!good) return null;
   try { const v = JSON.parse(new TextDecoder().decode(b64u.dec(m[1]))); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
 }
 export const signToken = async (env, payload) => signed((await keys(env)).token, 'token', payload);
 // A token that is whole, signed by this server and not run out. Whether its device is still in a team, and whether it
 // was issued before its address's floor, is for the object that is asked next.
 export async function readToken(env, text) {
-  const v = await opened((await keys(env)).token, 'token', text);
+  const v = await opened((await keys(env)).tokens, 'token', text);
   return v && typeof v.ah === 'string' && typeof v.did === 'string' && Number.isFinite(v.exp) && now() < v.exp ? v : null;
 }
 export const signTicket = async (env, kind, payload) => signed((await keys(env)).ticket, kind, payload);
 export async function readTicket(env, kind, text) {
-  const v = await opened((await keys(env)).ticket, kind, text);
+  const v = await opened((await keys(env)).tickets, kind, text);
   return v && (v.exp === undefined || (Number.isFinite(v.exp) && now() < v.exp)) ? v : null;
 }
 

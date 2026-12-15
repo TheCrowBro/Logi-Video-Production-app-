@@ -61,6 +61,13 @@ try {
   const host = new URL(cfg.server.url).host, bound = plistArray(plist, 'WKAppBoundDomains');
   ok('the app opens vdex.crowmade.app, may navigate only there, and is bound to that domain', host === 'vdex.crowmade.app' && cfg.server.allowNavigation.includes(host) && bound.includes(host) && cfg.ios.limitsNavigationsToAppBoundDomains === true, `${host}; allowNavigation ${cfg.server.allowNavigation.join(', ')}; bound ${bound.join(', ')}`);
   const nativeJs = read('js/native.js');
+  // The terms and privacy pages the iPhone app keeps inside itself (native.js): the organisation ones too, or they open
+  // in Safari, whose page links to the website and its Buy. The Apple guide, and its question to Apple, say which.
+  { const pat = /!(\/.+\/)\.test\(u\.pathname\)/.exec(nativeJs), src = pat && /^\/(.*)\/(\w*)$/.exec(pat[1]), re = src ? new RegExp(src[1], src[2]) : null;
+    const inside = !!re && re.test('/org-terms.html') && re.test('/org-privacy.html') && re.test('/terms.html') && re.test('/privacy.html');
+    const teams = doc.slice(doc.indexOf('## Later: teams')), ask = (/^> Vdex is an app[^\n]*/m.exec(teams) || [''])[0], prose = teams.replace(ask, '');
+    const saysSafari = t => /organisation terms[^\n]*open in Safari[^\n]*links? (back )?to (the|our) website/i.test(t);
+    ok(`the Apple guide and its question to Apple say where the organisation terms open on an iPhone, as native.js does (${inside ? 'inside the app' : 'in Safari'})`, !!re && re.test('/terms.html') && (inside ? !saysSafari(teams) : saysSafari(prose) && saysSafari(ask)), String(re)); }
   ok('sign-ins come back on vdex://, which the phone’s sign-in window catches itself: the scheme is not registered with the system, so no link or other app can open Vdex with it', /scheme: 'vdex'/.test(nativeJs) && !/CFBundleURLTypes/.test(plist) && /callbackURLScheme: scheme/.test(read('apple/ios/App/App/WebAuthPlugin.swift')));
   ok('the Capacitor config leaves ios.scheme alone: it names the Xcode scheme (App) that cap run and cap build use', !(cfg.ios && 'scheme' in cfg.ios));
   ok('files handed to the app are copied, not opened in place', /<key>LSSupportsOpeningDocumentsInPlace<\/key>\s*<false\/>/.test(plist));

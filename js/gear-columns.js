@@ -16,7 +16,7 @@ import { CATEGORIES } from './pages/gear.js';
 // What a column can be. The first entry of each pair is the name used in a mapping; '' leaves the column out.
 export const TARGETS = [
   ['', 'Skip this column'], ['name', 'Name'], ['make', 'Make or brand (joins the name)'], ['model', 'Model (joins the name)'], ['category', 'Category'],
-  ['serial', 'Serial number'], ['qty', 'Quantity'], ['value', 'Value (each)'], ['total', 'Value of the whole row (shared over the quantity)'], ['location', 'Where it is'],
+  ['serial', 'Serial number'], ['qty', 'Quantity'], ['value', 'Value (each)'], ['total', 'Value of the whole row (shared over the quantity)'], ['price', 'Paid (each)'], ['location', 'Where it is'],
   ['purchased', 'Purchased (date)'], ['warranty', 'Warranty until (date)'], ['serviceEvery', 'Service every (months)'], ['firmware', 'Firmware version'], ['lastService', 'Last service (date)'], ['notes', 'Notes'],
 ];
 const CAPS = { name: 200, category: 60, serial: 80, location: 120, firmware: 60, notes: 2000 };
@@ -296,6 +296,8 @@ export function guessColumns({ head, body, width }) {
   const values = cand('value');
   if (values.length) { const first = values.filter(c => c.rank === values[0].rank).sort((a, b) => prof[a.i].sum - prof[b.i].sum || a.i - b.i)[0]; give(first.i, 'value'); }
   else { const t = cand('total')[0]; if (t) give(t.i, 'total'); }
+  // what was paid ("Purchase price") beside the value it did not give: the item's price (js/org/asset-report.js)
+  { const paid = values.find(c => c.rank === 2 && !out[c.i]); if (paid) give(paid.i, 'price'); }
   // a folder is a category when what is in it names kinds of kit, otherwise a place
   for (const c of cand('folder')) { const as = prof[c.i].cats >= 0.5 ? 'category' : 'location'; if (!taken.has(as)) give(c.i, as); }
   // columns the headings did not settle, by what is in them
@@ -370,7 +372,7 @@ export function buildItems({ head, body, width, list, titles = 0, above = [] }, 
   const C = Object.fromEntries(TARGETS.map(([f]) => [f, cols(f)]));
   const col = i => body.map(r => r.cells[i] ?? '');
   const isNum = (r, i) => !!r.nums && r.nums.includes(i); // a number cell of an .xlsx: a number already, read as one
-  const style = new Map([...C.value, ...C.total].map(i => [i, numberStyle(body.filter(r => !isNum(r, i)).map(r => r.cells[i] ?? ''), { heading: head ? head[i] : '' })]));
+  const style = new Map([...C.value, ...C.total, ...C.price].map(i => [i, numberStyle(body.filter(r => !isNum(r, i)).map(r => r.cells[i] ?? ''), { heading: head ? head[i] : '' })]));
   const order = new Map([...C.purchased, ...C.warranty, ...C.lastService].map(i => [i, dateOrder(col(i))]));
   const headKeys = head ? head.map(headKey) : null, register = isRegister(head);
   const typeCol = headKeys ? headKeys.indexOf('entry type') : -1; // Sortly lists its folders as rows too
@@ -380,7 +382,7 @@ export function buildItems({ head, body, width, list, titles = 0, above = [] }, 
   const passed = above.map(x => ({ n: x.n, text: x.text, to: '' })), lonely = { rows: 0, headings: 0, example: '' };
   const mappedCols = targets.map((t, i) => (t ? i : -1)).filter(i => i >= 0), signs = new Map();
   const sign = text => { const m = String(text).match(/[£$€¥₹₩₽₺₪฿]/); if (m) signs.set(m[0], (signs.get(m[0]) || 0) + 1); };
-  if (head) [...C.value, ...C.total].forEach(i => { for (let k = 0; k < 3; k++) sign(head[i] || ''); }); // a sign in the heading speaks for the column
+  if (head) [...C.value, ...C.total, ...C.price].forEach(i => { for (let k = 0; k < 3; k++) sign(head[i] || ''); }); // a sign in the heading speaks for the column
   const dense = body.filter(r => filled(r) >= 2).length >= body.length * 0.3; // plenty of rows have more than a name, so a lone word can be a heading
   const nameCols = new Set([...C.name, ...C.make, ...C.model]);
   // The one filled cell of a row, when it sits in the name column and says a kind of kit: the text, else ''.
@@ -433,6 +435,7 @@ export function buildItems({ head, body, width, list, titles = 0, above = [] }, 
     const each = money(C.value, 'a value'), whole = each === '' && C.total.length ? money(C.total, 'a value') : '';
     if (each !== '' && each > 0) item.value = Math.round(each * 100) / 100;
     else if (whole !== '' && whole > 0) item.value = Math.round(whole / qty.n * 100) / 100;
+    { const paid = C.price.length ? money(C.price, 'a price') : ''; if (paid !== '' && paid > 0) item.price = Math.round(paid * 100) / 100; }
     for (const f of ['purchased', 'warranty', 'lastService']) { const [v, i] = first(r, C[f]); if (!v) continue; const d = parseDate(v, order.get(i)); if (d) item[f] = d; else if (d === null) say(`“${oneLine(v).slice(0, 40)}” is not a date Vdex can read, so the ${f === 'purchased' ? 'purchase date' : f === 'warranty' ? 'warranty date' : 'last service'} is left empty`); }
     { const [v] = first(r, C.serviceEvery); if (v) { const m = parseMonths(v); if (m) item.serviceEvery = Math.min(m, 600); else if (m === null) say(`“${oneLine(v).slice(0, 40)}” is not a number of months, so the service interval is left empty`); } }
     // notes: every column given to Notes; one whose heading says more than "Notes" or "Description" keeps it ("Condition: good")
