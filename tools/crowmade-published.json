@@ -1,6 +1,6 @@
 {
-  "commit": "e495f2d8f3dcc5a1ed454fd73c0000fff6a565d4",
-  "at": "2026-12-14T20:42:34.572Z",
+  "commit": "1acc832642de1f754fb37258bcb3742acd3d4377",
+  "at": "2026-12-15T07:06:24.663Z",
   "files": {
     "_redirects": "4901426eab1699939661c36735d9e72977ca4aed94661427d7a4736dd3fc1abe",
     "budget/f/01-safe-to-spend.jpg": "886402974ee7ece6bad2617feafe784d0b33eb105ee55d7fdbd7c5def9d7120f",
@@ -82,7 +82,7 @@
     "vdex/f/12-budget.jpg": "7b846f2932d3bed7edbd87fa54f64eeed1587a7fad08a175a755d7b5a3a16906",
     "vdex/icon.png": "b54a3db338c54db2222fe7392297427cfef3cba10f273fd3ead6eecbc48fe8f8",
     "vdex/icon.svg": "39513b11e0cf166e24a3e3e08382390f659c8f1d89306fe20cf81b79b1c41149",
-    "vdex/index.html": "3e801c61503a708d1c84c2d517eaafaba4fc2193dd3444ecace547dd05b90735",
+    "vdex/index.html": "950d5edd45e5293115a4c55caf4675ce799671d3036e72bf84e8ae20b0157cbf",
     "vdex/shot-01-bookings.jpg": "757eb2313f9c75b21d761711acebc5b3bfcb1154d75a3a6d2df58d57fdd149a2",
     "vdex/shot-03-call-sheet.jpg": "25127256aef86e6a471f2d62c6c2265376e8ebdd6bca33b5df055370f4664db0",
     "vdex/shot-06-field.jpg": "6e12a0a85a4a74a97b6d921852f3e3d1701a47cf19d924057dbb7c10abd1de2e",
