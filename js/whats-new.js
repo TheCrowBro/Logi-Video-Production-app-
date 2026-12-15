@@ -23,6 +23,7 @@ export const NOTES = [
       'Anyone who would rather not install taps “Just view it in the browser” and sees the page as before. Their phone or computer remembers that for later crew links, and the page keeps an Install Vdex instead button.',
       'People who already use Vdex in that browser, or open the link in the installed app, see the shoot straight away. The link still holds everything itself: nothing about it is sent to a server.',
     ],
+    fixed: ['Linking two devices (timecode notes and the prompter remote): a link made again straight after ending one is no longer cut off by the old one.'],
   },
   {
     version: '1.7.14', date: '2026-12-14', big: true,
