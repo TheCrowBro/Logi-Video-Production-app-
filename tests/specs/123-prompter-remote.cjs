@@ -116,5 +116,28 @@ const settings = async (page, scope, tab, twirl) => {
   const ended = await page.evaluate(() => import('./js/store.js').then(s => { const l = s.db.logs.find(x => x.practice); const t = l.notes.filter(n => n.kind === 'roll').pop(); return { open: !!l.open, dur: t && t.dur || '', n: l.notes.filter(n => n.kind === 'roll').length }; }));
   ok('…and a take rolled from it in free run ends with it, timed, as with the prompter over the page', rolling === 2 && ended.n === 2 && !ended.open && /^\d+:\d\d$/.test(ended.dur), JSON.stringify(ended));
   ok('no errors with a second screen', page.errors.length === 0 && werrors.length === 0, [...page.errors, ...werrors].join(' | '));
+
+  /* ---------------- a link made again at once is not ended by the old one's late news ---------------- */
+  // Ending a link and making another straight away: the old channel's close can arrive after the new one opened (a busy
+  // device). It must not end the new link. The old channel's close is sent here by hand, so the order is certain.
+  const { page: C } = await device({ width: 420, height: 880 }), { page: D } = await device({ width: 420, height: 880 });
+  await C.evaluate(() => { window.__chs = []; const f = RTCPeerConnection.prototype.createDataChannel; RTCPeerConnection.prototype.createDataChannel = function (...a) { const c = f.apply(this, a); window.__chs.push(c); return c; }; });
+  const pair = async () => {
+    const o = await C.evaluate(() => import('./js/link.js').then(l => l.createOffer()));
+    const a = await D.evaluate(code => import('./js/link.js').then(l => l.acceptOffer(code)), o);
+    await C.evaluate(code => import('./js/link.js').then(l => l.acceptAnswer(code)), a);
+    for (let i = 0; i < 40; i++) { const st = await Promise.all([C, D].map(x => x.evaluate(() => import('./js/link.js').then(l => l.link.status)))); if (st.every(v => v === 'connected')) return true; await sleep(250); }
+    return false;
+  };
+  const first = await pair();
+  await C.evaluate(() => import('./js/link.js').then(l => l.unlink(true))); await D.evaluate(() => import('./js/link.js').then(l => l.unlink(true)));
+  const second = await pair();
+  await C.evaluate(() => { window.__chs[0].dispatchEvent(new Event('close')); }); await sleep(400);
+  const still = await C.evaluate(() => import('./js/link.js').then(l => ({ status: l.link.status, error: l.link.error })));
+  const got = await Promise.all([
+    D.evaluate(() => new Promise(res => import('./js/link.js').then(l => { const off = l.onMessage(x => { if (x.t === 'relink-probe') { off(); res(true); } }); setTimeout(() => res(false), 5000); }))),
+    (async () => { await sleep(200); return C.evaluate(() => import('./js/link.js').then(l => l.send({ t: 'relink-probe' }))); })(),
+  ]);
+  ok('a link made again at once stays up when the old one’s close comes late, and carries messages', first && second && still.status === 'connected' && !still.error && got[0], JSON.stringify({ first, second, still, got }));
   await browser.close();
 })().catch(e => { console.log('FAIL the prompter remote spec crashed — ' + (e && e.stack || e)); process.exit(1); });
