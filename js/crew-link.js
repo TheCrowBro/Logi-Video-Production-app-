@@ -120,7 +120,7 @@ export function openCrewShare(b) {
     return row;
   }));
   sheet(`Share with crew · ${b.title}`, h('div', { class: 'stack' },
-    h('p', { class: 'small' }, 'A read-only page for your cast and crew: the dates, call times, schedule and location, and whatever you tick below. Crew who use Vdex can add the shoot to their own Bookings from it.'),
+    h('p', { class: 'small' }, 'A read-only page for your cast and crew: the dates, call times, schedule and location, and whatever you tick below. Crew who use Vdex can add the shoot to their own Bookings from it; crew without it are offered to install Vdex first, or can just read the page in their browser.'),
     h('p', { class: 'small muted' }, 'Prices, rates, budgets, quotes, invoices, kit values and your booking notes are never included. Everything is inside the link itself, so there is no server and nothing is stored online. Anyone who has the link can read it, so send it to your cast and crew only. If plans change, send a new link: an old one keeps showing what it had.'),
     toggles,
     area,

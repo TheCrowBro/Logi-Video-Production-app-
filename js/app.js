@@ -3,7 +3,7 @@ import { createRolodex } from './rolodex.js';
 import * as store from './store.js';
 import { storagePanel, backupPanel } from './storage-ui.js';
 import { applyPrefs, openDisplaySettings } from './a11y.js';
-import { initInstall } from './install.js';
+import { initInstall, crewWaiting } from './install.js';
 import { startTour, tourSeen } from './tour.js';
 import './calendar.js'; // registers the feed writer and the auto-push to a linked calendar
 import { initClockBar } from './clock.js';
@@ -29,6 +29,8 @@ parkAdd();
 // A team's link (#team=…) leaves the address bar at once as well, and is kept in memory only: it can hold a secret.
 const parkTeam = () => { const m = /^#team=(.+)/.exec(location.hash); if (m) { window.__vdexLink = m[1]; history.replaceState(null, '', location.pathname + location.search); } return !!m; };
 const teamLink = parkTeam();
+// A crew link that Install Vdex on its page kept for the installed app opens here first, once (js/crew-install.js).
+{ const p = !teamLink && crewWaiting(); if (p) { location.replace('crew.html#' + p); await new Promise(() => {}); } }
 await lock.gate(); // with a PIN set, nothing below runs until the lock screen is passed
 lock.init();
 await termsGate(); // nor until the terms of service and privacy policy are accepted on this device

@@ -19,5 +19,6 @@
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "categories": ["productivity", "photo", "business"],
+  "related_applications": [{ "platform": "webapp", "url": "https://vdex.crowmade.app/manifest.webmanifest" }],
   "display_override": ["standalone", "minimal-ui"]
 }

@@ -91,7 +91,7 @@ js/pay.js        payment links (PayPal.Me, Venmo, Cash App, any payment page, UP
 js/link-pack.js  packs a document into a link (deflate + base64url in the URL fragment) and unpacks it
 js/doc-css.js    print and standalone styles shared by the call sheet, the money documents and the public page
 invoice.html     the page a client opens: js/invoice-page.js renders the packed document with Pay buttons
-crew.html        the page cast and crew open: js/crew-page.js cleans and renders the packed shoot info (never money), with an .ics download and print
+crew.html        the page cast and crew open: js/crew-page.js cleans and renders the packed shoot info (never money), with an .ics download and print; js/crew-install.js puts "Install Vdex first" in front of it for someone without Vdex (not in an app window, not where Vdex's terms were agreed, not after "Just view it in the browser", remembered as vdex-crew-view), keeping the packed link in logi-crew-pending for the installed app's first start (crewWaiting() in js/install.js; spec 304)
 js/crew-link.js  Share with crew: the allow-listed snapshot, the tick boxes, the link, email and QR (loaded on first use)
 shared.html      the page a shared contact card or equipment list opens on: js/shared-page.js draws it to read, print or save as a .vcf
 js/share-data.js what a shared link may carry: one allow-list per kind (crew, contact, gear) with types and length caps, the size-capped reader, the vCard
