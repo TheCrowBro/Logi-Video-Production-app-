@@ -15,11 +15,11 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 export const fromOf = env => String(conf(env, 'ORG_MAIL_FROM') || '').trim() || 'Vdex <teams@vdex.crowmade.app>';
 
 // One email, once. `key` makes a second send of the same queued email a no-op at Resend. true when it was handed over.
-export async function send(env, { to, subject, text, html, key, headers }) {
+export async function send(env, { to, subject, text, html, key }) {
   const apiKey = conf(env, 'RESEND_API_KEY'); if (!apiKey) return false;
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', ...(key ? { 'Idempotency-Key': key } : {}) },
-    body: JSON.stringify({ from: fromOf(env), to: [to], ...(conf(env, 'REPLY_TO') ? { reply_to: conf(env, 'REPLY_TO') } : {}), subject, text, html, ...(headers ? { headers } : {}) }),
+    body: JSON.stringify({ from: fromOf(env), to: [to], ...(conf(env, 'REPLY_TO') ? { reply_to: conf(env, 'REPLY_TO') } : {}), subject, text, html }),
   }).catch(() => null);
   if (res && (res.ok || res.status === 409)) return true; // 409: this email was sent already
   console.error('org mail resend-' + (res ? res.status : 'unreachable')); // never the address, never the words

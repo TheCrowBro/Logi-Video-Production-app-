@@ -243,26 +243,6 @@ export async function unwrap(w, { tid, me, byPub, kc }) {
   return { key, blind };
 }
 
-/* ----------------------------------------- a box for one device (B2) ----------------------------------------- */
-// What an admin's device shares with one freelancer's or guest's device (js/org/shares.js): a key of 32 bytes, sealed to
-// that device's ECDH key as a wrap is (§6.4), with `aad` bound in. ephemeral public key (65) | nonce (12) | AES-GCM.
-export async function sealFor({ toDh, bytes, aad }) {
-  if (!isBytes(bytes) || typeof aad !== 'string') no('format', 'sealFor: bad arguments');
-  const toPub = pointBytes(toDh), theirs = await publicKey(toDh, ECDH);
-  const eph = await subtle().generateKey(ECDH, false, ['deriveBits']), ephPub = new Uint8Array(await subtle().exportKey('raw', eph.publicKey)), nonce = random(12);
-  const k = await aes(await hkdf(await agree(eph.privateKey, theirs), await sha256(concat(ephPub, toPub)), INFO.share, 32), 'encrypt');
-  return b64u.enc(concat(ephPub, nonce, new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv: nonce, additionalData: utf8(aad) }, k, bytes))));
-}
-// Opens a box sealed for `me`. KeyError 'open' for anything else.
-export async function openFor(me, box, aad) {
-  const keys = privates.get(me); if (!keys || typeof aad !== 'string') no('format', 'openFor: not a device');
-  try {
-    const ct = b64u.dec(box), ephPub = ct.subarray(0, 65), eph = await subtle().importKey('raw', ephPub, ECDH, false, []);
-    const k = await aes(await hkdf(await agree(keys.dh, eph), await sha256(concat(ephPub, pointBytes(me.pub.dh))), INFO.share, 32), 'decrypt');
-    return new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: ct.subarray(65, 77), additionalData: utf8(aad) }, k, ct.subarray(77)));
-  } catch { return no('open', 'the box does not open'); }
-}
-
 /* -------------------------------------------------- safety codes -------------------------------------------------- */
 // 25 digits in five groups: group i is the 16-bit number at bytes 2i and 2i+1 of SHA-256('vdex-org safety v1\n' + tid
 // + '\n' + did), high byte first, written as 5 digits. §6.5.
@@ -346,34 +326,4 @@ export async function openLink(secret, pack, pub, mid) {
   let raw; try { raw = bytesOf(secret); } catch { raw = null; }
   if (!raw || raw.length !== 16) no('open', 'not a link\'s secret');
   return openPair(MAGIC.pack, INFO.link, raw, pack, pub, 'link:' + mid);
-}
-
-/* ---------------------------------------- the activity log's boxes (B2, idea 9) ---------------------------------------- */
-// A box is sealed to a P-256 ECDH public key and opens only with its private half: magic (4) | n (u32 BE, 4) | ephemeral
-// public key (65) | nonce (12) | AES-256-GCM(plain). key = HKDF-SHA-256(ECDH(ephemeral, recipient), salt = SHA-256(
-// ephemeral pub ‖ recipient pub), info). `aad` (text) names the team and what the box is for, so a box is never taken for
-// another. An activity entry is a box to the team's activity key (n: that key's number); the key ring is a box to one
-// admin device's `dh` key. The activity key's check `kc` is the first 22 characters of the hash of its public key.
-const BOX_HEAD = 4 + 4 + 65 + 12;
-export async function actKc(pub) { return b64u.enc(await sha256(pointBytes(pub))).slice(0, CHARS.kc); }
-export async function newActKey() { const p = await pair(ECDH); return { pub: p.pub, d: p.jwk.d, kc: await actKc(p.pub) }; }
-export async function boxSeal({ magic, n, to, info, aad, plain }) {
-  if (typeof magic !== 'string' || magic.length !== 4 || !epochOk(n) || typeof info !== 'string' || typeof aad !== 'string' || !isBytes(plain)) no('format', 'boxSeal: bad arguments');
-  const toPub = pointBytes(to), theirs = await publicKey(to, ECDH);
-  const eph = await subtle().generateKey(ECDH, false, ['deriveBits']), ephPub = new Uint8Array(await subtle().exportKey('raw', eph.publicKey)), nonce = random(12);
-  const k = await aes(await hkdf(await agree(eph.privateKey, theirs), await sha256(concat(ephPub, toPub)), info, 32), 'encrypt');
-  const head = new Uint8Array(8); head.set(ascii(magic)); new DataView(head.buffer).setUint32(4, n);
-  return concat(head, ephPub, nonce, new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv: nonce, additionalData: utf8(aad) }, k, plain)));
-}
-// The number a box names (its key's), or 0 for what is not a box with that magic.
-export const boxN = (sealed, magic) => (isBytes(sealed) && sealed.length > BOX_HEAD + 16 && same(sealed.subarray(0, 4), ascii(magic)) ? new DataView(sealed.buffer, sealed.byteOffset).getUint32(4) : 0);
-// Opens a box with a device's own `dh` key (`me`, a Device) or with an activity key (`key`: { d, pub }). KeyError 'open'.
-export async function boxOpen(sealed, { magic, info, aad, me, key }) {
-  if (!boxN(sealed, magic)) no('open', 'not a box');
-  try {
-    const mine = me ? (privates.get(me) || no('format', 'boxOpen: not a device')).dh : await privateKey(key.d, key.pub, ECDH), toPub = pointBytes(me ? me.pub.dh : key.pub);
-    const ephPub = sealed.subarray(8, 73), eph = await subtle().importKey('raw', ephPub, ECDH, false, []);
-    const k = await aes(await hkdf(await agree(mine, eph), await sha256(concat(ephPub, toPub)), info, 32), 'decrypt');
-    return new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: sealed.subarray(73, 85), additionalData: utf8(aad) }, k, sealed.subarray(BOX_HEAD)));
-  } catch (e) { return no('open', 'the box does not open'); }
 }

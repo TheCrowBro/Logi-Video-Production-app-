@@ -145,7 +145,7 @@ function waitForPage(kind, opts, resolve) {
 //    sets itself and no page can.
 // Anything else gets the answer it got before there was a way through. A request goes out with Electron's net.fetch,
 // as the licence's do, so the system's proxy settings hold; it carries the sign-in token, the content type and the
-// body, no cookie and no header of this app's own but the computer's install tag on a sign-in (installTag() below), and a redirect is never followed. Nothing is kept. The live
+// body, no cookie and no header of this app's own, and a redirect is never followed. Nothing is kept. The live
 // connection (a WebSocket) is passed on with Node's own TLS, which knows no system proxy: behind one there is no
 // socket, and the page asks at intervals instead.
 // Organisations are off in every installer until desktop/org.json says { "on": true } (the release that brings them);
@@ -161,13 +161,6 @@ function orgAllowed(req, u) {
   const from = req.headers.origin, site = req.headers['sec-fetch-site'];
   return from != null ? from === origin && (site == null || site === 'same-origin') : site === 'same-origin';
 }
-// When it signs in to a team, the app names this computer by the short tag the licence server shows for it on a
-// licence code's list (12 characters of a hash of the random ID this install made, desktop/licence.js; never the ID
-// itself): the weekly licence check (cloudflare/org/check.mjs) can then keep a banned member's computer from signing
-// in to any team. Nothing else is added to any request.
-function installTag() {
-  try { const id = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'licence.json'), 'utf8')).install; return typeof id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(id) ? crypto.createHash('sha256').update('vdex-seat|' + id).digest('base64url').slice(0, 12) : ''; } catch { return ''; }
-}
 function orgPass(req, res, u) {
   if (!ORG_METHODS.has(req.method)) { res.writeHead(405); return res.end(); }
   const parts = []; let size = 0;
@@ -176,7 +169,6 @@ function orgPass(req, res, u) {
   req.on('end', async () => {
     if (size > ORG_MAX) return;
     const headers = {}; for (const k of ['authorization', 'content-type', 'accept', 'x-org-head']) if (req.headers[k]) headers[k] = req.headers[k]; // x-org-head: how far this device has read the team's membership log
-    if (req.method === 'POST' && u.pathname === '/org/auth/verify') { const it = installTag(); if (it) headers['x-vdex-install'] = it; } // the one header of the app's own (below)
     try {
       const r = await web.fetch(ORG_SITE + u.pathname + u.search, { method: req.method, headers, body: req.method === 'GET' ? undefined : Buffer.concat(parts), cache: 'no-store', credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(120e3) });
       if (!(r.status >= 200 && r.status < 600) || (r.status >= 300 && r.status < 400)) throw new Error('not an answer to pass on'); // a redirect: the server sends the page none

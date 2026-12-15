@@ -18,12 +18,8 @@ export const PARTS = [
   ['rules', 'Venue rules', true], ['notes', 'Call sheet instructions', true],
 ];
 const KEY = 'logi-crew-share';
-// In a team (Vdex for Organisations: a team's shell answers window.logiHook), the sheet starts each time from the team's
-// sending defaults, which its admin chooses, and a tick changed is for that send only. This device's memory of the ticks
-// is the person's own Vdex's, used and changed only there.
-const team = () => window.logiHook?.('send-defaults', 'share');
-const choices = () => { let saved = team(); if (!saved) { saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* defaults */ } } return Object.fromEntries(PARTS.map(([k, , on]) => [k, typeof saved[k] === 'boolean' ? saved[k] : on])); };
-const remember = inc => { if (!team()) try { localStorage.setItem(KEY, JSON.stringify(inc)); } catch { /* fine */ } };
+const choices = () => { let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* defaults */ } return Object.fromEntries(PARTS.map(([k, , on]) => [k, typeof saved[k] === 'boolean' ? saved[k] : on])); };
+const remember = inc => { try { localStorage.setItem(KEY, JSON.stringify(inc)); } catch { /* fine */ } };
 const str = v => (v == null ? '' : String(v));
 const person = p => ({ name: str(p.name), role: str(p.role), phone: str(p.phone), email: str(p.email) });
 // The colour palettes that go with the scenes: the ones a scheduled scene has, in the booking's own order, so a palette
@@ -120,7 +116,7 @@ export function openCrewShare(b) {
     return row;
   }));
   sheet(`Share with crew · ${b.title}`, h('div', { class: 'stack' },
-    h('p', { class: 'small' }, 'A read-only page for your cast and crew: the dates, call times, schedule and location, and whatever you tick below. Crew who use Vdex can add the shoot to their own Bookings from it.'),
+    h('p', { class: 'small' }, 'A read-only page for your cast and crew: the dates, call times, schedule and location, and whatever you tick below. Crew who use Vdex can add the shoot to their own Bookings from it; crew without it are offered to install Vdex first, or can just read the page in their browser.'),
     h('p', { class: 'small muted' }, 'Prices, rates, budgets, quotes, invoices, kit values and your booking notes are never included. Everything is inside the link itself, so there is no server and nothing is stored online. Anyone who has the link can read it, so send it to your cast and crew only. If plans change, send a new link: an old one keeps showing what it had.'),
     toggles,
     area,
