@@ -17,6 +17,15 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.7.15', date: '2026-12-14', big: true,
+    new: [
+      'Crew links: someone who opens your “Share with crew” link without Vdex is now offered to install Vdex first, and the shoot then opens in the app. On Android, in Chrome or Edge it is one tap; on an iPhone or iPad the page shows the Add to Home Screen steps and a Copy link button, to paste under Add from a link; on a computer it also offers the desktop app.',
+      'Anyone who would rather not install taps “Just view it in the browser” and sees the page as before. Their phone or computer remembers that for later crew links, and the page keeps an Install Vdex instead button.',
+      'People who already use Vdex in that browser, or open the link in the installed app, see the shoot straight away. The link still holds everything itself: nothing about it is sent to a server.',
+    ],
+    fixed: ['Linking two devices (timecode notes and the prompter remote): a link made again straight after ending one is no longer cut off by the old one.'],
+  },
+  {
     version: '1.7.14', date: '2026-12-14', big: true,
     changed: [
       'The sections on the Rolodex, the dial at the top, are now in alphabetical order: Bookings, Budget, Crew, Equipment, Field, Insurance, Me, Settings, TC Notes and Venues. Nothing in them has changed, and Vdex still opens on the section you had open last.',

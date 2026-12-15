@@ -5,6 +5,7 @@
 import { h, fmtLong, fmtShort, mapsUrl, telUrl, icsText, icsFold as fold } from './util.js';
 import { readShared, addHref, elsewhere, isDate } from './share-data.js';
 import { fromLink, coloursOf, gradient, summary, defaultName } from './palette-core.js';
+import { appWindow, askFirst, choseBrowser, inApp, installScreen, wayBack } from './crew-install.js';
 
 const bar = document.getElementById('bar'), box = document.getElementById('doc');
 addEventListener('hashchange', () => location.reload()); // another crew link opened in this same tab
@@ -50,13 +51,18 @@ const save = (text, name, type) => { const a = h('a', { href: URL.createObjectUR
     return fail(e.code === 'damaged' ? 'It is incomplete or damaged: part of it may have been cut off when it was copied.' : e.message);
   }
   if (snap.kind !== 'crew') return location.replace('shared.html' + location.hash); // a contact card or an equipment list has its own page
+  // Someone without Vdex is offered to install it first, with the page as it always was one tap away (js/crew-install.js).
+  const page = () => draw(snap), first = () => { bar.replaceChildren(h('div', { class: 'who' }, snap.title || 'Shoot info', snap.producer && h('small', null, 'from ' + snap.producer))); installScreen(box, snap, location.hash.slice(1), page); };
+  if (askFirst()) first(); else page();
+  function draw(snap) {
   const when = snap.endDate && snap.endDate > snap.date ? `${fmtLong(snap.date)} → ${fmtLong(snap.endDate)}` : fmtLong(snap.date);
   document.title = `${snap.title || 'Shoot'} — ${fmtShort(snap.date)}`;
   bar.replaceChildren(
     h('div', { class: 'who' }, snap.title || 'Shoot info', snap.producer && h('small', null, 'from ' + snap.producer)),
     h('div', { class: 'acts' }, h('a', { class: 'btn primary', href: addHref(location.hash, document.referrer), title: 'Opens Vdex and shows what would be added to your Bookings, before anything is' }, '＋ Add to my Vdex'),
-      h('button', { class: 'btn', type: 'button', onclick: () => save(ics(snap), `${slug(snap.title)}.ics`, 'text/calendar') }, '📆 Add to calendar'), h('button', { class: 'btn', type: 'button', onclick: () => window.print() }, 'Print')),
-    elsewhere('Bookings'));
+      h('button', { class: 'btn', type: 'button', onclick: () => save(ics(snap), `${slug(snap.title)}.ics`, 'text/calendar') }, '📆 Add to calendar'), h('button', { class: 'btn', type: 'button', onclick: () => window.print() }, 'Print'),
+      appWindow() && h('a', { class: 'btn', href: './' + location.search }, 'Open Vdex')), // in an installed app's own window, the way into the rest of it
+    elsewhere('Bookings'), !inApp() && choseBrowser() && wayBack(first));
 
   const L = snap.location, C = snap.call;
   const days = [...new Set((snap.schedule || []).map(r => r.date || snap.date))].sort();
@@ -99,4 +105,5 @@ const save = (text, name, type) => { const a = h('a', { href: URL.createObjectUR
     h('p', { class: 'note' }, `Sent ${snap.made ? new Date(snap.made).toLocaleString() : ''}. This is a copy from that moment: if plans change, the producer sends a new link.`),
     // Inside the paper, so it is printed too: the page's footer is not (crew.html hides .foot on paper).
     h('p', { class: 'note checked' }, 'The times, places, weather, sun times and emergency details here were entered or chosen by the producer. Vdex has not checked them and they may be out of date. Confirm with the producer.'))); // the call sheet's own notice (CHECK_NOTICE in js/callsheet.js), word for word
+  }
 })();

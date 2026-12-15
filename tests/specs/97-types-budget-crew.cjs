@@ -160,7 +160,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const crew = await ctx.newPage(); watch(crew);
   await crew.goto(url); await crew.waitForSelector('.paper h1');
   const page2 = await crew.locator('.paper').innerText();
-  { const freshCtx = await browser.newContext({ serviceWorkers: 'block' }), fresh = await freshCtx.newPage(); await fresh.goto(url); await fresh.waitForSelector('.paper h1');
+  // A browser that never used Vdex is offered to install it first (spec 304); the page is one tap away, behind "Just view it in the browser".
+  { const freshCtx = await browser.newContext({ serviceWorkers: 'block' }), fresh = await freshCtx.newPage(); await fresh.goto(url); await fresh.locator('button.just-browser').click(); await fresh.waitForSelector('.paper h1');
     ok('the crew page opens from the link with no sign-in and no terms gate, even in a browser that never used Vdex', (await fresh.locator('.terms-gate').count()) === 0 && (await fresh.locator('.paper h1').innerText()) === seed.title);
     await freshCtx.close(); }
   ok('…showing the call, schedule, crew, shot list and kit', /General call\s*07:30/.test(page2) && /First set-up on the quay/.test(page2) && page2.includes(seed.crewName) && /Wide of the harbour at dawn/.test(page2) && /✓ Close-up of the hands/.test(page2) && /Bring a head torch/.test(page2));
