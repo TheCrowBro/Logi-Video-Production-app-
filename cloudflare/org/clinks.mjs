@@ -51,6 +51,9 @@ export function mayShare(st, mid, money) {
 const TABLE = 'CREATE TABLE IF NOT EXISTS clinks (cid TEXT PRIMARY KEY, mid TEXT, at INTEGER, up INTEGER, exp INTEGER, ph TEXT, pass INTEGER, money INTEGER, parts TEXT, room TEXT, fsizes TEXT, fhave TEXT, size INTEGER, views INTEGER, mk TEXT, ct TEXT, day TEXT, n INTEGER, tries TEXT, kh TEXT)';
 const COLS = 'cid, mid, at, up, exp, ph, pass, money, parts, room, fsizes, fhave, size, views, mk, ct, day, n, tries, kh';
 const fbytesOf = r => Object.values(json(r.fhave, {})).reduce((a, n) => a + (isInt(n) ? n : 0), 0);
+// What a link holds of the team's files quota: every file's size, from when the link names it (make or put), whether
+// sent yet or not, so uploads started at once cannot pass the quota between the check and the bytes (review).
+const heldOf = sizes => sizes.reduce((a, n) => a + (isInt(n) ? n : 0), 0);
 // What a device is shown of a link: never its sealed snapshot or its proof's hash; the maker's own note only to the maker.
 const shown = (r, mid) => ({ cid: r.cid, mid: r.mid, at: r.at, up: r.up, exp: r.exp, pass: !!r.pass, money: !!r.money, parts: json(r.parts, []), room: r.room || '', files: json(r.fsizes, []).length, size: r.size, fbytes: fbytesOf(r), views: r.views || 0, ...(r.mid === mid ? { mk: r.mk } : {}) });
 
@@ -62,7 +65,7 @@ export const clinkOps = {
   clinkDrop(rows) {
     if (!rows.length) return;
     let text = 0, files = 0;
-    for (const r of rows) { this.sql.exec('DELETE FROM clinks WHERE cid = ?', r.cid); text += r.size || 0; files += fbytesOf(r); }
+    for (const r of rows) { this.sql.exec('DELETE FROM clinks WHERE cid = ?', r.cid); text += r.size || 0; files += heldOf(json(r.fsizes, [])); }
     this.addUsage(-text, -files);
     const tid = this.tid, env = this.env;
     this.state.waitUntil(Promise.all(rows.map(r => removePrefix(env, clinkPrefix(tid, r.cid)).catch(() => {}))));
@@ -117,8 +120,9 @@ export const clinkOps = {
       if (this.one('SELECT COUNT(*) AS n FROM clinks').n >= teamCap()) refuse('links-full', { why: 'team' });
       if (this.one('SELECT COUNT(*) AS n FROM clinks WHERE room = ?', b.room).n >= limit('clinkPerBooking', CLINK.perBooking)) refuse('links-full', { why: 'booking' });
       if (this.usage().text + b.ct.length > limit('quotaText', quota.text)) refuse('quota-text');
+      if (this.usage().files + heldOf(b.fsizes) > limit('quotaFiles', quota.files)) refuse('quota-files');
       this.sql.exec('INSERT INTO clinks (' + COLS + ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.cid, me.mid, t, t, b.exp, b.ph, b.pass ? 1 : 0, b.money ? 1 : 0, JSON.stringify(b.parts), b.room, JSON.stringify(b.fsizes), '{}', b.ct.length, 0, b.mk, b.ct, dayOf(t), 1, null, b.pass ? b.kh : null);
-      this.addUsage(b.ct.length, 0);
+      this.addUsage(b.ct.length, heldOf(b.fsizes));
       return { link: shown(this.clinkRow(b.cid), me.mid), ...list() };
     }
     // put: the maker writes their link again (a new snapshot, the same address). A file whose size changed, and one past
@@ -130,11 +134,12 @@ export const clinkOps = {
     const day = dayOf(t), n = r.day === day ? r.n : 0;
     if (n >= limit('clinkPutsDay', CLINK.putsDay)) refuse('busy-day', { why: 'clink', retry: untilTomorrow(t) });
     if (this.usage().text + b.ct.length - r.size > limit('quotaText', quota.text)) refuse('quota-text');
-    const was = json(r.fsizes, []), have = json(r.fhave, {}), gone = [];
+    const was = json(r.fsizes, []), have = json(r.fhave, {}), gone = [], held = heldOf(b.fsizes) - heldOf(was);
+    if (held > 0 && this.usage().files + held > limit('quotaFiles', quota.files)) refuse('quota-files');
     for (const i of Object.keys(have)) if (!(Number(i) < b.fsizes.length) || b.fsizes[Number(i)] !== was[Number(i)]) { gone.push(Number(i)); }
-    let freed = 0; for (const i of gone) { freed += have[i] || 0; delete have[i]; }
+    for (const i of gone) delete have[i];
     this.sql.exec('UPDATE clinks SET up = ?, exp = ?, money = ?, parts = ?, fsizes = ?, fhave = ?, size = ?, mk = ?, ct = ?, day = ?, n = ? WHERE cid = ?', t, b.exp, b.money ? 1 : 0, JSON.stringify(b.parts), JSON.stringify(b.fsizes), JSON.stringify(have), b.ct.length, b.mk, b.ct, day, n + 1, r.cid);
-    this.addUsage(b.ct.length - r.size, -freed);
+    this.addUsage(b.ct.length - r.size, held);
     if (gone.length) { const env = this.env, tid = this.tid; this.state.waitUntil(Promise.all(gone.map(i => env.ORG_FILES.delete(clinkKey(tid, r.cid, i)).catch(() => {})))); }
     return { link: shown(this.clinkRow(r.cid), me.mid), ...list() };
   },
@@ -144,19 +149,17 @@ export const clinkOps = {
     if (!r) refuse('not-found');
     if (r.mid !== me.mid) refuse('forbidden');
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may);
-    const sizes = json(r.fsizes, []), have = json(r.fhave, {});
+    const sizes = json(r.fsizes, []);
     if (!isInt(p.i) || p.i < 0 || p.i >= sizes.length || p.len !== sizes[p.i]) refuse('bad-request');
-    if (this.usage().files + p.len - (have[p.i] || 0) > limit('quotaFiles', hooks.quota(this.face()).files)) refuse('quota-files');
-    return { ok: true };
+    return { ok: true };   // (its size was held against the quota when the link named it)
   },
   op_clinkFileDone(b, x, p) {
     const me = this.device(x), r = this.clinkRow(p.cid);
     if (!r || r.mid !== me.mid) return { kept: false };   // (revoked or gone while the body was on its way: the Worker deletes it)
     const sizes = json(r.fsizes, []), have = json(r.fhave, {});
     if (!isInt(p.i) || p.len !== sizes[p.i]) return { kept: false };
-    const before = have[p.i] || 0; have[p.i] = p.len;
+    have[p.i] = p.len;
     this.sql.exec('UPDATE clinks SET fhave = ? WHERE cid = ?', JSON.stringify(have), r.cid);
-    this.addUsage(0, p.len - before);
     return { kept: true };
   },
   // From the Worker, for the public address: { cid, ph, kh, file } → the snapshot (and `views` counted), or for `file`,

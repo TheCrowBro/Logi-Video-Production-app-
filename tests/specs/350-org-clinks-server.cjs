@@ -29,7 +29,7 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     const bea = await member('bea.cl@example.com', ['bookings']), cy = await member('cy.cl@example.com', ['crew']), dee = await member('dee.cl@example.com', ['bookings', 'money']);
     // Bookings on the server (a link's room is a booking's: the server knows its record, and that it is not deleted).
     const idOf = {}, bk = async id => { const room = 'b.' + (await ada.push('booking:' + id, { id, title: 'TEAM-SECRET ' + id, date: '2031-01-01' })).item.k; idOf[room] = id; return room; };
-    const ROOM = await bk('r1'), ROOM2 = await bk('r2'), pool = []; for (let i = 0; i < 12; i++) pool.push(await bk('p' + i));
+    const ROOM = await bk('r1'), ROOM2 = await bk('r2'), pool = []; for (let i = 0; i < 16; i++) pool.push(await bk('p' + i));
     const fresh = () => pool.shift();
     const link = (o = {}) => { const proof = o.proof || b64(crypto.randomBytes(32)), holder = b64(crypto.randomBytes(32)), cid = o.cid || rid(); return { proof, holder, cid, body: { do: 'make', cid, ph: ph(proof), ...(o.pass ? { kh: ph(holder) } : {}), pass: !!o.pass, money: !!o.money, parts: o.parts || ['schedule', 'location', ...(o.money ? ['money'] : []), ...(o.fsizes && o.fsizes.length ? ['files'] : [])], room: o.room === undefined ? ROOM : o.room, exp: org.now() + (o.days || 30) * 86400e3, ct: o.ct || 'SEALED-' + 'x'.repeat(200), mk: 'MK-sealed', fsizes: o.fsizes || [] } }; };
     // `holder`: what only a holder of the link's key sends besides the proof (a passcode link's); null sends none.
@@ -103,14 +103,15 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
 
     /* ---- files ---- */
     await bea.api('POST', T + '/clinks', { do: 'revoke', cid: L1.cid }); await bea.api('POST', T + '/clinks', { do: 'revoke', cid: P.cid });
-    const F = link({ fsizes: [100, 50], room: fresh() }); const fm = await bea.api('POST', T + '/clinks', F.body);
     const u0 = (await org.peek({ team: ada.tid })).usage.files;
+    const F = link({ fsizes: [100, 50], room: fresh() }); const fm = await bea.api('POST', T + '/clinks', F.body);
+    const uMade = (await org.peek({ team: ada.tid })).usage.files;
     const badSize = await bea.api('PUT', T + '/clinks/' + F.cid + '/0', Buffer.alloc(99, 1), { headers: { 'Content-Type': 'application/octet-stream' } });
     const notMaker = await ada.api('PUT', T + '/clinks/' + F.cid + '/0', Buffer.alloc(100, 1), { headers: { 'Content-Type': 'application/octet-stream' } });
     const put0 = await bea.api('PUT', T + '/clinks/' + F.cid + '/0', Buffer.alloc(100, 7), { headers: { 'Content-Type': 'application/octet-stream' } });
     ok('a file goes in only from its maker, at the size the link names', fm.status === 200 && badSize.status === 400 && notMaker.status === 403 && put0.status === 200, J([fm.status, badSize, notMaker.status, put0]));
     const u1 = (await org.peek({ team: ada.tid })).usage.files;
-    ok('its bytes count against the team\'s storage', u1 - u0 === 100, J([u0, u1]));
+    ok('its files count against the team\'s storage from when the link is made (all their sizes held then), not only once sent', uMade - u0 === 150 && u1 - u0 === 150, J([u0, uMade, u1]));
     const f0 = await read(F, F.proof, '10.70.0.1', 0), f1 = await read(F, F.proof, '10.70.0.2', 1), fWrong = await read(F, b64(crypto.randomBytes(32)), '10.70.0.3', 0);
     ok('the client page reads it with the proof: bytes as sent, as an attachment of no type; one not sent yet, or without the proof, is not-found', f0.status === 200 && Buffer.compare(f0.body, Buffer.alloc(100, 7)) === 0 && f0.headers.get('content-type') === 'application/octet-stream' && /attachment/.test(f0.headers.get('content-disposition')) && f1.status === 404 && fWrong.status === 404, J([f0.status, [...f0.headers], f1.status, fWrong.status]));
     const keysOf = async () => (await org.fetch('/_test/bucket?prefix=' + encodeURIComponent('t/' + ada.tid + '/cl/'))).body;
@@ -118,6 +119,16 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     await bea.api('POST', T + '/clinks', { do: 'revoke', cid: F.cid }); await new Promise(res => setTimeout(res, 300));
     const afterRev = await keysOf(), u2 = (await org.peek({ team: ada.tid })).usage.files;
     ok('revoked: its files leave the bucket and the team\'s storage', J(before).includes(F.cid) && !J(afterRev).includes(F.cid) && u2 === u0, J([before, afterRev, u2, u0]));
+
+    /* ---- storage held when a link is made ---- */
+    const uq = (await org.peek({ team: ada.tid })).usage.files; await org.set({ limits: { quotaFiles: uq + 150 } });
+    const Q1 = link({ fsizes: [100], room: fresh() }), Q2 = link({ fsizes: [100], room: fresh() });
+    const q1 = await bea.api('POST', T + '/clinks', Q1.body), q2 = await bea.api('POST', T + '/clinks', Q2.body);
+    const q1up = await bea.api('PUT', T + '/clinks/' + Q1.cid + '/0', Buffer.alloc(100, 3), { headers: { 'Content-Type': 'application/octet-stream' } });
+    await org.set({ limits: { quotaFiles: null } });
+    ok('files are held against the quota when a link is made: a second link past it is refused before any byte is sent (so uploads at once cannot overrun it); the first one\'s file still goes in', q1.status === 200 && q2.body.error === 'quota-files' && q1up.status === 200, J([q1.status, q2, q1up.status]));
+    await bea.api('POST', T + '/clinks', { do: 'revoke', cid: Q1.cid });
+    ok('…and given back when the link goes', (await org.peek({ team: ada.tid })).usage.files === uq, J([(await org.peek({ team: ada.tid })).usage.files, uq]));
 
     /* ---- its booking deleted or archived ---- */
     const Droom = fresh(), D = link({ room: Droom }), Aroom = fresh(), A = link({ room: Aroom });
