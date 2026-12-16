@@ -315,6 +315,7 @@ function hook(what, ...a) {
       const tpl = h('div', { class: 'org-tpl-slot' });   // (Use a template…, Make a template…: B4a, idea 13)
       if (team.can('bookings') && team.can('edit')) import('./templates.js').then(M => { if (team === T0) tpl.replaceChildren(M.bookingButtons(T0, b) || ''); }, () => {});
       root.append(h('div', { class: 'org-booking' }, line, proj, tpl, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
+      unitOn(root.querySelector('.org-booking'), b);   // (each shoot day's chat: B5b)
       clashOn(root, b);
       if (team.can('money')) import('./tbudget-ui.js').then(M => { if (team !== T0 || !root.isConnected) return; const el = M.bookingCard(T0, b); if (el) { const at = root.querySelector('#bk-budget'); if (at) at.after(el); else root.append(el); } }, () => {});   // (the shoot's budget: Team Budget, §15.17)
       if (apprOn()) { const T = team, slot = h('div', { class: 'org-appr-slot' }); root.querySelector('.org-booking').append(slot); apprMod().then(m => m.refresh(T).then(() => { if (team === T) slot.replaceChildren(m.line(T, b) || ''); })).catch(() => {}); }   // (waiting for approval: B4b)
@@ -328,11 +329,13 @@ function hook(what, ...a) {
       upkeep(m => { if (team === T) (what === 'gear-card' ? m.cardBits(T, a[0], el) : what === 'gear-page' ? m.notice(T, el) : m.lineBits(T, a[0], a[1], el)); });
       return el;
     }
+    else if (what === 'callsheet-days') return unitOn(null, a[0]);   // the call sheet's way into each shoot day's chat (B5b)
     else if (what === 'gear-money') return team.can('money');   // the Equipment page's values: only with Money (an owner's decision)
     else if (what === 'booking-fields') { unitLoad(); return projectFields(a[0]); }   // (B5b: the days' module, for Save)   // the booking editor's Project (B4a, idea 5)
     else if (what === 'send-defaults') return team.sendDefaults ? team.sendDefaults()[a[0]] || {} : {};   // what a send starts with in a team ('share': Share with crew)
     else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
+      if (room) u.n += unreadDays(room);   // (and its shoot days' chats: B5b)
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
     }
     else if (what === 'rate-lines' || what === 'hire-rate' || what === 'rate-doc') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
@@ -348,6 +351,17 @@ function hook(what, ...a) {
     else if (what === 'feed-watch') return feedOn(team);   // a calendar feed just turned on or renewed here: kept up to date from now (B4c)
   } catch (e) { console.warn('org:', e); }
 }
+// A booking's shoot days' chats (B5b, idea 12: js/org/unit-ui.js), for a booking that may have shoot days (more than one
+// day, in a project, or a list kept): put in `at`, or handed back to be put (the call sheet's). Fetched when it is shown.
+function unitOn(at, b) {
+  if (!b || !(b.endDate > b.date || b.projectId || (Array.isArray(b.unitDays) && b.unitDays.length)) || !team.can('bookings')) return null;
+  const el = h('div', { class: 'org-unit-slot' }), T0 = team;
+  if (at) at.append(el);
+  import('./unit-ui.js').then(m => { if (team === T0) el.replaceChildren(m.dayList(T0, b) || ''); }, () => {});
+  return el;
+}
+// The unread messages of a booking's shoot days' rooms (the server lists only those this member may read).
+const unreadDays = room => (team ? team.rooms().filter(r => r.room.startsWith(room + '.')).reduce((n, r) => n + (r.n || 0), 0) : 0);
 // A booking's shoot days (B5b, idea 12: js/org/unit.js), fetched as the booking editor opens: its Save lines up the days'
 // list (each day keeps its id, and so its chat room, as the dates move). Until the module has come a device that reads
 // the booking lines the list up itself, the same way.

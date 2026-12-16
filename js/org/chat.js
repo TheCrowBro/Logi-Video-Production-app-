@@ -24,6 +24,7 @@ import * as idb from './idb.js';
 import * as api from './api.js';
 import { blindOf } from './keys.js';
 import { LIMITS, ROOM_GENERAL, roomOfBooking, scopeOfRoom } from './proto.js';
+import { dayOfRoom } from './proto.js';   // (B5b: a shoot day's room)
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
@@ -75,6 +76,8 @@ const memberOfDevice = did => { const ms = (T && T.state && T.state.members) || 
 const online = () => api.online();
 const inFront = () => document.visibilityState !== 'hidden' && !covered();
 // Why the team takes no new message just now (read-only, removed, deleted…), in the team's own words; '' when it does.
+// (B5b: a thread may be shut by its own words, a deleted shoot day's: mount's opts.shut)
+const shutTeam = () => shutWhy();
 const shutWhy = () => { if (!T) return 'Your team is not open on this device.'; if (T.me && T.me.role === 'guest') return 'As a guest you can read this chat, not write in it.'; const a = T.allows('chat'); return a === true ? '' : String(a); };
 
 /* --------------------------------------------------------- rooms --------------------------------------------------------- */
@@ -88,7 +91,8 @@ async function roomOfIdSlow(id) {
   const ring = T && T._ && T._.ring && T._.ring.bookings;
   return ring ? roomOfBooking(await blindOf(ring.blind, 'booking:' + id)) : '';
 }
-const bookingOfRoom = room => bookingsNow().find(b => roomOfId(b.id) === room) || (() => { const c = sharedChats().find(x => x.room === room); return c && T.shared ? T.shared().find(b => b.id === c.id) || null : null; })();
+const bookingOfRoom = room => bookingOfRoom0((dayOfRoom(room) || { booking: room }).booking);   // (a shoot day's room: its booking's, B5b)
+const bookingOfRoom0 = room => bookingsNow().find(b => roomOfId(b.id) === room) || (() => { const c = sharedChats().find(x => x.room === room); return c && T.shared ? T.shared().find(b => b.id === c.id) || null : null; })();
 // (A department's room is its admins' and members' only, as the server keeps it: proto.js mayRoom, B2.)
 const deptOk = (room, role) => !String(room).startsWith('d.') || role === 'admin' || role === 'member';
 const mayRead = room => { const s = scopeOfRoom(room); return !!T && !!s && (((s === 'team' || T.can(s)) && deptOk(room, T.me.role)) || (s === 'bookings' && sharedChats().some(c => c.room === room))); };
@@ -107,7 +111,9 @@ function resolve(opts) {
 const readers = room => { if (!T) return []; const out = T.members().filter(m => m.state === 'member' && deptOk(room, m.role) && (scopeOfRoom(room) === 'team' || m.role === 'admin' || m.pages.includes(scopeOfRoom(room)))), c = sharedChats().find(x => x.room === room); if (c) for (const mid of Object.keys(c.who)) if (!out.some(m => m.mid === mid)) out.push({ mid, name: c.who[mid], email: '' }); return out; };
 
 // The rooms of the bookings in the lists, for a member who may read them.
-const liveRooms = () => new Set([...(mayRead('b.' + 'A'.repeat(22)) ? bookingsNow().map(b => roomOfId(b.id)).filter(Boolean) : []), ...sharedChats().map(c => c.room)]);
+// (with the rooms of their shoot days: B5b)
+const liveRooms = () => { const s = liveRooms0(); for (const c of T ? T.rooms() : []) { const d = dayOfRoom(c.room); if (d && s.has(d.booking) && mayRead(c.room)) s.add(c.room); } return s; };
+const liveRooms0 = () => new Set([...(mayRead('b.' + 'A'.repeat(22)) ? bookingsNow().map(b => roomOfId(b.id)).filter(Boolean) : []), ...sharedChats().map(c => c.room)]);
 // unread(room) → { n, mention } for one room; with no room, the totals: { n, mention, general, bookings, departments }
 // (departments: the chats of the departments this member is in, B2). A room of
 // a page this member lacks counts for nothing, and neither does the chat of a booking that has left the lists (asked
@@ -341,6 +347,7 @@ async function fresh(room) {
 function touch(room, soft = false) { for (const t of threads) if (t.room === room) t.changed(soft); }
 
 function mount(el, opts = {}) {
+  const shutWhy = () => opts.shut || shutTeam();   // (B5b: a deleted shoot day's chat is read only)
   const compact = !!opts.compact, id = ++uid;
   let { room, title } = resolve(opts);
   const held = new Map();                                             // seq → a message that has its place
@@ -350,6 +357,7 @@ function mount(el, opts = {}) {
   const foot = h('div', { class: 'org-chat-foot' });
   const root = h('div', { class: 'org-chat' + (compact ? ' compact' : ''), 'data-room': room }, list, foot);
   const t = { room, changed: soft => { if (soft) return softly(); refresh(); } };
+  if (opts.pin) root.prepend(opts.pin);   // (what is pinned at its top: a shoot day's call time, place and weather, B5b)
   let softTimer = 0; const softly = () => { if (!softTimer) softTimer = setTimeout(() => { softTimer = 0; if (!dead) render(); }, 150); };
 
   /* ---- what the thread holds ---- */
