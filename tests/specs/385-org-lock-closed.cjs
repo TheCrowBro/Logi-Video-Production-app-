@@ -35,6 +35,9 @@ const stir = d => d.page.evaluate(async () => { for (let i = 0; i < 3; i++) { O.
     await b.page.evaluate(() => O.team._.emit('change', { log: true }));
     const closed = await until(async () => !(await teamShown(b)) && (await closedUp(b)) === 1);
     ok('(the day is over: the team is closed on this device, with its sheet)', closed === true);
+    const sheetText = () => b.page.evaluate(() => [...document.querySelectorAll('.sheet-back')].map(s => s.textContent).join(' | '));
+    const noPin = await sheetText();
+    ok('with no PIN on the device, the sheet does not say the team\'s copy stays sealed: it says only a PIN protects it', !/stays sealed/.test(noPin) && /protected only once Vdex has a PIN/.test(noPin), noPin);
 
     // While the sheet is open, pulls and changes do not stack more of it.
     await stir(b); await sleep(1200);
@@ -55,6 +58,13 @@ const stir = d => d.page.evaluate(async () => { for (let i = 0; i < 3; i++) { O.
     // The switch: the person asks for the team, and is told again why not.
     const asked = await b.page.evaluate(async () => O.shell.show('team'));
     ok('asking for the team (the switch) opens the sheet again', asked === false && (await until(async () => (await closedUp(b)) === 1)) === true);
+    await b.page.keyboard.press('Escape'); await sleep(300);
+
+    // A PIN, but shorter than the rule asks: still closed, and now the team's copy is sealed under it.
+    await b.page.evaluate(() => O.lock.setPin('1234'));
+    await b.page.evaluate(async () => O.shell.show('team')); await until(async () => (await closedUp(b)) === 1);
+    const shortPin = await sheetText();
+    ok('with a PIN (too short for the rule), the sheet says the team\'s copy stays sealed', /stays sealed/.test(shortPin) && !/only once Vdex has a PIN/.test(shortPin), shortPin);
     await b.page.keyboard.press('Escape'); await sleep(300);
 
     // A new rule from the admin: told again.
