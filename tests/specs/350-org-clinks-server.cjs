@@ -12,7 +12,7 @@ const REPO = path.resolve(__dirname, '../..');
 const ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const J = v => String(JSON.stringify(v)).slice(0, 700);
-const ROOMY = { authStartMs: 0, codesPerRequesterDay: 500, startCodesPerRequesterDay: 500, codesPerTrialTeamDay: 500, codesPerAddressDay: 100, codesPerAddressHour: 100, openPerMinute: 5000, openPerDay: 50000, deviceBurst: 5000, clinkPerTeam: 5, clinkPerBooking: 2, clinkTriesHour: 3, clinkGetsHour: 6, clinkMissesHour: 5, clinkPutsDay: 4 };
+const ROOMY = { authStartMs: 0, codesPerRequesterDay: 500, startCodesPerRequesterDay: 500, codesPerTrialTeamDay: 500, codesPerAddressDay: 100, codesPerAddressHour: 100, openPerMinute: 5000, openPerDay: 50000, deviceBurst: 5000, clinkPerTeam: 5, clinkTrialTeam: 5, clinkPerBooking: 2, clinkTriesHour: 3, clinkGetsHour: 6, clinkMissesHour: 5, clinkPutsDay: 4 };
 const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' };
 const b64 = buf => Buffer.from(buf).toString('base64url');
 const rid = () => b64(crypto.randomBytes(16));
@@ -74,6 +74,10 @@ const ROOM = 'b.' + 'R'.repeat(22), ROOM2 = 'b.' + 'S'.repeat(22);
     ok('at most so many links a booking (links-full)', third.status === 200 && fourthBooking.status === 409 && fourthBooking.body.error === 'links-full' && fourthBooking.body.why === 'booking', J([third.status, fourthBooking]));
     const fifthOk = await bea.api('POST', T + '/clinks', link({ room: '' }).body), fifth = await bea.api('POST', T + '/clinks', link({ room: '' }).body);
     ok('…and so many a team', fifthOk.status === 200 && fifth.status === 409 && fifth.body.why === 'team', J(fifth));
+    await org.set({ limits: { clinkPerTeam: 50 } });
+    const trialSixth = await bea.api('POST', T + '/clinks', link({ room: '' }).body);
+    await org.set({ limits: { clinkPerTeam: 5 } });
+    ok('…and a team on its trial (or unpaid) has the smaller cap, CLINK.trialTeam (an outsider\'s trial cannot make 50 links to be read)', trialSixth.status === 409 && trialSixth.body.why === 'team', J(trialSixth));
 
     /* ---- writing it again, revoking ---- */
     const putBody = { ...L1.body, do: 'put', ct: 'SEALED-NEW', mk: 'MK2' }; delete putBody.ph; delete putBody.pass;

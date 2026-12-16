@@ -254,7 +254,7 @@ export const FEED = freeze({ key: 43, bytes: 256 * 1024, putsDay: 48, getsHour: 
 // booking; a link is written at most `putsDay` times a day; read at most `getsHour` and `getsDay` times; a requester
 // that asks for links that are none is stopped after `missesHour` in an hour. `metaSealed`: what the maker's devices
 // keep of a link (its key, what it shows), sealed to them. `keepEvery`: how often a kept-up-to-date link is looked at.
-export const CLINK = freeze({ id: 22, key: 43, days: 30, maxDays: 180, passMin: 6, pbkdf: 310000, snapBytes: 512 * 1024, files: 10, fileBytes: 25 * 1024 * 1024, linkBytes: 100 * 1024 * 1024, perTeam: 50, perBooking: 5, putsDay: 48, getsHour: 120, getsDay: 1000, missesHour: 20, triesHour: 5, triesDay: 20, metaSealed: 16 * 1024, keepEvery: 10 * 60e3,
+export const CLINK = freeze({ id: 22, key: 43, days: 30, maxDays: 180, passMin: 6, pbkdf: 310000, snapBytes: 512 * 1024, files: 10, fileBytes: 25 * 1024 * 1024, linkBytes: 100 * 1024 * 1024, perTeam: 50, trialTeam: 5, perBooking: 5, putsDay: 48, getsHour: 120, getsDay: 1000, missesHour: 20, triesHour: 5, triesDay: 20, metaSealed: 16 * 1024, keepEvery: 10 * 60e3,
   parts: ['schedule', 'location', 'crew', 'contacts', 'callsheet', 'deliverables', 'notes', 'files', 'money'] });
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';

@@ -18,7 +18,7 @@ const roomOf = (T, b) => { const k = T._.ridKey.get('booking:' + b.id); return k
 const whoOf = (T, mid) => (mid === T.me.mid ? 'You' : (T.member(mid) || {}).name || 'Someone who has left');
 const showsText = parts => parts.filter(p => p !== 'contacts').map(p => PART_WORDS[p][0].split(':')[0].replace('…with their ', '')).join(', ') + (parts.includes('contacts') ? ' (with contacts)' : '');
 const copy = async text => { try { await navigator.clipboard.writeText(text); toast('Link copied'); } catch { toast('Select the link and copy it'); } };
-const sayErr = e => (e && e.code === 'links-full' ? (e.body && e.body.why === 'booking' ? `A booking can have at most ${CLINK.perBooking} live client links: revoke one first.` : `Your team can have at most ${CLINK.perTeam} live client links: revoke one first.`) : null);
+const sayErr = e => (e && e.code === 'links-full' ? (e.body && e.body.why === 'booking' ? `A booking can have at most ${CLINK.perBooking} live client links: revoke one first.` : `Your team can have at most ${CLINK.perTeam} live client links (${CLINK.trialTeam} before it pays): revoke one first.`) : null);
 
 // One link as a list row. `meta`: the maker's note, opened on this device (theirs only).
 function row(T, l, meta, again) {

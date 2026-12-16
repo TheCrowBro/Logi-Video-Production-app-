@@ -23,7 +23,7 @@
 // These are methods of the Team object (team.mjs adds them to its prototype), and the Worker's side of the two public
 // addresses, kept here so the team's own file changes little.
 import { now, limit, refuse, reply, no, team as inTeam, dayOf, untilTomorrow, same } from './secrets.mjs';
-import { CLINK, scopesFor } from '../../js/org/proto.js';
+import { CLINK, scopesFor, textQuota } from '../../js/org/proto.js';
 import { b64u, utf8 } from '../../js/org/keys.js';
 import { removePrefix } from './files.mjs';
 import { hooks } from './index.mjs';
@@ -80,7 +80,8 @@ export const clinkOps = {
     const me = this.count(this.device(x));
     if (me.role !== 'admin' && !(me.role === 'member' && me.scopes.includes('bookings'))) refuse('forbidden');
     this.clinkSweep();
-    const list = () => ({ links: this.all('SELECT ' + COLS + ' FROM clinks ORDER BY at').map(r => shown(r, me.mid)), cap: { perTeam: limit('clinkPerTeam', CLINK.perTeam), perBooking: limit('clinkPerBooking', CLINK.perBooking) } });
+    const teamCap = () => (hooks.quota(this.face()).text === textQuota('trial') ? limit('clinkTrialTeam', CLINK.trialTeam) : limit('clinkPerTeam', CLINK.perTeam)); // (a team on its trial, or unpaid, has the smaller cap: §16.3)
+    const list = () => ({ links: this.all('SELECT ' + COLS + ' FROM clinks ORDER BY at').map(r => shown(r, me.mid)), cap: { perTeam: teamCap(), perBooking: limit('clinkPerBooking', CLINK.perBooking) } });
     if (b.do === undefined) return list();
     if (b.do === 'revoke') {
       const r = this.clinkRow(b.cid); if (!r) refuse('not-found');
@@ -100,7 +101,7 @@ export const clinkOps = {
     if (b.do === 'make') {
       if (!PH.test(String(b.ph)) || typeof b.pass !== 'boolean') refuse('bad-request');
       if (this.clinkRow(b.cid)) refuse('conflict');
-      if (this.one('SELECT COUNT(*) AS n FROM clinks').n >= limit('clinkPerTeam', CLINK.perTeam)) refuse('links-full', { why: 'team' });
+      if (this.one('SELECT COUNT(*) AS n FROM clinks').n >= teamCap()) refuse('links-full', { why: 'team' });
       if (b.room && this.one('SELECT COUNT(*) AS n FROM clinks WHERE room = ?', b.room).n >= limit('clinkPerBooking', CLINK.perBooking)) refuse('links-full', { why: 'booking' });
       if (this.usage().text + b.ct.length > limit('quotaText', quota.text)) refuse('quota-text');
       this.sql.exec('INSERT INTO clinks (' + COLS + ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.cid, me.mid, t, t, b.exp, b.ph, b.pass ? 1 : 0, b.money ? 1 : 0, JSON.stringify(b.parts), b.room, JSON.stringify(b.fsizes), '{}', b.ct.length, 0, b.mk, b.ct, dayOf(t), 1, null);
