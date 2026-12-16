@@ -30,14 +30,14 @@ export const unitOps = {
   },
   // The freelancers and guests a day's room is shared with (for its live frames).
   dayWith(room) { this.unitTables(); return new Set(this.all('SELECT d.mid AS mid FROM dayshares d JOIN shares s ON s.mid = d.mid AND s.id = d.id WHERE d.room = ? AND s.gone = 0', String(room)).map(r => r.mid)); },
-  // A share's days, as its put names them (`days`: day rooms of the booking room the share names; checked by
-  // unitDaysOk before anything is kept). A put without `days` keeps what the share had (an admin's device on an older
-  // Vdex puts shares without them); a deletion, or a put that names no room, takes them all. A day no longer theirs: their
+  // A share's days, as its put names them (`days`: day rooms of one booking, the one whose room the share names where it
+  // names one; checked by unitDaysOk before anything is kept). A put without `days` keeps what the share had (an admin's
+  // device on an older Vdex puts shares without them); a deletion takes them all. A day no longer theirs: their
   // read mark and kept count there go, as a booking room's do.
-  unitPut(mid, id, days, room) {
+  unitPut(mid, id, days, gone) {
     this.unitTables();
-    if (days === undefined && room) return;
-    const had = this.all('SELECT room FROM dayshares WHERE mid = ? AND id = ?', mid, id).map(r => r.room), now = room && Array.isArray(days) ? days : [];
+    if (days === undefined && !gone) return;
+    const had = this.all('SELECT room FROM dayshares WHERE mid = ? AND id = ?', mid, id).map(r => r.room), now = !gone && Array.isArray(days) ? days : [];
     this.sql.exec('DELETE FROM dayshares WHERE mid = ? AND id = ?', mid, id);
     for (const r of now) this.sql.exec('INSERT OR IGNORE INTO dayshares VALUES (?, ?, ?)', mid, id, r);
     for (const r of had) if (!now.includes(r) && !this.one('SELECT 1 AS x FROM dayshares WHERE mid = ? AND room = ?', mid, r)) { this.sql.exec('DELETE FROM reads WHERE mid = ? AND room = ?', mid, r); this.sql.exec('DELETE FROM unread WHERE mid = ? AND room = ?', mid, r); }
@@ -53,5 +53,6 @@ export const unitOps = {
   // A booking's day rooms, for its archive.
   unitRooms(bookingRoom) { return daysOf(this, bookingRoom); },
 };
-// Is `days` (a share put's) a list of day rooms of the booking room `room`, each once, at most UNIT.rooms?
-export const unitDaysOk = (days, room) => days === undefined || (Array.isArray(days) && typeof room === 'string' && days.length <= UNIT.rooms && new Set(days).size === days.length && days.every(r => parentOf(r) === room));
+// Is `days` (a share put's) a list of day rooms of one booking (the room `room`, where the put names one), each once, at
+// most UNIT.rooms?
+export const unitDaysOk = (days, room) => days === undefined || (Array.isArray(days) && days.length <= UNIT.rooms && new Set(days).size === days.length && days.every(r => parentOf(r) && parentOf(r) === (room === undefined ? parentOf(days[0]) : room)));

@@ -82,7 +82,7 @@ const bookingsNow = () => (T && T.db && Array.isArray(T.db.bookings) ? T.db.book
 // A booking's room is named by the booking's scrambled id, which the team's engine keeps (the id itself is never sent).
 // A freelancer's or guest's device holds no booking: the rooms of those shared with it come with the shares (B2).
 const sharedChats = () => (T && T.sharedChats ? T.sharedChats() : []);
-const roomOfId = id => { const k = T && T._ && T._.ridKey ? T._.ridKey.get('booking:' + id) : ''; return k ? roomOfBooking(k) : ((sharedChats().find(c => c.id === id) || {}).room || ''); };
+const roomOfId = id => { const k = T && T._ && T._.ridKey ? T._.ridKey.get('booking:' + id) : ''; return k ? roomOfBooking(k) : ((sharedChats().find(c => c.id === id && !c.day) || {}).room || ''); };   // (not one of its shoot days' rooms: B5b)
 async function roomOfIdSlow(id) {
   const had = roomOfId(id); if (had) return had;
   const ring = T && T._ && T._.ring && T._.ring.bookings;

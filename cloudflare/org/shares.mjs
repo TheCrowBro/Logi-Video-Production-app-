@@ -113,7 +113,7 @@ export const shareOps = {
         const room = it.gone ? null : it.room !== undefined ? String(it.room) : cur && !cur.gone ? cur.room : null;
         this.sql.exec('INSERT OR REPLACE INTO shares (mid, id, by, at, size, c, gone, tag, ct, sig, room) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', String(it.mid), it.id, me.did, it.at, size, c, it.gone ? 1 : 0, it.gone ? '' : it.tag, it.gone ? '' : it.ct, it.sig, room);
         // (a room no longer shared with them: their read mark and kept count there go, B2)
-        this.unitPut(String(it.mid), it.id, it.gone ? [] : it.days, room); // (B5b: unit.mjs)
+        this.unitPut(String(it.mid), it.id, it.days, it.gone); // (B5b: unit.mjs)
         if (cur && cur.room && room !== cur.room && !this.one('SELECT 1 AS x FROM shares WHERE mid = ? AND room = ? AND gone = 0', String(it.mid), cur.room)) { this.sql.exec('DELETE FROM reads WHERE mid = ? AND room = ?', String(it.mid), cur.room); this.sql.exec('DELETE FROM unread WHERE mid = ? AND room = ?', String(it.mid), cur.room); }
         delta += size - (cur ? cur.size : 0); taken++;
       }

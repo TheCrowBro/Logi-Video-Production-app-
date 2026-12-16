@@ -200,8 +200,8 @@ function makeTeam(x) {
     get floor() { return x.floor || 0; },   // (the level the server holds writers to while anything needs approval, §15.15)
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
     // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].
-    sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who } })),
-    shared: () => [...(x.shared || new Map()).values()].map(v => { const c = clone(v.content); delete c.chat; return c; }).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.title).localeCompare(String(b.title))),
+    sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who }, ...(r.day ? { day: r.day } : {}) })),   // (`day`: a shoot day's room, B5b)
+    shared: () => [...(x.shared || new Map()).values()].map(v => { const c = clone(v.content); delete c.chat; if (Array.isArray(c.days)) c.days = c.days.map(d => ({ ...d, keys: undefined })); return c; })   /* (B5b: a shoot day's keys stay in the engine) */.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.title).localeCompare(String(b.title))),
     get packs() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= FILE_READS)); },
     get me() { const m = mine(); return { mid: x.mid(), did: x.me.did, role: m ? m.role : null, pages: m ? (m.role === 'admin' ? [...PAGES] : [...m.pages]) : [], safety: x.safety.get(x.me.did) || '' }; },
     get state() { return x.state; },
