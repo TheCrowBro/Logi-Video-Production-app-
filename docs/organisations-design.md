@@ -4436,6 +4436,22 @@ What B4c adds (recalculated 12 December 2026 with the same prices; one team amon
   for addresses that are no feed is stopped after `FEED.missesHour` (20) in an hour in each running copy of the
   Worker; across copies the Cloudflare rate-limiting rule on `/org/*` bounds them.
 
+What B5a's client links add (recalculated 16 December 2026 with the same prices; one team among a thousand):
+**Client links (idea 18, §15.18)**: a link's making and each writing again is a counted request of the team's day (2
+rows read, 1 written), at most `CLINK.putsDay` (48) a link a day, and its changed files streamed to the bucket again
+(one class A operation each); a team keeps at most `CLINK.perTeam` (50) live links, `CLINK.trialTeam` (5) on its trial
+or unpaid, each snapshot at most `CLINK.snapBytes` (512 KiB) counted in the team's text quota and its files in the files
+quota, so the storage figures do not grow. The public address is not counted against the day, so it is bounded per
+link: at most `CLINK.getsHour` (120) reads an hour and `CLINK.getsDay` (1000) a day, snapshot and files together, each
+one Worker request, one object request (3 rows read; a snapshot's read writes one row, `views`), two log events and,
+for a file, one class B read; a requester whose proofs open nothing is stopped after `CLINK.missesHour` (20) in an
+hour in each running copy of the Worker. Usual +0.01 (3 links read 10 times a day, about 0.75); paid at its caps with
+50 links at their limits and every writing again sending 10 files about 47.75 (from about 40.30), against about 83 it
+pays; paid worst for writes about 73 (from about 65.64), against about 83; heavy worst for reads about 124 (from about
+115) and for writes about 775 (from about 766), against about 1,750; an unpaid team's 14-day life with its 5 links at
+their limits about 3.04 (from about 2.69). Most of the rise at the caps is the bucket's class A operations of files
+sent again (about 4.6), which only a team that re-publishes every link with ten changed files 48 times a day reaches.
+
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
 - **A room's unread count** is kept for each member and room (§9.4): a sync reads the kept counts (one row a room)
