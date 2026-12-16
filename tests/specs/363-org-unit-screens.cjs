@@ -3,7 +3,8 @@
 // ("Chat for Day 2, Tue 6 Apr") with its unread count; the booking's row counts its days' unread messages too; a day's
 // chat opens with that day's call time, place and weather pinned at its top (from the booking on this device) and
 // writes into that day's room; a day taken off the booking keeps its chat to read, not to write in; Who is on each day…
-// saves the days' crew; a freelancer's Shared with you card shows only their days. 44px targets. Real devices.
+// saves the days' crew; a freelancer's Shared with you card shows only their days. 44px targets; at 320px in Large
+// and Extra large text nothing scrolls sideways; both schemes read clearly. Real devices.
 const { chromium } = require('playwright');
 const path = require('path');
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
@@ -29,6 +30,20 @@ const page = d => d.page.evaluate(async () => {
   return { days: [...box.querySelectorAll('.org-unit-day')].map(e => ({ text: e.textContent, label: e.getAttribute('aria-label'), h: Math.round(e.getBoundingClientRect().height), room: e.dataset.room })),
     who: !!box.querySelector('.org-unit-who'), stray: /null|undefined/.test((box.querySelector('.org-unit') || {}).textContent || ''), gone: (box.querySelector('.org-unit-gone summary') || {}).textContent || '', row: (row.querySelector('.org-row-n') || {}).textContent || '' };
 });
+
+const sideways = d => d.page.evaluate(() => { const s = [...document.querySelectorAll('.sheet')].pop(); return Math.max(document.documentElement.scrollWidth - innerWidth, s ? s.scrollWidth - s.clientWidth : 0); });
+// every button and choice in the given places that is shown and smaller than 44px high
+const small = (d, sel) => d.page.evaluate(sel => [...document.querySelectorAll(sel)].flatMap(root => [...root.querySelectorAll('button, select, input:not([type=radio]):not([type=checkbox]), label.org-proj-swatch, label:has(input[type=checkbox])')])
+  .filter(e => e.offsetParent !== null).map(e => ({ t: (e.textContent || e.id || e.tagName).trim().slice(0, 40), h: Math.round(e.getBoundingClientRect().height) })).filter(x => x.h < 44), sel);
+// WCAG contrast of an element's text against the first background behind it that is not see-through
+const contrast = (d, sel) => d.page.evaluate(sel => {
+  const e = document.querySelector(sel); if (!e) return 0;
+  const rgb = s => (s.match(/[\d.]+/g) || []).map(Number);
+  let bg = null; for (let n = e; n && !bg; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length >= 3 && (c[3] === undefined || c[3] > .9)) bg = c; }
+  bg = bg || rgb(getComputedStyle(document.body).backgroundColor);
+  const L = c => { const [r, g, b] = c.slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  const a = L(rgb(getComputedStyle(e).color)), b = L(bg); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+}, sel);
 const closeAll = d => d.page.evaluate(async () => { for (let i = 0; i < 6 && document.querySelector('.sheet'); i++) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await new Promise(r => setTimeout(r, 150)); } });
 
 (async () => {
@@ -109,6 +124,28 @@ const closeAll = d => d.page.evaluate(async () => { for (let i = 0; i < 6 && doc
     });
     ok('…its chat opens to read, with no way to write and the reason said', !r.input && /taken off the booking/.test(r.says), r);
     await closeAll(a);
+
+    // ---- narrow screens, larger text, both schemes
+    const wide = {}, tiny = {}, seen = {};
+    for (const text of ['large', 'xlarge']) {
+      await a.page.setViewportSize({ width: 320, height: 700 }); await a.page.evaluate(t => { document.documentElement.dataset.text = t; }, text);
+      await page(a); await a.page.evaluate(() => { const b = document.querySelector('.t-box'); b.style.cssText = 'position:fixed;inset:0;overflow:auto;background:var(--bg);padding:12px 16px;z-index:50;box-sizing:border-box'; document.querySelector('.t-box .org-unit-gone').open = true; });
+      let o = await a.page.evaluate(() => { const b = document.querySelector('.t-box'); return Math.max(document.documentElement.scrollWidth - innerWidth, b.scrollWidth - b.clientWidth); }); if (o > 0) wide[text + ' page'] = o;
+      let t = await small(a, '.t-box .org-unit'); if (t.length) tiny[text + ' page'] = t;
+      await a.page.evaluate(async () => { document.querySelectorAll('.t-box .org-unit-day')[0].click(); await O.wait(() => document.querySelector('.org-chat-sheet .org-unit-pin'), 8000); });
+      o = await sideways(a); if (o > 0) wide[text + ' chat'] = o;
+      await closeAll(a);
+    }
+    ok('at 320px in Large and Extra large text, the days\' chats and a day\'s chat with its pin never scroll sideways, and every button is 44px or more', !Object.keys(wide).length && !Object.keys(tiny).length, { wide, tiny });
+    for (const scheme of ['light', 'dark']) {
+      await a.page.evaluate(s => { document.documentElement.dataset.scheme = s; }, scheme); await sleep(200);
+      await a.page.evaluate(async () => { document.querySelectorAll('.t-box .org-unit-day')[0].click(); await O.wait(() => document.querySelector('.org-chat-sheet .org-unit-pin'), 8000); });
+      seen[scheme] = { day: +(await contrast(a, '.t-box .org-unit-day-name')).toFixed(2), pin: +(await contrast(a, '.org-chat-sheet .org-unit-pin dd')).toFixed(2), label: +(await contrast(a, '.org-chat-sheet .org-unit-pin dt')).toFixed(2) };
+      await closeAll(a);
+    }
+    ok('in the light and the dark scheme a day\'s button and its pinned call time, place and weather read clearly (4.5:1 or more)', ['light', 'dark'].every(k => seen[k].day >= 4.5 && seen[k].pin >= 4.5 && seen[k].label >= 4.5), seen);
+    await a.page.evaluate(() => { delete document.documentElement.dataset.scheme; delete document.documentElement.dataset.text; document.querySelectorAll('.t-box').forEach(e => e.remove()); });
+    await a.page.setViewportSize({ width: 420, height: 860 });
 
     // ---- the freelancer: only their days, on the Shared with you card
     const fi = await a.page.evaluate(() => O.team.admin.invite({ email: 'fred.uscreen@example.com', name: 'Fred', pages: [], role: 'freelancer' }));
