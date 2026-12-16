@@ -42,7 +42,8 @@ const lockIs = on => { if (S.locked === on) return; S.locked = on; S.lockFns.for
 export const orgKey = async () => (S.raw ? C.hkdfKey(S.raw, new TextEncoder().encode('vdex-org'), 'vdex-org cache v1') : null);
 
 /* ----------------------------------- vault ----------------------------------- */
-const sealedKeys = () => { const ks = [...SEALED]; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('msal.')) ks.push(k); } } catch { /* ignore */ } return ks; };
+// (vdex-org-feed: a team feed's secret, B5d)
+const sealedKeys = () => { const ks = [...SEALED]; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && (k.startsWith('msal.') || k.startsWith('vdex-org-feed:'))) ks.push(k); } } catch { /* ignore */ } return ks; };
 const extrasNow = () => { const o = {}; for (const k of sealedKeys()) { const v = lsGet(k); if (v != null) o[k] = v; } return o; };
 
 async function writeVault(force = false) {
