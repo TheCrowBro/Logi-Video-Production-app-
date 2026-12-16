@@ -29,7 +29,7 @@ export const keepOps = {
   // { t, set, at } with the purpose `keep`: { set: { chat, files, arch } }, each one of KEEP's choices; a newer Vdex adds
   // `act` (the activity log, B2 idea 9), and an older one's set, without it, leaves the activity log's setting as it is.
   async op_keep(b, x) {
-    if (b.set === undefined) { this.count(this.device(x)); return { keep: this.keeping() }; }
+    if (b.set === undefined) { this.count(this.device(x)); return { keep: this.keeping(), ...(this.lockNow() ? { lock: this.lockNow() } : {}) }; }   // (and the device lock rule: a device the rule closed asks only this, B5d review)
     const me = this.count(this.admin(x)), s = b.set;
     const act = s && typeof s === 'object' && Object.prototype.hasOwnProperty.call(s, 'act'); // (B2: the activity log's days)
     if (!s || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).length !== (act ? 4 : 3) || !KEEP.chatDays.includes(s.chat) || !KEEP.filesDays.includes(s.files) || !KEEP.archDays.includes(s.arch) || (act && !KEEP.actDays.includes(s.act)) || !isInt(b.at)) refuse('bad-request');
@@ -50,7 +50,7 @@ export const keepOps = {
       if (k.chat) {
         // Messages last written before the cut, in rooms that are not archived (an archived room holds none): each with
         // the files it names, and the room's kept unread counts, made afresh at the next sync.
-        const rows = this.all("SELECT room, seq, id, size FROM msgs WHERE at < ? AND NOT (room LIKE 'b.%' AND substr(room, 3) IN (SELECT k FROM arch)) LIMIT ?", t - k.chat * d, max + 1);
+        const rows = this.all("SELECT room, seq, id, size FROM msgs WHERE at < ? AND NOT (room LIKE 'b.%' AND substr(room, 3, 22) IN (SELECT k FROM arch)) LIMIT ?", t - k.chat * d, max + 1);
         if (rows.length > max) more = true;
         for (const r of rows.slice(0, max)) {
           for (const f of this.all('SELECT fid FROM files WHERE room = ? AND msg = ?', r.room, r.id)) { files += this.forgetFile(f.fid); fids.push(f.fid); }

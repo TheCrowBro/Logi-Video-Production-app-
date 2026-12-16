@@ -17,6 +17,7 @@
 // engine, `team._` (described at the top of space.js); this file hangs its own part there as `team._.sync`.
 import * as store from '../store.js';
 import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, archiveRule, scopeOfKind, scopeOfRoom, mayWriteKind, roomOfBooking, WRAP_REFUSALS } from './proto.js';
+import { dayOfRoom } from './proto.js';   // (B5b: a shoot day's room)
 import { SMALLER_LEVELS, sendDefaults } from './proto.js';   // Make smaller (§9.6.1); the sending defaults
 import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, blindAt, ringWith, canon, safetyCode, KeyError } from './keys.js';
 import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError } from './log.js';
@@ -484,7 +485,7 @@ async function reopen(x) {
 export function pull(team, { why = '' } = {}) { const x = wire(team); return x.run(() => doPull(x, why)); }
 async function doPull(x, why) {
   const out = { recs: [], rooms: [], log: x.head.n };
-  if (x.gone || x.locked || !x.leader) return out;
+  if (x.gone || x.locked || !x.leader || x.shut) return out;   // (x.shut: closed on this device by the device lock rule, B5d review)
   const quiet = why === 'poll' || why === 'timer'; let whole = false;
   x.supplied.clear();
   try {
@@ -547,6 +548,7 @@ async function lostKeys(x) {
 async function takeBilling(x, a) {
   if (a.usage && typeof a.usage === 'object') x.usage = { text: Number(a.usage.text) || 0, files: Number(a.usage.files) || 0 };
   x.floor = Number(a.floor) || 0;   // the level the server holds writers to while the team needs approvals (§15.15)
+  x.lockSaid = a.lock && typeof a.lock === 'object' ? a.lock : null;   // the device lock rule as the server keeps it (B5d: what a guest or a freelancer outside the team's chat goes by)
   await keepBilling(x, a.billing);
 }
 // Billing as the server made it for this device (§12.5, §12.9): from a pull, `hello`, a `bill` frame or GET billing,
@@ -614,7 +616,7 @@ function doAssemble(x) {
       const field = SINGLES[rid]; fresh[field] = field === 'profile' ? { ...fresh.profile, ...clone(body) } : clone(body);
     } else if (rid === 'team:main') { x.name = typeof body.name === 'string' ? body.name : ''; x.smaller = SMALLER_LEVELS.includes(body.smaller) ? body.smaller : ''; x.depts = Array.isArray(body.depts) ? clone(body.depts) : []; } // (departments: B2, idea 8)
     else if (kind === 'dir') x.dir.set(id, dirOf(body));
-    else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '', reads: Number(body.reads) || 0 });
+    else if (kind === 'dev') x.devs.set(id, { label: body.label || '', kind: body.kind || '', reads: Number(body.reads) || 0, ...(body.lock && typeof body.lock === 'object' ? { lock: body.lock } : {}) });
     else if (kind === 'arch') x.arch.set(id, clone(body));
   }
   // What mergeDb() does for a personal copy: a person, an item, a kit or a venue that was deleted is taken off the
@@ -863,6 +865,7 @@ async function archRooms(x) {
     const id = idOf(rid), bk = x.ridKey.get('booking:' + id) || (x.ring.bookings ? await blindOf(x.ring.bookings.blind, 'booking:' + id) : '');
     if (bk) out.add(roomOfBooking(bk));
   }
+  for (const room of x.chats.keys()) { const d = dayOfRoom(room); if (d && out.has(d.booking)) out.add(room); }   // (its shoot days' rooms go with it: B5b)
   return out;
 }
 async function dropArchived(x) {

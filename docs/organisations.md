@@ -464,7 +464,15 @@ they wait for it to open.
   while it still looks the same (High keeps finer detail, and up to 4,096 pixels on the long side where Standard keeps
   2,560) and leave out where it was taken; other files are packed without losing a byte, and a teammate gets back
   exactly what was picked (checked against a hash). Original sends every file as it is. Anyone can choose another level for one message, and the sender is told what was saved.
-  Videos and PDFs are not made smaller yet.
+  **PDFs** are made smaller too: their large pictures drawn again at the level (as photos are) and their pages packed,
+  never their text, drawings or fonts. A PDF that is signed, protected with a password, has scripts or a form, or that
+  could not be made smaller goes exactly as it was, and the sender is told why. Choose Original for a PDF whose
+  pictures must stay exactly as they are (a scan kept as evidence, artwork for print).
+  **Videos** go as filmed unless the sender chooses **Review copy, 1080p** for that message (under **Videos**, beside
+  **Send at**): a much smaller copy made on their device, for watching and notes, named so (`… (review copy, 1080p).mp4`).
+  The original on their device is never changed. A clip over 200 MB, which cannot go as filmed, can go as a review copy
+  (only that clip: the choice is still the sender's for the other videos in the message).
+  Where a phone cannot make one, or it would not be smaller, the original goes and the sender is told.
 - **Sending defaults** (Team settings → **Sending defaults**, the admin's): which parts are ticked to begin with when
   anyone in the team sends a booking. For **Share with crew**, the sheet opens at the team's ticks every time in the
   team (a tick changed is for that send only; the device's own memory of the ticks belongs to the person's own Vdex and
@@ -499,6 +507,31 @@ they wait for it to open.
   team**): every feed is then deleted from the team's server at once, no one can turn one on, and each person's card
   says the team's admin has turned calendar links off. Allow them again and each person may turn theirs on again;
   none comes back by itself.
+- **Client links** (a booking's page, **Client links**; and a card on the Team page, listing every link for an admin and
+  their own for a member): a read-only page of one booking
+  for a client, an agency or a venue, opened in any browser with no Vdex account. Only admins and members with
+  Bookings make them; they tick what it shows (schedule, place, crew, crew phone numbers and emails, call sheet,
+  deliverables, notes, files from the booking's chat, and money only for someone with Money; never crew pay rates).
+  The link holds its own key after the `#`, so the server keeps only a sealed copy; a passcode is optional. A link
+  lasts 30 days unless changed (at most 180), can be written again or kept up to date by the maker's device, and the
+  maker or an admin can revoke it at once. It is deleted when the maker leaves or is removed, or when its booking is
+  deleted or archived, and stops being changeable while the team is read-only. A paid team has at most 50 live links (5 on a trial), 5 a booking; each
+  is read at most 120 times an hour and 1,000 a day. Anyone with a link can pass it on: the terms make the team
+  responsible for whom it gives links to.
+  A link shows one booking: a link to a whole project is not built yet, so a project's client is sent one link for
+  each of its bookings.
+- **Device lock** (Team page → **Device lock**, the admins'): "Every device must use Vdex's lock", with the longest
+  wait before Vdex locks (straight away, 1, 5, 15 minutes or 1 hour), the shortest PIN (4 to 12 digits, 6 unless
+  changed) and whether a fingerprint, face or Windows Hello may unlock it (yes; only where the device ties Vdex's key
+  to it; or the PIN only). A device that does not keep to it is told when it next opens the team and has a day to put
+  it right on the spot (the day counts from when the rule reaches the server, so a rule set offline still gives a whole day); after that the team is closed on that device until it does (the person's own Vdex still
+  opens, and nothing of the team comes to that device or leaves it until then), and while in the team Settings refuses a change the rule does not allow, with a sentence. While it is on, a
+  device on an older Vdex is kept out of the team's data until it is updated (an admin's too). Each admin's and
+  member's device says how its lock stands (lock on, after how long, PIN long enough, what unlocks it: never the PIN),
+  sealed so only admins and the person's own devices read it; the card lists it for each device with **Remove this
+  device**. Guests' and freelancers' devices do not say, but are held to the rule. Be clear with your teams: the
+  server cannot see a device's lock, so this is kept by every current Vdex, not proof against a changed copy of the
+  app (privacy notice: t-lock, device-lock).
 - **Budget** (on the team's drum after Bookings, for those with Money; the team's sections are in alphabetical order, as your own are): the team's money in one place, worked out on
   each device (the server never sees an amount). An admin sets the team's tax region in **Finance settings** (US states
   and DC, the UK with Scotland apart, the EU's 27, Canada, Australia) and the **buffer**, 2 percentage points unless
@@ -696,6 +729,19 @@ they wait for it to open.
     rate in Finance settings first. A shoot's figures show in its own currency, and amounts with no exchange rate are kept
     apart rather than added in. Alerts at 80% and over appear only on admins' and leads' own devices, whether or not Team Budget is open: no email.
   (Privacy notice: claims, gear-wishes, tb-managers.)
+- **Each shoot day's chat** (track B5b; design §15.19). A booking over more than one day (and each booking of a project)
+  has, under its Chat button and on its call sheet, **Each day's chat**: a button for each day ("Chat for Day 2, Tue 12
+  Jan") with its unread count, opening a chat with that day's call time, place and weather pinned at the top (read from
+  the booking on the device). The admin and members with Bookings and Crew choose **Who is on each day…**; a day that
+  names nobody has the booking's whole crew. A freelancer sees and writes only the chats of their days (their Shared
+  with you card lists them); a guest reads every day's. Taking a freelancer off a day changes the Bookings key, as
+  taking a booking away does. Moving the shoot keeps each day's chat with its day; a day taken off the booking keeps
+  its chat to read, and it goes into the booking's archive copy (`days/` in the zip) when the booking is archived. At
+  most 60 day chats a booking. Older Vdex shows none of them and is not disturbed by them; an admin's device on an
+  older Vdex cannot archive a booking that has day chats (the server refuses it, so nothing is deleted that its copy
+  lacks): archive from an updated Vdex. A day's chat that could not all be copied (for example messages the keeping
+  rule removed) is offered under **Archive without them**, as the booking's own chat is. Freelancers' and guests'
+  email summaries count their days' chats. (Privacy notice: t-dayshares, unit-days.)
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

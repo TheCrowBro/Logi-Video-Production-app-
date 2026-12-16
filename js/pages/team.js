@@ -73,7 +73,9 @@ export const team = {
       outside() ? null : wishSlot(T, offs),   // (Team Budget: the gear wish list, with Equipment)
       outside() ? null : rateSlot(T, offs),   // (B4c: rate cards, only with Money)
       outside() ? null : numberSlot(T, offs),   // (B4c: quote and invoice numbers, the admins')
+      outside() ? null : clinkSlot(T, offs),   // (B5a: the team's live client links)
       feedSlot(T, offs),   // (B4c: my calendar feed, everyone's own: a freelancer's and a guest's too)
+      lockSlot(T, offs),   // (B5d: the device lock rule, and how each device stands)
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -200,11 +202,27 @@ function numberSlot(T, offs) {
   return el;
 }
 
+// Client links (B5a, idea 18: js/org/clinks-ui.js), fetched only when the Team page opens; admins and members with
+// Bookings: every live link of the team.
+function clinkSlot(T, offs) {
+  const el = h('div', { class: 'org-clink-slot', 'data-part': 'clinks' });
+  import('../org/clinks-ui.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
 // My calendar feed (B4c, idea 17: js/org/feed.js), fetched only when the Team page opens; everyone's own, off until they
 // turn it on.
 function feedSlot(T, offs) {
   const el = h('div', { class: 'org-feed-slot', 'data-part': 'feed' });
   import('../org/feed.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// The device lock rule (B5d, idea 11: js/org/devlock-admin.js), fetched only when the Team page opens; an admin sets it,
+// and sees how each device stands.
+function lockSlot(T, offs) {
+  const el = h('div', { class: 'org-lock-slot', 'data-part': 'device-lock' });
+  import('../org/devlock-admin.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

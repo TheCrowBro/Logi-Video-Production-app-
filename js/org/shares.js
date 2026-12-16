@@ -22,6 +22,7 @@ import { LIMITS, ROOM_READS, BUDGET_READS, roomOfBooking } from './proto.js';
 import { b64u, utf8, canon, sha256, sealFor, openFor, verify, blindOf } from './keys.js';
 import { roleOf, memberOf } from './log.js';
 import { roomKeyOf, resealMessage, EnvelopeError } from './envelope.js';
+import * as unit from './unit.js';   // (a booking's shoot days, each with a room of its own: B5b)
 
 const random = n => globalThis.crypto.getRandomValues(new Uint8Array(n));
 const ROOM = /^b\.[A-Za-z0-9_-]{22}$/, KEY = /^[A-Za-z0-9_-]{43}$/, MID = /^m_[A-Za-z0-9_-]{16}$/;
@@ -129,7 +130,7 @@ export async function reconcile(x) {
   for (const [rid] of x.ridKey) if (rid.startsWith('booking:')) { const b = bodyOf(x, rid); if (b && !x.arch.has(b.id)) bookings.push(b); }
   const want = wanted(st, mid => bodyOf(x, 'dir:' + mid), bookings);
   // What the server holds, asked once and then kept up to date by this device's own puts.
-    if (!x.shareHave) x.shareHave = new Map(((await x.req('shares', { query: { all: '1' }, quiet: true })).all || []).map(h => [h.mid + '|' + h.id, { tag: h.tag, by: h.by || '', room: h.room || '' }]));
+    if (!x.shareHave) x.shareHave = new Map(((await x.req('shares', { query: { all: '1' }, quiet: true })).all || []).map(h => [h.mid + '|' + h.id, { tag: h.tag, by: h.by || '', room: h.room || '', ...(Array.isArray(h.days) ? { days: h.days } : {}) }]));
   const have = x.shareHave, blind = x.ring.bookings.blind;
   const team = (bodyOf(x, 'team:main') || {}).name || '', at = Date.now(), put = [], keep = new Set(), ready = roomsReady(x), chats = new Map();
   // Each room shared with anyone: its older messages sealed again under its key, and who wrote there (once each a run).
@@ -151,11 +152,12 @@ export async function reconcile(x) {
       const b = bodyOf(x, 'booking:' + bid); if (!b) continue;
       const content = shareOf(b, { crew: id => bodyOf(x, 'crew:' + id), venue: id => bodyOf(x, 'venue:' + id), gear: id => bodyOf(x, 'gear:' + id), team, mid, project: id => bodyOf(x, 'project:' + id) });
       const chat = await chatFor(bid); if (chat) content.chat = chat;
+      const days = await daysFor(x, b, mid); if (days) content.days = days;   // (the shoot days that are theirs, each with its room's keys: B5b)
       const { id, tag } = await tagOf({ mid, devices, content, blind, bid });
       keep.add(mid + '|' + id);
       // (a share signed by a device that is no admin's now, dropped as a lost phone is, opens on no device: put again)
       const h = have.get(mid + '|' + id);
-      if (!h || h.tag !== tag || (h.by && roleOf(st, h.by) !== 'admin')) put.push({ ...(await seal({ tid: x.tid, me: x.me, mid, devices, content, blind, bid, at })), ...(chat ? { room: chat.room } : {}) });
+      if (!h || h.tag !== tag || (h.by && roleOf(st, h.by) !== 'admin')) put.push({ ...(await seal({ tid: x.tid, me: x.me, mid, devices, content, blind, bid, at })), ...(chat ? { room: chat.room } : {}), ...(days || (h && h.days) ? { days: (days || []).map(d => d.room) } : {}) });
     }
   }
   const del = [];
@@ -165,7 +167,7 @@ export async function reconcile(x) {
   // ('busy': more than it holds for one member) holds up no one else's.
   // A share taken away that carried a room's key: the Bookings key changes after it (noted first, so a run cut short
   // still does it), whether or not every device reads room keys now: their devices hold that room's key of this epoch.
-  if (del.some(d => (have.get(d.mid + '|' + d.id) || {}).room)) { x.roomOwed = true; await x.db.put('meta', 'roomOwed', x.state.scopes.bookings.e); }
+  if (del.some(d => (have.get(d.mid + '|' + d.id) || {}).room) || lostDay(have, put, del)) { x.roomOwed = true; await x.db.put('meta', 'roomOwed', x.state.scopes.bookings.e); }   // (or a shoot day taken from them: B5b)
   const groups = [del.map(d => ['del', d])], held = [];
   for (const mid of Object.keys(want)) { const g = put.filter(p => p.mid === mid).map(p => ['put', p]); if (g.length) groups.push(g); }
   for (const all of groups) {
@@ -176,7 +178,7 @@ export async function reconcile(x) {
         if (e && e.code === 'busy' && e.body && e.body.why === 'shares' && body.put.length && !body.del.length) { held.push(body.put[0].mid); break; } // (this member's rest waits for the next run)
         x.shareHave = null; throw e; // (asked again next time)
       }
-      for (const p of body.put) have.set(p.mid + '|' + p.id, { tag: p.tag, by: x.me.did, room: p.room || (have.get(p.mid + '|' + p.id) || {}).room || '' });
+      for (const p of body.put) have.set(p.mid + '|' + p.id, { tag: p.tag, by: x.me.did, room: p.room || (have.get(p.mid + '|' + p.id) || {}).room || '', ...(p.days ? { days: p.days } : {}) });
       for (const d of body.del) have.delete(d.mid + '|' + d.id);
     }
   }
@@ -184,6 +186,42 @@ export async function reconcile(x) {
   if (given.size && !(await x.db.get('meta', 'roomsGiven'))) await x.db.put('meta', 'roomsGiven', true);
   const rotated = ready || given.size || (await x.db.get('meta', 'roomsGiven')) ? await rotateOwed(x) : false;
   return { put: put.length, del: del.length, ...(held.length ? { held } : {}), ...(rotated ? { rotated } : {}) };
+}
+// A booking's shoot days for a freelancer or guest (B5b, idea 12: js/org/unit.js): for a guest, or a freelancer the admin
+// gave the booking (dir:<mid> `shares`), every day; for a freelancer it is shared with by their crew card, the days that
+// name them (a day that names nobody has the booking's whole crew). Each: its id, date, place, whether it was deleted,
+// its room and the room's key for every epoch of the Bookings key (it opens that day's room and nothing else). null for
+// a booking with no shoot days; [] when none of them is theirs (said, so their device lets go of the days it had: a
+// share with no `days` at all is one an older Vdex put, and their device keeps the days it had, as the server does).
+async function daysFor(x, b, mid) {
+  if (!unit.hasDays(b) || !x.ring.bookings) return null;
+  const k = x.ridKey.get('booking:' + b.id), room = k ? roomOfBooking(k) : ''; if (!room) return null;
+  const m = x.state.members[mid], d = bodyOf(x, 'dir:' + mid) || {}, all = m.role === 'guest' || (Array.isArray(d.shares) && d.shares.includes(b.id));
+  const out = [];
+  for (const day of unit.days(b)) {
+    if (!all && !(typeof d.crew === 'string' && d.crew && unit.crewOf(b, day).includes(d.crew))) continue;
+    const r = unit.roomOf(room, day), keys = {};
+    for (const [e, key] of Object.entries(x.ring.bookings.keys)) keys[e] = b64u.enc(await roomKeyOf(key, r));
+    out.push({ id: day.id, date: day.date, n: day.n, ...(day.gone ? { gone: true } : {}), room: r, keys });
+  }
+  return out;
+}
+// Was a shoot day's room taken from someone who had it (a put that leaves it out, or the share taken away)? Then the
+// Bookings key owes a change, as for a booking's room.
+function lostDay(have, put, del) {
+  for (const p of put) { const h = have.get(p.mid + '|' + p.id); if (h && Array.isArray(h.days) && h.days.some(r => !(p.days || []).includes(r))) return true; }
+  return del.some(d => { const h = have.get(d.mid + '|' + d.id); return !!(h && Array.isArray(h.days) && h.days.length); });
+}
+// A share's shoot days as a device keeps them: [{ id, date, n, gone, room, keys: { epoch: Uint8Array } }] (B5b).
+const DAYROOM = /^b\.[A-Za-z0-9_-]{22}\.d[1-9][0-9]{0,2}$/;
+export function daysOf(content) {
+  const list = isObj(content) && Array.isArray(content.days) ? content.days : [], out = [];
+  for (const d of list.slice(0, 60)) {
+    if (!isObj(d) || !DAYROOM.test(String(d.room)) || !isObj(d.keys) || !/^\d{4}-\d{2}-\d{2}$/.test(String(d.date))) continue;
+    const keys = {}; for (const [e, k] of Object.entries(d.keys)) if (/^[1-9]\d{0,9}$/.test(e) && KEY.test(String(k))) keys[e] = b64u.dec(k);
+    if (Object.keys(keys).length) out.push({ id: String(d.room).split('.')[2], date: d.date, n: Number.isSafeInteger(d.n) ? d.n : 0, gone: d.gone === true, room: d.room, keys });
+  }
+  return out;
 }
 // A room shared with someone, on the admin's device: every message there not yet sealed with the room's own key, sealed
 // again under it (and sent, 50 at a time), and who has written there. `meta` rk:<room> keeps the room's last number and
@@ -268,6 +306,9 @@ export async function pull(x) {
       if (it.gone) { moved = x.shared.delete(it.id) || moved; continue; }
       const had = x.shared.get(it.id); if (had && had.at >= it.at) continue;
       const content = await open({ tid: x.tid, me: x.me, state: x.state, item: it });
+      // (a share put by an admin's device on an older Vdex says nothing of days: the days this device had stay, as the
+      // server keeps their rows, B5b; a newer Vdex always says, [] for none)
+      if (content && !Object.prototype.hasOwnProperty.call(content, 'days') && had && had.content && Array.isArray(had.content.days)) content.days = had.content.days;
       if (content) { x.shared.set(it.id, { at: it.at, content }); moved = true; }
     }
     x.sharedC = r.c;
@@ -281,9 +322,9 @@ export async function pull(x) {
 async function keysIn(x) {
   const was = x.roomKeys || new Map(), now = new Map(), fresh = [];
   for (const { content } of x.shared.values()) {
-    const c = chatOf(content); if (!c) continue;
-    now.set(c.room, { keys: c.keys, who: c.who, id: content.id });
-    const w = was.get(c.room); if (!w || Object.keys(c.keys).some(e => !w.keys[e])) fresh.push(c.room);
+    const c = chatOf(content);
+    if (c) { now.set(c.room, { keys: c.keys, who: c.who, id: content.id }); const w = was.get(c.room); if (!w || Object.keys(c.keys).some(e => !w.keys[e])) fresh.push(c.room); }
+    for (const d of daysOf(content)) { now.set(d.room, { keys: d.keys, who: c ? c.who : {}, id: content.id, day: d.id }); const w = was.get(d.room); if (!w || Object.keys(d.keys).some(e => !w.keys[e])) fresh.push(d.room); }   // (its shoot days' rooms: B5b)
   }
   x.roomKeys = now;
   for (const room of was.keys()) if (!now.has(room) && x.sync && x.sync.drop) await x.sync.drop(room);

@@ -34,6 +34,10 @@ import { split, foreign, keepRows } from './split.js';
 import { merge3, MergeError } from './merge3.js';
 import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
 import { verify as verifySig } from './keys.js'; // a check-out's own signature (B3a)
+import { LOCK, lockOf, lockRule, lockAt } from './proto.js'; // the enforced device lock (B5d, idea 11)
+import { lockShut } from './proto.js'; // (closed on this device: nothing comes or goes, B5d review)
+// A device's sealed word on its lock rides along when it renames itself (B5d).
+const lockKept = x => { const l = (x.devs.get(x.me.did) || {}).lock; return l && typeof l === 'object' ? { lock: l } : {}; };
 
 const { ApiError } = api, { CacheError } = idb;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -198,10 +202,17 @@ function makeTeam(x) {
     get plansReady() { return plansReady(x); },   // (projects, templates, a person's days, approvals and rate cards may be written: B4)
     get apprReady() { return plansReady(x) || plansKept(x); },   // (a person's days and approvals once the rule is set: B4b review)
     get floor() { return x.floor || 0; },   // (the level the server holds writers to while anything needs approval, §15.15)
+    // The device lock rule (B5d, §15.21): team:main's, signed by an admin's device, where this device reads it; else the
+    // server's word from the last pull (a guest, a freelancer outside the team's chat), kept on the device between opens.
+    // Its day of grace runs from the later of the admin's signed `at` and the server's, which is when the server first
+    // took the rule by its own clock (B5d review: a rule set offline, or on a clock running behind, gets its full day).
+    // A signed rule the server does not hold yet (the admin's own change, still to be sent) closes nothing: its day has
+    // not begun, and a closed device sends nothing, so it would never reach the server.
+    get lock() { const signed = lockOf((effOf(x, 'team:main') || {}).lock), said = lockRule(x.lockSaid); if (signed) return !signed.on ? null : x.lockSaid !== undefined && (!said || said.max !== signed.max || said.pin !== signed.pin || said.bio !== signed.bio) ? { ...signed, at: Math.max(signed.at, Date.now()) } : said && said.at > signed.at ? { ...signed, at: said.at } : signed; if (x.lockSaid !== undefined) return lockRule(x.lockSaid); let kept = null; try { kept = JSON.parse(localStorage.getItem(LOCK.key)); } catch { kept = null; } return kept && kept.tid === x.tid ? lockRule(kept.rule) : null; },
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
     // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].
-    sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who } })),
-    shared: () => [...(x.shared || new Map()).values()].map(v => { const c = clone(v.content); delete c.chat; return c; }).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.title).localeCompare(String(b.title))),
+    sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who }, ...(r.day ? { day: r.day } : {}) })),   // (`day`: a shoot day's room, B5b)
+    shared: () => [...(x.shared || new Map()).values()].map(v => { const c = clone(v.content); delete c.chat; if (Array.isArray(c.days)) c.days = c.days.map(d => ({ ...d, keys: undefined })); return c; })   /* (B5b: a shoot day's keys stay in the engine) */.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.title).localeCompare(String(b.title))),
     get packs() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= FILE_READS)); },
     get me() { const m = mine(); return { mid: x.mid(), did: x.me.did, role: m ? m.role : null, pages: m ? (m.role === 'admin' ? [...PAGES] : [...m.pages]) : [], safety: x.safety.get(x.me.did) || '' }; },
     get state() { return x.state; },
@@ -332,13 +343,15 @@ function makeTeam(x) {
       // when, and where the copy went. Never called by anything but the admin's own tap.
       // `v`: the room's change counter as the copy was made (archive.js): a room changed since is refused (409
       // `conflict`, why `moved`) and nothing is deleted.
-      async archive(id, { how, size, where = '', v = 0 }) {
+      // `days` (B5b): how many of its shoot days' rooms the copy holds, signed with it (the server refuses a booking
+      // with day rooms archived without it: an older Vdex's copy holds none of them).
+      async archive(id, { how, size, where = '', v = 0, days }) {
         const rid = 'booking:' + id, k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null, b = row && row.ok ? row.body : null;
         if (!b) throw new ApiError('not-found', { status: 404 });
         // (keys: the note's and the money part's server keys, so the team's keeping rule can delete them later: idea 25)
         const keys = [await blindOf(x.ring.bookings.blind, 'arch:' + id), x.ridKey.get('bmoney:' + id)].filter(Boolean);
         const entry = await act.seal(x, [{ op: 'archive', k: 'booking', r: id, t: String(b.title || '').slice(0, 80), x: { how } }]); // (B2, idea 9)
-        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, v, keys, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v, keys }), ...(entry ? { act: entry } : {}) } });
+        const at = Date.now(), dn = Number.isSafeInteger(days) && days >= 0 ? { days } : {}, r = await x.req('archive', { body: { k, how, size, at, v, keys, ...dn, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v, keys, ...dn }), ...(entry ? { act: entry } : {}) } });
         write('arch:' + id, { id, title: b.title || '', client: b.client || '', date: b.date || '', endDate: b.endDate || '', where: String(where).slice(0, 200), at, size, updatedAt: at });
         for (const gone of [rid, 'bmoney:' + id]) { const gk = x.ridKey.get(gone), g = gk ? x.rows.get(gk) : null; if (g && g.ok && g.body) { x.local.set(gone, { body: null, text: 'gone', base: { ver: g.ver, body: g.body }, at }); outbox.record(t, gone); } }
         sync.assemble(t); await x.run(() => x.sync.archived());
@@ -369,6 +382,13 @@ function makeTeam(x) {
         for (const part of Object.keys(SEND)) { const v = set && set[part]; if (v && typeof v === 'object') send[part] = { ...(send[part] && typeof send[part] === 'object' ? send[part] : {}), ...Object.fromEntries(SEND[part].filter(k => typeof v[k] === 'boolean').map(k => [k, v[k]])) }; }
         body.send = send; body.updatedAt = Date.now(); write('team:main', body); return true;
       },
+      // Every device must use Vdex's lock (B5d, §15.21): { on, max, pin, bio } → team:main `lock`, with when it last became stricter.
+      async deviceLock({ on, max = LOCK.maxDefault, pin = LOCK.pinDefault, bio = LOCK.bioDefault }) {
+        const body = { ...(effOf(x, 'team:main') || {}) }, was = lockRule(body.lock), next = on ? lockOf({ on: true, max, pin, bio, at: 0 }) : { on: false };
+        if (!next) throw new Error('That lock rule is not one Vdex offers.');
+        if (next.on) next.at = lockAt(was, next, Date.now());
+        body.lock = next; body.updatedAt = Date.now(); write('team:main', body); return true;
+      },
       async archiveRule({ auto, months }) { const body = { ...(effOf(x, 'team:main') || {}) }; body.archive = archiveRule({ archive: { auto: auto === true, months: Number(months) } }); body.updatedAt = Date.now(); write('team:main', body); return true; },
       // The team's activity key (B2, idea 9: js/org/activity.js), in the same record as its name.
       async actKey(a) { write('team:main', { ...(effOf(x, 'team:main') || {}), act: a, updatedAt: Date.now() }); return true; },
@@ -396,7 +416,9 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: BUDGET_READS, updatedAt: Date.now() }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: BUDGET_READS, updatedAt: Date.now(), ...lockKept(x) }); return true; },
+      // This device's sealed word on its own lock (B5d, js/org/devlock-admin.js), or null to take it away.
+      async lockReport(box) { const d = x.devs.get(x.me.did) || {}; write('dev:' + x.me.did, { label: d.label || '', kind: api.signIn.kind || d.kind || 'web', reads: BUDGET_READS, updatedAt: Date.now(), ...(box ? { lock: box } : {}) }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -406,7 +428,9 @@ function makeTeam(x) {
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
   through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link', 'depts', 'inDepts', 'sendDefaults']);
-  through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
+  through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label', 'lockReport']);
+  through(t.admin, 'admin.', ['deviceLock']);   // (B5d)
+  t.lockCheck = () => shutCheck(t); t.lockAsk = now => lockAsk(t, now === true);   // (closed on this device by the device lock rule: B5d review)
   return t;
 }
 async function recheck(x, t) {
@@ -430,7 +454,7 @@ async function recheck(x, t) {
   x.emit('change', { log: true, rids: [] }); x.tell({ t: 'in', log: true });
   // Syncing goes on from where it stopped. What was refused stays refused; a fault that is still there is found again.
   try { await x.sync.pull('recheck'); } catch (e) { if (!(e instanceof ApiError)) throw e; }
-  if (!x.gone && x.leader && !x.locked) { live.connect(t); outbox.drain(t).catch(oops); }
+  if (!x.gone && x.leader && !x.locked && !x.shut) { live.connect(t); outbox.drain(t).catch(oops); }
   return !x.gone;
 }
 // What an edit of a record starts from: the version this device holds, or null for a record made here.
@@ -627,7 +651,31 @@ function viaLeader(x, path, fn) {
 // This tab leads: it pulls, sends and holds the socket. At the lock everything pauses; at the unlock it carries on (§5.4).
 function lead(t) {
   const x = t._; x.leader = true;
-  if (!x.gone && !x.locked && !x.stopped) { live.connect(t); outbox.drain(t).catch(oops); }
+  const shut = shutCheck(t, true);   // (closed on this device by the device lock rule: nothing comes or goes, B5d review)
+  if (!x.gone && !x.locked && !x.stopped && !shut) { live.connect(t); outbox.drain(t).catch(oops); }
+}
+// The device lock rule (B5d review, §15.21): while the team is closed on this device (it lacks what the rule asks and the
+// day of grace is over), nothing comes from the team or goes to it: no socket, no pull (sync.js), the outbox held. Only
+// a light ask (GET keep, which says the rule and nothing of the team's data), every hour and when the person asks for the
+// team, learns that the rule changed; if it no longer closes the team, the connection is made again and pulls as usual.
+function shutCheck(t, force = false) {
+  const x = t._, on = lockShut(t.lock, lock.config(), Date.now()), was = !!x.shut;
+  x.shut = on;
+  if (!x.leader || x.stopped) return on;
+  if (on && (!was || force)) { live.close(); outbox.pause(); clearInterval(x.shutTimer); x.shutTimer = setInterval(() => lockAsk(t, true), 3600e3); }   // (the light ask: hourly)
+  else if (!on && was) { clearInterval(x.shutTimer); x.shutTimer = 0; if (!x.locked) { outbox.resume(); if (!x.gone) { live.connect(t); outbox.drain(t).catch(oops); } } }
+  return on;
+}
+async function lockAsk(t, now = false) {   // now: not held back by the half minute between asks (the hourly timer)
+  const x = t._;
+  if (!x.shut || !x.leader || x.gone || x.stopped || x.locked || (!now && Date.now() - (x.shutAsked || 0) < 30e3)) return false;
+  x.shutAsked = Date.now();
+  let a = null; try { a = await x.req('keep', { quiet: true }); } catch { return false; }
+  if (!a || typeof a !== 'object' || !x.shut || x.stopped) return false;
+  x.lockSaid = lockRule(a.lock);   // (as a pull's `lock` would say it)
+  if (shutCheck(t)) return false;   // still closed by the rule as the server holds it: nothing is fetched
+  x.emit('sync', { why: 'lock', recs: [], rooms: [] });   // open again (the rule is off, looser, or new with a day of its own): the connection is made again and pulls; the shell looks again
+  return true;
 }
 async function begin(t) {
   const x = t._;
@@ -637,9 +685,9 @@ async function begin(t) {
     live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req }])).catch(oops)),
     live.on('hello', f => { if (f.billing) x.run(() => x.sync.billing(f.billing)).catch(oops); }),
     live.on('bill', f => { if (f.billing) x.run(() => x.sync.billing(f.billing, { frame: true })).then(() => outbox.drain(t)).catch(oops); }),
-    api.on('online', () => { if (x.leader && !x.gone && !x.locked) outbox.drain(t).catch(oops); }));
-  const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else { outbox.resume(); if (x.leader && !x.gone && !x.stopped) { live.connect(t); outbox.drain(t).catch(oops); } } }) : () => {};
-  x.offs.push(onLock);
+    api.on('online', () => { if (x.leader && !x.gone && !x.locked && !x.shut) outbox.drain(t).catch(oops); }));
+  const onLock = lock.onLock ? lock.onLock(on => { x.locked = on; if (on) { live.close(); outbox.pause(); } else if (!x.shut) { outbox.resume(); if (x.leader && !x.gone && !x.stopped) { live.connect(t); outbox.drain(t).catch(oops); } } }) : () => {};
+  x.offs.push(onLock, () => clearInterval(x.shutTimer));   // (the light ask of a team closed by the device lock rule: B5d review)
   x.offs.push(t.on('sync', () => reads(t)));   // this device says what it reads, once the team is in (Make smaller, §9.6.1)
   x.offs.push(t.on('sync', () => shared(t)));  // bookings shared with freelancers and guests (B2, §13.7)
   const unload = e => { if (x.out && x.out.busy()) { e.preventDefault(); e.returnValue = ''; } };   // a change is still on its way into the cache

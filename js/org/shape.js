@@ -10,6 +10,7 @@ import { KINDS, MONEY_SPLIT, DEVICE_KINDS, LIMITS, SMALLER_LEVELS, DEPTS, SEND, 
 import { AVAIL, APPROVE } from './proto.js';   // (B4b: availability and approvals)
 import { RATES } from './proto.js';   // (B4c: rate cards)
 import { TBUDGET, TB } from './proto.js';   // (Team Budget, §15.17: people costs; claims, the gear wish list, more approvals)
+import { UNIT, DAY_ID } from './proto.js';   // (B5b: a booking's shoot days)
 
 const INERT = ['__proto__', 'constructor', 'prototype']; // keys dropped by every reader before anything else (§8.3)
 const DEPTH = 32, LIST = 20000, KEYS = 20000, STRING = 2000000;
@@ -201,6 +202,10 @@ KIND.gwmoney = kind({ price: num, saved: num, hire: num, updatedAt: stamp }, [],
 Object.assign(KIND.team.fields, { approve: obj({ who: v => APPROVE.who.includes(v), what: v => Array.isArray(v) && v.length <= APPROVE.what.length && v.every(w => typeof w === 'string' && w.length <= 40), more: v => Array.isArray(v) && v.length <= TB.approve.length && v.every(w => TB.approve.includes(w)), moreAt: map(stamp, TB.approve.length) }) });
 Object.assign(KIND.billing.fields, { deptBudgets: map(obj({ amount: num, per: v => ['month', 'quarter', 'year'].includes(v), from: date, appr: or(nil, str(128)), by: line, at: stamp }), 50), replaceYears: num });
 
+// A booking's shoot days (B5b, idea 12: js/org/unit.js): each with its stable id, its date, whether it was deleted, and who
+// is on it (crew card ids) where it names them. Kept apart for a clean merge.
+Object.assign(KIND.booking.fields, { unitDays: rows({ id: v => typeof v === 'string' && DAY_ID.test(v), date, gone: flag, crew: ids(UNIT.crew) }, { max: UNIT.rooms, ided: true }) });
+
 // check(kind, body) → { ok: true, body } with the body copied and cleaned of inert keys, or { ok: false, why } with
 // the field that did not pass (for the Problems list; never shown as a reason to trust anything).
 export function check(kind, body) {
@@ -219,3 +224,7 @@ export function check(kind, body) {
     return { ok: false, why: e instanceof Bad && e.message ? e.message : String(kind) };
   }
 }
+// B5d (§15.21): team:main's device lock rule, and each device's sealed word on its own lock in its dev: record.
+import { LOCK, lockOf } from './proto.js';
+Object.assign(KIND.team.fields, { lock: v => lockOf(v) !== null });
+Object.assign(KIND.dev.fields, { lock: or(nil, obj({ box: map(str(1024), LOCK.boxes) }, ['box'])) });

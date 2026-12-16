@@ -74,6 +74,10 @@ export const ROUTES = freeze({
   end: '/t/:t/end',                     // POST  admin: delete the team
   feed: '/t/:t/feed',                   // GET   this member's calendar feed: on or off; POST { do: 'on' | 'renew' | 'put' | 'off' } (B4c, idea 17)
   cal: '/cal/:t/:k',                    // GET   a member's calendar feed, for a calendar app: text the member's own device wrote, by its secret address (B4c)
+  clinks: '/t/:t/clinks',               // GET   the team's client links (admins: all; others: their own); POST { do: 'make' | 'put' | 'revoke' } (B5a, idea 18)
+  clinkFile: '/t/:t/clinks/:cid/:i',   // PUT   one file of a client link, sealed under the link's key on the maker's device (B5a)
+  client: '/c/:t/:cid',                 // GET   a client link's sealed snapshot, for the client page (X-Vdex-Proof: proof the link's key is held; B5a)
+  clientFile: '/c/:t/:cid/:i',          // GET   one of its sealed files (B5a)
 });
 export const route = (name, params = {}) => PREFIX + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => encodeURIComponent(String(params[k])));
 // What the service worker and the Worker's asset rule leave to the server (tools/site-files.mjs WORKER_ROUTES).
@@ -239,10 +243,34 @@ export const RATES = freeze({ what: ['role', 'gear', 'cat'], units: ['day', 'hal
 // on the team's server: at most `bytes`, `putsDay` writes a day; the server serves it `getsHour` and `getsDay` times
 // per feed, and a requester that asks for addresses that are no feed is stopped after `missesHour` in an hour.
 export const FEED = freeze({ key: 43, bytes: 256 * 1024, putsDay: 48, getsHour: 60, getsDay: 600, missesHour: 20, events: 1000, fields: ['title', 'place', 'call', 'notes', 'holds'] });
+// Client share links (B5a, idea 18: js/org/clinks.js, js/org/clinks-ui.js, js/org/client-page.js, client.html,
+// cloudflare/org/clinks.mjs; docs/organisations-design.md §15.18). A read-only page for someone outside the team: the
+// maker's device seals a snapshot of one booking (what they ticked: `parts`) under a key that lives only in the link's
+// #fragment; the server keeps the sealed snapshot under a random `id` (22 b64u characters, 128 bits) and serves it only
+// to a request that proves it holds the key (`proof`). `days` by default, `maxDays` at most; a passcode (at least
+// `passMin` characters) is stretched with PBKDF2 (`pbkdf` rounds) into the key, and the server lets `triesHour` and
+// `triesDay` wrong proofs a link. A snapshot is at most `snapBytes` sealed; at most `files` files of `fileBytes` each and
+// `linkBytes` in all a link (counted in the team's files). At most `perTeam` live links a team and `perBooking` a
+// booking; a link is written at most `putsDay` times a day; read at most `getsHour` and `getsDay` times; a requester
+// that asks for links that are none is stopped after `missesHour` in an hour. `metaSealed`: what the maker's devices
+// keep of a link (its key, what it shows), sealed to them. `keepEvery`: how often a kept-up-to-date link is looked at.
+export const CLINK = freeze({ id: 22, key: 43, days: 30, maxDays: 180, passMin: 6, pbkdf: 310000, snapBytes: 512 * 1024, files: 10, fileBytes: 25 * 1024 * 1024, linkBytes: 100 * 1024 * 1024, perTeam: 50, trialTeam: 5, perBooking: 5, putsDay: 48, getsHour: 120, getsDay: 1000, missesHour: 20, triesHour: 5, triesDay: 20, metaSealed: 16 * 1024, keepEvery: 10 * 60e3,
+  parts: ['schedule', 'location', 'crew', 'contacts', 'callsheet', 'deliverables', 'notes', 'files', 'money'] });
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
-export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-z0-9_-]{22}$/.test(room) ? 'bookings' : /^d\.[A-Za-z0-9_-]{22}$/.test(room) ? 'team' : null);
+export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-z0-9_-]{22}(\.d[1-9][0-9]{0,2})?$/.test(room) ? 'bookings' : /^d\.[A-Za-z0-9_-]{22}$/.test(room) ? 'team' : null);
+// A shoot day's room, the "unit" chat (B5b, idea 12; design §15.19): the booking's room and the day's stable id (`d1`,
+// `d2`… js/org/unit.js; never its date, so a day that moves keeps its room), sealed always with the room's own key
+// (FLAGS.room: an older Vdex knows no such room and leaves it out of every list, as a department's). Its key is worked
+// out from the Bookings key as a booking room's is (envelope.js roomKeyOf), so a freelancer or guest is given only the
+// days that are theirs (shares.js), and the server lets them into those alone (cloudflare/org/unit.mjs). `rooms`: the
+// day rooms a booking may have, live and deleted together (the server refuses a new one past it); `idMax`: the highest
+// day id; `crew`: the people a day may name.
+export const UNIT = freeze({ rooms: 60, idMax: 999, crew: 500 });
+export const DAY_ID = /^d[1-9][0-9]{0,2}$/;
+export const roomOfDay = (bookingRoom, day) => bookingRoom + '.' + day;
+export const dayOfRoom = room => { const m = /^(b\.[A-Za-z0-9_-]{22})\.(d[1-9][0-9]{0,2})$/.exec(String(room)); return m ? { booking: m[1], day: m[2] } : null; };
 // A department's room (B2, idea 8): named by the department's random id (team:main `depts`), sealed with the team key like
 // General. An older Vdex knows no such room and leaves it out of every list (it never refuses one).
 export const roomOfDept = id => 'd.' + id;
@@ -456,6 +484,7 @@ export const ERR = freeze({
   banned: 403, // the weekly licence check (§10.13): this sign-in may not sign in to any team until the owner lifts it
   clock: 409, // a signed choice dated too far from the server's clock (the team's calendar-links switch): the device's clock is wrong
   'feeds-off': 409, // the team's admin turned calendar links off for the whole team: no feed is turned on or written (B4c, owner's decision)
+  'links-full': 409, // the team (or the booking) has as many live client links as it may (B5a: CLINK.perTeam, perBooking)
   'digest-off': 409, // the email summary is switched off for now (ORG_DIGESTS_PER_DAY 0): it cannot be turned on (B1, idea 19)
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
@@ -538,3 +567,51 @@ export const ACT = freeze({
   upkeepMs: 6 * HOUR,                           // how often an admin's device looks after the key (new admin devices, rotation)
 });
 export const actKeyOk = a => !!a && typeof a === 'object' && Number.isSafeInteger(a.n) && a.n >= 1 && typeof a.pub === 'string' && /^[A-Za-z0-9_-]{87}$/.test(a.pub) && typeof a.kc === 'string' && /^[A-Za-z0-9_-]{22}$/.test(a.kc);
+
+/* ------------------------------------- the enforced device lock (B5d, idea 11) ------------------------------------- */
+// An admin's rule that every device that opens the team uses Vdex's own lock (js/lock.js: a PIN, fingerprint or face,
+// the vault) within limits. Kept in team:main (`lock`, signed by the admin's device like the rest of the team's
+// settings) and sent with that push as the item's own `lock` (the same object, lockOf below), which the server keeps
+// (kv `lock`) and says in every pull to every device of the team, since a guest and a freelancer outside the team's chat
+// hold no key to team:main. While it is on the server keeps a Vdex from before it out of the team's data: a request that
+// does not say it reads LOCK_READS (the X-Org-Reads header, which every request of this build carries) is refused
+// `proto` (why `lock`), as the approvals floor refuses a push (§15.15), and so is a socket opened under such a ticket.
+//   max   the longest wait before Vdex locks once it is left, in minutes (js/lock.js AUTO_LOCK; 0: straight away)
+//   pin   the fewest digits a PIN may have
+//   bio   'any': fingerprint, face or Windows Hello may unlock; 'bound': only where the device ties Vdex's key to it
+//         (WebAuthn's PRF: js/lock.js mode 'prf'); 'off': the PIN only
+//   at    when the rule was last made stricter: a device that does not keep to it is told at once, and the team stays
+//         open on it for graceMs from then, after which the team is closed on that device (its own Vdex opens) until it
+//         keeps to it (js/org/devlock.js). The server stamps its own `at` (its clock, when it first keeps a stricter
+//         rule) and says that one; a device goes by the later of the two (B5d review: a rule set offline gets its day)
+// A device says how it stands (lock on, after how long, PIN long enough, biometrics) in its own `dev:` record (`lock`),
+// sealed for the team's admins and its own person's devices (a box per device, as a person's days: avail.js).
+// The server cannot see a device's lock: Vdex keeps to the rule on every device that runs a current Vdex, which a
+// modified client need not do (§15.21).
+export const LOCK_READS = 8;
+export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60 });
+// The rule as given, made whole: { on, max, pin, bio, at }, or null for what is not one. lockRule: the rule while it is on.
+export const lockOf = v => {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.on !== 'boolean') return null;
+  if (!v.on) return { on: false };
+  return LOCK.max.includes(v.max) && LOCK.pin.includes(v.pin) && LOCK.bio.includes(v.bio) && Number.isSafeInteger(v.at) && v.at >= 0 ? { on: true, max: v.max, pin: v.pin, bio: v.bio, at: v.at } : null;
+};
+export const lockRule = v => { const r = lockOf(v); return r && r.on ? r : null; };
+// When a rule set now began (`at`): as it was, unless it is stricter in any way than the one before (a shorter wait, a
+// longer PIN, less biometrics), or there was none: then now, and the grace of a day starts again.
+const BIO_RANK = { any: 0, bound: 1, off: 2 };
+export const lockAt = (was, next, t) => (was && was.on && next.max >= was.max && next.pin <= was.pin && BIO_RANK[next.bio] <= BIO_RANK[was.bio] ? was.at : t);
+// What a device's lock (js/lock.js config(): null with no PIN; autoLock in minutes, -1 only when Vdex is closed; len,
+// the PIN's digits; bio with its mode, 'prf' where the key is tied to the fingerprint or face) lacks for a rule:
+// 'none' (no PIN), 'wait' (locks later than the rule allows), 'pin' (too short), 'bio' (biometrics the rule does not allow).
+export const lockProblems = (rule, cfg) => {
+  if (!rule) return [];
+  if (!cfg) return ['none'];
+  const wait = cfg.autoLock == null ? 1 : cfg.autoLock, out = [];
+  if (wait < 0 || wait > rule.max) out.push('wait');
+  if (!((Number(cfg.len) || 0) >= rule.pin)) out.push('pin');
+  if (cfg.bio && (rule.bio === 'off' || (rule.bio === 'bound' && cfg.bio.mode !== 'prf'))) out.push('bio');
+  return out;
+};
+// The team is closed on a device that lacks something once the day of grace from the rule's `at` is over.
+export const lockShut = (rule, cfg, t) => !!rule && t >= rule.at + LOCK.graceMs && lockProblems(rule, cfg).length > 0;

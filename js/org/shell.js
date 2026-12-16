@@ -20,6 +20,8 @@ import { CacheError } from './idb.js';
 import { guestsEnding } from './log.js';
 import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, ROOM_GENERAL, roomOfBooking } from './proto.js';
 import { css, maySell } from './where.js';
+import * as lock from '../lock.js';
+import { LOCK, lockShut as lockShutFor } from './proto.js';   // the enforced device lock (B5d, §15.21)
 export { css };
 
 const drumOf = window.logiShell;
@@ -41,6 +43,21 @@ let sw = null, popup = null, rows = [], paused = false;
 let outSheet = null, checking = false;   // the out-of-team sheet on show; a "Check again" of this tab under way
 const name = () => (team && team.name) || 'Your team';
 const shown = () => !!team && !!(store.spaceShown ? store.spaceShown() : null) && store.spaceShown() === team.id;
+// The device lock rule (B5d, §15.21): the team is closed on this device while it lacks what the rule asks and the day of
+// grace is over. Decided here, at once, so a closed team never shows for a moment; js/org/devlock.js says why and fixes it.
+const lockShut = () => !!team && lockShutFor(team.lock, lock.config(), Date.now());
+let lockMod = null, lockTimer = 0, lockWait = null;   // lockWait: a look waiting for the app to be clear (one at a time: B5d review)
+// lockLook(ask): ask, the person asked for the team (the switch); a pull, a change or the lock's event passes no `true`.
+function lockLook(ask) {
+  const t = team; if (!t) return;
+  if (t.lockCheck) { t.lockCheck(); if (ask === true && t._.shut) t.lockAsk(); }   // (closed: nothing comes or goes; the switch asks whether the rule changed, B5d review)
+  let kept = false; try { kept = !!localStorage.getItem(LOCK.key); } catch { kept = false; }
+  const r = t.lock; if (!r && !kept) return;
+  clearTimeout(lockTimer); if (r && Date.now() < r.at + LOCK.graceMs) lockTimer = setTimeout(() => { follow(); lockLook(); }, Math.min(r.at + LOCK.graceMs - Date.now() + 50, 6 * 3600e3));
+  if (lockWait && lockWait.t === t) { lockWait.ask = lockWait.ask || ask === true; return; }
+  const w = lockWait = { t, ask: ask === true }, done = () => { if (lockWait === w) lockWait = null; };
+  import('./devlock.js').then(m => { lockMod = m; return clear().then(() => { done(); if (team === t) m.look(t, show, w.ask); }); }, e => { done(); console.warn('org:', e); });
+}
 // Why this device is out of its team, if it is: 'removed' | 'ended' | 'alert' | ''. (The engine's own word: the Team
 // of §25.9 has no public member for it.)
 export const goneWhy = () => (team && team._ && team._.gone) || '';
@@ -93,6 +110,7 @@ drumOf.onShow(id => { if (drumFor === 'team') ls.set(STORAGE.tab, id); });
 // follow(): the drum, the switch and the counts as the store now has it. Called on the store's 'space' event and
 // whenever the team says something changed.
 function follow() {
+  if (shown() && lockShut()) { switching = true; try { space.show(false); } finally { switching = false; } lockLook(); return; }   // (closed on this device: B5d)
   const on = shown(), want = on ? 'team' : 'personal';
   if (want !== drumFor) {
     drumFor = want;
@@ -241,6 +259,7 @@ async function go(to) {
   if (!team) return false;
   const on = to === 'team', where = on ? name() : 'My Vdex';
   if (shown() === on) return true;
+  if (on && lockShut()) { lockLook(true); return false; }   // (closed on this device until its lock keeps to the team's rule: B5d)
   if (tourActive()) { toast('Finish or close the walkthrough first, then switch.'); return false; }             // 1
   closePopup(false);
   if (!(await closeSheets(where))) return false;                                                                // 2
@@ -302,6 +321,8 @@ function everythingButton() {
 // personal space shows.
 function hook(what, ...a) {
   try {
+    if (what === 'lock-set') { const w = team && team.lock && lockMod ? lockMod.refusal(team, a[0]) : ''; if (w) { toast(w); announce(w); } return w; }   // a change in Settings → Security the team's lock rule does not allow (B5d)
+    if (what === 'lock-note') return team && team.lock && lockMod ? h('p', { class: 'small warn' }, `${name()} asks every device: ` + lockMod.ruleWords(team.lock)) : null;
     if (!shown()) return;
     if (what === 'booking') {
       const [root, b] = a, room = roomOf(b); if (!root || !b) return;
@@ -314,25 +335,29 @@ function hook(what, ...a) {
       if (store.db.projects && store.db.projects.length) import('./projects.js').then(P => { if (team === T0) proj.replaceChildren(P.line(T0, b) || ''); }, () => {});
       const tpl = h('div', { class: 'org-tpl-slot' });   // (Use a template…, Make a template…: B4a, idea 13)
       if (team.can('bookings') && team.can('edit')) import('./templates.js').then(M => { if (team === T0) tpl.replaceChildren(M.bookingButtons(T0, b) || ''); }, () => {});
-      root.append(h('div', { class: 'org-booking' }, line, proj, tpl, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
+      const clk = (team.me.role === 'admin' || team.me.role === 'member') && team.can('bookings') ? h('button', { class: 'btn ghost org-clink-btn', type: 'button', onclick: () => import('./clinks-ui.js').then(m => m.bookingSheet(T0, b), () => toast('Client links ' + MISSING)) }, 'Client links') : null;   // (read-only links for a client, an agency, a venue: B5a)
+      root.append(h('div', { class: 'org-booking' }, line, proj, tpl, clk, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
+      unitOn(root.querySelector('.org-booking'), b);   // (each shoot day's chat: B5b)
       clashOn(root, b);
       if (team.can('money')) import('./tbudget-ui.js').then(M => { if (team !== T0 || !root.isConnected) return; const el = M.bookingCard(T0, b); if (el) { const at = root.querySelector('#bk-budget'); if (at) at.after(el); else root.append(el); } }, () => {});   // (the shoot's budget: Team Budget, §15.17)
       if (apprOn()) { const T = team, slot = h('div', { class: 'org-appr-slot' }); root.querySelector('.org-booking').append(slot); apprMod().then(m => m.refresh(T).then(() => { if (team === T) slot.replaceChildren(m.line(T, b) || ''); })).catch(() => {}); }   // (waiting for approval: B4b)
     } else if (what === 'gear') {
       // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
       const [root] = a; if (root) import('./gear-ops.js').then(m => m.decorate(root), e => console.warn('org:', e));
-    } else if (what === 'booking-save') return planSave(...a);   // the booking editor's Save (B3, idea 14; B4b: availability first): → true while a sheet asks first
+    } else if (what === 'booking-save') { unitSave(a[0]); return planSave(...a); }   // (its shoot days lined up first: B5b)   // the booking editor's Save (B3, idea 14; B4b: availability first): → true while a sheet asks first
     else if (what === 'gear-log') { upkeep(m => m.logSheet(team, a[0])); return true; }   // the equipment's log (B3, idea 15: js/org/upkeep.js)
     else if (what === 'gear-card' || what === 'gear-page' || what === 'gear-line') {      // …its card, the page's notice, a booking's gear list
       const el = h(what === 'gear-line' ? 'span' : 'div', { class: 'org-upkeep-slot' }), T = team;
       upkeep(m => { if (team === T) (what === 'gear-card' ? m.cardBits(T, a[0], el) : what === 'gear-page' ? m.notice(T, el) : m.lineBits(T, a[0], a[1], el)); });
       return el;
     }
+    else if (what === 'callsheet-days') return unitOn(null, a[0]);   // the call sheet's way into each shoot day's chat (B5b)
     else if (what === 'gear-money') return team.can('money');   // the Equipment page's values: only with Money (an owner's decision)
-    else if (what === 'booking-fields') return projectFields(a[0]);   // the booking editor's Project (B4a, idea 5)
+    else if (what === 'booking-fields') { unitLoad(); return projectFields(a[0]); }   // (B5b: the days' module, for Save)   // the booking editor's Project (B4a, idea 5)
     else if (what === 'send-defaults') return team.sendDefaults ? team.sendDefaults()[a[0]] || {} : {};   // what a send starts with in a team ('share': Share with crew)
     else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
+      if (room) u.n += unreadDays(room);   // (and its shoot days' chats: B5b)
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
     }
     else if (what === 'rate-lines' || what === 'hire-rate' || what === 'rate-doc') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
@@ -348,6 +373,23 @@ function hook(what, ...a) {
     else if (what === 'feed-watch') return feedOn(team);   // a calendar feed just turned on or renewed here: kept up to date from now (B4c)
   } catch (e) { console.warn('org:', e); }
 }
+// A booking's shoot days' chats (B5b, idea 12: js/org/unit-ui.js), for a booking that may have shoot days (more than one
+// day, in a project, or a list kept): put in `at`, or handed back to be put (the call sheet's). Fetched when it is shown.
+function unitOn(at, b) {
+  if (!b || !(b.endDate > b.date || b.projectId || (Array.isArray(b.unitDays) && b.unitDays.length)) || !team.can('bookings')) return null;
+  const el = h('div', { class: 'org-unit-slot' }), T0 = team;
+  if (at) at.append(el);
+  import('./unit-ui.js').then(m => { if (team === T0) el.replaceChildren(m.dayList(T0, b) || ''); }, () => {});
+  return el;
+}
+// The unread messages of a booking's shoot days' rooms (the server lists only those this member may read).
+const unreadDays = room => (team ? team.rooms().filter(r => r.room.startsWith(room + '.')).reduce((n, r) => n + (r.n || 0), 0) : 0);
+// A booking's shoot days (B5b, idea 12: js/org/unit.js), fetched as the booking editor opens: its Save lines up the days'
+// list (each day keeps its id, and so its chat room, as the dates move). Until the module has come a device that reads
+// the booking lines the list up itself, the same way.
+let unitMod = null;
+const unitLoad = () => unitMod || import('./unit.js').then(m => { unitMod = m; return m; }, () => null);
+const unitSave = v => { try { if (unitMod && v) unitMod.onSave(v, saved(v)); } catch (e) { console.warn('org:', e); } };
 // The booking editor's Project select (B4a, idea 5: js/org/projects.js): it must answer at once, so it is drawn here
 // from the team's projects as this device holds them; none while there are none, or this member may not write them.
 function projectFields(b) {
@@ -566,7 +608,7 @@ export function signedIn(t) {
   if (!t || team !== t) return;
   unsigned = false; paint(); dispatchEvent(new Event('org-change'));
   const x = t._;
-  if (x && x.leader && !x.locked && !x.gone) { live.close(); live.connect(t); outbox.drain(t).catch(e => console.warn('org:', e)); }
+  if (x && x.leader && !x.locked && !x.gone && !x.shut) { live.close(); live.connect(t); outbox.drain(t).catch(e => console.warn('org:', e)); }
   else if (x && x.tell) x.tell({ t: 'out' });   // (the tab that leads sends what waits)
 }
 
@@ -659,6 +701,8 @@ export async function open(t, { front = false } = {}) {
     const tbWant = () => { const tf = store.db.billing && store.db.billing.tfin; if (!tbMod && t.can('money') && tf && tf.region) tbLoad(); }; tbWant(); offs.push(t.on('change', tbWant));   // (a quote's tax from the team's region, once it has one: Team Budget)
     offs.push(t.on('sync', () => { try { if (localStorage.getItem('vdex-org-numlater:' + t.tid)) import('./numbers.js').then(m => { if (team === t && shown()) m.catchUp(t); }, () => {}); } catch { /* no storage */ } }));   // (drafts saved offline take their numbers: B4c)
     try { if (localStorage.getItem('vdex-org-feed:' + t.tid)) feedOn(t); } catch { /* no storage */ }   // (this person's calendar feed, kept up to date while the team is open: B4c)
+    t._.clinkKeep = () => { if (t._.clinkOn) return; t._.clinkOn = 1; import('./clinks.js').then(m => { if (team === t) offs.push(m.watch(t, () => store.db)); }, () => { t._.clinkOn = 0; }); };   // (client links this member keeps up to date: B5a; clinks.js calls it when a link is kept up to date)
+    try { if (localStorage.getItem('vdex-org-clinks:' + t.tid) === '1') t._.clinkKeep(); } catch { /* no storage */ }
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to
@@ -678,6 +722,7 @@ export async function open(t, { front = false } = {}) {
       import('./guest-ends.js').then(g => { if (team === t) g.remind(t); }, () => {});
     };
     let endsOff = t.on('sync', () => { if (endsOff) { endsOff(); endsOff = null; } ends(); if (team === t && t.can('admin')) upkeep(m => m.nudge(t)); }); offs.push(() => { if (endsOff) endsOff(); });   // (and equipment due for service: B3, idea 15)
+    offs.push(t.on('sync', lockLook), t.on('change', lockLook), lock.onChange(() => { follow(); lockLook(); }), () => clearTimeout(lockTimer)); lockLook();   // (the device lock rule: B5d)
     lookOut(t);
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));

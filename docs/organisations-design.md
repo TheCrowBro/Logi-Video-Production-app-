@@ -1586,6 +1586,7 @@ each year, `peek`, the admins' format and list, drafts that take their numbers o
 |---|---|---|---|
 | General | `g` | the `team` scope's message key | Every member |
 | A booking's chat | `b.<the booking record's blind key>` | the `bookings` scope's message key; once every admin's and member's device reads it (`ROOM_READS`), the room's own key (below) | Every member who has Bookings (decision 6), and each freelancer and guest the booking is shared with (§13.7; a guest only reads) |
+| A shoot day's chat (B5b, §15.19) | `b.<the booking's blind key>.d<n>` (the day's stable id) | always the room's own key | Admins and members who have Bookings; a freelancer in the days that are theirs; a guest given the booking reads |
 
 **A booking room's own key** (B2, the owner's decision of 10 December, "Let freelancers see the full set of messages";
 `envelope.js roomKeyOf`): HKDF-SHA-256 of the Bookings key of an epoch, no salt, info `'vdex-org room v1\n' + room`. A
@@ -1811,7 +1812,7 @@ server only ever sees sealed chunks, so this cannot be done anywhere else (`js/o
   reads it, `team.admin.smaller(level)` writes it), chosen in Team settings → **Photos and files**
   (`smaller-ui.js levelRow()`). The composer shows **Send at** (`levelPick()`) for every message with files, starting at
   the team's level; a choice holds for that message only. Original sends photos and files untouched (a job kept by an
-  older Vdex with `original: true` is sent at Original). Video and PDF shrinking are later (B5).
+  older Vdex with `original: true` is sent at Original). PDFs made smaller and review copies of videos: §15.20 (B5c).
 - **Saved.** When a message's files have gone, the sender is told how much was kept off the team's storage
   (`Saved 3.2 MB`: the picked sizes less the stored ones), where it is at least 1 KB.
 - Nothing new is sent to or kept by the server: it stores fewer sealed bytes, and the level and `reads` travel sealed
@@ -4221,6 +4222,309 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   stored there beyond records, and a freelancer's claims count in the `fown` rows they already have (at most 200), so
   §16.3 does not change.
 
+### 15.18 Client share links (B5a, idea 18)
+
+A read-only page of one booking for people outside the team (a client, an agency, a venue), with no Vdex account and
+nothing to install. Sealed like the rest: the server keeps a sealed snapshot it cannot open, and the key is only in the
+link's `#fragment`, which no browser sends to a server.
+
+- **Who.** An admin, or a member with Bookings (`clinks.js` `mayMake`, the server's `mayShare`); never a freelancer or a
+  guest. Money is offered, and accepted by the server, only from someone with Money (`money` must equal whether
+  `parts` holds `'money'`, and `mayShare` checks the maker's scopes again on every read). Crew pay rates, hires, budget
+  lines and anything not ticked are never in a snapshot: `snapshotOf()` builds it from a list of fields, not by copying
+  the booking and leaving things out.
+- **What it shows.** The maker ticks parts (`CLINK.parts`): schedule and call times, location, crew (names, roles,
+  calls), crew contacts (phone and email, only with crew), call sheet, deliverables, notes, files chosen from the
+  booking's chat, money (quote and invoice amounts). Defaults are schedule and location.
+- **The key.** `#<tid>.<cid>.<key>[.p]`: `cid` is 128 random bits (22 characters), `key` 256 (43). A passcode
+  (`.p`, at least `CLINK.passMin` characters) is stretched with PBKDF2 (`CLINK.pbkdf`, 310,000 rounds, salted with the
+  team and link) and joined to the key before HKDF, which gives the sealing key and a proof key. The page sends only
+  `proof = HMAC(proofKey, 'proof|tid|cid')`; the server keeps `SHA-256` of it (`ph`) and compares in constant time
+  (`same`). So the server cannot open the snapshot, and a guess at the passcode costs PBKDF2 on the guesser's side
+  plus a request the server counts. A passcode link also has a holder's proof, `HMAC(HKDF(key alone, 'vdex-org client
+  holder v1'), 'holder|tid|cid')` (sent as `X-Vdex-Holder`; the server keeps its hash, `kh`): it is checked first, and
+  without it the answer is `not-found` with nothing counted. So someone who has only the address (from a proxy's or
+  the server's log, or the list of links) cannot tell a passcode link from none, nor use up its tries to lock the
+  client out; only someone who holds the key can (they were given the link), and the maker can then make a new one.
+- **On the server (`cloudflare/org/clinks.mjs`, the team's object, table `clinks`).** Routes: `GET/POST
+  /org/t/:t/clinks` (`{ do: 'make' | 'put' | 'revoke' }`), `PUT /org/t/:t/clinks/:cid/:i` (a chosen file, sealed under
+  its own key and nonce listed inside the snapshot, streamed to the bucket under the team's prefix), and the public
+  `GET /org/c/:t/:cid` and `/org/c/:t/:cid/:i`. A wrong proof answers `not-found`, the same as no link (no oracle); on a
+  passcode link it also counts against the link's tries, from a holder of the key only (see the key above) (`CLINK.triesHour` 5, `triesDay` 20), after which even the
+  right proof waits (`busy`). A requester whose proofs open nothing is stopped after `CLINK.missesHour` in an hour; each
+  link is read at most `CLINK.getsHour` and `getsDay` times. Answers carry `no-store`, `nosniff`, `no-referrer`,
+  `noindex`, `Cross-Origin-Resource-Policy: same-origin` and `frame-ancestors 'none'`; a file is always
+  `application/octet-stream` with `attachment`. `views` is a count only. Caps: `CLINK.perTeam` (50) live links,
+  `CLINK.trialTeam` (5) on a trial or unpaid team, `perBooking` (5), a snapshot `snapBytes` (512 KiB, in the text
+  quota), `files` (10) of at most `fileBytes` (25 MiB) and `linkBytes` (100 MiB) a link (in the files quota, all
+  their sizes held from when `make` or `put` names them, so uploads started at once cannot pass it),
+  the device says both limits (files in all, the sealed snapshot's length) before it fetches or sends anything,
+  `putsDay` (48) writings a link a day, expiry `days` (30) by default and `maxDays` (180) at most.
+- **The page (`client.html`, `js/org/client-page.js`, `js/org/client.css`).** No manifest, no service worker, no
+  install prompt; `<meta name="robots" content="noindex, nofollow">`, `referrer` `no-referrer`, and a CSP of
+  `default-src 'none'` with only `'self'` scripts, styles and connections and `blob:` images; the stage adds
+  `Referrer-Policy`, `X-Robots-Tag` and `Cross-Origin-Opener-Policy` headers (`tools/stage-site.mjs`). It reads the
+  fragment, asks for the passcode when the link has one, opens the snapshot and draws it with `textContent` only.
+  Images (JPEG, PNG, WebP, GIF, AVIF, by the type sealed inside the snapshot) are shown from `blob:` addresses; every
+  other file, SVG included, is offered only as a download. Framed by another page, it hides itself. Errors say only
+  that the link is not there, ran out or was revoked.
+- **Keeping it.** The maker's own note of each link (`mk`: the key, the passcode, what was ticked, the files) is
+  sealed to their devices (`sealFor`), so only they can write the link again (`put`: a new snapshot at the same address;
+  files whose size changed go from the bucket and are sent again). "Keep up to date" (`kept()`, this device's
+  storage `vdex-org-clinks:<tid>`) starts `watch()` from the shell while the team is open: every `CLINK.keepEvery`
+  (10 minutes) and after a sync it compares the snapshot it would make with the one it made (`stale()`) and writes it
+  again only if it differs, and only if this device's person may still make it (Money again for money).
+- **Where they are listed.** The booking's page (team only: the shell's `logiHook('booking')`, a **Client links**
+  button that loads `js/org/clinks-ui.js`) lists that booking's links and makes new ones, with a tick "I understand
+  anyone with the link can see what it shows" before a link is made; the Team page's **Client links** card lists the
+  team's live links (who made it, when, what it shows, when it ends, views) for admins; a member with Bookings sees
+  only the links they made, there and in `GET clinks` (so no one else's link id, booking or views).
+  The maker and admins revoke; the server deletes the row and its files at once.
+- **When links end.** On expiry (swept on any list, read or write of links; there is no alarm of its own). When the
+  maker leaves, is removed or their guest time ends: their links are deleted at once (`clinkForget(this, mid)`),
+  because the key is sealed only to their devices, so no admin could write them again, and someone who has left
+  should not keep a page of the team's open to outsiders. When the team is deleted (`clinkForget(this)`, the
+  files with the team's prefix). When its booking is deleted (its record's tombstone taken by `op_push`) or archived
+  (`op_archive`): `clinkRoomGone()` deletes its links at once, and every sweep and read also drops a link whose room
+  is no longer a live booking (`clinkRoomLive()`: the record there, not a tombstone, not archived), so a cancelled
+  shoot's page never outlives it. A link is always of a booking the server holds: `make` refuses a room that is none
+  (so the per-booking cap cannot be got round). While the team is read-only (unpaid, or over its seats) links are frozen: they can
+  still be opened until they run out, and revoked, but none can be made or written again (`mayWrite`).
+- **A project's link (B4a) is not built yet.** The brief offered "one booking, or one project". Only bookings are
+  built: a link is tied on the server to one booking's room (its per-booking cap, and its deletion with the booking:
+  `clinkRoomLive`), and its maker's device keeps it up to date by comparing one booking's snapshot. A project's link
+  would show several bookings, each with its own room, deletion and changes, and the project's own records (§15.14),
+  so it needs a room of the project's, a rule for when it goes (the project deleted, or a booking leaving it) and a
+  snapshot of each booking with the same parts and the same rules for money and crew rates. Until then, a client of a
+  project gets one link per booking; the owner's guide says so.
+- **Older Vdex.** Nothing here is a record or a message: older builds never see a link, so none can refuse one.
+- **Start-up.** Nothing is loaded until the button or card is used, or the device keeps a link up to date; the
+  shell gains a few lines (team only), `js/pages/team.js` one slot; spec 50's and spec 134's budgets did not grow.
+- Specs 350 (server), 351 (sealing), 352 (the page), 353 (screens); spec 80's map (`client-links`, `t-clinks`,
+  `clinks-terms`); §16.3's cost and spec 139.
+
+### 15.19 B5b: a chat for each shoot day, the unit (idea 12)
+
+A booking that runs over more than one day (and each booking of a B4a project) has, beside its own chat, a chat for
+each shoot day: the "unit" of that day. Everyone crewed on the day talks there; the booking's chat stays for the whole
+shoot. Specs 360 (the rooms and the server), 361 (the days and their ids), 362 (freelancers' and guests' days), 363
+(the screens) and 137 group `u` (the archive).
+
+- **The room.** A day's room is the booking's room and the day's stable id: `b.<key>.d2` (`proto.js` `roomOfDay`,
+  `dayOfRoom`, `DAY_ID`; `scopeOfRoom` gives it the Bookings scope). It is a booking room in every other way: sealed
+  always with its own room key (`FLAGS.room`; `outbox.js` seals a day room keyed whatever `roomsReady` says, for only
+  Vdex that knows day rooms writes there), its messages, photos and files go through the outbox and `files.js` as
+  any (Make smaller included), it has its unread count and read mark, and the server checks who may read and post as
+  for its booking's room. A device's room list (`T.rooms()`, chat.js `liveRooms`) counts a day's room with its
+  booking's; the booking's row on the Bookings page adds its days' unread to its own.
+- **The days and their ids** (`js/org/unit.js`). A booking's days are the dates from `date` to `endDate`. Each has an id
+  that does not change as the dates move, kept in the booking itself as `unitDays` (`[{ id, date, gone?, crew? }]`,
+  `shape.js`; at most `UNIT.rooms`, 60): absent, the days are `d1`, `d2`… in order. When the booking's dates change
+  (`unit.onSave`, from the booking editor's Save through the shell's `booking-save` hook), the list is lined up: a day
+  keeps its id where its date is still there; when the whole booking moves by the same number of days, each day keeps
+  its place; dates left over take the ids left over in order, then new ids worked out from the date (`idOfDate`: `d100`
+  to `d999`, never a place's `d1`–`d60`; an id in the list, a deleted day's too, is passed over), so two devices that
+  each add a day while offline never give two dates one id, and give one date the same one; a day whose date went is kept as `gone` (its chat archived, read
+  only), and comes back if its date does. A device that reads a booking whose list no longer matches its dates lines it
+  up the same way before it shows it, so every device names the same rooms. A booking with days and no list (made
+  before B5b, on an older Vdex, by a template or an import) has its list saved the first time its days are shown to
+  an admin or a member who may change it (`unit-ui.js keepDays`), so a later change of its dates that skips the
+  editor (an older Vdex, a calendar move) moves no room to another day. The server learns only room names.
+- **Who is on a day.** A day may name its crew (`crew`: crew card ids, from **Who is on each day…** on the booking's
+  page, for the admin and members with Bookings and Crew); a day that names nobody has the booking's whole crew.
+- **Keys: the stricter choice.** A day's room key is worked out from the Bookings key and the room's name
+  (`envelope.js roomKeyOf`), as a booking room's is, so it costs nothing to give one day's key without the others'.
+  Admins and members with Bookings work out every day's key (they read the booking's chat, decision 6, and a day's is
+  part of it). A freelancer is given, in the share of the booking (§13.7, `shares.js daysFor`), only the keys of the
+  days that name their crew card (every day where the day names nobody, or the admin picked the booking for them by
+  hand); a guest every day's, to read. The share's put tells the server which day rooms are theirs (`days`, kept in
+  `dayshares`, `cloudflare/org/unit.mjs`), and it lets them into those alone (not-found for the others, as for a room not
+  shared). Put on a day, a freelancer reads all of that day's chat from its start (the key opens it all, as a booking
+  chat's does when the booking is shared). Taken off a day, the server lets them in no more at once, and the admin's
+  device changes the Bookings key (`roomOwed`, as when a share is taken away), so nothing written after is sealed with a
+  key they held. What they already read stays on their device, as with a booking's chat.
+- **Who may post.** As in the booking's chat: the admins, members with Bookings, and freelancers in their own days;
+  guests read and never post (`mayPost`).
+- **The email summary** (`digest.mjs digestCounts`) counts a day room's messages and files as its booking's: for
+  members with Bookings among the booking rooms, for a freelancer or guest by the share's day rows (`dayshares`).
+- **Where it opens** (`js/org/unit-ui.js`, loaded when shown; `unit.css`). Under the booking's Chat button on its page
+  (the shell's `booking` hook): **Each day's chat**, a button for each day ("Chat for Day 2, Tue 12 Jan") with its
+  unread count (and "you were mentioned"), the days taken off the booking under a fold, and Who is on each day…; on
+  the call sheet (one call, `window.logiHook('callsheet-days')`, that only a team's shell answers: spec 134's BASE
+  for `js/callsheet.js` + 99 bytes); and on a freelancer's or guest's Shared with you card, only their days. A day's chat
+  opens as the booking's does (chat.js `open`), titled with the day, with that day's call time, place and weather
+  pinned at its top, read from the booking on this device (the day's own first schedule time, lines with no date
+  being the first day's; the call sheet's general call on the first day and for a day with no time of its own; the
+  venue, by id as the call sheet reads it; the call sheet's weather): never copied anywhere, and no message carries them. A day taken off the
+  booking opens to read, with no composer and the reason said (`opts.shut`).
+- **Moved and deleted days.** A room follows its day's id, not its date: moving the shoot moves the days' labels, never
+  their chats. A deleted day's room keeps its messages, read only on every device, and goes with the booking when the
+  booking is archived.
+- **Archive (decision 11).** The server deletes a booking's day rooms with its chat (`op_archive`), and every change in a
+  day room moves the booking room's change counter too, so a copy made before it is refused (rulings 7 and 9). The
+  copy (`archive.js daysInto`) holds `days/<Day 2 date>.json` and the day's files under `files/days/`; a day's chat that
+  is not whole (a message this device cannot check, one the team's keeping rule deleted, a file no message names) stops
+  the booking as its own chat would, and after two runs a day apart is named, with the booking's, by the question that
+  offers to archive without what is missing (`leftOut.days`; the day's file lists it under `leftOut`). Download
+  everything names a day's chat by its booking and day.
+  The request carries, signed, how many day rooms the copy holds (`days`): the server refuses a booking that has day
+  rooms archived without it (`proto`, `why: 'days'`: an older Vdex's copy holds the booking's chat only, so its day
+  chats are never deleted unseen) and one whose copy holds fewer than the server has (`conflict`, `why: 'moved'`).
+- **Bounds and cost.** At most `UNIT.rooms` (60) day rooms a booking: the first message or upload of one more is
+  refused (`forbidden`, `why: 'days'`). A share's days count against the team's day of writes when they change, and
+  nothing when it is put again unchanged. §16.3 has the cost.
+- **Older Vdex.** An older device's `scopeOfRoom` knows no day room, so it skips them in a sync, a live frame and an
+  export, and shows nothing of them; `unitDays` in a booking is a field it lets through and keeps; the `days` of a share
+  are a field its share reader ignores. An admin's device on an older Vdex puts a share without `days`: the server
+  keeps the share's day rows, and the freelancer's or guest's device keeps the days it had (`shares.js pull`); this
+  Vdex always says (`days: []` where none of a booking's days is theirs), so their device lets go only when told. A message in a day room is always sealed with the room key, which only this
+  Vdex writes; no older device is asked to read one.
+- Disclosed in org-privacy.html (`unit-days`; spec 80) and the owner's guide.
+
+### 15.20 B5c: review copies of videos and smaller PDFs (ideas 26b and 26c, December 2026)
+
+Two more parts of Make smaller (§9.6.1), on the sender's device only: nothing is processed on the server, which still
+stores sealed chunks and fewer of them. Both are loaded only when used (`js/org/pdf.js`; `js/org/review.js` with
+`js/org/mp4.js` and `js/org/webm.js`), written for Vdex with no library (about 32 KB; 14, 19 and 16 KB, unminified).
+
+**PDFs (26c).** Below Original, `chat.js` runs a PDF (by its type or name, then its first bytes) through
+`pdf.shrink(file, { level, signal, onProgress })` → `{ blob, why }` before it is sealed.
+- *Reading* (`read()`, `get()`): `startxref`, then each cross-reference section back along `/Prev` (a classic table, a
+  table with `/XRefStm`, or a cross-reference stream with PNG predictors 10–15); the newest entry for each object wins.
+  Objects in object streams are read from them. Only FlateDecode is unpacked (with a limit: 64 MiB for an object or
+  cross-reference stream). A stream whose `/Length` is wrong is found by its `endstream` and never changed.
+- *Never rewritten* (`facts()`; the person's file goes byte for byte and `why` says so): an encrypted PDF (`/Encrypt`),
+  a signed one (`/FT /Sig`, `/Type /Sig`, `/ByteRange` with `/Contents`, `/Perms`, `/SigFlags`: any rewrite breaks a
+  signature), one with JavaScript or a form (XFA, or any field to fill in: `/FT`), one it cannot read, one that would not be smaller, and one whose
+  rewrite does not read back with the same pages and pictures (and every changed picture a three-colour JPEG at its
+  new size). The words are `pdf.WHY`; the chat toasts them after "Saved …".
+- *What changes:* (1) pictures (`shrinkImages()`): a JPEG, or a picture stored deflated (PNG predictors read) or bare,
+  8 bits, in DeviceRGB, DeviceGray or an ICC profile of three colours (kept as it is), over 32 KB, is drawn again
+  within the level's edge (`PDF_LEVEL`: Standard 2,000 px, High 3,000) and written as a JPEG at the lowest quality
+  that keeps the level's floor (`smaller.search()`, as a photo), only where that saves a tenth; its dictionary keeps
+  every other key (/Interpolate, /Intent, /Metadata …) with the new /Width, /Height, /Filter and /Length; a grey
+  picture becomes DeviceRGB (a browser writes JPEGs of three colours). Left byte for byte: CMYK and every other colour
+  space, pictures with a mask and pictures used as one, stencils, /Decode arrays, JBIG2, JPX, CCITT. Where a picture
+  sits on its page never changes (a PDF draws a picture into the box the page gives it). (2) Streams stored without
+  packing are deflated (not XMP metadata, kept readable as PDF/A asks). Text, drawings and fonts are never changed.
+- *Writing* (`rebuild()`): the original header, then every object in use in number order, copied byte for byte unless
+  changed; objects in object streams stay there; old cross-reference streams are left out; one fresh cross-reference
+  section (a classic table, or a cross-reference stream where objects are packed) and a trailer with /Root, /Info and
+  /ID only. A linearised PDF comes out not linearised (its hint tables would be stale; readers then read it whole).
+- Memory: a PDF is read whole (at most 200 MiB, a file's most); one picture is drawn at a time (at most 40 million
+  pixels).
+
+**Review copies of videos (26b).** A message with a video offers **Videos**: *Original video, as filmed* (the default)
+or *Review copy, 1080p* (`smaller-ui.js reviewPick()`, only where `canReview()`: VideoEncoder, VideoDecoder,
+VideoFrame and OffscreenCanvas). The original on the device is never changed; a copy goes instead of it only when
+the person chose it (each item keeps its own `review`: a video over 200 MiB always, the others as chosen; with one
+over 200 MiB beside smaller ones the choice stays open and its hint says it is for the others).
+- `review.reviewCopy(file, { level, signal, onProgress })` → `{ blob, name, type, w, h, secs, sound }`. The file is
+  read a window of at most 8 MiB at a time (`mp4.read()`: MP4/MOV, H.264, HEVC, VP9, AV1, AAC, Opus, the track's turn;
+  not fragmented files; `webm.read()`: WebM/Matroska, VP8, VP9, AV1, H.264, Opus, Vorbis, AAC, laced blocks, segments
+  and clusters of unknown size). Frames are decoded, drawn upright within the size (`sizeFor()`: Standard the longest
+  edge at most 1,920 and the shortest at most 1,080, so never more than the 1080p the choice names, whatever the
+  clip's shape; High the shortest edge at most 1,080, up to 4,096 long, and never smaller than Standard; the message's
+  level, Original counting as Standard) and encoded again: H.264 in an MP4 (`Mp4Writer`) where the browser can, else VP9 or VP8 in a WebM
+  (`WebmWriter`, with Cues). A key frame every 2 seconds. The rate: 5 Mbit/s (Standard) or 8 (High) for 1080p at 30
+  frames, scaled by pixels and frames, and held within a team file of 200 MiB (`too-long` below 0.6 Mbit/s).
+- Sound: copied as it is where the copy's container holds it (AAC into an MP4, Opus into either), else encoded again
+  (AAC, else Opus at 48 kHz), else left out and the sender told (`sound: 'dropped'`).
+- Bounded: the decoder and encoder queues are kept at a few frames (the page stays responsive: spec 374 measures it),
+  each frame is closed as soon as it is drawn, and the writers keep what they write as Blobs of a few MiB. It stops on
+  `signal` (Stop and discard), stops as soon as the copy outgrows the original or 200 MiB (`not-smaller`), and reads
+  the finished file back (`checkCopy()`: its picture at the size made, every frame encoded in it, as long as the clip
+  within half a second or 5 %); a copy that is not is never sent (`codec`: the original goes). Errors are `VideoError`s: `unsupported`, `container`, `codec`, `too-long`, `not-smaller`.
+- In the chat (`chat.js reviewOf()`): the job's line says *Making a review copy of … · n%*. Where no copy can be made
+  or it would not be smaller, the original goes and the sender is told why (`review.WHY`). A video over 200 MiB, which
+  cannot go as filmed, is taken into a message only where this device can make a copy, and then only as one; if none
+  can be made, nothing is sent and the sender is told.
+- **The mark.** A copy's name says what it is: `A001_C002 (review copy, 1080p).mp4` (`reviewName()`; the shorter edge
+  in the tag), and the chat shows *Review copy, 1080p* under it. No new key travels in the message, so an older Vdex
+  opens it as any video (spec 193's rule; no `reads` level is needed), and a saved copy keeps its name.
+
+**Privacy, terms, cost.** Nothing new is stored or sent: the server keeps sealed chunks (fewer), a file stays within
+200 MiB, and names travel sealed. org-privacy.html, org-terms.html and spec 80's map are unchanged. §16.3 does not
+change (no server work; storage per team can only fall).
+
+**Tests.** 370 (the PDF reader and writer, checked by a reader of the spec's own and by poppler where present), 371
+(pictures in PDFs), 372 (PDFs sent in chat), 373 (the MP4 and WebM readers and writers, checked by the browser's own
+player), 374 (review copies against the browser's own playing of the original), 375 (review copies sent in chat). Test
+videos are made at run time with the browser's encoders (`tests/org-video-clip.cjs`); no video or PDF is committed.
+
+### 15.21 B5d: every device must use Vdex's lock (idea 11, its second half)
+
+An admin can ask every device of the team to use Vdex's own lock (js/lock.js: a PIN, fingerprint, face or Windows
+Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a later batch. Specs 380 to 385.
+
+- **The rule** (`js/org/proto.js` `LOCK`, `lockOf`, `lockRule`, `lockProblems`, `lockShut`): `{ on, max, pin, bio, at }`.
+  `max` the longest wait before Vdex locks (`LOCK.max`: 0, 1, 5, 15 or 60 minutes; 5 by default; "only when Vdex is
+  closed" never keeps to a rule), `pin` the shortest PIN (`LOCK.pin`: 4 to 12 digits, 6 by default), `bio` what else
+  may unlock: `any` (fingerprint, face or Windows Hello as Vdex offers them), `bound` (only where the device ties Vdex's
+  key to it: WebAuthn PRF, js/lock.js mode `prf`; a key kept on the device, mode `device`, does not keep to it) or
+  `off` (the PIN only), `at` when it last became stricter (`lockAt`). Where a device has no biometrics the PIN alone
+  keeps to any rule. An admin sets it on the Team page's **Device lock** card (`js/org/devlock-admin.js`, fetched by
+  `team.js` `lockSlot` when the page opens) through `t.admin.deviceLock()`; it is written signed in `team:main` (`lock`;
+  `shape.js` checks it) and named again in the admin's push item (`outbox.js` `lockItem`), so the server keeps it (kv
+  `lock`) and tells every device in each sync (`lock`): a guest or a freelancer holds no team key and could not read it
+  otherwise. A device keeps the last rule it heard (`vdex-org-lock`, not secret) so a team opened offline is held to it.
+- **An older Vdex is kept out** (`cloudflare/org/team.mjs` `lockGate`, spec 380). Every request of a current Vdex says
+  what it reads (`X-Org-Reads`, `api.js`; a live socket's ticket carries it as `rd`). While a rule is on, `device()`
+  refuses a request without `LOCK_READS` (8) or more with `proto` (`why: 'lock'`), which every Vdex with teams already
+  words as out of date, and a socket of such a Vdex is closed when the rule is turned on. This is the minimum-version
+  mechanism of approvals (§15.15, `floor`), but for reading too: an older Vdex does not know the rule, so it must not
+  hold the team's data. An admin's own older device is kept out too, until it is updated.
+- **A device that does not keep to it** (`js/org/devlock.js`, loaded by the shell only while there is a rule; spec 383).
+  At the team's open, each sync, each change and each change of the lock, `look()` compares the rule with
+  `lock.config()`. Missing something, the device is told at once (a sheet with the rule in words and the fix on the
+  spot: set a PIN, a longer one, lock sooner, turn biometrics off) and keeps the team for a day of grace
+  (`LOCK.graceMs`, 24 hours from `at`). After that the team is closed on it: the shell does not show it (`go()` refuses,
+  `follow()` returns to the person's own Vdex) and a sheet says why with the same fix; once it keeps to the rule the
+  team opens again. **Closed means nothing flows** (review): while closed, the device's live socket is closed, its
+  pulls do nothing (`sync.js`, `x.shut`) and its outbox is held (`space.js` `shutCheck`, as at the app's own lock), so
+  no new record, message or key of the team reaches a device that does not keep to the rule (one with no PIN keeps the
+  team's copy under a stand-in key, and one locking "only when closed" keeps keys in memory). It asks only the rule
+  (GET keep, which says `lock` too: nothing of the team's data), every hour and when the person tries the switch; when
+  the rule no longer closes it (turned off, made looser, or new with a day of its own) the connection is made again and
+  the usual pull brings what it missed. A signed rule the server does not hold yet (the admin's own change, unsent)
+  closes nothing, or it would never be sent. The closed sheet, once put aside, is opened again only by the switch or
+  a new rule, not by each pull, so the person's own Vdex is theirs to use (spec 385). **Why a day:** someone mid-shoot when the admin turns it on is not shut out of the call sheet; a
+  day is short enough that the rule means something, and the fix is one screen. A device that joins after the grace
+  has none. A rule made less strict keeps its `at`; one made stricter starts a new day. **The day runs from the server's
+  clock** (review): the server stamps its own `at` when it first keeps a stricter rule (`op_push`, `lockAt` against the
+  rule it held) and says that one in each sync; a device goes by the later of it and the `at` the admin's device signed.
+  So a rule set offline (on a plane, sent a day later) or on an admin's clock that runs behind still gives every device
+  its whole day. Each device then counts against its own clock, which on a phone or computer kept by the network is
+  right to a few seconds. While in such a team, Settings
+  → Security refuses a change the rule does not allow (a longer wait, a shorter PIN, biometrics it does not allow,
+  removing the PIN) with a sentence (`logiHook('lock-set')`, answered by the shell), and says the team's rule
+  (`logiHook('lock-note')`). A change made outside Settings closes the team at once (no new grace).
+- **Each device's word** (`devlock-admin.js` `report`, `statusIn`; spec 384). An admin's or a member's device writes how
+  its lock stands into its own `dev:` record (`lock: { box }`): on, the wait, whether the PIN is long enough, what
+  unlocks it besides the PIN (`off`, `bound`, `kept`), whether that keeps to the rule and which rule (`at`). Never the
+  PIN and nothing secret. It is sealed (`keys.js` `sealFor`, a box for each device, at most `LOCK.boxes`, as a person's
+  days are in avail.js) for every admin's device and the person's own devices, so the rest of the team and the server
+  cannot read it. It is written only when it changed or who may read it changed, kept through a rename (`my.label`),
+  and taken back when the rule is off. A guest's or a freelancer's device writes no record to the team, so it says
+  nothing (Vdex holds it to the rule all the same). The admin's card lists each device's word, older words marked as
+  against an earlier rule, devices with no word ("on an older Vdex, or not opened since the rule") and **Remove this
+  device** (members.js `removeDevice`, the path that was there).
+- **What the vault covers of a team** (spec 382). The team's copy (IndexedDB `logi-team`: records, log, messages,
+  files, the outbox, and the device's own keys in `meta.device`) is sealed value by value at all times under
+  `lock.orgKey()`, made from the lock's data key (js/org/idb.js); a device with no PIN uses a stand-in key kept in the
+  database itself, which protects nothing at rest, and everything is sealed again under `orgKey()` at the first open
+  with a PIN: under a rule that is soon. What a team keeps in the browser's storage outside it is not secret (the
+  space mark, the server's status, the section, the ids of drafts waiting for a number, the rule) except the secret
+  of the person's calendar feed address (`vdex-org-feed:<team>`), which was in plain: B5d adds it to what the vault
+  seals while Vdex is locked, in the background or closed. Not covered: while Vdex is locked but open, the keys stay
+  in memory (as the person's own data key does), and a biometric key kept on the device (mode `device`) unlocks
+  without the PIN, which is why `bound` exists.
+- **What it is not.** The server cannot see a device's lock. The rule is kept by every device that runs a current
+  Vdex; a changed copy of the app can ignore it and write any word it likes. The admin's card and the privacy notice
+  say so. Disclosed in org-privacy.html (`t-lock`, `device-lock`; spec 80) and docs/organisations.md. Start-up: js/lock.js
+  grew by about 400 bytes (the two hooks; spec 133's lock.js budget says so); the shell's part is in `shell.js`, the rest
+  loads with `import()`. Cost: §16.3, "What B5d adds".
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -4345,6 +4649,10 @@ What B1's ideas add to these rows (recalculated 10 December 2026 with the same p
   themselves are Resend's: at most `ORG_DIGESTS_PER_DAY` a day for the whole service, which the owner sets with the
   Resend plan in mind (none until set).
 
+What B5c adds (16 December 2026): nothing on the server. Review copies of videos and smaller PDFs are made on the
+sender's device (§15.20); the server stores fewer sealed bytes, a file stays within 200 MiB, and the requests are the
+same, so every figure above stands.
+
 What B2's roles add (recalculated 10 December 2026 with the same prices; one team among a thousand):
 
 - **Shared bookings (idea 4, §13.7)**: each a counted request within the team's day, each sealed booking within the
@@ -4436,6 +4744,35 @@ What B4c adds (recalculated 12 December 2026 with the same prices; one team amon
   for addresses that are no feed is stopped after `FEED.missesHour` (20) in an hour in each running copy of the
   Worker; across copies the Cloudflare rate-limiting rule on `/org/*` bounds them.
 
+What B5a's client links add (recalculated 16 December 2026 with the same prices; one team among a thousand):
+**Client links (idea 18, §15.18)**: a link's making and each writing again is a counted request of the team's day (2
+rows read, 1 written), at most `CLINK.putsDay` (48) a link a day, and its changed files streamed to the bucket again
+(one class A operation each); a team keeps at most `CLINK.perTeam` (50) live links, `CLINK.trialTeam` (5) on its trial
+or unpaid, each snapshot at most `CLINK.snapBytes` (512 KiB) counted in the team's text quota and its files in the files
+quota, so the storage figures do not grow. The public address is not counted against the day, so it is bounded per
+link: at most `CLINK.getsHour` (120) reads an hour and `CLINK.getsDay` (1000) a day, snapshot and files together, each
+one Worker request, one object request (3 rows read; a snapshot's read writes one row, `views`), two log events and,
+for a file, one class B read; a requester whose proofs open nothing is stopped after `CLINK.missesHour` (20) in an
+hour in each running copy of the Worker. Usual +0.01 (3 links read 10 times a day, about 0.75); paid at its caps with
+50 links at their limits and every writing again sending 10 files about 47.75 (from about 40.30), against about 83 it
+pays; paid worst for writes about 73 (from about 65.64), against about 83; heavy worst for reads about 124 (from about
+115) and for writes about 775 (from about 766), against about 1,750; an unpaid team's 14-day life with its 5 links at
+their limits about 3.04 (from about 2.69). Most of the rise at the caps is the bucket's class A operations of files
+sent again (about 4.6), which only a team that re-publishes every link with ten changed files 48 times a day reaches.
+
+What B5d adds (recalculated 16 December 2026 with the same prices; one team among a thousand):
+
+- **The device lock rule (idea 11, §15.21)**: kept in the kv (`lock`), read once while the object is awake and kept in
+  memory; at worst one more row read for each object request. Every request carries `X-Org-Reads` (a header, nothing
+  stored) and a sync answer the rule (about 80 bytes). Each admin's and member's device writes its `dev:` record again
+  only when its lock or its readers change: an ordinary counted push within the day's write budget, at most
+  `LOCK.boxes` (60) sealed boxes, about 16 KB a device. Usual +0.00 (about 0.74); paid at its caps, every device
+  writing once a day, about 39.85 (from about 39.84), against about 83 it pays; heavy worst with 1,050 devices once a
+  day, for reads about 104.89 (from about 104.71), against about 1,750, and for writes about 755.72
+  (from about 755.53), against about 1,750; an unpaid team's 14-day life unchanged (about 2.50). A team's words hold
+  at most 16.4 MB with 1,050 devices. A device the rule closes stops polling and its socket (review) and asks the
+  rule once an hour (GET keep, one row read): fewer requests than before, not more; the figures stand.
+
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
 - **A room's unread count** is kept for each member and room (§9.4): a sync reads the kept counts (one row a room)
@@ -4450,6 +4787,20 @@ The two terms the final review found larger than what a team pays are bounded (X
   open sockets again) for 30 days, and so are their log events. With `head_sampling_rate` 1 each frame may still be a
   Workers Logs event; whether an object's `webSocketMessage` makes one is to be checked in the account's Workers Logs
   during the beta (the rate-limiting rule in front of the Worker counts requests, never frames).
+
+
+What B5b's shoot days' chats add (recalculated 16 December 2026 with the same prices; one team among a thousand;
+§15.19): **A chat for each shoot day (idea 12)** is a booking room like any other, its messages within the day's
+requests and the text quota. What the server does that it did not: each change in a day room moves its booking room's
+change counter too (one row written); a new message there looks up whether the room is there (two rows read), and a day
+room's first message or upload counts the booking's day rooms (a scan of the rooms, at most two rows a room), at most
+`UNIT.rooms`, 60, a booking; a freelancer's or guest's request that touches a day room reads their days once (at most
+`sharesPerMember` × `UNIT.rooms`, 12,000 rows, a few in practice); a share's days are written only when they change, each
+day an item of the day's write budget (`writesDay`), and read (at most 60 rows) when the share is put again. Usual +0.00
+(about 0.74); paid at its caps with every message in a day room and 10 freelancers on 50 bookings of 10 days +1.51
+(about 41, against about 83 it pays); paid worst with every freelancer at 200 shares of 60 days +8.41 (about 48, against
+about 83 it pays); heavy worst +36.72 for reads (about 141, against about 1,750 it pays) and +2.29 for writes (about 758,
+against about 1,750 it pays); an unpaid team's 14-day life adds nothing that shows.
 
 The weekly licence check (§10.13) adds, for each device, one row an hour it is used (`chk_seen`, its index a second
 row), one an hour for a desktop computer's install tag (`chk_dev`), and once a week the reading and deleting of the
@@ -6008,3 +6359,26 @@ forecast(db, { months, now })   // whatIf(db, span, w, opts)   report(db, kind, 
 TBUDGET, BUDGET_READS           // js/org/proto.js: the limits and the reads level (7) a new kind of Team Budget uses
 addCards(fn)                    // tbudget-ui.js: fn(team, el, ctx) draws a card into the section; also window 'tb-cards'
 ```
+
+### 25.28 `js/org/unit.js`, `js/org/unit-ui.js` and `cloudflare/org/unit.mjs` (B5b, §15.19)
+
+```js
+// js/org/proto.js
+UNIT                            // { rooms: 60 (day rooms a booking), idMax: 999, crew: 500 (crew ids a day) }
+DAY_ID                          // /^d[1-9][0-9]{0,2}$/
+roomOfDay(bookingRoom, id)      // → 'b.<key>.d2'
+dayOfRoom(room)                 // → { booking: 'b.<key>', day: 'd2' } | null
+// js/org/unit.js (no imports from the page; used by shell.js, shares.js, archive.js, unit-ui.js)
+days(b)                         // → [{ id, date, n, gone, crew }] lined up with the booking's dates (§15.19)
+roomOf(bookingRoom, day)        // crewOf(b, day) → crew ids on that day (the booking's crew where it names none)
+onSave(b, was)                  // the booking as it is saved, its unitDays lined up with its dates
+label(day, { long })            // → 'Day 2, Tue 12 Jan' | 'A deleted day, …'
+// js/org/unit-ui.js (loaded with import() when shown)
+dayList(team, b)                // → an element: each day's chat button with its unread, Who is on each day…
+openDay(team, b, day)           // the day's chat, its call time, place and weather pinned (chat.js open({ room, title, pin, shut }))
+pinOf(b, day)   whoSheet(team, b)   daysFor(team, b)
+// cloudflare/org/unit.mjs (methods of the Team object)
+inDay(me, room)   dayWith(room)   unitPut(mid, id, days, gone)   unitDrop(mid)   unitAll()   unitRoom(room)   unitRooms(bookingRoom)
+parentOf(room)   unitDaysOk(days, room)
+```
+
