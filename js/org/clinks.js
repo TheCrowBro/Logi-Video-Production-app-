@@ -104,6 +104,7 @@ export async function make(T, db, b, { parts, days = CLINK.days, passcode = '', 
   if (!mayMake(T)) throw new ApiError('forbidden', { status: 403 });
   if (parts.includes('money') && !T.can('money')) throw new ApiError('forbidden', { status: 403 });
   if (passcode && passcode.length < CLINK.passMin) throw Object.assign(new Error(`A passcode needs at least ${CLINK.passMin} characters.`), { said: true });
+  const room = roomFor(T, b); if (!room) throw Object.assign(new Error('This booking has not reached the team’s server yet: try again once it has synced.'), { said: true });
   const cid = b64u.enc(random(16)), key = b64u.enc(random(32)), d = await derive({ tid: T.tid, cid, key, passcode, rounds: CLINK.pbkdf });
   const sealed = [], boxes = [];
   const chosen = parts.includes('files') ? files.slice(0, CLINK.files) : [];
@@ -112,7 +113,7 @@ export async function make(T, db, b, { parts, days = CLINK.days, passcode = '', 
   const meta = { v: 1, cid, key, enc: b64u.enc(d.enc), pass: !!passcode, bid: b.id, parts: ps, keep: !!keep, files: sealed };
   const content = contentOf(T, db, b, meta);
   const exp = Date.now() + Math.min(Math.max(1, days), CLINK.maxDays) * DAY;
-  const r = await T._.req('clinks', { body: { do: 'make', cid, ph: await proofHash(d.proof), pass: !!passcode, money: ps.includes('money'), parts: ps, room: roomFor(T, b), exp, ct: await sealSnapshot({ enc: d.enc, tid: T.tid, cid, content }), mk: await sealMeta(T, cid, { ...meta, h: JSON.stringify({ ...content, made: 0 }).length + ':' + await hashText(JSON.stringify({ ...content, made: 0 })) }), fsizes: sealed.map(s => s.sealed) } });
+  const r = await T._.req('clinks', { body: { do: 'make', cid, ph: await proofHash(d.proof), pass: !!passcode, money: ps.includes('money'), parts: ps, room, exp, ct: await sealSnapshot({ enc: d.enc, tid: T.tid, cid, content }), mk: await sealMeta(T, cid, { ...meta, h: JSON.stringify({ ...content, made: 0 }).length + ':' + await hashText(JSON.stringify({ ...content, made: 0 })) }), fsizes: sealed.map(s => s.sealed) } });
   for (let i = 0; i < boxes.length; i++) await T._.req('clinkFile', { params: { cid, i }, bytes: boxes[i], method: 'PUT' });
   if (keep) keepOn(T);
   return { link: r.link, meta };

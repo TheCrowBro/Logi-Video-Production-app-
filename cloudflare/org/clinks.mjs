@@ -67,6 +67,12 @@ export const clinkOps = {
     const tid = this.tid, env = this.env;
     this.state.waitUntil(Promise.all(rows.map(r => removePrefix(env, clinkPrefix(tid, r.cid)).catch(() => {}))));
   },
+  // Is `room` a booking the server holds: its record there, not deleted (a tombstone) and not archived? A link is of one.
+  clinkRoomLive(room) {
+    if (!ROOM.test(String(room))) return false;
+    const r = this.one("SELECT f FROM recs WHERE s = 'bookings' AND k = ?", String(room).slice(2));
+    return !!r && !(r.f & 1) && !this.archived(String(room));
+  },
   // Links that are over: ended, or whose maker may no longer keep them. Looked at on every road to the links.
   clinkSweep() {
     this.clinkTable();
@@ -92,7 +98,7 @@ export const clinkOps = {
     if (b.do !== 'make' && b.do !== 'put') refuse('bad-request');
     const t = now(), keys = ['do', 'cid', 'ph', 'pass', 'money', 'parts', 'room', 'exp', 'ct', 'mk', 'fsizes'];
     if (Object.keys(b).some(k => !keys.includes(k)) || !ID.test(String(b.cid)) || typeof b.money !== 'boolean' || !partsOk(b.parts) || !sizesOk(b.fsizes)
-      || !isInt(b.exp) || !sealedOk(b.ct, limit('clinkSnapBytes', CLINK.snapBytes)) || !sealedOk(b.mk, CLINK.metaSealed) || (b.room !== '' && !ROOM.test(String(b.room)))) refuse('bad-request');
+      || !isInt(b.exp) || !sealedOk(b.ct, limit('clinkSnapBytes', CLINK.snapBytes)) || !sealedOk(b.mk, CLINK.metaSealed) || !ROOM.test(String(b.room))) refuse('bad-request'); // (a link is of one booking: its room, always)
     if (b.money !== b.parts.includes('money') || b.fsizes.length !== 0 !== b.parts.includes('files')) refuse('bad-request');
     if (b.exp <= t || b.exp > t + limit('clinkMaxDays', CLINK.maxDays) * DAY + 5 * 60e3) refuse('bad-request', { why: 'exp' });
     if (!mayShare(me.st, me.mid, b.money)) refuse('forbidden');
@@ -101,8 +107,9 @@ export const clinkOps = {
     if (b.do === 'make') {
       if (!PH.test(String(b.ph)) || typeof b.pass !== 'boolean') refuse('bad-request');
       if (this.clinkRow(b.cid)) refuse('conflict');
+      if (!this.clinkRoomLive(b.room)) refuse('not-found', { why: 'booking' }); // (a room that is no booking here: so no cap is got round)
       if (this.one('SELECT COUNT(*) AS n FROM clinks').n >= teamCap()) refuse('links-full', { why: 'team' });
-      if (b.room && this.one('SELECT COUNT(*) AS n FROM clinks WHERE room = ?', b.room).n >= limit('clinkPerBooking', CLINK.perBooking)) refuse('links-full', { why: 'booking' });
+      if (this.one('SELECT COUNT(*) AS n FROM clinks WHERE room = ?', b.room).n >= limit('clinkPerBooking', CLINK.perBooking)) refuse('links-full', { why: 'booking' });
       if (this.usage().text + b.ct.length > limit('quotaText', quota.text)) refuse('quota-text');
       this.sql.exec('INSERT INTO clinks (' + COLS + ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.cid, me.mid, t, t, b.exp, b.ph, b.pass ? 1 : 0, b.money ? 1 : 0, JSON.stringify(b.parts), b.room, JSON.stringify(b.fsizes), '{}', b.ct.length, 0, b.mk, b.ct, dayOf(t), 1, null);
       this.addUsage(b.ct.length, 0);

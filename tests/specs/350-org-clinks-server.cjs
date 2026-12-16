@@ -17,7 +17,6 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
 const b64 = buf => Buffer.from(buf).toString('base64url');
 const rid = () => b64(crypto.randomBytes(16));
 const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proof v1\n' + proof).digest());
-const ROOM = 'b.' + 'R'.repeat(22), ROOM2 = 'b.' + 'S'.repeat(22);
 
 (async () => {
   let org = null;
@@ -28,6 +27,10 @@ const ROOM = 'b.' + 'R'.repeat(22), ROOM2 = 'b.' + 'S'.repeat(22);
     const T = '/t/' + ada.tid;
     const member = async (email, pages) => { const inv = await ada.invite(email, pages, { mail: false }), p = await org.person(email); await p.signIn('join'); await p.join(ada.tid, inv.mid); await ada.sync(); await ada.admit(p.req, 'admin'); await p.joined(); await p.sync(); return p; };
     const bea = await member('bea.cl@example.com', ['bookings']), cy = await member('cy.cl@example.com', ['crew']), dee = await member('dee.cl@example.com', ['bookings', 'money']);
+    // Bookings on the server (a link's room is a booking's: the server knows its record, and that it is not deleted).
+    const bk = async id => 'b.' + (await ada.push('booking:' + id, { id, title: 'TEAM-SECRET ' + id, date: '2031-01-01' })).item.k;
+    const ROOM = await bk('r1'), ROOM2 = await bk('r2'), pool = []; for (let i = 0; i < 12; i++) pool.push(await bk('p' + i));
+    const fresh = () => pool.shift();
     const link = (o = {}) => { const proof = o.proof || b64(crypto.randomBytes(32)), cid = o.cid || rid(); return { proof, cid, body: { do: 'make', cid, ph: ph(proof), pass: !!o.pass, money: !!o.money, parts: o.parts || ['schedule', 'location', ...(o.money ? ['money'] : []), ...(o.fsizes && o.fsizes.length ? ['files'] : [])], room: o.room === undefined ? ROOM : o.room, exp: org.now() + (o.days || 30) * 86400e3, ct: o.ct || 'SEALED-' + 'x'.repeat(200), mk: 'MK-sealed', fsizes: o.fsizes || [] } }; };
     const read = (l, proof = l.proof, ip = '10.66.0.' + (1 + Math.floor(Math.random() * 200)), i) => org.fetch('/org/c/' + ada.tid + '/' + l.cid + (i === undefined ? '' : '/' + i), { ip, headers: proof === null ? {} : { 'X-Vdex-Proof': proof }, raw: i !== undefined });
 
@@ -45,6 +48,8 @@ const ROOM = 'b.' + 'R'.repeat(22), ROOM2 = 'b.' + 'S'.repeat(22);
     ok('Money only by someone who holds Money', noMoney.status === 403 && withMoney.status === 200, J([noMoney, withMoney.status]));
     const bad = await Promise.all([link({ days: 500 }).body, { ...link().body, parts: ['schedule', 'secrets'] }, { ...link().body, money: true }, { ...link().body, extra: 1 }, { ...link().body, cid: 'short' }, { ...link().body, fsizes: [100] }].map(b => bea.api('POST', T + '/clinks', b)));
     ok('refused: an end past the most days, a part that is none, money not ticked, a field that is none, a bad id, files not ticked', bad.every(x => x.status === 400), J(bad.map(x => x.status)));
+    const noRoom = await bea.api('POST', T + '/clinks', { ...link().body, room: '' }), notBooking = await bea.api('POST', T + '/clinks', link({ room: 'b.' + 'Q'.repeat(22) }).body);
+    ok('a link is of a booking: refused without its room (bad-request), and for a room that is no booking on the server (not-found)', noRoom.status === 400 && notBooking.status === 404, J([noRoom, notBooking]));
     const dup = await bea.api('POST', T + '/clinks', { ...link().body, cid: L1.cid });
     ok('an id already taken is refused (conflict)', dup.status === 409, J(dup));
 
@@ -60,7 +65,7 @@ const ROOM = 'b.' + 'R'.repeat(22), ROOM2 = 'b.' + 'S'.repeat(22);
     ok('a requester whose proofs open nothing is stopped after a few in an hour', miss.status === 429, miss.status);
 
     /* ---- a passcode: tries counted per link, then none ---- */
-    const P = link({ pass: true, room: '' }); await bea.api('POST', T + '/clinks', P.body);
+    const P = link({ pass: true, room: fresh() }); await bea.api('POST', T + '/clinks', P.body);
     const tries = []; for (let i = 0; i < 3; i++) tries.push((await read(P, b64(crypto.randomBytes(32)), '10.68.' + i + '.1')).status);
     const after = await read(P, P.proof, '10.68.9.1');
     ok('a wrong passcode is answered as any wrong proof (not-found); after the hour\'s tries even the right one waits (busy), whoever asks', tries.every(s => s === 404) && after.status === 429 && after.body.retry > 0, J([tries, after]));
@@ -72,10 +77,10 @@ const ROOM = 'b.' + 'R'.repeat(22), ROOM2 = 'b.' + 'S'.repeat(22);
     const L3 = link(), L4 = link();
     const third = await bea.api('POST', T + '/clinks', L3.body), fourthBooking = await bea.api('POST', T + '/clinks', L4.body);
     ok('at most so many links a booking (links-full)', third.status === 200 && fourthBooking.status === 409 && fourthBooking.body.error === 'links-full' && fourthBooking.body.why === 'booking', J([third.status, fourthBooking]));
-    const fifthOk = await bea.api('POST', T + '/clinks', link({ room: '' }).body), fifth = await bea.api('POST', T + '/clinks', link({ room: '' }).body);
+    const fifthOk = await bea.api('POST', T + '/clinks', link({ room: fresh() }).body), fifth = await bea.api('POST', T + '/clinks', link({ room: fresh() }).body);
     ok('…and so many a team', fifthOk.status === 200 && fifth.status === 409 && fifth.body.why === 'team', J(fifth));
     await org.set({ limits: { clinkPerTeam: 50 } });
-    const trialSixth = await bea.api('POST', T + '/clinks', link({ room: '' }).body);
+    const trialSixth = await bea.api('POST', T + '/clinks', link({ room: fresh() }).body);
     await org.set({ limits: { clinkPerTeam: 5 } });
     ok('…and a team on its trial (or unpaid) has the smaller cap, CLINK.trialTeam (an outsider\'s trial cannot make 50 links to be read)', trialSixth.status === 409 && trialSixth.body.why === 'team', J(trialSixth));
 
@@ -90,7 +95,7 @@ const ROOM = 'b.' + 'R'.repeat(22), ROOM2 = 'b.' + 'S'.repeat(22);
 
     /* ---- files ---- */
     await bea.api('POST', T + '/clinks', { do: 'revoke', cid: L1.cid }); await bea.api('POST', T + '/clinks', { do: 'revoke', cid: P.cid });
-    const F = link({ fsizes: [100, 50], room: '' }); const fm = await bea.api('POST', T + '/clinks', F.body);
+    const F = link({ fsizes: [100, 50], room: fresh() }); const fm = await bea.api('POST', T + '/clinks', F.body);
     const u0 = (await org.peek({ team: ada.tid })).usage.files;
     const badSize = await bea.api('PUT', T + '/clinks/' + F.cid + '/0', Buffer.alloc(99, 1), { headers: { 'Content-Type': 'application/octet-stream' } });
     const notMaker = await ada.api('PUT', T + '/clinks/' + F.cid + '/0', Buffer.alloc(100, 1), { headers: { 'Content-Type': 'application/octet-stream' } });
@@ -107,10 +112,10 @@ const ROOM = 'b.' + 'R'.repeat(22), ROOM2 = 'b.' + 'S'.repeat(22);
     ok('revoked: its files leave the bucket and the team\'s storage', J(before).includes(F.cid) && !J(afterRev).includes(F.cid) && u2 === u0, J([before, afterRev, u2, u0]));
 
     /* ---- the end of a link, its maker, a read-only team ---- */
-    const E = link({ days: 2, room: '' }); await bea.api('POST', T + '/clinks', E.body);
-    const R = link({ room: '' }); await bea.api('POST', T + '/clinks', R.body);
+    const E = link({ days: 2, room: fresh() }); await bea.api('POST', T + '/clinks', E.body);
+    const R = link({ room: fresh() }); await bea.api('POST', T + '/clinks', R.body);
     await org.hooks({ mayWrite: 'read-only' });
-    const frozenMake = await dee.api('POST', T + '/clinks', link({ room: '' }).body), frozenRead = await read(R, R.proof, '10.71.0.1'), frozenRevoke = await dee.api('GET', T + '/clinks');
+    const frozenMake = await dee.api('POST', T + '/clinks', link({ room: fresh() }).body), frozenRead = await read(R, R.proof, '10.71.0.1'), frozenRevoke = await dee.api('GET', T + '/clinks');
     ok('a read-only team: no link made or written, but its links are still served (frozen)', frozenMake.status === 402 && frozenRead.status === 200 && frozenRevoke.status === 200, J([frozenMake, frozenRead.status]));
     await org.hooks({ reset: true });
     await org.skew(3 * 86400e3); for (const p of [ada, bea, cy, dee]) await p.signIn('join');
