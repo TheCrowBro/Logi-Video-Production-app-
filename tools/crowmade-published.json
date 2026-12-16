@@ -1,6 +1,6 @@
 {
-  "commit": "88d7957e6a23a218bd561c0455773ce9147771b7",
-  "at": "2026-12-15T08:14:56.357Z",
+  "commit": "9ad6b689c48d8d3f97e20c90b1cd2940f175442e",
+  "at": "2026-12-16T20:21:15.564Z",
   "files": {
     "_redirects": "4901426eab1699939661c36735d9e72977ca4aed94661427d7a4736dd3fc1abe",
     "budget/f/01-safe-to-spend.jpg": "886402974ee7ece6bad2617feafe784d0b33eb105ee55d7fdbd7c5def9d7120f",
@@ -38,7 +38,7 @@
     "game-server/f/08-valheim-extras.jpg": "64743034f17739195dc94a446638571e62eae542177d8e563c14ebeb393a7045",
     "game-server/f/09-looks-after-itself.jpg": "c1c4c5c3876589ee16f34d7593d2e888b42be697e1db988f9f1e5813f9cd76f0",
     "game-server/icon.png": "38a8b27c930244307e76d54ee652f6bbd7aca15e1a26beec64f535a846c40bf0",
-    "game-server/index.html": "df3f714a1d878c2508dbe7133af59436da9ebce60e10d80ceb43351e353be8c7",
+    "game-server/index.html": "28f7016ba0506ceaa206ec8578be13ae707fd252f48b9033ad448bb2c23d5209",
     "game-server/shot-home.jpg": "b556734cbcd5d7609d276bce88342268972d39e4f66d832084dab90fd98130d4",
     "game-server/shot-players.jpg": "226eee2563dd6273adcb4d54aa06a8a004e9564f7f674a821fbd4f2217bcb520",
     "game-server/shot-stats.jpg": "f19e9d1a9103f843e1b145bd34cf2d214fbe4e52a840b40889c34e0959462ec1",
