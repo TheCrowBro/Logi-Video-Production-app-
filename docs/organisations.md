@@ -505,8 +505,8 @@ they wait for it to open.
   deliverables, notes, files from the booking's chat, and money only for someone with Money; never crew pay rates).
   The link holds its own key after the `#`, so the server keeps only a sealed copy; a passcode is optional. A link
   lasts 30 days unless changed (at most 180), can be written again or kept up to date by the maker's device, and the
-  maker or an admin can revoke it at once. It is deleted when the maker leaves or is removed, and stops being
-  changeable while the team is read-only. A paid team has at most 50 live links (5 on a trial), 5 a booking; each
+  maker or an admin can revoke it at once. It is deleted when the maker leaves or is removed, or when its booking is
+  deleted or archived, and stops being changeable while the team is read-only. A paid team has at most 50 live links (5 on a trial), 5 a booking; each
   is read at most 120 times an hour and 1,000 a day. Anyone with a link can pass it on: the terms make the team
   responsible for whom it gives links to.
 - **Budget** (on the team's drum after Bookings, for those with Money; the team's sections are in alphabetical order, as your own are): the team's money in one place, worked out on

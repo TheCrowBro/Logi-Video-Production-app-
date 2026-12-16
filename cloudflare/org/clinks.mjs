@@ -77,7 +77,12 @@ export const clinkOps = {
   clinkSweep() {
     this.clinkTable();
     const st = this.log(), t = now();
-    this.clinkDrop(this.all('SELECT ' + COLS + ' FROM clinks').filter(r => r.exp <= t || !mayShare(st, r.mid, !!r.money)));
+    this.clinkDrop(this.all('SELECT ' + COLS + ' FROM clinks').filter(r => r.exp <= t || !mayShare(st, r.mid, !!r.money) || !this.clinkRoomLive(r.room)));
+  },
+  // A booking deleted (its record's tombstone taken) or archived: its links go with it, at once (team.mjs op_push, op_archive).
+  clinkRoomGone(rooms) {
+    if (!rooms.length) return; this.clinkTable();
+    this.clinkDrop(rooms.flatMap(room => this.all('SELECT ' + COLS + ' FROM clinks WHERE room = ?', room)));
   },
   // GET /t/:t/clinks → { links }: an admin sees every link of the team, a member with the Bookings key every link too (on
   // the booking they are shown with), each with who made it, when, what it shows, when it ends and how often it was read.
@@ -161,7 +166,7 @@ export const clinkOps = {
     this.clinkTable();
     const r = this.clinkRow(b.cid); if (!r) refuse('not-found');
     const t = now();
-    if (r.exp <= t || !mayShare(st, r.mid, !!r.money)) { this.clinkDrop([r]); refuse('not-found'); }
+    if (r.exp <= t || !mayShare(st, r.mid, !!r.money) || !this.clinkRoomLive(r.room)) { this.clinkDrop([r]); refuse('not-found'); }
     const tries = json(r.tries, null) || {}, hour = Math.floor(t / HOUR), day = dayOf(t);
     if (tries.d !== day) { tries.d = day; tries.dn = 0; }
     if (tries.h !== hour) { tries.h = hour; tries.hn = 0; }

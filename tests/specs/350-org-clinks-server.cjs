@@ -28,7 +28,7 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     const member = async (email, pages) => { const inv = await ada.invite(email, pages, { mail: false }), p = await org.person(email); await p.signIn('join'); await p.join(ada.tid, inv.mid); await ada.sync(); await ada.admit(p.req, 'admin'); await p.joined(); await p.sync(); return p; };
     const bea = await member('bea.cl@example.com', ['bookings']), cy = await member('cy.cl@example.com', ['crew']), dee = await member('dee.cl@example.com', ['bookings', 'money']);
     // Bookings on the server (a link's room is a booking's: the server knows its record, and that it is not deleted).
-    const bk = async id => 'b.' + (await ada.push('booking:' + id, { id, title: 'TEAM-SECRET ' + id, date: '2031-01-01' })).item.k;
+    const idOf = {}, bk = async id => { const room = 'b.' + (await ada.push('booking:' + id, { id, title: 'TEAM-SECRET ' + id, date: '2031-01-01' })).item.k; idOf[room] = id; return room; };
     const ROOM = await bk('r1'), ROOM2 = await bk('r2'), pool = []; for (let i = 0; i < 12; i++) pool.push(await bk('p' + i));
     const fresh = () => pool.shift();
     const link = (o = {}) => { const proof = o.proof || b64(crypto.randomBytes(32)), cid = o.cid || rid(); return { proof, cid, body: { do: 'make', cid, ph: ph(proof), pass: !!o.pass, money: !!o.money, parts: o.parts || ['schedule', 'location', ...(o.money ? ['money'] : []), ...(o.fsizes && o.fsizes.length ? ['files'] : [])], room: o.room === undefined ? ROOM : o.room, exp: org.now() + (o.days || 30) * 86400e3, ct: o.ct || 'SEALED-' + 'x'.repeat(200), mk: 'MK-sealed', fsizes: o.fsizes || [] } }; };
@@ -110,6 +110,19 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     await bea.api('POST', T + '/clinks', { do: 'revoke', cid: F.cid }); await new Promise(res => setTimeout(res, 300));
     const afterRev = await keysOf(), u2 = (await org.peek({ team: ada.tid })).usage.files;
     ok('revoked: its files leave the bucket and the team\'s storage', J(before).includes(F.cid) && !J(afterRev).includes(F.cid) && u2 === u0, J([before, afterRev, u2, u0]));
+
+    /* ---- its booking deleted or archived ---- */
+    const Droom = fresh(), D = link({ room: Droom }), Aroom = fresh(), A = link({ room: Aroom });
+    await bea.api('POST', T + '/clinks', D.body); await bea.api('POST', T + '/clinks', A.body);
+    const n0 = (await org.peek({ team: ada.tid })).count.clinks, t0 = (await org.peek({ team: ada.tid })).usage.text;
+    const del = await ada.push('booking:' + idOf[Droom], null, { gone: true });
+    const n1 = (await org.peek({ team: ada.tid })).count.clinks, t1 = (await org.peek({ team: ada.tid })).usage.text, dRead = await read(D, D.proof, '10.72.0.1');
+    ok('its booking deleted (the record\'s tombstone): the link is deleted with it, at once, and its bytes freed; the address opens nothing', del.result && del.result.ok && 'b.' + del.item.k === Droom && n1 === n0 - 1 && t0 - t1 >= D.body.ct.length && dRead.status === 404, J([del.result, n0, n1, t0, t1, dRead.status]));
+    const ab = { k: Aroom.slice(2), how: 'device', size: 10, at: org.now(), v: 0, keys: [await org.K.keys.blindOf(ada.ring.bookings.blind, 'arch:' + idOf[Aroom])] };
+    const nA = (await org.peek({ team: ada.tid })).count.clinks;
+    const arc = await ada.api('POST', T + '/archive', { ...ab, sig: await ada.dev.sign('archive', { t: ada.tid, ...ab }) });
+    const n2 = (await org.peek({ team: ada.tid })).count.clinks, aRead = await read(A, A.proof, '10.72.0.2');
+    ok('its booking archived: the link is deleted with it, at once', arc.status === 200 && n2 === nA - 1 && aRead.status === 404 && !(await ada.api('GET', T + '/clinks')).body.links.some(l => l.cid === A.cid), J([arc, n2, aRead.status]));
 
     /* ---- the end of a link, its maker, a read-only team ---- */
     const E = link({ days: 2, room: fresh() }); await bea.api('POST', T + '/clinks', E.body);

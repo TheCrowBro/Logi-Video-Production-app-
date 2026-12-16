@@ -4276,7 +4276,11 @@ link's `#fragment`, which no browser sends to a server.
   maker leaves, is removed or their guest time ends: their links are deleted at once (`clinkForget(this, mid)`),
   because the key is sealed only to their devices, so no admin could write them again, and someone who has left
   should not keep a page of the team's open to outsiders. When the team is deleted (`clinkForget(this)`, the
-  files with the team's prefix). While the team is read-only (unpaid, or over its seats) links are frozen: they can
+  files with the team's prefix). When its booking is deleted (its record's tombstone taken by `op_push`) or archived
+  (`op_archive`): `clinkRoomGone()` deletes its links at once, and every sweep and read also drops a link whose room
+  is no longer a live booking (`clinkRoomLive()`: the record there, not a tombstone, not archived), so a cancelled
+  shoot's page never outlives it. A link is always of a booking the server holds: `make` refuses a room that is none
+  (so the per-booking cap cannot be got round). While the team is read-only (unpaid, or over its seats) links are frozen: they can
   still be opened until they run out, and revoked, but none can be made or written again (`mayWrite`).
 - **Older Vdex.** Nothing here is a record or a message: older builds never see a link, so none can refuse one.
 - **Start-up.** Nothing is loaded until the button or card is used, or the device keeps a link up to date; the

@@ -901,7 +901,7 @@ export class Team {
     const d = this.daily(), q = hooks.quota(this.face()).requestsDay, wire = Math.ceil(items.reduce((n, it) => n + (isObj(it) && typeof it.ct === 'string' ? it.ct.length : 0), 0) * 3 / 4);
     if ((d.w || 0) + items.length > limit('writesDay', q * LIMITS.writesPerRequest) || (d.wb || 0) + wire > limit('writeBytesDay', q * LIMITS.writeBytesPerRequest)) refuse('busy-day', { why: 'writes', retry: untilTomorrow() }); // (`why`: the Worker does not hold the device back for it: a smaller push may fit)
     d.w = (d.w || 0) + items.length; d.wb = (d.wb || 0) + wire;
-    const results = [], scopes = new Set(), c0 = this.counter(); let delta = 0, bytes = 0, floor = this.floor();
+    const results = [], scopes = new Set(), c0 = this.counter(), clinkGone = []; let delta = 0, bytes = 0, floor = this.floor();
     // Every item taken has a number of its own, as before; the counter's row (and what the team holds) is written once
     // for the request, with the records, in one transaction: all of it is kept or none of it.
     try { this.state.storage.transactionSync(() => {
@@ -927,6 +927,7 @@ export class Team {
         if (me.admin && it.s === 'team' && it.floor !== undefined && it.floor !== floor) { floor = this.fl = it.floor; this.put('floor', floor || null); } // (an admin's team:main names the level its rule needs: §15.15)
         if (me.admin && it.s === 'team' && typeof it.own === 'string' && me.st.members[it.own] && me.st.members[it.own].role === 'freelancer' && me.st.members[it.own].state !== 'gone') fownGive(this, it.k, it.own); // (an admin's write of a freelancer's days: theirs, B4b review)
         delta += ct.length - (cur ? cur.size : 0); scopes.add(it.s);
+        if (it.s === 'bookings' && (it.f & 1)) clinkGone.push('b.' + it.k); // (a booking deleted: its client links go, B5a)
         results.push({ ok: true, c });
       } catch (e) { if (!(e instanceof Refusal)) throw e; results.push({ error: e.code, ...e.extra }); }
     }
@@ -934,6 +935,7 @@ export class Team {
     if (delta) this.addUsage(delta, 0);
     }); } catch (e) { this.c = c0; this.use = undefined; this.fl = undefined; throw e; }   // nothing was kept: the numbers are as they were (the floor's row with them)
     if (scopes.size) { const c = this.counter(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did && a.scopes.some(s => scopes.has(s))); }
+    this.clinkRoomGone(clinkGone); // (B5a: clinks.mjs)
     this.actTake(b.act, results, me.did, items); // its activity entry, if it brought one, and what it took (activity.mjs)
     return { results };
   }
@@ -1156,6 +1158,7 @@ export class Team {
       keepNotes(this, b.k, b.keys, t);
     });
     this.addUsage(-text, -files);
+    this.clinkRoomGone([room]); // (its client links go with it: B5a, clinks.mjs)
     for (const fid of fids) await removeFile(this.env, this.tid, fid);
     const c = this.changed(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did);
     this.actTake(b.act, null, me.did); // its activity entry (activity.mjs)

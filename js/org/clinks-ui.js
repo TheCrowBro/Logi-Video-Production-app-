@@ -116,7 +116,7 @@ export function card(el, T) {
   const draw = async () => {
     let r; try { r = await list(T); } catch { if (!dead) el.replaceChildren(); return; }
     const links = await rows(T, r.links || []); if (dead) return;
-    const titleOf = l => { const b = (store.db.bookings || []).find(x => x && roomOf(T, x) === l.room); return b ? b.title || 'A booking' : 'A booking you cannot see'; };
+    const titleOf = l => { const b = (store.db.bookings || []).find(x => x && roomOf(T, x) === l.room); return b ? b.title || 'A booking' : 'A booking not on this device'; };   // (a deleted or archived booking's links are gone with it: the server deletes them)
     const stale2 = [];
     el.replaceChildren(h('section', { class: 'card org-card org-clinks', 'aria-labelledby': 'org-clinks-h' },
       h('h2', { id: 'org-clinks-h' }, 'Client links'),
