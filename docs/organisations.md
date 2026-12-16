@@ -499,6 +499,16 @@ they wait for it to open.
   team**): every feed is then deleted from the team's server at once, no one can turn one on, and each person's card
   says the team's admin has turned calendar links off. Allow them again and each person may turn theirs on again;
   none comes back by itself.
+- **Client links** (a booking's page, **Client links**; and a card on the Team page): a read-only page of one booking
+  for a client, an agency or a venue, opened in any browser with no Vdex account. Only admins and members with
+  Bookings make them; they tick what it shows (schedule, place, crew, crew phone numbers and emails, call sheet,
+  deliverables, notes, files from the booking's chat, and money only for someone with Money; never crew pay rates).
+  The link holds its own key after the `#`, so the server keeps only a sealed copy; a passcode is optional. A link
+  lasts 30 days unless changed (at most 180), can be written again or kept up to date by the maker's device, and the
+  maker or an admin can revoke it at once. It is deleted when the maker leaves or is removed, and stops being
+  changeable while the team is read-only. A paid team has at most 50 live links (5 on a trial), 5 a booking; each
+  is read at most 120 times an hour and 1,000 a day. Anyone with a link can pass it on: the terms make the team
+  responsible for whom it gives links to.
 - **Budget** (on the team's drum after Bookings, for those with Money; the team's sections are in alphabetical order, as your own are): the team's money in one place, worked out on
   each device (the server never sees an amount). An admin sets the team's tax region in **Finance settings** (US states
   and DC, the UK with Scotland apart, the EU's 27, Canada, Australia) and the **buffer**, 2 percentage points unless

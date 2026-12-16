@@ -4221,6 +4221,69 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
   stored there beyond records, and a freelancer's claims count in the `fown` rows they already have (at most 200), so
   §16.3 does not change.
 
+### 15.18 Client share links (B5a, idea 18)
+
+A read-only page of one booking for people outside the team (a client, an agency, a venue), with no Vdex account and
+nothing to install. Sealed like the rest: the server keeps a sealed snapshot it cannot open, and the key is only in the
+link's `#fragment`, which no browser sends to a server.
+
+- **Who.** An admin, or a member with Bookings (`clinks.js` `mayMake`, the server's `mayShare`); never a freelancer or a
+  guest. Money is offered, and accepted by the server, only from someone with Money (`money` must equal whether
+  `parts` holds `'money'`, and `mayShare` checks the maker's scopes again on every read). Crew pay rates, hires, budget
+  lines and anything not ticked are never in a snapshot: `snapshotOf()` builds it from a list of fields, not by copying
+  the booking and leaving things out.
+- **What it shows.** The maker ticks parts (`CLINK.parts`): schedule and call times, location, crew (names, roles,
+  calls), crew contacts (phone and email, only with crew), call sheet, deliverables, notes, files chosen from the
+  booking's chat, money (quote and invoice amounts). Defaults are schedule and location.
+- **The key.** `#<tid>.<cid>.<key>[.p]`: `cid` is 128 random bits (22 characters), `key` 256 (43). A passcode
+  (`.p`, at least `CLINK.passMin` characters) is stretched with PBKDF2 (`CLINK.pbkdf`, 310,000 rounds, salted with the
+  team and link) and joined to the key before HKDF, which gives the sealing key and a proof key. The page sends only
+  `proof = HMAC(proofKey, 'proof|tid|cid')`; the server keeps `SHA-256` of it (`ph`) and compares in constant time
+  (`same`). So the server cannot open the snapshot, and a guess at the passcode costs PBKDF2 on the guesser's side
+  plus a request the server counts.
+- **On the server (`cloudflare/org/clinks.mjs`, the team's object, table `clinks`).** Routes: `GET/POST
+  /org/t/:t/clinks` (`{ do: 'make' | 'put' | 'revoke' }`), `PUT /org/t/:t/clinks/:cid/:i` (a chosen file, sealed under
+  its own key and nonce listed inside the snapshot, streamed to the bucket under the team's prefix), and the public
+  `GET /org/c/:t/:cid` and `/org/c/:t/:cid/:i`. A wrong proof answers `not-found`, the same as no link (no oracle); on a
+  passcode link it also counts against the link's tries (`CLINK.triesHour` 5, `triesDay` 20), after which even the
+  right proof waits (`busy`). A requester whose proofs open nothing is stopped after `CLINK.missesHour` in an hour; each
+  link is read at most `CLINK.getsHour` and `getsDay` times. Answers carry `no-store`, `nosniff`, `no-referrer`,
+  `noindex`, `Cross-Origin-Resource-Policy: same-origin` and `frame-ancestors 'none'`; a file is always
+  `application/octet-stream` with `attachment`. `views` is a count only. Caps: `CLINK.perTeam` (50) live links,
+  `CLINK.trialTeam` (5) on a trial or unpaid team, `perBooking` (5), a snapshot `snapBytes` (512 KiB, in the text
+  quota), `files` (10) of at most `fileBytes` (25 MiB) and `linkBytes` (100 MiB) a link (in the files quota),
+  `putsDay` (48) writings a link a day, expiry `days` (30) by default and `maxDays` (180) at most.
+- **The page (`client.html`, `js/org/client-page.js`, `js/org/client.css`).** No manifest, no service worker, no
+  install prompt; `<meta name="robots" content="noindex, nofollow">`, `referrer` `no-referrer`, and a CSP of
+  `default-src 'none'` with only `'self'` scripts, styles and connections and `blob:` images; the stage adds
+  `Referrer-Policy`, `X-Robots-Tag` and `Cross-Origin-Opener-Policy` headers (`tools/stage-site.mjs`). It reads the
+  fragment, asks for the passcode when the link has one, opens the snapshot and draws it with `textContent` only.
+  Images (JPEG, PNG, WebP, GIF, AVIF, by the type sealed inside the snapshot) are shown from `blob:` addresses; every
+  other file, SVG included, is offered only as a download. Framed by another page, it hides itself. Errors say only
+  that the link is not there, ran out or was revoked.
+- **Keeping it.** The maker's own note of each link (`mk`: the key, the passcode, what was ticked, the files) is
+  sealed to their devices (`sealFor`), so only they can write the link again (`put`: a new snapshot at the same address;
+  files whose size changed go from the bucket and are sent again). "Keep up to date" (`kept()`, this device's
+  storage `vdex-org-clinks:<tid>`) starts `watch()` from the shell while the team is open: every `CLINK.keepEvery`
+  (10 minutes) and after a sync it compares the snapshot it would make with the one it made (`stale()`) and writes it
+  again only if it differs, and only if this device's person may still make it (Money again for money).
+- **Where they are listed.** The booking's page (team only: the shell's `logiHook('booking')`, a **Client links**
+  button that loads `js/org/clinks-ui.js`) lists that booking's links and makes new ones, with a tick "I understand
+  anyone with the link can see what it shows" before a link is made; the Team page's **Client links** card lists the
+  team's live links (who made it, when, what it shows, when it ends, views) for admins and members with Bookings.
+  The maker and admins revoke; the server deletes the row and its files at once.
+- **When links end.** On expiry (swept on any list, read or write of links; there is no alarm of its own). When the
+  maker leaves, is removed or their guest time ends: their links are deleted at once (`clinkForget(this, mid)`),
+  because the key is sealed only to their devices, so no admin could write them again, and someone who has left
+  should not keep a page of the team's open to outsiders. When the team is deleted (`clinkForget(this)`, the
+  files with the team's prefix). While the team is read-only (unpaid, or over its seats) links are frozen: they can
+  still be opened until they run out, and revoked, but none can be made or written again (`mayWrite`).
+- **Older Vdex.** Nothing here is a record or a message: older builds never see a link, so none can refuse one.
+- **Start-up.** Nothing is loaded until the button or card is used, or the device keeps a link up to date; the
+  shell gains a few lines (team only), `js/pages/team.js` one slot; spec 50's and spec 134's budgets did not grow.
+- Specs 350 (server), 351 (sealing), 352 (the page), 353 (screens); spec 80's map (`client-links`, `t-clinks`,
+  `clinks-terms`); §16.3's cost and spec 139.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
