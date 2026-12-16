@@ -202,7 +202,7 @@ class Person {
     if (r.status === 200) { this.token = r.body.token; this.ah = r.body.ah; }
     return r;
   }
-  api(method, p, body, extra = {}) { return this.org.fetch('/org' + p, { method, body, token: this.token, ip: this.ip, head: this.state ? this.state.n : undefined, ...extra }); }
+  api(method, p, body, extra = {}) { const headers = this.reads !== undefined ? { 'X-Org-Reads': String(this.reads), ...(extra.headers || {}) } : extra.headers; return this.org.fetch('/org' + p, { method, body, token: this.token, ip: this.ip, head: this.state ? this.state.n : undefined, ...extra, ...(headers ? { headers } : {}) }); }   // (`reads`: sent as X-Org-Reads, what a build of the device lock says it reads: B5d)
   get head() { return { n: this.state.n, h: this.state.head }; }
   async take(entries) { const { log } = this.org.K; for (const e of entries || []) { if (this.state && e.n <= this.state.n) continue; this.state = await log.reduce(this.state, e); this.entries.push(e); } }
   // Everything a team starts with: eight scope keys, the recovery key and bundle, the genesis, and each key wrapped for
@@ -319,7 +319,7 @@ class Person {
   // `reads`: the level the push declares (a build before the approvals floor declares none, §15.15); `floor`: an
   // admin's team:main item names the level the team's writers need from then on.
   async push(rid, body, opts = {}) {
-    const sealed = await this.seal(rid, body, opts), item = opts.floor !== undefined ? { ...sealed, floor: opts.floor } : sealed;
+    const sealed = await this.seal(rid, body, opts), item = { ...sealed, ...(opts.floor !== undefined ? { floor: opts.floor } : {}), ...(opts.lock !== undefined ? { lock: opts.lock } : {}) };   // (`lock`: an admin's team:main item names the device lock rule, B5d)
     const r = await this.api('POST', '/t/' + this.tid + '/push', { items: [item], ...(opts.reads !== undefined ? { reads: opts.reads } : {}) });
     const res = r.status === 200 ? r.body.results[0] : null;
     if (res && res.ok) this.recs[item.s + '|' + item.k] = { s: item.s, k: item.k, ver: item.ver, e: item.e, f: item.f, ct: item.ct };
