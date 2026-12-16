@@ -1812,7 +1812,7 @@ server only ever sees sealed chunks, so this cannot be done anywhere else (`js/o
   reads it, `team.admin.smaller(level)` writes it), chosen in Team settings → **Photos and files**
   (`smaller-ui.js levelRow()`). The composer shows **Send at** (`levelPick()`) for every message with files, starting at
   the team's level; a choice holds for that message only. Original sends photos and files untouched (a job kept by an
-  older Vdex with `original: true` is sent at Original). Video and PDF shrinking are later (B5).
+  older Vdex with `original: true` is sent at Original). PDFs made smaller and review copies of videos: §15.20 (B5c).
 - **Saved.** When a message's files have gone, the sender is told how much was kept off the team's storage
   (`Saved 3.2 MB`: the picked sizes less the stored ones), where it is at least 1 KB.
 - Nothing new is sent to or kept by the server: it stores fewer sealed bytes, and the level and `reads` travel sealed
@@ -4381,6 +4381,77 @@ shoot. Specs 360 (the rooms and the server), 361 (the days and their ids), 362 (
   Vdex writes; no older device is asked to read one.
 - Disclosed in org-privacy.html (`unit-days`; spec 80) and the owner's guide.
 
+### 15.20 B5c: review copies of videos and smaller PDFs (ideas 26b and 26c, December 2026)
+
+Two more parts of Make smaller (§9.6.1), on the sender's device only: nothing is processed on the server, which still
+stores sealed chunks and fewer of them. Both are loaded only when used (`js/org/pdf.js`; `js/org/review.js` with
+`js/org/mp4.js` and `js/org/webm.js`), written for Vdex with no library (about 32 KB; 14, 19 and 16 KB, unminified).
+
+**PDFs (26c).** Below Original, `chat.js` runs a PDF (by its type or name, then its first bytes) through
+`pdf.shrink(file, { level, signal, onProgress })` → `{ blob, why }` before it is sealed.
+- *Reading* (`read()`, `get()`): `startxref`, then each cross-reference section back along `/Prev` (a classic table, a
+  table with `/XRefStm`, or a cross-reference stream with PNG predictors 10–15); the newest entry for each object wins.
+  Objects in object streams are read from them. Only FlateDecode is unpacked (with a limit: 64 MiB for an object or
+  cross-reference stream). A stream whose `/Length` is wrong is found by its `endstream` and never changed.
+- *Never rewritten* (`facts()`; the person's file goes byte for byte and `why` says so): an encrypted PDF (`/Encrypt`),
+  a signed one (`/FT /Sig`, `/Type /Sig`, `/ByteRange` with `/Contents`, `/Perms`, `/SigFlags`: any rewrite breaks a
+  signature), one with JavaScript or a form (XFA, or any field to fill in: `/FT`), one it cannot read, one that would not be smaller, and one whose
+  rewrite does not read back with the same pages and pictures (and every changed picture a three-colour JPEG at its
+  new size). The words are `pdf.WHY`; the chat toasts them after "Saved …".
+- *What changes:* (1) pictures (`shrinkImages()`): a JPEG, or a picture stored deflated (PNG predictors read) or bare,
+  8 bits, in DeviceRGB, DeviceGray or an ICC profile of three colours (kept as it is), over 32 KB, is drawn again
+  within the level's edge (`PDF_LEVEL`: Standard 2,000 px, High 3,000) and written as a JPEG at the lowest quality
+  that keeps the level's floor (`smaller.search()`, as a photo), only where that saves a tenth; its dictionary keeps
+  every other key (/Interpolate, /Intent, /Metadata …) with the new /Width, /Height, /Filter and /Length; a grey
+  picture becomes DeviceRGB (a browser writes JPEGs of three colours). Left byte for byte: CMYK and every other colour
+  space, pictures with a mask and pictures used as one, stencils, /Decode arrays, JBIG2, JPX, CCITT. Where a picture
+  sits on its page never changes (a PDF draws a picture into the box the page gives it). (2) Streams stored without
+  packing are deflated (not XMP metadata, kept readable as PDF/A asks). Text, drawings and fonts are never changed.
+- *Writing* (`rebuild()`): the original header, then every object in use in number order, copied byte for byte unless
+  changed; objects in object streams stay there; old cross-reference streams are left out; one fresh cross-reference
+  section (a classic table, or a cross-reference stream where objects are packed) and a trailer with /Root, /Info and
+  /ID only. A linearised PDF comes out not linearised (its hint tables would be stale; readers then read it whole).
+- Memory: a PDF is read whole (at most 200 MiB, a file's most); one picture is drawn at a time (at most 40 million
+  pixels).
+
+**Review copies of videos (26b).** A message with a video offers **Videos**: *Original video, as filmed* (the default)
+or *Review copy, 1080p* (`smaller-ui.js reviewPick()`, only where `canReview()`: VideoEncoder, VideoDecoder,
+VideoFrame and OffscreenCanvas). The original on the device is never changed; a copy goes instead of it only when
+the person chose it (each item keeps its own `review`: a video over 200 MiB always, the others as chosen; with one
+over 200 MiB beside smaller ones the choice stays open and its hint says it is for the others).
+- `review.reviewCopy(file, { level, signal, onProgress })` → `{ blob, name, type, w, h, secs, sound }`. The file is
+  read a window of at most 8 MiB at a time (`mp4.read()`: MP4/MOV, H.264, HEVC, VP9, AV1, AAC, Opus, the track's turn;
+  not fragmented files; `webm.read()`: WebM/Matroska, VP8, VP9, AV1, H.264, Opus, Vorbis, AAC, laced blocks, segments
+  and clusters of unknown size). Frames are decoded, drawn upright within the size (`sizeFor()`: Standard the longest
+  edge at most 1,920 and the shortest at most 1,080, so never more than the 1080p the choice names, whatever the
+  clip's shape; High the shortest edge at most 1,080, up to 4,096 long, and never smaller than Standard; the message's
+  level, Original counting as Standard) and encoded again: H.264 in an MP4 (`Mp4Writer`) where the browser can, else VP9 or VP8 in a WebM
+  (`WebmWriter`, with Cues). A key frame every 2 seconds. The rate: 5 Mbit/s (Standard) or 8 (High) for 1080p at 30
+  frames, scaled by pixels and frames, and held within a team file of 200 MiB (`too-long` below 0.6 Mbit/s).
+- Sound: copied as it is where the copy's container holds it (AAC into an MP4, Opus into either), else encoded again
+  (AAC, else Opus at 48 kHz), else left out and the sender told (`sound: 'dropped'`).
+- Bounded: the decoder and encoder queues are kept at a few frames (the page stays responsive: spec 374 measures it),
+  each frame is closed as soon as it is drawn, and the writers keep what they write as Blobs of a few MiB. It stops on
+  `signal` (Stop and discard), stops as soon as the copy outgrows the original or 200 MiB (`not-smaller`), and reads
+  the finished file back (`checkCopy()`: its picture at the size made, every frame encoded in it, as long as the clip
+  within half a second or 5 %); a copy that is not is never sent (`codec`: the original goes). Errors are `VideoError`s: `unsupported`, `container`, `codec`, `too-long`, `not-smaller`.
+- In the chat (`chat.js reviewOf()`): the job's line says *Making a review copy of … · n%*. Where no copy can be made
+  or it would not be smaller, the original goes and the sender is told why (`review.WHY`). A video over 200 MiB, which
+  cannot go as filmed, is taken into a message only where this device can make a copy, and then only as one; if none
+  can be made, nothing is sent and the sender is told.
+- **The mark.** A copy's name says what it is: `A001_C002 (review copy, 1080p).mp4` (`reviewName()`; the shorter edge
+  in the tag), and the chat shows *Review copy, 1080p* under it. No new key travels in the message, so an older Vdex
+  opens it as any video (spec 193's rule; no `reads` level is needed), and a saved copy keeps its name.
+
+**Privacy, terms, cost.** Nothing new is stored or sent: the server keeps sealed chunks (fewer), a file stays within
+200 MiB, and names travel sealed. org-privacy.html, org-terms.html and spec 80's map are unchanged. §16.3 does not
+change (no server work; storage per team can only fall).
+
+**Tests.** 370 (the PDF reader and writer, checked by a reader of the spec's own and by poppler where present), 371
+(pictures in PDFs), 372 (PDFs sent in chat), 373 (the MP4 and WebM readers and writers, checked by the browser's own
+player), 374 (review copies against the browser's own playing of the original), 375 (review copies sent in chat). Test
+videos are made at run time with the browser's encoders (`tests/org-video-clip.cjs`); no video or PDF is committed.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -4504,6 +4575,10 @@ What B1's ideas add to these rows (recalculated 10 December 2026 with the same p
   about 1,750 it pays. With keeping as well, the heavy worst is about 785, against about 1,750 it pays. The emails
   themselves are Resend's: at most `ORG_DIGESTS_PER_DAY` a day for the whole service, which the owner sets with the
   Resend plan in mind (none until set).
+
+What B5c adds (16 December 2026): nothing on the server. Review copies of videos and smaller PDFs are made on the
+sender's device (§15.20); the server stores fewer sealed bytes, a file stays within 200 MiB, and the requests are the
+same, so every figure above stands.
 
 What B2's roles add (recalculated 10 December 2026 with the same prices; one team among a thousand):
 

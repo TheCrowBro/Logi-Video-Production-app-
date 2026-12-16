@@ -693,13 +693,15 @@ async function filesGroup(browser, org) {
     const big = new File([new Uint8Array(10)], 'TEAM-SECRET feature.mov', { type: 'video/quicktime' }); Object.defineProperty(big, 'size', { value: 200 * 1024 * 1024 + 1 });
     const most = new File([new Uint8Array(10)], 'TEAM-SECRET just fits.mov', { type: 'video/quicktime' }); Object.defineProperty(most, 'size', { value: 200 * 1024 * 1024 });
     const none = new File([], 'TEAM-SECRET empty.txt', { type: 'text/plain' });
+    // (B5c: a video over 200 MB is taken where this device can make a review copy of it, and then only as one; spec 375)
+    const huge = new File([new Uint8Array(10)], 'TEAM-SECRET archive.zip', { type: 'application/zip' }); Object.defineProperty(huge, 'size', { value: 200 * 1024 * 1024 + 1 });
     const drop = files => { const e = new Event('drop', { bubbles: true, cancelable: true }); e.dataTransfer = { files, types: ['Files'] }; document.querySelector(s + ' .org-chat').dispatchEvent(e); };
-    drop([big, none, most]);
-    const out = { note: document.querySelector(s + ' .org-composer-note').textContent, bad: document.querySelector(s + ' .org-composer-note').classList.contains('bad'), chips: [...document.querySelectorAll(s + ' .org-chip-name')].map(x => x.textContent) };
-    document.querySelector(s + ' .org-chip-x').click();
+    drop([big, huge, none, most]);
+    const out = { note: document.querySelector(s + ' .org-composer-note').textContent, bad: document.querySelector(s + ' .org-composer-note').classList.contains('bad'), chips: [...document.querySelectorAll(s + ' .org-chip-name')].map(x => x.textContent), review: typeof VideoEncoder === 'function' && typeof VideoDecoder === 'function' && typeof OffscreenCanvas === 'function' };
+    while (document.querySelector(s + ' .org-chip-x')) document.querySelector(s + ' .org-chip-x').click();
     return { ...out, after: document.querySelectorAll(s + ' .org-chip').length };
   }, S);
-  ok('a file over 200 MB is refused when it is chosen (also when dropped on the thread), in words, and so is an empty one; a file of exactly 200 MB is taken; the ✕ removes a file again', /TEAM-SECRET feature\.mov is larger than 200 MB, the most a file in chat can be\./.test(r.note) && /TEAM-SECRET empty\.txt is empty\./.test(r.note) && r.bad && r.chips.join() === 'TEAM-SECRET just fits.mov' && r.after === 0 && reserves(b).length === before, r);
+  ok('a file over 200 MB is refused when it is chosen (also when dropped on the thread), in words, and so is an empty one; a file of exactly 200 MB is taken; the ✕ removes a file again', /TEAM-SECRET archive\.zip is larger than 200 MB, the most a file in chat can be\./.test(r.note) && /TEAM-SECRET empty\.txt is empty\./.test(r.note) && r.bad && (r.review ? /TEAM-SECRET feature\.mov is larger than 200 MB, so only a review copy can go\./.test(r.note) && r.chips.join() === 'TEAM-SECRET feature.mov,TEAM-SECRET just fits.mov' : /TEAM-SECRET feature\.mov is larger than 200 MB, the most a file in chat can be\./.test(r.note) && r.chips.join() === 'TEAM-SECRET just fits.mov') && r.after === 0 && reserves(b).length === before, r);
 
   // --- a file is what a teammate sent: only pictures and video of known kinds are shown; everything else is saved ---
   r = await b.page.evaluate(async () => {
