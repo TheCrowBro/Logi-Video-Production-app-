@@ -68,7 +68,7 @@ export const digestOps = {
     // A freelancer or guest: also the chats of the bookings shared with them (B2, December: shares.mjs inRoom).
     const depts = team && (m.role === 'admin' || m.role === 'member') ? 1 : 0, shared = !books && (m.role === 'freelancer' || m.role === 'guest') ? 1 : 0;
     // (and the shoot days' rooms that are theirs, B5b: a share's day rows, unit.mjs; a member's are among 'b.%')
-    if (shared) this.unitTables();
+    this.unitTables();   // (the table is named in the query whoever reads it)
     const room = "((? = 1 AND room = 'g') OR (? = 1 AND room LIKE 'b.%') OR (? = 1 AND room LIKE 'd.%') OR (? = 1 AND room IN (SELECT room FROM shares WHERE mid = ? AND gone = 0 AND room IS NOT NULL))"
       + " OR (? = 1 AND room IN (SELECT d.room FROM dayshares d JOIN shares s ON s.mid = d.mid AND s.id = d.id WHERE d.mid = ? AND s.gone = 0)))";
     return {
