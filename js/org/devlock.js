@@ -87,7 +87,7 @@ export function closedSheet(t, show) {
   let fixed = false, s = null;
   const fix = fixPanel(t, () => { if (fixed || !s) return; fixed = true; setTimeout(() => { s.close(); toast(`${nameOf(t)} is open again on this device.`); if (show) show('team'); }, 300); });
   // (Sealed only under a PIN: without one Vdex's stand-in key lies beside the copy, B5d review. Said again as the lock changes.)
-  const sealed = h('p', null), said = () => { sealed.textContent = 'Until this device does, the team stays closed here. Your own Vdex opens as usual' + (lock.enabled() ? ', and the team’s copy on this device stays sealed.' : '. The team’s copy already on this device is protected only once Vdex has a PIN.'); };
+  const sealed = h('p', null), said = () => { sealed.textContent = 'Until this device does, the team stays closed here, and nothing comes to it from the team or goes from it. Your own Vdex opens as usual' + (lock.enabled() ? ', and the team’s copy on this device stays sealed.' : '. The team’s copy already on this device is protected only once Vdex has a PIN.'); };
   said(); const saidOff = lock.onChange(said);
   s = sheet(`${nameOf(t)} is closed on this device`, h('div', { class: 'stack' },
     h('p', null, `${nameOf(t)} asks every device to use Vdex’s lock. ${ruleWords(r)}`),

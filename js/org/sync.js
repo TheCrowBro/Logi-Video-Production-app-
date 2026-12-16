@@ -484,7 +484,7 @@ async function reopen(x) {
 export function pull(team, { why = '' } = {}) { const x = wire(team); return x.run(() => doPull(x, why)); }
 async function doPull(x, why) {
   const out = { recs: [], rooms: [], log: x.head.n };
-  if (x.gone || x.locked || !x.leader) return out;
+  if (x.gone || x.locked || !x.leader || x.shut) return out;   // (x.shut: closed on this device by the device lock rule, B5d review)
   const quiet = why === 'poll' || why === 'timer'; let whole = false;
   x.supplied.clear();
   try {

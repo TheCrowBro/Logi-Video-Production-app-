@@ -27,7 +27,7 @@ const stir = d => d.page.evaluate(async () => { for (let i = 0; i < 3; i++) { O.
     await b.page.evaluate(async () => { const s = await import('./js/org/shell.js'); await s.open(O.team); O.shell = s; O.lock = await import('./js/lock.js'); O.util = await import('./js/util.js'); });
     // The admin sets the rule offline, say on a plane, and is online again 30 hours later: the day of grace starts when
     // the server takes it, not when the admin's device wrote it.
-    await a.page.evaluate(async () => { const s = await import('./js/org/shell.js'); await s.open(O.team); const real = Date.now; Date.now = () => real.call(Date) - 30 * 3600e3; try { await O.team.admin.deviceLock({ on: true, max: 5, pin: 6, bio: 'any' }); } finally { Date.now = real; } await O.settle(); });
+    await a.page.evaluate(async () => { const s = await import('./js/org/shell.js'); await s.open(O.team); O.shell = s; const real = Date.now; Date.now = () => real.call(Date) - 30 * 3600e3; try { await O.team.admin.deviceLock({ on: true, max: 5, pin: 6, bio: 'any' }); } finally { Date.now = real; } await O.settle(); });
     await pull(b);
     await until(async () => b.page.evaluate(() => !!document.querySelector('.sheet')));
     const grace = await b.page.evaluate(() => ({ shown: O.store.spaceShown() === O.team.id, sheets: [...document.querySelectorAll('.sheet-back')].map(s => s.textContent).join(' | '), at: O.team.lock.at, now: Date.now() }));
@@ -41,7 +41,12 @@ const stir = d => d.page.evaluate(async () => { for (let i = 0; i < 3; i++) { O.
     ok('(the day is over: the team is closed on this device, with its sheet)', closed === true);
     const sheetText = () => b.page.evaluate(() => [...document.querySelectorAll('.sheet-back')].map(s => s.textContent).join(' | '));
     const noPin = await sheetText();
-    ok('with no PIN on the device, the sheet does not say the team\'s copy stays sealed: it says only a PIN protects it', !/stays sealed/.test(noPin) && /protected only once Vdex has a PIN/.test(noPin), noPin);
+    ok('with no PIN on the device, the sheet does not say the team\'s copy stays sealed: it says only a PIN protects it', !/stays sealed/.test(noPin) && /protected only once Vdex has a PIN/.test(noPin) && /nothing comes to it from the team/.test(noPin), noPin);
+
+    // Closed is more than hidden: nothing more comes from the team to this device (no socket, no pull) while it is.
+    await a.page.evaluate(async () => { if (O.store.spaceShown() !== O.team.id) await O.shell.show('team'); O.store.update(d => { d.bookings.push({ id: 'late1', title: 'AFTER-CLOSE shoot', date: '2030-06-01', status: 'Quoted', crew: [], gear: [], kits: [], updatedAt: Date.now() }); }); await O.settle(); });
+    const still = await b.page.evaluate(async () => { const live = await import('./js/org/live.js'); await O.sync.pull(O.team).catch(() => {}); await new Promise(r => setTimeout(r, 300)); return { live: live.state(), got: O.team._.ridKey.has('booking:late1') }; });
+    ok('while the team is closed here, its live connection is off and a pull brings nothing new from the team', still.live === 'off' && still.got === false, still);
 
     // While the sheet is open, pulls and changes do not stack more of it.
     await stir(b); await sleep(1200);
@@ -74,8 +79,18 @@ const stir = d => d.page.evaluate(async () => { for (let i = 0; i < 3; i++) { O.
     // A new rule from the admin: told again.
     await a.page.evaluate(async () => { await O.team.admin.deviceLock({ on: true, max: 1, pin: 6, bio: 'any' }); await O.settle(); });
     await b.page.evaluate(() => { const real = Date.now; Date.now = () => real() + 25 * 3600e3; });
-    await pull(b); await b.page.evaluate(() => O.team._.emit('sync', {}));
+    await b.page.evaluate(() => O.team.lockAsk && O.team.lockAsk(true));
     ok('a new rule from the admin opens it again', (await until(async () => (await closedUp(b)) === 1)) === true);
+    const newRule = await b.page.evaluate(() => O.team.lock.max);
+    ok('…learnt by the light ask a closed device makes (the rule alone), and the sheet names it', newRule === 1 && /lock after 1 minute or sooner/.test(await sheetText()), newRule);
+
+    // The admin turns the rule off: the closed device learns it by its light ask and the team comes back, with what it missed.
+    await b.page.keyboard.press('Escape'); await sleep(300);
+    await a.page.evaluate(async () => { await O.team.admin.deviceLock({ on: false }); await O.settle(); });
+    await b.page.evaluate(() => O.team.lockAsk(true));
+    const back = await until(async () => b.page.evaluate(async () => { const live = await import('./js/org/live.js'); return live.state() !== 'off' && O.team._.ridKey.has('booking:late1'); }));
+    const switched = await b.page.evaluate(() => O.shell.show('team'));
+    ok('the rule turned off: the closed device learns it by its light ask, syncs again, has what it missed, and the switch opens the team', back === true && switched === true, [back, switched]);
     for (const d of [a, b]) if (d.errors.length) ok('no page errors', false, d.errors);
   } catch (e) {
     console.error('TEST CRASHED', e); process.exitCode = 1;

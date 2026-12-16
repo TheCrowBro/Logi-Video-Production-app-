@@ -50,6 +50,7 @@ let lockMod = null, lockTimer = 0, lockWait = null;   // lockWait: a look waitin
 // lockLook(ask): ask, the person asked for the team (the switch); a pull, a change or the lock's event passes no `true`.
 function lockLook(ask) {
   const t = team; if (!t) return;
+  if (t.lockCheck) { t.lockCheck(); if (ask === true && t._.shut) t.lockAsk(); }   // (closed: nothing comes or goes; the switch asks whether the rule changed, B5d review)
   let kept = false; try { kept = !!localStorage.getItem(LOCK.key); } catch { kept = false; }
   const r = t.lock; if (!r && !kept) return;
   clearTimeout(lockTimer); if (r && Date.now() < r.at + LOCK.graceMs) lockTimer = setTimeout(() => { follow(); lockLook(); }, Math.min(r.at + LOCK.graceMs - Date.now() + 50, 6 * 3600e3));
@@ -586,7 +587,7 @@ export function signedIn(t) {
   if (!t || team !== t) return;
   unsigned = false; paint(); dispatchEvent(new Event('org-change'));
   const x = t._;
-  if (x && x.leader && !x.locked && !x.gone) { live.close(); live.connect(t); outbox.drain(t).catch(e => console.warn('org:', e)); }
+  if (x && x.leader && !x.locked && !x.gone && !x.shut) { live.close(); live.connect(t); outbox.drain(t).catch(e => console.warn('org:', e)); }
   else if (x && x.tell) x.tell({ t: 'out' });   // (the tab that leads sends what waits)
 }
 

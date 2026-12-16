@@ -4224,7 +4224,7 @@ hook (`window.logiHook('tb-cards', el)`). Every money figure is under the Money 
 ### 15.21 B5d: every device must use Vdex's lock (idea 11, its second half)
 
 An admin can ask every device of the team to use Vdex's own lock (js/lock.js: a PIN, fingerprint, face or Windows
-Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a later batch. Specs 380 to 384.
+Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a later batch. Specs 380 to 385.
 
 - **The rule** (`js/org/proto.js` `LOCK`, `lockOf`, `lockRule`, `lockProblems`, `lockShut`): `{ on, max, pin, bio, at }`.
   `max` the longest wait before Vdex locks (`LOCK.max`: 0, 1, 5, 15 or 60 minutes; 5 by default; "only when Vdex is
@@ -4249,7 +4249,15 @@ Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a la
   spot: set a PIN, a longer one, lock sooner, turn biometrics off) and keeps the team for a day of grace
   (`LOCK.graceMs`, 24 hours from `at`). After that the team is closed on it: the shell does not show it (`go()` refuses,
   `follow()` returns to the person's own Vdex) and a sheet says why with the same fix; once it keeps to the rule the
-  team opens again. **Why a day:** someone mid-shoot when the admin turns it on is not shut out of the call sheet; a
+  team opens again. **Closed means nothing flows** (review): while closed, the device's live socket is closed, its
+  pulls do nothing (`sync.js`, `x.shut`) and its outbox is held (`space.js` `shutCheck`, as at the app's own lock), so
+  no new record, message or key of the team reaches a device that does not keep to the rule (one with no PIN keeps the
+  team's copy under a stand-in key, and one locking "only when closed" keeps keys in memory). It asks only the rule
+  (GET keep, which says `lock` too: nothing of the team's data), every hour and when the person tries the switch; when
+  the rule no longer closes it (turned off, made looser, or new with a day of its own) the connection is made again and
+  the usual pull brings what it missed. A signed rule the server does not hold yet (the admin's own change, unsent)
+  closes nothing, or it would never be sent. The closed sheet, once put aside, is opened again only by the switch or
+  a new rule, not by each pull, so the person's own Vdex is theirs to use (spec 385). **Why a day:** someone mid-shoot when the admin turns it on is not shut out of the call sheet; a
   day is short enough that the rule means something, and the fix is one screen. A device that joins after the grace
   has none. A rule made less strict keeps its `at`; one made stricter starts a new day. **The day runs from the server's
   clock** (review): the server stamps its own `at` when it first keeps a stricter rule (`op_push`, `lockAt` against the
@@ -4511,7 +4519,8 @@ What B5d adds (recalculated 16 December 2026 with the same prices; one team amon
   writing once a day, about 39.85 (from about 39.84), against about 83 it pays; heavy worst with 1,050 devices once a
   day, for reads about 104.89 (from about 104.71), against about 1,750, and for writes about 755.72
   (from about 755.53), against about 1,750; an unpaid team's 14-day life unchanged (about 2.50). A team's words hold
-  at most 16.4 MB with 1,050 devices.
+  at most 16.4 MB with 1,050 devices. A device the rule closes stops polling and its socket (review) and asks the
+  rule once an hour (GET keep, one row read): fewer requests than before, not more; the figures stand.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 
