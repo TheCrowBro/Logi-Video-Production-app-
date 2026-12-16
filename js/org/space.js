@@ -35,6 +35,8 @@ import { merge3, MergeError } from './merge3.js';
 import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
 import { verify as verifySig } from './keys.js'; // a check-out's own signature (B3a)
 import { LOCK, lockOf, lockRule, lockAt } from './proto.js'; // the enforced device lock (B5d, idea 11)
+// A device's sealed word on its lock rides along when it renames itself (B5d).
+const lockKept = x => { const l = (x.devs.get(x.me.did) || {}).lock; return l && typeof l === 'object' ? { lock: l } : {}; };
 
 const { ApiError } = api, { CacheError } = idb;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -407,7 +409,9 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: BUDGET_READS, updatedAt: Date.now() }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: BUDGET_READS, updatedAt: Date.now(), ...lockKept(x) }); return true; },
+      // This device's sealed word on its own lock (B5d, js/org/devlock-admin.js), or null to take it away.
+      async lockReport(box) { const d = x.devs.get(x.me.did) || {}; write('dev:' + x.me.did, { label: d.label || '', kind: api.signIn.kind || d.kind || 'web', reads: BUDGET_READS, updatedAt: Date.now(), ...(box ? { lock: box } : {}) }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -417,7 +421,7 @@ function makeTeam(x) {
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
   through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link', 'depts', 'inDepts', 'sendDefaults']);
-  through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
+  through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label', 'lockReport']);
   through(t.admin, 'admin.', ['deviceLock']);   // (B5d)
   return t;
 }

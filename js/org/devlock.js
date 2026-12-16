@@ -102,9 +102,13 @@ export function graceSheet(t) {
     fix.el, h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Later'))), { onClose: () => fix.off() });
   return s;
 }
+// A word to say or to take back: while there is a rule, or while this device's record still holds one.
+const r0 = t => !!t.lock || !!((t._.devs.get(t._.me.did) || {}).lock);
 // look(t, show): the shell's call at the team's open, each pull, each change and each change of the lock.
 export function look(t, show) {
   keep(t);
+  // This device's word on its own lock, for the admins (js/org/devlock-admin.js): written only when something changed.
+  if (r0(t)) import('./devlock-admin.js').then(m => m.report(t)).catch(e => console.warn('org:', e));
   const r = t.lock; if (!r) return 'none';
   const cfg = lock.config();
   if (lockShut(r, cfg, Date.now())) { closedSheet(t, show); return 'closed'; }

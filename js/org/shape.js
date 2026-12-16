@@ -219,3 +219,7 @@ export function check(kind, body) {
     return { ok: false, why: e instanceof Bad && e.message ? e.message : String(kind) };
   }
 }
+// B5d (§15.21): team:main's device lock rule, and each device's sealed word on its own lock in its dev: record.
+import { LOCK, lockOf } from './proto.js';
+Object.assign(KIND.team.fields, { lock: v => lockOf(v) !== null });
+Object.assign(KIND.dev.fields, { lock: or(nil, obj({ box: map(str(1024), LOCK.boxes) }, ['box'])) });
