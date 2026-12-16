@@ -4289,6 +4289,13 @@ link's `#fragment`, which no browser sends to a server.
   shoot's page never outlives it. A link is always of a booking the server holds: `make` refuses a room that is none
   (so the per-booking cap cannot be got round). While the team is read-only (unpaid, or over its seats) links are frozen: they can
   still be opened until they run out, and revoked, but none can be made or written again (`mayWrite`).
+- **A project's link (B4a) is not built yet.** The brief offered "one booking, or one project". Only bookings are
+  built: a link is tied on the server to one booking's room (its per-booking cap, and its deletion with the booking:
+  `clinkRoomLive`), and its maker's device keeps it up to date by comparing one booking's snapshot. A project's link
+  would show several bookings, each with its own room, deletion and changes, and the project's own records (§15.14),
+  so it needs a room of the project's, a rule for when it goes (the project deleted, or a booking leaving it) and a
+  snapshot of each booking with the same parts and the same rules for money and crew rates. Until then, a client of a
+  project gets one link per booking; the owner's guide says so.
 - **Older Vdex.** Nothing here is a record or a message: older builds never see a link, so none can refuse one.
 - **Start-up.** Nothing is loaded until the button or card is used, or the device keeps a link up to date; the
   shell gains a few lines (team only), `js/pages/team.js` one slot; spec 50's and spec 134's budgets did not grow.

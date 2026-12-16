@@ -510,6 +510,8 @@ they wait for it to open.
   deleted or archived, and stops being changeable while the team is read-only. A paid team has at most 50 live links (5 on a trial), 5 a booking; each
   is read at most 120 times an hour and 1,000 a day. Anyone with a link can pass it on: the terms make the team
   responsible for whom it gives links to.
+  A link shows one booking: a link to a whole project is not built yet, so a project's client is sent one link for
+  each of its bookings.
 - **Budget** (on the team's drum after Bookings, for those with Money; the team's sections are in alphabetical order, as your own are): the team's money in one place, worked out on
   each device (the server never sees an amount). An admin sets the team's tax region in **Finance settings** (US states
   and DC, the UK with Scotland apart, the EU's 27, Canada, Australia) and the **buffer**, 2 percentage points unless
