@@ -388,6 +388,7 @@ function daysInto(plan, b, server) {
     if (holes || missing.length) plan.dayGaps.push({ title, holes, missing: missing.length });
     plan.texts.push([inZip('days/' + name + '.json'), chat.json]); plan.files.push(...chat.files);
   }
+  plan.dayRooms = rooms.length;
   return plan;
 }
 // A chat as the server holds it now, every message's number, id and version, read page by page from the newest.
@@ -431,7 +432,7 @@ async function archiveRun(how, opts = {}) {
     if (now.some(m => { const c = copied.get(m.seq); return c ? c.id !== m.id || c.ver !== m.ver : !left.has(m.seq); })) throw new Skip('A message in the chat of “' + titleOf(b) + '” was changed while it was being archived, so this copy is not the chat as it is now. Nothing was deleted. Tap again to archive it as it is now.', 'moved');
     // The server takes it only at the room's change counter the copy was made at (rulings-7, 9).
     let r;
-    try { r = await team.admin.archive(b.id, { how, size, where, v: plan.v }); }
+    try { r = await team.admin.archive(b.id, { how, size, where, v: plan.v, days: plan.dayRooms || 0 }); }   // (days: its shoot days' rooms in the copy, B5b)
     catch (e) { if (e && e.name === 'ApiError' && e.code === 'conflict' && e.body && e.body.why === 'moved') throw new Skip('The chat of “' + titleOf(b) + '” changed on the team’s server while it was being archived (a message, or a file), so this copy is not the chat as it is now. Nothing was deleted. Tap again to archive it as it is now.', 'moved'); throw e; }
     run.freed += Number(r && r.freed) || 0; freed.delete(plan.room); roomIds.delete(b.id); await dropSkip(team, b.id);
     run.done.push({ id: b.id, title: titleOf(b), name: plan.name, size });

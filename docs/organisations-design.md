@@ -4276,6 +4276,9 @@ shoot. Specs 360 (the rooms and the server), 361 (the days and their ids), 362 (
   day room moves the booking room's change counter too, so a copy made before it is refused (rulings 7 and 9). The
   copy (`archive.js daysInto`) holds `days/<Day 2 date>.json` and the day's files under `files/days/`; a day's chat that
   is not whole stops the booking (never left out). Download everything names a day's chat by its booking and day.
+  The request carries, signed, how many day rooms the copy holds (`days`): the server refuses a booking that has day
+  rooms archived without it (`proto`, `why: 'days'`: an older Vdex's copy holds the booking's chat only, so its day
+  chats are never deleted unseen) and one whose copy holds fewer than the server has (`conflict`, `why: 'moved'`).
 - **Bounds and cost.** At most `UNIT.rooms` (60) day rooms a booking: the first message or upload of one more is
   refused (`forbidden`, `why: 'days'`). A share's days count against the team's day of writes when they change, and
   nothing when it is put again unchanged. §16.3 has the cost.

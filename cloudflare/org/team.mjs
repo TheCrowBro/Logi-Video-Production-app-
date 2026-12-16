@@ -1143,11 +1143,16 @@ export class Team {
   // it is, and nothing is deleted (409 `conflict`, why `moved`; rulings-7, 9).
   async op_archive(b, x) {
     const me = this.count(this.admin(x)), t = now();
-    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0 || !noteKeysOk(b.keys)) refuse('bad-request');
-    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v, ...(b.keys ? { keys: b.keys } : {}) }, b.sig))) refuse('forbidden'); // (keys: the note's and the money part's, for the team's keeping rule: keeping.mjs)
+    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0 || !noteKeysOk(b.keys) || (b.days !== undefined && !(isInt(b.days) && b.days >= 0))) refuse('bad-request');
+    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v, ...(b.keys ? { keys: b.keys } : {}), ...(b.days !== undefined ? { days: b.days } : {}) }, b.sig))) refuse('forbidden'); // (keys: the note's and the money part's, for the team's keeping rule: keeping.mjs)
     if (!this.one("SELECT 1 AS x FROM recs WHERE s = 'bookings' AND k = ?", b.k)) refuse('not-found');
     if (this.roomV('b.' + b.k) !== b.v) refuse('conflict', { why: 'moved' });
-    const room = 'b.' + b.k, all = [room, ...this.unitRooms(room)], fids = all.flatMap(r => this.all('SELECT fid FROM files WHERE room = ?', r).map(f => f.fid)); let text = 0, files = 0; // (with its shoot days' rooms: B5b)
+    // (B5b: `days`, signed, the number of shoot days' rooms the copy holds. An older Vdex copies the booking's own chat
+    // only and says nothing of days: a booking with day rooms is not archived from it, so nothing is deleted unseen.)
+    const dayRooms = this.unitRooms('b.' + b.k);
+    if (dayRooms.length && b.days === undefined) refuse('proto', { why: 'days' });
+    if (dayRooms.length > (b.days || 0)) refuse('conflict', { why: 'moved' });
+    const room = 'b.' + b.k, all = [room, ...dayRooms], fids = all.flatMap(r => this.all('SELECT fid FROM files WHERE room = ?', r).map(f => f.fid)); let text = 0, files = 0; // (with its shoot days' rooms: B5b)
     this.state.storage.transactionSync(() => {
       for (const r of all) text += (this.one('SELECT COALESCE(SUM(size), 0) AS n FROM msgs WHERE room = ?', r) || { n: 0 }).n;
       for (const fid of fids) files += this.forgetFile(fid);

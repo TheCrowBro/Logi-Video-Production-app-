@@ -72,9 +72,22 @@ const raw = (d, room) => d.page.evaluate(async r => { try { return await O.team.
     r = await a.page.evaluate(async v => { try { await O.team.admin.archive('b1', { how: 'device', size: 10, v }); return 'taken'; } catch (e) { return e.code + ':' + (e.body && e.body.why); } }, v0);
     ok('…so a copy of the booking made before it is refused (conflict, moved)', r === 'conflict:moved', r);
 
-    // ---- archived: its days' messages go with it
+    // ---- an older Vdex (before B5b) copies the booking's own chat only, and says nothing of days: refused, nothing deleted
     const before = (await org.peek({ team: tid })).count.msgs;
-    r = await a.page.evaluate(async v => { try { return await O.team.admin.archive('b1', { how: 'device', size: 10, v }); } catch (e) { return { code: e.code }; } }, v1);
+    const old = (v, days) => a.page.evaluate(async ([v, days]) => {
+      const x = O.team._, k = x.ridKey.get('booking:b1'), at = Date.now(), how = 'device', size = 10, keys = [k], dn = days === null ? {} : { days };
+      try { return await x.req('archive', { body: { k, how, size, at, v, keys, ...dn, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v, keys, ...dn }) }, quiet: true }); } catch (e) { return e.code + ':' + (e.body && e.body.why); }
+    }, [v, days]);
+    r = await old(v1, null);
+    ok('an older Vdex\'s archive of a booking with day rooms (no `days`) is refused (proto, days)', r === 'proto:days', r);
+    r = await old(v1, 2);
+    ok('…and so is a copy that holds fewer day rooms than the server has (conflict, moved)', r === 'conflict:moved', r);
+    ok('…and nothing was deleted', (await org.peek({ team: tid })).count.msgs === before, before);
+    r = await texts(a, D2);
+    ok('…the day\'s chat is still there', r.includes('TEAM-SECRET later on day two'), r);
+
+    // ---- archived: its days' messages go with it
+    r = await a.page.evaluate(async v => { try { return await O.team.admin.archive('b1', { how: 'device', size: 10, v, days: 3 }); } catch (e) { return { code: e.code }; } }, v1);
     const after = (await org.peek({ team: tid })).count.msgs;
     ok('archived, the booking takes its days\' messages with it', r.ok === true && before - after === 5, { r, before, after });
     await pull(b);

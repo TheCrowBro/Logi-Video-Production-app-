@@ -332,13 +332,15 @@ function makeTeam(x) {
       // when, and where the copy went. Never called by anything but the admin's own tap.
       // `v`: the room's change counter as the copy was made (archive.js): a room changed since is refused (409
       // `conflict`, why `moved`) and nothing is deleted.
-      async archive(id, { how, size, where = '', v = 0 }) {
+      // `days` (B5b): how many of its shoot days' rooms the copy holds, signed with it (the server refuses a booking
+      // with day rooms archived without it: an older Vdex's copy holds none of them).
+      async archive(id, { how, size, where = '', v = 0, days }) {
         const rid = 'booking:' + id, k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null, b = row && row.ok ? row.body : null;
         if (!b) throw new ApiError('not-found', { status: 404 });
         // (keys: the note's and the money part's server keys, so the team's keeping rule can delete them later: idea 25)
         const keys = [await blindOf(x.ring.bookings.blind, 'arch:' + id), x.ridKey.get('bmoney:' + id)].filter(Boolean);
         const entry = await act.seal(x, [{ op: 'archive', k: 'booking', r: id, t: String(b.title || '').slice(0, 80), x: { how } }]); // (B2, idea 9)
-        const at = Date.now(), r = await x.req('archive', { body: { k, how, size, at, v, keys, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v, keys }), ...(entry ? { act: entry } : {}) } });
+        const at = Date.now(), dn = Number.isSafeInteger(days) && days >= 0 ? { days } : {}, r = await x.req('archive', { body: { k, how, size, at, v, keys, ...dn, sig: await x.me.sign('archive', { t: x.tid, k, how, size, at, v, keys, ...dn }), ...(entry ? { act: entry } : {}) } });
         write('arch:' + id, { id, title: b.title || '', client: b.client || '', date: b.date || '', endDate: b.endDate || '', where: String(where).slice(0, 200), at, size, updatedAt: at });
         for (const gone of [rid, 'bmoney:' + id]) { const gk = x.ridKey.get(gone), g = gk ? x.rows.get(gk) : null; if (g && g.ok && g.body) { x.local.set(gone, { body: null, text: 'gone', base: { ver: g.ver, body: g.body }, at }); outbox.record(t, gone); } }
         sync.assemble(t); await x.run(() => x.sync.archived());
