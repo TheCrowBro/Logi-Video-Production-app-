@@ -229,7 +229,7 @@ function runJob(j) {
         it.state = 'up'; touch(j.room, true);
         it.desc = await files.upload(team, { room: j.room, blob: packed ? packed.blob : blob, name: it.name, type: blob.type || it.type, ...(packed ? { z: packed.z, raw: blob.size } : {}), hash, onProgress, signal });
       }
-      it.state = 'done'; it.file = null; await keepJob(j); touch(j.room, true);
+      it.state = 'done'; it.file = null; it.made = null; await keepJob(j); touch(j.room, true);
     }
     const lost = j.items.filter(i => i.state === 'lost');
     if (lost.length && !j.goWithout) { j.state = 'lost'; j.error = (lost.length === 1 ? lost[0].name + ' was' : plural(lost.length, 'file', 'files') + ' were') + ' not kept while Vdex was closed. Add ' + (lost.length === 1 ? 'it' : 'them') + ' again in a new message, or send this one without.'; return; }
@@ -249,20 +249,26 @@ function runJob(j) {
 // only because the person chose it; the original is only read. Its name says what it is ('… (review copy, 1080p).mp4'):
 // every Vdex shows a file's name, and a saved copy keeps it, so no new key travels in the message (an older Vdex reads it).
 // Where a copy cannot be made or would not be smaller, the original goes (said why), unless it is over 200 MB.
+// What came of it is kept on the item (`made`) and its name is always made from the original's (`orig`), so a send that
+// is tried again (no connection, Try again) neither makes the copy a second time nor names it twice.
 async function reviewOf(j, it, level, signal) {
   const R = await import('./review.js');
-  it.making = true; touch(j.room, true);
+  it.orig = it.orig || it.name;
+  const m = it.made || (it.made = await makeReview(R, it, level, signal, j.room));
+  it.name = m.copy ? R.reviewName(it.orig, m.copy) : it.orig; if (m.copy && it.thumb) { it.w = m.copy.w; it.h = m.copy.h; }
+  if (m.why) j.notes.push(it.name + ': ' + m.why);
+  return m.copy ? m.copy.blob : it.file;
+}
+async function makeReview(R, it, level, signal, room) {
+  it.making = true; touch(room, true);
   try {
-    const c = await R.reviewCopy(it.file, { level: level === 'high' ? 'high' : 'standard', signal, onProgress: f => { it.prog = f; touch(j.room, true); } });
-    it.name = R.reviewName(it.name, c); if (it.thumb) { it.w = c.w; it.h = c.h; }
-    if (c.sound === 'dropped') j.notes.push(it.name + ': ' + R.WHY.dropped);
-    return c.blob;
+    const c = await R.reviewCopy(it.file, { level: level === 'high' ? 'high' : 'standard', signal, onProgress: f => { it.prog = f; touch(room, true); } });
+    return { copy: { blob: c.blob, w: c.w, h: c.h, type: c.type }, why: c.sound === 'dropped' ? R.WHY.dropped : '' };
   } catch (e) {
     if (signal.aborted || (e && e.name === 'AbortError')) throw e;
     const why = (e && e.name === 'VideoError' && R.WHY[e.code]) || R.WHY.codec;
-    if (it.file.size > LIMITS.fileBytes) throw Object.assign(new Error(it.name + ' is larger than 200 MB, and ' + why.charAt(0).toLowerCase() + why.slice(1)), { name: 'SmallerError' });
-    j.notes.push(it.name + ': ' + why + ' The original was sent.');
-    return it.file;
+    if (it.file.size > LIMITS.fileBytes) throw Object.assign(new Error(it.orig + ' is larger than 200 MB, and ' + why.charAt(0).toLowerCase() + why.slice(1)), { name: 'SmallerError' });
+    return { copy: null, why: why + ' The original was sent.' };
   } finally { it.making = false; it.prog = 0; }
 }
 async function discardJob(j) {

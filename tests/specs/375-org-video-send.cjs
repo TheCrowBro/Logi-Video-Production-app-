@@ -96,6 +96,16 @@ const OLD_KEYS = ['fid', 'name', 'type', 'size', 'n', 'key', 'nonce', 'thumb', '
     }, S);
     ok('a video over 200 MB that no review copy can be made of is not sent at all, and the sender is told why', /^D004\.mp4 is larger than 200 MB, and vdex cannot read this kind of video on this device/.test(junk.problem) && junk.last !== 'TEAM-SECRET broken take', junk);
 
+    // --- a send that is tried again (no connection at first) neither makes the copy again nor names it twice ---
+    await b.page.evaluate(() => { const VE = window.VE0 = window.VideoEncoder; window.ENCS = 0; window.VideoEncoder = class extends VE { constructor(o) { super(o); window.ENCS++; } }; });
+    let cut = 0; const once = route => (route.request().method() === 'POST' && !cut ? (cut++, route.abort('internetdisconnected')) : route.continue());
+    await b.ctx.route(/\/t\/[^/]+\/files$/, once);
+    r = await send('TEAM-SECRET again', [{ name: 'A001_C004.mp4', mimeType: 'video/mp4', buffer: camera }], true);
+    await b.ctx.unroute(/\/t\/[^/]+\/files$/, once);
+    const encs = await b.page.evaluate(() => { window.VideoEncoder = window.VE0; return window.ENCS; });
+    ok('a review copy whose sending was tried again goes once, named once (no connection at first)', cut === 1 && r.m && r.m.files[0].name === 'A001_C004 (review copy, 1080p).mp4', { cut, names: r.m && r.m.files.map(x => x.name) });
+    ok('…and the copy made the first time is used again, not made a second time', encs === 1, encs);
+
     // --- stopped while the copy is being made ---
     await attach(b, [{ name: 'A001_C003.mp4', mimeType: 'video/mp4', buffer: await clip({ codec: 'avc', w: 2560, h: 1440, secs: 6, fps: 30, bitrate: 20e6 }) }]);
     await b.page.selectOption(S + ' .org-review select', 'review');
