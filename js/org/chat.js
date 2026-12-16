@@ -184,6 +184,7 @@ async function handedOver(team, j, list) {
 const thumbBudget = n => Math.max(LIMITS.thumbMinBytes, Math.floor(LIMITS.thumbsBytes / Math.max(1, n)));
 const isPhoto = f => /^image\/(jpeg|png|webp|gif|heic|heif|avif|bmp)$/i.test(f.type || '') || /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(f.name || '');
 const isVideo = f => /^video\//i.test(f.type || '') || /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name || '');
+const isPdf = f => /^application\/pdf$/i.test(f.type || '') || /\.pdf$/i.test(f.name || '');   // B5c (§15.20)
 const WHY = {
   'quota-files': 'Your team’s storage for files is full. Ask your admin to archive old bookings or add seats.',
   'quota-free': 'Vdex’s storage for teams that have not paid yet is full for now. Try again later, or ask your admin to buy the team’s licence.',
@@ -207,6 +208,7 @@ function runJob(j) {
   j.running = true; j.state = 'run'; j.error = ''; j.ctl = new AbortController();
   const team = T, signal = j.ctl.signal;
   const level = j.level || (j.original ? 'original' : 'standard');   // Make smaller (§9.6.1); a job kept by an older Vdex has `original` only
+  j.notes = [];                                                      // why a PDF or video went as it was, this run (B5c)
   (async () => {
     const pics = j.items.filter(i => isPhoto(i) || isVideo(i)).length;
     for (const it of j.items) {
@@ -219,6 +221,7 @@ function runJob(j) {
         let blob = it.file;
         if (isPhoto(it)) { const p = await image.prepare(it.file, { level, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } const ext = { 'image/jpeg': /\.jpe?g$/i, 'image/webp': /\.webp$/i, 'image/png': /\.png$/i }[blob.type]; if (blob !== it.file && ext && !ext.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + (blob.type === 'image/jpeg' ? '.jpg' : '.' + blob.type.slice(6)); }
         else if (isVideo(it)) { const p = await image.poster(it.file, { budget: thumbBudget(pics) }); if (p) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; it.secs = p.secs; } }
+        else if (isPdf(it) && level !== 'original') { const P = await import('./pdf.js'), r = await P.shrink(it.file, { level, signal, onProgress: f => { it.prog = f; touch(j.room, true); } }); blob = r.blob; if (r.why) (j.notes = j.notes || []).push(it.name + ': ' + P.WHY[r.why]); }   // B5c (§15.20): a PDF made smaller, or sent as it was and the person told why
         // Make smaller (§9.6.1): any other file is packed without loss where that saves room, unless it is to go untouched
         // (packed, and with its hash, only once every device of the team reads them: an older Vdex refuses the message)
         const packs = team.packs !== false, packed = packs && !isPhoto(it) && !isVideo(it) && level !== 'original' ? await pack(blob) : null, hash = packs ? await treeHash(blob) : '';
@@ -233,7 +236,7 @@ function runJob(j) {
     const list = j.items.filter(i => i.state === 'done' && i.desc).map(i => ({ ...i.desc, ...(i.thumb ? { thumb: i.thumb } : {}), ...(i.w && i.h ? { w: i.w, h: i.h } : {}), ...(i.secs ? { secs: i.secs } : {}) }));
     if ((list.length || j.text.trim()) && !(j.loaded && await handedOver(team, j, list))) await outbox.message(team, { room: j.room, text: j.text, mentions: j.mentions, files: list });
     const saved = j.items.reduce((n, i) => n + (i.state === 'done' && i.desc ? Math.max(0, (Number(i.size) || 0) - (Number(i.desc.size) || 0)) : 0), 0);
-    if (saved >= 1024) toast('Saved ' + bytesText(saved));   // what Make smaller kept off the team's storage (§9.6.1)
+    if (saved >= 1024 || (j.notes && j.notes.length)) toast((saved >= 1024 ? 'Saved ' + bytesText(saved) : '') + (j.notes && j.notes.length ? (saved >= 1024 ? '. ' : '') + j.notes.join(' ') : ''));   // what Make smaller kept off the team's storage (§9.6.1), and why a PDF or video went as it was (B5c)
     await dropJob(j);
   })().catch(e => {
     if (signal.aborted) return;                                       // stopped by the person: said where it was stopped
@@ -502,7 +505,7 @@ function mount(el, opts = {}) {
     const done = j.items.filter(i => i.state === 'done').length, total = j.items.length, now = j.items.find(i => i.state === 'up' || i.state === 'prep');
     const part = now && now.n ? ' · ' + Math.round(100 * (now.sent || 0) / now.n) + '%' : '';
     const wait = j.state === 'wait' ? (online() ? 'Waiting to send ' + plural(total, 'file', 'files') : 'Waiting for a connection to send ' + plural(total, 'file', 'files') + '. Keep Vdex open: a file that has not started is not kept if it closes.')
-      : j.state === 'run' ? (now && now.state === 'prep' ? 'Getting ' + now.name + ' ready' : 'Sending file ' + Math.min(total, done + 1) + ' of ' + total + part)
+      : j.state === 'run' ? (now && now.state === 'prep' ? 'Getting ' + now.name + ' ready' + (now.prog ? ' · ' + Math.round(100 * now.prog) + '%' : '') : 'Sending file ' + Math.min(total, done + 1) + ' of ' + total + part)
         : j.state === 'other' ? 'Sending in another Vdex window' : '';
     const buttons = j.state === 'other' ? null : j.state === 'err' ? [h('button', { class: 'btn ghost small', type: 'button', onclick: () => runJob(j) }, 'Try again'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => discardJob(j) }, 'Discard')]
       : j.state === 'lost' ? [h('button', { class: 'btn ghost small', type: 'button', onclick: () => { j.goWithout = true; runJob(j); } }, 'Send without'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => discardJob(j) }, 'Discard')]
