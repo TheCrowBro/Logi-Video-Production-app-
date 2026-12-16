@@ -17,6 +17,7 @@
 // engine, `team._` (described at the top of space.js); this file hangs its own part there as `team._.sync`.
 import * as store from '../store.js';
 import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, archiveRule, scopeOfKind, scopeOfRoom, mayWriteKind, roomOfBooking, WRAP_REFUSALS } from './proto.js';
+import { dayOfRoom } from './proto.js';   // (B5b: a shoot day's room)
 import { SMALLER_LEVELS, sendDefaults } from './proto.js';   // Make smaller (§9.6.1); the sending defaults
 import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, blindAt, ringWith, canon, safetyCode, KeyError } from './keys.js';
 import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError } from './log.js';
@@ -863,6 +864,7 @@ async function archRooms(x) {
     const id = idOf(rid), bk = x.ridKey.get('booking:' + id) || (x.ring.bookings ? await blindOf(x.ring.bookings.blind, 'booking:' + id) : '');
     if (bk) out.add(roomOfBooking(bk));
   }
+  for (const room of x.chats.keys()) { const d = dayOfRoom(room); if (d && out.has(d.booking)) out.add(room); }   // (its shoot days' rooms go with it: B5b)
   return out;
 }
 async function dropArchived(x) {

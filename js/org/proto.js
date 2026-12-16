@@ -259,7 +259,18 @@ export const CLINK = freeze({ id: 22, key: 43, days: 30, maxDays: 180, passMin: 
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
-export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-z0-9_-]{22}$/.test(room) ? 'bookings' : /^d\.[A-Za-z0-9_-]{22}$/.test(room) ? 'team' : null);
+export const scopeOfRoom = room => (room === ROOM_GENERAL ? 'team' : /^b\.[A-Za-z0-9_-]{22}(\.d[1-9][0-9]{0,2})?$/.test(room) ? 'bookings' : /^d\.[A-Za-z0-9_-]{22}$/.test(room) ? 'team' : null);
+// A shoot day's room, the "unit" chat (B5b, idea 12; design §15.19): the booking's room and the day's stable id (`d1`,
+// `d2`… js/org/unit.js; never its date, so a day that moves keeps its room), sealed always with the room's own key
+// (FLAGS.room: an older Vdex knows no such room and leaves it out of every list, as a department's). Its key is worked
+// out from the Bookings key as a booking room's is (envelope.js roomKeyOf), so a freelancer or guest is given only the
+// days that are theirs (shares.js), and the server lets them into those alone (cloudflare/org/unit.mjs). `rooms`: the
+// day rooms a booking may have, live and deleted together (the server refuses a new one past it); `idMax`: the highest
+// day id; `crew`: the people a day may name.
+export const UNIT = freeze({ rooms: 60, idMax: 999, crew: 500 });
+export const DAY_ID = /^d[1-9][0-9]{0,2}$/;
+export const roomOfDay = (bookingRoom, day) => bookingRoom + '.' + day;
+export const dayOfRoom = room => { const m = /^(b\.[A-Za-z0-9_-]{22})\.(d[1-9][0-9]{0,2})$/.exec(String(room)); return m ? { booking: m[1], day: m[2] } : null; };
 // A department's room (B2, idea 8): named by the department's random id (team:main `depts`), sealed with the team key like
 // General. An older Vdex knows no such room and leaves it out of every list (it never refuses one).
 export const roomOfDept = id => 'd.' + id;

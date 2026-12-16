@@ -50,7 +50,7 @@ export const keepOps = {
       if (k.chat) {
         // Messages last written before the cut, in rooms that are not archived (an archived room holds none): each with
         // the files it names, and the room's kept unread counts, made afresh at the next sync.
-        const rows = this.all("SELECT room, seq, id, size FROM msgs WHERE at < ? AND NOT (room LIKE 'b.%' AND substr(room, 3) IN (SELECT k FROM arch)) LIMIT ?", t - k.chat * d, max + 1);
+        const rows = this.all("SELECT room, seq, id, size FROM msgs WHERE at < ? AND NOT (room LIKE 'b.%' AND substr(room, 3, 22) IN (SELECT k FROM arch)) LIMIT ?", t - k.chat * d, max + 1);
         if (rows.length > max) more = true;
         for (const r of rows.slice(0, max)) {
           for (const f of this.all('SELECT fid FROM files WHERE room = ? AND msg = ?', r.room, r.id)) { files += this.forgetFile(f.fid); fids.push(f.fid); }

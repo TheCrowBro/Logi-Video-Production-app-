@@ -24,6 +24,7 @@ import { seen, weekly, forget as forgetChecks, teamCall, checkMail, CHECK_MAILS 
 import { keepOps, noteKeysOk, keepNotes } from './keeping.mjs';
 import { usageOps } from './usage.mjs';
 import { shareOps } from './shares.mjs';
+import { unitOps, parentOf } from './unit.mjs'; // a room for each shoot day (B5b, idea 12)
 import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
 import { freelancerMay, fownForget, fownGive, FOWN_MAX } from './fown.mjs'; // what a freelancer may write (B4b)
@@ -839,7 +840,7 @@ export class Team {
   }
   // A booking's room once the booking is archived (§14.2): nothing more is written or read there. Its row stays with its
   // last number, so the room is never numbered again from 1 under places devices still hold.
-  archived(room) { return typeof room === 'string' && room.startsWith('b.') && !!this.one('SELECT 1 AS x FROM arch WHERE k = ?', room.slice(2)); }
+  archived(room) { return typeof room === 'string' && room.startsWith('b.') && !!this.one('SELECT 1 AS x FROM arch WHERE k = ?', room.slice(2, 24)); } // (a shoot day's room with its booking: B5b)
   // `quiet`: also the rooms that have had no message yet but whose change counter an upload moved, at number 0 (the
   // export lists them, so a device can confirm a booking's copy at that counter: rulings-7, 9).
   // A room's unread count (§9.4): its messages by others, not deleted, past the member's mark, at first only among the
@@ -865,7 +866,7 @@ export class Team {
       this.sql.exec('INSERT OR REPLACE INTO unread VALUES (?, ?, ?, ?, ?, ?)', me.mid, room, mark, lo, seq, n);
       return n;
     };
-    const live = "NOT (room LIKE 'b.%' AND substr(room, 3) IN (SELECT k FROM arch))";
+    const live = "NOT (room LIKE 'b.%' AND substr(room, 3, 22) IN (SELECT k FROM arch))"; // (a shoot day's room goes with its booking: B5b)
     // (`v`, each room's change counter: an edit moves no number, and an admin's device seals again what an edit brought
     // sealed with the Bookings key into a booking's room shared with a freelancer or guest, B2)
     const list = [...this.all('SELECT rooms.room AS room, s, seq, COALESCE(roomv.v, 0) AS v FROM rooms LEFT JOIN roomv ON roomv.room = rooms.room WHERE ' + live.replace(/\broom\b/g, 'rooms.room')), ...(quiet ? this.all('SELECT room, 0 AS seq, v FROM roomv WHERE room NOT IN (SELECT room FROM rooms) AND ' + live).map(r => ({ ...r, s: scopeOfRoom(r.room) })) : [])];
@@ -974,6 +975,7 @@ export class Team {
     if (!this.inRoom(me, b.room) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing; a department's room is its admins' and members'; a freelancer posts in a booking's room shared with them: B2)
     if (!me.scopes.includes(scope) && !(isInt(b.f) && (b.f & 2))) refuse('forbidden'); // (one without the Bookings key writes only with the room's own: B2)
     if (this.archived(b.room)) refuse('not-found');
+    if (!cur) this.unitRoom(b.room); // (a booking's shoot days have at most UNIT.rooms rooms: B5b)
     // The same id and version twice answers the same seq, so the outbox can retry freely.
     if (cur && cur.ver === b.ver && typeof b.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), b.ct)) return { seq: cur.seq, at: cur.at };
     const ct = this.sealed(me, b, scope, MAGIC.msg, LIMITS.messageSealed, cur ? cur.size : 0);
@@ -1010,7 +1012,7 @@ export class Team {
   forgetFile(fid) { const f = this.one('SELECT room, size, n FROM files WHERE fid = ?', fid); if (!f) return 0; this.sql.exec('DELETE FROM files WHERE fid = ?', fid); this.bump(f.room); return f.size + 16 * f.n; }
   // A room's change counter `v` (rulings-7, 9): up by one at every message written or changed, every file named by a
   // message or freed, every upload finished. A booking's copy is confirmed only at the `v` it was made at (op_archive).
-  bump(room) { this.sql.exec('INSERT INTO roomv VALUES (?, 1) ON CONFLICT (room) DO UPDATE SET v = v + 1', String(room)); }
+  bump(room) { this.sql.exec('INSERT INTO roomv VALUES (?, 1) ON CONFLICT (room) DO UPDATE SET v = v + 1', String(room)); if (parentOf(room)) this.bump(parentOf(room)); } // (a shoot day's room moves its booking's too: its copy holds the days, B5b)
   roomV(room) { return (this.one('SELECT v FROM roomv WHERE room = ?', String(room)) || { v: 0 }).v; }
   // GET /t/:t/room/:room?before=&limit=: a page of a room, newest first below `before`. A room the member does not
   // hold, or where nothing has happened yet, answers as one that is not there (its counter is 0). One that has had no
@@ -1058,6 +1060,7 @@ export class Team {
     if (!scope || !isInt(b.size) || b.size < 1 || !isInt(b.n)) refuse('bad-request');
     if (!this.inRoom(me, b.room) || !mayPost(me.role)) refuse('forbidden'); // (a guest sends nothing; a department's room is its admins' and members'; a freelancer's booking rooms are those shared with them: B2)
     if (this.archived(b.room)) refuse('not-found');
+    this.unitRoom(b.room); // (B5b)
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may);
     if (b.size > limit('fileBytes')) refuse('file-size');
     if (b.n !== chunksOf(b.size) || b.n > LIMITS.fileChunks) refuse('bad-request');
@@ -1145,15 +1148,21 @@ export class Team {
   // it is, and nothing is deleted (409 `conflict`, why `moved`; rulings-7, 9).
   async op_archive(b, x) {
     const me = this.count(this.admin(x)), t = now();
-    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0 || !noteKeysOk(b.keys)) refuse('bad-request');
-    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v, ...(b.keys ? { keys: b.keys } : {}) }, b.sig))) refuse('forbidden'); // (keys: the note's and the money part's, for the team's keeping rule: keeping.mjs)
+    if (!B22.test(b.k) || (b.how !== 'drive' && b.how !== 'device') || !isInt(b.size) || b.size < 0 || !isInt(b.at) || !isInt(b.v) || b.v < 0 || !noteKeysOk(b.keys) || (b.days !== undefined && !(isInt(b.days) && b.days >= 0))) refuse('bad-request');
+    if (!(await verifySig(me.sign, 'archive', { t: this.tid, k: b.k, how: b.how, size: b.size, at: b.at, v: b.v, ...(b.keys ? { keys: b.keys } : {}), ...(b.days !== undefined ? { days: b.days } : {}) }, b.sig))) refuse('forbidden'); // (keys: the note's and the money part's, for the team's keeping rule: keeping.mjs)
     if (!this.one("SELECT 1 AS x FROM recs WHERE s = 'bookings' AND k = ?", b.k)) refuse('not-found');
     if (this.roomV('b.' + b.k) !== b.v) refuse('conflict', { why: 'moved' });
-    const room = 'b.' + b.k, fids = this.all('SELECT fid FROM files WHERE room = ?', room).map(r => r.fid); let text = 0, files = 0;
+    // (B5b: `days`, signed, the number of shoot days' rooms the copy holds. An older Vdex copies the booking's own chat
+    // only and says nothing of days: a booking with day rooms is not archived from it, so nothing is deleted unseen.)
+    const dayRooms = this.unitRooms('b.' + b.k);
+    if (dayRooms.length && b.days === undefined) refuse('proto', { why: 'days' });
+    if (dayRooms.length > (b.days || 0)) refuse('conflict', { why: 'moved' });
+    const room = 'b.' + b.k, all = [room, ...dayRooms], fids = all.flatMap(r => this.all('SELECT fid FROM files WHERE room = ?', r).map(f => f.fid)); let text = 0, files = 0; // (with its shoot days' rooms: B5b)
     this.state.storage.transactionSync(() => {
-      text = (this.one('SELECT COALESCE(SUM(size), 0) AS n FROM msgs WHERE room = ?', room) || { n: 0 }).n;
+      for (const r of all) text += (this.one('SELECT COALESCE(SUM(size), 0) AS n FROM msgs WHERE room = ?', r) || { n: 0 }).n;
       for (const fid of fids) files += this.forgetFile(fid);
       this.sql.exec('DELETE FROM msgs WHERE room = ?', room); this.sql.exec('DELETE FROM reads WHERE room = ?', room); this.sql.exec('DELETE FROM unread WHERE room = ?', room);   // (the room's row stays, with its number: see archived())
+      for (const r of all.slice(1)) { this.sql.exec('DELETE FROM msgs WHERE room = ?', r); this.sql.exec('DELETE FROM reads WHERE room = ?', r); this.sql.exec('DELETE FROM unread WHERE room = ?', r); }   // (and its shoot days' rooms, B5b)
       this.sql.exec('INSERT OR REPLACE INTO arch VALUES (?, ?, ?, ?)', b.k, b.how, b.size, t);
       keepNotes(this, b.k, b.keys, t);
     });
@@ -1219,6 +1228,7 @@ export class Team {
     this.actForget(); // the activity log (activity.mjs)
     feedForget(this); // every calendar feed (B4c: feeds.mjs)
     clinkForget(this); // every client link (B5a: clinks.mjs; their files went with the prefix)
+    this.unitForget(); // its shoot days' shares (B5b: unit.mjs)
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
@@ -1362,6 +1372,7 @@ Object.assign(Team.prototype, keepOps);
 // What each kind of thing takes (idea 24): GET …/space, in usage.mjs.
 Object.assign(Team.prototype, usageOps);
 Object.assign(Team.prototype, shareOps); // (B2: shares.mjs)
+Object.assign(Team.prototype, unitOps); // (B5b: unit.mjs)
 // The digest (idea 19): GET/POST …/digest and the alarm's part, in digest.mjs.
 Object.assign(Team.prototype, digestOps);
 // The admin activity log (B2, idea 9): GET/POST …/activity, the entries that come with writes, and the alarm's part, in activity.mjs.

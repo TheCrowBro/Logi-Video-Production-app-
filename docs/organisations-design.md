@@ -1586,6 +1586,7 @@ each year, `peek`, the admins' format and list, drafts that take their numbers o
 |---|---|---|---|
 | General | `g` | the `team` scope's message key | Every member |
 | A booking's chat | `b.<the booking record's blind key>` | the `bookings` scope's message key; once every admin's and member's device reads it (`ROOM_READS`), the room's own key (below) | Every member who has Bookings (decision 6), and each freelancer and guest the booking is shared with (§13.7; a guest only reads) |
+| A shoot day's chat (B5b, §15.19) | `b.<the booking's blind key>.d<n>` (the day's stable id) | always the room's own key | Admins and members who have Bookings; a freelancer in the days that are theirs; a guest given the booking reads |
 
 **A booking room's own key** (B2, the owner's decision of 10 December, "Let freelancers see the full set of messages";
 `envelope.js roomKeyOf`): HKDF-SHA-256 of the Bookings key of an epoch, no salt, info `'vdex-org room v1\n' + room`. A
@@ -4302,6 +4303,84 @@ link's `#fragment`, which no browser sends to a server.
 - Specs 350 (server), 351 (sealing), 352 (the page), 353 (screens); spec 80's map (`client-links`, `t-clinks`,
   `clinks-terms`); §16.3's cost and spec 139.
 
+### 15.19 B5b: a chat for each shoot day, the unit (idea 12)
+
+A booking that runs over more than one day (and each booking of a B4a project) has, beside its own chat, a chat for
+each shoot day: the "unit" of that day. Everyone crewed on the day talks there; the booking's chat stays for the whole
+shoot. Specs 360 (the rooms and the server), 361 (the days and their ids), 362 (freelancers' and guests' days), 363
+(the screens) and 137 group `u` (the archive).
+
+- **The room.** A day's room is the booking's room and the day's stable id: `b.<key>.d2` (`proto.js` `roomOfDay`,
+  `dayOfRoom`, `DAY_ID`; `scopeOfRoom` gives it the Bookings scope). It is a booking room in every other way: sealed
+  always with its own room key (`FLAGS.room`; `outbox.js` seals a day room keyed whatever `roomsReady` says, for only
+  Vdex that knows day rooms writes there), its messages, photos and files go through the outbox and `files.js` as
+  any (Make smaller included), it has its unread count and read mark, and the server checks who may read and post as
+  for its booking's room. A device's room list (`T.rooms()`, chat.js `liveRooms`) counts a day's room with its
+  booking's; the booking's row on the Bookings page adds its days' unread to its own.
+- **The days and their ids** (`js/org/unit.js`). A booking's days are the dates from `date` to `endDate`. Each has an id
+  that does not change as the dates move, kept in the booking itself as `unitDays` (`[{ id, date, gone?, crew? }]`,
+  `shape.js`; at most `UNIT.rooms`, 60): absent, the days are `d1`, `d2`… in order. When the booking's dates change
+  (`unit.onSave`, from the booking editor's Save through the shell's `booking-save` hook), the list is lined up: a day
+  keeps its id where its date is still there; when the whole booking moves by the same number of days, each day keeps
+  its place; dates left over take the ids left over in order, then new ids worked out from the date (`idOfDate`: `d100`
+  to `d999`, never a place's `d1`–`d60`; an id in the list, a deleted day's too, is passed over), so two devices that
+  each add a day while offline never give two dates one id, and give one date the same one; a day whose date went is kept as `gone` (its chat archived, read
+  only), and comes back if its date does. A device that reads a booking whose list no longer matches its dates lines it
+  up the same way before it shows it, so every device names the same rooms. A booking with days and no list (made
+  before B5b, on an older Vdex, by a template or an import) has its list saved the first time its days are shown to
+  an admin or a member who may change it (`unit-ui.js keepDays`), so a later change of its dates that skips the
+  editor (an older Vdex, a calendar move) moves no room to another day. The server learns only room names.
+- **Who is on a day.** A day may name its crew (`crew`: crew card ids, from **Who is on each day…** on the booking's
+  page, for the admin and members with Bookings and Crew); a day that names nobody has the booking's whole crew.
+- **Keys: the stricter choice.** A day's room key is worked out from the Bookings key and the room's name
+  (`envelope.js roomKeyOf`), as a booking room's is, so it costs nothing to give one day's key without the others'.
+  Admins and members with Bookings work out every day's key (they read the booking's chat, decision 6, and a day's is
+  part of it). A freelancer is given, in the share of the booking (§13.7, `shares.js daysFor`), only the keys of the
+  days that name their crew card (every day where the day names nobody, or the admin picked the booking for them by
+  hand); a guest every day's, to read. The share's put tells the server which day rooms are theirs (`days`, kept in
+  `dayshares`, `cloudflare/org/unit.mjs`), and it lets them into those alone (not-found for the others, as for a room not
+  shared). Put on a day, a freelancer reads all of that day's chat from its start (the key opens it all, as a booking
+  chat's does when the booking is shared). Taken off a day, the server lets them in no more at once, and the admin's
+  device changes the Bookings key (`roomOwed`, as when a share is taken away), so nothing written after is sealed with a
+  key they held. What they already read stays on their device, as with a booking's chat.
+- **Who may post.** As in the booking's chat: the admins, members with Bookings, and freelancers in their own days;
+  guests read and never post (`mayPost`).
+- **The email summary** (`digest.mjs digestCounts`) counts a day room's messages and files as its booking's: for
+  members with Bookings among the booking rooms, for a freelancer or guest by the share's day rows (`dayshares`).
+- **Where it opens** (`js/org/unit-ui.js`, loaded when shown; `unit.css`). Under the booking's Chat button on its page
+  (the shell's `booking` hook): **Each day's chat**, a button for each day ("Chat for Day 2, Tue 12 Jan") with its
+  unread count (and "you were mentioned"), the days taken off the booking under a fold, and Who is on each day…; on
+  the call sheet (one call, `window.logiHook('callsheet-days')`, that only a team's shell answers: spec 134's BASE
+  for `js/callsheet.js` + 99 bytes); and on a freelancer's or guest's Shared with you card, only their days. A day's chat
+  opens as the booking's does (chat.js `open`), titled with the day, with that day's call time, place and weather
+  pinned at its top, read from the booking on this device (the day's own first schedule time, lines with no date
+  being the first day's; the call sheet's general call on the first day and for a day with no time of its own; the
+  venue, by id as the call sheet reads it; the call sheet's weather): never copied anywhere, and no message carries them. A day taken off the
+  booking opens to read, with no composer and the reason said (`opts.shut`).
+- **Moved and deleted days.** A room follows its day's id, not its date: moving the shoot moves the days' labels, never
+  their chats. A deleted day's room keeps its messages, read only on every device, and goes with the booking when the
+  booking is archived.
+- **Archive (decision 11).** The server deletes a booking's day rooms with its chat (`op_archive`), and every change in a
+  day room moves the booking room's change counter too, so a copy made before it is refused (rulings 7 and 9). The
+  copy (`archive.js daysInto`) holds `days/<Day 2 date>.json` and the day's files under `files/days/`; a day's chat that
+  is not whole (a message this device cannot check, one the team's keeping rule deleted, a file no message names) stops
+  the booking as its own chat would, and after two runs a day apart is named, with the booking's, by the question that
+  offers to archive without what is missing (`leftOut.days`; the day's file lists it under `leftOut`). Download
+  everything names a day's chat by its booking and day.
+  The request carries, signed, how many day rooms the copy holds (`days`): the server refuses a booking that has day
+  rooms archived without it (`proto`, `why: 'days'`: an older Vdex's copy holds the booking's chat only, so its day
+  chats are never deleted unseen) and one whose copy holds fewer than the server has (`conflict`, `why: 'moved'`).
+- **Bounds and cost.** At most `UNIT.rooms` (60) day rooms a booking: the first message or upload of one more is
+  refused (`forbidden`, `why: 'days'`). A share's days count against the team's day of writes when they change, and
+  nothing when it is put again unchanged. §16.3 has the cost.
+- **Older Vdex.** An older device's `scopeOfRoom` knows no day room, so it skips them in a sync, a live frame and an
+  export, and shows nothing of them; `unitDays` in a booking is a field it lets through and keeps; the `days` of a share
+  are a field its share reader ignores. An admin's device on an older Vdex puts a share without `days`: the server
+  keeps the share's day rows, and the freelancer's or guest's device keeps the days it had (`shares.js pull`); this
+  Vdex always says (`days: []` where none of a booking's days is theirs), so their device lets go only when told. A message in a day room is always sealed with the room key, which only this
+  Vdex writes; no older device is asked to read one.
+- Disclosed in org-privacy.html (`unit-days`; spec 80) and the owner's guide.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -4547,6 +4626,20 @@ The two terms the final review found larger than what a team pays are bounded (X
   open sockets again) for 30 days, and so are their log events. With `head_sampling_rate` 1 each frame may still be a
   Workers Logs event; whether an object's `webSocketMessage` makes one is to be checked in the account's Workers Logs
   during the beta (the rate-limiting rule in front of the Worker counts requests, never frames).
+
+
+What B5b's shoot days' chats add (recalculated 16 December 2026 with the same prices; one team among a thousand;
+§15.19): **A chat for each shoot day (idea 12)** is a booking room like any other, its messages within the day's
+requests and the text quota. What the server does that it did not: each change in a day room moves its booking room's
+change counter too (one row written); a new message there looks up whether the room is there (two rows read), and a day
+room's first message or upload counts the booking's day rooms (a scan of the rooms, at most two rows a room), at most
+`UNIT.rooms`, 60, a booking; a freelancer's or guest's request that touches a day room reads their days once (at most
+`sharesPerMember` × `UNIT.rooms`, 12,000 rows, a few in practice); a share's days are written only when they change, each
+day an item of the day's write budget (`writesDay`), and read (at most 60 rows) when the share is put again. Usual +0.00
+(about 0.74); paid at its caps with every message in a day room and 10 freelancers on 50 bookings of 10 days +1.51
+(about 41, against about 83 it pays); paid worst with every freelancer at 200 shares of 60 days +8.41 (about 48, against
+about 83 it pays); heavy worst +36.72 for reads (about 141, against about 1,750 it pays) and +2.29 for writes (about 758,
+against about 1,750 it pays); an unpaid team's 14-day life adds nothing that shows.
 
 The weekly licence check (§10.13) adds, for each device, one row an hour it is used (`chk_seen`, its index a second
 row), one an hour for a desktop computer's install tag (`chk_dev`), and once a week the reading and deleting of the
@@ -6105,3 +6198,26 @@ forecast(db, { months, now })   // whatIf(db, span, w, opts)   report(db, kind, 
 TBUDGET, BUDGET_READS           // js/org/proto.js: the limits and the reads level (7) a new kind of Team Budget uses
 addCards(fn)                    // tbudget-ui.js: fn(team, el, ctx) draws a card into the section; also window 'tb-cards'
 ```
+
+### 25.28 `js/org/unit.js`, `js/org/unit-ui.js` and `cloudflare/org/unit.mjs` (B5b, §15.19)
+
+```js
+// js/org/proto.js
+UNIT                            // { rooms: 60 (day rooms a booking), idMax: 999, crew: 500 (crew ids a day) }
+DAY_ID                          // /^d[1-9][0-9]{0,2}$/
+roomOfDay(bookingRoom, id)      // → 'b.<key>.d2'
+dayOfRoom(room)                 // → { booking: 'b.<key>', day: 'd2' } | null
+// js/org/unit.js (no imports from the page; used by shell.js, shares.js, archive.js, unit-ui.js)
+days(b)                         // → [{ id, date, n, gone, crew }] lined up with the booking's dates (§15.19)
+roomOf(bookingRoom, day)        // crewOf(b, day) → crew ids on that day (the booking's crew where it names none)
+onSave(b, was)                  // the booking as it is saved, its unitDays lined up with its dates
+label(day, { long })            // → 'Day 2, Tue 12 Jan' | 'A deleted day, …'
+// js/org/unit-ui.js (loaded with import() when shown)
+dayList(team, b)                // → an element: each day's chat button with its unread, Who is on each day…
+openDay(team, b, day)           // the day's chat, its call time, place and weather pinned (chat.js open({ room, title, pin, shut }))
+pinOf(b, day)   whoSheet(team, b)   daysFor(team, b)
+// cloudflare/org/unit.mjs (methods of the Team object)
+inDay(me, room)   dayWith(room)   unitPut(mid, id, days, gone)   unitDrop(mid)   unitAll()   unitRoom(room)   unitRooms(bookingRoom)
+parentOf(room)   unitDaysOk(days, room)
+```
+
