@@ -4452,6 +4452,79 @@ change (no server work; storage per team can only fall).
 player), 374 (review copies against the browser's own playing of the original), 375 (review copies sent in chat). Test
 videos are made at run time with the browser's encoders (`tests/org-video-clip.cjs`); no video or PDF is committed.
 
+### 15.21 B5d: every device must use Vdex's lock (idea 11, its second half)
+
+An admin can ask every device of the team to use Vdex's own lock (js/lock.js: a PIN, fingerprint, face or Windows
+Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a later batch. Specs 380 to 385.
+
+- **The rule** (`js/org/proto.js` `LOCK`, `lockOf`, `lockRule`, `lockProblems`, `lockShut`): `{ on, max, pin, bio, at }`.
+  `max` the longest wait before Vdex locks (`LOCK.max`: 0, 1, 5, 15 or 60 minutes; 5 by default; "only when Vdex is
+  closed" never keeps to a rule), `pin` the shortest PIN (`LOCK.pin`: 4 to 12 digits, 6 by default), `bio` what else
+  may unlock: `any` (fingerprint, face or Windows Hello as Vdex offers them), `bound` (only where the device ties Vdex's
+  key to it: WebAuthn PRF, js/lock.js mode `prf`; a key kept on the device, mode `device`, does not keep to it) or
+  `off` (the PIN only), `at` when it last became stricter (`lockAt`). Where a device has no biometrics the PIN alone
+  keeps to any rule. An admin sets it on the Team page's **Device lock** card (`js/org/devlock-admin.js`, fetched by
+  `team.js` `lockSlot` when the page opens) through `t.admin.deviceLock()`; it is written signed in `team:main` (`lock`;
+  `shape.js` checks it) and named again in the admin's push item (`outbox.js` `lockItem`), so the server keeps it (kv
+  `lock`) and tells every device in each sync (`lock`): a guest or a freelancer holds no team key and could not read it
+  otherwise. A device keeps the last rule it heard (`vdex-org-lock`, not secret) so a team opened offline is held to it.
+- **An older Vdex is kept out** (`cloudflare/org/team.mjs` `lockGate`, spec 380). Every request of a current Vdex says
+  what it reads (`X-Org-Reads`, `api.js`; a live socket's ticket carries it as `rd`). While a rule is on, `device()`
+  refuses a request without `LOCK_READS` (8) or more with `proto` (`why: 'lock'`), which every Vdex with teams already
+  words as out of date, and a socket of such a Vdex is closed when the rule is turned on. This is the minimum-version
+  mechanism of approvals (§15.15, `floor`), but for reading too: an older Vdex does not know the rule, so it must not
+  hold the team's data. An admin's own older device is kept out too, until it is updated.
+- **A device that does not keep to it** (`js/org/devlock.js`, loaded by the shell only while there is a rule; spec 383).
+  At the team's open, each sync, each change and each change of the lock, `look()` compares the rule with
+  `lock.config()`. Missing something, the device is told at once (a sheet with the rule in words and the fix on the
+  spot: set a PIN, a longer one, lock sooner, turn biometrics off) and keeps the team for a day of grace
+  (`LOCK.graceMs`, 24 hours from `at`). After that the team is closed on it: the shell does not show it (`go()` refuses,
+  `follow()` returns to the person's own Vdex) and a sheet says why with the same fix; once it keeps to the rule the
+  team opens again. **Closed means nothing flows** (review): while closed, the device's live socket is closed, its
+  pulls do nothing (`sync.js`, `x.shut`) and its outbox is held (`space.js` `shutCheck`, as at the app's own lock), so
+  no new record, message or key of the team reaches a device that does not keep to the rule (one with no PIN keeps the
+  team's copy under a stand-in key, and one locking "only when closed" keeps keys in memory). It asks only the rule
+  (GET keep, which says `lock` too: nothing of the team's data), every hour and when the person tries the switch; when
+  the rule no longer closes it (turned off, made looser, or new with a day of its own) the connection is made again and
+  the usual pull brings what it missed. A signed rule the server does not hold yet (the admin's own change, unsent)
+  closes nothing, or it would never be sent. The closed sheet, once put aside, is opened again only by the switch or
+  a new rule, not by each pull, so the person's own Vdex is theirs to use (spec 385). **Why a day:** someone mid-shoot when the admin turns it on is not shut out of the call sheet; a
+  day is short enough that the rule means something, and the fix is one screen. A device that joins after the grace
+  has none. A rule made less strict keeps its `at`; one made stricter starts a new day. **The day runs from the server's
+  clock** (review): the server stamps its own `at` when it first keeps a stricter rule (`op_push`, `lockAt` against the
+  rule it held) and says that one in each sync; a device goes by the later of it and the `at` the admin's device signed.
+  So a rule set offline (on a plane, sent a day later) or on an admin's clock that runs behind still gives every device
+  its whole day. Each device then counts against its own clock, which on a phone or computer kept by the network is
+  right to a few seconds. While in such a team, Settings
+  → Security refuses a change the rule does not allow (a longer wait, a shorter PIN, biometrics it does not allow,
+  removing the PIN) with a sentence (`logiHook('lock-set')`, answered by the shell), and says the team's rule
+  (`logiHook('lock-note')`). A change made outside Settings closes the team at once (no new grace).
+- **Each device's word** (`devlock-admin.js` `report`, `statusIn`; spec 384). An admin's or a member's device writes how
+  its lock stands into its own `dev:` record (`lock: { box }`): on, the wait, whether the PIN is long enough, what
+  unlocks it besides the PIN (`off`, `bound`, `kept`), whether that keeps to the rule and which rule (`at`). Never the
+  PIN and nothing secret. It is sealed (`keys.js` `sealFor`, a box for each device, at most `LOCK.boxes`, as a person's
+  days are in avail.js) for every admin's device and the person's own devices, so the rest of the team and the server
+  cannot read it. It is written only when it changed or who may read it changed, kept through a rename (`my.label`),
+  and taken back when the rule is off. A guest's or a freelancer's device writes no record to the team, so it says
+  nothing (Vdex holds it to the rule all the same). The admin's card lists each device's word, older words marked as
+  against an earlier rule, devices with no word ("on an older Vdex, or not opened since the rule") and **Remove this
+  device** (members.js `removeDevice`, the path that was there).
+- **What the vault covers of a team** (spec 382). The team's copy (IndexedDB `logi-team`: records, log, messages,
+  files, the outbox, and the device's own keys in `meta.device`) is sealed value by value at all times under
+  `lock.orgKey()`, made from the lock's data key (js/org/idb.js); a device with no PIN uses a stand-in key kept in the
+  database itself, which protects nothing at rest, and everything is sealed again under `orgKey()` at the first open
+  with a PIN: under a rule that is soon. What a team keeps in the browser's storage outside it is not secret (the
+  space mark, the server's status, the section, the ids of drafts waiting for a number, the rule) except the secret
+  of the person's calendar feed address (`vdex-org-feed:<team>`), which was in plain: B5d adds it to what the vault
+  seals while Vdex is locked, in the background or closed. Not covered: while Vdex is locked but open, the keys stay
+  in memory (as the person's own data key does), and a biometric key kept on the device (mode `device`) unlocks
+  without the PIN, which is why `bound` exists.
+- **What it is not.** The server cannot see a device's lock. The rule is kept by every device that runs a current
+  Vdex; a changed copy of the app can ignore it and write any word it likes. The admin's card and the privacy notice
+  say so. Disclosed in org-privacy.html (`t-lock`, `device-lock`; spec 80) and docs/organisations.md. Start-up: js/lock.js
+  grew by about 400 bytes (the two hooks; spec 133's lock.js budget says so); the shell's part is in `shell.js`, the rest
+  loads with `import()`. Cost: §16.3, "What B5d adds".
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -4686,6 +4759,19 @@ pays; paid worst for writes about 73 (from about 65.64), against about 83; heavy
 115) and for writes about 775 (from about 766), against about 1,750; an unpaid team's 14-day life with its 5 links at
 their limits about 3.04 (from about 2.69). Most of the rise at the caps is the bucket's class A operations of files
 sent again (about 4.6), which only a team that re-publishes every link with ten changed files 48 times a day reaches.
+
+What B5d adds (recalculated 16 December 2026 with the same prices; one team among a thousand):
+
+- **The device lock rule (idea 11, §15.21)**: kept in the kv (`lock`), read once while the object is awake and kept in
+  memory; at worst one more row read for each object request. Every request carries `X-Org-Reads` (a header, nothing
+  stored) and a sync answer the rule (about 80 bytes). Each admin's and member's device writes its `dev:` record again
+  only when its lock or its readers change: an ordinary counted push within the day's write budget, at most
+  `LOCK.boxes` (60) sealed boxes, about 16 KB a device. Usual +0.00 (about 0.74); paid at its caps, every device
+  writing once a day, about 39.85 (from about 39.84), against about 83 it pays; heavy worst with 1,050 devices once a
+  day, for reads about 104.89 (from about 104.71), against about 1,750, and for writes about 755.72
+  (from about 755.53), against about 1,750; an unpaid team's 14-day life unchanged (about 2.50). A team's words hold
+  at most 16.4 MB with 1,050 devices. A device the rule closes stops polling and its socket (review) and asks the
+  rule once an hour (GET keep, one row read): fewer requests than before, not more; the figures stand.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

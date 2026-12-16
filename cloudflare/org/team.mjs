@@ -30,6 +30,7 @@ import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
 import { freelancerMay, fownForget, fownGive, FOWN_MAX } from './fown.mjs'; // what a freelancer may write (B4b)
 import { feedOps, feedForget } from './feeds.mjs'; // a person's own calendar feed (B4c, idea 17)
 import { clinkOps, clinkForget } from './clinks.mjs'; // client share links (B5a, idea 18)
+import { LOCK_READS, lockOf, lockRule, lockAt } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -173,6 +174,7 @@ export class Team {
     // (A socket's ticket was given to a request that passed this check: its device is all the ticket names.)
     if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
     if (m.until && m.until <= now()) refuse('expired', { why: 'guest' }); // a guest whose time ran out, before any device has written it (B2)
+    if (!x.ticketed) this.lockGate(x.reads); // a Vdex from before the team's device lock rule is kept out of its data (B5d, §15.21)
     seen(this, x, mid); // a banned member is refused; the hour, country and region are noted for the weekly check
     return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages, m.chat), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
@@ -281,13 +283,14 @@ export class Team {
     this.tid = x.tid || this.tid;
     try {
       const me = this.device({ did: x.did, kind: x.kind, geo: x.geo, ticketed: true }), t = now();
+      this.lockGate(x.rd); // (a ticket given to a Vdex from before the device lock rule: B5d)
       if (this.one('SELECT id FROM tickets WHERE id = ?', String(x.id))) refuse('unauthorised');
       this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?, 1)', String(x.id), 'live', t + 2 * LIMITS.ticketSeconds * 1e3);
       if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
       this.bye(a => a.did === me.did, 'replaced'); // only this device's older socket: nobody else's is ever closed to make room
       const pair = new WebSocketPair();
       this.state.acceptWebSocket(pair[1], [me.did, me.mid]);
-      pair[1].serializeAttachment({ did: me.did, mid: me.mid, admin: me.admin, scopes: me.scopes, kind: me.kind });
+      pair[1].serializeAttachment({ did: me.did, mid: me.mid, admin: me.admin, scopes: me.scopes, kind: me.kind, ...(isInt(x.rd) ? { rd: x.rd } : {}) });
       this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); // pings never wake the object
       this.frame(pair[1], { t: FRAMES.hello, head: this.head(me.st), c: this.counter(), cursor: String(this.counter()), billing: this.billingFor(me) });
       return new Response(null, { status: 101, webSocket: pair[0] });
@@ -325,7 +328,7 @@ export class Team {
   webSocketError() {}
   async op_ticket(b, x) {
     const me = this.count(this.device(x)), exp = now() + LIMITS.ticketSeconds * 1e3;
-    return { k: await signTicket(this.env, 'live', { t: this.tid, did: me.did, kind: me.kind, id: randomId(12), exp }) };
+    return { k: await signTicket(this.env, 'live', { t: this.tid, did: me.did, kind: me.kind, id: randomId(12), exp, ...(isInt(x.reads) ? { rd: x.reads } : {}) }) };   // (rd: what its Vdex reads, held to the device lock rule: B5d)
   }
 
   /* -------------------------------------------------- starting -------------------------------------------------- */
@@ -833,7 +836,7 @@ export class Team {
     const u = this.usage(), notes = me.admin ? this.kv('notes') || [] : [];
     return {
       head: this.head(st), log: page.log, wraps: wraps.wraps, needs: this.needsFor(me), recs, rooms: this.roomsFor(me), joins: this.joinsFor(me),
-      billing: this.billingFor(me), usage: { text: u.text, files: u.files }, c: this.counter(), ...(this.floor() && (me.role === 'admin' || me.role === 'member' || (me.role === 'freelancer' && me.scopes.includes('team'))) ? { floor: this.floor() } : {}), // (the approvals floor, §15.15: told only to those who hold the team's key and write what it governs; not a guest's business, nor a freelancer's outside the team's chat)
+      billing: this.billingFor(me), usage: { text: u.text, files: u.files }, c: this.counter(), ...(this.floor() && (me.role === 'admin' || me.role === 'member' || (me.role === 'freelancer' && me.scopes.includes('team'))) ? { floor: this.floor() } : {}), ...(this.lockNow() ? { lock: this.lockNow() } : {}), // (the device lock rule, to every device of the team: B5d) // (the approvals floor, §15.15: told only to those who hold the team's key and write what it governs; not a guest's business, nor a freelancer's outside the team's chat)
       ...(me.admin ? { notes, refusals: this.all('SELECT bymid, tomid, COUNT(*) AS n FROM refused GROUP BY bymid, tomid') } : {}),
       cursor: cursorOut({ n: page.log.length ? page.log[page.log.length - 1].n : isInt(x.head) ? x.head : isInt(cur.n) ? cur.n : -1, w: wraps.w, s: next }), more,
     };
@@ -891,6 +894,11 @@ export class Team {
     }
     return ct;
   }
+  // The device lock rule (B5d, §15.21): as an admin's team:main item last named it (kv `lock`), or null while it is off.
+  // While it is on, a request that does not say it reads LOCK_READS (X-Org-Reads: a build from before says nothing) is
+  // refused `proto` (why `lock`), which every Vdex with teams already words as out of date: it is kept out of the team.
+  lockNow() { return this.lk === undefined ? (this.lk = this.kv('lock') || null) : this.lk; }
+  lockGate(reads) { if (this.lockNow() && !(isInt(reads) && reads >= LOCK_READS)) refuse('proto', { why: 'lock', min: LOCK_READS }); }
   // The approvals floor (§15.15): the level a push must declare while the team needs approvals; 0, no row, without.
   floor() { return this.fl === undefined ? (this.fl = this.kv('floor') || 0) : this.fl; }
   // POST /t/:t/push (§8.5): compare-and-swap, each item answered by itself. The server stores the newest version only.
@@ -902,7 +910,7 @@ export class Team {
     const d = this.daily(), q = hooks.quota(this.face()).requestsDay, wire = Math.ceil(items.reduce((n, it) => n + (isObj(it) && typeof it.ct === 'string' ? it.ct.length : 0), 0) * 3 / 4);
     if ((d.w || 0) + items.length > limit('writesDay', q * LIMITS.writesPerRequest) || (d.wb || 0) + wire > limit('writeBytesDay', q * LIMITS.writeBytesPerRequest)) refuse('busy-day', { why: 'writes', retry: untilTomorrow() }); // (`why`: the Worker does not hold the device back for it: a smaller push may fit)
     d.w = (d.w || 0) + items.length; d.wb = (d.wb || 0) + wire;
-    const results = [], scopes = new Set(), c0 = this.counter(), clinkGone = []; let delta = 0, bytes = 0, floor = this.floor();
+    const results = [], scopes = new Set(), c0 = this.counter(), clinkGone = []; let delta = 0, bytes = 0, floor = this.floor(), locked = false;
     // Every item taken has a number of its own, as before; the counter's row (and what the team holds) is written once
     // for the request, with the records, in one transaction: all of it is kept or none of it.
     try { this.state.storage.transactionSync(() => {
@@ -912,6 +920,7 @@ export class Team {
         const cur = this.one('SELECT ver, e, f, size, c, ct FROM recs WHERE s = ? AND k = ?', it.s, it.k);
         if (!me.scopes.includes(it.s) || (me.role !== 'admin' && me.role !== 'member' && !(me.role === 'freelancer' && freelancerMay(this, me, it, cur)))) refuse('forbidden'); // (a guest writes no record; a freelancer only their own days and requests, B4b: fown.mjs)
         if (it.floor !== undefined && !(isInt(it.floor) && it.floor >= 0 && it.floor <= 99)) refuse('bad-request');
+        if (it.lock !== undefined && !lockOf(it.lock)) refuse('bad-request'); // (the device lock rule, B5d)
         // The same item sent twice (a lost answer) answers ok again: the stored bytes are the same.
         if (cur && cur.ver === it.ver && typeof it.ct === 'string' && same(b64u.enc(new Uint8Array(cur.ct)), it.ct)) { results.push({ ok: true, c: cur.c }); continue; }
         // The approvals floor (§15.15): while the team needs approvals, a push that declares less than the level its admin's
@@ -926,6 +935,7 @@ export class Team {
         const c = (this.c += 1);
         this.sql.exec('INSERT OR REPLACE INTO recs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', it.s, it.k, it.ver, it.e, it.f, ct.length, c, t, ct);
         if (me.admin && it.s === 'team' && it.floor !== undefined && it.floor !== floor) { floor = this.fl = it.floor; this.put('floor', floor || null); } // (an admin's team:main names the level its rule needs: §15.15)
+        if (me.admin && it.s === 'team' && it.lock !== undefined) { const r = lockRule(it.lock); if (r) r.at = lockAt(this.lockNow(), r, t); if (r && !this.lockNow()) locked = true; this.lk = r; this.put('lock', r); } // (an admin's team:main names the device lock rule: B5d, §15.21; its day of grace from the server's clock as it first takes a stricter one, B5d review)
         if (me.admin && it.s === 'team' && typeof it.own === 'string' && me.st.members[it.own] && me.st.members[it.own].role === 'freelancer' && me.st.members[it.own].state !== 'gone') fownGive(this, it.k, it.own); // (an admin's write of a freelancer's days: theirs, B4b review)
         delta += ct.length - (cur ? cur.size : 0); scopes.add(it.s);
         if (it.s === 'bookings' && (it.f & 1)) clinkGone.push('b.' + it.k); // (a booking deleted: its client links go, B5a)
@@ -934,7 +944,8 @@ export class Team {
     }
     if (this.c !== c0) this.put('counter', this.c);
     if (delta) this.addUsage(delta, 0);
-    }); } catch (e) { this.c = c0; this.use = undefined; this.fl = undefined; throw e; }   // nothing was kept: the numbers are as they were (the floor's row with them)
+    }); } catch (e) { this.c = c0; this.use = undefined; this.fl = undefined; this.lk = undefined; throw e; }   // nothing was kept: the numbers are as they were (the floor's row with them)
+    if (locked) this.bye(a => !(isInt(a.rd) && a.rd >= LOCK_READS), 'proto'); // the rule came on: a socket opened by a Vdex from before it is closed (B5d)
     if (scopes.size) { const c = this.counter(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did && a.scopes.some(s => scopes.has(s))); }
     this.clinkRoomGone(clinkGone); // (B5a: clinks.mjs)
     this.actTake(b.act, results, me.did, items); // its activity entry, if it brought one, and what it took (activity.mjs)

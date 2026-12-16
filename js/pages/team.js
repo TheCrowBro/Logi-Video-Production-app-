@@ -75,6 +75,7 @@ export const team = {
       outside() ? null : numberSlot(T, offs),   // (B4c: quote and invoice numbers, the admins')
       outside() ? null : clinkSlot(T, offs),   // (B5a: the team's live client links)
       feedSlot(T, offs),   // (B4c: my calendar feed, everyone's own: a freelancer's and a guest's too)
+      lockSlot(T, offs),   // (B5d: the device lock rule, and how each device stands)
       part('devices', () => M.devicesCard(T, all)),
       arch,
       h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
@@ -214,6 +215,14 @@ function clinkSlot(T, offs) {
 function feedSlot(T, offs) {
   const el = h('div', { class: 'org-feed-slot', 'data-part': 'feed' });
   import('../org/feed.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// The device lock rule (B5d, idea 11: js/org/devlock-admin.js), fetched only when the Team page opens; an admin sets it,
+// and sees how each device stands.
+function lockSlot(T, offs) {
+  const el = h('div', { class: 'org-lock-slot', 'data-part': 'device-lock' });
+  import('../org/devlock-admin.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

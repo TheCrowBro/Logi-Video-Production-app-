@@ -175,7 +175,7 @@ function orgPass(req, res, u) {
   req.on('error', () => {});
   req.on('end', async () => {
     if (size > ORG_MAX) return;
-    const headers = {}; for (const k of ['authorization', 'content-type', 'accept', 'x-org-head']) if (req.headers[k]) headers[k] = req.headers[k]; // x-org-head: how far this device has read the team's membership log
+    const headers = {}; for (const k of ['authorization', 'content-type', 'accept', 'x-org-head', 'x-org-reads']) if (req.headers[k]) headers[k] = req.headers[k]; // x-org-head: how far this device has read the team's membership log; x-org-reads: what its Vdex reads (the device lock rule, B5d)
     if (req.method === 'POST' && u.pathname === '/org/auth/verify') { const it = installTag(); if (it) headers['x-vdex-install'] = it; } // the one header of the app's own (below)
     try {
       const r = await web.fetch(ORG_SITE + u.pathname + u.search, { method: req.method, headers, body: req.method === 'GET' ? undefined : Buffer.concat(parts), cache: 'no-store', credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(120e3) });

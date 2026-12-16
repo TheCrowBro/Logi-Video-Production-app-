@@ -15,7 +15,7 @@
 //  - Log entries are never queued signed: log() builds, signs and sends one now, on this device's own head, and builds
 //    it again if another device got there first.
 import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind, BUDGET_READS, floorFor } from './proto.js';
-import { dayOfRoom } from './proto.js';   // (B5b: a shoot day's room)
+import { dayOfRoom, lockOf } from './proto.js';   // (B5b: a shoot day's room; B5d: the device lock rule)
 const isDay = room => !!dayOfRoom(room);
 import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
@@ -330,6 +330,8 @@ const ownOf = (x, role, kind, body) => { const m = kind === 'avail' && role === 
 // then holds older devices to (cloudflare/org/team.mjs op_push). Sent with each team:main, so the server's floor follows
 // the rule as merged, whichever admin wrote it last.
 const floorOf = (role, rid, body) => (role === 'admin' && rid === 'team:main' && body ? { floor: floorFor(body.approve) } : {});
+// …and the device lock rule (B5d, §15.21), which the server keeps and tells every device: sent with each team:main that has one.
+const lockItem = (role, rid, body) => (role === 'admin' && rid === 'team:main' && body && lockOf(body.lock) ? { lock: lockOf(body.lock) } : {});
 async function pushRecords(x) {
   let any = false;
   for (let round = 0; round < 12; round++) {
@@ -349,7 +351,7 @@ async function pushRecords(x) {
       try { sealed = await sealRecord({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, rid, ver: (on ? on.ver : 0) + 1, pv: on ? await pvOf(on.ct) : '', body: loc.body, at }); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; await fail(x, rid, e.code === 'size' ? 'too-large' : e.code); continue; }
       if (batch.length && bytes + sealed.ct.length > LIMITS.pushBytes) break;
       bytes += sealed.ct.length;
-      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0, ...ownOf(x, role, kind, loc.body), ...floorOf(role, rid, loc.body) }, was: !on ? null : on.ok ? on.body : undefined });
+      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0, ...ownOf(x, role, kind, loc.body), ...floorOf(role, rid, loc.body), ...lockItem(role, rid, loc.body) }, was: !on ? null : on.ok ? on.body : undefined });
       if (batch.length >= LIMITS.pushItems) break;
     }
     if (!batch.length) break;

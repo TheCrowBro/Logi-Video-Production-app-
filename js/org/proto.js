@@ -567,3 +567,51 @@ export const ACT = freeze({
   upkeepMs: 6 * HOUR,                           // how often an admin's device looks after the key (new admin devices, rotation)
 });
 export const actKeyOk = a => !!a && typeof a === 'object' && Number.isSafeInteger(a.n) && a.n >= 1 && typeof a.pub === 'string' && /^[A-Za-z0-9_-]{87}$/.test(a.pub) && typeof a.kc === 'string' && /^[A-Za-z0-9_-]{22}$/.test(a.kc);
+
+/* ------------------------------------- the enforced device lock (B5d, idea 11) ------------------------------------- */
+// An admin's rule that every device that opens the team uses Vdex's own lock (js/lock.js: a PIN, fingerprint or face,
+// the vault) within limits. Kept in team:main (`lock`, signed by the admin's device like the rest of the team's
+// settings) and sent with that push as the item's own `lock` (the same object, lockOf below), which the server keeps
+// (kv `lock`) and says in every pull to every device of the team, since a guest and a freelancer outside the team's chat
+// hold no key to team:main. While it is on the server keeps a Vdex from before it out of the team's data: a request that
+// does not say it reads LOCK_READS (the X-Org-Reads header, which every request of this build carries) is refused
+// `proto` (why `lock`), as the approvals floor refuses a push (§15.15), and so is a socket opened under such a ticket.
+//   max   the longest wait before Vdex locks once it is left, in minutes (js/lock.js AUTO_LOCK; 0: straight away)
+//   pin   the fewest digits a PIN may have
+//   bio   'any': fingerprint, face or Windows Hello may unlock; 'bound': only where the device ties Vdex's key to it
+//         (WebAuthn's PRF: js/lock.js mode 'prf'); 'off': the PIN only
+//   at    when the rule was last made stricter: a device that does not keep to it is told at once, and the team stays
+//         open on it for graceMs from then, after which the team is closed on that device (its own Vdex opens) until it
+//         keeps to it (js/org/devlock.js). The server stamps its own `at` (its clock, when it first keeps a stricter
+//         rule) and says that one; a device goes by the later of the two (B5d review: a rule set offline gets its day)
+// A device says how it stands (lock on, after how long, PIN long enough, biometrics) in its own `dev:` record (`lock`),
+// sealed for the team's admins and its own person's devices (a box per device, as a person's days: avail.js).
+// The server cannot see a device's lock: Vdex keeps to the rule on every device that runs a current Vdex, which a
+// modified client need not do (§15.21).
+export const LOCK_READS = 8;
+export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60 });
+// The rule as given, made whole: { on, max, pin, bio, at }, or null for what is not one. lockRule: the rule while it is on.
+export const lockOf = v => {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.on !== 'boolean') return null;
+  if (!v.on) return { on: false };
+  return LOCK.max.includes(v.max) && LOCK.pin.includes(v.pin) && LOCK.bio.includes(v.bio) && Number.isSafeInteger(v.at) && v.at >= 0 ? { on: true, max: v.max, pin: v.pin, bio: v.bio, at: v.at } : null;
+};
+export const lockRule = v => { const r = lockOf(v); return r && r.on ? r : null; };
+// When a rule set now began (`at`): as it was, unless it is stricter in any way than the one before (a shorter wait, a
+// longer PIN, less biometrics), or there was none: then now, and the grace of a day starts again.
+const BIO_RANK = { any: 0, bound: 1, off: 2 };
+export const lockAt = (was, next, t) => (was && was.on && next.max >= was.max && next.pin <= was.pin && BIO_RANK[next.bio] <= BIO_RANK[was.bio] ? was.at : t);
+// What a device's lock (js/lock.js config(): null with no PIN; autoLock in minutes, -1 only when Vdex is closed; len,
+// the PIN's digits; bio with its mode, 'prf' where the key is tied to the fingerprint or face) lacks for a rule:
+// 'none' (no PIN), 'wait' (locks later than the rule allows), 'pin' (too short), 'bio' (biometrics the rule does not allow).
+export const lockProblems = (rule, cfg) => {
+  if (!rule) return [];
+  if (!cfg) return ['none'];
+  const wait = cfg.autoLock == null ? 1 : cfg.autoLock, out = [];
+  if (wait < 0 || wait > rule.max) out.push('wait');
+  if (!((Number(cfg.len) || 0) >= rule.pin)) out.push('pin');
+  if (cfg.bio && (rule.bio === 'off' || (rule.bio === 'bound' && cfg.bio.mode !== 'prf'))) out.push('bio');
+  return out;
+};
+// The team is closed on a device that lacks something once the day of grace from the rule's `at` is over.
+export const lockShut = (rule, cfg, t) => !!rule && t >= rule.at + LOCK.graceMs && lockProblems(rule, cfg).length > 0;

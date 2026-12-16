@@ -520,6 +520,18 @@ they wait for it to open.
   responsible for whom it gives links to.
   A link shows one booking: a link to a whole project is not built yet, so a project's client is sent one link for
   each of its bookings.
+- **Device lock** (Team page → **Device lock**, the admins'): "Every device must use Vdex's lock", with the longest
+  wait before Vdex locks (straight away, 1, 5, 15 minutes or 1 hour), the shortest PIN (4 to 12 digits, 6 unless
+  changed) and whether a fingerprint, face or Windows Hello may unlock it (yes; only where the device ties Vdex's key
+  to it; or the PIN only). A device that does not keep to it is told when it next opens the team and has a day to put
+  it right on the spot (the day counts from when the rule reaches the server, so a rule set offline still gives a whole day); after that the team is closed on that device until it does (the person's own Vdex still
+  opens, and nothing of the team comes to that device or leaves it until then), and while in the team Settings refuses a change the rule does not allow, with a sentence. While it is on, a
+  device on an older Vdex is kept out of the team's data until it is updated (an admin's too). Each admin's and
+  member's device says how its lock stands (lock on, after how long, PIN long enough, what unlocks it: never the PIN),
+  sealed so only admins and the person's own devices read it; the card lists it for each device with **Remove this
+  device**. Guests' and freelancers' devices do not say, but are held to the rule. Be clear with your teams: the
+  server cannot see a device's lock, so this is kept by every current Vdex, not proof against a changed copy of the
+  app (privacy notice: t-lock, device-lock).
 - **Budget** (on the team's drum after Bookings, for those with Money; the team's sections are in alphabetical order, as your own are): the team's money in one place, worked out on
   each device (the server never sees an amount). An admin sets the team's tax region in **Finance settings** (US states
   and DC, the UK with Scotland apart, the EU's 27, Canada, Australia) and the **buffer**, 2 percentage points unless
