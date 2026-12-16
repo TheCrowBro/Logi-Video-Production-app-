@@ -704,8 +704,11 @@ they wait for it to open.
   with you card lists them); a guest reads every day's. Taking a freelancer off a day changes the Bookings key, as
   taking a booking away does. Moving the shoot keeps each day's chat with its day; a day taken off the booking keeps
   its chat to read, and it goes into the booking's archive copy (`days/` in the zip) when the booking is archived. At
-  most 60 day chats a booking. Older Vdex shows none of them and is not disturbed by them. (Privacy notice: t-dayshares,
-  unit-days.)
+  most 60 day chats a booking. Older Vdex shows none of them and is not disturbed by them; an admin's device on an
+  older Vdex cannot archive a booking that has day chats (the server refuses it, so nothing is deleted that its copy
+  lacks): archive from an updated Vdex. A day's chat that could not all be copied (for example messages the keeping
+  rule removed) is offered under **Archive without them**, as the booking's own chat is. Freelancers' and guests'
+  email summaries count their days' chats. (Privacy notice: t-dayshares, unit-days.)
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.
