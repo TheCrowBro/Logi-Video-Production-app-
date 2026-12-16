@@ -961,6 +961,36 @@ async function unitGroup(browser, org) {
   await until(async () => a.downloads.length > 0 && a.downloads.every(x => x.done), 30000);
   const all = a.downloads.map(x => unzipAll(fs.readFileSync(x.path))), names = all.flatMap(x => x.names).filter(n => n.startsWith('chats/'));
   ok('Download everything names a shoot day\'s chat by its booking and day', names.some(n => /^chats\/.*TEAM-SECRET two day job – Day 2, .*\.json$/.test(n)) && !names.some(n => /deleted/.test(n)), names);
+  // A shoot day's chat that is not whole (here a message this device cannot read, as one the keeping rule deleted would
+  // be) stops the booking; skipped again a day later, the card offers to archive it without what is missing, naming the
+  // day's chat, as for the booking's own (rulings-7, 8; review of B5b).
+  await a.page.evaluate(() => { const s = document.querySelector('.sheet:has(.org-everything)'); const c = s && [...s.querySelectorAll('button')].find(x => x.textContent === 'Close'); if (c) c.click(); });
+  await a.page.waitForFunction(() => !document.querySelector('.sheet:has(.org-everything)'));
+  await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'oldd', title: 'TEAM-SECRET gappy days', date: O.day(-3), endDate: O.day(-2), status: 'Done', crew: [], gear: [], kits: [] }); await O.settle(); });
+  const dd2 = await a.page.evaluate(() => O.roomOf('oldd') + '.d2');
+  await a.page.evaluate(async r => { await O.say(r, 'TEAM-SECRET day gap lost'); await O.say(r, 'TEAM-SECRET day gap kept'); O.set('bookings', 'oldd', { date: O.day(-460), endDate: O.day(-459) }); await O.settle(); }, dd2);
+  await until(async () => (await card(a)).count === '1 booking is ready to archive.');
+  await a.ctx.route(/\/org\/.*\/export/, async route => { const res = await route.fetch(), body = await res.json(); body.msgs = (body.msgs || []).filter(m => !(m.room === dd2 && m.seq === 1)); route.fulfill({ response: res, json: body }); });
+  const msgsD = (await org.peek({ team: tid })).count.msgs;
+  await press(a, 'Save to this device');
+  let r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c.bad && c; }, 60000);
+  ok('a booking whose shoot day\'s chat is not whole is skipped, naming the day\'s chat, and not yet offered to be archived without it', r && /The chat of “TEAM-SECRET gappy days – Day 2, [^”]+” could not all be read and checked/.test(r.bad) && !r.buttons.includes('Archive without them'), r && [r.bad, r.buttons]);
+  await a.page.evaluate(async () => { const x = O.team._; x.settings.archSkips.oldd.first -= 864e5 + 1000; await x.db.put('meta', 'settings', x.settings); });   // (as if the first run was a day ago)
+  await press(a, 'Save to this device');
+  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c.bad && c; }, 60000);
+  const offeredD = r && r.buttons.includes('Archive without them');
+  await press(a, 'Archive without them');
+  r = await card(a);
+  ok('…skipped again a day later, it is offered to be archived without it, the question naming the day\'s chat and the message', offeredD && r && /^Archive “TEAM-SECRET gappy days” without in the chat of “TEAM-SECRET gappy days – Day 2, [^”]+”, 1 message this device could not read and check \(number 1 of the chat\)\?/.test(r.ask), r && [offeredD, r.ask, r.buttons]);
+  a.downloads.length = 0;
+  await press(a, 'Archive without them');
+  await until(async () => { const c = await card(a); return c && /Yes, delete it/.test(c.buttons.join()); }, 60000);
+  const gotD = await saved(a, 1), zD = gotD[0] ? unzipAll(gotD[0].bytes) : null, dName = zD ? zD.names.find(n => /^days\/Day 2 .*\.json$/.test(n)) : '', dayD = dName ? JSON.parse(zD.files[dName]) : null;
+  await tap(a, 'Yes, delete it from the team');
+  r = await until(async () => { const c = await card(a); return c && c.done && c; }, 30000);
+  const peekD = await org.peek({ team: tid });
+  ok('…and with the yes it is archived: the day\'s file lists what was left out, the README says so, and the day\'s chat is gone from the server', zD && opens(zD) && dayD && JSON.stringify(dayD.leftOut && dayD.leftOut.messages) === '[1]' && dayD.messages.length === 1 && dayD.messages[0].text === 'TEAM-SECRET day gap kept' && /Left out, as you chose/.test(String(zD.files['README.txt'])) && /^1 booking archived/.test(r.done) && peekD.count.msgs === msgsD - 2, [zD && zD.names, dayD, r && r.done, msgsD, peekD.count.msgs]);
+  await a.ctx.unroute(/\/org\/.*\/export/);
   ok('no error was written on either screen (shoot days)', a.errors.length === 0 && b.errors.length === 0, [a.errors, b.errors]);
   for (const d of [a, b]) await d.ctx.close();
 }
