@@ -4,7 +4,8 @@
 // The camera's original is never changed: it is only read, a window at a time (js/org/mp4.js, js/org/webm.js), and
 // its frames decoded (VideoDecoder), drawn upright within the level's size and encoded again (VideoEncoder): H.264 in
 // an MP4 where the browser can write it (it plays everywhere), else VP9 or VP8 in a WebM. Standard: the longest edge
-// at most 1,920 px; High: up to 1080p (the shortest edge at most 1,080). The sound is copied as it is where the copy's
+// at most 1,920 px and the shortest at most 1,080 (never more than 1080p, as the choice says); High: up to 1080p (the
+// shortest edge at most 1,080, a wide clip wider than 1,920), never smaller than Standard, at a higher rate. The sound is copied as it is where the copy's
 // container holds it (AAC or Opus), else encoded again as AAC or Opus, else left out (and the person is told). The
 // codecs' queues are kept short, so the page stays responsive and memory stays bounded however long the clip; what
 // is made is kept as Blobs a few MiB at a time. It can be stopped (`signal`), reports how far it is (`onProgress`),
@@ -14,7 +15,7 @@
 import { LIMITS } from './proto.js';
 
 export const REVIEW = Object.freeze({
-  standard: { long: 1920, short: 1920, rate: 5e6 },    // longest edge 1,920 (1080p landscape or portrait)
+  standard: { long: 1920, short: 1080, rate: 5e6 },    // longest edge 1,920, shortest 1,080 (1080p, whatever the shape)
   high: { long: 4096, short: 1080, rate: 8e6 },        // up to 1080p: the shortest edge at most 1,080
 });
 const MIN_RATE = 6e5, KEY_EVERY = 2e6;                 // the least bits a second worth sending; a key frame every 2 s
@@ -23,9 +24,10 @@ const fail = (code, m) => { throw new VideoError(code, m); };
 // can() → whether this browser can make review copies at all (WebCodecs and a canvas off the page).
 export const can = () => typeof VideoEncoder === 'function' && typeof VideoDecoder === 'function' && typeof VideoFrame === 'function' && typeof OffscreenCanvas === 'function' && typeof EncodedVideoChunk === 'function';
 const even = n => Math.max(2, Math.round(n / 2) * 2);
-// The size of the copy: the picture as it is shown (turned), within the level.
+// The size of the copy: the picture as it is shown (turned), within the level; High never smaller than Standard.
+const scaleOf = (w, h, L) => Math.min(1, L.long / Math.max(w, h), L.short / Math.min(w, h));
 export function sizeFor(w, h, level) {
-  const L = REVIEW[level] || REVIEW.standard, k = Math.min(1, L.long / Math.max(w, h), L.short / Math.min(w, h));
+  const S = REVIEW.standard, L = REVIEW[level] || S, k = Math.max(scaleOf(w, h, S), scaleOf(w, h, L));
   return [even(w * k), even(h * k)];
 }
 // The bits a second: the level's rate for 1080p at 30 frames, scaled by pixels and (up to 1.5 times) frames; within

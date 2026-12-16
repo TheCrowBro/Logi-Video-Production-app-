@@ -4262,8 +4262,9 @@ the person chose it (the job keeps `review`).
   read a window of at most 8 MiB at a time (`mp4.read()`: MP4/MOV, H.264, HEVC, VP9, AV1, AAC, Opus, the track's turn;
   not fragmented files; `webm.read()`: WebM/Matroska, VP8, VP9, AV1, H.264, Opus, Vorbis, AAC, laced blocks, segments
   and clusters of unknown size). Frames are decoded, drawn upright within the size (`sizeFor()`: Standard the longest
-  edge at most 1,920; High the shortest edge at most 1,080, up to 4,096 long; the message's level, Original counting
-  as Standard) and encoded again: H.264 in an MP4 (`Mp4Writer`) where the browser can, else VP9 or VP8 in a WebM
+  edge at most 1,920 and the shortest at most 1,080, so never more than the 1080p the choice names, whatever the
+  clip's shape; High the shortest edge at most 1,080, up to 4,096 long, and never smaller than Standard; the message's
+  level, Original counting as Standard) and encoded again: H.264 in an MP4 (`Mp4Writer`) where the browser can, else VP9 or VP8 in a WebM
   (`WebmWriter`, with Cues). A key frame every 2 seconds. The rate: 5 Mbit/s (Standard) or 8 (High) for 1080p at 30
   frames, scaled by pixels and frames, and held within a team file of 200 MiB (`too-long` below 0.6 Mbit/s).
 - Sound: copied as it is where the copy's container holds it (AAC into an MP4, Opus into either), else encoded again

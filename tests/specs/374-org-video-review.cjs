@@ -55,6 +55,9 @@ const gridLike = (a, b, d = 40) => !!a && !!b && a.length === 16 && a.filter((c,
   // --- the levels' sizes ---
   r = await pg.evaluate(() => [[3840, 2160, 'standard'], [3840, 2160, 'high'], [3840, 1600, 'standard'], [3840, 1600, 'high'], [1080, 1920, 'standard'], [2160, 3840, 'high'], [1280, 720, 'high'], [721, 405, 'standard']].map(([w, h, l]) => R.sizeFor(w, h, l).join('x')));
   ok('sizes: Standard keeps the longest edge within 1,920; High keeps up to 1080p (the shortest edge within 1,080); never larger than the clip; always even', r.join() === '1920x1080,1920x1080,1920x800,2592x1080,1080x1920,1080x1920,1280x720,722x406', r);
+  r = await pg.evaluate(() => [[4000, 3000], [3000, 3000], [3000, 4000], [1440, 1080], [5000, 2000]].map(([w, h]) => { const s = R.sizeFor(w, h, 'standard'), g = R.sizeFor(w, h, 'high'); return { s: s.join('x'), g: g.join('x'), tag: R.reviewName('x.mov', { w: s[0], h: s[1], type: 'video/mp4' }), poorer: g[0] * g[1] < s[0] * s[1] }; }));
+  ok('…4:3, square and other shapes: Standard is at most 1080p too (1440 × 1080, 1080 × 1080), so the copy is what "Review copy, 1080p" says', r.map(x => x.s).join() === '1440x1080,1080x1080,1080x1440,1440x1080,1920x768' && r.slice(0, 4).every(x => / \(review copy, 1080p\)\.mp4$/.test(x.tag)), r);
+  ok('…and High never gives a smaller copy than Standard', r.every(x => !x.poorer), r);
 
   // --- High on an ultra-wide clip ---
   r = await pg.evaluate(async () => copy(await make({ codec: 'avc', w: 3840, h: 1600, secs: 1, fps: 10, bitrate: 30e6, audio: false }), { level: 'high' }));
