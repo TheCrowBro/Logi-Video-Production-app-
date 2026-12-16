@@ -4257,6 +4257,7 @@ link's `#fragment`, which no browser sends to a server.
   `CLINK.trialTeam` (5) on a trial or unpaid team, `perBooking` (5), a snapshot `snapBytes` (512 KiB, in the text
   quota), `files` (10) of at most `fileBytes` (25 MiB) and `linkBytes` (100 MiB) a link (in the files quota, all
   their sizes held from when `make` or `put` names them, so uploads started at once cannot pass it),
+  the device says both limits (files in all, the sealed snapshot's length) before it fetches or sends anything,
   `putsDay` (48) writings a link a day, expiry `days` (30) by default and `maxDays` (180) at most.
 - **The page (`client.html`, `js/org/client-page.js`, `js/org/client.css`).** No manifest, no service worker, no
   install prompt; `<meta name="robots" content="noindex, nofollow">`, `referrer` `no-referrer`, and a CSP of

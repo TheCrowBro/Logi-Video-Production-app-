@@ -99,6 +99,19 @@ async function sealOne(T, cid, i, f, blob) {
   const s = await sealFile({ tid: T.tid, cid, i, bytes: new Uint8Array(await blob.arrayBuffer()) });
   return { entry: { fid: f.fid, i, name: str(f.name, 200), type: str(blob.type || f.type, 100), size: blob.size, key: s.key, n: s.n, sealed: s.box.length }, box: s.box };
 }
+// A link's limits, said on the device before anything is fetched or sent (the server refuses the same, unsaid): the
+// files' sizes in all (CLINK.linkBytes) and the sealed snapshot's length (CLINK.snapBytes).
+const MB = n => Math.round(n / 1048576);
+const sizeOf = f => (f && (f.z ? f.raw : f.size)) || 0;
+const tooBig = () => Object.assign(new Error(`Together the files are larger than ${MB(CLINK.linkBytes)} MB, the most one client link can hold: choose fewer.`), { said: true });
+function filesFit(list, sealed) {
+  if (list.reduce((a, f) => a + sizeOf(f), 0) > CLINK.linkBytes) throw tooBig();
+  if (sealed && sealed.reduce((a, n) => a + n, 0) > CLINK.linkBytes + 64 * sealed.length) throw tooBig();
+}
+function snapFits(ct) {
+  if (ct.length > CLINK.snapBytes) throw Object.assign(new Error(`What it would show is too long for a client link (at most ${Math.round(CLINK.snapBytes / 1024)} KB sealed): untick the schedule, notes or call sheet, or shorten them.`), { said: true });
+  return ct;
+}
 // make(T, b, { parts, days, passcode, keep, files: [chat file], fetch(file) → Blob }) → { address, link, meta }.
 export async function make(T, db, b, { parts, days = CLINK.days, passcode = '', keep = false, files = [], fetch, onProgress } = {}) {
   if (!mayMake(T)) throw new ApiError('forbidden', { status: 403 });
@@ -108,12 +121,14 @@ export async function make(T, db, b, { parts, days = CLINK.days, passcode = '', 
   const cid = b64u.enc(random(16)), key = b64u.enc(random(32)), d = await derive({ tid: T.tid, cid, key, passcode, rounds: CLINK.pbkdf });
   const sealed = [], boxes = [];
   const chosen = parts.includes('files') ? files.slice(0, CLINK.files) : [];
+  filesFit(chosen);
   for (let i = 0; i < chosen.length; i++) { if (onProgress) onProgress({ i, n: chosen.length }); const s = await sealOne(T, cid, i, chosen[i], await fetch(chosen[i])); sealed.push(s.entry); boxes.push(s.box); }
+  filesFit([], sealed.map(e => e.sealed));
   const ps = chosen.length ? parts : parts.filter(p => p !== 'files');
   const meta = { v: 1, cid, key, enc: b64u.enc(d.enc), pass: !!passcode, bid: b.id, parts: ps, keep: !!keep, files: sealed };
   const content = contentOf(T, db, b, meta);
   const exp = Date.now() + Math.min(Math.max(1, days), CLINK.maxDays) * DAY;
-  const r = await T._.req('clinks', { body: { do: 'make', cid, ph: await proofHash(d.proof), ...(passcode ? { kh: await proofHash(d.holder) } : {}), pass: !!passcode, money: ps.includes('money'), parts: ps, room, exp, ct: await sealSnapshot({ enc: d.enc, tid: T.tid, cid, content }), mk: await sealMeta(T, cid, { ...meta, h: JSON.stringify({ ...content, made: 0 }).length + ':' + await hashText(JSON.stringify({ ...content, made: 0 })) }), fsizes: sealed.map(s => s.sealed) } });
+  const r = await T._.req('clinks', { body: { do: 'make', cid, ph: await proofHash(d.proof), ...(passcode ? { kh: await proofHash(d.holder) } : {}), pass: !!passcode, money: ps.includes('money'), parts: ps, room, exp, ct: snapFits(await sealSnapshot({ enc: d.enc, tid: T.tid, cid, content })), mk: await sealMeta(T, cid, { ...meta, h: JSON.stringify({ ...content, made: 0 }).length + ':' + await hashText(JSON.stringify({ ...content, made: 0 })) }), fsizes: sealed.map(s => s.sealed) } });
   for (let i = 0; i < boxes.length; i++) await T._.req('clinkFile', { params: { cid, i }, bytes: boxes[i], method: 'PUT' });
   if (keep) keepOn(T);
   return { link: r.link, meta };
@@ -128,19 +143,20 @@ export async function put(T, db, link, meta, o = {}) {
   let files = meta.files || []; const boxes = [];
   if (o.files) {   // (a new choice of files: those already sealed keep their place and key; new ones are added)
     const next = [];
+    filesFit(o.files.slice(0, CLINK.files).map(f => { const had = files.find(e => e.fid === f.fid); return had ? { size: had.size } : f; }));
     for (const f of o.files.slice(0, CLINK.files)) {
       const had = files.find(e => e.fid === f.fid);
       if (had && had.i === next.length) { next.push(had); continue; }
       const s = await sealOne(T, meta.cid, next.length, f, await o.fetch(f)); next.push(s.entry); boxes.push([next.length - 1, s.box]);
     }
-    files = next;
+    files = next; filesFit([], files.map(e => e.sealed));
   }
   const ps = files.length ? parts : parts.filter(p => p !== 'files'), use = ps.includes('files') ? files : [];
   const m2 = { ...meta, parts: ps, keep: o.keep === undefined ? meta.keep : !!o.keep, files: use };
   const content = contentOf(T, db, b, m2), enc = b64u.dec(meta.enc);
   const exp = o.days ? Date.now() + Math.min(Math.max(1, o.days), CLINK.maxDays) * DAY : link.exp;
   const h = JSON.stringify({ ...content, made: 0 }).length + ':' + await hashText(JSON.stringify({ ...content, made: 0 }));
-  const r = await T._.req('clinks', { body: { do: 'put', cid: meta.cid, money: ps.includes('money'), parts: ps, room: link.room || '', exp, ct: await sealSnapshot({ enc, tid: T.tid, cid: meta.cid, content }), mk: await sealMeta(T, meta.cid, { ...m2, h }), fsizes: use.map(f => f.sealed) } });
+  const r = await T._.req('clinks', { body: { do: 'put', cid: meta.cid, money: ps.includes('money'), parts: ps, room: link.room || '', exp, ct: snapFits(await sealSnapshot({ enc, tid: T.tid, cid: meta.cid, content })), mk: await sealMeta(T, meta.cid, { ...m2, h }), fsizes: use.map(f => f.sealed) } });
   for (const [i, box] of boxes) await T._.req('clinkFile', { params: { cid: meta.cid, i }, bytes: box, method: 'PUT' });
   if (m2.keep) keepOn(T);
   return { link: r.link, meta: { ...m2, h } };

@@ -32,6 +32,16 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
       const base = location.href.replace(/[^/]*$/, '');
       return { one: M.addressOf(base, one.meta, O.team.tid), two: M.addressOf(base, two.meta, O.team.tid), cid: one.meta.cid, pbkdf: (await import('./js/org/proto.js')).CLINK.pbkdf };
     }, PNG.toString('base64'));
+    const limits = await a.page.evaluate(async () => {
+      const M = await import('./js/org/clinks.js'), b = O.store.byId('bookings', 'cb1'), before = (await M.list(O.team)).links.length;
+      let fetched = 0; const big = [1, 2, 3, 4, 5].map(i => ({ fid: 'g' + i, name: 'take' + i + '.mov', type: 'video/quicktime', size: 22 * 1048576 }));
+      const tooMany = await M.make(O.team, O.store.db, b, { parts: ['schedule', 'files'], files: big, fetch: () => { fetched++; return Promise.resolve(new Blob([new Uint8Array(10)])); } }).then(() => 'made', e => (e && e.said ? e.message : 'unsaid: ' + (e && e.message)));
+      const long = { ...b, callSheet: { schedule: Array.from({ length: 300 }, (_, i) => ({ time: '09:00', item: 'é'.repeat(1000) + i })) } };
+      const tooLong = await M.make(O.team, O.store.db, long, { parts: ['schedule'] }).then(() => 'made', e => (e && e.said ? e.message : 'unsaid: ' + (e && e.message)));
+      return { tooMany, fetched, tooLong, made: (await M.list(O.team)).links.length - before };
+    });
+    ok('files over a link\'s 100 MB in all are refused on the device, saying why, before any is fetched or sent', /100 MB/.test(limits.tooMany) && limits.fetched === 0 && limits.made === 0, limits);
+    ok('a snapshot too long for a link is refused on the device, saying why, before it is sent', /too long/.test(limits.tooLong) && limits.made === 0, limits);
     ok('a member makes a link: client.html with the team, the link and its key after #', /client\.html#t_[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/.test(made.one) && /\.p$/.test(made.two), made);
     const src = fs.readFileSync(path.join(ROOT, 'js/org/client-page.js'), 'utf8'), html = fs.readFileSync(path.join(ROOT, 'client.html'), 'utf8');
     ok('the page stretches a passcode as the devices do (CLINK.pbkdf)', new RegExp('const PBKDF = ' + made.pbkdf + ';').test(src));
