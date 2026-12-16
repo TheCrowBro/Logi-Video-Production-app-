@@ -30,7 +30,7 @@ const setDays = (a, list) => a.page.evaluate(async l => { const b1 = O.store.byI
     org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: B.LIMITS });
     browser = await chromium.launch();
     const a = await B.device(browser), b = await B.device(browser), f = await B.device(browser), g = await B.device(browser);
-    await B.startTeam(org, a, 'ada.ushare@example.com');
+    const { tid } = await B.startTeam(org, a, 'ada.ushare@example.com');
     await B.joinTeam(org, a, b, 'bea.ushare@example.com', ['bookings', 'crew']);
     await pull(b); await pull(a);
     const DAYS = [{ id: 'd1', date: '2027-04-05' }, { id: 'd2', date: '2027-04-06', crew: ['c2'] }, { id: 'd3', date: '2027-04-07' }];
@@ -90,6 +90,21 @@ const setDays = (a, list) => a.page.evaluate(async l => { const b1 = O.store.byI
     ok('…and the admin\'s device changes the Bookings key, so what comes next is sealed with keys they never held', r > e0, [e0, r]);
     r = await until(async () => { await pull(f); await pull(b); await say(b, D3, 'TEAM-SECRET day three after the change'); const t = await texts(f, D3); return t.includes('TEAM-SECRET day three after the change') ? t : null; });
     ok('…while the days still theirs carry on under the new key', !!r, r);
+
+    // ---- a share's days count against the team's day of writes (a push's budget); put again unchanged, they cost nothing
+    const peek = () => org.peek({ team: tid }), rest = async () => { for (let i = 0; i < 3; i++) { await pull(a); await sleep(300); } };
+    await rest(); let p0 = await peek();
+    await a.page.evaluate(async () => { const b1 = O.store.byId('bookings', 'b1'); O.store.upsert('bookings', { ...b1, notes: 'TEAM-SECRET a new note' }); await O.settle(); });
+    await rest(); let p1 = await peek();
+    ok('a booking changed but not its days: its shares are put again and their days cost nothing more than the booking\'s push', p1.writes - p0.writes <= 1 && p1.count.dayshares === p0.count.dayshares && p1.counter > p0.counter, [p0.writes, p1.writes, p0.count.dayshares, p1.count.dayshares]);
+    await setDays(a, [{ ...DAYS[0], crew: ['c1', 'c2'] }, { ...DAYS[1], crew: ['c1', 'c2'] }, DAYS[2]]);
+    await rest(); let p2 = await peek();
+    ok('…a day put on a share counts as a write of the team\'s day', p2.count.dayshares === p1.count.dayshares + 1 && p2.writes - p1.writes >= 2, [p1.writes, p2.writes, p1.count.dayshares, p2.count.dayshares]);
+    await org.set({ limits: { writesDay: p2.writes + 1 } });
+    await setDays(a, [{ ...DAYS[0], crew: ['c2'] }, { ...DAYS[1], crew: ['c1', 'c2'] }, DAYS[2]]);
+    await rest(); const p3 = await peek();
+    ok('…and past the day\'s writes, a share whose days change is refused (busy-day): its days stay as they were', p3.count.dayshares === p2.count.dayshares, [p2.count.dayshares, p3.count.dayshares, p3.writes]);
+    await org.set({ limits: { writesDay: null } });
 
     for (const d of [a, b, f, g]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (e) {

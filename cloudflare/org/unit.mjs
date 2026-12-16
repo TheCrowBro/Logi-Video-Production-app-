@@ -11,8 +11,9 @@
 // - a day room's messages and files go with its booking's when the booking's copy is confirmed (op_archive), and every
 //   change to a day room moves the booking room's change counter too, so a copy made before it is refused (rulings-7, 9).
 // The server learns that a booking has day rooms, how many, and who is let into which: never a date, a name or a word.
-import { UNIT, dayOfRoom, mayRoom } from '../../js/org/proto.js';
-import { limit, refuse } from './secrets.mjs';
+import { UNIT, LIMITS, dayOfRoom, mayRoom } from '../../js/org/proto.js';
+import { limit, refuse, untilTomorrow } from './secrets.mjs';
+import { hooks } from './index.mjs';
 
 const TABLES = ['CREATE TABLE IF NOT EXISTS dayshares (mid TEXT, id TEXT, room TEXT, PRIMARY KEY (mid, id, room))',
   'CREATE INDEX IF NOT EXISTS dayshares_room ON dayshares (room, mid)'];
@@ -33,11 +34,18 @@ export const unitOps = {
   // A share's days, as its put names them (`days`: day rooms of one booking, the one whose room the share names where it
   // names one; checked by unitDaysOk before anything is kept). A put without `days` keeps what the share had (an admin's
   // device on an older Vdex puts shares without them); a deletion takes them all. A day no longer theirs: their
-  // read mark and kept count there go, as a booking room's do.
+  // read mark and kept count there go, as a booking room's do. Put again with the same days (a booking changed, a key
+  // changed) it writes nothing; each day put on or taken off counts as an item of the team's day of writes, as a push's
+  // records do (op_push: `writesDay`), and past it the share is refused (busy-day) and nothing of the put is kept.
   unitPut(mid, id, days, gone) {
     this.unitTables();
     if (days === undefined && !gone) return;
     const had = this.all('SELECT room FROM dayshares WHERE mid = ? AND id = ?', mid, id).map(r => r.room), now = !gone && Array.isArray(days) ? days : [];
+    const moved = now.filter(r => !had.includes(r)).length + had.filter(r => !now.includes(r)).length;
+    if (!moved) return;
+    const d = this.daily();
+    if ((d.w || 0) + moved > limit('writesDay', hooks.quota(this.face()).requestsDay * LIMITS.writesPerRequest)) refuse('busy-day', { why: 'writes', retry: untilTomorrow() });
+    d.w = (d.w || 0) + moved;
     this.sql.exec('DELETE FROM dayshares WHERE mid = ? AND id = ?', mid, id);
     for (const r of now) this.sql.exec('INSERT OR IGNORE INTO dayshares VALUES (?, ?, ?)', mid, id, r);
     for (const r of had) if (!now.includes(r) && !this.one('SELECT 1 AS x FROM dayshares WHERE mid = ? AND room = ?', mid, r)) { this.sql.exec('DELETE FROM reads WHERE mid = ? AND room = ?', mid, r); this.sql.exec('DELETE FROM unread WHERE mid = ? AND room = ?', mid, r); }
