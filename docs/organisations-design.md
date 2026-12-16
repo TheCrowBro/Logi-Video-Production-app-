@@ -4294,7 +4294,9 @@ shoot. Specs 360 (the rooms and the server), 361 (the days and their ids), 362 (
   nothing when it is put again unchanged. §16.3 has the cost.
 - **Older Vdex.** An older device's `scopeOfRoom` knows no day room, so it skips them in a sync, a live frame and an
   export, and shows nothing of them; `unitDays` in a booking is a field it lets through and keeps; the `days` of a share
-  are a field its share reader ignores. A message in a day room is always sealed with the room key, which only this
+  are a field its share reader ignores. An admin's device on an older Vdex puts a share without `days`: the server
+  keeps the share's day rows, and the freelancer's or guest's device keeps the days it had (`shares.js pull`); this
+  Vdex always says (`days: []` where none of a booking's days is theirs), so their device lets go only when told. A message in a day room is always sealed with the room key, which only this
   Vdex writes; no older device is asked to read one.
 - Disclosed in org-privacy.html (`unit-days`; spec 80) and the owner's guide.
 

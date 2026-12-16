@@ -106,6 +106,21 @@ const setDays = (a, list) => a.page.evaluate(async l => { const b1 = O.store.byI
     ok('…and past the day\'s writes, a share whose days change is refused (busy-day): its days stay as they were', p3.count.dayshares === p2.count.dayshares, [p2.count.dayshares, p3.count.dayshares, p3.writes]);
     await org.set({ limits: { writesDay: null } });
 
+    // ---- (review of B5b) an admin's device on an older Vdex puts the share again, without `days`: the server keeps the
+    // share's day rows, and the freelancer's device keeps those days' rooms and what it holds of them
+    r = await until(async () => { await pull(f); const c = await chats(f); return c.includes(D3) && (await texts(f, D3)).length ? c : null; });
+    const before = r;
+    r = await a.page.evaluate(async fm => {
+      const x = O.team._, S = await import('./js/org/shares.js'), m = x.state.members[fm], devices = Object.fromEntries(Object.entries(m.devices).map(([did, d]) => [did, d.dh]));
+      const b1 = O.store.byId('bookings', 'b1'), content = S.shareOf(b1, { mid: fm, team: 'T' }), blind = x.ring.bookings.blind;
+      const item = await S.seal({ tid: x.tid, me: x.me, mid: fm, devices, content, blind, bid: 'b1', at: Date.now() });
+      try { await x.req('shares', { body: { put: [item], del: [] }, quiet: true }); return 'put'; } catch (e) { return e.code; }
+    }, fi.mid);
+    await f.page.evaluate(async () => { O.team._.shareAt = 0; await O.sync.pull(O.team, { why: 'test' }); await O.settle(); });
+    const kept = await chats(f), keptText = await texts(f, D3);
+    ok('a share put again by an older Vdex (no days) leaves the freelancer\'s device its days\' rooms and their history', r === 'put' && before && kept.includes(D3) && keptText.includes('TEAM-SECRET day three after the change'), [r, before, kept, keptText]);
+    await until(async () => { await pull(a); await pull(f); return (await chats(f)).includes(D3); });
+
     // ---- the freelancer's email summary counts what is new in their days' rooms (review of B5b)
     await org.set({ vars: { ORG_DIGESTS_PER_DAY: '100' } });
     r = await f.page.evaluate(async () => { try { return (await O.team._.req('digest', { body: { how: 'daily' } })).digest; } catch (e) { return e.code; } });

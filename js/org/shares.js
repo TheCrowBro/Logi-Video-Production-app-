@@ -191,7 +191,8 @@ export async function reconcile(x) {
 // gave the booking (dir:<mid> `shares`), every day; for a freelancer it is shared with by their crew card, the days that
 // name them (a day that names nobody has the booking's whole crew). Each: its id, date, place, whether it was deleted,
 // its room and the room's key for every epoch of the Bookings key (it opens that day's room and nothing else). null for
-// a booking with no shoot days, or none of them theirs.
+// a booking with no shoot days; [] when none of them is theirs (said, so their device lets go of the days it had: a
+// share with no `days` at all is one an older Vdex put, and their device keeps the days it had, as the server does).
 async function daysFor(x, b, mid) {
   if (!unit.hasDays(b) || !x.ring.bookings) return null;
   const k = x.ridKey.get('booking:' + b.id), room = k ? roomOfBooking(k) : ''; if (!room) return null;
@@ -203,7 +204,7 @@ async function daysFor(x, b, mid) {
     for (const [e, key] of Object.entries(x.ring.bookings.keys)) keys[e] = b64u.enc(await roomKeyOf(key, r));
     out.push({ id: day.id, date: day.date, n: day.n, ...(day.gone ? { gone: true } : {}), room: r, keys });
   }
-  return out.length ? out : null;
+  return out;
 }
 // Was a shoot day's room taken from someone who had it (a put that leaves it out, or the share taken away)? Then the
 // Bookings key owes a change, as for a booking's room.
@@ -305,6 +306,9 @@ export async function pull(x) {
       if (it.gone) { moved = x.shared.delete(it.id) || moved; continue; }
       const had = x.shared.get(it.id); if (had && had.at >= it.at) continue;
       const content = await open({ tid: x.tid, me: x.me, state: x.state, item: it });
+      // (a share put by an admin's device on an older Vdex says nothing of days: the days this device had stay, as the
+      // server keeps their rows, B5b; a newer Vdex always says, [] for none)
+      if (content && !Object.prototype.hasOwnProperty.call(content, 'days') && had && had.content && Array.isArray(had.content.days)) content.days = had.content.days;
       if (content) { x.shared.set(it.id, { at: it.at, content }); moved = true; }
     }
     x.sharedC = r.c;
