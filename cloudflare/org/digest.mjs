@@ -67,12 +67,15 @@ export const digestOps = {
     // mayRoom: a freelancer given the team's chat has General only, B2); a booking's chat for one with Bookings.
     // A freelancer or guest: also the chats of the bookings shared with them (B2, December: shares.mjs inRoom).
     const depts = team && (m.role === 'admin' || m.role === 'member') ? 1 : 0, shared = !books && (m.role === 'freelancer' || m.role === 'guest') ? 1 : 0;
-    const room = "((? = 1 AND room = 'g') OR (? = 1 AND room LIKE 'b.%') OR (? = 1 AND room LIKE 'd.%') OR (? = 1 AND room IN (SELECT room FROM shares WHERE mid = ? AND gone = 0 AND room IS NOT NULL)))";
+    // (and the shoot days' rooms that are theirs, B5b: a share's day rows, unit.mjs; a member's are among 'b.%')
+    if (shared) this.unitTables();
+    const room = "((? = 1 AND room = 'g') OR (? = 1 AND room LIKE 'b.%') OR (? = 1 AND room LIKE 'd.%') OR (? = 1 AND room IN (SELECT room FROM shares WHERE mid = ? AND gone = 0 AND room IS NOT NULL))"
+      + " OR (? = 1 AND room IN (SELECT d.room FROM dayshares d JOIN shares s ON s.mid = d.mid AND s.id = d.id WHERE d.mid = ? AND s.gone = 0)))";
     return {
       since,
-      msgs: this.one(`SELECT COUNT(*) AS n FROM msgs WHERE at > ? AND ver = 1 AND mid != ? AND ${room}`, since, mid, team, books, depts, shared, mid).n,
+      msgs: this.one(`SELECT COUNT(*) AS n FROM msgs WHERE at > ? AND ver = 1 AND mid != ? AND ${room}`, since, mid, team, books, depts, shared, mid, shared, mid).n,
       books: books ? this.one("SELECT COUNT(*) AS n FROM recs WHERE s = 'bookings' AND at > ?", since).n : 0,
-      files: this.one(`SELECT COUNT(*) AS n FROM files WHERE done = 1 AND at > ? AND mid != ? AND ${room}`, since, mid, team, books, depts, shared, mid).n,
+      files: this.one(`SELECT COUNT(*) AS n FROM files WHERE done = 1 AND at > ? AND mid != ? AND ${room}`, since, mid, team, books, depts, shared, mid, shared, mid).n,
     };
   },
   // The alarm's part (team.mjs tick()): → when it wants the alarm again, or null with nobody signed up.

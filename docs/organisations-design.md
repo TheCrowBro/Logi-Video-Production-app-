@@ -4260,6 +4260,8 @@ shoot. Specs 360 (the rooms and the server), 361 (the days and their ids), 362 (
   key they held. What they already read stays on their device, as with a booking's chat.
 - **Who may post.** As in the booking's chat: the admins, members with Bookings, and freelancers in their own days;
   guests read and never post (`mayPost`).
+- **The email summary** (`digest.mjs digestCounts`) counts a day room's messages and files as its booking's: for
+  members with Bookings among the booking rooms, for a freelancer or guest by the share's day rows (`dayshares`).
 - **Where it opens** (`js/org/unit-ui.js`, loaded when shown; `unit.css`). Under the booking's Chat button on its page
   (the shell's `booking` hook): **Each day's chat**, a button for each day ("Chat for Day 2, Tue 12 Jan") with its
   unread count (and "you were mentioned"), the days taken off the booking under a fold, and Who is on each day…; on

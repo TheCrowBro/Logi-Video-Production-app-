@@ -106,6 +106,17 @@ const setDays = (a, list) => a.page.evaluate(async l => { const b1 = O.store.byI
     ok('…and past the day\'s writes, a share whose days change is refused (busy-day): its days stay as they were', p3.count.dayshares === p2.count.dayshares, [p2.count.dayshares, p3.count.dayshares, p3.writes]);
     await org.set({ limits: { writesDay: null } });
 
+    // ---- the freelancer's email summary counts what is new in their days' rooms (review of B5b)
+    await org.set({ vars: { ORG_DIGESTS_PER_DAY: '100' } });
+    r = await f.page.evaluate(async () => { try { return (await O.team._.req('digest', { body: { how: 'daily' } })).digest; } catch (e) { return e.code; } });
+    await sleep(50);
+    await say(b, D3, 'TEAM-SECRET for the summary');
+    await org.skew(864e5 + 36e5);
+    await org.alarm({ team: tid }); await org.alarm({ team: tid }); await org.settle();
+    const mails = org.mail.filter(m => m.to === 'fred.ushare@example.com' && /What is new in your team/.test(m.subject));
+    ok('the freelancer\'s email summary counts the messages in their shoot days\' rooms', r && r.how === 'daily' && mails.length === 1 && /: 1 new message\./.test(mails[0].text) && !/TEAM-SECRET/.test(mails[0].text), [r, mails.map(m => m.text)]);
+    await org.set({ vars: { ORG_DIGESTS_PER_DAY: null }, skew: 0, reset: true });
+
     for (const d of [a, b, f, g]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);
