@@ -39,7 +39,9 @@ const GONE = 'This day was taken off the booking, so its chat is kept to read, n
 export function pinOf(b, day) {
   const cs = (b && b.callSheet) || {}, sched = Array.isArray(cs.schedule) ? cs.schedule.filter(r => r && r.date === day.date && r.time) : [];
   const call = cs.generalCall || (sched[0] && sched[0].time) || b.start || '';
-  const place = b.venue && b.venue.name ? b.venue.name + (b.venue.address ? ', ' + b.venue.address : '') : String(b.address || '').split('\n')[0];
+  // (a freelancer's or guest's share holds the venue itself; a member's booking names it by id, as callsheet.js reads it)
+  const v = !(b.venue && b.venue.name) && b.venueId ? store.byId('venues', b.venueId) : null, line = s => String(s || '').split('\n')[0];
+  const place = b.venue && b.venue.name ? b.venue.name + (b.venue.address ? ', ' + b.venue.address : '') : v ? [v.name, line(b.address || v.address)].filter(Boolean).join(', ') : line(b.address);
   const rows = [call && ['Call', String(call)], place && ['Where', place], cs.weather && ['Weather', String(cs.weather)]].filter(Boolean);
   if (!rows.length) return null;
   return h('div', { class: 'org-unit-pin', role: 'note', 'aria-label': 'About ' + unit.label(day, { long: true }) },

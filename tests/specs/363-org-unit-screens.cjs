@@ -87,6 +87,15 @@ const closeAll = d => d.page.evaluate(async () => { for (let i = 0; i < 6 && doc
     });
     ok('Day 2\'s chat opens with that day\'s call time, place and weather pinned at its top', /Call.*07:30/.test(r.pin) && /Pier 4 studio, 1 Dock Road/.test(r.pin) && /Dry, 14°C/.test(r.pin) && r.role === 'note', r);
     ok('…as the thread of Day 2\'s room, titled with the day', r.room === D2 && /Day 2/.test(r.title), r);
+    // (review of B5b) a member's booking names its venue by id, as the call sheet reads it; and each day's own first call
+    r = await a.page.evaluate(async () => {
+      const m = await import(new URL('js/org/unit-ui.js', location.href).href);
+      O.store.upsert('venues', { id: 'v1', name: 'TEAM-SECRET Mill', address: '9 Weir Lane\nTown' });
+      const b = { id: 'bx', title: 'x', date: '2027-04-05', endDate: '2027-04-07', venueId: 'v1', crew: [], callSheet: { generalCall: '07:30', schedule: [{ time: '06:00', item: 'Kit check' }, { date: '2027-04-06', time: '09:15', item: 'Crew call' }, { date: '2027-04-06', time: '08:45', item: 'Unit call' }] } };
+      const t = d => { const el = m.pinOf(b, d); return el ? el.textContent : ''; };
+      return { d1: t({ id: 'd1', date: '2027-04-05', n: 1 }), d2: t({ id: 'd2', date: '2027-04-06', n: 2 }), d3: t({ id: 'd3', date: '2027-04-07', n: 3 }) };
+    });
+    ok('a day\'s pin names the booking\'s venue (by its id, as the call sheet does) and its address', [r.d1, r.d2, r.d3].every(x => /WhereTEAM-SECRET Mill, 9 Weir Lane/.test(x)), r);
     await a.page.evaluate(async () => {
       const t = document.querySelector('.org-chat-sheet textarea'); t.value = 'TEAM-SECRET from the day sheet'; t.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('.org-chat-sheet .org-send').click(); await O.settle();
