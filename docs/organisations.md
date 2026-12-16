@@ -464,7 +464,14 @@ they wait for it to open.
   while it still looks the same (High keeps finer detail, and up to 4,096 pixels on the long side where Standard keeps
   2,560) and leave out where it was taken; other files are packed without losing a byte, and a teammate gets back
   exactly what was picked (checked against a hash). Original sends every file as it is. Anyone can choose another level for one message, and the sender is told what was saved.
-  Videos and PDFs are not made smaller yet.
+  **PDFs** are made smaller too: their large pictures drawn again at the level (as photos are) and their pages packed,
+  never their text, drawings or fonts. A PDF that is signed, protected with a password, has scripts or a form, or that
+  could not be made smaller goes exactly as it was, and the sender is told why. Choose Original for a PDF whose
+  pictures must stay exactly as they are (a scan kept as evidence, artwork for print).
+  **Videos** go as filmed unless the sender chooses **Review copy, 1080p** for that message (under **Videos**, beside
+  **Send at**): a much smaller copy made on their device, for watching and notes, named so (`… (review copy, 1080p).mp4`).
+  The original on their device is never changed. A clip over 200 MB, which cannot go as filmed, can go as a review copy.
+  Where a phone cannot make one, or it would not be smaller, the original goes and the sender is told.
 - **Sending defaults** (Team settings → **Sending defaults**, the admin's): which parts are ticked to begin with when
   anyone in the team sends a booking. For **Share with crew**, the sheet opens at the team's ticks every time in the
   team (a tick changed is for that send only; the device's own memory of the ticks belongs to the person's own Vdex and
