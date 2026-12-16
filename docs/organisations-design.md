@@ -4257,7 +4257,8 @@ stores sealed chunks and fewer of them. Both are loaded only when used (`js/org/
 **Review copies of videos (26b).** A message with a video offers **Videos**: *Original video, as filmed* (the default)
 or *Review copy, 1080p* (`smaller-ui.js reviewPick()`, only where `canReview()`: VideoEncoder, VideoDecoder,
 VideoFrame and OffscreenCanvas). The original on the device is never changed; a copy goes instead of it only when
-the person chose it (the job keeps `review`).
+the person chose it (each item keeps its own `review`: a video over 200 MiB always, the others as chosen; with one
+over 200 MiB beside smaller ones the choice stays open and its hint says it is for the others).
 - `review.reviewCopy(file, { level, signal, onProgress })` → `{ blob, name, type, w, h, secs, sound }`. The file is
   read a window of at most 8 MiB at a time (`mp4.read()`: MP4/MOV, H.264, HEVC, VP9, AV1, AAC, Opus, the track's turn;
   not fragmented files; `webm.read()`: WebM/Matroska, VP8, VP9, AV1, H.264, Opus, Vorbis, AAC, laced blocks, segments

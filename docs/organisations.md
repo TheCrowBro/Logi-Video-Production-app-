@@ -470,7 +470,8 @@ they wait for it to open.
   pictures must stay exactly as they are (a scan kept as evidence, artwork for print).
   **Videos** go as filmed unless the sender chooses **Review copy, 1080p** for that message (under **Videos**, beside
   **Send at**): a much smaller copy made on their device, for watching and notes, named so (`… (review copy, 1080p).mp4`).
-  The original on their device is never changed. A clip over 200 MB, which cannot go as filmed, can go as a review copy.
+  The original on their device is never changed. A clip over 200 MB, which cannot go as filmed, can go as a review copy
+  (only that clip: the choice is still the sender's for the other videos in the message).
   Where a phone cannot make one, or it would not be smaller, the original goes and the sender is told.
 - **Sending defaults** (Team settings → **Sending defaults**, the admin's): which parts are ticked to begin with when
   anyone in the team sends a booking. For **Share with crew**, the sheet opens at the team's ticks every time in the

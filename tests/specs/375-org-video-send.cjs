@@ -72,6 +72,26 @@ const OLD_KEYS = ['fid', 'name', 'type', 'size', 'n', 'key', 'nonce', 'thumb', '
     await b.page.fill(S + ' .org-input', 'TEAM-SECRET the long take'); await b.page.click(S + ' .org-send');
     const m3 = await until(async () => { const x = await sentFiles(b, 1, 1000); return x && x.text === 'TEAM-SECRET the long take' && x; }, 180000);
     ok('…and goes as one: well under 200 MB', m3 && m3.files[0].name === 'B002_C010 (review copy, 1080p).mp4' && m3.files[0].size < 20 * 1048576, m3 && m3.files);
+    // --- a video over 200 MB beside one under it: only the large one is forced, the other goes as the person chose ---
+    const mixed = await b.page.evaluate(async s => {
+      const u = new Uint8Array(await (await CLIP.make({ codec: 'avc', w: 2560, h: 1440, secs: 2, fps: 30, bitrate: 20e6 })).arrayBuffer()), n = 201 * 1048576, pad = new Uint8Array(1048576);
+      const head = new Uint8Array(8); new DataView(head.buffer).setUint32(0, n); head.set([102, 114, 101, 101], 4);
+      const large = new File([u, head, ...Array.from({ length: 201 }, () => pad).map((p, i) => (i ? p : p.subarray(8)))], 'B003_C011.mp4', { type: 'video/mp4' });
+      const small = new File([await CLIP.make({ codec: 'avc', w: 2560, h: 1440, secs: 1, fps: 15, bitrate: 20e6 })], 'A002_C001.mp4', { type: 'video/mp4' });
+      window.SMALL = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await small.arrayBuffer()))).map(x => x.toString(16).padStart(2, '0')).join('');
+      const dt = new DataTransfer(); dt.items.add(large); dt.items.add(small);
+      document.querySelector(s + ' .org-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 200));
+      const sel = document.querySelector(s + ' .org-review select');
+      return { chips: document.querySelectorAll(s + ' .org-chip').length, value: sel && sel.value, disabled: sel && sel.disabled, hint: sel && (document.getElementById(sel.getAttribute('aria-describedby')) || {}).textContent, small: small.size };
+    }, S);
+    ok('with a video over 200 MB and one under it, the choice stays open for the smaller one (Original chosen), and the hint says only the large one must be a copy', mixed.chips === 2 && mixed.disabled === false && mixed.value === 'original' && /over 200 MB/.test(mixed.hint || '') && /other/.test(mixed.hint || ''), mixed);
+    await b.page.evaluate(() => { O.toasts.length = 0; });
+    await b.page.fill(S + ' .org-input', 'TEAM-SECRET one large, one not'); await b.page.click(S + ' .org-send');
+    const m4 = await until(async () => { const x = await sentFiles(b, 2, 1000); return x && x.text === 'TEAM-SECRET one large, one not' && x; }, 180000);
+    const smallBack = m4 ? sha(await fetchBack(a, 1)) : '';
+    ok('…the large one goes as a review copy, and the smaller one as filmed, byte for byte', m4 && m4.files[0].name === 'B003_C011 (review copy, 1080p).mp4' && m4.files[1].name === 'A002_C001.mp4' && m4.files[1].size === mixed.small && smallBack === await b.page.evaluate(() => window.SMALL), m4 && m4.files.map(x => [x.name, x.size]));
+
     const refused = await b.page.evaluate(async s => {
       const VE = window.VideoEncoder; window.VideoEncoder = undefined;
       try {

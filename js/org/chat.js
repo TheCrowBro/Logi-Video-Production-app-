@@ -220,7 +220,7 @@ function runJob(j) {
         it.state = 'prep'; touch(j.room, true);
         let blob = it.file;
         if (isPhoto(it)) { const p = await image.prepare(it.file, { level, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } const ext = { 'image/jpeg': /\.jpe?g$/i, 'image/webp': /\.webp$/i, 'image/png': /\.png$/i }[blob.type]; if (blob !== it.file && ext && !ext.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + (blob.type === 'image/jpeg' ? '.jpg' : '.' + blob.type.slice(6)); }
-        else if (isVideo(it)) { const p = await image.poster(it.file, { budget: thumbBudget(pics) }); if (p) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; it.secs = p.secs; } if (j.review) blob = await reviewOf(j, it, level, signal); }
+        else if (isVideo(it)) { const p = await image.poster(it.file, { budget: thumbBudget(pics) }); if (p) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; it.secs = p.secs; } if (it.review) blob = await reviewOf(j, it, level, signal); }
         else if (isPdf(it) && level !== 'original') { const P = await import('./pdf.js'), r = await P.shrink(it.file, { level, signal, onProgress: f => { it.prog = f; touch(j.room, true); } }); blob = r.blob; if (r.why) (j.notes = j.notes || []).push(it.name + ': ' + P.WHY[r.why]); }   // B5c (§15.20): a PDF made smaller, or sent as it was and the person told why
         // Make smaller (§9.6.1): any other file is packed without loss where that saves room, unless it is to go untouched
         // (packed, and with its hash, only once every device of the team reads them: an older Vdex refuses the message)
@@ -625,7 +625,8 @@ function mount(el, opts = {}) {
     for (const a of tray) trayEl.append(h('span', { class: 'org-chip' }, a.url ? h('img', { src: a.url, alt: '' }) : h('span', { class: 'org-ico', 'aria-hidden': 'true', html: isVideo(a.file) ? ICON.play : ICON.file }), h('span', { class: 'org-chip-name' }, a.file.name), h('span', { class: 'muted small' }, bytesText(a.file.size)),
       h('button', { class: 'icon-btn org-chip-x', type: 'button', 'aria-label': 'Remove ' + a.file.name, onclick: () => { if (a.url) URL.revokeObjectURL(a.url); tray = tray.filter(x => x !== a); drawTray(); input.focus(); } }, '✕')));
     trayEl.append(levelPick(level || T.smaller || 'standard', v => { level = v; }));   // this message's level: the team's unless changed (§9.6.1)
-    if (tray.some(a => isVideo(a.file)) && canReview()) trayEl.append(reviewPick(review, tray.some(a => a.big), v => { review = v; }));   // B5c (§15.20): its videos as filmed, or review copies
+    const vids = tray.filter(a => isVideo(a.file)), forced = vids.filter(a => a.big).length;
+    if (vids.length && canReview()) trayEl.append(reviewPick(review, forced === vids.length, v => { review = v; }, forced > 0));   // B5c (§15.20): its videos as filmed, or review copies (one over 200 MB only as a copy)
   }
   function addFiles(fl) {
     const got = [...(fl || [])].filter(f => f && f.size !== undefined); if (!got.length) return;
@@ -709,7 +710,7 @@ function mount(el, opts = {}) {
     }
     if (!text.trim() && !tray.length) return;
     if (tray.length) {
-      const j = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), room, text, mentions, level: level || T.smaller || 'standard', review: !!(canReview() && tray.some(a => isVideo(a.file)) && (review || tray.some(a => a.big))), at: Date.now(), items: tray.map(a => ({ file: a.file, name: String(a.file.name || 'file').slice(0, LIMITS.fileName), type: a.file.type || '', size: a.file.size, state: 'wait' })), state: 'wait', error: '', running: false };
+      const j = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), room, text, mentions, level: level || T.smaller || 'standard', review: !!(canReview() && tray.some(a => isVideo(a.file)) && (review || tray.some(a => a.big))), at: Date.now(), items: tray.map(a => ({ file: a.file, name: String(a.file.name || 'file').slice(0, LIMITS.fileName), type: a.file.type || '', size: a.file.size, state: 'wait', ...(isVideo(a.file) && canReview() && (a.big || review) ? { review: true } : {}) })), state: 'wait', error: '', running: false };
       for (const a of tray) if (a.url) URL.revokeObjectURL(a.url);
       tray = []; level = ''; review = false; drawTray(); jobs.set(j.id, j); keepJob(j); runJob(j);
     } else outbox.message(T, { room, text, mentions }).catch(failedToQueue);
