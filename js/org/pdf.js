@@ -3,13 +3,14 @@
 //
 // A small, careful PDF rewriter, with no library: it reads the file's objects (classic cross-reference tables,
 // cross-reference streams and object streams, following each update's /Prev), deflates streams that were stored
-// without packing, and writes a new file with one fresh cross-reference section. Text, drawings and fonts are never
+// without packing, makes large pictures smaller (as photos are: within the level's edge, at its floor), and writes a new file with one fresh cross-reference section. Text, drawings and fonts are never
 // changed: an object it does not change is copied byte for byte, and the objects packed inside object streams stay in
 // them as they were. Safety first: a PDF that is encrypted, signed (a signature covers the file's bytes, so any
 // rewrite breaks it), carries JavaScript or an XFA form, or anything this file does not understand is not rewritten at
 // all; nor is one whose rewrite is not smaller or does not read back (pages and pictures as before) with this file's
 // own reader. Then the person's file goes untouched, and `why` says why.
 import { LIMITS } from './proto.js';
+import { LEVEL, reference, search } from './smaller.js';
 
 const enc = new TextEncoder();
 const latin = u => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return s; };
@@ -329,6 +330,81 @@ async function packStreams(doc, changed, signal) {
     changed.set(n, { dict, data: z });
   }
 }
+// Pictures in a PDF (§15.20): a JPEG (DCTDecode) or a picture stored deflated or bare, in RGB or grey (or an ICC
+// profile of three colours, kept as it is), of 8 bits, larger than MIN_IMAGE bytes, drawn again within the level's
+// edge and written as a JPEG at the lowest quality that keeps the level's floor (smaller.js search(), as a photo is),
+// and only where that saves a tenth. Left exactly as they were: CMYK and every other colour space, masks (a picture
+// with one, a picture used as one, a stencil), /Decode arrays, JBIG2, JPEG 2000, CCITT and other filters, a picture
+// this browser does not read at its stated size, and one whose /Length was wrong. A grey picture becomes RGB (a
+// browser writes JPEGs of three colours). Where it is placed on the page never changes: a PDF draws a picture into
+// the box the page gives it, whatever its pixels.
+export const PDF_LEVEL = Object.freeze({ standard: { edge: 2000, floor: LEVEL.standard.floor }, high: { edge: 3000, floor: LEVEL.high.floor } });
+const MIN_IMAGE = 32 * 1024, MAX_PIXELS = 40e6;
+// The number of colours a JPEG's frame header says, 0 where it has none.
+export function jpegComps(u) {
+  if (u[0] !== 0xFF || u[1] !== 0xD8) return 0;
+  for (let i = 2; i + 9 < u.length;) {
+    if (u[i] !== 0xFF) return 0;
+    const m = u[i + 1]; if (m === 0xFF) { i++; continue; }
+    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) return u[i + 9];
+    if (m === 0xD9 || m === 0xDA) return 0;
+    i += 2 + (u[i + 2] << 8 | u[i + 3]);
+  }
+  return 0;
+}
+async function colourOf(doc, cs) {
+  const v = await resolve(doc, cs);
+  if (nm(v) === 'DeviceRGB') return { comps: 3 };
+  if (nm(v) === 'DeviceGray') return { comps: 1, toRgb: true };
+  if (Array.isArray(v) && v.length === 2 && nm(v[0]) === 'ICCBased') { const icc = v[1] instanceof Ref ? await get(doc, v[1].n) : null; if (icc && icc.stream && icc.value.N === 3) return { comps: 3 }; }
+  return null;
+}
+const fit = (w, h, edge) => { const k = Math.min(1, edge / Math.max(w, h)); return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))]; };
+async function shrinkImages(doc, changed, level, signal, onProgress) {
+  const L = PDF_LEVEL[level] || PDF_LEVEL.standard, masks = new Set(), pics = [];
+  for (const n of doc.entries.keys()) {
+    const e = doc.entries.get(n); if (e.t !== 1 || doc.xrefStm.has(n)) continue;
+    const o = await get(doc, n); if (!o || !o.stream || nm(o.value.Subtype) !== 'Image') continue;
+    for (const k of ['SMask', 'Mask']) if (o.value[k] instanceof Ref) masks.add(o.value[k].n);
+    pics.push(o);
+  }
+  let i = 0;
+  for (const o of pics) {
+    if (signal && signal.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
+    if (onProgress) onProgress(0.85 * i++ / pics.length);
+    const d = o.value, w = d.Width, h = d.Height, raw = doc.u.subarray(o.stream.s, o.stream.e);
+    if (masks.has(o.n) || !o.stream.exact || raw.length < MIN_IMAGE || !Number.isInteger(w) || !Number.isInteger(h) || w < 16 || h < 16 || w * h > MAX_PIXELS) continue;
+    if (d.ImageMask === true || d.Mask !== undefined || d.SMask !== undefined || (d.SMaskInData !== undefined && d.SMaskInData !== 0) || d.Decode !== undefined || d.BitsPerComponent !== 8 || d.OPI !== undefined || d.Alternates !== undefined || d.F !== undefined) continue;
+    const cs = await colourOf(doc, d.ColorSpace); if (!cs) continue;
+    let fs; try { fs = filters(d); } catch { continue; }
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    try {
+      if (fs.length === 1 && fs[0] === 'DCTDecode') {
+        if (d.DecodeParms !== undefined || jpegComps(raw) !== cs.comps) continue;
+        let bmp; try { bmp = await createImageBitmap(new Blob([raw], { type: 'image/jpeg' }), { colorSpaceConversion: 'none', imageOrientation: 'none' }); } catch { continue; }
+        try { if (bmp.width !== w || bmp.height !== h) continue; g.drawImage(bmp, 0, 0); } finally { if (bmp.close) bmp.close(); }
+      } else if (!fs.length || (fs.length === 1 && fs[0] === 'FlateDecode')) {
+        const p = parmsOf(d), need = w * h * cs.comps;
+        if (isDict(p) && (p.Predictor || 1) !== 1 && ((p.Colors || 1) !== cs.comps || (p.Columns || 1) !== w || (p.BitsPerComponent || 8) !== 8)) continue;
+        let px; try { px = fs.length ? unpredict(await inflate(raw, need + (h + 1) * (1 + w * cs.comps)), p) : raw; } catch { continue; }
+        if (px.length < need) continue;
+        const img = g.createImageData(w, h), q = img.data;
+        for (let k = 0, j = 0; k < w * h; k++, j += cs.comps) { const a = px[j]; q[k * 4] = a; q[k * 4 + 1] = cs.comps === 3 ? px[j + 1] : a; q[k * 4 + 2] = cs.comps === 3 ? px[j + 2] : a; q[k * 4 + 3] = 255; }
+        g.putImageData(img, 0, 0);
+      } else continue;
+    } catch { continue; }
+    const [tw, th] = fit(w, h, L.edge);
+    let t = c; if (tw !== w || th !== h) { t = document.createElement('canvas'); t.width = tw; t.height = th; const tg = t.getContext('2d'); tg.imageSmoothingQuality = 'high'; tg.drawImage(c, 0, 0, tw, th); }
+    const best = await search(t, reference(t), 'image/jpeg', L.floor);
+    if (!best || best.blob.size > raw.length * 0.9) continue;
+    const data = new Uint8Array(await best.blob.arrayBuffer());
+    const dict = { ...d, Filter: new Name('DCTDecode'), Width: tw, Height: th, BitsPerComponent: 8, Length: data.length };
+    delete dict.DecodeParms; delete dict.DL;
+    if (cs.toRgb) dict.ColorSpace = new Name('DeviceRGB');
+    changed.set(o.n, { dict, data });
+  }
+}
 // The person is told in these words why their PDF went as it was (§15.20).
 export const WHY = Object.freeze({
   original: 'Original: sent as it was.',
@@ -357,20 +433,28 @@ export async function shrink(file, { level = 'standard', signal = null, onProgre
   const changed = new Map();
   let out;
   try {
+    await shrinkImages(doc, changed, level, signal, onProgress);
     await packStreams(doc, changed, signal);
     if (onProgress) onProgress(0.9);
     out = await rebuild(doc, changed);
   } catch (e) { if (e && e.name === 'AbortError') throw e; return same('not-understood'); }
   if (out.size >= file.size) return same('not-smaller');
-  if (!(await same2(before, out))) return same('unchecked');
+  if (!(await same2(before, out, changed))) return same('unchecked');
   if (onProgress) onProgress(1);
   return { blob: new File([out], file.name || 'document.pdf', { type: 'application/pdf' }), why: '' };
 }
-// Does the new file read back with this reader, with the same pages and the same pictures?
-async function same2(before, blob) {
+// Does the new file read back with this reader, with the same pages and the same pictures (each picture made
+// smaller a JPEG of three colours at its new size)?
+async function same2(before, blob, changed) {
   try {
     const d = await read(new Uint8Array(await blob.arrayBuffer())), after = await facts(d);
     for (const n of d.entries.keys()) await get(d, n);
+    const pic = new Map(after.images.map(i => [i.n, i]));
+    for (const [n, c] of changed) {
+      if (nm(c.dict.Subtype) !== 'Image') continue;
+      const i = pic.get(n), o = await get(d, n);
+      if (!i || i.w !== c.dict.Width || i.h !== c.dict.Height || i.filter !== 'DCTDecode' || jpegComps(d.u.subarray(o.stream.s, o.stream.e)) !== 3) return false;
+    }
     return !after.why && after.pages === before.pages && after.images.length === before.images.length;
   } catch { return false; }
 }
