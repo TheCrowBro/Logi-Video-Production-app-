@@ -4241,8 +4241,9 @@ shoot. Specs 360 (the rooms and the server), 361 (the days and their ids), 362 (
   `shape.js`; at most `UNIT.rooms`, 60): absent, the days are `d1`, `d2`… in order. When the booking's dates change
   (`unit.onSave`, from the booking editor's Save through the shell's `booking-save` hook), the list is lined up: a day
   keeps its id where its date is still there; when the whole booking moves by the same number of days, each day keeps
-  its place; dates left over take the ids left over in order, then new ids (one more than the highest ever used, so a
-  deleted day's id is never given to another day); a day whose date went is kept as `gone` (its chat archived, read
+  its place; dates left over take the ids left over in order, then new ids worked out from the date (`idOfDate`: `d100`
+  to `d999`, never a place's `d1`–`d60`; an id in the list, a deleted day's too, is passed over), so two devices that
+  each add a day while offline never give two dates one id, and give one date the same one; a day whose date went is kept as `gone` (its chat archived, read
   only), and comes back if its date does. A device that reads a booking whose list no longer matches its dates lines it
   up the same way before it shows it, so every device names the same rooms. The server learns only room names.
 - **Who is on a day.** A day may name its crew (`crew`: crew card ids, from **Who is on each day…** on the booking's

@@ -43,13 +43,16 @@ const ids = list => list.map(d => d.id + (d.gone ? '-' : '') + '@' + d.date.slic
       const back = U.align(later, ['2027-01-11', '2027-01-12', '2027-01-13']);
       const many = U.days({ id: 'm', date: '2027-01-01', endDate: '2028-02-01' });
       const shift = U.align(start, ['2027-01-12', '2027-01-13', '2027-01-14']);
-      return { shift: ids(shift), moved: ids(moved), crew: moved[2].crew, later: ids(later), longer: ids(longer), back: ids(back), many: many.length, again: ids(U.align(moved, ['2027-01-18', '2027-01-19', '2027-01-20'])) };
+      const offA = ids(U.align(start, ['2027-01-11', '2027-01-12', '2027-01-13', '2027-01-14'])), offB = ids(U.align(start, ['2027-01-11', '2027-01-12', '2027-01-13', '2027-01-15'])), offA2 = ids(U.align(start, ['2027-01-11', '2027-01-12', '2027-01-13', '2027-01-14']));
+      return { offA, offB, offA2, taken: U.idOfDate('2027-01-14', new Set(['d232'])), shift: ids(shift), moved: ids(moved), crew: moved[2].crew, later: ids(later), longer: ids(longer), back: ids(back), many: many.length, again: ids(U.align(moved, ['2027-01-18', '2027-01-19', '2027-01-20'])) };
     });
     ok('a booking moved by a week keeps each day\'s id: Day 1 is still d1 (its room follows the day)', r.moved === 'd1@01-18 d2@01-19 d3@01-20' && r.crew && r.crew[0] === 'c1', r);
     ok('…moved by one day (two dates the same as before), still each day by its place', r.shift === 'd1@01-12 d2@01-13 d3@01-14', r);
     ok('…lined up again with the same dates, nothing changes', r.again === r.moved, r);
     ok('…a first day taken off is deleted (d1, its room kept read-only); the others keep theirs', r.later === 'd2@01-12 d3@01-13 d1-@01-11', r);
-    ok('…a day put before the first gets a new id; the others keep theirs', r.longer === 'd4@01-10 d1@01-11 d2@01-12 d3@01-13', r);
+    ok('…a day put before the first gets a new id, from its date; the others keep theirs', r.longer === 'd228@01-10 d1@01-11 d2@01-12 d3@01-13', r);
+    ok('…two devices offline that each add a different day give them two ids (never one room for two days), and the same day the same id', r.offA === 'd1@01-11 d2@01-12 d3@01-13 d232@01-14' && r.offB === 'd1@01-11 d2@01-12 d3@01-13 d233@01-15' && r.offA2 === r.offA, r);
+    ok('…an id taken already is passed over', r.taken === 'd233', r);
     ok('…a deleted day whose date comes back has its room again', r.back === 'd1@01-11 d2@01-12 d3@01-13', r);
     ok('…a long booking has at most UNIT.rooms shoot days', r.many === 60, r);
     r = await a.page.evaluate(async () => { const S = await import('./js/org/shape.js'), base = { id: 'b9', date: '2027-01-11' }; return [S.check('booking', { ...base, unitDays: [{ id: 'd1', date: '2027-01-11', crew: ['c1'] }, { id: 'd2', date: '2027-01-12', gone: 1 }] }).ok, S.check('booking', { ...base, unitDays: [{ id: 'x1', date: '2027-01-11' }] }).ok, S.check('booking', { ...base, unitDays: [{ id: 'd1', date: '2027-01-11' }, { id: 'd1', date: '2027-01-12' }] }).ok, S.check('booking', { ...base, unitDays: [{ id: 'd1', date: 'soon' }] }).ok]; });
@@ -68,13 +71,13 @@ const ids = list => list.map(d => d.id + (d.gone ? '-' : '') + '@' + d.date.slic
       O.store.upsert('bookings', v); await O.settle();
       return { hook: true, kept: O.store.byId('bookings', 'b1').unitDays };
     });
-    ok('the booking editor\'s Save keeps the days\' list, lined up: its end a day later, d1 to d3 keep their dates and the new one is d4', r.hook && r.kept && ids(r.kept) === 'd1@01-11 d2@01-12 d3@01-13 d4@01-14', r);
+    ok('the booking editor\'s Save keeps the days\' list, lined up: its end a day later, d1 to d3 keep their dates and the new one has its date\'s id', r.hook && r.kept && ids(r.kept) === 'd1@01-11 d2@01-12 d3@01-13 d232@01-14', r);
     r = await until(async () => { await pull(b); return b.page.evaluate(async () => { const U = await import('./js/org/unit.js'), bk = O.store.byId('bookings', 'b1'); return bk && bk.unitDays ? U.days(bk).map(d => d.id + '@' + d.date.slice(5)).join(' ') : null; }); });
-    ok('…and another device reads the same days', r === 'd1@01-11 d2@01-12 d3@01-13 d4@01-14', r);
+    ok('…and another device reads the same days', r === 'd1@01-11 d2@01-12 d3@01-13 d232@01-14', r);
     // a change of dates that did not go through the editor (an older Vdex): read lined up all the same
     r = await b.page.evaluate(async () => { const U = await import('./js/org/unit.js'), bk = O.store.byId('bookings', 'b1'), moved = { ...bk, date: '2027-01-18', endDate: '2027-01-21' }, cut = { ...bk, date: '2027-01-12' }; return [U.days(moved), U.days(cut)].map(l => l.map(d => d.id + (d.gone ? '-' : '') + '@' + d.date.slice(5)).join(' ')); });
-    ok('a booking whose dates changed without its list (an older Vdex) is lined up as it is read, the same way: moved whole, each day by its place', r[0] === 'd1@01-18 d2@01-19 d3@01-20 d4@01-21', r);
-    ok('…its first day taken off, that day deleted', r[1] === 'd2@01-12 d3@01-13 d4@01-14 d1-@01-11', r);
+    ok('a booking whose dates changed without its list (an older Vdex) is lined up as it is read, the same way: moved whole, each day by its place', r[0] === 'd1@01-18 d2@01-19 d3@01-20 d232@01-21', r);
+    ok('…its first day taken off, that day deleted', r[1] === 'd2@01-12 d3@01-13 d232@01-14 d1-@01-11', r);
 
     for (const d of [a, b]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (e) {

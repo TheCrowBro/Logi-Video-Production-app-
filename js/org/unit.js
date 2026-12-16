@@ -8,7 +8,8 @@
 // so two devices that write it for the first time write the same. When the booking's dates change (its editor's Save,
 // through the shell's 'booking-save' hook: onSave) the list is lined up again (align): a day whose date is still
 // there keeps its id; the days that are left take the new dates in order; a booking moved whole (as many days, each by
-// the same number of days) keeps each day by its place (moved by a week, Day 1 is still d1); a new date gets a new id; a day left over is deleted (`gone`: its room is kept, read-only, until the
+// the same number of days) keeps each day by its place (moved by a week, Day 1 is still d1); a new date gets a new id,
+// worked out from the date (idOfDate: two devices offline that each add a day never give two dates one id); a day left over is deleted (`gone`: its room is kept, read-only, until the
 // booking is archived, §14). A device that reads a booking whose list no longer matches its dates (an older Vdex
 // changed them) lines it up the same way, so every device names the same rooms.
 //
@@ -33,6 +34,14 @@ export function datesOf(b) {
 export const hasDays = b => !!b && ISO.test(b.date || '') && ((ISO.test(b.endDate || '') && b.endDate > b.date) || (typeof b.projectId === 'string' && b.projectId !== '') || Array.isArray(b.unitDays) && b.unitDays.length > 0);
 // The list as the booking keeps it, each entry checked (an entry that is not one is left out); null when it keeps none.
 const kept = b => (Array.isArray(b.unitDays) ? b.unitDays.filter(d => isObj(d) && DAY_ID.test(d.id) && ISO.test(d.date || '') && num(d.id) <= UNIT.idMax) : null);
+// A new day's id, from its date (d100 to d999: never one of the places' d1 to d60), so two devices that each add a day
+// while offline give the same date the same id and two dates two ids; an id already in the list is passed over.
+export function idOfDate(date, taken = new Set()) {
+  const [y, m, d] = String(date).split('-').map(Number), n = Math.round(Date.UTC(y, m - 1, d) / 864e5);
+  if (!Number.isFinite(n)) return '';
+  for (let i = 0; i < UNIT.idMax - 99; i++) { const id = 'd' + (100 + ((((n + i) % 900) + 900) % 900)); if (!taken.has(id)) return id; }
+  return '';
+}
 const implicit = dates => dates.map((date, i) => ({ id: 'd' + (i + 1), date }));
 const carry = (d, date) => ({ id: d.id, date, ...(Array.isArray(d.crew) ? { crew: d.crew.slice(0, UNIT.crew) } : {}) });
 
@@ -48,8 +57,8 @@ export function align(list, dates) {
   for (const o of out) { const d = byDate(live, o); if (d) { used.add(d.id); Object.assign(o, carry(d, o.date)); } }
   for (const o of out) if (!o.id) { const d = byDate(dead, o); if (d) { used.add(d.id); Object.assign(o, carry(d, o.date)); } }   // (a deleted day whose date is back: its room again)
   const left = live.filter(d => !used.has(d.id));
-  let next = Math.max(0, ...old.map(d => num(d.id)));
-  for (const o of out) if (!o.id) { const d = left.shift(); if (d) { used.add(d.id); Object.assign(o, carry(d, o.date)); } else if (next < UNIT.idMax) o.id = 'd' + (++next); }
+  const taken = new Set([...old.map(d => d.id), ...out.map(o => o.id).filter(Boolean)]);
+  for (const o of out) if (!o.id) { const d = left.shift(); if (d) { used.add(d.id); Object.assign(o, carry(d, o.date)); } else { const id = idOfDate(o.date, taken); if (id) { o.id = id; taken.add(id); } } }
   const gone = [...left.filter(d => !used.has(d.id)), ...dead.filter(d => !used.has(d.id))].map(d => ({ ...carry(d, ISO.test(d.date || '') ? d.date : ''), gone: 1 }));
   const days = out.filter(o => o.id);
   return [...days, ...gone.slice(0, Math.max(0, UNIT.rooms - days.length))];
