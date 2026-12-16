@@ -1,0 +1,69 @@
+// Vdex for Organisations, a team closed on a device by the device lock rule (B5d, idea 11; docs/organisations-design.md
+// §15.21), the review's points: the sheet that says why, once put aside, is not opened again by each pull, change or
+// lock event (only by the switch, or a new rule), so the person's own Vdex is theirs to use. Real devices against the
+// Worker; the devices start with no PIN ('logi-lock-setup' skip).
+const path = require('path');
+const { chromium } = require('playwright');
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1500) : ''));
+const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
+const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const B = require(path.join(REPO, 'tests/org-browser.cjs'));
+const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => false); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 150)); } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const pull = d => d.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); });
+const closedUp = d => d.page.evaluate(() => [...document.querySelectorAll('.sheet')].filter(s => /is closed on this device/.test(s.getAttribute('aria-label') || '')).length);
+const teamShown = d => d.page.evaluate(() => O.store.spaceShown() === O.team.id);
+// Each kind of event the shell hears: a pull, a change, and the lock's own (a setting it allows).
+const stir = d => d.page.evaluate(async () => { for (let i = 0; i < 3; i++) { O.team._.emit('sync', {}); O.team._.emit('change', { log: true }); } O.lock.setOption({ autoLock: O.lock.config() ? 0 : 1 }); await new Promise(r => setTimeout(r, 50)); });
+
+(async () => {
+  let org = null; const browser = await chromium.launch();
+  try {
+    org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: B.LIMITS });
+    const a = await B.device(browser), b = await B.device(browser);
+    await B.startTeam(org, a, 'ada.lockclosed@example.com');
+    await B.joinTeam(org, a, b, 'bea.lockclosed@example.com', ['bookings']);
+    await pull(b);
+    await b.page.evaluate(async () => { const s = await import('./js/org/shell.js'); await s.open(O.team); O.shell = s; O.lock = await import('./js/lock.js'); O.util = await import('./js/util.js'); });
+    await a.page.evaluate(async () => { const s = await import('./js/org/shell.js'); await s.open(O.team); await O.team.admin.deviceLock({ on: true, max: 5, pin: 6, bio: 'any' }); await O.settle(); });
+    await pull(b);
+    await until(async () => b.page.evaluate(() => !!document.querySelector('.sheet')));
+    await b.page.evaluate(() => { const later = [...document.querySelectorAll('.sheet button')].find(x => x.textContent === 'Later'); later && later.click(); });
+
+    // A day and an hour later on this device: closed.
+    await b.page.evaluate(() => { const real = Date.now.bind(Date); Date.now = () => real() + 25 * 3600e3; });
+    await b.page.evaluate(() => O.team._.emit('change', { log: true }));
+    const closed = await until(async () => !(await teamShown(b)) && (await closedUp(b)) === 1);
+    ok('(the day is over: the team is closed on this device, with its sheet)', closed === true);
+
+    // While the sheet is open, pulls and changes do not stack more of it.
+    await stir(b); await sleep(1200);
+    ok('while the sheet is open, pulls, changes and the lock\'s own events open no second one', (await closedUp(b)) === 1, await closedUp(b));
+
+    // Put aside: Escape. Pulls, changes and the lock's events do not bring it back.
+    await b.page.keyboard.press('Escape'); await sleep(300);
+    const gone = (await closedUp(b)) === 0;
+    await stir(b); await sleep(1500);
+    ok('put aside, the sheet is not opened again by a pull, a change or the lock: the person\'s own Vdex is theirs to use', gone && (await closedUp(b)) === 0, await closedUp(b));
+
+    // A sheet of the person's own Vdex, open while the team stirs: closing it brings nothing back either.
+    await b.page.evaluate(() => { O.mine = O.util.sheet('A booking of my own', O.util.h('p', null, 'Mine')); });
+    await stir(b); await stir(b); await sleep(800);
+    await b.page.evaluate(() => O.mine.close()); await sleep(1500);
+    ok('…nor once a sheet of their own Vdex, open while the team stirred, is closed', (await closedUp(b)) === 0, await closedUp(b));
+
+    // The switch: the person asks for the team, and is told again why not.
+    const asked = await b.page.evaluate(async () => O.shell.show('team'));
+    ok('asking for the team (the switch) opens the sheet again', asked === false && (await until(async () => (await closedUp(b)) === 1)) === true);
+    await b.page.keyboard.press('Escape'); await sleep(300);
+
+    // A new rule from the admin: told again.
+    await a.page.evaluate(async () => { await O.team.admin.deviceLock({ on: true, max: 1, pin: 6, bio: 'any' }); await O.settle(); });
+    await b.page.evaluate(() => { const real = Date.now; Date.now = () => real() + 25 * 3600e3; });
+    await pull(b); await b.page.evaluate(() => O.team._.emit('sync', {}));
+    ok('a new rule from the admin opens it again', (await until(async () => (await closedUp(b)) === 1)) === true);
+    for (const d of [a, b]) if (d.errors.length) ok('no page errors', false, d.errors);
+  } catch (e) {
+    console.error('TEST CRASHED', e); process.exitCode = 1;
+  } finally { await browser.close(); if (org) await org.stop(); }
+})();

@@ -46,13 +46,16 @@ const shown = () => !!team && !!(store.spaceShown ? store.spaceShown() : null) &
 // The device lock rule (B5d, §15.21): the team is closed on this device while it lacks what the rule asks and the day of
 // grace is over. Decided here, at once, so a closed team never shows for a moment; js/org/devlock.js says why and fixes it.
 const lockShut = () => !!team && lockShutFor(team.lock, lock.config(), Date.now());
-let lockMod = null, lockTimer = 0;
-function lockLook() {
+let lockMod = null, lockTimer = 0, lockWait = null;   // lockWait: a look waiting for the app to be clear (one at a time: B5d review)
+// lockLook(ask): ask, the person asked for the team (the switch); a pull, a change or the lock's event passes no `true`.
+function lockLook(ask) {
   const t = team; if (!t) return;
   let kept = false; try { kept = !!localStorage.getItem(LOCK.key); } catch { kept = false; }
   const r = t.lock; if (!r && !kept) return;
   clearTimeout(lockTimer); if (r && Date.now() < r.at + LOCK.graceMs) lockTimer = setTimeout(() => { follow(); lockLook(); }, Math.min(r.at + LOCK.graceMs - Date.now() + 50, 6 * 3600e3));
-  import('./devlock.js').then(m => { lockMod = m; return clear().then(() => { if (team === t) m.look(t, show); }); }, e => console.warn('org:', e));
+  if (lockWait && lockWait.t === t) { lockWait.ask = lockWait.ask || ask === true; return; }
+  const w = lockWait = { t, ask: ask === true }, done = () => { if (lockWait === w) lockWait = null; };
+  import('./devlock.js').then(m => { lockMod = m; return clear().then(() => { done(); if (team === t) m.look(t, show, w.ask); }); }, e => { done(); console.warn('org:', e); });
 }
 // Why this device is out of its team, if it is: 'removed' | 'ended' | 'alert' | ''. (The engine's own word: the Team
 // of §25.9 has no public member for it.)
@@ -255,7 +258,7 @@ async function go(to) {
   if (!team) return false;
   const on = to === 'team', where = on ? name() : 'My Vdex';
   if (shown() === on) return true;
-  if (on && lockShut()) { lockLook(); return false; }   // (closed on this device until its lock keeps to the team's rule: B5d)
+  if (on && lockShut()) { lockLook(true); return false; }   // (closed on this device until its lock keeps to the team's rule: B5d)
   if (tourActive()) { toast('Finish or close the walkthrough first, then switch.'); return false; }             // 1
   closePopup(false);
   if (!(await closeSheets(where))) return false;                                                                // 2

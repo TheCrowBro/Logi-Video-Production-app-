@@ -78,6 +78,9 @@ export function fixPanel(t, done = () => {}) {
 
 // The sheet of a closed team: why, and the fix. When it is fixed the team opens (show('team')).
 let open = null;
+// Put aside by the person, for this team and this rule (B5d review): a pull, a change or the lock's own event does not
+// open it again, so their own Vdex is theirs to use; the switch does (look(…, ask)), and so does a new rule.
+const aside = new WeakMap(), ruleKey = r => [r.max, r.pin, r.bio, r.at].join('/');
 export function closedSheet(t, show) {
   if (open && open.el.isConnected) return open;
   const r = t.lock; if (!r) return null;
@@ -86,7 +89,7 @@ export function closedSheet(t, show) {
   s = sheet(`${nameOf(t)} is closed on this device`, h('div', { class: 'stack' },
     h('p', null, `${nameOf(t)} asks every device to use Vdex’s lock. ${ruleWords(r)}`),
     h('p', null, 'Until this device does, the team stays closed here. Your own Vdex opens as usual, and the team’s copy on this device stays sealed.'),
-    fix.el), { onClose: () => { fix.off(); open = null; } });
+    fix.el), { onClose: () => { fix.off(); open = null; if (!fixed) aside.set(t, ruleKey(r)); } });
   open = s;
   return s;
 }
@@ -104,14 +107,16 @@ export function graceSheet(t) {
 }
 // A word to say or to take back: while there is a rule, or while this device's record still holds one.
 const r0 = t => !!t.lock || !!((t._.devs.get(t._.me.did) || {}).lock);
-// look(t, show): the shell's call at the team's open, each pull, each change and each change of the lock.
-export function look(t, show) {
+// look(t, show, ask): the shell's call at the team's open, each pull, each change and each change of the lock; ask: the
+// person asked for the team (the switch), so a sheet they put aside is shown again.
+export function look(t, show, ask = false) {
   keep(t);
   // This device's word on its own lock, for the admins (js/org/devlock-admin.js): written only when something changed.
   if (r0(t)) import('./devlock-admin.js').then(m => m.report(t)).catch(e => console.warn('org:', e));
-  const r = t.lock; if (!r) return 'none';
+  const r = t.lock; if (!r) { aside.delete(t); return 'none'; }
   const cfg = lock.config();
-  if (lockShut(r, cfg, Date.now())) { closedSheet(t, show); return 'closed'; }
+  if (lockShut(r, cfg, Date.now())) { if (ask || aside.get(t) !== ruleKey(r)) closedSheet(t, show); return 'closed'; }
+  aside.delete(t);
   if (lockProblems(r, cfg).length) { graceSheet(t); return 'grace'; }
   return 'ok';
 }
