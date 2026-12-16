@@ -6,7 +6,7 @@
 // without packing, makes large pictures smaller (as photos are: within the level's edge, at its floor), and writes a new file with one fresh cross-reference section. Text, drawings and fonts are never
 // changed: an object it does not change is copied byte for byte, and the objects packed inside object streams stay in
 // them as they were. Safety first: a PDF that is encrypted, signed (a signature covers the file's bytes, so any
-// rewrite breaks it), carries JavaScript or an XFA form, or anything this file does not understand is not rewritten at
+// rewrite breaks it), carries JavaScript or a form (XFA, or fields to fill in), or anything this file does not understand is not rewritten at
 // all; nor is one whose rewrite is not smaller or does not read back (pages and pictures as before) with this file's
 // own reader. Then the person's file goes untouched, and `why` says why.
 import { LIMITS } from './proto.js';
@@ -237,9 +237,9 @@ export const resolve = async (doc, v) => { for (let k = 0; v instanceof Ref && k
 
 /* ------------------------------------------------- what the file holds ------------------------------------------------- */
 // facts(doc) → { pages, images: [{ n, w, h, filter, bytes }], why } where `why` names what forbids a rewrite:
-// 'encrypted', 'signed', 'script' (JavaScript, or an XFA form), or '' for none.
+// 'encrypted', 'signed', 'script' (JavaScript, an XFA form, or a form to fill in: any field, /FT), or '' for none.
 export async function facts(doc) {
-  let why = doc.trailer.Encrypt !== undefined ? 'encrypted' : '';
+  let why = doc.trailer.Encrypt !== undefined ? 'encrypted' : '', form = false;
   const images = [], nums = [...doc.entries.keys()].sort((a, b) => a - b);
   const look = (v, depth = 0) => {
     if (depth > 64 || why === 'encrypted') return;
@@ -247,6 +247,7 @@ export async function facts(doc) {
     if (!isDict(v)) return;
     if (nm(v.FT) === 'Sig' || nm(v.Type) === 'Sig' || (v.ByteRange !== undefined && v.Contents !== undefined) || (isDict(v.Perms) && (v.Perms.DocMDP !== undefined || v.Perms.UR3 !== undefined))) why = why || 'signed';
     if (v.JS !== undefined || nm(v.S) === 'JavaScript' || v.JavaScript !== undefined || v.XFA !== undefined) why = why || 'script';
+    if (v.FT !== undefined) form = true;                             // a form's field: the guide promises a form goes as it was (a signature still says so first)
     if (isDict(v.SigFlags) || (Number.isInteger(v.SigFlags) && v.SigFlags & 1)) why = why || 'signed';
     for (const k in v) look(v[k], depth + 1);
   };
@@ -255,7 +256,7 @@ export async function facts(doc) {
     look(o.value);
     if (o.stream && nm(o.value.Subtype) === 'Image') images.push({ n, w: o.value.Width, h: o.value.Height, filter: filters(o.value).join(','), bytes: o.stream.e - o.stream.s });
   }
-  return { pages: await pageCount(doc), images, why };
+  return { pages: await pageCount(doc), images, why: why || (form ? 'script' : '') };
 }
 async function pageCount(doc) {
   const root = await resolve(doc, doc.trailer.Root); if (!isDict(root)) no('catalogue');

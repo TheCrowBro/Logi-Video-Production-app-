@@ -176,6 +176,9 @@ const pdfinfo = buf => { const f = path.join(os.tmpdir(), 'vdex-370-' + process.
   const xfa = basic(); xfa[1] = '<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[]/XFA 11 0 R>>>>'; xfa[11] = { dict: '<</Length LEN>>', data: B('<xdp/>') };
   r = await shrink(build(xfa, { trailer: TR }));
   ok('…and one with an XFA form', r.same && r.why === 'script', r.why);
+  const acro = basic(); acro[1] = '<</Type/Catalog/Pages 2 0 R/AcroForm 11 0 R>>'; acro[11] = '<</Fields[12 0 R]>>'; acro[12] = '<</FT/Tx/T(Name)/V(Ada)>>';
+  r = await shrink(build(acro, { trailer: TR }));
+  ok('…and one with a form to fill in, with no script (the guide says a form goes as it was)', r.same && r.why === 'script' && /form/.test(r.words), r.why);
   const broken = Buffer.from(A); broken.write('startxref\n12', broken.lastIndexOf('startxref'), 'latin1');
   r = await shrink(broken);
   ok('a PDF whose cross-reference does not point at its objects goes untouched (not understood)', r.same && r.why === 'not-understood', r.why);

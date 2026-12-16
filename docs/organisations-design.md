@@ -4235,7 +4235,7 @@ stores sealed chunks and fewer of them. Both are loaded only when used (`js/org/
   cross-reference stream). A stream whose `/Length` is wrong is found by its `endstream` and never changed.
 - *Never rewritten* (`facts()`; the person's file goes byte for byte and `why` says so): an encrypted PDF (`/Encrypt`),
   a signed one (`/FT /Sig`, `/Type /Sig`, `/ByteRange` with `/Contents`, `/Perms`, `/SigFlags`: any rewrite breaks a
-  signature), one with JavaScript or an XFA form, one it cannot read, one that would not be smaller, and one whose
+  signature), one with JavaScript or a form (XFA, or any field to fill in: `/FT`), one it cannot read, one that would not be smaller, and one whose
   rewrite does not read back with the same pages and pictures (and every changed picture a three-colour JPEG at its
   new size). The words are `pdf.WHY`; the chat toasts them after "Saved …".
 - *What changes:* (1) pictures (`shrinkImages()`): a JPEG, or a picture stored deflated (PNG predictors read) or bare,
