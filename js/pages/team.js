@@ -73,6 +73,7 @@ export const team = {
       outside() ? null : wishSlot(T, offs),   // (Team Budget: the gear wish list, with Equipment)
       outside() ? null : rateSlot(T, offs),   // (B4c: rate cards, only with Money)
       outside() ? null : numberSlot(T, offs),   // (B4c: quote and invoice numbers, the admins')
+      outside() ? null : clinkSlot(T, offs),   // (B5a: the team's live client links)
       feedSlot(T, offs),   // (B4c: my calendar feed, everyone's own: a freelancer's and a guest's too)
       part('devices', () => M.devicesCard(T, all)),
       arch,
@@ -197,6 +198,14 @@ function rateSlot(T, offs) {
 function numberSlot(T, offs) {
   const el = h('div', { class: 'org-num-slot', 'data-part': 'numbers' });
   import('../org/numbers.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
+  return el;
+}
+
+// Client links (B5a, idea 18: js/org/clinks-ui.js), fetched only when the Team page opens; admins and members with
+// Bookings: every live link of the team.
+function clinkSlot(T, offs) {
+  const el = h('div', { class: 'org-clink-slot', 'data-part': 'clinks' });
+  import('../org/clinks-ui.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

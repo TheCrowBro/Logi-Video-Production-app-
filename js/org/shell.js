@@ -314,7 +314,8 @@ function hook(what, ...a) {
       if (store.db.projects && store.db.projects.length) import('./projects.js').then(P => { if (team === T0) proj.replaceChildren(P.line(T0, b) || ''); }, () => {});
       const tpl = h('div', { class: 'org-tpl-slot' });   // (Use a template…, Make a template…: B4a, idea 13)
       if (team.can('bookings') && team.can('edit')) import('./templates.js').then(M => { if (team === T0) tpl.replaceChildren(M.bookingButtons(T0, b) || ''); }, () => {});
-      root.append(h('div', { class: 'org-booking' }, line, proj, tpl, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
+      const clk = (team.me.role === 'admin' || team.me.role === 'member') && team.can('bookings') ? h('button', { class: 'btn ghost org-clink-btn', type: 'button', onclick: () => import('./clinks-ui.js').then(m => m.bookingSheet(T0, b), () => toast('Client links ' + MISSING)) }, 'Client links') : null;   // (read-only links for a client, an agency, a venue: B5a)
+      root.append(h('div', { class: 'org-booking' }, line, proj, tpl, clk, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
       clashOn(root, b);
       if (team.can('money')) import('./tbudget-ui.js').then(M => { if (team !== T0 || !root.isConnected) return; const el = M.bookingCard(T0, b); if (el) { const at = root.querySelector('#bk-budget'); if (at) at.after(el); else root.append(el); } }, () => {});   // (the shoot's budget: Team Budget, §15.17)
       if (apprOn()) { const T = team, slot = h('div', { class: 'org-appr-slot' }); root.querySelector('.org-booking').append(slot); apprMod().then(m => m.refresh(T).then(() => { if (team === T) slot.replaceChildren(m.line(T, b) || ''); })).catch(() => {}); }   // (waiting for approval: B4b)
@@ -659,6 +660,7 @@ export async function open(t, { front = false } = {}) {
     const tbWant = () => { const tf = store.db.billing && store.db.billing.tfin; if (!tbMod && t.can('money') && tf && tf.region) tbLoad(); }; tbWant(); offs.push(t.on('change', tbWant));   // (a quote's tax from the team's region, once it has one: Team Budget)
     offs.push(t.on('sync', () => { try { if (localStorage.getItem('vdex-org-numlater:' + t.tid)) import('./numbers.js').then(m => { if (team === t && shown()) m.catchUp(t); }, () => {}); } catch { /* no storage */ } }));   // (drafts saved offline take their numbers: B4c)
     try { if (localStorage.getItem('vdex-org-feed:' + t.tid)) feedOn(t); } catch { /* no storage */ }   // (this person's calendar feed, kept up to date while the team is open: B4c)
+    try { if (localStorage.getItem('vdex-org-clinks:' + t.tid) === '1') import('./clinks.js').then(m => { if (team === t) offs.push(m.watch(t, () => store.db)); }, () => {}); } catch { /* no storage */ }   // (client links this member keeps up to date: B5a)
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to
