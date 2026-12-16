@@ -179,6 +179,24 @@ const closeAll = d => d.page.evaluate(async () => { for (let i = 0; i < 6 && doc
     ok('the freelancer\'s Shared with you card lists the days that are theirs (Day 1, and Day 3 taken off the booking, to read), with their unread', r && !r.stray && r.d.length === 2 && /^Chat for Day 1/.test(r.d[0].text) && r.d[0].room === D1 && r.d[1].room === D3 && /read only/.test(r.d[1].label), r);
     ok('…44px high, and no Who is on each day for them', r && r.d[0].h >= 44 && !r.who, r);
 
+    // ---- (review of B5b) a booking with shoot days and no list of them (made before B5b, on an older Vdex, from a
+    // template): its list is saved the first time its days are shown to one who may change it, so its rooms follow its
+    // days from then on, even when an older Vdex later moves its dates
+    await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'b2', title: 'TEAM-SECRET listless shoot', date: '2027-05-03', endDate: '2027-05-05', status: 'Confirmed', crew: [], gear: [], kits: [] }); await O.settle(); });
+    r = await a.page.evaluate(async () => {
+      document.querySelectorAll('.t-box').forEach(e => e.remove());
+      const box = document.createElement('div'); box.className = 't-box'; document.body.append(box);
+      window.logiHook('booking', box, O.store.byId('bookings', 'b2'), () => {});
+      await O.wait(() => (O.store.byId('bookings', 'b2') || {}).unitDays, 8000).catch(() => {});
+      box.remove(); await O.settle();
+      const bk = O.store.byId('bookings', 'b2'), U = await import('./js/org/unit.js'), ids = l => (l || []).map(d => d.id + '@' + d.date.slice(5)).join(' ');
+      return { saved: ids(bk.unitDays), moved: ids(U.days({ ...bk, date: '2027-05-02' })) };
+    });
+    ok('a booking with shoot days and no list of them has it saved the first time its days are shown to one who may change it', r.saved === 'd1@05-03 d2@05-04 d3@05-05', r);
+    ok('…so an older Vdex moving its start a day earlier leaves each day\'s room with its day (Monday\'s chat stays Monday\'s)', /^d\d{3}@05-02 d1@05-03 d2@05-04 d3@05-05$/.test(r.moved), r);
+    r = await until(async () => { await pull(b); return b.page.evaluate(() => { const bk = O.store.byId('bookings', 'b2'); return bk && bk.unitDays ? bk.unitDays.map(d => d.id).join() : null; }); });
+    ok('…and the list reaches the team\'s other devices', r === 'd1,d2,d3', r);
+
     for (const d of [a, b, f]) ok('no page error on ' + d.ip, d.errors.length === 0, d.errors);
   } catch (e) {
     ok('spec ran to the end', false, e && e.stack);

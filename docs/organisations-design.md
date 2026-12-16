@@ -4245,7 +4245,10 @@ shoot. Specs 360 (the rooms and the server), 361 (the days and their ids), 362 (
   to `d999`, never a place's `d1`–`d60`; an id in the list, a deleted day's too, is passed over), so two devices that
   each add a day while offline never give two dates one id, and give one date the same one; a day whose date went is kept as `gone` (its chat archived, read
   only), and comes back if its date does. A device that reads a booking whose list no longer matches its dates lines it
-  up the same way before it shows it, so every device names the same rooms. The server learns only room names.
+  up the same way before it shows it, so every device names the same rooms. A booking with days and no list (made
+  before B5b, on an older Vdex, by a template or an import) has its list saved the first time its days are shown to
+  an admin or a member who may change it (`unit-ui.js keepDays`), so a later change of its dates that skips the
+  editor (an older Vdex, a calendar move) moves no room to another day. The server learns only room names.
 - **Who is on a day.** A day may name its crew (`crew`: crew card ids, from **Who is on each day…** on the booking's
   page, for the admin and members with Bookings and Crew); a day that names nobody has the booking's whole crew.
 - **Keys: the stricter choice.** A day's room key is worked out from the Bookings key and the room's name

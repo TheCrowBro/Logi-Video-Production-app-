@@ -59,8 +59,20 @@ export async function openDay(T, b, day) {
   return V && V.openChat ? V.openChat(go) : chat().then(m => m.open(go));
 }
 
+// A booking with shoot days but no list of them (made before B5b, on an older Vdex, by a template or an import) names
+// its days by their place, so a change of its dates that skips the editor's Save would move each room to another day.
+// The first time its days are shown to one who may change it, the list is saved as it reads now: from then on each room
+// follows its day (unit.js align), whatever changes the dates (review of B5b).
+function keepDays(T, b) {
+  if (isShared(b) || !T || !T.can('bookings') || !T.can('edit') || !(T.me.role === 'admin' || T.me.role === 'member')) return;
+  const now = store.byId('bookings', b.id); if (!now || Array.isArray(now.unitDays) || !unit.hasDays(now)) return;
+  const list = unit.days(now).map(d => ({ id: d.id, date: d.date, ...(d.gone ? { gone: 1 } : {}), ...(d.crew ? { crew: d.crew } : {}) }));
+  if (list.length) store.upsert('bookings', { ...now, unitDays: list, updatedAt: Date.now() });
+}
+
 export function dayList(T, b) {
   css();
+  try { keepDays(T, b); } catch (e) { console.warn('org:', e); }
   const el = h('section', { class: 'org-unit', 'aria-label': 'Shoot days' });
   let C = null, gone = false;
   chat().then(m => { C = m; draw(); }, () => {});
