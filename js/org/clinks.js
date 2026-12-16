@@ -77,7 +77,9 @@ export async function openMeta(T, link) {
     const key = await openFor(x.me, c.keys[x.me.did], metaAad(T.tid, link.cid, mid) + '|' + x.me.did);
     const k = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['decrypt']);
     const m = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: kb64u.dec(c.n), additionalData: utf8(metaAad(T.tid, link.cid, mid)) }, k, kb64u.dec(c.box))));
-    return isObj(m) && m.cid === link.cid ? m : null;
+    if (!isObj(m) || m.cid !== link.cid) return null;
+    if (m.keep) keepOn(T);   // (a device of the maker's that never made it keeps it up to date too)
+    return m;
   } catch { return null; }
 }
 
@@ -112,7 +114,7 @@ export async function make(T, db, b, { parts, days = CLINK.days, passcode = '', 
   const exp = Date.now() + Math.min(Math.max(1, days), CLINK.maxDays) * DAY;
   const r = await T._.req('clinks', { body: { do: 'make', cid, ph: await proofHash(d.proof), pass: !!passcode, money: ps.includes('money'), parts: ps, room: roomFor(T, b), exp, ct: await sealSnapshot({ enc: d.enc, tid: T.tid, cid, content }), mk: await sealMeta(T, cid, { ...meta, h: JSON.stringify({ ...content, made: 0 }).length + ':' + await hashText(JSON.stringify({ ...content, made: 0 })) }), fsizes: sealed.map(s => s.sealed) } });
   for (let i = 0; i < boxes.length; i++) await T._.req('clinkFile', { params: { cid, i }, bytes: boxes[i], method: 'PUT' });
-  if (keep) kept(T.tid, true);
+  if (keep) keepOn(T);
   return { link: r.link, meta };
 }
 const hashText = async text => b64u.enc(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(text)))).slice(0, 22);
@@ -139,7 +141,7 @@ export async function put(T, db, link, meta, o = {}) {
   const h = JSON.stringify({ ...content, made: 0 }).length + ':' + await hashText(JSON.stringify({ ...content, made: 0 }));
   const r = await T._.req('clinks', { body: { do: 'put', cid: meta.cid, money: ps.includes('money'), parts: ps, room: link.room || '', exp, ct: await sealSnapshot({ enc, tid: T.tid, cid: meta.cid, content }), mk: await sealMeta(T, meta.cid, { ...m2, h }), fsizes: use.map(f => f.sealed) } });
   for (const [i, box] of boxes) await T._.req('clinkFile', { params: { cid: meta.cid, i }, bytes: box, method: 'PUT' });
-  if (m2.keep) kept(T.tid, true);
+  if (m2.keep) keepOn(T);
   return { link: r.link, meta: { ...m2, h } };
 }
 export async function revoke(T, cid) { return T._.req('clinks', { body: { do: 'revoke', cid } }); }
@@ -158,6 +160,9 @@ export function kept(tid, on) {
   try { if (on === undefined) return localStorage.getItem(KEPT(tid)) === '1'; if (on) localStorage.setItem(KEPT(tid), '1'); else localStorage.removeItem(KEPT(tid)); } catch { /* private window */ }
   return !!on;
 }
+// This member keeps a link up to date: remembered here, and the shell's watcher started now if it is not yet running
+// (the shell's own hook, so it stops with the team; no shell, as in a test: only remembered).
+function keepOn(T) { kept(T.tid, true); try { if (T._ && typeof T._.clinkKeep === 'function') T._.clinkKeep(); } catch { /* none */ } }
 // watch(T, db()) → stop(). After a change or a sync, at most every CLINK.keepEvery: each of this member's links that keeps
 // up to date is written again where its booking changed. Never from a device that may no longer make links.
 export function watch(T, dbOf) {

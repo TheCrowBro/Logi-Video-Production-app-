@@ -52,10 +52,12 @@ const say = d => d.page.evaluate(() => { const s = [...document.querySelectorAll
     ok('the Team page lists the team\'s live links: the booking, who made it, what it shows, when it ends, how often opened', /Harbour promo/.test(cardText || '') && /TEAM-SECRET bea/.test(cardText || '') && /Shows:/.test(cardText || '') && /ends/.test(cardText || '') && /opened 1 time/.test(cardText || ''), cardText);
 
     /* ---- kept up to date ---- */
-    await b.page.evaluate(async () => { const M = await import('./js/org/clinks.js'); window.stopW = M.watch(O.team, () => O.store.db); O.store.update(d => { const x = d.bookings.find(y => y.id === 'ub1'); x.address = 'Pier 9'; x.updatedAt = Date.now(); }); await O.settle(); });
+    // (no watcher started by hand: the shell starts one as soon as the link is made with Keep ticked, in this session)
+    await b.page.evaluate(async () => { O.store.update(d => { const x = d.bookings.find(y => y.id === 'ub1'); x.address = 'Pier 9'; x.updatedAt = Date.now(); }); await O.settle(); });
     const kept = await until(async () => { const p = await ctx.newPage(); await p.goto(addr); const t = await until(() => p.evaluate(() => { const x = document.querySelector('.paper'); return x ? x.innerText : null; }), 5000); await p.close(); return /Pier 9/.test(t || '') ? t : null; }, 30000);
     ok('kept up to date: when the booking changes, the maker\'s device writes it again at the same address', !!kept, kept);
-    await b.page.evaluate(() => window.stopW());
+    const other = await b.page.evaluate(async () => { const M = await import('./js/org/clinks.js'); localStorage.removeItem('vdex-org-clinks:' + O.team.tid); const r = await M.list(O.team); const m = await M.openMeta(O.team, r.links.find(l => l.mk)); return { keep: !!(m && m.keep), flag: localStorage.getItem('vdex-org-clinks:' + O.team.tid) }; });
+    ok('…and a device of the maker\'s that opens a link kept up to date remembers to keep it so', other.keep && other.flag === '1', other);
 
     /* ---- an admin revokes another's ---- */
     await a.page.evaluate(() => window.logiGo('team'));

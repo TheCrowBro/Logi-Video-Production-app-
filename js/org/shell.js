@@ -660,7 +660,8 @@ export async function open(t, { front = false } = {}) {
     const tbWant = () => { const tf = store.db.billing && store.db.billing.tfin; if (!tbMod && t.can('money') && tf && tf.region) tbLoad(); }; tbWant(); offs.push(t.on('change', tbWant));   // (a quote's tax from the team's region, once it has one: Team Budget)
     offs.push(t.on('sync', () => { try { if (localStorage.getItem('vdex-org-numlater:' + t.tid)) import('./numbers.js').then(m => { if (team === t && shown()) m.catchUp(t); }, () => {}); } catch { /* no storage */ } }));   // (drafts saved offline take their numbers: B4c)
     try { if (localStorage.getItem('vdex-org-feed:' + t.tid)) feedOn(t); } catch { /* no storage */ }   // (this person's calendar feed, kept up to date while the team is open: B4c)
-    try { if (localStorage.getItem('vdex-org-clinks:' + t.tid) === '1') import('./clinks.js').then(m => { if (team === t) offs.push(m.watch(t, () => store.db)); }, () => {}); } catch { /* no storage */ }   // (client links this member keeps up to date: B5a)
+    t._.clinkKeep = () => { if (t._.clinkOn) return; t._.clinkOn = 1; import('./clinks.js').then(m => { if (team === t) offs.push(m.watch(t, () => store.db)); }, () => { t._.clinkOn = 0; }); };   // (client links this member keeps up to date: B5a; clinks.js calls it when a link is kept up to date)
+    try { if (localStorage.getItem('vdex-org-clinks:' + t.tid) === '1') t._.clinkKeep(); } catch { /* no storage */ }
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to
