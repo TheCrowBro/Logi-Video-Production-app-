@@ -34,3 +34,14 @@ export function levelPick(value, onchange) {
   return h('div', { class: 'org-level small' }, h('label', { for: id }, 'Send at'), sel,
     h('span', { class: 'muted' }, 'Original keeps what the camera wrote into a photo, such as where it was taken; the other levels leave that out.'));
 }
+// B5c (§15.20): for a message with a video, whether its videos go as filmed or as review copies made on this device
+// (1080p). As filmed unless the person chooses otherwise; `only`: a video too large to go as filmed is in the message,
+// so only a review copy can go. onchange(true | false). Shown only where this device can make one (canReview()).
+export const canReview = () => typeof VideoEncoder === 'function' && typeof VideoDecoder === 'function' && typeof VideoFrame === 'function' && typeof OffscreenCanvas === 'function';
+export function reviewPick(value, only, onchange) {
+  const id = 'org-review-' + ++uid, hint = id + '-hint';
+  const sel = h('select', { id, 'aria-describedby': hint, disabled: only, onchange: e => onchange(e.target.value === 'review') },
+    h('option', { value: 'original', selected: !value && !only }, 'Original video, as filmed'), h('option', { value: 'review', selected: !!value || only }, 'Review copy, 1080p'));
+  return h('div', { class: 'org-level org-review small' }, h('label', { for: id }, 'Videos'), sel,
+    h('span', { class: 'muted', id: hint }, only ? 'A video over 200 MB can only go as a review copy: a smaller 1080p copy made on this device. Your original is not changed.' : 'A review copy is a much smaller 1080p copy made on this device, for watching and notes. Your original is never changed.'));
+}

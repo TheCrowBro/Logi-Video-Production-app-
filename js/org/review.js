@@ -144,3 +144,17 @@ export async function reviewCopy(file, { level = 'standard', signal = null, onPr
   return { blob: new File([blob], name, { type: mp4 ? 'video/mp4' : 'video/webm' }), name, type: mp4 ? 'video/mp4' : 'video/webm', w, h, secs: Math.round(secs * 10) / 10, sound };
 }
 function opusHead(ch, pre = 312) { const h = new Uint8Array(19); h.set([79, 112, 117, 115, 72, 101, 97, 100, 1, ch]); const v = new DataView(h.buffer); v.setUint16(10, pre, true); v.setUint32(12, 48000, true); return h; }
+// The person is told in these words why a video went as filmed, or without its sound (§15.20).
+export const WHY = Object.freeze({
+  unsupported: 'This device cannot make review copies.',
+  container: 'Vdex cannot read this kind of video on this device, so no review copy could be made.',
+  codec: 'This device cannot decode or encode this video, so no review copy could be made.',
+  'too-long': 'It is too long for a review copy within a team file of 200 MB.',
+  'not-smaller': 'A review copy would not have been smaller.',
+  dropped: 'its sound could not be read on this device, so the review copy has none.',
+});
+// reviewName(name, copy) → the copy's name, which says what it is: 'A001_C002 (review copy, 1080p).mp4'.
+export function reviewName(name, c) {
+  const base = String(name || 'video').replace(/\.[A-Za-z0-9]{2,5}$/, ''), ext = c.type === 'video/webm' ? '.webm' : '.mp4', tag = ' (review copy, ' + Math.min(c.w, c.h) + 'p)';
+  return base.slice(0, Math.max(1, LIMITS.fileName - tag.length - ext.length)) + tag + ext;
+}

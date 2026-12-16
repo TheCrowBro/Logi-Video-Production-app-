@@ -19,7 +19,7 @@ import * as live from './live.js';
 import * as files from './files.js';
 import * as image from './image.js';
 import { pack, treeHash } from './smaller.js';
-import { levelPick } from './smaller-ui.js';
+import { levelPick, reviewPick, canReview } from './smaller-ui.js';
 import * as idb from './idb.js';
 import * as api from './api.js';
 import { blindOf } from './keys.js';
@@ -137,7 +137,7 @@ export function unread(room) {
 // a file that was being sent wait in the cache and the same sealed bytes go again. A file that had not begun cannot be
 // kept (it is the person's own file, and only they can pick it again).
 const jobKey = j => [j.room, 'j', j.id];
-const jobOut = j => ({ id: j.id, room: j.room, text: j.text, mentions: j.mentions, original: j.original, level: j.level, at: j.at, items: j.items.map(i => ({ name: i.name, type: i.type, size: i.size, fid: i.fid || '', desc: i.desc || null, thumb: i.thumb || '', w: i.w || 0, h: i.h || 0, secs: i.secs || 0, state: i.state === 'done' ? 'done' : i.fid ? 'up' : 'wait' })) });
+const jobOut = j => ({ id: j.id, room: j.room, text: j.text, mentions: j.mentions, original: j.original, level: j.level, review: !!j.review, at: j.at, items: j.items.map(i => ({ name: i.name, type: i.type, size: i.size, fid: i.fid || '', desc: i.desc || null, thumb: i.thumb || '', w: i.w || 0, h: i.h || 0, secs: i.secs || 0, state: i.state === 'done' ? 'done' : i.fid ? 'up' : 'wait' })) });
 const keepJob = async j => { try { await (await idb.open()).put('msgs', jobKey(j), jobOut(j)); } catch { /* the cache is closed: the job goes on in memory */ } };
 // (the job's lock is let go only once the job has left the cache: a tab that waits for it then finds it gone)
 const dropJob = async j => { jobs.delete(j.id); if (j.waitCtl) j.waitCtl.abort(); try { await (await idb.open()).del('msgs', jobKey(j)); } catch { /* closed */ } touch(j.room); if (j.free) j.free(); };
@@ -220,7 +220,7 @@ function runJob(j) {
         it.state = 'prep'; touch(j.room, true);
         let blob = it.file;
         if (isPhoto(it)) { const p = await image.prepare(it.file, { level, budget: thumbBudget(pics) }); blob = p.blob; if (p.thumb) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; } const ext = { 'image/jpeg': /\.jpe?g$/i, 'image/webp': /\.webp$/i, 'image/png': /\.png$/i }[blob.type]; if (blob !== it.file && ext && !ext.test(it.name)) it.name = it.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') + (blob.type === 'image/jpeg' ? '.jpg' : '.' + blob.type.slice(6)); }
-        else if (isVideo(it)) { const p = await image.poster(it.file, { budget: thumbBudget(pics) }); if (p) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; it.secs = p.secs; } }
+        else if (isVideo(it)) { const p = await image.poster(it.file, { budget: thumbBudget(pics) }); if (p) { it.thumb = p.thumb; it.w = p.w; it.h = p.h; it.secs = p.secs; } if (j.review) blob = await reviewOf(j, it, level, signal); }
         else if (isPdf(it) && level !== 'original') { const P = await import('./pdf.js'), r = await P.shrink(it.file, { level, signal, onProgress: f => { it.prog = f; touch(j.room, true); } }); blob = r.blob; if (r.why) (j.notes = j.notes || []).push(it.name + ': ' + P.WHY[r.why]); }   // B5c (§15.20): a PDF made smaller, or sent as it was and the person told why
         // Make smaller (§9.6.1): any other file is packed without loss where that saves room, unless it is to go untouched
         // (packed, and with its hash, only once every device of the team reads them: an older Vdex refuses the message)
@@ -244,6 +244,26 @@ function runJob(j) {
     if (NET.includes(code)) { j.state = 'wait'; j.error = ''; }      // no connection: it goes on by itself when there is one
     else { j.state = 'err'; j.error = code ? whyText(code) : e && e.name === 'SmallerError' ? e.message : 'This file could not be read on this device.'; if (!code) console.warn('org:', e); toast('Your message was not sent. ' + j.error); }
   }).finally(() => { j.running = false; touch(j.room); });
+}
+// B5c (§15.20): a review copy of a video, made on this device (review.js, loaded only now), sent instead of the original
+// only because the person chose it; the original is only read. Its name says what it is ('… (review copy, 1080p).mp4'):
+// every Vdex shows a file's name, and a saved copy keeps it, so no new key travels in the message (an older Vdex reads it).
+// Where a copy cannot be made or would not be smaller, the original goes (said why), unless it is over 200 MB.
+async function reviewOf(j, it, level, signal) {
+  const R = await import('./review.js');
+  it.making = true; touch(j.room, true);
+  try {
+    const c = await R.reviewCopy(it.file, { level: level === 'high' ? 'high' : 'standard', signal, onProgress: f => { it.prog = f; touch(j.room, true); } });
+    it.name = R.reviewName(it.name, c); if (it.thumb) { it.w = c.w; it.h = c.h; }
+    if (c.sound === 'dropped') j.notes.push(it.name + ': ' + R.WHY.dropped);
+    return c.blob;
+  } catch (e) {
+    if (signal.aborted || (e && e.name === 'AbortError')) throw e;
+    const why = (e && e.name === 'VideoError' && R.WHY[e.code]) || R.WHY.codec;
+    if (it.file.size > LIMITS.fileBytes) throw Object.assign(new Error(it.name + ' is larger than 200 MB, and ' + why.charAt(0).toLowerCase() + why.slice(1)), { name: 'SmallerError' });
+    j.notes.push(it.name + ': ' + why + ' The original was sent.');
+    return it.file;
+  } finally { it.making = false; it.prog = 0; }
 }
 async function discardJob(j) {
   if (j.ctl) j.ctl.abort();
@@ -309,13 +329,15 @@ async function openFile(f, btn) {
 // The room a picture takes in a message is known before it is drawn (its shape travels with it), so a thread does not
 // jump as its pictures appear: at most 14 rem on its longer side.
 const picBox = f => { const w = Number(f.w) || 0, hh = Number(f.h) || 0; if (!(w > 0 && hh > 0)) return null; const k = 14 / Math.max(w, hh); return `aspect-ratio:${w}/${hh};width:${(w * k).toFixed(2)}rem`; };
+// A review copy says so under it (B5c, §15.20: its name, '… (review copy, 1080p).mp4', is what marks it).
+const reviewTag = n => { const m = /\(review copy, (\d{3,4})p\)\.(mp4|webm)$/.exec(n || ''); return m ? 'Review copy, ' + m[1] + 'p' : ''; };
 function fileEl(f) {
   const thumb = safeThumb(f.thumb), video = showAs(f) === 'video', pic = !!thumb && !!showAs(f);
   const label = (pic ? (video ? 'Open video ' : 'Open photo ') : 'Open file ') + f.name + ', ' + bytesText(sizeOf(f));
   const b = h('button', { class: 'org-file' + (pic ? ' pic' : ''), type: 'button', 'aria-label': label, title: f.name, 'data-fk': 'org-file-' + f.fid },
     pic ? h('img', { src: thumb, alt: '', style: picBox(f) }) : h('span', { class: 'org-file-ico', 'aria-hidden': 'true', html: video ? ICON.play : ICON.file }),
     pic && video ? h('span', { class: 'org-file-play', 'aria-hidden': 'true' }, '▶' + (f.secs ? ' ' + Math.floor(f.secs / 60) + ':' + String(Math.round(f.secs % 60)).padStart(2, '0') : '')) : null,
-    h('span', { class: 'org-file-words' }, pic ? null : h('span', { class: 'org-file-name' }, f.name || 'File'), h('span', { class: 'org-file-note muted small' }, bytesText(sizeOf(f)))));
+    h('span', { class: 'org-file-words' }, pic ? null : h('span', { class: 'org-file-name' }, f.name || 'File'), h('span', { class: 'org-file-note muted small' }, (video && reviewTag(f.name) ? reviewTag(f.name) + ' · ' : '') + bytesText(sizeOf(f)))));
   b.addEventListener('click', () => openFile(f, b));
   return b;
 }
@@ -505,7 +527,7 @@ function mount(el, opts = {}) {
     const done = j.items.filter(i => i.state === 'done').length, total = j.items.length, now = j.items.find(i => i.state === 'up' || i.state === 'prep');
     const part = now && now.n ? ' · ' + Math.round(100 * (now.sent || 0) / now.n) + '%' : '';
     const wait = j.state === 'wait' ? (online() ? 'Waiting to send ' + plural(total, 'file', 'files') : 'Waiting for a connection to send ' + plural(total, 'file', 'files') + '. Keep Vdex open: a file that has not started is not kept if it closes.')
-      : j.state === 'run' ? (now && now.state === 'prep' ? 'Getting ' + now.name + ' ready' + (now.prog ? ' · ' + Math.round(100 * now.prog) + '%' : '') : 'Sending file ' + Math.min(total, done + 1) + ' of ' + total + part)
+      : j.state === 'run' ? (now && now.state === 'prep' ? (now.making ? 'Making a review copy of ' + now.name : 'Getting ' + now.name + ' ready') + (now.prog ? ' · ' + Math.round(100 * now.prog) + '%' : '') : 'Sending file ' + Math.min(total, done + 1) + ' of ' + total + part)
         : j.state === 'other' ? 'Sending in another Vdex window' : '';
     const buttons = j.state === 'other' ? null : j.state === 'err' ? [h('button', { class: 'btn ghost small', type: 'button', onclick: () => runJob(j) }, 'Try again'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => discardJob(j) }, 'Discard')]
       : j.state === 'lost' ? [h('button', { class: 'btn ghost small', type: 'button', onclick: () => { j.goWithout = true; runJob(j); } }, 'Send without'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => discardJob(j) }, 'Discard')]
@@ -590,20 +612,24 @@ function mount(el, opts = {}) {
     else if (note.dataset.kind !== 'files') say('');
     sendBtn.disabled = n > LIMITS.messageText;
   }
+  let review = false;                                                  // this message's videos as review copies (B5c, §15.20)
   function drawTray() {
     trayEl.replaceChildren(); trayEl.hidden = !tray.length;
     if (!tray.length) return;
     for (const a of tray) trayEl.append(h('span', { class: 'org-chip' }, a.url ? h('img', { src: a.url, alt: '' }) : h('span', { class: 'org-ico', 'aria-hidden': 'true', html: isVideo(a.file) ? ICON.play : ICON.file }), h('span', { class: 'org-chip-name' }, a.file.name), h('span', { class: 'muted small' }, bytesText(a.file.size)),
       h('button', { class: 'icon-btn org-chip-x', type: 'button', 'aria-label': 'Remove ' + a.file.name, onclick: () => { if (a.url) URL.revokeObjectURL(a.url); tray = tray.filter(x => x !== a); drawTray(); input.focus(); } }, '✕')));
     trayEl.append(levelPick(level || T.smaller || 'standard', v => { level = v; }));   // this message's level: the team's unless changed (§9.6.1)
+    if (tray.some(a => isVideo(a.file)) && canReview()) trayEl.append(reviewPick(review, tray.some(a => a.big), v => { review = v; }));   // B5c (§15.20): its videos as filmed, or review copies
   }
   function addFiles(fl) {
     const got = [...(fl || [])].filter(f => f && f.size !== undefined); if (!got.length) return;
     if (editing) return say('Files can’t be added to a message that is already sent.', true);
-    const big = got.filter(f => f.size > LIMITS.fileBytes), empty = got.filter(f => !(f.size > 0)), fit = got.filter(f => f.size > 0 && f.size <= LIMITS.fileBytes), room0 = LIMITS.messageFiles - tray.length;
-    for (const f of fit.slice(0, Math.max(0, room0))) tray.push({ file: f, url: isPhoto(f) && /^image\/(jpeg|png|webp|gif)$/i.test(f.type) ? URL.createObjectURL(f) : '' });
+    const copyable = f => f.size > LIMITS.fileBytes && isVideo(f) && canReview();   // B5c (§15.20): a video too large to go as filmed may go as a review copy
+    const big = got.filter(f => f.size > LIMITS.fileBytes && !copyable(f)), empty = got.filter(f => !(f.size > 0)), fit = got.filter(f => f.size > 0 && (f.size <= LIMITS.fileBytes || copyable(f))), room0 = LIMITS.messageFiles - tray.length;
+    for (const f of fit.slice(0, Math.max(0, room0))) tray.push({ file: f, url: isPhoto(f) && /^image\/(jpeg|png|webp|gif)$/i.test(f.type) ? URL.createObjectURL(f) : '', ...(copyable(f) ? { big: true } : {}) });
     const words = [];
     if (big.length) words.push((big.length === 1 ? big[0].name + ' is' : plural(big.length, 'file', 'files') + ' are') + ' larger than 200 MB, the most a file in chat can be.');
+    const over = fit.filter(copyable); if (over.length) words.push((over.length === 1 ? over[0].name + ' is' : plural(over.length, 'video', 'videos') + ' are') + ' larger than 200 MB, so only a review copy can go.');   // B5c
     if (empty.length) words.push((empty.length === 1 ? empty[0].name + ' is' : plural(empty.length, 'file', 'files') + ' are') + ' empty.');
     if (fit.length > room0) words.push(`A message carries at most ${LIMITS.messageFiles} files: ${plural(fit.length - Math.max(0, room0), 'file was', 'files were')} left out.`);
     note.dataset.kind = words.length ? 'files' : ''; say(words.join(' '), words.length > 0);
@@ -677,9 +703,9 @@ function mount(el, opts = {}) {
     }
     if (!text.trim() && !tray.length) return;
     if (tray.length) {
-      const j = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), room, text, mentions, level: level || T.smaller || 'standard', at: Date.now(), items: tray.map(a => ({ file: a.file, name: String(a.file.name || 'file').slice(0, LIMITS.fileName), type: a.file.type || '', size: a.file.size, state: 'wait' })), state: 'wait', error: '', running: false };
+      const j = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), room, text, mentions, level: level || T.smaller || 'standard', review: !!(canReview() && tray.some(a => isVideo(a.file)) && (review || tray.some(a => a.big))), at: Date.now(), items: tray.map(a => ({ file: a.file, name: String(a.file.name || 'file').slice(0, LIMITS.fileName), type: a.file.type || '', size: a.file.size, state: 'wait' })), state: 'wait', error: '', running: false };
       for (const a of tray) if (a.url) URL.revokeObjectURL(a.url);
-      tray = []; level = ''; drawTray(); jobs.set(j.id, j); keepJob(j); runJob(j);
+      tray = []; level = ''; review = false; drawTray(); jobs.set(j.id, j); keepJob(j); runJob(j);
     } else outbox.message(T, { room, text, mentions }).catch(failedToQueue);
     input.value = ''; picks = []; drafts.delete(room); note.dataset.kind = ''; say(''); grow(); atEnd = true; closeMentions();
     if (tray.length === 0) render();
