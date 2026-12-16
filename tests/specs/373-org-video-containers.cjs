@@ -39,7 +39,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   });
   ok('an MP4 written by mp4.js (H.264 and Opus) plays in the browser: its size and length', r.look.w === 640 && r.look.h === 360 && Math.abs(r.look.secs - 2) < 0.1 && r.type === 'video/mp4', r.look);
   ok('…and seeks: at 60% it shows the frame that was there', CLIP_near(r.look.at, r.want) || CLIP_near(r.look.at, r.want2), [r.look.at, r.want]);
-  ok('mp4.js reads it back: H.264 with its avcC, the size, every frame (the first a key frame) in order and of the same bytes', /^avc1\.42/.test(r.back.video.codec) && r.back.video.description > 8 && r.back.video.width === 640 && r.back.video.height === 360 && r.back.v.length === r.made.frames && r.back.v.join() === r.made.bytes.join() && r.back.firstKey === true && r.back.order, { back: { ...r.back, v: r.back.v.length }, made: r.made.frames });
+  ok('mp4.js reads it back: H.264 with its avcC, the size, every frame (the first a key frame) in order and of the same bytes', /^avc1\.64[0-9a-f]{4}$/.test(r.back.video.codec) && r.back.video.description > 8 && r.back.video.width === 640 && r.back.video.height === 360 && r.back.v.length === r.made.frames && r.back.v.join() === r.made.bytes.join() && r.back.firstKey === true && r.back.order, { back: { ...r.back, v: r.back.v.length }, made: r.made.frames });
   ok('…its Opus sound, every packet, and its length', r.back.audio && r.back.audio.codec === 'opus' && r.back.audio.description === 19 && r.back.audio.channels === 2 && r.back.a === r.made.audio && Math.abs(r.back.duration - 2) < 0.1, r.back.audio);
 
   // --- WebM: VP9 and VP8 ---
