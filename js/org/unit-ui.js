@@ -37,8 +37,11 @@ const GONE = 'This day was taken off the booking, so its chat is kept to read, n
 
 // What is pinned at the top of a day's chat: that day's call time, place and weather, as the booking holds them.
 export function pinOf(b, day) {
-  const cs = (b && b.callSheet) || {}, sched = Array.isArray(cs.schedule) ? cs.schedule.filter(r => r && r.date === day.date && r.time) : [];
-  const call = cs.generalCall || (sched[0] && sched[0].time) || b.start || '';
+  // The day's own first call: its schedule's earliest time (lines with no date are the first day's, as callsheet.js
+  // callSheetData reads them); the general call is the first day's, and stands for a day with no time of its own.
+  const cs = (b && b.callSheet) || {}, first = day.date === b.date, ISO = /^\d{4}-\d{2}-\d{2}$/;
+  const sched = (Array.isArray(cs.schedule) ? cs.schedule : []).filter(r => r && r.time && (ISO.test(r.date || '') ? r.date === day.date : first)).map(r => String(r.time)).sort();
+  const call = (first ? cs.generalCall || sched[0] : sched[0] || cs.generalCall) || b.start || '';
   // (a freelancer's or guest's share holds the venue itself; a member's booking names it by id, as callsheet.js reads it)
   const v = !(b.venue && b.venue.name) && b.venueId ? store.byId('venues', b.venueId) : null, line = s => String(s || '').split('\n')[0];
   const place = b.venue && b.venue.name ? b.venue.name + (b.venue.address ? ', ' + b.venue.address : '') : v ? [v.name, line(b.address || v.address)].filter(Boolean).join(', ') : line(b.address);

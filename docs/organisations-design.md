@@ -4268,8 +4268,9 @@ shoot. Specs 360 (the rooms and the server), 361 (the days and their ids), 362 (
   the call sheet (one call, `window.logiHook('callsheet-days')`, that only a team's shell answers: spec 134's BASE
   for `js/callsheet.js` + 99 bytes); and on a freelancer's or guest's Shared with you card, only their days. A day's chat
   opens as the booking's does (chat.js `open`), titled with the day, with that day's call time, place and weather
-  pinned at its top, read from the booking on this device (call sheet's general call or the day's first schedule
-  time, the venue, the call sheet's weather): never copied anywhere, and no message carries them. A day taken off the
+  pinned at its top, read from the booking on this device (the day's own first schedule time, lines with no date
+  being the first day's; the call sheet's general call on the first day and for a day with no time of its own; the
+  venue, by id as the call sheet reads it; the call sheet's weather): never copied anywhere, and no message carries them. A day taken off the
   booking opens to read, with no composer and the reason said (`opts.shut`).
 - **Moved and deleted days.** A room follows its day's id, not its date: moving the shoot moves the days' labels, never
   their chats. A deleted day's room keeps its messages, read only on every device, and goes with the booking when the

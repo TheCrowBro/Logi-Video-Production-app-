@@ -96,6 +96,7 @@ const closeAll = d => d.page.evaluate(async () => { for (let i = 0; i < 6 && doc
       return { d1: t({ id: 'd1', date: '2027-04-05', n: 1 }), d2: t({ id: 'd2', date: '2027-04-06', n: 2 }), d3: t({ id: 'd3', date: '2027-04-07', n: 3 }) };
     });
     ok('a day\'s pin names the booking\'s venue (by its id, as the call sheet does) and its address', [r.d1, r.d2, r.d3].every(x => /WhereTEAM-SECRET Mill, 9 Weir Lane/.test(x)), r);
+    ok('…and each day\'s own first call (Day 2: 08:45), the general call on the first day and where a day has none', /Call07:30/.test(r.d1) && /Call08:45/.test(r.d2) && /Call07:30/.test(r.d3), r);
     await a.page.evaluate(async () => {
       const t = document.querySelector('.org-chat-sheet textarea'); t.value = 'TEAM-SECRET from the day sheet'; t.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('.org-chat-sheet .org-send').click(); await O.settle();
