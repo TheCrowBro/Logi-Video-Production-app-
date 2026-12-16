@@ -33,7 +33,7 @@ export const TABLE = {
   activity: R(['GET', 'POST'], 'team', { max: 2 * MiB }), // (B2: activity.mjs; POST: an admin device's boxes of the key)
   feed: R(['GET', 'POST'], 'team', { max: FEED.bytes * 1.2 + 4096 }), cal: R(['GET', 'HEAD'], 'feed'), // (B4c: feeds.mjs; cal: a calendar app, by the feed's secret address)
 };
-const PARAM = { t: 't_[A-Za-z0-9_-]{22}', mid: 'm_[A-Za-z0-9_-]{16}', fid: '[A-Za-z0-9_-]{1,64}', i: '\\d{1,3}', room: 'g|[bd]\\.[A-Za-z0-9_-]{22}' }; // General, a booking's room, a department's (B2)
+const PARAM = { t: 't_[A-Za-z0-9_-]{22}', mid: 'm_[A-Za-z0-9_-]{16}', fid: '[A-Za-z0-9_-]{1,64}', i: '\\d{1,3}', room: 'g|[bd]\\.[A-Za-z0-9_-]{22}(?:\\.d[1-9][0-9]{0,2})?' }; // General, a booking's room, a department's (B2), a booking's shoot day's (B5b: the server's scopeOfRoom refuses a department's with a day)
 PARAM.k = '[A-Za-z0-9_-]{' + FEED.key + '}'; // (a calendar feed's secret: B4c)
 const COMPILED = Object.keys(ROUTES).map(name => {
   const keys = [], re = new RegExp('^' + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => { keys.push(k); return '(' + PARAM[k] + ')'; }) + '$');

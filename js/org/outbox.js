@@ -15,6 +15,8 @@
 //  - Log entries are never queued signed: log() builds, signs and sends one now, on this device's own head, and builds
 //    it again if another device got there first.
 import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind, BUDGET_READS, floorFor } from './proto.js';
+import { dayOfRoom } from './proto.js';   // (B5b: a shoot day's room)
+const isDay = room => !!dayOfRoom(room);
 import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
 import { sealRecord, sealMessage, pvOf, EnvelopeError } from './envelope.js';
@@ -244,7 +246,7 @@ async function sendMsg(x, key, it) {
   const sc = x.state.scopes[scope];
   if (given ? !given.keys[sc.e] : sc.due || !x.ring[scope] || !x.ring[scope].keys[sc.e]) return 'held';
   // Once every device of the team reads it, a booking's message is sealed with its room's key (ROOM_READS, B2).
-  const keyed = !!given || (scope === 'bookings' && !!x.team && x.team.roomsReady === true);
+  const keyed = !!given || (scope === 'bookings' && !!x.team && x.team.roomsReady === true) || isDay(it.room); // (a shoot day's room: always with its own key, B5b)
   const c = await x.sync.chat(it.room);
   let sealed = p.sealed && p.sealed.e === sc.e ? p.sealed : null;      // sent before and not answered: the same bytes again, which answers the same place
   if (!sealed) {
