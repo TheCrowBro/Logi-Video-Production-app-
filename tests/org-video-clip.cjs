@@ -5,7 +5,7 @@
 // avc, WebM otherwise). Frame i is filled with CLIP.colour(i) and carries a moving square and its number, so a
 // frame can be recognised after it has been decoded, scaled and encoded again.
 // CLIP.look(blob, type) → what the browser's own player makes of it: { w, h, secs, at: [r, g, b] at 60% of its
-// length } (or { error }).
+// length, grid: 16 colours on a 4 × 4 grid there } (or { error }).
 const clipTools = async () => {
   const mp4 = await import('./js/org/mp4.js'), webm = await import('./js/org/webm.js');
   const colour = i => [(i * 37) % 200 + 30, (i * 91) % 200 + 30, (i * 53) % 200 + 30];
@@ -13,12 +13,12 @@ const clipTools = async () => {
   async function make({ codec = 'avc', w = 640, h = 360, secs = 2, fps = 30, audio = true, rotation = 0, bitrate = 2e6, key = 30 } = {}) {
     const chunks = [], achunks = []; let desc = null, adesc = null;
     const enc = new VideoEncoder({ output: (c, m) => { const d = new Uint8Array(c.byteLength); c.copyTo(d); chunks.push({ d, ts: c.timestamp, dur: c.duration || Math.round(1e6 / fps), key: c.type === 'key' }); if (m && m.decoderConfig && m.decoderConfig.description) desc = new Uint8Array(m.decoderConfig.description); }, error: e => { throw e; } });
-    const cs = { avc: 'avc1.42001f', vp9: 'vp09.00.10.08', vp8: 'vp8' }[codec];
+    const cs = { avc: 'avc1.640033', vp9: 'vp09.00.10.08', vp8: 'vp8' }[codec];
     enc.configure({ codec: cs, width: w, height: h, bitrate, framerate: fps, ...(codec === 'avc' ? { avc: { format: 'avc' } } : {}) });
     const cv = new OffscreenCanvas(w, h), g = cv.getContext('2d');
     for (let i = 0; i < secs * fps; i++) {
       const [r, gg, b] = colour(i); g.fillStyle = `rgb(${r},${gg},${b})`; g.fillRect(0, 0, w, h);
-      g.fillStyle = '#fff'; g.fillRect((i * 7) % (w - 40), h / 4, 40, 40); g.font = Math.round(h / 8) + 'px sans-serif'; g.fillText(String(i), 10, h - 10);
+      g.fillStyle = '#111'; g.fillRect(0, 0, w / 2, h / 2); g.fillStyle = '#fff'; g.fillRect((i * 7) % (w - 40), h / 4, 40, 40); g.font = Math.round(h / 8) + 'px sans-serif'; g.fillText(String(i), 10, h - 10);
       const f = new VideoFrame(cv, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
       enc.encode(f, { keyFrame: i % key === 0 }); f.close();
       if (enc.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 0));
@@ -48,7 +48,7 @@ const clipTools = async () => {
       const t = setTimeout(() => end({ error: 'timeout' }), 15000);
       v.muted = true; v.preload = 'auto';
       v.onerror = () => end({ error: (v.error && v.error.message) || 'error ' + (v.error && v.error.code) });
-      v.onloadedmetadata = () => { const secs = v.duration; v.onseeked = () => { const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const g = c.getContext('2d'); g.drawImage(v, 0, 0); const p = g.getImageData(Math.round(c.width * 0.8), Math.round(c.height * 0.85), 1, 1).data; end({ w: v.videoWidth, h: v.videoHeight, secs, time: v.currentTime, at: [p[0], p[1], p[2]] }); }; v.currentTime = secs * at; };
+      v.onloadedmetadata = () => { const secs = v.duration; v.onseeked = () => { const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const g = c.getContext('2d'); g.drawImage(v, 0, 0); const p = g.getImageData(Math.round(c.width * 0.8), Math.round(c.height * 0.85), 1, 1).data, grid = []; for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) { const q = g.getImageData(Math.round(c.width * (x + 0.5) / 4), Math.round(c.height * (y + 0.5) / 4), 1, 1).data; grid.push([q[0], q[1], q[2]]); } end({ w: v.videoWidth, h: v.videoHeight, secs, time: v.currentTime, at: [p[0], p[1], p[2]], grid }); }; v.currentTime = secs * at; };
       v.src = url;
     });
   }
