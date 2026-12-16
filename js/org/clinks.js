@@ -185,7 +185,7 @@ function keepOn(T) { kept(T.tid, true); try { if (T._ && typeof T._.clinkKeep ==
 export function watch(T, dbOf) {
   let timer = null, dead = false, last = 0;
   const run = async () => {
-    timer = null; if (dead || !mayMake(T) || (T._ && T._.gone)) return; last = Date.now();
+    timer = null; if (dead || !mayMake(T) || (T._ && (T._.gone || T._.shut || T._.locked))) return; last = Date.now();   // (closed by the device lock rule, or Vdex locked: nothing goes; the next change or sync after it opens tries again)
     try {
       const r = await list(T), mine = (r.links || []).filter(l => l.mk);
       let any = false;

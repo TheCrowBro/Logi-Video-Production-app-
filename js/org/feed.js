@@ -175,7 +175,7 @@ export function watch(T) {
     const v = kept(T.tid); if (!v || !v.k) return;
     const wait = Math.max(5e3, v.at + FEED_GAP - Date.now());
     timer = setTimeout(async () => {
-      timer = null; if (dead) return;
+      timer = null; if (dead || (T._ && (T._.shut || T._.locked))) return;   // (closed by the device lock rule, or Vdex locked: nothing goes until it opens, B5d)
       try { await put(T); } catch (e) {
         if (e instanceof ApiError && (e.code === 'not-found' || e.code === 'feeds-off')) { keep(T.tid, null); return; }   // (turned off on another device, or they left, or the team's admin turned calendar links off)
         if (!(e instanceof ApiError)) console.warn('org:', e);
