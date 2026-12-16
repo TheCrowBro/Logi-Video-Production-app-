@@ -43,12 +43,14 @@ const URL0 = process.env.VDEX_URL || 'http://localhost:8123/';
       const all = M.snapshotOf(b, { parts: [...CLINK.parts], money: true, ...R, currency: '£' });
       const noMoneyKey = M.snapshotOf(b, { parts: [...CLINK.parts], money: false, ...R });
       const contactsAlone = M.snapshotOf(b, { parts: ['contacts'], ...R }), crewAlone = M.snapshotOf(b, { parts: ['crew'], ...R });
-      return { frag, back, badFrags, same: a.proof === a2.proof && C.b64u.enc(a.enc) === C.b64u.enc(a2.enc), passDiffers: p.proof !== a.proof && p.proof !== p2.proof && C.b64u.enc(p.enc) !== C.b64u.enc(a.enc), otherDiffers: other.proof !== a.proof, proofLen: a.proof.length, proofNotKey: !a.proof.includes(key) && !C.b64u.enc(a.enc).includes(key),
+      const holder = { len: a.holder.length, sameWithPass: a.holder === p.holder && p.holder === p2.holder, notProof: a.holder !== a.proof && p.holder !== p.proof, otherLink: other.holder !== a.holder, notKey: !a.holder.includes(key) };
+      return { holder, frag, back, badFrags, same: a.proof === a2.proof && C.b64u.enc(a.enc) === C.b64u.enc(a2.enc), passDiffers: p.proof !== a.proof && p.proof !== p2.proof && C.b64u.enc(p.enc) !== C.b64u.enc(a.enc), otherDiffers: other.proof !== a.proof, proofLen: a.proof.length, proofNotKey: !a.proof.includes(key) && !C.b64u.enc(a.enc).includes(key),
         opened, wrongPass, noPass, moved, bent, fOk, fMoved, ph, proof: a.proof, def, all, noMoneyKey, contactsAlone, crewAlone, parts: CLINK.parts, words: Object.keys(M.PART_WORDS) };
     });
     ok('the link\'s fragment reads back: team, link, key and whether it has a passcode; anything else is no link', r.back && r.back.pass === true && r.frag.endsWith('.p') && r.badFrags.every(x => x === null), r.badFrags);
     ok('the same key gives the same proof and key; a passcode changes both, and another passcode again; another link another proof', r.same && r.passDiffers && r.otherDiffers && r.proofLen === 43);
     ok('the proof carries nothing of the key', r.proofNotKey);
+    ok('the holder\'s proof comes from the key alone (the same whatever passcode is typed), is not the proof, is the link\'s own, carries nothing of the key', r.holder.len === 43 && r.holder.sameWithPass && r.holder.notProof && r.holder.otherLink && r.holder.notKey, r.holder);
     const nodeHash = crypto.createHash('sha256').update('vdex-org client proof v1\n' + r.proof).digest('base64url');
     ok('the device hashes the proof as the server does (cloudflare/org/clinks.mjs proofHash)', r.ph === nodeHash, [r.ph, nodeHash]);
     ok('the snapshot opens with the link\'s key and passcode, its text as it was', r.opened && r.opened.title === 'Launch <script>alert(1)</script>');

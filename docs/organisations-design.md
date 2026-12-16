@@ -4240,12 +4240,16 @@ link's `#fragment`, which no browser sends to a server.
   team and link) and joined to the key before HKDF, which gives the sealing key and a proof key. The page sends only
   `proof = HMAC(proofKey, 'proof|tid|cid')`; the server keeps `SHA-256` of it (`ph`) and compares in constant time
   (`same`). So the server cannot open the snapshot, and a guess at the passcode costs PBKDF2 on the guesser's side
-  plus a request the server counts.
+  plus a request the server counts. A passcode link also has a holder's proof, `HMAC(HKDF(key alone, 'vdex-org client
+  holder v1'), 'holder|tid|cid')` (sent as `X-Vdex-Holder`; the server keeps its hash, `kh`): it is checked first, and
+  without it the answer is `not-found` with nothing counted. So someone who has only the address (from a proxy's or
+  the server's log, or the list of links) cannot tell a passcode link from none, nor use up its tries to lock the
+  client out; only someone who holds the key can (they were given the link), and the maker can then make a new one.
 - **On the server (`cloudflare/org/clinks.mjs`, the team's object, table `clinks`).** Routes: `GET/POST
   /org/t/:t/clinks` (`{ do: 'make' | 'put' | 'revoke' }`), `PUT /org/t/:t/clinks/:cid/:i` (a chosen file, sealed under
   its own key and nonce listed inside the snapshot, streamed to the bucket under the team's prefix), and the public
   `GET /org/c/:t/:cid` and `/org/c/:t/:cid/:i`. A wrong proof answers `not-found`, the same as no link (no oracle); on a
-  passcode link it also counts against the link's tries (`CLINK.triesHour` 5, `triesDay` 20), after which even the
+  passcode link it also counts against the link's tries, from a holder of the key only (see the key above) (`CLINK.triesHour` 5, `triesDay` 20), after which even the
   right proof waits (`busy`). A requester whose proofs open nothing is stopped after `CLINK.missesHour` in an hour; each
   link is read at most `CLINK.getsHour` and `getsDay` times. Answers carry `no-store`, `nosniff`, `no-referrer`,
   `noindex`, `Cross-Origin-Resource-Policy: same-origin` and `frame-ancestors 'none'`; a file is always

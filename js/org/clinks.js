@@ -113,7 +113,7 @@ export async function make(T, db, b, { parts, days = CLINK.days, passcode = '', 
   const meta = { v: 1, cid, key, enc: b64u.enc(d.enc), pass: !!passcode, bid: b.id, parts: ps, keep: !!keep, files: sealed };
   const content = contentOf(T, db, b, meta);
   const exp = Date.now() + Math.min(Math.max(1, days), CLINK.maxDays) * DAY;
-  const r = await T._.req('clinks', { body: { do: 'make', cid, ph: await proofHash(d.proof), pass: !!passcode, money: ps.includes('money'), parts: ps, room, exp, ct: await sealSnapshot({ enc: d.enc, tid: T.tid, cid, content }), mk: await sealMeta(T, cid, { ...meta, h: JSON.stringify({ ...content, made: 0 }).length + ':' + await hashText(JSON.stringify({ ...content, made: 0 })) }), fsizes: sealed.map(s => s.sealed) } });
+  const r = await T._.req('clinks', { body: { do: 'make', cid, ph: await proofHash(d.proof), ...(passcode ? { kh: await proofHash(d.holder) } : {}), pass: !!passcode, money: ps.includes('money'), parts: ps, room, exp, ct: await sealSnapshot({ enc: d.enc, tid: T.tid, cid, content }), mk: await sealMeta(T, cid, { ...meta, h: JSON.stringify({ ...content, made: 0 }).length + ':' + await hashText(JSON.stringify({ ...content, made: 0 })) }), fsizes: sealed.map(s => s.sealed) } });
   for (let i = 0; i < boxes.length; i++) await T._.req('clinkFile', { params: { cid, i }, bytes: boxes[i], method: 'PUT' });
   if (keep) keepOn(T);
   return { link: r.link, meta };

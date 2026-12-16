@@ -31,8 +31,9 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     const idOf = {}, bk = async id => { const room = 'b.' + (await ada.push('booking:' + id, { id, title: 'TEAM-SECRET ' + id, date: '2031-01-01' })).item.k; idOf[room] = id; return room; };
     const ROOM = await bk('r1'), ROOM2 = await bk('r2'), pool = []; for (let i = 0; i < 12; i++) pool.push(await bk('p' + i));
     const fresh = () => pool.shift();
-    const link = (o = {}) => { const proof = o.proof || b64(crypto.randomBytes(32)), cid = o.cid || rid(); return { proof, cid, body: { do: 'make', cid, ph: ph(proof), pass: !!o.pass, money: !!o.money, parts: o.parts || ['schedule', 'location', ...(o.money ? ['money'] : []), ...(o.fsizes && o.fsizes.length ? ['files'] : [])], room: o.room === undefined ? ROOM : o.room, exp: org.now() + (o.days || 30) * 86400e3, ct: o.ct || 'SEALED-' + 'x'.repeat(200), mk: 'MK-sealed', fsizes: o.fsizes || [] } }; };
-    const read = (l, proof = l.proof, ip = '10.66.0.' + (1 + Math.floor(Math.random() * 200)), i) => org.fetch('/org/c/' + ada.tid + '/' + l.cid + (i === undefined ? '' : '/' + i), { ip, headers: proof === null ? {} : { 'X-Vdex-Proof': proof }, raw: i !== undefined });
+    const link = (o = {}) => { const proof = o.proof || b64(crypto.randomBytes(32)), holder = b64(crypto.randomBytes(32)), cid = o.cid || rid(); return { proof, holder, cid, body: { do: 'make', cid, ph: ph(proof), ...(o.pass ? { kh: ph(holder) } : {}), pass: !!o.pass, money: !!o.money, parts: o.parts || ['schedule', 'location', ...(o.money ? ['money'] : []), ...(o.fsizes && o.fsizes.length ? ['files'] : [])], room: o.room === undefined ? ROOM : o.room, exp: org.now() + (o.days || 30) * 86400e3, ct: o.ct || 'SEALED-' + 'x'.repeat(200), mk: 'MK-sealed', fsizes: o.fsizes || [] } }; };
+    // `holder`: what only a holder of the link's key sends besides the proof (a passcode link's); null sends none.
+    const read = (l, proof = l.proof, ip = '10.66.0.' + (1 + Math.floor(Math.random() * 200)), i, holder = l.holder) => org.fetch('/org/c/' + ada.tid + '/' + l.cid + (i === undefined ? '' : '/' + i), { ip, headers: { ...(proof === null ? {} : { 'X-Vdex-Proof': proof }), ...(holder ? { 'X-Vdex-Holder': holder } : {}) }, raw: i !== undefined });
 
     /* ---- making ---- */
     const L1 = link();
@@ -47,6 +48,8 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     const noMoney = await bea.api('POST', T + '/clinks', link({ money: true }).body), withMoney = await dee.api('POST', T + '/clinks', link({ money: true, room: ROOM2 }).body);
     ok('Money only by someone who holds Money', noMoney.status === 403 && withMoney.status === 200, J([noMoney, withMoney.status]));
     const bad = await Promise.all([link({ days: 500 }).body, { ...link().body, parts: ['schedule', 'secrets'] }, { ...link().body, money: true }, { ...link().body, extra: 1 }, { ...link().body, cid: 'short' }, { ...link().body, fsizes: [100] }].map(b => bea.api('POST', T + '/clinks', b)));
+    const noKh = await bea.api('POST', T + '/clinks', { ...link({ pass: true }).body, kh: undefined }), khNoPass = await bea.api('POST', T + '/clinks', { ...link().body, kh: ph('h') });
+    ok('a passcode link comes with the hash of its holder\'s proof, and only a passcode link', noKh.status === 400 && khNoPass.status === 400, J([noKh, khNoPass]));
     ok('refused: an end past the most days, a part that is none, money not ticked, a field that is none, a bad id, files not ticked', bad.every(x => x.status === 400), J(bad.map(x => x.status)));
     const noRoom = await bea.api('POST', T + '/clinks', { ...link().body, room: '' }), notBooking = await bea.api('POST', T + '/clinks', link({ room: 'b.' + 'Q'.repeat(22) }).body);
     ok('a link is of a booking: refused without its room (bad-request), and for a room that is no booking on the server (not-found)', noRoom.status === 400 && notBooking.status === 404, J([noRoom, notBooking]));
@@ -66,9 +69,12 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
 
     /* ---- a passcode: tries counted per link, then none ---- */
     const P = link({ pass: true, room: fresh() }); await bea.api('POST', T + '/clinks', P.body);
+    const outs = []; for (let i = 0; i < 6; i++) outs.push((await read(P, b64(crypto.randomBytes(32)), '10.68.20.' + i, undefined, i % 2 ? null : b64(crypto.randomBytes(32)))).status);
+    const stillOpens = await read(P, P.proof, '10.68.21.1');
+    ok('someone with only its address (not its key) is told not-found whatever they send, and uses up none of its tries: its reader still opens it', outs.every(s => s === 404) && stillOpens.status === 200, J([outs, stillOpens.status]));
     const tries = []; for (let i = 0; i < 3; i++) tries.push((await read(P, b64(crypto.randomBytes(32)), '10.68.' + i + '.1')).status);
-    const after = await read(P, P.proof, '10.68.9.1');
-    ok('a wrong passcode is answered as any wrong proof (not-found); after the hour\'s tries even the right one waits (busy), whoever asks', tries.every(s => s === 404) && after.status === 429 && after.body.retry > 0, J([tries, after]));
+    const after = await read(P, P.proof, '10.68.9.1'), outsider = await read(P, b64(crypto.randomBytes(32)), '10.68.22.1', undefined, null);
+    ok('a wrong passcode (from a holder of its key) is answered as any wrong proof (not-found); after the hour\'s tries even the right one waits (busy); someone without the key is still told only not-found', tries.every(s => s === 404) && after.status === 429 && after.body.retry > 0 && outsider.status === 404, J([tries, after, outsider.status]));
     await org.skew(3600e3 + 1000); for (const p of [ada, bea, cy, dee]) await p.signIn('join');
     const later = await read(P, P.proof, '10.68.10.1');
     ok('…and opens again the next hour', later.status === 200, later.status);

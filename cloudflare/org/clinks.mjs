@@ -48,8 +48,8 @@ export function mayShare(st, mid, money) {
   const sc = scopesFor(m.role, m.pages, m.chat);
   return sc.includes('bookings') && (!money || sc.includes('money'));
 }
-const TABLE = 'CREATE TABLE IF NOT EXISTS clinks (cid TEXT PRIMARY KEY, mid TEXT, at INTEGER, up INTEGER, exp INTEGER, ph TEXT, pass INTEGER, money INTEGER, parts TEXT, room TEXT, fsizes TEXT, fhave TEXT, size INTEGER, views INTEGER, mk TEXT, ct TEXT, day TEXT, n INTEGER, tries TEXT)';
-const COLS = 'cid, mid, at, up, exp, ph, pass, money, parts, room, fsizes, fhave, size, views, mk, ct, day, n, tries';
+const TABLE = 'CREATE TABLE IF NOT EXISTS clinks (cid TEXT PRIMARY KEY, mid TEXT, at INTEGER, up INTEGER, exp INTEGER, ph TEXT, pass INTEGER, money INTEGER, parts TEXT, room TEXT, fsizes TEXT, fhave TEXT, size INTEGER, views INTEGER, mk TEXT, ct TEXT, day TEXT, n INTEGER, tries TEXT, kh TEXT)';
+const COLS = 'cid, mid, at, up, exp, ph, pass, money, parts, room, fsizes, fhave, size, views, mk, ct, day, n, tries, kh';
 const fbytesOf = r => Object.values(json(r.fhave, {})).reduce((a, n) => a + (isInt(n) ? n : 0), 0);
 // What a device is shown of a link: never its sealed snapshot or its proof's hash; the maker's own note only to the maker.
 const shown = (r, mid) => ({ cid: r.cid, mid: r.mid, at: r.at, up: r.up, exp: r.exp, pass: !!r.pass, money: !!r.money, parts: json(r.parts, []), room: r.room || '', files: json(r.fsizes, []).length, size: r.size, fbytes: fbytesOf(r), views: r.views || 0, ...(r.mid === mid ? { mk: r.mk } : {}) });
@@ -101,7 +101,7 @@ export const clinkOps = {
       return list();
     }
     if (b.do !== 'make' && b.do !== 'put') refuse('bad-request');
-    const t = now(), keys = ['do', 'cid', 'ph', 'pass', 'money', 'parts', 'room', 'exp', 'ct', 'mk', 'fsizes'];
+    const t = now(), keys = ['do', 'cid', 'ph', 'kh', 'pass', 'money', 'parts', 'room', 'exp', 'ct', 'mk', 'fsizes'];
     if (Object.keys(b).some(k => !keys.includes(k)) || !ID.test(String(b.cid)) || typeof b.money !== 'boolean' || !partsOk(b.parts) || !sizesOk(b.fsizes)
       || !isInt(b.exp) || !sealedOk(b.ct, limit('clinkSnapBytes', CLINK.snapBytes)) || !sealedOk(b.mk, CLINK.metaSealed) || !ROOM.test(String(b.room))) refuse('bad-request'); // (a link is of one booking: its room, always)
     if (b.money !== b.parts.includes('money') || b.fsizes.length !== 0 !== b.parts.includes('files')) refuse('bad-request');
@@ -110,13 +110,13 @@ export const clinkOps = {
     const may = this.mayWrite(me.mid); if (may !== true) refuse(may === 'over-seats' ? 'read-only' : may); // (frozen while the team is read-only)
     const quota = hooks.quota(this.face());
     if (b.do === 'make') {
-      if (!PH.test(String(b.ph)) || typeof b.pass !== 'boolean') refuse('bad-request');
+      if (!PH.test(String(b.ph)) || typeof b.pass !== 'boolean' || (b.pass ? !PH.test(String(b.kh)) : b.kh !== undefined)) refuse('bad-request'); // (kh: a passcode link's holder proof's hash)
       if (this.clinkRow(b.cid)) refuse('conflict');
       if (!this.clinkRoomLive(b.room)) refuse('not-found', { why: 'booking' }); // (a room that is no booking here: so no cap is got round)
       if (this.one('SELECT COUNT(*) AS n FROM clinks').n >= teamCap()) refuse('links-full', { why: 'team' });
       if (this.one('SELECT COUNT(*) AS n FROM clinks WHERE room = ?', b.room).n >= limit('clinkPerBooking', CLINK.perBooking)) refuse('links-full', { why: 'booking' });
       if (this.usage().text + b.ct.length > limit('quotaText', quota.text)) refuse('quota-text');
-      this.sql.exec('INSERT INTO clinks (' + COLS + ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.cid, me.mid, t, t, b.exp, b.ph, b.pass ? 1 : 0, b.money ? 1 : 0, JSON.stringify(b.parts), b.room, JSON.stringify(b.fsizes), '{}', b.ct.length, 0, b.mk, b.ct, dayOf(t), 1, null);
+      this.sql.exec('INSERT INTO clinks (' + COLS + ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.cid, me.mid, t, t, b.exp, b.ph, b.pass ? 1 : 0, b.money ? 1 : 0, JSON.stringify(b.parts), b.room, JSON.stringify(b.fsizes), '{}', b.ct.length, 0, b.mk, b.ct, dayOf(t), 1, null, b.pass ? b.kh : null);
       this.addUsage(b.ct.length, 0);
       return { link: shown(this.clinkRow(b.cid), me.mid), ...list() };
     }
@@ -124,7 +124,7 @@ export const clinkOps = {
     // the new count, goes from the bucket; the device sends the new ones.
     const r = this.clinkRow(b.cid); if (!r) refuse('not-found');
     if (r.mid !== me.mid) refuse('forbidden');
-    if (b.ph !== undefined || b.pass !== undefined) refuse('bad-request'); // (a passcode is the link's own: another needs a new link)
+    if (b.ph !== undefined || b.pass !== undefined || b.kh !== undefined) refuse('bad-request'); // (a passcode is the link's own: another needs a new link)
     if (b.room !== (r.room || '')) refuse('bad-request');
     const day = dayOf(t), n = r.day === day ? r.n : 0;
     if (n >= limit('clinkPutsDay', CLINK.putsDay)) refuse('busy-day', { why: 'clink', retry: untilTomorrow(t) });
@@ -158,8 +158,11 @@ export const clinkOps = {
     this.addUsage(0, p.len - before);
     return { kept: true };
   },
-  // From the Worker, for the public address: { cid, ph, file } → the snapshot (and `views` counted), or for `file`, its
-  // index's size. A wrong proof on a link with a passcode counts against the link's tries; then the same `not-found`.
+  // From the Worker, for the public address: { cid, ph, kh, file } → the snapshot (and `views` counted), or for `file`,
+  // its index's size. A link with a passcode asks first for its holder's proof (`kh`, made from the key alone): without
+  // it, `not-found` as for no link, and nothing counted, so someone with only the address (seen in a log) can neither
+  // tell a passcode link from none nor use up its tries. A wrong proof from a holder counts against the link's tries;
+  // then the same `not-found`; past them, `busy` (said only to a holder, who knows the link is there).
   op_clientGet(b) {
     if (!this.exists() || !ID.test(String(b.cid)) || !PH.test(String(b.ph))) refuse('not-found');
     const st = this.log(); if (!st || st.ended) refuse('not-found');
@@ -167,6 +170,7 @@ export const clinkOps = {
     const r = this.clinkRow(b.cid); if (!r) refuse('not-found');
     const t = now();
     if (r.exp <= t || !mayShare(st, r.mid, !!r.money) || !this.clinkRoomLive(r.room)) { this.clinkDrop([r]); refuse('not-found'); }
+    if (r.pass && !(PH.test(String(b.kh)) && same(b.kh, r.kh))) refuse('not-found', { miss: true });
     const tries = json(r.tries, null) || {}, hour = Math.floor(t / HOUR), day = dayOf(t);
     if (tries.d !== day) { tries.d = day; tries.dn = 0; }
     if (tries.h !== hour) { tries.h = hour; tries.hn = 0; }
@@ -215,7 +219,7 @@ export async function clientGet(request, env, params, who) {
   const t = now(), hour = Math.floor(t / HOUR), day = dayOf(t);
   let m = bounded(misses).get(who); if (!m || m.hour !== hour) { m = { hour, n: 0 }; misses.set(who, m); }
   if (m.n >= limit('clinkMissesHour', CLINK.missesHour)) refuse('busy', { retry: HOUR - (t % HOUR) });
-  const proof = String(request.headers.get('X-Vdex-Proof') || '');
+  const proof = String(request.headers.get('X-Vdex-Proof') || ''), holder = String(request.headers.get('X-Vdex-Holder') || '');
   if (!/^[A-Za-z0-9_-]{43}$/.test(proof)) { m.n++; return no('not-found'); }
   const key = params.t + '|' + params.cid;
   let r = bounded(reads).get(key); if (!r || r.day !== day) { r = { day, n: 0, hour, h: 0 }; reads.set(key, r); }
@@ -223,7 +227,7 @@ export async function clientGet(request, env, params, who) {
   if (r.n >= limit('clinkGetsDay', CLINK.getsDay)) refuse('busy', { retry: untilTomorrow(t) });
   if (r.h >= limit('clinkGetsHour', CLINK.getsHour)) refuse('busy', { retry: HOUR - (t % HOUR) });
   const file = params.i === undefined ? undefined : Number(params.i);
-  const got = await inTeam(env, params.t, 'clientGet', { x: { tid: params.t }, b: { cid: params.cid, ph: await proofHash(proof), ...(file === undefined ? {} : { file }) } });
+  const got = await inTeam(env, params.t, 'clientGet', { x: { tid: params.t }, b: { cid: params.cid, ph: await proofHash(proof), ...(PH.test(holder) ? { kh: await proofHash(holder) } : {}), ...(file === undefined ? {} : { file }) } });
   if (got.status === 429) return reply(got.body, 429, HEADERS);
   if (got.status !== 200 || !got.body) { m.n++; return reply({ error: 'not-found' }, 404, HEADERS); }
   r.n++; r.h++;

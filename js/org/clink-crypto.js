@@ -8,6 +8,8 @@
 //   enc    = HKDF-SHA256(key | pass, salt <cid>, 'vdex-org client key v1')    seals the snapshot (AES-256-GCM)
 //   proof  = HMAC-SHA256(HKDF(… 'vdex-org client proof v1'), 'proof|<tid>|<cid>')   sent with every read; the server keeps
 //            only a hash of it, so it serves the sealed snapshot only to someone who holds the key (and the passcode)
+//   holder = HMAC-SHA256(HKDF(key alone, … 'vdex-org client holder v1'), 'holder|<tid>|<cid>')   sent too: a passcode link
+//            counts wrong passcodes only from someone who holds the key, so its address alone can lock no one out
 // Each file has a key and a nonce of its own, carried inside the sealed snapshot.
 const subtle = () => globalThis.crypto.subtle;
 const te = new TextEncoder();
@@ -27,7 +29,7 @@ export function readFragment(hash) {
 }
 export const fragmentOf = ({ tid, cid, key, pass }) => '#' + tid + '.' + cid + '.' + key + (pass ? '.p' : '');
 
-// → { enc: Uint8Array(32), proof: 43 characters }. `rounds`: PBKDF2's (proto.js CLINK.pbkdf).
+// → { enc: Uint8Array(32), proof: 43 characters, holder: 43 characters }. `rounds`: PBKDF2's (proto.js CLINK.pbkdf).
 export async function derive({ tid, cid, key, passcode = '', rounds }) {
   const raw = b64u.dec(key); if (raw.length !== 32) throw new Error('format');
   let pass = new Uint8Array(0);
@@ -35,12 +37,15 @@ export async function derive({ tid, cid, key, passcode = '', rounds }) {
     const pk = await subtle().importKey('raw', utf8(String(passcode).normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
     pass = new Uint8Array(await subtle().deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: utf8('vdex-org client pass v1|' + tid + '|' + cid), iterations: rounds }, pk, 256));
   }
+  const hh = await subtle().importKey('raw', raw, 'HKDF', false, ['deriveBits']);
+  const hm = await subtle().importKey('raw', new Uint8Array(await subtle().deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: utf8(cid), info: utf8('vdex-org client holder v1') }, hh, 256)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const holder = b64u.enc(new Uint8Array(await subtle().sign('HMAC', hm, utf8('holder|' + tid + '|' + cid))));
   const ikm = new Uint8Array(32 + pass.length); ikm.set(raw); ikm.set(pass, 32);
   const hk = await subtle().importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
   const bits = async info => new Uint8Array(await subtle().deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: utf8(cid), info: utf8(info) }, hk, 256));
   const enc = await bits('vdex-org client key v1'), pk = await bits('vdex-org client proof v1');
   const mac = await subtle().importKey('raw', pk, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return { enc, proof: b64u.enc(new Uint8Array(await subtle().sign('HMAC', mac, utf8('proof|' + tid + '|' + cid)))) };
+  return { enc, proof: b64u.enc(new Uint8Array(await subtle().sign('HMAC', mac, utf8('proof|' + tid + '|' + cid)))), holder };
 }
 // The server's hash of a proof (cloudflare/org/clinks.mjs proofHash): what the maker's device sends when it makes a link.
 export async function proofHash(proof) { return b64u.enc(new Uint8Array(await subtle().digest('SHA-256', utf8('vdex-org client proof v1\n' + proof)))); }

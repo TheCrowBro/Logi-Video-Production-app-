@@ -30,8 +30,8 @@ const fileName = s => String(s || 'file').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
 // Framed by another page (which the server's frame-ancestors forbids anyway): nothing is opened.
 const framed = (() => { try { return window.top !== window.self; } catch { return true; } })();
 
-async function ask(link, proof, i) {
-  const r = await fetch('/org/c/' + link.tid + '/' + link.cid + (i === undefined ? '' : '/' + i), { headers: { 'X-Vdex-Proof': proof }, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' });
+async function ask(link, d, i) {
+  const r = await fetch('/org/c/' + link.tid + '/' + link.cid + (i === undefined ? '' : '/' + i), { headers: { 'X-Vdex-Proof': d.proof, 'X-Vdex-Holder': d.holder }, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' });
   if (r.ok) return i === undefined ? r.json() : new Uint8Array(await r.arrayBuffer());
   let body = {}; try { body = await r.json(); } catch { /* not JSON */ }
   throw Object.assign(new Error(body.error || String(r.status)), { status: r.status, retry: Number(body.retry) || 0 });
@@ -40,8 +40,8 @@ async function ask(link, proof, i) {
 async function open(link, passcode = '') {
   const d = await derive({ tid: link.tid, cid: link.cid, key: link.key, passcode, rounds: PBKDF });
   let got;
-  try { got = await ask(link, d.proof); } catch (e) {
-    if (e.status === 404) return link.pass ? passForm(link, 'That passcode did not open it, or the link has ended or been turned off. Check the passcode and try again.') : say('This link has ended', 'It may have reached its end date, or the team that shared it turned it off. Ask whoever sent it for a new link.');
+  try { got = await ask(link, d); } catch (e) {
+    if (e.status === 404) return link.pass ? passForm(link, 'That passcode did not open it, or the link has ended or been turned off. Check the passcode and try again (after too many wrong ones, it waits a while).') : say('This link has ended', 'It may have reached its end date, or the team that shared it turned it off. Ask whoever sent it for a new link.');
     if (e.status === 429) return say('Please wait a little', `Too many tries for now. Try again in ${Math.max(1, Math.ceil(e.retry / 60000))} minutes.`, link.pass ? el('p', {}, el('button', { class: 'btn', type: 'button', onclick: () => passForm(link) }, 'Try again')) : null);
     return say('This could not be opened just now', 'Check the connection and reload the page.');
   }
@@ -88,7 +88,7 @@ function show(link, d, s, at) {
 }
 function fileItem(link, d, f) {
   const picture = SHOWN.includes(f.type), box = el('div', { class: 'file-shown' });
-  const get = async () => { const sealed = await ask(link, d.proof, f.i); return openFile({ tid: link.tid, cid: link.cid, i: f.i, key: f.key, n: f.n, box: sealed }); };
+  const get = async () => { const sealed = await ask(link, d, f.i); return openFile({ tid: link.tid, cid: link.cid, i: f.i, key: f.key, n: f.n, box: sealed }); };
   const b = el('button', { class: 'btn', type: 'button', onclick: async () => {
     b.disabled = true; const was = b.textContent; b.textContent = 'Opening…';
     try {
