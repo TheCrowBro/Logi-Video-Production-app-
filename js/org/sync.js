@@ -547,6 +547,7 @@ async function lostKeys(x) {
 async function takeBilling(x, a) {
   if (a.usage && typeof a.usage === 'object') x.usage = { text: Number(a.usage.text) || 0, files: Number(a.usage.files) || 0 };
   x.floor = Number(a.floor) || 0;   // the level the server holds writers to while the team needs approvals (§15.15)
+  x.lockSaid = a.lock && typeof a.lock === 'object' ? a.lock : null;   // the device lock rule as the server keeps it (B5d: what a guest or a freelancer outside the team's chat goes by)
   await keepBilling(x, a.billing);
 }
 // Billing as the server made it for this device (§12.5, §12.9): from a pull, `hello`, a `bill` frame or GET billing,

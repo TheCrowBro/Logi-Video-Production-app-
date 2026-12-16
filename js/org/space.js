@@ -34,6 +34,7 @@ import { split, foreign, keepRows } from './split.js';
 import { merge3, MergeError } from './merge3.js';
 import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
 import { verify as verifySig } from './keys.js'; // a check-out's own signature (B3a)
+import { LOCK, lockOf, lockRule, lockAt } from './proto.js'; // the enforced device lock (B5d, idea 11)
 
 const { ApiError } = api, { CacheError } = idb;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -198,6 +199,9 @@ function makeTeam(x) {
     get plansReady() { return plansReady(x); },   // (projects, templates, a person's days, approvals and rate cards may be written: B4)
     get apprReady() { return plansReady(x) || plansKept(x); },   // (a person's days and approvals once the rule is set: B4b review)
     get floor() { return x.floor || 0; },   // (the level the server holds writers to while anything needs approval, §15.15)
+    // The device lock rule (B5d, §15.21): team:main's, signed by an admin's device, where this device reads it; else the
+    // server's word from the last pull (a guest, a freelancer outside the team's chat), kept on the device between opens.
+    get lock() { const signed = lockOf((effOf(x, 'team:main') || {}).lock); if (signed) return signed.on ? signed : null; if (x.lockSaid !== undefined) return lockRule(x.lockSaid); let kept = null; try { kept = JSON.parse(localStorage.getItem(LOCK.key)); } catch { kept = null; } return kept && kept.tid === x.tid ? lockRule(kept.rule) : null; },
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
     // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].
     sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who } })),
@@ -369,6 +373,13 @@ function makeTeam(x) {
         for (const part of Object.keys(SEND)) { const v = set && set[part]; if (v && typeof v === 'object') send[part] = { ...(send[part] && typeof send[part] === 'object' ? send[part] : {}), ...Object.fromEntries(SEND[part].filter(k => typeof v[k] === 'boolean').map(k => [k, v[k]])) }; }
         body.send = send; body.updatedAt = Date.now(); write('team:main', body); return true;
       },
+      // Every device must use Vdex's lock (B5d, §15.21): { on, max, pin, bio } → team:main `lock`, with when it last became stricter.
+      async deviceLock({ on, max = LOCK.maxDefault, pin = LOCK.pinDefault, bio = LOCK.bioDefault }) {
+        const body = { ...(effOf(x, 'team:main') || {}) }, was = lockRule(body.lock), next = on ? lockOf({ on: true, max, pin, bio, at: 0 }) : { on: false };
+        if (!next) throw new Error('That lock rule is not one Vdex offers.');
+        if (next.on) next.at = lockAt(was, next, Date.now());
+        body.lock = next; body.updatedAt = Date.now(); write('team:main', body); return true;
+      },
       async archiveRule({ auto, months }) { const body = { ...(effOf(x, 'team:main') || {}) }; body.archive = archiveRule({ archive: { auto: auto === true, months: Number(months) } }); body.updatedAt = Date.now(); write('team:main', body); return true; },
       // The team's activity key (B2, idea 9: js/org/activity.js), in the same record as its name.
       async actKey(a) { write('team:main', { ...(effOf(x, 'team:main') || {}), act: a, updatedAt: Date.now() }); return true; },
@@ -407,6 +418,7 @@ function makeTeam(x) {
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
   through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link', 'depts', 'inDepts', 'sendDefaults']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label']);
+  through(t.admin, 'admin.', ['deviceLock']);   // (B5d)
   return t;
 }
 async function recheck(x, t) {

@@ -567,3 +567,7 @@ export const lockOf = v => {
   return LOCK.max.includes(v.max) && LOCK.pin.includes(v.pin) && LOCK.bio.includes(v.bio) && Number.isSafeInteger(v.at) && v.at >= 0 ? { on: true, max: v.max, pin: v.pin, bio: v.bio, at: v.at } : null;
 };
 export const lockRule = v => { const r = lockOf(v); return r && r.on ? r : null; };
+// When a rule set now began (`at`): as it was, unless it is stricter in any way than the one before (a shorter wait, a
+// longer PIN, less biometrics), or there was none: then now, and the grace of a day starts again.
+const BIO_RANK = { any: 0, bound: 1, off: 2 };
+export const lockAt = (was, next, t) => (was && was.on && next.max >= was.max && next.pin <= was.pin && BIO_RANK[next.bio] <= BIO_RANK[was.bio] ? was.at : t);
