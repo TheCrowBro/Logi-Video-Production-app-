@@ -321,7 +321,7 @@ function hook(what, ...a) {
     } else if (what === 'gear') {
       // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
       const [root] = a; if (root) import('./gear-ops.js').then(m => m.decorate(root), e => console.warn('org:', e));
-    } else if (what === 'booking-save') return planSave(...a);   // the booking editor's Save (B3, idea 14; B4b: availability first): → true while a sheet asks first
+    } else if (what === 'booking-save') { unitSave(a[0]); return planSave(...a); }   // (its shoot days lined up first: B5b)   // the booking editor's Save (B3, idea 14; B4b: availability first): → true while a sheet asks first
     else if (what === 'gear-log') { upkeep(m => m.logSheet(team, a[0])); return true; }   // the equipment's log (B3, idea 15: js/org/upkeep.js)
     else if (what === 'gear-card' || what === 'gear-page' || what === 'gear-line') {      // …its card, the page's notice, a booking's gear list
       const el = h(what === 'gear-line' ? 'span' : 'div', { class: 'org-upkeep-slot' }), T = team;
@@ -329,7 +329,7 @@ function hook(what, ...a) {
       return el;
     }
     else if (what === 'gear-money') return team.can('money');   // the Equipment page's values: only with Money (an owner's decision)
-    else if (what === 'booking-fields') return projectFields(a[0]);   // the booking editor's Project (B4a, idea 5)
+    else if (what === 'booking-fields') { unitLoad(); return projectFields(a[0]); }   // (B5b: the days' module, for Save)   // the booking editor's Project (B4a, idea 5)
     else if (what === 'send-defaults') return team.sendDefaults ? team.sendDefaults()[a[0]] || {} : {};   // what a send starts with in a team ('share': Share with crew)
     else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
@@ -348,6 +348,12 @@ function hook(what, ...a) {
     else if (what === 'feed-watch') return feedOn(team);   // a calendar feed just turned on or renewed here: kept up to date from now (B4c)
   } catch (e) { console.warn('org:', e); }
 }
+// A booking's shoot days (B5b, idea 12: js/org/unit.js), fetched as the booking editor opens: its Save lines up the days'
+// list (each day keeps its id, and so its chat room, as the dates move). Until the module has come a device that reads
+// the booking lines the list up itself, the same way.
+let unitMod = null;
+const unitLoad = () => unitMod || import('./unit.js').then(m => { unitMod = m; return m; }, () => null);
+const unitSave = v => { try { if (unitMod && v) unitMod.onSave(v, saved(v)); } catch (e) { console.warn('org:', e); } };
 // The booking editor's Project select (B4a, idea 5: js/org/projects.js): it must answer at once, so it is drawn here
 // from the team's projects as this device holds them; none while there are none, or this member may not write them.
 function projectFields(b) {
