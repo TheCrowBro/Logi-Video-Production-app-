@@ -571,3 +571,17 @@ export const lockRule = v => { const r = lockOf(v); return r && r.on ? r : null;
 // longer PIN, less biometrics), or there was none: then now, and the grace of a day starts again.
 const BIO_RANK = { any: 0, bound: 1, off: 2 };
 export const lockAt = (was, next, t) => (was && was.on && next.max >= was.max && next.pin <= was.pin && BIO_RANK[next.bio] <= BIO_RANK[was.bio] ? was.at : t);
+// What a device's lock (js/lock.js config(): null with no PIN; autoLock in minutes, -1 only when Vdex is closed; len,
+// the PIN's digits; bio with its mode, 'prf' where the key is tied to the fingerprint or face) lacks for a rule:
+// 'none' (no PIN), 'wait' (locks later than the rule allows), 'pin' (too short), 'bio' (biometrics the rule does not allow).
+export const lockProblems = (rule, cfg) => {
+  if (!rule) return [];
+  if (!cfg) return ['none'];
+  const wait = cfg.autoLock == null ? 1 : cfg.autoLock, out = [];
+  if (wait < 0 || wait > rule.max) out.push('wait');
+  if (!((Number(cfg.len) || 0) >= rule.pin)) out.push('pin');
+  if (cfg.bio && (rule.bio === 'off' || (rule.bio === 'bound' && cfg.bio.mode !== 'prf'))) out.push('bio');
+  return out;
+};
+// The team is closed on a device that lacks something once the day of grace from the rule's `at` is over.
+export const lockShut = (rule, cfg, t) => !!rule && t >= rule.at + LOCK.graceMs && lockProblems(rule, cfg).length > 0;

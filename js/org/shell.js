@@ -20,6 +20,8 @@ import { CacheError } from './idb.js';
 import { guestsEnding } from './log.js';
 import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, ROOM_GENERAL, roomOfBooking } from './proto.js';
 import { css, maySell } from './where.js';
+import * as lock from '../lock.js';
+import { LOCK, lockShut as lockShutFor } from './proto.js';   // the enforced device lock (B5d, §15.21)
 export { css };
 
 const drumOf = window.logiShell;
@@ -41,6 +43,17 @@ let sw = null, popup = null, rows = [], paused = false;
 let outSheet = null, checking = false;   // the out-of-team sheet on show; a "Check again" of this tab under way
 const name = () => (team && team.name) || 'Your team';
 const shown = () => !!team && !!(store.spaceShown ? store.spaceShown() : null) && store.spaceShown() === team.id;
+// The device lock rule (B5d, §15.21): the team is closed on this device while it lacks what the rule asks and the day of
+// grace is over. Decided here, at once, so a closed team never shows for a moment; js/org/devlock.js says why and fixes it.
+const lockShut = () => !!team && lockShutFor(team.lock, lock.config(), Date.now());
+let lockMod = null, lockTimer = 0;
+function lockLook() {
+  const t = team; if (!t) return;
+  let kept = false; try { kept = !!localStorage.getItem(LOCK.key); } catch { kept = false; }
+  const r = t.lock; if (!r && !kept) return;
+  clearTimeout(lockTimer); if (r && Date.now() < r.at + LOCK.graceMs) lockTimer = setTimeout(() => { follow(); lockLook(); }, Math.min(r.at + LOCK.graceMs - Date.now() + 50, 6 * 3600e3));
+  import('./devlock.js').then(m => { lockMod = m; return clear().then(() => { if (team === t) m.look(t, show); }); }, e => console.warn('org:', e));
+}
 // Why this device is out of its team, if it is: 'removed' | 'ended' | 'alert' | ''. (The engine's own word: the Team
 // of §25.9 has no public member for it.)
 export const goneWhy = () => (team && team._ && team._.gone) || '';
@@ -93,6 +106,7 @@ drumOf.onShow(id => { if (drumFor === 'team') ls.set(STORAGE.tab, id); });
 // follow(): the drum, the switch and the counts as the store now has it. Called on the store's 'space' event and
 // whenever the team says something changed.
 function follow() {
+  if (shown() && lockShut()) { switching = true; try { space.show(false); } finally { switching = false; } lockLook(); return; }   // (closed on this device: B5d)
   const on = shown(), want = on ? 'team' : 'personal';
   if (want !== drumFor) {
     drumFor = want;
@@ -241,6 +255,7 @@ async function go(to) {
   if (!team) return false;
   const on = to === 'team', where = on ? name() : 'My Vdex';
   if (shown() === on) return true;
+  if (on && lockShut()) { lockLook(); return false; }   // (closed on this device until its lock keeps to the team's rule: B5d)
   if (tourActive()) { toast('Finish or close the walkthrough first, then switch.'); return false; }             // 1
   closePopup(false);
   if (!(await closeSheets(where))) return false;                                                                // 2
@@ -302,6 +317,8 @@ function everythingButton() {
 // personal space shows.
 function hook(what, ...a) {
   try {
+    if (what === 'lock-set') { const w = team && team.lock && lockMod ? lockMod.refusal(team, a[0]) : ''; if (w) { toast(w); announce(w); } return w; }   // a change in Settings → Security the team's lock rule does not allow (B5d)
+    if (what === 'lock-note') return team && team.lock && lockMod ? h('p', { class: 'small warn' }, `${name()} asks every device: ` + lockMod.ruleWords(team.lock)) : null;
     if (!shown()) return;
     if (what === 'booking') {
       const [root, b] = a, room = roomOf(b); if (!root || !b) return;
@@ -678,6 +695,7 @@ export async function open(t, { front = false } = {}) {
       import('./guest-ends.js').then(g => { if (team === t) g.remind(t); }, () => {});
     };
     let endsOff = t.on('sync', () => { if (endsOff) { endsOff(); endsOff = null; } ends(); if (team === t && t.can('admin')) upkeep(m => m.nudge(t)); }); offs.push(() => { if (endsOff) endsOff(); });   // (and equipment due for service: B3, idea 15)
+    offs.push(t.on('sync', lockLook), t.on('change', lockLook), lock.onChange(() => { follow(); lockLook(); }), () => clearTimeout(lockTimer)); lockLook();   // (the device lock rule: B5d)
     lookOut(t);
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));
