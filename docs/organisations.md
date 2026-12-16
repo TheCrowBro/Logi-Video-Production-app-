@@ -499,7 +499,8 @@ they wait for it to open.
   team**): every feed is then deleted from the team's server at once, no one can turn one on, and each person's card
   says the team's admin has turned calendar links off. Allow them again and each person may turn theirs on again;
   none comes back by itself.
-- **Client links** (a booking's page, **Client links**; and a card on the Team page): a read-only page of one booking
+- **Client links** (a booking's page, **Client links**; and a card on the Team page, listing every link for an admin and
+  their own for a member): a read-only page of one booking
   for a client, an agency or a venue, opened in any browser with no Vdex account. Only admins and members with
   Bookings make them; they tick what it shows (schedule, place, crew, crew phone numbers and emails, call sheet,
   deliverables, notes, files from the booking's chat, and money only for someone with Money; never crew pay rates).

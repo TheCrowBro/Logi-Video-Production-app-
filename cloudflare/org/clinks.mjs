@@ -84,15 +84,16 @@ export const clinkOps = {
     if (!rooms.length) return; this.clinkTable();
     this.clinkDrop(rooms.flatMap(room => this.all('SELECT ' + COLS + ' FROM clinks WHERE room = ?', room)));
   },
-  // GET /t/:t/clinks → { links }: an admin sees every link of the team, a member with the Bookings key every link too (on
-  // the booking they are shown with), each with who made it, when, what it shows, when it ends and how often it was read.
+  // GET /t/:t/clinks → { links }: an admin sees every link of the team, a member with the Bookings key only the links
+  // they made (so no one else's link id, booking or reads), each with who made it, when, what it shows, when it ends and
+  // how often it was read.
   // POST { do: 'make' | 'put' | 'revoke', … }.
   async op_clinks(b, x) {
     const me = this.count(this.device(x));
     if (me.role !== 'admin' && !(me.role === 'member' && me.scopes.includes('bookings'))) refuse('forbidden');
     this.clinkSweep();
     const teamCap = () => (hooks.quota(this.face()).text === textQuota('trial') ? limit('clinkTrialTeam', CLINK.trialTeam) : limit('clinkPerTeam', CLINK.perTeam)); // (a team on its trial, or unpaid, has the smaller cap: §16.3)
-    const list = () => ({ links: this.all('SELECT ' + COLS + ' FROM clinks ORDER BY at').map(r => shown(r, me.mid)), cap: { perTeam: teamCap(), perBooking: limit('clinkPerBooking', CLINK.perBooking) } });
+    const list = () => ({ links: (me.admin ? this.all('SELECT ' + COLS + ' FROM clinks ORDER BY at') : this.all('SELECT ' + COLS + ' FROM clinks WHERE mid = ? ORDER BY at', me.mid)).map(r => shown(r, me.mid)), cap: { perTeam: teamCap(), perBooking: limit('clinkPerBooking', CLINK.perBooking) } });
     if (b.do === undefined) return list();
     if (b.do === 'revoke') {
       const r = this.clinkRow(b.cid); if (!r) refuse('not-found');

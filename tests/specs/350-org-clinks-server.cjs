@@ -47,6 +47,8 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     ok('a member without Bookings makes none and lists none', noBook.status === 403 && noBookList.status === 403, J([noBook, noBookList.status]));
     const noMoney = await bea.api('POST', T + '/clinks', link({ money: true }).body), withMoney = await dee.api('POST', T + '/clinks', link({ money: true, room: ROOM2 }).body);
     ok('Money only by someone who holds Money', noMoney.status === 403 && withMoney.status === 200, J([noMoney, withMoney.status]));
+    const beaList = await bea.api('GET', T + '/clinks'), deeList = await dee.api('GET', T + '/clinks'), adaList = await ada.api('GET', T + '/clinks');
+    ok('a member sees only the links they made (not another\'s id, booking or views); an admin sees every link', beaList.status === 200 && beaList.body.links.length === 1 && beaList.body.links.every(l => l.mid === bea.mid) && deeList.body.links.length === 1 && deeList.body.links[0].mid === dee.mid && adaList.body.links.length === 2, J([beaList.body, deeList.body.links.length, adaList.body.links.length]));
     const bad = await Promise.all([link({ days: 500 }).body, { ...link().body, parts: ['schedule', 'secrets'] }, { ...link().body, money: true }, { ...link().body, extra: 1 }, { ...link().body, cid: 'short' }, { ...link().body, fsizes: [100] }].map(b => bea.api('POST', T + '/clinks', b)));
     const noKh = await bea.api('POST', T + '/clinks', { ...link({ pass: true }).body, kh: undefined }), khNoPass = await bea.api('POST', T + '/clinks', { ...link().body, kh: ph('h') });
     ok('a passcode link comes with the hash of its holder\'s proof, and only a passcode link', noKh.status === 400 && khNoPass.status === 400, J([noKh, khNoPass]));

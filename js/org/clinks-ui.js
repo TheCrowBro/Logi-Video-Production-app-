@@ -1,6 +1,6 @@
 // Vdex for Organisations: client share links on screen (B5a, idea 18; docs/organisations-design.md §15.18). A booking's
 // Client links sheet (from its page: the shell's 'booking' hook) lists that booking's live links and makes a new one,
-// ticking what it shows; the Team page's Client links card lists every live link of the team. Who made each, when, what
+// ticking what it shows; the Team page's Client links card lists every live link of the team to an admin (a member sees their own). Who made each, when, what
 // it shows, when it ends and how often it was opened (a count, nothing about who). The maker copies their link again,
 // updates it (same address, a new snapshot), changes what it shows or revokes it; an admin revokes any. Loaded with
 // import() only, when one of these is opened.
@@ -108,7 +108,7 @@ function done(F, T, b, r, back) {
       h('button', { class: 'btn ghost', type: 'button', onclick: back }, 'Done')));
 }
 
-// The Team page's card: every live client link of the team (admins and members with Bookings).
+// The Team page's card: every live client link of the team for an admin; a member with Bookings sees their own.
 export function card(el, T) {
   if (!mayMake(T)) { el.replaceChildren(); return () => {}; }
   css('people');
@@ -120,7 +120,7 @@ export function card(el, T) {
     const stale2 = [];
     el.replaceChildren(h('section', { class: 'card org-card org-clinks', 'aria-labelledby': 'org-clinks-h' },
       h('h2', { id: 'org-clinks-h' }, 'Client links'),
-      h('p', { class: 'muted small' }, `Read-only pages of a booking for people outside the team, made from a booking’s page (Client links). ${plural(links.length, 'live link')} of at most ${r.cap ? r.cap.perTeam : CLINK.perTeam}.${T.me.role === 'admin' ? ' As an admin you can revoke any.' : ''}`),
+      h('p', { class: 'muted small' }, `Read-only pages of a booking for people outside the team, made from a booking’s page (Client links). ${T.me.role === 'admin' ? `${plural(links.length, 'live link')} of at most ${r.cap ? r.cap.perTeam : CLINK.perTeam}. As an admin you can revoke any.` : `${plural(links.length, 'live link')} made by you (your team’s admins see every link).`}`),
       links.length ? h('ul', { class: 'org-people-list org-clink-list' }, links.map(([l, m]) => { const li = row(T, l, m, draw); li.prepend(h('p', { class: 'org-clink-what' }, titleOf(l))); if (m) stale2.push([li, m]); return li; })) : null));
     for (const [li, m] of stale2) if (await stale(T, store.db, m).catch(() => false)) li.append(h('p', { class: 'muted small' }, 'The booking has changed since: Update now shows it as it is.'));
   };

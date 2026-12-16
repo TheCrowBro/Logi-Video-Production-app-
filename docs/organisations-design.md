@@ -4274,7 +4274,8 @@ link's `#fragment`, which no browser sends to a server.
 - **Where they are listed.** The booking's page (team only: the shell's `logiHook('booking')`, a **Client links**
   button that loads `js/org/clinks-ui.js`) lists that booking's links and makes new ones, with a tick "I understand
   anyone with the link can see what it shows" before a link is made; the Team page's **Client links** card lists the
-  team's live links (who made it, when, what it shows, when it ends, views) for admins and members with Bookings.
+  team's live links (who made it, when, what it shows, when it ends, views) for admins; a member with Bookings sees
+  only the links they made, there and in `GET clinks` (so no one else's link id, booking or views).
   The maker and admins revoke; the server deletes the row and its files at once.
 - **When links end.** On expiry (swept on any list, read or write of links; there is no alarm of its own). When the
   maker leaves, is removed or their guest time ends: their links are deleted at once (`clinkForget(this, mid)`),
