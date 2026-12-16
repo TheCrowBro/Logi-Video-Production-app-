@@ -203,7 +203,9 @@ function makeTeam(x) {
     get floor() { return x.floor || 0; },   // (the level the server holds writers to while anything needs approval, §15.15)
     // The device lock rule (B5d, §15.21): team:main's, signed by an admin's device, where this device reads it; else the
     // server's word from the last pull (a guest, a freelancer outside the team's chat), kept on the device between opens.
-    get lock() { const signed = lockOf((effOf(x, 'team:main') || {}).lock); if (signed) return signed.on ? signed : null; if (x.lockSaid !== undefined) return lockRule(x.lockSaid); let kept = null; try { kept = JSON.parse(localStorage.getItem(LOCK.key)); } catch { kept = null; } return kept && kept.tid === x.tid ? lockRule(kept.rule) : null; },
+    // Its day of grace runs from the later of the admin's signed `at` and the server's, which is when the server first
+    // took the rule by its own clock (B5d review: a rule set offline, or on a clock running behind, gets its full day).
+    get lock() { const signed = lockOf((effOf(x, 'team:main') || {}).lock), said = lockRule(x.lockSaid); if (signed) return !signed.on ? null : said && said.at > signed.at ? { ...signed, at: said.at } : signed; if (x.lockSaid !== undefined) return lockRule(x.lockSaid); let kept = null; try { kept = JSON.parse(localStorage.getItem(LOCK.key)); } catch { kept = null; } return kept && kept.tid === x.tid ? lockRule(kept.rule) : null; },
     get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
     // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].
     sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who } })),

@@ -48,7 +48,12 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
     ada.reads = R;
     const on = await ada.push('team:main', { id: 'main', name: 'Lock team', lock: rule }, { lock: rule });
     const told = [await syncOf(ada), (bea.reads = R, await syncOf(bea))]; delete bea.reads;
-    ok('an admin\'s team:main item with the rule sets it, and every device\'s pull says it as given', on.result.ok === true && told.every(x => x.status === 200 && J(x.body.lock) === J(rule)), J([on.result, told.map(x => [x.status, x.body.lock])]));
+    // (B5d review: the day of grace starts when the server first keeps a stricter rule, by its own clock, not at the `at`
+    // the admin's device signed, which may be a day old if it was set offline, or wrong if that device's clock is.)
+    const ruleAt = (l, at) => !!l && J({ ...l, at: 0 }) === J({ ...rule, at: 0 }) && Math.abs(l.at - at) < 60e3;
+    const stamp = org.now();
+    ok('an admin\'s team:main item with the rule sets it, and every device\'s pull says it as given', on.result.ok === true && told.every(x => x.status === 200 && J({ ...x.body.lock, at: 0 }) === J({ ...rule, at: 0 })), J([on.result, told.map(x => [x.status, x.body.lock])]));
+    ok('…with the day of grace from when the server took it (its own clock), not the `at` the admin\'s device signed long before', told.every(x => ruleAt(x.body.lock, stamp)), J(told.map(x => x.body.lock)));
     const bye = await oldSock.wait('bye', 3000);
     await sleep(200);
     ok('…and a socket opened by a Vdex before the rule is closed (bye `proto`)', !!bye && bye.code === 'proto' && !!oldSock.closed, J([bye, oldSock.closed]));
@@ -88,11 +93,18 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
     // A team:main write that names no rule keeps it; the admin turns it off.
     const keep = await ada.push('team:main', { id: 'main', name: 'Lock team, renamed', lock: rule });
     s = await syncOf(ada);
-    const kept = J(s.body.lock) === J(rule);
+    const kept = ruleAt(s.body.lock, stamp), was = s.body.lock;
+    await org.skew(3600e3);
+    const looser = { ...rule, max: 15, at: rule.at + 500 };
+    await ada.push('team:main', { id: 'main', name: 'Lock team', lock: looser }, { lock: looser });
+    s = await syncOf(ada);
+    const loose = J({ ...s.body.lock, at: 0 }) === J({ ...looser, at: 0 }) && s.body.lock.at === was.at;
     const stricter = { ...rule, max: 1, at: rule.at + 1000 };
     await ada.push('team:main', { id: 'main', name: 'Lock team', lock: stricter }, { lock: stricter });
     s = await syncOf(ada);
-    ok('a team:main write that names no rule leaves it as it was; a stricter one replaces it', keep.result.ok === true && kept && J(s.body.lock) === J(stricter), J([keep.result, s.body.lock]));
+    const strict = J({ ...s.body.lock, at: 0 }) === J({ ...stricter, at: 0 }) && Math.abs(s.body.lock.at - org.now()) < 60e3 && s.body.lock.at > was.at + 3000e3;
+    await org.skew(0);
+    ok('a team:main write that names no rule leaves it as it was; a looser one keeps when the grace began; a stricter one replaces it, its grace from the server\'s now', keep.result.ok === true && kept && loose && strict, J([keep.result, was, s.body.lock]));
     const off = await ada.push('team:main', { id: 'main', name: 'Lock team' }, { lock: { on: false } });
     delete bea.reads;
     const again = await syncOf(bea), write = await bea.push('booking:b1', { id: 'b1', title: 'Older again', date: '2027-01-10' });

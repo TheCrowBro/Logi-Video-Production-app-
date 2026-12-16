@@ -503,7 +503,7 @@ they wait for it to open.
   wait before Vdex locks (straight away, 1, 5, 15 minutes or 1 hour), the shortest PIN (4 to 12 digits, 6 unless
   changed) and whether a fingerprint, face or Windows Hello may unlock it (yes; only where the device ties Vdex's key
   to it; or the PIN only). A device that does not keep to it is told when it next opens the team and has a day to put
-  it right on the spot; after that the team is closed on that device until it does (the person's own Vdex still
+  it right on the spot (the day counts from when the rule reaches the server, so a rule set offline still gives a whole day); after that the team is closed on that device until it does (the person's own Vdex still
   opens), and while in the team Settings refuses a change the rule does not allow, with a sentence. While it is on, a
   device on an older Vdex is kept out of the team's data until it is updated (an admin's too). Each admin's and
   member's device says how its lock stands (lock on, after how long, PIN long enough, what unlocks it: never the PIN),

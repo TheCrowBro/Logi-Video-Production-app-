@@ -553,7 +553,8 @@ export const actKeyOk = a => !!a && typeof a === 'object' && Number.isSafeIntege
 //         (WebAuthn's PRF: js/lock.js mode 'prf'); 'off': the PIN only
 //   at    when the rule was last made stricter: a device that does not keep to it is told at once, and the team stays
 //         open on it for graceMs from then, after which the team is closed on that device (its own Vdex opens) until it
-//         keeps to it (js/org/devlock.js)
+//         keeps to it (js/org/devlock.js). The server stamps its own `at` (its clock, when it first keeps a stricter
+//         rule) and says that one; a device goes by the later of the two (B5d review: a rule set offline gets its day)
 // A device says how it stands (lock on, after how long, PIN long enough, biometrics) in its own `dev:` record (`lock`),
 // sealed for the team's admins and its own person's devices (a box per device, as a person's days: avail.js).
 // The server cannot see a device's lock: Vdex keeps to the rule on every device that runs a current Vdex, which a

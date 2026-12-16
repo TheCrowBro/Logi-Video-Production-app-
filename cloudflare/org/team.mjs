@@ -28,7 +28,7 @@ import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
 import { freelancerMay, fownForget, fownGive, FOWN_MAX } from './fown.mjs'; // what a freelancer may write (B4b)
 import { feedOps, feedForget } from './feeds.mjs'; // a person's own calendar feed (B4c, idea 17)
-import { LOCK_READS, lockOf, lockRule } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
+import { LOCK_READS, lockOf, lockRule, lockAt } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -931,7 +931,7 @@ export class Team {
         const c = (this.c += 1);
         this.sql.exec('INSERT OR REPLACE INTO recs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', it.s, it.k, it.ver, it.e, it.f, ct.length, c, t, ct);
         if (me.admin && it.s === 'team' && it.floor !== undefined && it.floor !== floor) { floor = this.fl = it.floor; this.put('floor', floor || null); } // (an admin's team:main names the level its rule needs: §15.15)
-        if (me.admin && it.s === 'team' && it.lock !== undefined) { const r = lockRule(it.lock); if (r && !this.lockNow()) locked = true; this.lk = r; this.put('lock', r); } // (an admin's team:main names the device lock rule: B5d, §15.21)
+        if (me.admin && it.s === 'team' && it.lock !== undefined) { const r = lockRule(it.lock); if (r) r.at = lockAt(this.lockNow(), r, t); if (r && !this.lockNow()) locked = true; this.lk = r; this.put('lock', r); } // (an admin's team:main names the device lock rule: B5d, §15.21; its day of grace from the server's clock as it first takes a stricter one, B5d review)
         if (me.admin && it.s === 'team' && typeof it.own === 'string' && me.st.members[it.own] && me.st.members[it.own].role === 'freelancer' && me.st.members[it.own].state !== 'gone') fownGive(this, it.k, it.own); // (an admin's write of a freelancer's days: theirs, B4b review)
         delta += ct.length - (cur ? cur.size : 0); scopes.add(it.s);
         results.push({ ok: true, c });

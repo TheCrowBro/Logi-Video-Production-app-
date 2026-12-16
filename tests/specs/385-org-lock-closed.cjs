@@ -25,9 +25,13 @@ const stir = d => d.page.evaluate(async () => { for (let i = 0; i < 3; i++) { O.
     await B.joinTeam(org, a, b, 'bea.lockclosed@example.com', ['bookings']);
     await pull(b);
     await b.page.evaluate(async () => { const s = await import('./js/org/shell.js'); await s.open(O.team); O.shell = s; O.lock = await import('./js/lock.js'); O.util = await import('./js/util.js'); });
-    await a.page.evaluate(async () => { const s = await import('./js/org/shell.js'); await s.open(O.team); await O.team.admin.deviceLock({ on: true, max: 5, pin: 6, bio: 'any' }); await O.settle(); });
+    // The admin sets the rule offline, say on a plane, and is online again 30 hours later: the day of grace starts when
+    // the server takes it, not when the admin's device wrote it.
+    await a.page.evaluate(async () => { const s = await import('./js/org/shell.js'); await s.open(O.team); const real = Date.now; Date.now = () => real.call(Date) - 30 * 3600e3; try { await O.team.admin.deviceLock({ on: true, max: 5, pin: 6, bio: 'any' }); } finally { Date.now = real; } await O.settle(); });
     await pull(b);
     await until(async () => b.page.evaluate(() => !!document.querySelector('.sheet')));
+    const grace = await b.page.evaluate(() => ({ shown: O.store.spaceShown() === O.team.id, sheets: [...document.querySelectorAll('.sheet-back')].map(s => s.textContent).join(' | '), at: O.team.lock.at, now: Date.now() }));
+    ok('a rule an admin set offline a day and more before it reached the server: this device still has its day of grace, from the server\'s time', grace.shown && /the team stays open here/.test(grace.sheets) && !/films is closed on this device/.test(grace.sheets) && Math.abs(grace.at - grace.now) < 120e3, grace);
     await b.page.evaluate(() => { const later = [...document.querySelectorAll('.sheet button')].find(x => x.textContent === 'Later'); later && later.click(); });
 
     // A day and an hour later on this device: closed.

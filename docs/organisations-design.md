@@ -4251,7 +4251,12 @@ Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a la
   `follow()` returns to the person's own Vdex) and a sheet says why with the same fix; once it keeps to the rule the
   team opens again. **Why a day:** someone mid-shoot when the admin turns it on is not shut out of the call sheet; a
   day is short enough that the rule means something, and the fix is one screen. A device that joins after the grace
-  has none. A rule made less strict keeps its `at`; one made stricter starts a new day. While in such a team, Settings
+  has none. A rule made less strict keeps its `at`; one made stricter starts a new day. **The day runs from the server's
+  clock** (review): the server stamps its own `at` when it first keeps a stricter rule (`op_push`, `lockAt` against the
+  rule it held) and says that one in each sync; a device goes by the later of it and the `at` the admin's device signed.
+  So a rule set offline (on a plane, sent a day later) or on an admin's clock that runs behind still gives every device
+  its whole day. Each device then counts against its own clock, which on a phone or computer kept by the network is
+  right to a few seconds. While in such a team, Settings
   → Security refuses a change the rule does not allow (a longer wait, a shorter PIN, biometrics it does not allow,
   removing the PIN) with a sentence (`logiHook('lock-set')`, answered by the shell), and says the team's rule
   (`logiHook('lock-note')`). A change made outside Settings closes the team at once (no new grace).
