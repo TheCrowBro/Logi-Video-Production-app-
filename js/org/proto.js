@@ -74,6 +74,10 @@ export const ROUTES = freeze({
   end: '/t/:t/end',                     // POST  admin: delete the team
   feed: '/t/:t/feed',                   // GET   this member's calendar feed: on or off; POST { do: 'on' | 'renew' | 'put' | 'off' } (B4c, idea 17)
   cal: '/cal/:t/:k',                    // GET   a member's calendar feed, for a calendar app: text the member's own device wrote, by its secret address (B4c)
+  clinks: '/t/:t/clinks',               // GET   the team's client links (admins: all; others: their own); POST { do: 'make' | 'put' | 'revoke' } (B5a, idea 18)
+  clinkFile: '/t/:t/clinks/:cid/:i',   // PUT   one file of a client link, sealed under the link's key on the maker's device (B5a)
+  client: '/c/:t/:cid',                 // GET   a client link's sealed snapshot, for the client page (X-Vdex-Proof: proof the link's key is held; B5a)
+  clientFile: '/c/:t/:cid/:i',          // GET   one of its sealed files (B5a)
 });
 export const route = (name, params = {}) => PREFIX + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => encodeURIComponent(String(params[k])));
 // What the service worker and the Worker's asset rule leave to the server (tools/site-files.mjs WORKER_ROUTES).
@@ -239,6 +243,19 @@ export const RATES = freeze({ what: ['role', 'gear', 'cat'], units: ['day', 'hal
 // on the team's server: at most `bytes`, `putsDay` writes a day; the server serves it `getsHour` and `getsDay` times
 // per feed, and a requester that asks for addresses that are no feed is stopped after `missesHour` in an hour.
 export const FEED = freeze({ key: 43, bytes: 256 * 1024, putsDay: 48, getsHour: 60, getsDay: 600, missesHour: 20, events: 1000, fields: ['title', 'place', 'call', 'notes', 'holds'] });
+// Client share links (B5a, idea 18: js/org/clinks.js, js/org/clinks-ui.js, js/org/client-page.js, client.html,
+// cloudflare/org/clinks.mjs; docs/organisations-design.md §15.18). A read-only page for someone outside the team: the
+// maker's device seals a snapshot of one booking (what they ticked: `parts`) under a key that lives only in the link's
+// #fragment; the server keeps the sealed snapshot under a random `id` (22 b64u characters, 128 bits) and serves it only
+// to a request that proves it holds the key (`proof`). `days` by default, `maxDays` at most; a passcode (at least
+// `passMin` characters) is stretched with PBKDF2 (`pbkdf` rounds) into the key, and the server lets `triesHour` and
+// `triesDay` wrong proofs a link. A snapshot is at most `snapBytes` sealed; at most `files` files of `fileBytes` each and
+// `linkBytes` in all a link (counted in the team's files). At most `perTeam` live links a team and `perBooking` a
+// booking; a link is written at most `putsDay` times a day; read at most `getsHour` and `getsDay` times; a requester
+// that asks for links that are none is stopped after `missesHour` in an hour. `metaSealed`: what the maker's devices
+// keep of a link (its key, what it shows), sealed to them. `keepEvery`: how often a kept-up-to-date link is looked at.
+export const CLINK = freeze({ id: 22, key: 43, days: 30, maxDays: 180, passMin: 6, pbkdf: 310000, snapBytes: 512 * 1024, files: 10, fileBytes: 25 * 1024 * 1024, linkBytes: 100 * 1024 * 1024, perTeam: 50, perBooking: 5, putsDay: 48, getsHour: 120, getsDay: 1000, missesHour: 20, triesHour: 5, triesDay: 20, metaSealed: 16 * 1024, keepEvery: 10 * 60e3,
+  parts: ['schedule', 'location', 'crew', 'contacts', 'callsheet', 'deliverables', 'notes', 'files', 'money'] });
 // Chat rooms (§9.1). The general room is sealed with the team key; a booking's room with the bookings key.
 export const ROOM_GENERAL = 'g';
 export const roomOfBooking = blind => 'b.' + blind;       // blind: the booking record's server key (§8.3)
@@ -456,6 +473,7 @@ export const ERR = freeze({
   banned: 403, // the weekly licence check (§10.13): this sign-in may not sign in to any team until the owner lifts it
   clock: 409, // a signed choice dated too far from the server's clock (the team's calendar-links switch): the device's clock is wrong
   'feeds-off': 409, // the team's admin turned calendar links off for the whole team: no feed is turned on or written (B4c, owner's decision)
+  'links-full': 409, // the team (or the booking) has as many live client links as it may (B5a: CLINK.perTeam, perBooking)
   'digest-off': 409, // the email summary is switched off for now (ORG_DIGESTS_PER_DAY 0): it cannot be turned on (B1, idea 19)
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).

@@ -1,0 +1,127 @@
+// Vdex for Organisations, client share links on the server (B5a, idea 18; docs/organisations-design.md §15.18): an admin
+// or a member with Bookings makes one (Money only with Money; freelancers and guests none, nor members without Bookings);
+// the server keeps only the sealed snapshot, a hash of the link's proof and what the list shows; the client page reads it
+// only with the proof, with no-store, noindex and no-referrer; a passcode's wrong tries are counted per link and then
+// stopped; reads are limited per link and misses per requester; the maker writes it again (same address), the maker or
+// an admin revokes it (files and all, at once); it ends on its day; its maker's removal deletes it; a read-only team's
+// links are frozen; caps a team and a booking; files count against the team's storage. Real routes of the real Worker.
+const path = require('path');
+const crypto = require('crypto');
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
+const REPO = path.resolve(__dirname, '../..');
+const ROOT = process.env.VDEX_ROOT || REPO;
+const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const J = v => String(JSON.stringify(v)).slice(0, 700);
+const ROOMY = { authStartMs: 0, codesPerRequesterDay: 500, startCodesPerRequesterDay: 500, codesPerTrialTeamDay: 500, codesPerAddressDay: 100, codesPerAddressHour: 100, openPerMinute: 5000, openPerDay: 50000, deviceBurst: 5000, clinkPerTeam: 5, clinkPerBooking: 2, clinkTriesHour: 3, clinkGetsHour: 6, clinkMissesHour: 5, clinkPutsDay: 4 };
+const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' };
+const b64 = buf => Buffer.from(buf).toString('base64url');
+const rid = () => b64(crypto.randomBytes(16));
+const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proof v1\n' + proof).digest());
+const ROOM = 'b.' + 'R'.repeat(22), ROOM2 = 'b.' + 'S'.repeat(22);
+
+(async () => {
+  let org = null;
+  try {
+    org = await startOrg({ root: ROOT, publish: true, vars: VARS, limits: ROOMY });
+    const ada = await org.person('ada.cl@example.com'); await ada.signIn('start');
+    let r = await ada.startTeam(); if (r.status !== 201) throw new Error('no team ' + J(r.body));
+    const T = '/t/' + ada.tid;
+    const member = async (email, pages) => { const inv = await ada.invite(email, pages, { mail: false }), p = await org.person(email); await p.signIn('join'); await p.join(ada.tid, inv.mid); await ada.sync(); await ada.admit(p.req, 'admin'); await p.joined(); await p.sync(); return p; };
+    const bea = await member('bea.cl@example.com', ['bookings']), cy = await member('cy.cl@example.com', ['crew']), dee = await member('dee.cl@example.com', ['bookings', 'money']);
+    const link = (o = {}) => { const proof = o.proof || b64(crypto.randomBytes(32)), cid = o.cid || rid(); return { proof, cid, body: { do: 'make', cid, ph: ph(proof), pass: !!o.pass, money: !!o.money, parts: o.parts || ['schedule', 'location', ...(o.money ? ['money'] : []), ...(o.fsizes && o.fsizes.length ? ['files'] : [])], room: o.room === undefined ? ROOM : o.room, exp: org.now() + (o.days || 30) * 86400e3, ct: o.ct || 'SEALED-' + 'x'.repeat(200), mk: 'MK-sealed', fsizes: o.fsizes || [] } }; };
+    const read = (l, proof = l.proof, ip = '10.66.0.' + (1 + Math.floor(Math.random() * 200)), i) => org.fetch('/org/c/' + ada.tid + '/' + l.cid + (i === undefined ? '' : '/' + i), { ip, headers: proof === null ? {} : { 'X-Vdex-Proof': proof }, raw: i !== undefined });
+
+    /* ---- making ---- */
+    const L1 = link();
+    r = await bea.api('POST', T + '/clinks', L1.body);
+    ok('a member with Bookings makes a client link', r.status === 200 && r.body.link && r.body.link.cid === L1.cid && r.body.link.views === 0 && r.body.link.mk === 'MK-sealed', J(r));
+    const peek = await org.peek({ team: ada.tid });
+    ok('the server keeps the sealed snapshot and a hash of the proof, never the proof', peek.count.clinks === 1 && !JSON.stringify(peek).includes(L1.proof), J(peek.count));
+    const lst = await ada.api('GET', T + '/clinks');
+    ok('an admin lists every link: who, when, what it shows, when it ends, views; not the maker\'s sealed note', lst.status === 200 && lst.body.links.length === 1 && lst.body.links[0].mid === bea.mid && J(lst.body.links[0].parts) === '["schedule","location"]' && lst.body.links[0].mk === undefined && lst.body.links[0].ct === undefined, J(lst));
+    const noBook = await cy.api('POST', T + '/clinks', link().body), noBookList = await cy.api('GET', T + '/clinks');
+    ok('a member without Bookings makes none and lists none', noBook.status === 403 && noBookList.status === 403, J([noBook, noBookList.status]));
+    const noMoney = await bea.api('POST', T + '/clinks', link({ money: true }).body), withMoney = await dee.api('POST', T + '/clinks', link({ money: true, room: ROOM2 }).body);
+    ok('Money only by someone who holds Money', noMoney.status === 403 && withMoney.status === 200, J([noMoney, withMoney.status]));
+    const bad = await Promise.all([link({ days: 500 }).body, { ...link().body, parts: ['schedule', 'secrets'] }, { ...link().body, money: true }, { ...link().body, extra: 1 }, { ...link().body, cid: 'short' }, { ...link().body, fsizes: [100] }].map(b => bea.api('POST', T + '/clinks', b)));
+    ok('refused: an end past the most days, a part that is none, money not ticked, a field that is none, a bad id, files not ticked', bad.every(x => x.status === 400), J(bad.map(x => x.status)));
+    const dup = await bea.api('POST', T + '/clinks', { ...link().body, cid: L1.cid });
+    ok('an id already taken is refused (conflict)', dup.status === 409, J(dup));
+
+    /* ---- reading ---- */
+    const none = await read(L1, null), wrong = await read(L1, b64(crypto.randomBytes(32))), good = await read(L1);
+    ok('without the proof, or with a wrong one: not-found', none.status === 404 && wrong.status === 404 && wrong.body.error === 'not-found', J([none, wrong]));
+    ok('with the proof: the sealed snapshot, no-store, noindex, no-referrer, nosniff, framed by no one', good.status === 200 && good.body.ct === L1.body.ct && /no-store/.test(good.headers.get('cache-control')) && /noindex/.test(good.headers.get('x-robots-tag')) && good.headers.get('referrer-policy') === 'no-referrer' && good.headers.get('x-content-type-options') === 'nosniff' && /frame-ancestors 'none'/.test(good.headers.get('content-security-policy')), J([good.status, [...good.headers]]));
+    const counted = (await ada.api('GET', T + '/clinks')).body.links.find(l => l.cid === L1.cid);
+    ok('a read is counted: a number, nothing about who', counted.views === 1 && !/10\.66/.test(JSON.stringify(await org.peek({ team: ada.tid }))), J(counted));
+    let last = null; for (let i = 0; i < 6; i++) last = await read(L1);
+    ok('a link is read at most so many times an hour, whoever asks (busy)', last.status === 429, last.status);
+    let miss = null; for (let i = 0; i < 6; i++) miss = await read({ cid: rid() }, b64(crypto.randomBytes(32)), '10.67.0.1');
+    ok('a requester whose proofs open nothing is stopped after a few in an hour', miss.status === 429, miss.status);
+
+    /* ---- a passcode: tries counted per link, then none ---- */
+    const P = link({ pass: true, room: '' }); await bea.api('POST', T + '/clinks', P.body);
+    const tries = []; for (let i = 0; i < 3; i++) tries.push((await read(P, b64(crypto.randomBytes(32)), '10.68.' + i + '.1')).status);
+    const after = await read(P, P.proof, '10.68.9.1');
+    ok('a wrong passcode is answered as any wrong proof (not-found); after the hour\'s tries even the right one waits (busy), whoever asks', tries.every(s => s === 404) && after.status === 429 && after.body.retry > 0, J([tries, after]));
+    await org.skew(3600e3 + 1000); for (const p of [ada, bea, cy, dee]) await p.signIn('join');
+    const later = await read(P, P.proof, '10.68.10.1');
+    ok('…and opens again the next hour', later.status === 200, later.status);
+
+    /* ---- caps ---- */
+    const L3 = link(), L4 = link();
+    const third = await bea.api('POST', T + '/clinks', L3.body), fourthBooking = await bea.api('POST', T + '/clinks', L4.body);
+    ok('at most so many links a booking (links-full)', third.status === 200 && fourthBooking.status === 409 && fourthBooking.body.error === 'links-full' && fourthBooking.body.why === 'booking', J([third.status, fourthBooking]));
+    const fifthOk = await bea.api('POST', T + '/clinks', link({ room: '' }).body), fifth = await bea.api('POST', T + '/clinks', link({ room: '' }).body);
+    ok('…and so many a team', fifthOk.status === 200 && fifth.status === 409 && fifth.body.why === 'team', J(fifth));
+
+    /* ---- writing it again, revoking ---- */
+    const putBody = { ...L1.body, do: 'put', ct: 'SEALED-NEW', mk: 'MK2' }; delete putBody.ph; delete putBody.pass;
+    const notMine = await ada.api('POST', T + '/clinks', putBody), mine = await bea.api('POST', T + '/clinks', putBody), now1 = await read(L1, L1.proof, '10.69.0.1');
+    ok('only its maker writes it again; the same address then serves the new snapshot', notMine.status === 403 && mine.status === 200 && now1.status === 200 && now1.body.ct === 'SEALED-NEW', J([notMine.status, mine, now1.status]));
+    const passChange = await bea.api('POST', T + '/clinks', { ...putBody, ph: ph('x'.repeat(43)) });
+    ok('a link\'s proof (its passcode) is its own: changing it needs a new link', passChange.status === 400, J(passChange));
+    const revCy = await cy.api('POST', T + '/clinks', { do: 'revoke', cid: L3.cid }), revAdmin = await ada.api('POST', T + '/clinks', { do: 'revoke', cid: L3.cid });
+    ok('a member who did not make it cannot revoke it; an admin can, at once', revCy.status === 403 && revAdmin.status === 200 && (await read(L3, L3.proof, '10.69.0.2')).status === 404, J([revCy.status, revAdmin.status]));
+
+    /* ---- files ---- */
+    await bea.api('POST', T + '/clinks', { do: 'revoke', cid: L1.cid }); await bea.api('POST', T + '/clinks', { do: 'revoke', cid: P.cid });
+    const F = link({ fsizes: [100, 50], room: '' }); const fm = await bea.api('POST', T + '/clinks', F.body);
+    const u0 = (await org.peek({ team: ada.tid })).usage.files;
+    const badSize = await bea.api('PUT', T + '/clinks/' + F.cid + '/0', Buffer.alloc(99, 1), { headers: { 'Content-Type': 'application/octet-stream' } });
+    const notMaker = await ada.api('PUT', T + '/clinks/' + F.cid + '/0', Buffer.alloc(100, 1), { headers: { 'Content-Type': 'application/octet-stream' } });
+    const put0 = await bea.api('PUT', T + '/clinks/' + F.cid + '/0', Buffer.alloc(100, 7), { headers: { 'Content-Type': 'application/octet-stream' } });
+    ok('a file goes in only from its maker, at the size the link names', fm.status === 200 && badSize.status === 400 && notMaker.status === 403 && put0.status === 200, J([fm.status, badSize, notMaker.status, put0]));
+    const u1 = (await org.peek({ team: ada.tid })).usage.files;
+    ok('its bytes count against the team\'s storage', u1 - u0 === 100, J([u0, u1]));
+    const f0 = await read(F, F.proof, '10.70.0.1', 0), f1 = await read(F, F.proof, '10.70.0.2', 1), fWrong = await read(F, b64(crypto.randomBytes(32)), '10.70.0.3', 0);
+    ok('the client page reads it with the proof: bytes as sent, as an attachment of no type; one not sent yet, or without the proof, is not-found', f0.status === 200 && Buffer.compare(f0.body, Buffer.alloc(100, 7)) === 0 && f0.headers.get('content-type') === 'application/octet-stream' && /attachment/.test(f0.headers.get('content-disposition')) && f1.status === 404 && fWrong.status === 404, J([f0.status, [...f0.headers], f1.status, fWrong.status]));
+    const keysOf = async () => (await org.fetch('/_test/bucket?prefix=' + encodeURIComponent('t/' + ada.tid + '/cl/'))).body;
+    const before = await keysOf();
+    await bea.api('POST', T + '/clinks', { do: 'revoke', cid: F.cid }); await new Promise(res => setTimeout(res, 300));
+    const afterRev = await keysOf(), u2 = (await org.peek({ team: ada.tid })).usage.files;
+    ok('revoked: its files leave the bucket and the team\'s storage', J(before).includes(F.cid) && !J(afterRev).includes(F.cid) && u2 === u0, J([before, afterRev, u2, u0]));
+
+    /* ---- the end of a link, its maker, a read-only team ---- */
+    const E = link({ days: 2, room: '' }); await bea.api('POST', T + '/clinks', E.body);
+    const R = link({ room: '' }); await bea.api('POST', T + '/clinks', R.body);
+    await org.hooks({ mayWrite: 'read-only' });
+    const frozenMake = await dee.api('POST', T + '/clinks', link({ room: '' }).body), frozenRead = await read(R, R.proof, '10.71.0.1'), frozenRevoke = await dee.api('GET', T + '/clinks');
+    ok('a read-only team: no link made or written, but its links are still served (frozen)', frozenMake.status === 402 && frozenRead.status === 200 && frozenRevoke.status === 200, J([frozenMake, frozenRead.status]));
+    await org.hooks({ reset: true });
+    await org.skew(3 * 86400e3); for (const p of [ada, bea, cy, dee]) await p.signIn('join');
+    const ended = await read(E, E.proof, '10.71.0.2');
+    ok('a link past its end is not served, and goes', ended.status === 404 && !(await ada.api('GET', T + '/clinks')).body.links.some(l => l.cid === E.cid), ended.status);
+    const had = (await org.peek({ team: ada.tid })).count.clinks;
+    await ada.sync(); const rm = await ada.post('remove', { mid: bea.mid });
+    const left = await org.peek({ team: ada.tid });   // (before anything reads or lists them: deleted with the removal itself)
+    const gone = await read(R, R.proof, '10.71.0.3');
+    ok('its maker removed from the team: their links are deleted with them, at once', rm.status === 200 && had === 3 && left.count.clinks === 1 && gone.status === 404 && !(await ada.api('GET', T + '/clinks')).body.links.some(l => l.mid === bea.mid), J([rm.status, had, left.count.clinks, gone.status]));
+    const off = await startOrg({ root: ROOT, vars: {} }), dark = await off.fetch('/org/c/' + ada.tid + '/' + R.cid, { headers: { 'X-Vdex-Proof': R.proof } }); await off.stop();
+    ok('with ORG unset, the address answers 503 not-ready like every /org address', dark.status === 503, dark.status);
+  } catch (err) {
+    console.log('FAIL the spec crashed — ' + ((err && err.stack) || err));
+  } finally {
+    if (org) await org.stop();
+  }
+})();
