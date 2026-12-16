@@ -696,6 +696,16 @@ they wait for it to open.
     rate in Finance settings first. A shoot's figures show in its own currency, and amounts with no exchange rate are kept
     apart rather than added in. Alerts at 80% and over appear only on admins' and leads' own devices, whether or not Team Budget is open: no email.
   (Privacy notice: claims, gear-wishes, tb-managers.)
+- **Each shoot day's chat** (track B5b; design §15.19). A booking over more than one day (and each booking of a project)
+  has, under its Chat button and on its call sheet, **Each day's chat**: a button for each day ("Chat for Day 2, Tue 12
+  Jan") with its unread count, opening a chat with that day's call time, place and weather pinned at the top (read from
+  the booking on the device). The admin and members with Bookings and Crew choose **Who is on each day…**; a day that
+  names nobody has the booking's whole crew. A freelancer sees and writes only the chats of their days (their Shared
+  with you card lists them); a guest reads every day's. Taking a freelancer off a day changes the Bookings key, as
+  taking a booking away does. Moving the shoot keeps each day's chat with its day; a day taken off the booking keeps
+  its chat to read, and it goes into the booking's archive copy (`days/` in the zip) when the booking is archived. At
+  most 60 day chats a booking. Older Vdex shows none of them and is not disturbed by them. (Privacy notice: t-dayshares,
+  unit-days.)
 - **Deadlines fall at noon UTC on the day after the date an email names**, so nobody anywhere loses a day.
 - **A team started after its free trial was used, and never paid for, is deleted after 14 days**, with one email 3
   days before. The six months of read-only are for teams that were really used.

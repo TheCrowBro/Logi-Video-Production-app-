@@ -1151,7 +1151,8 @@ export class Team {
     this.state.storage.transactionSync(() => {
       for (const r of all) text += (this.one('SELECT COALESCE(SUM(size), 0) AS n FROM msgs WHERE room = ?', r) || { n: 0 }).n;
       for (const fid of fids) files += this.forgetFile(fid);
-      for (const r of all) { this.sql.exec('DELETE FROM msgs WHERE room = ?', r); this.sql.exec('DELETE FROM reads WHERE room = ?', r); this.sql.exec('DELETE FROM unread WHERE room = ?', r); }   // (the room's row stays, with its number: see archived())
+      this.sql.exec('DELETE FROM msgs WHERE room = ?', room); this.sql.exec('DELETE FROM reads WHERE room = ?', room); this.sql.exec('DELETE FROM unread WHERE room = ?', room);   // (the room's row stays, with its number: see archived())
+      for (const r of all.slice(1)) { this.sql.exec('DELETE FROM msgs WHERE room = ?', r); this.sql.exec('DELETE FROM reads WHERE room = ?', r); this.sql.exec('DELETE FROM unread WHERE room = ?', r); }   // (and its shoot days' rooms, B5b)
       this.sql.exec('INSERT OR REPLACE INTO arch VALUES (?, ?, ?, ?)', b.k, b.how, b.size, t);
       keepNotes(this, b.k, b.keys, t);
     });
@@ -1215,6 +1216,7 @@ export class Team {
     forgetChecks(this); // what the weekly licence check kept
     this.actForget(); // the activity log (activity.mjs)
     feedForget(this); // every calendar feed (B4c: feeds.mjs)
+    this.unitForget(); // its shoot days' shares (B5b: unit.mjs)
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });

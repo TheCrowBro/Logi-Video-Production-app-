@@ -51,6 +51,8 @@ export const unitOps = {
     for (const r of had) if (!now.includes(r) && !this.one('SELECT 1 AS x FROM dayshares WHERE mid = ? AND room = ?', mid, r)) { this.sql.exec('DELETE FROM reads WHERE mid = ? AND room = ?', mid, r); this.sql.exec('DELETE FROM unread WHERE mid = ? AND room = ?', mid, r); }
   },
   unitDrop(mid) { this.unitTables(); this.sql.exec('DELETE FROM dayshares WHERE mid = ?', mid); },
+  // The team is deleted: every share's days go with the shares (team.mjs destroy).
+  unitForget() { this.unitTables(); this.sql.exec('DELETE FROM dayshares'); },
   // The days of every share, for the admin's list (shares all=1): 'mid|id' → [room…].
   unitAll() { this.unitTables(); const out = new Map(); for (const r of this.all('SELECT mid, id, room FROM dayshares')) { const k = r.mid + '|' + r.id; if (!out.has(k)) out.set(k, []); out.get(k).push(r.room); } return out; },
   // A day room's first message or upload: refused past `unitRooms` day rooms for its booking.
