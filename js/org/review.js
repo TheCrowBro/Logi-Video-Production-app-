@@ -76,7 +76,7 @@ export async function reviewCopy(file, { level = 'standard', signal = null, onPr
     if (acfg) { sound = 'encoded'; acfg.dc = dc; }
   }
 
-  let err = null, vDesc = null, aDesc = null, keyAt = -Infinity, pending = 0, lastTs = 0;
+  let err = null, vDesc = null, aDesc = null, keyAt = -Infinity, pending = 0, lastTs = 0, made = 0;
   const stopIf = () => { if (err) throw err; if (signal && signal.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError'); };
   const canvas = new OffscreenCanvas(w, h), g = canvas.getContext('2d', { alpha: false });
   g.imageSmoothingQuality = 'high';
@@ -103,7 +103,7 @@ export async function reviewCopy(file, { level = 'standard', signal = null, onPr
         g.drawImage(frame, 0, 0, turned ? h : w, turned ? w : h);
         const ts = frame.timestamp, vf = new VideoFrame(canvas, { timestamp: ts, duration: frame.duration || undefined });
         const key = ts - keyAt >= KEY_EVERY; if (key) keyAt = ts;
-        enc.encode(vf, { keyFrame: key }); vf.close();
+        enc.encode(vf, { keyFrame: key }); vf.close(); made++;
         lastTs = ts;
       } catch (e) { err = err || new VideoError('codec', e && e.message); } finally { frame.close(); }
     },
@@ -141,9 +141,19 @@ export async function reviewCopy(file, { level = 'standard', signal = null, onPr
   if (writer.a && writer.a.kind === 'aac' && aDesc && !aOut) writer.a.description = aDesc;
   const blob = writer.finish();
   if (blob.size >= file.size) fail('not-smaller', 'The review copy would not be smaller than the original.');
+  await checkCopy(W, blob, { w, h, made, secs: src.duration });
   if (onProgress) onProgress(1);
   const name = String(file.name || 'video').replace(/\.[A-Za-z0-9]{2,5}$/, '') + (mp4 ? '.mp4' : '.webm');
   return { blob: new File([blob], name, { type: mp4 ? 'video/mp4' : 'video/webm' }), name, type: mp4 ? 'video/mp4' : 'video/webm', w, h, secs: Math.round(secs * 10) / 10, sound };
+}
+// The finished copy, read back as any player would: its picture at the size made, every frame encoded in it, and as
+// long as the clip (within half a second, or 5 %). A copy that is not is never sent ('codec': the original goes).
+async function checkCopy(W, blob, { w, h, made, secs }) {
+  let back = null, n = 0; try { back = await W.read(blob); } catch { /* checked below */ }
+  const v = back && back.video;
+  if (v) { if (v.n >= 0) n = v.n; else { try { for await (const s of back.samples()) if (s.track === 'video') n++; } catch { n = -1; } } }
+  if (!v || v.width !== w || v.height !== h || !made || n !== made || (secs > 0 && !(Math.abs(back.duration - secs) <= Math.max(0.5, secs * 0.05))))
+    fail('codec', 'The review copy did not read back as it should.');
 }
 function opusHead(ch, pre = 312) { const h = new Uint8Array(19); h.set([79, 112, 117, 115, 72, 101, 97, 100, 1, ch]); const v = new DataView(h.buffer); v.setUint16(10, pre, true); v.setUint32(12, 48000, true); return h; }
 // The person is told in these words why a video went as filmed, or without its sound (§15.20).

@@ -4271,8 +4271,9 @@ the person chose it (the job keeps `review`).
   (AAC, else Opus at 48 kHz), else left out and the sender told (`sound: 'dropped'`).
 - Bounded: the decoder and encoder queues are kept at a few frames (the page stays responsive: spec 374 measures it),
   each frame is closed as soon as it is drawn, and the writers keep what they write as Blobs of a few MiB. It stops on
-  `signal` (Stop and discard), stops as soon as the copy outgrows the original or 200 MiB (`not-smaller`), and checks
-  the finished file again. Errors are `VideoError`s: `unsupported`, `container`, `codec`, `too-long`, `not-smaller`.
+  `signal` (Stop and discard), stops as soon as the copy outgrows the original or 200 MiB (`not-smaller`), and reads
+  the finished file back (`checkCopy()`: its picture at the size made, every frame encoded in it, as long as the clip
+  within half a second or 5 %); a copy that is not is never sent (`codec`: the original goes). Errors are `VideoError`s: `unsupported`, `container`, `codec`, `too-long`, `not-smaller`.
 - In the chat (`chat.js reviewOf()`): the job's line says *Making a review copy of … · n%*. Where no copy can be made
   or it would not be smaller, the original goes and the sender is told why (`review.WHY`). A video over 200 MiB, which
   cannot go as filmed, is taken into a message only where this device can make a copy, and then only as one; if none

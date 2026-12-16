@@ -107,6 +107,13 @@ const gridLike = (a, b, d = 40) => !!a && !!b && a.length === 16 && a.filter((c,
   r = await pg.evaluate(async () => { const f = await make({ codec: 'avc', w: 2560, h: 1440, secs: 2, fps: 30, bitrate: 20e6 }), c = new AbortController(); const p = R.reviewCopy(f, { signal: c.signal, onProgress: x => { if (x > 0.2) c.abort(); } }); try { await p; return 'finished'; } catch (e) { return e.name; } });
   ok('it stops when the person stops it', r === 'AbortError', r);
   r = await pg.evaluate(async () => {
+    // an encoder that loses some of its frames: the copy is read back before it is used, and this one is not whole
+    const f = await make({ codec: 'avc', w: 1280, h: 720, secs: 2, fps: 15, bitrate: 8e6, audio: false }), VE = window.VideoEncoder;
+    window.VideoEncoder = class extends VE { constructor(o) { let i = 0; super({ ...o, output: (c, m) => { if (c.type !== 'key' && ++i % 4 === 0) return; o.output(c, m); } }); } };
+    try { await R.reviewCopy(f); return 'made'; } catch (e) { return e.code; } finally { window.VideoEncoder = VE; }
+  });
+  ok('the finished copy is read back before it is used: one missing frames is refused (codec), so the original goes', r === 'codec', r);
+  r = await pg.evaluate(async () => {
     const f = await make({ codec: 'avc', w: 640, h: 360, secs: 1, audio: false }), u = new Uint8Array(await f.arrayBuffer());
     for (let i = 0; i + 4 < u.length; i++) if (u[i] === 0x61 && u[i + 1] === 0x76 && u[i + 2] === 0x63 && u[i + 3] === 0x43) { u[i + 1] = 0x77; u[i - 4] = u[i - 4]; break; }   // avcC → awcC: a codec description this device has never seen
     const codec = await copy(new File([u], 'x.mp4')), junk = await copy(new File([crypto.getRandomValues(new Uint8Array(5000))], 'junk.mp4'));
