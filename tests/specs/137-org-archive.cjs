@@ -18,7 +18,7 @@
 // member every record, message and file they can read, with a README that says what importing team.json replaces.
 // ORG137=<letters> runs some groups only (z: the zip writer; a: Archive now; b: Save to this device; c: Download
 // everything; d: what must not happen, and what goes wrong; e: 320 px at Extra large, and desktop width; f: a file
-// that does not open).
+// that does not open; u: a booking's shoot days' chats go into its copy, B5b).
 const { chromium } = require('playwright');
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
 const { execFileSync } = require('child_process');
@@ -927,11 +927,49 @@ async function layoutGroup(browser, org) {
   for (const d of [a, b]) await d.ctx.close();
 }
 
+/* ============================== u: the shoot days' chats (B5b, idea 12; §15.19) ============================== */
+// The server deletes a booking's shoot days' chats with its own (cloudflare/org/team.mjs op_archive), so the copy holds
+// them: days/<day>.json and their files under files/days/<day>/, every byte; the README says so; Download everything
+// names a day's chat by its booking and day.
+async function unitGroup(browser, org) {
+  const t = await team(browser, org, 'u'), { a, b, tid, room } = t, day2 = room + '.d2';
+  const dates = await a.page.evaluate(() => [O.day(-400), O.day(-399)]);
+  await b.page.evaluate(async ([r, f]) => { await O.send(r, 'TEAM-SECRET day two wrap', f); }, [day2, [FILES[0]]]);
+  await even(a, b);
+  await a.page.evaluate(() => { O.opts = undefined; return O.shell(); });
+  await until(async () => { const c = await card(a); return c && c.count === '2 bookings are ready to archive.'; });
+  const peek0 = await org.peek({ team: tid });
+  a.downloads.length = 0;
+  await press(a, 'Save to this device');
+  await until(async () => (await card(a)).ask, 60000);
+  const got = await saved(a, 2), zip = got.find(x => /harbour shoot\.zip$/.test(x.name)), z = zip ? unzipAll(zip.bytes) : null;
+  const dayJson = z && z.files['days/Day 2 ' + dates[1] + '.json'] ? JSON.parse(z.files['days/Day 2 ' + dates[1] + '.json']) : null;
+  ok('the copy of a booking holds its shoot days\' chats: days/Day 2 <date>.json with the day\'s messages', z && opens(z) && dayJson && dayJson.messages.length === 1 && dayJson.messages[0].text === 'TEAM-SECRET day two wrap', z && [z.names, dayJson]);
+  ok('…and the day\'s files, byte for byte, under files/days/', z && sameFiles(z, ['files/days/Day 2 ' + dates[1] + '/1-TEAM-SECRET harbour.jpg'], [FILES[0]]) && dayJson.messages[0].files[0] === 'files/days/Day 2 ' + dates[1] + '/1-TEAM-SECRET harbour.jpg', z && [z.names, dayJson && dayJson.messages[0]]);
+  ok('…while the booking\'s own chat stays as it was, and the README names days/', z && JSON.parse(z.files['chat.json']).messages.length === 5 && /days\/ +Each shoot day’s chat/.test(String(z.files['README.txt'])), z && String(z.files['README.txt']));
+  await tap(a, 'Yes, delete them from the team');
+  await until(async () => { const c = await card(a); return c && c.done; }, 30000);
+  const peek = await org.peek({ team: tid });
+  ok('confirmed, the day\'s chat goes from the server with the booking\'s (messages and files)', peek.count.files === 0 && peek.count.msgs === peek0.count.msgs - 6, [peek0.count, peek.count]);
+  // Download everything names a day's chat by its booking and day (here, a booking still on the lists)
+  await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'now2', title: 'TEAM-SECRET two day job', date: O.day(5), endDate: O.day(6), status: 'Confirmed', crew: [], gear: [], kits: [] }); await O.settle(); });
+  const d2 = await a.page.evaluate(() => O.roomOf('now2') + '.d2');
+  await a.page.evaluate(r => O.say(r, 'TEAM-SECRET day two of the job'), d2);
+  a.downloads.length = 0;
+  await press(a, 'Download everything', '#org-stub-all');
+  await until(async () => { const s = await sheetOf(a); return s && (s.done || s.bad); }, 60000);
+  await until(async () => a.downloads.length > 0 && a.downloads.every(x => x.done), 30000);
+  const all = a.downloads.map(x => unzipAll(fs.readFileSync(x.path))), names = all.flatMap(x => x.names).filter(n => n.startsWith('chats/'));
+  ok('Download everything names a shoot day\'s chat by its booking and day', names.some(n => /^chats\/.*TEAM-SECRET two day job – Day 2, .*\.json$/.test(n)) && !names.some(n => /deleted/.test(n)), names);
+  ok('no error was written on either screen (shoot days)', a.errors.length === 0 && b.errors.length === 0, [a.errors, b.errors]);
+  for (const d of [a, b]) await d.ctx.close();
+}
+
 (async () => {
   let browser = null, org = null;
   try {
     if (want('z')) await zipGroup();
-    if (['a', 'b', 'c', 'd', 'e', 'f'].some(want)) {
+    if (['a', 'b', 'c', 'd', 'e', 'f', 'u'].some(want)) {
       browser = await chromium.launch();
       org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' }, limits: LIMITS });
       if (want('a')) await driveGroup(browser, org);
@@ -940,6 +978,7 @@ async function layoutGroup(browser, org) {
       if (want('d')) await rulesGroup(browser, org);
       if (want('e')) await layoutGroup(browser, org);
       if (want('f')) await unopenedGroup(browser, org);
+      if (want('u')) await unitGroup(browser, org);
     }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (org) await org.stop(); if (browser) await browser.close();

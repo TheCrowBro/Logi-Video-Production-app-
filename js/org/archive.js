@@ -28,6 +28,8 @@ import { join as joinMoney } from './split.js';
 import { blindOf } from './keys.js';
 import { BILLING, KEEP, LIMITS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, ROOM_GENERAL, roomOfBooking, scopeOfKind, scopeOfRoom } from './proto.js';
 import { zipWriter, zipSize, planParts, safeName } from '../zip-write.js';
+import { dayOfRoom } from './proto.js';   // (B5b: a booking's shoot days' rooms go with it)
+import * as unit from './unit.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
@@ -341,6 +343,7 @@ const ARCHIVE_README = (team, b, when, n, of, leftOut = null) => [
   '',
   'booking.json   The booking as Vdex held it, with its quote, invoice and budget where there were any.',
   'chat.json      Every message of the booking’s chat, in order: who wrote it, when, the words, and the names of its files.',
+  ...(b.endDate > b.date || (Array.isArray(b.unitDays) && b.unitDays.length) ? ['days/          Each shoot day’s chat, as chat.json is the booking’s, where a day had one; its files are under files/days/.'] : []),
   'files/         The photos and files sent in the chat, under the names chat.json gives them.',
   ...(leftOut ? ['', `Left out, as you chose (“Archive without them”): ${leftOutWords(leftOut)}. They are not in this copy and were`,
     'deleted from the team’s server with the chat. chat.json lists them under "leftOut".'] : []),
@@ -365,6 +368,27 @@ function planBooking(team, b, room, server, pickName, without = false) {
   plan.leftOut = without && (plan.holes || missing.length) ? leftOutOf(plan) : null;
   const chat = chatOf(msgs, n => inZip('files/' + n), titleOf(b), plan.leftOut);
   return { ...plan, texts: [['booking.json', JSON.stringify(b, null, 2)], ['chat.json', chat.json]], files: chat.files };
+}
+// A booking's shoot days' chats (B5b, idea 12; §15.19) go into its copy with it, for the server deletes them with the
+// booking's: days/<Day 2 date>.json and their files under files/days/. A day's chat that is not whole (a message this
+// device could not read and check, a file no message names) stops the booking as its own chat would, and is never
+// left out (so the question that offers to archive without what is missing never covers it: tell support).
+const withDays = set => ({ has: room => set.has(room) || (!!dayOfRoom(room) && set.has(dayOfRoom(room).booking)) });
+const dayTitle = (room, bookings) => { const d = dayOfRoom(room); if (!d) return ''; const b = bookings.get(d.booking), day = b ? unit.days(b).find(x => x.id === d.day) : null; return (b ? ((lastDay(b) || '') + ' ' + titleOf(b)).trim() : 'A booking that was deleted (' + d.booking.slice(2, 8) + ')') + ' – ' + (day ? unit.label(day) : 'a shoot day (' + d.day + ')'); };
+function daysInto(plan, b, server) {
+  const list = unit.days(b), inZip = uniquer(), at = plan.room + '.';
+  plan.dayGaps = [];
+  const rooms = [...new Set([...server.msgs.keys(), ...server.rooms.map(r => r.room)])].filter(r => typeof r === 'string' && r.startsWith(at) && dayOfRoom(r)).sort();
+  for (const room of rooms) {
+    const msgs = server.msgs.get(room) || [], id = dayOfRoom(room).day, day = list.find(d => d.id === id);
+    const top = Math.max((server.rooms.find(r => r.room === room) || { seq: 0 }).seq, msgs.reduce((n, m) => Math.max(n, m.seq), 0));
+    const have = new Set(msgs.map(m => m.seq)); let holes = 0; for (let n = 1; n <= top; n++) if (!have.has(n)) holes++;
+    const name = fileName(day ? (day.gone ? 'A deleted day ' : 'Day ' + day.n + ' ') + (day.date || '') : 'Shoot day ' + id, 60).trim(), title = titleOf(b) + ' – ' + (day ? unit.label(day) : 'a shoot day');
+    const chat = chatOf(msgs, n => inZip('files/days/' + name + '/' + n), title), missing = missingFiles(server.files, room, chat.files);
+    if (holes || missing.length) plan.dayGaps.push({ title, holes, missing: missing.length });
+    plan.texts.push([inZip('days/' + name + '.json'), chat.json]); plan.files.push(...chat.files);
+  }
+  return plan;
 }
 // A chat as the server holds it now, every message's number, id and version, read page by page from the newest.
 async function serverRoom(team, room) {
@@ -423,7 +447,7 @@ async function archiveRun(how, opts = {}) {
     // server refuse the confirmation, and nothing is deleted (rulings-7, 9).
     const vs = new Map();
     for (const room of new Set(rooms.values())) { let v = 0; try { v = Number((await team._.req('room', { params: { room }, query: { limit: 1 }, quiet: true })).v) || 0; } catch (e) { if (!(e && e.name === 'ApiError' && e.code === 'not-found')) throw e; } vs.set(room, v); }
-    const server = await readServer(team, { rooms: new Set(rooms.values()), recs: false, signal }); server.v = vs;
+    const server = await readServer(team, { rooms: withDays(new Set(rooms.values())), recs: false, signal }); server.v = vs;
     // The bookings the admin said yes to archiving without what was missing, each with what the question named.
     const without = opts.without instanceof Map ? opts.without : new Map();
     const pickName = (() => { const u = uniquer(); return n => u(n + '.zip').slice(0, -4); })(), when = dayText(new Date());
@@ -434,6 +458,7 @@ async function archiveRun(how, opts = {}) {
     }
     async function one(b) {
       const plan = planBooking(team, b, rooms.get(b.id), server, pickName, without.has(b.id));
+      daysInto(plan, b, server);   // (its shoot days' chats, B5b)
       if (plan.leftOut && !within(plan.leftOut, without.get(b.id))) {
         // More is missing than the question named (an upload or a message came between it and the yes): the yes was
         // not to that. Nothing is left out unasked: the card asks again, naming it all (rulings-7, 8).
@@ -442,6 +467,7 @@ async function archiveRun(how, opts = {}) {
         if (ready) e.without = leftOut;
         throw e;
       }
+      if (plan.dayGaps && plan.dayGaps.length) { const g = plan.dayGaps[0]; throw new Skip(`The chat of “${g.title}” could not all be read and checked on this device (${g.holes ? plural(g.holes, 'message', 'messages') : plural(g.missing, 'file', 'files') + ' that no message names'}), so a copy would not be whole. Nothing was deleted. Tap again in a minute; if it stays, tell support@crowmade.app.`, 'holes'); }   // (a shoot day's chat, B5b)
       if ((plan.holes > 0 || plan.missing.length) && !plan.leftOut) {
         // Not whole: skipped, and noted. Skipped again a day or more after the first time, the card offers to archive
         // it without what is missing, naming it (rulings-7, 8). Nothing is ever left out without that yes.
@@ -727,7 +753,7 @@ async function planEverything(team, server) {
   for (const [room, msgs] of [...server.msgs].sort((a, b) => (a[0] === ROOM_GENERAL ? -1 : b[0] === ROOM_GENERAL ? 1 : a[0] < b[0] ? -1 : 1))) {
     if (!scopeOfRoom(room)) continue;
     const dept = room.startsWith('d.') && team.depts ? team.depts().find(d => 'd.' + d.id === room) : null; // a department's room (B2, idea 8)
-    const b = bookings.get(room), title = room === ROOM_GENERAL ? 'General' : room.startsWith('d.') ? 'Department ' + (dept ? dept.name : room.slice(2, 8)) : b ? ((lastDay(b) || '') + ' ' + titleOf(b)).trim() : 'A booking that was deleted (' + room.slice(2, 8) + ')';
+    const b = bookings.get(room), title = dayTitle(room, bookings) || (room === ROOM_GENERAL ? 'General' : room.startsWith('d.') ? 'Department ' + (dept ? dept.name : room.slice(2, 8)) : b ? ((lastDay(b) || '') + ' ' + titleOf(b)).trim() : 'A booking that was deleted (' + room.slice(2, 8) + ')');
     const base = fileName(title, 80), folder = inZip('files/' + base + '/').replace(/\/$/, ''), own = uniquer();
     const chat = chatOf(msgs, n => folder + '/' + own(n), title);
     chats.push(textEntry(inZip('chats/' + base + '.json'), chat.json)); fileEntries.push(...chat.files); messages += msgs.length;
