@@ -46,7 +46,7 @@ export async function openContactShare(p = db.profile) {
   const panel = linkPanel(url, { label: 'Link to your contact card', title: p.name || 'Contact card', subject: `Contact details${p.name ? ': ' + p.name : ''}`,
     body: link => `Hi,\n\nHere are my contact details:\n\n${link}\n\nOpen it to save them to your phone, or to add me to your own Vdex.\n\nThanks${me ? ',\n' + me : ''}` });
   sheet('My contact card', h('div', { class: 'stack' },
-    h('p', { class: 'small' }, 'A link to a small page with your name, title, business, phone, email, website and where you are based. Whoever opens it can save your details to their phone, or add you to the Crew list in their own Vdex.'),
+    h('p', { class: 'small' }, 'A link to a small page with your name, title, business, phone, email, website and where you are based. Whoever opens it can save your details to their phone, or add you to their Contacts in their own Vdex.'),
     h('p', { class: 'small muted' }, 'Everything is inside the link itself, so nothing is stored online. Anyone who has the link can read it.'),
     ...panel.nodes));
   panel.area.focus();

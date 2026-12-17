@@ -86,7 +86,8 @@ export function editProjectTemplate(t, onDone) {
       { key: 'breakMinutes', label: 'Approved break per day (minutes)', type: 'number', min: 0 }, { key: 'breakNote', label: 'Break terms' },
       ...(can('gear') && db.kits.length ? [{ key: 'kits', label: 'Kits', type: 'checks', options: db.kits.map(k => ({ value: k.id, label: k.name, hint: k.description })) }] : []),
       ...(can('gear') ? [{ key: 'gear', qtyKey: 'gearQty', label: 'Equipment', type: 'checks', options: db.gear.map(g => ({ value: g.id, label: g.name, group: g.category || 'Other', qtyMax: Math.max(1, Number(g.qty) || 1) })), empty: 'Add items on the Equipment page first.' }] : []),
-      ...(can('crew') ? [{ key: 'crew', label: 'Usual crew', type: 'checks', options: db.crew.map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add people on the Crew page first.' }] : []),
+      // (crew and both, as on a booking's form, and anyone already on the template: kindOf() in js/contacts.js)
+      ...(can('crew') ? [{ key: 'crew', label: 'Usual crew', type: 'checks', options: db.crew.filter(c => c.kind !== 'client' || ((t || {}).crew || []).includes(c.id)).map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add crew on the Contacts page first.' }] : []),
       { key: 'deliverables', label: 'Deliverables', type: 'rows', columns: [{ key: 'name', label: 'Deliverable' }, { key: 'duration', label: 'Duration' }, { key: 'dueDays', label: 'Due (days after shoot)', type: 'number' }] },
       { key: 'shots', label: 'Shot list', type: 'textarea', rows: 4, placeholder: 'One shot per line' },
       { key: 'schedule', label: 'Call sheet schedule', type: 'rows', columns: [{ key: 'time', label: 'Time', type: 'time' }, { key: 'item', label: 'What happens' }] },

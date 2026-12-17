@@ -2,7 +2,7 @@
 // department each. The person's own roles come first, the group holding the current role starts open, a search box
 // finds a role by any of its names (a line under it says so: the other names shown under a role are not buttons, and
 // searching for one is how it is picked), and a box at the end takes a role that is not in the list. Opened by the form's
-// "role" field (js/form.js) on the Crew page and when hiring someone for a booking. Loaded on first use.
+// "role" field (js/form.js) on the Contacts page and when hiring someone for a booking. Loaded on first use.
 import { h, sheet, toast, announce, nodes } from './util.js';
 import { ROLE_GROUPS, MY_ROLES, MY_ROLES_ICON, fold, findRole, myRoles, resolveRole, rememberRole, forgetRole, searchRoles } from './roles.js';
 

@@ -83,7 +83,9 @@ function editBooking(b, go) {
       ...(db.venues.length ? [{ key: 'venueId', label: 'Venue', type: 'select', options: [['', 'No saved venue'], ...db.venues.map(v => [v.id, v.name])], hint: 'Fills in the address and checks your equipment against the venue’s rules.' }] : []),
       { key: 'address', label: 'Location / address', type: 'textarea', rows: 2 },
       { key: 'stakeholders', label: 'Stakeholders & contacts', type: 'rows', columns: [{ key: 'name', label: 'Name' }, { key: 'role', label: 'Role' }, { key: 'phone', label: 'Phone', type: 'tel' }, { key: 'email', label: 'Email', type: 'email' }] },
-      ...(can('crew') ? [{ key: 'crew', label: 'Crew', type: 'checks', options: db.crew.map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add people on the Crew page first.' }] : []),
+      // Crew are the people on Contacts who are crew, or crew and client (kindOf() in js/contacts.js), and anyone already
+      // on this booking: an id that is not among the boxes would be dropped at the save.
+      ...(can('crew') ? [{ key: 'crew', label: 'Crew', type: 'checks', options: db.crew.filter(c => c.kind !== 'client' || (b.crew || []).includes(c.id)).map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add crew on the Contacts page first.' }] : []),
       ...(can('gear') && db.kits.length ? [{ key: 'kits', label: 'Kits', type: 'checks', hint: 'Ticking a kit adds its equipment below. You can still adjust the list.', options: db.kits.map(k => ({ value: k.id, label: k.name, hint: `${(k.gear || []).length} items`, adds: { gear: k.gear || [] }, addsQty: k.gearQty || {} })) }] : []),
       ...(can('gear') ? [{ key: 'gear', qtyKey: 'gearQty', label: 'Equipment', type: 'checks', hint: db.kits.length ? 'Tick a kit above to load a whole set, then adjust here.' : 'Tip: save kits on the Equipment page to load a whole set in one tap.', options: db.gear.map(g => ({ value: g.id, label: g.name, group: g.category || 'Other', qtyMax: qtyOf(g), hint: qtyOf(g) > 1 ? `(${qtyOf(g)} owned)` : '' })).sort((a, b) => a.group.localeCompare(b.group)), empty: 'Add kit on the Equipment page first.' }] : []),
       { key: 'breakMinutes', label: 'Approved break per day (minutes)', type: 'number', min: 0, placeholder: String(defaultBreak()), hint: `The clock counts breaks against this and warns when it’s used up. Blank = your default (${defaultBreak()} min).` },
@@ -262,7 +264,7 @@ function detail(go) {
               s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, '📞 ' + s.phone))))
             : h('p', { class: 'muted small' }, 'No stakeholders added: Edit the booking to add the client’s contacts.')),
         h('div', { class: 'sub', id: 'bk-crew' }, h('h4', null, `Crew (${crewN})`),
-          !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Crew page.')),
+          !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Contacts.')),
         hiresBlock(b)),
       venueBlock(b, gear)),
     foldGroup('gear', 'Gear & media',

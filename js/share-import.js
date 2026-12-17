@@ -1,5 +1,5 @@
 // What a shared link holds, turned into records of one's own: the shoot from a crew link becomes a booking, a contact
-// card becomes a person on the Crew list. Both remember where they came from (record.shared), so the same thing added
+// card becomes a person on Contacts. Both remember where they came from (record.shared), so the same thing added
 // again updates what was added before instead of making a copy. A booking also remembers what the link supplied
 // (shared.sent, field by field, and shared.rows, the lines the link made), so an update replaces only what is still
 // as the link left it and keeps what was changed or added by hand. Everything comes in already cleaned
@@ -228,7 +228,7 @@ function build(snap, d) {
       shared: { ref: snap.ref, by: from, at: now, sent: Object.fromEntries(Object.entries({ name, ...details }).filter(([, v]) => v)) } } };
   }
 
-  // People. The crew stay with this booking as the people on it (each with their call time), never on the Crew list;
+  // People. The crew stay with this booking as the people on it (each with their call time), never on Contacts;
   // the producer and the client's contacts are its contacts.
   const oldHires = (cur && cur.hires) || [], hireMade = madeIn('hires'), crewCall = { ...((cur && cur.crewCall) || {}) }, crewStatus = { ...((cur && cur.crewStatus) || {}) }, on = new Set();
   let hires = oldHires;

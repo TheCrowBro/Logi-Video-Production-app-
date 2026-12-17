@@ -4,7 +4,7 @@ import { h, nodes, settleApp, covered } from './util.js';
 
 // The short tour: the fallback when the set-up walkthrough in tutorials.js cannot be fetched. Its stops follow the drum.
 const STEPS = [
-  { title: 'Welcome to Vdex', text: 'Your whole production in one deck: bookings, crew, kit, venues, insurance, your budget, field tools and timecode notes. This tour takes about a minute. Tap Skip any time.' },
+  { title: 'Welcome to Vdex', text: 'Your whole production in one deck: bookings, crew and clients, kit, venues, insurance, your budget, field tools and timecode notes. This tour takes about a minute. Tap Skip any time.' },
   { go: 'bookings', target: ['.binder'], title: 'The Rolodex', text: 'Spin it to move between sections: drag it, tap ▲ ▼, use the arrow keys, or scroll on it.' },
   { go: 'bookings', target: ['.bk-month .page-head', '.page-head'], title: 'Bookings', text: 'Tap a date to see the day, then a booking for its address, contacts, crew and kit. Multi-day shoots span their days.' },
   { go: 'budget', target: ['.page-head'], title: 'Budget', text: 'What you earn, spend and keep: payments received, costs, tax to set aside at your own rate, gear to save for. Comes with a licence; works in the free trial.' },
