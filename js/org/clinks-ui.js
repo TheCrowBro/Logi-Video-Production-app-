@@ -2,7 +2,8 @@
 // Client links sheet (from its page: the shell's 'booking' hook) lists that booking's live links and makes a new one,
 // ticking what it shows; the Team page's Client links card lists every live link of the team to an admin (a member sees their own). Who made each, when, what
 // it shows, when it ends and how often it was opened (a count, nothing about who). The maker copies their link again,
-// updates it (same address, a new snapshot), changes what it shows or revokes it; an admin revokes any. Loaded with
+// updates it (same address, a new snapshot), changes what it shows or revokes it; an admin revokes any. A link whose maker
+// has left, was removed or whose guest time ended stays until it ends, frozen, shown as made by them, no longer in the team. Loaded with
 // import() only, when one of these is opened.
 import { h, toast } from '../util.js';
 import * as store from '../store.js';
@@ -16,6 +17,8 @@ const dateText = t => new Date(t).toLocaleDateString(undefined, { day: 'numeric'
 const base = () => (/^https?:$/.test(location.protocol) ? new URL('./', location.href).href : 'https://vdex.crowmade.app/');
 const roomOf = (T, b) => { const k = T._.ridKey.get('booking:' + b.id); return k ? roomOfBooking(k) : ''; };
 const whoOf = (T, mid) => (mid === T.me.mid ? 'You' : (T.member(mid) || {}).name || 'Someone who has left');
+// Who made a link, as its row says it: a maker no longer in the team (`gone`, from the server) is named as such.
+const madeBy = (T, l) => (l.gone ? `Made by ${whoOf(T, l.mid)}, no longer in the team` : whoOf(T, l.mid));
 const showsText = parts => parts.filter(p => p !== 'contacts').map(p => PART_WORDS[p][0].split(':')[0].replace('…with their ', '')).join(', ') + (parts.includes('contacts') ? ' (with contacts)' : '');
 const copy = async text => { try { await navigator.clipboard.writeText(text); toast('Link copied'); } catch { toast('Select the link and copy it'); } };
 const sayErr = e => (e && e.code === 'not-found' && e.body && e.body.why === 'booking' ? 'This booking is no longer on the team’s server (deleted or archived), so it cannot have a client link.' : e && e.code === 'links-full' ? (e.body && e.body.why === 'booking' ? `A booking can have at most ${CLINK.perBooking} live client links: revoke one first.` : `Your team can have at most ${CLINK.perTeam} live client links (${CLINK.trialTeam} before it pays): revoke one first.`) : null);
@@ -24,14 +27,15 @@ const sayErr = e => (e && e.code === 'not-found' && e.body && e.body.why === 'bo
 function row(T, l, meta, again) {
   const mine = l.mid === T.me.mid, address = meta ? addressOf(base(), meta, T.tid) : '';
   return h('li', { class: 'org-clink', 'data-clink': l.cid },
-    h('p', null, h('strong', null, `${whoOf(T, l.mid)}, ${dateText(l.at)}`), h('span', { class: 'muted small' }, ` · ends ${dateText(l.exp)} · opened ${plural(l.views, 'time')}${l.pass ? ' · passcode' : ''}${l.files ? ' · ' + plural(l.files, 'file') : ''}`)),
+    h('p', null, h('strong', null, `${madeBy(T, l)}, ${dateText(l.at)}`), h('span', { class: 'muted small' }, ` · ends ${dateText(l.exp)} · opened ${plural(l.views, 'time')}${l.pass ? ' · passcode' : ''}${l.files ? ' · ' + plural(l.files, 'file') : ''}`)),
     h('p', { class: 'small' }, 'Shows: ' + (showsText(l.parts) || 'the title and dates')),
+    l.gone ? h('p', { class: 'muted small org-clink-frozen' }, 'Frozen: no one can update it, since only its maker’s devices held its key. It stays open until it ends, unless an admin revokes it.') : null,
     meta && meta.keep ? h('p', { class: 'muted small' }, 'Kept up to date from your devices when the booking changes.') : null,
     h('div', { class: 'actions' },
       mine && meta ? h('button', { class: 'btn ghost small', type: 'button', 'data-clink-copy': '', onclick: () => copy(address) }, 'Copy link') : null,
       mine && meta ? h('button', { class: 'btn ghost small', type: 'button', 'data-clink-update': '', disabled: !!out(T), onclick: async e => { e.target.disabled = true; try { await put(T, store.db, l, meta); toast('Updated: the link now shows the booking as it is.'); again(); } catch (err) { toast((err && err.said && err.message) || 'It could not be updated. Check the connection and try again.'); } e.target.disabled = false; } }, 'Update now') : null,
       mine && !meta ? h('span', { class: 'muted small' }, 'Made on a device of yours this one cannot open it from.') : null,
-      mine || T.me.role === 'admin' ? h('button', { class: 'btn ghost small', type: 'button', 'data-clink-revoke': '', 'aria-label': `Revoke the link ${whoOf(T, l.mid) === 'You' ? 'you' : whoOf(T, l.mid)} made on ${dateText(l.at)}`, onclick: async e => {
+      mine || T.me.role === 'admin' ? h('button', { class: 'btn ghost small', type: 'button', 'data-clink-revoke': '', 'aria-label': `Revoke the link ${whoOf(T, l.mid) === 'You' ? 'you' : whoOf(T, l.mid)} made on ${dateText(l.at)}${l.gone ? ' (no longer in the team)' : ''}`, onclick: async e => {
         if (!confirm('Revoke this link? Whoever has it can no longer open it, at once.')) return;
         e.target.disabled = true; try { await revoke(T, l.cid); toast('Revoked'); again(); } catch { toast('It could not be revoked. Check the connection and try again.'); e.target.disabled = false; }
       } }, 'Revoke') : null));

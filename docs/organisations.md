@@ -514,8 +514,12 @@ they wait for it to open.
   deliverables, notes, files from the booking's chat, and money only for someone with Money; never crew pay rates).
   The link holds its own key after the `#`, so the server keeps only a sealed copy; a passcode is optional. A link
   lasts 30 days unless changed (at most 180), can be written again or kept up to date by the maker's device, and the
-  maker or an admin can revoke it at once. It is deleted when the maker leaves or is removed, or when its booking is
-  deleted or archived, and stops being changeable while the team is read-only. A paid team has at most 50 live links (5 on a trial), 5 a booking; each
+  maker or an admin can revoke it at once. It is deleted when its booking is deleted or archived, or when its maker,
+  still in the team, loses Bookings (or Money, for a link with money), and stops being changeable while the team is
+  read-only. When its maker leaves, is removed or their guest time ends, their links stay open until they end, frozen
+  (no one can update them, since only the maker's devices held their key, so "keep it up to date" stops); the Team
+  page's card shows each as made by them, no longer in the team, and an admin can revoke it. Revoke those a client
+  should no longer have when someone leaves. A paid team has at most 50 live links (5 on a trial), 5 a booking; each
   is read at most 120 times an hour and 1,000 a day. Anyone with a link can pass it on: the terms make the team
   responsible for whom it gives links to.
   A link shows one booking: a link to a whole project is not built yet, so a project's client is sent one link for

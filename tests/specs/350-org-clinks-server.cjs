@@ -45,7 +45,7 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     ok('an admin lists every link: who, when, what it shows, when it ends, views; not the maker\'s sealed note', lst.status === 200 && lst.body.links.length === 1 && lst.body.links[0].mid === bea.mid && J(lst.body.links[0].parts) === '["schedule","location"]' && lst.body.links[0].mk === undefined && lst.body.links[0].ct === undefined, J(lst));
     const noBook = await cy.api('POST', T + '/clinks', link().body), noBookList = await cy.api('GET', T + '/clinks');
     ok('a member without Bookings makes none and lists none', noBook.status === 403 && noBookList.status === 403, J([noBook, noBookList.status]));
-    const noMoney = await bea.api('POST', T + '/clinks', link({ money: true }).body), withMoney = await dee.api('POST', T + '/clinks', link({ money: true, room: ROOM2 }).body);
+    const noMoney = await bea.api('POST', T + '/clinks', link({ money: true }).body), WM = link({ money: true, room: ROOM2 }), withMoney = await dee.api('POST', T + '/clinks', WM.body);
     ok('Money only by someone who holds Money', noMoney.status === 403 && withMoney.status === 200, J([noMoney, withMoney.status]));
     const beaList = await bea.api('GET', T + '/clinks'), deeList = await dee.api('GET', T + '/clinks'), adaList = await ada.api('GET', T + '/clinks');
     ok('a member sees only the links they made (not another\'s id, booking or views); an admin sees every link', beaList.status === 200 && beaList.body.links.length === 1 && beaList.body.links.every(l => l.mid === bea.mid) && deeList.body.links.length === 1 && deeList.body.links[0].mid === dee.mid && adaList.body.links.length === 2, J([beaList.body, deeList.body.links.length, adaList.body.links.length]));
@@ -160,11 +160,42 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     await org.skew(3 * 86400e3); for (const p of [ada, bea, cy, dee]) await p.signIn('join');
     const ended = await read(E, E.proof, '10.71.0.2');
     ok('a link past its end is not served, and goes', ended.status === 404 && !(await ada.api('GET', T + '/clinks')).body.links.some(l => l.cid === E.cid), ended.status);
+    /* ---- its maker no longer in the team (the owner's decision, after B5a): their links stay, frozen ---- */
+    // A current member who no longer holds Bookings: their links are not served (the re-check on every read).
+    const eve = await member('eve.cl@example.com', ['bookings']), fae = await member('fae.cl@example.com', ['bookings']);
+    const X = link({ room: fresh() }), Y = link({ room: fresh() });
+    const xm = await eve.api('POST', T + '/clinks', X.body), ym = await fae.api('POST', T + '/clinks', Y.body);
+    await ada.sync(); const evePages = await ada.post('pages', { mid: eve.mid, pages: ['crew'] });
+    const xRead = await read(X, X.proof, '10.71.1.1');
+    ok('a maker still in the team who no longer holds Bookings: their link is not served (checked again on every read), and goes', xm.status === 200 && evePages.status === 200 && xRead.status === 404 && !(await ada.api('GET', T + '/clinks')).body.links.some(l => l.cid === X.cid), J([xm.status, evePages.status, xRead.status]));
+    // One whose Bookings was taken away and who then leaves before anything read or listed their links: those links
+    // were no longer theirs to keep, so they go with the removal and are not kept as a departed maker's.
+    await ada.sync(); await ada.post('pages', { mid: fae.mid, pages: ['crew'] });
+    const n5 = (await org.peek({ team: ada.tid })).count.clinks;
+    await ada.sync(); const rmFae = await ada.post('remove', { mid: fae.mid });
+    const n6 = (await org.peek({ team: ada.tid })).count.clinks, yRead = await read(Y, Y.proof, '10.71.1.2');
+    ok('…and a maker who had lost Bookings before they were removed: their links go with the removal, not kept', ym.status === 200 && rmFae.status === 200 && n6 === n5 - 1 && yRead.status === 404, J([ym.status, rmFae.status, n5, n6, yRead.status]));
     const had = (await org.peek({ team: ada.tid })).count.clinks;
     await ada.sync(); const rm = await ada.post('remove', { mid: bea.mid });
-    const left = await org.peek({ team: ada.tid });   // (before anything reads or lists them: deleted with the removal itself)
-    const gone = await read(R, R.proof, '10.71.0.3');
-    ok('its maker removed from the team: their links are deleted with them, at once', rm.status === 200 && had === 3 && left.count.clinks === 1 && gone.status === 404 && !(await ada.api('GET', T + '/clinks')).body.links.some(l => l.mid === bea.mid), J([rm.status, had, left.count.clinks, gone.status]));
+    const left = await org.peek({ team: ada.tid });
+    const kept = await read(R, R.proof, '10.71.0.3'), adaSees = (await ada.api('GET', T + '/clinks')).body.links.filter(l => l.mid === bea.mid);
+    ok('its maker removed from the team: their links are kept, still served until they end, and an admin still sees them, marked as made by someone no longer in the team', rm.status === 200 && had === 3 && left.count.clinks === 3 && kept.status === 200 && kept.body.ct === R.body.ct && adaSees.length === 2 && adaSees.every(l => l.gone === true) && (await ada.api('GET', T + '/clinks')).body.links.filter(l => l.mid !== bea.mid).every(l => !l.gone), J([rm.status, had, left.count.clinks, kept.status, adaSees]));
+    const rPut = { ...R.body, do: 'put', ct: 'SEALED-BY-ANOTHER', mk: 'MK3' }; delete rPut.ph; delete rPut.pass;
+    const adaPut = await ada.api('POST', T + '/clinks', rPut), afterPut = await read(R, R.proof, '10.71.0.5');
+    ok('…frozen: no one writes it again (its key was sealed only to its maker\'s devices)', adaPut.status === 403 && afterPut.status === 200 && afterPut.body.ct === R.body.ct, J([adaPut.status, afterPut.body]));
+    const other = adaSees.find(l => l.cid !== R.cid), revGone = await ada.api('POST', T + '/clinks', { do: 'revoke', cid: other.cid });
+    ok('…and an admin can still revoke it, at once', revGone.status === 200 && !revGone.body.links.some(l => l.cid === other.cid) && (await org.peek({ team: ada.tid })).count.clinks === 2, J(revGone));
+    const deeMoney = (await ada.api('GET', T + '/clinks')).body.links.find(l => l.mid === dee.mid && l.money);
+    await dee.sync(); const deeLeft = await dee.post('leave', {});
+    const mRead = await read(WM, WM.proof, '10.71.0.7');
+    const deeAfter = (await ada.api('GET', T + '/clinks')).body.links.find(l => l.cid === deeMoney.cid);
+    ok('a maker who leaves: their links stay too, money included (made by someone who held Money then)', deeLeft.status === 200 && deeAfter && deeAfter.gone === true && deeAfter.money === true && mRead.status === 200 && mRead.body.ct === WM.body.ct, J([deeLeft.status, deeAfter, mRead.status]));
+    await ada.sync(); for (const sc of Object.keys(ada.state.scopes).filter(k => ada.state.scopes[k].due)) await ada.rotate(sc);   // (keys changed after the removals, as a device does)
+    const delR = await ada.push('booking:' + idOf[R.body.room], null, { gone: true }), rDel = await read(R, R.proof, '10.71.0.6');
+    ok('a departed maker\'s link still goes with its booking, deleted or archived', delR.result && delR.result.ok && rDel.status === 404 && (await org.peek({ team: ada.tid })).count.clinks === 1, J([delR.result, rDel.status]));
+    await org.skew(31 * 86400e3); await ada.signIn('join');
+    const ended2 = (await ada.api('GET', T + '/clinks')).body.links;
+    ok('…and ends on its day like any link', ended2.length === 0 && (await org.peek({ team: ada.tid })).count.clinks === 0, J(ended2));
     const off = await startOrg({ root: ROOT, vars: {} }), dark = await off.fetch('/org/c/' + ada.tid + '/' + R.cid, { headers: { 'X-Vdex-Proof': R.proof } }); await off.stop();
     ok('with ORG unset, the address answers 503 not-ready like every /org address', dark.status === 503, dark.status);
   } catch (err) {

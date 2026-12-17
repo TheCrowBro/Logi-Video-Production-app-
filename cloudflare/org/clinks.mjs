@@ -17,9 +17,13 @@
 // Who: an admin, or a member who holds the Bookings key, makes a link; Money may be in it only when its maker holds the
 // Money key (the server checks both). Freelancers and guests make none. The maker changes their own link; the maker or
 // any admin revokes one (deleted at once, files and all). A link stops being served, and is deleted, when it ends, when
-// its maker leaves, is removed or runs out, or no longer holds what it needs (a role or pages changed); every link goes
-// with the team. While the team is read-only (unpaid, or over its seats) its links are frozen: still served as they were
-// last written, until they end, and still revoked at will; none is made or written.
+// its booking is deleted or archived, or while its maker is in the team, when they no longer hold what it needs (a role
+// or pages changed); every link goes with the team. When its maker leaves, is removed or their guest time ends, their
+// links stay (the owner's decision, after B5a): served until they end, frozen (the key is sealed only to the maker's
+// devices, so no one can write them again), seen and revoked by the admins; Money ones too, made while the maker held
+// Money. What they held when they went is what is kept: one that was no longer theirs to keep goes then (`clinkDepart`).
+// While the team is read-only (unpaid, or over its seats) its links are frozen: still served as they were last written,
+// until they end, and still revoked at will; none is made or written.
 // These are methods of the Team object (team.mjs adds them to its prototype), and the Worker's side of the two public
 // addresses, kept here so the team's own file changes little.
 import { now, limit, refuse, reply, no, team as inTeam, dayOf, untilTomorrow, same } from './secrets.mjs';
@@ -45,9 +49,19 @@ const json = (text, fallback) => { try { const v = JSON.parse(text); return v ==
 export function mayShare(st, mid, money) {
   const m = st && st.members ? st.members[mid] : null;
   if (!m || m.state !== 'member' || (m.until && m.until <= now()) || (m.role !== 'admin' && m.role !== 'member')) return false;
-  const sc = scopesFor(m.role, m.pages, m.chat);
-  return sc.includes('bookings') && (!money || sc.includes('money'));
+  return holds(m, money);
 }
+const holds = (m, money) => { const sc = scopesFor(m.role, m.pages, m.chat); return sc.includes('bookings') && (!money || sc.includes('money')); };
+// Has this link's maker gone from the team (left, removed, or their guest time ended: the log's `gone`)? Their links are
+// then kept as `clinkDepart` left them, frozen: served on the strength of having been made while they had the right.
+// (Not a guest past their time whose lapse no device has written yet: a guest holds no link, so mayShare drops one.)
+export function departed(st, mid) {
+  const m = st && st.members ? st.members[mid] : null;
+  return !!m && m.state === 'gone';
+}
+// May this link still be served: in time, of a live booking, and its maker still holding what it needs, or gone from
+// the team (frozen).
+const servable = (team, st, r, t) => r.exp > t && (departed(st, r.mid) || mayShare(st, r.mid, !!r.money)) && team.clinkRoomLive(r.room);
 const TABLE = 'CREATE TABLE IF NOT EXISTS clinks (cid TEXT PRIMARY KEY, mid TEXT, at INTEGER, up INTEGER, exp INTEGER, ph TEXT, pass INTEGER, money INTEGER, parts TEXT, room TEXT, fsizes TEXT, fhave TEXT, size INTEGER, views INTEGER, mk TEXT, ct TEXT, day TEXT, n INTEGER, tries TEXT, kh TEXT)';
 const COLS = 'cid, mid, at, up, exp, ph, pass, money, parts, room, fsizes, fhave, size, views, mk, ct, day, n, tries, kh';
 const fbytesOf = r => Object.values(json(r.fhave, {})).reduce((a, n) => a + (isInt(n) ? n : 0), 0);
@@ -55,7 +69,7 @@ const fbytesOf = r => Object.values(json(r.fhave, {})).reduce((a, n) => a + (isI
 // sent yet or not, so uploads started at once cannot pass the quota between the check and the bytes (review).
 const heldOf = sizes => sizes.reduce((a, n) => a + (isInt(n) ? n : 0), 0);
 // What a device is shown of a link: never its sealed snapshot or its proof's hash; the maker's own note only to the maker.
-const shown = (r, mid) => ({ cid: r.cid, mid: r.mid, at: r.at, up: r.up, exp: r.exp, pass: !!r.pass, money: !!r.money, parts: json(r.parts, []), room: r.room || '', files: json(r.fsizes, []).length, size: r.size, fbytes: fbytesOf(r), views: r.views || 0, ...(r.mid === mid ? { mk: r.mk } : {}) });
+const shown = (r, mid, st) => ({ cid: r.cid, mid: r.mid, ...(departed(st, r.mid) ? { gone: true } : {}), at: r.at, up: r.up, exp: r.exp, pass: !!r.pass, money: !!r.money, parts: json(r.parts, []), room: r.room || '', files: json(r.fsizes, []).length, size: r.size, fbytes: fbytesOf(r), views: r.views || 0, ...(r.mid === mid ? { mk: r.mk } : {}) });
 
 export const clinkOps = {
   clinkTable() { if (this.clinksMade) return; this.sql.exec(TABLE); this.clinksMade = true; },
@@ -80,7 +94,7 @@ export const clinkOps = {
   clinkSweep() {
     this.clinkTable();
     const st = this.log(), t = now();
-    this.clinkDrop(this.all('SELECT ' + COLS + ' FROM clinks').filter(r => r.exp <= t || !mayShare(st, r.mid, !!r.money) || !this.clinkRoomLive(r.room)));
+    this.clinkDrop(this.all('SELECT ' + COLS + ' FROM clinks').filter(r => !servable(this, st, r, t)));
   },
   // A booking deleted (its record's tombstone taken) or archived: its links go with it, at once (team.mjs op_push, op_archive).
   clinkRoomGone(rooms) {
@@ -96,7 +110,7 @@ export const clinkOps = {
     if (me.role !== 'admin' && !(me.role === 'member' && me.scopes.includes('bookings'))) refuse('forbidden');
     this.clinkSweep();
     const teamCap = () => (hooks.quota(this.face()).text === textQuota('trial') ? limit('clinkTrialTeam', CLINK.trialTeam) : limit('clinkPerTeam', CLINK.perTeam)); // (a team on its trial, or unpaid, has the smaller cap: §16.3)
-    const list = () => ({ links: (me.admin ? this.all('SELECT ' + COLS + ' FROM clinks ORDER BY at') : this.all('SELECT ' + COLS + ' FROM clinks WHERE mid = ? ORDER BY at', me.mid)).map(r => shown(r, me.mid)), cap: { perTeam: teamCap(), perBooking: limit('clinkPerBooking', CLINK.perBooking) } });
+    const list = () => ({ links: (me.admin ? this.all('SELECT ' + COLS + ' FROM clinks ORDER BY at') : this.all('SELECT ' + COLS + ' FROM clinks WHERE mid = ? ORDER BY at', me.mid)).map(r => shown(r, me.mid, me.st)), cap: { perTeam: teamCap(), perBooking: limit('clinkPerBooking', CLINK.perBooking) } });
     if (b.do === undefined) return list();
     if (b.do === 'revoke') {
       const r = this.clinkRow(b.cid); if (!r) refuse('not-found');
@@ -123,7 +137,7 @@ export const clinkOps = {
       if (this.usage().files + heldOf(b.fsizes) > limit('quotaFiles', quota.files)) refuse('quota-files');
       this.sql.exec('INSERT INTO clinks (' + COLS + ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.cid, me.mid, t, t, b.exp, b.ph, b.pass ? 1 : 0, b.money ? 1 : 0, JSON.stringify(b.parts), b.room, JSON.stringify(b.fsizes), '{}', b.ct.length, 0, b.mk, b.ct, dayOf(t), 1, null, b.pass ? b.kh : null);
       this.addUsage(b.ct.length, heldOf(b.fsizes));
-      return { link: shown(this.clinkRow(b.cid), me.mid), ...list() };
+      return { link: shown(this.clinkRow(b.cid), me.mid, me.st), ...list() };
     }
     // put: the maker writes their link again (a new snapshot, the same address). A file whose size changed, and one past
     // the new count, goes from the bucket; the device sends the new ones.
@@ -141,7 +155,7 @@ export const clinkOps = {
     this.sql.exec('UPDATE clinks SET up = ?, exp = ?, money = ?, parts = ?, fsizes = ?, fhave = ?, size = ?, mk = ?, ct = ?, day = ?, n = ? WHERE cid = ?', t, b.exp, b.money ? 1 : 0, JSON.stringify(b.parts), JSON.stringify(b.fsizes), JSON.stringify(have), b.ct.length, b.mk, b.ct, day, n + 1, r.cid);
     this.addUsage(b.ct.length - r.size, held);
     if (gone.length) { const env = this.env, tid = this.tid; this.state.waitUntil(Promise.all(gone.map(i => env.ORG_FILES.delete(clinkKey(tid, r.cid, i)).catch(() => {})))); }
-    return { link: shown(this.clinkRow(r.cid), me.mid), ...list() };
+    return { link: shown(this.clinkRow(r.cid), me.mid, me.st), ...list() };
   },
   // PUT /t/:t/clinks/:cid/:i (the Worker asks first, with the length, then streams the body to the bucket, then tells).
   op_clinkFileOk(b, x, p) {
@@ -173,7 +187,7 @@ export const clinkOps = {
     this.clinkTable();
     const r = this.clinkRow(b.cid); if (!r) refuse('not-found');
     const t = now();
-    if (r.exp <= t || !mayShare(st, r.mid, !!r.money) || !this.clinkRoomLive(r.room)) { this.clinkDrop([r]); refuse('not-found'); }
+    if (!servable(this, st, r, t)) { this.clinkDrop([r]); refuse('not-found'); }
     if (r.pass && !(PH.test(String(b.kh)) && same(b.kh, r.kh))) refuse('not-found', { miss: true });
     const tries = json(r.tries, null) || {}, hour = Math.floor(t / HOUR), day = dayOf(t);
     if (tries.d !== day) { tries.d = day; tries.dn = 0; }
@@ -192,12 +206,18 @@ export const clinkOps = {
     return { ct: r.ct, exp: r.exp, up: r.up };
   },
 };
-// A member's links go when they leave, are removed or run out; without `mid`, every link (the team's deletion: its files
-// go with the team's whole prefix).
-export function clinkForget(t, mid) {
+// Every link, when the team is deleted (their files go with the team's whole prefix).
+export function clinkForget(t) {
   t.clinkTable();
-  if (mid === undefined) { t.sql.exec('DELETE FROM clinks'); return; }
-  t.clinkDrop(t.all('SELECT ' + COLS + ' FROM clinks WHERE mid = ?', String(mid)));
+  t.sql.exec('DELETE FROM clinks');
+}
+// A member leaves, is removed or their guest time ends (team.mjs, with the log's state before they went, `st`): their
+// links stay, frozen, but only those they could still keep then (a Bookings or Money taken away before anything read
+// or listed them goes now, as it would have on that read); their time as a guest is not counted against them.
+export function clinkDepart(t, mid, st) {
+  t.clinkTable();
+  const m = st && st.members ? st.members[mid] : null;
+  t.clinkDrop(t.all('SELECT ' + COLS + ' FROM clinks WHERE mid = ?', String(mid)).filter(r => !m || m.state !== 'member' || (m.role !== 'admin' && m.role !== 'member') || !holds(m, !!r.money)));
 }
 
 /* ------------------------------------------------ the Worker's side ------------------------------------------------ */

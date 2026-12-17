@@ -4230,7 +4230,7 @@ link's `#fragment`, which no browser sends to a server.
 
 - **Who.** An admin, or a member with Bookings (`clinks.js` `mayMake`, the server's `mayShare`); never a freelancer or a
   guest. Money is offered, and accepted by the server, only from someone with Money (`money` must equal whether
-  `parts` holds `'money'`, and `mayShare` checks the maker's scopes again on every read). Crew pay rates, hires, budget
+  `parts` holds `'money'`, and `mayShare` checks the scopes of a maker still in the team again on every read). Crew pay rates, hires, budget
   lines and anything not ticked are never in a snapshot: `snapshotOf()` builds it from a list of fields, not by copying
   the booking and leaving things out.
 - **What it shows.** The maker ticks parts (`CLINK.parts`): schedule and call times, location, crew (names, roles,
@@ -4280,10 +4280,24 @@ link's `#fragment`, which no browser sends to a server.
   team's live links (who made it, when, what it shows, when it ends, views) for admins; a member with Bookings sees
   only the links they made, there and in `GET clinks` (so no one else's link id, booking or views).
   The maker and admins revoke; the server deletes the row and its files at once.
-- **When links end.** On expiry (swept on any list, read or write of links; there is no alarm of its own). When the
-  maker leaves, is removed or their guest time ends: their links are deleted at once (`clinkForget(this, mid)`),
-  because the key is sealed only to their devices, so no admin could write them again, and someone who has left
-  should not keep a page of the team's open to outsiders. When the team is deleted (`clinkForget(this)`, the
+- **When links end.** On expiry (swept on any list, read or write of links; there is no alarm of its own). While its
+  maker is in the team, when they no longer hold Bookings (or Money, for a link with money): a role or pages changed,
+  found on the next list or read (`mayShare`), as before.
+- **A maker who goes (the owner's decision of 17 December 2026, changing B5a as built).** When the maker leaves, is
+  removed or their guest time ends, their links are not deleted: they stay open until they end, frozen, and the admins
+  still see them (the Team page's card: "Made by <name>, no longer in the team", and a line that it is frozen) and can
+  revoke them. Frozen because the key is sealed only to the maker's devices (`mk`), which went with them: no one can
+  write the link again (`put` and a file's upload are the maker's alone), so "keep it up to date" stops. A client
+  given a link before someone left keeps the page they were promised, and the team keeps a way to end it. The server
+  serves such a link on the strength of its having been made while the maker had the right: `servable()` asks
+  `departed(st, mid)` (their member state in the log is `gone`) before `mayShare`, so the check on every
+  read stays for a maker still in the team. Money links of a departed maker stay too: they were made, and checked on
+  every read until then, while the maker held Money, and an admin can revoke one. What is kept is what was theirs to
+  keep when they went: `clinkDepart(this, mid, st)` (team.mjs, on `remove`, `leave` and a guest's `lapse`, with the
+  log's state from before the entry) deletes at once any of their links that their scopes then no longer allowed (a
+  Bookings or Money taken away before anything listed or read them), so a page change followed at once by a removal
+  cannot leave a link kept that the next read would have dropped. A kept link still counts against the team's caps
+  and quotas until it goes (§16.3). When the team is deleted (`clinkForget(this)`, the
   files with the team's prefix). When its booking is deleted (its record's tombstone taken by `op_push`) or archived
   (`op_archive`): `clinkRoomGone()` deletes its links at once, and every sweep and read also drops a link whose room
   is no longer a live booking (`clinkRoomLive()`: the record there, not a tombstone, not archived), so a cancelled
@@ -4759,6 +4773,8 @@ pays; paid worst for writes about 73 (from about 65.64), against about 83; heavy
 115) and for writes about 775 (from about 766), against about 1,750; an unpaid team's 14-day life with its 5 links at
 their limits about 3.04 (from about 2.69). Most of the rise at the caps is the bucket's class A operations of files
 sent again (about 4.6), which only a team that re-publishes every link with ten changed files 48 times a day reaches.
+A link kept after its maker has left (§15.18, frozen until it ends) is read as any other and counts against the same
+caps and quotas until it goes, and it is never written again, so these figures stand.
 
 What B5d adds (recalculated 16 December 2026 with the same prices; one team among a thousand):
 

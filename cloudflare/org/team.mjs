@@ -29,7 +29,7 @@ import { digestOps, digestMail, digestOffLink } from './digest.mjs';
 import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
 import { freelancerMay, fownForget, fownGive, FOWN_MAX } from './fown.mjs'; // what a freelancer may write (B4b)
 import { feedOps, feedForget } from './feeds.mjs'; // a person's own calendar feed (B4c, idea 17)
-import { clinkOps, clinkForget } from './clinks.mjs'; // client share links (B5a, idea 18)
+import { clinkOps, clinkForget, clinkDepart } from './clinks.mjs'; // client share links (B5a, idea 18)
 import { LOCK_READS, lockOf, lockRule, lockAt } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
 
 const HOUR = 3600e3, MIN = 60e3;
@@ -534,7 +534,7 @@ export class Team {
           after.push(() => this.bye(a => a.mid === body.mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: 'removed' }));
           tx.push(() => feedForget(this, body.mid)); // (their calendar feed goes with them, as a removed member's: B4c, after review)
-          tx.push(() => clinkForget(this, body.mid)); // (and their client links: B5a)
+          { const was = st; tx.push(() => clinkDepart(this, body.mid, was)); } // (their client links stay, frozen, until they end: B5a, clinks.mjs)
         } else if (op === 'uninvite' || op === 'lapse') {
           const m = st.members[body.mid];
           if (op === 'lapse' && !(t > m.exp)) refuse('bad-entry', { why: 'time' }); // the server's own clock is past it too
@@ -575,7 +575,7 @@ export class Team {
           after.push(() => this.bye(a => a.mid === mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: op === 'remove' ? 'removed' : 'left' }));
           tx.push(() => feedForget(this, mid)); // (their calendar feed goes with them: B4c, feeds.mjs)
-          tx.push(() => clinkForget(this, mid)); // (and their client links, deleted at once: B5a, clinks.mjs)
+          { const was = st; tx.push(() => clinkDepart(this, mid, was)); } // (their client links stay, frozen, until they end; an admin can revoke them: B5a, clinks.mjs)
         } else if (op === 'pages') {
           const m = st.members[body.mid], nm = next.members[body.mid], lost = scopesFor(m.role, m.pages, m.chat).filter(sc => !scopesFor(nm.role, nm.pages, nm.chat).includes(sc)), ids = [...Object.keys(m.devices), 'link:' + body.mid];
           // A change of role (B2): a guest made anything else takes a seat; anyone made a guest is one of the few.

@@ -2,7 +2,8 @@
 // page has Client links for an admin or a member with Bookings; its sheet makes one, ticking what it shows (Money only
 // offered to someone who holds Money), with a warning to tick; the link it gives opens in a browser with no Vdex; the
 // Team page's card lists every live link (who, what, when it ends, how often opened); an admin revokes another's; a link
-// kept up to date is written again by its maker's device when the booking changes; every control labelled and in reach.
+// kept up to date is written again by its maker's device when the booking changes; a link whose maker was removed stays,
+// shown as theirs, no longer in the team, frozen; every control labelled and in reach.
 const path = require('path');
 const { chromium } = require('playwright');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1500) : ''));
@@ -67,6 +68,14 @@ const say = d => d.page.evaluate(() => { const s = [...document.querySelectorAll
     ok('an admin revokes a member\'s link from the Team page', !!gone, gone);
     const after = await ctx.newPage(); await after.goto(addr);
     ok('…and it stops at once', !!await until(() => after.evaluate(() => /has ended/.test(document.body.innerText))));
+    /* ---- its maker no longer in the team: the link stays, frozen ---- */
+    const K2 = await b.page.evaluate(async () => { const M = await import('./js/org/clinks.js'), store = await import('./js/store.js'); const r = await M.make(O.team, store.db, store.byId('bookings', 'ub1'), { parts: ['schedule', 'location'], days: 30, passcode: '', keep: false, files: [] }); return { address: M.addressOf(new URL('./', location.href).href, r.meta, O.team.tid), mid: O.team.me.mid }; });
+    await a.page.evaluate(async mid => { await O.team.admin.remove(mid); await O.settle(); }, K2.mid);
+    await a.page.evaluate(async () => { await window.logiGo('bookings'); await window.logiGo('team'); });
+    const frozen = await until(() => a.page.evaluate(() => { const x = document.querySelector('.org-clinks [data-clink]'); return x && /no longer in the team/.test(x.innerText) ? { text: x.innerText, revoke: !!x.querySelector('[data-clink-revoke]'), label: (x.querySelector('[data-clink-revoke]') || {}).ariaLabel || x.querySelector('[data-clink-revoke]')?.getAttribute('aria-label'), update: !!x.querySelector('[data-clink-update]') } : null; }));
+    ok('its maker removed: the Team page still lists the link, as made by them, no longer in the team, frozen; an admin can revoke it', !!frozen && /Made by TEAM-SECRET bea[^\n]*, no longer in the team/.test(frozen.text) && /Frozen/.test(frozen.text) && frozen.revoke && !frozen.update && /no longer in the team/.test(frozen.label || ''), frozen);
+    const still = await ctx.newPage(); await still.goto(K2.address);
+    ok('…and it still opens for whoever has it, until it ends', !!await until(() => still.evaluate(() => { const p = document.querySelector('.paper'); return p && /Harbour promo/.test(p.innerText); })));
     await ctx.close();
     ok('no page errors', a.errors.length === 0 && b.errors.length === 0, [...a.errors, ...b.errors]);
   } catch (err) {
