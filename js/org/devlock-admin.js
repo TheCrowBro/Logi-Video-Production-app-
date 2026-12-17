@@ -81,7 +81,7 @@ export function card(el, t) {
 function form(t, r, redraw) {
   const id = k => 'org-lock-' + k, cur = { ...(r || { max: LOCK.maxDefault, pin: LOCK.pinDefault, bio: LOCK.bioDefault }), feeds: (r && r.feeds) || LOCK.feedsDefault };
   const on = h('input', { type: 'checkbox', id: id('on'), checked: !!r, 'aria-describedby': id('honest') });
-  const sel = (k, label, list) => h('div', { class: 'field' }, h('label', { for: id(k) }, label), h('select', { id: id(k) }, list.map(([v, l]) => h('option', { value: String(v), selected: v === cur[k] }, l))));
+  const sel = (k, label, list, note) => h('div', { class: 'field' }, h('label', { for: id(k) }, label), h('select', { id: id(k), ...(note ? { 'aria-describedby': id(note) } : {}) }, list.map(([v, l]) => h('option', { value: String(v), selected: v === cur[k] }, l))));
   const said = h('p', { class: 'small', role: 'status', 'aria-live': 'polite' });
   const save = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     save.disabled = true;
@@ -96,7 +96,7 @@ function form(t, r, redraw) {
     sel('max', 'Vdex locks once it is left, at the latest', LOCK.max.map(m => [m, m === 0 ? 'Straight away' : WAIT[m].replace(/^a/, 'A')])),
     sel('pin', 'The PIN has at least', LOCK.pin.map(n => [n, n + ' digits'])),
     sel('bio', 'Fingerprint, face or Windows Hello', [['any', 'May unlock Vdex'], ['bound', 'Only where the device ties Vdex’s key to it'], ['off', 'Not allowed: the PIN only']]),
-    sel('feeds', 'Calendar links while the lock is required', [['keep', 'Keep working'], ['stop', 'Stop']]),
+    sel('feeds', 'Calendar links while the lock is required', [['keep', 'Keep working'], ['stop', 'Stop']], 'feeds-note'),
     h('p', { class: 'muted small', id: id('feeds-note') }, 'Calendar links are the private feeds people may turn on for their own calendar app, which the team’s server keeps readable. Stopped, no calendar app gets anything new while the lock is required; nothing is deleted, so they work again, at the same addresses, when you choose Keep working or turn the rule off.'),
     h('p', { class: 'muted small', id: id('honest') }, 'Vdex keeps to this on every device that runs a current Vdex. The server cannot see a device’s lock, so this is not proof against a changed copy of the app. While it is on, a device on an older Vdex is kept out of the team’s data until it is updated. A device that does not keep to it is told when it next opens the team and has a day to put it right; after that the team is closed on it until it does (its own Vdex still opens). Admins see how each admin’s and member’s device stands; guests’ and freelancers’ devices do not say.'),
     h('div', { class: 'actions' }, save), said);

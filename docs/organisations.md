@@ -534,7 +534,9 @@ they wait for it to open.
   app (privacy notice: t-lock, device-lock). Beside the rule, **Calendar links while the lock is required**: Keep
   working (the default) or Stop. Stopped, no one's calendar feed is served while the rule is on (calendar apps get
   nothing new) and each person's feed card says why; nothing is deleted, so the feeds work again at the same
-  addresses when you choose Keep working or turn the rule off.
+  addresses when you choose Keep working or turn the rule off. While it says Stop, a device on a Vdex from before this
+  choice is kept out of the team until it is updated, an admin's too (it would otherwise undo the Stop): update every
+  device, yours and your other admins' first, before you choose Stop.
 - **Budget** (on the team's drum after Bookings, for those with Money; the team's sections are in alphabetical order, as your own are): the team's money in one place, worked out on
   each device (the server never sees an amount). An admin sets the team's tax region in **Finance settings** (US states
   and DC, the UK with Scotland apart, the EU's 27, Canada, Australia) and the **buffer**, 2 percentage points unless

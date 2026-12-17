@@ -30,7 +30,7 @@ import { actOps } from './activity.mjs'; // the admin activity log (B2, idea 9)
 import { freelancerMay, fownForget, fownGive, FOWN_MAX } from './fown.mjs'; // what a freelancer may write (B4b)
 import { feedOps, feedForget } from './feeds.mjs'; // a person's own calendar feed (B4c, idea 17)
 import { clinkOps, clinkForget } from './clinks.mjs'; // client share links (B5a, idea 18)
-import { LOCK_READS, lockOf, lockRule, lockAt } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
+import { LOCK_READS, LOCK_FEEDS_READS, lockOf, lockRule, lockAt, lockFeedsStop } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -897,8 +897,11 @@ export class Team {
   // The device lock rule (B5d, §15.21): as an admin's team:main item last named it (kv `lock`), or null while it is off.
   // While it is on, a request that does not say it reads LOCK_READS (X-Org-Reads: a build from before says nothing) is
   // refused `proto` (why `lock`), which every Vdex with teams already words as out of date: it is kept out of the team.
+  // While the rule stops calendar links the level is LOCK_FEEDS_READS: a Vdex from before that choice would write the
+  // rule without it (an admin's push of team:main) and start the feeds again, so it is kept out too (B5d review).
   lockNow() { return this.lk === undefined ? (this.lk = this.kv('lock') || null) : this.lk; }
-  lockGate(reads) { if (this.lockNow() && !(isInt(reads) && reads >= LOCK_READS)) refuse('proto', { why: 'lock', min: LOCK_READS }); }
+  lockMin() { const r = this.lockNow(); return !r ? 0 : lockFeedsStop(r) ? LOCK_FEEDS_READS : LOCK_READS; }
+  lockGate(reads) { const min = this.lockMin(); if (min && !(isInt(reads) && reads >= min)) refuse('proto', { why: 'lock', min }); }
   // The approvals floor (§15.15): the level a push must declare while the team needs approvals; 0, no row, without.
   floor() { return this.fl === undefined ? (this.fl = this.kv('floor') || 0) : this.fl; }
   // POST /t/:t/push (§8.5): compare-and-swap, each item answered by itself. The server stores the newest version only.
@@ -910,7 +913,7 @@ export class Team {
     const d = this.daily(), q = hooks.quota(this.face()).requestsDay, wire = Math.ceil(items.reduce((n, it) => n + (isObj(it) && typeof it.ct === 'string' ? it.ct.length : 0), 0) * 3 / 4);
     if ((d.w || 0) + items.length > limit('writesDay', q * LIMITS.writesPerRequest) || (d.wb || 0) + wire > limit('writeBytesDay', q * LIMITS.writeBytesPerRequest)) refuse('busy-day', { why: 'writes', retry: untilTomorrow() }); // (`why`: the Worker does not hold the device back for it: a smaller push may fit)
     d.w = (d.w || 0) + items.length; d.wb = (d.wb || 0) + wire;
-    const results = [], scopes = new Set(), c0 = this.counter(), clinkGone = []; let delta = 0, bytes = 0, floor = this.floor(), locked = false;
+    const results = [], scopes = new Set(), c0 = this.counter(), clinkGone = []; let delta = 0, bytes = 0, floor = this.floor(), locked = false; const min0 = this.lockMin();
     // Every item taken has a number of its own, as before; the counter's row (and what the team holds) is written once
     // for the request, with the records, in one transaction: all of it is kept or none of it.
     try { this.state.storage.transactionSync(() => {
@@ -945,7 +948,7 @@ export class Team {
     if (this.c !== c0) this.put('counter', this.c);
     if (delta) this.addUsage(delta, 0);
     }); } catch (e) { this.c = c0; this.use = undefined; this.fl = undefined; this.lk = undefined; throw e; }   // nothing was kept: the numbers are as they were (the floor's row with them)
-    if (locked) this.bye(a => !(isInt(a.rd) && a.rd >= LOCK_READS), 'proto'); // the rule came on: a socket opened by a Vdex from before it is closed (B5d)
+    const min = this.lockMin(); if (locked || min > min0) this.bye(a => !(isInt(a.rd) && a.rd >= min), 'proto'); // the rule came on, or now stops calendar links: a socket opened by a Vdex from before it is closed (B5d)
     if (scopes.size) { const c = this.counter(); this.broadcast({ t: FRAMES.sync, c }, a => a.did !== me.did && a.scopes.some(s => scopes.has(s))); }
     this.clinkRoomGone(clinkGone); // (B5a: clinks.mjs)
     this.actTake(b.act, results, me.did, items); // its activity entry, if it brought one, and what it took (activity.mjs)

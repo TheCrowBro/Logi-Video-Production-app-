@@ -4079,7 +4079,16 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   deleted: the rows of `feeds` and their address hashes stay, `on`, `renew` and `put` still answer (so a feed is up to
   date when it is served again), and every look says `lockStop: true`, which the card words (`data-feed-lock`). Set
   back to keep, or the rule turned off, every feed is served again at the same address. Unlike **Off for the whole
-  team**, which deletes every feed, this is a pause.
+  team**, which deletes every feed, this is a pause. `calGet` looks the address up first, and only a real feed's
+  answers `why: 'stopped'` (inside the Worker; the public answer is the same 404), which `calFeed` counts as a read of
+  that feed and not as a miss: people are told to stay subscribed, so calendar apps keep asking, and from a shared
+  address (Google's) that would otherwise stop other teams' working feeds after `FEED.missesHour`. An address that is
+  no feed still counts as a miss. While it says stop the server holds every device to `LOCK_FEEDS_READS` (9), not
+  `LOCK_READS` (§15.21): a Vdex from before the choice would write the rule without it on any change of team:main
+  (its `lockItem`, or its `deviceLock` dropping the field) and start the feeds again unseen, so it is kept out of the
+  team, an admin's too, until it is updated (B5d review, spec 386). The person's card goes by the server's look
+  (`lockStop`), which is what it enforces, and asks again when this device's copy of the rule changes; this device's
+  copy is used only before the first look.
 
 ### 15.17 Team Budget (the owner's request, December 2026)
 
@@ -4474,6 +4483,8 @@ Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a la
   keeps to any rule. `feeds` (owner's decision, spec 386): the admin's choice for people's calendar links while the
   rule is on, `LOCK.feeds` `keep` (the default) or `stop`; `lockOf` keeps it only when `stop`, so a rule that keeps
   them is byte for byte one written before the choice, and a rule an older device signed, with no `feeds`, keeps them.
+  An older device cannot drop a stop: while the rule says stop the server holds every device to `LOCK_FEEDS_READS` (9),
+  so a Vdex from before the choice is kept out, an admin's too, and never writes team:main (below).
   Anything else is no rule. It asks nothing of a device, so it never moves `at` (`lockAt` ignores it). While it says
   stop the server serves no calendar feed and deletes none (§15.16, "Stopped while the device lock is required"); the
   card says "Calendar links stop while it is on" with the rule, and each person's feed card says why. An admin sets it on the Team page's **Device lock** card (`js/org/devlock-admin.js`, fetched by
@@ -4484,7 +4495,9 @@ Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a la
 - **An older Vdex is kept out** (`cloudflare/org/team.mjs` `lockGate`, spec 380). Every request of a current Vdex says
   what it reads (`X-Org-Reads`, `api.js`; a live socket's ticket carries it as `rd`). While a rule is on, `device()`
   refuses a request without `LOCK_READS` (8) or more with `proto` (`why: 'lock'`), which every Vdex with teams already
-  words as out of date, and a socket of such a Vdex is closed when the rule is turned on. This is the minimum-version
+  words as out of date, and a socket of such a Vdex is closed when the rule is turned on. While the rule also stops
+  calendar links the level is `LOCK_FEEDS_READS` (9; `lockMin`, the `min` the refusal names), and sockets below it are
+  closed when an admin chooses stop: a Vdex from before that choice would write the rule without it. This is the minimum-version
   mechanism of approvals (§15.15, `floor`), but for reading too: an older Vdex does not know the rule, so it must not
   hold the team's data. An admin's own older device is kept out too, until it is updated.
 - **A device that does not keep to it** (`js/org/devlock.js`, loaded by the shell only while there is a rule; spec 383).
@@ -4778,7 +4791,8 @@ What B5d adds (recalculated 16 December 2026 with the same prices; one team amon
 - **The device lock rule (idea 11, §15.21)**: kept in the kv (`lock`), read once while the object is awake and kept in
   memory; at worst one more row read for each object request. Every request carries `X-Org-Reads` (a header, nothing
   stored) and a sync answer the rule (about 80 bytes; the calendar-links choice adds 15 when it says stop, and while
-  it does, a calendar app's read is answered from the rule already in memory, before the feed's row is read). Each admin's and member's device writes its `dev:` record again
+  it does, a calendar app's read of a feed costs what a served one does (its row read; the rule is in memory) and
+  counts against that feed's `FEED.getsHour` and `FEED.getsDay`, not as a miss). Each admin's and member's device writes its `dev:` record again
   only when its lock or its readers change: an ordinary counted push within the day's write budget, at most
   `LOCK.boxes` (60) sealed boxes, about 16 KB a device. Usual +0.00 (about 0.74); paid at its caps, every device
   writing once a day, about 39.85 (from about 39.84), against about 83 it pays; heavy worst with 1,050 devices once a

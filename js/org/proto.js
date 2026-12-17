@@ -592,6 +592,9 @@ export const actKeyOk = a => !!a && typeof a === 'object' && Number.isSafeIntege
 // The server cannot see a device's lock: Vdex keeps to the rule on every device that runs a current Vdex, which a
 // modified client need not do (§15.21).
 export const LOCK_READS = 8;
+// While the rule also stops calendar links (`feeds: 'stop'`) the server holds every request to LOCK_FEEDS_READS instead:
+// a Vdex from before the choice would write team:main's rule without it, and so start the feeds again unseen (B5d review).
+export const LOCK_FEEDS_READS = 9;
 export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', feeds: ['keep', 'stop'], feedsDefault: 'keep', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60 });
 // The rule as given, made whole: { on, max, pin, bio, at, feeds? }, or null for what is not one (`feeds` only when 'stop',
 // so a rule that keeps calendar links is the same as one from before the choice). lockRule: the rule while it is on.

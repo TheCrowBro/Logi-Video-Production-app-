@@ -103,11 +103,13 @@ export const feedOps = {
     const st = this.log(); if (!st) refuse('not-found');
     this.feedTable();
     if (this.feedsOff()) refuse('not-found');   // (calendar links turned off for the team: none is served)
-    if (this.feedsLockStop()) refuse('not-found');   // (stopped while the device lock rule is on: none is served, and each stays to be served again)
     const r = this.one('SELECT mid, text FROM feeds WHERE kh = ?', b.kh);
     if (!r || !r.text) refuse('not-found');
     const m = st.members[r.mid]; if (!m || m.state !== 'member') { feedForget(this, r.mid); refuse('not-found'); } // (left or removed: it goes)
     if (m.until && m.until <= now()) { feedForget(this, r.mid); refuse('not-found'); } // (a guest past their end, before any device has written their lapse: it goes too)
+    // Stopped while the device lock rule is on: none is served, and each stays to be served again. Its address is a real
+    // feed's, so the Worker answers 404 without counting a miss against the calendar app that keeps asking (B5d review).
+    if (this.feedsLockStop()) refuse('not-found', { why: 'stopped' });
     return { text: r.text };
   },
 };
@@ -133,6 +135,7 @@ export async function calFeed(request, env, params, who) {
   if (r.n >= limit('feedGetsDay', FEED.getsDay)) refuse('busy', { retry: untilTomorrow(t) });
   if (r.h >= limit('feedGetsHour', FEED.getsHour)) refuse('busy', { retry: 3600e3 - (t % 3600e3) });
   const got = await inTeam(env, params.t, 'calGet', { x: { tid: params.t }, b: { kh } });
+  if (got.status === 404 && got.body && got.body.why === 'stopped') { r.n++; r.h++; return no('not-found'); }   // (a real feed, stopped by the device lock rule: a read of it, no miss, and the same 404)
   if (got.status !== 200 || !got.body || typeof got.body.text !== 'string') { m.n++; reads.delete(key); return no('not-found'); }
   r.n++; r.h++;
   return new Response(request.method === 'HEAD' ? null : got.body.text, { status: 200, headers: HEADERS });
