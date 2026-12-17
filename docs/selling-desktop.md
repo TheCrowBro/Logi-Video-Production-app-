@@ -150,7 +150,7 @@ On the generator page (the fallback): open the generator page → unlock `vdex-l
 
 1. Once, in Cloudflare (as in part 2): add a Secret named `FORGET_SECRET`. Its value is a password you make up for this alone: 20 characters or more, random, from your password manager. Until it is set (or if it is shorter than 20 characters) the operation does not exist on the server.
 2. Check the request comes from the email address it is about (reply to it and wait for an answer if in doubt). In the same reply, ask whether a computer still has their licence code: one that does puts itself, and the email address inside the code, back on the server at its next weekly check, so they press **Release this computer** (or **Remove the code**) in Vdex on each computer first.
-3. In Vdex Buyers: search for the address → open them → **Delete this person's records** → paste the secret → **Delete**. It does the server's part below and also removes them from your book (step 5's ledger part is done by it). Or open the generator page → **4. Delete what the licence server holds about someone** → type their email address and paste the secret → **Delete this address's records**. It does what the button in Vdex does: the address's links to its licences, a sign-in code waiting for it and what the list of devices on those licences says about each device are deleted (each device's place stays held for 90 days by a scrambled tag, so the deletion frees no place), and every sign-in made with the address stops working. The licence is not cancelled. The page says how many licences and devices there were, or that the address had none.
+3. In Vdex Buyers: search for the address → open them → **Delete this person's records** → paste the secret → **Delete**. It does the server's part below and also removes them from your book and from its backup copies (step 5's ledger part is done by it). If the secret is not set up yet, or the server cannot be reached, the book part is still done and Vdex Buyers says the server part was not: do that part on the generator page, as below. Or open the generator page → **4. Delete what the licence server holds about someone** → type their email address and paste the secret → **Delete this address's records**. It does what the button in Vdex does: the address's links to its licences, a sign-in code waiting for it and what the list of devices on those licences says about each device are deleted (each device's place stays held for 90 days by a scrambled tag, so the deletion frees no place), and every sign-in made with the address stops working. The licence is not cancelled. The page says how many licences and devices there were, or that the address had none.
 4. If a computer still had the code when you did step 3, do it once more after they have released it.
 5. The server is not the only place. Vdex Buyers removes them from your book itself, keeping only a scrambled note so that your next Stripe import does not bring them back. If you still use the old ledger: delete their row from your `ledger.csv` if you gave them a free code (the code in that row carries their name and email address; cancel the code first if it should stop working, because you cannot look it up afterwards), and delete their emails from your mailbox if they ask for that. Their order stays in Stripe, which keeps payment records as the law requires; what can be removed there is for Stripe's support to say.
 
@@ -192,18 +192,18 @@ Reviewers also try **Delete my licence records** (Apple checks that it is there 
 
 Vdex Buyers is a small app of its own for your Windows PC. It keeps one list of everyone with a Vdex licence: people who paid through Stripe, free and gift codes you made, Google Play buyers (if Vdex ever sells there) and teams (once they are on sale). It is not published anywhere: you build it on GitHub and install it yourself.
 
-The list holds buyers' names, email addresses and licence codes, so it is kept encrypted with your passphrase, in a folder you choose. Keep that folder backed up and private. The privacy policy says you keep it.
+The list holds buyers' names, email addresses and licence codes, so it is kept encrypted with your passphrase, in a folder you choose on your PC. The privacy policy says you keep it, and that it is never put online: so the folder must not be in OneDrive, Dropbox or Google Drive (Vdex Buyers refuses one that is), and you back it up to a USB drive instead.
 
 **Get it and install it**
 
 1. On GitHub, open the repository → **Actions** → **Build Vdex Buyers (owner only)** → **Run workflow** → **Run workflow**.
 2. Wait for the green tick (about 10 minutes). Open the run.
 3. Under **Artifacts**, click **vdex-buyers-windows**. A zip downloads. Open it: inside is `Vdex-Buyers-Setup-1.0.0.exe`.
-4. Double-click it. Until Windows signing is set up (part 6), Windows says "Windows protected your PC": click **More info** → **Run anyway**. It installs in a few seconds and adds **Vdex Buyers** to the Start menu. (Once part 6's Windows signing is set up, the next build is signed too: the same settings sign both, with nothing more to do.)
+4. Double-click it. Until Windows signing is set up (part 6), Windows says "Windows protected your PC": click **More info** → **Run anyway**. Windows then asks "Do you want to allow this app to make changes to your device?": click **Yes** (it installs into Program Files, for the whole PC, where other programs cannot change it). It installs in a few seconds and adds **Vdex Buyers** to the Start menu. (Once part 6's Windows signing is set up, the next build is signed too: the same settings sign both, with nothing more to do.)
 
 **First start**
 
-5. Open **Vdex Buyers** from the Start menu. Click **Choose a folder**: pick one that is backed up, for example `Documents\Vdex Buyers` (not a USB stick, not your Downloads).
+5. Open **Vdex Buyers** from the Start menu. Click **Choose a folder**. Go to your own user folder, `C:\Users\<your name>` (not Documents or Desktop: on many PCs those are in OneDrive). Click **New folder**, name it `Vdex Buyers`, open it and click **Select folder**.
 6. Click **Choose the key file** → your `vdex-licence-key-1.json`. (You can skip it; then you cannot make codes or ask the server anything.)
 7. Type your passphrase twice. Use the same one as your key file: then one passphrase opens both. Click **Create the book**. If you forget it, the book cannot be opened.
 
@@ -215,18 +215,21 @@ The list holds buyers' names, email addresses and licence codes, so it is kept e
 11. Teams (only once Vdex for Organisations is on sale): Stripe → **Billing** → **Subscriptions** → **Export** → **All** → **Export**, then **Import a file**. Open one of the new rows and fill in **Name this price** once for each price (for example "Team licence", "Extra seats", "Storage add-on").
 12. Google Play (only if Vdex ever sells there; today the Android app is free, so there is nothing): Play Console → **Download reports** → **Financial** → choose the month → download **Estimated sales** → **Import a file** → the .zip as it is. Google's reports have no names or email addresses.
 13. Click **Check all with the server**: every licence shows Active or Cancelled, and on how many devices.
-14. Back it up: the book is one file, `vdex-buyers.book`, with a `backups` folder beside it (a dated copy at most once an hour, the newest 30 kept). **About** → **Show it in the folder** shows where. Never email the book.
+14. Back it up: the book is one file, `vdex-buyers.book`, with a `backups` folder beside it (a dated copy at most once an hour and before every import, the newest 30 kept, and the newest of each of the last 30 days). **About** → **Show it in the folder** shows where. Once a month, copy the whole `Vdex Buyers` folder to a USB drive you keep somewhere safe (it stays encrypted). Never email the book, and never put it in OneDrive.
 
 **Every month**
 
-15. Export Stripe's payments for **Last month** (as in step 8) and import it. Rows already in the book are skipped, and refunds and disputes are updated. Then **Match with the shop** and **Check all with the server**.
+15. Export Stripe's payments for **Last 3 months** (as in step 8) and import it. Stripe picks the rows by the date the payment was made, so a refund or dispute in December on a payment from October is only in a file that reaches back to October: 3 months catches nearly all of them (use **All time** now and then; rows already in the book are never added twice). New sales are added, and refunds and disputes are updated.
+16. Then **Match with the shop** and **Check all with the server**. Check all catches any refund or dispute too: such a licence shows **Cancelled (refund)** or **Cancelled (dispute)**.
 
 **Good to know**
 
 - Every change is saved straight away. There is no Save button and nothing to lose.
 - After 30 minutes without use it locks itself. **Lock** locks it at once.
-- **Export** → **Export to a spreadsheet (CSV)** gives you a copy for Excel. That copy is not encrypted: delete it when you are done.
-- People you delete at their request (part 8) stay deleted: a later import skips them.
+- If a change cannot be saved (the folder is gone, or the disk is full), a red note says so at the bottom and the change stays in the window: fix it, then press **Try saving again**. Closing asks first.
+- **Export** → **Export to a spreadsheet (CSV)** gives you a copy for Excel. It is saved in the book's folder (never in OneDrive). That copy is not encrypted: delete it when you are done.
+- People you delete at their request (part 8) are removed from the book and from its backup copies, and stay deleted: a later import skips them, and restoring a backup leaves them out. Delete any CSV export you made before.
+- Once a year, delete people whose licence was refunded or ended more than 6 years ago (how long the law has you keep sales records): open them → **Delete this person's records**. The privacy policy says you keep the record only as long as you need it.
 - App Store (iPhone) buyers are not in the book.
 - A new version: run the workflow again and install over the old one. Your book stays where it is.
 
