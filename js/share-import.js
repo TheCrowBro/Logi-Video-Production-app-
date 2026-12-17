@@ -345,7 +345,7 @@ export function ownCard(c, p = db.profile || {}) {
   const named = !!name && (name === fold(p.name) || name === fold(p.business));
   return named && (ph.length >= 6 ? ph === pph : !e && !ph);
 }
-// The person a card may be for, if someone on the Crew list fits: → { person, by, sure, card } or null.
+// The person a card may be for, if someone on Contacts fits: → { person, by, sure, card } or null.
 //   sure  it is certainly them: the same email address under the same name, or a record that came from a card with
 //         this name and that the card does not contradict (no other email address, no other phone number). Only then
 //         does adding the card update the record without asking.
@@ -365,13 +365,16 @@ export function matchContact(c, d = db) {
   return null;
 }
 // A card's details replace the ones held; the rate and the notes are one's own and stay. A business and a home town
-// have no box on a crew card, so they go into the notes, once. as: 'update' puts the card on the person found, however
+// have no box on a crew card, so they go into the notes, once. A card puts someone on Contacts as crew (no kind); someone
+// already there as a client, or as crew and client, keeps their kind, companies and billing details (the record is
+// spread), and a pure client's card title becomes their job title (kindOf() in js/contacts.js; 'client' is the one
+// kind without a crew role). as: 'update' puts the card on the person found, however
 // they were found; 'new' adds another person whoever was found; left out, it updates only someone who is surely them.
 function buildContact(c, d, as) {
   const match = matchContact(c, d), cur = match && as !== 'new' && (as === 'update' || match.sure) ? match.person : null, had = cur ? String(cur.notes || '') : '';
   const extra = [c.name && c.business && `Business: ${c.business}`, c.location && `Based in: ${c.location}`].filter(l => l && !had.includes(l));
   const person = { ...(cur || { id: uid(), role: '', phone: '', email: '', link: '', rate: '', rateUnit: 'day' }), name: c.name || c.business || c.email || c.phone,
-    ...(c.title ? { role: c.title } : {}), ...(c.phone ? { phone: c.phone } : {}), ...(c.email ? { email: c.email } : {}), ...(c.website ? { link: c.website } : {}),
+    ...(c.title ? (cur && cur.kind === 'client' ? { jobTitle: c.title } : { role: c.title }) : {}), ...(c.phone ? { phone: c.phone } : {}), ...(c.email ? { email: c.email } : {}), ...(c.website ? { link: c.website } : {}),
     notes: [had, ...extra].filter(Boolean).join('\n'), shared: { by: c.name || c.business, at: (cur && cur.shared && cur.shared.at) || Date.now() }, updatedAt: Date.now() };
   return { person, existing: cur, match };
 }
