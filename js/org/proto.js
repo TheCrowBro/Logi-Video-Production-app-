@@ -74,6 +74,7 @@ export const ROUTES = freeze({
   end: '/t/:t/end',                     // POST  admin: delete the team
   feed: '/t/:t/feed',                   // GET   this member's calendar feed: on or off; POST { do: 'on' | 'renew' | 'put' | 'off' } (B4c, idea 17)
   cal: '/cal/:t/:k',                    // GET   a member's calendar feed, for a calendar app: text the member's own device wrote, by its secret address (B4c)
+  lockword: '/t/:t/lockword',           // GET   the words of freelancers' and guests' devices on their lock (admins: all; theirs: their own); POST { box } | { box: null } (B5d)
   clinks: '/t/:t/clinks',               // GET   the team's client links (admins: all; others: their own); POST { do: 'make' | 'put' | 'revoke' } (B5a, idea 18)
   clinkFile: '/t/:t/clinks/:cid/:i',   // PUT   one file of a client link, sealed under the link's key on the maker's device (B5a)
   client: '/c/:t/:cid',                 // GET   a client link's sealed snapshot, for the client page (X-Vdex-Proof: proof the link's key is held; B5a)
@@ -327,7 +328,7 @@ export const sendDefaults = main => {
 // own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
 export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
-export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n', feeds: 'vdex-org feeds v1\n' }); // (appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n', feeds: 'vdex-org feeds v1\n', lockword: 'vdex-org lockword v1\n' }); // (lockword: a freelancer's or guest's word on their lock, signed inside its sealed box, B5d; appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
 // head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
 // of the writer's log head, in a record or message. pv: the mark of the version before.
@@ -589,7 +590,9 @@ export const actKeyOk = a => !!a && typeof a === 'object' && Number.isSafeIntege
 // The server cannot see a device's lock: Vdex keeps to the rule on every device that runs a current Vdex, which a
 // modified client need not do (§15.21).
 export const LOCK_READS = 8;
-export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60 });
+export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60, wordChars: 1024, wordsDay: 24 });
+// (wordChars, wordsDay: a freelancer's or guest's word on their lock, kept by the server (cloudflare/org/lockword.mjs): the
+// longest sealed box, and how many words a person may give in a day, all their devices together.)
 // The rule as given, made whole: { on, max, pin, bio, at }, or null for what is not one. lockRule: the rule while it is on.
 export const lockOf = v => {
   if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.on !== 'boolean') return null;

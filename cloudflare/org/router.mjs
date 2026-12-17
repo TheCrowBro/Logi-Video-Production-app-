@@ -2,7 +2,7 @@
 // counted in the Worker's own memory (docs/organisations-design.md §10.2, §10.8, §10.10). The Meter is one object, so
 // ordinary requests never ask it: these counts live here, in each copy of the Worker, and a count lost when a copy is
 // put away errs toward allowing.
-import { PREFIX, ROUTES, LIMITS, FEED, CLINK } from '../../js/org/proto.js';
+import { PREFIX, ROUTES, LIMITS, FEED, CLINK, LOCK } from '../../js/org/proto.js';
 import { now, dayOf, untilTomorrow, limit, Refusal, refuse } from './secrets.mjs';
 
 /* ----------------------------------------------------- paths ----------------------------------------------------- */
@@ -32,6 +32,7 @@ export const TABLE = {
   reseal: R(['POST'], 'team', { max: LIMITS.pushItems * LIMITS.messageSealed * 1.4 + 64 * 1024 }), // (B2: shares.mjs, a booking's messages under its room's key)
   activity: R(['GET', 'POST'], 'team', { max: 2 * MiB }), // (B2: activity.mjs; POST: an admin device's boxes of the key)
   feed: R(['GET', 'POST'], 'team', { max: FEED.bytes * 1.2 + 4096 }), cal: R(['GET', 'HEAD'], 'feed'), // (B4c: feeds.mjs; cal: a calendar app, by the feed's secret address)
+  lockword: R(['GET', 'POST'], 'team', { max: LOCK.boxes * (LOCK.wordChars + 64) + 1024 }), // (B5d: lockword.mjs, a freelancer's or guest's word on their lock)
   clinks: R(['GET', 'POST'], 'team', { max: CLINK.snapBytes + CLINK.metaSealed + 8192 }), clinkFile: R(['PUT'], 'team', { bulk: true }), client: R(['GET'], 'link'), clientFile: R(['GET', 'HEAD'], 'link'), // (B5a: clinks.mjs; client, clientFile: the client page, by the link's proof)
 };
 const PARAM = { t: 't_[A-Za-z0-9_-]{22}', mid: 'm_[A-Za-z0-9_-]{16}', fid: '[A-Za-z0-9_-]{1,64}', i: '\\d{1,3}', room: 'g|[bd]\\.[A-Za-z0-9_-]{22}(?:\\.d[1-9][0-9]{0,2})?' }; // General, a booking's room, a department's (B2), a booking's shoot day's (B5b: the server's scopeOfRoom refuses a department's with a day)

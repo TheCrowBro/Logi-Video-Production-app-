@@ -109,7 +109,7 @@ export function graceSheet(t) {
   return s;
 }
 // A word to say or to take back: while there is a rule, or while this device's record still holds one.
-const r0 = t => !!t.lock || !!((t._.devs.get(t._.me.did) || {}).lock);
+const r0 = t => !!t.lock || !!((t._.devs.get(t._.me.did) || {}).lock) || !!t._.lockWord;   // (lockWord: a freelancer's or guest's word as the server has it)
 // look(t, show, ask): the shell's call at the team's open, each pull, each change and each change of the lock; ask: the
 // person asked for the team (the switch), so a sheet they put aside is shown again.
 export function look(t, show, ask = false) {
