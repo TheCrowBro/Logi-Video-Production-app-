@@ -97,7 +97,7 @@ const throws = async fn => { try { await fn(); return null; } catch (e) { return
 
     const bad = await tr.lic.enter('VDEX-NOT-A-CODE');
     ok('a mistyped code is refused with a message, and nothing is saved', !!bad.error && !(await tr.lic.code()));
-    tr.c.t = T0 + 31 * DAY; server.calls = [];
+    tr.c.t = T0 + 31 * DAY; server.calls = []; server.clock = () => tr.c.t;   // (the server's time is this test's, not the day it runs: the 90 days below count from the test's dates)
     s = await tr.lic.enter(pasted);
     const sent = server.calls[0];
     ok('a good code is activated online with this install\'s random ID, only "Mac/Windows/Linux", the turn the server last gave it (none yet) and the time on the computer\'s clock', s.mode === 'licensed' && s.canEdit && sent && sent.url === 'http://licence.test/licence/activate' && /^[A-Za-z0-9_-]{22}$/.test(sent.body.install) && Object.keys(sent.body).sort().join() === 'clock,code,install,os,turn' && sent.body.clock === tr.c.t && sent.body.turn === '' && sent.body.code === paid, JSON.stringify(sent && sent.body));
@@ -126,6 +126,7 @@ const throws = async fn => { try { await fn(); return null; } catch (e) { return
     ok('after 90 days without reaching the server (and a check that fails) it is read-only until it can check', s.mode === 'offline' && s.canEdit === false);
     server.mode = 'ok'; s = await tr.lic.recheck(true);
     ok('"Try again" with the internet back puts it right', s.mode === 'licensed' && s.canEdit);
+    server.clock = null;
     server.cancelled.add('2:4242'); tr.c.t += 8 * DAY; s = await tr.lic.recheck();
     ok('a cancelled code (refund) makes it read-only at the next check', s.mode === 'cancelled' && s.canEdit === false);
     server.cancelled.delete('2:4242'); s = await tr.lic.recheck(true);
