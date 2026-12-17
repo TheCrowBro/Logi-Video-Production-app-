@@ -51,6 +51,14 @@
     return { lock, data: upgrade(JSON.parse(dec.decode(plain))) };
   }
 
+  // The book read again with the lock already open (after it changed on disk), if it is still under the same salt.
+  async function reopen(text, lock) {
+    const f = JSON.parse(text);
+    if (!f || f.type !== TYPE || !f.kdf || f.kdf.salt !== lock.salt) throw new Error('The book on disk has another lock: close Vdex Buyers and open it again');
+    try { return upgrade(JSON.parse(dec.decode(await subtle().decrypt({ name: 'AES-GCM', iv: b64u.dec(f.cipher.iv), additionalData: aadOf(f.kdf.salt) }, lock.key, b64u.dec(f.data))))); }
+    catch { throw new Error('Wrong passphrase, or the book is damaged'); }
+  }
+
   /* ------------------------------ the data ------------------------------ */
   function emptyBook() { return { v: 1, created: today(), saved: 0, salt: b64u.enc(rnd(16)), records: [], imports: [], forgotten: [], labels: {}, settings: {} }; }
   function upgrade(b) {
@@ -147,6 +155,33 @@
     return gone.length;
   }
 
+  // What the licence server said about a code (its `look`): kept on the record, with when.
+  function setServer(r, b, now = Date.now()) {
+    r.server = { at: now, cancelled: b.cancelled || null, devices: (b.computers || []).map(c => ({ os: c.os || '', added: c.added || '', seen: c.seen || '' })), swaps: b.swaps || 0 };
+    return r;
+  }
+  // The shop's orders (the licence server's `orders`) matched to the book: by Checkout Session, then payment, then the
+  // same email, amount and day (a day either side) on a Stripe payment that has no session yet. An order matched gets
+  // its session and ref; one not in the book is added, so a payment missing from an export is not missing here.
+  async function matchOrders(book, orders, now = Date.now()) {
+    const out = { matched: 0, added: 0, skipped: 0 };
+    const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400e3;
+    for (const o of orders) {
+      const row = { kind: 'order', source: 'stripe', label: 'Desktop licence', name: o.name, email: o.email, date: o.created, amount: o.amount, currency: o.currency, ref: o.ref, ids: { cs: o.session, pi: o.pi } };
+      if (await isForgotten(book, row)) { out.skipped++; continue; }
+      const r = findMatch(book, row) || book.records.find(x => x.kind === 'payment' && x.source === 'stripe' && !x.ids.cs && x.email && x.email === o.email && x.amount === o.amount && x.date && o.created && days(x.date, o.created) <= 1);
+      if (!r) { await merge(book, [row], { file: 'the shop', kind: 'orders', now }); book.imports.pop(); const n = book.records[book.records.length - 1]; n.server = { at: now, cancelled: o.cancelled || null }; out.added++; continue; }
+      let changed = false;
+      for (const k of ['cs', 'pi']) if (row.ids[k] && !r.ids[k]) { r.ids[k] = row.ids[k]; changed = true; }
+      if (!r.ref && o.ref) { r.ref = o.ref; changed = true; }
+      for (const k of ['name', 'email']) if (!r[k] && o[k] && !(r.edited || []).includes(k)) { r[k] = o[k]; changed = true; }
+      r.server = { ...(r.server || {}), at: now, cancelled: o.cancelled || null };
+      if (changed) r.history.push({ at: now, what: 'Matched with the shop\'s order' });
+      out.matched++;
+    }
+    return out;
+  }
+
   /* ------------------------------ looking ------------------------------ */
   const fold = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   function search(book, q, { hidden = false } = {}) {
@@ -206,6 +241,6 @@
   // A paid code's ref, from its Checkout Session id, the way the licence server makes it (refForSession).
   async function refFromSession(cs) { const h = await sha256('vdex-order|' + cs); return '2:' + (new DataView(h.buffer).getUint32(0) || 1); }
 
-  return { TYPE, ROUNDS, b64u, today, newLock, seal, unseal, emptyBook, merge, edit, addRecord, log, forget, isForgotten, search, payState, serverState,
+  return { TYPE, ROUNDS, b64u, today, newLock, seal, unseal, reopen, setServer, matchOrders, emptyBook, merge, edit, addRecord, log, forget, isForgotten, search, payState, serverState,
     devicesText, money, decimals, SOURCES, safeCell, csvCell, exportCsv, exportLedger, HEAD, refFromSession, fold, emailHash };
 });

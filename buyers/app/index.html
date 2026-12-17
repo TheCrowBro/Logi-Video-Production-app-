@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'">
+<meta name="color-scheme" content="dark light">
+<title>Vdex Buyers</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top" hidden>
+  <strong class="brand">Vdex Buyers</strong>
+  <input id="q" type="search" placeholder="Search: name, email, code, ref, order…" aria-label="Search" autocomplete="off">
+  <button id="b-make" class="primary" type="button">Make a licence</button>
+  <button id="b-import" type="button">Import a file</button>
+  <button id="b-match" type="button">Match with the shop</button>
+  <button id="b-check" type="button">Check all with the server</button>
+  <button id="b-export" type="button">Export</button>
+  <button id="b-about" type="button">About</button>
+  <button id="b-lock" type="button" title="Lock the book now">Lock</button>
+</header>
+
+<main>
+  <!-- First start -->
+  <section id="setup" class="panel narrow" hidden>
+    <h1>Set up your buyer book</h1>
+    <ol class="steps">
+      <li><h2>1. Where should your buyer book live?</h2>
+        <p class="warn">This file holds your buyers' names, email addresses and licence codes. It is encrypted with your passphrase. Choose a folder that is backed up (not a USB stick you might lose), and don't share it.</p>
+        <button id="s-folder" class="primary" type="button">Choose a folder</button> <span id="s-folder-out" class="muted"></span></li>
+      <li><h2>2. Your licence key file (optional)</h2>
+        <p>Choose <b>vdex-licence-key-1.json</b>. Without it the book still works, but you cannot make codes or ask the licence server anything.</p>
+        <button id="s-key" type="button">Choose the key file</button> <span id="s-key-out" class="muted"></span></li>
+      <li><h2>3. A passphrase</h2>
+        <p>Use the same passphrase as your key file: then one passphrase opens both. At least 12 characters. If you forget it, the book cannot be opened.</p>
+        <label>Passphrase <input id="s-pass" type="password" autocomplete="new-password"></label>
+        <label>Once more <input id="s-pass2" type="password" autocomplete="new-password"></label>
+        <button id="s-create" class="primary" type="button">Create the book</button></li>
+    </ol>
+  </section>
+
+  <!-- Every start -->
+  <section id="unlock" class="panel narrow" hidden>
+    <h1>Open your buyer book</h1>
+    <p class="muted" id="u-where"></p>
+    <label>Passphrase <input id="u-pass" type="password" autocomplete="current-password"></label>
+    <button id="u-open" class="primary" type="button">Open</button>
+    <div id="u-key" hidden>
+      <p>Your key file did not open with that passphrase. Type its own passphrase, or skip (making codes and asking the server stay off).</p>
+      <label>Key file passphrase <input id="u-keypass" type="password" autocomplete="off"></label>
+      <button id="u-keyopen" type="button">Open the key</button> <button id="u-keyskip" type="button">Skip</button>
+    </div>
+    <p><button id="u-folder" type="button" class="link">Use another folder</button></p>
+  </section>
+
+  <!-- The book -->
+  <section id="book" hidden>
+    <div class="filters">
+      <label>Show <select id="f-source" aria-label="Source">
+        <option value="">Everyone</option><option value="stripe">Paid (Stripe)</option><option value="free">Free</option><option value="gift">Gift</option>
+        <option value="play">Google Play</option><option value="team">Teams (not launched yet)</option><option value="manual">Paid (by hand)</option></select></label>
+      <label><input id="f-hidden" type="checkbox"> Hidden rows too</label>
+      <span id="count" class="muted"></span>
+    </div>
+    <div class="split">
+      <div class="list"><table><thead><tr><th>Name</th><th>Email</th><th>Date</th><th>Source</th><th>Amount</th><th>Status</th><th>Devices</th></tr></thead><tbody id="rows"></tbody></table>
+        <p id="empty" class="muted" hidden>Nothing here yet. Press <b>Import a file</b> for your Stripe export or ledger.csv, or <b>Make a licence</b>.</p></div>
+      <aside id="detail" class="detail" aria-live="polite"></aside>
+    </div>
+  </section>
+
+  <!-- Make a licence -->
+  <section id="make" class="panel narrow" hidden>
+    <h1>Make a licence</h1>
+    <label>Name <input id="m-name" maxlength="64" autocomplete="off"></label>
+    <label>Email <input id="m-email" type="email" maxlength="64" autocomplete="off"></label>
+    <fieldset><legend>Kind</legend><label><input type="radio" name="m-kind" value="free" checked> Free</label> <label><input type="radio" name="m-kind" value="gift"> Gift</label></fieldset>
+    <label>Devices <input id="m-seats" type="number" min="1" max="10" value="3"></label>
+    <label>Ends on (leave empty for never) <input id="m-expires" type="date"></label>
+    <label>Note (only you see it) <input id="m-note" maxlength="500" autocomplete="off"></label>
+    <p><button id="m-go" class="primary" type="button">Make and email</button> <button id="m-only" type="button">Make only</button> <button class="close" type="button">Back</button></p>
+    <p id="m-out" class="steps-out"></p>
+  </section>
+
+  <!-- Import result -->
+  <section id="report" class="panel narrow" hidden>
+    <h1 id="r-title">Imported</h1>
+    <ul id="r-lines"></ul>
+    <p><button id="r-match" class="primary" type="button" hidden>Match with the shop</button> <button class="close" type="button">Back to the book</button></p>
+  </section>
+
+  <!-- Export -->
+  <section id="export" class="panel narrow" hidden>
+    <h1>Export</h1>
+    <p class="warn">A CSV file is not encrypted: keep it private and delete it when you are done with it.</p>
+    <p><button id="e-csv" class="primary" type="button">Export to a spreadsheet (CSV)</button></p>
+    <p><button id="e-ledger" type="button">Export as a generator ledger (codes only, for the old generator page)</button></p>
+    <p id="e-out" class="muted"></p>
+    <p><button class="close" type="button">Back</button></p>
+  </section>
+
+  <!-- About -->
+  <section id="about" class="panel narrow" hidden>
+    <h1>About your book</h1>
+    <p>Your book is the file <b id="a-path"></b>. <button id="a-show" type="button">Show it in the folder</button></p>
+    <p class="warn">It holds your buyers' personal data. It is encrypted with your passphrase. Keep the folder backed up, never email the file, and don't share it.</p>
+    <p>Every change is saved straight away. A dated copy goes into the <b>backups</b> folder beside it at most once an hour; the newest 30 are kept.</p>
+    <h2>Backups</h2>
+    <ul id="a-backups"></ul>
+    <p class="muted">App Store buyers (iPhone) are not in this book. Google Play's reports never hold buyers' names or email addresses.</p>
+    <p class="muted" id="a-version"></p>
+    <p><button class="close" type="button">Back</button></p>
+  </section>
+</main>
+
+<footer id="status" role="status"></footer>
+<script src="vendor/licence-codes.js"></script>
+<script src="vendor/licence-keys.js"></script>
+<script src="book.js"></script>
+<script src="import.js"></script>
+<script src="admin.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

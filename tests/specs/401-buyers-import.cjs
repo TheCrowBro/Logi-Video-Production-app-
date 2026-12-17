@@ -120,6 +120,21 @@ const FIX = path.resolve(__dirname, '../fixtures/buyers');
     const otherId = (await Import.parse(read('stripe-payments.csv').replace(/ch_3Dan00000000001/g, 'ch_3Dan99999999999').replace(/pi_3Dan00000000001/g, 'pi_3Dan99999999999'))).rows;
     ok('…not even a new payment from the same address (matched by the scrambled address)', (await Book.merge(book, otherId)).added === 0);
 
+    /* ------------------------ matching the shop ------------------------ */
+    // The licence server's `orders`: the semicolon file's sale has no session; the shop knows it by its payment.
+    await Book.merge(book, semi.rows, { file: 'eu.csv' });
+    const eu = book.records.find(r => r.ids.charge === 'ch_3Eur00000000001'), big = book.records.find(r => r.ids.charge === 'ch_3Eur00000000002');
+    const order = (cs, extra) => ({ session: cs, created: '2026-11-11', name: 'Shop Name', email: 'eu@example.de', amount: 2000, currency: 'eur', pi: '', ref: 'X', cancelled: null, ...extra });
+    const orders = [order('cs_test_euByPayment000000001', { pi: 'pi_3Eur00000000001', ref: await workerRef('cs_test_euByPayment000000001') }),
+      order('cs_test_bigByEmail0000000001', { email: 'big@example.de', amount: 123450, created: '2026-11-13', ref: await workerRef('cs_test_bigByEmail0000000001'), cancelled: { why: 'refund', at: 1 } }),
+      order('cs_test_notInExport00000001', { email: 'new@example.com', name: 'New Buyer', ref: await workerRef('cs_test_notInExport00000001') }),
+      order('cs_test_dansOrder0000000001', { email: 'dan@example.com', pi: 'pi_3Dan00000000001', ref: '2:1' })];
+    const n0 = book.records.length, mo = await Book.matchOrders(book, orders);
+    ok('the shop\'s orders match the book by payment, and by email, amount and day (a day either side)', mo.matched === 2 && eu.ids.cs === 'cs_test_euByPayment000000001' && eu.ref === orders[0].ref && big.ids.cs === 'cs_test_bigByEmail0000000001' && big.ref === orders[1].ref, JSON.stringify(mo));
+    ok('…the name the export lacked is not taken over the export\'s own, and a cancelled order says so', eu.name === 'Eu Ro' && Book.serverState(big) === 'Cancelled (refund)' && Book.serverState(eu) === 'Active');
+    ok('…an order missing from the exports is added; one of a person deleted at their request is not', mo.added === 1 && mo.skipped === 1 && book.records.length === n0 + 1 && book.records.some(r => r.email === 'new@example.com' && r.ids.cs === 'cs_test_notInExport00000001'));
+    ok('…and matching again changes nothing', (await Book.matchOrders(book, orders)).added === 0 && book.records.length === n0 + 1);
+
     /* ------------------------------ search ------------------------------ */
     const find = q => Book.search(book, q).map(r => r.email || r.ids.play);
     ok('search by part of a name, accents folded, any case', find('nell unicode')[0] === 'nell@example.com' && find('JANE')[0] === 'jane@example.com');

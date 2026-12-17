@@ -12,7 +12,8 @@
     "dist": "node desktop/sync-version.js && electron-builder --publish never",
     "stamp": "node tools/stamp-build.mjs",
     "test": "node tests/run.mjs",
-    "test:desktop": "node tests/desktop.mjs"
+    "test:desktop": "node tests/desktop.mjs",
+    "test:buyers": "node tests/buyers-app.mjs"
   },
   "devDependencies": {
     "electron": "^45.1.0",

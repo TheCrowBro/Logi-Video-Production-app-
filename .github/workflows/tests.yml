@@ -1,10 +1,11 @@
-# The browser specs (tests/specs) for pull requests and on demand, and the desktop smoke test whenever the desktop app
-# changes. Pushes to the working branch are already tested by "Publish the website" (pages.yml), so they are not run
+# The browser specs (tests/specs) for pull requests and on demand, and the desktop smoke tests (Vdex, and Vdex Buyers,
+# the owner's buyer book) whenever either app changes. Pushes to the working branch are already tested by "Publish the
+# website" (pages.yml), so they are not run
 # twice: the repository is private, and every minute of GitHub's build time counts.
 name: Tests
 on:
   push:
-    paths: ['desktop/**', 'package.json', 'package-lock.json', '.github/workflows/tests.yml']
+    paths: ['desktop/**', 'buyers/**', 'package.json', 'package-lock.json', '.github/workflows/tests.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -48,3 +49,4 @@ jobs:
       # not a free Vdex), so Playwright's Chromium is needed here too.
       - run: npx playwright install --with-deps chromium
       - run: xvfb-run -a npm run test:desktop
+      - run: xvfb-run -a npm run test:buyers   # Vdex Buyers, the owner's buyer book (buyers/)
