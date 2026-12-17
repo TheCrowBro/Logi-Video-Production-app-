@@ -186,7 +186,20 @@ async function joinAs(org, b, email, mid) {
     const lapsed = await until(async () => a.page.evaluate(async m => { await O.sync.pull(O.team); await O.outbox.drain(O.team); await O.settle(); return O.team._.state.members[m].state === 'gone'; }, li.mid));
     ok('a guest whose lapse a device wrote: their word goes with it, before any admin asks', !!lapsed && (await rowsNow()) === r0 - 2, [lapsed, r0, await rowsNow()]);
 
-    // The freelancer leaves.
+    // With calendar links stopped too (B5d, the calendar-links choice): the freelancer's device, a current Vdex, still
+    // gives its word past the stricter version check, and the card shows the rule, the choice, then each device's word.
+    await a.page.evaluate(async () => { await O.team.admin.deviceLock({ on: true, max: 5, pin: 6, bio: 'off', feeds: 'stop' }); await O.settle(); });
+    const stopCard = await until(async () => {
+      await report(f);
+      return a.page.evaluate(async () => {
+        const m = await import('./js/org/devlock-admin.js'), el = document.getElementById('lock-card'); el.replaceChildren(); const off = m.card(el, O.team);
+        try { return await O.wait(() => (/\(Fred\)[\s\S]*Keeps to the rule/.test(el.innerText) ? { t: el.innerText, feeds: (document.getElementById('org-lock-feeds') || {}).value } : false), 4000).catch(() => false); } finally { off(); }
+      });
+    });
+    const at = (s, re) => { const i = s.search(re); return i < 0 ? Infinity : i; }, st = stopCard ? stopCard.t : '';
+    ok('with calendar links stopped too, the card says so with the rule, then the choice (set to Stop), then the freelancer\'s word, still keeping to the rule', !!stopCard && stopCard.feeds === 'stop' && at(st, /Calendar links stop while it is on/) < at(st, /Calendar links while the lock is required/) && at(st, /Calendar links while the lock is required/) < at(st, /\(Fred\)/) && at(st, /\(Fred\)/) < Infinity, stopCard);
+
+    // The freelancer leaves (while calendar links are stopped).
     await f.page.evaluate(async () => { await O.space.leave().done; });
     ok('a freelancer who leaves: their word goes with them', !!(await until(async () => !(await raw(a)).words.some(x => x.did === did.f) && (await rowsNow()) === 0)));
     await a.page.evaluate(async () => { await O.team.admin.deviceLock({ on: false }); await O.settle(); });
