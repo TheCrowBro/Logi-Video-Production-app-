@@ -426,7 +426,7 @@ export function loadSample() {
   // Clients and groups for Contacts: Harbour's booking is linked to its company, Northline's bookings find theirs by
   // name (as a booking typed before 1.8.0 does), and the other clients' names are left for "From your bookings".
   const companies = [
-    { id: uid(), name: 'Harbour Brewing Co.', phone: '+1 555 0190', email: 'accounts@example.com', website: 'https://example.com/harbour', billingAddress: '12 Dock Road\nPortside PS1 4AB', taxNumber: 'GB123456789', notes: '' },
+    { id: uid(), name: 'Harbour Brewing Co.', phone: '+1 555 0190', email: 'accounts@example.com', website: 'https://example.com/brewing', billingAddress: '12 Dock Road\nPortside PS1 4AB', taxNumber: 'GB123456789', notes: '' },
     { id: uid(), name: 'Northline Legal', phone: '+1 555 0140', email: '', website: '', billingAddress: '88 King Street, Level 9\nCity CT2 9LL', taxNumber: '', notes: '' },
   ];
   const clients = [

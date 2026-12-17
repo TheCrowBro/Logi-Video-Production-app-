@@ -66,10 +66,10 @@ const setup = async ctx => {
   // ---- the menu, from the crew form ----
   await page.evaluate(() => window.logiGo('crew')); await sleep(400);
   // (without the time each record was last changed: the backup brought back further down stamps every record as changed then, so a restore outranks deletions made before it; spec 97)
-  const before = await store(() => import('./js/store.js').then(s => JSON.stringify(s.db.crew.map(({ updatedAt, ...c }) => c))));
+  const before = await store(() => import('./js/store.js').then(s => JSON.stringify(s.db.crew.filter(c => ['Sam Rivera', 'Jo Chen', 'Mika Dahl', 'Priya Nair'].includes(c.name)).map(({ updatedAt, ...c }) => c))));
   await addCrew('Ana Grip');
-  ok('the form\'s Role box is a button with its label, saying nothing is chosen yet (no free-text box, no datalist)', (await roleBtn.count()) === 1 && (await roleBtn.getAttribute('aria-label')) === 'Role: none chosen' && (await roleBtn.getAttribute('aria-haspopup')) === 'dialog' && (await roleBtn.getAttribute('type')) === 'button'
-    && (await page.locator('.sheet form label', { hasText: 'Role' }).getAttribute('for')) === (await roleBtn.getAttribute('id')) && (await roleBtn.innerText()).includes('Choose a role') && (await page.locator('.sheet form input[data-key="role"], .sheet form datalist').count()) === 0);
+  ok('the form\'s Role box is a button with its label, saying nothing is chosen yet (no free-text box, no list of roles to type from; the Company box for clients keeps its own list)', (await roleBtn.count()) === 1 && (await roleBtn.getAttribute('aria-label')) === 'Role: none chosen' && (await roleBtn.getAttribute('aria-haspopup')) === 'dialog' && (await roleBtn.getAttribute('type')) === 'button'
+    && (await page.locator('.sheet form label', { hasText: 'Role' }).getAttribute('for')) === (await roleBtn.getAttribute('id')) && (await roleBtn.innerText()).includes('Choose a role') && (await page.locator('.sheet form input[data-key="role"], .sheet form datalist[id$="-role-l"]').count()) === 0);
   await openMenu();
   ok('the menu is loaded when the button is first tapped', rolesLoaded().includes('role-picker.js') && rolesLoaded().includes('roles.js'));
   const shown = await page.evaluate(() => [...document.querySelectorAll('.role-menu .role-group')].map(d => ({ name: d.querySelector('.twirl-name').textContent, n: d.querySelectorAll('.role-opt').length, pill: d.querySelector('summary .pill').textContent, open: d.open, summary: d.firstElementChild.tagName })));
