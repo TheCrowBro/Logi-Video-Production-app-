@@ -53,7 +53,8 @@ as soon as the app has an address people can open. Keep each page to what is tru
 in apps." Cloudflare Web Analytics is injected automatically across the crowmade.app zone (and laurenceofcinema.com): keep it on the
 website pages, and keep it off every app (vdex., tourbook., budgie.crowmade.app and any new one). An app's Worker keeps it off by
 sending `Cache-Control: no-cache, no-transform` on its HTML (Cloudflare never injects into no-transform responses); the API token
-cannot change the zone's analytics rules.
+cannot change the zone's analytics rules. The one exception, the owner's own choice (17 December 2026, "Keep as is now", in the Little Journee session): Little
+Journee's website pages (/journee/, its privacy policy and terms) stay without visitor stats until the owner says otherwise there.
 
 Who publishes what on crowmade.app:
 
