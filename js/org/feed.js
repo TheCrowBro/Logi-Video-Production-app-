@@ -13,7 +13,7 @@
 // the card then says so). Loaded with import() only: by js/pages/team.js for the card, and by js/org/shell.js when a
 // team opens on a device that keeps a feed.
 import { h, toast, icsText, icsFold } from '../util.js';
-import { FEED } from './proto.js';
+import { FEED, lockFeedsStop } from './proto.js';
 import { flow, act, said, refusedOut, out } from './members.js';
 import { ApiError } from './api.js';
 import { css } from './where.js';
@@ -198,6 +198,7 @@ export function card(el, T) {
     el.replaceChildren(h('section', { class: 'card org-card org-feed', 'aria-labelledby': 'org-feed-h' },
       h('h2', { id: 'org-feed-h' }, 'My calendar feed'),
       h('p', { class: 'muted small', ...(barred ? { 'data-feed-barred': '' } : {}) }, barred ? 'Off. The team’s admin has turned calendar links off for the whole team.' : on ? 'On. Your calendar app reads your own team work from a private address.' : state ? 'Off. Your team work can show in Google, Apple or Outlook calendar, by a private address you subscribe to.' : 'Your team work can show in Google, Apple or Outlook calendar, by a private address you subscribe to.'),
+      (T.lock !== undefined ? lockFeedsStop(T.lock) : !!(state && state.lockStop)) && !barred ? h('p', { class: 'small warn', 'data-feed-lock': '' }, 'While the team asks every device to use Vdex’s lock, its admin has stopped calendar links: your calendar app gets nothing new until they let them work again. Your feed and its address are kept, and it is written as before.') : null,   // (B5d: the lock rule's choice, §15.21)
       on && here ? [h('div', { class: 'field' }, h('label', { for: 'org-feed-addr' }, 'The address to subscribe to'),
         h('input', { id: 'org-feed-addr', type: 'text', readOnly: true, value: address, 'data-feed-addr': '', onfocus: e => e.target.select() })),
         h('p', { class: 'muted small' }, 'Anyone with this address can read what the feed says: keep it to yourself. ' + said2(v))] : null,

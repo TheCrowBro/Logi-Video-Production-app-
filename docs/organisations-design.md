@@ -4072,6 +4072,14 @@ in js/money.js and js/workflow.js; spec 134's BASE by 100 for workflow.js):
   not-found); every look says `teamOff: true`, and the card says the team's admin has turned calendar links off, shows
   no Turn on, and the device forgets the address (its watcher too, on `feeds-off`). Allowed again, nothing comes back
   by itself: each person turns theirs on again if they want to.
+  **Stopped while the device lock is required (owner's decision, spec 386).** Beside the device lock rule (§15.21) an
+  admin chooses "Calendar links while the lock is required: keep working / stop". It is a field of the signed rule
+  (`feeds: 'stop'`; kept with it in kv `lock`), so it needs no switch of its own. While the rule is on and says stop,
+  `calGet` serves no feed (not-found, as a feed that is not there: a calendar app shows nothing new) and nothing is
+  deleted: the rows of `feeds` and their address hashes stay, `on`, `renew` and `put` still answer (so a feed is up to
+  date when it is served again), and every look says `lockStop: true`, which the card words (`data-feed-lock`). Set
+  back to keep, or the rule turned off, every feed is served again at the same address. Unlike **Off for the whole
+  team**, which deletes every feed, this is a pause.
 
 ### 15.17 Team Budget (the owner's request, December 2026)
 
@@ -4455,15 +4463,20 @@ videos are made at run time with the browser's encoders (`tests/org-video-clip.c
 ### 15.21 B5d: every device must use Vdex's lock (idea 11, its second half)
 
 An admin can ask every device of the team to use Vdex's own lock (js/lock.js: a PIN, fingerprint, face or Windows
-Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a later batch. Specs 380 to 385.
+Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a later batch. Specs 380 to 386.
 
-- **The rule** (`js/org/proto.js` `LOCK`, `lockOf`, `lockRule`, `lockProblems`, `lockShut`): `{ on, max, pin, bio, at }`.
+- **The rule** (`js/org/proto.js` `LOCK`, `lockOf`, `lockRule`, `lockFeedsStop`, `lockProblems`, `lockShut`): `{ on, max, pin, bio, at, feeds? }`.
   `max` the longest wait before Vdex locks (`LOCK.max`: 0, 1, 5, 15 or 60 minutes; 5 by default; "only when Vdex is
   closed" never keeps to a rule), `pin` the shortest PIN (`LOCK.pin`: 4 to 12 digits, 6 by default), `bio` what else
   may unlock: `any` (fingerprint, face or Windows Hello as Vdex offers them), `bound` (only where the device ties Vdex's
   key to it: WebAuthn PRF, js/lock.js mode `prf`; a key kept on the device, mode `device`, does not keep to it) or
   `off` (the PIN only), `at` when it last became stricter (`lockAt`). Where a device has no biometrics the PIN alone
-  keeps to any rule. An admin sets it on the Team page's **Device lock** card (`js/org/devlock-admin.js`, fetched by
+  keeps to any rule. `feeds` (owner's decision, spec 386): the admin's choice for people's calendar links while the
+  rule is on, `LOCK.feeds` `keep` (the default) or `stop`; `lockOf` keeps it only when `stop`, so a rule that keeps
+  them is byte for byte one written before the choice, and a rule an older device signed, with no `feeds`, keeps them.
+  Anything else is no rule. It asks nothing of a device, so it never moves `at` (`lockAt` ignores it). While it says
+  stop the server serves no calendar feed and deletes none (§15.16, "Stopped while the device lock is required"); the
+  card says "Calendar links stop while it is on" with the rule, and each person's feed card says why. An admin sets it on the Team page's **Device lock** card (`js/org/devlock-admin.js`, fetched by
   `team.js` `lockSlot` when the page opens) through `t.admin.deviceLock()`; it is written signed in `team:main` (`lock`;
   `shape.js` checks it) and named again in the admin's push item (`outbox.js` `lockItem`), so the server keeps it (kv
   `lock`) and tells every device in each sync (`lock`): a guest or a freelancer holds no team key and could not read it
@@ -4764,7 +4777,8 @@ What B5d adds (recalculated 16 December 2026 with the same prices; one team amon
 
 - **The device lock rule (idea 11, §15.21)**: kept in the kv (`lock`), read once while the object is awake and kept in
   memory; at worst one more row read for each object request. Every request carries `X-Org-Reads` (a header, nothing
-  stored) and a sync answer the rule (about 80 bytes). Each admin's and member's device writes its `dev:` record again
+  stored) and a sync answer the rule (about 80 bytes; the calendar-links choice adds 15 when it says stop, and while
+  it does, a calendar app's read is answered from the rule already in memory, before the feed's row is read). Each admin's and member's device writes its `dev:` record again
   only when its lock or its readers change: an ordinary counted push within the day's write budget, at most
   `LOCK.boxes` (60) sealed boxes, about 16 KB a device. Usual +0.00 (about 0.74); paid at its caps, every device
   writing once a day, about 39.85 (from about 39.84), against about 83 it pays; heavy worst with 1,050 devices once a

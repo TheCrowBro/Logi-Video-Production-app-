@@ -68,7 +68,7 @@ export function card(el, t) {
     const r = t.lock, admin = t.can('admin');
     if (!admin && !r) { el.replaceChildren(); return; }
     const parts = [h('h2', { id: 'org-lock-h' }, 'Device lock')];
-    if (r) parts.push(h('p', null, `Every device must use Vdex’s lock. ${ruleWords(r)}`));
+    if (r) parts.push(h('p', null, `Every device must use Vdex’s lock. ${ruleWords(r)}${r.feeds === 'stop' ? ' Calendar links stop while it is on.' : ''}`));
     if (admin) parts.push(form(t, r, draw));
     if (admin && r) parts.push(await devices(t, r, draw));
     if (!admin && r) { const probs = lockProblems(r, lock.config()); parts.push(h('p', { class: probs.length ? 'warn small' : 'muted small' }, probs.length ? 'This device does not keep to it yet.' : 'This device keeps to it.')); }
@@ -79,7 +79,7 @@ export function card(el, t) {
   return () => { gone = true; offs.forEach(f => { try { f(); } catch { /* gone */ } }); };
 }
 function form(t, r, redraw) {
-  const id = k => 'org-lock-' + k, cur = r || { max: LOCK.maxDefault, pin: LOCK.pinDefault, bio: LOCK.bioDefault };
+  const id = k => 'org-lock-' + k, cur = { ...(r || { max: LOCK.maxDefault, pin: LOCK.pinDefault, bio: LOCK.bioDefault }), feeds: (r && r.feeds) || LOCK.feedsDefault };
   const on = h('input', { type: 'checkbox', id: id('on'), checked: !!r, 'aria-describedby': id('honest') });
   const sel = (k, label, list) => h('div', { class: 'field' }, h('label', { for: id(k) }, label), h('select', { id: id(k) }, list.map(([v, l]) => h('option', { value: String(v), selected: v === cur[k] }, l))));
   const said = h('p', { class: 'small', role: 'status', 'aria-live': 'polite' });
@@ -87,7 +87,7 @@ function form(t, r, redraw) {
     save.disabled = true;
     try {
       const v = k => document.getElementById(id(k)).value;
-      await t.admin.deviceLock({ on: on.checked, max: Number(v('max')), pin: Number(v('pin')), bio: v('bio') });
+      await t.admin.deviceLock({ on: on.checked, max: Number(v('max')), pin: Number(v('pin')), bio: v('bio'), feeds: v('feeds') });
       said.textContent = on.checked ? 'Saved. Every device in the team is held to it from its next open.' : 'Saved. Devices are no longer held to a lock rule.'; announce(said.textContent); toast(said.textContent); redraw();
     } catch (e) { said.textContent = (e && e.message) || String(e); announce(said.textContent); } finally { save.disabled = false; }
   } }, 'Save');
@@ -96,6 +96,8 @@ function form(t, r, redraw) {
     sel('max', 'Vdex locks once it is left, at the latest', LOCK.max.map(m => [m, m === 0 ? 'Straight away' : WAIT[m].replace(/^a/, 'A')])),
     sel('pin', 'The PIN has at least', LOCK.pin.map(n => [n, n + ' digits'])),
     sel('bio', 'Fingerprint, face or Windows Hello', [['any', 'May unlock Vdex'], ['bound', 'Only where the device ties Vdex’s key to it'], ['off', 'Not allowed: the PIN only']]),
+    sel('feeds', 'Calendar links while the lock is required', [['keep', 'Keep working'], ['stop', 'Stop']]),
+    h('p', { class: 'muted small', id: id('feeds-note') }, 'Calendar links are the private feeds people may turn on for their own calendar app, which the team’s server keeps readable. Stopped, no calendar app gets anything new while the lock is required; nothing is deleted, so they work again, at the same addresses, when you choose Keep working or turn the rule off.'),
     h('p', { class: 'muted small', id: id('honest') }, 'Vdex keeps to this on every device that runs a current Vdex. The server cannot see a device’s lock, so this is not proof against a changed copy of the app. While it is on, a device on an older Vdex is kept out of the team’s data until it is updated. A device that does not keep to it is told when it next opens the team and has a day to put it right; after that the team is closed on it until it does (its own Vdex still opens). Admins see how each admin’s and member’s device stands; guests’ and freelancers’ devices do not say.'),
     h('div', { class: 'actions' }, save), said);
 }

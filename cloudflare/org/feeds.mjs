@@ -15,8 +15,11 @@
 // signed by an admin's device (as the keeping choices are: keeping.mjs), kept in the kv as `feedset` { off, at, seen }, and
 // while it is off every feed of the team is deleted, none can be turned on or written, and none is served. Turned on
 // again, people may opt in again; nothing comes back by itself.
+// While the device lock rule is on (B5d, §15.21) its admin may also stop calendar links (the rule's `feeds: 'stop'`, kept
+// with it in kv `lock`): no feed is served, as if there were none, and nothing is deleted, so each is served again, at
+// the same address, once the rule keeps them or is off. A person's look says `lockStop`, so their card can say why.
 import { now, limit, refuse, team as inTeam, no, dayOf, untilTomorrow } from './secrets.mjs';
-import { FEED } from '../../js/org/proto.js';
+import { FEED, lockFeedsStop } from '../../js/org/proto.js';
 import { b64u, utf8, verify as verifySig } from '../../js/org/keys.js';
 
 const MID = /^m_[A-Za-z0-9_-]{16}$/;
@@ -58,10 +61,11 @@ export const feedOps = {
   // TEAM_SKEW of the server's clock (`clock` otherwise, so a device far off cannot block the next change), and a choice
   // sent again in that time is refused `replay` (`seen`: the signatures taken within it). `at` kept: the server's time.
   feedsOff() { const s = this.kv('feedset'); return !!(s && s.off); },
+  feedsLockStop() { return lockFeedsStop(this.lockNow()); },   // (the device lock rule stops calendar links: none is served, none deleted)
   async op_feed(b, x) {
     const me = this.count(this.device(x)); this.feedTable();
     const row = () => this.one('SELECT mid, kh, text, at, day, n, fields FROM feeds WHERE mid = ?', me.mid);
-    const answer = r => ({ feed: { ...state(r), ...(this.feedsOff() ? { teamOff: true } : {}) } });
+    const answer = r => ({ feed: { ...state(r), ...(this.feedsOff() ? { teamOff: true } : {}), ...(this.feedsLockStop() ? { lockStop: true } : {}) } });
     if (b.do === undefined) return answer(row());
     if (b.do === 'off') { this.sql.exec('DELETE FROM feeds WHERE mid = ?', me.mid); return answer(null); }
     if (b.do === 'team') {
@@ -86,11 +90,11 @@ export const feedOps = {
       const want = b.fields === undefined ? null : fieldsText(b.fields);
       if (cur.fields != null && b.set !== true && want !== cur.fields) refuse('conflict', { fields: fieldsOf(cur.fields) });   // (another device of theirs chose otherwise since)
       this.sql.exec('UPDATE feeds SET text = ?, at = ?, day = ?, n = ?, fields = ? WHERE mid = ?', b.text, t, day, n + 1, want == null ? cur.fields : want, me.mid);
-      return { feed: state(row()) };
+      return answer(row());
     }
     const k = b64u.enc(crypto.getRandomValues(new Uint8Array(32)));
     this.sql.exec('INSERT OR REPLACE INTO feeds VALUES (?, ?, ?, ?, ?, ?, ?)', me.mid, await hashOf(k), cur ? cur.text : null, t, day, n + 1, b.fields !== undefined ? fieldsText(b.fields) : cur ? cur.fields : null);
-    return { feed: state(row()), k };
+    return { ...answer(row()), k };
   },
   // From the Worker, for the public address (it has hashed the secret): the text, while its member is still in the team
 // (and, a guest, within their time: the log's `until`).
@@ -99,6 +103,7 @@ export const feedOps = {
     const st = this.log(); if (!st) refuse('not-found');
     this.feedTable();
     if (this.feedsOff()) refuse('not-found');   // (calendar links turned off for the team: none is served)
+    if (this.feedsLockStop()) refuse('not-found');   // (stopped while the device lock rule is on: none is served, and each stays to be served again)
     const r = this.one('SELECT mid, text FROM feeds WHERE kh = ?', b.kh);
     if (!r || !r.text) refuse('not-found');
     const m = st.members[r.mid]; if (!m || m.state !== 'member') { feedForget(this, r.mid); refuse('not-found'); } // (left or removed: it goes)

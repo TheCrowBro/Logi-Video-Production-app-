@@ -584,19 +584,26 @@ export const actKeyOk = a => !!a && typeof a === 'object' && Number.isSafeIntege
 //         open on it for graceMs from then, after which the team is closed on that device (its own Vdex opens) until it
 //         keeps to it (js/org/devlock.js). The server stamps its own `at` (its clock, when it first keeps a stricter
 //         rule) and says that one; a device goes by the later of the two (B5d review: a rule set offline gets its day)
+//   feeds 'stop': while the rule is on, people's own calendar feeds (B4c, §15.16) are not served (the address answers
+//         as a feed that is not there; nothing is deleted, so 'keep' or the rule off serves them again). Left out, or
+//         'keep': they keep working (an admin's choice beside the rule; a rule written before it has none, and keeps)
 // A device says how it stands (lock on, after how long, PIN long enough, biometrics) in its own `dev:` record (`lock`),
 // sealed for the team's admins and its own person's devices (a box per device, as a person's days: avail.js).
 // The server cannot see a device's lock: Vdex keeps to the rule on every device that runs a current Vdex, which a
 // modified client need not do (§15.21).
 export const LOCK_READS = 8;
-export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60 });
-// The rule as given, made whole: { on, max, pin, bio, at }, or null for what is not one. lockRule: the rule while it is on.
+export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', feeds: ['keep', 'stop'], feedsDefault: 'keep', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60 });
+// The rule as given, made whole: { on, max, pin, bio, at, feeds? }, or null for what is not one (`feeds` only when 'stop',
+// so a rule that keeps calendar links is the same as one from before the choice). lockRule: the rule while it is on.
 export const lockOf = v => {
   if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.on !== 'boolean') return null;
   if (!v.on) return { on: false };
-  return LOCK.max.includes(v.max) && LOCK.pin.includes(v.pin) && LOCK.bio.includes(v.bio) && Number.isSafeInteger(v.at) && v.at >= 0 ? { on: true, max: v.max, pin: v.pin, bio: v.bio, at: v.at } : null;
+  if (v.feeds !== undefined && !LOCK.feeds.includes(v.feeds)) return null;
+  return LOCK.max.includes(v.max) && LOCK.pin.includes(v.pin) && LOCK.bio.includes(v.bio) && Number.isSafeInteger(v.at) && v.at >= 0 ? { on: true, max: v.max, pin: v.pin, bio: v.bio, at: v.at, ...(v.feeds === 'stop' ? { feeds: 'stop' } : {}) } : null;
 };
 export const lockRule = v => { const r = lockOf(v); return r && r.on ? r : null; };
+// Calendar links stopped by the rule: it is on and says so.
+export const lockFeedsStop = v => { const r = lockRule(v); return !!r && r.feeds === 'stop'; };
 // When a rule set now began (`at`): as it was, unless it is stricter in any way than the one before (a shorter wait, a
 // longer PIN, less biometrics), or there was none: then now, and the grace of a day starts again.
 const BIO_RANK = { any: 0, bound: 1, off: 2 };

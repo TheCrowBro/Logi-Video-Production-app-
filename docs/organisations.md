@@ -531,7 +531,10 @@ they wait for it to open.
   sealed so only admins and the person's own devices read it; the card lists it for each device with **Remove this
   device**. Guests' and freelancers' devices do not say, but are held to the rule. Be clear with your teams: the
   server cannot see a device's lock, so this is kept by every current Vdex, not proof against a changed copy of the
-  app (privacy notice: t-lock, device-lock).
+  app (privacy notice: t-lock, device-lock). Beside the rule, **Calendar links while the lock is required**: Keep
+  working (the default) or Stop. Stopped, no one's calendar feed is served while the rule is on (calendar apps get
+  nothing new) and each person's feed card says why; nothing is deleted, so the feeds work again at the same
+  addresses when you choose Keep working or turn the rule off.
 - **Budget** (on the team's drum after Bookings, for those with Money; the team's sections are in alphabetical order, as your own are): the team's money in one place, worked out on
   each device (the server never sees an amount). An admin sets the team's tax region in **Finance settings** (US states
   and DC, the UK with Scotland apart, the EU's 27, Canada, Australia) and the **buffer**, 2 percentage points unless
