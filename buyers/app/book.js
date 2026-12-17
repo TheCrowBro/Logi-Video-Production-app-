@@ -1,0 +1,210 @@
+// Vdex Buyers: the buyer book. Its data (one record per purchase, licence or subscription), merging imports without
+// duplicates, deletions that stay deleted, search, the spreadsheet export, and the file's encryption.
+//
+// The file is encrypted with the owner's passphrase (the same one as the licence key file, and the same method:
+// PBKDF2-SHA-256, 600 000 rounds, then AES-GCM with a new IV at every save), because it holds buyers' names, email
+// addresses and whole licence codes, and a copied or synced file must show nothing.
+//
+// Works as a <script> in the app's window (window.Book) and through require() in the Node specs. Web Crypto only.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Book = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const subtle = () => globalThis.crypto.subtle;
+  const rnd = n => globalThis.crypto.getRandomValues(new Uint8Array(n));
+  const b64u = {
+    enc: bytes => { let s = ''; for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+    dec: text => Uint8Array.from(atob(String(text).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)),
+  };
+  const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  const sha256 = async text => new Uint8Array(await subtle().digest('SHA-256', enc.encode(text)));
+  const today = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
+  const newId = () => b64u.enc(rnd(12));
+
+  /* ------------------------------ the file ------------------------------ */
+  const TYPE = 'vdex-buyers-book', VERSION = 1, ROUNDS = 600000;
+  const aadOf = salt => enc.encode(`vdex-buyers-book|${VERSION}|${salt}`);
+  async function deriveKey(passphrase, salt, iterations) {
+    if (String(passphrase).length < 12) throw new Error('Use a passphrase of at least 12 characters');
+    const base = await subtle().importKey('raw', enc.encode(String(passphrase).normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+    return subtle().deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64u.dec(salt), iterations }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+  // A lock is what the open book keeps in memory: the derived key (which cannot be read back out) and its salt. The
+  // passphrase itself is not kept.
+  async function newLock(passphrase) { const salt = b64u.enc(rnd(16)); return { key: await deriveKey(passphrase, salt, ROUNDS), salt, iterations: ROUNDS }; }
+  async function seal(lock, data) {
+    const iv = rnd(12);
+    const ct = await subtle().encrypt({ name: 'AES-GCM', iv, additionalData: aadOf(lock.salt) }, lock.key, enc.encode(JSON.stringify(data)));
+    return JSON.stringify({ type: TYPE, version: VERSION, kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: lock.iterations, salt: lock.salt }, cipher: { name: 'AES-GCM', iv: b64u.enc(iv) }, data: b64u.enc(ct) });
+  }
+  async function unseal(text, passphrase) {
+    let f; try { f = JSON.parse(text); } catch { f = null; }
+    if (!f || f.type !== TYPE || f.version !== VERSION || !f.kdf || !f.cipher) throw new Error('This is not a Vdex Buyers book');
+    const it = f.kdf.iterations;
+    if (!Number.isInteger(it) || it < 100000 || it > 10000000) throw new Error('This book\'s lock is not one Vdex Buyers makes');
+    const lock = { key: await deriveKey(passphrase, f.kdf.salt, it), salt: f.kdf.salt, iterations: it };
+    let plain;
+    try { plain = await subtle().decrypt({ name: 'AES-GCM', iv: b64u.dec(f.cipher.iv), additionalData: aadOf(f.kdf.salt) }, lock.key, b64u.dec(f.data)); }
+    catch { throw new Error('Wrong passphrase, or the book is damaged'); }
+    return { lock, data: upgrade(JSON.parse(dec.decode(plain))) };
+  }
+
+  /* ------------------------------ the data ------------------------------ */
+  function emptyBook() { return { v: 1, created: today(), saved: 0, salt: b64u.enc(rnd(16)), records: [], imports: [], forgotten: [], labels: {}, settings: {} }; }
+  function upgrade(b) {
+    const e = emptyBook();
+    for (const k of Object.keys(e)) if (b[k] === undefined) b[k] = e[k];
+    return b;
+  }
+  // Money is kept in the currency's smallest unit (cents), as Stripe does.
+  const ZERO = new Set(['bif', 'clp', 'djf', 'gnf', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'ugx', 'vnd', 'vuv', 'xaf', 'xof', 'xpf']);
+  const THREE = new Set(['bhd', 'jod', 'kwd', 'omr', 'tnd']);
+  const decimals = cur => (ZERO.has(String(cur).toLowerCase()) ? 0 : THREE.has(String(cur).toLowerCase()) ? 3 : 2);
+  function money(minor, cur) {
+    if (minor === null || minor === undefined || !Number.isFinite(minor)) return '';
+    const d = decimals(cur), neg = minor < 0, a = Math.abs(minor), s = d ? `${Math.floor(a / 10 ** d)}.${String(a % 10 ** d).padStart(d, '0')}` : String(a);
+    return (neg ? '-' : '') + s;
+  }
+  const SOURCES = { stripe: 'Paid (Stripe)', free: 'Free', gift: 'Gift', play: 'Google Play', team: 'Team (Stripe)', manual: 'Paid (by hand)' };
+  // What a row of an import is matched on, by its kind: a payment by its charge, payment or checkout session; a
+  // subscription by its id (never by a payment of it); a Play order by its number; a code by its ref.
+  const MATCH = { payment: ['charge', 'pi', 'cs'], order: ['cs', 'pi'], subscription: ['sub'], play: ['play'], code: [] };
+  function findMatch(book, row) {
+    const ids = row.ids || {};
+    for (const k of MATCH[row.kind] || []) {
+      if (!ids[k]) continue;
+      const m = book.records.find(r => r.ids && r.ids[k] === ids[k] && (k !== 'sub' || r.kind === 'subscription'));
+      if (m) return m;
+    }
+    if (row.ref) return book.records.find(r => r.ref === row.ref) || null;
+    return null;
+  }
+  const FIXED = new Set(['id', 'ids', 'kind', 'mails', 'history', 'edited', 'note', 'hidden', 'server']);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const empty = v => v === null || v === undefined || v === '';
+  // Every id and ref a record has, for deletions that stay deleted.
+  const idsOf = r => [...Object.values(r.ids || {}), r.ref].filter(x => typeof x === 'string' && x);
+  async function emailHash(book, email) { return hex(await sha256(book.salt + '|' + String(email).trim().toLowerCase())); }
+  async function isForgotten(book, row) {
+    if (!book.forgotten.length) return false;
+    const ids = new Set(book.forgotten.flatMap(f => f.ids || [])), hs = new Set(book.forgotten.map(f => f.h));
+    if (idsOf(row).some(x => ids.has(x))) return true;
+    return !!row.email && hs.has(await emailHash(book, row.email));
+  }
+  // Adds or updates records from an import. Fields the owner changed by hand are never overwritten, nothing is
+  // emptied, and a person deleted at their request is not brought back.
+  async function merge(book, rows, { file = '', kind = '', now = Date.now() } = {}) {
+    const report = { kind, read: rows.length, added: 0, updated: 0, same: 0, skipped: [], changes: [] };
+    for (const row of rows) {
+      if (await isForgotten(book, row)) { report.skipped.push({ line: row.line, why: 'deleted at the person\'s request' }); continue; }
+      const m = findMatch(book, row);
+      if (!m) {
+        const r = { id: newId(), kind: row.kind, ids: {}, mails: [], history: [], edited: [], note: '', server: null };
+        for (const [k, v] of Object.entries(row)) if (k === 'ids') Object.assign(r.ids, ...Object.entries(v || {}).filter(([, x]) => !empty(x)).map(([a, x]) => ({ [a]: x }))); else if (!FIXED.has(k) && k !== 'line' && !empty(v)) r[k] = v;
+        r.history.push({ at: now, what: `Added from ${file || kind || 'an import'}` });
+        book.records.push(r); report.added++; continue;
+      }
+      const changed = [];
+      for (const [k, v] of Object.entries(row)) {
+        if (k === 'ids') { for (const [a, x] of Object.entries(v || {})) if (!empty(x) && m.ids[a] !== x && !m.ids[a]) { m.ids[a] = x; changed.push('ids.' + a); } continue; }
+        if (FIXED.has(k) || k === 'line' || empty(v) || (m.edited || []).includes(k) || same(m[k], v)) continue;
+        m[k] = v; changed.push(k);
+      }
+      if (changed.length) {
+        report.updated++; report.changes.push({ id: m.id, fields: changed });
+        const words = changed.includes('refunded') ? 'refund noted' : changed.includes('dispute') ? 'dispute noted' : 'updated: ' + changed.join(', ');
+        m.history.push({ at: now, what: `${words} (${file || kind || 'import'})` });
+      } else report.same++;
+    }
+    book.imports.push({ at: now, file, kind, added: report.added, updated: report.updated, skipped: report.skipped.length });
+    return report;
+  }
+  // The owner changing a field by hand: imports leave it alone from then on.
+  function edit(book, id, field, value, now = Date.now()) {
+    const r = book.records.find(x => x.id === id); if (!r) return null;
+    if (field === 'note') { r.note = String(value); return r; }
+    if (FIXED.has(field)) throw new Error('That field cannot be changed by hand');
+    r[field] = value; if (!r.edited.includes(field)) r.edited.push(field);
+    r.history.push({ at: now, what: `${field} changed by you` });
+    return r;
+  }
+  // A record made in the app (a new code) or from the shop's list.
+  function addRecord(book, fields, what, now = Date.now()) {
+    const r = { id: newId(), kind: 'code', ids: {}, mails: [], history: [{ at: now, what }], edited: [], note: '', server: null, ...fields };
+    book.records.push(r); return r;
+  }
+  function log(book, id, what, now = Date.now()) { const r = book.records.find(x => x.id === id); if (r) r.history.push({ at: now, what }); return r; }
+  // Deleting a person at their request: every record with their email goes, and a note is kept holding only a
+  // scrambled form of the address and the order numbers, so the next import does not bring them back.
+  async function forget(book, email, now = Date.now()) {
+    const e = String(email).trim().toLowerCase();
+    const gone = book.records.filter(r => String(r.email || '').toLowerCase() === e);
+    book.records = book.records.filter(r => !gone.includes(r));
+    book.forgotten.push({ at: now, h: await emailHash(book, e), ids: [...new Set(gone.flatMap(idsOf))] });
+    return gone.length;
+  }
+
+  /* ------------------------------ looking ------------------------------ */
+  const fold = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function search(book, q, { hidden = false } = {}) {
+    const words = fold(q).split(/\s+/).filter(Boolean);
+    return book.records.filter(r => {
+      if (r.hidden && !hidden) return false;
+      if (!words.length) return true;
+      const code = String(r.code || '').replace(/[-\s]/g, '').toLowerCase();
+      const hay = fold([r.name, r.email, r.ref, r.label, r.description, r.note, r.country, r.code, ...Object.values(r.ids || {})].join(' '));
+      return words.every(w => hay.includes(w) || (w.replace(/-/g, '').length >= 4 && code.includes(w.replace(/-/g, ''))));
+    }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  }
+  function payState(r) {
+    if (r.dispute && r.dispute.status && !/won|warning_closed/.test(r.dispute.status)) return 'Disputed';
+    if (r.refunded && r.amount && r.refunded >= r.amount) return 'Refunded';
+    if (r.refunded) return 'Partly refunded';
+    if (r.kind === 'subscription') return r.subStatus ? r.subStatus[0].toUpperCase() + r.subStatus.slice(1).replace(/_/g, ' ') : 'Subscription';
+    return SOURCES[r.source] || 'Paid';
+  }
+  function serverState(r) {
+    if (!r.ref) return '';
+    if (!r.server) return 'Not checked';
+    const c = r.server.cancelled;
+    if (c) return `Cancelled (${{ refund: 'refund', dispute: 'dispute', owner: 'by you' }[c.why] || c.why || 'cancelled'})`;
+    return 'Active';
+  }
+  const devicesText = r => (r.server && Array.isArray(r.server.devices) ? `${r.server.devices.filter(d => d.os).length} of ${r.seats || 3}` : '');
+
+  /* ------------------------------ exporting ------------------------------ */
+  // As the generator does: a cell starting with = + - @ (or a tab or return) would run as a formula in a spreadsheet,
+  // so it is kept as text with a leading apostrophe.
+  const safeCell = v => (/^[=+\-@\t\r]/.test(String(v)) ? "'" + v : String(v));
+  const csvCell = v => (/[",\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const COLUMNS = [
+    ['Date', r => r.date], ['Source', r => SOURCES[r.source] || r.source], ['What', r => r.label], ['Name', r => r.name], ['Email', r => r.email],
+    ['Amount', r => money(r.amount, r.currency)], ['Currency', r => String(r.currency || '').toUpperCase()], ['Refunded', r => money(r.refunded, r.currency)],
+    ['Refunded on', r => r.refundedOn], ['Dispute', r => (r.dispute ? [r.dispute.status, r.dispute.reason].filter(Boolean).join(' ') : '')],
+    ['Payment status', payState], ['Licence status', serverState], ['Devices', devicesText], ['Ref', r => r.ref], ['Code', r => r.code],
+    ['Ends', r => r.expires], ['Devices allowed', r => r.seats], ['Country', r => r.country],
+    ['Stripe charge', r => r.ids.charge], ['Stripe payment', r => r.ids.pi], ['Stripe checkout', r => r.ids.cs], ['Stripe subscription', r => r.ids.sub],
+    ['Stripe customer', r => r.ids.customer], ['Stripe invoice', r => r.ids.invoice], ['Play order', r => r.ids.play], ['Note', r => r.note],
+  ];
+  const line = cells => cells.map(v => csvCell(safeCell(empty(v) ? '' : v))).join(',');
+  function exportCsv(book) {
+    return '\uFEFF' + [line(COLUMNS.map(c => c[0])), ...search(book, '', { hidden: true }).map(r => line(COLUMNS.map(c => c[1](r))))].join('\r\n') + '\r\n';
+  }
+  // The generator page's ledger.csv, for the old page (codes only).
+  const HEAD = ['issued', 'ref', 'type', 'name', 'email', 'expires', 'seats', 'note', 'code'];
+  function exportLedger(book) {
+    const rows = book.records.filter(r => r.code && r.ref);
+    return [HEAD.join(','), ...rows.map(r => {
+      const v = { issued: r.date, ref: r.ref, type: r.comp ? 'free' : 'paid', name: r.name, email: r.email, expires: r.expires, seats: r.seats, note: r.note, code: r.code };
+      return HEAD.map(k => csvCell(k === 'code' || k === 'ref' ? v[k] || '' : safeCell(empty(v[k]) ? '' : v[k]))).join(',');
+    })].join('\r\n') + '\r\n';
+  }
+
+  // A paid code's ref, from its Checkout Session id, the way the licence server makes it (refForSession).
+  async function refFromSession(cs) { const h = await sha256('vdex-order|' + cs); return '2:' + (new DataView(h.buffer).getUint32(0) || 1); }
+
+  return { TYPE, ROUNDS, b64u, today, newLock, seal, unseal, emptyBook, merge, edit, addRecord, log, forget, isForgotten, search, payState, serverState,
+    devicesText, money, decimals, SOURCES, safeCell, csvCell, exportCsv, exportLedger, HEAD, refFromSession, fold, emailHash };
+});
