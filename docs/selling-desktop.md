@@ -14,7 +14,7 @@ Nothing changes for anyone yet. The app checks codes with licence keys that are 
 - **A code entered with no internet:** it is kept, and Vdex can be edited on that computer for 14 days while it waits to be activated. That happens once for each code on a computer: Vdex remembers when the wait began, also after **Remove the code**, so entering the code again starts no new 14 days. While a code waits it is not yet a licence for cloud storage, backup files or spreadsheets: those start when the computer has been added to the code's list online.
 - **Refunds:** refund in Stripe as usual. The code is cancelled automatically, and the app becomes read-only on its computers within about a week.
 - **Payment disputes (chargebacks):** a dispute cancels the code as a refund does. If the dispute is closed in your favour, Stripe tells the shop and the code works again by itself; a code you refunded or cancelled yourself in the meantime stays cancelled.
-- **Free codes:** you make them on your own computer, in Vdex Buyers (part 11), which has the licence server email them from Vdex's licence address; or with the licence generator page, and email them yourself.
+- **Free codes:** you make them on your own computer with the licence generator page, and email them yourself.
 - **After the trial, without a code:** the app is read-only. Everything opens and prints; nothing can be changed.
 - **From the start, without a licence (trial included):** cloud storage, backup files and spreadsheet (CSV) files are locked: pressing them explains and offers a licence. A storage someone linked before is paused (nothing read or written) and starts syncing again by itself once they have a licence. A desktop code that is still waiting to be activated online counts as no licence here. PDFs, printing and client and crew links always work. Desktop installs that ran before selling started, and licences switched off, are not affected.
 - **The website and the Android app** (once you switch them on in part 9): a 30-day trial in each browser, then read-only until the person presses **Sign in** and types the 6-digit code Vdex emails to their licence's address.
@@ -132,17 +132,13 @@ Even signed, a new Windows app shows a milder "not commonly downloaded" prompt n
 
 ## Part 8. Everyday
 
-Use **Vdex Buyers** (part 11) for all of this: it keeps your list of buyers, and every button below is on a buyer's page in it. The generator page still does each of these and is the fallback (for example on another computer, or before you have set up Vdex Buyers).
+**A free licence for someone.** Open the generator page → unlock `vdex-licence-key-1.json` with your passphrase → open your ledger (`ledger.csv`, after the first time) → fill in their name and email (leave **Free licence** ticked; set an end date if it is for a limited time) → **Make code** → **Write the email** opens your email program with the code and the steps → **Save ledger**. Keep the ledger with your key files: it is the only list of the free codes you have made.
 
-**A free licence for someone.** In Vdex Buyers: **Make a licence** → their name and email → **Free** or **Gift** (set an end date if it is for a limited time) → **Make and email**. It makes the code, links it for website sign-in, and the licence server emails it from `licences@vdex.crowmade.app` (replies go to your `REPLY_TO`). If Resend is not set up yet (part 4), it opens your email program with the code and the steps instead. To send a code again, open the person → **Email the code**. At most 3 emails a day go to one address and 20 a day in all (`OWNER_MAILS_PER_DAY` changes the 20).
+**Someone lost a computer or phone, or their licence is full.** In the app they can move it themselves 3 times a month. Beyond that: generator page → **Look up, clear or cancel a code** → paste their code (or the ref from your ledger; the email they bought with is in Stripe) → **Look up** shows its devices → **Clear its computers** lets them activate afresh.
 
-On the generator page (the fallback): open the generator page → unlock `vdex-licence-key-1.json` with your passphrase → open your ledger (`ledger.csv`, after the first time) → fill in their name and email (leave **Free licence** ticked; set an end date if it is for a limited time) → **Make code** → **Write the email** opens your email program with the code and the steps → **Save ledger**. Keep the ledger with your key files: it is the only list of the free codes you have made.
+**Someone can't sign in on the website.** They must use the email address their licence belongs to (for a purchase, the one they paid with). If you made them a free code before part 9, paste it in the generator page and press **Link for website sign-in**.
 
-**Someone lost a computer or phone, or their licence is full.** In the app they can move it themselves 3 times a month. Beyond that: in Vdex Buyers, search for them → **Look up** shows its devices → **Clear its devices**. Or on the generator page → **Look up, clear or cancel a code** → paste their code (or the ref from your ledger; the email they bought with is in Stripe) → **Look up** shows its devices → **Clear its computers** lets them activate afresh.
-
-**Someone can't sign in on the website.** They must use the email address their licence belongs to (for a purchase, the one they paid with). If you made them a free code before part 9, open them in Vdex Buyers (or paste the code in the generator page) and press **Link for website sign-in**.
-
-**A code posted online, or a chargeback.** Chargebacks and refunds cancel the code automatically. To cancel any other code: Vdex Buyers → the person → **Cancel** (or generator page → paste it → **Cancel the code**). **Restore** undoes it.
+**A code posted online, or a chargeback.** Chargebacks and refunds cancel the code automatically. To cancel any other code: generator page → paste it → **Cancel the code**. **Restore a cancelled code** undoes it.
 
 **A dispute you won.** When Stripe closes a dispute in your favour (or the bank drops an inquiry), it tells the shop, and the code that dispute cancelled works again by itself: a computer picks it up at its next daily check (at once if the person enters the code again), and a browser or phone that learned of the cancellation from Vdex 1.4.0 or later signs in again by itself within a day (on one that learned of it from an earlier version, the person signs in again). To check, look the code up in the generator page: if it still says `CANCELLED (dispute)` (the webhook lacks `charge.dispute.closed`, part 3 step 9, or Stripe did not send it), press **Restore a cancelled code**. A code that says `CANCELLED (refund)` or `CANCELLED (owner)` was cancelled for that reason and is not brought back by a dispute's end.
 
@@ -150,9 +146,9 @@ On the generator page (the fallback): open the generator page → unlock `vdex-l
 
 1. Once, in Cloudflare (as in part 2): add a Secret named `FORGET_SECRET`. Its value is a password you make up for this alone: 20 characters or more, random, from your password manager. Until it is set (or if it is shorter than 20 characters) the operation does not exist on the server.
 2. Check the request comes from the email address it is about (reply to it and wait for an answer if in doubt). In the same reply, ask whether a computer still has their licence code: one that does puts itself, and the email address inside the code, back on the server at its next weekly check, so they press **Release this computer** (or **Remove the code**) in Vdex on each computer first.
-3. In Vdex Buyers: search for the address → open them → **Delete this person's records** → paste the secret → **Delete**. It does the server's part below and also removes them from your book and from its backup copies (step 5's ledger part is done by it). If the secret is not set up yet, or the server cannot be reached, the book part is still done and Vdex Buyers says the server part was not: do that part on the generator page, as below. Or open the generator page → **4. Delete what the licence server holds about someone** → type their email address and paste the secret → **Delete this address's records**. It does what the button in Vdex does: the address's links to its licences, a sign-in code waiting for it and what the list of devices on those licences says about each device are deleted (each device's place stays held for 90 days by a scrambled tag, so the deletion frees no place), and every sign-in made with the address stops working. The licence is not cancelled. The page says how many licences and devices there were, or that the address had none.
+3. Open the generator page → **4. Delete what the licence server holds about someone** → type their email address and paste the secret → **Delete this address's records**. It does what the button in Vdex does: the address's links to its licences, a sign-in code waiting for it and what the list of devices on those licences says about each device are deleted (each device's place stays held for 90 days by a scrambled tag, so the deletion frees no place), and every sign-in made with the address stops working. The licence is not cancelled. The page says how many licences and devices there were, or that the address had none.
 4. If a computer still had the code when you did step 3, do it once more after they have released it.
-5. The server is not the only place. Vdex Buyers removes them from your book itself, keeping only a scrambled note so that your next Stripe import does not bring them back. If you still use the old ledger: delete their row from your `ledger.csv` if you gave them a free code (the code in that row carries their name and email address; cancel the code first if it should stop working, because you cannot look it up afterwards), and delete their emails from your mailbox if they ask for that. Their order stays in Stripe, which keeps payment records as the law requires; what can be removed there is for Stripe's support to say.
+5. The server is not the only place: delete their row from your `ledger.csv` if you gave them a free code (the code in that row carries their name and email address; cancel the code first if it should stop working, because you cannot look it up afterwards), and delete their emails from your mailbox if they ask for that. Their order stays in Stripe, which keeps payment records as the law requires; what can be removed there is for Stripe's support to say.
 
 **Your key is lost.** Unlock the spare (`vdex-licence-key-9-spare.json`) and carry on; tell me, and I make you a new key in the next version. Codes already made keep working. If a key file and its passphrase leaked, tell me straight away.
 
@@ -188,50 +184,20 @@ Wrong codes are counted, so that the code cannot be found by trying. After 5 wro
 
 Reviewers also try **Delete my licence records** (Apple checks that it is there and works). For the review address it signs the phone out and deletes what the server knows about the devices as for anyone (each device's place stays held for 90 days by a scrambled tag, so set **Computers** high enough), but the address keeps its licence, so the next reviewer can still sign in. To remove the address's records for good, use the generator page (part 8).
 
-## Part 11. Vdex Buyers, your book of buyers (20 minutes, once)
+## Part 11. Vdex for Organisations (later: the owner's beta, stage B)
 
-Vdex Buyers is a small app of its own for your Windows PC. It keeps one list of everyone with a Vdex licence: people who paid through Stripe, free and gift codes you made, Google Play buyers (if Vdex ever sells there) and teams (once they are on sale). It is not published anywhere: you build it on GitHub and install it yourself.
+Teams are sold apart from licences, with Stripe things of their own, so a sandbox test never touches licences. The full order of steps is in `docs/organisations.md`; this is the Stripe part. Do it in the sandbox at stage B and again in live mode at stage C. Every value goes into Cloudflare (as in part 2) under the names below, and none is written anywhere else.
 
-The list holds buyers' names, email addresses and licence codes, so it is kept encrypted with your passphrase, in a folder you choose on your PC. The privacy policy says you keep it, and that it is never put online: so the folder must not be in OneDrive, Dropbox or Google Drive (Vdex Buyers refuses one that is), and you back it up to a USB drive instead.
+1. **Two products** (**Product catalog → Create product**), each with the product tax code `txcd_10103001` (software as a service, business use; confirm it with Stripe in writing before selling):
+   - the **base**: "Vdex for Organisations", a team for a year with its admin and 10 seats; price **Recurring, yearly, 1,000.00 USD**, **Include tax in price: No**;
+   - the **seats**: "Vdex for Organisations: extra seats", price **Recurring, yearly, 100.00 USD** a seat, **Include tax in price: No**.
+2. **Two Payment Links** (Managed Payments ticked), one for each product, with no free trial at Stripe's end (Vdex runs the 14-day trial itself). On the seats link, tick **Let customers adjust quantity** and set its maximum to 200: a team counts at most 200 extra seats, and seats bought past that add nothing (refund them by hand). Nothing is needed after the payment: the team's Vdex shows it by itself. In live mode, once the organisation terms are in force, add near the Pay button: `A yearly subscription for a team in Vdex for Organisations, under its terms: vdex.crowmade.app/org-terms.html`. In Cloudflare: `ORG_BUY_URL` (the base link's address), `ORG_SEATS_URL` (the seats link's address) and `ORG_PAYMENT_LINKS` as `base=plink_…,seats=plink_…`. Only payments through these two links count for a team.
+3. **A restricted key of its own**, not the licence's: **Create restricted key** → start from zero → name "Vdex teams Worker" → exactly **Checkout Sessions: Read**, **Invoices: Read** and **Subscriptions: Write**, everything else None. Checkout Sessions find which team a payment is for; Invoices find the payment a refund or a dispute undoes; Subscriptions: Write includes Read, which tells the server whether a team is paid for, and lets it do one thing more: cancel a subscription at once, with no refund, when the team it pays for is deleted or when it paid for nothing. Add it in Cloudflare as the secret `ORG_STRIPE_SECRET_KEY`. A sandbox key goes with the sandbox webhook, a live key with the live one.
+4. **A webhook of its own**: **Workbench → Webhooks → Create an event destination** → Your account → payload style **Snapshot**, API version `2025-03-31.basil` → these 12 events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.funds_withdrawn`, `charge.dispute.funds_reinstated`, `charge.dispute.closed` → address `https://vdex.crowmade.app/org/stripe-webhook` → **Create**. Its signing secret (`whsec_…`) goes in Cloudflare as `ORG_STRIPE_WEBHOOK_SECRET`.
+5. **Billing → Revenue recovery → Retries**: "If all retries for a payment fail" → **Cancel the subscription**. (This setting is for the whole account; licences are one-off payments and are not affected.)
+6. In the sandbox, before selling: delete a test team that has a subscription and see Stripe cancel it, and refund a test payment and see the team turn read-only. These answer the two questions only Stripe can: whether a Managed Payments seller may cancel by the API, and whether refunds and disputes reach the webhook.
 
-**Get it and install it**
-
-1. On GitHub, open the repository → **Actions** → **Build Vdex Buyers (owner only)** → **Run workflow** → **Run workflow**.
-2. Wait for the green tick (about 10 minutes). Open the run.
-3. Under **Artifacts**, click **vdex-buyers-windows**. A zip downloads. Open it: inside is `Vdex-Buyers-Setup-1.0.0.exe`.
-4. Double-click it. Until Windows signing is set up (part 6), Windows says "Windows protected your PC": click **More info** → **Run anyway**. Windows then asks "Do you want to allow this app to make changes to your device?": click **Yes** (it installs into Program Files, for the whole PC, where other programs cannot change it). It installs in a few seconds and adds **Vdex Buyers** to the Start menu. (Once part 6's Windows signing is set up, the next build is signed too: the same settings sign both, with nothing more to do.)
-
-**First start**
-
-5. Open **Vdex Buyers** from the Start menu. Click **Choose a folder**. Go to your own user folder, `C:\Users\<your name>` (not Documents or Desktop: on many PCs those are in OneDrive). Click **New folder**, name it `Vdex Buyers`, open it and click **Select folder**.
-6. Click **Choose the key file** → your `vdex-licence-key-1.json`. (You can skip it; then you cannot make codes or ask the server anything.)
-7. Type your passphrase twice. Use the same one as your key file: then one passphrase opens both. Click **Create the book**. If you forget it, the book cannot be opened.
-
-**Fill it**
-
-8. Stripe payments: go to https://dashboard.stripe.com → **Transactions** (or **Payments**) → **Export**. Time zone: **UTC**. Date range: **All time**. Columns: **All** (or **Custom** with every box ticked). Click **Export** and save the CSV.
-9. In Vdex Buyers: **Import a file** → choose that CSV. It says what it added and what it skipped. Then click **Match with the shop**: the licence server tells it which licence code each payment bought (Stripe's file does not say).
-10. Your old free codes: **Import a file** → your `ledger.csv` from the generator page.
-11. Teams (only once Vdex for Organisations is on sale): Stripe → **Billing** → **Subscriptions** → **Export** → **All** → **Export**, then **Import a file**. Open one of the new rows and fill in **Name this price** once for each price (for example "Team licence", "Extra seats", "Storage add-on").
-12. Google Play (only if Vdex ever sells there; today the Android app is free, so there is nothing): Play Console → **Download reports** → **Financial** → choose the month → download **Estimated sales** → **Import a file** → the .zip as it is. Google's reports have no names or email addresses.
-13. Click **Check all with the server**: every licence shows Active or Cancelled, and on how many devices.
-14. Back it up: the book is one file, `vdex-buyers.book`, with a `backups` folder beside it (a dated copy at most once an hour and before every import, the newest 30 kept, and the newest of each of the last 30 days). **About** → **Show it in the folder** shows where. Once a month, copy the whole `Vdex Buyers` folder to a USB drive you keep somewhere safe (it stays encrypted). Never email the book, and never put it in OneDrive.
-
-**Every month**
-
-15. Export Stripe's payments for **Last 3 months** (as in step 8) and import it. Stripe picks the rows by the date the payment was made, so a refund or dispute in December on a payment from October is only in a file that reaches back to October: 3 months catches nearly all of them (use **All time** now and then; rows already in the book are never added twice). New sales are added, and refunds and disputes are updated.
-16. Then **Match with the shop** and **Check all with the server**. Check all catches any refund or dispute too: such a licence shows **Cancelled (refund)** or **Cancelled (dispute)**.
-
-**Good to know**
-
-- Every change is saved straight away. There is no Save button and nothing to lose.
-- After 30 minutes without use it locks itself. **Lock** locks it at once.
-- If a change cannot be saved (the folder is gone, or the disk is full), a red note says so at the bottom and the change stays in the window: fix it, then press **Try saving again**. Closing asks first.
-- **Export** → **Export to a spreadsheet (CSV)** gives you a copy for Excel. It is saved in the book's folder (never in OneDrive). That copy is not encrypted: delete it when you are done.
-- People you delete at their request (part 8) are removed from the book and from its backup copies, and stay deleted: a later import skips them, and restoring a backup leaves them out. Delete any CSV export you made before.
-- Once a year, delete people whose licence was refunded or ended more than 6 years ago (how long the law has you keep sales records): open them → **Delete this person's records**. The privacy policy says you keep the record only as long as you need it.
-- App Store (iPhone) buyers are not in the book.
-- A new version: run the workflow again and install over the old one. Your book stays where it is.
+Nothing is ever refunded by the server. What a buyer should have back is listed in the generator page's **5. Teams** section, **Money to give back**: refund it in Stripe by hand, then mark it **Taken care of**.
 
 ## The Cloudflare settings, at a glance
 
@@ -248,7 +214,8 @@ The list holds buyers' names, email addresses and licence codes, so it is kept e
 | `WEB_SIGN_IN` | `on`, part 9 | the website and the Android app asking for a licence |
 | `SIGN_IN_EMAILS_PER_DAY` (optional) | a number, part 9 | more than 60 sign-in emails a day, on a paid Resend plan |
 | `REVIEW_EMAIL` and `REVIEW_CODE` (optional) | you choose them, part 10 | the store reviewers' sign-in, while a review is under way |
-| `FORGET_SECRET` (optional) | you make it up, part 8 | deleting what the server holds for an email address, from Vdex Buyers or the generator page |
-| `OWNER_MAILS_PER_DAY` (optional) | a number, part 8 | how many emails Vdex Buyers may have the server send in a day (gifts and codes sent again); 20 when not set |
+| `FORGET_SECRET` (optional) | you make it up, part 8 | deleting what the server holds for an email address, from the generator page |
+
+For teams, the settings are listed in `docs/organisations.md` ("The settings the Worker reads"): `ORG_BUY_URL`, `ORG_SEATS_URL`, `ORG_PAYMENT_LINKS`, `ORG_STRIPE_SECRET_KEY` and `ORG_STRIPE_WEBHOOK_SECRET` (part 11), beside the `ORG` switch and the rest.
 
 The list of devices for each licence, which email addresses belong to which licences, and the cancelled codes are kept in the KV namespace `vdex-licences`, which Cloudflare made by itself the first time the new version was published.

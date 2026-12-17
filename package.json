@@ -12,8 +12,7 @@
     "dist": "node desktop/sync-version.js && electron-builder --publish never",
     "stamp": "node tools/stamp-build.mjs",
     "test": "node tests/run.mjs",
-    "test:desktop": "node tests/desktop.mjs",
-    "test:buyers": "node tests/buyers-app.mjs"
+    "test:desktop": "node tests/desktop.mjs"
   },
   "devDependencies": {
     "electron": "^45.1.0",
@@ -36,6 +35,8 @@
       "invoice.html",
       "crew.html",
       "prompter.html",
+      "org-terms.html",
+      "org-privacy.html",
       "styles.css",
       "sw.js",
       "manifest.webmanifest",
@@ -48,7 +49,8 @@
       "desktop/licence.js",
       "desktop/ical-fetch.js",
       "desktop/licence-codes.js",
-      "desktop/licence-keys.json"
+      "desktop/licence-keys.json",
+      "desktop/org.json"
     ],
     "asar": true,
     "win": {

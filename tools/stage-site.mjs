@@ -62,6 +62,8 @@ if (flag === '--cloudflare') {
     rule('/*', { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' }),
     rule('/', page('index.html')),
     ...PAGES.map(f => rule('/' + f, page(f))),
+    // a client share link's page (B5a): the link's key is in its fragment; no referrer, never indexed, never kept by a cache
+    rule('/client.html', { 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow', 'Cross-Origin-Opener-Policy': 'same-origin' }),
     rule('/sw.js', { 'Cache-Control': 'no-cache' }),
     rule('/manifest.webmanifest', { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' }),
     rule('/.well-known/assetlinks.json', { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }),

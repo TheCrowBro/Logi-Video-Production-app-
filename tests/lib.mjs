@@ -46,7 +46,11 @@ function orgOff(req, res, p) {
   res.end(JSON.stringify(off ? { mode: 'off' } : { error: 'not-ready' }));
 }
 function orgPass(req, res, to, p) {
-  const out = httpRequest({ host: to.hostname, port: to.port, method: req.method, path: req.url, headers: { ...req.headers, host: to.host } }, back => { res.writeHead(back.statusCode, back.headers); back.pipe(res); });
+  // On vdex.crowmade.app the app and /org are one origin. Here they are two, so a request from the app's own origin is
+  // passed on as from the Worker's, as it is there (a request replayed by a spec's route.fetch() carries the app's
+  // Origin but no Sec-Fetch-Site, and the Worker would take it for another site's).
+  const own = req.headers.origin && req.headers.origin === `http://${req.headers.host}`;
+  const out = httpRequest({ host: to.hostname, port: to.port, method: req.method, path: req.url, headers: { ...req.headers, host: to.host, ...(own ? { origin: `http://${to.host}` } : {}) } }, back => { res.writeHead(back.statusCode, back.headers); back.pipe(res); });
   out.on('error', () => { if (!res.headersSent) orgOff(req, res, p); else res.end(); }); // a harness that has gone: as off
   req.pipe(out);
 }

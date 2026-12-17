@@ -15,9 +15,13 @@ import { commitDraft } from '../callsheet.js';
 import * as api from './api.js';
 import * as space from './space.js';
 import * as outbox from './outbox.js';
+import * as live from './live.js';
 import { CacheError } from './idb.js';
+import { guestsEnding } from './log.js';
 import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, ROOM_GENERAL, roomOfBooking } from './proto.js';
 import { css, maySell } from './where.js';
+import * as lock from '../lock.js';
+import { LOCK, lockShut as lockShutFor } from './proto.js';   // the enforced device lock (B5d, §15.21)
 export { css };
 
 const drumOf = window.logiShell;
@@ -33,17 +37,34 @@ let team = null;            // the Team open on this device (js/org/space.js)
 let drumFor = 'personal';   // whose sections the drum holds: js/app.js makes the personal one itself
 let switching = false;      // this module is changing the space right now
 let offs = [];              // what to undo when the team is let go
+let tbCardsOff = null, tbCardsN = 0;   // the managers' cards drawn in Team Budget's section now, and which draw asked last
+const tbCardsStop = () => { const off = tbCardsOff; tbCardsOff = null; tbCardsN++; if (off) try { off(); } catch { /* gone */ } };
 let sw = null, popup = null, rows = [], paused = false;
 let outSheet = null, checking = false;   // the out-of-team sheet on show; a "Check again" of this tab under way
 const name = () => (team && team.name) || 'Your team';
 const shown = () => !!team && !!(store.spaceShown ? store.spaceShown() : null) && store.spaceShown() === team.id;
+// The device lock rule (B5d, §15.21): the team is closed on this device while it lacks what the rule asks and the day of
+// grace is over. Decided here, at once, so a closed team never shows for a moment; js/org/devlock.js says why and fixes it.
+const lockShut = () => !!team && lockShutFor(team.lock, lock.config(), Date.now());
+let lockMod = null, lockTimer = 0, lockWait = null;   // lockWait: a look waiting for the app to be clear (one at a time: B5d review)
+// lockLook(ask): ask, the person asked for the team (the switch); a pull, a change or the lock's event passes no `true`.
+function lockLook(ask) {
+  const t = team; if (!t) return;
+  if (t.lockCheck) { t.lockCheck(); if (ask === true && t._.shut) t.lockAsk(); }   // (closed: nothing comes or goes; the switch asks whether the rule changed, B5d review)
+  let kept = false; try { kept = !!localStorage.getItem(LOCK.key); } catch { kept = false; }
+  const r = t.lock; if (!r && !kept) return;
+  clearTimeout(lockTimer); if (r && Date.now() < r.at + LOCK.graceMs) lockTimer = setTimeout(() => { follow(); lockLook(); }, Math.min(r.at + LOCK.graceMs - Date.now() + 50, 6 * 3600e3));
+  if (lockWait && lockWait.t === t) { lockWait.ask = lockWait.ask || ask === true; return; }
+  const w = lockWait = { t, ask: ask === true }, done = () => { if (lockWait === w) lockWait = null; };
+  import('./devlock.js').then(m => { lockMod = m; return clear().then(() => { done(); if (team === t) m.look(t, show, w.ask); }); }, e => { done(); console.warn('org:', e); });
+}
 // Why this device is out of its team, if it is: 'removed' | 'ended' | 'alert' | ''. (The engine's own word: the Team
 // of §25.9 has no public member for it.)
 export const goneWhy = () => (team && team._ && team._.gone) || '';
 
 /* ------------------------------------------------ the sections ------------------------------------------------ */
-// The team's sections are the personal pages' own modules, drawn on the team's database, with Team where Me stands
-// (TEAM_TABS). A page the member was not given is left out; Team, Field and Settings always show.
+// The team's sections are the personal pages' own modules, drawn on the team's database, with Team in place of Me
+// (TEAM_TABS, in alphabetical order). A page the member was not given is left out; Team, Field and Settings always show.
 const MINE = Object.fromEntries(drumOf.tabs().map(t => [t.id, t]));   // (this module loads while the personal sections are on the drum)
 const LABEL = id => (id === 'team' ? 'Team' : (MINE[id] || {}).label || id);
 let teamPage = null, tries = 0;
@@ -66,6 +87,9 @@ const who = mid => { const m = team && mid ? team.member(mid) : null; return (m 
 const history = n => { const w = who(n.mid); return `${w || 'A member'}’s device and this device do not agree about the team’s history. If ${w || 'they'} did not do this on purpose, tell your admin.`; };
 export const noticeText = n => (n && typeof n.text === 'string' && n.text.trim()) || (n && n.kind === 'history' && history(n))
   || `Your team has a notice for you (${String((n && n.kind) || 'notice')}). Open the Team page to read it.`;
+// Team Budget (§15.17) shows for those who hold the Money page. (A track that adds what others see there, an expense
+// claim of their own, widens this one test.)
+const budgetFor = t => !!t && t.can('money');
 const LOAD = {
   bookings: () => import('../pages/bookings.js').then(m => m.bookings),
   crew: () => import('../pages/crew.js').then(m => m.crew),
@@ -76,8 +100,9 @@ const LOAD = {
   field: () => import('../pages/field.js').then(m => m.field),
   tcnotes: () => import('../pages/tcnotes.js').then(m => m.tcnotes),
   settings: () => import('../pages/settings.js').then(m => m.settings),
+  budget: () => import('./tbudget-ui.js').then(m => m.page),   // (Team Budget, §15.17)
 };
-const sections = () => TEAM_TABS.filter(id => !TAB_PAGE[id] || team.can(TAB_PAGE[id])).map(id => ({ id, label: LABEL(id), icon: id === 'team' ? '🤝' : (MINE[id] || {}).icon || '', load: LOAD[id] }));
+const sections = () => TEAM_TABS.filter(id => (id === 'budget' ? !!LOAD.budget && budgetFor(team) : !TAB_PAGE[id] || team.can(TAB_PAGE[id]))).map(id => ({ id, label: LABEL(id), icon: id === 'team' ? '🤝' : (MINE[id] || {}).icon || '', load: LOAD[id] }));
 // The team's tab memory is by section id (`logi-team-tab`); the personal space keeps its own in `logi-tab`, also by
 // section id (js/app.js reads an older number as the id it stood for).
 drumOf.onShow(id => { if (drumFor === 'team') ls.set(STORAGE.tab, id); });
@@ -85,10 +110,14 @@ drumOf.onShow(id => { if (drumFor === 'team') ls.set(STORAGE.tab, id); });
 // follow(): the drum, the switch and the counts as the store now has it. Called on the store's 'space' event and
 // whenever the team says something changed.
 function follow() {
+  if (shown() && lockShut()) { switching = true; try { space.show(false); } finally { switching = false; } lockLook(); return; }   // (closed on this device: B5d)
   const on = shown(), want = on ? 'team' : 'personal';
   if (want !== drumFor) {
     drumFor = want;
-    if (on) drumOf.retab(sections(), ls.get(STORAGE.tab) || 'bookings'); else drumOf.personal();
+    // On the section it was left on, else Bookings, else Team (which always shows): never on whatever happens to stand
+    // first on the drum, which is alphabetical (a member without Bookings would open on Budget, Crew or Field).
+    if (on) { const list = sections(); drumOf.retab(list, [ls.get(STORAGE.tab), 'bookings'].find(id => id && list.some(t => t.id === id)) || 'team'); } else drumOf.personal();
+    if (on) lastWeek();
     dispatchEvent(new Event('org-change'));               // Settings → Account says which is showing
   } else if (on) unpressed(retab);
   // The store went back to the person's own Vdex by itself (a restore, the sample data): the mark says so too.
@@ -136,7 +165,7 @@ function paint() {
   if (!team || !sw) return;
   const on = drumFor === 'team', label = on ? name() : 'My Vdex', u = unread(), waiting = team.pending().n;
   const unseen = team.notices().filter(n => !n.seen).length;
-  const notes = [!on && u.n ? `${name()} has ${plural(u.n, 'unread message')}` : '', waiting ? `${plural(waiting, 'change')} waiting to be sent` : '', unseen ? `${plural(unseen, 'notice')} to read on the Team page` : ''].filter(Boolean);
+  const notes = [signedOut() ? `This device is signed out of ${name()}: sign in again` : '', !on && u.n ? `${name()} has ${plural(u.n, 'unread message')}` : '', waiting ? `${plural(waiting, 'change')} waiting to be sent` : '', unseen ? `${plural(unseen, 'notice')} to read on the Team page` : ''].filter(Boolean);
   sw.querySelector('.org-switch-chip').textContent = [...label.trim()][0] || '?';
   sw.querySelector('.org-switch-name').textContent = label;
   sw.querySelector('.org-switch-dot').hidden = !notes.length;
@@ -149,6 +178,7 @@ function paint() {
     row.setAttribute('aria-current', here ? 'true' : 'false');
   }
   if (on) { teamBadge(u.n, due()); drumOf.badge('bookings', u.bookings ? String(u.bookings) : null); }
+  drawLine();
 }
 // The Team tab: its unread messages as a number, or a dot while bookings wait to be archived (§14.2); its name says both.
 function teamBadge(n, waits) {
@@ -229,6 +259,7 @@ async function go(to) {
   if (!team) return false;
   const on = to === 'team', where = on ? name() : 'My Vdex';
   if (shown() === on) return true;
+  if (on && lockShut()) { lockLook(true); return false; }   // (closed on this device until its lock keeps to the team's rule: B5d)
   if (tourActive()) { toast('Finish or close the walkthrough first, then switch.'); return false; }             // 1
   closePopup(false);
   if (!(await closeSheets(where))) return false;                                                                // 2
@@ -236,7 +267,8 @@ async function go(to) {
   await wait(0);
   try { commitDraft(); } catch (e) { console.warn('org:', e); }                                                 // 4
   if (document.querySelector('.prompter')) { try { (await import('../prompter.js')).closePrompter(); } catch { /* not open after all */ } }
-  if (performance.getEntriesByType('resource').some(r => /\/js\/link\.js(\?|$)/.test(r.name))) { try { const l = await import('../link.js'); if (l.link.status !== 'idle') l.unlink(true); } catch { /* no link to close */ } }
+  // a timecode link ends before the switch (js/pages/tcnotes.js flags that link.js is loaded: never fetched here for nothing)
+  if (window.vdexLinkLoaded) { try { const l = await import('../link.js'); if (l.link.status !== 'idle') l.unlink(true); } catch { /* no link to close */ } }
   if (window.logiSearch) window.logiSearch.close(true);                                                         // 5
   if (!team) return false;
   switching = true; try { space.show(on); } finally { switching = false; }      // the store says 'space': follow() makes the drum
@@ -284,21 +316,197 @@ function everythingButton() {
 }
 // window.logiHook(name, …): 'booking' (root, b, go) where a booking's page is drawn: the Chat button with its count,
 // and the line that says when the booking will be archived; 'booking-row' (el, b) for each booking's row in the
-// lists: its unread count. Nothing while the personal space shows.
+// lists: its unread count; 'gear' (root) after the Equipment page is drawn (B3a); 'send-defaults' (part) the team's
+// sending defaults for Share with crew (js/crew-link.js): { part: on }, {} where the admin chose none. Nothing while the
+// personal space shows.
 function hook(what, ...a) {
   try {
+    if (what === 'lock-set') { const w = team && team.lock && lockMod ? lockMod.refusal(team, a[0]) : ''; if (w) { toast(w); announce(w); } return w; }   // a change in Settings → Security the team's lock rule does not allow (B5d)
+    if (what === 'lock-note') return team && team.lock && lockMod ? h('p', { class: 'small warn' }, `${name()} asks every device: ` + lockMod.ruleWords(team.lock)) : null;
     if (!shown()) return;
     if (what === 'booking') {
       const [root, b] = a, room = roomOf(b); if (!root || !b) return;
       const line = h('p', { class: 'org-archive-line muted small', hidden: true });
       part('archive').then(m => { const t = m.bannerText(b); if (t) { line.textContent = t; line.hidden = false; } }, () => {});
       const u = room ? unread(room) : { n: 0 };
-      root.append(h('div', { class: 'org-booking' }, line, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : ''))));
-    } else if (what === 'booking-row') {
+      // (a department's people onto its crew: B2, idea 8, while the team has departments and this member has Crew)
+      const dep = team.depts && team.depts().length && team.can('crew') && team.can('edit') ? h('button', { class: 'btn ghost org-dept-add', type: 'button', onclick: () => import('./depts.js').then(d => d.addSheet(team, b), () => toast('Departments ' + MISSING)) }, 'Add a department') : null;
+      const proj = h('div', { class: 'org-proj-slot' }), T0 = team;   // (its project: B4a, idea 5)
+      if (store.db.projects && store.db.projects.length) import('./projects.js').then(P => { if (team === T0) proj.replaceChildren(P.line(T0, b) || ''); }, () => {});
+      const tpl = h('div', { class: 'org-tpl-slot' });   // (Use a template…, Make a template…: B4a, idea 13)
+      if (team.can('bookings') && team.can('edit')) import('./templates.js').then(M => { if (team === T0) tpl.replaceChildren(M.bookingButtons(T0, b) || ''); }, () => {});
+      const clk = (team.me.role === 'admin' || team.me.role === 'member') && team.can('bookings') ? h('button', { class: 'btn ghost org-clink-btn', type: 'button', onclick: () => import('./clinks-ui.js').then(m => m.bookingSheet(T0, b), () => toast('Client links ' + MISSING)) }, 'Client links') : null;   // (read-only links for a client, an agency, a venue: B5a)
+      root.append(h('div', { class: 'org-booking' }, line, proj, tpl, clk, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
+      unitOn(root.querySelector('.org-booking'), b);   // (each shoot day's chat: B5b)
+      clashOn(root, b);
+      if (team.can('money')) import('./tbudget-ui.js').then(M => { if (team !== T0 || !root.isConnected) return; const el = M.bookingCard(T0, b); if (el) { const at = root.querySelector('#bk-budget'); if (at) at.after(el); else root.append(el); } }, () => {});   // (the shoot's budget: Team Budget, §15.17)
+      if (apprOn()) { const T = team, slot = h('div', { class: 'org-appr-slot' }); root.querySelector('.org-booking').append(slot); apprMod().then(m => m.refresh(T).then(() => { if (team === T) slot.replaceChildren(m.line(T, b) || ''); })).catch(() => {}); }   // (waiting for approval: B4b)
+    } else if (what === 'gear') {
+      // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
+      const [root] = a; if (root) import('./gear-ops.js').then(m => m.decorate(root), e => console.warn('org:', e));
+    } else if (what === 'booking-save') { unitSave(a[0]); return planSave(...a); }   // (its shoot days lined up first: B5b)   // the booking editor's Save (B3, idea 14; B4b: availability first): → true while a sheet asks first
+    else if (what === 'gear-log') { upkeep(m => m.logSheet(team, a[0])); return true; }   // the equipment's log (B3, idea 15: js/org/upkeep.js)
+    else if (what === 'gear-card' || what === 'gear-page' || what === 'gear-line') {      // …its card, the page's notice, a booking's gear list
+      const el = h(what === 'gear-line' ? 'span' : 'div', { class: 'org-upkeep-slot' }), T = team;
+      upkeep(m => { if (team === T) (what === 'gear-card' ? m.cardBits(T, a[0], el) : what === 'gear-page' ? m.notice(T, el) : m.lineBits(T, a[0], a[1], el)); });
+      return el;
+    }
+    else if (what === 'callsheet-days') return unitOn(null, a[0]);   // the call sheet's way into each shoot day's chat (B5b)
+    else if (what === 'gear-money') return team.can('money');   // the Equipment page's values: only with Money (an owner's decision)
+    else if (what === 'booking-fields') { unitLoad(); return projectFields(a[0]); }   // (B5b: the days' module, for Save)   // the booking editor's Project (B4a, idea 5)
+    else if (what === 'send-defaults') return team.sendDefaults ? team.sendDefaults()[a[0]] || {} : {};   // what a send starts with in a team ('share': Share with crew)
+    else if (what === 'booking-row') {
       const [el, b] = a, room = roomOf(b), u = room ? unread(room) : { n: 0 };
+      if (room) u.n += unreadDays(room);   // (and its shoot days' chats: B5b)
       if (el && u.n) el.append(h('span', { class: 'chip-n org-row-n', role: 'img', 'aria-label': `${u.n} unread` }, String(u.n)));
     }
+    else if (what === 'rate-lines' || what === 'hire-rate' || what === 'rate-doc') return rateHook(what, ...a);   // the team's rate cards (B4c, idea 7)
+    else if (what === 'take-number') { const T = team; return import('./numbers.js').then(m => (team === T ? m.take(T, a[0], a[1]) : null)); }   // a document's number, as the team writes them (B4c)
+    else if (what === 'doc-delete') return voidDoc(...a);   // a numbered invoice is made void, never deleted (B4c)
+    else if (what === 'tb-cards') {   // Team Budget's cards for managers, into the section's place for them (track tb2: js/org/tb-cards.js)
+      // (one set at a time: the section draws itself again on every change, and each draw lets the last set's listeners go)
+      const [el] = a, T = team; tbCardsStop(); if (!el) return false;
+      const mine = tbCardsN = tbCardsN + 1;
+      import('./tb-cards.js').then(m => { if (team === T && el.isConnected && mine === tbCardsN) tbCardsOff = m.cards(el, T); }, e => console.warn('org:', e));
+      return true;
+    }
+    else if (what === 'feed-watch') return feedOn(team);   // a calendar feed just turned on or renewed here: kept up to date from now (B4c)
   } catch (e) { console.warn('org:', e); }
+}
+// A booking's shoot days' chats (B5b, idea 12: js/org/unit-ui.js), for a booking that may have shoot days (more than one
+// day, in a project, or a list kept): put in `at`, or handed back to be put (the call sheet's). Fetched when it is shown.
+function unitOn(at, b) {
+  if (!b || !(b.endDate > b.date || b.projectId || (Array.isArray(b.unitDays) && b.unitDays.length)) || !team.can('bookings')) return null;
+  const el = h('div', { class: 'org-unit-slot' }), T0 = team;
+  if (at) at.append(el);
+  import('./unit-ui.js').then(m => { if (team === T0) el.replaceChildren(m.dayList(T0, b) || ''); }, () => {});
+  return el;
+}
+// The unread messages of a booking's shoot days' rooms (the server lists only those this member may read).
+const unreadDays = room => (team ? team.rooms().filter(r => r.room.startsWith(room + '.')).reduce((n, r) => n + (r.n || 0), 0) : 0);
+// A booking's shoot days (B5b, idea 12: js/org/unit.js), fetched as the booking editor opens: its Save lines up the days'
+// list (each day keeps its id, and so its chat room, as the dates move). Until the module has come a device that reads
+// the booking lines the list up itself, the same way.
+let unitMod = null;
+const unitLoad = () => unitMod || import('./unit.js').then(m => { unitMod = m; return m; }, () => null);
+const unitSave = v => { try { if (unitMod && v) unitMod.onSave(v, saved(v)); } catch (e) { console.warn('org:', e); } };
+// The booking editor's Project select (B4a, idea 5: js/org/projects.js): it must answer at once, so it is drawn here
+// from the team's projects as this device holds them; none while there are none, or this member may not write them.
+function projectFields(b) {
+  if (!store.db.projects || !store.db.projects.length) return [];
+  const P = store.db.projects.filter(p => p && p.id && (p.status !== 'Archived' || p.id === (b && b.projectId)));
+  return P.length && team.plansReady !== false && team.can('bookings') && team.can('edit') && (team.me.role === 'admin' || team.me.role === 'member') ? [{ key: 'projectId', label: 'In project', type: 'select', options: [['', 'No project'], ...P.map(p => [p.id, p.name])], missing: 'A project you cannot see', hint: 'Group this booking with others: a series, a campaign, a production over several days.' }] : [];
+}
+// Rate cards (B4c, idea 7: js/org/rates.js), fetched as the team opens when it has any: a booking's suggested quote and
+// invoice lines priced from its card ('rate-lines' (b, lines, days) → the lines), and a person hired onto a booking with
+// no rate typed offered their role's rate ('hire-rate' (b, values) → the values with the rate, or null). Only with Money;
+// until the module has come, nothing is priced (the lines stay as Vdex suggests them, and stay editable either way).
+// A team's invoice that has a number is never deleted (B4c, idea 7: js/org/numbers.js): Delete makes it void, and it keeps
+// its number, so no number is ever missing without a reason. → true when that was done (js/money.js then stops).
+function voidDoc(b, kind, cur) {
+  if (kind !== 'invoice' || !b || !cur || !cur.number) return false;
+  if (cur.status === 'Void') { toast(`Invoice ${cur.number} is void already. It stays, and keeps its number.`); return true; }   // (never deleted, void or not)
+  if (!confirm(`Invoice ${cur.number} has a number, so it stays, marked void: its number is never used again. Make it void?`)) return true;
+  store.update(d => { const x = d.bookings.find(y => y.id === b.id), doc = x && x.invoice; if (doc) { const t = Date.now(); x.invoice = { ...doc, status: 'Void', voidAt: t, updatedAt: t }; x.updatedAt = t; } });
+  toast(`Invoice ${cur.number} is void. It keeps its number.`);
+  return true;
+}
+// One watcher of this person's calendar feed while a team is open (js/org/feed.js watch()), started as it opens on a
+// device that keeps a feed, or when the feed is turned on here (B4c).
+let feedT = null;
+function feedOn(t) {
+  if (!t || feedT === t) return; feedT = t;
+  import('./feed.js').then(m => { if (team === t && feedT === t) offs.push(m.watch(t), () => { if (feedT === t) feedT = null; }); else if (feedT === t) feedT = null; }, () => { if (feedT === t) feedT = null; });
+}
+let ratesMod = null;
+const ratesLoad = () => (store.db.rateCards && store.db.rateCards.length && !ratesMod ? import('./rates.js').then(m => { ratesMod = m; }, () => {}) : Promise.resolve());
+function rateHook(what, b, x, days) {
+  if (what === 'rate-doc' && team.can('money') && b) { const card = ratesMod ? rateHook0(what, b, x, days) : (ratesLoad(), null); return card && card.taxRate !== undefined ? card : regionTax(b, card); }
+  return rateHook0(what, b, x, days);
+}
+// A new quote or invoice with no tax from a rate card: the shoot's region's (else the team's) real VAT, GST or sales tax
+// rate, from the built-in table (Team Budget, §15.17; js/org/tbudget.js docTax). Never the team's buffer. Still editable.
+let tbMod = null;
+const tbLoad = () => tbMod || import('./tbudget.js').then(m => { tbMod = m; return m; }, () => null);
+function regionTax(b, card) {
+  if (!tbMod || !tbMod.docTax) { tbLoad(); return card; }
+  const t = tbMod.docTax(store.db, b); if (!t) return card;
+  if (t.stale) toast(`The tax rate for ${t.region} is more than 12 months old: check it.`);
+  return { ...(card || {}), ...t.values };
+}
+function rateHook0(what, b, x, days) {
+  if (!ratesMod || !team.can('money') || !b) { ratesLoad(); return what === 'rate-lines' ? x : null; }
+  if (what === 'rate-lines') return ratesMod.priceLines(store.db, b, x, days);
+  if (what === 'rate-doc') {   // a new quote or invoice: the card's tax, and a word when its currency is not the documents' (after review)
+    const t = ratesMod.docTerms(store.db, b, (store.db.profile || {}).currency || '$'); if (!t) return null;
+    if (t.other) toast(`The “${t.card.name}” rate card is in ${t.card.currency}, and this ${x === 'quote' ? 'quote' : 'invoice'} is written in ${(store.db.profile || {}).currency || '$'}: its prices are not converted, so check them.`);
+    return t.values;
+  }
+  if (!x || (x.rate !== '' && x.rate != null) || !x.role) return null;
+  const r = ratesMod.hireRate(store.db, b, x.role); if (!r) return null;
+  toast(`${x.role}: ${r.rate} a${r.rateUnit === 'hour' ? 'n hour' : ' day'}, from the team’s rate card. Change it any time.`);
+  return { ...x, ...r };
+}
+// Double-booking warnings (B3, idea 14: js/org/clash.js), fetched as the team opens: on a booking's page, after its
+// summary; and before the booking editor saves. Until the module has come, Save waits for it.
+let clash = null;
+const clashLoad = () => import('./clash.js').then(m => { clash = m; return m; });
+let upkeepMod = null;
+const upkeep = fn => (upkeepMod ? Promise.resolve(upkeepMod) : import('./upkeep.js').then(m => { upkeepMod = m; return m; })).then(fn, () => {});
+function clashOn(root, b) {
+  const put = m => { const el = m.box(b, store.db, id => { const bk = import('../pages/bookings.js'); bk.then(p => p.openBooking(id), () => {}); }); if (el) (root.querySelector('.hero') || root.lastChild).after(el); };
+  if (clash) put(clash); else clashLoad().then(m => { if (root.isConnected) put(m); }, () => {});
+}
+const saved = v => (v.id ? store.byId('bookings', v.id) || null : null);   // the booking as it is saved now (not as the form was opened)
+function clashSave(v, b, save, back) {
+  if (!v || typeof save !== 'function') return false;
+  if (clash) return clash.beforeSave(v, store.db, save, back, saved(v));
+  clashLoad().then(m => { if (!m.beforeSave(v, store.db, save, back, saved(v))) save(); }, () => save());
+  return true;
+}
+// Availability (B4b, idea 2: js/org/avail-ui.js): the booking editor's crew list says each person's days, and its Save
+// warns first when someone unavailable is added (then the double-booking warnings). Loaded only while the team has days.
+const hasDays = () => !!(team && store.db.availability && store.db.availability.length);
+const availUi = () => import('./avail-ui.js');
+// Approvals (B4b, idea 3: js/org/approvals.js): loaded while the team has a rule or a request; its state is worked out
+// again after each change (a notice for each request that waits for this member), and Save asks first where a stage
+// needs approval.
+const mainOf = () => { const x = team && team._; if (!x) return null; const l = x.local.get('team:main'); if (l && l.body) return l.body; const k = x.ridKey.get('team:main'), r = k ? x.rows.get(k) : null; return r && r.ok ? r.body : null; };
+const apprOn = () => !!(team && ((store.db.approvals && store.db.approvals.length) || ((mainOf() || {}).approve && ((mainOf().approve.what || []).length || (mainOf().approve.more || []).length))));
+const apprMod = () => import('./approvals.js');
+let apprSoon = 0;
+function apprRefresh() { clearTimeout(apprSoon); if (!apprOn()) return; const T = team; apprSoon = setTimeout(() => apprMod().then(m => { if (team === T) return m.refresh(T); }).catch(e => console.warn('org:', e)), 300); }
+// Team Budget (track tb2: js/org/tb-cards.js): on a device that holds Money, whether or not Team Budget is open, a shoot
+// this device took over its budget asks for approval, and its managers are told when a budget reaches 80% or goes over:
+// after each change and sync, a moment later (one run at a time, then once more if more came in meanwhile). Loaded only
+// once the team has a shoot with budget lines or a department's budget.
+let tbSoon = 0, tbBusy = false, tbAgain = false;
+const tbOn = T => !!T && T.budgetReady && T.can('money') && (T.me.role === 'admin' || T.me.role === 'member')
+  && ((store.db.bookings || []).some(b => b && b.budget && Array.isArray(b.budget.lines) && b.budget.lines.length) || Object.keys(((store.db.billing || {}).deptBudgets) || {}).length > 0);
+function tbRefresh() {
+  clearTimeout(tbSoon); const T = team; if (!tbOn(T)) return;
+  tbSoon = setTimeout(() => {
+    if (team !== T) return; if (tbBusy) { tbAgain = true; return; }
+    tbBusy = true;
+    import('./tb-cards.js').then(async m => { if (team !== T) return; await m.calcs(); await m.autoAsk(T); await m.alerts(T); }).catch(e => console.warn('org:', e))
+      .finally(() => { tbBusy = false; if (tbAgain) { tbAgain = false; tbRefresh(); } });
+  }, 1500);
+}
+function planSave(v, b, save, back) {
+  if (!v || typeof save !== 'function') return false;
+  if (!hasDays() && !apprOn()) return clashSave(v, b, save, back);
+  const T = team, was = saved(v), go = () => { if (!clashSave(v, b, save, back)) save(); };
+  const appr = () => (apprOn() ? apprMod().then(m => { if (team === T && m.beforeSave(T, v, was, go, back)) return; go(); }, () => go()) : go());
+  if (!hasDays()) { appr(); return true; }
+  availUi().then(m => { if (team === T && m.beforeSave(T, v, was, appr, back)) return; appr(); }, () => appr());
+  return true;
+}
+function availForm(muts) {
+  if (!shown() || !hasDays()) return;
+  for (const m of muts) for (const n of m.addedNodes) {
+    const f = n instanceof Element && n.classList.contains('sheet-back') ? n.querySelector('form.form') : null;
+    if (f && f.querySelector('[data-key="date"]') && f.querySelector('input[type=checkbox][value]')) { const T = team; availUi().then(u => { if (team === T && f.isConnected) u.decorate(T, f); }, () => {}); }
+  }
 }
 // window.vdexTeam (§5.6, §25.14): null until a team is open on this device. Beyond the design's members it has
 // `roomOf(booking)` (the id of a booking's chat room, '' until the booking has been sent once) and `paused` (the
@@ -326,6 +534,84 @@ const V = {
   roomOf, get paused() { return paused; },
 };
 
+/* ------------------------------------------ the line under the top bar ------------------------------------------ */
+// One line under the top bar, near the switch, while there is something to say (§12.7, §10.3): this device is signed
+// out of its team, with Sign in again; or, while the team shows, why what is changed here cannot go to it (the Team
+// page's team.line(): read-only, or more members than seats). js/org/billing.js words it; it is fetched when a team opens.
+let B = null, lineEl = null;
+const billing = () => (B ? Promise.resolve(B) : import('./billing.js').then(m => (B = m)));
+const closedLine = () => { try { return team && B ? B.closedLine(team) : ''; } catch (e) { console.warn('org:', e); return ''; } };
+function drawLine() {
+  const top = document.querySelector('header.top');
+  if (!team || !top) { if (lineEl) lineEl.remove(); lineEl = null; return; }
+  // (signed out, the line shows in both spaces; in the person's own Vdex nothing of theirs waits for the team)
+  const out = signedOut(), text = out ? `This device is signed out of ${name()}, so nothing goes to the team or comes from it. ${shown() ? 'What you change here waits on this device until you sign in again.' : 'Your own Vdex is not affected.'}` : shown() ? closedLine() : '';
+  if (!lineEl || !lineEl.isConnected) { lineEl = h('div', { id: 'orgLine', class: 'org-line', role: 'status', hidden: true }); top.after(lineEl); }
+  const key = (out ? 'out|' : '') + text, el = lineEl;
+  if (el.dataset.said === key) return;
+  el.dataset.said = key;
+  // (not under a press: Sign in again may be the control being pressed)
+  unpressed(() => { el.hidden = !text; el.replaceChildren(...(text ? [h('span', { class: 'org-line-text' }, text), out ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => signInAgain() }, 'Sign in again') : null] : []).filter(Boolean)); });
+}
+// The forms of a team that takes no changes say so at their top, in the same words: what is saved in them waits here.
+// (A sheet of the organisation's own screens, and the chat, which says it where the message is typed, are left alone.)
+function formLine(muts) {
+  const text = shown() ? closedLine() : ''; if (!text) return;
+  for (const m of muts) for (const n of m.addedNodes) {
+    if (!(n instanceof Element) || !n.classList.contains('sheet-back')) continue;
+    const s = n.querySelector('.sheet'), body = n.querySelector('.sheet-body');
+    if (!s || !body || s.classList.contains('org-sheet') || body.querySelector('.org-flow, .org-chat, .org-composer, .org-closed-line') || !body.querySelector(TYPED)) continue;
+    body.prepend(h('p', { class: 'org-closed-line', role: 'status' }, text));
+  }
+}
+// The last week before a team is deleted for want of payment: its sheet, once a visit, when the team's space opens.
+function lastWeek() { const t = team; billing().then(async b => { await clear(); if (team === t && shown()) b.lastWeekSheet(t); }).catch(() => {}); }
+
+/* --------------------------------------------------- signed out --------------------------------------------------- */
+// The server no longer takes this device's sign-in (it ran out while Vdex was not opened for weeks, or it was ended on
+// the server): nothing goes to the team or comes from it until the person signs in again with their address (§10.3).
+// What waits to be sent stays in the queue, and goes once they have. They are asked by a sheet once a visit, never
+// again by itself, so a refusal can never come round as a loop; after that the line above, the switch and Account
+// say it, each with Sign in again.
+let unsigned = false, askedOut = false;
+export const signedOut = () => unsigned && !!team && !goneWhy();
+function setOut(on) {
+  if (unsigned === on) return;
+  unsigned = on; paint(); dispatchEvent(new Event('org-change'));
+  if (on && !askedOut) { askedOut = true; askOut(); }
+}
+// Looked at once the event has settled: a sign-in ended because the member was removed is said by the out-of-team note.
+const lookOut = t => setTimeout(() => api.session().then(s => { if (team === t && !goneWhy()) setOut(!s); }, () => {}), 300);
+async function askOut() {
+  await clear(); await wait(500);
+  if (!signedOut()) return;
+  await css('shell');
+  const n = name(), waits = team.pending().n, s = sheet('Sign in again', h('div', { class: 'stack' },
+    h('p', null, `This device is signed out of ${n}: its sign-in ran out, or was ended on Vdex’s server. Until you sign in again, nothing goes to the team or comes from it.`),
+    // (in the person's own Vdex nothing of theirs waits for the team: only what was made in the team, if anything)
+    h('p', null, shown() ? (waits ? `${plural(waits, 'change')} made here ${waits === 1 ? 'waits' : 'wait'} on this device until you sign in again.` : 'Anything you change here waits on this device until you sign in again.')
+      : 'Your own Vdex is not affected.' + (waits ? ` ${plural(waits, 'change')} made in ${n} ${waits === 1 ? 'waits' : 'wait'} on this device until you sign in again.` : '')),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); signInAgain(); } }, 'Sign in again'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now')),
+    noCode(), h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); removeAsk(); } }, `Remove ${n} from this device`))));
+}
+// A member who was removed, who left from another device, or whose team was deleted while this device was away is
+// signed out too, and the device cannot tell (it hears no more from the team): signing in again cannot bring it back,
+// and no code comes unless the address was invited again, so the way out that needs none is offered beside Sign in again.
+export const noCodeText = n => `If you are no longer in ${n}, or it was deleted, signing in again cannot work, and a code may not come: you can remove its copy from this device. Your own Vdex is not touched.`;
+const noCode = () => h('p', { class: 'muted small' }, noCodeText(name()));
+// signInAgain(): the screens of js/org/first-use.js; signedIn() when they are done.
+export function signInAgain() { if (!team) return; const t = team; import('./first-use.js').then(m => m.signInAgain(t), () => toast('Signing in ' + MISSING)); }
+// signedIn(t): this device is signed in again: what waited is sent, the team is pulled, the live connection made again.
+export function signedIn(t) {
+  if (!t || team !== t) return;
+  unsigned = false; paint(); dispatchEvent(new Event('org-change'));
+  const x = t._;
+  if (x && x.leader && !x.locked && !x.gone && !x.shut) { live.close(); live.connect(t); outbox.drain(t).catch(e => console.warn('org:', e)); }
+  else if (x && x.tell) x.tell({ t: 'out' });   // (the tab that leads sends what waits)
+}
+
 /* ------------------------------------------- opening and letting go ------------------------------------------- */
 // What a person is told when this device is out of its team. Nothing is deleted: the copy stays until their own tap.
 const OUT = {
@@ -333,19 +619,30 @@ const OUT = {
   ended: n => [`${n} has been deleted`, `Its admin deleted ${n}. Nothing was deleted here: the team’s copy stays on this device, as it was, until you remove it.`],
   alert: n => [`${n} is paused on this device`, `This team’s history on the server does not match what this device saw. Vdex has stopped syncing with it and has deleted nothing. Tell your admin: they can compare safety codes and the history’s number with you (Team → Devices). After that you can join again, which takes the team’s history afresh.`],
 };
-// removeAsk(): "Remove <team> from this device", asked once more because nothing brings the copy back.
+// removeAsk(): "Remove <team> from this device", asked once more because nothing brings the copy back. What still waits
+// to be sent goes with the copy (signed out, or out of the team), so it is named first, to be copied (§8, §11.7).
 export function removeAsk() {
   if (!team) return;
-  const n = name(), ask = sheet(`Remove ${n} from this device?`, h('div', { class: 'stack' },
+  const n = name(), waiting = unsent(), k = waiting.length, ask = sheet(`Remove ${n} from this device?`, h('div', { class: 'stack' },
+    k ? h('div', { class: 'org-waiting' }, h('p', null, `${plural(k, 'change')} made on this device ${k === 1 ? 'has' : 'have'} not been sent, so the team does not have ${k === 1 ? 'it' : 'them'}, and removing the copy deletes ${k === 1 ? 'it' : 'them'}. Copy what you need first:`), waitList(waiting)) : null,
     h('p', null, 'The team’s bookings and chats leave this device. Your own Vdex is not touched.'),
     h('div', { class: 'actions' },
       h('button', { class: 'btn danger', type: 'button', onclick: async () => { ask.close(); await space.remove(); toast(`${n} was removed from this device.`); dispatchEvent(new Event('org-change')); } }, 'Remove it'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => ask.close() }, 'Keep it'))));
 }
+const capital = s => s.charAt(0).toUpperCase() + s.slice(1);   // (outbox.list() names one "a booking": it starts a line here)
+// What was made on this device and never sent (a message too: it is read in its chat). None under the history alert,
+// whose Check again may yet send it.
+const unsent = () => { if (!team || goneWhy() === 'alert') return []; try { return outbox.list(team).filter(i => i.kind === 'rec' || i.kind === 'msg'); } catch (e) { console.warn('org:', e); return []; } };
+const waitList = items => h('ul', null, items.map(i => h('li', null, h('strong', null, capital(String(i.what))), i.kind === 'msg' ? ' (open its chat to copy it)' : null, i.text ? h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text) : null)));
 // outNote() → what Account and the sheet below show while this device is out of its team; null while it is in.
 export function outNote() {
+  if (signedOut()) return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, `This device is signed out of ${name()}.`)),
+    h('p', null, 'Until you sign in again, nothing goes to the team or comes from it. ' + (shown() ? 'What you change here waits on this device.' : 'Your own Vdex is not affected.')),
+    noCode(),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signInAgain() }, 'Sign in again'), h('button', { class: 'btn ghost', type: 'button', onclick: removeAsk }, `Remove ${name()} from this device`)));
   const why = goneWhy(); if (!why || !team) return null;
-  const t = team, [title, text] = OUT[why](name()), waiting = why === 'alert' ? [] : outbox.list(team).filter(i => i.kind === 'rec');
+  const t = team, [title, text] = OUT[why](name()), waiting = unsent();
   // The alert is not for ever: "Check again" has the device fetch the team's whole history afresh and verify it.
   const said = h('p', { class: 'org-out-said', role: 'status' });
   const again = why === 'alert' && typeof t.recheck === 'function' && h('button', { class: 'btn primary', type: 'button', onclick: async () => {
@@ -356,7 +653,7 @@ export function outNote() {
     if (ok === true) { again.closest('.actions').remove(); follow(); }
   } }, 'Check again');
   return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, title + '.')), h('p', null, text), said,
-    waiting.length ? h('div', { class: 'org-waiting' }, h('p', null, 'These changes had not been sent, so the team does not have them. Copy what you need:'), h('ul', null, waiting.map(i => h('li', null, h('strong', null, String(i.what)), i.text ? h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text) : null)))) : null,
+    waiting.length ? h('div', { class: 'org-waiting' }, h('p', null, 'These changes had not been sent, so the team does not have them. Copy what you need:'), waitList(waiting)) : null,
     h('div', { class: 'actions' }, again, h('button', { class: 'btn danger', type: 'button', onclick: removeAsk }, `Remove ${name()} from this device`)));
 }
 // The alert cleared by a "Check again" of another tab (or of Account's note): the engine says so only with a change of
@@ -375,10 +672,11 @@ async function sayOut() {
 function letGo() {
   closePopup(false);
   for (const off of offs.splice(0)) { try { off(); } catch { /* gone */ } }
+  tbCardsStop();
   if (sw) sw.remove(); sw = null;
   for (const [row] of rows) row.remove(); rows = [];
-  team = null; window.vdexTeam = null; window.logiHook = null; outSheet = null;
-  follow();
+  team = null; window.vdexTeam = null; window.logiHook = null; outSheet = null; unsigned = false; askedOut = false;
+  follow(); drawLine();
   dispatchEvent(new Event('org-change'));          // Settings → Account draws itself again
 }
 // open(t): a Team has opened on this device (at a start from its cache, after a start, a join or a recovery).
@@ -398,7 +696,34 @@ export async function open(t, { front = false } = {}) {
     // The server's switch, asked at most once an hour while in a team, so a team's device hears `closed` quickly (§4.4).
     const ask = () => api.status({ fresh: true }).then(s => { paused = !(s && (s.mode === 'on' || s.mode === 'beta')); }, () => {});
     const timer = setInterval(ask, TIMES.statusTeamMs); offs.push(() => { clearInterval(timer); clearTimeout(soon); });
-    fetchParts(t);
+    fetchParts(t); clashLoad().catch(() => {});
+    ratesLoad(); offs.push(t.on('change', () => { if (!ratesMod) ratesLoad(); }));   // (the team's rate cards, once it has any: B4c)
+    const tbWant = () => { const tf = store.db.billing && store.db.billing.tfin; if (!tbMod && t.can('money') && tf && tf.region) tbLoad(); }; tbWant(); offs.push(t.on('change', tbWant));   // (a quote's tax from the team's region, once it has one: Team Budget)
+    offs.push(t.on('sync', () => { try { if (localStorage.getItem('vdex-org-numlater:' + t.tid)) import('./numbers.js').then(m => { if (team === t && shown()) m.catchUp(t); }, () => {}); } catch { /* no storage */ } }));   // (drafts saved offline take their numbers: B4c)
+    try { if (localStorage.getItem('vdex-org-feed:' + t.tid)) feedOn(t); } catch { /* no storage */ }   // (this person's calendar feed, kept up to date while the team is open: B4c)
+    t._.clinkKeep = () => { if (t._.clinkOn) return; t._.clinkOn = 1; import('./clinks.js').then(m => { if (team === t) offs.push(m.watch(t, () => store.db)); }, () => { t._.clinkOn = 0; }); };   // (client links this member keeps up to date: B5a; clinks.js calls it when a link is kept up to date)
+    try { if (localStorage.getItem('vdex-org-clinks:' + t.tid) === '1') t._.clinkKeep(); } catch { /* no storage */ }
+    billing().then(() => { if (team === t) paint(); }, () => {});
+    offs.push(api.on('signed-out', () => lookOut(t)));
+    // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to
+    // send what waits, the others that something came in) and takes it up: its line goes, and if it leads it connects
+    // again and sends what waited. Only a sign-in to this team as this member counts.
+    const heard = () => { if (unsigned && team === t) api.session().then(s => { if (s && unsigned && team === t && s.tid === t.tid && s.mid === t.me.mid) signedIn(t); }, () => {}); };
+    offs.push(t.on('change', heard), t.on('sync', heard));
+    const forms = new MutationObserver(formLine); forms.observe(document.body, { childList: true }); offs.push(() => forms.disconnect());
+    const avail = new MutationObserver(availForm); avail.observe(document.body, { childList: true }); offs.push(() => avail.disconnect());   // (B4b)
+    offs.push(t.on('change', apprRefresh), t.on('sync', apprRefresh)); apprRefresh();   // (approvals: B4b)
+    offs.push(t.on('change', tbRefresh), t.on('sync', tbRefresh), () => clearTimeout(tbSoon)); tbRefresh();   // (Team Budget's requests and alerts: track tb2)
+    // A guest's access near its end (B2: js/org/guest-ends.js): the admin who is asked about it is shown a sheet as the
+    // team opens, once its first pull is in, while nothing else is open over the app.
+    const ends = () => {
+      if (team !== t || goneWhy() || !t.can('admin') || !guestsEnding(t.state, Date.now()).length) return;
+      const app = document.getElementById('app'); if (!app || app.inert || tourActive() || document.querySelector('.sheet')) return;
+      import('./guest-ends.js').then(g => { if (team === t) g.remind(t); }, () => {});
+    };
+    let endsOff = t.on('sync', () => { if (endsOff) { endsOff(); endsOff = null; } ends(); if (team === t && t.can('admin')) upkeep(m => m.nudge(t)); }); offs.push(() => { if (endsOff) endsOff(); });   // (and equipment due for service: B3, idea 15)
+    offs.push(t.on('sync', lockLook), t.on('change', lockLook), lock.onChange(() => { follow(); lockLook(); }), () => clearTimeout(lockTimer)); lockLook();   // (the device lock rule: B5d)
+    lookOut(t);
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));
   }
