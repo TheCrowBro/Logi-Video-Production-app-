@@ -81,6 +81,7 @@
     invoice: ['invoice id', 'invoice'], description: ['description', 'statement descriptor'],
     disputed: ['disputed amount'], disputeStatus: ['dispute status'], disputeReason: ['dispute reason'], disputeOn: ['dispute date', 'disputed date'],
     price: ['price id', 'price'], product: ['product id', 'product'], link: ['payment link', 'payment link id'],
+    sub: ['subscription id', 'subscription'],
   };
   const STRIPE_SUB = {
     id: ['id', 'subscription id'], customer: ['customer id', 'customer'], email: ['customer email', 'email'], name: ['customer name', 'customer description'],
@@ -129,12 +130,23 @@
 
   /* ------------------------------- parsers ------------------------------- */
   const SALE = new Set(['paid', 'succeeded', 'refunded', 'partially refunded', 'partial refund', 'disputed', 'won', 'lost', 'needs response', 'under review']);
-  async function stripePayments(rows, idx, d, labels, report) {
+  // What a Stripe payment is. A desktop licence: through one of Vdex's payment links (known once Match with the shop has
+  // run), or, before they are known, a checkout payment with no invoice. A team payment: of a subscription, or an invoice
+  // for a price the owner named. Anything else is "Other Stripe sale" (another product on the same Stripe account), with
+  // no ref: a ref made up from a session that is not Vdex's would point at no licence.
+  function kindOfSale({ link, cs, invoice, sub, desc, price, product }, labels, links) {
+    if (link && links.includes(link)) return 'stripe';
+    if (sub || /subscription/i.test(desc) || (invoice && (labels[price] || labels[product]))) return 'team';
+    if (!invoice && !links.length) return 'stripe';
+    return 'other';
+  }
+  async function stripePayments(rows, idx, d, labels, links, report) {
     const out = [];
     for (const row of rows) {
       const c = cellOf(row, idx), status = c('status').toLowerCase(), line = row.line;
       const id = idLike(c('id'), /^(ch|py)_[A-Za-z0-9]+$/);
-      if (!id && !idLike(c('pi'), /^pi_[A-Za-z0-9]+$/)) { report.skipped.push({ line, why: 'no Stripe payment id' }); continue; }
+      const piId = idLike(c('pi'), /^pi_[A-Za-z0-9]+$/) || idLike(c('id'), /^pi_[A-Za-z0-9]+$/); // newer exports list PaymentIntents in the id column
+      if (!id && !piId) { report.skipped.push({ line, why: 'no Stripe payment id' }); continue; }
       const captured = c('captured').toLowerCase();
       if (status ? !SALE.has(status) : captured === 'false') { report.skipped.push({ line, why: `not a sale (${c('status') || 'not captured'})` }); continue; }
       const currency = c('currency').toLowerCase();
@@ -148,12 +160,13 @@
       const name = c('name') || (desc && !email(desc) && !/^(cus|ch|pi)_/.test(desc) ? desc : '');
       const invoice = idLike(c('invoice'), /^in_[A-Za-z0-9]+$/), price = c('price'), product = c('product');
       const cs = idLike(c('cs'), /^cs_(live|test)_[A-Za-z0-9]+$/);
-      const team = !!invoice;
+      const sub = idLike(c('sub'), /^sub_[A-Za-z0-9]+$/), link = c('link');
+      const source = kindOfSale({ link, cs, invoice, sub, desc: c('description'), price, product }, labels, links);
       out.push({
-        kind: 'payment', line, source: team ? 'team' : 'stripe', label: team ? labels[price] || labels[product] || 'Team subscription payment' : 'Desktop licence',
+        kind: 'payment', line, source, label: source === 'team' ? labels[price] || labels[product] || 'Team subscription payment' : source === 'stripe' ? 'Desktop licence' : 'Other Stripe sale',
         name, email: email(c('email')), date: dateOf(c('created')), amount, currency, refunded: refunded || null, refundedOn: dateOf(c('refundedOn')), dispute,
-        stripeStatus: c('status'), description: c('description'), ref: cs && !team ? await Book.refFromSession(cs) : '',
-        ids: { charge: id, pi: idLike(c('pi'), /^pi_[A-Za-z0-9]+$/), cs, invoice, customer: idLike(c('customer'), /^cus_[A-Za-z0-9]+$/), price, product },
+        stripeStatus: c('status'), description: c('description'), ref: cs && source === 'stripe' ? await Book.refFromSession(cs) : '',
+        ids: { charge: id, pi: piId, cs, invoice, customer: idLike(c('customer'), /^cus_[A-Za-z0-9]+$/), price, product, link, sub },
       });
     }
     return out;
@@ -203,12 +216,14 @@
       if (!/^\d{1,3}:\d{1,10}$/.test(ref)) { report.skipped.push({ line: row.line, why: 'no ref' }); continue; }
       let lic = null;
       if (code && verify) { try { const v = await verify(code); lic = v && v.licence && v.licence.ref === ref ? v.licence : null; } catch { lic = null; } }
-      if (code && !lic) report.warnings.push({ line: row.line, why: 'the code does not check out: kept as text' });
-      const comp = lic ? lic.comp : c('type') === 'free';
+      // A code that does not check out against the keys built into Vdex is not a code: it is left out, so free text never
+      // gets into the book (and from there into a spreadsheet). The rest of the line is kept.
+      if (code && !lic) report.warnings.push({ line: row.line, why: 'the code does not check out against the keys built into Vdex: left out (the rest of the line is kept)' });
+      const type = c('type').toLowerCase(), comp = lic ? lic.comp : type === 'free' || type === 'gift', isGift = comp && type === 'gift';
       out.push({
-        kind: 'code', line: row.line, source: comp ? 'free' : 'manual', label: comp ? 'Free licence' : 'Paid (sent by hand)',
+        kind: 'code', line: row.line, source: isGift ? 'gift' : comp ? 'free' : 'manual', label: isGift ? 'Gift licence' : comp ? 'Free licence' : 'Paid (sent by hand)',
         name: lic ? lic.name : c('name'), email: lic ? lic.email : email(c('email')), date: dateOf(c('issued')), expires: lic ? lic.expires : c('expires'),
-        seats: lic ? lic.seats : Number(c('seats')) || null, comp, code: lic ? lic.code : code, ref, note: c('note'), ids: {},
+        seats: lic ? lic.seats : Number(c('seats')) || null, comp, code: lic ? lic.code : '', ref, note: c('note'), ids: {},
       });
     }
     return out;
@@ -225,7 +240,8 @@
   const FIELDS = { 'stripe-payments': STRIPE_PAY, 'stripe-subscriptions': STRIPE_SUB, 'play-sales': PLAY_SALES, 'play-earnings': PLAY_EARN, ledger: LEDGER };
 
   // { kind, name, rows, report: { read, skipped, warnings, unread, missing, note } }, or throws with a plain message.
-  async function parse(text, { labels = {}, verify = null } = {}) {
+  // `links`: the Vdex payment links (the book remembers them from Match with the shop).
+  async function parse(text, { labels = {}, verify = null, links = [] } = {}) {
     const d = delimiterOf(String(text).replace(/^\uFEFF/, ''));
     const all = parseCsv(String(text).replace(/^\uFEFF/, ''), d);
     const head = all.shift() || [];
@@ -234,7 +250,7 @@
     const { idx, used } = columns(head, FIELDS[kind]);
     const report = { read: all.length, skipped: [], warnings: [], unread: head.filter((h, i) => !used.has(i) && String(h).trim()).map(h => String(h).trim()), missing: Object.entries(WANTED[kind]).filter(([f]) => idx[f] === undefined).map(([, w]) => w), note: '' };
     let rows;
-    if (kind === 'stripe-payments') rows = await stripePayments(all, idx, d, labels, report);
+    if (kind === 'stripe-payments') rows = await stripePayments(all, idx, d, labels, Array.isArray(links) ? links : [], report);
     else if (kind === 'stripe-subscriptions') { rows = stripeSubscriptions(all, idx, d, labels, report); if (!rows.length) report.note = 'No subscriptions in this file. Teams (Vdex for Organisations) are not on sale yet, so this is expected.'; }
     else if (kind === 'ledger') rows = await ledger(all, idx, verify, report);
     else { rows = play(all, idx, d, kind, report); if (!rows.length) report.note = 'No Vdex orders in this report. Vdex is a free download on Google Play and sells nothing there today, so this is expected. Google\'s reports never hold buyers\' names or email addresses.'; }

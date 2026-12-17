@@ -75,7 +75,7 @@
     const d = decimals(cur), neg = minor < 0, a = Math.abs(minor), s = d ? `${Math.floor(a / 10 ** d)}.${String(a % 10 ** d).padStart(d, '0')}` : String(a);
     return (neg ? '-' : '') + s;
   }
-  const SOURCES = { stripe: 'Paid (Stripe)', free: 'Free', gift: 'Gift', play: 'Google Play', team: 'Team (Stripe)', manual: 'Paid (by hand)' };
+  const SOURCES = { stripe: 'Paid (Stripe)', free: 'Free', gift: 'Gift', play: 'Google Play', team: 'Team (Stripe)', manual: 'Paid (by hand)', other: 'Other Stripe sale' };
   // What a row of an import is matched on, by its kind: a payment by its charge, payment or checkout session; a
   // subscription by its id (never by a payment of it); a Play order by its number; a code by its ref.
   const MATCH = { payment: ['charge', 'pi', 'cs'], order: ['cs', 'pi'], subscription: ['sub'], play: ['play'], code: [] };
@@ -94,12 +94,30 @@
   const empty = v => v === null || v === undefined || v === '';
   // Every id and ref a record has, for deletions that stay deleted.
   const idsOf = r => [...Object.values(r.ids || {}), r.ref].filter(x => typeof x === 'string' && x);
-  async function emailHash(book, email) { return hex(await sha256(book.salt + '|' + String(email).trim().toLowerCase())); }
+  async function emailHash(book, email, salt = book.salt) { return hex(await sha256(salt + '|' + String(email).trim().toLowerCase())); }
+  // A note carried over from another book (a restored backup) keeps the salt its address was scrambled with.
   async function isForgotten(book, row) {
     if (!book.forgotten.length) return false;
-    const ids = new Set(book.forgotten.flatMap(f => f.ids || [])), hs = new Set(book.forgotten.map(f => f.h));
+    const ids = new Set(book.forgotten.flatMap(f => f.ids || []));
     if (idsOf(row).some(x => ids.has(x))) return true;
-    return !!row.email && hs.has(await emailHash(book, row.email));
+    if (!row.email) return false;
+    for (const salt of new Set(book.forgotten.map(f => f.salt || book.salt))) {
+      const h = await emailHash(book, row.email, salt);
+      if (book.forgotten.some(f => (f.salt || book.salt) === salt && f.h === h)) return true;
+    }
+    return false;
+  }
+  // The deletions of one book applied to another: a backup being restored, or a backup being cleaned after a deletion.
+  // Its notes are added (so imports do not bring the person back) and its records of the person removed. How many went.
+  async function applyForgotten(target, from) {
+    if (!target.forgotten) target.forgotten = [];
+    const have = new Set(target.forgotten.map(f => `${f.at}|${f.h}`));
+    for (const f of from.forgotten || []) if (!have.has(`${f.at}|${f.h}`)) target.forgotten.push({ ...f, ...(f.salt || target.salt === from.salt ? {} : { salt: from.salt }) });
+    const keep = [];
+    for (const r of target.records) if (!(await isForgotten(target, r))) keep.push(r);
+    const gone = target.records.length - keep.length;
+    target.records = keep;
+    return gone;
   }
   // Adds or updates records from an import. Fields the owner changed by hand are never overwritten, nothing is
   // emptied, and a person deleted at their request is not brought back.
@@ -119,6 +137,9 @@
       for (const [k, v] of Object.entries(row)) {
         if (k === 'ids') { for (const [a, x] of Object.entries(v || {})) if (!empty(x) && m.ids[a] !== x && !m.ids[a]) { m.ids[a] = x; changed.push('ids.' + a); } continue; }
         if (FIXED.has(k) || k === 'line' || empty(v) || (m.edited || []).includes(k) || same(m[k], v)) continue;
+        // What kind of record it is: a ledger row (which knows only free or paid) never changes it, and an import that
+        // cannot tell (Other Stripe sale) never undoes what is known.
+        if ((k === 'source' || k === 'label') && (row.kind === 'code' || row.source === 'other')) continue;
         m[k] = v; changed.push(k);
       }
       if (changed.length) {
@@ -165,6 +186,9 @@
   // its session and ref; one not in the book is added, so a payment missing from an export is not missing here.
   async function matchOrders(book, orders, now = Date.now()) {
     const out = { matched: 0, added: 0, skipped: 0 };
+    // The shop's payment links, for telling Vdex's sales from others in the next import.
+    const links = [...new Set([...(book.settings.links || []), ...orders.map(o => o.link).filter(l => typeof l === 'string' && /^plink_[A-Za-z0-9]+$/.test(l))])];
+    if (links.length) book.settings.links = links;
     const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400e3;
     for (const o of orders) {
       const row = { kind: 'order', source: 'stripe', label: 'Desktop licence', name: o.name, email: o.email, date: o.created, amount: o.amount, currency: o.currency, ref: o.ref, ids: { cs: o.session, pi: o.pi } };
@@ -174,6 +198,7 @@
       let changed = false;
       for (const k of ['cs', 'pi']) if (row.ids[k] && !r.ids[k]) { r.ids[k] = row.ids[k]; changed = true; }
       if (!r.ref && o.ref) { r.ref = o.ref; changed = true; }
+      if (r.source !== 'stripe') { r.source = 'stripe'; r.label = 'Desktop licence'; changed = true; } // it is one of the shop's orders
       for (const k of ['name', 'email']) if (!r[k] && o[k] && !(r.edited || []).includes(k)) { r[k] = o[k]; changed = true; }
       r.server = { ...(r.server || {}), at: now, cancelled: o.cancelled || null };
       if (changed) r.history.push({ at: now, what: 'Matched with the shop\'s order' });
@@ -233,14 +258,14 @@
   function exportLedger(book) {
     const rows = book.records.filter(r => r.code && r.ref);
     return [HEAD.join(','), ...rows.map(r => {
-      const v = { issued: r.date, ref: r.ref, type: r.comp ? 'free' : 'paid', name: r.name, email: r.email, expires: r.expires, seats: r.seats, note: r.note, code: r.code };
-      return HEAD.map(k => csvCell(k === 'code' || k === 'ref' ? v[k] || '' : safeCell(empty(v[k]) ? '' : v[k]))).join(',');
+      const v = { issued: r.date, ref: r.ref, type: r.source === 'gift' ? 'gift' : r.comp ? 'free' : 'paid', name: r.name, email: r.email, expires: r.expires, seats: r.seats, note: r.note, code: r.code };
+      return HEAD.map(k => csvCell(safeCell(empty(v[k]) ? '' : v[k]))).join(',');
     })].join('\r\n') + '\r\n';
   }
 
   // A paid code's ref, from its Checkout Session id, the way the licence server makes it (refForSession).
   async function refFromSession(cs) { const h = await sha256('vdex-order|' + cs); return '2:' + (new DataView(h.buffer).getUint32(0) || 1); }
 
-  return { TYPE, ROUNDS, b64u, today, newLock, seal, unseal, reopen, setServer, matchOrders, emptyBook, merge, edit, addRecord, log, forget, isForgotten, search, payState, serverState,
+  return { TYPE, ROUNDS, b64u, today, newLock, seal, unseal, reopen, setServer, matchOrders, emptyBook, merge, edit, addRecord, log, forget, isForgotten, applyForgotten, search, payState, serverState,
     devicesText, money, decimals, SOURCES, safeCell, csvCell, exportCsv, exportLedger, HEAD, refFromSession, fold, emailHash };
 });

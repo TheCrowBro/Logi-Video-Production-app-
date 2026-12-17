@@ -101,7 +101,7 @@ const FIX = path.resolve(__dirname, '../fixtures/buyers');
     ok('the generator\'s ledger is recognised', l.kind === 'ledger' && l.rows.length === 2);
     const lf = l.rows[0];
     ok('a free code from the ledger: checked against the keys, name and end date from the code itself, the note kept', lf.source === 'free' && lf.comp === true && lf.name === '=cmd|x' && lf.expires === '2027-10-01' && lf.ref === r1 && lf.code === ok1 && lf.note === '+ for the podcast', JSON.stringify(lf));
-    ok('a code that does not check out is kept as text, with a warning on its line', l.report.warnings.length === 1 && l.report.warnings[0].line === 3 && /does not check out/.test(l.report.warnings[0].why) && l.rows[1].code === forged);
+    ok('a code that does not check out is left out (its line kept), with a warning on its line', l.report.warnings.length === 1 && l.report.warnings[0].line === 3 && /does not check out/.test(l.report.warnings[0].why) && l.rows[1].code === '' && l.rows[1].ref === r2);
     const ml = await Book.merge(book, l.rows, { file: 'ledger.csv' }); const ml2 = await Book.merge(book, l.rows, { file: 'ledger.csv' });
     ok('ledger rows match on their ref: the second time adds nothing', ml.added === 2 && ml2.added === 0 && book.records.find(r => r.ref === r1).note === '+ for the podcast');
 
