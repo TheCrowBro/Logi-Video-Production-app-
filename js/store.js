@@ -767,7 +767,7 @@ export function mergeDb(local, remote) {
     const lessQty = o => (o.gearQty && Object.keys(o.gearQty).some(noGear) ? { ...o, gearQty: Object.fromEntries(Object.entries(o.gearQty).filter(([id]) => !noGear(id))) } : o);
     const lessKey = (o, k, test) => { if (o[k] == null || !test(o[k])) return o; const c = { ...o }; delete c[k]; return c; }; // a venue on a booking, a booking on a log
     // A booking's client linked to a company or a client contact deleted elsewhere keeps its text (remove() does the same).
-    const noClient = id => noCompany(id) || noCrew(id);
+    const clients = new Set([...out.crew, ...out.companies].map(x => x.id)), noClient = id => !!dead[id] && !clients.has(id); // (a person's or a company's id)
     const unlink = b => { if (b.clientId == null || !noClient(b.clientId)) return b; const c = { ...b }; delete c.clientId; delete c.clientLinkedAs; return c; };
     const unlinkRows = b => (Array.isArray(b.stakeholders) && b.stakeholders.some(r => r && r.contactId != null && noCrew(r.contactId)) ? { ...b, stakeholders: b.stakeholders.map(r => { if (!r || r.contactId == null || !noCrew(r.contactId)) return r; const c = { ...r }; delete c.contactId; delete c.linkedAs; return c; }) } : b);
     out.bookings = out.bookings.map(b => unlinkRows(unlink(lessKey(lessQty(less(less(less(b, 'gear', noGear), 'crew', noCrew), 'kits', noKit)), 'venueId', noVenue))));
