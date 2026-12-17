@@ -21,7 +21,7 @@ const pull = d => d.page.evaluate(async () => { await O.sync.pull(O.team); await
     await B.startTeam(org, a, 'ada.lockrule@example.com');
     await B.joinTeam(org, a, b, 'bea.lockrule@example.com', ['bookings']);
     await pull(b);
-    ok('every request this build makes to a team says it reads LOCK_READS', said.length > 2 && said.every(v => v === '8'), [...new Set(said)]);
+    ok('every request this build makes to a team says what it reads: LOCK_FEEDS_READS, which is above LOCK_READS (B5d: a later build says its own level)', said.length > 2 && said.every(v => v === '9'), [...new Set(said)]);
     ok('before an admin sets it, there is no rule', (await b.page.evaluate(() => O.team.lock)) === null);
 
     const t0 = Date.now();

@@ -382,9 +382,10 @@ function makeTeam(x) {
         for (const part of Object.keys(SEND)) { const v = set && set[part]; if (v && typeof v === 'object') send[part] = { ...(send[part] && typeof send[part] === 'object' ? send[part] : {}), ...Object.fromEntries(SEND[part].filter(k => typeof v[k] === 'boolean').map(k => [k, v[k]])) }; }
         body.send = send; body.updatedAt = Date.now(); write('team:main', body); return true;
       },
-      // Every device must use Vdex's lock (B5d, §15.21): { on, max, pin, bio } → team:main `lock`, with when it last became stricter.
-      async deviceLock({ on, max = LOCK.maxDefault, pin = LOCK.pinDefault, bio = LOCK.bioDefault }) {
-        const body = { ...(effOf(x, 'team:main') || {}) }, was = lockRule(body.lock), next = on ? lockOf({ on: true, max, pin, bio, at: 0 }) : { on: false };
+      // Every device must use Vdex's lock (B5d, §15.21): { on, max, pin, bio, feeds } → team:main `lock`, with when it last
+      // became stricter. feeds: 'stop' stops people's calendar feeds while it is on (B4c); 'keep' (the default) leaves them.
+      async deviceLock({ on, max = LOCK.maxDefault, pin = LOCK.pinDefault, bio = LOCK.bioDefault, feeds = LOCK.feedsDefault }) {
+        const body = { ...(effOf(x, 'team:main') || {}) }, was = lockRule(body.lock), next = on ? lockOf({ on: true, max, pin, bio, feeds, at: 0 }) : { on: false };
         if (!next) throw new Error('That lock rule is not one Vdex offers.');
         if (next.on) next.at = lockAt(was, next, Date.now());
         body.lock = next; body.updatedAt = Date.now(); write('team:main', body); return true;
