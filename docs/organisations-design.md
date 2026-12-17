@@ -4520,8 +4520,9 @@ Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a la
   takes it back and is never refused. What the boxes hold is counted in the team's text quota (`addUsage` as it writes,
   given back as a word goes). GET gives an admin's device every word with only its own box, the person's
   devices their own with who each is sealed for (so a device writes only when its status or its readers change; what
-  it last gave is kept in memory, `lockWord`, and asked of the server again whenever the person's role or the rule's
-  `at` changes, since the server lets the word go then), anyone else none (with no rule there is none to give: they
+  it last gave is kept in memory, `lockWord`, forgotten while the person is a member, since the server lets the word go
+  then, and asked of the server again at least once an hour for a change the device did not see happen; a new rule
+  changes the status itself), anyone else none (with no rule there is none to give: they
   went when it was turned off). Told `busy-day` or `busy`, the device sends nothing more until the `retry` the server
   gave (`lockWordUntil`): a refused request still counts against the team's day. A word goes with its device
   (`dropDevice`: a device removed, its person leaving, removed, or a guest's lapse), when a guest's time is over even

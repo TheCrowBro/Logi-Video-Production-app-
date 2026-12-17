@@ -40,7 +40,7 @@ async function joinAs(org, b, email, mid) {
 
   let org = null; const browser = await chromium.launch();
   try {
-    org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: { ...B.LIMITS, lockWordsDay: 8 } });
+    org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: { ...B.LIMITS, lockWordsDay: 12 } });
     const a = await B.device(browser), c = await B.device(browser), f = await B.device(browser), f2 = await B.device(browser), g = await B.device(browser), k = await B.device(browser), l = await B.device(browser);
     const { tid } = await B.startTeam(org, a, 'ada.lockout@example.com');
     await B.joinTeam(org, a, c, 'cy.lockout@example.com', ['bookings']);
@@ -152,11 +152,16 @@ async function joinAs(org, b, email, mid) {
     await f.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); });
     ok('made a freelancer again, the device gives its word again (what it last gave, as it remembers it, is not taken for what the server has)', !!(await until(async () => { await report(f); return (await raw(a)).words.some(x => x.did === did.f); })));
 
+    // The server let the word go without this device seeing it happen: it asks again within the hour.
+    ok('(the freelancer takes their word back by hand; the device, remembering what it gave, does not write)', (await raw(f, { box: null })).ok === true && (await report(f)) === false && !(await raw(a)).words.some(x => x.did === did.f));
+    await f.page.evaluate(() => { O.team._.lockWordAt -= 2 * 3600e3; });
+    ok('what a device remembers giving is asked of the server again after an hour, and the word given again', (await report(f)) === true && (await raw(a)).words.some(x => x.did === did.f));
+
     // The day's cap: exactly LOCK.wordsDay words a person a day; then the device waits until the server says.
     const t0 = await textNow(), kbox = { [did.a]: 'AAAA', [did.k]: 'AAAA' }, klen = JSON.stringify(kbox).length;
-    const n = []; for (let i = 0; i < 10; i++) { n.push((await raw(k, { box: kbox })).code || 'ok'); if (i === 0) n.push(await textNow()); }
+    const n = []; for (let i = 0; i < 14; i++) { n.push((await raw(k, { box: kbox })).code || 'ok'); if (i === 0) n.push(await textNow()); }
     const t1 = n.splice(1, 1)[0];
-    ok('a person writes exactly LOCK.wordsDay words a day (all their devices together), then busy-day until tomorrow', JSON.stringify(n) === JSON.stringify([...Array(8).fill('ok'), 'busy-day', 'busy-day']), n);
+    ok('a person writes exactly LOCK.wordsDay words a day (all their devices together), then busy-day until tomorrow', JSON.stringify(n) === JSON.stringify([...Array(12).fill('ok'), 'busy-day', 'busy-day']), n);
     ok('a word is counted in the team\'s text quota as it is written, once however often it is written again', t1 === t0 + klen && (await textNow()) === t0 + klen, [t0, t1, klen, await textNow()]);
     const capped = await k.page.evaluate(async () => {
       const m = await import('./js/org/devlock-admin.js'), x = O.team._, req = x.req; let sent = 0;

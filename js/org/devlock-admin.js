@@ -81,22 +81,23 @@ export async function outsideWords(t, fresh = false) {
   return p;
 }
 // A freelancer's or guest's device (B5d, as the owner changed it): its word to the server, when it changed or its readers
-// did (what it last gave, kept in memory: `lockWord`, asked of the server again whenever the person's role or the rule's
-// `at` changes, since the server lets the word go then). Nothing while the rule closed the team here (nothing goes from
-// it); with no rule the server has already let every word go. Told busy (the day's words are given), it waits as long as
-// the server said (`lockWordUntil`) and sends nothing until then.
+// did (what it last gave, kept in memory: `lockWord`; the server lets a word go when the person becomes a member, so
+// report() forgets it on the member's path, and it is asked of the server again at least once an hour, for a change this
+// device did not see happen: `lockWordAt`; a new rule changes the status itself, `rule`). Nothing while the rule closed
+// the team here (nothing goes from it); with no rule the server has already let every word go. Told busy (the day's
+// words are given), it waits as long as the server said (`lockWordUntil`) and sends nothing until then.
 const KEYS = ['did', 'on', 'after', 'pin', 'bio', 'ok', 'rule'];
 const sameWord = (a, b) => KEYS.every(k => a[k] === b[k]);
 async function reportOutside(t) {
   const x = t._, r = t.lock;
-  if (!r) { x.lockWord = undefined; x.lockWordFor = undefined; return false; }
+  if (!r) { x.lockWord = undefined; return false; }
   if (x.shut || (x.lockWordUntil && Date.now() < x.lockWordUntil)) return false;
-  const st = { did: x.me.did, ...statusOf(r, lock.config()) }, to = readers(t), key = t.me.role + '\n' + r.at;
-  if (x.lockWordFor !== key) { x.lockWord = undefined; x.lockWordFor = key; }
+  const st = { did: x.me.did, ...statusOf(r, lock.config()) }, to = readers(t);
+  if (x.lockWord !== undefined && !(Date.now() - (x.lockWordAt || 0) < 3600e3)) x.lockWord = undefined;
   if (x.lockWord === undefined) {
     const got = await x.req('lockword', { quiet: true }), w = got && Array.isArray(got.words) ? got.words.find(v => v.did === x.me.did) : null;
     let s = null; if (w && typeof w.box === 'string') { try { s = await signedWord(x, t.me.mid, x.me.did, await openFor(x.me, w.box, aad(x.tid, x.me.did, x.me.did))); } catch { s = null; } }
-    x.lockWord = s ? { s, to: Array.isArray(w.to) ? w.to : [] } : null;
+    x.lockWord = s ? { s, to: Array.isArray(w.to) ? w.to : [] } : null; x.lockWordAt = Date.now();
   }
   const had = x.lockWord;
   if (had && sameWord(had.s, st) && had.to.slice().sort().join() === [...to.keys()].sort().join()) return false;
@@ -106,7 +107,7 @@ async function reportOutside(t) {
     if (e && (e.code === 'busy-day' || e.code === 'busy')) { x.lockWordUntil = Date.now() + (Number(e.retry) > 0 ? Number(e.retry) : 60e3); return false; }
     throw e;
   }
-  x.lockWord = { s: word, to: [...to.keys()] };
+  x.lockWord = { s: word, to: [...to.keys()] }; x.lockWordAt = Date.now();
   return true;
 }
 // Writes this device's word when it changed, or when who may read it changed; takes it away when the team has no rule.
@@ -116,7 +117,7 @@ export async function report(t) {
   const x = t._, r = t.lock, mine = x.devs.get(x.me.did) || {}, role = t.me.role;
   if (busy) return false;
   if (OUTSIDE.includes(role)) { busy = true; try { return await reportOutside(t); } finally { busy = false; } }
-  x.lockWord = undefined; x.lockWordFor = undefined;   // (a member's or admin's word is in its record: the server let any word here go)
+  x.lockWord = undefined;   // (a member's or admin's word is in its record: the server let any word here go)
   if ((role !== 'admin' && role !== 'member') || !x.ring.team || !t.my.lockReport) return false;
   busy = true;
   try {
