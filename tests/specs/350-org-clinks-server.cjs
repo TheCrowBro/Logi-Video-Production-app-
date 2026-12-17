@@ -3,8 +3,8 @@
 // the server keeps only the sealed snapshot, a hash of the link's proof and what the list shows; the client page reads it
 // only with the proof, with no-store, noindex and no-referrer; a passcode's wrong tries are counted per link and then
 // stopped; reads are limited per link and misses per requester; the maker writes it again (same address), the maker or
-// an admin revokes it (files and all, at once); it ends on its day; its maker's removal deletes it; a read-only team's
-// links are frozen; caps a team and a booking; files count against the team's storage. Real routes of the real Worker.
+// an admin revokes it (files and all, at once); it ends on its day; its maker's removal keeps it, frozen (unless their
+// scopes no longer allowed it; files not yet sent are given back); a read-only team's links are frozen; caps a team and a booking; files count against the team's storage. Real routes of the real Worker.
 const path = require('path');
 const crypto = require('crypto');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
@@ -29,7 +29,7 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     const bea = await member('bea.cl@example.com', ['bookings']), cy = await member('cy.cl@example.com', ['crew']), dee = await member('dee.cl@example.com', ['bookings', 'money']);
     // Bookings on the server (a link's room is a booking's: the server knows its record, and that it is not deleted).
     const idOf = {}, bk = async id => { const room = 'b.' + (await ada.push('booking:' + id, { id, title: 'TEAM-SECRET ' + id, date: '2031-01-01' })).item.k; idOf[room] = id; return room; };
-    const ROOM = await bk('r1'), ROOM2 = await bk('r2'), pool = []; for (let i = 0; i < 16; i++) pool.push(await bk('p' + i));
+    const ROOM = await bk('r1'), ROOM2 = await bk('r2'), pool = []; for (let i = 0; i < 18; i++) pool.push(await bk('p' + i));
     const fresh = () => pool.shift();
     const link = (o = {}) => { const proof = o.proof || b64(crypto.randomBytes(32)), holder = b64(crypto.randomBytes(32)), cid = o.cid || rid(); return { proof, holder, cid, body: { do: 'make', cid, ph: ph(proof), ...(o.pass ? { kh: ph(holder) } : {}), pass: !!o.pass, money: !!o.money, parts: o.parts || ['schedule', 'location', ...(o.money ? ['money'] : []), ...(o.fsizes && o.fsizes.length ? ['files'] : [])], room: o.room === undefined ? ROOM : o.room, exp: org.now() + (o.days || 30) * 86400e3, ct: o.ct || 'SEALED-' + 'x'.repeat(200), mk: 'MK-sealed', fsizes: o.fsizes || [] } }; };
     // `holder`: what only a holder of the link's key sends besides the proof (a passcode link's); null sends none.
@@ -175,6 +175,22 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     await ada.sync(); const rmFae = await ada.post('remove', { mid: fae.mid });
     const n6 = (await org.peek({ team: ada.tid })).count.clinks, yRead = await read(Y, Y.proof, '10.71.1.2');
     ok('…and a maker who had lost Bookings before they were removed: their links go with the removal, not kept', ym.status === 200 && rmFae.status === 200 && n6 === n5 - 1 && yRead.status === 404, J([ym.status, rmFae.status, n5, n6, yRead.status]));
+    // One who held Bookings and Money, whose Money was taken away and who was then removed before anything read or
+    // listed their links: the Money link goes with the removal (it was no longer theirs to keep), the plain one stays,
+    // frozen; and a file of it not yet sent when they went is given back to the team's storage, never to come.
+    const gil = await member('gil.cl@example.com', ['bookings', 'money']);
+    const GM = link({ money: true, room: fresh() }), GP = link({ fsizes: [100, 50], room: fresh() });
+    const gm = await gil.api('POST', T + '/clinks', GM.body), gp = await gil.api('POST', T + '/clinks', GP.body);
+    const gp0 = await gil.api('PUT', T + '/clinks/' + GP.cid + '/0', Buffer.alloc(100, 5), { headers: { 'Content-Type': 'application/octet-stream' } });
+    const gU0 = (await org.peek({ team: ada.tid })).usage.files;
+    await ada.sync(); const gilPages = await ada.post('pages', { mid: gil.mid, pages: ['bookings'] });
+    await ada.sync(); const rmGil = await ada.post('remove', { mid: gil.mid });
+    const gMoney = await read(GM, GM.proof, '10.71.2.1'), gPlain = await read(GP, GP.proof, '10.71.2.2');
+    const gSees = (await ada.api('GET', T + '/clinks')).body.links.filter(l => l.mid === gil.mid);
+    ok('a maker whose Money was taken away and who was then removed at once: their Money link goes, their plain link stays, frozen', gm.status === 200 && gp.status === 200 && gilPages.status === 200 && rmGil.status === 200 && gMoney.status === 404 && gPlain.status === 200 && gSees.length === 1 && gSees[0].cid === GP.cid && gSees[0].gone === true && !gSees[0].money, J([gm.status, gp.status, gilPages.status, rmGil.status, gMoney.status, gPlain.status, gSees]));
+    const gF0 = await read(GP, GP.proof, '10.71.2.3', 0), gF1 = await read(GP, GP.proof, '10.71.2.4', 1), gU1 = (await org.peek({ team: ada.tid })).usage.files;
+    ok('…its file sent before they went still opens; one not yet sent is given back to the team\'s storage (it can never come now)', gp0.status === 200 && gF0.status === 200 && gF1.status === 404 && gU0 - gU1 === 50, J([gp0.status, gF0.status, gF1.status, gU0, gU1]));
+    await ada.api('POST', T + '/clinks', { do: 'revoke', cid: GP.cid });
     const had = (await org.peek({ team: ada.tid })).count.clinks;
     await ada.sync(); const rm = await ada.post('remove', { mid: bea.mid });
     const left = await org.peek({ team: ada.tid });

@@ -4283,10 +4283,12 @@ link's `#fragment`, which no browser sends to a server.
 - **When links end.** On expiry (swept on any list, read or write of links; there is no alarm of its own). While its
   maker is in the team, when they no longer hold Bookings (or Money, for a link with money): a role or pages changed,
   found on the next list or read (`mayShare`), as before.
-- **A maker who goes (the owner's decision of 17 December 2026, changing B5a as built).** When the maker leaves, is
-  removed or their guest time ends, their links are not deleted: they stay open until they end, frozen, and the admins
-  still see them (the Team page's card: "Made by <name>, no longer in the team", and a line that it is frozen) and can
-  revoke them. Frozen because the key is sealed only to the maker's devices (`mk`), which went with them: no one can
+- **A maker who goes (the owner's decision of 17 December 2026, changing B5a as built).** When the maker leaves or is
+  removed, their links are not deleted: they stay open until they end, frozen, and the admins
+  still see them (the Team page's card: "Made by <name>, no longer in the team", or "Made by someone no longer in the
+  team" when no name is known, and a line that it is frozen) and can revoke them. A guest never holds a link (`mayShare`
+  makes and keeps none for a guest, and `clinkDepart` drops any held by a role other than admin or member), so a guest's
+  time ending keeps nothing. Frozen because the key is sealed only to the maker's devices (`mk`), which went with them: no one can
   write the link again (`put` and a file's upload are the maker's alone), so "keep it up to date" stops. A client
   given a link before someone left keeps the page they were promised, and the team keeps a way to end it. The server
   serves such a link on the strength of its having been made while the maker had the right: `servable()` asks
@@ -4296,8 +4298,18 @@ link's `#fragment`, which no browser sends to a server.
   keep when they went: `clinkDepart(this, mid, st)` (team.mjs, on `remove`, `leave` and a guest's `lapse`, with the
   log's state from before the entry) deletes at once any of their links that their scopes then no longer allowed (a
   Bookings or Money taken away before anything listed or read them), so a page change followed at once by a removal
-  cannot leave a link kept that the next read would have dropped. A kept link still counts against the team's caps
-  and quotas until it goes (§16.3). When the team is deleted (`clinkForget(this)`, the
+  cannot leave a link kept that the next read would have dropped. A file a kept link names but that had not arrived
+  when they went can never come (only the maker sends one): `clinkDepart` names it with no size and gives what it held
+  back to the team's storage, so the client page says that file could not be opened (review). A kept page shows the
+  booking as it was when its maker left, the names and contact details in it included (a person who has since left, the
+  maker among them), since nothing writes it again; the privacy notice says so. The departed maker still has the links'
+  addresses (their own note, a clipboard, whatever they sent) and can still open them until they end, so the Remove and
+  the Remove and hand over sheets say how many links the person made, that they stay open and that the person still has
+  their addresses, with a "Revoke them too" choice (`departNote` in `js/org/clinks-ui.js`, loaded when the sheet opens,
+  revoking each once the person is removed); the owner's guide says so too. A kept link still counts against the
+  team's caps and quotas until it goes (§16.3); a member with Bookings sees only their own links, so when the
+  per-booking or team cap is full they are told to revoke one of theirs or ask an admin to revoke one (frozen links of
+  someone who left may be what fills it). When the team is deleted (`clinkForget(this)`, the
   files with the team's prefix). When its booking is deleted (its record's tombstone taken by `op_push`) or archived
   (`op_archive`): `clinkRoomGone()` deletes its links at once, and every sweep and read also drops a link whose room
   is no longer a live booking (`clinkRoomLive()`: the record there, not a tombstone, not archived), so a cancelled
@@ -4311,7 +4323,10 @@ link's `#fragment`, which no browser sends to a server.
   so it needs a room of the project's, a rule for when it goes (the project deleted, or a booking leaving it) and a
   snapshot of each booking with the same parts and the same rules for money and crew rates. Until then, a client of a
   project gets one link per booking; the owner's guide says so.
-- **Older Vdex.** Nothing here is a record or a message: older builds never see a link, so none can refuse one.
+- **Older Vdex.** Nothing here is a record or a message: older builds never see a link, so none can refuse one. An
+  admin's device on a build from before the decision above is sent `gone: true` with a departed maker's link and
+  ignores it: it shows the link as an ordinary one, named after the maker (or "Someone who has left"), with Revoke and
+  no frozen line; revoking it works the same.
 - **Start-up.** Nothing is loaded until the button or card is used, or the device keeps a link up to date; the
   shell gains a few lines (team only), `js/pages/team.js` one slot; spec 50's and spec 134's budgets did not grow.
 - Specs 350 (server), 351 (sealing), 352 (the page), 353 (screens); spec 80's map (`client-links`, `t-clinks`,
@@ -4774,7 +4789,8 @@ pays; paid worst for writes about 73 (from about 65.64), against about 83; heavy
 their limits about 3.04 (from about 2.69). Most of the rise at the caps is the bucket's class A operations of files
 sent again (about 4.6), which only a team that re-publishes every link with ten changed files 48 times a day reaches.
 A link kept after its maker has left (§15.18, frozen until it ends) is read as any other and counts against the same
-caps and quotas until it goes, and it is never written again, so these figures stand.
+caps and quotas until it goes (only a file of it that never arrived is given back when its maker goes), and it is
+never written again, so these figures stand.
 
 What B5d adds (recalculated 16 December 2026 with the same prices; one team among a thousand):
 

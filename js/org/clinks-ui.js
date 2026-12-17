@@ -3,7 +3,7 @@
 // ticking what it shows; the Team page's Client links card lists every live link of the team to an admin (a member sees their own). Who made each, when, what
 // it shows, when it ends and how often it was opened (a count, nothing about who). The maker copies their link again,
 // updates it (same address, a new snapshot), changes what it shows or revokes it; an admin revokes any. A link whose maker
-// has left, was removed or whose guest time ended stays until it ends, frozen, shown as made by them, no longer in the team. Loaded with
+// has left or was removed stays until it ends, frozen, shown as made by them, no longer in the team. Loaded with
 // import() only, when one of these is opened.
 import { h, toast } from '../util.js';
 import * as store from '../store.js';
@@ -18,10 +18,13 @@ const base = () => (/^https?:$/.test(location.protocol) ? new URL('./', location
 const roomOf = (T, b) => { const k = T._.ridKey.get('booking:' + b.id); return k ? roomOfBooking(k) : ''; };
 const whoOf = (T, mid) => (mid === T.me.mid ? 'You' : (T.member(mid) || {}).name || 'Someone who has left');
 // Who made a link, as its row says it: a maker no longer in the team (`gone`, from the server) is named as such.
-const madeBy = (T, l) => (l.gone ? `Made by ${whoOf(T, l.mid)}, no longer in the team` : whoOf(T, l.mid));
+export const madeBy = (T, l) => (!l.gone ? whoOf(T, l.mid) : (T.member(l.mid) || {}).name ? `Made by ${T.member(l.mid).name}, no longer in the team` : 'Made by someone no longer in the team');
 const showsText = parts => parts.filter(p => p !== 'contacts').map(p => PART_WORDS[p][0].split(':')[0].replace('…with their ', '')).join(', ') + (parts.includes('contacts') ? ' (with contacts)' : '');
 const copy = async text => { try { await navigator.clipboard.writeText(text); toast('Link copied'); } catch { toast('Select the link and copy it'); } };
-const sayErr = e => (e && e.code === 'not-found' && e.body && e.body.why === 'booking' ? 'This booking is no longer on the team’s server (deleted or archived), so it cannot have a client link.' : e && e.code === 'links-full' ? (e.body && e.body.why === 'booking' ? `A booking can have at most ${CLINK.perBooking} live client links: revoke one first.` : `Your team can have at most ${CLINK.perTeam} live client links (${CLINK.trialTeam} before it pays): revoke one first.`) : null);
+// (Links full: an admin sees every link and can revoke one; a member sees only their own, so the links filling it, a
+// departed maker's frozen ones among them, may be ones only an admin can revoke.)
+export const sayErr = (e, T) => { const fix = T && T.me && T.me.role === 'admin' ? 'revoke one first.' : 'revoke one of yours, or ask an admin to revoke one.';
+  return e && e.code === 'not-found' && e.body && e.body.why === 'booking' ? 'This booking is no longer on the team’s server (deleted or archived), so it cannot have a client link.' : e && e.code === 'links-full' ? (e.body && e.body.why === 'booking' ? `A booking can have at most ${CLINK.perBooking} live client links: ${fix}` : `Your team can have at most ${CLINK.perTeam} live client links (${CLINK.trialTeam} before it pays): ${fix}`) : null; };
 
 // One link as a list row. `meta`: the maker's note, opened on this device (theirs only).
 function row(T, l, meta, again) {
@@ -29,7 +32,7 @@ function row(T, l, meta, again) {
   return h('li', { class: 'org-clink', 'data-clink': l.cid },
     h('p', null, h('strong', null, `${madeBy(T, l)}, ${dateText(l.at)}`), h('span', { class: 'muted small' }, ` · ends ${dateText(l.exp)} · opened ${plural(l.views, 'time')}${l.pass ? ' · passcode' : ''}${l.files ? ' · ' + plural(l.files, 'file') : ''}`)),
     h('p', { class: 'small' }, 'Shows: ' + (showsText(l.parts) || 'the title and dates')),
-    l.gone ? h('p', { class: 'muted small org-clink-frozen' }, 'Frozen: no one can update it, since only its maker’s devices held its key. It stays open until it ends, unless an admin revokes it.') : null,
+    l.gone ? h('p', { class: 'muted small org-clink-frozen' }, 'Frozen: no one can update it, since only its maker’s devices held its key. It stays open until it ends, its booking is deleted or archived, or an admin revokes it.') : null,
     meta && meta.keep ? h('p', { class: 'muted small' }, 'Kept up to date from your devices when the booking changes.') : null,
     h('div', { class: 'actions' },
       mine && meta ? h('button', { class: 'btn ghost small', type: 'button', 'data-clink-copy': '', onclick: () => copy(address) }, 'Copy link') : null,
@@ -96,7 +99,7 @@ function makeStep(F, T, b, back) {
         if (parts.has('files') && !pick.size) parts.delete('files');
         const fm = await import('./files.js');
         let r; try { r = await make(T, store.db, store.byId('bookings', b.id) || b, { parts: CLINK.parts.filter(p => parts.has(p)), days: Number(days.value), passcode: pass.value, keep: keep.checked, files: [...pick], fetch: f => fm.download(T, f) }); }
-        catch (e) { const w = sayErr(e); if (w) throw said(w); throw e; }
+        catch (e) { const w = sayErr(e, T); if (w) throw said(w); throw e; }
         done(F, T, b, r, back);
       })));
 }
@@ -111,6 +114,24 @@ function done(F, T, b, r, back) {
       h('a', { class: 'btn ghost', href: address, target: '_blank', rel: 'noopener noreferrer' }, 'Open it'),
       h('button', { class: 'btn ghost', type: 'button', onclick: back }, 'Done')));
 }
+
+// On the admin's Remove and Remove and hand over sheets (members.js, offboard.js, loaded when one opens): how many client
+// links this person made. They stay open after the removal, until they end, and the person still has their addresses, so
+// the admin may revoke them too (ticked: `after()`, once the person is removed, revokes each). Nothing shown when none.
+export function departNote(T, mid, who) {
+  const box = h('input', { type: 'checkbox', id: 'org-clink-depart' }), el = h('div', { class: 'org-clink-depart', hidden: true });
+  let cids = [];
+  const ready = list(T).then(r => {
+    cids = (r.links || []).filter(l => l.mid === mid).map(l => l.cid);
+    if (!cids.length) return;
+    el.replaceChildren(h('p', null, `${who} made ${plural(cids.length, 'client link')}: they stay open until they end, and ${who} still has their addresses, so can still open them.`),
+      h('div', { class: 'check' }, box, h('label', { for: 'org-clink-depart' }, `Revoke them too, once ${who} is removed`)));
+    el.hidden = false;
+  }).catch(() => {});
+  return { el, ready, async after() { if (!box.checked) return 0; let n = 0; for (const cid of cids) { try { await revoke(T, cid); n++; } catch { /* (gone already: it ended, or its booking went) */ } } return n; } };
+}
+// What the admin is shown when a removal is done: how many of their links were revoked.
+export const departSaid = n => (n ? `${plural(n, 'client link')} they made ${n === 1 ? 'is' : 'are'} revoked.` : '');
 
 // The Team page's card: every live client link of the team for an admin; a member with Bookings sees their own.
 export function card(el, T) {

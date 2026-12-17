@@ -2,8 +2,9 @@
 // page has Client links for an admin or a member with Bookings; its sheet makes one, ticking what it shows (Money only
 // offered to someone who holds Money), with a warning to tick; the link it gives opens in a browser with no Vdex; the
 // Team page's card lists every live link (who, what, when it ends, how often opened); an admin revokes another's; a link
-// kept up to date is written again by its maker's device when the booking changes; a link whose maker was removed stays,
-// shown as theirs, no longer in the team, frozen; every control labelled and in reach.
+// kept up to date is written again by its maker's device when the booking changes; removing someone says how many links
+// they made, that they stay open, and offers to revoke them; a link whose maker was removed stays, shown as theirs, no
+// longer in the team, frozen; every control labelled and in reach.
 const path = require('path');
 const { chromium } = require('playwright');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1500) : ''));
@@ -70,12 +71,28 @@ const say = d => d.page.evaluate(() => { const s = [...document.querySelectorAll
     ok('…and it stops at once', !!await until(() => after.evaluate(() => /has ended/.test(document.body.innerText))));
     /* ---- its maker no longer in the team: the link stays, frozen ---- */
     const K2 = await b.page.evaluate(async () => { const M = await import('./js/org/clinks.js'), store = await import('./js/store.js'); const r = await M.make(O.team, store.db, store.byId('bookings', 'ub1'), { parts: ['schedule', 'location'], days: 30, passcode: '', keep: false, files: [] }); return { address: M.addressOf(new URL('./', location.href).href, r.meta, O.team.tid), mid: O.team.me.mid }; });
+    await b.page.evaluate(async () => { const M = await import('./js/org/clinks.js'), store = await import('./js/store.js'); await M.make(O.team, store.db, store.byId('bookings', 'ub1'), { parts: ['schedule'], days: 30, passcode: '', keep: false, files: [] }); });
+    // Before they are removed, the admin is told: their links stay open, and the person still has their addresses.
+    const told = {};
+    for (const k of ['remove', 'handover']) {
+      await a.page.evaluate(async ([mid, k]) => { if (k === 'remove') await (await import('./js/org/members.js')).removeMember(O.team, mid); else (await import('./js/org/offboard.js')).handOverSheet(O.team, mid, null); }, [K2.mid, k]);
+      told[k] = await until(() => a.page.evaluate(() => { const s = [...document.querySelectorAll('.sheet')].pop(), x = s && s.querySelector('.org-clink-depart:not([hidden])'); const box = x && x.querySelector('input[type=checkbox]'); return x ? { text: x.innerText, box: !!box && !box.checked && !!s.querySelector(`label[for="${box.id}"]`) } : null; }));
+      await tap(a, k === 'remove' ? 'Keep them' : 'Cancel');
+    }
+    ok('removing someone who made client links (Remove, and Remove and hand over): the admin is told how many, that they stay open and that the person still has their addresses, with a choice to revoke them too', ['remove', 'handover'].every(k => told[k] && /made 2 client links/.test(told[k].text) && /stay open until they end/.test(told[k].text) && /still has their addresses/.test(told[k].text) && /Revoke them too/.test(told[k].text) && told[k].box), told);
     await a.page.evaluate(async mid => { await O.team.admin.remove(mid); await O.settle(); }, K2.mid);
     await a.page.evaluate(async () => { await window.logiGo('bookings'); await window.logiGo('team'); });
     const frozen = await until(() => a.page.evaluate(() => { const x = document.querySelector('.org-clinks [data-clink]'); return x && /no longer in the team/.test(x.innerText) ? { text: x.innerText, revoke: !!x.querySelector('[data-clink-revoke]'), label: (x.querySelector('[data-clink-revoke]') || {}).ariaLabel || x.querySelector('[data-clink-revoke]')?.getAttribute('aria-label'), update: !!x.querySelector('[data-clink-update]') } : null; }));
     ok('its maker removed: the Team page still lists the link, as made by them, no longer in the team, frozen; an admin can revoke it', !!frozen && /Made by TEAM-SECRET bea[^\n]*, no longer in the team/.test(frozen.text) && /Frozen/.test(frozen.text) && frozen.revoke && !frozen.update && /no longer in the team/.test(frozen.label || ''), frozen);
     const still = await ctx.newPage(); await still.goto(K2.address);
     ok('…and it still opens for whoever has it, until it ends', !!await until(() => still.evaluate(() => { const p = document.querySelector('.paper'); return p && /Harbour promo/.test(p.innerText); })));
+    const revoked = await a.page.evaluate(async mid => { const U = await import('./js/org/clinks-ui.js'), M = await import('./js/org/clinks.js'); const n = U.departNote(O.team, mid, 'Bea'); await n.ready; n.el.querySelector('input[type=checkbox]').checked = true; const done = await n.after(); return { done, left: (await M.list(O.team)).links.filter(l => l.mid === mid).length }; }, K2.mid);
+    const words = await a.page.evaluate(async () => { const U = await import('./js/org/clinks-ui.js'), T = { me: { mid: 'm_me', role: 'member' }, member: () => null }, A = { ...T, me: { mid: 'm_me', role: 'admin' } }, full = why => ({ code: 'links-full', body: { why } });
+      return { nameless: U.madeBy(T, { mid: 'm_x', gone: true }), member: [U.sayErr(full('booking'), T), U.sayErr(full('team'), T)], admin: [U.sayErr(full('booking'), A), U.sayErr(full('team'), A)] }; });
+    ok('a departed maker with no name known: "Made by someone no longer in the team"', words.nameless === 'Made by someone no longer in the team', words);
+    ok('…and the frozen line says every way it ends: its end, its booking deleted or archived, or an admin revoking it', /until it ends, its booking is deleted or archived, or an admin revokes it/.test(frozen.text), frozen.text);
+    ok('links full: a member (who sees only their own links) is told to ask an admin; an admin, to revoke one', words.member.every(w => /ask an admin to revoke one/.test(w)) && words.admin.every(w => /revoke one first/.test(w) && !/ask an admin/.test(w)), words);
+    ok('…"Revoke them too" ticked: every link they made is revoked', revoked.done === 2 && revoked.left === 0, revoked);
     await ctx.close();
     ok('no page errors', a.errors.length === 0 && b.errors.length === 0, [...a.errors, ...b.errors]);
   } catch (err) {

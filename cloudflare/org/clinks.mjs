@@ -18,8 +18,8 @@
 // Money key (the server checks both). Freelancers and guests make none. The maker changes their own link; the maker or
 // any admin revokes one (deleted at once, files and all). A link stops being served, and is deleted, when it ends, when
 // its booking is deleted or archived, or while its maker is in the team, when they no longer hold what it needs (a role
-// or pages changed); every link goes with the team. When its maker leaves, is removed or their guest time ends, their
-// links stay (the owner's decision, after B5a): served until they end, frozen (the key is sealed only to the maker's
+// or pages changed); every link goes with the team. When its maker leaves or is removed, their links stay (the owner's
+// decision, after B5a; a guest never holds one): served until they end, frozen (the key is sealed only to the maker's
 // devices, so no one can write them again), seen and revoked by the admins; Money ones too, made while the maker held
 // Money. What they held when they went is what is kept: one that was no longer theirs to keep goes then (`clinkDepart`).
 // While the team is read-only (unpaid, or over its seats) its links are frozen: still served as they were last written,
@@ -52,7 +52,7 @@ export function mayShare(st, mid, money) {
   return holds(m, money);
 }
 const holds = (m, money) => { const sc = scopesFor(m.role, m.pages, m.chat); return sc.includes('bookings') && (!money || sc.includes('money')); };
-// Has this link's maker gone from the team (left, removed, or their guest time ended: the log's `gone`)? Their links are
+// Has this link's maker gone from the team (left or removed: the log's `gone`)? Their links are
 // then kept as `clinkDepart` left them, frozen: served on the strength of having been made while they had the right.
 // (Not a guest past their time whose lapse no device has written yet: a guest holds no link, so mayShare drops one.)
 export function departed(st, mid) {
@@ -212,12 +212,21 @@ export function clinkForget(t) {
   t.sql.exec('DELETE FROM clinks');
 }
 // A member leaves, is removed or their guest time ends (team.mjs, with the log's state before they went, `st`): their
-// links stay, frozen, but only those they could still keep then (a Bookings or Money taken away before anything read
-// or listed them goes now, as it would have on that read); their time as a guest is not counted against them.
+// links stay, frozen, but only those they could still keep then (so a guest's none) (a Bookings or Money taken away before anything read
+// or listed them goes now, as it would have on that read; a guest holds none). A file a kept link names but that was not
+// sent before they went can never come now (only the maker sends one): its size is given back to the team's storage and
+// it is named with none, so the client page says it could not be opened (review).
 export function clinkDepart(t, mid, st) {
   t.clinkTable();
-  const m = st && st.members ? st.members[mid] : null;
-  t.clinkDrop(t.all('SELECT ' + COLS + ' FROM clinks WHERE mid = ?', String(mid)).filter(r => !m || m.state !== 'member' || (m.role !== 'admin' && m.role !== 'member') || !holds(m, !!r.money)));
+  const m = st && st.members ? st.members[mid] : null, rows = t.all('SELECT ' + COLS + ' FROM clinks WHERE mid = ?', String(mid));
+  const keeps = r => !!m && m.state === 'member' && (m.role === 'admin' || m.role === 'member') && holds(m, !!r.money);
+  t.clinkDrop(rows.filter(r => !keeps(r)));
+  let back = 0;
+  for (const r of rows.filter(keeps)) {
+    const sizes = json(r.fsizes, []), have = json(r.fhave, {}), left = sizes.map((n, i) => (have[i] === n ? n : 0)), less = heldOf(sizes) - heldOf(left);
+    if (less > 0) { t.sql.exec('UPDATE clinks SET fsizes = ? WHERE cid = ?', JSON.stringify(left), r.cid); back += less; }
+  }
+  if (back) t.addUsage(0, -back);
 }
 
 /* ------------------------------------------------ the Worker's side ------------------------------------------------ */

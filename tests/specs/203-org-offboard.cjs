@@ -58,11 +58,12 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     ok('interrupted after the records: the bookings are already handed over, the person still in', r.err === 'offline' && r.f1.crew.join() === 'cc,cx' && r.in === 'member', r);
     r = await a.page.evaluate(async ([bm, cm]) => {
       const OB = await import('./js/org/offboard.js'), F = (await import('./js/org/members.js')).flow('test');
-      const sum = await OB.handOver(O.team, { mid: bm, to: cm, from: 'cs', toCard: 'cc' }, { F }); F.close(); await O.settle();
+      let after = []; const sum = await OB.handOver(O.team, { mid: bm, to: cm, from: 'cs', toCard: 'cc' }, { F, removed: async () => { after.push(O.team.member(bm).state); } }); F.close(); await O.settle();
       const db = O.team.db, bk = id => db.bookings.find(x => x.id === id);
-      return { sum, words: OB.summary(sum, 'Sam', 'Cleo'), f1: bk('f1'), f2: bk('f2'), p1: bk('p1'), f3: bk('f3'), g1: db.gear.find(x => x.id === 'g1'), g2: db.gear.find(x => x.id === 'g2'), bm, gone: O.team.member(bm).state, due: Object.values(O.team.state.scopes).filter(s => s.due).length };
+      return { sum, words: OB.summary(sum, 'Sam', 'Cleo'), f1: bk('f1'), f2: bk('f2'), p1: bk('p1'), f3: bk('f3'), g1: db.gear.find(x => x.id === 'g1'), g2: db.gear.find(x => x.id === 'g2'), bm, after, gone: O.team.member(bm).state, due: Object.values(O.team.state.scopes).filter(s => s.due).length };
     }, [bmid, cmid]);
     ok('run again, it finishes: Sam is removed with their device, and the keys they held are changed', r.sum.removed === true && r.sum.devices === 1 && r.sum.keys === 'done' && r.gone === 'gone' && r.due === 0, r.sum);
+    ok('…and once they are removed (not before), the sheet\'s own after-step runs once (the client links they made, revoked when the admin ticked it: §15.18)', JSON.stringify(r.after) === '["gone"]', r.after);
     ok('…nothing is handed over twice: the second run found the bookings done', r.sum.bookings === 0 && r.f1.crew.join() === 'cc,cx' && r.f1.crewCall.cc === '08:00' && r.f1.crewStatus.cc === 'Confirmed' && !('cs' in r.f1.crewCall), r.f1);
     ok('…a booking Cleo was already on keeps her once; the past booking and one without Sam are untouched', r.f2.crew.join() === 'cc' && r.p1.crew.join() === 'cs' && r.f3.crew.join() === 'cx', { f2: r.f2.crew, p1: r.p1.crew, f3: r.f3.crew });
     ok('…the gear is as it was (no holder in Vdex: nothing promised)', r.g1.heldBy === r.bm && r.g2.heldBy === undefined && r.sum.gear === undefined, { g1: r.g1, g2: r.g2 });

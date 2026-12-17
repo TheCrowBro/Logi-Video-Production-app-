@@ -588,17 +588,21 @@ export async function removeMember(team, mid, from, redraw = () => {}) {
   if (from) from.close();
   css('people');
   const F = flow(`Remove ${who}?`, { keeps: true });
+  const links = h('div'); let note = null;   // (the client links they made: js/org/clinks-ui.js, loaded only now)
+  import('./clinks-ui.js').then(U => { note = U.departNote(team, mid, who); links.replaceWith(note.el); note.say = U.departSaid; }).catch(() => {});
   F.step(`Remove ${who}?`,
     h('p', null, `${who} leaves the team, with every device. Their devices stop syncing; what is already on them stays there, as it was.`),
     h('p', null, `Then the keys of ${who}’s pages are changed, so nothing written from then on can be read with the keys they had. That takes a few seconds, and this screen waits for it.`),
+    links,
     h('div', { class: 'actions' }, act(F, 'Remove', async () => {
       if (refusedOut(team) || !(await pinOk(`remove ${who} from the team`))) return;
       const since = team.head().n;
       await team.admin.remove(mid);
+      const gone = note ? note.say(await note.after()) : '';
       redraw();
       F.step('Changing the keys', h('p', { role: 'status' }, `${who} is removed. Changing the keys…`));
       const r = await keysChange(team, F, since);
-      F.step(`${who} is removed`, h('p', { role: 'status' }, `${who} is no longer in the team. ${keysSaid(r, who)}`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
+      F.step(`${who} is removed`, h('p', { role: 'status' }, `${who} is no longer in the team. ${gone ? gone + ' ' : ''}${keysSaid(r, who)}`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
       announce(`${who} is no longer in the team.`);
     }, 'btn danger', { team, name: who }), closeBtn(F, 'Keep them')));
 }

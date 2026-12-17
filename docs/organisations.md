@@ -516,10 +516,13 @@ they wait for it to open.
   lasts 30 days unless changed (at most 180), can be written again or kept up to date by the maker's device, and the
   maker or an admin can revoke it at once. It is deleted when its booking is deleted or archived, or when its maker,
   still in the team, loses Bookings (or Money, for a link with money), and stops being changeable while the team is
-  read-only. When its maker leaves, is removed or their guest time ends, their links stay open until they end, frozen
-  (no one can update them, since only the maker's devices held their key, so "keep it up to date" stops); the Team
-  page's card shows each as made by them, no longer in the team, and an admin can revoke it. Revoke those a client
-  should no longer have when someone leaves. A paid team has at most 50 live links (5 on a trial), 5 a booking; each
+  read-only. When its maker leaves or is removed, their links stay open until they end, frozen (no one can update
+  them, since only the maker's devices held their key, so "keep it up to date" stops, and the page goes on showing the
+  booking, names and contact details included, as it was when they left); the Team page's card shows each as made by
+  them, no longer in the team, and an admin can revoke it. The person who left still has those links' addresses, so
+  they too can still open them until an admin revokes them: removing someone (Remove, or Remove and hand over) says
+  how many links they made and offers "Revoke them too". Revoke those a client should no longer have, and every one
+  when someone is removed for cause. Guests never make links. A paid team has at most 50 live links (5 on a trial), 5 a booking; each
   is read at most 120 times an hour and 1,000 a day. Anyone with a link can pass it on: the terms make the team
   responsible for whom it gives links to.
   A link shows one booking: a link to a whole project is not built yet, so a project's client is sent one link for

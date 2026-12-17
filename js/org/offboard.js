@@ -42,7 +42,7 @@ export function swap(b, from, to) {
 
 // The whole action. `step(text)`: said as each part starts. `F`: the sheet, for the keys' wait. → the summary:
 // { bookings (moved to the card that took the place), off (the person only taken off the crew), devices, invitation, removed, keys }.
-export async function handOver(team, { mid, to, from = '', toCard = '' }, { step = () => {}, F = null } = {}) {
+export async function handOver(team, { mid, to, from = '', toCard = '' }, { step = () => {}, F = null, removed = async () => {} } = {}) {
   if (!(store.spaceShown ? store.spaceShown() === team.tid : false)) throw said('Open the team in Vdex first.');
   const m = team.member(mid), who = (m && (m.name || m.email)) || 'This person', sum = { bookings: 0, off: 0, devices: 0, invitation: false, removed: false, keys: '' };
   if (to === mid || (to && !team.member(to))) throw said('Choose who takes over.');
@@ -57,7 +57,7 @@ export async function handOver(team, { mid, to, from = '', toCard = '' }, { step
   // 2. Out of the team: every device, join request and share with the removal, or the invitation cancelled.
   const now = team.member(mid), since = team.head().n;
   if (now && now.state === 'invited') { step(`Cancelling ${who}’s invitation…`); await team.admin.uninvite(mid); sum.invitation = true; }
-  else if (now && now.state === 'member') { step(`Removing ${who} and their devices…`); sum.devices = now.devices.length; await team.admin.remove(mid); sum.removed = true; }
+  else if (now && now.state === 'member') { step(`Removing ${who} and their devices…`); sum.devices = now.devices.length; await team.admin.remove(mid); sum.removed = true; await removed(); }
   // 3. The keys they held.
   if (F) { step('Changing the keys…'); sum.keys = await keysChange(team, F, since); }
   return sum;
@@ -90,20 +90,24 @@ export function handOverSheet(team, mid, from, redraw = () => {}) {
     count.textContent = !fromCard.value ? 'Choose their crew card: with none, their bookings stay as they are.' : `${plural(n, 'open booking')} to hand over.` + (n && !card ? ' With no crew card to take their place, they are only taken off the crew.' : ''); };
   toSel.addEventListener('change', () => { toCard.value = cardOf(crew, others.find(x => x.mid === toSel.value)); show(); });
   fromCard.addEventListener('change', show); toCard.addEventListener('change', show); show();
+  const links = h('div'); let note = null;   // (the client links they made: js/org/clinks-ui.js, loaded only now)
+  import('./clinks-ui.js').then(U => { note = U.departNote(team, mid, who); links.replaceWith(note.el); note.say = U.departSaid; }).catch(() => {});
   F.step(`Remove ${who} and hand over`,
     h('p', null, `${who}’s place on every open booking goes to the person you choose. Then ${who} is removed with every device, and the keys they held change.`),
     field('org-ho-to', 'Who takes over', toSel),
     field('org-ho-from', `${who}’s crew card`, fromCard),
     field('org-ho-card', 'The crew card that takes their place', toCard),
     count,
+    links,
     h('div', { class: 'actions' }, act(F, 'Remove and hand over', async () => {
       if (refusedOut(team) || !(await pinOk(`remove ${who} from the team`))) return;
       const to = toSel.value, toName = (team.member(to) || {}).name || (team.member(to) || {}).email || 'them';
       const line = h('p', { role: 'status' });
       F.step('Remove and hand over', line);
-      const sum = await handOver(team, { mid, to, from: fromCard.value, toCard: toCard.value }, { step: t => { line.textContent = t; }, F });
+      let gone = '';
+      const sum = await handOver(team, { mid, to, from: fromCard.value, toCard: toCard.value }, { step: t => { line.textContent = t; }, F, removed: async () => { if (note) gone = note.say(await note.after()); } });
       redraw();
-      const words = summary(sum, who, toName);
+      const words = [...summary(sum, who, toName), ...(gone ? [gone] : [])];
       F.step('Done', h('ul', { class: 'org-list org-ho-summary' }, [...words, keysSaid(sum.keys, who)].map(t => h('li', null, t))), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
       announce(words.join(' '));
     }, 'btn danger', { team, name: who }), closeBtn(F, 'Cancel')));
