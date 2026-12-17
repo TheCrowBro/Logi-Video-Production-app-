@@ -4517,13 +4517,28 @@ Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a la
   record), only its own device's word (the row is the asking device's), sealed only for devices the log names as an
   admin's or that person's, at most `LOCK.boxes` boxes of at most `LOCK.wordChars` (1,024) characters, and at most
   `LOCK.wordsDay` (24) words a person a day, all their devices together (`busy-day`, why `lockword`); `{ box: null }`
-  takes it back and is never refused. GET gives an admin's device every word with only its own box, the person's
+  takes it back and is never refused. What the boxes hold is counted in the team's text quota (`addUsage` as it writes,
+  given back as a word goes). GET gives an admin's device every word with only its own box, the person's
   devices their own with who each is sealed for (so a device writes only when its status or its readers change; what
-  it last gave is kept in memory, `lockWord`), anyone else none (with no rule there is none to give: they went when it was turned off). A word goes with
-  its device (`dropDevice`: a device removed, its person leaving, removed, or a guest's time over), when its person is
-  made a member or an admin, every word when the rule is turned off, and with the team (`destroy`). A device the rule
-  has closed gives none (nothing goes from it). The admin's card asks for these words when it opens and at each pull
-  (at most every 15 seconds otherwise), only while the team has a freelancer or a guest.
+  it last gave is kept in memory, `lockWord`, and asked of the server again whenever the person's role or the rule's
+  `at` changes, since the server lets the word go then), anyone else none (with no rule there is none to give: they
+  went when it was turned off). Told `busy-day` or `busy`, the device sends nothing more until the `retry` the server
+  gave (`lockWordUntil`): a refused request still counts against the team's day. A word goes with its device
+  (`dropDevice`: a device removed, its person leaving, removed, or a guest's lapse), when a guest's time is over even
+  before any device has written the lapse (GET lets it go then, as feeds.mjs does a past-end guest's feed), when its
+  person is made a member or an admin, every word when the rule is turned off, and with the team (`destroy`). The table
+  is made only by the route itself, never inside the transaction of a log entry or a push that takes words away (a
+  rollback would undo it). A device the rule has closed gives none (nothing goes from it). The admin's card asks for
+  these words when it opens, then at most every 15 seconds however often the team pulls, only while the team has a
+  freelancer or a guest; when it could not ask, it says so for those devices instead of "no word yet".
+  **Against the server** (§3): unlike a member's word, which sits inside a `dev:` record signed under the team's key,
+  this one is a box the server stores, and a box anyone can seal for an admin's public key. So the device signs its word
+  inside the box (`SIGN.lockword`, over the status with its device, the team and `at`, by the device's key the log
+  holds), and the admin's device shows it only when that signature holds (`signedWord`): the server cannot make a word
+  up or pass one device's off as another's. It could still serve an older word of the same device again; a device that
+  has seen a newer one keeps the newer (`at`, in memory), and one that has not shows the older, marked against an
+  earlier rule if it was. The server can also withhold a word: the card then shows "no word yet", never "keeps to the
+  rule".
 - **What the vault covers of a team** (spec 382). The team's copy (IndexedDB `logi-team`: records, log, messages,
   files, the outbox, and the device's own keys in `meta.device`) is sealed value by value at all times under
   `lock.orgKey()`, made from the lock's data key (js/org/idb.js); a device with no PIN uses a stand-in key kept in the
@@ -4790,10 +4805,12 @@ What B5d adds (recalculated 16 December 2026 with the same prices; one team amon
 - **Freelancers' and guests' words (owner's decision after B5d)**: one row a device in `lockword`, written only when
   its lock or its readers change (at most `LOCK.wordsDay`, 24, a person a day; at most `LOCK.boxes` boxes of 1,024
   characters, about 61 KB at the very worst, usually two or three boxes, under 1 KB), read by an admin's Team page card
-  when it opens and at each pull: one row read each, no file, no R2, no mail. A guest's or freelancer's device writes as
-  a member's does, with a request of its own instead of a push; the admin's reads are a few more requests a day within
+  when it opens, then at most every 15 seconds, however often the team pulls: one row read each, no file, no R2, no
+  mail. A guest's or freelancer's device writes as a member's does, with a request of its own instead of a push, and
+  told busy it sends nothing more until the server's `retry`; the admin's reads are a few more requests a day within
   the day's count. The figures above stand (each moves by less than 0.01); the most a team's words can hold is the
-  devices of its freelancers and guests times 61 KB, inside the text quota the team already pays for.
+  devices of its freelancers and guests times 61 KB, counted in the team's text quota (`addUsage`) and the Meter's
+  figures as records are, and given back as each word goes.
 
 The two terms the final review found larger than what a team pays are bounded (X4G):
 

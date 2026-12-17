@@ -11,7 +11,7 @@
 import { h, toast, announce } from '../util.js';
 import * as lock from '../lock.js';
 import { LOCK, lockProblems } from './proto.js';
-import { sealFor, openFor } from './keys.js';
+import { sealFor, openFor, verify } from './keys.js';
 import { deviceName, removeDevice } from './members.js';
 import { ruleWords } from './devlock.js';
 
@@ -42,9 +42,27 @@ export async function statusIn(t, did) {
   if (typeof box !== 'string') return null;
   try { const s = JSON.parse(dec.decode(await openFor(x.me, box, aad(x.tid, did, x.me.did)))); return isObj(s) && s.did === did ? s : null; } catch { return null; }
 }
+// A freelancer's or guest's word is kept by the server, not in a record signed under the team's key, so the device signs
+// it (SIGN.lockword: the status with its device, team and time) and seals the signature inside the box. The server can
+// seal a box for an admin's device, but cannot sign as the device: it can neither make a word up nor pass one device's
+// word off as another's. Nor can it serve an older word as new to a device that has seen a newer one (`at`): the newer
+// stays. → the status, or null (not signed by that device as the log has it, another team's, another device's).
+const OUTSIDE = ['freelancer', 'guest'];
+const newest = new Map();   // tid + did → the newest word this device has seen (in memory)
+const wordOf = s => { if (!isObj(s)) return null; const { sig, ...w } = s; return w; };
+async function signedWord(x, mid, did, bytes) {
+  let s; try { s = JSON.parse(dec.decode(bytes)); } catch { return null; }
+  const m = x.state.members[mid], d = m && m.devices && m.devices[did];
+  if (!isObj(s) || s.did !== did || s.tid !== x.tid || !Number.isSafeInteger(s.at) || typeof s.sig !== 'string' || !d || typeof d.sign !== 'string') return null;
+  const w = wordOf(s);
+  if (!(await verify(d.sign, 'lockword', w, s.sig).catch(() => false))) return null;
+  const key = x.tid + '\n' + did, had = newest.get(key);
+  if (had && had.at > w.at) return had;
+  if (newest.size >= 512) newest.clear();
+  newest.set(key, w); return w;
+}
 // The words of freelancers' and guests' devices that this device may open (an admin's: all; theirs: their own), as the
 // server has them → Map did → status. Asked at most every 15 seconds unless `fresh`.
-const OUTSIDE = ['freelancer', 'guest'];
 let asked = null;
 export async function outsideWords(t, fresh = false) {
   const x = t._;
@@ -54,7 +72,8 @@ export async function outsideWords(t, fresh = false) {
     for (const w of (got && Array.isArray(got.words) ? got.words : [])) {
       const m = x.state.members[w.mid];
       if (!m || !m.devices || !m.devices[w.did] || typeof w.box !== 'string') continue;   // (the log says whose device it is)
-      try { const s = JSON.parse(dec.decode(await openFor(x.me, w.box, aad(x.tid, w.did, x.me.did)))); if (isObj(s) && s.did === w.did) out.set(w.did, s); } catch { /* not for this device */ }
+      let bytes; try { bytes = await openFor(x.me, w.box, aad(x.tid, w.did, x.me.did)); } catch { continue; }   // (not for this device)
+      const s = await signedWord(x, w.mid, w.did, bytes); if (s) out.set(w.did, s);
     }
     return out;
   })();
@@ -62,24 +81,32 @@ export async function outsideWords(t, fresh = false) {
   return p;
 }
 // A freelancer's or guest's device (B5d, as the owner changed it): its word to the server, when it changed or its readers
-// did (what it last gave, kept in memory: `lockWord`, asked of the server once). Nothing while the rule closed the team
-// here (nothing goes from it); with no rule the server has already let every word go.
+// did (what it last gave, kept in memory: `lockWord`, asked of the server again whenever the person's role or the rule's
+// `at` changes, since the server lets the word go then). Nothing while the rule closed the team here (nothing goes from
+// it); with no rule the server has already let every word go. Told busy (the day's words are given), it waits as long as
+// the server said (`lockWordUntil`) and sends nothing until then.
+const KEYS = ['did', 'on', 'after', 'pin', 'bio', 'ok', 'rule'];
+const sameWord = (a, b) => KEYS.every(k => a[k] === b[k]);
 async function reportOutside(t) {
   const x = t._, r = t.lock;
-  if (!r) { x.lockWord = undefined; return false; }
-  if (x.shut) return false;
-  const st = { did: x.me.did, ...statusOf(r, lock.config()) }, to = readers(t);
+  if (!r) { x.lockWord = undefined; x.lockWordFor = undefined; return false; }
+  if (x.shut || (x.lockWordUntil && Date.now() < x.lockWordUntil)) return false;
+  const st = { did: x.me.did, ...statusOf(r, lock.config()) }, to = readers(t), key = t.me.role + '\n' + r.at;
+  if (x.lockWordFor !== key) { x.lockWord = undefined; x.lockWordFor = key; }
   if (x.lockWord === undefined) {
     const got = await x.req('lockword', { quiet: true }), w = got && Array.isArray(got.words) ? got.words.find(v => v.did === x.me.did) : null;
-    let s = null; if (w && typeof w.box === 'string') { try { s = JSON.parse(dec.decode(await openFor(x.me, w.box, aad(x.tid, x.me.did, x.me.did)))); } catch { s = null; } }
+    let s = null; if (w && typeof w.box === 'string') { try { s = await signedWord(x, t.me.mid, x.me.did, await openFor(x.me, w.box, aad(x.tid, x.me.did, x.me.did))); } catch { s = null; } }
     x.lockWord = s ? { s, to: Array.isArray(w.to) ? w.to : [] } : null;
   }
-  const had = x.lockWord, same = had && JSON.stringify({ ...had.s, at: 0 }) === JSON.stringify({ ...st, at: 0 });
-  if (same && had.to.slice().sort().join() === [...to.keys()].sort().join()) return false;
-  const bytes = enc.encode(JSON.stringify({ ...st, at: Date.now() })), box = {};
+  const had = x.lockWord;
+  if (had && sameWord(had.s, st) && had.to.slice().sort().join() === [...to.keys()].sort().join()) return false;
+  const word = { ...st, tid: x.tid, at: Date.now() }, bytes = enc.encode(JSON.stringify({ ...word, sig: await x.me.sign('lockword', word) })), box = {};
   for (const [did, dh] of to) box[did] = await sealFor({ toDh: dh, bytes, aad: aad(x.tid, x.me.did, did) });
-  await x.req('lockword', { body: { box }, quiet: true });
-  x.lockWord = { s: st, to: [...to.keys()] };
+  try { await x.req('lockword', { body: { box }, quiet: true }); } catch (e) {
+    if (e && (e.code === 'busy-day' || e.code === 'busy')) { x.lockWordUntil = Date.now() + (Number(e.retry) > 0 ? Number(e.retry) : 60e3); return false; }
+    throw e;
+  }
+  x.lockWord = { s: word, to: [...to.keys()] };
   return true;
 }
 // Writes this device's word when it changed, or when who may read it changed; takes it away when the team has no rule.
@@ -89,6 +116,7 @@ export async function report(t) {
   const x = t._, r = t.lock, mine = x.devs.get(x.me.did) || {}, role = t.me.role;
   if (busy) return false;
   if (OUTSIDE.includes(role)) { busy = true; try { return await reportOutside(t); } finally { busy = false; } }
+  x.lockWord = undefined; x.lockWordFor = undefined;   // (a member's or admin's word is in its record: the server let any word here go)
   if ((role !== 'admin' && role !== 'member') || !x.ring.team || !t.my.lockReport) return false;
   busy = true;
   try {
@@ -106,7 +134,8 @@ export async function report(t) {
 // The Team page's card: the rule (an admin sets it), and, for an admin while it is on, each device's word.
 export function card(el, t) {
   let gone = false;
-  // (fresh: the card's first draw and each pull ask the server again for freelancers' and guests' words)
+  // (fresh: the card's first draw asks the server for freelancers' and guests' words; after that, at most every 15 seconds,
+  // however often the team pulls)
   const draw = async fresh => {
     if (gone) return;
     const r = t.lock, admin = t.can('admin');
@@ -119,7 +148,7 @@ export function card(el, t) {
     el.replaceChildren(h('section', { class: 'card org-card', 'aria-labelledby': 'org-lock-h', 'data-part': 'device-lock' }, parts));
   };
   draw(true);
-  const offs = [t.on('change', () => draw()), t.on('sync', () => draw(true)), lock.onChange(() => draw())];
+  const offs = [t.on('change', () => draw()), t.on('sync', () => draw()), lock.onChange(() => draw())];
   return () => { gone = true; offs.forEach(f => { try { f(); } catch { /* gone */ } }); };
 }
 function form(t, r, redraw) {
@@ -144,11 +173,12 @@ function form(t, r, redraw) {
     h('div', { class: 'actions' }, save), said);
 }
 async function devices(t, r, redraw, fresh = false) {
-  const rows = [], list = t.members(), outs = list.some(m => OUTSIDE.includes(m.role)) ? await outsideWords(t, fresh).catch(() => new Map()) : new Map();
+  const rows = [], list = t.members(), outs = list.some(m => OUTSIDE.includes(m.role)) ? await outsideWords(t, fresh).catch(() => null) : new Map();
   for (const m of list) {
     for (const d of m.devices) {
-      const s = OUTSIDE.includes(m.role) ? outs.get(d.did) || null : await statusIn(t, d.did);
-      const words = !s ? 'No word yet: on an older Vdex (kept out until it is updated), or not opened since the rule.'
+      const out = OUTSIDE.includes(m.role), s = out ? (outs ? outs.get(d.did) || null : null) : await statusIn(t, d.did);
+      const words = !s && out && !outs ? 'Could not ask the server for this device’s word: it shows again when the connection is back.'
+        : !s ? 'No word yet: on an older Vdex (kept out until it is updated), or not opened since the rule.'
           : s.rule !== r.at ? statusWords(s) + ' (against an earlier rule: it says again when it next opens the team).'
             : statusWords(s) + (s.ok ? '. Keeps to the rule.' : '. Does not keep to the rule yet.');
       rows.push(h('li', { class: 'org-device' }, h('p', null, h('strong', null, deviceName(d)), ` (${m.name || m.email || 'a member'})${d.me ? ', this device' : ''}`), h('p', { class: s && s.ok && s.rule === r.at ? 'small' : 'small warn' }, words),

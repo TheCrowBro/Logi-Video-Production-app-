@@ -530,8 +530,10 @@ they wait for it to open.
   member's device says how its lock stands (lock on, after how long, PIN long enough, what unlocks it: never the PIN),
   sealed so only admins and the person's own devices read it; the card lists it for each device with **Remove this
   device**. Guests' and freelancers' devices say it too: they hold no team key, so their word goes to the server sealed
-  the same way, kept against their member, readable only by admins and themselves, and gone when they leave, are
-  removed, a guest's time ends, or the rule is turned off (privacy notice: t-lockword). Be clear with your teams: the
+  the same way and signed by the device (so the server cannot make one up), kept against their member, counted in the
+  team's text quota, readable only by admins and themselves, and gone when they leave, are removed, a guest's time
+  ends, or the rule is turned off (privacy notice: t-lockword). If the card could not reach the server it says so for
+  those devices. Be clear with your teams: the
   server cannot see a device's lock, so this is kept by every current Vdex, not proof against a changed copy of the
   app (privacy notice: t-lock, device-lock).
 - **Budget** (on the team's drum after Bookings, for those with Money; the team's sections are in alphabetical order, as your own are): the team's money in one place, worked out on
