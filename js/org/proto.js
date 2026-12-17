@@ -113,7 +113,7 @@ export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:mai
 // list inside it (matched by the row's id).
 export const MONEY_SPLIT = freeze({
   booking: { into: 'bmoney', fields: ['quote', 'invoice', 'quoteGoneAt', 'invoiceGoneAt', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'], rentals: ['cost'], licences: ['cost'] } },
-  crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
+  crew: { into: 'cmoney', fields: ['rate', 'rateUnit', 'billingAddress', 'taxNumber'], rows: {} }, // a client's billing details are money too (Contacts, 1.8.0)
 });
 // Fields that never leave the device for a team (§8.2 does the same for money, to a key of its own): a person's
 // emergency contact is for whoever keeps their card on their own phone. split() leaves them out of what is sealed and

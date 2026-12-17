@@ -78,7 +78,8 @@ const KIND = {
   booking: kind({
     id, title: line, client: line, type: line, status: line, date: day, endDate: date, start: clock, end: clock,
     editDays: rows({ date, start: clock, end: clock }, { max: 400 }), venueId: or(nil, str(128)), address: text,
-    stakeholders: rows({ name: line, role: line, phone: line, email: line }, { max: 500 }),
+    stakeholders: rows({ name: line, role: line, phone: line, email: line, contactId: line, linkedAs: line }, { max: 500 }),
+    clientId: or(nil, str(128)), clientLinkedAs: line, // the client contact or company the client text was picked from (js/contacts.js)
     crew: ids(), kits: ids(), gear: ids(), gearQty: map(num), crewStatus: map(scalar), crewCall: map(scalar),
     breakMinutes: num, breakNote: line, notes: text, checks: map(scalar, 20000),
     shots: rows({ text, done: flag }), media: rows({ label: line }), deliverables: rows({ name: line, duration: line, due: date, status: line, link: line, delivered: date }),
@@ -93,7 +94,8 @@ const KIND = {
     deliverables: rows({ name: line, duration: line, dueDays: num }), schedule: rows({ time: scalar, text }), shots: or(text, rows({ text })), notes: text, updatedAt: stamp }, ['id']),
   chk: kind({}),
   // A person's emergency contact (emergencyName, emergencyPhone) is PRIVATE (proto.js): split.js never sends it.
-  crew: kind({ id, name: line, role: line, phone: line, email: line, link: line, notes: text, shared, updatedAt: stamp }, ['id']),
+  // Contacts (1.8.0): kind is 'client' or 'both' (absent: crew); the groups a person is in are lists of ids.
+  crew: kind({ id, name: line, role: line, phone: line, email: line, link: line, notes: text, shared, kind: str(20), jobTitle: line, companies: ids(), crewTeams: ids(), updatedAt: stamp }, ['id']),
   gear: kind({ id, name: line, category: line, value: num, serial: line, qty: num, notes: text, location: line, purchased: date, warranty: date, firmware: line, serviceEvery: num, description: text,
     log: rows({ date, kind: line, cost: num, note: text }), shared, updatedAt: stamp }, ['id']),
   kit: kind({ id, name: line, description: text, gear: ids(), gearQty: map(num), notes: text, shared, updatedAt: stamp }, ['id']),
@@ -112,7 +114,7 @@ const KIND = {
   // The money parts hold the fields of MONEY_SPLIT and nothing else: what is not money has no place under the Money key.
   bmoney: kind({ quote: doc, invoice: doc, quoteGoneAt: stamp, invoiceGoneAt: stamp, budget: or(nil, obj({ lines: rows({ desc: text, cat: line, unit: line, qty: num, rate: num, actual: num, supplier: line, note: text }), updatedAt: stamp })),
     rows: only(Object.fromEntries(Object.entries(MONEY_SPLIT.booking.rows).map(([list, fields]) => [list, moneyRows(fields)]))), updatedAt: stamp }, [], true),
-  cmoney: kind({ rate: num, rateUnit: str(20), updatedAt: stamp }, [], true),
+  cmoney: kind({ rate: num, rateUnit: str(20), billingAddress: text, taxNumber: line, updatedAt: stamp }, [], true),
 };
 // Rules a table cannot say.
 const MORE = {
