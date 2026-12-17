@@ -1,0 +1,59 @@
+# Builds Vdex Buyers, the owner's buyer book (buyers/), as a Windows installer: Vdex-Buyers-Setup-<version>.exe.
+#
+# Only by hand ("Run workflow"): it is never published anywhere. The installer is this run's Artifact
+# (vdex-buyers-windows, kept 7 days) for the owner to download and install on their own PC (docs/selling-desktop.md,
+# part 11). Signing switches itself on the same way as the Vdex installers (desktop.yml): with the Azure secrets and
+# variables the installer is signed through Azure Artifact Signing; without them it comes out unsigned.
+name: Build Vdex Buyers (owner only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: node buyers/build.mjs --check   # the app's copies of the code library and keys are current
+      - id: certs
+        shell: bash
+        run: |
+          echo "azure=$([ -n "$AZ_SECRET" ] && [ -n "$AZ_ACCOUNT" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        env:
+          AZ_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      - name: Build
+        shell: bash
+        run: |
+          extra=()
+          if [ "$AZURE" = true ]; then
+            extra+=("--config.win.azureSignOptions.publisherName=$AZ_PUBLISHER"
+                    "--config.win.azureSignOptions.endpoint=$AZ_ENDPOINT"
+                    "--config.win.azureSignOptions.codeSigningAccountName=$AZ_ACCOUNT"
+                    "--config.win.azureSignOptions.certificateProfileName=$AZ_PROFILE")
+          fi
+          npx electron-builder --projectDir buyers --win --publish never \
+            "--config.electronVersion=$(node -p "require('electron/package.json').version")" "${extra[@]}"
+        env:
+          AZURE: ${{ steps.certs.outputs.azure }}
+          # Windows: Azure Artifact Signing (an app registration with the "Artifact Signing Certificate Profile Signer" role)
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}   # the name on the certificate: the owner's legal name
+          AZ_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}     # e.g. https://wus2.codesigning.azure.net
+          AZ_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZ_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vdex-buyers-windows
+          path: buyers/dist/*.exe
+          if-no-files-found: error
+          retention-days: 7
