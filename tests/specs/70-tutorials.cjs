@@ -65,7 +65,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await menuClick(page, '#helpBtn'); await page.waitForSelector('.tour-card .tour-actions');
   ok('…as a Guide button on the first card', (await page.locator('.tour-card button:has-text("Guide")').count()) === 1);
   await page.keyboard.press('Escape'); await sleep(200);
-  for (const [tab, name, min] of [['crew', 'Crew', 3], ['gear', 'Equipment', 5], ['venues', 'Venues', 3], ['insurance', 'Insurance', 3], ['me', 'Me', 3], ['field', 'Field', 2], ['settings', 'Settings', 10]]) {
+  for (const [tab, name, min] of [['crew', 'Contacts', 3], ['gear', 'Equipment', 5], ['venues', 'Venues', 3], ['insurance', 'Insurance', 3], ['me', 'Me', 3], ['field', 'Field', 2], ['settings', 'Settings', 10]]) {
     await page.evaluate(t => window.logiGo(t), tab); await sleep(450); await expect(name, min, '#helpBtn', MUST[name]);
   }
   // Settings → Account, drawn once a device is told that teams are on (js/org/boot.js): the Settings walkthrough points
@@ -108,7 +108,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.getByRole('button', { name: 'Other pages…' }).click(); await page.waitForSelector('.sheet');
   const names = await page.locator('.sheet .card.tap').allInnerTexts();
   ok('chooser lists every page tutorial (sheet walkthroughs live behind the sheets’ own ?; the set-up walkthrough has its own button)', names.length === 19 && names.includes('Budget') && names.some(n => /Stripboard/.test(n)) && names.some(n => /a log/.test(n)) && names.some(n => /Timecode, start to finish/.test(n)) && names.some(n => /Quotes & invoices, start to finish/.test(n)) && !names.some(n => /Set up/.test(n)), names.join(', '));
-  ok('…in the order of the drum, which is alphabetical: Bookings’ walkthroughs, then Budget, Crew, Equipment, Field, Insurance, Me, Settings, the timecode ones and Venues last', ['Getting around', 'Bookings calendar', 'Budget', 'Crew', 'Equipment', 'Field tools', 'Insurance', 'Me', 'Settings', 'Timecode, start to finish', 'Venues'].map(n => names.indexOf(n)).every((i, k, a) => i >= 0 && (k === 0 || i > a[k - 1])) && names[names.length - 1] === 'Venues', names);
+  ok('…in the order of the drum, which is alphabetical: Bookings’ walkthroughs, then Budget, Contacts, Equipment, Field, Insurance, Me, Settings, the timecode ones and Venues last', ['Getting around', 'Bookings calendar', 'Budget', 'Contacts', 'Equipment', 'Field tools', 'Insurance', 'Me', 'Settings', 'Timecode, start to finish', 'Venues'].map(n => names.indexOf(n)).every((i, k, a) => i >= 0 && (k === 0 || i > a[k - 1])) && names[names.length - 1] === 'Venues', names);
   ok('…with the two guides and the set-up walkthrough as buttons', (await page.locator('.sheet button:has-text("Quotes & invoices guide")').count()) === 1 && (await page.locator('.sheet button:has-text("set-up walkthrough")').count()) === 1);
   await page.locator('.sheet .card.tap', { hasText: 'A booking' }).click();
   await page.waitForSelector('.tour-card', { timeout: 10000 });

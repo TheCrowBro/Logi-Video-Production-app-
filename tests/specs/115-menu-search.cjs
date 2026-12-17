@@ -459,7 +459,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('a crew member is found by name, with the role, phone and email on the second line', titles(res, 'crew').join() === 'Sam Rivera' && grp(res, 'crew').items[0].meta === 'Sound Recordist · +1 555 0101 · sam@example.com' && grp(res, 'crew').items[0].kind === 'crew', JSON.stringify(res));
   ok('…and so are the bookings that person is on, below, saying they are crew there', res[0].group === 'crew' && titles(res, 'bookings').includes('Harbour Brewing brand film') && grp(res, 'bookings').items.every(i => /^Crew: Sam Rivera/.test(i.snips[0])), JSON.stringify(res.map(g => [g.group, g.items.map(i => [i.title, i.snips])])));
   res = await say(page, 'focus puller');
-  ok('a crew member is found by another name for their role, as in the Crew page’s own search box: “focus puller” finds the 1st AC, with a line saying where', titles(res, 'crew').join() === 'Jo Chen' && grp(res, 'crew').items[0].snips.join() === 'Also called: Focus Puller, First Assistant Camera, First AC', JSON.stringify(res));
+  ok('a crew member is found by another name for their role, as in the Contacts page’s own search box: “focus puller” finds the 1st AC, with a line saying where', titles(res, 'crew').join() === 'Jo Chen' && grp(res, 'crew').items[0].snips.join() === 'Also called: Focus Puller, First Assistant Camera, First AC', JSON.stringify(res));
   res = await say(page, 'cinematographer');
   ok('…and nobody is found by a name that belongs to someone else’s role', res.length === 0, JSON.stringify(res));
   res = await say(page, 'lighting');
@@ -634,7 +634,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('on a keyboard, Enter with no result marked marks the first one', e1.title === 'Sam Rivera' && e1s.open, JSON.stringify(e1));
   await page.keyboard.press('Enter'); await sleep(700);
   const e2 = await page.evaluate(() => { const f = document.querySelector('#page .found'); return { tab: window.logiPage(), found: f ? f.querySelector('strong').textContent : '', focus: !!f && document.activeElement === f }; });
-  ok('Enter on a marked result closes the search and opens it: the crew member’s card, on the Crew page', sClosed(await sState(page)) && e2.tab === 'crew' && e2.found === 'Sam Rivera' && e2.focus, JSON.stringify(e2));
+  ok('Enter on a marked result closes the search and opens it: the crew member’s card, on the Contacts page', sClosed(await sState(page)) && e2.tab === 'crew' && e2.found === 'Sam Rivera' && e2.focus, JSON.stringify(e2));
   await sleep(300);
   ok('…which is announced', /Sam Rivera opened/.test(await page.evaluate(() => (document.getElementById('sr-live') || {}).textContent)), await page.evaluate(() => (document.getElementById('sr-live') || {}).textContent));
   // "/" opens it when nothing is being typed; in a field it is just a "/".
@@ -679,11 +679,11 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('a stripboard opens as that booking’s board, on the scene that was found', at.tab === 'bookings' && /sb-strip/.test(strip.cls) && /Fermentation hall/i.test(strip.found), JSON.stringify(strip));
   at = await pick(page, 'zoe', 'crew', 'Zoë Müller');
   await page.screenshot({ path: S + '/search-opened-360.png' });
-  ok('a crew member opens on the Crew page: their card, in view, outlined and focused', at.tab === 'crew' && /crew-card/.test(at.foundClass) && /Zoë Müller/.test(at.found) && at.inView && at.focusOnFound && !at.inert, JSON.stringify({ ...at, text: '' }));
+  ok('a crew member opens on the Contacts page: their card, in view, outlined and focused', at.tab === 'crew' && /crew-card/.test(at.foundClass) && /Zoë Müller/.test(at.found) && at.inView && at.focusOnFound && !at.inert, JSON.stringify({ ...at, text: '' }));
   await page.locator('#page .search').fill('priya'); await page.locator('#page .search').dispatchEvent('input'); await sleep(150);
   const hiddenFirst = await page.locator('.crew-card', { hasText: 'Jo Chen' }).count();
   at = await pick(page, 'jo chen', 'crew', 'Jo Chen');
-  ok('…also from the Crew page itself with its own filter hiding them: the filter is cleared', hiddenFirst === 0 && at.tab === 'crew' && /Jo Chen/.test(at.found) && at.inView && (await page.locator('.crew-card').count()) === 5 && (await page.locator('#page .search').inputValue()) === '', JSON.stringify({ hiddenFirst, found: at.found }));
+  ok('…also from the Contacts page itself with its own filter hiding them: the filter is cleared', hiddenFirst === 0 && at.tab === 'crew' && /Jo Chen/.test(at.found) && at.inView && (await page.locator('.crew-card').count()) === 7 && /* the sample's four crew and two clients, and Zoë */ (await page.locator('#page .search').inputValue()) === '', JSON.stringify({ hiddenFirst, found: at.found }));
   at = await pick(page, 'FX6-120934', 'gear', 'Sony FX6 body');
   ok('an item opens on the Equipment page: its card, in view and outlined', at.tab === 'gear' && /gear-card/.test(at.foundClass) && /Sony FX6 body/.test(at.found) && /FX6-120934/.test(at.found) && at.inView && at.sheets.length === 0, JSON.stringify({ ...at, text: '' }));
   at = await pick(page, 'lensworks', 'gear', 'Sony FX6 body');
@@ -1031,7 +1031,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     await page.locator('#page [role=radiogroup] [role=radio]').first().focus(); await page.keyboard.press('ArrowDown'); await sleep(450);
     const radio = { page: await page.evaluate(() => window.logiPage()), second: await page.evaluate(() => document.activeElement === document.querySelectorAll('#page [role=radiogroup] [role=radio]')[1]) };
     ok('on the Me page’s tabs, Equipment’s Items / Kits and the colour themes, an arrow key moves the focus to the next one and the section stays open', me.page === 'me' && /^Phone contacts/.test(me.focus) && /^Contact card/.test(meBack) && gear.page === 'gear' && /^Kits/.test(gear.focus) && radio.page === 'settings' && radio.second, JSON.stringify([me, meBack, gear, radio]));
-    // the Rolodex itself: the focus follows the tab in front (three down from Bookings: Budget, Crew, Equipment)
+    // the Rolodex itself: the focus follows the tab in front (three down from Bookings: Budget, Contacts, Equipment)
     await page.evaluate(() => window.logiGo('bookings')); await sleep(500);
     await page.locator('#rolodex .tab[aria-selected=true]').focus();
     for (let i = 0; i < 3; i++) { await page.keyboard.press('ArrowDown'); await sleep(450); }

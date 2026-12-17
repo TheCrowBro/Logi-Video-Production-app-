@@ -136,12 +136,12 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const empty = await names(page); await page.keyboard.press('Escape');
   ok('1. with no equipment: no Gear list… and no Share…', empty.join('|') === 'Import…|Add from a link|Asset register (CSV)', empty.join('|'));
 
-  // Crew
+  // Contacts
   await page.evaluate(() => window.logiGo('crew')); await page.waitForSelector('#page .more-btn');
   const ch = await page.evaluate(() => ({ rows: document.querySelectorAll('#page .subactions').length, btns: [...document.querySelectorAll('#page .page-head button')].map(b => b.textContent.trim()) }));
-  ok('5. Crew: Add from a link moved into More; the head is More and + Add', ch.rows === 0 && ch.btns.join('|') === '⋯More|+ Add', JSON.stringify(ch));
+  ok('5. Contacts: Add from a link moved into More; the head is More and + Add', ch.rows === 0 && ch.btns.join('|') === '⋯More|+ Add', JSON.stringify(ch));
   await moreTool(page, 'Add from a link'); const crewAdd = await page.waitForSelector('.sheet textarea', { timeout: 5000 }).then(() => true, () => false);
-  ok('1. Crew → More → Add from a link opens it', crewAdd); await page.keyboard.press('Escape');
+  ok('1. Contacts → More → Add from a link opens it', crewAdd); await page.keyboard.press('Escape');
   await ctx.close();
 
   // 4: a 360 px screen, light; and 1200 px

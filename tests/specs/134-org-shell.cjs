@@ -142,7 +142,7 @@ async function questionGroup(browser, org) {
   await d.page.waitForSelector('.tour', { timeout: 8000 });
   s = await look(d.page);
   ok('Personal closes the question and the set-up walkthrough starts: Vdex carries on as it always did', !s.sheet && s.tour && s.space === null && !s.sw, s);
-  ok('…with the personal sections, and nothing of a team on the page but Account being on offer', s.tabs.join() === 'Bookings,Budget,Crew,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues' && await d.page.evaluate(() => !!window.vdexOrg && !window.vdexTeam && !document.querySelector('#orgSwitch, .org-row')), s.tabs);
+  ok('…with the personal sections, and nothing of a team on the page but Account being on offer', s.tabs.join() === 'Bookings,Budget,Contacts,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues' && await d.page.evaluate(() => !!window.vdexOrg && !window.vdexTeam && !document.querySelector('#orgSwitch, .org-row')), s.tabs);
   await openPage(d, { wait: '.tour' });
   await sleep(1200);
   s = await look(d.page);
@@ -306,7 +306,7 @@ async function startGroup(browser, org) {
   await d.page.waitForSelector('#orgSwitch', { timeout: 30000 }); await noSheet(d.page);
   s = await look(d.page);
   ok('when the connection is back the start is sent again by itself and the team opens: the switch is in the top bar with the team’s name', !!s.sw && s.sw.name === 'Harbour Films' && /"show":"team"/.test(s.space || '') && /Harbour Films is ready\./.test(s.toast), s);
-  ok('…the drum holds the team’s sections, with Team where Me stood', s.tabs.join() === 'Bookings,Crew,Equipment,Venues,Insurance,Team,Field,TC Notes,Settings', s.tabs);
+  ok('…the drum holds the team’s sections, with Team where Me stood', s.tabs.join() === 'Bookings,Contacts,Equipment,Venues,Insurance,Team,Field,TC Notes,Settings', s.tabs);
   r = await d.page.evaluate(() => ({ id: window.vdexTeam.id, name: window.vdexTeam.name, me: window.vdexTeam.me, members: window.vdexTeam.members().map(m => m.email + ' ' + m.role) }));
   ok('…the person is its admin, with every page, under the address they signed in with', r.me.role === 'admin' && r.me.pages.length === 7 && r.members.join() === 'ada.b@example.com admin' && /^t_/.test(r.id), r);
   const teams = d.requests.filter(q => /POST \/org\/teams$/.test(q)).length;
@@ -383,7 +383,7 @@ async function joinGroup(browser, org) {
   await dan.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await noSheet(dan.page);
   s = await look(dan.page);
   ok('Join: the admin’s open Vdex lets the device in, and the team opens on it', !!s.sw && /"show":"team"/.test(s.space || '') && /You are in .* now\./.test(s.toast), s);
-  ok('…its drum holds the pages this member was given, with Team, Field and Settings: no Equipment, Venues, Insurance or TC Notes', s.tabs.join() === 'Bookings,Crew,Team,Field,Settings', s.tabs);
+  ok('…its drum holds the pages this member was given, with Team, Field and Settings: no Equipment, Venues, Insurance or TC Notes', s.tabs.join() === 'Bookings,Contacts,Team,Field,Settings', s.tabs);
   ok('…the team’s booking is there', await hasBooking(dan, 'b1') === true);
   await tryFor(async () => (await look(dan.page)).sw.name === 'Tide Pictures', 15000);
   s = await look(dan.page);
@@ -402,7 +402,7 @@ async function joinGroup(browser, org) {
   await signIn(org, dan2, 'dan@example.com');
   await dan2.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await noSheet(dan2.page);
   s = await look(dan2.page);
-  ok('a second device of the same member signs in with the same address, needs no new invitation, and is let in by a device of the team that is open', !!s.sw && s.tabs.join() === 'Bookings,Crew,Team,Field,Settings' && await hasBooking(dan2, 'b1') === true, s);
+  ok('a second device of the same member signs in with the same address, needs no new invitation, and is let in by a device of the team that is open', !!s.sw && s.tabs.join() === 'Bookings,Contacts,Team,Field,Settings' && await hasBooking(dan2, 'b1') === true, s);
   r = await admin.page.evaluate(() => window.vdexTeam.member(window.vdexTeam.members().find(m => m.email === 'dan@example.com').mid).devices.length);
   ok('…the team’s directory shows the member with two devices', r === 2, r);
   await dan2.ctx.close();
@@ -434,7 +434,7 @@ async function joinGroup(browser, org) {
   await signIn(org, fay, 'fay@example.com');
   await fay.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await noSheet(fay.page);
   s = await look(fay.page);
-  ok('with the link the device is in at once, with the pages the invitation gave', !!s.sw && s.tabs.join() === 'Bookings,Crew,Equipment,Venues,Team,Field,Settings' && await hasBooking(fay, 'b1') === true, s);
+  ok('with the link the device is in at once, with the pages the invitation gave', !!s.sw && s.tabs.join() === 'Bookings,Contacts,Equipment,Venues,Team,Field,Settings' && await hasBooking(fay, 'b1') === true, s);
   // the link works once
   const again = await newDevice(browser, { at: 'index.html' + frag });
   await sheetIs(again.page, 'Join a team');
@@ -578,7 +578,7 @@ async function joinGroup(browser, org) {
 }
 
 /* ============================== d: the switch between "My Vdex" and the team ============================== */
-const MINE = 'Bookings,Budget,Crew,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues', ALL = 'Bookings,Crew,Equipment,Venues,Insurance,Team,Field,TC Notes,Settings';
+const MINE = 'Bookings,Budget,Contacts,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues', ALL = 'Bookings,Contacts,Equipment,Venues,Insurance,Team,Field,TC Notes,Settings';
 const where = d => d.page.evaluate(async () => { const s = await import('./js/store.js'), T = window.vdexTeam; return { ids: s.db.bookings.map(b => b.id).sort().join(), shown: s.spaceShown(), mine: s.personalDb().bookings.map(b => b.id).sort().join(), team: T ? T.team.db.bookings.map(b => b.id).sort().join() : null, focus: document.activeElement && document.activeElement.id, live: document.getElementById('sr-live') ? document.getElementById('sr-live').textContent : '', tab: localStorage.getItem('logi-tab'), teamTab: localStorage.getItem('logi-team-tab'), app: document.getElementById('app').innerText }; });
 const showSpace = (d, to) => d.page.evaluate(t => window.vdexTeam.show(t), to);
 const say = (d, room, text) => d.page.evaluate(async ([r, t]) => { const o = await import('./js/org/outbox.js'), T = window.vdexTeam; await o.message(T.team, { room: r === 'b1' ? T.roomOf({ id: 'b1' }) : r, text: t }); }, [room, text]);
@@ -742,15 +742,15 @@ async function switchGroup(browser, org) {
   // (the page's key comes from the admin's device at its next sync, and reaches the member's at theirs: the spec asks for both now)
   const pull = x => x.page.evaluate(() => window.vdexTeam.team._.sync.pull('test').catch(() => {}));
   await d.page.evaluate(m => window.vdexTeam.team.admin.pages(m, ['bookings', 'crew']), mid); await settle(d.page); await pull(d);
-  await tryFor(async () => { await pull(flo); return (await look(flo.page)).tabs.includes('Crew'); }, 15000);
+  await tryFor(async () => { await pull(flo); return (await look(flo.page)).tabs.includes('Contacts'); }, 15000);
   s = await look(flo.page);
-  ok('a page given to a member appears on their drum, and they stay on the section they were on', s.tabs.join() === 'Bookings,Crew,Team,Field,Settings' && s.page === 'bookings', s);
+  ok('a page given to a member appears on their drum, and they stay on the section they were on', s.tabs.join() === 'Bookings,Contacts,Team,Field,Settings' && s.page === 'bookings', s);
   await d.page.evaluate(m => window.vdexTeam.team.admin.pages(m, ['crew']), mid);
   await tryFor(async () => { await pull(flo); return !(await look(flo.page)).tabs.includes('Bookings'); }, 15000);
   s = await look(flo.page);
-  ok('a page taken away leaves their drum, and a member who was on it is put on Team', s.tabs.join() === 'Crew,Team,Field,Settings' && s.page === 'team', s);
+  ok('a page taken away leaves their drum, and a member who was on it is put on Team', s.tabs.join() === 'Contacts,Team,Field,Settings' && s.page === 'team', s);
   // A page given back while the member presses a button: the drum is made again after the press, not under it, so the
-  // pressed button stays and its click comes (here, "+ Add" on Crew opens its sheet).
+  // pressed button stays and its click comes (here, "+ Add" on Contacts opens its sheet).
   await flo.page.evaluate(() => window.logiGo('crew'));
   await flo.page.waitForSelector('#app button.btn.primary:text-is("+ Add")');
   const addAt = () => flo.page.evaluate(() => { const b = [...document.querySelectorAll('#app button')].find(x => x.textContent === '+ Add'); const q = b.getBoundingClientRect(); window.__add = b; return { x: q.x + q.width / 2, y: q.y + q.height / 2 }; });
@@ -770,7 +770,7 @@ async function switchGroup(browser, org) {
   await tryFor(async () => (await look(flo.page)).tabs.includes('Bookings'), 5000);
   await sleep(300);
   r = await sheetNow(); s = await look(flo.page);
-  ok('a page given while the member presses a button: the drum is made again once the press ends, not under it, so the click comes (its sheet opens) and the page is given', plain && !early && pullMs < 600 && pressed.kept && r === plain && s.tabs.join() === 'Bookings,Crew,Team,Field,Settings' && s.page === 'crew', { plain, early, pullMs, pressed, r, s: [s.tabs.join(), s.page] });
+  ok('a page given while the member presses a button: the drum is made again once the press ends, not under it, so the click comes (its sheet opens) and the page is given', plain && !early && pullMs < 600 && pressed.kept && r === plain && s.tabs.join() === 'Bookings,Contacts,Team,Field,Settings' && s.page === 'crew', { plain, early, pullMs, pressed, r, s: [s.tabs.join(), s.page] });
   await flo.page.keyboard.press('Escape'); await sleep(200);
 
   // --- the store closes the team by itself (the sample data, a restore): the shell follows ---
@@ -1160,7 +1160,7 @@ async function parts(browser, org) {
 // A start, a join or a leave can wait for the server while the person goes on using Vdex; when it ends, nothing they
 // are doing in their own Vdex may end up in the team, a screen never says something waits that does not, and "Stay in
 // the team" means it.
-const crewForm = async (page, name) => { await page.evaluate(() => window.logiGo('crew')); await sleep(600); await page.locator('#app button', { hasText: 'Add crew member' }).first().click(); await page.waitForSelector('.sheet input[data-key=name]'); await page.fill('.sheet input[data-key=name]', name); };
+const crewForm = async (page, name) => { await page.evaluate(() => window.logiGo('crew')); await sleep(600); await page.locator('#app button', { hasText: 'Add a contact' }).first().click(); await page.waitForSelector('.sheet input[data-key=name]'); await page.fill('.sheet input[data-key=name]', name); };
 const saveForm = async page => { await page.locator('.sheet').last().locator('button', { hasText: /^Save$/ }).first().click(); await sleep(800); };
 const crewIn = page => page.evaluate(async () => { const st = await import('./js/store.js'), T = window.vdexTeam; return { shown: st.spaceShown(), mine: st.personalDb().crew.map(c => c.name), team: T && T.team && T.team.db ? (T.team.db.crew || []).map(c => c.name) : [], sheets: [...document.querySelectorAll('.sheet')].map(x => x.getAttribute('aria-label')), typed: (document.querySelector('.sheet input[data-key=name]') || {}).value }; });
 const startsSent = d => d.requests.filter(q => q === 'POST /org/teams').length;
