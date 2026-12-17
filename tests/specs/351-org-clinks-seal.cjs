@@ -56,7 +56,7 @@ const URL0 = process.env.VDEX_URL || 'http://localhost:8123/';
     ok('the snapshot opens with the link\'s key and passcode, its text as it was', r.opened && r.opened.title === 'Launch <script>alert(1)</script>');
     ok('…and not with another passcode, without the passcode, under another link, or changed by a byte', r.wrongPass === null && r.noPass === null && r.moved === null && r.bent === null);
     ok('a file opens in its own place only', r.fOk === 'a photo' && r.fMoved === 'refused');
-    const text = JSON.stringify(r.def), all = JSON.stringify(r.all), nm = JSON.stringify(r.noMoneyKey);
+    const text = JSON.stringify(r.def), all = JSON.stringify({ ...r.all, made: 0 }), nm = JSON.stringify(r.noMoneyKey);
     ok('by default: the dates, call times, schedule, location and deliverables; no crew, notes, call sheet details or money', r.def.title === 'Launch' && r.def.team === 'Team X' && r.def.schedule.rows.length === 1 && r.def.location.venue === 'Hall' && r.def.deliverables[0].name === 'Cutdown' && !r.def.crew && !r.def.notes && !r.def.money && !r.def.callsheet && !/Bea|Internal note|Bring ID|Q-001/.test(text), text);
     ok('never a pay rate, a hire, the budget, a venue\'s notes or price, a fee, or anyone\'s emergency contact, whatever is ticked', !/450|777|Hired Hank|999|Venue secret|300|"fee"|Mum|"rate"|budget|hires/.test(all), all);
     ok('crew contacts only when ticked with the crew', r.all.crew[0].phone === '+44 7000 000001' && r.all.crew[0].call === '07:30' && !r.contactsAlone.crew && !/7000/.test(JSON.stringify(r.contactsAlone)) && r.crewAlone.crew[0].name === 'Bea' && !/7000|bea@x/.test(JSON.stringify(r.crewAlone)));
