@@ -31,6 +31,7 @@ import { freelancerMay, fownForget, fownGive, FOWN_MAX } from './fown.mjs'; // w
 import { feedOps, feedForget } from './feeds.mjs'; // a person's own calendar feed (B4c, idea 17)
 import { clinkOps, clinkForget } from './clinks.mjs'; // client share links (B5a, idea 18)
 import { LOCK_READS, lockOf, lockRule, lockAt } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
+import { lockwordOps, lockwordForget } from './lockword.mjs'; // a freelancer's or guest's word on their lock (B5d)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -586,6 +587,7 @@ export class Team {
           // the admin's device); a freelancer made anything else no longer needs rows (fown.mjs).
           if (m.role !== 'freelancer' && nm.role === 'freelancer' && Array.isArray(b.own)) { const ks = b.own.filter(k => typeof k === 'string' && B22.test(k)).slice(0, FOWN_MAX); tx.push(() => { for (const k of ks) if (this.one("SELECT ver FROM recs WHERE s = 'team' AND k = ?", k)) fownGive(this, k, body.mid); }); }
           if (m.role === 'freelancer' && nm.role !== 'freelancer') tx.push(() => fownForget(this, body.mid));
+          if ((m.role === 'freelancer' || m.role === 'guest') && nm.role !== 'freelancer' && nm.role !== 'guest') tx.push(() => lockwordForget(this, { mid: body.mid })); // (their word on their lock is in their own dev: record from now on: B5d, lockword.mjs)
           after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again with its new grants
         } else if (op === 'rotate') {
           // A key that is not due is the admin's choice: so many a day (each is a wrap for every holder, kept for good).
@@ -658,7 +660,7 @@ export class Team {
     this.sql.exec('DELETE FROM wraps WHERE did = ?', 'link:' + mid); this.wrapsMoved();
     if (!joined) { this.sql.exec('DELETE FROM joins WHERE mid = ?', mid); this.dropShares(mid); }
   }
-  dropDevice(did, n) { this.sql.exec('DELETE FROM wraps WHERE did = ?', did); this.wrapsMoved(); this.sql.exec('UPDATE devs SET out = ? WHERE did = ?', n, did); }
+  dropDevice(did, n) { this.sql.exec('DELETE FROM wraps WHERE did = ?', did); this.wrapsMoved(); this.sql.exec('UPDATE devs SET out = ? WHERE did = ?', n, did); lockwordForget(this, { did }); }   // (its word on its lock goes with it: B5d, lockword.mjs)
 
   /* ----------------------------------------------- invitations ----------------------------------------------- */
   // POST /t/:t/invite/prepare: an address → its hash, or why it cannot be invited, each with a code of its own (PPL-10).
@@ -936,6 +938,7 @@ export class Team {
         this.sql.exec('INSERT OR REPLACE INTO recs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', it.s, it.k, it.ver, it.e, it.f, ct.length, c, t, ct);
         if (me.admin && it.s === 'team' && it.floor !== undefined && it.floor !== floor) { floor = this.fl = it.floor; this.put('floor', floor || null); } // (an admin's team:main names the level its rule needs: §15.15)
         if (me.admin && it.s === 'team' && it.lock !== undefined) { const r = lockRule(it.lock); if (r) r.at = lockAt(this.lockNow(), r, t); if (r && !this.lockNow()) locked = true; this.lk = r; this.put('lock', r); } // (an admin's team:main names the device lock rule: B5d, §15.21; its day of grace from the server's clock as it first takes a stricter one, B5d review)
+        if (me.admin && it.s === 'team' && it.lock !== undefined && !lockRule(it.lock)) lockwordForget(this); // (the rule off: every freelancer's and guest's word on their lock goes, B5d: lockword.mjs)
         if (me.admin && it.s === 'team' && typeof it.own === 'string' && me.st.members[it.own] && me.st.members[it.own].role === 'freelancer' && me.st.members[it.own].state !== 'gone') fownGive(this, it.k, it.own); // (an admin's write of a freelancer's days: theirs, B4b review)
         delta += ct.length - (cur ? cur.size : 0); scopes.add(it.s);
         if (it.s === 'bookings' && (it.f & 1)) clinkGone.push('b.' + it.k); // (a booking deleted: its client links go, B5a)
@@ -1239,6 +1242,7 @@ export class Team {
     this.actForget(); // the activity log (activity.mjs)
     feedForget(this); // every calendar feed (B4c: feeds.mjs)
     clinkForget(this); // every client link (B5a: clinks.mjs; their files went with the prefix)
+    lockwordForget(this); // every freelancer's and guest's word on their lock (B5d: lockword.mjs)
     this.unitForget(); // its shoot days' shares (B5b: unit.mjs)
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
@@ -1390,3 +1394,4 @@ Object.assign(Team.prototype, digestOps);
 Object.assign(Team.prototype, actOps);
 Object.assign(Team.prototype, feedOps); // (B4c: feeds.mjs)
 Object.assign(Team.prototype, clinkOps); // (B5a: clinks.mjs)
+Object.assign(Team.prototype, lockwordOps); // (B5d: lockword.mjs)

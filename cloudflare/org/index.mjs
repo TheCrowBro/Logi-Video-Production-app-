@@ -118,6 +118,7 @@ const TEAM_OPS = {
   activity: { op: 'activity', q: ['before', 'limit'] }, // (B2: activity.mjs)
   feed: { op: 'feed' }, // (B4c: feeds.mjs)
   clinks: { op: 'clinks' }, // (B5a: clinks.mjs)
+  lockword: { op: 'lockword' }, // (B5d: lockword.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');

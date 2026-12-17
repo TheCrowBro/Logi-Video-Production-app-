@@ -74,6 +74,7 @@ export const ROUTES = freeze({
   end: '/t/:t/end',                     // POST  admin: delete the team
   feed: '/t/:t/feed',                   // GET   this member's calendar feed: on or off; POST { do: 'on' | 'renew' | 'put' | 'off' } (B4c, idea 17)
   cal: '/cal/:t/:k',                    // GET   a member's calendar feed, for a calendar app: text the member's own device wrote, by its secret address (B4c)
+  lockword: '/t/:t/lockword',           // GET   the words of freelancers' and guests' devices on their lock (admins: all; theirs: their own); POST { box } | { box: null } (B5d)
   clinks: '/t/:t/clinks',               // GET   the team's client links (admins: all; others: their own); POST { do: 'make' | 'put' | 'revoke' } (B5a, idea 18)
   clinkFile: '/t/:t/clinks/:cid/:i',   // PUT   one file of a client link, sealed under the link's key on the maker's device (B5a)
   client: '/c/:t/:cid',                 // GET   a client link's sealed snapshot, for the client page (X-Vdex-Proof: proof the link's key is held; B5a)
@@ -589,7 +590,9 @@ export const actKeyOk = a => !!a && typeof a === 'object' && Number.isSafeIntege
 // The server cannot see a device's lock: Vdex keeps to the rule on every device that runs a current Vdex, which a
 // modified client need not do (§15.21).
 export const LOCK_READS = 8;
-export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60 });
+export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60, wordChars: 1024, wordsDay: 24 });
+// (wordChars, wordsDay: a freelancer's or guest's word on their lock, kept by the server (cloudflare/org/lockword.mjs): the
+// longest sealed box, and how many words a person may give in a day, all their devices together.)
 // The rule as given, made whole: { on, max, pin, bio, at }, or null for what is not one. lockRule: the rule while it is on.
 export const lockOf = v => {
   if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.on !== 'boolean') return null;
