@@ -47,6 +47,19 @@ const stir = d => d.page.evaluate(async () => { for (let i = 0; i < 3; i++) { O.
     await a.page.evaluate(async () => { if (O.store.spaceShown() !== O.team.id) await O.shell.show('team'); O.store.update(d => { d.bookings.push({ id: 'late1', title: 'AFTER-CLOSE shoot', date: '2030-06-01', status: 'Quoted', crew: [], gear: [], kits: [], updatedAt: Date.now() }); }); await O.settle(); });
     const still = await b.page.evaluate(async () => { const live = await import('./js/org/live.js'); await O.sync.pull(O.team).catch(() => {}); await new Promise(r => setTimeout(r, 300)); return { live: live.state(), got: O.team._.ridKey.has('booking:late1') }; });
     ok('while the team is closed here, its live connection is off and a pull brings nothing new from the team', still.live === 'off' && still.got === false, still);
+    // Nor does anything go from it (B5 joint review): the client links it keeps up to date (B5a's watcher) and its
+    // calendar feed (B4c's) wait until the team opens again.
+    const sent = [], onReq = r => { if (/\/org\/t\/[^/]+\/(clinks|feed)(\/|\?|$)/.test(r.url())) sent.push(r.method() + ' ' + r.url().replace(/^.*\/org\//, '')); };
+    b.page.on('request', onReq);
+    await b.page.evaluate(async () => {
+      localStorage.setItem('vdex-org-clinks:' + O.team.tid, '1'); localStorage.setItem('vdex-org-feed:' + O.team.tid, JSON.stringify({ k: 'k'.repeat(43), fields: {}, hash: '', at: 0 }));
+      const c = await import('./js/org/clinks.js'), f = await import('./js/org/feed.js');
+      O.stopW = [c.watch(O.team, () => O.store.db), f.watch(O.team)]; O.team._.emit('change', { log: true }); O.team._.emit('sync', {});
+    });
+    await sleep(7000);
+    b.page.off('request', onReq);
+    await b.page.evaluate(() => { O.stopW.forEach(f => f()); localStorage.removeItem('vdex-org-clinks:' + O.team.tid); localStorage.removeItem('vdex-org-feed:' + O.team.tid); });
+    ok('…and nothing goes from it: neither the client links it keeps up to date nor its calendar feed is asked for or written', sent.length === 0, sent);
 
     // While the sheet is open, pulls and changes do not stack more of it.
     await stir(b); await sleep(1200);

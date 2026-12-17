@@ -150,6 +150,13 @@ const ph = proof => b64(crypto.createHash('sha256').update('vdex-org client proo
     const frozenMake = await dee.api('POST', T + '/clinks', link({ room: fresh() }).body), frozenRead = await read(R, R.proof, '10.71.0.1'), frozenRevoke = await dee.api('GET', T + '/clinks');
     ok('a read-only team: no link made or written, but its links are still served (frozen)', frozenMake.status === 402 && frozenRead.status === 200 && frozenRevoke.status === 200, J([frozenMake, frozenRead.status]));
     await org.hooks({ reset: true });
+    // The device lock rule (B5d) keeps an older Vdex out of the team's data; the client page is no device of the team
+    // and says nothing of what it reads, so a link is served while the rule is on (B5 joint review).
+    const LR = org.K.proto.LOCK_READS; ada.reads = LR;
+    const lockOn = await ada.push('team:main', { id: 'main', name: 'Links team' }, { lock: { on: true, max: 5, pin: 6, bio: 'any', at: org.now() } });
+    const lockedOld = await dee.api('GET', T + '/clinks'), lockedRead = await read(R, R.proof, '10.71.0.4');
+    const lockOff = await ada.push('team:main', { id: 'main', name: 'Links team' }, { lock: { on: false } }); delete ada.reads;
+    ok('while the team\'s device lock rule is on, a device that does not say it reads it is kept out, but the client page still opens a link', lockOn.result && lockOn.result.ok === true && lockedOld.status === 426 && lockedRead.status === 200 && lockOff.result && lockOff.result.ok === true, J([lockOn.result, lockedOld.status, lockedRead.status, lockOff.result]));
     await org.skew(3 * 86400e3); for (const p of [ada, bea, cy, dee]) await p.signIn('join');
     const ended = await read(E, E.proof, '10.71.0.2');
     ok('a link past its end is not served, and goes', ended.status === 404 && !(await ada.api('GET', T + '/clinks')).body.links.some(l => l.cid === E.cid), ended.status);
