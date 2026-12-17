@@ -54,19 +54,27 @@ const handlers = {
   async chooseFolder() {
     const f = await pickFolder(); if (!f) return { canceled: true };
     // Not inside the app's own install folder (replaced at each update) nor the temporary folder (emptied by Windows).
-    if (inside(f, path.dirname(app.getPath('exe'))) || (!TEST && inside(f, os.tmpdir()))) return { error: 'That folder is cleared by Windows or by updates. Choose one in Documents, or another folder that is backed up.' };
+    if (inside(f, path.dirname(app.getPath('exe'))) || (!TEST && inside(f, os.tmpdir()))) return { error: 'That folder is cleared by Windows or by updates. Choose a folder of your own, such as C:\\Users\\<you>\\Vdex Buyers.' };
+    const sync = store.syncedFolder(f);
+    if (sync) return { error: `That folder is in ${sync}, which copies it online. Buyers' details stay on this PC only: choose a folder outside ${sync}, such as C:\\Users\\<you>\\Vdex Buyers, and back it up to a USB drive you keep safe.` };
     fs.mkdirSync(f, { recursive: true });
     saveSettings({ folder: f });
     return { folder: f, bookExists: fs.existsSync(path.join(f, store.BOOK)) };
   },
   readBook: () => (folder() ? store.readBook(fs, folder()) : null),
-  writeBook: (text, stamp) => {
+  // Throws when the disk refuses (full, or the file held by another program): the window says so and keeps the change.
+  writeBook: (text, stamp, opts) => {
     if (!folder()) return { error: 'no-folder' };
     if (!str(text, 200e6) || !str(stamp, 100)) return { error: 'bad' };
     if (!/^\{"type":"vdex-buyers-book"/.test(text)) return { error: 'bad' }; // only ever an encrypted book
-    return store.saveBook(fs, folder(), text, stamp);
+    return store.saveBook(fs, folder(), text, stamp, Date.now(), !!(opts && opts.force === true));
   },
   backups: () => (folder() ? store.listBackups(fs, folder()) : []),
+  // The copies, by name only: read, rewritten (only ever as an encrypted book) or removed, for a deletion at a person's
+  // request, which takes them out of every copy too.
+  readBackup: name => (folder() && str(name, 100) ? store.readBackup(fs, folder(), name) : null),
+  replaceBackup: (name, text) => (folder() && str(name, 100) && str(text, 200e6) && /^\{"type":"vdex-buyers-book"/.test(text) ? store.replaceBackup(fs, folder(), name, text) : false),
+  deleteBackup: name => (folder() && str(name, 100) ? store.deleteBackup(fs, folder(), name) : false),
   restoreBackup: (name, stamp) => (folder() && str(name, 100) && str(stamp, 100) ? store.restoreBackup(fs, folder(), name, stamp) : { error: 'bad' }),
   async chooseKeyFile() {
     const f = await pickFile('Your licence key file (vdex-licence-key-1.json)', [{ name: 'Vdex licence key', extensions: ['json'] }], 'key.json');
@@ -87,7 +95,9 @@ const handlers = {
     if (!str(name, 100) || !/^[\w .-]+\.csv$/.test(name) || !str(text, 200e6)) return { error: 'bad' };
     let f;
     if (TEST) f = path.join(TEST, 'export-' + name);
-    else { const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'CSV', extensions: ['csv'] }] }); if (r.canceled || !r.filePath) return { canceled: true }; f = r.filePath; }
+    else { const r = await dialog.showSaveDialog(win, { defaultPath: path.join(folder() || app.getPath('documents'), name), filters: [{ name: 'CSV', extensions: ['csv'] }] }); if (r.canceled || !r.filePath) return { canceled: true }; f = r.filePath; }
+    const sync = store.syncedFolder(f); // an export is not encrypted: never into a folder that is copied online
+    if (sync) return { error: `That folder is in ${sync}, which copies it online. Save the export outside ${sync} (your book's folder is a good place).` };
     fs.writeFileSync(f, text, 'utf8');
     return { saved: path.basename(f) };
   },
@@ -115,7 +125,14 @@ for (const [name, fn] of Object.entries(handlers)) {
     return fn(...args);
   });
 }
-ipcMain.on('buyers:flushed', e => { if (win && e.sender === win.webContents) { flushed = true; win.close(); } });
+// The page's last save done. If it failed, the owner is asked before the change is lost with the window.
+let closeTimer = null;
+ipcMain.on('buyers:flushed', (e, saved) => {
+  if (!win || e.sender !== win.webContents) return;
+  clearTimeout(closeTimer);
+  if (saved === false && !TEST && dialog.showMessageBoxSync(win, { type: 'warning', title: 'Vdex Buyers', message: 'Your last change is not saved.', detail: 'The book could not be written (see the red note in the window). Close anyway and lose that change?', buttons: ['Stay open', 'Close and lose it'], defaultId: 0, cancelId: 0 }) === 0) return;
+  flushed = true; win.close();
+});
 
 /* ------------------------------ locked down ------------------------------ */
 function lockDown() {
@@ -154,7 +171,7 @@ function open() {
   win.on('close', e => {
     if (flushed || win.webContents.isDestroyed()) return;
     e.preventDefault(); win.webContents.send('buyers:flush');
-    setTimeout(() => { flushed = true; if (win && !win.isDestroyed()) win.close(); }, 5000);
+    closeTimer = setTimeout(() => { flushed = true; if (win && !win.isDestroyed()) win.close(); }, 5000);
   });
   win.on('closed', () => { win = null; });
   win.loadFile(path.join(APP_DIR, 'index.html'));

@@ -1,7 +1,9 @@
 // Vdex Buyers: the book's file on disk (main process). Every change is saved at once: written to a temporary file,
 // flushed, then renamed over the book, so a crash or a power cut leaves either the old book or the new one, never half
-// of one. Before a save, a dated copy goes into backups/ if the newest is more than an hour old (the newest 30 are
-// kept). A book changed by something else since it was read (a restored backup, a sync program, a second copy of the
+// of one (and a write that fails leaves no temporary file). Before a save, a dated copy goes into backups/ if the newest
+// is more than an hour old, or always before a big change (an import, Match with the shop, Check all, a deletion). The
+// newest 30 copies are kept, and also the newest copy of each of the last 30 days, so a mistake noticed weeks later still
+// has a copy from before it. A book changed by something else since it was read (a restored backup, a sync program, a second copy of the
 // app) is never overwritten: the save is refused and the app reads it again.
 //
 // Each function takes the file system as its first argument (Node's fs), so the specs can watch what it does.
@@ -30,7 +32,13 @@ function listBackups(fs, folder) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter(n => BACKUP.test(n)).map(name => ({ name, at: timeOf(name) })).sort((a, b) => b.at - a.at);
 }
-// A copy of the book as it is now, if the newest copy is over an hour old (or `force`); then only the newest 30 stay.
+// Which copies stay: the newest KEEP, and the newest of each of the last KEEP days (UTC) that have a copy.
+function kept(list) {
+  const keep = new Set(list.slice(0, KEEP).map(b => b.name)), days = new Set();
+  for (const b of list) { const day = b.name.slice(12, 22); if (days.size >= KEEP) break; if (!days.has(day)) { days.add(day); keep.add(b.name); } }
+  return keep;
+}
+// A copy of the book as it is now, if the newest copy is over an hour old (or `force`); then the rest are let go.
 function backup(fs, folder, now = Date.now(), force = false) {
   const file = path.join(folder, BOOK);
   if (!fs.existsSync(file)) return null;
@@ -41,23 +49,27 @@ function backup(fs, folder, now = Date.now(), force = false) {
   let t = now; while (list.some(b => b.name === backupName(t))) t += 1000; // two copies in one second keep both
   const name = backupName(t);
   fs.copyFileSync(file, path.join(dir, name));
-  for (const old of listBackups(fs, folder).slice(KEEP)) fs.unlinkSync(path.join(dir, old.name));
+  const all = listBackups(fs, folder), keep = kept(all);
+  for (const old of all) if (!keep.has(old.name)) fs.unlinkSync(path.join(dir, old.name));
   return name;
 }
-function writeAtomic(fs, folder, text) {
-  const file = path.join(folder, BOOK), tmp = file + '.tmp';
-  const fd = fs.openSync(tmp, 'w');
-  try { fs.writeSync(fd, Buffer.from(text, 'utf8')); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  fs.renameSync(tmp, file);
+function writeAtomic(fs, folder, text, file = path.join(folder, BOOK)) {
+  const tmp = file + '.tmp';
+  try {
+    const fd = fs.openSync(tmp, 'w');
+    try { fs.writeSync(fd, Buffer.from(text, 'utf8')); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+  } catch (e) { try { fs.unlinkSync(tmp); } catch { /* not made, or already gone */ } throw e; } // a full disk, or Windows refusing the rename
   try { const d = fs.openSync(folder, 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* folders cannot be flushed on Windows */ }
   return stampOf(fs, file);
 }
-// Saves the book. `stamp` is what readBook (or the last save) gave: 'none' for a new book.
-function saveBook(fs, folder, text, stamp, now = Date.now()) {
+// Saves the book. `stamp` is what readBook (or the last save) gave: 'none' for a new book. `force`: a copy first, always.
+// Throws when the disk refuses (the window shows it and keeps the change).
+function saveBook(fs, folder, text, stamp, now = Date.now(), force = false) {
   if (typeof text !== 'string' || !text) return { error: 'empty' };
   if (stampOf(fs, path.join(folder, BOOK)) !== stamp) return { error: 'changed' };
   fs.mkdirSync(folder, { recursive: true });
-  const made = backup(fs, folder, now);
+  const made = backup(fs, folder, now, !!force);
   return { stamp: writeAtomic(fs, folder, text), backup: made };
 }
 // Puts a backup in the book's place, after keeping a copy of the book as it is now.
@@ -71,4 +83,25 @@ function restoreBackup(fs, folder, name, stamp, now = Date.now()) {
   return { stamp: writeAtomic(fs, folder, text), backup: kept };
 }
 
-module.exports = { BOOK, KEEP, HOUR, readBook, saveBook, backup, listBackups, restoreBackup, stampOf, backupName };
+// One copy, by its name only (never a path): read, rewritten in place (a deletion at a person's request), or removed.
+function backupFile(folder, name) { if (!BACKUP.test(String(name))) throw new Error('bad-name'); return path.join(folder, 'backups', name); }
+const readBackup = (fs, folder, name) => fs.readFileSync(backupFile(folder, name), 'utf8');
+function replaceBackup(fs, folder, name, text) { const f = backupFile(folder, name); if (!fs.existsSync(f)) throw new Error('missing'); writeAtomic(fs, folder, text, f); return true; }
+function deleteBackup(fs, folder, name) { const f = backupFile(folder, name); if (fs.existsSync(f)) fs.unlinkSync(f); return true; }
+
+// The sync program a folder is in ('' for none): inside the folder Windows names for OneDrive, or under a folder named
+// as OneDrive, Dropbox, Google Drive or iCloud Drive name theirs. Such a folder is copied online, so the book and its
+// exports are not kept there (the privacy policy says the record is not put online).
+const SYNCED = [[/^onedrive( - .+)?$/i, 'OneDrive'], [/^dropbox( \(.+\))?$/i, 'Dropbox'], [/^(google drive|my drive)$/i, 'Google Drive'], [/^icloud ?drive$/i, 'iCloud Drive']];
+function syncedFolder(p, env = process.env, P = path) {
+  const full = P.resolve(String(p || ''));
+  for (const k of ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial']) {
+    const root = env[k]; if (typeof root !== 'string' || !root) continue;
+    const r = P.relative(P.resolve(root).toLowerCase(), full.toLowerCase());
+    if (r === '' || (!r.startsWith('..') && !P.isAbsolute(r))) return 'OneDrive';
+  }
+  for (const part of full.split(/[\\/]+/)) for (const [re, name] of SYNCED) if (re.test(part)) return name;
+  return '';
+}
+
+module.exports = { syncedFolder, BOOK, KEEP, HOUR, readBook, saveBook, backup, listBackups, restoreBackup, stampOf, backupName, readBackup, replaceBackup, deleteBackup };

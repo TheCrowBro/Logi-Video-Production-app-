@@ -23,6 +23,14 @@
       "app/**"
     ],
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "publish": null,
     "win": {
       "icon": "build/icon.png",
@@ -38,7 +46,7 @@
     },
     "nsis": {
       "oneClick": true,
-      "perMachine": false,
+      "perMachine": true,
       "createStartMenuShortcut": true,
       "createDesktopShortcut": false,
       "shortcutName": "Vdex Buyers",

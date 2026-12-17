@@ -1,6 +1,6 @@
 // Vdex Buyers: the window. Everything shown is put in with textContent or as new elements, never as HTML, because
 // names and descriptions come from Stripe, Google and the buyers themselves. Every change is saved straight away.
-/* global Book, Import, Admin, Codes, VDEX_KEYS */
+/* global Book, Import, Admin, Codes, VDEX_KEYS, Saver */
 (() => {
   'use strict';
   const api = window.buyers;
@@ -28,29 +28,39 @@
   document.querySelectorAll('button.close').forEach(b => b.addEventListener('click', () => show('book')));
 
   /* ------------------------------ saving ------------------------------ */
-  // Every change: sealed with a new IV and written over the book at once (one write at a time, in order).
-  let saving = Promise.resolve(), timer = null;
-  function save() {
-    clearTimeout(timer);
-    return new Promise(res => { timer = setTimeout(() => { saving = saving.then(writeNow).then(res, res); }, 300); });
-  }
-  async function writeNow() {
+  // Every change: sealed with a new IV and written over the book at once (one write at a time, in order; saver.js). A
+  // save that fails is shown in red until a save works, and the change stays in this window: it is saved with the next
+  // change, or with "Try saving again".
+  const notSaved = e => {
+    const box = $('save-error');
+    if (!e) { box.hidden = true; return; }
+    $('save-error-why').textContent = `Your last change is NOT saved: ${e.message}. It is kept in this window. Check the folder (${state && state.folder}) is there and the disk has room, then press Try saving again.`;
+    box.hidden = false;
+  };
+  async function writeNow({ force = false } = {}) {
     if (!book || !lock) return;
     book.saved = Date.now();
-    const r = await api.writeBook(await Book.seal(lock, book), stamp);
+    let r;
+    try { r = await api.writeBook(await Book.seal(lock, book), stamp, { force }); } catch (e) { throw new Error('the computer refused to write the file (' + String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') + ')'); }
     if (r && r.stamp) { stamp = r.stamp; say(`Saved ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} to ${state.folder}`); return; }
     if (r && r.error === 'changed') {
       // Changed on disk by something else (a restored backup, a sync program): read it again rather than overwrite it.
       const now = await api.readBook();
+      if (!now) throw new Error('the book file is missing from its folder (was the folder moved or deleted, or is it a cloud folder that is offline?)');
       book = await Book.reopen(now.text, lock); stamp = now.stamp; draw();
-      say('The book was changed outside Vdex Buyers, so it has been read again. Your last change was not saved: please make it again.', true);
-      return;
+      throw new Error('the book was changed outside Vdex Buyers, so it has been read again; please make your last change again');
     }
-    say('Could not save the book: ' + ((r && r.error) || 'unknown error') + '. Check the folder is still there.', true);
+    throw new Error((r && r.error) === 'no-folder' ? 'no folder is chosen for the book' : 'the file could not be written (' + ((r && r.error) || 'unknown error') + ')');
   }
-  const flush = async () => { if (timer) { clearTimeout(timer); timer = null; saving = saving.then(writeNow); } await saving; };
+  const saver = Saver.create({ write: writeNow, report: notSaved });
+  const save = opts => saver.save(opts);
+  const flush = () => saver.flush();
+  $('save-retry').onclick = async () => { save(); if (await flush()) say('Saved.'); };
   api.onFlush(flush);
-  const changed = () => { draw(); return save(); };
+  const changed = opts => { draw(); return save(opts); };
+  // Before a big change (an import, Match with the shop, Check all, a deletion): what is waiting is saved now, so the
+  // change's own save keeps a copy of the book from just before it.
+  const before = async () => { if (!(await flush())) throw new Error('Your last change is not saved yet (see the red note). Fix that first.'); };
 
   /* ------------------------------ starting ------------------------------ */
   async function start() {
@@ -108,7 +118,9 @@
   let idleTimer = null;
   function idle() { clearTimeout(idleTimer); idleTimer = setTimeout(lockNow, IDLE); }
   ['mousemove', 'keydown', 'mousedown', 'wheel'].forEach(t => window.addEventListener(t, () => { if (book) idle(); }, { passive: true }));
-  async function lockNow() { await flush(); book = null; lock = null; key = null; admin = null; selected = ''; clearTimeout(idleTimer); $('detail').replaceChildren(); start(); say('Locked.'); }
+  async function lockNow() {
+    if (!(await flush())) { idle(); say('Not locked: your last change is not saved, and locking would lose it. See the red note.', true); return; }
+    notSaved(null); book = null; lock = null; key = null; admin = null; selected = ''; clearTimeout(idleTimer); $('detail').replaceChildren(); start(); say('Locked.'); }
   $('b-lock').onclick = lockNow;
 
   /* ------------------------------ the list ------------------------------ */
@@ -168,21 +180,41 @@
     const pid = r.ids.price || r.ids.product;
     if (r.source === 'team' && pid) { const i = h('input', { value: book.labels[pid] || '', placeholder: 'e.g. Team licence, Extra seats, Storage add-on' }); label = h('label', {}, `Name this price (${pid})`, i, B('Save', () => { book.labels[pid] = i.value.trim(); for (const x of book.records) if ((x.ids.price || x.ids.product) === pid && !(x.edited || []).includes('label')) x.label = i.value.trim() || x.label; changed(); })); }
     const forget = h('details', {}, h('summary', {}, 'Delete this person\'s records (a privacy request)'),
-      h('p', {}, 'This deletes what the licence server holds for their email address (their sign-ins and device list) and every record with that address in this book. Their order stays in Stripe, as the law requires.'),
+      h('p', {}, 'This deletes every record with their email address in this book and in its backup copies, and what the licence server holds for the address (their sign-ins and device list). Their order stays in Stripe, as the law requires. The server part needs your deletion secret; without it, or if the server cannot be reached, the book part is still done and you are told what is left.'),
       (() => { const s = h('input', { type: 'password', placeholder: 'Your deletion secret (FORGET_SECRET)', autocomplete: 'off', 'aria-label': 'Deletion secret' });
         return h('div', {}, s, B('Delete', () => act('Deleting', async () => {
           if (!r.email) throw new Error('This record has no email address.');
-          if (!confirm(`Delete everything about ${r.name || r.email} (${r.email}), on the licence server and in this book?`)) return;
-          const a = await Admin.create({ post: api.post, Codes, key: null }).forget(r.email, s.value.trim()); s.value = '';
-          if (!a.ok) throw new Error(a.message);
-          const n = await Book.forget(book, r.email); selected = ''; await changed();
-          return `Deleted: ${n} record${n === 1 ? '' : 's'} removed from the book; the server had ${a.licences || 0} licence${a.licences === 1 ? '' : 's'} linked to the address. A note of scrambled order numbers is kept so a later import does not bring them back. Their order stays in Stripe.`;
+          const email = r.email, who = r.name || r.email, secret = s.value.trim(); s.value = '';
+          if (!confirm(`Delete everything about ${who} (${email}), in this book, its backups and on the licence server?`)) return;
+          // The server part first; whatever it answers, the book part is done.
+          const a = secret ? await Admin.create({ post: api.post, Codes, key: null }).forget(email, secret) : { ok: false, message: 'no deletion secret was typed' };
+          await before();
+          const n = await Book.forget(book, email); selected = '';
+          if (!(await changed())) throw new Error('The book could not be saved, so nothing was deleted from its backups yet. See the red note, then delete again.');
+          const copies = await cleanBackups();
+          const server = a.ok ? `the server had ${a.licences || 0} licence${a.licences === 1 ? '' : 's'} linked to the address` : `the licence server part was NOT done (${a.message}): do it later on the generator page, "Delete this address's records"`;
+          say(`Deleted: ${n} record${n === 1 ? '' : 's'} removed from the book and from ${copies} backup cop${copies === 1 ? 'y' : 'ies'}; ${server}. Their order stays in Stripe. Delete any CSV exports you made before today.`, !a.ok);
+          return '';
         }), 'danger')); })());
     box.replaceChildren(h('h2', {}, r.name || r.email || r.description || 'Record'), dl,
       r.code ? h('textarea', { class: 'code', rows: 4, readOnly: true, value: r.code, 'aria-label': 'Licence code' }) : null,
       actions, label, note, edits, forget,
       h('h2', {}, 'History'), h('ul', { class: 'history' }, ...[...(r.history || [])].reverse().map(x => h('li', {}, `${new Date(x.at).toLocaleString()}: ${x.what}`)),
         ...[...(r.mails || [])].reverse().map(m => h('li', {}, `${new Date(m.at).toLocaleString()}: emailed (${m.kind}, ${m.how === 'server' ? 'from the licence address' : 'your email program'})`))));
+  }
+
+  // After a deletion at a person's request: each backup copy is opened with the book's lock, the person taken out and the
+  // copy sealed again in place. A copy that cannot be opened with this lock (an older book's) is removed: it cannot be
+  // cleaned. How many copies held the person.
+  async function cleanBackups() {
+    let n = 0;
+    for (const b of await api.backups()) {
+      let copy = null;
+      try { copy = await Book.reopen(await api.readBackup(b.name), lock); } catch { copy = null; }
+      if (!copy) { await api.deleteBackup(b.name); n++; continue; }
+      if (await Book.applyForgotten(copy, book)) { await api.replaceBackup(b.name, await Book.seal(lock, copy)); n++; }
+    }
+    return n;
   }
 
   // Emails a code: from the licence address through the server, or, while the server cannot send, from the owner's own
@@ -232,10 +264,11 @@
     try {
       const f = await api.openImport(); if (f.canceled) return;
       if (f.error) throw new Error(f.error);
-      const p = await Import.parse(f.text, { labels: book.labels, verify: c => Codes.verifyCode(c, { keys: KEYS() }) });
+      const p = await Import.parse(f.text, { labels: book.labels, links: book.settings.links || [], verify: c => Codes.verifyCode(c, { keys: KEYS() }) });
+      await before();
       const m = await Book.merge(book, p.rows, { file: f.name, kind: p.kind });
       book.imports[book.imports.length - 1].unread = p.report.unread;
-      await changed();
+      await changed({ force: true }); // with a copy of the book from just before the import
       const skipped = [...p.report.skipped, ...m.skipped];
       $('r-title').textContent = `${p.name}: ${f.name}`;
       $('r-lines').replaceChildren(
@@ -254,8 +287,9 @@
     say('Asking the shop for its orders…');
     const a = await admin.orders(n => say(`Asking the shop for its orders… ${n} so far`));
     if (!a.ok) { say(a.message, true); return; }
+    try { await before(); } catch (e) { say(e.message, true); return; }
     const m = await Book.matchOrders(book, a.orders);
-    await changed(); show('book');
+    await changed({ force: true }); show('book');
     say(`The shop has ${a.orders.length} orders: ${m.matched} matched to the book, ${m.added} added${m.skipped ? `, ${m.skipped} left out (deleted at the person's request)` : ''}.`);
   }
   $('b-match').onclick = matchShop; $('r-match').onclick = matchShop;
@@ -263,6 +297,7 @@
   $('b-check').onclick = async () => {
     if ($('b-check').dataset.running) { stop = true; return; }
     if (!needKey()) return;
+    try { await before(); } catch (e) { say(e.message, true); return; }
     const todo = book.records.filter(r => r.ref && !r.hidden); let done = 0, failed = 0; stop = false;
     $('b-check').dataset.running = '1'; $('b-check').textContent = 'Stop checking';
     try {
@@ -271,13 +306,13 @@
         say(`Checked ${done} of ${todo.length}…`); await new Promise(res => setTimeout(res, 400));
       }
     } finally { delete $('b-check').dataset.running; $('b-check').textContent = 'Check all with the server'; }
-    await changed(); say(`Checked ${done} of ${todo.length} licences with the server${failed ? `; ${failed} could not be checked` : ''}${stop ? ' (stopped)' : ''}.`, failed > 0);
+    await changed({ force: true }); say(`Checked ${done} of ${todo.length} licences with the server${failed ? `; ${failed} could not be checked` : ''}${stop ? ' (stopped)' : ''}.`, failed > 0);
   };
 
   /* ------------------------------ exporting ------------------------------ */
   $('b-export').onclick = () => { $('e-out').textContent = ''; show('export'); };
-  $('e-csv').onclick = async () => { const r = await api.saveExport(`vdex-buyers-${Book.today()}.csv`, Book.exportCsv(book)); if (r.saved) { $('e-out').textContent = `Saved ${r.saved}. It is not encrypted: keep it private and delete it when done.`; say('Exported.'); } };
-  $('e-ledger').onclick = async () => { const r = await api.saveExport('ledger.csv', Book.exportLedger(book)); if (r.saved) { $('e-out').textContent = `Saved ${r.saved}. It is not encrypted: keep it with your key file.`; say('Exported.'); } };
+  $('e-csv').onclick = async () => { const r = await api.saveExport(`vdex-buyers-${Book.today()}.csv`, Book.exportCsv(book)); if (r.error) { $('e-out').textContent = r.error; say(r.error, true); return; } if (r.saved) { $('e-out').textContent = `Saved ${r.saved}. It is not encrypted: keep it private and delete it when done.`; say('Exported.'); } };
+  $('e-ledger').onclick = async () => { const r = await api.saveExport('ledger.csv', Book.exportLedger(book)); if (r.error) { $('e-out').textContent = r.error; say(r.error, true); return; } if (r.saved) { $('e-out').textContent = `Saved ${r.saved}. It is not encrypted: keep it with your key file.`; say('Exported.'); } };
 
   /* ------------------------------ about ------------------------------ */
   $('b-about').onclick = async () => {
@@ -288,8 +323,12 @@
     $('a-backups').replaceChildren(...(list.length ? list.map(b => h('li', {}, `${new Date(b.at).toLocaleString()} `, h('button', { type: 'button', onclick: async () => {
       if (!confirm(`Put the backup of ${new Date(b.at).toLocaleString()} in place of your book? A copy of the book as it is now is kept first.`)) return;
       await flush(); const r = await api.restoreBackup(b.name, stamp); if (r.error) return say('Could not restore: ' + r.error, true);
-      const now = await api.readBook(); book = await Book.reopen(now.text, lock); stamp = now.stamp; show('book'); say('Backup restored. The book as it was is kept in backups.');
-    } }, 'Restore'))) : [h('li', { class: 'muted' }, 'None yet: the first is made at the first change after an hour.')]));
+      // People deleted at their request since that copy was made stay deleted.
+      const now = await api.readBook(), forgotten = book;
+      book = await Book.reopen(now.text, lock); stamp = now.stamp;
+      const gone = await Book.applyForgotten(book, forgotten); await changed();
+      show('book'); say(`Backup restored. The book as it was is kept in backups.${gone ? ` ${gone} record${gone === 1 ? '' : 's'} of people deleted at their request since then left out again.` : ''}`);
+    } }, 'Restore'))) : [h('li', { class: 'muted' }, 'None yet: the first is made at the first change after an hour, or before an import.')]));
     show('about');
   };
   $('a-show').onclick = () => api.showFolder();

@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('buyers', Object.freeze({
   writeBook: call('writeBook'),
   backups: call('backups'),
   restoreBackup: call('restoreBackup'),
+  readBackup: call('readBackup'),
+  replaceBackup: call('replaceBackup'),
+  deleteBackup: call('deleteBackup'),
   chooseKeyFile: call('chooseKeyFile'),
   readKeyFile: call('readKeyFile'),
   openImport: call('openImport'),
@@ -17,6 +20,6 @@ contextBridge.exposeInMainWorld('buyers', Object.freeze({
   mailto: call('mailto'),
   showFolder: call('showFolder'),
   post: call('post'),
-  // Closing the window: the page finishes its last save, then says so.
-  onFlush: fn => { ipcRenderer.on('buyers:flush', async () => { try { await fn(); } finally { ipcRenderer.send('buyers:flushed'); } }); },
+  // Closing the window: the page finishes its last save, then says whether it was saved.
+  onFlush: fn => { ipcRenderer.on('buyers:flush', async () => { let saved = false; try { saved = (await fn()) !== false; } finally { ipcRenderer.send('buyers:flushed', saved); } }); },
 }));

@@ -6,7 +6,7 @@
 // nothing outside the app, and the file on disk is encrypted and saved after every change.
 import { _electron as electron } from 'playwright';
 import { createServer } from 'node:http';
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,9 +55,9 @@ try {
   const bad = []; const watch = w => { w.on('console', m => { if (m.type() === 'error' || /Content Security Policy|Refused to/.test(m.text())) bad.push(m.text()); }); w.on('pageerror', e => bad.push('pageerror: ' + e.message)); w.on('dialog', d => d.accept()); };
   watch(win);
   await win.waitForSelector('#setup:not([hidden])');
-  ok('first start: the set-up asks where the book should live, and says what it holds and to keep it backed up and private', /names, email addresses and licence codes/.test(await win.textContent('#setup')) && /backed up/.test(await win.textContent('#setup')) && /don't share it/.test(await win.textContent('#setup')));
+  ok('first start: the set-up asks where the book should live, and says what it holds and to keep it backed up and private', /names, email addresses and licence codes/.test(await win.textContent('#setup')) && /back it up/.test(await win.textContent('#setup')) && /OneDrive/.test(await win.textContent('#setup')) && /don't share it/.test(await win.textContent('#setup')));
   const sec = await win.evaluate(() => ({ require: typeof require, process: typeof process, bridge: Object.keys(window.buyers).sort().join(',') }));
-  ok('the window has no Node, only the bridge\'s short list of calls', sec.require === 'undefined' && sec.process === 'undefined' && sec.bridge === 'backups,chooseFolder,chooseKeyFile,mailto,onFlush,openImport,post,readBook,readKeyFile,restoreBackup,saveExport,showFolder,state,writeBook', JSON.stringify(sec));
+  ok('the window has no Node, only the bridge\'s short list of calls', sec.require === 'undefined' && sec.process === 'undefined' && sec.bridge === 'backups,chooseFolder,chooseKeyFile,deleteBackup,mailto,onFlush,openImport,post,readBackup,readBook,readKeyFile,replaceBackup,restoreBackup,saveExport,showFolder,state,writeBook', JSON.stringify(sec));
   await win.click('#s-folder'); await win.click('#s-key');
   await win.fill('#s-pass', PASS); await win.fill('#s-pass2', PASS);
   await win.click('#s-create');
@@ -132,13 +132,58 @@ try {
   await win.waitForSelector('#book:not([hidden])', { timeout: 30000 });
   ok('one passphrase opens the book and the key file', (await win.locator('#rows tr').count()) === 9 && !/without the key/.test(await win.textContent('#status')));
   ok('no errors in the window and nothing refused by its policy', bad.length === 0, bad.join(' | '));
+
+  // Copies before a big change: importing the same file again (nothing new) still keeps a copy from just before it.
+  const copies = () => readdirSync(join(dir, 'book', 'backups')).filter(f => f.endsWith('.book'));
+  const nCopies = copies().length;
+  await win.click('#b-import');
+  await win.waitForSelector('#report:not([hidden])', { timeout: 15000 });
+  await win.click('#report button.close');
+  for (let i = 0; i < 50 && copies().length === nCopies; i++) await new Promise(r => setTimeout(r, 200));
+  ok('an import keeps a copy of the book from just before it, even within the hour', nCopies >= 1 && copies().length === nCopies + 1, `${nCopies} then ${copies().length}`);
+  const holdsJane = async () => { let n = 0; for (const f of copies()) if ((await Book.unseal(readFileSync(join(dir, 'book', 'backups', f), 'utf8'), PASS)).data.records.some(r => r.email === 'jane@example.com')) n++; return n; };
+  ok('…(that copy holds Jane, a buyer from the Stripe file)', (await holdsJane()) >= 1);
+
+  let olderCopy = ''; for (const f of copies()) { const t = readFileSync(join(dir, 'book', 'backups', f), 'utf8'); if ((await Book.unseal(t, PASS)).data.records.some(r => r.email === 'jane@example.com')) olderCopy = t; }
+  // A deletion at a person's request, with no deletion secret on the server: the book part is still done, in the
+  // book and in every backup copy, and the owner is told the server part is left.
+  await win.fill('#q', 'jane@example'); await win.click('#rows tr');
+  await win.click('#detail summary:has-text("Delete this person")');
+  await win.click('#detail button.danger:has-text("Delete")');
+  await win.waitForFunction(() => /^Deleted/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  const delMsg = await win.textContent('#status');
+  ok('a deletion with no deletion secret still deletes from the book, and says the server part was not done', /1 record removed from the book/.test(delMsg) && /server part was NOT done/.test(delMsg) && /generator page/.test(delMsg) && (await win.locator('#rows tr').count()) === 0, delMsg);
+  await win.fill('#q', '');
+  const onDisk2 = await Book.unseal(readFileSync(join(dir, 'book', 'vdex-buyers.book'), 'utf8'), PASS);
+  ok('…the saved book no longer has her, and keeps only a scrambled note', !onDisk2.data.records.some(r => r.email === 'jane@example.com') && onDisk2.data.forgotten.length === 1 && !JSON.stringify(onDisk2.data.forgotten).includes('jane@'));
+  ok('…and no backup copy has her any more', (await holdsJane()) === 0 && copies().length >= nCopies);
+  // A copy kept somewhere else and put back by hand (as from a USB drive) still holds her: restoring it leaves her out.
+  writeFileSync(join(dir, 'book', 'backups', 'vdex-buyers-2030-01-01-000000.book'), olderCopy);
+  await win.click('#b-about');
+  await win.click('#a-backups li >> nth=0 >> button');
+  await win.waitForFunction(() => /Backup restored/.test(document.getElementById('status').textContent), null, { timeout: 15000 });
+  ok('restoring a backup that still holds her does not bring her back', !!olderCopy && !(await win.textContent('#rows')).includes('jane@example.com') && (await win.locator('#rows tr').count()) === 8 && /1 record of people deleted at their request since then left out again/.test(await win.textContent('#status')), await win.textContent('#status'));
+
+  // A save that fails: the book's folder gone (an unplugged drive, a cloud folder offline). Said in red, the change kept.
+  renameSync(join(dir, 'book'), join(dir, 'book-away'));
+  await win.click('#rows tr >> nth=0');
+  await win.fill('#detail textarea[aria-label=Note]', 'Written while the folder was away');
+  await win.waitForSelector('#save-error:not([hidden])', { timeout: 15000 });
+  ok('a save that fails is said in red, plainly, and the change is kept in the window', /NOT saved/.test(await win.textContent('#save-error')) && /missing/.test(await win.textContent('#save-error')), await win.textContent('#save-error'));
+  await win.click('#b-lock');
+  ok('…Lock does not throw the unsaved change away', /Not locked/.test(await win.textContent('#status')) && !(await win.isHidden('#book')));
+  renameSync(join(dir, 'book-away'), join(dir, 'book'));
+  await win.click('#save-retry');
+  await win.waitForSelector('#save-error', { state: 'hidden', timeout: 15000 });
+  const kept = await Book.unseal(readFileSync(join(dir, 'book', 'vdex-buyers.book'), 'utf8'), PASS);
+  ok('…once the folder is back, Try saving again saves it', kept.data.records.some(r => r.note === 'Written while the folder was away'));
   await win.click('#rows tr >> nth=0');
   await win.fill('#detail textarea[aria-label=Note]', 'Saved on close?');
   await app.close();
 
   // Everything was saved, also the last change just before closing.
   const back = await Book.unseal(readFileSync(join(dir, 'book', 'vdex-buyers.book'), 'utf8'), PASS);
-  ok('closing waits for the last save: the book has every record and the last note', back.data.records.length === 9 && back.data.records.some(r => r.note === 'Saved on close?'));
+  ok('closing waits for the last save: the book has every record and the last note', back.data.records.length === 8 && back.data.records.some(r => r.note === 'Saved on close?'));
 
   // A second start goes straight to Open.
   app = await launch(); win = await app.firstWindow({ timeout: 60000 }); watch(win);

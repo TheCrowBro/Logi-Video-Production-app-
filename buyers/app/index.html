@@ -26,7 +26,7 @@
     <h1>Set up your buyer book</h1>
     <ol class="steps">
       <li><h2>1. Where should your buyer book live?</h2>
-        <p class="warn">This file holds your buyers' names, email addresses and licence codes. It is encrypted with your passphrase. Choose a folder that is backed up (not a USB stick you might lose), and don't share it.</p>
+        <p class="warn">This file holds your buyers' names, email addresses and licence codes. It is encrypted with your passphrase. Choose a folder on this PC that is not in OneDrive, Dropbox or another program that copies it online (for example make <b>C:\Users\&lt;you&gt;\Vdex Buyers</b>), back it up to a USB drive you keep safe, and don't share it.</p>
         <button id="s-folder" class="primary" type="button">Choose a folder</button> <span id="s-folder-out" class="muted"></span></li>
       <li><h2>2. Your licence key file (optional)</h2>
         <p>Choose <b>vdex-licence-key-1.json</b>. Without it the book still works, but you cannot make codes or ask the licence server anything.</p>
@@ -58,7 +58,7 @@
     <div class="filters">
       <label>Show <select id="f-source" aria-label="Source">
         <option value="">Everyone</option><option value="stripe">Paid (Stripe)</option><option value="free">Free</option><option value="gift">Gift</option>
-        <option value="play">Google Play</option><option value="team">Teams (not launched yet)</option><option value="manual">Paid (by hand)</option></select></label>
+        <option value="play">Google Play</option><option value="team">Teams (not launched yet)</option><option value="manual">Paid (by hand)</option><option value="other">Other Stripe sales</option></select></label>
       <label><input id="f-hidden" type="checkbox"> Hidden rows too</label>
       <span id="count" class="muted"></span>
     </div>
@@ -103,8 +103,8 @@
   <section id="about" class="panel narrow" hidden>
     <h1>About your book</h1>
     <p>Your book is the file <b id="a-path"></b>. <button id="a-show" type="button">Show it in the folder</button></p>
-    <p class="warn">It holds your buyers' personal data. It is encrypted with your passphrase. Keep the folder backed up, never email the file, and don't share it.</p>
-    <p>Every change is saved straight away. A dated copy goes into the <b>backups</b> folder beside it at most once an hour; the newest 30 are kept.</p>
+    <p class="warn">It holds your buyers' personal data. It is encrypted with your passphrase. Keep the folder out of OneDrive and other programs that copy it online, back it up to a USB drive you keep safe, never email the file, and don't share it.</p>
+    <p>Every change is saved straight away. A dated copy goes into the <b>backups</b> folder beside it at most once an hour, and always before an import, Match with the shop or Check all. The newest 30 are kept, and the newest of each of the last 30 days. Deleting someone at their request takes them out of every copy too.</p>
     <h2>Backups</h2>
     <ul id="a-backups"></ul>
     <p class="muted">App Store buyers (iPhone) are not in this book. Google Play's reports never hold buyers' names or email addresses.</p>
@@ -113,10 +113,12 @@
   </section>
 </main>
 
+<div id="save-error" class="save-error" role="alert" hidden><span id="save-error-why"></span> <button id="save-retry" type="button">Try saving again</button></div>
 <footer id="status" role="status"></footer>
 <script src="vendor/licence-codes.js"></script>
 <script src="vendor/licence-keys.js"></script>
 <script src="book.js"></script>
+<script src="saver.js"></script>
 <script src="import.js"></script>
 <script src="admin.js"></script>
 <script src="app.js"></script>
