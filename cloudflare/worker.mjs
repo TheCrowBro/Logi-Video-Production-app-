@@ -734,9 +734,18 @@ async function orderOf(s, env) {
     amount: Number.isFinite(s.amount_total) ? s.amount_total : null, currency: String(s.currency || ''), tax: s.total_details && Number.isFinite(s.total_details.amount_tax) ? s.total_details.amount_tax : null,
     paid: String(s.payment_status || ''), pi: pi || '', link: String(s.payment_link || ''), ref, cancelled: (await env.LICENCES.get('x:' + ref, 'json')) || null };
 }
+// Each request carries a nonce and is answered once, as mail's are: a signed request seen by someone else (a proxy, a
+// log) cannot be used again to read buyers' names and emails, or a code.
+async function useNonce(v, env) {
+  if (typeof v.nonce !== 'string' || !/^[A-Za-z0-9_-]{16,32}$/.test(v.nonce)) return json(400, { error: 'bad-nonce' }, CORS);
+  if (await env.LICENCES.get('mn:' + v.nonce)) return json(409, { error: 'replayed' }, CORS);
+  await env.LICENCES.put('mn:' + v.nonce, '1', { expirationTtl: 1200 }); // longer than the 10 minutes a signed request is good for
+  return null;
+}
 async function adminOrders(v, env) {
   if (!selling(env)) return json(503, { error: 'not-selling' }, CORS);
   if (!env.LICENCES) return json(503, { error: 'not-ready' }, CORS);
+  const used = await useNonce(v, env); if (used) return used;
   if (v.session !== undefined) {
     if (!CS_ID.test(String(v.session))) return json(400, { error: 'bad-session' }, CORS);
     const s = await stripeGet(env, 'checkout/sessions/' + encodeURIComponent(v.session));
@@ -799,11 +808,19 @@ async function adminMail(v, env) {
   const to = cleanEmail(lic.email); if (!to) return json(400, { error: 'no-email' }, CORS);
   if (await env.LICENCES.get('x:' + lic.ref)) return json(409, { error: 'cancelled' }, CORS);
   if (await env.LICENCES.get('mn:' + v.nonce)) return json(409, { error: 'replayed' }, CORS);
-  const day = today(), allKey = 'mo:' + day, oneKey = `mr:${hex(await sha256('vdex-mail|' + to))}:${day}`;
-  const all = Number(await env.LICENCES.get(allKey)) || 0, one = Number(await env.LICENCES.get(oneKey)) || 0, most = ownerMailsPerDay(env);
-  if (all >= most) return json(429, { error: 'limited', limit: most, per: 'day' }, CORS);
-  if (one >= MAILS_TO_ONE) return json(429, { error: 'limited', limit: MAILS_TO_ONE, per: 'address' }, CORS);
   await env.LICENCES.put('mn:' + v.nonce, '1', { expirationTtl: 1200 }); // longer than the 10 minutes a signed request is good for
+  // The limits are counted before sending: each email first takes a place of its own (a key per nonce), then counts the
+  // places taken; past the limit it gives its place back and is refused. So requests at the same time cannot all slip
+  // under the limit, and a send that fails still counts.
+  const day = today(), allKey = `mo:${day}:`, oneKey = `mr:${hex(await sha256('vdex-mail|' + to))}:${day}:`, most = ownerMailsPerDay(env);
+  const count = async prefix => { let n = 0, cursor; do { const l = await env.LICENCES.list({ prefix, cursor }); n += l.keys.length; cursor = l.list_complete ? undefined : l.cursor; } while (cursor); return n; };
+  await env.LICENCES.put(allKey + v.nonce, '1', { expirationTtl: 2 * 86400 });
+  await env.LICENCES.put(oneKey + v.nonce, '1', { expirationTtl: 2 * 86400 });
+  const all = await count(allKey), one = await count(oneKey);
+  if (all > most || one > MAILS_TO_ONE) {
+    await env.LICENCES.delete(allKey + v.nonce); await env.LICENCES.delete(oneKey + v.nonce);
+    return all > most ? json(429, { error: 'limited', limit: most, per: 'day' }, CORS) : json(429, { error: 'limited', limit: MAILS_TO_ONE, per: 'address' }, CORS);
+  }
   const m = licenceMail(v.kind, lic, await webReady(env));
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -811,8 +828,6 @@ async function adminMail(v, env) {
     body: JSON.stringify({ from: env.MAIL_FROM || 'Vdex <licences@vdex.crowmade.app>', to: [to], ...(env.REPLY_TO ? { reply_to: env.REPLY_TO } : {}), subject: m.subject, text: m.text, html: m.html }),
   }).catch(() => null);
   if (!res || !(res.ok || res.status === 409)) { console.error('Resend answered ' + (res ? res.status : 'nothing') + ' for an owner\'s email'); return json(502, { error: 'email-failed' }, CORS); }
-  await env.LICENCES.put(allKey, String(all + 1), { expirationTtl: 2 * 86400 });
-  await env.LICENCES.put(oneKey, String(one + 1), { expirationTtl: 2 * 86400 });
   console.log(`mail ${v.kind} ${lic.ref}`);
   return json(200, { ok: true, to, ref: lic.ref, ...(res.status === 409 ? { already: true } : {}) }, CORS);
 }

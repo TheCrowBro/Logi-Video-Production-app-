@@ -131,6 +131,15 @@ const codes = require(path.join(ROOT, 'desktop/licence-codes.js'));
     const bad = await call({ op: 'mail', nonce: nonce(), kind: 'licence', code: evil });
     ok('mail: Resend failing is said as email-failed', bad.status === 502 && bad.error === 'email-failed');
     resendStatus = 200;
+    // The limits are counted before sending, so requests at the same time, or failed sends, cannot go past them.
+    const m4 = make({ ...base, OWNER_MAILS_PER_DAY: '2' });
+    const one4 = async i => call({ op: 'mail', nonce: nonce(), kind: 'licence', code: await codes.signCode(ownerKey, 1, { name: 'R' + i, email: `r${i}@example.com`, comp: true, issued: '2026-12-01' }) }, { m: m4 });
+    resendStatus = 500; const failedSend = await one4(0); resendStatus = 200;
+    const afterFail = [await one4(1), await one4(2)];
+    ok('mail: a send that fails still counts towards the day\'s limit (counted before sending)', failedSend.error === 'email-failed' && afterFail[0].ok && afterFail[1].status === 429, JSON.stringify(afterFail[1]));
+    const m5 = make({ ...base, OWNER_MAILS_PER_DAY: '3' });
+    const burst = await Promise.all([0, 1, 2, 3, 4, 5].map(async i => call({ op: 'mail', nonce: nonce(), kind: 'licence', code: await codes.signCode(ownerKey, 1, { name: 'S' + i, email: `s${i}@example.com`, comp: true, issued: '2026-12-01' }) }, { m: m5 })));
+    ok('mail: six asked for at once with a limit of 3: no more than 3 are sent', burst.filter(x => x.ok).length <= 3, JSON.stringify(burst.map(x => x.ok || x.error)));
 
     // purchase: the paid code re-made from the Checkout Session; the recipient is who paid.
     const ps = 'cs_test_newLink000000000001';
@@ -147,7 +156,7 @@ const codes = require(path.join(ROOT, 'desktop/licence-codes.js'));
     const old1 = await refForSession('cs_test_oldLink000000000001');
     await kv.put('x:' + old1.ref, JSON.stringify({ why: 'refund', at: 1 }));
     const pages = []; let req = {};
-    for (let i = 0; i < 10; i++) { const p = await call({ op: 'orders', ...req }); pages.push(p); if (!p.next) break; req = p.next; }
+    for (let i = 0; i < 10; i++) { const p = await call({ op: 'orders', nonce: nonce(), ...req }); pages.push(p); if (!p.next) break; req = p.next; }
     const all = pages.flatMap(p => p.orders || []);
     ok('orders: pages through every payment link, two pages for the old one, then the new one, then stops', pages.length === 3 && all.length === 5 && pages[0].next.link === 0 && pages[0].next.after === 'cs_test_oldLink000000000001' && pages[1].next.link === 1 && pages[2].next === null, JSON.stringify(pages.map(p => p.next)));
     ok('orders: only sessions from the shop\'s own links, never another\'s', !all.some(o => o.session === 'cs_test_otherShop0000000000'));
@@ -157,13 +166,17 @@ const codes = require(path.join(ROOT, 'desktop/licence-codes.js'));
     ok('orders: each ref is the one the shop gave that order\'s code', refsOk);
     ok('orders: a cancelled order says so and why; the others say not cancelled', all.find(o => o.session === 'cs_test_oldLink000000000001').cancelled.why === 'refund' && all.filter(o => o.cancelled).length === 1);
     ok('orders: no code is given out in a list', all.every(o => !('code' in o)));
-    const one = await call({ op: 'orders', session: ps });
+    const one = await call({ op: 'orders', nonce: nonce(), session: ps });
     ok('orders: one session gives that order and the very code the thank-you page shows', one.ok && one.code === thanksCode && one.order.session === ps && one.order.ref === (await refForSession(ps)).ref && (await codes.verifyCode(one.code, { keys: KEYS })).licence.ref === one.order.ref);
-    ok('orders: a session from another shop gives no code', (await call({ op: 'orders', session: 'cs_test_otherShop0000000000' })).error === 'not-ours');
-    ok('orders: a made-up page or link is refused', (await call({ op: 'orders', link: 7 })).error === 'bad-link' && (await call({ op: 'orders', after: 'nope' })).error === 'bad-after');
-    ok('orders: refused unless signed by the owner', (await call({ op: 'orders' }, { k: shopKey, kid: 2 })).status === 403);
+    ok('orders: a session from another shop gives no code', (await call({ op: 'orders', nonce: nonce(), session: 'cs_test_otherShop0000000000' })).error === 'not-ours');
+    ok('orders: a made-up page or link is refused', (await call({ op: 'orders', nonce: nonce(), link: 7 })).error === 'bad-link' && (await call({ op: 'orders', nonce: nonce(), after: 'nope' })).error === 'bad-after');
+    ok('orders: refused unless signed by the owner', (await call({ op: 'orders', nonce: nonce() }, { k: shopKey, kid: 2 })).status === 403);
+    const noNonce = await call({ op: 'orders', session: ps });
+    ok('orders: a request without a nonce is refused (a signed request seen by someone else cannot be used again)', noNonce.status === 400 && noNonce.error === 'bad-nonce' && (await call({ op: 'orders' })).error === 'bad-nonce');
+    const nOrd = nonce(), firstOrd = await call({ op: 'orders', nonce: nOrd, session: ps }), replay = await call({ op: 'orders', nonce: nOrd, session: ps });
+    ok('orders: …and the same nonce twice is refused as replayed, so the code is given out once per request', firstOrd.ok && replay.status === 409 && replay.error === 'replayed' && !replay.code);
     const closed = make({ ...base, STRIPE_SECRET_KEY: '' });
-    ok('orders: while the shop is not open the server says so', (await call({ op: 'orders' }, { m: closed })).error === 'not-selling');
+    ok('orders: while the shop is not open the server says so', (await call({ op: 'orders', nonce: nonce() }, { m: closed })).error === 'not-selling');
 
     /* ---------------------------- unchanged ---------------------------- */
     const lk = await call({ op: 'look', ref: giftRef });

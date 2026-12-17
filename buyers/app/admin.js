@@ -53,12 +53,12 @@
       cancel: ref => ask({ op: 'cancel', ref }),
       restore: ref => ask({ op: 'restore', ref }),
       link: (ref, code) => ask({ op: 'link', ref, code: Codes.cleanCode(code) }),
-      order: session => ask({ op: 'orders', session }),
+      order: session => ask({ op: 'orders', nonce: nonce(), session }),
       // Every order, page by page (a second between pages, so Stripe is not rushed).
       async orders(progress = () => {}) {
         const all = []; let next = {};
         for (let page = 0; page < 500; page++) {
-          const r = await ask({ op: 'orders', ...next });
+          const r = await ask({ op: 'orders', nonce: nonce(), ...next });
           if (!r.ok) return { ...r, orders: all };
           all.push(...(r.orders || [])); progress(all.length);
           if (!r.next) return { ok: true, orders: all };
