@@ -103,6 +103,7 @@
       if (!m) {
         const r = { id: newId(), kind: row.kind, ids: {}, mails: [], history: [], edited: [], note: '', server: null };
         for (const [k, v] of Object.entries(row)) if (k === 'ids') Object.assign(r.ids, ...Object.entries(v || {}).filter(([, x]) => !empty(x)).map(([a, x]) => ({ [a]: x }))); else if (!FIXED.has(k) && k !== 'line' && !empty(v)) r[k] = v;
+        if (typeof row.note === 'string' && row.note) r.note = row.note; // the ledger's own note, on a new record only
         r.history.push({ at: now, what: `Added from ${file || kind || 'an import'}` });
         book.records.push(r); report.added++; continue;
       }
