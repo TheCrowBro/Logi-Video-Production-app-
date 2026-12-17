@@ -35,20 +35,6 @@ export async function removePrefix(env, prefix, max = 2000) {
   }
 }
 export const removeFile = (env, tid, fid) => removePrefix(env, `t/${tid}/f/${fid}/`);
-// Chunks under a team's files whose file has no row (`known(fid)` false): a deletion that failed, or a chunk that
-// landed after its file was deleted. Up to `pages` pages of the bucket a call, from `cursor`; → { cursor } to go on
-// from, or null when the whole prefix has been looked at.
-export async function sweepFiles(env, tid, cursor, known, pages = 3) {
-  const prefix = `t/${tid}/f/`;
-  for (let i = 0; i < pages; i++) {
-    const page = await env.ORG_FILES.list({ prefix, cursor: cursor || undefined, limit: 1000 });
-    const gone = page.objects.map(o => o.key).filter(k => !known(k.slice(prefix.length).split('/')[0]));
-    if (gone.length) await env.ORG_FILES.delete(gone);
-    if (!page.truncated) return { cursor: null };
-    cursor = page.cursor;
-  }
-  return { cursor };
-}
 
 /* ------------------------------------------- the Worker's side of the routes ------------------------------------------- */
 // PUT /t/:t/files/:fid/:i. The length is known and checked before a byte is read; the team's object says whether this
@@ -59,13 +45,7 @@ export async function putChunk(request, env, auth, { t, fid, i }) {
   if (len > LIMITS.chunkSealed) return no('too-large');
   const r = await team(env, t, 'chunkPut', { x: auth, p: { fid, i: Number(i), len } });
   if (r.status !== 200) return reply(r.body, r.status);
-  const key = chunkKey(t, fid, Number(i));
-  await env.ORG_FILES.put(key, request.body); // streamed: the request carries its length
-  // The file may have been deleted while the body was on its way (after the team said yes, and after the deletion
-  // listed the file's chunks): the team is asked again, and a chunk no file row counts any more is taken out at once.
-  // (Were the team not to answer, the alarm's sweep takes it out later: sweepFiles.)
-  const kept = await team(env, t, 'chunkKept', { x: auth, p: { fid } });
-  if (kept.status === 200 && kept.body.kept === false) { await env.ORG_FILES.delete(key).catch(() => {}); return no('not-found'); }
+  await env.ORG_FILES.put(chunkKey(t, fid, Number(i)), request.body); // streamed: the request carries its length
   return reply({ ok: true });
 }
 // GET /t/:t/files/:fid/:i: the sealed chunk, streamed from the bucket.

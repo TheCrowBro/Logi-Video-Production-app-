@@ -28,11 +28,8 @@ try { S.id = localStorage.getItem('logi-tclog') || null; } catch { /* ignore */ 
 // The open log, remembered for the next start: the person's own only. A team's is kept in S.id alone, never its id in
 // plain storage (docs/organisations-design.md §5.4), and the person's own stays the one remembered.
 const keepLog = id => { if (store.spaceShown && store.spaceShown()) return; try { if (id) localStorage.setItem('logi-tclog', id); else localStorage.removeItem('logi-tclog'); } catch { /* ignore */ } };
-// js/link.js is loaded in this page only through this module (js/prompter.js imports it too, and this module with it):
-// the flag tells js/org/shell.js, without fetching link.js, that there may be a link to end before a switch.
-window.vdexLinkLoaded = true;
 // Another Vdex shown (the person's own, or a team): its logs are other ones, and a timecode link ends (the other
-// device still shows the Vdex it showed). The shell ends it before the switch; this is for a switch it did not make.
+// device still shows the Vdex it showed; the shell's own check misses link.js once the browser's resource list is full).
 subscribe(r => { if (r !== 'space') return; if (link.link.status !== 'idle') link.unlink(true); Object.assign(S, { id: null, pending: null, draft: '', draftFor: null, view: 'notes', target: null, shared: null, peerLog: null }); });
 // The link says which Vdex each message is about, and refuses one about another (js/link.js).
 link.spaceFrom(() => (store.spaceShown ? store.spaceShown() : null) || 'personal');

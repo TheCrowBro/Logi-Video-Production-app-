@@ -11,7 +11,6 @@ subscribe(r => { if (r === 'space') Object.assign(S, { q: '', cat: '', loc: '' }
 const fold = c => String(c || '').trim().toLowerCase();
 export const tidyCategory = c => { const t = String(c || '').trim(), f = fold(t); return CATEGORIES.find(x => [fold(x), fold(x) + 's', fold(x) + 'es'].includes(f)) || t; };
 const catOf = g => tidyCategory(g.category) || 'Other'; // where the page files an item, however an older list spelt it
-const noVals = () => window.logiHook?.('gear-money') === false; // (a team: values are Money's, js/org/shell.js)
 // How many of an item a kit holds: never more than are owned now.
 const kitQty = (k, g) => Math.min(usedQty(k, g.id), qtyOf(g));
 // Every place an item has been put: offered as you type, and as filter chips.
@@ -28,7 +27,7 @@ function edit(g = {}) {
       { key: 'serial', label: 'Serial number' },
       { key: 'location', label: 'Where it is', list: locations(), placeholder: PLACE_HINT, hint: 'Shelf, case, vehicle, person or shop. Your earlier answers are offered as you type.' },
       { key: 'qty', label: 'Quantity owned', type: 'number', min: 1, hint: 'Bought 4 of the same light? Enter 4 here.' },
-      ...(noVals() ? [] : [{ key: 'value', label: 'Replacement value (each)', type: 'number' }]),
+      { key: 'value', label: 'Replacement value (each)', type: 'number' },
       { key: 'purchased', label: 'Purchased', type: 'date' },
       { key: 'warranty', label: 'Warranty until', type: 'date' },
       { key: 'serviceEvery', label: 'Service every (months)', type: 'number', min: 0, hint: 'Vdex reminds you when a service, clean or calibration is due.' },
@@ -70,7 +69,7 @@ function kitsView(sym) {
         const groups = groupBy(items, catOf);
         return holdDelete(h('div', { class: 'card kit-card', 'data-id': k.id },
           h('div', { class: 'card-row' },
-            h('div', { class: 'grow' }, h('strong', null, k.name), h('div', { class: 'muted small' }, [k.description, `${units} item${units === 1 ? '' : 's'}`, !noVals() && money(value, sym)].filter(Boolean).join(' · '))),
+            h('div', { class: 'grow' }, h('strong', null, k.name), h('div', { class: 'muted small' }, [k.description, `${units} item${units === 1 ? '' : 's'}`, money(value, sym)].filter(Boolean).join(' · '))),
             h('button', { class: 'icon-btn', 'aria-label': 'Print or export a gear list of ' + k.name, title: 'Print / export', 'data-fk': 'kit-list-' + k.id, onclick: () => gearList('openKitList', k.id) }, '🖨'),
             h('button', { class: 'icon-btn', 'aria-label': 'Duplicate ' + k.name, onclick: () => dupe(k) }, '⧉'),
             h('button', { class: 'icon-btn', 'aria-label': 'Edit ' + k.name, onclick: () => editKit(k) }, '✎')),
@@ -133,10 +132,9 @@ export const gear = {
           h('button', { class: S.view === 'items' ? 'on' : '', role: 'tab', 'aria-selected': S.view === 'items', onclick: () => { S.view = 'items'; draw(); } }, `Items (${db.gear.reduce((s, g) => s + qtyOf(g), 0)})`),
           h('button', { class: S.view === 'kits' ? 'on' : '', role: 'tab', 'aria-selected': S.view === 'kits', onclick: () => { S.view = 'kits'; draw(); } }, `Kits (${db.kits.length})`)),
         S.view === 'kits' ? kitsView(sym) : [
-        window.logiHook?.('gear-page'), // (a team's notice: B3, idea 15)
         serviceAlerts().length > 0 && h('div', { class: 'warn small' }, h('strong', null, '🔧 Due: '), serviceAlerts().map(x => `${x.g.name} (${x.states.map(st => st.text.toLowerCase()).join(', ')})`).join(' · ')),
         db.gear.length > 0 && h('div', { class: 'stats' },
-          stat(units, 'items'), noVals() ? null : stat(money(total, sym), 'total value'), stat(out, 'booked ahead')),
+          stat(units, 'items'), stat(money(total, sym), 'total value'), stat(out, 'booked ahead')),
         db.gear.length > 5 && h('input', { class: 'search', type: 'search', placeholder: 'Search kit, serial or place…', value: S.q, 'aria-label': 'Search equipment', oninput: e => { S.q = e.target.value; draw(); const i = root.querySelector('.search'); i.focus(); i.setSelectionRange(S.q.length, S.q.length); } }),
         cats.length > 1 && h('div', { class: 'chips' },
           h('button', { class: 'chip' + (!S.cat ? ' on' : ''), 'aria-pressed': !S.cat, onclick: () => { S.cat = ''; draw(); } }, 'All'),
@@ -148,7 +146,6 @@ export const gear = {
           ? groups.map(([cat, items]) => h('section', { class: 'block' }, h('h3', null, cat),
             h('div', { class: 'list' }, items.sort((a, b) => a.name.localeCompare(b.name)).map(item => card(item, today, sym)))))
           : empty(db.gear.length ? 'No matches.' : 'Log every camera, lens, light and mic you own. Then assign them to shoots on the Bookings page.', db.gear.length ? null : h('div', { class: 'actions center' }, h('button', { class: 'btn primary', onclick: () => edit() }, 'Add first item'), h('button', { class: 'btn ghost', onclick: importList }, '📥 Import a list you already have')))]));
-      if (window.logiHook) window.logiHook('gear', root); // in a team: who has what (B3a)
     };
     draw();
   },
@@ -168,7 +165,6 @@ export const monthsLater = (iso, n) => { const d = parseISO(iso), first = new Da
 export const lastService = g => (g.log || []).filter(e => ['service', 'clean', 'calibration', 'check'].includes(e.kind) && e.date).map(e => e.date).sort().pop() || '';
 export const serviceDue = g => { const every = Number(g.serviceEvery) || 0; if (!every) return ''; const from = lastService(g) || g.purchased; return from ? monthsLater(from, every) : ''; };
 export function serviceState(g) {
-  if (g.condition === 'retired') return []; // (retired in a team: B3b)
   const out = [], due = serviceDue(g), today = todayISO();
   if (due && due <= today) out.push({ level: 'due', text: `Service overdue (was due ${fmtShort(due)})` });
   else if (due && daysUntil(due) <= 30) out.push({ level: 'soon', text: `Service due ${fmtShort(due)}` });
@@ -228,10 +224,9 @@ function card(g, today, sym) {
       // phone, large text) they take the line below it as one (.gear-acts in styles.css).
       h('div', { class: 'gear-acts' },
         h('span', { class: 'pill ' + (ahead.length ? 'st-confirmed' : 'st-delivered') }, ahead.length ? `${ahead.length} booked` : 'Free'),
-        h('button', { class: 'icon-btn', 'aria-label': 'Service log for ' + g.name, title: 'Service log', onclick: () => window.logiHook?.('gear-log', g) || serviceSheet(g) }, '🔧'),
+        h('button', { class: 'icon-btn', 'aria-label': 'Service log for ' + g.name, title: 'Service log', onclick: () => serviceSheet(g) }, '🔧'),
         h('button', { class: 'icon-btn', 'aria-label': 'Edit ' + g.name, onclick: () => edit(g) }, '✎'))),
     serviceState(g).map(st => h('div', { class: (st.level === 'due' ? 'warn' : 'note') + ' small' }, (st.level === 'due' ? '⚠ ' : '⏰ ') + st.text)),
-    window.logiHook?.('gear-card', g),
     ahead.length > 0 && h('ul', { class: 'bk-list' }, ahead.slice(0, 5).map(b => h('li', null, h('b', null, fmtShort(b.date) + (endOf(b) > b.date ? ' – ' + fmtShort(endOf(b)) : '')), (usedQty(b, g.id) > 1 ? ` ×${usedQty(b, g.id)}` : ''), ' — ', b.title, b.client && h('span', { class: 'muted' }, ` (${b.client})`)))),
     past > 0 && h('div', { class: 'muted small' }, `Used on ${past} past shoot${past > 1 ? 's' : ''}`),
     g.notes && h('div', { class: 'muted small prewrap' }, g.notes)), 'item', g.name, () => remove('gear', g.id));

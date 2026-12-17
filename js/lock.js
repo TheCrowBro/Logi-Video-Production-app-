@@ -10,7 +10,7 @@ import { refreshTour } from './tour.js';
 const CFG = 'logi-lock', VAULT = 'logi-vault', DB = 'logi-db-v1', SETUP = 'logi-lock-setup';
 const SEALED = ['logi-dbx-token', 'logi-ms-token', 'logi-google-tokens', 'logi-google-refresh', 'logi-webdav', 'logi-loc', 'logi-wx', 'logi-cloud-who', 'logi-google-email', 'logi-icloud-session', 'logi-feed-url', 'logi-xcal']; // secrets and private settings that live outside the database
 const DROPPED = ['logi-xcal-ev']; // private but too big for the vault, and read again in a moment (js/outside-cal.js): taken off the disk with the rest, never kept in it
-export const AUTO_LOCK = [[0, 'Straight away'], [1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [60, 'After 1 hour'], [-1, 'Only when Vdex is closed']];
+export const AUTO_LOCK = [[0, 'Straight away'], [1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [-1, 'Only when Vdex is closed']];
 const WAITS = [[12, 900], [9, 300], [7, 60], [5, 30]]; // wrong attempts → seconds before the next try
 export const WIPE_AT = 10;
 export const PIN_MIN = 4, PIN_MAX = 20; // digits in a PIN; any PIN within the length is accepted
@@ -42,7 +42,7 @@ const lockIs = on => { if (S.locked === on) return; S.locked = on; S.lockFns.for
 export const orgKey = async () => (S.raw ? C.hkdfKey(S.raw, new TextEncoder().encode('vdex-org'), 'vdex-org cache v1') : null);
 
 /* ----------------------------------- vault ----------------------------------- */
-const sealedKeys = () => { const ks = [...SEALED]; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && (k.startsWith('msal.') || k.startsWith('vdex-org-feed:'))) ks.push(k); } } catch { /* ignore */ } return ks; };
+const sealedKeys = () => { const ks = [...SEALED]; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('msal.')) ks.push(k); } } catch { /* ignore */ } return ks; };
 const extrasNow = () => { const o = {}; for (const k of sealedKeys()) { const v = lsGet(k); if (v != null) o[k] = v; } return o; };
 
 async function writeVault(force = false) {
@@ -642,16 +642,15 @@ export function askSecret({ title, confirm = false, numeric = true, intro = '', 
 }
 
 export function securityPanel() {
-  const team = c => window.logiHook?.('lock-set', c); // a team's lock rule (B5d)
   const el = h('div', { class: 'stack' });
   let bioOk = null;
   bioAvailable().then(v => { bioOk = v; draw(); });
   const busyToast = (p, done) => p.then(done).catch(e => toast(e.name === 'NotAllowedError' ? 'Cancelled' : 'Could not do that: ' + (e.message || e)));
-  const createPin = async () => { const pin = await askSecret({ title: 'Set a PIN', confirm: true }); if (!pin || team({ len: pin.length })) return; await busyToast(setPin(pin), () => { toast('PIN set. Vdex now locks and encrypts its data.'); draw(); }); };
+  const createPin = async () => { const pin = await askSecret({ title: 'Set a PIN', confirm: true }); if (!pin) return; await busyToast(setPin(pin), () => { toast('PIN set. Vdex now locks and encrypts its data.'); draw(); }); };
   const current = async () => { const pin = await askSecret({ title: 'Current PIN' }); if (!pin) return false; if (!(await checkPin(pin))) { toast('Wrong PIN'); return false; } return true; };
-  const changePin = async () => { if (!(await current())) return; const pin = await askSecret({ title: 'New PIN', confirm: true }); if (!pin || team({ len: pin.length })) return; await busyToast(setPin(pin), () => toast('PIN changed')); };
+  const changePin = async () => { if (!(await current())) return; const pin = await askSecret({ title: 'New PIN', confirm: true }); if (!pin) return; await busyToast(setPin(pin), () => toast('PIN changed')); };
   const toggleBio = async input => {
-    if (input.checked) { input.disabled = true; try { const mode = team({ bio: true }) ? '' : await enrolBio(); if (!mode || team({ bio: mode })) { if (mode) await forgetBio(); input.checked = false; } else toast(mode === 'prf' ? 'Biometric unlock on' : 'Biometric unlock on (key kept on this device)'); } catch (e) { input.checked = false; toast(e.name === 'NotAllowedError' ? 'Cancelled' : 'Could not set up: ' + (e.message || e)); } input.disabled = false; }
+    if (input.checked) { input.disabled = true; try { const mode = await enrolBio(); toast(mode === 'prf' ? 'Biometric unlock on' : 'Biometric unlock on (key kept on this device)'); } catch (e) { input.checked = false; toast(e.name === 'NotAllowedError' ? 'Cancelled' : 'Could not set up: ' + (e.message || e)); } input.disabled = false; }
     else await forgetBio();
     draw();
   };
@@ -669,8 +668,7 @@ export function securityPanel() {
           : h('button', { class: 'btn primary', onclick: createPin }, '🔒 Set a PIN…')),
       c && bioOk && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!c.bio, onchange: e => toggleBio(e.target) }), h('span', null, 'Unlock with fingerprint, face or Windows Hello', h('em', null, c.bio ? (c.bio.mode === 'prf' ? ' — the key is bound to your biometric' : ' — your biometric unlocks a key kept on this device') : ' — whatever your device already uses'))),
       c && bioOk === false && h('p', { class: 'small muted' }, 'This device or browser does not offer fingerprint or face unlock to web apps, so the PIN is the way in.'),
-      c && h('div', { class: 'field' }, h('label', null, 'Lock when you leave the app'), h('select', { 'aria-label': 'Lock when you leave the app', onchange: e => (team({ autoLock: +e.target.value }) ? draw() : setOption({ autoLock: +e.target.value })) }, AUTO_LOCK.map(([v, l]) => h('option', { value: String(v), selected: v === (c.autoLock == null ? 1 : c.autoLock) }, l)))),
-      window.logiHook?.('lock-note'),
+      c && h('div', { class: 'field' }, h('label', null, 'Lock when you leave the app'), h('select', { 'aria-label': 'Lock when you leave the app', onchange: e => setOption({ autoLock: Number(e.target.value) }) }, AUTO_LOCK.map(([v, l]) => h('option', { value: String(v), selected: v === (c.autoLock == null ? 1 : c.autoLock) }, l)))),
       c && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!c.wipe, onchange: e => setOption({ wipe: e.target.checked }) }), h('span', null, `Erase this device after ${WIPE_AT} wrong PINs`, h('em', null, ' — only sensible with a cloud storage linked or a recent backup'))),
       c && h('p', { class: 'small muted' }, 'Forgot the PIN? It cannot be recovered. The way back is to erase this device and restore from your cloud storage or a backup, so keep one of those current (a cloud copy and backup files need a licence).')));
     if (hadKey) { const again = [...el.querySelectorAll('button, input, select')].find(x => [x.tagName, x.getAttribute('aria-label') || (x.closest('label') || x).textContent.trim().slice(0, 60)].join('|') === hadKey); if (again) again.focus({ preventScroll: true }); }

@@ -7,7 +7,8 @@
 //                              disputes closed in the seller's favour (bring back what the dispute cancelled)
 //   /licence/activate          a desktop app puts its computer on a code's list (at most 3 computers per code)
 //   /licence/release           a desktop app takes its computer off the list
-//   /licence/admin             the owner's generator page: look at, clear, cancel or restore a code (signed requests)
+//   /licence/admin             the owner's generator page and Vdex Buyers: look at, clear, cancel or restore a code, and
+//                              list the shop's orders or email a code from the licence address (signed requests)
 //   /licence/web/…             the website's sign-in: a 6-digit code emailed to a licence holder, then a signed token
 //                              (start, verify, check), and a place on the licence for the Google Play app (activate,
 //                              release); status says whether licences are on, with a signed note when they are not
@@ -44,6 +45,7 @@
 //                          without it the status answer carries a note, signed with LICENCE_SHOP_KEY, that they do not
 //   REVIEW_EMAIL, REVIEW_CODE  the store reviewers' sign-in: an address that signs in with a fixed 6-digit code and is
 //                          never emailed one (both must be set, or there is no such address)
+//   OWNER_MAILS_PER_DAY    optional: how many emails Vdex Buyers may have sent in a day (default 20)
 //   FORGET_SECRET          20 characters or more: lets the owner's generator page delete what is held for an email address
 //   GOOGLE_CLIENT_SECRET   the client secret of Vdex's Google client (Google Cloud → Clients → Vdex): switches on
 //                          /google/token, which keeps Google Drive signed in
@@ -52,7 +54,6 @@ import { verifyAppleJws } from './apple-jws.mjs';
 import { PRICE, withTax } from '../js/tax.js';
 import KEYS from '../desktop/licence-keys.json';
 import { handleOrg, orgStatus, Team, Mailbox, Meter } from './org/index.mjs';
-import { codeSeat, codeBanned, pastFirstWeek, CONTACT } from './org/check.mjs'; // the weekly licence check of desktop codes (§10.13)
 import { handleGoogleToken } from './google-token.mjs';
 import { handleIcal } from './ical.mjs';
 
@@ -271,18 +272,17 @@ async function activate(request, env) {
   if (r.status === 'expired') return json(403, { error: 'expired' });
   if (await env.LICENCES.get('x:' + r.licence.ref)) return json(403, { error: 'cancelled' });
   if (r.licence.email) await linkEmail(env, r.licence.email, r.licence); // so the website can sign in with this code's email
-  return takeSeat(env, key, r.licence.ref, r.licence.seats, b, r.licence.email);
+  return takeSeat(env, key, r.licence.ref, r.licence.seats, b);
 }
 // Puts the install b.install on the licence's list (b.release: the tag of a device to move it from when it is full;
-// b.turn: the desktop app's turn, above; mail: the code's address, for the weekly check's notices).
-async function takeSeat(env, key, ref, max, b, mail) {
+// b.turn: the desktop app's turn, above).
+async function takeSeat(env, key, ref, max, b) {
   const rec = await seats(env, ref), now = Date.now(), day = today(now);
   let list = rec.computers, changed = false;
   const turns = typeof b.turn === 'string', mine = list.find(c => c.id === b.install);
   const tag = mine ? '' : await tagOf(b.install), kept = mine ? -1 : list.findIndex(c => !c.id && c.tag === tag); // back after a deletion: its kept place
   if (mine && mine.turn && !(turns && same(b.turn, mine.turn))) { // a copy, or an answer lost: off the list
     await env.LICENCES.put('c:' + ref, JSON.stringify({ computers: list.filter(c => c !== mine), swaps: rec.swaps }));
-    await codeSeat(env, ref, 'stale', '', mail);
     return json(409, { error: 'stale' });
   }
   if (!mine && kept < 0 && turns && b.turn) return json(409, { error: 'stale' }); // a turn given to an entry that is no longer listed
@@ -290,8 +290,6 @@ async function takeSeat(env, key, ref, max, b, mail) {
   let entry = mine;
   if (mine) { if (!mine.seen || now - Date.parse(mine.seen) > 6 * DAY) { mine.seen = day; changed = true; } }
   else {
-    if (await codeBanned(env, ref, tag)) return json(403, { error: 'banned', contact: CONTACT }); // the weekly check (§10.13)
-    const settled = kept < 0 && pastFirstWeek(list), swapped = list.length >= max;
     if (list.length >= max) {
       const tags = await Promise.all(list.map(tagFor));
       const i = typeof b.release === 'string' ? tags.indexOf(b.release) : -1;
@@ -300,7 +298,6 @@ async function takeSeat(env, key, ref, max, b, mail) {
       list = list.filter((_, j) => j !== i); rec.swaps.push(now);
     }
     entry = { id: b.install, os: OS.has(b.os) ? b.os : 'Computer', added: day, seen: day }; list.push(entry); changed = true;
-    if (swapped || settled) await codeSeat(env, ref, swapped ? 'swap' : 'add', tag, mail, max);
   }
   if (turns) { entry.turn = newTurn(); changed = true; }
   if (changed) await env.LICENCES.put('c:' + ref, JSON.stringify({ computers: list, swaps: rec.swaps }));
@@ -313,7 +310,6 @@ async function release(request, env) {
   const ref = r.licence.ref, rec = await seats(env, ref), tag = await tagOf(b.install);
   if (!rec.computers.some(c => isInstall(c, b.install, tag))) return json(404, { error: 'not-listed' });
   await env.LICENCES.put('c:' + ref, JSON.stringify({ computers: rec.computers.filter(c => !isInstall(c, b.install, tag)), swaps: rec.swaps }));
-  if (pastFirstWeek(rec.computers)) await codeSeat(env, ref, 'free', ''); // the weekly check: a seat let go (§10.13)
   return json(200, { ok: true });
 }
 
@@ -594,7 +590,7 @@ async function webActivate(request, env) {
       }
     }
   }
-  return takeSeat(env, key, l.ref, l.seats || 3, { install: b.install, os, release: b.release, ...clockOf(b) }, v.email);
+  return takeSeat(env, key, l.ref, l.seats || 3, { install: b.install, os, release: b.release, ...clockOf(b) });
 }
 
 /* ---------------------------- the App Store ---------------------------- */
@@ -710,7 +706,6 @@ async function webRelease(request, env) {
   const rec = await seats(env, v.ref), tag = await tagOf(b.install);
   if (!rec.computers.some(c => isInstall(c, b.install, tag))) return json(404, { error: 'not-listed' });
   await env.LICENCES.put('c:' + v.ref, JSON.stringify({ computers: rec.computers.filter(c => !isInstall(c, b.install, tag)), swaps: rec.swaps }));
-  if (pastFirstWeek(rec.computers)) await codeSeat(env, v.ref, 'free', ''); // the weekly check: a seat let go (§10.13)
   return json(200, { ok: true });
 }
 async function sendSignIn(env, email, code) {
@@ -726,12 +721,125 @@ async function sendSignIn(env, email, code) {
 }
 
 /* ------------------------------ the owner ------------------------------- */
+// Vdex Buyers, the owner's buyer book (buyers/, on the owner's own computer), signs these two as it signs the others.
+//
+// orders: the shop's paid orders, a page at a time ({ link, after } from the last answer's `next`), each with its
+// licence ref and whether that is cancelled, so the book can tell which code a Stripe payment bought. Codes are not
+// listed; { session } gives one order with the code the buyer got (the thank-you page's), for "Show the code".
+const CS_ID = /^cs_(live|test)_[A-Za-z0-9]{10,250}$/;
+async function orderOf(s, env) {
+  const d = s.customer_details || {}, ref = (await refForSession(s.id)).ref;
+  const pi = typeof s.payment_intent === 'string' ? s.payment_intent : s.payment_intent && s.payment_intent.id;
+  return { session: s.id, created: today((Number(s.created) || 0) * 1000), name: codes.fitText(d.name || ''), email: String(d.email || '').trim().toLowerCase().slice(0, 254),
+    amount: Number.isFinite(s.amount_total) ? s.amount_total : null, currency: String(s.currency || ''), tax: s.total_details && Number.isFinite(s.total_details.amount_tax) ? s.total_details.amount_tax : null,
+    paid: String(s.payment_status || ''), pi: pi || '', link: String(s.payment_link || ''), ref, cancelled: (await env.LICENCES.get('x:' + ref, 'json')) || null };
+}
+// Each request carries a nonce and is answered once, as mail's are: a signed request seen by someone else (a proxy, a
+// log) cannot be used again to read buyers' names and emails, or a code.
+async function useNonce(v, env) {
+  if (typeof v.nonce !== 'string' || !/^[A-Za-z0-9_-]{16,32}$/.test(v.nonce)) return json(400, { error: 'bad-nonce' }, CORS);
+  if (await env.LICENCES.get('mn:' + v.nonce)) return json(409, { error: 'replayed' }, CORS);
+  await env.LICENCES.put('mn:' + v.nonce, '1', { expirationTtl: 1200 }); // longer than the 10 minutes a signed request is good for
+  return null;
+}
+async function adminOrders(v, env) {
+  if (!selling(env)) return json(503, { error: 'not-selling' }, CORS);
+  if (!env.LICENCES) return json(503, { error: 'not-ready' }, CORS);
+  const used = await useNonce(v, env); if (used) return used;
+  if (v.session !== undefined) {
+    if (!CS_ID.test(String(v.session))) return json(400, { error: 'bad-session' }, CORS);
+    const s = await stripeGet(env, 'checkout/sessions/' + encodeURIComponent(v.session));
+    const r = await licenceForSession(s, env);
+    if (r.error) return json(r.error === 'not-ready' ? 503 : 404, { error: r.error }, CORS);
+    return json(200, { ok: true, order: await orderOf(s, env), code: r.code }, CORS);
+  }
+  const links = paymentLinks(env), i = v.link === undefined ? 0 : v.link;
+  if (!Number.isInteger(i) || i < 0 || i >= links.length) return json(400, { error: 'bad-link' }, CORS);
+  if (v.after !== undefined && !CS_ID.test(String(v.after))) return json(400, { error: 'bad-after' }, CORS);
+  const list = await stripeGet(env, `checkout/sessions?payment_link=${encodeURIComponent(links[i])}&status=complete&limit=100${v.after ? '&starting_after=' + encodeURIComponent(v.after) : ''}`);
+  if (!list) return json(502, { error: 'stripe' }, CORS);
+  const data = (Array.isArray(list.data) ? list.data : []).filter(s => s && CS_ID.test(String(s.id)) && s.payment_link === links[i]);
+  const orders = []; for (const s of data) orders.push(await orderOf(s, env));
+  const last = Array.isArray(list.data) && list.data.length ? list.data[list.data.length - 1].id : '';
+  const next = list.has_more && CS_ID.test(String(last)) ? { link: i, after: last } : i + 1 < links.length ? { link: i + 1 } : null;
+  return json(200, { ok: true, orders, next }, CORS);
+}
+
+// mail: emails a licence code from Vdex's licence address. Only fixed texts, and only ever to the address written inside
+// the code (a code that checks out against the keys built in; for a purchase, the code re-made from its Checkout
+// Session, so the address that paid): a request naming a recipient, subject or text is refused, so even the owner's key
+// cannot send anything else to anyone else. Each request carries a nonce and is sent once (Resend keeps the same
+// idempotency key for a day); at most 3 a day to one address and OWNER_MAILS_PER_DAY (20) in all.
+const MAIL_FIELDS = new Set(['op', 'at', 'nonce', 'kind', 'code', 'session']);
+const MAILS_TO_ONE = 3;
+const ownerMailsPerDay = env => { const n = Math.floor(Number(env.OWNER_MAILS_PER_DAY)); return n >= 1 && n <= 90 ? n : 20; };
+function licenceMail(kind, lic, web) {
+  const first = String(lic.name || '').trim().split(/\s+/)[0] || '';
+  const hello = first ? `Hello ${first},` : 'Hello,';
+  const opening = { gift: 'Here is your Vdex licence, a gift from Vdex.', licence: 'Here is your Vdex licence code.', purchase: 'Thank you for buying Vdex. Here is your licence code again.' }[kind];
+  const subject = { gift: 'A Vdex licence for you', licence: 'Your Vdex licence code', purchase: 'Your Vdex licence code (again)' }[kind];
+  const until = lic.expires ? ` It works until ${lic.expires}.` : '';
+  const how = 'open Vdex on your computer, go to Settings → General → About & Licence → Enter licence code, paste the whole code and press Activate.';
+  const webLine = web ? ` On the website (${SITE}) and in the Android app, sign in with this email address instead.` : '';
+  const text = `${hello}\n\n${opening}\n\nYour licence code:\n\n${lic.code}\n\nTo use it: ${how}${webLine} It works on up to ${lic.seats} of your own devices.${until}\n\nDownload Vdex: ${SITE}/download.html\n\nKeep this email: it is your copy of the code. If you need help, reply to it.\n`;
+  const html = `<p>${esc(hello)}</p><p>${esc(opening)}</p><p>Your licence code:</p><p style="font:15px/1.5 ui-monospace,Menlo,Consolas,monospace;word-break:break-all;background:#f4efe6;padding:12px;border-radius:8px">${esc(lic.code)}</p><p>To use it: open Vdex on your computer, go to <b>Settings → General → About &amp; Licence → Enter licence code</b>, paste the whole code and press <b>Activate</b>.${web ? ` On <a href="${SITE}/">the website</a> and in the Android app, sign in with this email address instead.` : ''} It works on up to ${Number(lic.seats) || 3} of your own devices.${esc(until)}</p><p><a href="${SITE}/download.html">Download Vdex</a></p><p>Keep this email: it is your copy of the code. If you need help, reply to it.</p>`;
+  return { subject, text, html };
+}
+async function adminMail(v, env) {
+  if (Object.keys(v).some(k => !MAIL_FIELDS.has(k))) return json(400, { error: 'bad-mail' }, CORS);
+  if (!['gift', 'licence', 'purchase'].includes(v.kind)) return json(400, { error: 'bad-kind' }, CORS);
+  if (typeof v.nonce !== 'string' || !/^[A-Za-z0-9_-]{16,32}$/.test(v.nonce)) return json(400, { error: 'bad-nonce' }, CORS);
+  if (v.kind === 'purchase' ? v.code !== undefined || v.session === undefined : v.session !== undefined) return json(400, { error: 'bad-mail' }, CORS);
+  if (!env.RESEND_API_KEY) return json(503, { error: 'no-mail' }, CORS);
+  if (!env.LICENCES) return json(503, { error: 'not-ready' }, CORS);
+  let text = v.code;
+  if (v.kind === 'purchase') {
+    if (!selling(env)) return json(503, { error: 'not-selling' }, CORS);
+    if (!CS_ID.test(String(v.session))) return json(400, { error: 'bad-session' }, CORS);
+    const r = await licenceForSession(await stripeGet(env, 'checkout/sessions/' + encodeURIComponent(v.session)), env);
+    if (r.error) return json(r.error === 'not-ready' ? 503 : 404, { error: r.error }, CORS);
+    text = r.code;
+  }
+  const r = await readCode(text);
+  if (!r) return json(400, { error: 'bad-code' }, CORS);
+  const lic = r.licence;
+  if (v.kind === 'gift' && !(lic.comp && codes.OWNER_KIDS.includes(lic.kid))) return json(400, { error: 'bad-code' }, CORS);
+  if (r.status !== 'valid') return json(400, { error: 'expired' }, CORS);
+  const to = cleanEmail(lic.email); if (!to) return json(400, { error: 'no-email' }, CORS);
+  if (await env.LICENCES.get('x:' + lic.ref)) return json(409, { error: 'cancelled' }, CORS);
+  if (await env.LICENCES.get('mn:' + v.nonce)) return json(409, { error: 'replayed' }, CORS);
+  await env.LICENCES.put('mn:' + v.nonce, '1', { expirationTtl: 1200 }); // longer than the 10 minutes a signed request is good for
+  // The limits are counted before sending: each email first takes a place of its own (a key per nonce), then counts the
+  // places taken; past the limit it gives its place back and is refused. So requests at the same time cannot all slip
+  // under the limit, and a send that fails still counts.
+  const day = today(), allKey = `mo:${day}:`, oneKey = `mr:${hex(await sha256('vdex-mail|' + to))}:${day}:`, most = ownerMailsPerDay(env);
+  const count = async prefix => { let n = 0, cursor; do { const l = await env.LICENCES.list({ prefix, cursor }); n += l.keys.length; cursor = l.list_complete ? undefined : l.cursor; } while (cursor); return n; };
+  await env.LICENCES.put(allKey + v.nonce, '1', { expirationTtl: 2 * 86400 });
+  await env.LICENCES.put(oneKey + v.nonce, '1', { expirationTtl: 2 * 86400 });
+  const all = await count(allKey), one = await count(oneKey);
+  if (all > most || one > MAILS_TO_ONE) {
+    await env.LICENCES.delete(allKey + v.nonce); await env.LICENCES.delete(oneKey + v.nonce);
+    return all > most ? json(429, { error: 'limited', limit: most, per: 'day' }, CORS) : json(429, { error: 'limited', limit: MAILS_TO_ONE, per: 'address' }, CORS);
+  }
+  const m = licenceMail(v.kind, lic, await webReady(env));
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': 'vdex-mail-' + v.nonce },
+    body: JSON.stringify({ from: env.MAIL_FROM || 'Vdex <licences@vdex.crowmade.app>', to: [to], ...(env.REPLY_TO ? { reply_to: env.REPLY_TO } : {}), subject: m.subject, text: m.text, html: m.html }),
+  }).catch(() => null);
+  if (!res || !(res.ok || res.status === 409)) { console.error('Resend answered ' + (res ? res.status : 'nothing') + ' for an owner\'s email'); return json(502, { error: 'email-failed' }, CORS); }
+  console.log(`mail ${v.kind} ${lic.ref}`);
+  return json(200, { ok: true, to, ref: lic.ref, ...(res.status === 409 ? { already: true } : {}) }, CORS);
+}
+
 // Requests from the generator page, signed with the owner's key (1, or the spare 9) and good for 10 minutes.
 async function admin(request, env) {
   const b = await readJson(request);
   const v = b && (await codes.readNote('admin', b, { keys: KEYS, signers: codes.OWNER_KIDS }));
   if (!v) return json(403, { error: 'not-signed' }, CORS);
   if (!Number.isFinite(v.at) || Math.abs(Date.now() - v.at) > 10 * 60e3) return json(403, { error: 'stale', now: Date.now() }, CORS);
+  if (v.op === 'orders') return await adminOrders(v, env); // Vdex Buyers (buyers/): these two take no ref
+  if (v.op === 'mail') return await adminMail(v, env);
   if (!/^\d{1,3}:\d{1,10}$/.test(String(v.ref))) return json(400, { error: 'bad-ref' }, CORS);
   if (!env.LICENCES) return json(503, { error: 'not-ready' }, CORS);
   const ref = v.ref;

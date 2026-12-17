@@ -14,9 +14,7 @@
 //    what was queued waits.
 //  - Log entries are never queued signed: log() builds, signs and sends one now, on this device's own head, and builds
 //    it again if another device got there first.
-import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind, BUDGET_READS, floorFor } from './proto.js';
-import { dayOfRoom, lockOf } from './proto.js';   // (B5b: a shoot day's room; B5d: the device lock rule)
-const isDay = room => !!dayOfRoom(room);
+import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
 import { sealRecord, sealMessage, pvOf, EnvelopeError } from './envelope.js';
@@ -24,7 +22,6 @@ import { check } from './shape.js';
 import { merge3, MergeError } from './merge3.js';
 import { ApiError } from './api.js';
 import * as live from './live.js';
-import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
 
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -166,7 +163,7 @@ async function doLog(x, build) {
     const wraps = typeof extra.wraps === 'function' ? await extra.wraps(next) : extra.wraps;
     if (extra.still && !(await extra.still())) return null;      // (asked last thing before it is sent: still wanted?)
     let res;
-    try { res = await x.req('log', { body: { prev: st.head, entries: [entry], ...(wraps && wraps.length ? { wraps } : {}), ...(extra.bundle ? { bundle: extra.bundle } : {}), ...(extra.pack ? { pack: extra.pack } : {}), ...(extra.mail ? { mail: extra.mail } : {}), ...(extra.own && extra.own.length ? { own: extra.own } : {}) } }); } catch (e) {
+    try { res = await x.req('log', { body: { prev: st.head, entries: [entry], ...(wraps && wraps.length ? { wraps } : {}), ...(extra.bundle ? { bundle: extra.bundle } : {}), ...(extra.pack ? { pack: extra.pack } : {}), ...(extra.mail ? { mail: extra.mail } : {}) } }); } catch (e) {
       if (!(e instanceof ApiError) || e.code !== 'head') throw e;
       const was = x.head.n;                                        // another device got there first: its entries, verified, then again
       await x.sync.takeLog(e.body && e.body.log, e.body && e.body.head);
@@ -180,18 +177,15 @@ async function doLog(x, build) {
   throw new ApiError('head', { status: 409 });
 }
 // What a device does for the team before it sends anything (§7.4): `lapse` for invitations past their time by this
-// device's own clock (the server checks its own too), and for guests in the team past their end (B2: any device of the
-// team signs it, as for an invitation; the server already refuses the guest's own devices from that end), then a new
-// key for every due scope this device holds, with a wrap for itself, for the recovery key and for every other holder in
-// the same request.
-const lapses = (m, now) => !!m && ((m.state === 'invited' && now > m.exp) || (m.state === 'member' && !!m.until && now > m.until));
+// device's own clock (the server checks its own too), then a new key for every due scope this device holds, with a
+// wrap for itself, for the recovery key and for every other holder in the same request.
 async function dueWork(x) {
   for (const d of dueFor(x.state, x.me.did, Date.now())) {
     if (x.gone) return;
     if (d.do === 'lapse') {
       if (Date.now() - (x.lapsed.get(d.mid) || 0) < 60e3) continue;
       x.lapsed.set(d.mid, Date.now());
-      try { await doLog(x, s => (lapses(s.members[d.mid], Date.now()) ? { op: 'lapse', body: { mid: d.mid } } : null)); } catch (e) { if (!(e instanceof ApiError) || NET.includes(e.code)) throw e; }   // the server's clock is not past it yet: later
+      try { await doLog(x, s => (s.members[d.mid] && s.members[d.mid].state === 'invited' ? { op: 'lapse', body: { mid: d.mid } } : null)); } catch (e) { if (!(e instanceof ApiError) || NET.includes(e.code)) throw e; }   // the server's clock is not past it yet: later
     } else { try { await rotate(x, d.s); } catch (e) { if (!(e instanceof ApiError) || !REFUSED_KEY.includes(e.code)) throw e; } }   // the server would not take this device's new key: another holder changes it, and what else waits here still goes
   }
 }
@@ -239,28 +233,21 @@ async function sendMsg(x, key, it) {
   const pk = [it.room, 'p', it.id], p = await x.db.get('msgs', pk), scope = scopeOfRoom(it.room);
   if (!p) return dropItem(x, key);
   const failed = async why => { it.error = why; p.failed = why; await x.db.tx(['msgs', 'out'], t => { t.put('msgs', pk, p); putItem(x, key, t); }); x.emit('refused', { room: it.room, id: it.id, why, item: key }); x.emit('change', { rids: [], rooms: [it.room] }); };
-  // A booking's room shared with this freelancer (B2): written with the room's own key, given in the share, for the
-  // Bookings key's epoch now; until it has come (the admin's device shares it again after a new key) the message waits.
-  const given = !x.scopes().includes(scope) && scope === 'bookings' && roleOf(x.state, x.me.did) === 'freelancer' && x.roomKeys && x.roomKeys.get(it.room);
-  if (!x.scopes().includes(scope) && !given) return failed('forbidden');
+  if (!x.scopes().includes(scope)) return failed('forbidden');
   const sc = x.state.scopes[scope];
-  if (given ? !given.keys[sc.e] : sc.due || !x.ring[scope] || !x.ring[scope].keys[sc.e]) return 'held';
-  // Once every device of the team reads it, a booking's message is sealed with its room's key (ROOM_READS, B2).
-  const keyed = !!given || (scope === 'bookings' && !!x.team && x.team.roomsReady === true) || isDay(it.room); // (a shoot day's room: always with its own key, B5b)
+  if (sc.due || !x.ring[scope] || !x.ring[scope].keys[sc.e]) return 'held';
   const c = await x.sync.chat(it.room);
   let sealed = p.sealed && p.sealed.e === sc.e ? p.sealed : null;      // sent before and not answered: the same bytes again, which answers the same place
   if (!sealed) {
     const seq = c.ids.get(it.id), held = seq ? c.msgs.get(seq) : null, top = Math.max(0, ...c.msgs.keys()), last = top ? c.msgs.get(top) : null;
     try {
-      const s = await sealMessage({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, room: it.room, id: it.id, ver: p.ver, after: held ? held.after : last ? [last.seq, last.id, last.mid] : [0, '', ''], mid: p.mid, ...(p.gone ? { gone: true } : { text: p.text, mentions: p.mentions, files: p.files, reply: p.reply, edited: p.edited }), at: p.at,
-        ...(keyed ? { keyed: true, epoch: sc.e, roomKey: (r, e) => (given ? given.keys[e] || null : null) } : {}) });
+      const s = await sealMessage({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, room: it.room, id: it.id, ver: p.ver, after: held ? held.after : last ? [last.seq, last.id, last.mid] : [0, '', ''], mid: p.mid, ...(p.gone ? { gone: true } : { text: p.text, mentions: p.mentions, files: p.files, reply: p.reply, edited: p.edited }), at: p.at });
       sealed = { e: s.e, f: s.f, ct: s.ct };
     } catch (e) { if (!(e instanceof EnvelopeError)) throw e; return failed(e.code === 'size' ? 'too-large' : e.code); }
     p.sealed = sealed; await x.db.put('msgs', pk, p);
   }
   let r;
-  const seqH = c.ids.get(it.id), entry = await act.seal(x, act.filesActs(x, it.room, p, seqH ? c.msgs.get(seqH) : null)); // files added or taken away (B2, idea 9)
-  try { r = await x.req('msg', { body: { room: it.room, id: it.id, ver: p.ver, e: sealed.e, f: sealed.f, ct: sealed.ct, files: p.gone ? [] : (p.files || []).map(f => f.fid), ...(entry ? { act: entry } : {}) } }); } catch (e) {
+  try { r = await x.req('msg', { body: { room: it.room, id: it.id, ver: p.ver, e: sealed.e, f: sealed.f, ct: sealed.ct, files: p.gone ? [] : (p.files || []).map(f => f.fid) } }); } catch (e) {
     if (!(e instanceof ApiError) || NET.includes(e.code) || e.code === 'removed' || e.code === 'ended' || e.code === 'unauthorised') throw e;
     if (SHUT.includes(e.code)) { shut(x, e.code); return 'shut'; }
     if (e.code === 'epoch') { p.sealed = null; await x.db.put('msgs', pk, p); return 'epoch'; }
@@ -322,41 +309,27 @@ async function doDrain(x) {
   }
 }
 function again(x) { const ms = TIMES.outboxRetryMs[Math.min(x.tries, TIMES.outboxRetryMs.length - 1)]; x.tries++; clearTimeout(x.timer); x.timer = setTimeout(() => { if (cur && cur._ === x) kick(cur); }, ms); }
-// An admin's write of a freelancer's days names the freelancer (B4b review: cloudflare/org/fown.mjs), so the record is
-// theirs to write on the server, even where someone else wrote it first.
-const ownOf = (x, role, kind, body) => { const m = kind === 'avail' && role === 'admin' && body && typeof body.id === 'string' ? x.state.members[body.id] : null; return m && m.role === 'freelancer' && m.state !== 'gone' ? { own: body.id } : {}; };
-// The approvals floor (§15.15): every push says what this build reads (`reads`), and an admin's write of team:main names
-// the level its rule needs of every writer (`floor`: proto.js floorFor, TB_READS while a Team Budget approval is on, APPR_READS while anything else needs approval, else 0), which the server
-// then holds older devices to (cloudflare/org/team.mjs op_push). Sent with each team:main, so the server's floor follows
-// the rule as merged, whichever admin wrote it last.
-const floorOf = (role, rid, body) => (role === 'admin' && rid === 'team:main' && body ? { floor: floorFor(body.approve) } : {});
-// …and the device lock rule (B5d, §15.21), which the server keeps and tells every device: sent with each team:main that has one.
-const lockItem = (role, rid, body) => (role === 'admin' && rid === 'team:main' && body && lockOf(body.lock) ? { lock: lockOf(body.lock) } : {});
 async function pushRecords(x) {
   let any = false;
   for (let round = 0; round < 12; round++) {
     const batch = [], role = roleOf(x.state, x.me.did), scopes = scopesOf(x.state, x.me.did); let bytes = 0, behind = false;
     for (const [key, it] of [...x.items]) {
       if (it.kind !== 'rec' || it.error) continue;
-      const rid = it.rid, kind = kindOf(rid), scope = scopeOfKind(kind); let loc = x.local.get(rid);
+      const rid = it.rid, kind = kindOf(rid), scope = scopeOfKind(kind), loc = x.local.get(rid);
       if (!loc) { await dropItem(x, key); continue; }
       if (!scopes.includes(scope) || !mayWriteKind(role, kind)) { await fail(x, rid, 'forbidden'); continue; }
       const sc = x.state.scopes[scope];
       if (sc.due || !x.ring[scope] || !x.ring[scope].keys[sc.e]) continue;            // held back until the scope's new key is in (§7.4)
       const row = x.rows.get(it.k), on = row && row.bad && row.bad.ver > (row.ver || 0) && row.bad.why !== 'epoch' && row.bad.why !== 'ahead' ? row.bad : row && row.ver > 0 ? row : null, at = Date.now();
-      // A booking's stage goes through the approval gate as it is sent, as on the page (space.js changed()): a change that
-      // waited (one an older Vdex made before it was updated, Not saved's Try again) never moves it past Confirmed unapproved.
-      if (kind === 'booking' && x.apprGate && loc.body) { const fixed = x.apprGate(loc.body, on && on.ok ? on.body : null); if (fixed) x.local.set(rid, (loc = { ...loc, body: fixed, text: x.sync.text(kind, fixed) })); }
       let sealed;
       try { sealed = await sealRecord({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, rid, ver: (on ? on.ver : 0) + 1, pv: on ? await pvOf(on.ct) : '', body: loc.body, at }); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; await fail(x, rid, e.code === 'size' ? 'too-large' : e.code); continue; }
       if (batch.length && bytes + sealed.ct.length > LIMITS.pushBytes) break;
       bytes += sealed.ct.length;
-      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0, ...ownOf(x, role, kind, loc.body), ...floorOf(role, rid, loc.body), ...lockItem(role, rid, loc.body) }, was: !on ? null : on.ok ? on.body : undefined });
+      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0 } });
       if (batch.length >= LIMITS.pushItems) break;
     }
     if (!batch.length) break;
-    const entry = await act.seal(x, batch.map((b, i) => act.describe(x, b.rid, b.sent.body, b.was, i)), true); // (B2, idea 9)
-    const r = await x.req('push', { body: { items: batch.map(b => b.item), reads: BUDGET_READS, ...(entry ? { act: entry } : {}) } }), changed = [];
+    const r = await x.req('push', { body: { items: batch.map(b => b.item) } }), changed = [];
     for (let i = 0; i < batch.length; i++) {
       const b = batch[i], res = (r.results || [])[i] || { error: 'server' };
       if (res.ok) { if (await x.sync.confirm(b.rid, b.sent)) await done(x, b.rid); any = true; changed.push(b.rid); }
@@ -396,10 +369,10 @@ export function resume() { paused = false; if (cur) kick(cur); }
 // by its id: `what` is “its title” (its kind), or its kind alone ("a booking") when it has no title on this device;
 // `title` and `of` are the two parts. A message is `what` 'a message'; one refused for a file the server no longer has
 // (`file-gone`) lists the files' names in `files`. `text` is what was typed, so that it can be copied.
-const OF = { booking: ['a booking', 'booking'], bmoney: ['a booking’s money', 'booking’s money'], crew: ['a crew member', 'crew member'], cmoney: ['a crew member’s rate', 'crew member’s rate'], gmoney: ['an item’s maintenance costs', 'item’s maintenance costs'], gear: ['an item of equipment', 'equipment'], kit: ['a kit', 'kit'], venue: ['a venue', 'venue'], policy: ['an insurance policy', 'insurance policy'], log: ['a timecode log', 'timecode log'], tpl: ['a project template', 'project template'], chk: ['the checklist templates', 'checklist templates'], billing: ['the billing settings', 'billing settings'], pricelist: ['the price list', 'price list'], team: ['the team’s details', 'team’s details'], dir: ['a member’s details', 'member’s details'], dev: ['a device’s name', 'device’s name'], role: ['a crew role', 'crew role'], arch: ['an archived booking’s note', 'archived booking’s note'] };
+const OF = { booking: ['a booking', 'booking'], bmoney: ['a booking’s money', 'booking’s money'], crew: ['a crew member', 'crew member'], cmoney: ['a crew member’s rate', 'crew member’s rate'], gear: ['an item of equipment', 'equipment'], kit: ['a kit', 'kit'], venue: ['a venue', 'venue'], policy: ['an insurance policy', 'insurance policy'], log: ['a timecode log', 'timecode log'], tpl: ['a project template', 'project template'], chk: ['the checklist templates', 'checklist templates'], billing: ['the billing settings', 'billing settings'], pricelist: ['the price list', 'price list'], team: ['the team’s details', 'team’s details'], dir: ['a member’s details', 'member’s details'], dev: ['a device’s name', 'device’s name'], role: ['a crew role', 'crew role'], arch: ['an archived booking’s note', 'archived booking’s note'] };
 const titleOf = b => (b && typeof b === 'object' ? String(b.title || b.name || b.label || '').trim() : '');
 function named(x, rid) {
-  const kind = kindOf(rid), core = { bmoney: 'booking', cmoney: 'crew', gmoney: 'gear' }[kind], seen = r => { const l = x.local.get(r), k = x.ridKey.get(r), row = k ? x.rows.get(k) : null; return titleOf(l && l.body) || titleOf(row && row.ok ? row.body : null) || titleOf(l && l.base && l.base.body); };
+  const kind = kindOf(rid), core = { bmoney: 'booking', cmoney: 'crew' }[kind], seen = r => { const l = x.local.get(r), k = x.ridKey.get(r), row = k ? x.rows.get(k) : null; return titleOf(l && l.body) || titleOf(row && row.ok ? row.body : null) || titleOf(l && l.base && l.base.body); };
   const title = seen(rid) || (core ? seen(core + ':' + rid.slice(kind.length + 1)) : ''), [a, of] = OF[kind] || ['a record', 'record'];
   return { what: title ? `“${title.slice(0, 80)}” (${of})` : a, title, of };
 }

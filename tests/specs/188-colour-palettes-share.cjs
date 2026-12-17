@@ -869,7 +869,10 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   await P.goto(BASE + 'terms.html');
   const termsDate = (/Last updated (\d{1,2} \w+ \d{4})/.exec(await P.locator('body').innerText()) || [])[1], asked = /TERMS_VERSION = '(\d{4})-(\d{2})-(\d{2})/.exec(read('js/terms.js'));
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  ok('the policy keeps the date it had: the terms’ own date, the one everyone agreed to', !!policy.updated && policy.updated === termsDate && !!asked && policy.updated === `${Number(asked[3])} ${MONTHS[asked[2] - 1]} ${asked[1]}`, `${policy.updated} / ${termsDate} / ${asked && asked[0]}`);
+  const isoOf = d => { const m = /(\d{1,2}) (\w+) (\d{4})/.exec(d || ''); return m ? `${m[3]}-${String(MONTHS.indexOf(m[2]) + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; };
+  // The palettes did not move the policy's date: it is still the terms' own date, or that of a later change of the
+  // policy alone that is listed under What changed (17 December 2026: the record of licence buyers).
+  ok('the policy keeps the date it had: the terms’ own date, the one everyone agreed to, or a later listed change\'s', !!policy.updated && !!asked && termsDate === `${Number(asked[3])} ${MONTHS[asked[2] - 1]} ${asked[1]}` && (policy.updated === termsDate || (isoOf(policy.updated) > isoOf(termsDate) && !/palette/i.test(policy.changes[0] || ''))), `${policy.updated} / ${termsDate} / ${asked && asked[0]}`);
   ok('…and its list of changes begins with that date still, with no entry for the palettes', policy.changes.length > 0 && policy.changes[0].startsWith(policy.updated) && !policy.changes.some(x => /palette/i.test(x)), policy.changes[0] && policy.changes[0].slice(0, 60));
   await P.close();
 
