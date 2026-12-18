@@ -42,3 +42,6 @@ footer{padding:6px 16px;border-top:1px solid var(--line);font-size:13px;color:va
 footer.bad{color:var(--bad)}
 @media (max-width:900px){.split{grid-template-columns:1fr}}
 .save-error{padding:10px 16px;border-top:2px solid var(--bad);background:var(--card);color:var(--bad);font-weight:600}.save-error[hidden]{display:none}
+button.back{border-color:var(--accent);color:var(--accent);font-weight:700}
+.back-top{margin:0 0 12px}
+.detail textarea:not(.code){display:block;width:100%;margin:8px 0}
