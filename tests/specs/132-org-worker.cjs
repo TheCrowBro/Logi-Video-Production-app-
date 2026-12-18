@@ -194,12 +194,12 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const t0 = Date.now(), start = await ada.startTeam({ made }), wall = Date.now() - t0;
       tid = ada.tid;
       const peek = await org.peek({ team: tid }), again = await ada.startTeam({ made }), me = await ada.api('GET', '/me');
-      ok('POST /org/teams makes the team: 201, its id the hash of its first entry, on trial; the same start sent again is 200 and the same team (PPL-01)', start.status === 201 && start.body.tid === tid && tid === 't_' + (await keys.hashOf(made.genesis)).slice(0, 22) && start.body.billing.state === 'trial' && start.body.billing.seats === 10 && again.status === 200 && again.body.tid === tid && peek.count.log === 1 && peek.count.wraps === 16 && peek.made.trial === true && peek.admin === true, J([start.status, start.body, again.status, peek.count]) + ' — ' + wall + ' ms');
+      ok('POST /org/teams makes the team: 201, its id the hash of its first entry, on trial; the same start sent again is 200 and the same team (PPL-01)', start.status === 201 && start.body.tid === tid && tid === 't_' + (await keys.hashOf(made.genesis)).slice(0, 22) && start.body.billing.state === 'trial' && start.body.billing.seats === 10 && again.status === 200 && again.body.tid === tid && peek.count.log === 1 && peek.count.wraps === 18 && peek.made.trial === true && peek.admin === true, J([start.status, start.body, again.status, peek.count]) + ' — ' + wall + ' ms');
       ok('the address is now in that team, as its admin, and can start no other', J(me.body.in) === J({ tid, mid: ada.mid, role: 'admin' }) && (await ada.api('POST', '/teams/check')).body.error === 'other-team' && (await ada.api('POST', '/teams', await ada.makeTeam())).status === 409, J(me.body));
       const forget = await ada.api('POST', '/auth/forget', { code: '123456' });
       ok('…nor delete its sign-in while it is in a team (`in-team`)', forget.status === 409 && forget.body.error === 'in-team', J(forget.body));
       const s = await ada.sync();
-      ok('the first sync: the head, this device\'s own wraps of all eight keys, nothing needed, the billing stand-in, usage', s.status === 200 && s.body.head.n === 0 && s.body.wraps.length === 8 && s.body.wraps.every(w => w.to === ada.did) && s.body.needs.length === 0 && s.body.recs.length === 0 && s.body.billing.state === 'trial' && s.body.usage.text > 0 && s.body.more === false, J([s.body.head, s.body.wraps.length, s.body.needs, s.body.usage]));
+      ok('the first sync: the head, this device\'s own wraps of all nine keys, nothing needed, the billing stand-in, usage', s.status === 200 && s.body.head.n === 0 && s.body.wraps.length === 9 && s.body.wraps.every(w => w.to === ada.did) && s.body.needs.length === 0 && s.body.recs.length === 0 && s.body.billing.state === 'trial' && s.body.usage.text > 0 && s.body.more === false, J([s.body.head, s.body.wraps.length, s.body.needs, s.body.usage]));
       const bill = await ada.api('GET', '/t/' + tid + '/billing'), buy = await ada.api('POST', '/t/' + tid + '/buy', { kind: 'base' });
       ok('…a team\'s billing route says it is on its trial with nothing for sale, and its buy route answers 503 not-ready (track S2, spec 138)', bill.status === 200 && bill.body.state === 'trial' && bill.body.sell === false && buy.status === 503 && buy.body.error === 'not-ready', J([bill.status, bill.body, buy.status]));
       const stranger = await other.api('GET', '/t/' + tid + '/sync'), nowhere = await other.api('GET', '/t/t_' + 'Z'.repeat(22) + '/sync'), logRead = await other.api('GET', '/t/' + tid + '/log');
@@ -263,8 +263,8 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const adm = await ada.admit(req);
       await org.settle();
       const got = await bob.joined(); bob.cursor = '';
-      ok('any member\'s device lets the waiting device in (`admit` via auto, with the request in it) and supplies its keys; the request is gone', adm.status === 200 && adm.supplied.body.taken === 5 && peekT.joins.length === 1 && (await org.peek({ team: tid })).joins.length === 0, J([adm.body, adm.supplied.body]));
-      ok('the new device learns it is in from GET /org/join: the whole log, which verifies against the team\'s id, and its wraps, which open to the keys the log names', got.body.state === 'admitted' && bob.state.n === 2 && bob.state.tid === tid && J(Object.keys(bob.ring).sort()) === J(['bookings', 'crew', 'gear', 'team', 'venues']) && !(bob.refusedWraps || []).length, J([got.body.state, Object.keys(bob.ring)]));
+      ok('any member\'s device lets the waiting device in (`admit` via auto, with the request in it) and supplies its keys; the request is gone', adm.status === 200 && adm.supplied.body.taken === 6 && peekT.joins.length === 1 && (await org.peek({ team: tid })).joins.length === 0, J([adm.body, adm.supplied.body]));
+      ok('the new device learns it is in from GET /org/join: the whole log, which verifies against the team\'s id, and its wraps, which open to the keys the log names', got.body.state === 'admitted' && bob.state.n === 2 && bob.state.tid === tid && J(Object.keys(bob.ring).sort()) === J(['bookings', 'clients', 'crew', 'gear', 'team', 'venues']) && !(bob.refusedWraps || []).length, J([got.body.state, Object.keys(bob.ring)]));
       const dmail = org.mail.find(m => m.to === 'bob@two.example' && /new device/.test(m.subject)), bobMe = await bob.api('GET', '/me');
       ok('the address is claimed for the team only now, by its own join; the member gets one new-device email', J(bobMe.body.in) === J({ tid, mid: inv.mid, role: 'member' }) && J(bobMe.body.invitations) === '[]' && !!dmail && /a web browser/.test(dmail.text) && !/bob|ada/i.test(dmail.text), J([bobMe.body, dmail && dmail.subject]));
       const isMember = await ada.api('POST', '/t/' + tid + '/invite/prepare', { email: 'bob@two.example' }), notAdmin = await bob.api('POST', '/t/' + tid + '/invite/prepare', { email: 'x@two.example' });
@@ -283,7 +283,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const shown = ada.last.joins.some(j => j.mid === ada.mid);
       const byAdmin = await ada.post('admit', { mid: ada.mid, device: { did: ada2.did, sign: ada2.dev.pub.sign, dh: ada2.dev.pub.dh }, via: 'admin', req: ada2.req });
       await ada.supply(); await ada2.joined();
-      ok('the admin\'s second device waits for the admin (`strict`), is shown to admin devices only, cannot be admitted `auto` (422 bad-entry via), and is let in by an admin device', a2.body.state === 'strict' && hidden && auto.status === 422 && auto.body.why === 'via' && shown && byAdmin.status === 200 && Object.keys(ada2.ring).length === 8, J([a2.body, hidden, auto.body, shown, byAdmin.status, Object.keys(ada2.ring).length]));
+      ok('the admin\'s second device waits for the admin (`strict`), is shown to admin devices only, cannot be admitted `auto` (422 bad-entry via), and is let in by an admin device', a2.body.state === 'strict' && hidden && auto.status === 422 && auto.body.why === 'via' && shown && byAdmin.status === 200 && Object.keys(ada2.ring).length === 9, J([a2.body, hidden, auto.body, shown, byAdmin.status, Object.keys(ada2.ring).length]));
       ada.second = ada2;
       sock.close();
     }
@@ -340,7 +340,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const peek = await org.peek({ team: tid }), ivy = await org.person('ivy@seven.example'); note((await ivy.signIn('join')).body);
       const link = keys.readLink(new URL(inv.link.url).hash), wrongWho = await bob.api('GET', '/t/' + tid + '/pack/' + inv.mid), noLink = await ivy.api('GET', '/t/' + tid + '/pack/' + bob.mid);
       const pack = await ivy.api('GET', '/t/' + tid + '/pack/' + inv.mid);
-      ok('an invitation with a join link stores its package and the link\'s wraps; GET pack gives them and the log to a sign-in with the invited address only (403 for another)', inv.res.status === 200 && !inv.res.body.mail && link.tid === tid && link.mid === inv.mid && wrongWho.status === 403 && noLink.status === 403 && pack.status === 200 && pack.body.wraps.length === 3 && pack.body.log.length === ada.state.n + 1 && peek.count.wraps > 0, J([inv.res.body, wrongWho.status, pack.status, pack.body.wraps && pack.body.wraps.length]));
+      ok('an invitation with a join link stores its package and the link\'s wraps; GET pack gives them and the log to a sign-in with the invited address only (403 for another)', inv.res.status === 200 && !inv.res.body.mail && link.tid === tid && link.mid === inv.mid && wrongWho.status === 403 && noLink.status === 403 && pack.status === 200 && pack.body.wraps.length === 4 && pack.body.log.length === ada.state.n + 1 && peek.count.wraps > 0, J([inv.res.body, wrongWho.status, pack.status, pack.body.wraps && pack.body.wraps.length]));
       await ivy.take(pack.body.log); ivy.tid = tid; ivy.mid = inv.mid;
       const me = ivy.state.members[inv.mid], dev = await keys.openLink(link.secret, pack.body.pack, me.link, inv.mid);
       const body = { mid: inv.mid, device: { did: ivy.did, sign: ivy.dev.pub.sign, dh: ivy.dev.pub.dh }, via: 'link', proof: await log.linkProof(dev, { tid, mid: inv.mid, did: ivy.did, prev: ivy.state.head }) };
@@ -354,7 +354,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       ivy.ring = ring;
       const after = await ivy.api('GET', '/t/' + tid + '/pack/' + inv.mid), p2 = await org.peek({ team: tid });
       await ada.sync();
-      ok('a link is used once: its package and wraps are deleted, its scopes fall due in the log, and the pack is no longer served', J(Object.keys(ring).sort()) === J(['bookings', 'crew', 'team']) && after.status === 404 && ada.state.scopes.bookings.due && ada.state.scopes.crew.due && ada.state.scopes.team.due && !ada.state.scopes.gear.due && !p2.devs.some(d => d.did === 'link:' + inv.mid), J([after.status, ada.state.scopes.bookings]));
+      ok('a link is used once: its package and wraps are deleted, its scopes fall due in the log, and the pack is no longer served', J(Object.keys(ring).sort()) === J(['bookings', 'clients', 'crew', 'team']) && after.status === 404 && ada.state.scopes.bookings.due && ada.state.scopes.crew.due && ada.state.scopes.clients.due && ada.state.scopes.team.due && !ada.state.scopes.gear.due && !p2.devs.some(d => d.did === 'link:' + inv.mid), J([after.status, ada.state.scopes.bookings]));
       for (const s of ['team', 'bookings', 'crew']) await ada.rotate(s);
       await ada.supply();
       // An expired link.
@@ -838,7 +838,7 @@ async function third(org, c) {
     const noBundle = await adaR.api('POST', T + '/log', { prev: adaR.state.head, entries: [e2], wraps }), oneShort = await adaR.api('POST', T + '/log', { prev: adaR.state.head, entries: [e2], wraps: wraps.slice(1), bundle: fresh.bundle });
     const t0 = Date.now(), replaced = await adaR.api('POST', T + '/log', { prev: adaR.state.head, entries: [e2], wraps, bundle: fresh.bundle }), took = Date.now() - t0;
     await adaR.take([e2]);
-    ok('every key the team ever had opens from the recovery wraps; a new recovery key is taken only with its bundle (400 without) and a wrap of every scope at every epoch (422 bad-wrap if one is missing)', Object.keys(adaR.ring).length === 8 && wraps.length === epochs && noBundle.status === 400 && oneShort.status === 422 && oneShort.body.why === 'missing' && replaced.status === 200, J([epochs, noBundle.status, oneShort.body, replaced.body]) + ' — ' + wraps.length + ' wraps in one request, ' + took + ' ms');
+    ok('every key the team ever had opens from the recovery wraps; a new recovery key is taken only with its bundle (400 without) and a wrap of every scope at every epoch (422 bad-wrap if one is missing)', Object.keys(adaR.ring).length === 9 && wraps.length === epochs && noBundle.status === 400 && oneShort.status === 422 && oneShort.body.why === 'missing' && replaced.status === 200, J([epochs, noBundle.status, oneShort.body, replaced.body]) + ' — ' + wraps.length + ' wraps in one request, ' + took + ' ms');
     const stale = await adaR.api('GET', T + '/recovery');
     for (const s of proto.SCOPES) await adaR.rotate(s);
     await adaR.supply(); await bob.sync(); await cy.sync();

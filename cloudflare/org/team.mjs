@@ -177,7 +177,7 @@ export class Team {
     if (m.until && m.until <= now()) refuse('expired', { why: 'guest' }); // a guest whose time ran out, before any device has written it (B2)
     if (!x.ticketed) this.lockGate(x.reads); // a Vdex from before the team's device lock rule is kept out of its data (B5d, §15.21)
     seen(this, x, mid); // a banned member is refused; the hour, country and region are noted for the weekly check
-    return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages, m.chat), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
+    return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages, m.chat).filter(sc => st.scopes[sc]), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
   // The device's kind ('web', 'play', 'ios', 'desktop'): its latest sign-in's, from its token (a socket's ticket carries
   // it on, so `hello` and the `bill` frames follow the same sign-in as a pull, §12.9), else the one it came in with.
@@ -352,7 +352,7 @@ export class Team {
     if (!bundle || bundle.length > LIMITS.bundleSealed || bundle.length < 32 || magicOf(bundle) !== MAGIC.bundle) refuse('bad-request');
     // Every scope's first key comes wrapped for the device that made it and for the recovery key (§6.4, §6.6).
     const wraps = await this.wrapsOk(st, b.wraps, x, limit('wrapsBatch'), true);
-    for (const s of SCOPES) for (const to of [x.did, 'recovery']) if (!wraps.some(w => w.s === s && w.e === 1 && w.to === to)) refuse('bad-wrap', { why: 'missing', s, to });
+    for (const s of SCOPES) if (st.scopes[s]) for (const to of [x.did, 'recovery']) if (!wraps.some(w => w.s === s && w.e === 1 && w.to === to)) refuse('bad-wrap', { why: 'missing', s, to }); // (every scope the genesis names: a team made before the clients scope has none)
     let admin = null;
     if (b.email !== undefined) { const email = EMAIL(b.email); if (!email || (await ahOf(this.env, email)) !== x.ah) refuse('bad-request'); admin = await sealText(this.env, email); }
     // One team a person: the address's own Mailbox says yes or no, in one step.
@@ -600,7 +600,7 @@ export class Team {
           const raw = typeof b.bundle === 'string' ? bytesOf(b.bundle) : null;
           if (!raw || raw.length > LIMITS.bundleSealed || raw.length < 32 || magicOf(raw) !== MAGIC.bundle) refuse('bad-request');
           bundle = b.bundle;
-          for (const s of SCOPES) for (let e = 1; e <= next.scopes[s].e; e++) expect.push({ s, e, to: 'recovery', fresh: n });
+          for (const s of SCOPES) if (next.scopes[s]) for (let e = 1; e <= next.scopes[s].e; e++) expect.push({ s, e, to: 'recovery', fresh: n });
           tx.push(() => this.sql.exec("DELETE FROM wraps WHERE did = 'recovery'")); // the old key's
         }
         added += JSON.stringify(entry).length;

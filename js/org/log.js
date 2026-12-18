@@ -6,7 +6,7 @@
 // The state, beyond what §7.3 lists: `at`, the time of the last entry (rule 1 and append() need it), and
 // `recovery.did`, the recovered device, while `recovery.used` is true (rule 9 needs it). `since` is the `at` of the
 // entry that made the thing.
-import { LOG_V, LOG_OPS, ADMIT_VIA, ADMISSION, SCOPES, SCOPE_ID, PAGES, LIMITS, TIMES, CHARS, MAGIC, MONEY, cleanPages, pagesOk, scopesFor } from './proto.js';
+import { LOG_V, LOG_OPS, ADMIT_VIA, ADMISSION, SCOPES, BASE_SCOPES, SCOPE_ID, PAGES, LIMITS, TIMES, CHARS, MAGIC, MONEY, cleanPages, pagesOk, scopesFor } from './proto.js';
 import { b64u, canon, utf8, sha256, hashOf, verify as verifySig, didOf } from './keys.js';
 
 export class OrgLogError extends Error {
@@ -39,7 +39,7 @@ function entryShape(e) {
 const BODY = {
   genesis: b => keysAre(b, ['admin', 'device', 'recovery', 'scopes', 'admit', 'terms']) && keysAre(b.admin, ['mid', 'ah']) && str(b.admin.mid, MID) && str(b.admin.ah, ID22)
     && isDevice(b.device) && isPair(b.recovery, ['kc']) && str(b.recovery.kc, ID22)
-    && keysAre(b.scopes, SCOPES) && SCOPES.every(s => keysAre(b.scopes[s], ['kc']) && str(b.scopes[s].kc, ID22)) && b.admit === 'auto' && isTerms(b.terms),
+    && (keysAre(b.scopes, SCOPES) || keysAre(b.scopes, BASE_SCOPES)) && Object.keys(b.scopes).every(s => keysAre(b.scopes[s], ['kc']) && str(b.scopes[s].kc, ID22)) && b.admit === 'auto' && isTerms(b.terms),
   invite: b => keysAre(b, ['mid', 'ah', 'pages', 'exp'], ['link', ...ROLE_KEYS]) && str(b.mid, MID) && str(b.ah, ID22) && Array.isArray(b.pages) && b.pages.every(p => typeof p === 'string') && time(b.exp) && (b.link === undefined || isPair(b.link)) && roleShape(b),
   uninvite: b => keysAre(b, ['mid']) && str(b.mid, MID),
   lapse: b => keysAre(b, ['mid']) && str(b.mid, MID),
@@ -77,11 +77,13 @@ const JOIN_KEYS = ['t', 'mid', 'did', 'sign', 'dh', 'at', 'terms', 'sig'];
 /* --------------------------------------------------- questions --------------------------------------------------- */
 const owner = (state, did) => { if (!state || typeof did !== 'string') return null; for (const mid of Object.keys(state.members)) if (Object.prototype.hasOwnProperty.call(state.members[mid].devices, did)) return mid; return null; };
 const grants = m => scopesFor(m.role, m.pages, m.chat);
+// The scopes a team has: all of SCOPES, or those of a team made before the clients scope (its genesis names them).
+const hasScope = (state, s) => !!state && !!state.scopes && Object.prototype.hasOwnProperty.call(state.scopes, s);
 const openLink = m => m.state === 'invited' && !!m.link && !m.link.used;
 const recovering = state => state.recovery.used;
 export const memberOf = (state, did) => owner(state, did);
 export function roleOf(state, did) { const mid = owner(state, did); return mid ? state.members[mid].role : null; }
-export function scopesOf(state, did) { const mid = owner(state, did); return mid ? grants(state.members[mid]) : []; }
+export function scopesOf(state, did) { const mid = owner(state, did); return mid ? grants(state.members[mid]).filter(s => hasScope(state, s)) : []; }
 // Where a key for `id` is wrapped to: a device, 'recovery' (while its key is not used up), or an open join link.
 export function recipient(state, id) {
   if (!state || typeof id !== 'string') return null;
@@ -91,7 +93,7 @@ export function recipient(state, id) {
 }
 // Everything a scope's key is wrapped for: the devices of members who hold it, the recovery key, open links that carry it.
 export function holders(state, scope) {
-  if (!state || state.ended || !SCOPES.includes(scope)) return [];
+  if (!state || state.ended || !SCOPES.includes(scope) || !hasScope(state, scope)) return [];
   const devices = [], links = [];
   for (const mid of Object.keys(state.members)) {
     const m = state.members[mid]; if (!grants(m).includes(scope)) continue;
@@ -107,7 +109,7 @@ export function dueFor(state, did, now) {
   if (!state || state.ended || recovering(state) || !owner(state, did)) return [];
   const mine = scopesOf(state, did), out = [];
   for (const mid of Object.keys(state.members).sort()) { const m = state.members[mid]; if ((m.state === 'invited' && now > m.exp) || (m.state === 'member' && m.until && now > m.until)) out.push({ do: 'lapse', mid }); }
-  for (const s of SCOPES) if (state.scopes[s].due && mine.includes(s)) out.push({ do: 'rotate', s });
+  for (const s of SCOPES) if (hasScope(state, s) && state.scopes[s].due && mine.includes(s)) out.push({ do: 'rotate', s });
   return out;
 }
 // The guests in the team whose end comes within LIMITS.guestRemindDays of `now` (the device's own clock) and has not
@@ -123,7 +125,7 @@ export function guestsEnding(state, now) {
 export function needs(state, have) {
   if (!state || state.ended) return [];
   const got = new Set((Array.isArray(have) ? have : []).filter(isObj).map(w => w.s + '|' + w.e + '|' + w.to)), out = [];
-  for (const s of SCOPES) for (const to of holders(state, s)) for (let e = 1; e <= state.scopes[s].e; e++) if (!got.has(s + '|' + e + '|' + to)) out.push({ s, e, to });
+  for (const s of SCOPES) if (hasScope(state, s)) for (const to of holders(state, s)) for (let e = 1; e <= state.scopes[s].e; e++) if (!got.has(s + '|' + e + '|' + to)) out.push({ s, e, to });
   return out;
 }
 // A wrap as the server and a receiving device judge it without opening it (§6.4): its sender is a device that holds
@@ -161,7 +163,7 @@ export const linkProof = (link, { tid, mid, did, prev }) => link.sign('link', { 
 /* ---------------------------------------------------- writing ---------------------------------------------------- */
 export async function genesis({ me, admin, recovery, kcs, terms, at }) {
   const body = { admin: { mid: admin.mid, ah: admin.ah }, device: { did: me.did, sign: me.pub.sign, dh: me.pub.dh },
-    recovery: { sign: recovery.sign, dh: recovery.dh, kc: recovery.kc }, scopes: Object.fromEntries(SCOPES.map(s => [s, { kc: kcs[s] }])), admit: 'auto', terms };
+    recovery: { sign: recovery.sign, dh: recovery.dh, kc: recovery.kc }, scopes: Object.fromEntries(SCOPES.filter(s => kcs[s] !== undefined).map(s => [s, { kc: kcs[s] }])), admit: 'auto', terms }; // (a team of the scopes given keys: all of them, or BASE_SCOPES as a team made before the clients scope)
   const entry = { v: LOG_V, t: '', n: 0, prev: '', at, by: me.did, op: LOG_OPS.genesis, body };
   entry.sig = await me.sign('log', entry);
   return { entry, tid: 't_' + (await hashOf(entry)).slice(0, CHARS.id) };
@@ -176,7 +178,7 @@ export async function append(state, me, op, body, at) {
 
 /* -------------------------------------------------- the reducer -------------------------------------------------- */
 const freeze = o => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.values(o).forEach(freeze); Object.freeze(o); } return o; };
-const due = (s, scopes) => { for (const x of scopes) s.scopes[x].due = true; };
+const due = (s, scopes) => { for (const x of scopes) if (hasScope(s, x)) s.scopes[x].due = true; };
 const member = (s, mid) => (Object.prototype.hasOwnProperty.call(s.members, mid) ? s.members[mid] : null);
 
 async function first(entry) {
@@ -192,8 +194,8 @@ async function first(entry) {
     tid: 't_' + head.slice(0, CHARS.id), n: 0, head, at, admin: b.admin.mid, admit: b.admit,
     members: { [b.admin.mid]: { ah: b.admin.ah, role: 'admin', pages: [...PAGES], state: 'member', since: at, devices: { [b.device.did]: { sign: b.device.sign, dh: b.device.dh, since: at } } } },
     seen: { [b.device.did]: true },
-    scopes: Object.fromEntries(SCOPES.map(s => [s, { e: 1, kc: b.scopes[s].kc, since: at, due: false }])),
-    kcs: Object.fromEntries(SCOPES.map(s => [s, { 1: b.scopes[s].kc }])),
+    scopes: Object.fromEntries(SCOPES.filter(s => hasScope(b, s)).map(s => [s, { e: 1, kc: b.scopes[s].kc, since: at, due: false }])),
+    kcs: Object.fromEntries(SCOPES.filter(s => hasScope(b, s)).map(s => [s, { 1: b.scopes[s].kc }])),
     recovery: { sign: b.recovery.sign, dh: b.recovery.dh, kc: b.recovery.kc, used: false },
     terms: b.terms, ended: false,
   });
@@ -291,6 +293,7 @@ export async function reduce(state, entry) {
     Object.assign(m, r);
   } else if (op === 'rotate') {
     // 8. A new key for a scope.
+    if (!hasScope(s, b.s)) bad('format', 'the team has no such scope');
     const sc = s.scopes[b.s];
     if (!scopesOf(state, entry.by).includes(b.s)) bad('signer', 'the signer does not hold the scope');
     if (!sc.due && !isAdmin) bad('not-due');

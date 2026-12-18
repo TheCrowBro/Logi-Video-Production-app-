@@ -205,18 +205,19 @@ class Person {
   api(method, p, body, extra = {}) { const headers = this.reads !== undefined ? { 'X-Org-Reads': String(this.reads), ...(extra.headers || {}) } : extra.headers; return this.org.fetch('/org' + p, { method, body, token: this.token, ip: this.ip, head: this.state ? this.state.n : undefined, ...extra, ...(headers ? { headers } : {}) }); }   // (`reads`: sent as X-Org-Reads, what a build of the device lock says it reads: B5d)
   get head() { return { n: this.state.n, h: this.state.head }; }
   async take(entries) { const { log } = this.org.K; for (const e of entries || []) { if (this.state && e.n <= this.state.n) continue; this.state = await log.reduce(this.state, e); this.entries.push(e); } }
-  // Everything a team starts with: eight scope keys, the recovery key and bundle, the genesis, and each key wrapped for
+  // Everything a team starts with: a key for each scope (nine; eight for a team made before the clients scope), the recovery key and bundle, the genesis, and each key wrapped for
   // this device and for the recovery key.
-  async makeTeam() {
-    const { keys, log, proto } = this.org.K, mid = 'm_' + rid22().slice(0, 16), recovery = await keys.newRecovery(), ring = {}, kcs = {};
-    for (const s of proto.SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key, k.blind); }
+  // `scopes`: those the team is made with (a team made before the clients scope: proto.BASE_SCOPES).
+  async makeTeam({ scopes } = {}) {
+    const { keys, log, proto } = this.org.K, mid = 'm_' + rid22().slice(0, 16), recovery = await keys.newRecovery(), ring = {}, kcs = {}, made = scopes || proto.SCOPES;
+    for (const s of made) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key, k.blind); }
     const g = await log.genesis({ me: this.dev, admin: { mid, ah: this.ah }, recovery: { sign: recovery.pub.sign, dh: recovery.pub.dh, kc: recovery.kc }, kcs, terms: proto.ORG_TERMS_VERSION, at: this.org.now() });
     const wraps = [];
-    for (const s of proto.SCOPES) for (const [to, toDh] of [[this.did, this.dev.pub.dh], ['recovery', recovery.pub.dh]]) wraps.push(await keys.wrap({ tid: g.tid, s, e: 1, key: ring[s].keys[1], blind: ring[s].blind, to, toDh, by: this.dev }));
+    for (const s of made) for (const [to, toDh] of [[this.did, this.dev.pub.dh], ['recovery', recovery.pub.dh]]) wraps.push(await keys.wrap({ tid: g.tid, s, e: 1, key: ring[s].keys[1], blind: ring[s].blind, to, toDh, by: this.dev }));
     return { genesis: g.entry, tid: g.tid, mid, bundle: recovery.bundle, wraps, ring, recovery, terms: proto.ORG_TERMS_VERSION };
   }
-  async startTeam({ email = this.email, made } = {}) {
-    const t = made || (await this.makeTeam());
+  async startTeam({ email = this.email, made, scopes } = {}) {
+    const t = made || (await this.makeTeam({ scopes }));
     const r = await this.api('POST', '/teams', { genesis: t.genesis, bundle: t.bundle, wraps: t.wraps, terms: t.terms, ...(email ? { email } : {}) });
     if (r.status === 200 || r.status === 201) { this.tid = t.tid; this.mid = t.mid; this.ring = t.ring; this.recovery = t.recovery; this.state = null; this.entries = []; await this.take([t.genesis]); }
     this.made = t;

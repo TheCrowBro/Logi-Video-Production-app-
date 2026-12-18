@@ -48,7 +48,7 @@ async function joinAs(org, admin, email, pages, more) {
     fs.mkdirSync(old, { recursive: true });
     for (const f of ['log.js', 'proto.js', 'keys.js']) fs.writeFileSync(path.join(old, f), execFileSync('git', ['show', '41e00a6:js/org/' + f], { cwd: REPO }));
     const oldLog = await import(path.join(old, 'log.js'));
-    await org.trialClear('zed.roles@example.com'); const zed = await org.person('zed.roles@example.com'); await zed.signIn('start'); await zed.startTeam();
+    await org.trialClear('zed.roles@example.com'); const zed = await org.person('zed.roles@example.com'); await zed.signIn('start'); await zed.startTeam({ scopes: proto.BASE_SCOPES });   // (the scopes of the build before: a team made before the clients scope, Contacts 1.8.0)
     const zj = await joinAs(org, zed, 'pa.roles@example.com', ['bookings']), pa = zj.p; if (!pa) throw new Error('no join ' + J(zj.inv.res) + J(zed.tid));
     await zed.post('pages', { mid: pa.mid, pages: ['bookings', 'money'] }); await zed.rotate('money');
     await invite(zed, 'qa.roles@example.com', ['gear']); await zed.post('remove', { mid: pa.mid });

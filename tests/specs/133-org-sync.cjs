@@ -513,7 +513,7 @@ async function manyGroup(browser, org) {
   });
   ok('the new member\'s device has the team: its name, the pages it was given, and the records of those pages', r.name === 'TEAM-SECRET films' && r.me.role === 'member' && r.me.pages.join() === 'bookings,crew,gear,venues' && r.n.join() === '1,1,2,1,0' && r.bk.title === 'TEAM-SECRET shoot', r);
   ok('…with no money in them at all: no budget, no rate on a hired person or a crew member, no billing settings, no insurance', r.bk.budget === undefined && r.bk.hires[0].rate === undefined && r.bk.hires[0].name === 'TEAM-SECRET hire' && r.c.rate === undefined && r.billing.prefix === undefined && !r.rows.some(k => ['bmoney', 'cmoney', 'billing', 'policy'].includes(k)), [r.bk, r.c, r.billing, r.rows]);
-  ok('…it holds only the keys of its pages, and the store answers for the member (no Money, no Insurance, not the admin)', r.ring === 'bookings,crew,gear,team,venues' && r.can.join() === 'true,true,false,false,false,false,true', [r.ring, r.can]);
+  ok('…it holds only the keys of its pages, and the store answers for the member (no Money, no Insurance, not the admin)', r.ring === 'bookings,clients,crew,gear,team,venues' && r.can.join() === 'true,true,false,false,false,false,true', [r.ring, r.can]);
   ok('…it sees who is in the team, and nothing of that is on its disk in plain', r.members.length === 2 && r.members[0] === '/ada.c@example.com/admin' && r.members[1] === 'TEAM-SECRET bea.c/bea.c@example.com/member' && !r.leak, r.members);
 
   // --- an edit on one device shows on the other, both ways, by itself ---
@@ -1394,7 +1394,7 @@ async function waysGroup(browser, org) {
   r = await a.page.evaluate(async () => { await O.wait(async () => { await O.pullNow(); return O.team.notices().some(n => n.kind === 'join'); }, 8000); const n = O.team.notices().find(x => x.kind === 'join'), devs = O.team.members()[0].devices.length; await O.team.admin.admit(n.req); return { safety: n.safety, mine: n.mid === O.team.me.mid, devs, after: O.team.members()[0].devices.length, seen: O.team.notices().find(x => x.kind === 'join').seen }; });
   ok('the admin\'s open device shows the request with the new device\'s safety code and does not let it in until admit()', /^(\d{5} ){4}\d{5}$/.test(r.safety) && r.mine && r.devs === 1 && r.after === 2 && r.seen === true, r);
   r = await a2.page.evaluate(async () => { O.team = await O.space.join.wait(); O.listen(); const t = O.team; await O.wait(() => t.db.bookings.length === 2 && (O.get('bookings', 'b1') || {}).budget); return { role: t.me.role, ring: Object.keys(t._.ring).length, budget: ((O.get('bookings', 'b1') || {}).budget || { lines: [{}] }).lines[0].desc, safety: t.me.safety }; });
-  ok('…then it opens the team as an admin device, with every key and the money', r.role === 'admin' && r.ring === 8 && r.budget === 'TEAM-SECRET line', r);
+  ok('…then it opens the team as an admin device, with every key and the money', r.role === 'admin' && r.ring === 9 && r.budget === 'TEAM-SECRET line', r);
   await openPage(b); await b.page.evaluate(recTools); await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await O.wait(() => O.live.state() === 'socket'); });
   await a.page.evaluate(async () => { await O.team.admin.settings({ admit: 'strict' }); });
   const b2 = await newDevice(browser);
@@ -1454,7 +1454,7 @@ async function waysGroup(browser, org) {
     O.store.upsert('gear', { id: 'g9', name: 'TEAM-SECRET written after the recovery', category: 'Camera', qty: 1 }); const left = await O.settle();
     return { first, blocked, typo, done, fresh: fresh !== good, left, used: tm.state.recovery.used, due: Object.values(tm.state.scopes).filter(sc => sc.due).length, e: tm.state.scopes.gear.e };
   }, [tid, secret]);
-  ok('the recovery key, typed in any case, lets a new device in as the admin, with every key and all the data, and every other admin device is out', r.first.role === 'admin' && r.first.devs === 1 && r.first.ring === 8 && r.first.used === true && r.first.budget === 'TEAM-SECRET line' && r.first.bookings === 2, r.first);
+  ok('the recovery key, typed in any case, lets a new device in as the admin, with every key and all the data, and every other admin device is out', r.first.role === 'admin' && r.first.devs === 1 && r.first.ring === 9 && r.first.used === true && r.first.budget === 'TEAM-SECRET line' && r.first.bookings === 2, r.first);
   ok('…until a new recovery key is in, nothing else is taken (refused by the device\'s own reducer, never sent)', r.blocked.err && r.blocked.err.name === 'OrgLogError' && r.blocked.err.code === 'recovering', r.blocked);
   ok('…the new key is shown, typed back (a wrong group is named), and only then sent; every page\'s key is then changed', r.typo.ok === false && r.typo.group === 1 && r.done.ok === true && r.fresh && r.used === false && r.due === 0 && r.left === 0, r);
   r = await a.page.evaluate(async () => { await O.wait(() => O.heard.ev.some(e => e[0] === 'gone'), 10000); return { gone: O.heard.ev.filter(e => e[0] === 'gone').map(e => e[1].why).join(), there: await O.idb.exists(), bookings: O.team.db.bookings.length }; });

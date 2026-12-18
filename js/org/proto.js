@@ -89,10 +89,18 @@ export const WORKER_ROUTES = freeze(['/org', '/org/*']);
 // every member holds. A scope's number is the byte in an envelope's header.
 export const PAGES = freeze(['bookings', 'crew', 'gear', 'venues', 'money', 'insurance', 'tcnotes']);
 export const DEFAULT_PAGES = freeze(['bookings', 'crew', 'gear', 'venues']); // decision 4
-export const SCOPES = freeze(['team', ...PAGES]);
-export const SCOPE_ID = freeze({ team: 0, bookings: 1, crew: 2, gear: 3, venues: 4, money: 5, insurance: 6, tcnotes: 7 });
+// `clients` (Contacts, 1.8.0) is no page: it is held with the Crew page by admins and members, never by a freelancer or a
+// guest, so client contacts and companies are sealed away from their devices, not only kept off their screens. A team
+// made before it has no such scope (its genesis names the scopes it has: log.js), and shows no clients.
+export const CLIENTS = 'clients';
+export const SCOPES = freeze(['team', ...PAGES, CLIENTS]);
+export const SCOPE_ID = freeze({ team: 0, bookings: 1, crew: 2, gear: 3, venues: 4, money: 5, insurance: 6, tcnotes: 7, clients: 8 });
+// The scopes of a team made before the clients scope: a genesis names these, or all of SCOPES.
+export const BASE_SCOPES = freeze(SCOPES.filter(s => s !== CLIENTS));
 export const MONEY = 'money';
-export const PAGE_LABEL = freeze({ bookings: 'Bookings', crew: 'Crew', gear: 'Equipment', venues: 'Venues', money: 'Money', insurance: 'Insurance', tcnotes: 'TC Notes' });
+export const PAGE_LABEL = freeze({ bookings: 'Bookings', crew: 'Contacts', gear: 'Equipment', venues: 'Venues', money: 'Money', insurance: 'Insurance', tcnotes: 'TC Notes' });
+// What a key notice calls a scope: a page by its label, the clients scope by what it holds.
+export const scopeLabel = s => (s === CLIENTS ? 'client contacts' : Object.prototype.hasOwnProperty.call(PAGE_LABEL, s) ? PAGE_LABEL[s] : 'the team');
 // A page that needs another to be of any use: the reducer refuses a grant without it.
 export const PAGE_NEEDS = freeze({ money: ['bookings'] });
 // Record kinds and the scope each lives in. A record's id is `<kind>:<id>` (rid).
@@ -105,7 +113,11 @@ export const KINDS = freeze({
   booking: 'bookings', // booking:<id>  a booking without its money
   tpl: 'bookings',     // tpl:<id>   a project template (db.projectTemplates)
   chk: 'bookings',     // chk:main   the checklist templates (db.templates)
-  crew: 'crew',        // crew:<id>  a person without their rate
+  crew: 'crew',        // crew:<id>  a person without their rate: crew, or crew and client, never a client alone (CLIENT_SPLIT)
+  cli: 'clients',      // cli:<crew id>  what makes a person a client (kind, job title, companies); a client alone, all of them (Contacts, 1.8.0)
+  cteam: 'crew',       // cteam:<id>    a crew team: a named group of crew (db.crewTeams)
+  comp: 'clients',     // comp:<id>     a client company without its billing details (db.companies)
+  compmoney: 'money',  // compmoney:<comp id>  a company's billing address and tax number
   gear: 'gear', kit: 'gear',
   venue: 'venues',
   bmoney: 'money',     // bmoney:<booking id>  quote, invoice, budget, hire rates, rental and licence costs
@@ -132,7 +144,7 @@ export const scopeOfRid = rid => scopeOfKind(String(rid).split(':')[0]);
 // Kinds only an admin's device may write (the server cannot read a kind: every reader checks this, §8.3).
 export const ADMIN_KINDS = freeze(['team', 'dir', 'arch', 'tpl', 'chk', 'billing', 'pricelist', 'rcard', 'tpay']); // (rcard: the team's rate cards, B4c; tpay: Team Budget's people costs, §15.17)
 // The store's lists and settings, and the kind each becomes (js/store.js blank()).
-export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', projects: 'project', teamTemplates: 'ttpl', availability: 'avail', approvals: 'appr', rateCards: 'rcard', teamPay: 'tpay', claims: 'claim', gearWishes: 'gwish' }); // (projects, teamTemplates: the team's only, B4a; availability, approvals: B4b; rateCards: B4c; teamPay, claims, gearWishes: Team Budget)
+export const LIST_KIND = freeze({ bookings: 'booking', crew: 'crew', gear: 'gear', kits: 'kit', venues: 'venue', insurance: 'policy', logs: 'log', projectTemplates: 'tpl', myRoles: 'role', projects: 'project', teamTemplates: 'ttpl', availability: 'avail', approvals: 'appr', rateCards: 'rcard', teamPay: 'tpay', claims: 'claim', gearWishes: 'gwish', crewTeams: 'cteam', companies: 'comp' }); // (crewTeams, companies: Contacts, 1.8.0; projects, teamTemplates: the team's only, B4a; availability, approvals: B4b; rateCards: B4c; teamPay, claims, gearWishes: Team Budget)
 export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:main', priceList: 'pricelist:main', profile: 'team:profile' });
 // Money split out of a record (§8.2). `fields` leave the core record; `rows` name the fields that leave each row of a
 // list inside it (matched by the row's id).
@@ -142,6 +154,14 @@ export const MONEY_SPLIT = freeze({
   gear: { into: 'gmoney', fields: ['value', 'price'], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost; an owner's decision: the item's replacement value and what it was bought for, VALUE_READS)
   ttpl: { into: 'tmoney', fields: ['quote', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'] } }, // (B4a, idea 13: what a template carries of a booking's money)
   gwish: { into: 'gwmoney', fields: ['price', 'saved', 'hire'], rows: {} }, // (Team Budget: a wished-for item's price, what is set aside for it, and what hiring one costs a day)
+  comp: { into: 'compmoney', fields: ['billingAddress', 'taxNumber'], rows: {} }, // (Contacts: a company's billing details are money, as a client contact's are)
+});
+// Client data split out of a person (Contacts, 1.8.0; contacts design §6.3), as money is: `fields` leave the core
+// crew:<id> record for cli:<id>, sealed under the clients scope's key. A person whose kind is one of `whole` (a client
+// alone) has no core record at all: everything of theirs but their money is in cli:<id>, so a device holding the Crew
+// key and not the clients key (a guest given Contacts) holds nothing of a client.
+export const CLIENT_SPLIT = freeze({
+  crew: { into: 'cli', fields: ['kind', 'jobTitle', 'companies'], whole: ['client'] },
 });
 // Fields that never leave the device for a team (§8.2 does the same for money, to a key of its own): a person's
 // emergency contact is for whoever keeps their card on their own phone. split() leaves them out of what is sealed and
@@ -152,7 +172,7 @@ export const PRIVATE = freeze({ crew: ['emergencyName', 'emergencyPhone'] });
 // are keyed by crew ids and also by the ids of the booking's own hired people (hires[].id). Only the entries whose key
 // is not a hire row's id are kept from before; a member's changes to a hired person's status and call time stand.
 export const FOREIGN = freeze({
-  booking: { crew: ['crew', 'crewStatus', 'crewCall'], gear: ['gear', 'gearQty', 'kits'], venues: ['venueId'] },
+  booking: { crew: ['crew', 'crewStatus', 'crewCall'], gear: ['gear', 'gearQty', 'kits'], venues: ['venueId'], clients: ['clientId', 'clientLinkedAs'] }, // (clients: the company or client contact its client text was picked from, Contacts)
   log: { bookings: ['bookingId'] },
 });
 // Grants: the scopes a member's devices hold, from their role and pages.
@@ -165,7 +185,7 @@ export const FOREIGN = freeze({
 export const ROLES = freeze(['admin', 'member', 'freelancer', 'guest']);
 export const cleanPages = pages => PAGES.filter(p => Array.isArray(pages) && pages.includes(p));
 export const pagesOk = pages => { const set = cleanPages(pages); return Array.isArray(pages) && set.length === pages.length && new Set(pages).size === pages.length && set.every(p => (PAGE_NEEDS[p] || []).every(n => set.includes(n))); };
-export const scopesFor = (role, pages, chat = false) => (role === 'admin' ? [...SCOPES] : role === 'freelancer' ? (chat === true ? ['team'] : []) : role === 'guest' ? cleanPages(pages).filter(p => p !== MONEY) : ['team', ...cleanPages(pages)]);
+export const scopesFor = (role, pages, chat = false) => (role === 'admin' ? [...SCOPES] : role === 'freelancer' ? (chat === true ? ['team'] : []) : role === 'guest' ? cleanPages(pages).filter(p => p !== MONEY) : ['team', ...cleanPages(pages), ...(cleanPages(pages).includes('crew') ? [CLIENTS] : [])]); // (a member with Contacts holds the clients scope too; a guest never: Contacts, 1.8.0)
 export const mayWriteKind = (role, kind) => !!KINDS[kind] && (role === 'admin' || (role === 'member' && !ADMIN_KINDS.includes(kind)) || (role === 'freelancer' && FREELANCER_KINDS.includes(kind)));
 // …but a freelancer who holds the team's key (its chat) writes their own days and asks for time off (B4b, ideas 2 and 3):
 // only these kinds, only their own (an avail record is its person's: envelope.js; the server keeps a freelancer to the

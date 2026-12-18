@@ -230,3 +230,12 @@ export function check(kind, body) {
 import { LOCK, lockOf } from './proto.js';
 Object.assign(KIND.team.fields, { lock: v => lockOf(v) !== null });
 Object.assign(KIND.dev.fields, { lock: or(nil, obj({ box: map(str(1024), LOCK.boxes) }, ['box'])) });
+
+// Contacts (1.8.0; contacts design §6.3): what makes a person a client (cli:<crew id>, the clients scope): their kind,
+// job title and companies, and for a client alone everything of theirs a crew card holds but their money; a crew team
+// (cteam:, the Crew page's key); a client company (comp:, the clients scope) and its billing details (compmoney:, Money).
+// Kept apart for a clean merge.
+KIND.cli = kind({ ...KIND.crew.fields }, ['id']);
+KIND.cteam = kind({ id, name: line, notes: text, updatedAt: stamp }, ['id']);
+KIND.comp = kind({ id, name: line, phone: line, email: line, website: line, notes: text, updatedAt: stamp }, ['id']);
+KIND.compmoney = kind({ billingAddress: text, taxNumber: line, updatedAt: stamp }, [], true);
