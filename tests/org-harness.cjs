@@ -59,7 +59,7 @@
 //   p.supply()                                  wraps and posts every key the server lists as needed that this device holds
 //   p.wraps(list)                               wraps of its ring's keys for [{ s, e, to }]
 //   p.rotate(scope)                             a new key for a scope, with wraps for every holder
-//   p.push(rid, body, { base, ver, gone })      seals a record and pushes it → the item's result (keeps versions in p.recs)
+//   p.push(rid, body, { base, ver, gone, reads, floor })  seals a record and pushes it → the item's result (keeps versions in p.recs)
 //   p.say(room, text, { id, ver, files, gone, edited, after })  seals a message and posts it → the answer
 //   p.upload(room, bytes, { stopAfter, done })  reserves, seals, puts every chunk, finishes → { fid, file, n, size, chunks, meta }
 //   p.openRec(rec), p.openMsg(msg)              opens what another device sealed, against this device's own log and ring
@@ -91,7 +91,7 @@ async function startOrg(options = {}) {
     if (u.hostname === 'api.resend.com') {
       const b = await request.json().catch(() => ({}));
       if (org.mailStatus !== 200) return new Response('{}', { status: org.mailStatus });
-      mail.push({ to: (b.to || [])[0], from: b.from, subject: b.subject, text: b.text, html: b.html, key: request.headers.get('idempotency-key'), auth: request.headers.get('authorization'), at: Date.now() });
+      mail.push({ to: (b.to || [])[0], from: b.from, subject: b.subject, text: b.text, html: b.html, headers: b.headers, key: request.headers.get('idempotency-key'), auth: request.headers.get('authorization'), at: Date.now() });
       return new Response(JSON.stringify({ id: 'email_' + mail.length }), { status: 200 });
     }
     return new Response('unexpected', { status: 599 });
@@ -202,21 +202,22 @@ class Person {
     if (r.status === 200) { this.token = r.body.token; this.ah = r.body.ah; }
     return r;
   }
-  api(method, p, body, extra = {}) { return this.org.fetch('/org' + p, { method, body, token: this.token, ip: this.ip, head: this.state ? this.state.n : undefined, ...extra }); }
+  api(method, p, body, extra = {}) { const headers = this.reads !== undefined ? { 'X-Org-Reads': String(this.reads), ...(extra.headers || {}) } : extra.headers; return this.org.fetch('/org' + p, { method, body, token: this.token, ip: this.ip, head: this.state ? this.state.n : undefined, ...extra, ...(headers ? { headers } : {}) }); }   // (`reads`: sent as X-Org-Reads, what a build of the device lock says it reads: B5d)
   get head() { return { n: this.state.n, h: this.state.head }; }
   async take(entries) { const { log } = this.org.K; for (const e of entries || []) { if (this.state && e.n <= this.state.n) continue; this.state = await log.reduce(this.state, e); this.entries.push(e); } }
-  // Everything a team starts with: eight scope keys, the recovery key and bundle, the genesis, and each key wrapped for
+  // Everything a team starts with: a key for each scope (nine; eight for a team made before the clients scope), the recovery key and bundle, the genesis, and each key wrapped for
   // this device and for the recovery key.
-  async makeTeam() {
-    const { keys, log, proto } = this.org.K, mid = 'm_' + rid22().slice(0, 16), recovery = await keys.newRecovery(), ring = {}, kcs = {};
-    for (const s of proto.SCOPES) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key, k.blind); }
+  // `scopes`: those the team is made with (a team made before the clients scope: proto.BASE_SCOPES).
+  async makeTeam({ scopes } = {}) {
+    const { keys, log, proto } = this.org.K, mid = 'm_' + rid22().slice(0, 16), recovery = await keys.newRecovery(), ring = {}, kcs = {}, made = scopes || proto.SCOPES;
+    for (const s of made) { const k = keys.newScope(); ring[s] = { blind: k.blind, keys: { 1: k.key } }; kcs[s] = await keys.kcOf(k.key, k.blind); }
     const g = await log.genesis({ me: this.dev, admin: { mid, ah: this.ah }, recovery: { sign: recovery.pub.sign, dh: recovery.pub.dh, kc: recovery.kc }, kcs, terms: proto.ORG_TERMS_VERSION, at: this.org.now() });
     const wraps = [];
-    for (const s of proto.SCOPES) for (const [to, toDh] of [[this.did, this.dev.pub.dh], ['recovery', recovery.pub.dh]]) wraps.push(await keys.wrap({ tid: g.tid, s, e: 1, key: ring[s].keys[1], blind: ring[s].blind, to, toDh, by: this.dev }));
+    for (const s of made) for (const [to, toDh] of [[this.did, this.dev.pub.dh], ['recovery', recovery.pub.dh]]) wraps.push(await keys.wrap({ tid: g.tid, s, e: 1, key: ring[s].keys[1], blind: ring[s].blind, to, toDh, by: this.dev }));
     return { genesis: g.entry, tid: g.tid, mid, bundle: recovery.bundle, wraps, ring, recovery, terms: proto.ORG_TERMS_VERSION };
   }
-  async startTeam({ email = this.email, made } = {}) {
-    const t = made || (await this.makeTeam());
+  async startTeam({ email = this.email, made, scopes } = {}) {
+    const t = made || (await this.makeTeam({ scopes }));
     const r = await this.api('POST', '/teams', { genesis: t.genesis, bundle: t.bundle, wraps: t.wraps, terms: t.terms, ...(email ? { email } : {}) });
     if (r.status === 200 || r.status === 201) { this.tid = t.tid; this.mid = t.mid; this.ring = t.ring; this.recovery = t.recovery; this.state = null; this.entries = []; await this.take([t.genesis]); }
     this.made = t;
@@ -316,8 +317,11 @@ class Person {
     const item = await envelope.sealRecord({ tid: this.tid, me: this.dev, head: this.head, ring: this.ring, rid, ver: ver !== undefined ? ver : b + 1, pv: cur ? await envelope.pvOf(cur.ct) : '', body: gone ? null : body, at: this.org.now() });
     return { ...item, base: b };
   }
+  // `reads`: the level the push declares (a build before the approvals floor declares none, §15.15); `floor`: an
+  // admin's team:main item names the level the team's writers need from then on.
   async push(rid, body, opts = {}) {
-    const item = await this.seal(rid, body, opts), r = await this.api('POST', '/t/' + this.tid + '/push', { items: [item] });
+    const sealed = await this.seal(rid, body, opts), item = { ...sealed, ...(opts.floor !== undefined ? { floor: opts.floor } : {}), ...(opts.lock !== undefined ? { lock: opts.lock } : {}) };   // (`lock`: an admin's team:main item names the device lock rule, B5d)
+    const r = await this.api('POST', '/t/' + this.tid + '/push', { items: [item], ...(opts.reads !== undefined ? { reads: opts.reads } : {}) });
     const res = r.status === 200 ? r.body.results[0] : null;
     if (res && res.ok) this.recs[item.s + '|' + item.k] = { s: item.s, k: item.k, ver: item.ver, e: item.e, f: item.f, ct: item.ct };
     if (res && res.error === 'conflict' && res.cur) this.recs[item.s + '|' + item.k] = { s: item.s, k: item.k, ...res.cur };

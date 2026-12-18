@@ -3,6 +3,7 @@
 //   code         the current sign-in code: its hash, expiry, tries and purpose (or no hash at all, for an address that
 //                was sent nothing: an unknown address then behaves exactly as a known one)
 //   sent, asks   when codes were recorded for the address, and how often each requester asked today
+//   by           how many of today's codes went to each requester's asks
 //   in           { tid, mid, role, since }: the one team this address is in. Only the person's own verified start or
 //                join writes it (claim), so one team a person is one atomic step, and an invitation claims nothing
 //   invitations  up to 5 open ones { tid, mid, exp }
@@ -11,7 +12,8 @@
 //   sess         each signed-in device's public signing key, so a token can be renewed by a signed challenge (kept
 //                while its token could still be good)
 //   th           the hash of the address's trial name, so a team's start can find the trial mark
-// A second kind of Mailbox, named by the trial name's hash, holds only the trial mark { at, tid }.
+// A second kind of Mailbox, named by the trial name's hash, holds only the trial mark { at, tid }; and one named
+// `fingerprint` holds only ORG_SECRET's fingerprint { print } (secrets.mjs sameSecret()).
 // Nothing is stored for an address nobody did anything with: reads never write.
 import { LIMITS } from '../../js/org/proto.js';
 import { b64u, utf8, sha256, verify as verifySig } from '../../js/org/keys.js';
@@ -53,9 +55,12 @@ export class Mailbox {
   // asks (it is in no team and holds no invitation), a code that nothing matches is recorded at once, and counted: so
   // typing codes at it is answered exactly as at an address that was sent one. For an address that may be sent one,
   // nothing more is written here: its code is made by `issue`, once the email's share of the day has been taken.
+  // One requester is sent at most all but one of the address's codes for a day (`by`): the last is kept for an ask from
+  // anywhere else, so whoever knows an address cannot spend its day from one place and lock its owner out.
   askable(m, b, t) {
     const day = dayOf(t), sent = (Array.isArray(m.sent) ? m.sent : []).filter(x => t - x < DAY);
-    const room = sent.filter(x => t - x < 60 * MIN).length < limit('codesPerAddressHour') && sent.filter(x => dayOf(x) === day).length < limit('codesPerAddressDay');
+    const mine = b.tag && m.by && m.by.day === day ? m.by.n[b.tag] || 0 : 0, perRequester = limit('codesPerAddressPerRequesterDay', limit('codesPerAddressDay') - 1);
+    const room = sent.filter(x => t - x < 60 * MIN).length < limit('codesPerAddressHour') && sent.filter(x => dayOf(x) === day).length < limit('codesPerAddressDay') && mine < perRequester;
     const known = b.purpose === 'start' ? true : b.purpose === 'forget' ? this.holds(m, t) : !!(m.in || this.open(m, t).length);
     return { sent, room, known };
   }
@@ -85,6 +90,7 @@ export class Mailbox {
     const code = sixDigits(), salt = randomId(12);
     m.code = { h: await codeHash(salt, b.ah, code), salt, exp: t + LIMITS.codeMinutes * MIN, tries: 0, purpose: b.purpose };
     m.sent = [...a.sent, t];
+    if (b.tag) { const day = dayOf(t); if (!m.by || m.by.day !== day) m.by = { day, n: {} }; if (Object.keys(m.by.n).length < 50 || m.by.n[b.tag]) m.by.n[b.tag] = (m.by.n[b.tag] || 0) + 1; }
     this.save(m);
     await this.tidyLater(t);
     return reply({ code });
@@ -140,7 +146,8 @@ export class Mailbox {
     const m = this.load(); if (!this.alive(m, b.iat)) return no('unauthorised');
     if (m && m.in) return no('in-team');
     const r = await this.judge(m, { ...b, purpose: 'forget' }, t); if (r !== 'ok') return no(r);
-    this.save({ floor: t + 1 });
+    // "Don't invite this address again" is the person's word, not part of their sign-in: it stays.
+    this.save({ floor: t + 1, ...(m && m.noInvites ? { noInvites: true } : {}) });
     await this.tidyLater(t);
     return reply({ ok: true });
   }
@@ -191,6 +198,12 @@ export class Mailbox {
     if (m.trial && m.trial.tid !== b.tid) return reply({ trial: 'used' });
     if (!m.trial) { m.trial = { at: t, tid: b.tid }; this.save(m); }
     return reply({ trial: 'free' });
+  }
+  // The first fingerprint asked about is kept for good; each later one is answered whether it is the same.
+  op_print(b) {
+    if (typeof b.fp !== 'string' || !b.fp) return no('bad-request');
+    const m = this.load(); if (m && m.print) return reply({ same: same(m.print, b.fp) });
+    this.save({ print: b.fp }); return reply({ same: true });
   }
   op_trial_peek(b) { const m = this.load(); return reply({ trial: m && m.trial && m.trial.tid !== b.tid ? 'used' : 'free' }); }
   // Given back when the team could not have a trial after all (every place was taken): the address had none.

@@ -50,3 +50,9 @@
 .org-booking { display: grid; gap: 6px; margin: 8px 0; }
 .org-chat-btn { justify-self: start; }
 .org-slot { display: contents; }
+
+/* The line under the top bar (js/org/shell.js drawLine): signed out of the team, or why changes cannot go to it. */
+.org-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 8px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-inline-start: 4px solid var(--warn, var(--accent)); border-radius: var(--radius); font-weight: 600; overflow-wrap: anywhere; }
+.org-line[hidden] { display: none; }
+.org-line-text { flex: 1 1 16rem; min-width: 0; }
+.org-closed-line { margin: 0 0 10px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-inline-start: 4px solid var(--warn, var(--accent)); border-radius: var(--radius); font-weight: 600; overflow-wrap: anywhere; }

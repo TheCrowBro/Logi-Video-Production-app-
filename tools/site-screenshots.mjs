@@ -8,7 +8,7 @@
 //   node tools/site-screenshots.mjs                       (all twelve)
 //   ONLY=03,07 node tools/site-screenshots.mjs            (some of them)
 //   SET=loc node tools/site-screenshots.mjs               (all of the second set)
-//   SET=loc ONLY=vdex-contacts node tools/site-screenshots.mjs
+//   SET=loc ONLY=vdex-crew node tools/site-screenshots.mjs
 import { chromium } from 'playwright';
 import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -89,19 +89,6 @@ const fill = page => page.evaluate(async ([rows, pals, links]) => {
       harbour.look = { palettes: pals, scenes: links, updatedAt: Date.now() };
     }
     if (wedding) wedding.quote = doc(wedding, 'quote', 'Q-0104', 'Sent', -2);
-    // Contacts (1.8.0), as js/pages/crew.js and js/contacts.js save them: more clients (kind 'client', a job title, their
-    // companies by id), a third company and a second crew team (who is in a group is kept on the person).
-    const now = Date.now(), co = name => d.companies.find(c => c.name === name), harbourCo = co('Harbour Brewing Co.');
-    const kiln = { id: 'co-kiln', name: 'Kiln & Co', phone: '+1 555 0160', email: 'studio@example.com', website: 'https://example.com/kiln', billingAddress: 'Unit 3, Foundry Lane\nPortside PS2 7KL', taxNumber: '', notes: '', updatedAt: now };
-    if (!co('Kiln & Co')) d.companies.push(kiln);
-    const client = (cid, name, jobTitle, phone, email, cos) => { if (!d.crew.some(p => p.id === cid)) d.crew.push({ id: cid, kind: 'client', name, jobTitle, phone, email, ...(cos.length ? { companies: cos } : {}), notes: '', updatedAt: now }); };
-    if (harbourCo) { client('cl-tom', 'Tom Hale', 'Head brewer', '+1 555 0191', 'tom@example.com', [harbourCo.id]); client('cl-rosa', 'Rosa Lind', 'Finance manager', '+1 555 0192', 'rosa@example.com', [harbourCo.id]); }
-    client('cl-iris', 'Iris Kent', 'Founder', '+1 555 0161', 'iris@example.com', ['co-kiln']);
-    client('cl-lee', 'Lee Park', 'Groom', '+1 555 0177', 'lee@example.com', []);
-    if (!d.crewTeams.some(t => t.id === 'tm-wedding')) {
-      d.crewTeams.push({ id: 'tm-wedding', name: 'Wedding crew', notes: 'Camera, lights and the same-day edit for weddings.', updatedAt: now });
-      for (const p of d.crew.filter(x => ['Jo Chen', 'Mika Dahl', 'Priya Nair'].includes(x.name))) { p.crewTeams = [...(p.crewTeams || []), 'tm-wedding']; p.updatedAt = now; }
-    }
   });
   await new Promise(r => setTimeout(r, 400)); // the store saves in a moment
 }, [BOARD, PALETTES, LINKS]);
@@ -120,10 +107,10 @@ const SHOTS = [
   ['01-bookings.jpg', 'Vdex’s Bookings page on a phone: a month calendar with the shoots marked on their days, and the next shoot coming up below it.', async page => {
     await go(page, 'bookings'); await scrollTo(page, '.bk-home .page-head', 8);
   }],
-  ['02-crew-equipment-venues-insurance.jpg', 'Vdex’s Equipment page on a phone, under the section dial that also turns to Contacts and Field: the kit’s count and value, search by kit, serial or place, and each item with where it is kept.', async page => {
+  ['02-crew-equipment-venues-insurance.jpg', 'Vdex’s Equipment page on a phone, under the section dial that also turns to Crew and Field: the kit’s count and value, search by kit, serial or place, and each item with where it is kept.', async page => {
     await go(page, 'gear');
   }],
-  ['03-search.jpg', 'Vdex’s search on a phone: “harbour” found in two bookings, a client company and three of its people on Contacts, a venue, a stripboard and a quote, each group with its count.', async page => {
+  ['03-search.jpg', 'Vdex’s search on a phone: “harbour” found in two bookings, a venue, a stripboard and a quote, each group with its count.', async page => {
     await page.evaluate(() => import('./js/search.js').then(m => m.openSearch({ show: true, query: 'harbour' }))); await sleep(900);
   }],
   ['04-pass-it-on.jpg', 'Vdex’s Me page on a phone: a sample contact card with a QR code to scan, and buttons to share it as a contact file or a link.', async page => {
@@ -236,14 +223,8 @@ const LOC = [
   ['vdex-equipment.jpg', 'Vdex’s Equipment page on a phone: the kit’s count and value, search by kit, serial or place, filters by kind and by where it is kept, and the first item with where it is kept and when it is booked.', async page => {
     await go(page, 'gear'); await scrollTo(page, '#page .page-head', 8); // the small phone: past the dial, so the items show
   }],
-  ['vdex-contacts.jpg', 'Vdex’s Contacts page on a phone: crew and clients in one place, with groups for crew teams and companies: an editor with her rate and her crew team, then clients with their job title and company, each with buttons to call, text or email them.', async page => {
-    // Where the crew end and the clients begin, under the dial: the last crew member, in a crew team, then clients at a company.
-    await go(page, 'crew'); await sleep(500);
-    // Past it and back up, as a thumb does: the dial, which tucks away on the way down, comes back on the way up.
-    const y = await page.evaluate(() => { const c = [...document.querySelectorAll('.crew-card')].find(x => /Priya Nair/.test(x.textContent));
-      return c ? window.scrollY + c.getBoundingClientRect().top - document.getElementById('rolodex').offsetHeight - 14 : 0; });
-    await page.evaluate(v => window.scrollTo(0, v + 300), y); await sleep(400);
-    await page.evaluate(v => window.scrollTo(0, v), y); await sleep(600);
+  ['vdex-crew.jpg', 'Vdex’s Crew page on a phone: the people you work with, each with their role, day rate and buttons to call, text or email them.', async page => {
+    await go(page, 'crew');
   }],
   ['vdex-field.jpg', 'Vdex’s Field tools on a phone: the sun’s path through the day with golden hour and blue hour marked, and the sun’s position now.', as('09')],
   ['vdex-timecode.jpg', 'Timecode notes in Vdex on a phone: the camera’s running timecode, a box for the next note, and notes stamped with their timecode.', async page => {
@@ -324,7 +305,7 @@ const LOC = [
     await page.evaluate(() => import('./js/pages/settings.js').then(m => m.openSettingsSection('Storage, sync & backups'))); await sleep(900);
     await page.evaluate(() => { const d = [...document.querySelectorAll('details.settings-section')].find(x => /Storage, sync/.test(x.querySelector(':scope > summary')?.textContent || '')); if (d) window.scrollBy(0, d.getBoundingClientRect().top - 12); });
   }],
-  ['vdex-search.jpg', 'Vdex’s search on a phone: “harbour” found in bookings and on Contacts (a client company and its people), each group with its count.', as('03')],
+  ['vdex-search.jpg', 'Vdex’s search on a phone: “harbour” found in bookings, a venue, a stripboard and a quote, each group with its count.', as('03')],
   ['vdex-walkthroughs.jpg', 'A page tutorial in Vdex on a phone: a step of the Bookings walkthrough over the calendar it explains.', async page => {
     await go(page, 'bookings'); await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.showMonth())); await sleep(600);
     await page.locator('#menuBtn').click(); await sleep(500); await page.locator('#helpBtn').click(); await sleep(1500);

@@ -45,6 +45,7 @@ export function nextNumber(kind) {
 // and gets its number here once the server answers.
 const asked = new Map();
 async function takeNumber(id, kind) {
+  const own = window.logiHook && window.logiHook('take-number', id, kind); if (own) return own; // (a team's number format, B4c)
   const k = id + kind, sp = spaceShown(), t = window.vdexTeam && window.vdexTeam.team;
   if (!t || Date.now() - (asked.get(k) || 0) < 5e3) return;
   asked.set(k, Infinity);
@@ -99,7 +100,7 @@ export function suggestLines(b, kind, source = 'booking') {
   if ((b.gear || []).length || (b.kits || []).length) line('kit', 'Equipment package', days, 'day', bl.kitRate);
   for (const dl of ownDeliverables(b)) line('deliv:' + dl.id, `${dl.name}${dl.duration ? ' (' + dl.duration + ')' : ''}`, 1, 'each', '');
   if (kind === 'invoice') for (const hr of rentalsOf(b)) line('hire:' + hr.id, `Hire: ${hr.item}${hr.from ? ' (' + hr.from + ')' : ''}`, 1, 'each', hr.cost);
-  return lines;
+  return (window.logiHook && window.logiHook('rate-lines', b, lines, days)) || lines; // (a team's rate cards price them: B4c)
 }
 // Suggested lines put onto a document that already has lines. A suggestion and a line are the same thing when they
 // carry the same src; a line from before lines carried one is known by what it says (the shoot days, the editing
@@ -173,7 +174,7 @@ export function editMoney(b, kind, onDone, preset) {
   const set = kind === 'quote' ? bl.validDays : bl.dueDays, given = set !== '' && set != null && Number.isFinite(Number(set));
   const days = kind === 'quote' ? (given && Number(set) > 0 ? Number(set) : 30) : (given && Number(set) >= 0 ? Number(set) : 14);
   const base = cur || { number: nextNumber(kind), date: todayISO(), [K.dateKey]: addDays(todayISO(), days), lines: [], taxRate: bl.taxRate, taxLabel: bl.taxLabel, notes: kind === 'invoice' ? bl.terms : '', status: 'Draft', deposit: '' };
-  const values = { ...base, ...(preset || {}) };
+  const values = { ...base, ...(!cur && window.logiHook && window.logiHook('rate-doc', b, kind) || {}), ...(preset || {}) }; // (a new one: its team rate card's tax, B4c)
   openForm({
     title: cur ? `Edit ${K.label.toLowerCase()}` : `New ${K.label.toLowerCase()}`,
     values,
@@ -189,7 +190,7 @@ export function editMoney(b, kind, onDone, preset) {
       { key: 'notes', label: kind === 'quote' ? 'What is included / notes' : 'Payment terms / notes', type: 'textarea', rows: 3 },
     ],
     onSave: v => { saveDoc(b.id, kind, { ...values, ...v, lines: (v.lines || []).map(l => ({ ...l, id: l.id || uid() })) }); toast(`${K.label} saved`); onDone && onDone(); },
-    onDelete: cur ? () => { update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x[kind]; x[kind + 'GoneAt'] = x.updatedAt = Date.now(); } }); toast(`${K.label} removed`); onDone && onDone(); } : null,
+    onDelete: cur ? () => { if (window.logiHook && window.logiHook('doc-delete', b, kind, cur)) return onDone && onDone(); /* (B4c: void) */ update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x[kind]; x[kind + 'GoneAt'] = x.updatedAt = Date.now(); } }); toast(`${K.label} removed`); onDone && onDone(); } : null,
   });
 }
 

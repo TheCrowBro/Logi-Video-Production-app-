@@ -99,7 +99,7 @@ export function openForm({ title, fields, values = {}, onSave, onDelete, saveLab
         control = h('div', { class: 'checks' }, [...groups].map(([g, items]) => h('fieldset', null,
           g && h('legend', null, g),
           items.map(o => {
-            const cb = h('input', { type: 'checkbox', checked: checked.has(o.value) });
+            const cb = h('input', { type: 'checkbox', checked: checked.has(o.value), value: o.value }); // (value: a team's crew list marks each person's days, B4b)
             boxes.push([o.value, cb]);
             let stepper = null;
             if (f.qtyKey && o.qtyMax > 1) {
