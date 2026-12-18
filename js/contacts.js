@@ -377,3 +377,55 @@ export function flowToRows(d, before, after, endOf, today) {
 }
 // Where a booking's client is on Contacts: the company's card, or the client contact's.
 export const openClient = r => import('./search.js').then(m => m.openRecord(r.company && !r.person ? 'company' : 'crew', r.person ? r.person.id : r.company.id));
+
+// What the Bookings page (js/pages/bookings.js, a start-up module) takes from here, so its own start-up bytes stay
+// small. It fetches this file as it first draws; until it has arrived, or where it could not, the booking's form and
+// page are what they were in 1.7.
+//
+// The booking's form: the Client box with its list, picker and offer (where clients are shown), stakeholders from
+// Contacts, and "Add a crew team" above Crew. At the save, the company or client the box offered is made first, then
+// the booking is saved linked to it; a stakeholder row stays linked while it keeps the name it was picked with.
+export function bookingForm(b, o) {
+  const st = clientsShown() ? clientState(b) : null, teamsOn = groupsShown() && teams().length > 0, fields = [];
+  for (let f of o.fields) {
+    if (st && f.key === 'client') { fields.push({ ...f, list: clientNames(), hint: 'Pick a company or client from your Contacts, or type a name.', tool: clientTool(st) }); continue; }
+    if (st && f.key === 'stakeholders') { fields.push({ ...f, pick: { label: '📇 From Contacts', open: add => pickStakeholder(st, add) } }); continue; }
+    // Crew lists crew, and crew and client, and anyone on the booking already (an id not among the boxes is dropped at the save).
+    if (f.key === 'crew') f = { ...f, options: f.options.filter(x => isCrew(list(D().crew).find(p => p.id === x.value)) || (b.crew || []).includes(x.value)) };
+    // A crew team ticks its people under Crew, as a kit ticks its equipment; the booking keeps the people, not the team.
+    if (teamsOn && f.key === 'crew') fields.push({ key: '_teams', label: 'Add a crew team', type: 'checks', hint: 'Ticking a team ticks its people under Crew. You can still untick anyone.', options: bookingTeamOptions() });
+    fields.push(f);
+  }
+  return { ...o, fields, onSave: v => {
+    delete v._teams;
+    if (Array.isArray(v.stakeholders)) v.stakeholders = keepRowLinks(v.stakeholders);
+    if (st) { if (st.as) store.update(d => applyClient(d, v, st)); else applyClient(D(), v, st); }
+    if (st && st.made) toast(`${String(v.client).trim()} is in your ${st.made === 'company' ? 'companies' : 'clients'}`);
+    return o.onSave(v);
+  } };
+}
+// The booking page's hero line for its client. Found on Contacts: a button to their card there. A name that is nobody
+// there can be saved to Contacts (inline, so the hero keeps no row of actions). Where clients are not shown: null.
+export function clientLine(b, stay) {
+  if (!clientsShown()) return null;
+  const r = resolveClient(b);
+  if (r.company || r.person) return h('div', { class: 'ct-client-line' }, '🏢 ', h('button', { type: 'button', class: 'linklike ct-open-client', title: 'Open on Contacts', onclick: () => openClient(r) }, b.client));
+  return h('div', { class: 'ct-client-line' }, '🏢 ', b.client, ' ', h('button', { type: 'button', class: 'linklike small ct-save-client', onclick: () => saveClientSheet(String(b.client).trim(), stay) }, '＋ Save to Contacts'));
+}
+// A stakeholder row on the booking page: 📇 when it is linked to a client contact, "＋ Save as contact" when it can be.
+export const rowMark = s => (clientsShown() && rowContact(s) ? h('span', { class: 'ct-linked', role: 'img', title: 'In your Contacts', 'aria-label': 'In your Contacts' }, '📇 ') : null);
+export const rowSave = (b, s, i) => (clientsShown() && rowSavable(s) ? h('button', { class: 'btn ghost small ct-save-row', type: 'button', 'aria-label': `Save ${s.name} as a client contact`, onclick: () => saveRow(b.id, i) }, '＋ Save as contact') : null);
+// "＋ Crew team" beside the booking's Crew heading, where crew teams are kept and there is one.
+export const teamButton = b => (groupsShown() && (!store.can || store.can('crew')) && teams().length ? h('button', { class: 'btn ghost small ct-add-team', type: 'button', onclick: () => addTeamSheet(b) }, '＋ Crew team') : null);
+// The client's billing address and tax number, printed under the name a quote or invoice is headed to (js/money.js
+// snapshot()): the client contact's own, else their company's; a company's own. Only when the document is headed to
+// the booking's client (a booking from someone's link is headed to the producer), only with Money, and in a team only
+// where its client contacts are shown to this member.
+export function billLines(b, head, taxLabel) {
+  if (!b || !head || head !== b.client || !moneyShown() || !clientsShown()) return [];
+  const r = resolveClient(b), rec = r.person || r.company, co = r.person ? r.company : null;
+  if (!rec) return [];
+  const address = String(rec.billingAddress || '').trim() || String((co && co.billingAddress) || '').trim();
+  const tax = String(rec.taxNumber || '').trim() || String((co && co.taxNumber) || '').trim();
+  return [...address.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 5), tax && `${String(taxLabel || 'Tax').trim() || 'Tax'} number: ${tax}`].filter(Boolean);
+}

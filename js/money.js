@@ -220,26 +220,8 @@ export function billTo(b) {
   const own = (b.client || '') !== linkClient ? b.client : '';
   return { head: own || (producer && (producer.business || producer.name)) || (mine[0] && mine[0].name) || '—', contacts };
 }
-// The client's billing address and tax number, printed under the name a document is headed to (1.8.0): the client
-// contact's own, else their company's; a company's own. Found as resolveClient() in js/contacts.js finds them (the
-// booking's link while its client text is still what was linked, else the one company, or else the one client
-// contact, of that name), written out here because this is a start-up module and that file is fetched later. Only
-// when the document is headed to the booking's client (a booking from someone's link is headed to the producer), and
-// only with Money; in a team only where its client contacts are shown to this member.
-const foldName = s => { const t = String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); return t.replace(/[’']/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || t.replace(/\s+/g, ' ').trim(); }; // fold() in js/roles.js
-function billLines(b, head, taxLabel) {
-  if (!b || !head || head !== b.client || !can('money') || (spaceShown() && !can('clients'))) return [];
-  const recs = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
-  const cos = recs(db.companies), people = recs(db.crew).filter(p => p.kind === 'client' || p.kind === 'both'); // isClient() in js/contacts.js
-  const f = foldName(b.client), one = xs => (xs.length === 1 ? xs[0] : null);
-  let rec = b.clientId && b.client === b.clientLinkedAs ? cos.find(c => c.id === b.clientId) || people.find(p => p.id === b.clientId) : null;
-  if (!rec && f) rec = one(cos.filter(c => foldName(c.name) === f)) || one(people.filter(p => foldName(p.name) === f));
-  if (!rec) return [];
-  const co = rec.kind ? (Array.isArray(rec.companies) ? rec.companies : []).map(id => cos.find(c => c.id === id)).find(Boolean) : null; // their first company still there
-  const address = String(rec.billingAddress || '').trim() || String((co && co.billingAddress) || '').trim();
-  const tax = String(rec.taxNumber || '').trim() || String((co && co.taxNumber) || '').trim();
-  return [...address.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 5), tax && `${String(taxLabel || 'Tax').trim() || 'Tax'} number: ${tax}`].filter(Boolean);
-}
+// The client's billing address and tax number under the name (1.8.0): billLines() in js/contacts.js, fetched as Vdex starts.
+let CT = null; import('./contacts.js').then(m => { CT = m; }, () => {});
 // The name beside a quote or an invoice wherever the documents are listed rather than drawn: the head of the Money
 // page, a row of the Money overview, the Client column of the invoices spreadsheet, a search result. The booking's
 // client as always; on a booking added from someone's link it is the name the document is headed to (billTo above),
@@ -251,7 +233,7 @@ export function snapshot(b, kind) {
   const doc = docOf(b, kind), bl = billing(), p = db.profile, to = billTo(b), contacts = to.contacts.filter(s => s.name);
   return {
     v: 2, ...(doc.calc ? { calc: doc.calc } : {}), kind, number: doc.number, date: doc.date, due: doc.due, until: doc.until, status: doc.status, title: b.title, when: dateLabel(b),
-    from: partyLines(), to: [to.head, ...billLines(b, to.head, doc.taxLabel || bl.taxLabel), ...contacts.slice(0, 3).map(s => [s.name, s.role, s.email || s.phone].filter(Boolean).join(' · '))],
+    from: partyLines(), to: [to.head, ...(CT ? CT.billLines(b, to.head, doc.taxLabel || bl.taxLabel) : []), ...contacts.slice(0, 3).map(s => [s.name, s.role, s.email || s.phone].filter(Boolean).join(' · '))],
     lines: (doc.lines || []).map(({ desc, qty, unit, price }) => ({ desc, qty, unit, price })), taxLabel: doc.taxLabel || bl.taxLabel, taxRate: doc.taxRate, deposit: doc.deposit,
     payments: (doc.payments || []).map(({ date, amount, method }) => ({ date, amount, method: methodLabel(method) })), notes: doc.notes,
     currency: sym(), code: code(), payee: p.business || p.name || '', email: p.email || '',
