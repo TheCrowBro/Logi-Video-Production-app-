@@ -16,6 +16,13 @@ import { getTimes, sunClock } from '../suncalc.js';
 import { boardPlan, fmtEighths } from '../board.js';
 
 const STATUSES = WF_STATUSES;
+// Contacts (js/contacts.js, 1.8.0): the client picked from Contacts or typed, stakeholders picked from the client
+// contacts, crew teams added in one tap. Fetched as the page first draws, apart from the start-up modules: until it has
+// arrived (or where it could not be), the booking's form and page are what they were in 1.7.
+let CT = null, ctP = null;
+const loadCT = () => ctP || (ctP = import('../contacts.js').then(m => { CT = m; return m; }, () => { ctP = null; }));
+const ctClients = () => !!(CT && CT.clientsShown && CT.clientsShown());
+const ctTeams = () => !!(CT && CT.groupsShown && CT.groupsShown() && can('crew') && CT.teams().length);
 // The stripboard loads on first use; once loaded it draws straight away, so a redraw after each change does not flicker.
 let stripMod = null;
 const stripsView = (b, go) => {
@@ -44,6 +51,7 @@ const editDayText = d => fmtShort(d.date) + (d.start ? ` ${d.start}${d.end ? '�
 export const bookings = {
   id: 'bookings', label: 'Bookings', icon: '📅',
   render(root) {
+    loadCT();
     // A page drawn again in place (after a form was saved, a line added) gives the focus back to the control that had
     // it, as the redraw after every change does: a keyboard or a screen reader is not sent back to the top of the page.
     // What was being typed stays only when the same booking and view are drawn again: opened from the search with a
@@ -66,12 +74,14 @@ export const bookings = {
 
 function editBooking(b, go) {
   const isNew = !b.id;
+  // The client box: a name typed as ever, or picked from Contacts; a new name can be saved there as it is typed.
+  const ct = ctClients() ? CT.clientState(b) : null, teamsOn = ctTeams();
   openForm({
     title: isNew ? 'New booking' : 'Edit booking',
     values: b,
     fields: [
       { key: 'title', label: 'Project', required: true, placeholder: 'e.g. Brand film for…' },
-      { key: 'client', label: 'Client' },
+      ct ? { key: 'client', label: 'Client', list: CT.clientNames(), hint: 'Pick a company or client from your Contacts, or type a name.', tool: CT.clientTool(ct) } : { key: 'client', label: 'Client' },
       { key: 'type', label: 'Job type', type: 'select', options: typeOptions(), missing: 'Other (its template was deleted)', hint: 'Picks the pre- and post-production checklists. Your own templates (Settings → Work & billing → Project templates) are listed first.' },
       { key: 'date', label: 'Start date', type: 'date', required: true, tool: pasteTool(b) },
       { key: 'endDate', label: 'End date (multi-day)', type: 'date', hint: 'Leave blank for a single day.' },
@@ -82,7 +92,9 @@ function editBooking(b, go) {
       // A page this member lacks in a team leaves its box out: the booking keeps what it had there (§13.2).
       ...(db.venues.length ? [{ key: 'venueId', label: 'Venue', type: 'select', options: [['', 'No saved venue'], ...db.venues.map(v => [v.id, v.name])], hint: 'Fills in the address and checks your equipment against the venue’s rules.' }] : []),
       { key: 'address', label: 'Location / address', type: 'textarea', rows: 2 },
-      { key: 'stakeholders', label: 'Stakeholders & contacts', type: 'rows', columns: [{ key: 'name', label: 'Name' }, { key: 'role', label: 'Role' }, { key: 'phone', label: 'Phone', type: 'tel' }, { key: 'email', label: 'Email', type: 'email' }] },
+      { key: 'stakeholders', label: 'Stakeholders & contacts', type: 'rows', columns: [{ key: 'name', label: 'Name' }, { key: 'role', label: 'Role' }, { key: 'phone', label: 'Phone', type: 'tel' }, { key: 'email', label: 'Email', type: 'email' }], ...(ct ? { pick: { label: '📇 From Contacts', open: add => CT.pickStakeholder(ct, add) } } : {}) },
+      // A crew team ticks its people under Crew, as a kit ticks its equipment; the booking keeps the people, not the team.
+      ...(teamsOn ? [{ key: '_teams', label: 'Add a crew team', type: 'checks', hint: 'Ticking a team ticks its people under Crew. You can still untick anyone.', options: CT.bookingTeamOptions() }] : []),
       // Crew are the people on Contacts who are crew, or crew and client (kindOf() in js/contacts.js), and anyone already
       // on this booking: an id that is not among the boxes would be dropped at the save.
       ...(can('crew') ? [{ key: 'crew', label: 'Crew', type: 'checks', options: db.crew.filter(c => c.kind !== 'client' || (b.crew || []).includes(c.id)).map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add crew on the Contacts page first.' }] : []),
@@ -96,6 +108,10 @@ function editBooking(b, go) {
     validate: v => (v.endDate && v.date && v.endDate < v.date ? { key: 'endDate', message: 'The end date is before the start date' } : null),
     onSave: v => {
       const item = { ...v, id: v.id || uid() };
+      delete item._teams;
+      // A stakeholder picked from Contacts stays linked while it keeps the name it was picked with (kindOf() and the
+      // rest in js/contacts.js; written here too, so a booking saved before that file arrives keeps the same rule).
+      if (Array.isArray(item.stakeholders)) item.stakeholders = item.stakeholders.map(r => { if (!r || r.contactId == null || r.name === r.linkedAs) return r; const c = { ...r }; delete c.contactId; delete c.linkedAs; return c; });
       if (item.breakMinutes === '' || item.breakMinutes == null) delete item.breakMinutes;
       if (!item.endDate || item.endDate <= item.date) delete item.endDate;
       // The call sheet's schedule follows the shoot: its lines move by as many days as the start date did, and lose
@@ -116,7 +132,10 @@ function editBooking(b, go) {
       // In a team a list may not hold every record yet: an id it does not show is kept, never dropped (§8.8).
       if (spaceShown()) for (const k of ['crew', 'gear', 'kits']) for (const id of (b[k] || []).filter(x => !byId(k, x))) if (!(item[k] || []).includes(id)) { item[k] = [...(item[k] || []), id]; if (k === 'gear' && b.gearQty && b.gearQty[id]) item.gearQty = { ...item.gearQty, [id]: b.gearQty[id] }; }
       item.gearQty = Object.fromEntries(Object.entries(item.gearQty || {}).filter(([id]) => (item.gear || []).includes(id)));
-      upsert('bookings', item);
+      // The booking, and the company or client its Client box offered to save, in one change.
+      if (ct) update(d => { CT.applyClient(d, item, ct); const i = d.bookings.findIndex(x => x.id === item.id), stamped = { ...item, updatedAt: Date.now() }; if (i >= 0) d.bookings[i] = stamped; else d.bookings.push(stamped); });
+      else upsert('bookings', item);
+      if (ct && ct.made) toast(`${String(item.client).trim()} is in your ${ct.made === 'company' ? 'companies' : 'clients'}`);
       if (isNew) { const t = templateById(item.type); if (t) { const n = applyTemplateExtras(item.id, t); if (n) toast(`Template applied: ${n} item${n === 1 ? '' : 's'} added`); } }
       go({ view: 'booking', id: item.id, day: item.date });
     },
@@ -199,6 +218,15 @@ function fold(key, items, render, stay, limit = 5) {
       : h('button', { class: 'btn ghost small', 'data-fk': key, onclick: () => { SHOW.add(key); stay(); } }, `Show all (${items.length})`))];
 }
 
+// The hero's client line. A client found on Contacts is a button to their card there; a name that is nobody there
+// can be saved to Contacts from here (inline, so the hero keeps no row of actions).
+function clientLine(b, stay) {
+  if (!ctClients()) return h('div', null, '🏢 ', b.client);
+  const r = CT.resolveClient(b);
+  if (r.company || r.person) return h('div', { class: 'ct-client-line' }, '🏢 ', h('button', { type: 'button', class: 'linklike ct-open-client', title: 'Open on Contacts', onclick: () => CT.openClient(r) }, b.client));
+  return h('div', { class: 'ct-client-line' }, '🏢 ', b.client, ' ', h('button', { type: 'button', class: 'linklike small ct-save-client', onclick: () => CT.saveClientSheet(b.client.trim(), stay) }, '＋ Save to Contacts'));
+}
+
 function detail(go) {
   const b = byId('bookings', S.id);
   const crew = (b.crew || []).map(id => byId('crew', id)).filter(Boolean);
@@ -249,7 +277,7 @@ function detail(go) {
       cal?.clashNote?.(b, { make: fromEvent(go) }), // the outside calendars it clashes with
       b.shared && b.shared.at && h('div', { class: 'muted small shared-by' }, `🔗 ${b.shared.by ? 'Shared by ' + b.shared.by : 'Added from a shared link'} · ${b.shared.updated ? 'updated ' + new Date(b.shared.updated).toLocaleDateString() : 'added ' + new Date(b.shared.at).toLocaleDateString()}`), // js/share-import.js
       stake.some(s => s.email) && h('div', { class: 'muted small' }, '✉ ' + stake.filter(s => s.email).map(s => s.email).join(', ')),
-      b.client && h('div', null, '🏢 ', b.client),
+      b.client && clientLine(b, stay),
       b.address && h('div', null, '📍 ', h('a', { href: mapsUrl(b.address.replace(/\n/g, ', ')), target: '_blank', rel: 'noopener' }, b.address))), b),
     foldGroup('production', 'Production',
       callTwirl(b, actions.callsheet), stripTwirl(b, go, plan),
@@ -259,11 +287,12 @@ function detail(go) {
       twirl('people', '👥', 'People', [`${crewN} crew`, `${yes} confirmed`, `${hires.length} hire${hires.length === 1 ? '' : 's'}`, `${stake.length} stakeholder${stake.length === 1 ? '' : 's'}`].join(' · '),
         h('div', { class: 'sub', id: 'bk-stakeholders' }, h('h4', null, `Stakeholders (${stake.length})`),
           stake.length
-            ? h('div', { class: 'list' }, stake.map(s => h('div', { class: 'card-row card' },
-              h('div', null, h('strong', null, s.name || '—'), h('div', { class: 'muted' }, s.role || '')),
-              s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, '📞 ' + s.phone))))
+            ? h('div', { class: 'list' }, stake.map((s, i) => h('div', { class: 'card-row card' },
+              h('div', null, h('strong', null, ctClients() && CT.rowContact(s) && h('span', { class: 'ct-linked', role: 'img', title: 'In your Contacts', 'aria-label': 'In your Contacts' }, '📇 '), s.name || '—'), h('div', { class: 'muted' }, s.role || '')),
+              s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, '📞 ' + s.phone),
+              ctClients() && CT.rowSavable(s) && h('button', { class: 'btn ghost small ct-save-row', type: 'button', 'aria-label': `Save ${s.name} as a client contact`, onclick: () => CT.saveRow(b.id, i) }, '＋ Save as contact'))))
             : h('p', { class: 'muted small' }, 'No stakeholders added: Edit the booking to add the client’s contacts.')),
-        h('div', { class: 'sub', id: 'bk-crew' }, h('h4', null, `Crew (${crewN})`),
+        h('div', { class: 'sub', id: 'bk-crew' }, h('div', { class: 'card-row' }, h('h4', null, `Crew (${crewN})`), ctTeams() && h('button', { class: 'btn ghost small ct-add-team', type: 'button', onclick: () => CT.addTeamSheet(b) }, '＋ Crew team')),
           !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Contacts.')),
         hiresBlock(b)),
       venueBlock(b, gear)),

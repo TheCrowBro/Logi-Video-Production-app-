@@ -86,6 +86,9 @@ function save(c, v) {
     saved = { ...out, id: out.id || uid(), updatedAt: Date.now() };
     const i = d.crew.findIndex(x => x.id === saved.id);
     if (i >= 0) d.crew[i] = saved; else d.crew.push(saved);
+    // Their new name, phone, email or job title reach the stakeholder rows linked to them on bookings still to come
+    // (an older contacts.js, met after a deploy, has no flowToRows: the rows wait for the next save).
+    if (c.id && CT.flowToRows) CT.flowToRows(d, c, saved, endOf, todayISO());
   });
   if (ok !== false && saved && c.id && CT.isClient(saved)) CT.offerRename(saved, c.name);
 }
