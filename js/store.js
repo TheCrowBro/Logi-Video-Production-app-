@@ -18,6 +18,9 @@ export const blankDb = () => ({
   myRoles: [], // crew roles the person typed themselves, kept for the role menu: { id, name, updatedAt } (js/roles.js)
   costs: [], gearPlans: [], regulars: [], // the Budget section (js/pages/budget.js): business costs and mileage, gear to save for, regular costs
   finance: { updatedAt: 0 }, // its settings: tax rates, the tax year, the mileage rate, category limits, warnings
+  // Contacts' groups (js/contacts.js): crew teams and client companies. Who is in one is kept on the person (crewTeams,
+  // companies: lists of ids), as a booking keeps its crew, so two devices changing one group's people never lose a side.
+  crewTeams: [], companies: [],
 });
 
 function load() {
@@ -70,6 +73,7 @@ function normalise(raw) {
     billing: raw.billing && typeof raw.billing === 'object' ? raw.billing : { updatedAt: 0 },
     priceList: raw.priceList && typeof raw.priceList === 'object' ? raw.priceList : b.priceList,
     costs: recs(raw.costs).filter(x => typeof x.date === 'string'), gearPlans: recs(raw.gearPlans), regulars: recs(raw.regulars),
+    crewTeams: recs(raw.crewTeams), companies: recs(raw.companies),
     finance: raw.finance && typeof raw.finance === 'object' && !Array.isArray(raw.finance) ? raw.finance : b.finance,
     myRoles: (Array.isArray(raw.myRoles) ? raw.myRoles : []).filter(r => r && typeof r === 'object' && typeof r.id === 'string' && typeof r.name === 'string' && r.name.trim()),
   };
@@ -254,12 +258,18 @@ export function remove(list, id) {
     const less = (o, k) => { if (!(o[k] || []).includes(id)) return false; o[k] = o[k].filter(x => x !== id); return true; };
     const lessQty = o => { if (!(o.gearQty && id in o.gearQty)) return false; delete o.gearQty[id]; return true; };
     const lessKey = (o, k) => { if (o[k] !== id) return false; delete o[k]; return true; };
-    const each = (name, change) => d[name].forEach(o => { if (change(o)) o.updatedAt = ts(o) + 1; });
+    const each = (name, change) => (d[name] || []).forEach(o => { if (change(o)) o.updatedAt = ts(o) + 1; });
     if (list === 'gear') { each('bookings', b => [less(b, 'gear'), lessQty(b)].some(Boolean)); each('kits', k => [less(k, 'gear'), lessQty(k)].some(Boolean)); }
     if (list === 'bookings') { each('logs', l => lessKey(l, 'bookingId')); d.shifts.forEach(s => { if (s.bookingId === id) { s.bookingId = null; s.updatedAt = Date.now(); } }); }
     if (list === 'venues') each('bookings', b => lessKey(b, 'venueId'));
     if (list === 'kits') each('bookings', b => less(b, 'kits'));
-    if (list === 'crew') each('bookings', b => less(b, 'crew'));
+    // A client contact or a company named as a booking's client, or a contact a stakeholder row was linked to: the link
+    // goes and the typed text stays, so the booking still says who the client was (js/contacts.js resolveClient).
+    const unlinkClient = b => { if (b.clientId !== id) return false; delete b.clientId; delete b.clientLinkedAs; return true; };
+    const unlinkRows = b => { let hit = false; for (const r of Array.isArray(b.stakeholders) ? b.stakeholders : []) if (r && r.contactId === id) { delete r.contactId; delete r.linkedAs; hit = true; } return hit; };
+    if (list === 'crew') { each('bookings', b => [less(b, 'crew'), unlinkClient(b), unlinkRows(b)].some(Boolean)); }
+    if (list === 'crewTeams') each('crew', p => less(p, 'crewTeams'));
+    if (list === 'companies') { each('crew', p => less(p, 'companies')); each('bookings', unlinkClient); }
   });
 }
 
@@ -413,11 +423,23 @@ export function loadSample() {
     { id: uid(), name: 'Mika Dahl', role: 'Gaffer', phone: '+1 555 0103', email: '', link: 'https://example.com/mika', rate: 425, rateUnit: 'day', notes: '' },
     { id: uid(), name: 'Priya Nair', role: 'Editor', phone: '', email: 'priya@example.com', link: 'https://example.com/priya', rate: 55, rateUnit: 'hour', notes: '' },
   ];
+  // Clients and groups for Contacts: Harbour's booking is linked to its company, Northline's bookings find theirs by
+  // name (as a booking typed before 1.8.0 does), and the other clients' names are left for "From your bookings".
+  const companies = [
+    { id: uid(), name: 'Harbour Brewing Co.', phone: '+1 555 0190', email: 'accounts@example.com', website: 'https://example.com/brewing', billingAddress: '12 Dock Road\nPortside PS1 4AB', taxNumber: 'GB123456789', notes: '' },
+    { id: uid(), name: 'Northline Legal', phone: '+1 555 0140', email: '', website: '', billingAddress: '88 King Street, Level 9\nCity CT2 9LL', taxNumber: '', notes: '' },
+  ];
+  const clients = [
+    { id: uid(), kind: 'client', name: 'Ana Ruiz', jobTitle: 'Marketing lead', phone: '+1 555 0199', email: 'ana@example.com', companies: [companies[0].id], notes: '' },
+    { id: uid(), kind: 'client', name: 'Dee Okafor', jobTitle: 'Comms', phone: '+1 555 0144', email: 'dee@example.com', companies: [companies[1].id], notes: '' },
+  ];
+  const crewTeams = [{ id: uid(), name: 'Brand film team', notes: 'Sound and focus for brand work.' }];
+  crew[0].crewTeams = [crewTeams[0].id]; crew[1].crewTeams = [crewTeams[0].id];
   keep(normalise({
     ...db,
-    gear, crew,
+    gear, crew: [...crew, ...clients], companies, crewTeams,
     bookings: [
-      { id: uid(), title: 'Harbour Brewing brand film', client: 'Harbour Brewing Co.', type: 'brand', date: iso(2), start: '07:30', end: '17:00', status: 'Prepped', venueId: venueA, checks: { 'confirmed:deposit-received': 1, 'confirmed:booking-in-the-calendar': 1, 'confirmed:crew-asked-and-confirmed': 1, 'confirmed:venue-confirmed-permits-requested': 1, 'confirmed:insurance-certificate-sent': 1, 'confirmed:hires-booked': 1, 'prepped:shot-list-storyboard-done': 1, 'prepped:treatment-and-shot-list-approved': 1 }, crewStatus: { [crew[0].id]: 'confirmed', [crew[1].id]: 'asked' }, crewCall: { [crew[0].id]: '07:30', [crew[1].id]: '07:00' }, shots: [{ id: uid(), text: 'Wide: steam over the mash tun at first light', done: false }, { id: uid(), text: 'Ana interview, two lights, 50mm', done: false }, { id: uid(), text: 'Keg roll to the van, tracking', done: false }], rentals: [{ id: uid(), item: 'Easyrig Vario 5', from: 'Dock Rentals', cost: 60, pickup: iso(1), return: iso(3), booked: 'yes' }], deliverables: [{ id: uid(), name: 'Brand film 16:9, 90 s', duration: '90 s', due: iso(23), status: 'Planned', link: '', delivered: '' }, { id: uid(), name: 'Social cut 9:16, 30 s', duration: '30 s', due: iso(27), status: 'Planned', link: '', delivered: '' }], address: '12 Dock Road, Portside', stakeholders: [{ name: 'Ana Ruiz', role: 'Marketing lead', phone: '+1 555 0199' }, { name: 'Tom Hale', role: 'Head brewer', phone: '' }], crew: [crew[0].id, crew[1].id], gear: [gear[0].id, gear[1].id, gear[3].id, gear[4].id, gear[5].id, gear[6].id], gearQty: { [gear[4].id]: 2 }, notes: 'Golden hour exterior at 17:30. Parking behind the loading bay.' },
+      { id: uid(), title: 'Harbour Brewing brand film', client: 'Harbour Brewing Co.', clientId: companies[0].id, clientLinkedAs: 'Harbour Brewing Co.', type: 'brand', date: iso(2), start: '07:30', end: '17:00', status: 'Prepped', venueId: venueA, checks: { 'confirmed:deposit-received': 1, 'confirmed:booking-in-the-calendar': 1, 'confirmed:crew-asked-and-confirmed': 1, 'confirmed:venue-confirmed-permits-requested': 1, 'confirmed:insurance-certificate-sent': 1, 'confirmed:hires-booked': 1, 'prepped:shot-list-storyboard-done': 1, 'prepped:treatment-and-shot-list-approved': 1 }, crewStatus: { [crew[0].id]: 'confirmed', [crew[1].id]: 'asked' }, crewCall: { [crew[0].id]: '07:30', [crew[1].id]: '07:00' }, shots: [{ id: uid(), text: 'Wide: steam over the mash tun at first light', done: false }, { id: uid(), text: 'Ana interview, two lights, 50mm', done: false }, { id: uid(), text: 'Keg roll to the van, tracking', done: false }], rentals: [{ id: uid(), item: 'Easyrig Vario 5', from: 'Dock Rentals', cost: 60, pickup: iso(1), return: iso(3), booked: 'yes' }], deliverables: [{ id: uid(), name: 'Brand film 16:9, 90 s', duration: '90 s', due: iso(23), status: 'Planned', link: '', delivered: '' }, { id: uid(), name: 'Social cut 9:16, 30 s', duration: '30 s', due: iso(27), status: 'Planned', link: '', delivered: '' }], address: '12 Dock Road, Portside', stakeholders: [{ name: 'Ana Ruiz', role: 'Marketing lead', phone: '+1 555 0199', contactId: clients[0].id, linkedAs: 'Ana Ruiz' }, { name: 'Tom Hale', role: 'Head brewer', phone: '' }], crew: [crew[0].id, crew[1].id], gear: [gear[0].id, gear[1].id, gear[3].id, gear[4].id, gear[5].id, gear[6].id], gearQty: { [gear[4].id]: 2 }, notes: 'Golden hour exterior at 17:30. Parking behind the loading bay.' },
       { id: uid(), title: 'Corporate interviews', client: 'Northline Legal', type: 'corporate', date: iso(2), start: '19:00', end: '21:00', status: 'Quoted', checks: { 'enquiry:brief-received-objectives-audience-deliverables': 1, 'enquiry:budget-range-known': 1, 'quoted:quote-estimate-sent': 1 }, address: '88 King Street, Level 9', stakeholders: [{ name: 'Dee Okafor', role: 'Comms', phone: '+1 555 0144' }], crew: [], gear: [gear[0].id, gear[4].id, gear[5].id], gearQty: { [gear[4].id]: 2 }, notes: '' },
       { id: uid(), title: 'Wedding weekend', client: 'Lee & Marcus', type: 'wedding', date: iso(9), endDate: iso(11), start: '10:00', end: '22:00', status: 'Confirmed', checks: { 'confirmed:deposit-received': 1 }, address: 'Elm Hall Gardens', stakeholders: [{ name: 'Lee Park', role: 'Client', phone: '+1 555 0177' }], crew: [crew[1].id], gear: [gear[0].id, gear[2].id, gear[8].id], notes: '' },
       { id: todayJob, title: 'Location recce — Elm Hall', client: 'Lee & Marcus', date: iso(0), start: '10:00', end: '14:00', status: 'Confirmed', address: 'Elm Hall Gardens', breakMinutes: 30, breakNote: '30 min lunch', stakeholders: [], crew: [], gear: [gear[0].id, gear[2].id], notes: 'Walk the ceremony route and check power at the marquee.' },
@@ -443,7 +465,7 @@ export function loadSample() {
   }));
   // What the examples replace is marked deleted and the examples count as made now, so a linked device ends with the
   // examples too, not with both (the shifts keep their own times: the hours chart reads them).
-  for (const list of ['bookings', 'crew', 'gear', 'kits', 'venues', 'insurance']) db[list] = db[list].map(x => ({ ...x, updatedAt: now }));
+  for (const list of ['bookings', 'crew', 'gear', 'kits', 'venues', 'insurance', 'crewTeams', 'companies']) db[list] = db[list].map(x => ({ ...x, updatedAt: now }));
   markGone(was, db, now);
   db.updatedAt = Math.max(now, Number(was.updatedAt) || 0, outrank(db, top, (k, v) => v === now, now));
   persistLocal(); emit(); schedulePush();
@@ -661,7 +683,7 @@ try {
 } catch { /* no page */ }
 
 /* --------------------------------- merging --------------------------------- */
-const LISTS = ['bookings', 'crew', 'gear', 'insurance', 'kits', 'venues', 'shifts', 'projectTemplates', 'myRoles', 'costs', 'gearPlans', 'regulars']; // merged record by record (the logs too, with their notes)
+const LISTS = ['bookings', 'crew', 'gear', 'insurance', 'kits', 'venues', 'shifts', 'projectTemplates', 'myRoles', 'costs', 'gearPlans', 'regulars', 'crewTeams', 'companies']; // merged record by record (the logs too, with their notes)
 // Two devices may edit at once, so copies are merged record by record rather than one copy replacing the other.
 const ts = r => Number(r && r.updatedAt) || 0;
 const nts = n => Number(n && n.upd) || Date.parse(n && n.at) || 0;
@@ -740,11 +762,16 @@ export function mergeDb(local, remote) {
   // the bookings and kits here as well, as remove() does on the device that deleted it (and never for a record that
   // is still on a list, such as one restored from a backup).
   { const gone = list => { const ids = new Set(out[list].map(x => x.id)); return id => !!dead[id] && !ids.has(id); };
-    const noGear = gone('gear'), noCrew = gone('crew'), noKit = gone('kits'), noVenue = gone('venues'), noBooking = gone('bookings');
+    const noGear = gone('gear'), noCrew = gone('crew'), noKit = gone('kits'), noVenue = gone('venues'), noBooking = gone('bookings'), noTeam = gone('crewTeams'), noCompany = gone('companies');
     const less = (o, k, test) => (Array.isArray(o[k]) && o[k].some(test) ? { ...o, [k]: o[k].filter(id => !test(id)) } : o);
     const lessQty = o => (o.gearQty && Object.keys(o.gearQty).some(noGear) ? { ...o, gearQty: Object.fromEntries(Object.entries(o.gearQty).filter(([id]) => !noGear(id))) } : o);
     const lessKey = (o, k, test) => { if (o[k] == null || !test(o[k])) return o; const c = { ...o }; delete c[k]; return c; }; // a venue on a booking, a booking on a log
-    out.bookings = out.bookings.map(b => lessKey(lessQty(less(less(less(b, 'gear', noGear), 'crew', noCrew), 'kits', noKit)), 'venueId', noVenue));
+    // A booking's client linked to a company or a client contact deleted elsewhere keeps its text (remove() does the same).
+    const clients = new Set([...out.crew, ...out.companies].map(x => x.id)), noClient = id => !!dead[id] && !clients.has(id); // (a person's or a company's id)
+    const unlink = b => { if (b.clientId == null || !noClient(b.clientId)) return b; const c = { ...b }; delete c.clientId; delete c.clientLinkedAs; return c; };
+    const unlinkRows = b => (Array.isArray(b.stakeholders) && b.stakeholders.some(r => r && r.contactId != null && noCrew(r.contactId)) ? { ...b, stakeholders: b.stakeholders.map(r => { if (!r || r.contactId == null || !noCrew(r.contactId)) return r; const c = { ...r }; delete c.contactId; delete c.linkedAs; return c; }) } : b);
+    out.bookings = out.bookings.map(b => unlinkRows(unlink(lessKey(lessQty(less(less(less(b, 'gear', noGear), 'crew', noCrew), 'kits', noKit)), 'venueId', noVenue))));
+    out.crew = out.crew.map(p => less(less(p, 'crewTeams', noTeam), 'companies', noCompany));
     out.kits = out.kits.map(k => lessQty(less(k, 'gear', noGear)));
     out.logs = out.logs.map(l => lessKey(l, 'bookingId', noBooking)); }
   out.profile = newer(local.profile, remote.profile);

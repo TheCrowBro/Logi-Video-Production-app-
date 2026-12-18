@@ -111,13 +111,14 @@ export async function importData(f) {
 }
 
 // What a backup holds, counted as the app will read it (js/store.js leaves out what is not a record).
-// Of bookings, people and items, the ones the file carries (a file with only an equipment list holds "1 item").
-const holds = data => { const n = k => (Array.isArray(data[k]) ? data[k].filter(x => x && typeof x === 'object' && typeof x.id === 'string').length : 0), say = (k, one, many) => (store.carries(data, k) ? `${n(k)} ${n(k) === 1 ? one : many}` : ''); return [say('bookings', 'booking', 'bookings'), say('crew', 'person', 'people'), say('gear', 'item', 'items')].filter(Boolean).join(', '); };
+// Of bookings, people and items, the ones the file carries (a file with only an equipment list holds "1 item"); of
+// companies and crew teams, those it has any of.
+const holds = data => { const n = k => (Array.isArray(data[k]) ? data[k].filter(x => x && typeof x === 'object' && typeof x.id === 'string').length : 0), say = (k, one, many) => (store.carries(data, k) ? `${n(k)} ${n(k) === 1 ? one : many}` : ''); return [say('bookings', 'booking', 'bookings'), say('crew', 'person', 'people'), say('gear', 'item', 'items'), n('companies') && say('companies', 'company', 'companies'), n('crewTeams') && say('crewTeams', 'crew team', 'crew teams')].filter(Boolean).join(', '); };
 // What the file would take away, and what it leaves alone. A list the file carries replaces the one here, so what is
 // here and not in it is deleted (and counted, kind by kind, before anything is replaced); a list the file does not
 // carry at all (a backup from before hours or logs existed, a file with one list in it) is no part of the backup, and
 // the one here stays (replaceAll in js/store.js).
-const KINDS = [['bookings', 'booking', 'bookings'], ['crew', 'person', 'people'], ['gear', 'item', 'items'], ['kits', 'kit', 'kits'], ['venues', 'venue', 'venues'], ['insurance', 'policy', 'policies'], ['shifts', 'day of hours', 'days of hours'], ['logs', 'timecode log', 'timecode logs'], ['projectTemplates', 'job type', 'job types'], ['costs', 'cost or journey', 'costs and journeys'], ['gearPlans', 'gear plan', 'gear plans'], ['regulars', 'regular cost', 'regular costs']];
+const KINDS = [['bookings', 'booking', 'bookings'], ['crew', 'person', 'people'], ['gear', 'item', 'items'], ['kits', 'kit', 'kits'], ['venues', 'venue', 'venues'], ['insurance', 'policy', 'policies'], ['shifts', 'day of hours', 'days of hours'], ['logs', 'timecode log', 'timecode logs'], ['projectTemplates', 'job type', 'job types'], ['costs', 'cost or journey', 'costs and journeys'], ['gearPlans', 'gear plan', 'gear plans'], ['regulars', 'regular cost', 'regular costs'], ['crewTeams', 'crew team', 'crew teams'], ['companies', 'company', 'companies']];
 const listed = (a, last = 'and') => (a.length > 1 ? `${a.slice(0, -1).join(', ')} ${last} ${a[a.length - 1]}` : a.join(''));
 function goes(data) {
   const lost = [], stay = [];

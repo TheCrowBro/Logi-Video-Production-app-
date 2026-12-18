@@ -1,5 +1,5 @@
 // Search across everything kept on this device. The control in the top bar opens a panel with one field; what is
-// typed is looked for in every booking (with its call sheet, stripboard, quote and invoice), crew member, item of
+// typed is looked for in every booking (with its call sheet, stripboard, quote and invoice), contact, item of
 // equipment, kit, venue, insurance policy and timecode log, and in your own details and settings lists. Results are
 // grouped by the page they live on, chips keep them to one page, and choosing a result opens that thing where it lives.
 // Nothing leaves the device and nothing about a search is saved: the index is built in memory when the panel opens,
@@ -13,6 +13,7 @@ import { boardOf, ieOf } from './board.js';
 import { KINDS, methodLabel, billedName } from './money.js';
 import { PERMS } from './pages/venues.js';
 import { findRole, groupOf } from './roles.js';
+import * as CT from './contacts.js';
 
 /* ---------------------------------- matching ---------------------------------- */
 // Text is compared folded: lower case, accents and other marks dropped, curly quotes straightened, and a few letters
@@ -40,7 +41,7 @@ function fieldScore(f, x) {
 
 /* ----------------------------------- the index ----------------------------------- */
 // The pages results are grouped by, in the order their chips are shown.
-export const GROUPS = [['bookings', 'Bookings'], ['callsheets', 'Call sheets'], ['strips', 'Stripboard'], ['money', 'Money'], ['crew', 'Crew'], ['gear', 'Equipment'], ['venues', 'Venues'], ['insurance', 'Insurance'], ['budget', 'Budget'], ['tcnotes', 'TC Notes'], ['me', 'Me'], ['settings', 'Settings']];
+export const GROUPS = [['bookings', 'Bookings'], ['callsheets', 'Call sheets'], ['strips', 'Stripboard'], ['money', 'Money'], ['crew', 'Contacts'], ['gear', 'Equipment'], ['venues', 'Venues'], ['insurance', 'Insurance'], ['budget', 'Budget'], ['tcnotes', 'TC Notes'], ['me', 'Me'], ['settings', 'Settings']];
 const txt = v => (v == null ? '' : String(v).trim());
 const join = (...parts) => parts.map(txt).filter(Boolean).join(' · ');
 const isDay = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
@@ -70,7 +71,7 @@ const ids = v => (Array.isArray(v) ? v : []); // a list of ids (a booking's crew
 // one) is passed over, and everything after it is still indexed.
 const each = (rows, fn) => { for (const x of list(rows)) { try { fn(x); } catch (e) { console.error(e); } } };
 // A role as the role list knows it (js/roles.js): the group it is filed under and the other names the same job goes
-// by, so "cinematographer" or "camera" finds the DOP here as it does in the Crew page's own search box.
+// by, so "cinematographer" or "camera" finds the DOP here as it does in the Contacts page's own search box.
 const roleFields = role => { const hit = findRole(role), group = groupOf(role); return group ? [['Group', group, 15], ['Also called', hit && [hit.role.name, ...hit.role.aka].filter(n => n !== hit.label).join(', '), 15]] : []; };
 
 function bookingEntries(out, db) {
@@ -127,10 +128,26 @@ function bookingEntries(out, db) {
 
 function listEntries(out, db) {
   const kitsOf = new Map(); for (const k of list(db.kits)) for (const id of ids(k.gear)) kitsOf.set(id, [...(kitsOf.get(id) || []), k.name]);
-  each(db.crew, c => entry(out, 'crew', 'crew', c.id, '👥', c.name, join(c.role, c.phone, c.email), [
-    ['Name', c.name, 100, { shown: true }], ['Role', c.role, 60, { shown: true }], ['Phone', c.phone, 50, { shown: true, tel: c.phone }], ['Email', c.email, 50, { shown: true }], ['Link to their work', c.link, 30], ['Notes', c.notes, 20],
-    ['Emergency contact', join(c.emergencyName, c.emergencyPhone), 15, { tel: c.emergencyPhone }], // on this device only, as on the card
-    ...roleFields(c.role)]));
+  // Contacts: crew, clients and both (js/contacts.js). Where clients are not shown (a team that does not let this member
+  // see them) a client is not found at all and someone who is both is found as crew; billing details with Money only.
+  const clients = CT.clientsShown(), groups = CT.groupsShown(db), billing = can('money');
+  const names = rows => rows.map(x => x.name).join(', '), people = n => (n === 1 ? '1 person' : `${n} people`);
+  each(db.crew, c => {
+    if (!clients && CT.kindOf(c) === 'client') return;
+    const kind = clients ? CT.kindOf(c) : 'crew';
+    const crewish = kind !== 'client', clientish = kind !== 'crew', cos = clientish && groups ? CT.companiesOf(c, db) : [], tms = crewish && groups ? CT.teamsOf(c, db) : [];
+    entry(out, 'crew', 'crew', c.id, kind === 'client' ? '🏢' : '👥', c.name, join(crewish ? c.role : c.jobTitle, names(cos), c.phone, c.email), [
+      ['Name', c.name, 100, { shown: true }], crewish && ['Role', c.role, 60, { shown: true }], clientish && ['Job title', c.jobTitle, 60, { shown: true }], cos.length > 0 && ['Company', names(cos), 55, { shown: true }],
+      ['Phone', c.phone, 50, { shown: true, tel: c.phone }], ['Email', c.email, 50, { shown: true }], crewish && ['Link to their work', c.link, 30], ['Notes', c.notes, 20], tms.length > 0 && ['Crew team', names(tms), 30],
+      clientish && billing && ['Billing address', c.billingAddress, 20], clientish && billing && ['VAT or tax number', c.taxNumber, 40],
+      crewish && ['Emergency contact', join(c.emergencyName, c.emergencyPhone), 15, { tel: c.emergencyPhone }], // on this device only, as on the card
+      ...(crewish ? roleFields(c.role) : [])].filter(Boolean));
+  });
+  if (groups && clients) each(db.companies, co => entry(out, 'crew', 'company', co.id, '🏢', co.name, join('Company', co.phone, co.email), [
+    ['Company', co.name, 100, { shown: true }], ['Phone', co.phone, 50, { shown: true, tel: co.phone }], ['Email', co.email, 50, { shown: true }], ['Website', co.website, 25], ['Notes', co.notes, 20],
+    ['People', names(CT.membersOf(co, 'companies', db)), 20], billing && ['Billing address', co.billingAddress, 20], billing && ['VAT or tax number', co.taxNumber, 40]].filter(Boolean)));
+  if (groups) each(db.crewTeams, t => entry(out, 'crew', 'team', t.id, '👥', t.name, join('Crew team', people(CT.membersOf(t, 'crewTeams', db).filter(CT.isCrew).length)), [
+    ['Crew team', t.name, 100, { shown: true }], ['People', names(CT.membersOf(t, 'crewTeams', db).filter(CT.isCrew)), 20], ['Notes', t.notes, 20]]));
   each(db.gear, g => entry(out, 'gear', 'gear', g.id, '🎥', g.name, join(g.category, g.serial && 'S/N ' + g.serial, g.location && '📍 ' + g.location), [
     ['Item', g.name, 100, { shown: true }], ['Serial number', g.serial, 80, { shown: true }], ['Category', g.category, 40, { shown: true }], ['Where it is', g.location, 45, { shown: true }], ['Firmware', g.firmware, 25],
     ...list(g.log).map(e => ['Service log', join(e.note, shortDay(e.date)), 20, { at: 'service' }]), ...(kitsOf.get(g.id) || []).map(n => ['Kit', n, 12]), ['Notes', g.notes, 20]]));
@@ -259,6 +276,9 @@ const OPEN = {
   callsheet: id => booking(id, { view: 'callsheet' }),
   strips: (id, at) => booking(id, { view: 'strips' }, at),
   crew: async id => { const m = await import('./pages/crew.js'); await land('crew', m.showAll); return spot(card(id)); },
+  // A company or a crew team: on Contacts, in its fold, opened (an older page module has no showGroup: everyone shown).
+  company: async id => { const m = await import('./pages/crew.js'); await land('crew', () => (m.showGroup ? m.showGroup('companies') : m.showAll())); return spot(card(id)); },
+  team: async id => { const m = await import('./pages/crew.js'); await land('crew', () => (m.showGroup ? m.showGroup('teams') : m.showAll())); return spot(card(id)); },
   gear: async (id, at) => { const m = await import('./pages/gear.js'); await land('gear', () => m.showAll('items')); const ok = spot(card(id)); if (ok && at === 'service') m.serviceSheet(store.byId('gear', id)); return ok; },
   kit: async id => { const m = await import('./pages/gear.js'); await land('gear', () => m.showAll('kits')); return spot(card(id)); },
   venue: async id => { if (!store.byId('venues', id)) return false; const m = await import('./pages/venues.js'); await land('venues', () => m.openVenue(id)); window.scrollTo({ top: 0 }); toPage(); return true; },
@@ -296,7 +316,7 @@ async function reach(kind, id, at) {
   try { const got = await OPEN[kind](id, at); return got === undefined ? true : got; } catch (e) { console.error(e); return false; }
 }
 // Opens a record where it lives: openRecord('booking', id), 'quote' | 'invoice' | 'callsheet' | 'strips' (a booking's
-// id), 'crew', 'gear', 'kit', 'venue', 'policy', 'log', 'me'. Resolves false when it is no longer there.
+// id), 'crew', 'company', 'team', 'gear', 'kit', 'venue', 'policy', 'log', 'me'. Resolves false when it is no longer there.
 export const openRecord = async (kind, id, at = null) => (await reach(kind, id, at)) !== false;
 
 /* ----------------------------------- the panel ----------------------------------- */
@@ -422,9 +442,9 @@ function run() {
   input.setAttribute('aria-expanded', String(mine.length > 0));
   const words = q.trim();
   let line = '', say = '';
-  if (!ix.entries.length) blank.replaceChildren(h('h3', null, 'Nothing to search yet'), h('p', null, 'Add a booking, a crew member or some equipment, and it can be found here.'));
+  if (!ix.entries.length) blank.replaceChildren(h('h3', null, 'Nothing to search yet'), h('p', null, 'Add a booking, a contact or some equipment, and it can be found here.'));
   else if (!searching) blank.replaceChildren(h('h3', null, 'Search everything in Vdex'),
-    h('p', null, 'Type a name, a place, a serial number, a quote or invoice number, or a word from your notes. Bookings, crew, equipment, venues, insurance, budget costs, quotes and invoices, call sheets and timecode notes are all looked through.'),
+    h('p', null, 'Type a name, a place, a serial number, a quote or invoice number, or a word from your notes. Bookings, contacts, equipment, venues, insurance, budget costs, quotes and invoices, call sheets and timecode notes are all looked through.'),
     h('p', null, 'Several words narrow it down: every one of them must be there, in any order. Capitals and accents do not matter.'),
     h('p', { class: 'muted small' }, 'Searching happens on this device. Nothing you type is sent anywhere, and nothing about it is saved.'),
     h('p', { class: 'muted small search-keys' }, '↑ ↓ move through the results · Enter opens one · Esc closes'));

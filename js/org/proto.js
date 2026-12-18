@@ -138,7 +138,7 @@ export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:mai
 // list inside it (matched by the row's id).
 export const MONEY_SPLIT = freeze({
   booking: { into: 'bmoney', fields: ['quote', 'invoice', 'quoteGoneAt', 'invoiceGoneAt', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'], rentals: ['cost'], licences: ['cost'] } },
-  crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} },
+  crew: { into: 'cmoney', fields: ['rate', 'rateUnit', 'billingAddress', 'taxNumber'], rows: {} }, // a client's billing details are money too (Contacts, 1.8.0)
   gear: { into: 'gmoney', fields: ['value', 'price'], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost; an owner's decision: the item's replacement value and what it was bought for, VALUE_READS)
   ttpl: { into: 'tmoney', fields: ['quote', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'] } }, // (B4a, idea 13: what a template carries of a booking's money)
   gwish: { into: 'gwmoney', fields: ['price', 'saved', 'hire'], rows: {} }, // (Team Budget: a wished-for item's price, what is set aside for it, and what hiring one costs a day)

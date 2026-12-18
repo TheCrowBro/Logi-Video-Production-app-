@@ -17,6 +17,20 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.8.0', date: '2026-12-18', big: true,
+    new: [
+      'Crew is now Contacts: your crew and your clients in one place. Each contact is Crew, Client, or both, for the director who also hires you. The chips at the top show All, Crew or Clients, and the department and role chips still work within your crew.',
+      'Clients have a job title, a company, a billing address and a VAT or tax number. The address and number are printed under the client’s name on your quotes and invoices.',
+      'Crew teams and companies: name a group of crew, such as your wedding crew, and add the whole team to a booking in one tap. A company holds the client contacts who work there, and its own billing details.',
+      'On a booking, pick the client from your Contacts or type a name as before. A new name can be saved as a company or a client as you type it.',
+      'Stakeholders can be picked from your client contacts, and one tap saves someone you typed on a booking as a contact at the booking’s company.',
+      'The client names already on your bookings can be turned into companies or clients with one tap: Contacts → Clients → From your bookings, or ＋ Save to Contacts on the booking.',
+    ],
+    changed: [
+      'Your bookings keep their client names exactly as they were typed, on quotes, invoices, call sheets, the calendar and the Budget page. Nothing to redo.',
+    ],
+  },
+  {
     version: '1.7.15', date: '2026-12-14', big: true,
     new: [
       'Crew links: someone who opens your “Share with crew” link without Vdex is now offered to install Vdex first, and the shoot then opens in the app. On Android, in Chrome or Edge it is one tap; on an iPhone or iPad the page shows the Add to Home Screen steps and a Copy link button, to paste under Add from a link; on a computer it also offers the desktop app.',

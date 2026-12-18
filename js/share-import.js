@@ -1,5 +1,5 @@
 // What a shared link holds, turned into records of one's own: the shoot from a crew link becomes a booking, a contact
-// card becomes a person on the Crew list. Both remember where they came from (record.shared), so the same thing added
+// card becomes a person on Contacts. Both remember where they came from (record.shared), so the same thing added
 // again updates what was added before instead of making a copy. A booking also remembers what the link supplied
 // (shared.sent, field by field, and shared.rows, the lines the link made), so an update replaces only what is still
 // as the link left it and keeps what was changed or added by hand. Everything comes in already cleaned
@@ -228,7 +228,7 @@ function build(snap, d) {
       shared: { ref: snap.ref, by: from, at: now, sent: Object.fromEntries(Object.entries({ name, ...details }).filter(([, v]) => v)) } } };
   }
 
-  // People. The crew stay with this booking as the people on it (each with their call time), never on the Crew list;
+  // People. The crew stay with this booking as the people on it (each with their call time), never on Contacts;
   // the producer and the client's contacts are its contacts.
   const oldHires = (cur && cur.hires) || [], hireMade = madeIn('hires'), crewCall = { ...((cur && cur.crewCall) || {}) }, crewStatus = { ...((cur && cur.crewStatus) || {}) }, on = new Set();
   let hires = oldHires;
@@ -252,7 +252,10 @@ function build(snap, d) {
   // name, so the two could never be kept apart afterwards), and the name does not become the link's.
   const hadNames = was.contacts || [], hadProducer = was.producer ? low(was.producer.name) : '';
   const byHand = new Set(((cur && cur.stakeholders) || []).filter(s => s && s.name).map(s => low(s.name)).filter(n => !hadNames.includes(n)));
-  const fresh = people.filter(p => !byHand.has(low(p.name))), gone = new Set(fresh.map(p => low(p.name)));
+  // A row the link brought that was linked to a client contact here (Vdex 1.8.0: picked or saved on Contacts) stays
+  // linked as the link brings it again under the same name.
+  const linked = new Map(((cur && cur.stakeholders) || []).filter(s => s && s.contactId && s.name === s.linkedAs).map(s => [low(s.name), s.contactId]));
+  const fresh = people.filter(p => !byHand.has(low(p.name))).map(p => (linked.has(low(p.name)) ? { ...p, contactId: linked.get(low(p.name)), linkedAs: p.name } : p)), gone = new Set(fresh.map(p => low(p.name)));
   if (brought.length) hadNames.forEach(n => { if (n !== hadProducer) gone.add(n); });
   if (producer && hadProducer) gone.add(hadProducer);
   byHand.forEach(n => gone.delete(n));
@@ -345,7 +348,7 @@ export function ownCard(c, p = db.profile || {}) {
   const named = !!name && (name === fold(p.name) || name === fold(p.business));
   return named && (ph.length >= 6 ? ph === pph : !e && !ph);
 }
-// The person a card may be for, if someone on the Crew list fits: → { person, by, sure, card } or null.
+// The person a card may be for, if someone on Contacts fits: → { person, by, sure, card } or null.
 //   sure  it is certainly them: the same email address under the same name, or a record that came from a card with
 //         this name and that the card does not contradict (no other email address, no other phone number). Only then
 //         does adding the card update the record without asking.
@@ -365,13 +368,16 @@ export function matchContact(c, d = db) {
   return null;
 }
 // A card's details replace the ones held; the rate and the notes are one's own and stay. A business and a home town
-// have no box on a crew card, so they go into the notes, once. as: 'update' puts the card on the person found, however
+// have no box on a crew card, so they go into the notes, once. A card puts someone on Contacts as crew (no kind); someone
+// already there as a client, or as crew and client, keeps their kind, companies and billing details (the record is
+// spread), and a pure client's card title becomes their job title (kindOf() in js/contacts.js; 'client' is the one
+// kind without a crew role). as: 'update' puts the card on the person found, however
 // they were found; 'new' adds another person whoever was found; left out, it updates only someone who is surely them.
 function buildContact(c, d, as) {
   const match = matchContact(c, d), cur = match && as !== 'new' && (as === 'update' || match.sure) ? match.person : null, had = cur ? String(cur.notes || '') : '';
   const extra = [c.name && c.business && `Business: ${c.business}`, c.location && `Based in: ${c.location}`].filter(l => l && !had.includes(l));
   const person = { ...(cur || { id: uid(), role: '', phone: '', email: '', link: '', rate: '', rateUnit: 'day' }), name: c.name || c.business || c.email || c.phone,
-    ...(c.title ? { role: c.title } : {}), ...(c.phone ? { phone: c.phone } : {}), ...(c.email ? { email: c.email } : {}), ...(c.website ? { link: c.website } : {}),
+    ...(c.title ? (cur && cur.kind === 'client' ? { jobTitle: c.title } : { role: c.title }) : {}), ...(c.phone ? { phone: c.phone } : {}), ...(c.email ? { email: c.email } : {}), ...(c.website ? { link: c.website } : {}),
     notes: [had, ...extra].filter(Boolean).join('\n'), shared: { by: c.name || c.business, at: (cur && cur.shared && cur.shared.at) || Date.now() }, updatedAt: Date.now() };
   return { person, existing: cur, match };
 }

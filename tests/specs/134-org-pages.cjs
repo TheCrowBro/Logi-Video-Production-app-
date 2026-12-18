@@ -148,7 +148,7 @@ const intact = (b, c) => b && b.address === '1 Hall Road' && JSON.stringify(b.cr
   && b.hires.find(x => x.id === 'h1').rate === 300 && b.hires.find(x => x.id === 'h1').days === 2 && b.rentals[0].cost === 150 && b.licences[0].cost === 40 && b.quote && b.quote.number === 'Q-0007' && b.quote.lines[0].price === 900 && (!c || (c.rate === 400 && c.rateUnit === 'day'));
 
 /* ======================================= a: the pages, for each set ======================================= */
-const TAB = { bookings: 'Bookings', crew: 'Crew', gear: 'Equipment', venues: 'Venues', insurance: 'Insurance', tcnotes: 'TC Notes' };
+const TAB = { bookings: 'Bookings', crew: 'Contacts', gear: 'Equipment', venues: 'Venues', insurance: 'Insurance', tcnotes: 'TC Notes' };
 const TEAMNAME = { bookings: 'TEAM-ONLY shoot', crew: 'TEAM-ONLY Cam', gear: 'TEAM-ONLY Arri', venues: 'TEAM-ONLY Hall', insurance: 'TEAM-ONLY Insurer', tcnotes: 'TEAM-ONLY log' };
 async function pageSet(admin, m, pages, round) {
   const has = p => pages.includes(p), label = pages.length === ALL.length ? 'every page' : pages.length === 1 ? 'Bookings alone' : 'every page but ' + ALL.filter(p => !has(p)).join(', ');
@@ -212,7 +212,7 @@ async function pageSet(admin, m, pages, round) {
   if (has('crew')) {
     const crew = await go(m, 'crew');
     ok(`[${label}] the Crew page shows the rate only with Money`, /TEAM-ONLY Cam/.test(crew) && /\$400\/day/.test(crew) === has('money'), crew.slice(0, 500));
-    await m.page.locator('.crew-card[data-id="c1"] button[aria-label^="Edit"]').click(); await sheetIs(m.page, 'Edit crew member');
+    await m.page.locator('.crew-card[data-id="c1"] button[aria-label^="Edit"]').click(); await sheetIs(m.page, 'Edit contact');
     const cf = await top(m.page);
     ok(`[${label}] …and the crew form has Rate and Per only with Money`, cf.labels.includes('Rate') === has('money') && cf.labels.includes('Per') === has('money'), cf.labels);
     await m.page.locator('.sheet .field', { hasText: 'Phone' }).locator('input').first().fill('0100 ' + round);
@@ -791,7 +791,9 @@ async function barGroup(browser, org, admin) {
 // for a member without Money, one call, window.logiHook('gear-money'), which only a team's shell answers); + 5 bookings.js and + 7 venues.js for Vdex 1.7.14 (the Equipment page and a venue
 // reached by name, now that the drum is in alphabetical order); + 99 callsheet.js for B5b (in a team, the call sheet shows
 // each shoot day's chat: one call, window.logiHook('callsheet-days'), which only a team's shell answers).
-const BASE = { 'js/pages/bookings.js': 39052, 'js/pages/gear.js': 20889, 'js/pages/venues.js': 9751, 'js/callsheet.js': 41160, 'js/workflow.js': 47481 };
+// + 310 bookings.js and + 189 workflow.js for Vdex 1.8.0 (Contacts: js/contacts.js fetched as the Bookings page draws, which fills in the
+// booking's form and page, its client, stakeholders, crew teams and the crew-only Crew list; a template's Usual crew lists crew, not clients).
+const BASE = { 'js/pages/bookings.js': 39362, 'js/pages/gear.js': 20889, 'js/pages/venues.js': 9751, 'js/callsheet.js': 41160, 'js/workflow.js': 47670 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

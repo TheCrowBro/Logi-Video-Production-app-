@@ -18,15 +18,15 @@ function contact(c) {
   document.title = `${name} — contact card`;
   bar.replaceChildren(
     h('div', { class: 'who' }, 'Contact card', h('small', null, 'shared with Vdex')),
-    h('div', { class: 'acts' }, addBtn('Crew list'), h('button', { class: 'btn', type: 'button', onclick: () => save(vcard(c), `${name.replace(/[^\p{L}\p{N}]+/gu, '_').slice(0, 40) || 'contact'}.vcf`, 'text/vcard') }, 'Save to my contacts (.vcf)')),
-    elsewhere('Crew'));
+    h('div', { class: 'acts' }, addBtn('Contacts'), h('button', { class: 'btn', type: 'button', onclick: () => save(vcard(c), `${name.replace(/[^\p{L}\p{N}]+/gu, '_').slice(0, 40) || 'contact'}.vcf`, 'text/vcard') }, 'Save to my contacts (.vcf)')),
+    elsewhere('Contacts'));
   const rows = [['Phone', c.phone && h('a', { href: telUrl(c.phone) }, c.phone)], ['Email', c.email && h('a', { href: 'mailto:' + c.email }, c.email)], ['Website', c.website && h('a', { href: c.website, target: '_blank', rel: 'noopener noreferrer' }, c.website.replace(/^https?:\/\//, '').replace(/\/$/, ''))], ['Based in', c.location]].filter(r => r[1]);
   box.replaceChildren(h('div', { class: 'paper card' },
     h('div', { class: 'top' },
       h('div', { class: 'avatar', 'aria-hidden': 'true' }, name.split(/\s+/).map(w => [...w][0] || '').slice(0, 2).join('').toUpperCase()),
       h('div', null, h('h1', null, name), h('p', { class: 'sub' }, [c.title, c.name && c.business].filter(Boolean).join(' · ')))),
     rows.length > 0 && h('dl', { class: 'kv' }, rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
-    h('p', { class: 'note' }, 'Add to my Vdex puts this card in your Crew list, after showing you what it holds. Save to my contacts downloads it as a contact file (.vcf), which a phone or a computer opens in its own contacts.')));
+    h('p', { class: 'note' }, 'Add to my Vdex puts this card in your Contacts, after showing you what it holds. Save to my contacts downloads it as a contact file (.vcf), which a phone or a computer opens in its own contacts.')));
 }
 
 function gear(g) {

@@ -1,7 +1,7 @@
 {
   "name": "vdex",
   "productName": "Vdex",
-  "version": "1.7.15",
+  "version": "1.8.0",
   "description": "Production deck for freelance videographers: bookings, crew, kit, venues, insurance, a shoot-day clock, timecode notes and field tools.",
   "private": true,
   "main": "desktop/main.js",
@@ -12,7 +12,8 @@
     "dist": "node desktop/sync-version.js && electron-builder --publish never",
     "stamp": "node tools/stamp-build.mjs",
     "test": "node tests/run.mjs",
-    "test:desktop": "node tests/desktop.mjs"
+    "test:desktop": "node tests/desktop.mjs",
+    "test:buyers": "node tests/buyers-app.mjs"
   },
   "devDependencies": {
     "electron": "^45.1.0",

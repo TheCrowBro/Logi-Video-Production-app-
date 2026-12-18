@@ -16,6 +16,7 @@ import { getTimes, sunClock } from '../suncalc.js';
 import { boardPlan, fmtEighths } from '../board.js';
 
 const STATUSES = WF_STATUSES;
+let CT = null; // js/contacts.js (1.8.0): Contacts on the booking's form and page
 // The stripboard loads on first use; once loaded it draws straight away, so a redraw after each change does not flicker.
 let stripMod = null;
 const stripsView = (b, go) => {
@@ -44,6 +45,7 @@ const editDayText = d => fmtShort(d.date) + (d.start ? ` ${d.start}${d.end ? '�
 export const bookings = {
   id: 'bookings', label: 'Bookings', icon: '📅',
   render(root) {
+    import('../contacts.js').then(m => { CT = m; }, () => {});
     // A page drawn again in place (after a form was saved, a line added) gives the focus back to the control that had
     // it, as the redraw after every change does: a keyboard or a screen reader is not sent back to the top of the page.
     // What was being typed stays only when the same booking and view are drawn again: opened from the search with a
@@ -66,7 +68,7 @@ export const bookings = {
 
 function editBooking(b, go, vals = b) {
   const isNew = !b.id;
-  openForm({
+  const o = {
     title: isNew ? 'New booking' : 'Edit booking',
     values: vals,
     fields: [
@@ -84,7 +86,7 @@ function editBooking(b, go, vals = b) {
       ...(db.venues.length ? [{ key: 'venueId', label: 'Venue', type: 'select', options: [['', 'No saved venue'], ...db.venues.map(v => [v.id, v.name])], hint: 'Fills in the address and checks your equipment against the venue’s rules.' }] : []),
       { key: 'address', label: 'Location / address', type: 'textarea', rows: 2 },
       { key: 'stakeholders', label: 'Stakeholders & contacts', type: 'rows', columns: [{ key: 'name', label: 'Name' }, { key: 'role', label: 'Role' }, { key: 'phone', label: 'Phone', type: 'tel' }, { key: 'email', label: 'Email', type: 'email' }] },
-      ...(can('crew') ? [{ key: 'crew', label: 'Crew', type: 'checks', options: db.crew.map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add people on the Crew page first.' }] : []),
+      ...(can('crew') ? [{ key: 'crew', label: 'Crew', type: 'checks', options: db.crew.map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add crew on the Contacts page first.' }] : []),
       ...(can('gear') && db.kits.length ? [{ key: 'kits', label: 'Kits', type: 'checks', hint: 'Ticking a kit adds its equipment below. You can still adjust the list.', options: db.kits.map(k => ({ value: k.id, label: k.name, hint: `${(k.gear || []).length} items`, adds: { gear: k.gear || [] }, addsQty: k.gearQty || {} })) }] : []),
       ...(can('gear') ? [{ key: 'gear', qtyKey: 'gearQty', label: 'Equipment', type: 'checks', hint: db.kits.length ? 'Tick a kit above to load a whole set, then adjust here.' : 'Tip: save kits on the Equipment page to load a whole set in one tap.', options: db.gear.map(g => ({ value: g.id, label: g.name, group: g.category || 'Other', qtyMax: qtyOf(g), hint: qtyOf(g) > 1 ? `(${qtyOf(g)} owned)` : '' })).sort((a, b) => a.group.localeCompare(b.group)), empty: 'Add kit on the Equipment page first.' }] : []),
       { key: 'breakMinutes', label: 'Approved break per day (minutes)', type: 'number', min: 0, placeholder: String(defaultBreak()), hint: `The clock counts breaks against this and warns when it’s used up. Blank = your default (${defaultBreak()} min).` },
@@ -122,7 +124,8 @@ function editBooking(b, go, vals = b) {
       go({ view: 'booking', id: item.id, day: item.date });
     },
     onDelete: isNew ? null : () => { remove('bookings', b.id); go({ view: 'day' }); },
-  });
+  };
+  openForm(CT?.bookingForm(b, o) || o);
   cal?.watchForm?.(); // the outside calendars the dates clash with
 }
 
@@ -250,7 +253,7 @@ function detail(go) {
       cal?.clashNote?.(b, { make: fromEvent(go) }), // the outside calendars it clashes with
       b.shared && b.shared.at && h('div', { class: 'muted small shared-by' }, `🔗 ${b.shared.by ? 'Shared by ' + b.shared.by : 'Added from a shared link'} · ${b.shared.updated ? 'updated ' + new Date(b.shared.updated).toLocaleDateString() : 'added ' + new Date(b.shared.at).toLocaleDateString()}`), // js/share-import.js
       stake.some(s => s.email) && h('div', { class: 'muted small' }, '✉ ' + stake.filter(s => s.email).map(s => s.email).join(', ')),
-      b.client && h('div', null, '🏢 ', b.client),
+      b.client && (CT?.clientLine(b, stay) || h('div', null, '🏢 ', b.client)),
       b.address && h('div', null, '📍 ', h('a', { href: mapsUrl(b.address.replace(/\n/g, ', ')), target: '_blank', rel: 'noopener' }, b.address))), b),
     foldGroup('production', 'Production',
       callTwirl(b, actions.callsheet), stripTwirl(b, go, plan),
@@ -260,12 +263,12 @@ function detail(go) {
       twirl('people', '👥', 'People', [`${crewN} crew`, `${yes} confirmed`, `${hires.length} hire${hires.length === 1 ? '' : 's'}`, `${stake.length} stakeholder${stake.length === 1 ? '' : 's'}`].join(' · '),
         h('div', { class: 'sub', id: 'bk-stakeholders' }, h('h4', null, `Stakeholders (${stake.length})`),
           stake.length
-            ? h('div', { class: 'list' }, stake.map(s => h('div', { class: 'card-row card' },
-              h('div', null, h('strong', null, s.name || '—'), h('div', { class: 'muted' }, s.role || '')),
+            ? h('div', { class: 'list' }, stake.map((s, i) => h('div', { class: 'card-row card' },
+              h('div', null, h('strong', null, CT?.rowMark(s), s.name || '—'), h('div', { class: 'muted' }, s.role || ''), CT?.rowSave(b, s, i)),
               s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, '📞 ' + s.phone))))
             : h('p', { class: 'muted small' }, 'No stakeholders added: Edit the booking to add the client’s contacts.')),
-        h('div', { class: 'sub', id: 'bk-crew' }, h('h4', null, `Crew (${crewN})`),
-          !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Crew page.')),
+        h('div', { class: 'sub', id: 'bk-crew' }, h('div', { class: 'card-row' }, h('h4', null, `Crew (${crewN})`), CT?.teamButton(b)),
+          !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Contacts.')),
         hiresBlock(b)),
       venueBlock(b, gear)),
     foldGroup('gear', 'Gear & media',

@@ -24,7 +24,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const cards = await page.locator('.crew-card .muted').allInnerTexts();
   ok('the sample crew show their rate per day or per hour', cards.includes('Sound Recordist · $450/day') && cards.includes('Editor · $55/hour'), cards.join(' | '));
   await page.getByRole('button', { name: '+ Add' }).click(); await page.waitForSelector('.sheet form');
-  const per = page.locator('.sheet form select');
+  const per = page.locator('.sheet form select[data-key="rateUnit"]');
   ok('the form has a Rate box and a Per choice of Day or Hour', (await page.locator('.sheet form input[data-key="rate"]').getAttribute('type')) === 'number' && (await per.count()) === 1 && (await per.locator('option').allInnerTexts()).join('|') === 'Day|Hour' && (await per.inputValue()) === 'day' && (await page.locator('.sheet form label', { hasText: 'Per' }).count()) === 1);
   await page.locator('.sheet form input[data-key="name"]').fill('Lee Hour'); await chooseRole(page, 'Colourist');
   await page.locator('.sheet form input[data-key="rate"]').fill('62.5'); await per.selectOption('hour');
@@ -41,12 +41,12 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await store(() => import('./js/store.js').then(s => { s.upsert('crew', { id: 'old-1', name: 'Old Hand', role: 'Boom Operator', rate: '£55 an hour', phone: '', email: '', link: '', notes: '' }); s.upsert('crew', { id: 'old-2', name: 'Old Note', role: 'Runner', rate: 'TBC', phone: '', email: '', link: '', notes: '' }); })); await sleep(400);
   ok('an older typed rate shows as it was typed', /Boom Operator · £55 an hour/.test(await card('Old Hand').innerText()) && /Runner · TBC/.test(await card('Old Note').innerText()));
   await card('Old Hand').locator('button[aria-label="Edit Old Hand"]').click(); await page.waitForSelector('.sheet form');
-  ok('editing it shows the amount it reads and the unit', (await page.locator('.sheet form input[data-key="rate"]').inputValue()) === '55' && (await page.locator('.sheet form select').inputValue()) === 'hour');
+  ok('editing it shows the amount it reads and the unit', (await page.locator('.sheet form input[data-key="rate"]').inputValue()) === '55' && (await page.locator('.sheet form select[data-key="rateUnit"]').inputValue()) === 'hour');
   await page.locator('.sheet form input[data-key="rate"]').fill('60'); await page.locator('.sheet form button[type=submit]').click(); await sleep(400);
   const old = await store(() => import('./js/store.js').then(s => s.byId('crew', 'old-1')));
   ok('saving converts it to a number and a unit', old.rate === 60 && old.rateUnit === 'hour' && /Boom Operator · \$60\/hour/.test(await card('Old Hand').innerText()));
   await card('Old Note').locator('button[aria-label="Edit Old Note"]').click(); await page.waitForSelector('.sheet form');
-  ok('a rate that reads as no amount opens with the box empty, per day, and says what was typed', (await page.locator('.sheet form input[data-key="rate"]').inputValue()) === '' && (await page.locator('.sheet form select').inputValue()) === 'day' && /Typed before: “TBC”/.test(await page.locator('.sheet form').innerText()));
+  ok('a rate that reads as no amount opens with the box empty, per day, and says what was typed', (await page.locator('.sheet form input[data-key="rate"]').inputValue()) === '' && (await page.locator('.sheet form select[data-key="rateUnit"]').inputValue()) === 'day' && /Typed before: “TBC”/.test(await page.locator('.sheet form').innerText()));
   await page.locator('.sheet form textarea[data-key="notes"]').fill('Owes me a coffee'); await page.locator('.sheet form button[type=submit]').click(); await sleep(400);
   const note = await store(() => import('./js/store.js').then(s => s.byId('crew', 'old-2')));
   ok('editing another field keeps the typed rate as it was', note.rate === 'TBC' && note.rateUnit === undefined && note.notes === 'Owes me a coffee' && /Runner · TBC/.test(await card('Old Note').innerText()), JSON.stringify({ rate: note.rate, unit: note.rateUnit }));
@@ -56,7 +56,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // a typed rate that says more than an amount and a unit keeps the rest in the notes when it is converted
   await store(() => import('./js/store.js').then(s => s.upsert('crew', { id: 'old-4', name: 'Old Overtime', role: 'Gaffer', rate: '$500/day, OT $60/hr', phone: '', email: '', link: '', notes: 'Own van' }))); await sleep(400);
   await card('Old Overtime').locator('button[aria-label="Edit Old Overtime"]').click(); await page.waitForSelector('.sheet form');
-  ok('its form reads 500 per day and says what was typed', (await page.locator('.sheet form input[data-key="rate"]').inputValue()) === '500' && (await page.locator('.sheet form select').inputValue()) === 'day' && /Typed before: “\$500\/day, OT \$60\/hr”/.test(await page.locator('.sheet form').innerText()));
+  ok('its form reads 500 per day and says what was typed', (await page.locator('.sheet form input[data-key="rate"]').inputValue()) === '500' && (await page.locator('.sheet form select[data-key="rateUnit"]').inputValue()) === 'day' && /Typed before: “\$500\/day, OT \$60\/hr”/.test(await page.locator('.sheet form').innerText()));
   await page.locator('.sheet form button[type=submit]').click(); await sleep(400);
   const ot = await store(() => import('./js/store.js').then(s => s.byId('crew', 'old-4')));
   ok('saving keeps the overtime note in the notes', ot.rate === 500 && ot.rateUnit === 'day' && ot.notes === 'Own van\nRate as typed: $500/day, OT $60/hr', JSON.stringify({ rate: ot.rate, unit: ot.rateUnit, notes: ot.notes }));
@@ -66,7 +66,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // a unit left behind by an older copy never beats the unit written in a typed rate
   await store(() => import('./js/store.js').then(s => s.upsert('crew', { id: 'old-3', name: 'Old Mix', role: 'Grip', rate: '55/hr', rateUnit: 'day', phone: '', email: '', link: '', notes: '' }))); await sleep(400);
   await card('Old Mix').locator('button[aria-label="Edit Old Mix"]').click(); await page.waitForSelector('.sheet form');
-  ok('the unit read from a typed rate wins over a stale stored one', (await page.locator('.sheet form input[data-key="rate"]').inputValue()) === '55' && (await page.locator('.sheet form select').inputValue()) === 'hour');
+  ok('the unit read from a typed rate wins over a stale stored one', (await page.locator('.sheet form input[data-key="rate"]').inputValue()) === '55' && (await page.locator('.sheet form select[data-key="rateUnit"]').inputValue()) === 'hour');
   await page.keyboard.press('Escape'); await sleep(200);
   // the cards use the profile's currency symbol
   await store(() => import('./js/store.js').then(s => s.update(d => { d.profile = { ...d.profile, currency: '€', updatedAt: Date.now() }; }))); await sleep(400);
