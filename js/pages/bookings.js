@@ -261,9 +261,8 @@ function detail(go) {
         h('div', { class: 'sub', id: 'bk-stakeholders' }, h('h4', null, `Stakeholders (${stake.length})`),
           stake.length
             ? h('div', { class: 'list' }, stake.map((s, i) => h('div', { class: 'card-row card' },
-              h('div', null, h('strong', null, CT?.rowMark(s), s.name || '—'), h('div', { class: 'muted' }, s.role || '')),
-              s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, '📞 ' + s.phone),
-              CT?.rowSave(b, s, i))))
+              h('div', null, h('strong', null, CT?.rowMark(s), s.name || '—'), h('div', { class: 'muted' }, s.role || ''), CT?.rowSave(b, s, i)),
+              s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, '📞 ' + s.phone))))
             : h('p', { class: 'muted small' }, 'No stakeholders added: Edit the booking to add the client’s contacts.')),
         h('div', { class: 'sub', id: 'bk-crew' }, h('div', { class: 'card-row' }, h('h4', null, `Crew (${crewN})`), CT?.teamButton(b)),
           !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Contacts.')),
