@@ -96,6 +96,9 @@ websites (crowmade.app and every app page on it, and any new site).
   against Vdex as it is live (vdex.crowmade.app, its README, cloud-config.js, the terms) and suggest the changes it needs. Suggest
   them to the owner (and, once they agree, to the Videography Website session, whose page it is); don't edit it from here. The facts
   live in the Vdex page's sections and `vdexFaq` in `src/App.tsx`; `vdex.play` in `OFF_BY_DEFAULT` hides the Google Play link.
+  Pending suggestion, held by the owner (18 December 2026: "Ask again the next time Vdex pushes a big update"): its privacy section
+  says "Vdex's own server only checks licenses"; since 17 December the licence server also sends owner-requested emails (gift
+  and resent codes), so suggest "only handles licenses". Ask the owner once, with the next major Vdex release, then remove this note.
 - Cloudflare's edge keeps PDFs for 4 hours: after changing the collections PDF, bump the date on `COLLECTIONS_PDF` in `src/App.tsx`.
 - Include it in every site review, and publish what the Videography Website session pushes once it says so: read the Videography Website session, fetch the repository, read the live site and its
   Cloudflare deployments, and tell the owner what changed before editing or publishing.
