@@ -35,6 +35,7 @@ import { merge3, MergeError } from './merge3.js';
 import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
 import { verify as verifySig } from './keys.js'; // a check-out's own signature (B3a)
 import { LOCK, lockOf, lockRule, lockAt } from './proto.js'; // the enforced device lock (B5d, idea 11)
+import { CLIENTS, CLIENT_SPLIT } from './proto.js'; // client contacts and companies (Contacts, 1.8.0)
 import { lockShut } from './proto.js'; // (closed on this device: nothing comes or goes, B5d review)
 // A device's sealed word on its lock rides along when it renames itself (B5d).
 const lockKept = x => { const l = (x.devs.get(x.me.did) || {}).lock; return l && typeof l === 'object' ? { lock: l } : {}; };
@@ -50,6 +51,8 @@ const b64s = (o, f) => Object.fromEntries(Object.entries(o).map(([e, k]) => [e, 
 const ringOut = ring => Object.fromEntries(Object.entries(ring).map(([s, r]) => [s, { blind: b64u.enc(r.blind), keys: b64s(r.keys, b64u.enc), ...(r.blinds ? { blinds: b64s(r.blinds, b64u.enc) } : {}) }]));
 const ringIn = kept => Object.fromEntries(Object.entries(kept || {}).map(([s, r]) => [s, { blind: b64u.dec(r.blind), keys: b64s(r.keys, b64u.dec), ...(r.blinds ? { blinds: b64s(r.blinds, b64u.dec) } : {}) }]));
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
+// Contacts (1.8.0): a person's client part, and the lists kept only where the clients scope is (contacts design §6.3).
+const CLIENT_INTO = CLIENT_SPLIT.crew.into, GROUP_LISTS = ['crewTeams', 'companies'];
 // Every admin's and member's device of the team reads an item's money part (GEAR_READS; B3, idea 15)?
 const gearReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= GEAR_READS));
 // …and an item's value and price in its money part (VALUE_READS; an owner's decision: equipment values for admins and Money only)?
@@ -227,6 +230,13 @@ function makeTeam(x) {
       if (what === 'admin') return admin();
       if (what === 'room') { const q = t.usage(); return q.text < q.quota.text; }
       if (PAGES.includes(what)) return x.gone === 'removed' ? (x.lastScopes || []).includes(what) : x.scopes().includes(what) && !!x.ring[what]; // a page whose key has not come yet is not shown
+      // Contacts (1.8.0; contacts design §6.3). Client contacts and companies: an admin, or a member with the Contacts
+      // page, once the keys of both it and the clients scope are here; never a freelancer or a guest (who hold no clients
+      // key: scopesFor), nor anyone removed, nor anyone in a team made before the clients scope. Crew teams and companies
+      // are kept where client contacts are (the clients scope holds the companies). Billing details: with Money.
+      if (what === 'clients' || what === 'groups') { const r = x.role(); return x.gone !== 'removed' && (r === 'admin' || r === 'member') && ['crew', CLIENTS].every(sc => x.scopes().includes(sc) && !!x.ring[sc]); }
+      // May this device change the team's records at all (a guest and a freelancer write none of the pages')?
+      if (what === 'write') { const r = x.role(); return !shut() && (r === 'admin' || r === 'member'); }
       return what === 'team' || what === 'field' || what === 'settings';
     },
     allows(what) { if (what === 'cloud' || what === 'backup') return WORDS.cloud; const why = shut(); return why ? WORDS[why](name(), admin()) : true; },
@@ -527,9 +537,13 @@ function changed(x, t) {
     if (x.drawn && !over) { if (body === null) x.drawn.delete(rid); else x.drawn.set(rid, x.local.get(rid).body); }   // what the page shows now
     touched.push(rid);
   };
+  // A record that is not there, nor waits to be sent, is not deleted: nothing is (a client alone has no crew card).
+  const put = (rid, kind, body) => { if (body === null && !x.ridKey.has(rid) && !x.local.has(rid)) return; note(rid, kind, body); };
+  const clients = scopes.includes(CLIENTS) && !!x.ring[CLIENTS];   // (a person's client part, companies: Contacts, 1.8.0)
   for (const [list, kind] of Object.entries(LIST_KIND)) {
     const scope = KINDS[kind], arr = Array.isArray(d[list]) ? d[list] : (d[list] = []), may = mayWriteKind(role, kind), into = MONEY_OF[kind], seen = new Set();
     if (!scopes.includes(scope) || !x.ring[scope]) { if (arr.length) back = true; continue; } // a page this member lacks (or has no key for yet) stays empty
+    if (GROUP_LISTS.includes(list) && !clients) { if (arr.length) back = true; continue; } // (crew teams and companies: only where clients are kept, so a team made before them, and a guest, never has them)
     if (TB_KINDS.includes(kind) && !budgetReady(x)) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them: Team Budget)
     if (PLAN_KINDS.includes(kind) && !plansReady(x) && !(plansKept(x) && (kind === 'avail' || kind === 'appr'))) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them, B4; a person's days and approvals stay writable once the rule is set)
     if (BUDGET_KINDS.includes(kind) && !budgetReady(x)) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them, §15.17)
@@ -554,14 +568,22 @@ function changed(x, t) {
         parts.core = core;
         if (parts.money) { const m = { ...parts.money }; for (const f of VALS) delete m[f]; parts.money = Object.keys(m).length ? m : null; }
       }
-      note(rid, kind, parts.core);
+      if (kind === 'crew') {
+        // A person's client part (CLIENT_SPLIT): written only by a device that holds the clients key. Without it, a client
+        // alone is not written at all (put back as it was), and client fields on anyone else are none of its to send.
+        const crid = CLIENT_INTO + ':' + rec.id;
+        if (!clients) { if (parts.client) back = true; if (parts.core === null) { back = true; continue; } }
+        else put(crid, CLIENT_INTO, parts.client);
+        put(rid, kind, parts.core);
+      } else note(rid, kind, parts.core);
       if (into) { const mrid = into + ':' + rec.id; if (!money || (into === 'gmoney' && !gearReady(x) && !x.ridKey.has(mrid))) { if (parts.money) back = true; } else if (parts.money || x.ridKey.has(mrid) || x.local.has(mrid)) note(mrid, into, parts.money || {}); }   // (an item's costs: only once every device reads them, B3)
       x.raw.set(rid, raw);
     }
     for (const rid of [...x.raw.keys()]) {                                             // what is on the list no more was deleted
       if (kindOf(rid) !== kind || seen.has(rid)) continue;
       if (!may || (kind === 'avail' && rid !== 'avail:' + x.mid() && role !== 'admin') || (kind === 'claim' && role !== 'admin' && !rid.startsWith('claim:' + x.mid() + '.'))) { back = refused = true; continue; }
-      note(rid, kind, null); x.raw.delete(rid);
+      put(rid, kind, null); x.raw.delete(rid);
+      if (kind === 'crew' && clients) put(CLIENT_INTO + ':' + rid.slice(kind.length + 1), CLIENT_INTO, null);   // (and their client part: Contacts)
       if (into && money) { const mrid = into + ':' + rid.slice(kind.length + 1); if (x.ridKey.has(mrid) || x.local.has(mrid)) note(mrid, into, null); }
     }
   }

@@ -29,10 +29,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // ---------------------------------- 1, 2. split and shapes ----------------------------------
   const r = await S(async () => {
     const [sp, sh] = await Promise.all([import('./js/org/split.js'), import('./js/org/shape.js')]);
-    const rec = { id: 'p1', name: 'Ana Ruiz', kind: 'client', jobTitle: 'Lead', companies: ['co1'], crewTeams: [], billingAddress: '12 Dock Road\nPortside', taxNumber: 'GB1', rate: 300, rateUnit: 'day', updatedAt: 5 };
-    const p = sp.split('crew', rec), back = sp.join('crew', p.core, p.money), planted = sp.join('crew', { ...p.core, taxNumber: 'X' }, p.money);
+    const rec = { id: 'p1', name: 'Ana Ruiz', kind: 'both', jobTitle: 'Lead', companies: ['co1'], crewTeams: [], billingAddress: '12 Dock Road\nPortside', taxNumber: 'GB1', rate: 300, rateUnit: 'day', updatedAt: 5 };
+    const p = sp.split('crew', rec), back = sp.join('crew', p.core, p.money, p.client), planted = sp.join('crew', { ...p.core, taxNumber: 'X' }, p.money);
     return {
-      core: p.core, money: p.money, back: back.record, planted: planted.dropped,
+      core: p.core, money: p.money, client: p.client, back: back.record, planted: planted.dropped,
       cm: sh.check('cmoney', p.money).ok, cmBad: sh.check('cmoney', { ...p.money, other: 1 }).ok, crewOk: sh.check('crew', p.core).ok,
       crewBad: sh.check('crew', { ...p.core, companies: 'co1' }).ok,
       bk: sh.check('booking', { id: 'b', date: '2026-12-01', client: 'Harbour', clientId: 'co1', clientLinkedAs: 'Harbour', stakeholders: [{ name: 'Ana', contactId: 'p1', linkedAs: 'Ana' }] }).ok,
@@ -40,8 +40,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
       bkBad: sh.check('booking', { id: 'b', date: '2026-12-01', clientId: 5 }).ok,
     };
   });
-  ok('1. split: the billing address and tax number go to the money part with the rate', r.money.billingAddress === '12 Dock Road\nPortside' && r.money.taxNumber === 'GB1' && r.money.rate === 300 && !('billingAddress' in r.core) && !('taxNumber' in r.core) && r.core.kind === 'client', JSON.stringify(r.core));
-  ok('1. join puts them back', r.back.billingAddress === '12 Dock Road\nPortside' && r.back.taxNumber === 'GB1');
+  ok('1. split: the billing address and tax number go to the money part with the rate', r.money.billingAddress === '12 Dock Road\nPortside' && r.money.taxNumber === 'GB1' && r.money.rate === 300 && !('billingAddress' in r.core) && !('taxNumber' in r.core) && r.client.kind === 'both' && !('kind' in r.core), JSON.stringify(r.core)); // (work/org: kind, job title and companies go to the client part, cli:)
+  ok('1. join puts them back', r.back.billingAddress === '12 Dock Road\nPortside' && r.back.taxNumber === 'GB1' && r.back.kind === 'both' && r.back.jobTitle === 'Lead');
   ok('1. a tax number planted in the core is dropped and named', r.planted.includes('taxNumber'), JSON.stringify(r.planted));
   ok('2. cmoney takes the billing details, and nothing unknown', r.cm && !r.cmBad);
   ok('2. crew takes kind, job title, companies and crew teams (as id lists)', r.crewOk && !r.crewBad);

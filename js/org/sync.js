@@ -24,6 +24,8 @@ import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, ho
 import { openRecord, openMessage, EnvelopeError } from './envelope.js';
 import { merge3, MergeError } from './merge3.js';
 import { join, keepRows } from './split.js';
+import { CLIENTS, CLIENT_SPLIT } from './proto.js';   // (a person's client part, under the clients scope: Contacts, 1.8.0)
+const CLIENT_INTO = CLIENT_SPLIT.crew.into;
 import { check } from './shape.js';
 import { ApiError } from './api.js';
 import { ACT } from './proto.js'; // the admin activity log's upkeep (B2, idea 9)
@@ -567,6 +569,8 @@ function adminNotes(x, a) {
   for (const n of Array.isArray(a.notes) ? a.notes : []) if (n && n.kind) notice(x, { id: 'note:' + n.kind + ':' + (n.mid || '') + ':' + n.at, kind: n.kind, what: n.what, mid: n.mid || '', at: n.at });
   for (const r of Array.isArray(a.refusals) ? a.refusals : []) if (r && r.n > 0) notice(x, { id: 'refusals:' + r.bymid + ':' + r.tomid + ':' + r.n, kind: 'wrap-refusals', by: r.bymid, to: r.tomid, n: r.n });
 }
+// A client alone: their client part is there, says so, and is not deleted (Contacts, 1.8.0).
+const liveClient = (x, id) => { const rid = CLIENT_INTO + ':' + id, l = x.local.get(rid), k = x.ridKey.get(rid), r = k && x.rows.get(k), b = l ? l.body : r && r.ok ? r.body : null; return !!b && CLIENT_SPLIT.crew.whole.includes(b.kind); };
 // The admin's device tidies money parts whose booking or person is gone (§8.2).
 async function tidyMoney(x) {
   if (!x.out || x.role() !== 'admin') return;
@@ -574,6 +578,13 @@ async function tidyMoney(x) {
   for (const row of x.rows.values()) {
     if (!row.ok || !row.rid || row.body === null || !Object.values(MONEY_OF).includes(kindOf(row.rid)) || x.local.has(row.rid)) continue;
     const core = Object.keys(MONEY_OF).find(k => MONEY_OF[k] === kindOf(row.rid)) + ':' + idOf(row.rid), ck = x.ridKey.get(core), c = ck && x.rows.get(ck);
+    if (kindOf(row.rid) === MONEY_OF.crew && liveClient(x, idOf(row.rid))) continue;   // (a client alone keeps their money with no crew card: Contacts)
+    if (c && c.ok && c.body === null && !x.local.has(core)) { x.local.set(row.rid, { body: null, text: 'gone', base: { ver: row.ver, body: row.body } }); gone.push(row.rid); }
+  }
+  // …and the client parts of people whose crew card is deleted and who were not a client alone (Contacts, 1.8.0).
+  for (const row of x.rows.values()) {
+    if (!row.ok || !row.rid || row.body === null || kindOf(row.rid) !== CLIENT_INTO || x.local.has(row.rid) || liveClient(x, idOf(row.rid))) continue;
+    const core = 'crew:' + idOf(row.rid), ck = x.ridKey.get(core), c = ck && x.rows.get(ck);
     if (c && c.ok && c.body === null && !x.local.has(core)) { x.local.set(row.rid, { body: null, text: 'gone', base: { ver: row.ver, body: row.body } }); gone.push(row.rid); }
   }
   if (gone.length) await x.queue(gone);
@@ -590,7 +601,7 @@ const dueDay = (months = BILLING.archiveMonths) => { const d = new Date(); retur
 // gate, no stamping, no outbox: what came from another device keeps its times (§8.10).
 export function assemble(team) { return doAssemble(wire(team)); }
 function doAssemble(x) {
-  const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), fresh = BLANK(), dead = {}, due = [], legacy = [], legacyV = [];
+  const scopes = x.gone === 'removed' && x.lastScopes ? x.lastScopes : scopesOf(x.state, x.me.did), money = scopes.includes('money'), clients = scopes.includes(CLIENTS), fresh = BLANK(), dead = {}, due = [], legacy = [], legacyV = [];
   for (const list of Object.keys(LIST_KIND)) if (!Array.isArray(fresh[list])) fresh[list] = [];   // (lists only a team has: projects and templates, B4a; availability and approvals, B4b; rate cards, B4c)
   if (scopes.length) x.lastScopes = scopes;
   const eff = rid => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; return r && r.ok && r.body ? r.body : null; };
@@ -602,12 +613,25 @@ function doAssemble(x) {
   for (const rid of new Set([...x.ridKey.keys(), ...x.local.keys()])) {
     const kind = kindOf(rid), id = idOf(rid), scope = scopeOfKind(kind);
     if (!scope || !scopes.includes(scope) || Object.values(MONEY_OF).includes(kind)) continue;
+    // What makes a person a client (cli:, the clients scope; Contacts, 1.8.0) goes onto their crew card, below; a client
+    // alone has no crew card and is their client part (split.js join), with their money. What is left of someone whose
+    // crew card was deleted (a client part that is not one of a client alone) is no one.
+    if (kind === CLIENT_INTO) {
+      const cb = eff(rid), core = 'crew:' + id;
+      if (eff(core)) continue;
+      if (!cb) { if (x.ridKey.has(core) || x.local.has(core)) continue; const l = x.local.get(rid), k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; if (l || (r && r.ok && r.body === null)) dead[id] = l ? l.at || Date.now() : r.at; continue; }
+      const mp = money ? eff(MONEY_OF.crew + ':' + id) : null, rec = join('crew', null, clone(mp), clone(cb)).record;
+      if (!rec) continue;
+      drawn.set(rid, cb); if (money) drawn.set(MONEY_OF.crew + ':' + id, mp);
+      fresh.crew.push(rec); if (Number(rec.updatedAt) > newest) newest = Number(rec.updatedAt);
+      continue;
+    }
     const body = eff(rid), list = LISTS[kind];
-    if (body && (list || SINGLES[rid])) { drawn.set(rid, body); if (MONEY_OF[kind] && money) drawn.set(MONEY_OF[kind] + ':' + id, eff(MONEY_OF[kind] + ':' + id)); }
+    if (body && (list || SINGLES[rid])) { drawn.set(rid, body); if (MONEY_OF[kind] && money) drawn.set(MONEY_OF[kind] + ':' + id, eff(MONEY_OF[kind] + ':' + id)); if (kind === 'crew' && clients) drawn.set(CLIENT_INTO + ':' + id, eff(CLIENT_INTO + ':' + id)); }
     if (!body) { if (list) { const l = x.local.get(rid), k = x.ridKey.get(rid), r = k ? x.rows.get(k) : null; if (l || (r && r.ok && r.body === null)) dead[id] = l ? l.at || Date.now() : r.at; } continue; }
     if (list) {
       let rec = clone(body);
-      if (MONEY_OF[kind]) { const mp = money ? eff(MONEY_OF[kind] + ':' + id) : null, j = join(kind, rec, mp); rec = j.record;
+      if (MONEY_OF[kind]) { const mp = money ? eff(MONEY_OF[kind] + ':' + id) : null, j = join(kind, rec, mp, kind === 'crew' && clients ? clone(eff(CLIENT_INTO + ':' + id)) : undefined); rec = j.record;
         if (kind === 'gear' && !x.vals) { const vs = VALS.filter(f => has(body, f)); if (vs.length) { j.dropped = j.dropped.filter(f => !VALS.includes(f)); if (money) for (const f of vs) if (!(mp && has(mp, f))) rec[f] = body[f]; legacyV.push(rid); } } /* (a value or price an older Vdex kept in the item's record: shown with Money only, until moved) */ if (kind === 'gear' && j.dropped.includes('log.cost') && !x.ridKey.has('gmoney:' + id) && !x.local.has('gmoney:' + id)) { j.dropped = j.dropped.filter(f => f !== 'log.cost'); if (money) rec = keepRows(kind, rec, body); legacy.push(rid); } if (j.dropped.length && !x.planted.has(rid)) { x.planted.add(rid); x.emit('refused', { rid, why: 'shape', detail: j.dropped.join(', ') }); } } // money found in a core record: dropped, and said
       if (kind === 'booking' && lastDay(rec) && lastDay(rec) <= limit) { due.push(rec); continue; }    // 12 months back: on no list (§14.1)
       fresh[list].push(rec); raw.set(rid, JSON.stringify(rec));
@@ -627,7 +651,15 @@ function doAssemble(x) {
     const lessQty = o => { if (o.gearQty && typeof o.gearQty === 'object') for (const id of Object.keys(o.gearQty)) if (noGear(id)) delete o.gearQty[id]; };
     for (const b of fresh.bookings) { less(b, 'gear', noGear); less(b, 'crew', noCrew); less(b, 'kits', noKit); lessQty(b); if (b.venueId != null && noVenue(b.venueId)) delete b.venueId; }
     for (const k of fresh.kits) { less(k, 'gear', noGear); lessQty(k); }
-    for (const l of fresh.logs) if (l.bookingId != null && noBooking(l.bookingId)) delete l.bookingId; }
+    for (const l of fresh.logs) if (l.bookingId != null && noBooking(l.bookingId)) delete l.bookingId;
+    // (Contacts, 1.8.0: a deleted crew team or company off the people in it; a deleted company or client contact off the
+    // bookings and stakeholder rows linked to it. The client text stays: the booking still says who it was.)
+    const noTeam = gone('crewTeams'), noCo = gone('companies');
+    for (const p of fresh.crew) { less(p, 'crewTeams', noTeam); less(p, 'companies', noCo); }
+    for (const b of fresh.bookings) {
+      if (b.clientId != null && (noCo(b.clientId) || noCrew(b.clientId))) { delete b.clientId; delete b.clientLinkedAs; }
+      if (Array.isArray(b.stakeholders) && b.stakeholders.some(r => r && r.contactId != null && noCrew(r.contactId))) b.stakeholders = b.stakeholders.map(r => { if (!r || r.contactId == null || !noCrew(r.contactId)) return r; const c = { ...r }; delete c.contactId; delete c.linkedAs; return c; });
+    } }
   // A call sheet whose parts were never chosen (no `include`) and that has not been sent starts from the team's sending
   // defaults: they are put in its booking as it is drawn, so the sheet, its print and its PDF show them; a save of the
   // call sheet itself keeps them as its own (any other edit leaves them out: space.js unsent()). A sheet with choices of its own, or one already sent, is left as
@@ -647,6 +679,7 @@ function doAssemble(x) {
     if (legacyV.length) { for (const rid of legacyV) raw.set(rid, ''); setTimeout(() => x.team.changed(), 0); }
     else if (x.role() === 'admin' && !x.valsSaid) { x.valsSaid = true; setTimeout(() => x.team.admin.gearVals().catch(e => { x.valsSaid = false; console.warn('org:', e); }), 0); }
   }
+  for (const p of fresh.crew) delete dead[p.id];   // (a crew card deleted as its person became a client alone is no deletion of them: Contacts)
   fresh.deleted = dead;
   const db = x.team.db;
   fresh.updatedAt = Math.max(Number(db.updatedAt) || 0, newest);
