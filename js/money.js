@@ -45,7 +45,6 @@ export function nextNumber(kind) {
 // and gets its number here once the server answers.
 const asked = new Map();
 async function takeNumber(id, kind) {
-  const own = window.logiHook && window.logiHook('take-number', id, kind); if (own) return own; // (a team's number format, B4c)
   const k = id + kind, sp = spaceShown(), t = window.vdexTeam && window.vdexTeam.team;
   if (!t || Date.now() - (asked.get(k) || 0) < 5e3) return;
   asked.set(k, Infinity);
@@ -100,7 +99,7 @@ export function suggestLines(b, kind, source = 'booking') {
   if ((b.gear || []).length || (b.kits || []).length) line('kit', 'Equipment package', days, 'day', bl.kitRate);
   for (const dl of ownDeliverables(b)) line('deliv:' + dl.id, `${dl.name}${dl.duration ? ' (' + dl.duration + ')' : ''}`, 1, 'each', '');
   if (kind === 'invoice') for (const hr of rentalsOf(b)) line('hire:' + hr.id, `Hire: ${hr.item}${hr.from ? ' (' + hr.from + ')' : ''}`, 1, 'each', hr.cost);
-  return (window.logiHook && window.logiHook('rate-lines', b, lines, days)) || lines; // (a team's rate cards price them: B4c)
+  return lines;
 }
 // Suggested lines put onto a document that already has lines. A suggestion and a line are the same thing when they
 // carry the same src; a line from before lines carried one is known by what it says (the shoot days, the editing
@@ -174,7 +173,7 @@ export function editMoney(b, kind, onDone, preset) {
   const set = kind === 'quote' ? bl.validDays : bl.dueDays, given = set !== '' && set != null && Number.isFinite(Number(set));
   const days = kind === 'quote' ? (given && Number(set) > 0 ? Number(set) : 30) : (given && Number(set) >= 0 ? Number(set) : 14);
   const base = cur || { number: nextNumber(kind), date: todayISO(), [K.dateKey]: addDays(todayISO(), days), lines: [], taxRate: bl.taxRate, taxLabel: bl.taxLabel, notes: kind === 'invoice' ? bl.terms : '', status: 'Draft', deposit: '' };
-  const values = { ...base, ...(!cur && window.logiHook && window.logiHook('rate-doc', b, kind) || {}), ...(preset || {}) }; // (a new one: its team rate card's tax, B4c)
+  const values = { ...base, ...(preset || {}) };
   openForm({
     title: cur ? `Edit ${K.label.toLowerCase()}` : `New ${K.label.toLowerCase()}`,
     values,
@@ -190,7 +189,7 @@ export function editMoney(b, kind, onDone, preset) {
       { key: 'notes', label: kind === 'quote' ? 'What is included / notes' : 'Payment terms / notes', type: 'textarea', rows: 3 },
     ],
     onSave: v => { saveDoc(b.id, kind, { ...values, ...v, lines: (v.lines || []).map(l => ({ ...l, id: l.id || uid() })) }); toast(`${K.label} saved`); onDone && onDone(); },
-    onDelete: cur ? () => { if (window.logiHook && window.logiHook('doc-delete', b, kind, cur)) return onDone && onDone(); /* (B4c: void) */ update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x[kind]; x[kind + 'GoneAt'] = x.updatedAt = Date.now(); } }); toast(`${K.label} removed`); onDone && onDone(); } : null,
+    onDelete: cur ? () => { update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x[kind]; x[kind + 'GoneAt'] = x.updatedAt = Date.now(); } }); toast(`${K.label} removed`); onDone && onDone(); } : null,
   });
 }
 
@@ -221,6 +220,26 @@ export function billTo(b) {
   const own = (b.client || '') !== linkClient ? b.client : '';
   return { head: own || (producer && (producer.business || producer.name)) || (mine[0] && mine[0].name) || '—', contacts };
 }
+// The client's billing address and tax number, printed under the name a document is headed to (1.8.0): the client
+// contact's own, else their company's; a company's own. Found as resolveClient() in js/contacts.js finds them (the
+// booking's link while its client text is still what was linked, else the one company, or else the one client
+// contact, of that name), written out here because this is a start-up module and that file is fetched later. Only
+// when the document is headed to the booking's client (a booking from someone's link is headed to the producer), and
+// only with Money; in a team only where its client contacts are shown to this member.
+const foldName = s => { const t = String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); return t.replace(/[’']/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || t.replace(/\s+/g, ' ').trim(); }; // fold() in js/roles.js
+function billLines(b, head, taxLabel) {
+  if (!b || !head || head !== b.client || !can('money') || (spaceShown() && !can('clients'))) return [];
+  const recs = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
+  const cos = recs(db.companies), people = recs(db.crew).filter(p => p.kind === 'client' || p.kind === 'both'); // isClient() in js/contacts.js
+  const f = foldName(b.client), one = xs => (xs.length === 1 ? xs[0] : null);
+  let rec = b.clientId && b.client === b.clientLinkedAs ? cos.find(c => c.id === b.clientId) || people.find(p => p.id === b.clientId) : null;
+  if (!rec && f) rec = one(cos.filter(c => foldName(c.name) === f)) || one(people.filter(p => foldName(p.name) === f));
+  if (!rec) return [];
+  const co = rec.kind ? (Array.isArray(rec.companies) ? rec.companies : []).map(id => cos.find(c => c.id === id)).find(Boolean) : null; // their first company still there
+  const address = String(rec.billingAddress || '').trim() || String((co && co.billingAddress) || '').trim();
+  const tax = String(rec.taxNumber || '').trim() || String((co && co.taxNumber) || '').trim();
+  return [...address.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 5), tax && `${String(taxLabel || 'Tax').trim() || 'Tax'} number: ${tax}`].filter(Boolean);
+}
 // The name beside a quote or an invoice wherever the documents are listed rather than drawn: the head of the Money
 // page, a row of the Money overview, the Client column of the invoices spreadsheet, a search result. The booking's
 // client as always; on a booking added from someone's link it is the name the document is headed to (billTo above),
@@ -232,7 +251,7 @@ export function snapshot(b, kind) {
   const doc = docOf(b, kind), bl = billing(), p = db.profile, to = billTo(b), contacts = to.contacts.filter(s => s.name);
   return {
     v: 2, ...(doc.calc ? { calc: doc.calc } : {}), kind, number: doc.number, date: doc.date, due: doc.due, until: doc.until, status: doc.status, title: b.title, when: dateLabel(b),
-    from: partyLines(), to: [to.head, ...contacts.slice(0, 3).map(s => [s.name, s.role, s.email || s.phone].filter(Boolean).join(' · '))],
+    from: partyLines(), to: [to.head, ...billLines(b, to.head, doc.taxLabel || bl.taxLabel), ...contacts.slice(0, 3).map(s => [s.name, s.role, s.email || s.phone].filter(Boolean).join(' · '))],
     lines: (doc.lines || []).map(({ desc, qty, unit, price }) => ({ desc, qty, unit, price })), taxLabel: doc.taxLabel || bl.taxLabel, taxRate: doc.taxRate, deposit: doc.deposit,
     payments: (doc.payments || []).map(({ date, amount, method }) => ({ date, amount, method: methodLabel(method) })), notes: doc.notes,
     currency: sym(), code: code(), payee: p.business || p.name || '', email: p.email || '',
@@ -384,7 +403,7 @@ export function moneyPage(b, kind, go) {
         kind === 'invoice' && h('button', { class: 'btn ghost', onclick: () => editMoney(b, kind, refresh, { lines: suggestLines(b, kind, 'hours') }) }, '＋ From hours logged'),
         h('button', { class: 'btn ghost', onclick: fromList }, '＋ From the price list'),
         h('button', { class: 'btn ghost', onclick: () => editMoney(b, kind, refresh) }, 'Start blank')),
-      !billing().dayRate && h('p', { class: 'small muted' }, 'Tip: set your day, hour and kit rates under Settings → Work & billing → Quotes & invoices, and each person’s day or hourly rate on the Crew page, and the suggested lines come priced.'),
+      !billing().dayRate && h('p', { class: 'small muted' }, 'Tip: set your day, hour and kit rates under Settings → Work & billing → Quotes & invoices, and each person’s day or hourly rate on their card in Contacts, and the suggested lines come priced.'),
       // New to this? A read-through and a walkthrough on a practice job (the tutorials load on first use).
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost small walk-btn', type: 'button', onclick: () => import('./tutorials.js').then(m => m.openMoneyGuide()).catch(e => toast('Could not open the guide: ' + (e.message || e))) }, '🎓 New to quoting? Start here'))));
 }

@@ -1,5 +1,5 @@
 // The crew roles of film, television and video work, grouped by department, for the role menu (js/role-picker.js) and
-// the Crew page's filter. A role is its name, or [name, other names for the same job]: British names first, with the
+// the Contacts page's filter. A role is its name, or [name, other names for the same job]: British names first, with the
 // American and short forms after them (DOP: Director of Photography, DP, Cinematographer), so each is found by any
 // of its names and may be saved under any of them. No name appears twice. The 21 roles Vdex offered before this list
 // are all still here under the same names, so nothing a crew card already says changes. Departments and names were

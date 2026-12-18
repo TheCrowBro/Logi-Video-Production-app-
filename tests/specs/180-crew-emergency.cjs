@@ -38,9 +38,10 @@ const leaks = t => { const s = String(t); return s.includes('Robin Quill') || s.
   // ---------------------------------- 1. the form ----------------------------------
   await page.evaluate(() => window.logiGo('crew')); await sleep(400);
   await page.getByRole('button', { name: '+ Add' }).click(); await page.waitForSelector('.sheet form');
-  const keys = await page.locator('.sheet form [data-key]').evaluateAll(l => l.map(e => e.dataset.key));
+  // The fields shown for crew: a client's billing boxes sit between them, hidden until the form is for a client.
+  const keys = await page.locator('.sheet form [data-key]').evaluateAll(l => l.filter(e => e.closest('[hidden]') === null && e.offsetParent !== null).map(e => e.dataset.key));
   const iEmail = keys.indexOf('email');
-  ok('1. the form has Emergency contact and Emergency phone, straight after Email', keys[iEmail + 1] === 'emergencyName' && keys[iEmail + 2] === 'emergencyPhone', keys.join(','));
+  ok('1. the crew form has Emergency contact and Emergency phone, straight after Email', keys[iEmail + 1] === 'emergencyName' && keys[iEmail + 2] === 'emergencyPhone', keys.join(','));
   const nameBox = page.locator('.sheet form [data-key="emergencyName"]'), phoneBox = page.locator('.sheet form [data-key="emergencyPhone"]');
   ok('1. …labelled, with a placeholder that shows what goes in, and the phone is a tel box', await page.getByLabel('Emergency contact').count() === 1 && /Name and relationship/.test(await nameBox.getAttribute('placeholder')) && (await phoneBox.getAttribute('type')) === 'tel');
   await page.locator('.sheet form input[data-key="name"]').fill('Avery Stone');

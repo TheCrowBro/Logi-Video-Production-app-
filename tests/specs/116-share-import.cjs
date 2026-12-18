@@ -4,7 +4,7 @@
 // serial-number duplicates (skip, update, add anyway) and a kit, the notice about serial numbers and values, hostile
 // and oversized links, read-only mode, and a link that arrives while Vdex is locked, on the terms or in the tour.
 // Then what a review of all that found: an update that keeps what was changed and added by hand (and says exactly what
-// it replaces), money on a booking that came from a producer, cards that only look like someone on the Crew list, one's
+// it replaces), money on a booking that came from a producer, cards that only look like someone on Contacts, one's
 // own card and one's own equipment, Undo after an equipment link, lists and shoots longer than a link may bring, a
 // link too big for the browser's storage, one preview at a time, the scanner on a long code, and the shared pages'
 // line for people whose Vdex is an app. And: the name an invoice is listed under when the booking came from a link, the
@@ -108,7 +108,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   const pv = await sheetText(B.page);
   ok('the preview says what it is and who shared it', /Add this booking\?/.test(pv) && /Harbour Brewing brand film/.test(pv) && /Shared by Pat Producer · Quay Films/.test(pv));
   ok('…and lists what will be added: when, place, venue, call sheet, crew, contacts, scenes, shots, deliverables', /When/.test(pv) && /07:30–17:00/.test(pv) && /12 Dock Road, Portside/.test(pv) && new RegExp(`“${seed.venue}” goes into your Venues`).test(pv) && /general call 07:30, lunch 12:30, wrap 18:00, 2 schedule lines/.test(pv) && /3 people \(Sam Rivera, Jo Chen, Dee Driver\), kept on this booking/.test(pv) && /2 contacts on the booking \(Pat Producer, Ana Ruiz\)/.test(pv) && /2 scenes and 1 banner on its stripboard, over 1 shooting day/.test(pv) && /2 shots/.test(pv) && /Main cut 9:16/.test(pv), pv.replace(/\s+/g, ' ').slice(0, 300));
-  ok('…with the crew kept on the booking, not put on the Crew list, and no prices', /not added to your Crew list/.test(pv) && /never carries prices/.test(pv) && !/450|2500|9876|Q-0099|£|\$/.test(pv));
+  ok('…with the crew kept on the booking, not put on Contacts, and no prices', /not added to your Contacts/.test(pv) && /never carries prices/.test(pv) && !/450|2500|9876|Q-0099|£|\$/.test(pv));
   ok('nothing is added before the tap', (await db(B.page)).bookings.length === 0 && (await db(B.page)).venues.length === 0);
   const pvFits = await B.page.evaluate(() => { const s = document.querySelector('.sheet').getBoundingClientRect(); return { page: document.documentElement.scrollWidth <= innerWidth, sheet: s.left >= 0 && s.right <= innerWidth, hit: [...document.querySelectorAll('.sheet .add-actions .btn')].every(b => b.getBoundingClientRect().height >= 44), modal: document.querySelector('.sheet').getAttribute('aria-modal') === 'true' && document.getElementById('app').inert }; });
   ok('the preview is a dialog that fits a 360-pixel phone, with full-size Add and Cancel', pvFits.page && pvFits.sheet && pvFits.hit && pvFits.modal, JSON.stringify(pvFits));
@@ -132,7 +132,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   ok('the call sheet has the call, lunch, wrap, schedule by day, dress, weather, emergency contact, who is on set and the instructions', cs.generalCall === '07:30' && cs.lunch === '12:30' && cs.wrap === '18:00' && cs.schedule.length === 2 && cs.schedule[0].time === '08:00' && cs.schedule[0].item === 'First set-up on the quay' && cs.schedule[1].date === day(4) && cs.dress === 'Warm layers' && cs.weather === 'Dry, cold' && cs.emergency === 'Site medic 555 0111' && cs.attendees === 'Talent arrives 09:00' && cs.notes === 'Bring a head torch');
   ok('…and the approved break', bk.breakMinutes === 45 && bk.breakNote === 'lunch on the quay');
   const hires = bk.hires || [];
-  ok('the shared crew are the booking’s own people, each with their call time, and none of them is on the Crew list', hires.length === 3 && hires.map(h => h.name).join() === 'Sam Rivera,Jo Chen,Dee Driver' && hires[0].role === 'Sound Recordist' && hires[0].phone === '+1 555 0101' && hires[0].email === 'sam@example.com' && bk.crewCall[hires[0].id] === '07:00' && bk.crewCall[hires[1].id] === '07:30' && d1.crew.length === 0 && bk.crew.length === 0, JSON.stringify(hires.map(h => [h.name, bk.crewCall[h.id]])));
+  ok('the shared crew are the booking’s own people, each with their call time, and none of them is on Contacts', hires.length === 3 && hires.map(h => h.name).join() === 'Sam Rivera,Jo Chen,Dee Driver' && hires[0].role === 'Sound Recordist' && hires[0].phone === '+1 555 0101' && hires[0].email === 'sam@example.com' && bk.crewCall[hires[0].id] === '07:00' && bk.crewCall[hires[1].id] === '07:30' && d1.crew.length === 0 && bk.crew.length === 0, JSON.stringify(hires.map(h => [h.name, bk.crewCall[h.id]])));
   ok('the producer and the client’s contact are the booking’s contacts', bk.stakeholders.length === 2 && bk.stakeholders[0].name === 'Pat Producer' && bk.stakeholders[0].role === 'Producer · Quay Films' && bk.stakeholders[0].phone === '+44 20 7946 0100' && bk.stakeholders[0].email === 'pat@quayfilms.example' && bk.stakeholders[1].name === 'Ana Ruiz' && bk.stakeholders[1].email === 'ana@harbour.example');
   const strips = bk.board.list;
   ok('the scenes are on its stripboard, in their day, with the banner, the cast and the page counts', strips.map(x => x.type).join() === 'scene,banner,scene,break,break' && strips[0].scene === '1' && strips[0].ie === 'EXT' && strips[0].set === 'QUAY' && strips[0].eighths === 12 && strips[0].cast.join() === 'ANA,TOM' && strips[1].text === 'Company move' && strips[2].dn === 'N' && strips[2].eighths === 5 && bk.board.cast.join() === 'ANA,TOM', JSON.stringify(strips).slice(0, 200));
@@ -228,17 +228,17 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
 
   await viaPage(B.page, cardLink);
   const pc = await sheetText(B.page);
-  ok('Add to my Vdex shows the card before adding it', /Add this contact\?/.test(pc) && /Pat Producer/.test(pc) && /\+44 20 7946 0100/.test(pc) && /pat@quayfilms\.example/.test(pc) && /goes into your Crew list/.test(pc) && (await db(B.page)).crew.length === 0);
-  await B.page.locator('.sheet button:has-text("Add to my Crew")').click();
+  ok('Add to my Vdex shows the card before adding it', /Add this contact\?/.test(pc) && /Pat Producer/.test(pc) && /\+44 20 7946 0100/.test(pc) && /pat@quayfilms\.example/.test(pc) && /goes into your Contacts as crew/.test(pc) && (await db(B.page)).crew.length === 0);
+  await B.page.locator('.sheet button:has-text("Add to my Contacts")').click();
   await B.page.waitForSelector('.crew-card.just-added', { timeout: 8000 });
   const c1 = (await db(B.page)).crew;
-  ok('Add puts the person on the Crew list and opens it there', c1.length === 1 && (await B.page.evaluate(() => window.logiPage())) === 'crew' && /Pat Producer/.test(await B.page.locator('.crew-card.just-added').innerText()));
+  ok('Add puts the person on Contacts and opens it there', c1.length === 1 && (await B.page.evaluate(() => window.logiPage())) === 'crew' && /Pat Producer/.test(await B.page.locator('.crew-card.just-added').innerText()));
   ok('…with their name, role, phone, email and website, and the business in the notes', c1[0].name === 'Pat Producer' && c1[0].role === 'Producer / DOP' && c1[0].phone === '+44 20 7946 0100' && c1[0].email === 'pat@quayfilms.example' && c1[0].link === 'https://quayfilms.example/' && /Business: Quay Films/.test(c1[0].notes) && /Based in: Portside/.test(c1[0].notes), JSON.stringify(c1[0]));
   await B.page.evaluate(() => import('./js/store.js').then(s => s.update(d => { Object.assign(d.crew[0], { rate: 500, rateUnit: 'day', notes: d.crew[0].notes + '\nMY NOTE ABOUT PAT', updatedAt: Date.now() }); })));
   await A.page.evaluate(() => import('./js/store.js').then(s => s.update(d => { d.profile = { ...d.profile, phone: '+44 20 7946 0999', title: 'Director', updatedAt: Date.now() }; })));
   const cardLink2 = await A.page.evaluate(() => import('./js/share-out.js').then(m => m.contactLink()));
   await viaPage(B.page, cardLink2);
-  ok('the same card again offers an update', /Update this contact\?/.test(await sheetText(B.page)) && /on your Crew list already/.test(await sheetText(B.page)));
+  ok('the same card again offers an update', /Update this contact\?/.test(await sheetText(B.page)) && /on your Contacts already/.test(await sheetText(B.page)));
   await B.page.locator('.sheet button:has-text("Update the contact")').click(); await B.page.waitForSelector('.crew-card.just-added'); await sleep(200);
   const c2 = (await db(B.page)).crew;
   ok('…and updates the person instead of adding another, keeping the rate and notes', c2.length === 1 && c2[0].id === c1[0].id && c2[0].phone === '+44 20 7946 0999' && c2[0].role === 'Director' && c2[0].rate === 500 && /MY NOTE ABOUT PAT/.test(c2[0].notes) && (c2[0].notes.match(/Business: Quay Films/g) || []).length === 1, JSON.stringify(c2[0]));
@@ -404,7 +404,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   await H.page.keyboard.press('Escape'); await sleep(200);
   await H.page.goto(BASE + 'index.html#add=' + await pack({ v: 9, kind: 'contact', name: 'Future Fay', phone: '123456', hologram: { x: 1 } })); await H.page.waitForSelector('.sheet .add-preview', { timeout: 15000 });
   ok('a link from a newer version is read as far as this version understands, and says so', /Future Fay/.test(await sheetText(H.page)) && /newer version of Vdex/.test(await sheetText(H.page)));
-  await H.page.locator('.sheet button:has-text("Add to my Crew")').click(); await H.page.waitForSelector('.crew-card.just-added');
+  await H.page.locator('.sheet button:has-text("Add to my Contacts")').click(); await H.page.waitForSelector('.crew-card.just-added');
   ok('…and what it adds has no unknown fields', !('hologram' in (await db(H.page)).crew[0]));
   await H.page.goto(BASE + 'index.html#add=1.garbage'); await H.page.waitForSelector('.sheet', { timeout: 15000 });
   ok('a damaged link says so', /incomplete or damaged/.test(await sheetText(H.page)));
@@ -420,7 +420,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
     licence: { state: async () => (${JSON.stringify(ended)}), enter: async () => ({ error: 'no' }), recheck: async () => (${JSON.stringify(ended)}), release: async () => (${JSON.stringify(ended)}), code: async () => '', buy: async () => true, onChange: () => () => {} } };` });
   await R.page.goto(BASE + 'index.html#add=' + hashOf(cardLink)); await R.page.waitForSelector('.sheet .add-preview', { timeout: 15000 });
   ok('read-only (the trial is over, no licence): the shared card can still be looked at', /Add this contact\?/.test(await sheetText(R.page)));
-  await R.page.locator('.sheet button:has-text("Add to my Crew")').click(); await R.page.waitForSelector('.sheet.licence-readonly', { timeout: 8000 });
+  await R.page.locator('.sheet button:has-text("Add to my Contacts")').click(); await R.page.waitForSelector('.sheet.licence-readonly', { timeout: 8000 });
   ok('…but Add is refused with the usual explanation, nothing is added, and the preview stays', /Vdex is read-only/.test(await R.page.locator('.sheet.licence-readonly').innerText()) && (await db(R.page)).crew.length === 0 && (await R.page.locator('.sheet .add-preview').count()) === 1 && (await R.page.locator('.toast').count()) === 0);
   await R.page.keyboard.press('Escape'); await sleep(200); await R.page.keyboard.press('Escape'); await sleep(200);
   await R.page.goto(BASE + 'index.html#add=' + hashOf(kitLink)); await R.page.waitForSelector('.sheet .add-preview', { timeout: 15000 });
@@ -433,7 +433,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   const T = await open({ init: `window.vdexDesktop = { platform: 'linux', updateState: async () => ({ status: 'current' }), checkForUpdates: async () => ({ status: 'current' }), onStatus: () => () => {},
     licence: { state: async () => ({ enabled: true, mode: 'trial', canEdit: true, trialLeft: 20, trialEnds: '2026-12-08', seats: 3 }), enter: async () => ({ error: 'no' }), recheck: async () => ({ enabled: true, mode: 'trial', canEdit: true, trialLeft: 20, seats: 3 }), release: async () => ({}), code: async () => '', buy: async () => true, onChange: () => () => {} } };` });
   await T.page.goto(BASE + 'index.html#add=' + hashOf(cardLink)); await T.page.waitForSelector('.sheet .add-preview', { timeout: 15000 });
-  await T.page.locator('.sheet button:has-text("Add to my Crew")').click(); await T.page.waitForSelector('.crew-card.just-added', { timeout: 8000 });
+  await T.page.locator('.sheet button:has-text("Add to my Contacts")').click(); await T.page.waitForSelector('.crew-card.just-added', { timeout: 8000 });
   ok('during the trial, with no licence, shared things can be added: it needs none', (await db(T.page)).crew.length === 1 && (await T.page.locator('.sheet').count()) === 0);
   await T.ctx.close();
 
@@ -449,7 +449,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   await L.page.waitForFunction(() => !document.querySelector('.lock'), null, { timeout: 30000 });
   await L.page.waitForSelector('.sheet .add-preview', { timeout: 15000 });
   ok('…and its preview opens once the PIN is in', /Add this contact\?/.test(await sheetText(L.page)) && (await db(L.page)).crew.length === 0);
-  await L.page.locator('.sheet button:has-text("Add to my Crew")').click(); await L.page.waitForSelector('.crew-card.just-added', { timeout: 8000 });
+  await L.page.locator('.sheet button:has-text("Add to my Contacts")').click(); await L.page.waitForSelector('.crew-card.just-added', { timeout: 8000 });
   ok('…and adding then works as usual', (await db(L.page)).crew.length === 1);
   await L.ctx.close();
   // still on the terms, then the first-run tour
@@ -462,7 +462,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   await N.page.locator('.tour-card button:has-text("Skip")').click();
   await N.page.waitForSelector('.sheet .add-preview', { timeout: 15000 });
   ok('…then opens its preview, and nothing was added on the way', /Add this contact\?/.test(await sheetText(N.page)) && (await db(N.page)).crew.length === 0);
-  await N.page.locator('.sheet button:has-text("Add to my Crew")').click(); await N.page.waitForSelector('.crew-card.just-added', { timeout: 8000 });
+  await N.page.locator('.sheet button:has-text("Add to my Contacts")').click(); await N.page.waitForSelector('.crew-card.just-added', { timeout: 8000 });
   ok('…and adds on the tap', (await db(N.page)).crew.some(c => c.name === 'Pat Producer'));
   // a reload on the way (a sign-in page and back, say) does not lose a link that has not been shown yet
   await N.page.evaluate(() => { localStorage.removeItem('logi-tour'); });
@@ -902,7 +902,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   ok('a link parked while the person signs in to their storage waits, on the way back, until the start knows that storage and has read it: the booking the other device added is offered as an update', /Update this booking\?/.test(back) && /“Pier film” is in your Bookings already/.test(back) && readAt > dbxAsked.indexOf('/oauth2/token') && (await DB.page.locator('.sheet .add-again, .sheet .add-unread').count()) === 0, JSON.stringify([back.slice(0, 60), dbxAsked]));
   await DB.ctx.close();
 
-  /* ============================== a card that only looks like someone on the Crew list ============================== */
+  /* ============================== a card that only looks like someone on Contacts ============================== */
   const C = await open();
   await C.page.goto(BASE); await C.page.waitForSelector('#rolodex .drum-btn');
   await C.page.evaluate(d => import('./js/store.js').then(s => s.update(x => {
@@ -916,41 +916,41 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   const crewOf = async () => (await db(C.page)).crew;
   await arrive(C.page, await cardOf({ name: 'Bob Stone', title: 'Gaffer', phone: '+1 (555) 010-0100', email: 'bob@acme.example' }));
   const cp1 = await sheetText(C.page), cb1 = await C.page.locator('.sheet .add-actions .btn').allInnerTexts();
-  ok('a card that shares only a phone number with someone is not taken for them: both are shown, with the detail that matched', /Add this contact\?/.test(cp1) && /On your Crew list, with the same phone number/.test(cp1) && /Anna Lee/.test(cp1) && /anna@acme\.example/.test(cp1) && /Two people can share a phone number/.test(cp1) && !/again/.test(cp1), cp1.replace(/\s+/g, ' ').slice(0, 300));
+  ok('a card that shares only a phone number with someone is not taken for them: both are shown, with the detail that matched', /Add this contact\?/.test(cp1) && /On your Contacts, with the same phone number/.test(cp1) && /Anna Lee/.test(cp1) && /anna@acme\.example/.test(cp1) && /Two people can share a phone number/.test(cp1) && !/again/.test(cp1), cp1.replace(/\s+/g, ' ').slice(0, 300));
   ok('…adding a new person is the first button, updating the one found the second', cb1.join('|') === 'Add as a new person|Update Anna Lee|Cancel' && await C.page.locator('.sheet .add-actions .btn').first().evaluate(b => b.classList.contains('primary')), cb1.join('|'));
   await C.page.locator('.sheet button:has-text("Add as a new person")').click(); await C.page.waitForSelector('.crew-card.just-added'); await sleep(200);
   const cr1 = await crewOf(), anna = cr1.find(x => x.id === 'c1');
   ok('…and then Anna stays Anna, on her booking, and Bob is a person of his own', cr1.length === 4 && anna.name === 'Anna Lee' && anna.email === 'anna@acme.example' && anna.role === 'Gaffer' && anna.rate === 450 && cr1.some(x => x.name === 'Bob Stone' && x.id !== 'c1' && x.email === 'bob@acme.example') && (await db(C.page)).bookings[0].crew.join() === 'c1', JSON.stringify(cr1.map(x => [x.id, x.name])));
   await arrive(C.page, await cardOf({ name: 'Alex', title: 'Drone pilot', phone: '+1 555 0777', email: 'alex.flies@example.org' }));
-  ok('the same for a card that shares only a name', /On your Crew list, with the same name/.test(await sheetText(C.page)) && /Two people can share a name/.test(await sheetText(C.page)));
+  ok('the same for a card that shares only a name', /On your Contacts, with the same name/.test(await sheetText(C.page)) && /Two people can share a name/.test(await sheetText(C.page)));
   await C.page.locator('.sheet button:has-text("Add as a new person")').click(); await C.page.waitForSelector('.crew-card.just-added'); await sleep(200);
   const cr2 = await crewOf();
   ok('…two people called Alex, the first untouched', cr2.filter(x => x.name === 'Alex').length === 2 && cr2.find(x => x.id === 'cx').role === 'Editor' && cr2.find(x => x.id === 'cx').email === 'alex.the.editor@example.com' && cr2.find(x => x.id === 'cx').rate === 350);
   await arrive(C.page, await cardOf({ name: 'Robin Vale', title: 'Editor', phone: '+1 555 0999', email: 'bookings@quay.example' }));
-  ok('…and for one that shares an email address under another name', /On your Crew list, with the same email address/.test(await sheetText(C.page)) && (await C.page.locator('.sheet .add-actions .btn').allInnerTexts()).join('|') === 'Add as a new person|Update Kim Vale|Cancel');
+  ok('…and for one that shares an email address under another name', /On your Contacts, with the same email address/.test(await sheetText(C.page)) && (await C.page.locator('.sheet .add-actions .btn').allInnerTexts()).join('|') === 'Add as a new person|Update Kim Vale|Cancel');
   await C.page.locator('.sheet button:has-text("Update Kim Vale")').click(); await C.page.waitForSelector('.crew-card.just-added'); await sleep(200);
   const kim = (await crewOf()).find(x => x.id === 'ck');
   ok('Update, when chosen, puts the card on the person found and keeps their rate and notes', (await crewOf()).length === 5 && kim.name === 'Robin Vale' && kim.role === 'Editor' && kim.rate === 400 && /Great with HMIs/.test(kim.notes), JSON.stringify(kim));
   await arrive(C.page, await cardOf({ name: 'Bob Stone', title: 'Best boy', phone: '+1 (555) 010-0100', email: 'bob@acme.example' }));
   const cp4 = await sheetText(C.page);
-  ok('a card that came in before is certainly the same person: Update and Cancel only, and “again”', /Update this contact\?/.test(cp4) && /Bob Stone is on your Crew list already, from this card\. Adding the card again updates/.test(cp4) && (await C.page.locator('.sheet .add-actions .btn').allInnerTexts()).join('|') === 'Update the contact|Cancel' && (await C.page.locator('.sheet .add-maybe').count()) === 0, cp4.replace(/\s+/g, ' ').slice(0, 200));
+  ok('a card that came in before is certainly the same person: Update and Cancel only, and “again”', /Update this contact\?/.test(cp4) && /Bob Stone is on your Contacts already, from this card\. Adding the card again updates/.test(cp4) && (await C.page.locator('.sheet .add-actions .btn').allInnerTexts()).join('|') === 'Update the contact|Cancel' && (await C.page.locator('.sheet .add-maybe').count()) === 0, cp4.replace(/\s+/g, ' ').slice(0, 200));
   await C.page.locator('.sheet button:has-text("Update the contact")').click(); await C.page.waitForSelector('.crew-card.just-added'); await sleep(200);
   ok('…updated in place', (await crewOf()).length === 5 && (await crewOf()).find(x => x.name === 'Bob Stone').role === 'Best boy');
   await arrive(C.page, await cardOf({ name: 'anna  LEE', title: 'Chief lighting technician', email: 'ANNA@acme.example' }));
   const cp5 = await sheetText(C.page);
-  ok('the same name and email address is certain too, and “again” is not said of someone who never came from a card', /Update this contact\?/.test(cp5) && /Anna Lee is on your Crew list already, with this name and email address\. Adding the card updates/.test(cp5) && !/again/.test(cp5), cp5.replace(/\s+/g, ' ').slice(0, 200));
+  ok('the same name and email address is certain too, and “again” is not said of someone who never came from a card', /Update this contact\?/.test(cp5) && /Anna Lee is on your Contacts already, with this name and email address\. Adding the card updates/.test(cp5) && !/again/.test(cp5), cp5.replace(/\s+/g, ' ').slice(0, 200));
   await C.page.keyboard.press('Escape'); await sleep(200);
   const before5 = (await crewOf()).length;
   await arrive(C.page, await cardOf({ name: 'Uma Owner', title: 'Director', business: 'Owner Films', phone: '+1 555 0500', email: 'uma@ownerfilms.example' }), '.sheet');
   ok('one’s own contact card says it is one’s own, with nothing to add', /This is your own card/.test(await sheetText(C.page)) && (await C.page.locator('.sheet .add-actions').count()) === 0 && (await C.page.locator('.sheet .actions .btn').allInnerTexts()).join() === 'Close');
   const ownApplied = await C.page.evaluate(() => import('./js/share-import.js').then(m => m.applyContact({ kind: 'contact', name: 'Uma Owner', email: 'uma@ownerfilms.example', phone: '', title: '', business: '', website: '', location: '' })));
-  ok('…and one is never put on one’s own Crew list', ownApplied === false && (await crewOf()).length === before5 && !(await crewOf()).some(x => x.name === 'Uma Owner'));
+  ok('…and one is never put on one’s own Contacts', ownApplied === false && (await crewOf()).length === before5 && !(await crewOf()).some(x => x.name === 'Uma Owner'));
   await C.page.locator('.sheet button:has-text("Close")').click(); await sleep(200);
   // a workmate's card under the company's address is theirs, not one's own
   await arrive(C.page, await cardOf({ name: 'Wes Workmate', title: 'Editor', phone: '+1 555 0444', email: 'uma@ownerfilms.example' }), '.sheet');
-  ok('a card in another name that carries the email address of one’s own profile (a company address) is not one’s own card: it can be added', /Add this contact\?/.test(await sheetText(C.page)) && (await C.page.locator('.sheet .add-actions .btn').allInnerTexts()).join('|') === 'Add to my Crew|Cancel', (await sheetText(C.page)).replace(/\s+/g, ' ').slice(0, 160));
-  await C.page.locator('.sheet button:has-text("Add to my Crew")').click().catch(() => {}); await C.page.waitForSelector('.crew-card.just-added', { timeout: 8000 }).catch(() => {}); await sleep(200);
-  ok('…and the tap adds them to the Crew list', (await crewOf()).some(x => x.name === 'Wes Workmate' && x.email === 'uma@ownerfilms.example' && x.role === 'Editor'));
+  ok('a card in another name that carries the email address of one’s own profile (a company address) is not one’s own card: it can be added', /Add this contact\?/.test(await sheetText(C.page)) && (await C.page.locator('.sheet .add-actions .btn').allInnerTexts()).join('|') === 'Add to my Contacts|Cancel', (await sheetText(C.page)).replace(/\s+/g, ' ').slice(0, 160));
+  await C.page.locator('.sheet button:has-text("Add to my Contacts")').click().catch(() => {}); await C.page.waitForSelector('.crew-card.just-added', { timeout: 8000 }).catch(() => {}); await sleep(200);
+  ok('…and the tap adds them to Contacts', (await crewOf()).some(x => x.name === 'Wes Workmate' && x.email === 'uma@ownerfilms.example' && x.role === 'Editor'));
   if (await C.page.locator('.sheet').count()) { await C.page.keyboard.press('Escape'); await sleep(200); }
   const owns = await C.page.evaluate(() => import('./js/share-import.js').then(m => { const p = { name: 'Uma Owner', business: 'Owner Films', email: 'uma@ownerfilms.example', phone: '+1 555 0500' }, c = o => m.ownCard({ name: '', business: '', email: '', phone: '', ...o }, p); return [c({ name: 'Uma Owner', email: 'UMA@ownerfilms.example' }), c({ name: 'Owner Films', email: 'uma@ownerfilms.example' }), c({ email: 'uma@ownerfilms.example' }), c({ name: 'Uma Owner', email: 'other@elsewhere.example', phone: '+1 555 0500' }), c({ name: 'Wes Workmate', email: 'uma@ownerfilms.example', phone: '+1 555 0500' }), m.ownCard({ name: 'Wes Workmate', business: '', email: 'x@y.example', phone: '' }, { name: '', business: '', email: 'x@y.example', phone: '' })]; }));
   ok('…while one’s own name or business under that address, or the address with no name, is still one’s own card; one’s name and number under another address is not; and a profile with no name goes by the address alone', JSON.stringify(owns) === JSON.stringify([true, true, true, false, false, true]), JSON.stringify(owns));
@@ -964,7 +964,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   await C.page.evaluate(() => import('./js/store.js').then(s => s.update(d => { d.crew.push({ id: 'cl', name: 'Dee Late', role: 'Best boy', phone: '+1 555 0611', email: 'dee@late.example', link: '', rate: 450, rateUnit: 'day', notes: 'Prefers morning calls', shared: { by: 'Dee Late', at: Date.now() }, updatedAt: Date.now() }); })));
   await C.page.locator('.sheet .add-actions .btn.primary').click(); await C.page.waitForSelector('.sheet .add-again', { timeout: 8000 }).catch(() => {}); await sleep(200);
   const cardNow = await C.page.locator('.sheet').count() ? await sheetText(C.page) : '(no sheet)', deeHeld = await dees();
-  ok('a person who arrives while their card’s preview is open is not added a second time by the tap: the preview is drawn again as an update, and says that the Crew list changed', cardWas === 'Add to my Crew|Cancel' && /Update this contact\?/.test(cardNow) && /Your Crew list changed while this was open, so this has been worked out again\. Check it, then tap again\./.test(cardNow) && deeHeld.length === 1 && deeHeld[0][1] === 'Best boy' && (await C.page.locator('.sheet-back').count()) === 1, JSON.stringify([cardWas, cardNow.replace(/\s+/g, ' ').slice(0, 200), deeHeld]));
+  ok('a person who arrives while their card’s preview is open is not added a second time by the tap: the preview is drawn again as an update, and says that Contacts changed', cardWas === 'Add to my Contacts|Cancel' && /Update this contact\?/.test(cardNow) && /Your Contacts changed while this was open, so this has been worked out again\. Check it, then tap again\./.test(cardNow) && deeHeld.length === 1 && deeHeld[0][1] === 'Best boy' && (await C.page.locator('.sheet-back').count()) === 1, JSON.stringify([cardWas, cardNow.replace(/\s+/g, ' ').slice(0, 200), deeHeld]));
   if (/Update this contact\?/.test(cardNow)) { await C.page.locator('.sheet button:has-text("Update the contact")').click(); await C.page.waitForSelector('.crew-card.just-added', { timeout: 8000 }).catch(() => {}); await sleep(200); } else if (await C.page.locator('.sheet').count()) { await C.page.keyboard.press('Escape'); await sleep(200); }
   ok('…and the second tap updates the one person there is, who keeps the rate and the notes', JSON.stringify(await dees()) === JSON.stringify([['cl', 'Grip', 450, 'Prefers morning calls']]), JSON.stringify(await dees()));
   // “Update <name>” is about the person the sheet shows. When someone who fits the card better arrives meanwhile (here
@@ -1100,7 +1100,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   await E.page.keyboard.press('Escape'); await sleep(200);
 
   // ---- the shared pages: for someone whose Vdex is an app, and for the Play app ----
-  for (const [name, link, where] of [['a contact card', cardLink, 'Crew'], ['an equipment list', kitLink, 'Equipment'], ['a shoot', link1, 'Bookings']]) {
+  for (const [name, link, where] of [['a contact card', cardLink, 'Contacts'], ['an equipment list', kitLink, 'Equipment'], ['a shoot', link1, 'Bookings']]) {
     await E.page.goto(link); await E.page.waitForSelector('.paper h1');
     const line = await E.page.locator('.bar .elsewhere').innerText();
     await E.page.locator('.bar .elsewhere button', { hasText: 'Copy link' }).click(); await sleep(200);
@@ -1239,7 +1239,7 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   await W.ctx.close();
 
   /* ============== after the Add, a part of Vdex that cannot be fetched is not "Could not add it" ============== */
-  // No connection and no offline copy yet: the file that draws the Undo bar (and, for a contact, the Crew page) cannot be
+  // No connection and no offline copy yet: the file that draws the Undo bar (and, for a contact, the Contacts page) cannot be
   // fetched once Add has been tapped. A browser of its own, whose failed requests are expected and counted apart.
   const offline = async (lost, packed) => {
     const ctx = await browser.newContext({ viewport: { width: 420, height: 900 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
@@ -1260,10 +1260,10 @@ const hashOf = u => u.slice(u.indexOf('#') + 1);
   ok('…it is said to be added, never “Could not add it”, and that Undo is what is missing', o1.toasts.length === 1 && o1.toasts[0] === '2 added. Undo could not be loaded, so there is none for this import.' && o1.bar === 0 && O1.broke.length === 0, JSON.stringify([o1.toasts, O1.broke]));
   await O1.ctx.close();
   const O2 = await offline('**/js/pages/crew.js', await cardOf({ name: 'Otto Offline', title: 'Gaffer', phone: '+1 555 0177', email: 'otto@offline.example' }));
-  await O2.page.locator('.sheet button:has-text("Add to my Crew")').click();
+  await O2.page.locator('.sheet button:has-text("Add to my Contacts")').click();
   await O2.page.waitForFunction(() => window.__toasts.length > 0, null, { timeout: 15000 }).catch(() => {}); await sleep(600);
   const o2 = await O2.page.evaluate(() => import('./js/store.js').then(s => ({ crew: s.db.crew.map(c => c.name).join('|'), toasts: window.__toasts, sheets: document.querySelectorAll('.sheet-back').length })));
-  ok('the same for a contact when the Crew page cannot be fetched: the person is added and said to be, and nothing says otherwise', o2.crew === 'Otto Offline' && o2.toasts.join('|') === 'Added to your Crew' && o2.sheets === 0 && O2.broke.length === 0, JSON.stringify([o2, O2.broke]));
+  ok('the same for a contact when the Contacts page cannot be fetched: the person is added and said to be, and nothing says otherwise', o2.crew === 'Otto Offline' && o2.toasts.join('|') === 'Added to your Contacts' && o2.sheets === 0 && O2.broke.length === 0, JSON.stringify([o2, O2.broke]));
   await O2.ctx.close();
   const origin = new URL(BASE).origin;
   /* ============================== what a hunt after 1.4.0 found ============================== */

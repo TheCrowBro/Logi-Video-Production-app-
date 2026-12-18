@@ -33,7 +33,6 @@ const MESSAGES = {
   cancelled: 'This code has been cancelled, for example after a refund. If you think that is a mistake, reply to the email your code came in.',
   swaps: 'This code has been moved between devices 3 times in the last 30 days, so it cannot move again yet. Reply to the email your code came in and we will sort it out.',
   invalid: 'The licence server does not recognise this code. Check you copied all of it, or reply to the email your code came in.',
-  banned: 'Vdex\'s weekly licence check has stopped new computers on this code, after finding it shared four weeks in a row. If that is wrong, reply to support@crowmade.app: a person reads every reply and can lift it.',
 };
 
 // `mirror` keeps a copy of when the trial started (and whether this is an early user), of when each code's wait began,
@@ -194,7 +193,6 @@ function createLicence({ dir, keys = KEYS, now = () => Date.now(), post, site = 
     }
     if (b.error === 'full') return { full: true, computers: Array.isArray(b.computers) ? b.computers.slice(0, 20) : [], swapsLeft: b.swapsLeft };
     if (b.error === 'cancelled' || b.error === 'swaps' || b.error === 'invalid' || b.error === 'stale') return { [b.error]: true };
-    if (b.error === 'banned') return { banned: true, offline: true, answered: true }; // the weekly licence check: otherwise as an answer that did not help
     return { offline: true, answered: true }; // the server is down, not set up yet, or says the code has ended
   }
   // The new ID noted for this code and not yet answered for (below), or ''.
@@ -238,7 +236,7 @@ function createLicence({ dir, keys = KEYS, now = () => Date.now(), post, site = 
     await state(); // makes the install's ID, and tidies what an older version left
     const a = await activateHere(code, typeof release === 'string' ? release.slice(0, 64) : '');
     if (a.full) return { error: 'full', computers: a.computers, swapsLeft: a.swapsLeft, seats: r.licence.seats };
-    for (const k of ['cancelled', 'swaps', 'invalid', 'banned']) if (a[k]) return { error: MESSAGES[k] };
+    for (const k of ['cancelled', 'swaps', 'invalid']) if (a[k]) return { error: MESSAGES[k] };
     const s2 = read(), t = now();
     if (s2.code !== code || !s2.act) { s2.code = code; s2.act = {}; }
     if (a.ok) { s2.act = active(a.receipt, t, a.turn); delete s2.lapsed; }

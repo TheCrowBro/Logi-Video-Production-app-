@@ -85,7 +85,7 @@ const section = (id, label, icon, load) => ({ id, label, icon, load });
 const mine = [
   { id: bookings.id, label: bookings.label, icon: bookings.icon, page: bookings },
   section('budget', 'Budget', '📊', () => import('./pages/budget.js').then(m => m.budget)),
-  section('crew', 'Crew', '👥', () => import('./pages/crew.js').then(m => m.crew)),
+  section('crew', 'Contacts', '👥', () => import('./pages/crew.js').then(m => m.crew)),
   section('gear', 'Equipment', '🎥', () => import('./pages/gear.js').then(m => m.gear)),
   section('field', 'Field', '☀️', () => import('./pages/field.js').then(m => m.field)),
   section('insurance', 'Insurance', '🛡️', () => import('./pages/insurance.js').then(m => m.insurance)),
