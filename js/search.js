@@ -131,7 +131,7 @@ function listEntries(out, db) {
   // Contacts: crew, clients and both (js/contacts.js). Where clients are not shown (a team that does not let this member
   // see them) a client is not found at all and someone who is both is found as crew; billing details with Money only.
   const clients = CT.clientsShown(), groups = CT.groupsShown(db), billing = can('money');
-  const names = rows => rows.map(x => x.name).join(', ');
+  const names = rows => rows.map(x => x.name).join(', '), people = n => (n === 1 ? '1 person' : `${n} people`);
   each(db.crew, c => {
     if (!clients && CT.kindOf(c) === 'client') return;
     const kind = clients ? CT.kindOf(c) : 'crew';
@@ -146,7 +146,7 @@ function listEntries(out, db) {
   if (groups && clients) each(db.companies, co => entry(out, 'crew', 'company', co.id, '🏢', co.name, join('Company', co.phone, co.email), [
     ['Company', co.name, 100, { shown: true }], ['Phone', co.phone, 50, { shown: true, tel: co.phone }], ['Email', co.email, 50, { shown: true }], ['Website', co.website, 25], ['Notes', co.notes, 20],
     ['People', names(CT.membersOf(co, 'companies', db)), 20], billing && ['Billing address', co.billingAddress, 20], billing && ['VAT or tax number', co.taxNumber, 40]].filter(Boolean)));
-  if (groups) each(db.crewTeams, t => entry(out, 'crew', 'team', t.id, '👥', t.name, join('Crew team', `${CT.membersOf(t, 'crewTeams', db).length} people`), [
+  if (groups) each(db.crewTeams, t => entry(out, 'crew', 'team', t.id, '👥', t.name, join('Crew team', people(CT.membersOf(t, 'crewTeams', db).filter(CT.isCrew).length)), [
     ['Crew team', t.name, 100, { shown: true }], ['People', names(CT.membersOf(t, 'crewTeams', db).filter(CT.isCrew)), 20], ['Notes', t.notes, 20]]));
   each(db.gear, g => entry(out, 'gear', 'gear', g.id, '🎥', g.name, join(g.category, g.serial && 'S/N ' + g.serial, g.location && '📍 ' + g.location), [
     ['Item', g.name, 100, { shown: true }], ['Serial number', g.serial, 80, { shown: true }], ['Category', g.category, 40, { shown: true }], ['Where it is', g.location, 45, { shown: true }], ['Firmware', g.firmware, 25],

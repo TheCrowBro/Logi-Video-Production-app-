@@ -252,7 +252,10 @@ function build(snap, d) {
   // name, so the two could never be kept apart afterwards), and the name does not become the link's.
   const hadNames = was.contacts || [], hadProducer = was.producer ? low(was.producer.name) : '';
   const byHand = new Set(((cur && cur.stakeholders) || []).filter(s => s && s.name).map(s => low(s.name)).filter(n => !hadNames.includes(n)));
-  const fresh = people.filter(p => !byHand.has(low(p.name))), gone = new Set(fresh.map(p => low(p.name)));
+  // A row the link brought that was linked to a client contact here (Vdex 1.8.0: picked or saved on Contacts) stays
+  // linked as the link brings it again under the same name.
+  const linked = new Map(((cur && cur.stakeholders) || []).filter(s => s && s.contactId && s.name === s.linkedAs).map(s => [low(s.name), s.contactId]));
+  const fresh = people.filter(p => !byHand.has(low(p.name))).map(p => (linked.has(low(p.name)) ? { ...p, contactId: linked.get(low(p.name)), linkedAs: p.name } : p)), gone = new Set(fresh.map(p => low(p.name)));
   if (brought.length) hadNames.forEach(n => { if (n !== hadProducer) gone.add(n); });
   if (producer && hadProducer) gone.add(hadProducer);
   byHand.forEach(n => gone.delete(n));

@@ -654,8 +654,9 @@ async function barGroup(browser, org, admin) {
 // + 2873 callsheet.js and + 95 workflow.js for Vdex 1.7.12 (colour palettes); + 216 bookings.js and + 208 callsheet.js for
 // its fix (a palettes file that failed is asked for again under another address); + 5 bookings.js and + 7 venues.js for Vdex
 // 1.7.14 (the Equipment page and a venue reached by name, now that the drum is in alphabetical order).
-// + 280 bookings.js and + 189 workflow.js for Vdex 1.8.0 (Contacts: a booking's Crew and a template's Usual crew list crew, not clients).
-const BASE = { 'js/pages/bookings.js': 39017, 'js/pages/gear.js': 20410, 'js/pages/venues.js': 9751, 'js/callsheet.js': 41061, 'js/workflow.js': 47570 };
+// + 310 bookings.js and + 189 workflow.js for Vdex 1.8.0 (Contacts: js/contacts.js fetched as the Bookings page draws, which fills in the
+// booking's form and page, its client, stakeholders, crew teams and the crew-only Crew list; a template's Usual crew lists crew, not clients).
+const BASE = { 'js/pages/bookings.js': 39047, 'js/pages/gear.js': 20410, 'js/pages/venues.js': 9751, 'js/callsheet.js': 41061, 'js/workflow.js': 47570 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

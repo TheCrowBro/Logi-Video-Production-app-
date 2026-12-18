@@ -125,22 +125,27 @@ export const crew = {
       if (!roles.some(([key]) => key === S.only)) S.only = '';
       const coChips = S.kind === 'client' && cos.length > 1;
       if (!coChips || !(S.co === 'none' || cos.some(x => x.id === S.co))) S.co = '';
+      // Each person's companies, and who is client on which booking, worked out once for the whole draw (the page draws
+      // again at each letter typed in its search): asked per card and per comparison, they took seconds with a few
+      // hundred clients and bookings. An older contacts.js (no clientIndex) asks per card, as it did.
+      const cosOf = new Map(people.map(c => [c.id, CT.companiesOf(c)])), coOf = c => (cosOf.get(c.id) || [])[0], co1 = c => (coOf(c) || {}).name || '';
+      const idx = clients && clientList.length && CT.clientIndex ? CT.clientIndex() : null;
       const searchable = people.length > 3 || tms.length > 0 || cos.length > 0;
       if (!searchable) S.q = ''; // too few people for the search box: a search left in it could not be cleared
       const q = S.q.toLowerCase();
-      const words = c => [c.name, c.role, c.notes, roleWords(c.role), clients && c.jobTitle, clients && CT.companiesOf(c).map(x => x.name).join(' '), CT.teamsOf(c).map(x => x.name).join(' ')].filter(Boolean).join(' ');
+      const words = c => [c.name, c.role, c.notes, roleWords(c.role), clients && c.jobTitle, clients && cosOf.get(c.id).map(x => x.name).join(' '), CT.teamsOf(c).map(x => x.name).join(' ')].filter(Boolean).join(' ');
       const list = people.filter(c => (!S.kind || (S.kind === 'crew' ? CT.isCrew(c) : CT.isClient(c)))
         && (!S.role || where.get(c) === S.role) && (!S.only || roleKey(c) === S.only)
-        && (!S.co || (S.co === 'none' ? !CT.companiesOf(c).length : CT.companiesOf(c).some(x => x.id === S.co)))
+        && (!S.co || (S.co === 'none' ? !cosOf.get(c.id).length : cosOf.get(c.id).some(x => x.id === S.co)))
         && (!q || words(c).toLowerCase().includes(q)))
         .sort(S.kind === 'client'
-          ? (a, b) => (coName(a) || '\uffff').localeCompare(coName(b) || '\uffff') || a.name.localeCompare(b.name)
-          : (a, b) => rank(a) - rank(b) || roleOf(a).localeCompare(roleOf(b)) || (rank(a) === order.length && (coName(a) || '\uffff').localeCompare(coName(b) || '\uffff')) || a.name.localeCompare(b.name));
+          ? (a, b) => (co1(a) || '\uffff').localeCompare(co1(b) || '\uffff') || a.name.localeCompare(b.name)
+          : (a, b) => rank(a) - rank(b) || roleOf(a).localeCompare(roleOf(b)) || (rank(a) === order.length && (co1(a) || '\uffff').localeCompare(co1(b) || '\uffff')) || a.name.localeCompare(b.name));
       // A chip keeps the focus through the redraw its tap causes, so the next one is a Tab away.
       const chip = (key, label, on, pick) => h('button', { class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), 'data-chip': key, onclick: () => { pick(); draw(); root.querySelector(`[data-chip="${CSS.escape(key)}"]`)?.focus(); } }, label);
       const setKind = k => { S.kind = k; S.role = ''; S.only = ''; S.co = ''; S.open = {}; };
       const newPerson = () => edit(S.kind === 'client' ? { kind: 'client' } : {});
-      const unsaved = clients && S.kind === 'client' ? CT.unsavedClients() : [];
+      const fromBookings = clients ? CT.unsavedClients() : [], unsaved = S.kind === 'client' ? fromBookings : [];
 
       root.replaceChildren(h('div', null,
         h('div', { class: 'page-head' }, h('h1', null, 'Contacts'), h('div', { class: 'actions' },
@@ -148,7 +153,7 @@ export const crew = {
             { ico: '🔗', label: 'Add from a link', sub: 'A contact card someone shared with you from Vdex', onclick: addFromLink },
             groups && { ico: '👥', label: 'New crew team', sub: 'A named group of crew to add to a booking in one tap', onclick: () => CT.editTeam() },
             groups && clients && { ico: '🏢', label: 'New company', sub: 'A client company, with its billing details for quotes and invoices', onclick: () => CT.editCompany() },
-            clients && CT.unsavedClients().length > 0 && { ico: '📇', label: 'Clients from your bookings…', sub: 'Turn client names you typed on bookings into contacts', onclick: () => CT.allUnsaved(draw) },
+            fromBookings.length > 0 && { ico: '📇', label: 'Clients from your bookings…', sub: 'Turn client names you typed on bookings into contacts', onclick: () => CT.allUnsaved(draw) },
           ], { name: 'More contact tools', fk: 'crew-more' }),
           h('button', { class: 'btn primary', onclick: newPerson }, '+ Add'))),
         searchable && h('input', { class: 'search', type: 'search', placeholder: 'Search contacts…', value: S.q, 'aria-label': 'Search contacts', oninput: e => { S.q = e.target.value; draw(); const i = root.querySelector('.search'); i.focus(); i.setSelectionRange(S.q.length, S.q.length); } }),
@@ -176,7 +181,7 @@ export const crew = {
           h('div', { class: 'list' }, unsaved.slice(0, 20).map(r => CT.unsavedRow(r, draw))),
           unsaved.length > 20 && h('button', { class: 'btn ghost small', type: 'button', onclick: () => CT.allUnsaved(draw) }, `and ${unsaved.length - 20} more`)),
         list.length
-          ? h('div', { class: 'list' }, list.map(c => card(c, clients)))
+          ? h('div', { class: 'list' }, list.map(c => card(c, clients, idx, cosOf.get(c.id))))
           : people.length && S.kind === 'client' && !clientList.length ? empty('No clients yet. Add one, or turn the client names on your bookings into contacts above.', h('button', { class: 'btn primary', onclick: newPerson }, 'Add a client'))
             : empty(people.length ? 'No matches.' : 'Add the people you work with: the crew you hire — sound, AC, gaffer, editor — and the clients who hire you.', people.length ? null : h('button', { class: 'btn primary', onclick: newPerson }, 'Add a contact'))));
     };
@@ -214,11 +219,12 @@ function companyCard(c) {
 }
 const billing = c => [c.billingAddress && h('div', { class: 'muted small prewrap ct-billing' }, 'Billing: ' + c.billingAddress), c.taxNumber && h('div', { class: 'muted small ct-tax' }, 'VAT or tax number: ' + c.taxNumber)];
 
-function card(c, clients) {
+// idx: CT.clientIndex() and cos: their companies, both made once for the draw.
+function card(c, clients, idx, cos = CT.companiesOf(c)) {
   const kind = clients ? CT.kindOf(c) : 'crew', crewish = kind !== 'client', clientish = kind !== 'crew';
-  const link = crewish && safeUrl(c.link), cos = CT.companiesOf(c), tms = crewish ? CT.teamsOf(c) : [];
+  const link = crewish && safeUrl(c.link), tms = crewish ? CT.teamsOf(c) : [];
   const next = crewish ? crewBookings(c.id).filter(b => endOf(b) >= todayISO()).slice(0, 2) : [];
-  const forThem = clientish ? CT.clientBookings(c).filter(b => endOf(b) >= todayISO()).slice(0, 2) : [];
+  const forThem = clientish ? CT.clientBookings(c, db, idx || undefined).filter(b => endOf(b) >= todayISO()).slice(0, 2) : [];
   const crewLine = [c.role, money() && rateText(c, db.profile.currency || '$')].filter(Boolean).join(' · ');
   const clientLine = [c.jobTitle, cos[0] && cos[0].name].filter(Boolean).join(' · ');
   return holdDel(h('div', { class: 'card crew-card', 'data-id': c.id, 'data-kind': kind },
