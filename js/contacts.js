@@ -17,7 +17,11 @@ import { openForm } from './form.js';
 // Names are compared as fold() in js/roles.js compares them (case, accents, & for "and", punctuation), written out here:
 // the Bookings page fetches this file as it draws, and the list of roles (js/roles.js, large) must not come with it. The
 // crew team form, which files people by department, fetches that file when it opens.
-const fold = s => { const t = String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); return t.replace(/[’']/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || t.replace(/\s+/g, ' ').trim(); };
+const foldNow = s => { const t = String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); return t.replace(/[’']/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || t.replace(/\s+/g, ' ').trim(); };
+// Folding is slow next to a look-up, and the same few hundred names are folded over and over as the Contacts page
+// draws (each keystroke in its search): each name is folded once, and the list starts again when it grows large.
+const folded = new Map();
+const fold = s => { const k = String(s ?? ''); let f = folded.get(k); if (f === undefined) { if (folded.size > 5000) folded.clear(); f = foldNow(k); folded.set(k, f); } return f; };
 
 export const kindOf = c => (c && (c.kind === 'client' || c.kind === 'both') ? c.kind : 'crew');
 export const isCrew = c => kindOf(c) !== 'client';
@@ -53,40 +57,64 @@ export const membersOf = (group, key, d = D()) => list(d.crew).filter(p => Array
 //     two of the same name are never guessed between;
 //  3. a client contact's company is their first.
 // Old bookings, typed before 1.8.0, find their company the moment it exists, without anything written to them.
-export function resolveClient(b, d = D()) {
+// R: the look-ups of resolver(d), when many bookings are resolved at once (clientIndex); made here otherwise.
+export function resolveClient(b, d = D(), R = null) {
   const none = { company: null, person: null, via: null };
   if (!b || typeof b !== 'object') return none;
-  const text = String(b.client || '').trim(), people = list(d.crew).filter(isClient);
-  const withCo = (person, via) => ({ company: person ? companiesOf(person, d)[0] || null : null, person, via });
+  const text = String(b.client || '').trim();
+  if (!R && !(b.clientId && b.client === b.clientLinkedAs) && !text) return none;
+  R = R || resolver(d);
+  const withCo = (person, via) => ({ company: person ? R.firstCo(person) : null, person, via });
   if (b.clientId && b.client === b.clientLinkedAs) {
-    const co = companies(d).find(c => c.id === b.clientId); if (co) return { company: co, person: null, via: 'link' };
-    const p = people.find(x => x.id === b.clientId); if (p) return withCo(p, 'link');
+    const co = R.coById.get(b.clientId); if (co) return { company: co, person: null, via: 'link' };
+    const p = R.personById.get(b.clientId); if (p) return withCo(p, 'link');
   }
   if (!text) return none;
-  const co = companyNamed(text, d); if (co) return { company: co, person: null, via: 'name' };
-  const ps = people.filter(p => sameName(p.name, text));
+  const k = fold(text); if (!k) return none;
+  const cos = R.cosNamed.get(k) || []; if (cos.length === 1) return { company: cos[0], person: null, via: 'name' };
+  const ps = R.peopleNamed.get(k) || [];
   return ps.length === 1 ? withCo(ps[0], 'name') : none;
 }
+// The look-ups resolveClient needs, made once: companies and client contacts by id and by folded name.
+export function resolver(d = D()) {
+  const cos = companies(d), people = list(d.crew).filter(isClient), by = (rows, key) => { const m = new Map(); for (const r of rows) { const k = key(r); if (k) m.set(k, [...(m.get(k) || []), r]); } return m; };
+  const coById = new Map(cos.map(c => [c.id, c]));
+  return { coById, personById: new Map(people.map(p => [p.id, p])), cosNamed: by(cos, c => fold(c.name)), peopleNamed: by(people, p => fold(p.name)),
+    firstCo: p => (Array.isArray(p.companies) ? p.companies : []).map(id => coById.get(id)).find(Boolean) || null };
+}
 
+// Who is client on which booking, worked out once for all of them (the Contacts page draws a card for each client, and
+// asking for each would resolve every booking again per card): → Map of 'p:' person id, 'c:' company id (a booking
+// whose client is the company and no one person) and 's:' a stakeholder's contact id, to the bookings, by date.
+// Cancelled bookings and the practice job are not counted.
+export function clientIndex(d = D()) {
+  const R = resolver(d), idx = new Map(), add = (k, b) => { const a = idx.get(k); if (!a) idx.set(k, [b]); else if (a[a.length - 1] !== b) a.push(b); };
+  const bookings = list(d.bookings).filter(b => b.status !== 'Cancelled' && !b.practice).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  for (const b of bookings) {
+    const r = resolveClient(b, d, R);
+    if (r.person) add('p:' + r.person.id, b); else if (r.company) add('c:' + r.company.id, b);
+    for (const s of list(b.stakeholders)) if (s.contactId && s.name === s.linkedAs) add('s:' + s.contactId, b);
+  }
+  return idx;
+}
 // The bookings a client contact is client on: the booking's client is them or one of their companies, or a
-// stakeholder row is linked to them (and still carries the name it was linked as).
-export function clientBookings(p, d = D()) {
-  const mine = new Set(companiesOf(p, d).map(c => c.id));
-  return list(d.bookings).filter(b => b.status !== 'Cancelled' && !b.practice && (() => {
-    const r = resolveClient(b, d);
-    return (r.person && r.person.id === p.id) || (!r.person && r.company && mine.has(r.company.id)) || list(b.stakeholders).some(s => s.contactId === p.id && s.name === s.linkedAs);
-  })()).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+// stakeholder row is linked to them (and still carries the name it was linked as). idx: clientIndex(d), when made.
+export function clientBookings(p, d = D(), idx = null) {
+  idx = idx || clientIndex(d);
+  const hits = new Set([...(idx.get('p:' + p.id) || []), ...(idx.get('s:' + p.id) || []), ...companiesOf(p, d).flatMap(c => idx.get('c:' + c.id) || [])]);
+  return [...hits].sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 
 // The client names typed on bookings that are nobody on Contacts yet: [{ name, n }], most bookings first. Cancelled
-// bookings count (they were clients once); the practice job does not.
+// bookings count (they were clients once); the practice job does not. A name that two companies or two client
+// contacts share is somebody on Contacts (which one is not guessed), so it is not offered to be saved a third time.
 export function unsavedClients(d = D()) {
-  const seen = new Map();
+  const seen = new Map(), known = new Set([...companies(d).map(c => fold(c.name)), ...list(d.crew).filter(isClient).map(p => fold(p.name))].filter(Boolean));
   for (const b of list(d.bookings)) {
     const name = String(b.client || '').trim(); if (!name || b.practice || !fold(name)) continue;
     const k = fold(name), was = seen.get(k);
     if (was) { was.n++; continue; }
-    if (resolveClient({ client: name }, d).via) continue;
+    if (known.has(k)) continue;
     seen.set(k, { name, n: 1 });
   }
   return [...seen.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
@@ -132,14 +160,18 @@ export function offerRename(rec, oldName) {
 // The people a group's form offers: crew for a crew team, filed by department as on a booking; clients for a company.
 const teamOptions = groupOf => list(D().crew).filter(isCrew).sort((a, b) => String(a.name).localeCompare(String(b.name))).map(p => ({ value: p.id, label: p.name, hint: p.role, group: groupOf(p.role) || 'No role' }));
 const companyOptions = () => list(D().crew).filter(isClient).sort((a, b) => String(a.name).localeCompare(String(b.name))).map(p => ({ value: p.id, label: p.name, hint: p.jobTitle }));
-// Who is in a group is written on each person, all in one change with the group itself.
-function saveGroup(listKey, memberKey, rec, members) {
+// Who is in a group is written on each person, all in one change with the group itself. Only the people the form
+// offered (`offered`, their ids) are changed: someone in the group who is no longer of its kind (a crew member made a
+// client, for a crew team) had no box, and keeps the group hidden, as their card keeps the other kind's fields, so
+// making them crew again puts them back in it.
+function saveGroup(listKey, memberKey, rec, members, offered) {
   let saved = null;
   const ok = store.update(d => {
     const want = new Set(members), at = d[listKey].findIndex(x => x.id === rec.id);
     saved = { ...rec, id: rec.id || uid(), updatedAt: Date.now() };
     if (at >= 0) d[listKey][at] = saved; else d[listKey].push(saved);
     for (const p of d.crew) {
+      if (offered && !offered.has(p.id)) continue;
       const has = Array.isArray(p[memberKey]) && p[memberKey].includes(saved.id), wants = want.has(p.id);
       if (has === wants) continue;
       p[memberKey] = wants ? [...(Array.isArray(p[memberKey]) ? p[memberKey] : []), saved.id] : p[memberKey].filter(x => x !== saved.id);
@@ -153,23 +185,23 @@ function saveGroup(listKey, memberKey, rec, members) {
 export async function editTeam(t = {}) {
   let groupOf = () => '';
   try { ({ groupOf } = await import('./roles.js')); } catch { /* offline and not kept: the people unfiled */ }
-  const members = t.id ? membersOf(t, 'crewTeams').map(p => p.id) : [];
+  const members = t.id ? membersOf(t, 'crewTeams').map(p => p.id) : [], opts = teamOptions(groupOf), offered = new Set(opts.map(o => o.value));
   openForm({
     title: t.id ? 'Edit crew team' : 'New crew team',
     values: { ...t, members },
     fields: [
       { key: 'name', label: 'Name', required: true, placeholder: 'e.g. Wedding crew' },
-      { key: 'members', label: 'People', type: 'checks', options: teamOptions(groupOf), empty: 'Add crew on the Contacts page first.' },
+      { key: 'members', label: 'People', type: 'checks', options: opts, empty: 'Add crew on the Contacts page first.' },
       { key: 'notes', label: 'Notes', type: 'textarea' },
     ],
     validate: v => { const twin = teams().find(x => x.id !== t.id && sameName(x.name, v.name)); return twin ? { key: 'name', message: `There is a crew team called ${twin.name} already` } : null; },
-    onSave: v => { const { members: m, ...rec } = v; saveGroup('crewTeams', 'crewTeams', rec, m || []); },
+    onSave: v => { const { members: m, ...rec } = v; saveGroup('crewTeams', 'crewTeams', rec, m || [], offered); },
     onDelete: t.id ? () => store.remove('crewTeams', t.id) : null,
   });
 }
 
 export function editCompany(c = {}) {
-  const money = moneyShown(), members = c.id ? membersOf(c, 'companies').map(p => p.id) : [];
+  const money = moneyShown(), members = c.id ? membersOf(c, 'companies').map(p => p.id) : [], opts = companyOptions(), offered = new Set(opts.map(o => o.value));
   openForm({
     title: c.id ? 'Edit company' : 'New company',
     values: { ...c, members },
@@ -182,11 +214,11 @@ export function editCompany(c = {}) {
         { key: 'billingAddress', label: 'Billing address', type: 'textarea', rows: 3, hint: 'Printed under the company’s name on quotes and invoices.' },
         { key: 'taxNumber', label: 'VAT or tax number', placeholder: 'e.g. GB123456789', hint: 'Their VAT, GST or sales-tax number, printed on quotes and invoices when they need it.' },
       ] : []),
-      { key: 'members', label: 'People at this company', type: 'checks', options: companyOptions(), empty: 'Add a client on the Contacts page first.' },
+      { key: 'members', label: 'People at this company', type: 'checks', options: opts, empty: 'Add a client on the Contacts page first.' },
       { key: 'notes', label: 'Notes', type: 'textarea' },
     ],
     validate: v => { const twin = companies().find(x => x.id !== c.id && sameName(x.name, v.name)); return twin ? { key: 'name', message: `There is a company called ${twin.name} already` } : null; },
-    onSave: v => { const { members: m, ...rec } = v; const saved = saveGroup('companies', 'companies', rec, m || []); if (saved && c.id) offerRename(saved, c.name); },
+    onSave: v => { const { members: m, ...rec } = v; const saved = saveGroup('companies', 'companies', rec, m || [], offered); if (saved && c.id) offerRename(saved, c.name); },
     onDelete: c.id ? () => store.remove('companies', c.id) : null,
   });
 }
@@ -199,13 +231,27 @@ export function allUnsaved(onDone) {
   draw();
   sheet(`From your bookings (${rows.length})`, body);
 }
+// A saved name leaves the list as it is drawn again, and the button that saved it with it: the focus goes to the row
+// now in its place (the next name), or, the list emptied, to the Companies fold on the page or the sheet's Close.
 export function unsavedRow(r, after) {
   const n = r.n === 1 ? '1 booking' : `${r.n} bookings`;
+  const save = as => e => {
+    const row = e.currentTarget.closest('.ct-unsaved'), inSheet = row && row.closest('.ct-from-all'), sheetBox = inSheet && inSheet.closest('.sheet');
+    const at = row && row.parentElement ? [...row.parentElement.children].indexOf(row) : 0;
+    if (saveName(r.name, as) === false) return;
+    after && after();
+    const next = () => {
+      const rows = [...document.querySelectorAll(inSheet ? '.ct-from-all > .ct-unsaved' : '.ct-from-bookings .list > .ct-unsaved')];
+      const to = rows.length ? rows[Math.min(at, rows.length - 1)].querySelector('button') : inSheet ? sheetBox && sheetBox.querySelector('.sheet-head button[aria-label="Close"]') : document.querySelector('#page details[data-fold="companies"] > summary');
+      if (to && to.isConnected) to.focus({ preventScroll: false });
+    };
+    next(); setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) next(); }, 30);
+  };
   return h('div', { class: 'card ct-unsaved', 'data-name': r.name },
     h('div', { class: 'card-row' }, h('div', { class: 'grow' }, h('strong', null, r.name), h('span', { class: 'muted' }, ' · ' + n)),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Save ${r.name} as a company`, onclick: () => { if (saveName(r.name, 'company') !== false) after && after(); } }, '＋ Company'),
-        h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Save ${r.name} as a client`, onclick: () => { if (saveName(r.name, 'client') !== false) after && after(); } }, '＋ Person'))));
+        h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Save ${r.name} as a company`, onclick: save('company') }, '＋ Company'),
+        h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Save ${r.name} as a client`, onclick: save('client') }, '＋ Person'))));
 }
 
 /* ------------------------------ on a booking (Part 2) ------------------------------ */
@@ -236,8 +282,10 @@ export function clientTool(st) {
     st.input = input;
     const toggle = (as, label) => h('button', { type: 'button', class: 'btn ghost small', 'aria-pressed': 'false', 'data-as': as, onclick: () => { st.as = st.as === as ? null : as; mark(); } }, label);
     const asCo = toggle('company', 'A company'), asCl = toggle('client', 'A client');
+    // Not a live region: its words change with each letter typed, and would be read out over the typing each time.
+    // A screen reader meets the offer after the box, where it is, as the buttons that follow it.
     const said = h('span', null);
-    const offer = h('div', { class: 'small client-offer', role: 'status', hidden: true }, said, ' Save it as: ', asCo, ' ', asCl);
+    const offer = h('div', { class: 'small client-offer', hidden: true }, said, ' Save it as: ', asCo, ' ', asCl);
     const mark = () => { asCo.setAttribute('aria-pressed', String(st.as === 'company')); asCl.setAttribute('aria-pressed', String(st.as === 'client')); };
     const check = () => {
       const t = input.value.trim(), show = !!t && !anyNamed(t);
@@ -365,10 +413,15 @@ export function flowToRows(d, before, after, endOf, today) {
   let n = 0;
   for (const b of list(d.bookings)) {
     if (!Array.isArray(b.stakeholders) || (endOf ? endOf(b) : b.endDate || b.date) < today) continue;
+    // A row a shared link brought keeps the link's name: the link tells its rows apart by name (js/share-import.js), and
+    // would bring the old name back beside a renamed row the next time it updates the booking.
+    const brought = new Set(b.shared && Array.isArray(b.shared.contacts) ? b.shared.contacts : []);
     let hit = false;
     b.stakeholders = b.stakeholders.map(s => {
       if (!s || s.contactId !== before.id || s.name !== s.linkedAs) return s;
-      const c = { ...s }; for (const [k, to] of keys) c[to] = after[k] || '';
+      const c = { ...s }; let changed = false;
+      for (const [k, to] of keys) if (!(to === 'name' && brought.has(String(s.name).trim().toLowerCase())) && (c[to] || '') !== (after[k] || '')) { c[to] = after[k] || ''; changed = true; }
+      if (!changed) return s;
       c.linkedAs = c.name; hit = true; return c;
     });
     if (hit) { b.updatedAt = Date.now(); n++; }
@@ -410,11 +463,24 @@ export function clientLine(b, stay) {
   if (!clientsShown()) return null;
   const r = resolveClient(b);
   if (r.company || r.person) return h('div', { class: 'ct-client-line' }, '🏢 ', h('button', { type: 'button', class: 'linklike ct-open-client', title: 'Open on Contacts', onclick: () => openClient(r) }, b.client));
+  // Two of that name on Contacts: which one is not guessed, and a third is not offered.
+  if (anyNamed(b.client)) return h('div', { class: 'ct-client-line' }, '🏢 ', b.client);
   return h('div', { class: 'ct-client-line' }, '🏢 ', b.client, ' ', h('button', { type: 'button', class: 'linklike small ct-save-client', onclick: () => saveClientSheet(String(b.client).trim(), stay) }, '＋ Save to Contacts'));
 }
 // A stakeholder row on the booking page: 📇 when it is linked to a client contact, "＋ Save as contact" when it can be.
 export const rowMark = s => (clientsShown() && rowContact(s) ? h('span', { class: 'ct-linked', role: 'img', title: 'In your Contacts', 'aria-label': 'In your Contacts' }, '📇 ') : null);
-export const rowSave = (b, s, i) => (clientsShown() && rowSavable(s) ? h('button', { class: 'btn ghost small ct-save-row', type: 'button', 'aria-label': `Save ${s.name} as a client contact`, onclick: () => saveRow(b.id, i) }, '＋ Save as contact') : null);
+// The button goes as the page is drawn again: the focus goes to the same row's name (now marked 📇), not the page's top.
+export const rowSave = (b, s, i) => (clientsShown() && rowSavable(s) ? h('button', { class: 'btn ghost small ct-save-row', type: 'button', 'aria-label': `Save ${s.name} as a client contact`, onclick: e => {
+  const was = e.currentTarget.closest('.card-row');
+  if (!saveRow(b.id, i)) return;
+  let tries = 0;
+  const back = () => {
+    const name = document.querySelector(`#bk-stakeholders .list > :nth-child(${i + 1}) strong`);
+    if (!name || name.closest('.card-row') === was) { if (++tries < 10) setTimeout(back, 40); return; }
+    name.tabIndex = -1; name.focus();
+  };
+  setTimeout(back, 0);
+} }, '＋ Save as contact') : null);
 // "＋ Crew team" beside the booking's Crew heading, where crew teams are kept and there is one.
 export const teamButton = b => (groupsShown() && (!store.can || store.can('crew')) && teams().length ? h('button', { class: 'btn ghost small ct-add-team', type: 'button', onclick: () => addTeamSheet(b) }, '＋ Crew team') : null);
 // The client's billing address and tax number, printed under the name a quote or invoice is headed to (js/money.js
