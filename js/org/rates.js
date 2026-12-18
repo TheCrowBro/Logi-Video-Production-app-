@@ -23,11 +23,22 @@ export function defaultCard(db) {
   const marked = cards(db).filter(c => c.isDefault === true || c.isDefault === 1);
   return marked.sort((a, b) => (Number(b.defAt) || 0) - (Number(a.defAt) || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0] || null;
 }
-// The card a booking is priced by: the one that names its client, else the default, else none.
-export function cardFor(db, client) {
-  const c = norm(client), all = cards(db);
-  const named = c ? all.find(k => Array.isArray(k.clients) && k.clients.some(n => norm(n) === c)) : null;
+// The card a booking is priced by: the one that names its client, else the default, else none. With the booking (`b`,
+// Contacts 1.8.0): a card that names the company its client was picked from counts too, so a card for "Harbour Brewing
+// Co." prices a booking whose client is Ana Ruiz, a client contact there (js/contacts.js: the link counts only while the
+// client text is the text it was made with; a client contact's company is their first).
+export function cardFor(db, client, b = null) {
+  const all = cards(db), names = [norm(client), ...companyNames(db, b)].filter(Boolean);
+  const named = names.map(c => all.find(k => Array.isArray(k.clients) && k.clients.some(n => norm(n) === c))).find(Boolean) || null;
   return named || defaultCard(db);
+}
+function companyNames(db, b) {
+  if (!db || !isObj(b) || !b.clientId || b.client !== b.clientLinkedAs) return [];
+  const cos = Array.isArray(db.companies) ? db.companies.filter(isObj) : [], co = cos.find(c => c.id === b.clientId);
+  if (co) return [norm(co.name)];
+  const p = (Array.isArray(db.crew) ? db.crew : []).find(x => isObj(x) && x.id === b.clientId && (x.kind === 'client' || x.kind === 'both'));   // (kindOf() in js/contacts.js)
+  const first = p && Array.isArray(p.companies) ? p.companies.map(id => cos.find(c => c.id === id)).find(Boolean) : null;
+  return first ? [norm(first.name)] : [];
 }
 const rowsOf = card => (card && Array.isArray(card.rows) ? card.rows.filter(r => isObj(r) && RATES.what.includes(r.what)) : []);
 // The row a thing is priced by: an item by its own id first, then its category; a person by their role.
@@ -57,7 +68,7 @@ export function personRate(db, client, role) {
 // stay as they were. Pure: `db` is the team's database as the device holds it; `days` the booking's shoot days.
 export function priceLines(db, b, lines, days = 1) {
   if (!db || !b || !Array.isArray(lines)) return lines;
-  const card = cardFor(db, b.client); if (!card) return lines;
+  const card = cardFor(db, b.client, b); if (!card) return lines;
   const byId = (list, id) => (Array.isArray(db[list]) ? db[list].find(x => x && x.id === id) : null);
   const hires = Array.isArray(b.hires) ? b.hires : [];
   let out = lines.map(l => {
@@ -84,7 +95,7 @@ export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(9)),
 // documents are written in (`other`: the card's prices are offered as they are, never converted, so the device says so).
 // → { values: { taxRate, taxLabel }, card, other } or null.
 export function docTerms(db, b, sym = '') {
-  const card = cardFor(db, b && b.client); if (!card) return null;
+  const card = cardFor(db, b && b.client, b); if (!card) return null;
   const tax = amount(card.tax), values = tax == null ? {} : { taxRate: tax, ...(String(card.taxLabel || '').trim() ? { taxLabel: String(card.taxLabel).trim() } : {}) };
   const cur = String(card.currency || '').trim(), mine = String(sym || '').trim(), same = (x, y) => x.toUpperCase() === y.toUpperCase() || (CODES[x] || x.toUpperCase()) === (CODES[y] || y.toUpperCase());
   return { values, card, other: !!cur && !!mine && !same(cur, mine) };
@@ -92,7 +103,7 @@ export function docTerms(db, b, sym = '') {
 const CODES = { '$': 'USD', '£': 'GBP', '€': 'EUR', '¥': 'JPY', '₹': 'INR', 'A$': 'AUD', 'C$': 'CAD', 'NZ$': 'NZD', 'CHF': 'CHF', 'kr': 'SEK' };
 // What a hired person's row on a booking is offered at, from the booking's card: { rate, rateUnit } or null.
 export function hireRate(db, b, role) {
-  const card = cardFor(db, b && b.client); if (!card) return null;
+  const card = cardFor(db, b && b.client, b); if (!card) return null;
   const r = personRateOn(card, role); return r ? { rate: r.amount, rateUnit: r.hourly ? 'hour' : 'day' } : null;
 }
 

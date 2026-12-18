@@ -693,24 +693,30 @@ export function card(el, opts = {}) {
 }
 
 /* -------------------------------------------------- Download everything -------------------------------------------------- */
-const LIST_WORDS = { bookings: 'bookings', crew: 'crew', gear: 'equipment', kits: 'kits', venues: 'venues', insurance: 'insurance policies', logs: 'timecode logs', projectTemplates: 'job types', myRoles: 'crew roles', projects: 'projects', teamTemplates: 'team templates', availability: 'people\'s days', approvals: 'approvals', rateCards: 'rate cards', teamPay: 'pay and running costs', gearWishes: 'gear wish list' }; // (projects, teamTemplates: B4a; availability, approvals: B4b; rate cards: B4c; teamPay, gear wish list: Team Budget)
+const LIST_WORDS = { bookings: 'bookings', crew: 'crew', gear: 'equipment', kits: 'kits', venues: 'venues', insurance: 'insurance policies', logs: 'timecode logs', projectTemplates: 'job types', myRoles: 'crew roles', projects: 'projects', teamTemplates: 'team templates', availability: 'people\'s days', approvals: 'approvals', rateCards: 'rate cards', teamPay: 'pay and running costs', gearWishes: 'gear wish list', crewTeams: 'crew teams', companies: 'companies' }; // (crewTeams, companies: Contacts, 1.8.0; projects, teamTemplates: B4a; availability, approvals: B4b; rate cards: B4c; teamPay, gear wish list: Team Budget)
 const SINGLE_WORDS = { templates: 'checklist templates', billing: 'invoice and quote settings', priceList: 'the price list' };
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
 // team.json: what this member holds, in the shape of a Vdex backup. A list of a page they do not have is left out
 // altogether (an import replaces every list a file carries: a list that is not there is left alone), and so are hours,
 // the calendar link and the business details, which are each person's own.
 function teamJson(team, recs) {
-  const scopes = ['team', ...team.me.pages], data = { version: (team.db && team.db.version) || 1, updatedAt: Date.now() }, carried = [], settings = [];
+  const scopes = ['team', ...team.me.pages, ...(team.can && team.can('clients') ? ['clients'] : [])], data = { version: (team.db && team.db.version) || 1, updatedAt: Date.now() }, carried = [], settings = [];   // (clients: client contacts and companies, where this member sees them: Contacts, 1.8.0)
   for (const [list, kind] of Object.entries(LIST_KIND)) {
-    if (!scopes.includes(scopeOfKind(kind)) || list === 'claims') continue;   // (expense claims are sealed for the claimant and the Money holders: they stay on the Team page, never in this file)
+    if (!scopes.includes(scopeOfKind(kind)) || list === 'claims' || (['crewTeams', 'companies'].includes(list) && !scopes.includes('clients'))) continue;   // (expense claims are sealed for the claimant and the Money holders: they stay on the Team page, never in this file)
     data[list] = []; carried.push(list);
     for (const [rid, body] of recs) {
       if (!rid.startsWith(kind + ':') || !body || typeof body !== 'object') continue;
       const money = MONEY_OF[kind] ? recs.get(MONEY_OF[kind] + ':' + rid.slice(kind.length + 1)) : null;
-      const rec = MONEY_OF[kind] ? joinMoney(kind, body, scopes.includes('money') ? money : null).record : body;
+      const rec = MONEY_OF[kind] ? joinMoney(kind, body, scopes.includes('money') ? money : null, kind === 'crew' && scopes.includes('clients') ? recs.get('cli:' + rid.slice(kind.length + 1)) : undefined).record : body;
       // (an item's value and price an older Vdex kept in its own record, before the team was marked: with Money only, as the page shows them)
       if (kind === 'gear' && rec !== body && scopes.includes('money') && !(recs.get('team:main') || {}).gearVals) for (const f of MONEY_SPLIT.gear.fields) if (Object.prototype.hasOwnProperty.call(body, f) && !(money && Object.prototype.hasOwnProperty.call(money, f))) rec[f] = body[f];
       data[list].push(rec);
+    }
+    // A client alone has no crew card: their client part, with their money (Contacts, 1.8.0; split.js join).
+    if (kind === 'crew' && scopes.includes('clients')) for (const [rid, body] of recs) {
+      if (!rid.startsWith('cli:') || !body || typeof body !== 'object' || recs.get('crew:' + rid.slice(4))) continue;
+      const rec = joinMoney('crew', null, scopes.includes('money') ? recs.get(MONEY_OF.crew + ':' + rid.slice(4)) : null, body).record;
+      if (rec) data[list].push(rec);
     }
   }
   for (const [field, rid] of Object.entries(SINGLE_KIND)) { if (field === 'profile') continue; const body = recs.get(rid); if (body && typeof body === 'object' && scopes.includes(scopeOfKind(rid.split(':')[0]))) { data[field] = body; settings.push(field); } }
