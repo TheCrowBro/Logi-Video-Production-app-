@@ -92,7 +92,7 @@ const salaried = (db, crewId, iso) => !!crewId && pays(db).some(p => (p.type ===
 export function crewOn(db, b) {
   const out = [], days = daysOf(b);
   const push = (key, crewId, who, rate, n) => {
-    const r = rate || cardRate(db, b.client, who.role) || null, sal = salaried(db, crewId, b.date);
+    const r = rate || cardRate(db, b.client, who.role, b) || null, sal = salaried(db, crewId, b.date);
     const cost = !r || sal ? 0 : r2(r.amount * n * (r.hourly ? hours() : 1));
     out.push({ key, crewId, name: who.name || 'Someone', role: who.role || '', days: n, rate: r ? r.amount : null, hourly: !!(r && r.hourly), cost, salaried: sal, priced: !!r });
   };

@@ -50,14 +50,15 @@ export function rowFor(card, { role, gearId, category } = {}) {
   return null;
 }
 // → { amount, unit, card, row } for one unit of a thing on a booking's card, or null where the card has no such rate.
-export function rateFor(db, client, thing, unit = 'day') {
-  const card = cardFor(db, client), row = card && rowFor(card, thing), n = row ? amount(row[unit]) : null;
+// `b`: the booking, so a card that names the company its client was linked from is found (cardFor), as on its quote.
+export function rateFor(db, client, thing, unit = 'day', b = null) {
+  const card = cardFor(db, client, b), row = card && rowFor(card, thing), n = row ? amount(row[unit]) : null;
   return n == null ? null : { amount: n, unit, card, row };
 }
 // The line a person's role is offered at: the card's day rate (or, with none, its hour rate for a standard day).
-export function personRate(db, client, role) {
-  const day = rateFor(db, client, { role }, 'day'); if (day) return { amount: day.amount, hourly: false, card: day.card };
-  const hour = rateFor(db, client, { role }, 'hour'); return hour ? { amount: hour.amount, hourly: true, card: hour.card } : null;
+export function personRate(db, client, role, b = null) {
+  const day = rateFor(db, client, { role }, 'day', b); if (day) return { amount: day.amount, hourly: false, card: day.card };
+  const hour = rateFor(db, client, { role }, 'hour', b); return hour ? { amount: hour.amount, hourly: true, card: hour.card } : null;
 }
 
 /* --------------------------------------- lines on a quote or an invoice --------------------------------------- */

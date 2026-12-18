@@ -1,7 +1,8 @@
 // Contacts in the team version (Vdex for Organisations; the owner's decision 6), what this branch can do of it:
-//  1. split('crew') moves a client's billing address and tax number into the money part with the rate, and join() puts
-//     them back; found in the core, they are dropped and named as money;
-//  2. the shapes: cmoney takes the billing details and nothing unknown; crew takes kind, job title and the two id
+//  1. split('crew') moves a client's billing address and tax number into the client part with their kind (the clients
+//     key, never the Money key: work/org, contacts design §16), the rate into the money part, and join() puts them back;
+//     found in the core, they are dropped and named;
+//  2. the shapes: cmoney takes the rate and nothing else (no billing details); crew takes kind, job title and the two id
 //     lists; a booking takes its client link and a stakeholder row's contact link;
 //  3. in a shown team whose can() does not answer 'clients': clientsShown() is false; Contacts lists no pure client, no
 //     kind row, no client fields or badge, and someone who is crew and client shows as crew; their form has no kind,
@@ -33,17 +34,17 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     const p = sp.split('crew', rec), back = sp.join('crew', p.core, p.money, p.client), planted = sp.join('crew', { ...p.core, taxNumber: 'X' }, p.money);
     return {
       core: p.core, money: p.money, client: p.client, back: back.record, planted: planted.dropped,
-      cm: sh.check('cmoney', p.money).ok, cmBad: sh.check('cmoney', { ...p.money, other: 1 }).ok, crewOk: sh.check('crew', p.core).ok,
+      cm: sh.check('cmoney', p.money).ok, cmBad: sh.check('cmoney', { ...p.money, other: 1 }).ok, cmBill: sh.check('cmoney', { ...p.money, billingAddress: 'x' }).ok, cliOk: sh.check('cli', p.client).ok, crewOk: sh.check('crew', p.core).ok,
       crewBad: sh.check('crew', { ...p.core, companies: 'co1' }).ok,
       bk: sh.check('booking', { id: 'b', date: '2026-12-01', client: 'Harbour', clientId: 'co1', clientLinkedAs: 'Harbour', stakeholders: [{ name: 'Ana', contactId: 'p1', linkedAs: 'Ana' }] }).ok,
       bkNull: sh.check('booking', { id: 'b', date: '2026-12-01', clientId: null }).ok,
       bkBad: sh.check('booking', { id: 'b', date: '2026-12-01', clientId: 5 }).ok,
     };
   });
-  ok('1. split: the billing address and tax number go to the money part with the rate', r.money.billingAddress === '12 Dock Road\nPortside' && r.money.taxNumber === 'GB1' && r.money.rate === 300 && !('billingAddress' in r.core) && !('taxNumber' in r.core) && r.client.kind === 'both' && !('kind' in r.core), JSON.stringify(r.core)); // (work/org: kind, job title and companies go to the client part, cli:)
+  ok('1. split: the billing address and tax number go to the client part with the kind (the clients key), the rate to the money part', r.client.billingAddress === '12 Dock Road\nPortside' && r.client.taxNumber === 'GB1' && r.client.kind === 'both' && r.money.rate === 300 && !('billingAddress' in r.money) && !('taxNumber' in r.money) && !('billingAddress' in r.core) && !('taxNumber' in r.core) && !('kind' in r.core), JSON.stringify([r.core, r.client, r.money]));
   ok('1. join puts them back', r.back.billingAddress === '12 Dock Road\nPortside' && r.back.taxNumber === 'GB1' && r.back.kind === 'both' && r.back.jobTitle === 'Lead');
   ok('1. a tax number planted in the core is dropped and named', r.planted.includes('taxNumber'), JSON.stringify(r.planted));
-  ok('2. cmoney takes the billing details, and nothing unknown', r.cm && !r.cmBad);
+  ok('2. cmoney takes the rate and nothing unknown, never the billing details; the client part takes them', r.cm && !r.cmBad && !r.cmBill && r.cliOk);
   ok('2. crew takes kind, job title, companies and crew teams (as id lists)', r.crewOk && !r.crewBad);
   ok('2. a booking takes its client link and a row\'s contact link', r.bk && r.bkNull && !r.bkBad);
 

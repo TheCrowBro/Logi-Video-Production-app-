@@ -27,6 +27,7 @@ import * as files from './files.js';
 import { join as joinMoney } from './split.js';
 import { blindOf } from './keys.js';
 import { BILLING, KEEP, LIMITS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, ROOM_GENERAL, roomOfBooking, scopeOfKind, scopeOfRoom } from './proto.js';
+import { BILLING_FIELDS } from './proto.js';   // (a client's billing details: with Money only, Contacts)
 import { zipWriter, zipSize, planParts, safeName } from '../zip-write.js';
 import { dayOfRoom } from './proto.js';   // (B5b: a booking's shoot days' rooms go with it)
 import * as unit from './unit.js';
@@ -699,6 +700,8 @@ const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) 
 // team.json: what this member holds, in the shape of a Vdex backup. A list of a page they do not have is left out
 // altogether (an import replaces every list a file carries: a list that is not there is left alone), and so are hours,
 // the calendar link and the business details, which are each person's own.
+// A client's billing address and tax number go into the file only with Money, as they show (proto.js BILLING_FIELDS).
+const unbilled = (kind, rec, body, scopes) => { if (scopes.includes('money') || !Object.prototype.hasOwnProperty.call(BILLING_FIELDS, kind) || !BILLING_FIELDS[kind].some(f => Object.prototype.hasOwnProperty.call(rec, f))) return rec; const out = rec === body ? { ...rec } : rec; for (const f of BILLING_FIELDS[kind]) delete out[f]; return out; };
 function teamJson(team, recs) {
   const scopes = ['team', ...team.me.pages, ...(team.can && team.can('clients') ? ['clients'] : [])], data = { version: (team.db && team.db.version) || 1, updatedAt: Date.now() }, carried = [], settings = [];   // (clients: client contacts and companies, where this member sees them: Contacts, 1.8.0)
   for (const [list, kind] of Object.entries(LIST_KIND)) {
@@ -710,13 +713,13 @@ function teamJson(team, recs) {
       const rec = MONEY_OF[kind] ? joinMoney(kind, body, scopes.includes('money') ? money : null, kind === 'crew' && scopes.includes('clients') ? recs.get('cli:' + rid.slice(kind.length + 1)) : undefined).record : body;
       // (an item's value and price an older Vdex kept in its own record, before the team was marked: with Money only, as the page shows them)
       if (kind === 'gear' && rec !== body && scopes.includes('money') && !(recs.get('team:main') || {}).gearVals) for (const f of MONEY_SPLIT.gear.fields) if (Object.prototype.hasOwnProperty.call(body, f) && !(money && Object.prototype.hasOwnProperty.call(money, f))) rec[f] = body[f];
-      data[list].push(rec);
+      data[list].push(unbilled(kind, rec, body, scopes));
     }
     // A client alone has no crew card: their client part, with their money (Contacts, 1.8.0; split.js join).
     if (kind === 'crew' && scopes.includes('clients')) for (const [rid, body] of recs) {
       if (!rid.startsWith('cli:') || !body || typeof body !== 'object' || recs.get('crew:' + rid.slice(4))) continue;
       const rec = joinMoney('crew', null, scopes.includes('money') ? recs.get(MONEY_OF.crew + ':' + rid.slice(4)) : null, body).record;
-      if (rec) data[list].push(rec);
+      if (rec) data[list].push(unbilled(kind, rec, body, scopes));
     }
   }
   for (const [field, rid] of Object.entries(SINGLE_KIND)) { if (field === 'profile') continue; const body = recs.get(rid); if (body && typeof body === 'object' && scopes.includes(scopeOfKind(rid.split(':')[0]))) { data[field] = body; settings.push(field); } }

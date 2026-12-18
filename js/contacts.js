@@ -443,7 +443,10 @@ export const openClient = r => import('./search.js').then(m => m.openRecord(r.co
 //
 // The booking's form: the Client box with its list, picker and offer (where clients are shown), stakeholders from
 // Contacts, and "Add a crew team" above Crew. At the save, the company or client the box offered is made first, then
-// the booking is saved linked to it; a stakeholder row stays linked while it keeps the name it was picked with.
+// the booking is saved linked to it; a stakeholder row stays linked while it keeps the name it was picked with. The
+// form's own save is given that step (`apply`, its third argument) to take once the booking is really saved: a save
+// that asks first (a team's double-booking check) and is then changed or given up makes no contact.
+// (A save that takes no third argument has the step taken before it.)
 export function bookingForm(b, o) {
   const st = clientsShown() ? clientState(b) : null, teamsOn = groupsShown() && teams().length > 0, fields = [];
   for (let f of o.fields) {
@@ -458,9 +461,14 @@ export function bookingForm(b, o) {
   return { ...o, fields, onSave: v => {
     delete v._teams;
     if (Array.isArray(v.stakeholders)) v.stakeholders = keepRowLinks(v.stakeholders);
-    if (st) { if (st.as) store.update(d => applyClient(d, v, st)); else applyClient(D(), v, st); }
-    if (st && st.made) toast(`${String(v.client).trim()} is in your ${st.made === 'company' ? 'companies' : 'clients'}`);
-    return o.onSave(v);
+    let done = false;
+    const apply = () => {
+      if (done || !st) return; done = true;
+      if (st.as) store.update(d => applyClient(d, v, st)); else applyClient(D(), v, st);
+      if (st.made) toast(`${String(v.client).trim()} is in your ${st.made === 'company' ? 'companies' : 'clients'}`);
+    };
+    if (o.onSave.length < 3) apply();
+    return o.onSave(v, undefined, apply);
   } };
 }
 // The booking page's hero line for its client. Found on Contacts: a button to their card there. A name that is nobody

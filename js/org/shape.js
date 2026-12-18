@@ -104,7 +104,7 @@ const KIND = {
   chk: kind({}),
   // A person's emergency contact (emergencyName, emergencyPhone) is PRIVATE (proto.js): split.js never sends it.
   // Contacts (1.8.0): kind is 'client' or 'both' (absent: crew); the groups a person is in are lists of ids.
-  crew: kind({ id, name: line, role: line, phone: line, email: line, link: line, notes: text, shared, kind: str(20), jobTitle: line, companies: ids(), crewTeams: ids(), updatedAt: stamp }, ['id']),
+  crew: kind({ id, name: line, role: line, phone: line, email: line, link: line, notes: text, shared, kind: str(20), jobTitle: line, companies: ids(), crewTeams: ids(), billingAddress: text, taxNumber: line, updatedAt: stamp }, ['id']),
   gear: kind({ id, name: line, category: line, value: num, serial: line, qty: num, notes: text, location: line, purchased: date, warranty: date, firmware: line, serviceEvery: num, description: text,
     log: rows({ date, kind: line, cost: num, note: text, by: line, bookingId: line, photo: or(nil, obj({ thumb: str(16000), room: line, msg: line })), signed }), shared, updatedAt: stamp,
     // Check-out (B3a, idea 1: js/org/checkout.js): the label's code, who has it now, and each check-out and check-in signed.
@@ -129,7 +129,7 @@ const KIND = {
   // The money parts hold the fields of MONEY_SPLIT and nothing else: what is not money has no place under the Money key.
   bmoney: kind({ quote: doc, invoice: doc, quoteGoneAt: stamp, invoiceGoneAt: stamp, budget: or(nil, obj({ lines: rows({ desc: text, cat: line, unit: line, qty: num, rate: num, actual: num, supplier: line, note: text }), updatedAt: stamp })),
     rows: only(Object.fromEntries(Object.entries(MONEY_SPLIT.booking.rows).map(([list, fields]) => [list, moneyRows(fields)]))), updatedAt: stamp }, [], true),
-  cmoney: kind({ rate: num, rateUnit: str(20), billingAddress: text, taxNumber: line, updatedAt: stamp }, [], true),
+  cmoney: kind({ rate: num, rateUnit: str(20), updatedAt: stamp }, [], true),
   gmoney: kind({ value: num, price: num, rows: only({ log: moneyRows(['cost']) }), updatedAt: stamp }, [], true), // (B3, idea 15; value and price: VALUE_READS)
 };
 // Rules a table cannot say.
@@ -232,10 +232,9 @@ Object.assign(KIND.team.fields, { lock: v => lockOf(v) !== null });
 Object.assign(KIND.dev.fields, { lock: or(nil, obj({ box: map(str(1024), LOCK.boxes) }, ['box'])) });
 
 // Contacts (1.8.0; contacts design §6.3): what makes a person a client (cli:<crew id>, the clients scope): their kind,
-// job title and companies, and for a client alone everything of theirs a crew card holds but their money; a crew team
-// (cteam:, the Crew page's key); a client company (comp:, the clients scope) and its billing details (compmoney:, Money).
-// Kept apart for a clean merge.
+// job title, companies, billing address and tax number, and for a client alone everything of theirs a crew card holds but
+// their rate; a crew team (cteam:, the Crew page's key); a client company with its billing details (comp:, the clients
+// scope; proto.js BILLING_FIELDS). Kept apart for a clean merge.
 KIND.cli = kind({ ...KIND.crew.fields }, ['id']);
 KIND.cteam = kind({ id, name: line, notes: text, updatedAt: stamp }, ['id']);
-KIND.comp = kind({ id, name: line, phone: line, email: line, website: line, notes: text, updatedAt: stamp }, ['id']);
-KIND.compmoney = kind({ billingAddress: text, taxNumber: line, updatedAt: stamp }, [], true);
+KIND.comp = kind({ id, name: line, phone: line, email: line, website: line, billingAddress: text, taxNumber: line, notes: text, updatedAt: stamp }, ['id']);

@@ -35,7 +35,7 @@ import { merge3, MergeError } from './merge3.js';
 import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
 import { verify as verifySig } from './keys.js'; // a check-out's own signature (B3a)
 import { LOCK, lockOf, lockRule, lockAt } from './proto.js'; // the enforced device lock (B5d, idea 11)
-import { CLIENTS, CLIENT_SPLIT } from './proto.js'; // client contacts and companies (Contacts, 1.8.0)
+import { CLIENTS, CLIENT_SPLIT, BILLING_FIELDS } from './proto.js'; // client contacts and companies (Contacts, 1.8.0)
 import { lockShut } from './proto.js'; // (closed on this device: nothing comes or goes, B5d review)
 // A device's sealed word on its lock rides along when it renames itself (B5d).
 const lockKept = x => { const l = (x.devs.get(x.me.did) || {}).lock; return l && typeof l === 'object' ? { lock: l } : {}; };
@@ -53,6 +53,17 @@ const ringIn = kept => Object.fromEntries(Object.entries(kept || {}).map(([s, r]
 const MONEY_OF = Object.fromEntries(Object.entries(MONEY_SPLIT).map(([kind, r]) => [kind, r.into]));
 // Contacts (1.8.0): a person's client part, and the lists kept only where the clients scope is (contacts design §6.3).
 const CLIENT_INTO = CLIENT_SPLIT.crew.into, GROUP_LISTS = ['crewTeams', 'companies'];
+// A client's billing details, as a device without Money writes them: exactly as the part it holds (`was`) has them,
+// whatever a form wrote (proto.js BILLING_FIELDS). `part`: the part as written (null: none); `base`: what a part made
+// only to keep them starts from.
+const billed = (part, was, fields, base) => {
+  const keep = fields.filter(f => !!was && has(was, f));
+  if (!part && !keep.length) return part;
+  const out = { ...(part || base) };
+  for (const f of fields) delete out[f];
+  for (const f of keep) out[f] = was[f];
+  return out;
+};
 // Every admin's and member's device of the team reads an item's money part (GEAR_READS; B3, idea 15)?
 const gearReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= GEAR_READS));
 // …and an item's value and price in its money part (VALUE_READS; an owner's decision: equipment values for admins and Money only)?
@@ -540,6 +551,9 @@ function changed(x, t) {
   // A record that is not there, nor waits to be sent, is not deleted: nothing is (a client alone has no crew card).
   const put = (rid, kind, body) => { if (body === null && !x.ridKey.has(rid) && !x.local.has(rid)) return; note(rid, kind, body); };
   const clients = scopes.includes(CLIENTS) && !!x.ring[CLIENTS];   // (a person's client part, companies: Contacts, 1.8.0)
+  // The scopes whose newest key is on this device: what it cannot open yet (a key that has not come), it cannot have
+  // seen, so a booking's links into it are put back as they were (split.js foreign), not saved as the form had them.
+  const keyed = scopes.filter(s => { const r = x.ring[s], at = x.state && x.state.scopes && x.state.scopes[s]; return !!r && !!at && !!r.keys[at.e]; });
   for (const [list, kind] of Object.entries(LIST_KIND)) {
     const scope = KINDS[kind], arr = Array.isArray(d[list]) ? d[list] : (d[list] = []), may = mayWriteKind(role, kind), into = MONEY_OF[kind], seen = new Set();
     if (!scopes.includes(scope) || !x.ring[scope]) { if (arr.length) back = true; continue; } // a page this member lacks (or has no key for yet) stays empty
@@ -557,7 +571,7 @@ function changed(x, t) {
       if (kind === 'claim' && ((rec.mid !== x.mid() && role !== 'admin') || !rec.id.startsWith(rec.mid + '.'))) { back = refused = true; continue; }   // (a claim is its claimant's, or an admin's to mark paid: Team Budget)
       if (kind === 'appr' && TB.approve.includes(rec.what) && !budgetReady(x)) { back = true; continue; }   // (an approval an older Vdex would refuse: Team Budget)   // (a claim is its claimant's, or an admin's to mark paid: Team Budget)
       if (kind === 'booking' && x.apprGate) { const fixed = x.apprGate(rec, x.raw.has(rid) ? JSON.parse(x.raw.get(rid)) : null); if (fixed) { arr[i] = rec = fixed; raw = JSON.stringify(rec); back = true; } }   // (a stage that needs approval: B4b, js/org/approvals.js)
-      if (has(FOREIGN, kind) && x.raw.has(rid)) { const fixed = foreign(kind, rec, JSON.parse(x.raw.get(rid)), scopes); if (JSON.stringify(fixed) !== raw) { arr[i] = rec = fixed; raw = JSON.stringify(rec); } }
+      if (has(FOREIGN, kind) && x.raw.has(rid)) { const fixed = foreign(kind, rec, JSON.parse(x.raw.get(rid)), keyed); if (JSON.stringify(fixed) !== raw) { arr[i] = rec = fixed; raw = JSON.stringify(rec); } }
       const parts = into ? split(kind, rec) : { core: rec, money: null };
       if (into === 'gmoney' && (!money || !gearReady(x)) && !x.ridKey.has(into + ':' + rec.id) && !x.local.has(into + ':' + rec.id)) parts.core = keepRows(kind, parts.core, effOf(x, rid)); // (costs an older Vdex kept in the item's record stay there until they can be moved: sync.js assemble, B3)
       // An item's value and price stay in its own record until the team is marked (team:main gearVals) or this device,
@@ -571,11 +585,12 @@ function changed(x, t) {
       if (kind === 'crew') {
         // A person's client part (CLIENT_SPLIT): written only by a device that holds the clients key. Without it, a client
         // alone is not written at all (put back as it was), and client fields on anyone else are none of its to send.
+        // Their billing details: as they were, on a device without Money (BILLING_FIELDS).
         const crid = CLIENT_INTO + ':' + rec.id;
         if (!clients) { if (parts.client) back = true; if (parts.core === null) { back = true; continue; } }
-        else put(crid, CLIENT_INTO, parts.client);
+        else put(crid, CLIENT_INTO, money ? parts.client : billed(parts.client, effOf(x, crid), BILLING_FIELDS.crew, { id: rec.id }));
         put(rid, kind, parts.core);
-      } else note(rid, kind, parts.core);
+      } else note(rid, kind, !money && has(BILLING_FIELDS, kind) ? billed(parts.core, effOf(x, rid), BILLING_FIELDS[kind], {}) : parts.core);   // (a company's billing details, likewise)
       if (into) { const mrid = into + ':' + rec.id; if (!money || (into === 'gmoney' && !gearReady(x) && !x.ridKey.has(mrid))) { if (parts.money) back = true; } else if (parts.money || x.ridKey.has(mrid) || x.local.has(mrid)) note(mrid, into, parts.money || {}); }   // (an item's costs: only once every device reads them, B3)
       x.raw.set(rid, raw);
     }

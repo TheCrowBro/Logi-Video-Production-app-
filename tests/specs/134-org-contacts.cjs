@@ -47,7 +47,8 @@ async function partA() {
     ok('A. scopesFor: a member with Contacts holds clients, one without does not; an admin holds every scope; a guest given Contacts and a freelancer never do',
       proto.scopesFor('member', ['bookings', 'crew']).includes('clients') && !proto.scopesFor('member', ['bookings', 'gear']).includes('clients') && J(proto.scopesFor('admin', [])) === J(proto.SCOPES)
       && !proto.scopesFor('guest', ['crew', 'bookings']).includes('clients') && !proto.scopesFor('freelancer', [], true).includes('clients'), J([proto.scopesFor('member', ['crew']), proto.scopesFor('guest', ['crew'])]));
-    ok('A. a client contact and a company are client records (clients scope); a crew team is under Contacts\' crew key; a company\'s billing details are money', proto.scopeOfKind('cli') === 'clients' && proto.scopeOfKind('comp') === 'clients' && proto.scopeOfKind('cteam') === 'crew' && proto.scopeOfKind('compmoney') === 'money' && proto.LIST_KIND.companies === 'comp' && proto.LIST_KIND.crewTeams === 'cteam' && J(proto.MONEY_SPLIT.comp.fields) === J(['billingAddress', 'taxNumber']));
+    ok('A. a client contact and a company are client records (clients scope); a crew team is under Contacts\' crew key', proto.scopeOfKind('cli') === 'clients' && proto.scopeOfKind('comp') === 'clients' && proto.scopeOfKind('cteam') === 'crew' && proto.LIST_KIND.companies === 'comp' && proto.LIST_KIND.crewTeams === 'cteam');
+    ok('A. a client\'s billing address and tax number are client data, sealed with the clients key, never the Money key: no money part holds them', !('compmoney' in proto.KINDS) && !proto.MONEY_SPLIT.comp && !proto.MONEY_SPLIT.crew.fields.includes('billingAddress') && !proto.MONEY_SPLIT.crew.fields.includes('taxNumber') && ['billingAddress', 'taxNumber'].every(f => proto.CLIENT_SPLIT.crew.fields.includes(f)) && J(proto.BILLING_FIELDS.comp) === J(['billingAddress', 'taxNumber']), J([proto.MONEY_SPLIT.crew, proto.CLIENT_SPLIT.crew]));
     ok('A. the Contacts page is called Contacts in member page lists and key notices', proto.PAGE_LABEL.crew === 'Contacts' && proto.scopeLabel('clients') === 'client contacts' && proto.scopeLabel('crew') === 'Contacts');
 
     await org.trialClear('ada.cts@example.com'); const ada = await org.person('ada.cts@example.com'); await ada.signIn('start');
@@ -57,17 +58,18 @@ async function partA() {
     const nm = await joinAs(org, ada, 'nm.cts@example.com', ['bookings', 'gear']);
     const gi = await joinAs(org, ada, 'gi.cts@example.com', ['crew', 'bookings'], { role: 'guest', until: org.now() + 3 * DAY });
     const fr = await joinAs(org, ada, 'fr.cts@example.com', [], { role: 'freelancer' });
+    const bm = await joinAs(org, ada, 'bm.cts@example.com', ['bookings', 'money']);
     ok('A. the member with Contacts is given the clients key; the member without Contacts, the guest given Contacts and the freelancer are not',
       !!mo.ring.clients && !nm.ring.clients && !gi.ring.clients && !!gi.ring.crew && !fr.ring.clients && log.scopesOf(mo.state, mo.did).includes('clients') && !log.scopesOf(gi.state, gi.did).includes('clients'), J([Object.keys(mo.ring), Object.keys(nm.ring), Object.keys(gi.ring), Object.keys(fr.ring)]));
 
     await ada.push('crew:c1', { id: 'c1', name: 'Sam Rivera', role: 'Sound' });
     await ada.push('cli:c1', { id: 'c1', kind: 'both', jobTitle: 'Producer', companies: ['co1'] });
-    await ada.push('cli:p9', { id: 'p9', name: 'CLIENT-SECRET Ana Ortiz', kind: 'client', phone: '+1 555 0199', companies: ['co1'] });
-    await ada.push('comp:co1', { id: 'co1', name: 'CLIENT-SECRET Harbour Co' });
-    await ada.push('compmoney:co1', { billingAddress: '1 Quay St', taxNumber: 'GB123' });
+    await ada.push('cli:p9', { id: 'p9', name: 'CLIENT-SECRET Ana Ortiz', kind: 'client', phone: '+1 555 0199', companies: ['co1'], billingAddress: 'BILL-SECRET 9 Lane', taxNumber: 'BILL-SECRET GB9' });
+    await ada.push('cmoney:p9', { rate: 400, rateUnit: 'day' });
+    await ada.push('comp:co1', { id: 'co1', name: 'CLIENT-SECRET Harbour Co', billingAddress: 'BILL-SECRET 1 Quay St', taxNumber: 'BILL-SECRET GB123' });
     await ada.push('cteam:t1', { id: 't1', name: 'Camera team' });
     await ada.push('booking:b1', { id: 'b1', date: '2027-01-05', title: 'Harbour', client: 'Ana Ortiz', clientId: 'p9', clientLinkedAs: 'Ana Ortiz', crew: ['c1'] });
-    for (const p of [mo, nm, gi, fr]) { p.recs = {}; p.cursor = ''; await p.sync(); }
+    for (const p of [mo, nm, gi, fr, bm]) { p.recs = {}; p.cursor = ''; await p.sync(); }
     const scopes = p => [...new Set(Object.values(p.recs).map(x => x.s))].sort().join(',');
     ok('A. a pull gives the member with Contacts the client records', /clients/.test(scopes(mo)), scopes(mo));
     let opened = null; for (const rec of Object.values(mo.recs)) if (rec.s === 'clients') { const inner = await mo.openRec(rec); if (inner.rid === 'cli:p9') opened = inner.body; }
@@ -77,6 +79,8 @@ async function partA() {
     ok('A. the freelancer is sent no record at all', fr.last && fr.last.recs.length === 0, scopes(fr));
     let leaked = false; for (const p of [gi, nm, fr]) for (const rec of Object.values(p.recs)) { try { const inner = await p.openRec(rec); if (/CLIENT-SECRET/.test(JSON.stringify(inner.body))) leaked = true; } catch { /* not theirs to open */ } }
     ok('A. nothing a guest, freelancer or member without Contacts holds opens to client data', !leaked);
+    let billed = false, moneyOpened = 0; for (const rec of Object.values(bm.recs)) { try { const inner = await bm.openRec(rec); if (rec.s === 'money') moneyOpened++; if (/BILL-SECRET|CLIENT-SECRET/.test(JSON.stringify(inner.body))) billed = true; } catch { /* not theirs to open */ } }
+    ok('A. a member with Bookings and Money but without Contacts opens the client\'s rate (Money) and no record that holds a billing address or tax number', moneyOpened > 0 && !billed && !/clients/.test(scopes(bm)), J([moneyOpened, scopes(bm)]));
     const g = await gi.push('cli:p9', { id: 'p9', name: 'Guest was here', kind: 'client' }).catch(e => ({ thrown: String(e && e.message || e) }));
     ok('A. a guest cannot write a client record (no key to seal it with, and the server takes nothing from a guest)', !!g.thrown || (g.result && !g.result.ok), J(g));
 
@@ -115,7 +119,7 @@ async function partB() {
     // ---- split, join and foreign
     const s = await S(async () => {
       const [sp, sh] = await Promise.all([import('./js/org/split.js'), import('./js/org/shape.js')]);
-      const client = { id: 'p9', name: 'Ana Ortiz', kind: 'client', jobTitle: 'Producer', companies: ['co1'], phone: '1', billingAddress: '1 Quay St', taxNumber: 'GB1', updatedAt: 5 };
+      const client = { id: 'p9', name: 'Ana Ortiz', kind: 'client', jobTitle: 'Producer', companies: ['co1'], phone: '1', billingAddress: '1 Quay St', taxNumber: 'GB1', rate: 300, rateUnit: 'day', updatedAt: 5 };
       const both = { id: 'p2', name: 'Rae', role: 'Director', kind: 'both', jobTitle: 'CD', companies: ['co1'], crewTeams: ['t1'], rate: 500, rateUnit: 'day', updatedAt: 6 };
       const crew = { id: 'p3', name: 'Sam', role: 'Sound', updatedAt: 1 };
       const pc = sp.split('crew', client), pb = sp.split('crew', both), pk = sp.split('crew', crew);
@@ -127,11 +131,11 @@ async function partB() {
         planted: sp.join('crew', { ...pb.core, kind: 'client', jobTitle: 'x' }, null).dropped, cliOk: sh.check('cli', pc.client).ok && sh.check('cli', pb.client).ok, noCli, withCli,
       };
     });
-    ok('B. split: a client alone has no crew record; their whole card goes to the client part, their billing details to money', s.pc.core === null && s.pc.client.name === 'Ana Ortiz' && s.pc.client.kind === 'client' && !('billingAddress' in s.pc.client) && s.pc.money.billingAddress === '1 Quay St' && s.pc.money.taxNumber === 'GB1', J(s.pc));
+    ok('B. split: a client alone has no crew record; their whole card, billing details too, goes to the client part (clients key), their rate to money', s.pc.core === null && s.pc.client.name === 'Ana Ortiz' && s.pc.client.kind === 'client' && s.pc.client.billingAddress === '1 Quay St' && s.pc.client.taxNumber === 'GB1' && !('rate' in s.pc.client) && J(s.pc.money) === J({ rate: 300, rateUnit: 'day' }), J(s.pc));
     ok('B. split: crew and client keeps a crew record without kind, job title or companies; those go to the client part; crew teams stay with crew', s.pb.core && !('kind' in s.pb.core) && !('jobTitle' in s.pb.core) && !('companies' in s.pb.core) && J(s.pb.core.crewTeams) === '["t1"]' && s.pb.client.kind === 'both' && s.pb.client.jobTitle === 'CD' && s.pb.money.rate === 500, J(s.pb));
     ok('B. split: crew alone has no client part', s.pk.client === null && s.pk.core.name === 'Sam', J(s.pk));
     const sorted = o => Object.fromEntries(Object.entries(o || {}).sort(([a], [b]) => (a < b ? -1 : 1)));
-    ok('B. join puts each together again, and the parts pass their shapes', J(sorted(s.backC)) === J(sorted({ id: 'p9', name: 'Ana Ortiz', kind: 'client', jobTitle: 'Producer', companies: ['co1'], phone: '1', billingAddress: '1 Quay St', taxNumber: 'GB1', updatedAt: 5 })) && s.backB.kind === 'both' && s.backB.jobTitle === 'CD' && s.backB.rate === 500 && s.cliOk, J([s.backC, s.backB]));
+    ok('B. join puts each together again, and the parts pass their shapes', J(sorted(s.backC)) === J(sorted({ id: 'p9', name: 'Ana Ortiz', kind: 'client', jobTitle: 'Producer', companies: ['co1'], phone: '1', billingAddress: '1 Quay St', taxNumber: 'GB1', rate: 300, rateUnit: 'day', updatedAt: 5 })) && s.backB.kind === 'both' && s.backB.jobTitle === 'CD' && s.backB.rate === 500 && s.cliOk, J([s.backC, s.backB]));
     ok('B. without the clients key: crew and client shows as crew, a client alone not at all, and client fields planted in a crew record are dropped and named', !('kind' in s.viewB) && s.viewB.role === 'Director' && s.viewC === null && s.planted.includes('kind') && s.planted.includes('jobTitle'), J([s.viewB, s.viewC, s.planted]));
     ok('B. a booking saved by a device without the clients key keeps its client link', s.noCli.clientId === 'co1' && s.noCli.clientLinkedAs === 'Harbour Co' && s.noCli.date === '2027-01-06', J(s.noCli));
     ok('B. …and its stakeholder rows\' links by name: Ana keeps hers, a link the device planted is dropped, a new row has none', J(s.noCli.stakeholders) === J([{ name: 'Bo' }, { name: 'Ana Ortiz', phone: '2', contactId: 'p9', linkedAs: 'Ana Ortiz' }, { name: 'Cy' }]), J(s.noCli.stakeholders));
@@ -154,10 +158,16 @@ async function partB() {
       const b = { id: 'b1', date: '2027-01-05', title: 'Harbour', client: 'Ana Ortiz', clientId: 'p9', clientLinkedAs: 'Ana Ortiz', stakeholders: [{ name: 'Ana Ortiz', contactId: 'p9', linkedAs: 'Ana Ortiz', phone: '1' }], crew: ['c1'] };
       const out = shares.shareOf(b, { crew: id => (id === 'c1' ? { name: 'Sam', role: 'Sound' } : null), team: 'Harbour Films' });
       const db = { companies: [{ id: 'co1', name: 'Harbour Co' }], crew: [{ id: 'p9', name: 'Ana Ortiz', kind: 'client', companies: ['co1'] }], rateCards: [{ id: 'd', name: 'Standard', isDefault: true, rows: [] }, { id: 'h', name: 'Harbour rates', clients: ['Harbour Co'], rows: [] }] };
-      return { out, json: JSON.stringify(out), byCo: rates.cardFor(db, 'Ana Ortiz', b).id, unlinked: rates.cardFor(db, 'Ana Ortiz', { ...b, client: 'Ana O.' }).id, plain: rates.cardFor(db, 'Ana Ortiz').id };
+      // Team Budget's people cost prices a crew member from the same card as the quote and the hire rows (the company's)
+      const tb = await import('./js/org/tbudget.js');
+      const db2 = { ...db, crew: [...db.crew, { id: 'c1', name: 'Sam', role: 'Gaffer' }], rateCards: [{ id: 'd', name: 'Standard', isDefault: true, rows: [{ id: 'r', what: 'role', ref: 'Gaffer', day: 100 }] }, { id: 'h', name: 'Harbour rates', clients: ['Harbour Co'], rows: [{ id: 'r', what: 'role', ref: 'Gaffer', day: 300 }] }] };
+      const on = tb.crewOn(db2, { ...b, crew: ['c1'] });
+      return { out, json: JSON.stringify(out), byCo: rates.cardFor(db, 'Ana Ortiz', b).id, unlinked: rates.cardFor(db, 'Ana Ortiz', { ...b, client: 'Ana O.' }).id, plain: rates.cardFor(db, 'Ana Ortiz').id,
+        hire: rates.hireRate(db2, b, 'Gaffer'), person: rates.personRate(db2, b.client, 'Gaffer', b), budget: on.map(x => x.rate), budgetUnlinked: tb.crewOn(db2, { ...b, client: 'Ana O.', crew: ['c1'] }).map(x => x.rate) };
     });
     ok('B. a freelancer\'s share of a booking carries the client\'s name only: no client id, no link, no stakeholder contact', sh.out.client === 'Ana Ortiz' && !/clientId|clientLinkedAs|contactId|linkedAs|"p9"/.test(sh.json) && !('stakeholders' in sh.out), sh.json);
     ok('B. a rate card that names a client contact\'s company prices their bookings; not once the client text has changed', sh.byCo === 'h' && sh.unlinked === 'd' && sh.plain === 'd', J(sh));
+    ok('B. …and Team Budget\'s crew cost takes the same card as the hire rows: the company\'s', sh.hire && sh.hire.rate === 300 && sh.person && sh.person.amount === 300 && J(sh.budget) === '[300]' && J(sh.budgetUnlinked) === '[100]', J([sh.hire, sh.person, sh.budget, sh.budgetUnlinked]));
 
     // ---- the page under a stand-in team
     await S(() => import('./js/store.js').then(st => {
@@ -195,6 +205,25 @@ async function partB() {
     p = await probe();
     ok('B. a member with Contacts sees client contacts and companies: the Client box lists them', p.shown.clients && p.shown.groups && p.list && p.tool && p.pick, J(p));
     ok('B. …but without Money, no billing address or tax number on a quote', !p.shown.money && p.bill.length === 0, J(p.bill));
+    // A save that asks first (a team's double-booking check) and is then changed or given up makes no contact: the
+    // company the Client box offered is made only once the booking is really saved.
+    const asked = await S(async () => {
+      const [CT, st] = await Promise.all([import('./js/contacts.js'), import('./js/store.js')]);
+      const n = () => (st.db.companies || []).filter(c => c.name === 'Acme Asked').length;
+      let apply = null, saved = null;
+      const form = CT.bookingForm({ id: 'bk-ask', date: '2099-02-01', title: 'Asked' }, { fields: [{ key: 'client', label: 'Client' }], onSave: (v, ok, a) => { apply = a; saved = v; } });
+      const input = document.createElement('input'); input.value = 'Acme Asked'; document.body.append(input);
+      const tools = form.fields[0].tool(null, input); document.body.append(tools);
+      tools.querySelector('[data-as="company"]').click();
+      form.onSave({ client: 'Acme Asked', title: 'Asked' });
+      const before = n(), linkedBefore = !!(saved && saved.clientId);
+      apply(); apply();
+      const out = { before, linkedBefore, after: n(), linked: !!(saved && saved.clientId) };
+      tools.remove(); input.remove();
+      st.update(d => { d.companies = d.companies.filter(c => c.name !== 'Acme Asked'); });
+      return out;
+    });
+    ok('B. the company the Client box offered is not made while the save asks first; it is made, once, when the booking is saved', asked.before === 0 && !asked.linkedBefore && asked.after === 1 && asked.linked, J(asked));
     await S(() => window.logiGo('crew')); await sleep(400);
     ok('B. …nor on Contacts', (await page.locator('#page .crew-card strong').allInnerTexts()).includes('Ana Ortiz') && !/9 Lane|GB9|1 Quay St/.test(await page.locator('#page').innerText()));
     // a member with Contacts, client contacts and Money
@@ -211,7 +240,88 @@ async function partB() {
   } finally { await browser.close(); }
 }
 
+// C. Real devices in a team (the sync engine: js/org/sync.js assemble and tidyMoney, js/org/space.js changed()).
+async function partC() {
+  const B = require(path.join(REPO, 'tests/org-browser.cjs'));
+  let org = null; const browser = await chromium.launch();
+  const pull = d => d.page.evaluate(async () => { O.team._.shareAt = 0; await O.sync.pull(O.team, { why: 'test' }); await O.settle(); await new Promise(r => setTimeout(r, 300)); await O.team._.run(() => {}); });
+  const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => false); if (v || Date.now() > end) return v; await sleep(200); } };
+  try {
+    org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: B.LIMITS });
+    const a = await B.device(browser), m = await B.device(browser), q = await B.device(browser), g = await B.device(browser);
+    await B.startTeam(org, a, 'ada.ctc@example.com');
+    await B.joinTeam(org, a, m, 'mo.ctc@example.com', ['bookings', 'crew']);         // Contacts, no Money
+    await B.joinTeam(org, a, q, 'quin.ctc@example.com', ['bookings', 'money']);      // Money, no Contacts
+    const gi = await a.page.evaluate(() => O.team.admin.invite({ email: 'gil.ctc@example.com', name: 'Gil', pages: ['crew'], role: 'guest', days: 5 }));
+    { const si = await B.signIn(org, g, 'gil.ctc@example.com', 'join'), i = si.invitations.find(x => x.mid === gi.mid) || {};
+      await g.page.evaluate(async ([tid, mid]) => { const r = await O.space.join({ tid, mid }); O.team = typeof r === 'string' ? await O.space.join.wait() : r; O.space.show(true); await O.settle(); }, [i.tid, i.mid]); }
+    await pull(a);
+
+    // The admin makes a client alone with billing details and a rate, a company with billing details, a crew team, a
+    // person who is crew and client, and a booking linked to both.
+    await a.page.evaluate(async () => { const t = Date.now(); O.store.update(d => {
+      d.crew.push({ id: 'ana', name: 'Ana Ortiz', kind: 'client', phone: '+1 555 0199', billingAddress: 'BILL-SECRET 9 Lane', taxNumber: 'BILL-SECRET GB9', rate: 400, rateUnit: 'day', updatedAt: t });
+      d.crew.push({ id: 'sam', name: 'Sam Rivera', role: 'Sound', kind: 'both', jobTitle: 'Producer', updatedAt: t });
+      d.crew.push({ id: 'rae', name: 'Rae Lane', role: 'Director', kind: 'both', jobTitle: 'CD', updatedAt: t });
+      d.companies.push({ id: 'co1', name: 'Harbour Co', billingAddress: 'BILL-SECRET 1 Quay St', taxNumber: 'BILL-SECRET GB123', updatedAt: t });
+      d.crewTeams.push({ id: 't1', name: 'Camera team', updatedAt: t });
+      d.bookings.push({ id: 'bk1', date: '2099-03-01', title: 'Harbour launch', client: 'Sam Rivera', clientId: 'sam', clientLinkedAs: 'Sam Rivera', stakeholders: [{ name: 'Sam Rivera', contactId: 'sam', linkedAs: 'Sam Rivera' }], updatedAt: t });
+    }); await O.settle(); });
+    for (const d of [m, q, g]) await pull(d);
+
+    // 1. Billing details: never on the device of a member with Money and without Contacts; not shown or changed by one
+    //    with Contacts and without Money.
+    const onQ = await q.page.evaluate(() => { const x = O.team._; let bill = false, rate = null; for (const r of x.rows.values()) { if (r.ok && r.body && /BILL-SECRET/.test(JSON.stringify(r.body))) bill = true; if (r.ok && r.rid === 'cmoney:ana') rate = r.body.rate; } return { bill, rate }; });
+    ok('C. a member with Money and without Contacts holds the client\'s rate and no billing address or tax number (not even sealed in the cache)', !onQ.bill && onQ.rate === 400, J(onQ));
+    const onM = await m.page.evaluate(() => { const db = O.store.db, ana = db.crew.find(p => p.id === 'ana'), co = db.companies.find(c => c.id === 'co1'); return { ana: ana && { ...ana }, co: co && { ...co } }; });
+    ok('C. a member with Contacts and without Money sees the client and the company, without their billing details', onM.ana && onM.co && !('billingAddress' in onM.ana) && !('taxNumber' in onM.ana) && !('billingAddress' in onM.co) && !('taxNumber' in onM.co), J(onM));
+    await m.page.evaluate(async () => { const t = Date.now(); O.store.update(d => { const ana = d.crew.find(p => p.id === 'ana'), co = d.companies.find(c => c.id === 'co1'); ana.phone = '+1 555 0000'; ana.updatedAt = t; co.notes = 'Changed by Mo'; co.taxNumber = 'PLANTED'; co.updatedAt = t; }); await O.settle(); });
+    await pull(a);
+    const onA = await a.page.evaluate(() => { const db = O.store.db, ana = db.crew.find(p => p.id === 'ana'), co = db.companies.find(c => c.id === 'co1'); return { ana: { ...ana }, co: { ...co } }; });
+    ok('C. …whose edits of them keep the billing details as they were, and plant none', onA.ana.phone === '+1 555 0000' && onA.ana.billingAddress === 'BILL-SECRET 9 Lane' && onA.ana.taxNumber === 'BILL-SECRET GB9' && onA.ana.rate === 400 && onA.co.notes === 'Changed by Mo' && onA.co.taxNumber === 'BILL-SECRET GB123' && onA.co.billingAddress === 'BILL-SECRET 1 Quay St', J(onA));
+
+    // 2. A guest given Contacts holds the crew key, not the clients one: no crew teams in their copy (crew teams are kept
+    //    where client contacts are), so an edit there assembles nothing again.
+    const onG = await g.page.evaluate(() => ({ ring: Object.keys(O.team._.ring).sort(), teams: (O.store.db.crewTeams || []).length, crew: O.store.db.crew.map(p => p.id).sort() }));
+    ok('C. a guest given Contacts has no crew teams in their copy, no client alone, and those who are crew and client as crew only', !onG.ring.includes('clients') && onG.ring.includes('crew') && onG.teams === 0 && J(onG.crew) === '["rae","sam"]', J(onG));
+
+    // 3. Someone who was crew and becomes a client alone, seen by a device whose newest clients key has not come: the
+    //    booking keeps its client and stakeholder links, and that device's edit of the booking keeps them too.
+    // (the device's clients key taken away, and the wraps that would bring it back held from it while it pulls)
+    const noWraps = async route => { const res = await route.fetch(); let body = await res.text(); try { const j = JSON.parse(body); if (Array.isArray(j.wraps)) j.wraps = j.wraps.filter(w => !w || w.s !== 'clients'); body = JSON.stringify(j); } catch { /* not JSON */ } await route.fulfill({ response: res, body }); };
+    const isSync = u => /\/t\/[^/]+\/sync/.test(new URL(u).pathname);
+    await m.ctx.route(isSync, noWraps);
+    await m.page.evaluate(() => { const x = O.team._; O.heldKeys = x.ring.clients.keys; x.ring.clients = { ...x.ring.clients, keys: {} }; });
+    await a.page.evaluate(async () => { O.store.update(d => { const sam = d.crew.find(p => p.id === 'sam'); sam.kind = 'client'; sam.updatedAt = Date.now(); }); await O.settle(); });
+    const rows = await a.page.evaluate(() => { const x = O.team._, r = id => { const k = x.ridKey.get(id), w = k && x.rows.get(k); return w ? (w.body === null ? 'gone' : 'live') : 'none'; }; return { crew: r('crew:sam'), cli: r('cli:sam') }; });
+    ok('C. (the admin\'s change deletes Sam\'s crew card and keeps their client part)', rows.crew === 'gone' && rows.cli === 'live', J(rows));
+    await pull(m);
+    const seen = await m.page.evaluate(() => { const b = O.store.db.bookings.find(x => x.id === 'bk1'); return { clientId: b.clientId, row: b.stakeholders[0].contactId, sam: O.store.db.crew.some(p => p.id === 'sam') }; });
+    ok('C. a device that cannot open the client part yet still shows the booking\'s client and stakeholder links', seen.clientId === 'sam' && seen.row === 'sam' && !seen.sam, J(seen));
+    await m.page.evaluate(async () => { O.store.update(d => { const b = d.bookings.find(x => x.id === 'bk1'); b.notes = 'Edited by Mo'; b.updatedAt = Date.now(); }); await O.settle(); });
+    await m.ctx.unroute(isSync, noWraps);
+    await m.page.evaluate(() => { const x = O.team._; x.ring.clients = { ...x.ring.clients, keys: O.heldKeys }; });
+    const kept = await until(async () => { await pull(a); return a.page.evaluate(() => { const b = O.store.db.bookings.find(x => x.id === 'bk1'); return b.notes === 'Edited by Mo' ? { clientId: b.clientId, linked: b.clientLinkedAs, row: b.stakeholders[0].contactId, as: b.stakeholders[0].linkedAs } : null; }); });
+    ok('C. …and its edit of the booking reaches the team with both links as they were', kept && kept.clientId === 'sam' && kept.linked === 'Sam Rivera' && kept.row === 'sam' && kept.as === 'Sam Rivera', J(kept));
+
+    // 4. A client alone deleted by a member without Money: the admin's device deletes their money part (rate) too.
+    await m.page.evaluate(async () => { O.store.update(d => { d.crew = d.crew.filter(p => p.id !== 'ana'); }); await O.settle(); });
+    const tidy = await until(async () => { await pull(a); return a.page.evaluate(() => { const x = O.team._, k = x.ridKey.get('cmoney:ana'), r = k && x.rows.get(k), cl = x.rows.get(x.ridKey.get('cli:ana')); return cl && cl.body === null && r && r.body === null && !x.local.has('cmoney:ana') ? { cli: 'gone', money: 'gone' } : null; }); });
+    ok('C. a client alone deleted by a member without Money: their rate (money part) is deleted by the admin\'s device', !!tidy, J(tidy));
+    // 5. Wording: the admin activity log and the Not saved list name client contacts, crew teams and companies, and the
+    //    person a part of theirs belongs to.
+    await a.page.evaluate(async () => { const t = Date.now(); O.store.update(d => { const rae = d.crew.find(p => p.id === 'rae'), sam = d.crew.find(p => p.id === 'sam'), co = d.companies.find(c => c.id === 'co1'), tm = d.crewTeams.find(c => c.id === 't1'); rae.jobTitle = 'Creative director'; rae.updatedAt = t; sam.rate = 450; sam.rateUnit = 'day'; sam.updatedAt = t; co.notes = 'Pays in 30 days'; co.updatedAt = t; tm.name = 'Camera team A'; tm.updatedAt = t; }); await O.settle(); });
+    const lines = await until(() => a.page.evaluate(async () => { const A = await import('./js/org/activity.js'); const r = await A.read(O.team), l = r.rows.map(x => A.line(x)); return l.some(x => /edited crew team/.test(x)) ? l : null; }), 20000);
+    const said = re => (lines || []).some(l => re.test(l));
+    ok('C. the activity log names a client contact\'s part by the person\'s name (on their crew card), a client\'s rate, a company and a crew team', said(/edited client contact “Rae Lane”$/) && said(/(created|edited) rate of “Sam Rivera”$/) && said(/edited company “Harbour Co”$/) && said(/edited crew team “Camera team A”$/), J((lines || []).slice(0, 12)));
+    const notSaved = await a.page.evaluate(() => { const x = O.team._, add = (k, rid) => x.items.set(k, { kind: 'rec', rid, tries: 0, error: 'refused' }); add('t-1', 'comp:co1'); add('t-2', 'cli:rae'); add('t-3', 'cmoney:sam'); add('t-4', 'cteam:t1'); const out = O.outbox.list(O.team).filter(i => i.id.startsWith('t-')).map(i => i.what); for (const k of ['t-1', 't-2', 't-3', 't-4']) x.items.delete(k); return out; });
+    ok('C. …and so does the Not saved list', J(notSaved) === J(['“Harbour Co” (company)', '“Rae Lane” (client contact)', '“Sam Rivera” (crew member’s rate)', '“Camera team A” (crew team)']), J(notSaved));
+    for (const d of [a, m, q, g]) ok('C. no page error on ' + d.ip, d.errors.length === 0, d.errors);
+  } finally { await browser.close(); if (org) await org.stop(); }
+}
+
 (async () => {
   try { await partA(); } catch (e) { ok('A. ran to the end', false, String(e && e.stack || e)); }
   try { await partB(); } catch (e) { ok('B. ran to the end', false, String(e && e.stack || e)); }
+  try { await partC(); } catch (e) { ok('C. ran to the end', false, String(e && e.stack || e)); }
 })();

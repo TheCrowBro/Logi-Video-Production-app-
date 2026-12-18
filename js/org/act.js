@@ -25,7 +25,8 @@ export function titleOf(x, rid, body) {
   if (NAMES[rid]) return NAMES[rid];
   const kind = kindOf(rid), b = body || {};
   if (kind === 'bmoney') return clip((bodyOf(x, 'booking:' + idOf(rid)) || {}).title, ACT.title);
-  if (kind === 'cmoney') return clip((bodyOf(x, 'crew:' + idOf(rid)) || {}).name, ACT.title);
+  if (kind === 'cmoney') return clip((bodyOf(x, 'crew:' + idOf(rid)) || bodyOf(x, 'cli:' + idOf(rid)) || {}).name, ACT.title);   // (a client alone has no crew card: Contacts)
+  if (kind === 'cli' && !b.name) return clip((bodyOf(x, 'crew:' + idOf(rid)) || {}).name, ACT.title);   // (crew and client: the name is on the crew card)
   if (kind === 'gmoney') return clip((bodyOf(x, 'gear:' + idOf(rid)) || {}).name, ACT.title); // (B3, idea 15)
   return clip(b.title || b.name || b.label || b.business || b.email || '', ACT.title);
 }

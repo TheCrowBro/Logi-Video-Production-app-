@@ -114,10 +114,9 @@ export const KINDS = freeze({
   tpl: 'bookings',     // tpl:<id>   a project template (db.projectTemplates)
   chk: 'bookings',     // chk:main   the checklist templates (db.templates)
   crew: 'crew',        // crew:<id>  a person without their rate: crew, or crew and client, never a client alone (CLIENT_SPLIT)
-  cli: 'clients',      // cli:<crew id>  what makes a person a client (kind, job title, companies); a client alone, all of them (Contacts, 1.8.0)
+  cli: 'clients',      // cli:<crew id>  what makes a person a client (kind, job title, companies, billing address, tax number); a client alone, all of them but their rate (Contacts, 1.8.0)
   cteam: 'crew',       // cteam:<id>    a crew team: a named group of crew (db.crewTeams)
-  comp: 'clients',     // comp:<id>     a client company without its billing details (db.companies)
-  compmoney: 'money',  // compmoney:<comp id>  a company's billing address and tax number
+  comp: 'clients',     // comp:<id>     a client company, its billing details with it (db.companies)
   gear: 'gear', kit: 'gear',
   venue: 'venues',
   bmoney: 'money',     // bmoney:<booking id>  quote, invoice, budget, hire rates, rental and licence costs
@@ -150,19 +149,24 @@ export const SINGLE_KIND = freeze({ templates: 'chk:main', billing: 'billing:mai
 // list inside it (matched by the row's id).
 export const MONEY_SPLIT = freeze({
   booking: { into: 'bmoney', fields: ['quote', 'invoice', 'quoteGoneAt', 'invoiceGoneAt', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'], rentals: ['cost'], licences: ['cost'] } },
-  crew: { into: 'cmoney', fields: ['rate', 'rateUnit', 'billingAddress', 'taxNumber'], rows: {} }, // a client's billing details are money too (Contacts, 1.8.0)
+  crew: { into: 'cmoney', fields: ['rate', 'rateUnit'], rows: {} }, // (a client's billing details are client data: CLIENT_SPLIT, BILLING_FIELDS)
   gear: { into: 'gmoney', fields: ['value', 'price'], rows: { log: ['cost'] } }, // (B3, idea 15: a maintenance or damage entry's cost; an owner's decision: the item's replacement value and what it was bought for, VALUE_READS)
   ttpl: { into: 'tmoney', fields: ['quote', 'budget'], rows: { hires: ['rate', 'rateUnit', 'days'] } }, // (B4a, idea 13: what a template carries of a booking's money)
   gwish: { into: 'gwmoney', fields: ['price', 'saved', 'hire'], rows: {} }, // (Team Budget: a wished-for item's price, what is set aside for it, and what hiring one costs a day)
-  comp: { into: 'compmoney', fields: ['billingAddress', 'taxNumber'], rows: {} }, // (Contacts: a company's billing details are money, as a client contact's are)
 });
 // Client data split out of a person (Contacts, 1.8.0; contacts design §6.3), as money is: `fields` leave the core
 // crew:<id> record for cli:<id>, sealed under the clients scope's key. A person whose kind is one of `whole` (a client
 // alone) has no core record at all: everything of theirs but their money is in cli:<id>, so a device holding the Crew
 // key and not the clients key (a guest given Contacts) holds nothing of a client.
 export const CLIENT_SPLIT = freeze({
-  crew: { into: 'cli', fields: ['kind', 'jobTitle', 'companies'], whole: ['client'] },
+  crew: { into: 'cli', fields: ['kind', 'jobTitle', 'companies', 'billingAddress', 'taxNumber'], whole: ['client'] },
 });
+// A client's billing address and tax number (a client contact's, in cli:<id>; a company's, in comp:<id>) are sealed with
+// the clients key, never the Money key: a member with Bookings and Money but without Contacts holds no key to any of
+// them. They are shown and written only with Money (the owner's rule): a device without it drops them from what it
+// assembles (sync.js) and puts back, whatever a form wrote, what the record held (space.js changed()). So a member with
+// Contacts and without Money holds them sealed in their device's cache, but never sees or changes them.
+export const BILLING_FIELDS = freeze({ crew: ['billingAddress', 'taxNumber'], comp: ['billingAddress', 'taxNumber'] });
 // Fields that never leave the device for a team (§8.2 does the same for money, to a key of its own): a person's
 // emergency contact is for whoever keeps their card on their own phone. split() leaves them out of what is sealed and
 // join() drops them from what is read, so no device can put one into another's crew.
