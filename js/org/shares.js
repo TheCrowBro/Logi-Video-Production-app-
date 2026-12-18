@@ -32,6 +32,8 @@ const aad = (tid, mid, id) => canon({ t: tid, mid, id });
 export const ROLES_SHARED = ['freelancer', 'guest'];
 // The booking's own fields a freelancer or guest is shown. Not its crew, gear or venue ids (another page's), not its
 // stakeholders' or hired people's contact details, not its checks or board.
+// Never the booking's client link (clientId, clientLinkedAs) or its stakeholder rows: a freelancer or guest sees no client
+// contact, and their device holds no client data, only the client's name as the booking has it (Contacts 1.8.0).
 export const SHARE_FIELDS = ['id', 'title', 'client', 'type', 'status', 'date', 'endDate', 'start', 'end', 'editDays', 'address', 'breakMinutes', 'breakNote', 'notes', 'shots', 'deliverables', 'callSheet'];
 
 // What one booking becomes for them: its own fields, the crew on it by name and role with their call times, the venue's

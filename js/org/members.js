@@ -8,7 +8,7 @@
 import { h, sheet, toast, announce } from '../util.js';
 import * as U from '../util.js';
 import { enabled as pinSet, askSecret, checkPin } from '../lock.js';
-import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES } from './proto.js';
+import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES, scopeLabel } from './proto.js';
 import { scopesOf } from './log.js';
 import * as outbox from './outbox.js';
 import { safetyCode } from './keys.js';
@@ -277,7 +277,7 @@ export function noticeWords(team, n) {
       : `This device let ${name}’s new device in and gave it the keys to their pages.${code} If you did not expect a new device for ${nameOf(team, n.mid) || 'them'}, tell your admin: only your admin can shut it out.`;
     case 'join': return `${name} asks to add a device. Compare the code${n.safety ? ' ' + n.safety : ''} with them, then Let in or Refuse.`;
     case 'deleted-over': return 'Something you deleted had been changed by someone else. It stays deleted.';
-    case 'lost-key': return `A new key for ${PAGE_LABEL[n.s] || 'the team'} never reached this device. Vdex is making another.`;
+    case 'lost-key': return `A new key for ${scopeLabel(n.s)} never reached this device. Vdex is making another.`;
     case 'wrap-refusals': return `${who(team, n.to, 'A member')}’s Vdex refused keys sent by ${who(team, n.by, 'another member')}’s ${plural(Number(n.n) || 1, 'time')}. One of their devices may not be what it says it is: compare their safety codes with them (Team → Members).`;
     case 'mail-failed': return `The ${MAIL_WHAT[n.what] || 'email about your team'}${n.mid && nameOf(team, n.mid) ? ' to ' + nameOf(team, n.mid) : ''} could not be sent.${n.what === 'invite' ? ' Send the invitation again from Members, or make a join link for them instead.' : ' Vdex tried three times.'}`;
     case 'check': { // the weekly licence check (§10.13): what it found, about whom, and how to contest it
@@ -311,7 +311,7 @@ export function watch(team) {
 }
 const problemText = (team, p) => {
   const by = p.by ? team.members().find(m => m.devices.some(d => d.did === p.by)) : null;
-  const what = p.wrap ? `A key for ${PAGE_LABEL[p.wrap.s] || 'the team'}` : 'A change';
+  const what = p.wrap ? `A key for ${scopeLabel(p.wrap.s)}` : 'A change';
   return `${what}${by ? ` from ${by.name || by.email || 'a member'}’s device` : ''} was not taken: ${REFUSED_WORDS[p.why] || 'it did not check out on this device'}.`;
 };
 
@@ -356,8 +356,8 @@ export function noticesCard(team, redraw, extra = []) {
 const stillThere = (team, did) => team.members().some(m => m.devices.some(d => d.did === did));
 // A conflict (§8.6): this device's value stood; theirs is shown and can be put back, field by field. Several on one
 // record add up (the engine keeps them together), and two tabs of one browser can meet too: the later tab's value stands.
-const KIND_NAME = { booking: 'a booking', crew: 'a crew member', gear: 'an item of equipment', kit: 'a kit', venue: 'a venue', policy: 'an insurance policy', log: 'a timecode log', tpl: 'a project template', chk: 'the checklist templates', bmoney: 'a booking’s money', cmoney: 'a crew member’s rate', gmoney: 'an item’s maintenance costs', billing: 'the billing settings', pricelist: 'the price list', team: 'the team’s details', dir: 'a member’s details', dev: 'a device’s name', role: 'a crew role' };
-const LIST_OF = { booking: 'bookings', crew: 'crew', gear: 'gear', kit: 'kits', venue: 'venues', policy: 'insurance', log: 'logs', tpl: 'projectTemplates', bmoney: 'bookings', cmoney: 'crew', gmoney: 'gear' };
+const KIND_NAME = { booking: 'a booking', crew: 'a crew member', gear: 'an item of equipment', kit: 'a kit', venue: 'a venue', policy: 'an insurance policy', log: 'a timecode log', tpl: 'a project template', chk: 'the checklist templates', bmoney: 'a booking’s money', cmoney: 'a contact’s rate or billing details', gmoney: 'an item’s maintenance costs', billing: 'the billing settings', pricelist: 'the price list', team: 'the team’s details', dir: 'a member’s details', dev: 'a device’s name', role: 'a crew role', cli: 'a client contact', cteam: 'a crew team', comp: 'a company', compmoney: 'a company’s billing details' }; // (cli, cteam, comp, compmoney: Contacts, 1.8.0)
+const LIST_OF = { booking: 'bookings', crew: 'crew', gear: 'gear', kit: 'kits', venue: 'venues', policy: 'insurance', log: 'logs', tpl: 'projectTemplates', bmoney: 'bookings', cmoney: 'crew', gmoney: 'gear', cli: 'crew', cteam: 'crewTeams', comp: 'companies', compmoney: 'companies' };
 function recordName(team, rid) {
   const [kind, id] = String(rid).split(/:(.*)/s), list = team.db && team.db[LIST_OF[kind]], r = Array.isArray(list) ? list.find(x => x && x.id === id) : null;
   const title = r && (r.title || r.name || r.label);

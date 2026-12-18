@@ -11,7 +11,7 @@ import { storeApp } from './where.js';
 
 const GiB = 1024 ** 3;
 const bytes = n => { n = Number(n) || 0; return n >= GiB ? (n / GiB).toFixed(1) + ' GiB' : n >= 1024 ** 2 ? (n / 1024 ** 2).toFixed(1) + ' MiB' : n >= 1024 ? Math.round(n / 1024) + ' KiB' : n + ' bytes'; };
-const NAMES = { team: 'Team settings and people', bookings: 'Bookings', crew: 'Crew', gear: 'Equipment', venues: 'Venues', money: 'Money', insurance: 'Insurance', tcnotes: 'TC Notes' };
+const NAMES = { team: 'Team settings and people', bookings: 'Bookings', crew: 'Contacts: crew', clients: 'Contacts: clients and companies', gear: 'Equipment', venues: 'Venues', money: 'Money', insurance: 'Insurance', tcnotes: 'TC Notes' };
 const pageName = s => NAMES[s] || s;
 const one = (label, x) => h('li', { class: 'small' }, `${label}: ${bytes(x && x.bytes)}${x && x.count ? ' (' + plural(x.count, 'item') + ')' : ''}`);
 

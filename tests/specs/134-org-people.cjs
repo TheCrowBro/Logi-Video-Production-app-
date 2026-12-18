@@ -132,7 +132,7 @@ async function pageGroup(browser, org) {
   ok('the admin’s Team page is drawn in the design’s order: the name, (out of team, banner), the General chat, notices, members, departments (B2), reports (B3), projects and templates (B4a), availability and approvals (B4b), expense claims and the gear wish list (Team Budget), rate cards and numbers (B4c), client links (B5a), my calendar feed (B4c), the device lock (B5d), devices, the archive, Download everything, Team settings, usage, then B1\'s cards', JSON.stringify(order) === JSON.stringify(['head', 'out', 'banner', 'org-chat-slot:General', 'notices', 'members', 'depts', 'reports', 'projects', 'templates', 'availability', 'approvals', 'claims', 'wishes', 'rates', 'numbers', 'clinks', 'feed', 'device-lock', 'devices', 'org-arch-slot:Archive', 'card:Download everything', 'settings', 'leave', 'usage', 'more']), order); // (more: B1's storage, keeping and email summary cards)
   let t = await text(ad.page);
   ok('…its heading is the team’s name, and says who the admin is', /Blue Hour Films/.test(await partText(ad.page, 'head')) && /You are its admin\./.test(t), t.slice(0, 200));
-  ok('…Members lists Ben, a member with his pages and one device; Invite is there for the admin', /Ben/.test(await partText(ad.page, 'members')) && /Member · 1 device · Bookings, Crew, Equipment, Venues/.test(await partText(ad.page, 'members')) && (await pageButtons(ad.page, '[data-part="members"]')).includes('Invite'), await partText(ad.page, 'members'));
+  ok('…Members lists Ben, a member with his pages and one device; Invite is there for the admin', /Ben/.test(await partText(ad.page, 'members')) && /Member · 1 device · Bookings, Contacts, Equipment, Venues/.test(await partText(ad.page, 'members')) && (await pageButtons(ad.page, '[data-part="members"]')).includes('Invite'), await partText(ad.page, 'members'));
   ok('…Team settings has the team’s name, documents, Approve each device myself, the recovery key, the subscription and Delete this team', ['The team’s name', 'Business details', 'Approve each device myself', 'Make a new recovery key', 'Subscription', 'Delete this team'].every(w => (t.includes(w) || t.toUpperCase().includes(w.toUpperCase()))), t);
   ok('…Usage has two meters with numbers', await ad.page.evaluate(() => document.querySelectorAll('[data-part="usage"] meter').length === 2) && /Text: .* of .* used/.test(await partText(ad.page, 'usage')) && /Files: .* of .* used/.test(await partText(ad.page, 'usage')));
   ok('every control on the admin’s Team page has a name', (await unnamed(ad.page, '#page')).length === 0, await unnamed(ad.page, '#page'));
@@ -150,7 +150,7 @@ async function pageGroup(browser, org) {
   await openMember(ben.page, 'Ben');
   s = await top(ben.page);
   const benSafety = await ben.page.evaluate(() => window.vdexTeam.team.me.safety);
-  ok('…his own sheet: his pages and this device (with its code), no Remove for the device he is using, and no Change pages', /Bookings, Crew, Equipment, Venues/.test(s.text) && /\(this device\)/.test(s.text) && s.text.replace(/\s+/g, ' ').includes(benSafety) && JSON.stringify(s.buttons) === '["Close"]', s);
+  ok('…his own sheet: his pages and this device (with its code), no Remove for the device he is using, and no Change pages', /Bookings, Contacts, Equipment, Venues/.test(s.text) && /\(this device\)/.test(s.text) && s.text.replace(/\s+/g, ' ').includes(benSafety) && JSON.stringify(s.buttons) === '["Close"]', s);
   await tap(ben.page, 'Close'); await noSheet(ben.page);
   ok('…his Devices card shows this device’s safety code, Rename, and the team’s history number to compare', (await partText(ben.page, 'devices')).replace(/\s+/g, ' ').includes(benSafety) && (await pageButtons(ben.page, '[data-part="devices"]')).includes('Rename') && /The team’s history on this device: entry \d+, [0-9a-zA-Z_-]{8}\./.test(await partText(ben.page, 'devices')), await partText(ben.page, 'devices'));
   const heads = [await ad.page.evaluate(() => window.vdexTeam.team.head()), await ben.page.evaluate(() => window.vdexTeam.team.head())];
@@ -170,7 +170,7 @@ async function inviteGroup(browser, org, { ad }) {
   await openTeam(page);
   await press(page, '[data-part="members"]', 'Invite'); await sheetIs(page, 'Invite someone');
   let f = await page.evaluate(() => ({ focus: document.activeElement.id, ticks: Object.fromEntries([...document.querySelectorAll('.org-pages input')].map(b => [b.id.replace('org-invite-', ''), b.checked])) }));
-  ok('Invite: the address box has the focus; Bookings, Crew, Equipment and Venues are ticked; Money, Insurance and TC Notes are not', f.focus === 'org-invite-email' && JSON.stringify(f.ticks) === JSON.stringify({ bookings: true, crew: true, gear: true, venues: true, money: false, insurance: false, tcnotes: false }), f);
+  ok('Invite: the address box has the focus; Bookings, Contacts, Equipment and Venues are ticked; Money, Insurance and TC Notes are not', f.focus === 'org-invite-email' && JSON.stringify(f.ticks) === JSON.stringify({ bookings: true, crew: true, gear: true, venues: true, money: false, insurance: false, tcnotes: false }), f);
   let s = await top(page);
   ok('…it shows the two ways in, each with its line, and that an invitation runs 14 days and a link is for one person, once', s.buttons.includes('Email an invitation') && s.buttons.includes('Make a join link') && /They are added the next time someone in the team has Vdex open\./.test(s.text) && /They are added at once\. Send the link yourself, by a way you trust\./.test(s.text) && /runs 14 days/.test(s.text) && /for one person and works once/.test(s.text), s);
   await page.uncheck('#org-invite-bookings'); await page.check('#org-invite-money');
@@ -268,7 +268,7 @@ async function peopleGroup(browser, org, { ad, ben }) {
   // pages: give Money, then take it away (the keys change)
   await openMember(page, 'Ben'); await tap(page, 'Change pages'); await sheetIs(page, 'Pages for Ben');
   await page.check('#org-pages-money'); await tap(page, 'Save');
-  await sheetIs(page, 'Ben'); ok('…Save goes back to Ben’s sheet, which shows the page given', /Bookings, Crew, Equipment, Venues, Money|Money/.test((await top(page)).text), await top(page));
+  await sheetIs(page, 'Ben'); ok('…Save goes back to Ben’s sheet, which shows the page given', /Bookings, Contacts, Equipment, Venues, Money|Money/.test((await top(page)).text), await top(page));
   await tap(page, 'Close'); await noSheet(page);
   await tryFor(() => ben.page.evaluate(() => window.vdexTeam.me.pages.includes('money')), 15000);
   ok('Change pages: Ben is given Money, and his device has it', await ben.page.evaluate(() => window.vdexTeam.me.pages.includes('money')));
@@ -423,7 +423,7 @@ async function wordsGroup(browser, org) {
     [{ kind: 'device', mid: jmid, did: jdid, via: 'auto', safety: jsafe }, `A new device joined as Jo. Its safety code is ${jsafe}. If you did not expect it, compare its safety code with Jo, and remove it if it is not theirs.`],
     [{ kind: 'gave-keys', mid: jmid, did: jdid, safety: jsafe }, `This device let Jo’s new device in and gave it the keys to their pages. Its safety code is ${jsafe}. If you did not expect a new device for Jo, compare its safety code with them, and remove it if it is not theirs: that changes the keys and shuts it out.`],
     [{ kind: 'deleted-over', rid: 'booking:x' }, 'Something you deleted had been changed by someone else. It stays deleted.'],
-    [{ kind: 'lost-key', s: 'crew', e: 2, did: jdid, mid: jmid }, 'A new key for Crew never reached this device. Vdex is making another.'],
+    [{ kind: 'lost-key', s: 'crew', e: 2, did: jdid, mid: jmid }, 'A new key for Contacts never reached this device. Vdex is making another.'],
     [{ kind: 'wrap-refusals', by: amid, to: jmid, n: 3 }, 'Jo’s Vdex refused keys sent by ida@example.com’s 3 times.'],
     [{ kind: 'mail-failed', what: 'invite', mid: jmid, at: 1 }, 'The invitation email to Jo could not be sent.'],
     [{ kind: 'mail-failed', what: 'device', mid: '', at: 2 }, 'The new-device email could not be sent. Vdex tried three times.'],
