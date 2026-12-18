@@ -400,7 +400,7 @@ async function cases(arg) {
     const g = w.genesis, re = async change => { const e = JSON.parse(JSON.stringify(g)); delete e.sig; change(e); e.sig = await w.admin.sign('log', e); return code(() => log.reduce(null, e)); };
     const off = keys.b64u.enc(new Uint8Array(65).fill(4));
     const gBad = [await re(e => { delete e.body.scopes.money; }), await re(e => { e.body.scopes.extra = { kc: w.kcs.team }; }), await re(e => { e.body.admit = 'strict'; }), await re(e => { e.body.recovery.dh = off; }), await re(e => { e.body.device.dh = off; }), await re(e => { e.body.admin.mid = 'sam'; }), await re(e => { e.body.device.did = 'd_' + rnd(18).slice(0, 22); e.by = e.body.device.did; })];
-    t('a genesis names all eight scopes and no other, starts automatic, and its keys are points on the curve and hash to its device id', gBad.every(c => c === 'format') && (await re(() => {})) === 'ok', gBad.join(' '));
+    t('a genesis names all nine scopes and no other, starts automatic, and its keys are points on the curve and hash to its device id', gBad.every(c => c === 'format') && (await re(() => {})) === 'ok', gBad.join(' '));
     t('reduce() changes nothing it is given and answers the same for the same', keys.canon(w.state) === keys.canon(await log.verify(w.entries, w.tid)) && keys.canon(await log.reduce(w.state, good)) === keys.canon(await log.reduce(w.state, good)));
   }
 
