@@ -14,7 +14,10 @@
 import { h, sheet, toast, uid } from './util.js';
 import * as store from './store.js';
 import { openForm } from './form.js';
-import { fold, groupOf } from './roles.js';
+// Names are compared as fold() in js/roles.js compares them (case, accents, & for "and", punctuation), written out here:
+// the Bookings page fetches this file as it draws, and the list of roles (js/roles.js, large) must not come with it. The
+// crew team form, which files people by department, fetches that file when it opens.
+const fold = s => { const t = String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); return t.replace(/[’']/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || t.replace(/\s+/g, ' ').trim(); };
 
 export const kindOf = c => (c && (c.kind === 'client' || c.kind === 'both') ? c.kind : 'crew');
 export const isCrew = c => kindOf(c) !== 'client';
@@ -127,7 +130,7 @@ export function offerRename(rec, oldName) {
 }
 
 // The people a group's form offers: crew for a crew team, filed by department as on a booking; clients for a company.
-const teamOptions = () => list(D().crew).filter(isCrew).sort((a, b) => String(a.name).localeCompare(String(b.name))).map(p => ({ value: p.id, label: p.name, hint: p.role, group: groupOf(p.role) || 'No role' }));
+const teamOptions = groupOf => list(D().crew).filter(isCrew).sort((a, b) => String(a.name).localeCompare(String(b.name))).map(p => ({ value: p.id, label: p.name, hint: p.role, group: groupOf(p.role) || 'No role' }));
 const companyOptions = () => list(D().crew).filter(isClient).sort((a, b) => String(a.name).localeCompare(String(b.name))).map(p => ({ value: p.id, label: p.name, hint: p.jobTitle }));
 // Who is in a group is written on each person, all in one change with the group itself.
 function saveGroup(listKey, memberKey, rec, members) {
@@ -147,14 +150,16 @@ function saveGroup(listKey, memberKey, rec, members) {
   return ok === false ? null : saved;
 }
 
-export function editTeam(t = {}) {
+export async function editTeam(t = {}) {
+  let groupOf = () => '';
+  try { ({ groupOf } = await import('./roles.js')); } catch { /* offline and not kept: the people unfiled */ }
   const members = t.id ? membersOf(t, 'crewTeams').map(p => p.id) : [];
   openForm({
     title: t.id ? 'Edit crew team' : 'New crew team',
     values: { ...t, members },
     fields: [
       { key: 'name', label: 'Name', required: true, placeholder: 'e.g. Wedding crew' },
-      { key: 'members', label: 'People', type: 'checks', options: teamOptions(), empty: 'Add crew on the Contacts page first.' },
+      { key: 'members', label: 'People', type: 'checks', options: teamOptions(groupOf), empty: 'Add crew on the Contacts page first.' },
       { key: 'notes', label: 'Notes', type: 'textarea' },
     ],
     validate: v => { const twin = teams().find(x => x.id !== t.id && sameName(x.name, v.name)); return twin ? { key: 'name', message: `There is a crew team called ${twin.name} already` } : null; },
