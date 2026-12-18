@@ -1195,7 +1195,7 @@ async function heldGroup(browser, org) {
   await p.page.evaluate(() => dispatchEvent(new Event('online')));
   await p.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await sleep(800);
   r = await crewIn(p.page); s = await look(p.page);
-  ok('a start that goes through after its screen was closed does not put the team on show: the person’s own Vdex stays, the form they are typing in is as it was, and a line says where the team is', r.shown === null && r.sheets.includes('Add trusted crew') && r.typed === 'PERSONAL-ONLY Sam' && s.sw.name === 'My Vdex' && /Held Start is ready\. Use the switch at the top to open it\./.test(s.toast), [r, s.sw, s.toast]);
+  ok('a start that goes through after its screen was closed does not put the team on show: the person’s own Vdex stays, the form they are typing in is as it was, and a line says where the team is', r.shown === null && r.sheets.includes('Add a contact') && r.typed === 'PERSONAL-ONLY Sam' && s.sw.name === 'My Vdex' && /Held Start is ready\. Use the switch at the top to open it\./.test(s.toast), [r, s.sw, s.toast]);
   await saveForm(p.page); r = await crewIn(p.page);
   ok('…what they save there is saved in their own Vdex, never in the team', r.mine.includes('PERSONAL-ONLY Sam') && !r.team.includes('PERSONAL-ONLY Sam'), r);
   ok('no script error (a start behind a form)', real(p).length === 0, real(p));

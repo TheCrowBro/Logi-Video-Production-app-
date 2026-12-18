@@ -313,7 +313,7 @@ async function turnedOn(browser, STORAGE) {
     await sleep(1500);
     s = await state(d.page);
     const loaded = d.requests.slice(mark).filter(q => /\/js\/org\//.test(q));
-    ok(`a returning start waits for no answer from Vdex’s servers, nor for its own team module (the drum is drawn ${drawn} ms into the page, ${took} ms in all, while they say nothing and boot.js is held back)`, drawn > 0 && drawn < 1400 && early && took < 5000 && s.tabs.startsWith('Bookings,Budget,Crew') && s.seen.length === 0, [drawn, early, took, told(d, s)]);
+    ok(`a returning start waits for no answer from Vdex’s servers, nor for its own team module (the drum is drawn ${drawn} ms into the page, ${took} ms in all, while they say nothing and boot.js is held back)`, drawn > 0 && drawn < 1400 && early && took < 5000 && s.tabs.startsWith('Bookings,Budget,Contacts') && s.seen.length === 0, [drawn, early, took, told(d, s)]);
     ok('…it loads the one small module and nothing else of a team, and asks the question no second time', JSON.stringify(loaded) === JSON.stringify(['GET /js/org/boot.js']) && s.seen.length === 0 && s.globals.join() === 'vdexOrg', [loaded, s.seen, s.globals]);
     await d.ctx.unroute(servers, stall);
     ok('no script error', d.errors.length === 0, d.errors);
