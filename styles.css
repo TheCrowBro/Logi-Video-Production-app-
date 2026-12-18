@@ -217,9 +217,11 @@ body.search-open .update-bar { z-index: 80; } /* as under the menu: behind the p
 /* Contacts (1.8.0): the folds of crew teams, companies and the client names from bookings, above the people; a badge
    on a client (a crew-only list looks as it did); the groups' cards. */
 .ct-groups { margin: 6px 0 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); }
-.ct-groups > summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; padding: 8px 12px; font-weight: 700; }
+.ct-groups > summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; padding: 8px 12px; font-weight: 700; list-style: none; }
+.ct-groups > summary::-webkit-details-marker { display: none; } /* flex takes the browser's triangle away: the app's chevron says it opens */
+.ct-groups > summary::after { content: '›'; margin-left: auto; padding-left: 10px; color: var(--muted); font-size: 1.3rem; transition: transform .15s ease; } .ct-groups[open] > summary::after { transform: rotate(90deg); }
 .ct-groups > .list, .ct-groups > p, .ct-groups > .actions, .ct-groups > button { margin: 0 12px 10px; }
-.ct-groups .card-row .grow { min-width: 0; } .ct-unsaved .card-row { flex-wrap: wrap; }
+.ct-groups .card-row .grow { min-width: 0; } .ct-unsaved .card-row { flex-wrap: wrap; } .ct-unsaved .card-row > .grow { flex: 1 1 12rem; } /* the name keeps a line's width: on a phone the buttons go under it */
 .crew-card .pill { margin-left: 8px; vertical-align: middle; } .pill.kind-client, .pill.kind-both { color: var(--accent-text); border-color: var(--accent); }
 .team-card .icon-btn, .company-card .icon-btn { margin-left: auto; }
 /* crew roles: the Role button in a form, the menu of roles by department (js/role-picker.js), and the Crew page's second row of chips */
